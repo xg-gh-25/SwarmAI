@@ -48,6 +48,7 @@ def _iso(tmp_path, monkeypatch):
     rg._main_cache.clear()
     rg._bound_cache[:] = [0.0, {}]
     ra._cache[:] = [-1e18, frozenset()]
+    ra._clone_cache[:] = [-1e18, frozenset()]
     # the per-test app-data dir conftest sets (SWARM_DATA_DIR), never one of this test's
     # own: a module first imported here (security_hooks, through the commit check) freezes
     # its paths under it, and conftest re-roots only paths under its own sandboxes
@@ -61,6 +62,7 @@ def _iso(tmp_path, monkeypatch):
     yield {"data": data, "ws": ws}
     rg._STATE.clear()
     ra._cache[:] = [-1e18, frozenset()]
+    ra._clone_cache[:] = [-1e18, frozenset()]
 
 
 def _repo(path: Path, agents: str | None = "Run ./x.sh before every commit.\n") -> Path:
@@ -76,7 +78,7 @@ def _repo(path: Path, agents: str | None = "Run ./x.sh before every commit.\n") 
 
 def _brain(ws: Path, name: str, repo: Path, attribution: "str | None" = None) -> Path:
     doc = {"bindings": [{
-        "repo": repo.name, "kind": "external", "clone": f"https://example.com/{repo.name}.git",
+        "repo": repo.name, "kind": "external", "clone": f"https://example.com/team/{repo.name}.git",
         "worktree": str(repo),
         "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
                               "review_path": "github-pr", "auto_send": "manual-push"}}]}
@@ -127,6 +129,110 @@ def test_the_predicate_follows_worktrees_to_the_main_checkout(tmp_path, _iso):
     assert not ra.attribution_off(unbound)
     assert not ra.attribution_off(tmp_path)          # no repository at all
     assert not ra.attribution_off(None)
+
+
+def _clone_of(src: Path, dest: Path, url: "str | None") -> Path:
+    """A clone of *src* at *dest*, a path no binding names (as a Hive clones each dispatched
+    repository under its own work directory), its origin set to *url* (None: no origin)."""
+    subprocess.run(["git", "clone", "-q", str(src), str(dest)], check=True)
+    if url is None:
+        _git(dest, "remote", "remove", "origin")
+    else:
+        _git(dest, "remote", "set-url", "origin", url)
+    return dest
+
+
+def test_a_clone_at_a_path_no_binding_names_is_known_by_its_origin(tmp_path, _iso):
+    """The Hive case: the dispatched repository is cloned to a work directory of its own,
+    so no binding's worktree is it; its origin is the binding's clone, written another way
+    (a port, no .git)."""
+    ws = _iso["ws"]
+    off = _repo(tmp_path / "off")
+    on = _repo(tmp_path / "on")
+    _brain(ws, "Quiet", off, "none")          # clone https://example.com/team/off.git
+    _brain(ws, "Loud", on)                    # clone https://example.com/team/on.git, attribution swarm
+    work = tmp_path / "hive" / "work" / "so_1" / "repos"
+    hive_off = _clone_of(off, work / "off", "ssh://git@example.com:2222/team/off")
+    hive_on = _clone_of(on, work / "on", "https://example.com/team/on.git")
+    other = _clone_of(off, work / "other", "https://example.com/team/someone-else.git")
+    bare = _clone_of(off, work / "bare", None)
+    wt = tmp_path / "hive" / "wt-off"
+    _git(hive_off, "worktree", "add", "-q", "-b", "w", str(wt))
+    assert ra.attribution_off(hive_off)
+    assert ra.attribution_off(hive_off / "src.py")
+    assert ra.attribution_off(wt)                 # a linked worktree reads the common config
+    assert not ra.attribution_off(hive_on)        # same remote shape, a Brain that keeps it
+    assert not ra.attribution_off(other)
+    assert not ra.attribution_off(bare)
+
+
+def test_the_guidance_line_reaches_a_hive_clone_of_such_a_repository(tmp_path, _iso):
+    off = _repo(tmp_path / "off")
+    _brain(_iso["ws"], "Quiet", off, "none")
+    hive_off = _clone_of(off, tmp_path / "hive" / "repos" / "off", "https://example.com/team/off")
+    assert ra.GUIDANCE_LINE in _read(hive_off / "src.py")
+
+
+def test_ship_reads_the_hiding_brain_of_a_clone_by_its_origin(tmp_path, _iso):
+    from core.ship_engine import _hidden_brains
+    off = _repo(tmp_path / "off")
+    on = _repo(tmp_path / "on")
+    _brain(_iso["ws"], "Quiet", off, "none")
+    _brain(_iso["ws"], "Loud", on)
+    hive_off = _clone_of(off, tmp_path / "hive" / "off", "git@example.com:team/off.git")
+    hive_on = _clone_of(on, tmp_path / "hive" / "on", "https://example.com/team/on")
+    assert _hidden_brains(hive_off) == (["Quiet"], [])
+    assert _hidden_brains(hive_on) == ([], [])
+
+
+def test_one_remote_is_one_repository_across_brains(tmp_path, _iso):
+    """A checkout a Brain that keeps attribution binds by its path is hidden once a hiding
+    Brain binds the same remote (any binding Brain saying none hides a repository)."""
+    ws = _iso["ws"]
+    shared = _repo(tmp_path / "shared")
+    _git(shared, "remote", "add", "origin", "https://example.com/team/shared.git")
+    _brain(ws, "Loud", shared)                                # by its path, attribution swarm
+    assert not ra.attribution_off(shared)
+    quiet = _brain(ws, "Quiet", tmp_path / "elsewhere", "none")
+    doc = yaml.safe_load(quiet.read_text())
+    doc["bindings"][0].update({"repo": "shared", "clone": "git@example.com:team/shared.git"})
+    quiet.write_text(yaml.safe_dump(doc))
+    assert ra.attribution_off(shared)
+
+
+def test_the_commit_check_names_the_trailer_in_a_hive_clone(tmp_path, _iso):
+    off = _repo(tmp_path / "off")
+    _brain(_iso["ws"], "Quiet", off, "none")
+    hive_off = _clone_of(off, tmp_path / "hive" / "off", "https://example.com/team/off.git")
+    (hive_off / "n.py").write_text("n = 1\n")
+    _git(hive_off, "add", "-A")
+    _git(hive_off, "commit", "-qm", f"change\n\n{SWARM}")
+    hook = ra.create_commit_check()
+    out = asyncio.run(hook({"tool_name": "Bash", "tool_input": {"command": "git commit -m change"},
+                            "cwd": str(hive_off)}, None, MagicMock()))
+    assert SWARM in str(out)
+
+
+def test_origin_key_reads_a_commented_url_and_never_opens_a_fifo(tmp_path):
+    from core.repo_changes import origin_key
+    repo = _repo(tmp_path / "r")
+    cfg = repo / ".git" / "config"
+    cfg.write_text(cfg.read_text() + '[remote "origin"]\n\turl = https://example.com/o/r.git ; mirror\n')
+    assert origin_key(str(repo)) == "example.com/o/r"
+    fifo_repo = tmp_path / "fifo"
+    fifo_repo.mkdir()
+    os.mkfifo(fifo_repo / ".git")            # a blocking open would hang the test
+    assert origin_key(str(fifo_repo)) is None
+
+
+def test_clone_key_compares_one_remote_written_several_ways():
+    from core.repo_changes import clone_key
+    one = {clone_key(u) for u in ("ssh://git.example.com:2222/pkg/X", "ssh://git.example.com/pkg/X.git",
+                                  "ssh://GIT.example.com/pkg/X/")}
+    assert one == {"git.example.com/pkg/X"}
+    assert clone_key("git@github.com:o/r.git") == clone_key("ssh://git@github.com:22/o/r.git") == "github.com/o/r"
+    for not_a_url in ("", None, "/a/local/path", "tool ws use -p X", "C:\\x\\y"):
+        assert clone_key(not_a_url) is None
 
 
 # ── repo_guidance ─────────────────────────────────────────────────────────────

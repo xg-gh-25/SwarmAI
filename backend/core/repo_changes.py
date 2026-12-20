@@ -89,6 +89,107 @@ def harness_state() -> "tuple[dict[str, list[str]], list[str]]":
     return {root: sorted(brains) for root, brains in out.items()}, unresolved
 
 
+def hidden_clones() -> dict[str, list[str]]:
+    """{``clone_key`` of a binding's ``clone``: [Brain, ...]} of every binding (with a
+    checkout on disk or not) of the Brains whose ``bindings.yaml`` says ``attribution:
+    none``, sorted. It names a repository the way ``hidden_brains`` cannot: by its remote,
+    so a clone at a path no binding names (a Hive's per-dispatch clone, any other checkout)
+    is still known as one of theirs (``origin_key``). One remote is one repository: a
+    checkout another Brain binds by its path is hidden too when a hiding Brain binds its
+    remote, as any binding Brain saying ``attribution: none`` hides a repository. A
+    ``clone`` that is no accepted git URL has no key and is not in it."""
+    out: dict[str, list[str]] = {}
+    for project, doc in _docs():
+        if getattr(doc, "attribution", "swarm") != "none":
+            continue
+        for b in doc.bindings:
+            key = clone_key(getattr(b, "clone", None))
+            if key is None:
+                continue
+            brains = out.setdefault(key, [])
+            if project not in brains:
+                brains.append(project)
+    return {key: sorted(brains) for key, brains in out.items()}
+
+
+def clone_key(url: "str | None") -> "str | None":
+    """One repository's remote as ``<host>/<path>``, by the rule a Hive accepts a dispatched
+    repository's URL with (``task_repos._split``): the https, ``git@`` and ``ssh://`` forms
+    of one host and path are one repository, whatever the port, the ssh user, a trailing
+    ``.git`` or the case of the host. None for what that rule does not accept (a local path,
+    a ``file://`` URL, an internal binding's checkout command, an empty value): such a
+    binding is known by its checkout path only."""
+    from core.task_repos import TaskRepoError, _split
+    text = str(url or "").strip().rstrip("/")
+    if not text:
+        return None
+    try:
+        host, segs = _split(text)
+    except TaskRepoError:
+        return None
+    return "/".join([host, *segs])
+
+
+_REMOTE = re.compile(r'^\s*\[\s*remote\s+"origin"\s*\]\s*$', re.IGNORECASE)
+_SECTION = re.compile(r"^\s*\[")
+_URL_LINE = re.compile(r"^\s*url\s*=\s*(.+?)\s*$", re.IGNORECASE)
+
+
+def _first_line(path: str) -> "str | None":
+    """The first line of the regular file *path*, at most 4096 characters (a FIFO, a
+    directory or anything else is never opened: the guidance hook must not block)."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.readline(4096).strip()
+
+
+def origin_key(root: str) -> "str | None":
+    """``clone_key`` of the ``origin`` remote of the repository at *root* (a checkout or a
+    linked worktree, whose config is its common git directory's), read from the config
+    file itself: no git runs in a path a tool call names, and only regular files are
+    opened. None when *root* holds no git directory, has no origin, or its config cannot
+    be read. Read as git writes a clone's config (``url = <url>`` under ``[remote
+    "origin"]``, an unquoted ``#`` or ``;`` comment dropped); an ``[include]``, a
+    ``config.worktree`` or a ``url.<base>.insteadOf`` rewrite is not followed (fail open:
+    the repository is then known by its path only)."""
+    try:
+        dot = os.path.join(root, ".git")
+        if os.path.isdir(dot):
+            gitdir = dot
+        else:
+            line = _first_line(dot)
+            if not line or not line.startswith("gitdir:"):
+                return None
+            gitdir = os.path.join(root, line[len("gitdir:"):].strip())
+        common = gitdir
+        shared = _first_line(os.path.join(gitdir, "commondir"))
+        if shared:
+            common = os.path.join(gitdir, shared)
+        config = os.path.join(common, "config")
+        if not os.path.isfile(config):
+            return None
+        with open(config, encoding="utf-8", errors="replace") as fh:
+            inside = False
+            for raw in fh.read(1 << 20).splitlines():
+                if _REMOTE.match(raw):
+                    inside = True
+                elif _SECTION.match(raw):
+                    inside = False
+                elif inside:
+                    m = _URL_LINE.match(raw)
+                    if m:
+                        value = m.group(1).strip()
+                        if value.startswith('"'):
+                            value = value[1:].split('"', 1)[0]
+                        else:
+                            value = re.split(r"\s[#;]", value, 1)[0].strip()
+                        return clone_key(value)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 #: a top-level ``attribution:`` line of a bindings.yaml YAML itself cannot read
 _ATTRIBUTION_LINE = re.compile(r"^attribution[ \t]*:(.*)$", re.MULTILINE)
 

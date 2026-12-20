@@ -27,7 +27,8 @@ works in. This hook injects them — product-level, inject-only, never a deny:
   the lessons that did not fit the block are not marked as shown and come again on the
   next touch; a repo is one block per call;
 - also (design 2026-12-15-brain-attribution-off §3): for a repo whose Brain says
-  ``attribution: none`` (``repo_attribution.attribution_off``), one line saying its
+  ``attribution: none`` (``repo_attribution.attribution_off``: bound by its path, or a
+  clone whose origin is such a binding's clone, as on a Hive), one line saying its
   commits and review/PR descriptions carry no SwarmAI attribution, placed before the
   repo's own files and taken from the budget first, so it is never what is cut; shown
   once per session per repo like the rest;
@@ -463,7 +464,10 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
                 pending["@lessons"] = sha
                 extras.append(("@lessons", lambda b, got=got: _lessons_block(got[0], got[1], b)))
         notice = None
-        if seen.get("@attribution") != "off" and project:
+        # not only a bound repository: a clone no binding names (a Hive's per-dispatch clone)
+        # is attribution-off by its origin remote, and the line only ever restricts, so it is
+        # given there too; the binding's trust (bound vs unconfirmed) still follows the path
+        if seen.get("@attribution") != "off":
             from core.repo_attribution import GUIDANCE_LINE, attribution_off
             if attribution_off(root, max_age=_BOUND_TTL):
                 pending["@attribution"] = "off"

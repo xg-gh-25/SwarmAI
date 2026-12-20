@@ -1998,15 +1998,19 @@ _HUNK = re.compile(r"^(@{2,}) .*?\+(\d+)(?:,\d+)? \1")
 
 def _hidden_brains(repo: Path) -> "tuple[list[str], list[str]]":
     """(the Brains binding *repo*, its checkout or the main checkout it is a worktree of,
+    or its ``origin`` remote (``repo_changes.hidden_clones``; one remote is one repository),
     whose ``bindings.yaml`` says ``attribution: none``; the Brains whose bindings cannot be
     read and may say it, so whether they bind *repo* is unknown),
     ``repo_changes.harness_state``."""
-    from core.repo_changes import harness_state
+    from core.repo_changes import harness_state, hidden_clones, origin_key
     rows, unresolved = harness_state()
     got = rows.get(str(repo)) or []
     if not got and rows:
         from core.repo_guidance import _main_checkout
         got = rows.get(_main_checkout(str(repo)) or "") or []
+    if not got:
+        key = origin_key(str(repo))
+        got = hidden_clones().get(key, []) if key else []
     return list(got), list(unresolved)
 
 

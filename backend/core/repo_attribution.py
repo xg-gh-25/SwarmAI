@@ -11,7 +11,10 @@ pipeline run.
 holding *path* (its nearest ``.git``; a run or session worktree resolves to its main
 checkout, ``repo_guidance._main_checkout``) is bound by a Brain whose ``attribution`` is
 ``none`` (``repo_changes.attribution_off_roots``; any binding Brain saying it makes the
-repository attribution-off). Any error reads as False: attribution
+repository attribution-off), or its ``origin`` remote is the ``clone`` of a binding of
+such a Brain (``repo_changes.hidden_clones``, ``origin_key``; one remote is one
+repository): a Hive clones each dispatched repository to a path of its own, where only
+the remote says whose it is. Any error reads as False: attribution
 stays as it was (fail open, like every inject-only check).
 
 The CLI's own ``attribution`` setting (``prompt_builder.SWARM_ATTRIBUTION``) is built once
@@ -56,6 +59,8 @@ FRESH_S = 600
 _HOOK_TIMEOUT = 3.0
 _MAX_LINE = 120
 _cache: list = [-1e18, frozenset()]
+#: the same reuse for the remotes of the hiding Brains' bindings (``repo_changes.hidden_clones``)
+_clone_cache: list = [-1e18, frozenset()]
 
 GUIDANCE_LINE = (
     "[Attribution off] The person turned SwarmAI attribution off for this repository's "
@@ -82,22 +87,40 @@ def _off_roots(max_age: float) -> frozenset:
     return _cache[1]
 
 
+def _off_clones(max_age: float) -> frozenset:
+    now = time.monotonic()
+    if max_age <= 0 or now - _clone_cache[0] > max_age:
+        try:
+            from core.repo_changes import hidden_clones
+            keys = frozenset(hidden_clones())
+        except Exception:  # noqa: BLE001 — unreadable bindings: attribution as it was
+            logger.debug("repo_attribution: bindings unavailable", exc_info=True)
+            keys = frozenset()
+        _clone_cache[:] = [now, keys]
+    return _clone_cache[1]
+
+
 def attribution_off(path: "str | os.PathLike[str] | None", *, max_age: float = 0.0) -> bool:
     """True when the repository holding *path* (or, for a linked worktree, its main
-    checkout) is bound by a Brain whose ``bindings.yaml`` says ``attribution: none``.
+    checkout) is bound by a Brain whose ``bindings.yaml`` says ``attribution: none``, by
+    its checkout or by its ``origin`` remote (one remote is one repository).
     *max_age*: reuse a read of the bindings up to that many seconds old (0: read now).
     False for an unbound path, a path outside any repository, or on any error."""
     if not path:
         return False
     try:
-        roots = _off_roots(max_age)
-        if not roots:
-            return False
         from core.repo_guidance import _main_checkout, _repo_root
         root = _repo_root(str(path))
         if root is None:
             return False
-        return root in roots or _main_checkout(root) in roots
+        roots = _off_roots(max_age)
+        if root in roots or _main_checkout(root) in roots:
+            return True
+        keys = _off_clones(max_age)
+        if not keys:
+            return False
+        from core.repo_changes import origin_key
+        return origin_key(root) in keys
     except Exception:  # noqa: BLE001 — fail open
         logger.debug("repo_attribution: %s unresolved", path, exc_info=True)
         return False
