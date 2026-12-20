@@ -1218,7 +1218,8 @@ REPLAY_HOST_BIN="${REPLAY_HOST_BIN:-@BIN@}"
 # ⚠️ The prebaked AMI MUST pre-install: python3.12 + a fully-populated
 # /opt/swarmai/backend/.venv (all pyproject deps) + gcc/make/python3.12-devel + nodejs22
 # (with its nodejs22-npm: node-22, npm-22). ensure-node.sh only links the newest Node the
-# AMI has, so an AMI baked with nodejs20 still boots Hives on Node 20: rebake it.
+# AMI has, so an AMI baked with nodejs20 boots Hives on Node 20 until their first update
+# installs nodejs22 (provisioner._UPDATE_NODE22_SH): rebake it.
 # gcc/make are required NOT for first boot but because update() (provisioner.py)
 # re-installs the backend's locked set (install_backend) on tarball updates, and a
 # package without a wheel for this machine compiles its C extensions.

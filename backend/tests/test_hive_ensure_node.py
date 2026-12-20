@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -111,3 +112,150 @@ def test_every_hive_image_installs_node_22():
     for where, line in installs.items():
         words = line.replace("\\", " ").split()
         assert "nodejs22" in words and "nodejs20" not in words, (where, line)
+
+
+# ── The update installs Node 22 on a Hive made with an older one ──────────────────────
+
+#: what the real dnf leaves behind: node-22 and npm-22 in NODE22_DIR
+_DNF_INSTALLS = ('printf "#!/bin/sh\\necho v22.12.0\\n" > "$NODE22_DIR/node-22"; '
+                 'cp "$NODE22_DIR/node-22" "$NODE22_DIR/npm-22"; '
+                 'chmod +x "$NODE22_DIR/node-22" "$NODE22_DIR/npm-22"')
+
+
+def _node22_step(tmp_path: Path, dnf_body: str, have=(), deadline: int | None = None):
+    """Run the update's Node 22 step under the update script's own `set -euo pipefail` and
+    ERR trap, with a fake dnf (logs its arguments, then runs *dnf_body*) first on PATH and
+    NODE22_DIR in *tmp_path* holding the binaries named in *have* (node-22, npm-22)."""
+    from hive.provisioner import UPDATE_NODE22_DEADLINE_S, _UPDATE_NODE22_SH
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "dnf.log"
+    (bin_dir / "dnf").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{dnf_body}\n')
+    (bin_dir / "dnf").chmod(0o755)
+    node22_dir = tmp_path / "usr-bin"
+    node22_dir.mkdir()
+    for name in have:
+        _fake(node22_dir, name, "22.12.0")
+    step = _UPDATE_NODE22_SH
+    if deadline is not None:
+        step = step.replace(f"timeout {UPDATE_NODE22_DEADLINE_S} ", f"timeout {deadline} ")
+    script = ("set -euo pipefail\n"
+              "trap 'echo \"ERR TRAP: $BASH_COMMAND\"; exit 1' ERR\n"
+              + step + "\necho AFTER\n")
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+               NODE22_DIR=str(node22_dir))
+    r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    return r, (log.read_text() if log.exists() else "")
+
+
+def test_the_update_runs_the_node22_step_bounded_before_ensure_node():
+    from hive.provisioner import UPDATE_NODE22_DEADLINE_S, _UPDATE_NODE22_SH
+    from tests.test_tree_sitter_bundle_setup import _update_script
+
+    update = _update_script()
+    assert update.count(_UPDATE_NODE22_SH) == 1
+    at = update.index(_UPDATE_NODE22_SH)
+    # after the new package is synced in (the rollback is armed), before the step that links
+    # the newest Node as the default, and before the restart
+    assert update.index("UPDATE_ARMED=1\n") < update.index("/tmp/hive-new/ /opt/swarmai/") < at
+    assert at < update.index('bash "$ensure_node"') < update.index("systemctl restart swarmai-hive &&")
+    dnf = [ln.strip() for ln in update.splitlines() if "dnf install" in ln and not ln.lstrip().startswith("#")]
+    assert dnf == [f"timeout {UPDATE_NODE22_DEADLINE_S} dnf install -y nodejs22 nodejs22-npm 2>&1 "
+                   f"| tail -5 || node22_rc=$?"]
+    r = subprocess.run(["bash", "-n"], input=update, text=True, capture_output=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_a_missing_node22_is_installed(tmp_path):
+    r, calls = _node22_step(tmp_path, _DNF_INSTALLS)
+    assert r.returncode == 0, r.stderr
+    assert calls.split() == ["install", "-y", "nodejs22", "nodejs22-npm"]
+    assert "Node 22: installed" in r.stdout and r.stdout.rstrip().endswith("AFTER")
+
+
+def test_an_installed_node22_skips_dnf(tmp_path):
+    r, calls = _node22_step(tmp_path, "exit 0", have=("node-22", "npm-22"))
+    assert r.returncode == 0, r.stderr
+    assert calls == ""
+    assert "Node 22: already installed" in r.stdout and r.stdout.rstrip().endswith("AFTER")
+
+
+def test_node22_without_its_npm_is_installed_again(tmp_path):
+    # a dnf ended between nodejs22 and nodejs22-npm: ensure-node.sh would link node-22 with
+    # the old npm, so the step does not count it as installed
+    r, calls = _node22_step(tmp_path, f'cp "$NODE22_DIR/node-22" "$NODE22_DIR/npm-22"',
+                            have=("node-22",))
+    assert r.returncode == 0, r.stderr
+    assert calls.split() == ["install", "-y", "nodejs22", "nodejs22-npm"]
+    assert "Node 22: installed" in r.stdout
+
+
+def test_a_dnf_that_installs_nothing_warns(tmp_path):
+    from hive.provisioner import NODE22_WARN
+    r, _ = _node22_step(tmp_path, "exit 0", have=("node-22",))      # npm-22 still missing
+    assert r.returncode == 0, r.stderr
+    assert f"{NODE22_WARN} (dnf exited 0 but node-22 or npm-22 is missing)" in r.stdout
+    assert "Node 22: installed" not in r.stdout
+
+
+def test_a_failed_dnf_only_warns_and_the_update_goes_on(tmp_path):
+    from hive.provisioner import NODE22_WARN
+    r, calls = _node22_step(tmp_path, "echo 'No match for argument: nodejs22' >&2; exit 1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls
+    assert "ERR TRAP" not in r.stdout and f"{NODE22_WARN} (dnf exited 1)" in r.stdout
+    assert r.stdout.rstrip().endswith("AFTER")
+
+
+@pytest.mark.skipif(subprocess.run(["sh", "-c", "command -v timeout"], capture_output=True).returncode != 0,
+                    reason="no timeout(1) on this machine (the step runs on Amazon Linux)")
+def test_a_hanging_dnf_is_ended_at_the_deadline_and_only_warns(tmp_path):
+    from hive.provisioner import NODE22_WARN
+    started = time.monotonic()
+    r, calls = _node22_step(tmp_path, "sleep 30", deadline=1)
+    assert time.monotonic() - started < 20
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ERR TRAP" not in r.stdout and f"{NODE22_WARN} (dnf took over " in r.stdout
+    assert r.stdout.rstrip().endswith("AFTER")
+
+
+@pytest.mark.parametrize("output,on_card", [("Node 22: installed\n", False),
+                                            ("WARN: nodejs22 could not be installed (dnf exited 1); ...\n", True)])
+@pytest.mark.parametrize("other_build", [False, True])
+def test_a_failed_node22_step_is_said_on_the_hives_card(output, on_card, other_build):
+    """The update succeeds either way; only the card says Node 22 is missing (nothing else
+    reads a successful update's output for it), next to a build note when there is one."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from hive.provisioner import HiveProvisioner
+
+    p = HiveProvisioner(Path("/tmp/test.db"))
+    ssm = MagicMock()
+    ssm.send_command.return_value = {"Command": {"CommandId": "c-1"}}
+    ssm.get_command_invocation.return_value = {"Status": "Success", "StandardOutputContent": output}
+    session = MagicMock()
+    session.client.return_value = ssm
+
+    async def fake_to_thread(fn, *args, **kwargs):
+        return fn() if getattr(fn, "__name__", "") == "_run_command" else None
+
+    instance = {"id": "inst-1", "name": "test-hive", "account_ref": "acc-1", "region": "us-east-1",
+                "ec2_instance_id": "i-abc123", "s3_bucket": "swarmai-hive-test"}
+    with patch.object(p, "_get_instance", new_callable=AsyncMock, return_value=instance), \
+         patch.object(p, "_get_account", new_callable=AsyncMock, return_value={}), \
+         patch.object(p, "_update_instance", new_callable=AsyncMock) as upd, \
+         patch.object(p, "_sync_release_to_s3", new_callable=AsyncMock, return_value="hive-build"), \
+         patch("core.build_identity.reported_id", return_value="host-build" if other_build else None), \
+         patch("hive.host_artifacts.package_reason", return_value="no package of it was found"), \
+         patch.object(p, "_wait_healthy_via_ssm", new_callable=AsyncMock, return_value=True), \
+         patch.object(p, "_get_session", return_value=session), \
+         patch("hive.provisioner.asyncio.to_thread", side_effect=fake_to_thread):
+        asyncio.run(p.update("inst-1", "9.9.9", claimed=True))
+    final = upd.call_args.kwargs
+    assert final["status"] == "running" and final["version"] == "9.9.9"
+    msg = final["error_message"] or ""
+    assert ("Node 22 could not be installed" in msg) is on_card, msg
+    assert ("not this Host's build host-build" in msg) is other_build, msg
+    if not (on_card or other_build):
+        assert final["error_message"] is None

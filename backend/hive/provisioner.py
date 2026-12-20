@@ -467,10 +467,11 @@ VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9]+)*")
 # How long update() waits for its SSM update script: every bounded step in that script
 # (the tree-sitter grammar step's deadline, user_data.TREE_SITTER_SETUP_DEADLINE_S, and the
 # Feature Map replay host step's, user_data.REPLAY_HOST_DEADLINE_S: the first update installs
-# Chromium's packages) must fit well inside it, or a slow step reports a failed update while
-# the script still runs. The restart's hang guard (UPDATE_START_WAIT_S) is one of those bounded
-# steps.
-UPDATE_WAIT_POLLS = 150
+# Chromium's packages; and the Node 22 step's, UPDATE_NODE22_DEADLINE_S) must fit well inside
+# it, or a slow step reports a failed update while the script still runs. The restart's hang
+# guard (UPDATE_START_WAIT_S) is one of those bounded steps. 220 x 5 s = 1100 s: twice the
+# three install steps (1080 s), and more than all four bounded steps together (780 s).
+UPDATE_WAIT_POLLS = 220
 UPDATE_WAIT_INTERVAL_S = 5
 # The update script's restart is blocking: `systemctl restart` returns once the old process
 # stopped and the new one passed the unit's ExecStartPost /health check, so the result is the
@@ -479,6 +480,36 @@ UPDATE_WAIT_INTERVAL_S = 5
 # the unit sets none, plus TimeoutStartSec=120 in hive/swarmai-hive.service), with a margin.
 # A bound below them rolls back a start the unit would have accepted.
 UPDATE_START_WAIT_S = 240
+
+# Node 22 on a Hive whose first boot installed an older Node: the first boot is the only
+# place dnf runs, so a running Hive stayed on the Node it was made with (Node 20 is past its
+# end of life). Installs nodejs22 with its npm (node-22, npm-22, npx-22) unless both node-22
+# and npm-22 are there (a dnf ended between the two packages left node-22 alone, and
+# ensure-node.sh links npm only from npm-22), bounded, and only warns: the backend needs no
+# Node, so a slow or failed dnf never fails the update; update() puts the warning on the
+# Hive's card (NODE22_WARN). The ensure-node step right after it makes the newest Node the
+# default. The deadline is soft by a package: rpm finishes the package it is writing before
+# it acts on timeout's SIGTERM (no -k: a SIGKILL there leaves a half-written package); the
+# update wait's doubling covers that. NODE22_DIR overrides where it looks (tests).
+UPDATE_NODE22_DEADLINE_S = 180
+NODE22_WARN = "WARN: nodejs22 could not be installed"
+_UPDATE_NODE22_SH = r"""# Node 22 (skipped when installed; bounded, warn-only)
+NODE22_DIR="${NODE22_DIR:-/usr/bin}"
+if [ -x "$NODE22_DIR/node-22" ] && [ -x "$NODE22_DIR/npm-22" ]; then
+  echo "Node 22: already installed ($NODE22_DIR/node-22)"
+else
+  node22_rc=0
+  timeout @DEADLINE@ dnf install -y nodejs22 nodejs22-npm 2>&1 | tail -5 || node22_rc=$?
+  if [ "$node22_rc" = 0 ] && [ -x "$NODE22_DIR/node-22" ] && [ -x "$NODE22_DIR/npm-22" ]; then
+    echo "Node 22: installed"
+  elif [ "$node22_rc" = 0 ]; then
+    echo "@WARN@ (dnf exited 0 but node-22 or npm-22 is missing); the Hive keeps its older Node until a later update installs it"
+  elif [ "$node22_rc" = 124 ]; then
+    echo "@WARN@ (dnf took over @DEADLINE@s); the Hive keeps its older Node until a later update installs it"
+  else
+    echo "@WARN@ (dnf exited $node22_rc); the Hive keeps its older Node until a later update installs it"
+  fi
+fi""".replace("@DEADLINE@", str(UPDATE_NODE22_DEADLINE_S)).replace("@WARN@", NODE22_WARN)
 
 
 # The rollback of a failed update (provisioner.update renders it before the rsync into
@@ -2200,6 +2231,8 @@ cd /opt/swarmai/backend
 REPLAY_HOST_TARBALL=/tmp/hive-update.tar.gz
 {REPLAY_HOST_SH}
 
+{_UPDATE_NODE22_SH}
+
 # The newest installed Node as the default node / npm / npx (design
 # 2026-10-31-swarm-out-single-loop-fixes §2.7). The backend needs no Node, so a Hive whose
 # Node is older than the frontend needs still updates; the reason is in this output. Root
@@ -2376,8 +2409,19 @@ echo "=== Update to v{version} verified ==="
                                            f"person failed ({reason}); the next update tries "
                                            f"it again.")
                     note = origin_note or access_note
-                    await self._update_instance(instance_id, version=version, status="running",
-                                                error_message=note or build_note)
+                    # the update's Node 22 step only warns (_UPDATE_NODE22_SH): said on the
+                    # card, which nothing else reads that output for. SSM returns only the
+                    # first 24,000 characters of it, so a far longer output loses the warning
+                    # (the steps before it print little).
+                    node_note = None
+                    if NODE22_WARN in (output or ""):
+                        node_note = (f"Updated to v{version}, but Node 22 could not be installed "
+                                     f"on it (the update's output says why); it keeps its older Node "
+                                     f"until a later update installs it.")
+                        logger.warning("Hive %s: %s", instance["name"], node_note)
+                    await self._update_instance(
+                        instance_id, version=version, status="running",
+                        error_message=note or " ".join(n for n in (build_note, node_note) if n) or None)
                     _update_succeeded = True
                     logger.info("Hive %s updated to v%s (health verified)", instance["name"], version)
                     if note:

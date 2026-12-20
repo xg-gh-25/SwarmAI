@@ -21,7 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from hive.provisioner import UPDATE_START_WAIT_S, UPDATE_WAIT_INTERVAL_S, UPDATE_WAIT_POLLS
+from hive.provisioner import (UPDATE_NODE22_DEADLINE_S, UPDATE_START_WAIT_S, UPDATE_WAIT_INTERVAL_S,
+                              UPDATE_WAIT_POLLS)
 from hive.user_data import (REPLAY_HOST_BIN, REPLAY_HOST_DEADLINE_S, REPLAY_HOST_DNF_DEADLINE_S,
                             REPLAY_HOST_SH, TREE_SITTER_GRAMMARS_SH, TREE_SITTER_SETUP_DEADLINE_S,
                             render_user_data)
@@ -155,9 +156,12 @@ def test_the_deadlines_fit_inside_the_update_wait():
     assert REPLAY_HOST_DNF_DEADLINE_S < REPLAY_HOST_DEADLINE_S
     assert f"REPLAY_HOST_DNF_DEADLINE_S={REPLAY_HOST_DNF_DEADLINE_S} " in REPLAY_HOST_SH
     wait = UPDATE_WAIT_POLLS * UPDATE_WAIT_INTERVAL_S
-    assert 2 * (TREE_SITTER_SETUP_DEADLINE_S + REPLAY_HOST_DEADLINE_S) <= wait
+    # every bounded install step of the update script (grammars, replay host, Node 22), twice
+    # over: the rest of the script (download, rsync, pip) has no deadline of its own
+    steps = TREE_SITTER_SETUP_DEADLINE_S + REPLAY_HOST_DEADLINE_S + UPDATE_NODE22_DEADLINE_S
+    assert 2 * steps <= wait
     # the restart's hang guard is a bounded step of the same script
-    assert TREE_SITTER_SETUP_DEADLINE_S + REPLAY_HOST_DEADLINE_S + UPDATE_START_WAIT_S < wait
+    assert steps + UPDATE_START_WAIT_S < wait
 
 
 def test_the_package_set_is_the_measured_one():
