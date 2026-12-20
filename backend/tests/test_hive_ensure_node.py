@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -133,6 +134,12 @@ def _node22_step(tmp_path: Path, dnf_body: str, have=(), deadline: int | None = 
     log = tmp_path / "dnf.log"
     (bin_dir / "dnf").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{dnf_body}\n')
     (bin_dir / "dnf").chmod(0o755)
+    if shutil.which("timeout") is None:
+        # macOS has no timeout(1); the step runs on Amazon Linux, which does. A pass-through
+        # stands in so the step's other branches run here too (the deadline itself is tested
+        # by the hanging-dnf test, skipped where timeout(1) is missing).
+        (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        (bin_dir / "timeout").chmod(0o755)
     node22_dir = tmp_path / "usr-bin"
     node22_dir.mkdir()
     for name in have:
