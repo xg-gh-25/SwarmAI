@@ -932,6 +932,9 @@ def test_a_checkout_key_naming_a_program_destination_or_transport_is_named(tmp_p
     ("push.default", "current"), ("push.autoSetupRemote", "true"), ("commit.gpgsign", "true"),
     ("user.signingkey", "ABC123"), ("http.postBuffer", "524288000"), ("core.editor", "vim"),
     ("core.fsmonitor", "true"),
+    # a workspace tool that adds backup and share remotes to every checkout it makes
+    ("remote.backup.push", "+refs/heads/*:refs/heads/*"),
+    ("remote.share.push", "+refs/heads/*:refs/heads/*"),
 ])
 def test_what_clone_lfs_and_a_hook_manager_write_is_kept(tmp_path, monkeypatch, key, value):
     url = str(tmp_path / "origin.git")

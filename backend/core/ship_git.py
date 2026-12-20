@@ -868,6 +868,8 @@ def checkout_config(real: Path) -> "Optional[list[tuple[str, str, Optional[str]]
 #: deliver and readback commands, which run git in the checkout, would be sent elsewhere or
 #: run something. Every other key is the checkout's own business and is kept: what clone,
 #: worktree, LFS and maintenance write, and what tools add (gh's ``remote.<r>.gh-resolved``,
+#: a workspace tool's extra remotes with a push refspec (``remote.backup.push``): a refspec applies only
+#: to a push to its own remote, and the commands push to origin alone, ``command_env``),
 #: VS Code's ``branch.<b>.vscode-merge-base``, a fork's ``remote.upstream.*``,
 #: ``branch.<b>.pushRemote``, ``push.*`` but ``push.pushOption`` and a ``push.default`` of
 #: ``_WIDE_DEFAULTS``, ``commit.gpgSign``, ``user.signingKey``, ``http.postBuffer``, an
@@ -890,7 +892,7 @@ _CHECKOUT_REFUSED = re.compile(
     r"|trailer\.[^\n]+\.(cmd|command)"                            # git interpret-trailers
     r"|http\.(?:[^\n]+\.)?(proxy[a-z]*|sslverify|sslcainfo|sslcapath|curloptresolve"
     r"|cookiefile|savecookies)"
-    r"|remote\.[^\n]+\.push|push\.pushoption"     # refspecs, server options
+    r"|remote\.origin\.push|push\.pushoption"   # origin's refspecs, server options
     r"|protocol\.[^\n]+"                                         # transports allowed
     r"|lfs\.(url|pushurl|customtransfer\.[^\n]+|standalonetransferagent|extension\.[^\n]+)"
     r"|include\.path|includeif\.[^\n]+\.path")                   # config kept in another file
