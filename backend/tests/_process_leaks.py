@@ -267,7 +267,9 @@ def _read_marker(proc: psutil.Process) -> tuple[bool, str | None]:
         return False, None
     try:
         env = proc.environ()
-    except (psutil.Error, OSError):
+    except (psutil.Error, OSError, SystemError):
+        # SystemError: on macOS psutil's proc_environ can fail with an exception set but not
+        # raised as one (seen for a process that ended or is denied mid-read): unreadable.
         return False, None
     # macOS gives no error for a platform binary's environment (/bin/sh, /bin/sleep): it
     # returns an empty one. A running process always has some environment, so an empty one
