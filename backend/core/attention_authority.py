@@ -2110,6 +2110,9 @@ def _collect_ssh_machines() -> list[AttentionItem]:
             got = ssh.blocked_for(r["id"], now)
             if got is not None and got[1] >= ssh.BLOCKED_AFTER_S:
                 reason = got[0]
+                # a lapsed sign-in blocks no task there: a private one is placed elsewhere
+                # before anything is sent (core/carriers/ssh open_run), a general one runs
+                tier = TIER_REVIEW if reason == ssh.SIGNIN_EXPIRED else tier
                 login = (reason == ssh.UNREACHABLE and ssh.no_answer(r["id"]) == ssh.TUNNEL_DOWN
                          and bool(_LOGIN_REFUSED.search(ssh_tunnel.last_error(r["id"]) or "")) and host_cert_ended())
                 items.append(item(

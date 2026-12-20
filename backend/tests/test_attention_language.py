@@ -166,6 +166,8 @@ ZH = {
     "ssh_blocked_hint": [_ssh("box0", "cert_title", w("cert_detail", fix=w("on_machine_hint", hint="mwinit -o"))),
                          _ssh("box1", "unreadable_title",
                               w("unreadable_detail", fix=w("on_machine_hint", hint="mwinit -o")))],
+    "ssh_signin": [_ssh("box0", "signin_title", w("signin_detail", fix=w("signin_fix")))],
+    "ssh_signin_hint": [_ssh("box0", "signin_title", w("signin_detail", fix=w("signin_fix_hint", hint="mwinit -s")))],
     "ssh_host_cert": [_ssh("box0", "host_cert_title",
                            w("host_cert_detail", name="box0", fix=w("host_fix_hint", hint="mwinit -s")))],
     "ssh_host_cert_no_hint": [_ssh("box0", "host_cert_title", w("host_cert_detail", name="box0", fix=w("host_fix")))],

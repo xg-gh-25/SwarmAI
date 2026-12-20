@@ -355,9 +355,10 @@ export interface SshMachine {
   /** why the machine itself takes no task (backend core/carriers/ssh.shown_reason): from the
    *  Host's last look at it over SSH, its disk nearly full or its Hive container restarting in a
    *  loop; from its Hive, its certificate files there but none usable, or its process table
-   *  heading for PID exhaustion (backend core/hive_pids); null when nothing is wrong or it was
-   *  not looked at yet */
-  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | null;
+   *  heading for PID exhaustion (backend core/hive_pids); from that look's sign-in check, the
+   *  sign-in its private tasks need lapsed there (`signin_expired`: it still takes general tasks);
+   *  null when nothing is wrong or it was not looked at yet */
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | 'signin_expired' | null;
   /** the blocked reason in the backend's words, with the numbers (its PIDs, its disk) */
   blocked_detail?: string;
   /** its Hive's process table now (backend core/hive_pids.summary); null when not known */

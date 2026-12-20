@@ -38,6 +38,10 @@ function placeOf(h: SwarmOutFleetHive, t: (k: string, o?: Record<string, unknown
   // SSH machine whose disk is nearly full, whose Hive restarts in a loop or whose certificate
   // cannot be read, takes no task: the panel's settings say what to do
   if (h.status === 'running' && h.blocked === 'pid_exhaustion') return { tone: 'error', tip: t('swarmOut.pids.degraded') };
+  // its sign-in for private work lapsed: it still takes general tasks, so attention, not error
+  if (h.carrier === 'ssh' && h.status === 'running' && h.blocked === 'signin_expired') {
+    return { tone: 'attention', tip: t('swarmOut.ssh.signinExpired') };
+  }
   if (h.carrier === 'ssh' && h.status === 'running' && h.blocked) {
     return { tone: 'error', tip: t(h.blocked === 'disk_full' ? 'swarmOut.ssh.diskFull'
       : h.blocked === 'cert_unreadable' ? 'swarmOut.ssh.certUnreadable' : 'swarmOut.ssh.crashLoop') };

@@ -669,10 +669,11 @@ export interface SwarmOutFleetHive extends SwarmOutHive {
    *  has none */
   cert_valid_until?: number | null;
   /** an SSH machine's own reason it takes no task (backend core/carriers/ssh.shown_reason):
-   *  its disk nearly full, its Hive restarting in a loop, or its certificate files there but
-   *  none usable; for any running Hive, its process table heading for PID exhaustion
+   *  its disk nearly full, its Hive restarting in a loop, its certificate files there but
+   *  none usable, or the sign-in its private tasks need lapsed there (`signin_expired`: general
+   *  tasks still go to it); for any running Hive, its process table heading for PID exhaustion
    *  (backend core/hive_pids); null otherwise */
-  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | null;
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | 'signin_expired' | null;
   /** its process table now; null when not running or not reported (an older Hive) */
   pids?: HivePids | null;
 }

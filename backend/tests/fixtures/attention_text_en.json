@@ -615,6 +615,24 @@
    "title": "Renew this computer's SSH certificate to reach box0"
   }
  ],
+ "ssh_signin": [
+  {
+   "detail": "The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine. It takes them again once the check passes.",
+   "id": "ssh_machine:m0",
+   "message": "Open Swarm Out → Settings: sign in again on box0.\n\nWhat to do: The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine. It takes them again once the check passes.\n\nReferences: SSH machine box0",
+   "summary": "SSH machine box0",
+   "title": "Sign in again on box0"
+  }
+ ],
+ "ssh_signin_hint": [
+  {
+   "detail": "The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine (when that sign-in comes from this computer's, renew this one first: run mwinit -s here). It takes them again once the check passes.",
+   "id": "ssh_machine:m0",
+   "message": "Open Swarm Out → Settings: sign in again on box0.\n\nWhat to do: The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine (when that sign-in comes from this computer's, renew this one first: run mwinit -s here). It takes them again once the check passes.\n\nReferences: SSH machine box0",
+   "summary": "SSH machine box0",
+   "title": "Sign in again on box0"
+  }
+ ],
  "template_drift": [
   {
    "detail": "SELF.md was copied from a product template that has changed since. Nothing is changed without your yes.",

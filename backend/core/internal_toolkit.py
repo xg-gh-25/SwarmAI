@@ -59,11 +59,23 @@ computer's sign-in, so a machine whose certificate ended is renewed unattended
     [ssh_machine]
     cert_mint = "example-cli renew --quiet"   # run on the machine, unattended
     forward_agent = "/tmp/example-agent.sock"  # this computer's agent, forwarded for that call
+    session_check = "example-cli status -q"   # optional: run on the machine, exit 0 = signed in
     hosts = ["*.dev.example.test"]             # the machines it applies to
 
+``session_check`` says whether the sign-in a private task needs on the machine (the one its
+internal tools read, beside its SSH certificate) is still valid there: the machine's health
+look runs it over SSH (``hive.ssh_provisioner.machine_health``, no agent forwarded), and a
+machine where it exits non-zero takes no task that needs the private network or names it
+(``signin_expired``, core/carriers/ssh). The check must not prompt and must exit 1-254 when
+the sign-in has lapsed: exit 255 (ssh's own failure code) and a check still running after
+``SIGNIN_CHECK_TIMEOUT_S`` say nothing, so a lapse reported that way blocks nothing. Either
+command may be declared alone; the table is
+read whole by both readers, so a value one of them cannot use makes both refuse it.
+
 Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``CertMint``,
-``toolkit_dir()``, ``installed()``, ``profiles_dir()``, ``skills_dir()``, ``gates_dir()``,
-``manifest()``, ``cert_mint()``, ``gate_source(name)``, ``is_internal_skill(name)``.
+``SessionCheck``, ``toolkit_dir()``, ``installed()``, ``profiles_dir()``, ``skills_dir()``,
+``gates_dir()``, ``manifest()``, ``cert_mint()``, ``session_check()``, ``gate_source(name)``,
+``is_internal_skill(name)``.
 """
 from __future__ import annotations
 
@@ -113,6 +125,21 @@ class CertMint:
 
     command: str
     forward_agent: str
+    hosts: tuple[str, ...]
+
+    def covers(self, host: str) -> bool:
+        h = str(host or "").lower()
+        return any(fnmatch.fnmatchcase(h, p.lower()) for p in self.hosts)
+
+
+@dataclass(frozen=True)
+class SessionCheck:
+    """How the sign-in a private task needs is checked on an SSH machine (``[ssh_machine]``
+    ``session_check``): *command* runs on the machine, with no agent forwarded, on the
+    machines whose SSH host matches one of *hosts* (matched as ``CertMint.covers``); exit 0
+    means that sign-in is valid there, any other exit that it is not."""
+
+    command: str
     hosts: tuple[str, ...]
 
     def covers(self, host: str) -> bool:
@@ -222,28 +249,53 @@ def manifest() -> Optional[Manifest]:
                     gates=_names(table, "gates", _GATE_NAME, "gate"))
 
 
-def cert_mint() -> Optional[CertMint]:
-    """The toolkit's ``[ssh_machine]`` certificate renewal; None with no toolkit or no such
-    table. Raises ``ToolkitError`` when the manifest or the table cannot be used."""
+def _ssh_machine() -> Optional[dict]:
+    """The toolkit's ``[ssh_machine]`` table, every value checked; None with no toolkit or no
+    such table. Raises ``ToolkitError`` when the manifest or the table cannot be used: an
+    unknown key, a command that is not plain, a relative socket, no host, or neither command
+    declared."""
     data = _manifest_data()
     if data is None or "ssh_machine" not in data:
         return None
     table = data["ssh_machine"]
     if not isinstance(table, dict):
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] must be a table")
-    unknown = sorted(set(table) - {"cert_mint", "forward_agent", "hosts"})
+    unknown = sorted(set(table) - {"cert_mint", "forward_agent", "session_check", "hosts"})
     if unknown:
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] has unknown keys {unknown}")
-    command, sock, hosts = table.get("cert_mint"), table.get("forward_agent", ""), table.get("hosts")
-    if not isinstance(command, str) or not _MINT_COMMAND.fullmatch(command):
-        raise ToolkitError(f"{MANIFEST}: [ssh_machine] cert_mint must be a plain command "
-                           "(letters, digits, spaces and . _ / = : , -)")
+    if "cert_mint" not in table and "session_check" not in table:
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] declares neither cert_mint nor session_check")
+    for key in ("cert_mint", "session_check"):
+        command = table.get(key)
+        if key in table and (not isinstance(command, str) or not _MINT_COMMAND.fullmatch(command)):
+            raise ToolkitError(f"{MANIFEST}: [ssh_machine] {key} must be a plain command "
+                               "(letters, digits, spaces and . _ / = : , -)")
+    sock, hosts = table.get("forward_agent", ""), table.get("hosts")
     if not isinstance(sock, str) or (sock and not _SOCKET_PATH.fullmatch(sock)):
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] forward_agent must be an absolute path")
     if (not isinstance(hosts, list) or not hosts
             or not all(isinstance(h, str) and _HOST_PATTERN.fullmatch(h) for h in hosts)):
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] hosts must be a list of host patterns")
-    return CertMint(command=command, forward_agent=sock, hosts=tuple(dict.fromkeys(hosts)))
+    return {**table, "forward_agent": sock, "hosts": tuple(dict.fromkeys(hosts))}
+
+
+def cert_mint() -> Optional[CertMint]:
+    """The toolkit's ``[ssh_machine]`` certificate renewal; None with no toolkit, no such
+    table, or a table that declares only ``session_check``. Raises ``ToolkitError`` when the
+    manifest or the table cannot be used."""
+    table = _ssh_machine()
+    if table is None or "cert_mint" not in table:
+        return None
+    return CertMint(command=table["cert_mint"], forward_agent=table["forward_agent"], hosts=table["hosts"])
+
+
+def session_check() -> Optional[SessionCheck]:
+    """The toolkit's ``[ssh_machine]`` sign-in check (``SessionCheck``); None with no toolkit,
+    no such table or no ``session_check`` in it. Raises ``ToolkitError`` as ``cert_mint``."""
+    table = _ssh_machine()
+    if table is None or "session_check" not in table:
+        return None
+    return SessionCheck(command=table["session_check"], hosts=table["hosts"])
 
 
 def gate_source(name: str) -> Optional[Path]:

@@ -330,6 +330,16 @@ def ssh_blocked_hint(mp, tmp):
     return _ssh(mp, [ssh.CERT_EXPIRED, ssh.CERT_UNREADABLE], hint="mwinit -o")
 
 
+def ssh_signin(mp, tmp):
+    from core.carriers import ssh
+    return _ssh(mp, [ssh.SIGNIN_EXPIRED], waiting=1)
+
+
+def ssh_signin_hint(mp, tmp):
+    from core.carriers import ssh
+    return _ssh(mp, [ssh.SIGNIN_EXPIRED], login_hint="mwinit -s")
+
+
 def ssh_host_cert(mp, tmp):
     from core.carriers import ssh
     return _ssh(mp, [ssh.UNREACHABLE], host_cert_ended=True, login_hint="mwinit -s")

@@ -10,7 +10,7 @@
  * with nothing wrong still green, and is its place in the header red with the same word?
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 
 const mocks = { list: vi.fn(), update: vi.fn() };
 vi.mock('../../../services/hive', async (orig) => ({
@@ -96,5 +96,34 @@ describe('an SSH machine that cannot keep a task', () => {
     expect(pills.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
     expect(pills[1].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.diskFull'));
     expect(pills[2].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.crashLoop'));
+  });
+});
+
+describe('an SSH machine whose sign-in for private work lapsed', () => {
+  // its sign-in check failed (backend core/carriers/ssh signin_reason): it keeps only private and
+  // named tasks away, so it is attention, not error, and the note says general tasks still go there
+  it('says so on its row and in the header, as attention', async () => {
+    mocks.list.mockResolvedValue([{ ...base, id: 'm4', name: 'signin-box', status: 'running', reachable: true,
+      blocked: 'signin_expired' }]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(1));
+    expect(row('signin-box').dataset.tone).toBe('attention');
+    expect(row('signin-box').textContent).toContain(i18n.t('swarmOut.ssh.signinExpired'));
+    fireEvent.click(within(row('signin-box')).getByRole('button', { name: 'signin-box' }));
+    const note = within(row('signin-box')).getByTestId('so-ssh-blocked').textContent ?? '';
+    expect(note).toContain('other tasks still go there');
+    expect(note).toContain('Sign in again on the machine');
+    const t = (k: string) => i18n.t(k);
+    const m = (x: Partial<SshMachine>) => ({ ...MACHINES[0], ...x }) as unknown as SshMachine;
+    // a machine that does not answer says so first: the sign-in is not what keeps it away then
+    expect(sshTone(m({ blocked: 'signin_expired', reachable: false }), Date.now(), t).word)
+      .toBe(i18n.t('swarmOut.fleet.unreachable'));
+    cleanup();
+    render(<FleetPills fleet={{ running: 1, hives: [{ name: 'signin-box', status: 'running', region: 'us-east-1',
+      version: '2.7.0', instance_type: null, reachable: true, streaming: 0, saturated: false, memory_percent: 10,
+      carrier: 'ssh', cert_valid_until: null, blocked: 'signin_expired' }] }} failed={false} hidden />);
+    const [pill] = await screen.findAllByTestId('so-fleet-pill');
+    expect(pill.dataset.tone).toBe('attention');
+    expect(pill.getAttribute('title')).toBe(i18n.t('swarmOut.ssh.signinExpired'));
   });
 });

@@ -228,6 +228,10 @@ export const certEndsSoon = (m: SshMachine, now: number) =>
   m.status === 'running' && typeof m.cert_valid_until === 'number'
   && m.cert_valid_until * 1000 > now && m.cert_valid_until * 1000 - now < CERT_WARN_S * 1000;
 
+/** The colour of an SSH machine's blocked note: a lapsed sign-in keeps only private and named
+ *  tasks away, so it is attention; every other reason keeps every task away. */
+const blockedTone = (m: SshMachine) => (m.blocked === 'signin_expired' ? TONE_VAR.attention : TONE_VAR.error);
+
 /** An SSH machine's tone and state word (design 2026-11-24-swarm-out-ssh-machine §8). */
 
 export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<string, unknown>) => string): { tone: Tone; word: string } {
@@ -240,6 +244,8 @@ export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<st
   if (m.blocked === 'pid_exhaustion') return { tone: 'error', word: t('swarmOut.pids.degraded') };
   if (typeof m.cert_valid_until === 'number' && m.cert_valid_until * 1000 <= now) return { tone: 'error', word: t('swarmOut.ssh.certExpired') };
   if (m.blocked === 'cert_unreadable') return { tone: 'error', word: t('swarmOut.ssh.certUnreadable') };
+  // the sign-in its private tasks need lapsed there: general tasks still go to it
+  if (m.blocked === 'signin_expired' && m.reachable !== false) return { tone: 'attention', word: t('swarmOut.ssh.signinExpired') };
   // this computer cannot log in: its own certificate ended (only said while the machine does
   // not answer: a computer may hold an unrelated old certificate)
   if (hostCertEnded(m, now)) return { tone: 'error', word: t('swarmOut.ssh.hostCertExpired') };
@@ -505,12 +511,14 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                     data-testid="so-ssh-error">{m.error_message}</div>
                 )}
                 {m.status === 'running' && m.blocked && m.blocked !== 'pid_exhaustion' && (
-                  <div className="px-2.5 py-2 rounded-md break-words" style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 7%, transparent)` }}
+                  // a lapsed sign-in still lets general tasks in: attention, not error
+                  <div className="px-2.5 py-2 rounded-md break-words" style={{ color: blockedTone(m), background: `color-mix(in srgb, ${blockedTone(m)} 7%, transparent)` }}
                     data-testid="so-ssh-blocked">
                     {m.blocked === 'disk_full'
                       ? t('swarmOut.ssh.diskFullDetail', { free: m.free_gb ?? 0 })
                       : m.blocked === 'cert_unreadable' ? t('swarmOut.ssh.certUnreadableDetail')
-                        : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
+                        : m.blocked === 'signin_expired' ? t('swarmOut.ssh.signinExpiredDetail')
+                          : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
                   </div>
                 )}
                 {m.status === 'running' && m.reachable === false && m.tunnel_error && (

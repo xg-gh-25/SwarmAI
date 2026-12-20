@@ -29,7 +29,11 @@ sync. What differs, and lives here:
   machine itself rather than its Hive's answer, and win over ``unreachable`` because they say
   why it does not answer: ``disk_full`` (its home's or docker's disk has less than
   ``ssh_provisioner.MIN_FREE_GB`` free) and ``crash_loop`` (the Hive's container died
-  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``). ``pid_exhaustion`` comes from
+  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``). ``signin_expired``: the sign-in
+  check the internal toolkit declares for the machine (``core.internal_toolkit.session_check``)
+  exited non-zero at its last health look, so the sign-in its private work needs has lapsed
+  there; it keeps away only a task that needs a private network or names the machine (never a
+  general task), and it is the person's to renew (``signin_reason``). ``pid_exhaustion`` comes from
   the process table its Hive reports with each probe (core/hive_pids: zombies that keep growing,
   or PIDs running out within hours at the measured rate); core/hive_idle restarts its container
   in place once it holds no task, a bounded number of times. ``cert_unreadable``: the
@@ -50,7 +54,8 @@ sync. What differs, and lives here:
   machine is a Needs You item (core/attention_authority) with ``attention_words``.
 - **Its health look** (``look_soon``): whenever its admission probe runs with the tunnel up,
   the machine is also looked at over SSH (``ssh_provisioner.machine_health``: its disks' free
-  space, the container's state) in the background, never holding the probe: every
+  space, the container's state, and the sign-in check the internal toolkit declares for it) in
+  the background, never holding the probe: every
   HEALTH_FRESH_S while its Hive answers and the last look found nothing, every HEALTH_RETRY_S
   otherwise. A look older than HEALTH_MAX_AGE_S blocks nothing. Placement reads the last look
   (``health_reason``) and ``open_run`` refuses the machine on it (waiting for a look in flight),
@@ -91,6 +96,8 @@ logger = logging.getLogger(__name__)
 #: an SSH offer's blocked reasons beyond the EC2 ones (core/carriers/ec2)
 UNREACHABLE, OUT_OF_DATE, SATURATED = "unreachable", "out_of_date", "saturated"
 CERT_EXPIRED, NOT_GENERAL = "cert_expired", "not_general"
+#: the sign-in a private task needs has lapsed on the machine (its health look's sign-in check)
+SIGNIN_EXPIRED = "signin_expired"
 #: the machine's certificate files are there, but none can be used (core/hive_ssh_mode)
 CERT_UNREADABLE = "cert_unreadable"
 #: ... and the two the machine's own health look finds (``health_reason``)
@@ -202,20 +209,31 @@ def _bot_fields(cfg: dict[str, Any], probe: Optional[dict[str, Any]]) -> dict[st
 
 
 def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
-            now: Optional[float] = None, health: Optional[str] = None) -> Optional[str]:
+            now: Optional[float] = None, health: Optional[str] = None,
+            signin: Optional[str] = None) -> Optional[str]:
     """Why the machine cannot take this task now, or None (design §4.2). *health*: the reason
     its last health look found (``health_reason``), before ``unreachable``: it says why the
     Hive does not answer, and a nearly full disk blocks a Hive that still answers. No
-    certificate reported does not block: not every machine uses SSH certificates."""
+    certificate reported does not block: not every machine uses SSH certificates. *signin*:
+    ``signin_reason``, which blocks only a task that needs a private network or names the
+    machine."""
     now = _now() if now is None else now
     if not needs.private and needs.named is None and not cfg["general_tasks"]:
         return NOT_GENERAL
     why = fault(probe, now, health)
     if why is not None:
         return why
+    if signin == SIGNIN_EXPIRED and _signs_in(needs):
+        return SIGNIN_EXPIRED
     if (probe or {}).get("saturated"):
         return SATURATED
     return None
+
+
+def _signs_in(needs: Optional[Needs]) -> bool:
+    """Whether a task with *needs* is one a lapsed sign-in keeps away (``signin_expired``): it
+    needs a private network, or names the machine."""
+    return needs is not None and (bool(needs.private) or needs.named is not None)
 
 
 def fault(probe: Optional[dict[str, Any]], now: float, health: Optional[str] = None) -> Optional[str]:
@@ -237,8 +255,9 @@ def fault(probe: Optional[dict[str, Any]], now: float, health: Optional[str] = N
 
 
 async def private_reach() -> bool:
-    """Whether a running SSH machine that is not blocked now (``machine_reason``) says it
-    reaches a private network (``/spec`` tells the agent so: a task with private needs is
+    """Whether a running SSH machine that is not blocked now (``machine_reason``, which
+    includes a lapsed sign-in: such a machine takes no private task) says it reaches a private
+    network (``/spec`` tells the agent so: a task with private needs is
     placed there, design §4.4). Never raises."""
     try:
         rows = await _rows()
@@ -399,7 +418,8 @@ class SshLocation:
                        needs: Optional[Needs] = None) -> RunHandle:
         """Make the machine ready for a run: its tunnel (at most READY_TIMEOUT_S), its health
         (``health_reason``, after the look in flight: a nearly full disk or a Hive in a restart
-        loop), then its ``admission-state`` as an EC2 Hive's is read
+        loop; for a task that needs a private network or names the machine, also a lapsed
+        sign-in: ``signin_reason``), then its ``admission-state`` as an EC2 Hive's is read
         (``swarm_out._require_work_orders``), then its certificate. Each of these failing is LocationUnavailable, before anything is
         written to the machine. A machine another Swarm Run holds the task's Brain on is
         refused (SwarmOutError)."""
@@ -418,6 +438,9 @@ class SshLocation:
         why = health_reason(rec["id"])
         if why is not None:
             raise swarm_out.HiveUnavailable(f"SSH machine {self.name}: {health_words(rec['id'])}; nothing was sent", why)
+        if _signs_in(needs) and signin_reason(rec["id"]) == SIGNIN_EXPIRED:
+            raise swarm_out.HiveUnavailable(
+                f"SSH machine {self.name}: {_w('en', 'health_signin')}; nothing was sent", SIGNIN_EXPIRED)
         body = await swarm_out._within(deadline, f"checking SSH machine {self.name}", 2 * swarm_out.PROBE_TIMEOUT_S,
                                        lambda: swarm_out._require_work_orders(rec, needs))
         until = body.get("ssh_cert_valid_until")
@@ -520,7 +543,8 @@ class SshCarrier:
                              streaming=probe["streaming"] if probe else 0,
                              memory_percent=probe["memory_percent"] if probe else None,
                              reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
-                             blocked=blocked(probe, cfg, needs, health=health_reason(loc.id)),
+                             blocked=blocked(probe, cfg, needs, health=health_reason(loc.id),
+                                             signin=signin_reason(loc.id)),
                              capacity=capacity.of_ssh(r.get("instance_type")),
                              **_bot_fields(cfg, probe)))
         return out
@@ -678,8 +702,9 @@ def no_answer(location_id: str) -> Optional[str]:
 
 def machine_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
     """What is wrong with the machine now (``fault``: its health reason, else what its last
-    probe found), or None when nothing is or it is not known: never probed, its last probe
-    older than HEALTH_MAX_AGE_S or caught its tunnel being built for the first time."""
+    probe found, else ``signin_reason``, which keeps only private and named tasks away), or
+    None when nothing is or it is not known: never probed, its last probe older than
+    HEALTH_MAX_AGE_S or caught its tunnel being built for the first time."""
     return _reason(location_id, now)[1]
 
 
@@ -693,12 +718,12 @@ def _reason(location_id: str, now: Optional[float] = None) -> tuple[bool, Option
     last = _LAST.get(lid)
     if last is None or now - last[0] > HEALTH_MAX_AGE_S or (last[1] is None and last[2]):
         return False, None
-    return True, fault(last[1], now)
+    return True, fault(last[1], now) or signin_reason(lid, now)
 
 
 #: the reasons a machine's row names itself (``shown_reason``): what the machine lacks beside
 #: an answer (the panel says ``unreachable`` and ``cert_expired`` from the probe's fields)
-SHOWN = (DISK_FULL, CRASH_LOOP, PID_EXHAUSTION, CERT_UNREADABLE)
+SHOWN = (DISK_FULL, CRASH_LOOP, PID_EXHAUSTION, CERT_UNREADABLE, SIGNIN_EXPIRED)
 
 
 def shown_reason(location_id: str) -> Optional[str]:
@@ -738,7 +763,10 @@ def observe(location_id: str, now: Optional[float] = None) -> None:
         _BLOCKED.pop(lid, None)
         return
     e = _BLOCKED.get(lid)
-    if e is None or now < e["last"]:               # new, or the clock moved back
+    # new, the clock moved back, or the reason moved to or from a lapsed sign-in: that one lets
+    # general tasks in and can last for days, so its time says nothing of a machine that takes
+    # no task at all, nor the other way round
+    if e is None or now < e["last"] or (e["reason"] != why and SIGNIN_EXPIRED in (e["reason"], why)):
         _BLOCKED[lid] = {"reason": why, "since": now, "last": now, "counted": 0.0, "paused": False}
         return
     gap = now - e["last"]
@@ -960,6 +988,36 @@ def _look_reason(location_id: str, now: Optional[float] = None) -> Optional[str]
     return None
 
 
+def signin_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
+    """``signin_expired`` when the toolkit's sign-in check, at its last answer younger than
+    HEALTH_MAX_AGE_S (``signin_at``, kept across looks whose check could not answer:
+    ``_keep_signin``), exited non-zero (``signin_ok`` False); None otherwise (no look, an old
+    answer, no check declared, or one that passed). Only a task that needs a private network or names the machine is kept away by it
+    (``blocked``, ``open_run``)."""
+    got = _HEALTH.get(str(location_id))
+    now = _now() if now is None else now
+    if got is None or got[1].get("signin_ok") is not False:
+        return None
+    at = got[1].get("signin_at")
+    at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else got[0]
+    return SIGNIN_EXPIRED if now - at <= HEALTH_MAX_AGE_S else None
+
+
+def _keep_signin(old: Optional[tuple[float, dict[str, Any]]], got: dict[str, Any], now: float,
+                 checked: bool = True) -> None:
+    """Carry the last sign-in answer of the look *old* (when, what it found) into *got* when *got*
+    has none of its own: a check that could not answer this time says nothing, so the earlier
+    answer stands, aged by its own time (``signin_at``, else that look's), never by the new
+    look's. *checked* False: the new look ran no check (the toolkit no longer declares one for
+    the machine), so nothing is carried."""
+    if not checked or old is None or "signin_ok" in got or not isinstance(old[1].get("signin_ok"), bool):
+        return
+    at = old[1].get("signin_at")
+    at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else old[0]
+    if now - at <= HEALTH_MAX_AGE_S:
+        got["signin_ok"], got["signin_at"] = old[1]["signin_ok"], at
+
+
 #: the words of a machine's health and of its Needs You item (``health_words``,
 #: ``usage_words``, ``attention_words``), in English and Chinese (core/ui_language: same
 #: keys, same placeholders). English unless a caller asks for another language: the Needs
@@ -975,6 +1033,9 @@ _WORDS_EN = {
                        "(its Hive's log says why)"),
     "health_crash": ("its Hive keeps restarting ({n} restarts); its log is on the machine: docker "
                      "logs swarmai-hive; updating it puts a new container in place"),
+    "health_signin": ("the sign-in its private tasks need has lapsed on the machine (its sign-in "
+                      "check fails), so it takes no task that needs the private network or names it; "
+                      "other tasks still go there"),
     "usage": ("of the {used} GB in use, the Hive takes {hive} GB (its folder ~/.swarmai-hive, "
               "its images, its container and its work folders), docker's build cache {cache} GB, "
               "and other files {other} GB (the machine's own: SwarmAI never removes them)"),
@@ -1024,6 +1085,14 @@ _WORDS_EN = {
     "unreadable_detail": ("A certificate file in ~/.ssh on the machine is empty or damaged (a "
                           "renewal on a full disk leaves it so) and no valid one is left, so it "
                           "takes no task: {fix}."),
+    "signin_title": "Sign in again on {name}",
+    "signin_detail": ("The sign-in its private tasks need has lapsed on the machine (its sign-in "
+                      "check fails), so it takes no task that needs the private network or names "
+                      "it; other tasks still go there: {fix}. It takes them again once the check "
+                      "passes."),
+    "signin_fix": "sign in again on the machine",
+    "signin_fix_hint": ("sign in again on the machine (when that sign-in comes from this computer's, "
+                        "renew this one first: run {hint} here)"),
     "old_title": "{name}'s Hive is too old to take tasks",
     "old_detail": "It does not offer what a task needs: update it in Swarm Out settings.",
     "other_title": "{name} takes no task",
@@ -1036,6 +1105,7 @@ _WORDS_ZH = {
     "reclaimed": "{words}；SwarmAI 上一次清理那里（Hive 的临时文件和构建工具的缓存），释放了 {gb} GB",
     "reclaim_failed": "{words}；SwarmAI 上一次清理那里构建工具的缓存失败了（原因在它的 Hive 日志里）",
     "health_crash": "它的 Hive 一直在重启（{n} 次重启）；日志在机器上：docker logs swarmai-hive；更新它会换上一个新容器",
+    "health_signin": "机器上私有任务需要的登录已经失效（它的登录检查不通过），所以它不接需要内网或点名它的任务；其他任务照常发过去",
     "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive、镜像、容器和工作目录），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
     "usage_scratch": "{words}；Hive 这部分里有 {scratch} GB 是任务留在自己目录之外的临时文件（在它容器的 /tmp 里和工作目录旁边），Hive 一没有任务，SwarmAI 就会清掉",
     "on_machine_hint": "在机器上运行 {hint}",
@@ -1066,6 +1136,10 @@ _WORDS_ZH = {
     "cert_detail": "它在机器上的 SSH 证书已过期，所以不接任务：{fix}。",
     "unreadable_title": "{name} 的 SSH 证书读不出来",
     "unreadable_detail": "机器上 ~/.ssh 里的一个证书文件是空的或坏了（在满了的磁盘上续期会这样），也没有剩下有效的，所以它不接任务：{fix}。",
+    "signin_title": "在 {name} 上重新登录",
+    "signin_detail": "机器上私有任务需要的登录已经失效（它的登录检查不通过），所以它不接需要内网或点名它的任务；其他任务照常发过去：{fix}。检查一通过，它就会重新接这些任务。",
+    "signin_fix": "在机器上重新登录",
+    "signin_fix_hint": "在机器上重新登录（如果那个登录来自这台电脑的登录，先在这里运行 {hint} 续期这台电脑的）",
     "old_title": "{name} 的 Hive 太旧，接不了任务",
     "old_detail": "它提供不了任务需要的东西：在 Swarm Out 设置里更新它。",
     "other_title": "{name} 不接任务",
@@ -1079,8 +1153,9 @@ def _w(lang: str, key: str, /, **fmt: object) -> str:
 
 
 def health_words(location_id: str, lang: str = "en") -> str:
-    """The machine's health reason in words, with what to do; '' when it has none. *lang*:
-    ``"zh"`` for Chinese, else English."""
+    """The machine's health reason in words, with what to do, else its lapsed sign-in in words
+    when that is the machine's reason (``machine_reason``); '' when it has neither. *lang*: ``"zh"`` for Chinese, else
+    English."""
     from hive import ssh_provisioner
     why = health_reason(location_id)
     h = (_HEALTH.get(str(location_id)) or (0.0, {}))[1]
@@ -1097,6 +1172,8 @@ def health_words(location_id: str, lang: str = "en") -> str:
         return _w(lang, "health_crash", n=_restarts(h))
     if why == PID_EXHAUSTION:
         return hive_pids.words(str(location_id), lang)
+    if why is None and machine_reason(location_id) == SIGNIN_EXPIRED:
+        return _w(lang, "health_signin")
     return ""
 
 
@@ -1120,7 +1197,8 @@ def usage_words(h: dict[str, Any], lang: str = "en") -> str:
 def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> None:
     """Keep free space SwarmAI measured on the machine itself (an update's or a restart's
     check, hive/ssh_provisioner) as its last health look: a disk under MIN_FREE_GB is then
-    ``disk_full`` at once. Nothing else of the last look is kept but what took the disk."""
+    ``disk_full`` at once. Nothing else of the last look is kept but what took the disk and
+    what its sign-in check found."""
     def num(v: Any) -> Optional[int]:
         return int(v) if isinstance(v, str) and v.isdigit() else (v if isinstance(v, int) and not isinstance(v, bool) else None)
     lid = str(location_id)
@@ -1129,7 +1207,11 @@ def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> Non
                            "restarting": False, "restarts": None, "uptime_s": None, "deaths": None}
     if isinstance(old.get("usage"), dict):
         got["usage"] = old["usage"]
-    _HEALTH[lid] = (_now(), got)
+    # what the last look's sign-in check found, with its own time: a restart's measurement
+    # says nothing of it
+    now = _now()
+    _keep_signin(_HEALTH.get(lid), got, now)
+    _HEALTH[lid] = (now, got)
 
 
 def cert_fix(cfg: dict[str, Any], lang: str = "en") -> str:
@@ -1147,6 +1229,16 @@ def cert_fix(cfg: dict[str, Any], lang: str = "en") -> str:
     host = _w(lang, "host_fix_hint", hint=login) if login else _w(lang, "host_fix")
     m = int((sp.MINT_EVERY_S + hive_idle.CHECK_EVERY_S) // 60)
     return _w(lang, "mint_fix", host=host, m=m, machine=machine)
+
+
+def signin_fix(cfg: dict[str, Any], lang: str = "en") -> str:
+    """What renews the sign-in the toolkit's check tests on the machine, in words (no final
+    stop): signing in again on the machine, where the check runs; when the person set the
+    command that renews this computer's own sign-in (``login_renew_hint``), it is named too,
+    for a sign-in there that comes from this computer's. Fixed words and the person's own
+    settings only: the product never names the sign-in."""
+    login = str(cfg.get("login_renew_hint") or "").strip()
+    return _w(lang, "signin_fix_hint", hint=login) if login else _w(lang, "signin_fix")
 
 
 def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any],
@@ -1189,6 +1281,8 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
         return _w(lang, "cert_title", name=name), _w(lang, "cert_detail", fix=cert_fix(cfg, lang))
     if reason == CERT_UNREADABLE:
         return _w(lang, "unreadable_title", name=name), _w(lang, "unreadable_detail", fix=on_machine)
+    if reason == SIGNIN_EXPIRED:
+        return _w(lang, "signin_title", name=name), _w(lang, "signin_detail", fix=signin_fix(cfg, lang))
     if reason == OUT_OF_DATE:
         return _w(lang, "old_title", name=name), _w(lang, "old_detail")
     return _w(lang, "other_title", name=name), _w(lang, "other_detail", reason=reason)
@@ -1203,13 +1297,16 @@ def _restarts(h: dict[str, Any]) -> int:
 
 def look_soon(location_id: str, name: str, host: str, answered: bool) -> None:
     """Look at the machine's health in the background (at most one look at a time), unless
-    its last look is younger than HEALTH_FRESH_S (its Hive *answered* and nothing was wrong)
-    or HEALTH_RETRY_S. A look that fails keeps the last one, which ages out."""
+    its last look is younger than HEALTH_FRESH_S (its Hive *answered* and nothing was wrong,
+    its sign-in included) or HEALTH_RETRY_S. A look that fails keeps the last one, which ages out."""
     lid = str(location_id)
     last = _HEALTH.get(lid)
     # the look's own findings decide (a process table heading for exhaustion is read with
     # every probe, not by this look)
-    every = HEALTH_FRESH_S if answered and _look_reason(lid) is None else HEALTH_RETRY_S
+    # (a lapsed sign-in too: the machine takes private tasks again within HEALTH_RETRY_S of
+    # the person renewing it)
+    every = HEALTH_FRESH_S if answered and _look_reason(lid) is None and signin_reason(lid) is None \
+        else HEALTH_RETRY_S
     if last is not None and _now() - last[0] < every:
         return
     running = _LOOKING.get(lid)
@@ -1227,12 +1324,21 @@ def look_soon(location_id: str, name: str, host: str, answered: bool) -> None:
             return
         if _FORGOTTEN.get(lid, 0) != gen:      # forgotten while it ran: it saw the machine before
             return
-        _HEALTH[lid] = (_now(), got)
+        now = _now()
+        lapsed_before = signin_reason(lid, now) is not None
+        if "signin_ok" in got:                 # the check answered now
+            got["signin_at"] = now
+        _keep_signin(_HEALTH.get(lid), got, now, checked=got.get("signin_checked") is True)
+        _HEALTH[lid] = (now, got)
         why = health_reason(lid)
         if why == DISK_FULL:
             reclaim_soon(lid, name)
         if why is not None:
             logger.warning("carriers.ssh: SSH machine %s takes no task: %s", name, health_words(lid))
+        elif signin_reason(lid, now) is not None:
+            # said once when it begins: a lapsed sign-in can last for days, looked at every minute
+            (logger.debug if lapsed_before else logger.warning)(
+                "carriers.ssh: SSH machine %s takes no private or named task: its sign-in check failed", name)
     _LOOKING[lid] = asyncio.get_running_loop().create_task(go(), name=f"ssh-health-{lid}")
 
 

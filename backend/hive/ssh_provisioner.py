@@ -80,8 +80,12 @@ its container's writable layer and its hive-work and run worktree roots, and of 
 tasks left outside their orders (the container's /tmp, the roots' stray entries), which the Hive
 clears once it holds no order (core/hive_workspace ``clear_scratch``).
 core/carriers/ssh turns it into the blocked reasons ``disk_full`` (``low_disk``: under
-MIN_FREE_GB) and ``crash_loop`` (``restart_loop``: LOOP_RESTARTS deaths in LOOP_WINDOW_S). A
-successful install or update, and a removal, drop the machine's last look.
+MIN_FREE_GB) and ``crash_loop`` (``restart_loop``: LOOP_RESTARTS deaths in LOOP_WINDOW_S). When
+the internal toolkit declares a sign-in check for the machine (``core.internal_toolkit
+.session_check``, ``check_declared``), the look runs it too (``signin_valid``): a check that
+exits non-zero is ``signin_expired`` there, which keeps only tasks that need the private
+network or name the machine away. A successful install or update, and a removal, drop the
+machine's last look.
 
 Security: every value that reaches the machine's shell is checked against a strict pattern and
 quoted (``shlex.quote``); the scripts themselves are fixed text. This computer's ssh agent is
@@ -952,9 +956,77 @@ def short_of_room(facts: dict[str, str]) -> Optional[int]:
 
 
 async def machine_health(host: str) -> dict[str, Any]:
-    """One HEALTH_SH look at the machine (``parse_health``); SshInstallError when ssh fails."""
-    return parse_health(await _run(host, _bash(HEALTH_SH, str(LOOP_WINDOW_S), str(MIN_FREE_GB)),
-                                   timeout=LOOK_TIMEOUT_S, step="health", tries=1))
+    """One HEALTH_SH look at the machine (``parse_health``); SshInstallError when ssh fails.
+    When the internal toolkit declares a sign-in check for *host* (``check_declared``), it runs
+    beside the script, over its own connection, and the look says ``signin_checked`` and
+    ``signin_ok`` (True: exit 0,
+    False: any other exit of the check itself); a check that could not run or did not end
+    within SIGNIN_CHECK_TIMEOUT_S leaves ``signin_ok`` out: it adds nothing, and the carrier
+    keeps the last answer (core/carriers/ssh ``_keep_signin``)."""
+    check = check_declared(host)
+    look = _run(host, _bash(HEALTH_SH, str(LOOP_WINDOW_S), str(MIN_FREE_GB)),
+                timeout=LOOK_TIMEOUT_S, step="health", tries=1)
+    # its own connection beside the script's, not after it: one after the other would hold a
+    # look (and open_run, which waits for one in flight) past LOOK_TIMEOUT_S
+    if check is None:
+        return parse_health(await look)
+    text, ok = await asyncio.gather(look, signin_valid(host, check.command), return_exceptions=True)
+    if isinstance(text, BaseException):
+        raise text
+    got = parse_health(text)
+    got["signin_checked"] = True           # a check ran, whether or not it answered
+    if isinstance(ok, bool):
+        got["signin_ok"] = ok
+    return got
+
+
+#: hang guard of one sign-in check (``signin_valid``): below LOOK_TIMEOUT_S, so the look it runs
+#: beside is not held longer than it already is
+SIGNIN_CHECK_TIMEOUT_S = 20
+#: the toolkit errors already logged by ``check_declared`` (each said once)
+_CHECK_ERRORS: set[str] = set()
+
+
+def check_declared(host: str) -> Optional[Any]:
+    """The toolkit's sign-in check (``core.internal_toolkit.SessionCheck``) when it applies to
+    *host*, else None (no toolkit, no ``session_check``, another host, or a manifest that
+    cannot be used, which is logged once). Never raises."""
+    from core import internal_toolkit
+    try:
+        decl = internal_toolkit.session_check()
+    except internal_toolkit.ToolkitError as e:
+        if str(e) not in _CHECK_ERRORS:
+            _CHECK_ERRORS.add(str(e))
+            logger.warning("ssh_provisioner: the toolkit's sign-in check cannot be used (%s)", e)
+        return None
+    except Exception as e:  # noqa: BLE001 — the config or the toolkit directory unreadable: no check
+        logger.info("ssh_provisioner: the toolkit's sign-in check not read (%s)", type(e).__name__)
+        return None
+    return decl if decl is not None and decl.covers(host) else None
+
+
+async def signin_valid(host: str, command: str, timeout: float = SIGNIN_CHECK_TIMEOUT_S) -> Optional[bool]:
+    """Run the toolkit's sign-in check *command* on the machine (no agent forwarded, one
+    attempt): True when it exited 0, False when the check itself exited with another code,
+    None when that is not known (ssh could not connect or failed, the check did not begin,
+    exit 255, which is also ssh's own failure, or it ran past *timeout* and was ended). What it
+    prints is never kept or logged: a sign-in tool may print a link or a token. Never raises
+    but for cancellation."""
+    try:
+        returncode, out, _err = await process_group.run_async(
+            *_ssh_cmd(host, f"printf '{BEGUN}\\n'; {command}"), timeout=timeout, grace=0,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+    except asyncio.TimeoutError:
+        logger.info("ssh_provisioner: the sign-in check on %s did not end within %ss", host, timeout)
+        return None
+    except (OSError, SshInstallError) as e:
+        logger.info("ssh_provisioner: the sign-in check on %s could not run (%s)", host, type(e).__name__)
+        return None
+    if (BEGUN.encode() + b"\n") not in (out or b"") or returncode == 255:
+        logger.info("ssh_provisioner: the sign-in check on %s did not run (exit %s)", host, returncode)
+        return None
+    return returncode == 0
 
 
 def _forget_health(machine_id: str) -> None:
