@@ -283,18 +283,21 @@ async def test_a_failed_save_with_nothing_foreign_is_allowed_and_said(repo, rout
 
 
 @pytest.mark.asyncio
-async def test_a_repo_without_a_commit_is_judged_by_the_old_rule(tmp_path, router):
+async def test_a_repo_without_a_commit_is_saved_like_any_other(tmp_path, router):
+    """No commit yet is a state the save keeps (its base is the empty tree), so the
+    discard is saved first and allowed, as in a repository with commits, a sibling's
+    file included: the save holds it, so nothing of anyone's is lost."""
     me = router(ME)
     r = tmp_path / "fresh"
     subprocess.run(["git", "init", "-q", str(r)], check=True)
     (r / "work.txt").write_text("unsaved\n")
+    router(SIB)["_files_written"].add(str((r / "work.txt").resolve()))
+    sc._dirty_cache.clear()
     result = await _run(me, "git clean -fd", r)
     assert not _asked(result)
-    assert "no commit" in _note(result)
-    sib = router(SIB)
-    sib["_files_written"].add(str((r / "work.txt").resolve()))
-    sc._dirty_cache.clear()
-    assert _asked(await _run(me, "git clean -fd", r))
+    assert "SwarmAI saved" in _note(result) and "core.preserve restore" in _note(result)
+    ref = _g(r, "for-each-ref", "--format=%(objectname)", "refs/swarm-preserved/").split()[0]
+    assert _g(r, "show", f"{ref}^3:work.txt") == "unsaved\n"
 
 
 # ── the save never runs ahead of another rule ────────────────────────────────

@@ -9,10 +9,14 @@ store's limits. Invariants:
     untracked files) at refs/swarm-preserved/<id> without touching the index, the
     working tree or the shared stash list; a restore brings back every file after
     reset --hard + clean -fd and refuses to overwrite a file changed since, unless
-    --force (which saves the current state first); an empty index (a
-    `clone --no-checkout`, `rm -r --cached .`) is saved too, never a failure;
+    --force (which saves the current state first);
+  - the git save is read-only on the repository in every state a discard can meet
+    (a missing or empty index, no commit yet, a merge conflict, a linked worktree, a
+    detached HEAD, the untracked cache on): it adds objects and its own ref and changes
+    no other byte under the repository, and a discard after it is undone by a restore;
   - a stash save keeps every entry's commit; a restore stores the dropped ones back;
-  - limits, a repository without a commit and a merge conflict raise PreserveError;
+  - only what cannot be kept raises PreserveError: not a repository, the untracked
+    limit, submodule.recurse;
   - prune removes old entries and their git refs.
 """
 from __future__ import annotations
@@ -294,12 +298,160 @@ def test_git_save_of_an_emptied_index_keeps_the_files(tmp_path, repo):
     assert _g(repo, "show", f"{e.detail['commit']}^3:sub/a.txt") == "a\n"
 
 
+def _tree_bytes(root, skip=()) -> dict:
+    """Every file under *root* as {relative path: bytes}; a symlink as its target."""
+    out = {}
+    for d, dirs, files in os.walk(root):
+        for name in files:
+            full = os.path.join(d, name)
+            rel = os.path.relpath(full, root)
+            if any(part in rel for part in skip):
+                continue
+            out[rel] = (os.readlink(full).encode() if os.path.islink(full)
+                        else open(full, "rb").read())
+    return out
+
+
+def _work_files(target) -> dict:
+    """The work tree a discard changes: every file but git's own."""
+    return {k: v for k, v in _tree_bytes(target).items()
+            if k != ".git" and not k.startswith(".git" + os.sep)}
+
+
+# What a save may add under a repository: objects, its own ref (and that ref's log).
+_SAVE_ADDS = (os.sep + "objects" + os.sep, "refs" + os.sep + "swarm-preserved")
+
+
+def _conflict(repo):
+    _g(repo, "checkout", "-qb", "other")
+    (repo / "t.txt").write_text("other\n")
+    _g(repo, "commit", "-qam", "o")
+    _g(repo, "checkout", "-q", "main")
+    (repo / "t.txt").write_text("main\n")
+    _g(repo, "commit", "-qam", "m")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "other"], capture_output=True)
+    (repo / "u.txt").write_text("untracked during the merge\n")
+
+
+def _state(name, tmp_path, repo):
+    """Build one repository state; return (the directory the save is asked for, the
+    discard that a save must make undoable)."""
+    def reset_clean(d):
+        _g(d, "reset", "-q", "--hard")
+        _g(d, "clean", "-qfd")
+    if name == "dirty":
+        _dirty(repo)
+        return repo, reset_clean
+    if name == "no-checkout clone":
+        clone = tmp_path / "clone"
+        subprocess.run(["git", "clone", "-q", "--no-checkout", str(repo), str(clone)],
+                       check=True)
+        assert not (clone / ".git" / "index").exists()
+        return clone, reset_clean
+    if name == "emptied index":
+        _g(repo, "rm", "-q", "-r", "--cached", ".")
+        (repo / "t.txt").write_text("edited after rm --cached\n")
+        return repo, reset_clean
+    if name == "no commit yet":
+        fresh = tmp_path / "fresh"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(fresh)], check=True)
+        (fresh / "a.txt").write_text("staged in a repository with no commit\n")
+        _g(fresh, "add", "a.txt")
+        (fresh / "b.txt").write_text("untracked\n")
+
+        def wipe(d):
+            _g(d, "rm", "-q", "-r", "-f", "--cached", ".")
+            _g(d, "clean", "-qfd")
+        return fresh, wipe
+    if name == "merge conflict":
+        _conflict(repo)
+        return repo, reset_clean
+    if name == "linked worktree":
+        wt = tmp_path / "wt"
+        _g(repo, "worktree", "add", "-q", "-b", "wt", str(wt))
+        _dirty(wt)
+        return wt, reset_clean
+    if name == "detached HEAD":
+        _g(repo, "checkout", "-q", "--detach")
+        _dirty(repo)
+        return repo, reset_clean
+    if name == "split index":
+        _g(repo, "config", "core.splitIndex", "true")
+        _g(repo, "config", "splitIndex.maxPercentChange", "0")   # every write rewrites it
+        _g(repo, "update-index", "--split-index")
+        _dirty(repo)
+        _g(repo, "status", "--porcelain")
+        return repo, reset_clean
+    if name == "untracked cache":
+        _g(repo, "config", "core.untrackedCache", "true")
+        _g(repo, "update-index", "--untracked-cache")
+        _dirty(repo)
+        _g(repo, "status", "--porcelain")             # fills the cache in the index
+        return repo, reset_clean
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize("name", ["dirty", "no-checkout clone", "emptied index",
+                                  "no commit yet", "merge conflict", "linked worktree",
+                                  "detached HEAD", "split index", "untracked cache"])
+def test_git_save_is_read_only_and_undoes_a_discard_in_every_state(name, tmp_path, repo):
+    target, discard = _state(name, tmp_path, repo)
+    # what the index part must hold: every staged entry, and our side of a conflict
+    indexed = {line.split("\t", 1)[1] for line in _g(target, "ls-files", "-s").splitlines()
+               if line.split()[2] in ("0", "2")}
+    before_repo = _tree_bytes(tmp_path, skip=_SAVE_ADDS + ("store" + os.sep,))
+    before_work = _work_files(target)
+    e = preserve.preserve_git_worktree(str(target), why=name)
+    assert e is not None, "this state holds work a discard would lose"
+    # not one byte changed under the repository but the objects and the save's own ref
+    assert _tree_bytes(tmp_path, skip=_SAVE_ADDS + ("store" + os.sep,)) == before_repo
+    assert _g(target, "rev-parse", e.refs[0]).strip() == e.detail["commit"]
+    assert e.detail.get("conflicted", False) == (name == "merge conflict")
+    assert set(_g(target, "ls-tree", "-r", "--name-only",
+                  e.detail["commit"] + "^2").split()) == indexed
+    discard(target)
+    assert _work_files(target) != before_work
+    preserve.restore(e.id)
+    assert _work_files(target) == before_work
+
+
+def test_git_save_of_a_merge_keeps_a_staged_resolution_even_when_the_files_match_head(repo):
+    """Mid-merge, a resolution staged and then reverted in the work tree, and a conflicted
+    file whose work tree equals HEAD: nothing in the work tree differs from HEAD, yet the
+    discard throws away the staged resolution and the merge. The save is made and holds
+    the resolution in its index part."""
+    (repo / "g.txt").write_text("g base\n")
+    _g(repo, "add", "g.txt")
+    _g(repo, "commit", "-qm", "g")
+    _g(repo, "checkout", "-qb", "other")
+    (repo / "t.txt").write_text("other\n")
+    (repo / "g.txt").write_text("g other\n")
+    _g(repo, "commit", "-qam", "o")
+    _g(repo, "checkout", "-q", "main")
+    (repo / "t.txt").write_text("main\n")
+    (repo / "g.txt").write_text("g main\n")
+    _g(repo, "commit", "-qam", "m")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "other"], capture_output=True)
+    (repo / "g.txt").write_text("g resolved\n")
+    _g(repo, "add", "g.txt")
+    (repo / "g.txt").write_text("g main\n")            # work tree back to HEAD
+    (repo / "t.txt").write_text("main\n")              # conflicted, work tree == HEAD
+    e = preserve.preserve_git_worktree(str(repo))
+    assert e is not None and e.detail["conflicted"] is True
+    assert _g(repo, "show", e.detail["commit"] + "^2:g.txt") == "g resolved\n"
+    assert _g(repo, "show", e.detail["commit"] + "^2:t.txt") == "main\n"   # our side
+
+
+def test_git_save_refuses_a_head_whose_commit_is_missing(repo):
+    """A detached HEAD naming a commit the repository lacks is a broken repository, not a
+    repository with no commit yet."""
+    (repo / ".git" / "HEAD").write_text("1" * 40 + "\n")
+    (repo / "t.txt").write_text("an edit\n")
+    with pytest.raises(preserve.PreserveError, match="does not have"):
+        preserve.preserve_git_worktree(str(repo))
+
+
 def test_git_save_refusals(tmp_path, repo, monkeypatch):
-    empty = tmp_path / "empty"
-    subprocess.run(["git", "init", "-q", str(empty)], check=True)
-    (empty / "f").write_text("x")
-    with pytest.raises(preserve.PreserveError, match="no commit"):
-        preserve.preserve_git_worktree(str(empty))
     with pytest.raises(preserve.PreserveError):
         preserve.preserve_git_worktree(str(tmp_path / "not-a-repo-dir"))
     (repo / "big.bin").write_bytes(b"0" * 100)
@@ -318,18 +470,6 @@ def test_git_save_refuses_when_submodules_recurse(repo):
     assert preserve.preserve_git_worktree(str(repo)) is not None
     _g(repo, "config", "submodule.recurse", "true")
     with pytest.raises(preserve.PreserveError, match="submodule"):
-        preserve.preserve_git_worktree(str(repo))
-
-
-def test_git_save_of_a_merge_conflict_raises(repo):
-    _g(repo, "checkout", "-qb", "other")
-    (repo / "t.txt").write_text("other\n")
-    _g(repo, "commit", "-qam", "o")
-    _g(repo, "checkout", "-q", "main")
-    (repo / "t.txt").write_text("main\n")
-    _g(repo, "commit", "-qam", "m")
-    subprocess.run(["git", "-C", str(repo), "merge", "-q", "other"], capture_output=True)
-    with pytest.raises(preserve.PreserveError, match="write-tree"):
         preserve.preserve_git_worktree(str(repo))
 
 

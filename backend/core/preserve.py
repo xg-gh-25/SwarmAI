@@ -379,8 +379,9 @@ def _top(repo_dir: str, deadline=None) -> str:
                                       deadline=deadline)))
 
 
-def _untracked(top: str, deadline) -> list:
-    raw = _git(top, ["ls-files", "--others", "--exclude-standard", "-z"], deadline=deadline)
+def _untracked(top: str, deadline, env: "dict | None" = None) -> list:
+    raw = _git(top, ["ls-files", "--others", "--exclude-standard", "-z"], env=env,
+               deadline=deadline)
     # an untracked nested repository is listed as "dir/": git cannot add it, and
     # `git clean -fd` does not remove it (only -ff does)
     return [p for p in raw.decode("utf-8", "surrogateescape").split("\0")
@@ -391,84 +392,149 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
                           timeout: "float | None" = 15.0,
                           _protect: "frozenset | set" = frozenset()) -> "Entry | None":
     """Keep the whole repository's uncommitted state as one stash-shaped commit at
-    ``refs/swarm-preserved/<id>`` (parents: HEAD, the index commit and, when there are
-    untracked files, a commit of them, so ``git stash apply`` also reads it). The real
-    index, working tree and stash list are not touched: the working tree's tracked
-    changes and the untracked files are read through temporary index files next to
-    the real one. Returns None when there is nothing uncommitted (no ref is made).
-    Ignored files, untracked nested repositories and the work inside submodules are not
-    kept. Raises ``PreserveError`` (not a repository, no commit yet, a merge in
-    progress, untracked files over ``MAX_UNTRACKED_BYTES``, ``submodule.recurse`` on in
-    a repository with submodules, git failing or passing *timeout*)."""
+    ``refs/swarm-preserved/<id>`` (parents: the base, the index commit and, when there
+    are untracked files, a commit of them, so ``git stash apply`` also reads it). The
+    base is HEAD, or, in a repository with no commit yet, a parentless commit of the
+    empty tree. Returns None when there is nothing uncommitted (no ref is made).
+
+    Read-only on the repository: the save adds git objects and its own ref, and nothing
+    else. Every git command after the index's path is found runs with
+    ``GIT_INDEX_FILE`` on a temporary copy (or on a path never created), so no call can
+    read or write the real index; the copies keep its mtime, so git's racy-clean check
+    reads them as it reads the real one, and ``core.splitIndex`` is off for them, so no
+    shared index file is written. The real index file, the working tree, HEAD, the other
+    refs and the stash list stay byte for byte as they were. A missing index file (a
+    ``clone --no-checkout``) is read as the empty index, as git reads it, and is not
+    created.
+
+    Any state a discard can meet is saved, never refused for its shape: an empty or
+    missing index, no commit yet, a merge conflict (the work tree is kept, conflict
+    markers included; the index part keeps every staged entry and, for a conflicted
+    path, our side; ``detail["conflicted"]`` says so), a linked worktree, a detached HEAD. Ignored
+    files, untracked nested repositories and the work inside submodules are not kept.
+    Raises ``PreserveError`` only when the state cannot be kept: not a repository, a
+    HEAD naming a commit the repository does not have,
+    untracked files over ``MAX_UNTRACKED_BYTES``, ``submodule.recurse`` on in a
+    repository with submodules (a discard then resets work this save does not hold),
+    git failing or passing *timeout*."""
     dl = _Deadline(timeout)
     top = _top(repo_dir, dl)
-    head = _out(_git(top, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], check=False,
-                     deadline=dl))
-    if not head:
-        raise PreserveError("the repository has no commit yet")
-    head_tree = _out(_git(top, ["rev-parse", "HEAD^{tree}"], deadline=dl))
     if os.path.exists(os.path.join(top, ".gitmodules")) and _out(_git(
             top, ["config", "--type=bool", "--get", "submodule.recurse"], check=False,
             deadline=dl)) == "true":
         # a discard then also resets each submodule's work tree, which is not kept here
         raise PreserveError("submodule.recurse is on: work inside submodules would not "
                             "be saved")
+    # without GIT_INDEX_FILE: with it set, --git-path index answers that variable
     index_path = _out(_git(top, ["rev-parse", "--git-path", "index"], deadline=dl))
     index_path = os.path.join(top, index_path) if not os.path.isabs(index_path) else index_path
-    index_tree = _out(_git(top, ["write-tree"], deadline=dl))   # fails on a merge conflict
-    untracked = _untracked(top, dl)
-    size = 0
-    for rel in untracked:
-        try:
-            size += os.lstat(os.path.join(top, rel)).st_size
-        except OSError:
-            pass
-    if size > MAX_UNTRACKED_BYTES:
-        raise PreserveError(f"untracked files total over the "
-                            f"{MAX_UNTRACKED_BYTES // (1024 * 1024)} MB limit")
     # temporary indexes beside the real one: a split index finds its shared file there
     idx_dir = os.path.dirname(index_path)
-    tmp_w = os.path.join(idx_dir, f"swarm-preserve-{secrets.token_hex(4)}.index")
-    tmp_u = tmp_w.replace(".index", "-u.index")
+    tmp_i = os.path.join(idx_dir, f"swarm-preserve-{secrets.token_hex(4)}.index")
+    tmp_w = tmp_i.replace(".index", "-w.index")
+    tmp_u = tmp_i.replace(".index", "-u.index")
+    tmp_none = tmp_i.replace(".index", "-none.index")      # never created
+
+    def g(args: list, index: str = tmp_none, **kw) -> bytes:
+        """Every git command of this save, on a temporary index: the real one cannot be
+        read or written by a call here, whatever the call is. A split real index stays
+        split, but nothing written here makes a shared index file of its own."""
+        env = {"GIT_INDEX_FILE": index, "GIT_CONFIG_COUNT": "1",
+               "GIT_CONFIG_KEY_0": "core.splitIndex", "GIT_CONFIG_VALUE_0": "false"}
+        return _git(top, args, env=env, deadline=dl, **kw)
+
+    head = _out(g(["rev-parse", "--verify", "-q", "HEAD^{commit}"], check=False))
+    if not head:
+        # no commit yet only when HEAD names a branch that does not exist; a detached
+        # HEAD or a branch whose commit is missing is a broken repository
+        ref = _out(g(["symbolic-ref", "-q", "HEAD"], check=False))
+        if not ref or _out(g(["show-ref", "--verify", ref], check=False)):
+            raise PreserveError("HEAD names a commit the repository does not have")
+    empty_tree = _out(g(["hash-object", "-t", "tree", "--stdin"], stdin=b""))  # not written
+    head_tree = _out(g(["rev-parse", "HEAD^{tree}"])) if head else empty_tree
+
+    conflicted = False
+    u_commit = ""
     try:
         if os.path.exists(index_path):
-            shutil.copyfile(index_path, tmp_w)
-        else:
-            _git(top, ["read-tree", "HEAD"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl)
-        # no pathspec: since git 2.0 `add -u` covers the whole work tree (and it runs at
-        # the top here); `-- ':/'` fails "did not match any file" on an empty index (a
-        # `clone --no-checkout`, `rm -r --cached .`), which would refuse a discard that
-        # loses nothing
-        _git(top, ["add", "-u"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl)
-        work_tree = _out(_git(top, ["write-tree"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl))
-        u_commit = ""
-        if untracked:
-            _git(top, ["read-tree", "--empty"], env={"GIT_INDEX_FILE": tmp_u}, deadline=dl)
-            _git(top, ["update-index", "--add", "-z", "--stdin"],
-                 env={"GIT_INDEX_FILE": tmp_u},
-                 stdin="\0".join(untracked).encode("utf-8", "surrogateescape") + b"\0",
-                 deadline=dl)
-            u_tree = _out(_git(top, ["write-tree"], env={"GIT_INDEX_FILE": tmp_u}, deadline=dl))
-            u_commit = _out(_git(top, ["commit-tree", u_tree, "-m", "untracked files"],
-                                 deadline=dl))
-    finally:
-        for t in (tmp_w, tmp_u, tmp_w + ".lock", tmp_u + ".lock"):
+            # copy2 keeps the index file's mtime: git trusts an entry's stat data only
+            # when the file is older than the index, so a fresh mtime would hide an edit
+            # made in the same second as the index was written (racy git)
+            shutil.copy2(index_path, tmp_i)
+        else:                                  # git reads a missing index as an empty one
+            g(["read-tree", "--empty"], tmp_i)
+        unmerged = g(["ls-files", "-u", "-z"], tmp_i)
+        conflicted = bool(unmerged)
+        if conflicted:
+            # a conflicted index has no tree: its staged (stage 0) entries are kept as
+            # they are, and each conflicted path as our side (stage 2), or left out when
+            # our side deleted it; the work tree, conflict markers and all, is the
+            # work-tree part
+            ours, paths = [], set()
+            for rec in unmerged.decode("utf-8", "surrogateescape").split("\0"):
+                if not rec:
+                    continue
+                meta, path = rec.split("\t", 1)
+                mode, sha, stage = meta.split()
+                paths.add(path)
+                if stage == "2":
+                    ours.append(f"{mode} {sha}\t{path}")
+            g(["update-index", "--force-remove", "-z", "--stdin"], tmp_i,
+              stdin="\0".join(sorted(paths)).encode("utf-8", "surrogateescape") + b"\0")
+            if ours:
+                g(["update-index", "--index-info"], tmp_i,
+                  stdin=("\n".join(ours) + "\n").encode("utf-8", "surrogateescape"))
+        index_tree = _out(g(["write-tree"], tmp_i))
+        untracked = _untracked(top, dl, {"GIT_INDEX_FILE": tmp_i})
+        size = 0
+        for rel in untracked:
             try:
-                os.unlink(t)
+                size += os.lstat(os.path.join(top, rel)).st_size
             except OSError:
                 pass
+        if size > MAX_UNTRACKED_BYTES:
+            raise PreserveError(f"untracked files total over the "
+                                f"{MAX_UNTRACKED_BYTES // (1024 * 1024)} MB limit")
+        if os.path.exists(index_path):
+            shutil.copy2(index_path, tmp_w)    # the real index, conflicts included
+        else:
+            g(["read-tree", "--empty"], tmp_w)
+        # no pathspec: since git 2.0 `add -u` covers the whole work tree; `-- ':/'` fails
+        # "did not match any file" on an empty index. On a conflicted index it stages the
+        # work tree's file, conflict markers and all.
+        g(["add", "-u"], tmp_w)
+        work_tree = _out(g(["write-tree"], tmp_w))
+        if untracked:
+            g(["read-tree", "--empty"], tmp_u)
+            g(["update-index", "--add", "-z", "--stdin"], tmp_u,
+              stdin="\0".join(untracked).encode("utf-8", "surrogateescape") + b"\0")
+            u_tree = _out(g(["write-tree"], tmp_u))
+            u_commit = _out(g(["commit-tree", u_tree, "-m", "untracked files"]))
+    finally:
+        for t in (tmp_i, tmp_w, tmp_u, tmp_none):
+            for f in (t, t + ".lock"):
+                try:
+                    os.unlink(f)
+                except OSError:
+                    pass
     if work_tree == head_tree and index_tree == head_tree and not u_commit:
         return None
-    branch = _out(_git(top, ["rev-parse", "--abbrev-ref", "HEAD"], check=False, deadline=dl))
-    msg = f"SwarmAI preserved on {branch or 'HEAD'}: {why[:200]}"
-    i_commit = _out(_git(top, ["commit-tree", index_tree, "-p", head, "-m",
-                               f"index on {branch or 'HEAD'}"], deadline=dl))
+    branch = _out(g(["symbolic-ref", "-q", "--short", "HEAD"], check=False)) or "HEAD"
+    if not head:
+        # no commit yet: a parentless commit of the empty tree is the base a restore
+        # compares against (every saved file is then new)
+        g(["mktree"], stdin=b"")                                 # writes the empty tree
+        head = _out(g(["commit-tree", empty_tree, "-m", f"no commit yet on {branch}"]))
+    msg = f"SwarmAI preserved on {branch}: {why[:200]}"
+    i_commit = _out(g(["commit-tree", index_tree, "-p", head, "-m", f"index on {branch}"]))
     parents = ["-p", head, "-p", i_commit] + (["-p", u_commit] if u_commit else [])
-    w_commit = _out(_git(top, ["commit-tree", work_tree, *parents, "-m", msg], deadline=dl))
-    entry = Entry(_new_id(), "git-worktree", top,
-                  detail={"commit": w_commit, "head": head, "untracked": len(untracked)})
+    w_commit = _out(g(["commit-tree", work_tree, *parents, "-m", msg]))
+    detail = {"commit": w_commit, "head": head, "untracked": len(untracked)}
+    if conflicted:
+        detail["conflicted"] = True
+    entry = Entry(_new_id(), "git-worktree", top, detail=detail)
     ref = REF_PREFIX + entry.id
-    _git(top, ["update-ref", ref, w_commit, ""], deadline=dl)   # create-only
+    g(["update-ref", ref, w_commit, ""])                         # create-only
     entry.refs = [ref]
     try:
         tmp = _tmp_dir()

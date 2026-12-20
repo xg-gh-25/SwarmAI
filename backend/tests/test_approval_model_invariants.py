@@ -345,14 +345,15 @@ def test_a_shell_alias_that_deletes_past_the_rm_shim_is_refused(tmp_path, shims)
 
 
 def test_a_failed_save_refuses_the_discard(tmp_path, shims):
-    repo = tmp_path / "fresh"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / "f.txt").write_text("work\n")
-    _g(repo, "add", "f.txt")
-    out = shims.run("git reset --hard", repo)       # no commit yet: the save cannot be made
+    repo = _repo(tmp_path / "repo")
+    (repo / ".gitmodules").write_text('[submodule "x"]\n\tpath = x\n\turl = ./x\n')
+    _g(repo, "add", ".gitmodules")
+    _g(repo, "commit", "-qm", "sm")
+    _g(repo, "config", "submodule.recurse", "true")  # the save cannot keep submodule work
+    (repo / ".gitmodules").write_text("work of another length\n")
+    out = shims.run("git reset --hard", repo)
     assert out.returncode != 0 and "could not save" in out.stderr
-    assert (repo / "f.txt").exists()
+    assert (repo / ".gitmodules").read_text() == "work of another length\n"
 
 
 class _Daemon(BaseHTTPRequestHandler):
