@@ -215,16 +215,55 @@ async def _close_aware_item(ctx: WakeContext, action: dict) -> str:
 
 
 async def _create_todo(ctx: WakeContext, action: dict) -> str:
-    from core.todo_manager import todo_manager
-    from schemas.todo import ToDoCreate, ToDoSourceType
+    """The ToDo for this thread. One Bot keeps one open ToDo per thread: the same work is
+    named by the Bot's id and the thread's id, never by the title (the model words it anew
+    on every wake), so the open one is retitled instead of a second being created.
+
+    Open means pending / overdue / in_discussion and not in review (a ToDo waiting for
+    the person's Confirm is closed as soon as they confirm, so new work is not folded
+    into it). The title the Bot last gave is kept as ``bot_title`` in linked_context: a
+    title the person changed since stays theirs (a row made before ``bot_title`` existed
+    counts as the Bot's). The retitle is one conditional write on the row as read, so a
+    person's close or edit made meanwhile wins; the lookup then runs again. With a thread
+    the title never names the work: a new ToDo is created without the title dedup."""
+    from database import db
+    from core.credential_patterns import redact_credentials
+    from core.todo_manager import ACTIVE_STATUSES, todo_manager
+    from schemas.todo import ToDoCreate, ToDoSourceType, ToDoUpdate
     title = " ".join(str((action.get("args") or {}).get("title") or "").split())[:TITLE_CHARS]
     if not title:
         return "not done: no title"
     thread = action.get("thread")
+    link = {"type": "bot", "bot": ctx.bot_id, "thread": thread}
+    if thread:
+        stored_title = redact_credentials(title)    # what the ai_detected gate stores
+        for _ in range(2):
+            open_todos = await db.todos.list_by_linked_context(
+                link, status_in=ACTIVE_STATUSES, review_state_null=True)
+            if not open_todos:
+                break
+            same = open_todos[0]
+            try:
+                packet = json.loads(same.get("linked_context") or "{}")
+            except (TypeError, ValueError):
+                packet = {}
+            packet = packet if isinstance(packet, dict) else {}
+            if same.get("title") == stored_title:
+                return f"ToDo {same['id']} (already open)"
+            if "bot_title" in packet and packet["bot_title"] != same.get("title"):
+                return f"ToDo {same['id']} (already open; the person's title kept)"
+            if await todo_manager.update(same["id"], ToDoUpdate(
+                    title=title, linked_context=json.dumps({**packet, "bot_title": title},
+                                                           ensure_ascii=False)),
+                    as_read=same):
+                return f"ToDo {same['id']} (already open, retitled)"
+        else:
+            return "not done: the open ToDo changed meanwhile; left as it is"
     todo = await todo_manager.create(ToDoCreate(
         workspace_id="", title=title, source=f"Bot {ctx.definition.name}"[:1000],
         source_type=ToDoSourceType.AI_DETECTED,
-        linked_context=json.dumps({"type": "bot", "bot": ctx.bot_id, "thread": thread})))
+        linked_context=json.dumps({**link, "bot_title": title})),
+        dedup_by_title=not thread)
     return f"ToDo {todo.id}"
 
 

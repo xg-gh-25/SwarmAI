@@ -161,7 +161,7 @@ def test_injected_actions_are_refused(tmp_path, monkeypatch):
     from core.bots import reader
     created = []
 
-    async def create(data):
+    async def create(data, **_kw):
         created.append(data.title)
         return type("T", (), {"id": "todo-1"})()
     monkeypatch.setattr(tm_mod.todo_manager, "create", create)

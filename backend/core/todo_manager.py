@@ -84,12 +84,17 @@ class ToDoManager:
             raise ValueError("SwarmWS workspace config not found. Please initialize the application first.")
         return default_workspace["id"]
 
-    async def create(self, data: ToDoCreate) -> ToDoResponse:
+    async def create(self, data: ToDoCreate, *, dedup_by_title: bool = True) -> ToDoResponse:
         """Create a new ToDo.
 
         Args:
             data: ToDoCreate schema with ToDo details.
                   If workspace_id is not provided, defaults to SwarmWS.
+            dedup_by_title: return an open ToDo with the same title (+source) instead
+                  of creating one. False for a caller whose ToDo is named by an id it
+                  assigns (a Bot's thread, core/bots/executor._create_todo) and that has
+                  already looked for it: a title shared by two threads, or by a ToDo in
+                  review, is then not the same work.
 
         Returns:
             ToDoResponse: The created ToDo (or existing if deduplicated).
@@ -107,7 +112,7 @@ class ToDoManager:
 
         # Dedup gate: if a pending/in_discussion todo with same title(+source)
         # already exists, return it instead of creating a duplicate.
-        if data.title:
+        if data.title and dedup_by_title:
             existing = await self._find_duplicate(workspace_id, data.title, data.source)
             if existing:
                 logger.debug("Dedup gate: returning existing todo %s", existing["id"][:8])
@@ -331,15 +336,20 @@ class ToDoManager:
         logger.info("ToDo %s: %s -> %s (source=%s)", todo_id[:8], current, new_status, source)
         return True
 
-    async def update(self, todo_id: str, data: ToDoUpdate) -> Optional[ToDoResponse]:
+    async def update(self, todo_id: str, data: ToDoUpdate, *,
+                     as_read: Optional[dict] = None) -> Optional[ToDoResponse]:
         """Update an existing ToDo.
 
         Args:
             todo_id: The ID of the ToDo to update.
             data: ToDoUpdate schema with fields to update.
+            as_read: an automatic write's row as it read it: the update is then ONE
+                conditional write, applied only while the ToDo is open, out of review
+                and unchanged since that read (its ``updated_at``), so a person's
+                close, Confirm or edit made meanwhile wins (``db.todos.update_if``).
 
         Returns:
-            Updated ToDoResponse if found, None otherwise.
+            Updated ToDoResponse if found (and, with *as_read*, written), None otherwise.
 
         Validates: Requirements 6.4
         """
@@ -396,7 +406,15 @@ class ToDoManager:
             # shown, and put into a dispatched agent's prompt)
             updates["linked_context"] = _redact_context(updates["linked_context"])
 
-        result = await db.todos.update(todo_id, updates)
+        if as_read is not None:
+            if not await db.todos.update_if(
+                    todo_id, updates, status_in=ACTIVE_STATUSES, review_state_null=True,
+                    where_eq={"updated_at": as_read.get("updated_at")}):
+                logger.info("ToDo %s: changed meanwhile or not open; left as it is", todo_id[:8])
+                return None
+            result = await db.todos.get(todo_id)
+        else:
+            result = await db.todos.update(todo_id, updates)
         if not result:
             return None
 

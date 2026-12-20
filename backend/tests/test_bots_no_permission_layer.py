@@ -92,7 +92,7 @@ def test_other_actions_run_without_a_policy(tmp_path, monkeypatch):
     from core import todo_manager as tm_mod
     created = []
 
-    async def create(data):
+    async def create(data, **_kw):
         created.append(data.title)
         return type("T", (), {"id": "todo-1"})()
     monkeypatch.setattr(tm_mod.todo_manager, "create", create)
