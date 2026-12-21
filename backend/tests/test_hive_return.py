@@ -723,6 +723,120 @@ def test_a_branch_behind_an_upstream_holding_the_tip_lands_it_as_already_there(w
     assert (world["host"] / "src" / "a.py").read_text() == "a = 2\n"
 
 
+def test_a_run_that_only_pulled_the_upstream_lands_with_no_commit_of_its_own(world, monkeypatch, tmp_path):
+    """The run started from main's own tip and changed nothing, but the Hive pulled the
+    upstream's new commit during the run, and main is only behind that upstream (fetched,
+    not pulled): the upstream's commit is not the run's change. Prepare reviews nothing
+    (base the upstream's tip); the landing fast-forwards main there and makes no commit of
+    its own, so main does not fork from its upstream."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    start = git(world["host"], "rev-parse", "main")
+    up = _upstream_moves(world, tmp_path)
+    _hive_bundle(world, sha=start)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert git(world["host"], "rev-parse", "main") == start                  # prepare moves nothing
+    assert st["catch_up"] == {"from": start, "to": up}
+    assert st["base"] == st["tip"] == up and st["files"] == []
+    out = hive_return.land(DID, st["key"], st["tip"])
+    _assert_settled_on_branch(world, st, out, up, [], start)
+    assert git(world["host"], "rev-list", "--count", "origin/main..main") == "0"
+
+
+def test_a_run_that_pulled_the_upstream_then_committed_counts_only_its_own_commit(world, monkeypatch, tmp_path):
+    """As above, with the Hive's own commit on top of the upstream's: only that commit's
+    file is reviewed (not the upstream's src/b.py), and it lands on the upstream's tip."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    start = git(world["host"], "rev-parse", "main")
+    up = _upstream_moves(world, tmp_path)
+    tip = _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world, sha=start)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["catch_up"] == {"from": start, "to": up}
+    assert st["tip"] == tip and st["base"] == up and [f["path"] for f in st["files"]] == ["src/a.py"]
+    out = hive_return.land(DID, st["key"], tip)
+    assert out["landed"] and git(world["host"], "rev-parse", "main^") == up
+    assert (world["host"] / "src" / "b.py").read_text() == "b = 1\n"
+    assert (world["host"] / "src" / "a.py").read_text() == "a = 2\n"
+    assert git(world["host"], "diff", "--name-only", up, "main") == "src/a.py"
+
+
+def test_a_run_that_merged_the_upstream_into_its_commit_counts_only_its_own_change(world, monkeypatch, tmp_path):
+    """The Hive committed first and then pulled the upstream as a merge: the review counts
+    from the upstream's commit, so only the run's own file is reviewed, and the landing
+    builds on that commit."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    start = git(world["host"], "rev-parse", "main")
+    _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(world["origin"]), str(other))
+    up = _commit(other, "src/b.py", "b = 1\n", "upstream work")
+    git(other, "push", "-q", "origin", "main")
+    git(world["hive"], "fetch", "-q", str(world["origin"]), "main")
+    git(world["hive"], "merge", "-q", "--no-edit", "FETCH_HEAD")
+    git(world["host"], "fetch", "-q", "origin")
+    _hive_bundle(world, sha=start)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["catch_up"] == {"from": start, "to": up}
+    assert st["base"] == up and [f["path"] for f in st["files"]] == ["src/a.py"]
+    out = hive_return.land(DID, st["key"], st["tip"])
+    assert out["landed"] and git(world["host"], "rev-parse", "main^") == up
+    assert git(world["host"], "diff", "--name-only", up, "main") == "src/a.py"
+
+
+def test_an_upstream_that_moved_again_after_the_hive_pulled_is_landed_on(world, monkeypatch, tmp_path):
+    """The upstream moved on after the Hive pulled it: the review still counts from where
+    the Hive's commits leave the upstream, and main lands on the upstream's newest tip."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    start = git(world["host"], "rev-parse", "main")
+    first = _upstream_moves(world, tmp_path)
+    _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    newer = _commit(tmp_path / "other", "src/c.py", "c = 1\n", "more upstream work")
+    git(tmp_path / "other", "push", "-q", "origin", "main")
+    git(world["host"], "fetch", "-q", "origin")
+    _hive_bundle(world, sha=start)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["catch_up"] == {"from": start, "to": newer}
+    assert st["base"] == first and [f["path"] for f in st["files"]] == ["src/a.py"]
+    out = hive_return.land(DID, st["key"], st["tip"])
+    assert out["landed"] and git(world["host"], "rev-parse", "main^") == newer
+    assert git(world["host"], "diff", "--name-only", newer, "main") == "src/a.py"
+
+
+def test_upstream_commits_the_branch_cannot_be_brought_to_are_reviewed_or_refused(world, monkeypatch, tmp_path):
+    """The upstream's commits leave the review only when main can follow its upstream:
+    with uncommitted changes the take-back is refused, as for a prerequisite only the
+    upstream has; with a commit of its own the upstream lacks, or when the upstream could
+    not be fetched, everything after main is reviewed, as before."""
+    from core import hive_return, upstream_start
+    _no_network(monkeypatch, world)
+    start = git(world["host"], "rev-parse", "main")
+    _upstream_moves(world, tmp_path)
+    _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world, sha=start)
+    (world["host"] / "src" / "a.py").write_text("an edit of the person's\n")
+    with pytest.raises(hive_return.ReturnError, match="bring main up to date"):
+        asyncio.run(hive_return.prepare(DID, URL))
+    git(world["host"], "checkout", "--", "src/a.py")
+    # the upstream here does not have the commits yet, and fetching it fails
+    git(world["host"], "update-ref", "refs/remotes/origin/main", start)
+    real_fetch = upstream_start.fetch
+    monkeypatch.setattr(upstream_start, "fetch", lambda repo, up, **kw: False)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert "catch_up" not in st and st["base"] == start
+    assert sorted(f["path"] for f in st["files"]) == ["src/a.py", "src/b.py"]
+    monkeypatch.setattr(upstream_start, "fetch", real_fetch)
+    st = asyncio.run(hive_return.prepare(DID, URL))          # the bounded fetch brings it here
+    assert st["catch_up"]["from"] == start and [f["path"] for f in st["files"]] == ["src/a.py"]
+    local = _commit(world["host"], "src/d.py", "d = 1\n", "a commit of the person's")
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert "catch_up" not in st and st["base"] == start and git(world["host"], "rev-parse", "main") == local
+    assert sorted(f["path"] for f in st["files"]) == ["src/a.py", "src/b.py"]
+
+
 def test_a_run_that_merged_other_work_lands_as_already_there_but_its_revert_is_refused(world, monkeypatch):
     """A run that merged other work into its commits has a bundle built on more than one
     commit: found on the branch it lands as any other, with no one range to undo (``undo``

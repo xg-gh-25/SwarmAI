@@ -14,8 +14,10 @@ here, trusting nothing the Hive reported beyond "there is a bundle with this sha
   operation, takes commits built on the upstream's tip, after one bounded fetch of it:
   they are reviewed against that tip and the checkout is fast-forwarded there only when
   they land, ``_catch_up`` / ``land``, as a task sent from a lagging checkout starts from
-  the remote's branch; any other prerequisite only the upstream has is refused until main
-  is brought up to date), or
+  the remote's branch; the same holds when every prerequisite is on main but the Hive
+  pulled the upstream during the run, so commits between main and the tip are the
+  upstream's: checked after the fetch, they are not counted as the run's change; any other
+  prerequisite only the upstream has is refused until main is brought up to date), or
   it has its equivalent there, as when main's history was rewritten since the
   dispatch: the prerequisite is still on this machine and exactly one commit of main
   makes the same change (``git patch-id --stable``, among the newest
@@ -584,34 +586,87 @@ def _behind_upstream(repo: Path, sha: str, branch: str) -> bool:
             and _git(repo, "merge-base", "--is-ancestor", branch, up).returncode == 0)
 
 
-def _catch_up(repo: Path, branch: str, prereq: list[str], also: tuple[str, ...] = ()) -> Optional[dict[str, str]]:
+def _catch_up(repo: Path, branch: str, prereq: list[str], also: tuple[str, ...] = (),
+              tip: Optional[str] = None) -> Optional[dict[str, str]]:
     """Whether the commits build on what only the upstream has while the branch is only
     behind it (``_behind_upstream``), with no uncommitted change and no operation in
     progress (core/upstream_start ``follow_refusal``): a task sent from a checkout that
     lagged starts from the remote's branch (core/task_spec), so its commits build on the
     upstream's tip. ``{"from": the branch's tip, "to": the upstream's tip}`` then, else
-    None (the checks that follow say what is missing, as before). Moves no branch and no
-    file: one bounded fetch of the upstream (its remote-tracking ref only) when a
-    prerequisite is not on this machine or not in the upstream here. The checkout is
-    fast-forwarded to ``to`` only when the commits land (``land``), after every check."""
+    None (the checks that follow say what is missing, as before). Two ways to tell:
+
+    - *tip* None, before the bundle is fetched: a prerequisite not in the branch (nor in
+      *also*) is in the upstream;
+    - *tip* given, after the fetch, every prerequisite in the branch: the merge-base of the
+      tip and the upstream's tip is not in the branch, so the upstream holds commits that
+      come after the branch on the way to the tip. The Hive pulled the upstream during the
+      run (it started from a commit the branch has): those commits are the upstream's, not
+      the run's change, and the review counts from that merge-base.
+
+    Moves no branch and no file: one bounded fetch of the upstream (its remote-tracking ref
+    only, core/upstream_start ``fetch``) when the upstream here does not hold what is
+    looked for yet: a prerequisite, or with *tip* any commit between the branch and the
+    tip, which is so for most take-backs (a run's own commits are on no upstream), so with
+    *tip* a take-back into a checkout that has an upstream fetches it once. The checkout is
+    fast-forwarded to ``to`` only when the commits land (``land``), after every check. With
+    *tip*, a checkout that may not follow its upstream (uncommitted changes, an operation in
+    progress) while the upstream holds such commits is refused, as a prerequisite only the
+    upstream has is (``_verify_and_fetch``): reviewed from the branch, the upstream's
+    commits would be counted as the run's change and landed again as a commit of its own."""
     from core import upstream_start
-    if not prereq:
-        return None
-    pending = [sha for sha in prereq
-               if _git(repo, "merge-base", "--is-ancestor", sha, branch).returncode != 0
-               and not any(_git(repo, "merge-base", "--is-ancestor", sha, ref).returncode == 0
-                           for ref in also)]
-    if not pending:
-        return None
+
+    def present(sha: str) -> bool:
+        return _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+
+    def on_branch(sha: str) -> bool:
+        return _git(repo, "merge-base", "--is-ancestor", sha, branch).returncode == 0
+
+    if tip is None:
+        if not prereq:
+            return None
+        pending = [sha for sha in prereq
+                   if not on_branch(sha)
+                   and not any(_git(repo, "merge-base", "--is-ancestor", sha, ref).returncode == 0
+                               for ref in also)]
+        if not pending:
+            return None
+
+        def holds(ref: str) -> bool:           # the upstream here has every pending prerequisite
+            return all(present(sha) and upstream_start.behind_only(repo, sha, ref) for sha in pending)
+
+        def builds_on(ref: str) -> bool:
+            return all(present(sha) and _behind_upstream(repo, sha, branch) for sha in pending)
+    else:
+        if on_branch(tip):                     # nothing after the branch: nothing to tell apart
+            return None
+
+        def fork(ref: str) -> Optional[str]:   # where the tip leaves the upstream's history
+            p = _git(repo, "merge-base", tip, ref)
+            mb = p.stdout.decode().strip() if p.returncode == 0 else ""
+            return mb if _SHA_RE.fullmatch(mb) else None
+
+        def holds(ref: str) -> bool:           # the upstream here has a commit the branch lacks
+            mb = fork(ref)
+            return mb is not None and not on_branch(mb)
+
+        def builds_on(ref: str) -> bool:
+            mb = fork(ref)
+            return mb is not None and not on_branch(mb) and _behind_upstream(repo, mb, branch)
     up = upstream_start.upstream(repo, branch)
-    if up is None or upstream_start.follow_refusal(repo) is not None:
+    if up is None:
         return None
-    if any(_git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0
-           or not upstream_start.behind_only(repo, sha, up["ref"]) for sha in pending):
+    why = upstream_start.follow_refusal(repo)
+    if why is not None and tip is None:
+        return None                            # _verify_and_fetch refuses what is not on the branch
+    if not holds(up["ref"]):
         upstream_start.fetch(repo, up)
-    if not all(_git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
-               and _behind_upstream(repo, sha, branch) for sha in pending):
+    if not builds_on(up["ref"]):
         return None
+    if why is not None:
+        short = branch.replace("refs/heads/", "")
+        raise ReturnError(f"the commits build on {fork(up['ref'])[:12]} of {short}'s upstream, which {short} is "
+                          f"behind, and {short} cannot be brought there now ({why}): bring {short} up to date "
+                          "with its upstream, then take the commits back again")
     return {"from": _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}"),
             "to": _out(repo, "rev-parse", "--verify", f"{up['ref']}^{{commit}}")}
 
@@ -989,6 +1044,12 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
         tip, base, mapped, stranded = _verify_and_fetch(repo, branch, bundle, local_ref,
                                                         (*lead, catch_up["to"]) if catch_up else lead,
                                                         declared.get("sha"))
+        if catch_up is None and not (mapped or stranded):
+            # every prerequisite is on the branch, but the Hive may have pulled the upstream
+            # during the run: the upstream's commits between the branch and the tip are not
+            # the run's change (counted from where the tip leaves the upstream, landed by
+            # fast-forwarding the branch there first)
+            catch_up = _catch_up(repo, branch, _prereq, lead, tip=tip)
         hive_tip, replayed, moved, ref = tip, {}, {}, local_ref
         if catch_up and not (mapped or stranded):
             base = _out(repo, "merge-base", tip, catch_up["to"])
@@ -1615,7 +1676,8 @@ def _settle_on_branch(dispatch_id: str, key: str, tip: str, state: dict[str, Any
     pulled), so the landing makes no commit and moves nothing. It is recorded as landed at
     the tip, ``already_on`` naming the branch, the take-back's base and its commits from
     there to the tip (none when base == tip: a later round that started from the earlier
-    round's commits, or a checkout that pulled them before the take-back), and the run
+    round's commits, a checkout that pulled them before the take-back, or a run that only
+    pulled the upstream's work, ``_catch_up``), and the run
     settles as after any landing. ``undo_from`` is where a revert of it undoes back to
     (``verify_revert``): the base, or with base == tip the one commit the bundle builds on,
     where the Hive counted the run's commits not landed here from (``_undo_from``); without
