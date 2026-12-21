@@ -88,12 +88,15 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   scans=None)``, ``record_delivery(repo, branch, landing_ids, record)`` (a command
   delivery SHIP accepted: ``delivered`` on each landing, ``deliveries[branch]``),
   ``record_delivery_failure(repo, branch, failure)`` (one it stopped:
-  ``pending_delivery[branch]``) — each
+  ``pending_delivery[branch]``), ``record_hand_delivery(repo, branch, landing_ids,
+  review, session)`` (one the owner session delivered itself: ``delivered`` with ``by:
+  hand``), ``clear_hand_delivery(repo, branch, landing_ids)`` (that mark withdrawn) — each
   returns the written Ledger; ``pin_url(repo, url) -> str|None`` (the URL SHIP fetches
   from and pushes to for a grant given before the grant recorded one: the first pass's,
   kept as ``url``); ``count(repo, landing_id, kind,
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
-- ``landings_in_range(ledger, last_green_sha, red_sha)``,
+- ``reached_origin(repo, landings, origin)`` (whether origin holds each one's change),
+  ``landings_in_range(ledger, last_green_sha, red_sha)``,
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``,
   ``on_branch(repo, branch, landings)`` (those the local branch still holds),
   ``unshipped(repo, branch, landings)`` (those not shipped yet, each with ``left_branch``)
@@ -1262,8 +1265,9 @@ MAX_DELIVERIES = 50
 
 def record_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]",
                     record: dict) -> dict:
-    """A command delivery SHIP accepted (core/ship_engine ``_deliver``): each landing of
-    *landing_ids* gets ``delivered`` (``{review, tip, at}``), which a later pass reads so it
+    """A command delivery SHIP accepted (core/ship_engine ``_deliver``, or a set's,
+    core/ship_sets, whose *record* also names the set's repositories as ``set``): each
+    landing of *landing_ids* gets ``delivered`` (``{review, tip, at}``), which a later pass reads so it
     never delivers that landing again (a review puts no local commit on origin, so the
     landing stays above it), and *record* (``review``, ``origin``, ``tip``, ``local``,
     ``commits``, ``rebased_past_build``) is appended to ``deliveries[branch]``, at most
@@ -1280,6 +1284,79 @@ def record_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]",
         del rows[:-MAX_DELIVERIES]
         (led.get("pending_delivery") or {}).pop(branch, None)
         return led
+
+
+def record_hand_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]",
+                         review: Optional[str], session: Optional[str]) -> dict:
+    """The session that answers for these landings (or the person) delivered them itself,
+    in *review* (a reference, shown only; None when it gave none): each landing of
+    *landing_ids* gets ``delivered`` ``{review, tip, at, by: "hand", session}``, so no SHIP
+    pass delivers it again (core/ship_engine ``owner_delivered`` checks who asks and what
+    may be marked), and one row ``{review, landings, by: "hand", session, at}`` is
+    appended to ``deliveries[branch]``. The mark can only stop a delivery, never send one:
+    nothing of it reaches the person's commands. A landing already delivered keeps its
+    mark (LedgerError). A delivery SHIP stopped (``pending_delivery[branch]``) whose
+    landings are all delivered now is dropped: nothing of it is left to deliver, so its
+    Needs You item goes."""
+    _check_branch(branch)
+    with _update(repo) as led:
+        at = _now()
+        rows = [_find(led, landing_id) for landing_id in landing_ids]
+        for lg in rows:
+            if lg.get("delivered"):
+                raise LedgerError(f"landing {lg['id']} is already delivered")
+        for lg in rows:
+            lg["delivered"] = {"review": review, "tip": lg.get("new"), "at": at, "by": "hand",
+                               "session": session}
+        out = led.setdefault("deliveries", {}).setdefault(branch, [])
+        out.append({"review": review, "landings": list(landing_ids), "by": "hand",
+                    "session": session, "at": at})
+        del out[:-MAX_DELIVERIES]
+        stopped = (led.get("pending_delivery") or {}).get(branch)
+        if isinstance(stopped, dict):
+            ids = [x.get("id") for x in stopped.get("landings") or () if isinstance(x, dict)]
+            by_id = {lg.get("id"): lg for lg in led["landings"]}
+            if ids and all((by_id.get(i) or {}).get("delivered") for i in ids):
+                led["pending_delivery"].pop(branch, None)
+        return led
+
+
+def clear_hand_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]") -> dict:
+    """Withdraw the hand-delivery marks of *landing_ids* (a mistaken ``ship delivered``,
+    or a hand review that was abandoned): each is SHIP's to deliver again, and one row
+    ``{landings, by: "hand", withdrawn: true, at}`` is appended to ``deliveries[branch]``;
+    a stopped delivery that waited on such a mark (step ``by_hand``) is dropped, so the
+    next pass delivers instead of keeping that stop. A landing whose mark is not a hand
+    delivery's (SHIP's own, or none) is refused (LedgerError) and nothing is written."""
+    _check_branch(branch)
+    with _update(repo) as led:
+        rows = [_find(led, landing_id) for landing_id in landing_ids]
+        for lg in rows:
+            if (lg.get("delivered") or {}).get("by") != "hand":
+                raise LedgerError(f"landing {lg['id']} is not recorded delivered by hand")
+        for lg in rows:
+            lg.pop("delivered", None)
+        if ((led.get("pending_delivery") or {}).get(branch) or {}).get("step") == "by_hand":
+            led["pending_delivery"].pop(branch, None)
+        out = led.setdefault("deliveries", {}).setdefault(branch, [])
+        out.append({"landings": list(landing_ids), "by": "hand", "withdrawn": True,
+                    "at": _now()})
+        del out[:-MAX_DELIVERIES]
+        return led
+
+
+def reached_origin(repo: "str | Path", landings: "list[dict]", origin: str) -> "dict[str, bool]":
+    """Whether *origin* holds each landing's change, under its own shas or others (a
+    review merged as rebased commits): ``{id: bool}``, by the same decision a landing that
+    left the branch is closed with (``_decide_left``: patch-ids, then a merge-tree with the
+    landing's ``onto`` as merge base). A git failure answers False (core/ship_engine waits
+    on it, never sends because of it). Local git only."""
+    real = _real(repo)
+    try:
+        decided = _decide_left(real, list(landings), origin, set())
+    except LedgerError:
+        return {lg["id"]: False for lg in landings}
+    return {k: bool(v) for k, v in decided.items()}
 
 
 def record_delivery_failure(repo: "str | Path", branch: str, failure: dict) -> dict:

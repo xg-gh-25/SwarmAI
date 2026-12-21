@@ -233,6 +233,25 @@ floors, in the order a pass applies them (no model decides any of them):
   ledger keeps of a readback is a state word (``_state_word``). A stored delivery SHIP
   cannot use (``invalid``) delivers nothing by any method: no fetch, no push, no command.
 
+- **A set** (core/ship_sets; design docs/design/2026-12-21-ship-delivery-sets.md): a
+  repository whose toolkit profile takes several repositories in one review
+  (``delivery.multi_repo``) is delivered through core/ship_sets ``deliver`` at the point
+  where (a)-(e) would start: the other repositories of its binding's ``delivery_group``
+  that one owner's landings link to it run their own floors in a decide-only pass
+  (``_pass_locked(..., plan=True)``, which returns what would be sent and sends nothing),
+  and the set is sent in one ``<deliver> --set <manifest>`` / ``<readback> --set <ref>
+  <manifest>`` call, or not at all (``waiting``, or ``delivery_failed`` on every member).
+  Steps (a), (b) and the checks around the commands run per member, as above.
+- **Delivered by hand** (``owner_delivered``, ``ship delivered``): the landings' owner
+  session (or the person) records that it delivered them itself, in a review it names;
+  they are ``delivered`` (``by: hand``) and never sent again. A range runs from origin to
+  its tip, so an undelivered landing above a hand-delivered one whose change origin does
+  not hold yet (ship_ledger ``reached_origin``) waits (``waiting``, ``_hand_stop``), and a
+  hand-delivered landing is never a range's tip; the landings below go on. A wait longer
+  than ``HAND_WAIT_S`` (once nothing below is left to send) is recorded as a stopped
+  delivery at the step ``by_hand`` (one Needs You item for the owners), still sending
+  nothing; ``ship delivered --undo`` withdraws a mistaken mark.
+
 Floor 6 (counters, the revert at the budget) is part C's; this module reads nothing of
 it to decide. Holds the engine raised are checked again every pass (a passing scan
 releases a scan hold); an owner's hold stays until ``ship release``. Every git
@@ -242,7 +261,7 @@ ledger (``ship_ledger.record_ship``).
 
 Public: ``ship_pass``, ``granted``, ``queue_now``, ``ship_now``, ``status``,
 ``pass_state``, ``owner_hold``, ``owner_release``, ``mark_fix``, ``set_grant``,
-``set_ci_command``, ``set_delivery``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
+``set_ci_command``, ``set_delivery``, ``owner_delivered``, ``MAX_HAND_LANDINGS``, ``HAND_WAIT_S``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
 ``MAX_HARNESS_FINDINGS``, ``ShipError``.
 """
@@ -1144,7 +1163,8 @@ def ship_pass(repo: "str | Path", branch: str, *, caller_session: Optional[str] 
     (the last four also with no fetch, on ``origin/<branch>`` as last fetched: floor 2),
     ``held``, ``settling``, ``red``, ``scan_failed``, ``push_failed`` or ``pushed``; for a
     repository the person set to deliver by command (core/ship_policy ``delivery``) also
-    ``delivered`` or ``delivery_failed`` (``delivery``: the review, or the step that
+    ``waiting`` (a set, or a landing above one delivered by hand, waits), ``delivered`` or
+    ``delivery_failed`` (``delivery``: the review, or the step that
     stopped and why), never ``diverged`` or a push; ``delivery_changed`` when the person
     changed the delivery setting while the pass ran (nothing sent). *caller_session*: the session key ``ship now`` runs for (its own landings
     skip the settle window; ``"*"``: the person's, every landing does); *explicit*: ``ship now`` (a push that failed is tried again;
@@ -1231,8 +1251,60 @@ def _trim(prefix: "list[dict]", tips: "set[str]") -> "list[dict]":
     return prefix[:last + 1]
 
 
+def _by_hand(lg: dict) -> bool:
+    """Whether the landing was recorded delivered by its owner session or the person
+    (``ship delivered``, ship_ledger ``record_hand_delivery``), not by SHIP."""
+    return (lg.get("delivered") or {}).get("by") == "hand"
+
+
+#: how long a landing waits for a review delivered by hand below it to merge before the
+#: wait is raised as a stopped delivery (step ``by_hand``: one Needs You item for its owners)
+HAND_WAIT_S = 24 * 3600
+
+
+def _hand_stop(real: Path, prefix: "list[dict]", origin: str
+               ) -> "tuple[list[dict], Optional[dict], Optional[str], Optional[dict]]":
+    """*prefix* without what would carry a landing delivered by hand into SHIP's range
+    again: (the prefix, the landing it stops at or None, why, the hand-delivered landing it
+    waits on or None). A range runs from origin to
+    its tip, so an undelivered landing above a hand-delivered one whose change origin does
+    not hold yet (ship_ledger ``reached_origin``) would put the hand review's commits in
+    SHIP's review: the prefix ends below that landing, which waits until origin holds the
+    change (the hand review merged) or it is recorded delivered too. A hand-delivered
+    landing at the top of the prefix is never a tip: the range ends at the last landing
+    below it SHIP sends."""
+    undecided: "list[dict]" = []
+    waiting: "list[dict]" = []
+    out = prefix
+    stop_lg, why, hand = None, None, None
+    for i, lg in enumerate(prefix):
+        if _by_hand(lg):
+            undecided.append(lg)
+            continue
+        if lg.get("delivered"):
+            continue
+        if undecided:
+            # decided once each, when an undelivered landing above it would carry it
+            reached = ship_ledger.reached_origin(real, undecided, origin)
+            waiting += [h for h in undecided if not reached.get(h["id"])]
+            undecided = []
+        if waiting:
+            h = hand = waiting[-1]
+            review = _ref((h.get("delivered") or {}).get("review"))
+            stop_lg, out = lg, prefix[:i]
+            why = (f"landing {lg['id']} waits: landing {h['id']} below it was delivered by hand"
+                   + (f" (review {review})" if review else "") + " and origin does not hold "
+                   "its change yet; it goes once that review merged, or when it is recorded "
+                   "delivered too (`ship delivered`)")
+            break
+    while out and _by_hand(out[-1]):
+        out = out[:-1]
+    # what is left below may be only landings delivered before: nothing to send then
+    return out, stop_lg, why, hand
+
+
 def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: float,
-                 explicit: bool = False) -> dict:
+                 explicit: bool = False, plan: bool = False) -> dict:
     facts = _base(real, branch, now)
     deliv = ship_policy.delivery(real)
     by_command = deliv["method"] == "command"
@@ -1345,6 +1417,26 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         prefix.append(lg)
     tips = _tips(real, origin, local, any_path=by_command)
     prefix = _trim(prefix, tips)
+    if by_command:
+        before = prefix
+        prefix, hand_lg, hand_why, hand = _hand_stop(real, prefix, origin)
+        if hand_lg is not None:
+            since = float(((hand or {}).get("delivered") or {}).get("at") or now)
+            if now - since >= HAND_WAIT_S and all(lg.get("delivered") for lg in prefix):
+                # waited too long for that review: a stopped delivery its owners see (they
+                # withdraw a mistaken mark with `ship delivered --undo`); nothing is sent
+                why = (f"{hand_why}. It has waited {HAND_WAIT_S // 3600}h: if that review was "
+                       f"abandoned, withdraw the mark (`ship delivered --undo --landing "
+                       f"{hand['id']}`) and SHIP delivers both")
+                facts["attempted"] = hand_lg["new"]
+                failure = _failure("by_hand", why, facts, [hand, hand_lg], None)
+                ship_ledger.record_delivery_failure(real, branch, failure)
+                facts.update(why=failure["why"], delivery=failure, stopped_at=hand_lg["id"])
+                return _done(real, branch, {**facts, "outcome": "delivery_failed"}, None)
+            stopped("waiting", hand_lg, hand_why or "")
+        elif before and not prefix:
+            facts["why"] = (f"every landing above origin/{branch} up to {before[-1]['id']} was "
+                            "delivered (the newest by hand)")
     new_scans: dict = {}
     if by_command and prefix and all(lg.get("delivered") for lg in prefix):
         # a review puts no local commit on origin: delivered landings stay above it
@@ -1412,6 +1504,18 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     sha = prefix[-1]["new"]
     facts["attempted"] = sha
     last = (led.get("ship") or {}).get(branch) or {}
+    if by_command and plan:
+        # a member of a set (core/ship_sets): its floors decided, nothing sent here
+        return {"plan": True, "real": real, "branch": branch, "facts": facts,
+                "finish": finish, "prefix": prefix, "cands": cands, "origin": origin,
+                "sha": sha, "deliv": deliv, "url": url, "stop": dict(stop)}
+    if by_command and deliv.get("multi_repo"):
+        from core import ship_sets
+        return ship_sets.deliver({"plan": True, "real": real, "branch": branch,
+                                  "facts": facts, "finish": finish, "prefix": prefix,
+                                  "cands": cands, "origin": origin, "sha": sha,
+                                  "deliv": deliv, "url": url, "stop": dict(stop)},
+                                 caller_session=caller_session, now=now, explicit=explicit)
     if by_command:
         return _command_delivery(real, branch, facts, finish, prefix, origin, sha, deliv,
                                  explicit, url)
@@ -2449,6 +2553,80 @@ def mark_fix(caller: Caller, repo_hint: "str | Path", landing_id: str, red_sha: 
                                             "person's")
     led = ship_ledger.mark_fix(real, landing_id, red_sha)
     return next(x for x in led["landings"] if x["id"] == landing_id)
+
+
+#: the landings one ``ship delivered`` may name
+MAX_HAND_LANDINGS = 50
+
+
+def owner_delivered(caller: Caller, repo_hint: "str | Path", landing_ids: "list[str]",
+                    review: Optional[str] = None, undo: bool = False) -> dict:
+    """The landings' owner session (or the person) delivered them itself, in *review*: SHIP
+    marks them delivered by hand (ship_ledger ``record_hand_delivery``) and never delivers
+    them again; an undelivered landing above one waits until origin holds its change
+    (``_hand_stop``). Only in a repository delivered by command (a push repository has no
+    review to record), only for landings on the branch, not on origin and not delivered
+    yet, each the caller's own (an outside landing's is the person's). *review* is one word
+    of a review reference, or None; it is shown, never handed to a command. Nothing is
+    written when any landing is refused. *undo*: withdraw the hand-delivery marks instead
+    (a mistaken record, an abandoned review), by the landing's owner session, the session
+    that recorded it, or the person; SHIP delivers them again (ship_ledger
+    ``clear_hand_delivery``). Returns ``{repo, branch, landings: [...]}``."""
+    _person_or_agent(caller, "recording a hand delivery")
+    ids = list(dict.fromkeys(str(x) for x in (landing_ids or ())))
+    if not ids:
+        raise ShipError("name the landings the review carries (--landing <id>, `ship status` "
+                        "lists them)")
+    if len(ids) > MAX_HAND_LANDINGS:
+        raise ShipError(f"at most {MAX_HAND_LANDINGS} landings at a time")
+    if undo:
+        return _withdraw_hand(caller, repo_hint, ids)
+    ref = None
+    if review is not None and str(review).strip():
+        ref = _ref(str(review).strip())
+        if ref is None:
+            raise ShipError("the review reference is one word (letters, digits and ._:/#@+=~-)")
+    real, branch = bound_for(repo_hint)
+    if ship_policy.delivery(real).get("method") != "command":
+        raise ShipError("this repository's landings are pushed, not delivered as a review: "
+                        "there is no hand delivery to record")
+    me = _caller_key(caller)
+    person = caller_identity.speaks_for_person(caller)
+    rows = [_landing(real, landing_id) for landing_id in ids]
+    on = {lg["id"] for lg in ship_ledger.on_branch(real, branch, rows)}
+    for lg in rows:
+        if not person and _owner_key(lg) != me:
+            raise caller_identity.CallerRefused("only the landing's owner session (or the "
+                                                "person) records its delivery; an outside "
+                                                "landing's is the person's")
+        if lg.get("branch") != branch or lg["id"] not in on:
+            raise ShipError(f"landing {lg['id']} is not on {branch}")
+        if lg.get("on_remote") or lg.get("state") == "shipped":
+            raise ShipError(f"landing {lg['id']} is already on origin")
+        if lg.get("delivered"):
+            raise ShipError(f"landing {lg['id']} is already delivered (review "
+                            f"{_ref((lg.get('delivered') or {}).get('review')) or 'unnamed'})")
+    led = ship_ledger.record_hand_delivery(real, branch, ids, ref, None if person else me)
+    by_id = {x["id"]: x for x in led["landings"]}
+    return {"repo": str(real), "branch": branch, "landings": [by_id[i] for i in ids]}
+
+
+def _withdraw_hand(caller: Caller, repo_hint: "str | Path", ids: "list[str]") -> dict:
+    real, branch = bound_for(repo_hint)
+    me = _caller_key(caller)
+    person = caller_identity.speaks_for_person(caller)
+    rows = [_landing(real, landing_id) for landing_id in ids]
+    for lg in rows:
+        mark = lg.get("delivered") or {}
+        if not person and me not in (_owner_key(lg), mark.get("session")):
+            raise caller_identity.CallerRefused("only the landing's owner session, the session "
+                                                "that recorded it, or the person withdraws a "
+                                                "hand delivery")
+        if mark.get("by") != "hand":
+            raise ShipError(f"landing {lg['id']} is not recorded delivered by hand")
+    led = ship_ledger.clear_hand_delivery(real, branch, ids)
+    by_id = {x["id"]: x for x in led["landings"]}
+    return {"repo": str(real), "branch": branch, "landings": [by_id[i] for i in ids]}
 
 
 def set_grant(caller: Caller, repo_hint: "str | Path", ship: str,

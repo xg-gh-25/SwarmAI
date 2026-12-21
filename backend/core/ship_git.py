@@ -1025,7 +1025,8 @@ def _ca_env(rows: "list[tuple[str, Optional[str]]]", env: dict) -> None:
 
 
 def command_env(base: dict, real: Path, local: bool = False,
-                branch: Optional[str] = None) -> Optional[dict]:
+                branch: Optional[str] = None,
+                also: "tuple[tuple[Path, str], ...]" = ()) -> Optional[dict]:
     """*base* (the person's environment for their deliver and readback commands) with
     command-level entries (``GIT_CONFIG_COUNT``, read after every config file) for any git
     those commands run in the checkout *real*; None when the person's own config cannot be
@@ -1060,7 +1061,9 @@ def command_env(base: dict, real: Path, local: bool = False,
       ``push.recurseSubmodules=no``, ``fetch.recurseSubmodules=false`` and
       ``submodule.recurse=false`` (``git pull``'s submodule update; a submodule's own
       remote, in a config no check reads, is never reached unless the command asks for it
-      itself).
+      itself). *also*: the other checkouts and bound branches of a set the same commands
+      run git in (core/ship_sets); their branches get the same ``pushRemote`` pins (every
+      other pin is the person's or command-wide already).
 
     Not pinned (a known limit, git gives no later entry the last word on these): the rest
     of ``http.*`` (a proxy, ``sslVerify``; git applies the most specific URL match, so a
@@ -1081,7 +1084,10 @@ def command_env(base: dict, real: Path, local: bool = False,
         ("protocol.ext.allow", "never"), ("protocol.git.allow", "never"),
         ("remote.pushDefault", "origin"), ("push.recurseSubmodules", "no"),
         ("fetch.recurseSubmodules", "false"), ("submodule.recurse", "false")]
-    for b in dict.fromkeys(x for x in (branch, _current_branch(real)) if x):
+    names = [branch, _current_branch(real)]
+    for other, other_branch in also:
+        names += [other_branch, _current_branch(other)]
+    for b in dict.fromkeys(x for x in names if x):
         pairs.append((f"branch.{b}.pushRemote", "origin"))
     if not local:
         pairs.append(("protocol.file.allow", "never"))

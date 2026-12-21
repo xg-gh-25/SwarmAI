@@ -6147,7 +6147,11 @@
       "fetch_failed": "无法 fetch",
       "no_remote_branch": "origin 上没有这个分支",
       "no_branch": "本地没有这个分支",
-      "settings_invalid": "[ship] 设置无效"
+      "settings_invalid": "[ship] 设置无效",
+      "waiting": "等待中：这次评审有部分还没就绪",
+      "delivered": "已作为评审交付",
+      "delivery_failed": "交付已停止",
+      "delivery_changed": "交付设置已改变，未发送任何内容"
     },
     "ciDefault": "CI：GitHub Actions",
     "ciCommand": "CI：{{command}}",

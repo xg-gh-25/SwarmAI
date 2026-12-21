@@ -18,6 +18,7 @@ A profile is data; the one command it may carry is its toolkit's own (``delivery
         delivery:                          # optional, kind: internal only
           deliver: "bin/review-deliver --team widgets"
           readback: "bin/review-readback"
+          multi_repo: false                # optional: one review across repositories
         workspace:                         # optional: a build workspace provider
           prepare: "bin/ws-provider prepare"
           list: "bin/ws-provider list"
@@ -27,7 +28,15 @@ A profile is data; the one command it may carry is its toolkit's own (``delivery
 ``delivery`` is SHIP's command delivery for every repository whose origin matches the
 profile (core/ship_policy ``delivery``, core/ship_engine "Delivery by command"), so such a
 repository needs no per-repository delivery setting, and its ship grant defaults to
-``auto``. A command line's first word may be a path relative to the toolkit directory
+``auto``. ``multi_repo: true`` says the code host takes several repositories in one
+review: SHIP then hands every delivery of such a repository to the commands as a set (one
+or more repositories, linked by the owners of their landings within the bindings'
+``delivery_contract.delivery_group``) in one manifest, ``<deliver> --set <manifest>`` and
+``<readback> --set <ref> <manifest>`` (core/ship_sets; the exact contract is design
+docs/design/2026-12-21-ship-delivery-sets.md §4), so a toolkit opts in only once its
+commands meet it; without it every call carries one repository, as before. A release that
+does not know ``multi_repo`` refuses the whole profile file (``extra`` forbidden), as for
+``reclaim``. A command line's first word may be a path relative to the toolkit directory
 (``core.internal_toolkit.toolkit_dir()``; a word with a ``/`` that is not absolute, such as
 ``bin/review-deliver``): it is resolved there, and one that leaves the toolkit directory or
 names no file is refused; any other first word (an absolute path, a program on PATH) is
@@ -144,6 +153,10 @@ class ProfileDelivery(BaseModel):
 
     deliver: str = Field(min_length=1)
     readback: str = Field(min_length=1)
+    #: the code host takes several repositories in one review: SHIP hands the commands a
+    #: set of repositories in one manifest (core/ship_sets; design
+    #: docs/design/2026-12-21-ship-delivery-sets.md), never one repository per call
+    multi_repo: bool = False
 
 
 class ProfileWorkspace(BaseModel):
@@ -430,7 +443,7 @@ def _resolved(prof: Profile, fname: str, toolkit: Path) -> Profile:
     if prof.delivery is not None:
         if prof.kind != "internal":
             raise ProfileError(f"{where}: only a kind: internal profile may declare a delivery")
-        update["delivery"] = ProfileDelivery(**{
+        update["delivery"] = ProfileDelivery(multi_repo=prof.delivery.multi_repo, **{
             what: _toolkit_command(line, f"{what} command", toolkit, where)
             for what, line in (("deliver", prof.delivery.deliver),
                                ("readback", prof.delivery.readback))})

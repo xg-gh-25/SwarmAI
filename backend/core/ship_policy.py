@@ -758,16 +758,21 @@ def toolkit_delivery(repo: "str | Path") -> Optional[dict]:
     ``delivery``): ``{"method": "command", "deliver_command", "readback_command",
     "source": "toolkit", "profile"}``; ``{"method": "invalid", "why", "source": "toolkit"}``
     when the toolkit's profiles cannot be read and *repo* may be one of its repositories;
-    None when no toolkit profile delivers it."""
+    None when no toolkit profile delivers it. ``"multi_repo": True`` is added only when the
+    profile takes several repositories in one review (core/ship_sets): every other
+    delivery reads exactly as before."""
     prof, why = _toolkit_profile(repo)
     if why is not None:
         return {"method": "invalid", "source": "toolkit",
                 "why": f"the internal toolkit's code host profiles cannot be read: {why}"}
     if prof is None or prof.delivery is None:
         return None
-    return {"method": "command", "deliver_command": prof.delivery.deliver,
-            "readback_command": prof.delivery.readback, "source": "toolkit",
-            "profile": prof.name}
+    out = {"method": "command", "deliver_command": prof.delivery.deliver,
+           "readback_command": prof.delivery.readback, "source": "toolkit",
+           "profile": prof.name}
+    if prof.delivery.multi_repo:
+        out["multi_repo"] = True
+    return out
 
 
 def _person_delivery(entry: Optional[dict]) -> bool:

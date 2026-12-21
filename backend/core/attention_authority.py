@@ -2334,6 +2334,12 @@ _DELIVERY_ASK = {
                "`ship now`.",
     "readback": "Open the review: publish it, or fix its description or commits, or fix the "
                 "deliver command; then run `ship now` to read it back again.",
+    "by_hand": "A landing waits for a review its owner delivered by hand to merge. If that "
+               "review was abandoned or the record was a mistake, withdraw it with `ship "
+               "delivered --undo --landing <id>` (the hand-delivered landing); else merge it.",
+    "incomplete": "Finish the set: land what why names (a dispatch with returned code still "
+                  "to land) or fix the repository SHIP could not read; or run `ship now` to "
+                  "deliver what is ready as one review.",
 }
 
 
@@ -2346,7 +2352,9 @@ def _collect_ship_deliveries() -> list[AttentionItem]:
     (repository, branch, origin, tip, step), so the passes that find the same failure
     again raise no second item. Fixed text over SHIP's own fields: of what a readback
     printed only a state word reaches it, of a deliver command only the review's
-    reference. Read-only."""
+    reference. A set's failure (core/ship_sets: one review across repositories) is
+    recorded on every member with one fingerprint and raises one item for the whole set,
+    naming its repositories, landings and owners. Read-only."""
     from datetime import datetime, timezone
     try:
         from core import ship_ledger, ship_policy
@@ -2355,6 +2363,8 @@ def _collect_ship_deliveries() -> list[AttentionItem]:
         logger.warning("attention: ship deliveries not read: %s", exc)
         return []
     out: list[AttentionItem] = []
+    rows_of: dict = {}            # a set's fingerprint -> every member's (repo, branch, record)
+    found: list = []
     for repo, branch in repos:
         try:
             if ship_policy.ship_grant(repo) != "auto":
@@ -2376,8 +2386,18 @@ def _collect_ship_deliveries() -> list[AttentionItem]:
         except Exception as exc:  # noqa: BLE001 — one repo never blanks the others
             logger.warning("attention: ship ledger of %s not read: %s", repo.name, exc)
             continue
+        if d.get("set_key"):
+            fp = str(d.get("fingerprint"))
+            if fp in rows_of:
+                rows_of[fp].append((repo, branch, d))
+                continue
+            rows_of[fp] = [(repo, branch, d)]
+        found.append((repo, branch, d, led, at))
+    for repo, branch, d, led, at in found:
+        members = rows_of.get(str(d.get("fingerprint"))) if d.get("set_key") else None
         step = str(d.get("step") or "")
-        rows = [x for x in d.get("landings") or () if isinstance(x, dict) and x.get("id")]
+        rows = [x for part in (members or [(repo, branch, d)])
+                for x in part[2].get("landings") or () if isinstance(x, dict) and x.get("id")]
         owners = sorted({str((x.get("owner") or {}).get("session")) for x in rows
                          if (x.get("owner") or {}).get("kind") != "outside"
                          and (x.get("owner") or {}).get("session")})
@@ -2385,12 +2405,16 @@ def _collect_ship_deliveries() -> list[AttentionItem]:
                  if isinstance(at, (int, float)) else None)
         why = _one_line(d.get("why") or "", _FACT_MAX)
         tip = str(d.get("tip") or "")[:12]
-        facts = [("Repository", f"{repo.name} ({branch})"), ("Step that stopped", step),
+        where = (", ".join(f"{r.name} ({b})" for r, b, _d in members) if members
+                 else f"{repo.name} ({branch})")
+        facts = [("Repository", where), ("Step that stopped", step),
                  ("Why", why), ("Tip", tip),
                  ("Landings", ", ".join(str(x["id"]) for x in rows)),
                  ("Owner sessions", ", ".join(owners)),
                  ("Review", str(d.get("review") or ""))]
-        ask = (f"SHIP stopped delivering {repo.name} at the {step} step and sent nothing further. "
+        what = (f"the set {', '.join(r.name for r, _b, _d in members)}" if members
+                else repo.name)
+        ask = (f"SHIP stopped delivering {what} at the {step} step and sent nothing further. "
                + _DELIVERY_ASK.get(step, "Look at why, then run `ship now`."))
         out.append(AttentionItem(
             id=f"ship:delivery:{led.get('key')}:{d.get('fingerprint')}", source="ship",

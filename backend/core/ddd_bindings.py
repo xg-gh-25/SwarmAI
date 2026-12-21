@@ -139,6 +139,12 @@ class DeliveryContract(BaseModel):
     #: deliver command as ``SWARM_DELIVERY_REVIEWERS``); absent: the Brain's
     #: ``default_reviewers``
     reviewers: Optional[list[str]] = None
+    #: the repositories that must reach one code review together: bindings of repositories
+    #: delivered by the same toolkit profile that takes several repositories in one review
+    #: (core/code_host_profiles ``multi_repo``) and that name the same group are delivered
+    #: as one set when one owner's landings link them (core/ship_sets); absent: the
+    #: repository is a set of its own
+    delivery_group: Optional[str] = Field(default=None, pattern=CONTRACT_VALUE)
 
     @field_validator("reviewers", mode="before")
     @classmethod

@@ -6,6 +6,8 @@ Usage::
     "$SWARM_BACKEND_BIN" ship hold    --landing <id> --why "<the question>" [--repo <path>]
     "$SWARM_BACKEND_BIN" ship release --landing <id> [--repo <path>]
     "$SWARM_BACKEND_BIN" ship status  [--repo <path>]
+    "$SWARM_BACKEND_BIN" ship delivered --landing <id> [--landing <id> ...] [--review <ref>] [--repo <path>]
+    "$SWARM_BACKEND_BIN" ship delivered --undo --landing <id> [--repo <path>]
 
 - ``now``: one SHIP pass at once, in the daemon (the push always happens there, with the
   person's git config and hooks). A session's ``git push`` to the branch of a repository
@@ -21,6 +23,12 @@ Usage::
 - A fix of a red line is recorded with ``swarm_out ship fixed --red <sha> --landing <id>``
   (core/ship_ci, the CI station's command, which counts the fix round): while the line is
   red, only a push carrying a fix or a revert ships.
+- ``delivered``: the owner delivered these landings itself, in a review it made (a
+  repository SHIP delivers as a code review): SHIP marks them delivered and never sends
+  them again, and a landing above one waits until origin holds its change. Name every
+  landing the review carries. Run it as soon as the review is made: a landing older than
+  the settle window may be delivered by SHIP's next pass. ``--undo`` withdraws the record
+  (a mistaken one, or a review that was abandoned): SHIP delivers those landings again.
 - ``status``: the grant, the last pass, the passes in the daemon (``pass``: the ``ship
   now`` requests waiting, since when one runs, when the last one ended, whether it was a
   ``ship now``, the error it raised) and the landings not on origin yet (ids for the
@@ -68,13 +76,19 @@ def _toplevel(path: str) -> Optional[str]:
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="SwarmAI-Agent ship", description="Tell SHIP an owner's word.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("now", "hold", "release", "status"):
+    for name in ("now", "hold", "release", "status", "delivered"):
         sp = sub.add_parser(name)
         sp.add_argument("--repo", default=None, help="a checkout of the repository (default: here)")
         if name in ("hold", "release"):
             sp.add_argument("--landing", required=True, help="the landing id (ship status lists them)")
         if name == "hold":
             sp.add_argument("--why", required=True, help="the question the person is asked")
+        if name == "delivered":
+            sp.add_argument("--landing", required=True, action="append",
+                            help="a landing the review carries (repeat for each)")
+            sp.add_argument("--review", default=None, help="the review's reference (shown only)")
+            sp.add_argument("--undo", action="store_true",
+                            help="withdraw the record: SHIP delivers these landings again")
     return ap
 
 
@@ -129,6 +143,13 @@ def main(argv: "list[str]") -> int:
     if args.cmd == "status":
         return _call("GET", "/api/ship/status", None, {"repo": repo}, TIMEOUT_S)
     body: dict = {"repo": repo}
+    if args.cmd == "delivered":
+        body["landings"] = list(args.landing)
+        if args.review:
+            body["review"] = args.review
+        if args.undo:
+            body["undo"] = True
+        return _call("POST", "/api/ship/delivered", body, None, TIMEOUT_S)
     if args.cmd in ("hold", "release"):
         body["landing"] = args.landing
     if args.cmd == "hold":

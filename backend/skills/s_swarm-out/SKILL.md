@@ -502,8 +502,12 @@ numbered text options ("reply with a number"). Only this question.
      is `auto`, SHIP (the daemon) pushes the landing, and you answer for it until CI is
      green on the pushed commit: do not `git push` that branch yourself (run
      `"$SWARM_BACKEND_BIN" ship now` when it must go out at once), and take a red with
-     `swarm_out ship status|fixed|rerun|reverted`. Where the grant is `off`, pushing
-     stays the person's. When prepare
+     `swarm_out ship status|fixed|rerun|reverted`. Where SHIP delivers the repository as a
+     code review, it delivers landings that must merge together as one review when the
+     code host profile takes several repositories; do not publish a review of the landed
+     commits yourself. If you did, record it at once with `"$SWARM_BACKEND_BIN" ship
+     delivered --landing <id> --review <ref>` (every landing the review carries) so SHIP
+     never sends them again. Where the grant is `off`, pushing stays the person's. When prepare
      lists protected paths (they guard the agent or run code here), read those files'
      diff with extra care and say in `--why` what they change and why it is right: the
      repository's own protected paths land with the rest. Two kinds, in any repository, you

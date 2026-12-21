@@ -16,6 +16,11 @@ grant, and an owner's hold, release and ``ship now``.
     POST /api/ship/release              {repo, landing}          the session that holds it or the person
     POST /api/ship/release/person       {repo, landing}          the person only (403): the hold's
                                                                  Needs You card
+    POST /api/ship/delivered            {repo, landings: [id], review?, undo?}  the landings'
+                                                                 owner session or the person:
+                                                                 it delivered them itself, or
+                                                                 (undo) withdraws that record
+                                                                 (ship_engine ``owner_delivered``)
 
 ``repo`` is any checkout or worktree of a bound repository (the same origin). The grant
 and the CI reader command (the command core/ship_ci reads each pushed sha with; a
@@ -81,6 +86,13 @@ class DeliveryBody(RepoBody):
     # both required for command; ignored (and cleared) for push (core/ship_policy)
     deliver_command: Optional[str] = Field(default=None, max_length=ship_policy.MAX_CI_COMMAND)
     readback_command: Optional[str] = Field(default=None, max_length=ship_policy.MAX_CI_COMMAND)
+
+
+class DeliveredBody(RepoBody):
+    landings: list[str] = Field(min_length=1, max_length=ship_engine.MAX_HAND_LANDINGS)
+    review: Optional[str] = Field(default=None, max_length=200)
+    # withdraw the hand-delivery marks instead (a mistaken record, an abandoned review)
+    undo: bool = False
 
 
 class HoldBody(LandingBody):
@@ -167,6 +179,14 @@ async def ship_release(body: LandingBody, request: Request):
     return await _run(ship_engine.owner_release, caller_identity.of_request(request), body.repo,
                       body.landing)
 
+
+
+@router.post("/delivered")
+async def ship_delivered(body: DeliveredBody, request: Request):
+    """The owner session (or the person) delivered these landings itself: SHIP never
+    delivers them again."""
+    return await _run(ship_engine.owner_delivered, caller_identity.of_request(request), body.repo,
+                      body.landings, body.review, body.undo)
 
 
 @router.post("/release/person")

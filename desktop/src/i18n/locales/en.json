@@ -6147,7 +6147,11 @@
       "fetch_failed": "Could not fetch",
       "no_remote_branch": "No branch on origin",
       "no_branch": "No local branch",
-      "settings_invalid": "The [ship] settings are not valid"
+      "settings_invalid": "The [ship] settings are not valid",
+      "waiting": "Waiting: part of the review is not ready",
+      "delivered": "Delivered as a review",
+      "delivery_failed": "The delivery stopped",
+      "delivery_changed": "The delivery setting changed; nothing was sent"
     },
     "ciDefault": "CI: GitHub Actions",
     "ciCommand": "CI: {{command}}",

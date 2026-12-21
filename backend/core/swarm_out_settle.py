@@ -75,6 +75,7 @@ dispatching agent through the routes, the rest is counted.
 - ``set_verdict`` / ``set_manual_landed`` / ``set_landed_by_hand`` / ``discard`` / ``settle_without_files`` — the person's or the dispatching
   agent's actions (routes in routers/swarm_out; what an agent may not do with them is
   core/swarm_out_actor's).
+- ``code_waiting`` — whether a dispatch's returned code still waits to land (core/ship_sets).
 - ``release_due`` — tell the Hives (``annotate`` hands each row out once per try, with backoff).
 
 Every write is a read-modify-write of one record under that dispatch's lock
@@ -234,6 +235,19 @@ def mark_code_landed(dispatch_id: str) -> bool:
         rec["code_landed_at"] = _now()
     _update(dispatch_id, change)
     return True
+
+
+def code_waiting(dispatch_id: str) -> bool:
+    """Whether the dispatch's returned code still waits to be landed in some repository
+    (``_code`` is ``waiting`` or ``unsealed``): core/ship_sets keeps a set of its landings
+    from being delivered while more of it is still to land. False for a dispatch this
+    machine has no record of (a Hive, a dispatch gone) and once its code is landed,
+    rejected or landed by hand."""
+    try:
+        row = _row(dispatch_id)
+        return _code(row, _current_result(dispatch_id), load(dispatch_id)) in ("waiting", "unsealed")
+    except SettleError:
+        return False
 
 
 def _brought_commits(dispatch_id: str) -> bool:

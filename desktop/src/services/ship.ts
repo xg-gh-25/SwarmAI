@@ -44,7 +44,9 @@ export interface ShipPass {
   /** unix seconds */
   at: number;
   /** off, nothing, up_to_date, pushed, held, settling, red, scan_failed, push_failed,
-   *  diverged, fetch_failed, no_remote_branch, no_branch, settings_invalid */
+   *  diverged, fetch_failed, no_remote_branch, no_branch, settings_invalid; for a
+   *  repository delivered as a code review also waiting, delivered, delivery_failed,
+   *  delivery_changed */
   outcome: string | null;
   pushed: string | null;
   why: string | null;
