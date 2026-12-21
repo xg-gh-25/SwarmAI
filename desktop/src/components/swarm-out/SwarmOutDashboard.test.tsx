@@ -158,36 +158,21 @@ describe('the run view', () => {
     expect(pills.map((r) => r.getAttribute('data-tone'))).toEqual(['ok', 'attention', 'error', 'unknown']);
   });
 
-  it('Hives short of what the person asked for: one pill, and it opens Swarm Out settings', async () => {
-    mockAccount.mockResolvedValue({ state: 'connected', hive: { state: 'short', short: 2, desired: 3, counted: 1 } });
-    const opened: string[] = [];
-    const listen = (e: Event) => opened.push(e.type);
-    window.addEventListener('swarm:open-swarm-out-settings', listen);
-    try {
-      render(<SwarmOutDashboard now={NOW} />);
-      const pill = await screen.findByTestId('so-fleet-short');
-      expect(pill.textContent).toContain('少 2 台');
-      fireEvent.click(pill);
-      expect(opened).toEqual(['swarm:open-swarm-out-settings']);
-    } finally {
-      window.removeEventListener('swarm:open-swarm-out-settings', listen);
+  it('no pill says how many Hives the account has: only the places a task can run', async () => {
+    // one EC2 Hive, an SSH machine and Elastic Workers, whatever the account read says
+    vi.mocked(swarmOutService.fleet).mockResolvedValue({ running: 2, hives: [hive('explorer', { carrier: 'ec2' }),
+      hive('desk', { carrier: 'ssh' }), hive('elastic', { carrier: 'agentcore', status: 'ready', instance_type: 'agentcore' })] });
+    for (const st of [{ state: 'available', counted: 1 }, { state: 'unavailable', counted: 0 }, null]) {
+      mockAccount.mockResolvedValue({ state: 'connected', hive: st });
+      const { unmount } = render(<SwarmOutDashboard now={NOW} />);
+      const pills = await screen.findAllByTestId('so-fleet-pill');
+      expect(pills).toHaveLength(3);
+      await waitFor(() => expect(mockAccount).toHaveBeenCalled());
+      await act(async () => { await Promise.resolve(); });          // the account read has answered
+      expect(within(screen.getByTestId('so-fleet')).getAllByRole('listitem')).toHaveLength(3);
+      expect(screen.queryByTestId('so-fleet-short')).toBeNull();
+      unmount();
     }
-  });
-
-  it('a shortfall the person dismissed adds no pill, as in Needs You', async () => {
-    mockAccount.mockResolvedValue({ state: 'connected', hive: { state: 'short', short: 1, desired: 1, counted: 0, dismissed: true } });
-    render(<SwarmOutDashboard now={NOW} />);
-    await screen.findAllByTestId('so-fleet-pill');
-    await waitFor(() => expect(mockAccount).toHaveBeenCalled());
-    await act(async () => { await Promise.resolve(); });            // the account read has answered
-    expect(screen.queryByTestId('so-fleet-short')).toBeNull();
-  });
-
-  it('a ready fleet, or an unknown one, adds no pill', async () => {
-    mockAccount.mockResolvedValue({ hive: { state: 'ready', desired: 1, counted: 1 } });
-    render(<SwarmOutDashboard now={NOW} />);
-    await screen.findAllByTestId('so-fleet-pill');
-    expect(screen.queryByTestId('so-fleet-short')).toBeNull();
   });
 
   it('a failed fleet read says so instead of loading forever', async () => {

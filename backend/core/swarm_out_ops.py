@@ -266,8 +266,10 @@ _STATIC: "tuple[Op, ...]" = (
     _op("aws_account.keys", "POST", f"{_AA}/keys", _P, "change"),
     _op("aws_account.connect", "POST", f"{_AA}/connect", _P, "change"),
     _op("aws_account.permission_template", "GET", f"{_AA}/permission-template", _PO, "read"),
-    # raising the count creates Hives (EC2, CloudFront: they cost money)
-    _op("aws_account.hive_fleet", "PUT", f"{_AA}/hive-fleet", _P, "off_machine"),
+    # the defaults for new Hives (type, region): creates nothing
+    _op("aws_account.hive_fleet", "PUT", f"{_AA}/hive-fleet", _P, "change"),
+    # one Hive per click (EC2, CloudFront: it costs money)
+    _op("aws_account.hive_add", "POST", f"{_AA}/hives", _P, "off_machine"),
     _op("aws_account.default_vpc", "POST", f"{_AA}/default-vpc", _P, "off_machine"),
     # ── served by a Hive, called by the Host's daemon (routers/hive_brains.py; 404 on a
     # desktop). No agent calls them, on either side. ──

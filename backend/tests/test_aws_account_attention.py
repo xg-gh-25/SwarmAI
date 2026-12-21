@@ -4,12 +4,10 @@
 Questions answered:
 1. a sign-in that expired or reaches another account is one BLOCKING item that opens
    Settings → SwarmAI Account; a connected account adds nothing.
-2. fewer Hives than asked for is one REVIEW item until the person says "later"
-   (``dismissed``) that opens the Swarm Out tab's settings, where Hives are set up (the
-   App's account page no longer shows them); ready adds nothing; a Hive (cloud instance)
-   adds nothing.
-3. the item comes from the last status the page or the reconcile loop computed (no
-   database read in the attention thread), and that status names the price per type.
+2. how many Hives the account has is never an item: not for any number of them, not
+   when Hives cannot be created there, not from what an older version left in
+   ``hive_fleet`` (a desired count, "later"); a Hive (cloud instance) adds nothing.
+3. the status names the price per type.
 """
 from __future__ import annotations
 
@@ -26,7 +24,6 @@ def state(monkeypatch):
     rec = {"state": aws_account.CONNECTED, "account_id": "111111111111", "source": "ada"}
     monkeypatch.setattr(aws_account, "get_record", lambda: rec)
     monkeypatch.setattr(aws_account, "is_hive_mode", lambda: False)
-    monkeypatch.setattr(fleet, "_last_status", None)
     return rec
 
 
@@ -43,23 +40,20 @@ def test_a_broken_sign_in_is_blocking_and_opens_the_page(state, st):
     assert item.summary == "111111111111"
 
 
-def test_connected_and_ready_add_nothing(state, monkeypatch):
-    monkeypatch.setattr(fleet, "_last_status", {"state": "ready", "dismissed": False})
-    assert _items() == []
-
-
-def test_hives_short_is_one_review_item_until_later(state, monkeypatch):
-    monkeypatch.setattr(fleet, "_last_status", {"state": "short", "short": 2, "dismissed": False})
-    (item,) = _items()
-    assert item.tier == aa_.TIER_REVIEW and "2 Hives short" in item.title
-    assert item.dispatch["context"] == {"kind": "swarm_out", "view": "settings"}
-    assert "Swarm Out" in item.dispatch["message"] and "Swarm AWS Account" not in item.dispatch["message"]
-    monkeypatch.setattr(fleet, "_last_status", {"state": "short", "short": 2, "dismissed": True})
-    assert _items() == []
-    monkeypatch.setattr(fleet, "_last_status", {"state": "cannot_build", "short": 1, "dismissed": False,
-                                                "capability": {"detail": "missing ec2:RunInstances"}})
-    (item,) = _items()
-    assert "ec2:RunInstances" in item.detail
+@pytest.mark.parametrize("cfg", [{}, {"desired_count": 3, "dismissed": False},
+                                 {"desired_count": 8, "dismissed": True}])
+def test_no_hive_count_is_ever_an_item(state, cfg):
+    """A person with one EC2 Hive, an SSH machine and Elastic Workers saw "2 Hives short"
+    for ever from a stale count: no count, and no "cannot be created", is an item."""
+    fleet._save_config(cfg)
+    try:
+        assert _items() == []
+        state["capabilities"] = {"hive": {"status": "missing", "detail": "missing ec2:RunInstances"}}
+        assert _items() == []
+    finally:
+        fleet._save_config({})
+    assert not any(k.startswith("hive_") for k in aa_._TEXT_EN)
+    assert not any(k.startswith("hive_") for k in aa_._TEXT_ZH)
 
 
 def test_a_hive_adds_nothing(state, monkeypatch):
@@ -75,14 +69,12 @@ def test_it_is_in_the_channel(state, monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_status_is_cached_and_names_prices(tmp_path, monkeypatch):
+async def test_status_names_prices(tmp_path, monkeypatch):
     from database import db
     monkeypatch.setattr(ha, "swarmai_account", lambda: {"account_id": "111111111111", "region": "us-east-1"})
-    monkeypatch.setattr(fleet, "_last_status", None)
     fleet._save_config({})
     try:
         st = await fleet.status(db.db_path)
     finally:
         fleet._save_config({})
-    assert fleet.last_status() == st
     assert st["prices"]["m7g.xlarge"] == fleet.MONTHLY_USD["m7g.xlarge"]

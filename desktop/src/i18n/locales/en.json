@@ -806,9 +806,7 @@
         "noAccount": "The connected account"
       },
       "fleet": {
-        "count_one": "Keep {{count}} Hive",
-        "count_other": "Keep {{count}} Hives",
-        "none": "None kept"
+        "none": "Default size and region"
       },
       "ssh": {
         "anyTask": "Any task",
@@ -917,9 +915,6 @@
       "used": "{{count}} running",
       "busy": "Busy · {{count}} running, a new task queues",
       "memory": "Memory in use {{percent}}%",
-      "short_one": "{{count}} Hive short of what you asked for",
-      "short_other": "{{count}} Hives short of what you asked for",
-      "cannotBuild": "Hives cannot be created in this account yet",
       "startsWhenNeeded": " · starts by itself when needed",
       "elastic": {
         "ready": "on standby · a new machine per task",
@@ -1876,9 +1871,6 @@
       "hivesUnreadable": "Could not read the resident Hives; open this view again shortly",
       "dismiss": "Dismiss",
       "chooseFirst": "Choose the account for Elastic Workers below first",
-      "buildShort": "Build {{count}}",
-      "buildShortCost": "Build {{count}} (about ${{usd}} a month each)",
-      "later": "Later",
       "addConfirmNoCost": "Build 1 Hive in account {{account}}"
     },
     "cost": {
@@ -2983,11 +2975,9 @@
     "loading": "Loading…",
     "loadFailed": "Could not load the account.",
     "connectFirst": "Hives need the AWS account. Connect it, then create them in Swarm Out → Settings.",
-    "count": "How many",
     "type": "Size",
     "month": "month",
     "region": "Region",
-    "max": "1 to {{max}} Hives.",
     "checking": "Checking whether this account can create a Hive here…",
     "canCreate": "This account can create a Hive here.",
     "cannotCreate": "This account cannot create a Hive here yet.",
@@ -3000,7 +2990,7 @@
     "templateFailed": "Could not copy",
     "create_one": "Create {{count}} Hive, about ${{usd}}/month, in account {{account}}",
     "create_other": "Create {{count}} Hives, about ${{usd}}/month, in account {{account}}",
-    "createLater": "Create them in Settings once permissions are fixed",
+    "createLater": "Create one in Swarm Out settings once permissions are fixed",
     "continue": "Continue",
     "skip": "Not now",
     "notWaiting": "Creating takes up to 20 minutes. You do not have to wait: see progress in Settings and Swarm Out.",
@@ -3008,10 +2998,7 @@
     "createNoPrice_other": "Create {{count}} Hives in account {{account}} (price not known)",
     "continueWithout": "Continue without creating",
     "creating": "Creating…",
-    "noRoom": "{{n}} Hives already run (the limit is {{max}}, across all accounts). Lower the count, or delete one first.",
-    "maxElsewhere": "1 to {{max}} Hives in all; {{n}} run in a previous account.",
-    "fewer": "Fewer Hives",
-    "more": "More Hives",
+    "noRoom": "{{n}} Hives already run (the limit is {{max}}, across all accounts). Delete one first to create another.",
     "existing_one": "This account already has {{count}} Hive.",
     "existing_other": "This account already has {{count}} Hives.",
     "createDefaultVpc": "Create a default VPC in {{region}}",

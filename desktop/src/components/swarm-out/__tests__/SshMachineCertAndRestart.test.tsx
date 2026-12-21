@@ -101,7 +101,7 @@ describe("an SSH machine's certificate and restart", () => {
       name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
       streaming: 0, saturated: false, memory_percent: 10, carrier: 'ssh', cert_valid_until: null, blocked });
     render(<FleetPills fleet={{ running: 2, hives: [hive('ok-box', null), hive('bad-cert-box', 'cert_unreadable')] }}
-      failed={false} hidden />);
+      failed={false} />);
     const pills = await screen.findAllByTestId('so-fleet-pill');
     expect(pills.map((p) => p.dataset.tone)).toEqual(['ok', 'error']);
     expect(pills[1].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.certUnreadable'));

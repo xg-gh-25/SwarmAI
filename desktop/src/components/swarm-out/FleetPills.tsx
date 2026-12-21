@@ -3,31 +3,15 @@
  * (design: Knowledge/Mockups/2026-11-23-swarm-out-dashboard-redesign-v6.html): Elastic
  * Workers (AgentCore) and each Hive (EC2), a dot in its tone (./tone.hiveTone; Elastic
  * Workers by its standby state), its state on hover. A place that cannot take a task
- * turns red or amber; a click opens the Swarm Out settings, where it is fixed. When the
- * account holds fewer Hives than the person asked for, one amber pill says so, unless the
- * person dismissed it (``dismissed``: the same flag that keeps it out of Needs You).
+ * turns red or amber; a click opens the Swarm Out settings, where it is fixed. There is no
+ * pill for how many Hives the account has: no count is wanted, so none can be short.
  */
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { awsAccountService, type FleetStatus } from '../../services/awsAccount';
 import type { SwarmOutFleet, SwarmOutFleetHive } from '../../services/swarmOut';
 import { openSwarmOutSettings } from '../common/settingsEvents';
 import { hiveStatusLabel } from './live';
 import { hiveTone, TONE_VAR, type Tone } from './tone';
 import { carrierLabelKey, ELASTIC_NAME } from './where';
-
-/** The account's Hive count, when it is short of what the person asked for and they have
- *  not dismissed it. */
-function useShortfall(hidden: boolean): FleetStatus | null {
-  const [st, setSt] = useState<FleetStatus | null>(null);
-  useEffect(() => {
-    if (hidden) return undefined;
-    let stop = false;
-    awsAccountService.get().then((v) => { if (!stop) setSt(v.hive ?? null); }).catch(() => { /* unknown: say nothing */ });
-    return () => { stop = true; };
-  }, [hidden]);
-  return st && (st.state === 'short' || st.state === 'cannot_build') && !st.dismissed ? st : null;
-}
 
 function placeOf(h: SwarmOutFleetHive, t: (k: string, o?: Record<string, unknown>) => string): { tone: Tone; tip: string } {
   if (h.carrier === 'agentcore') {
@@ -59,9 +43,8 @@ function placeOf(h: SwarmOutFleetHive, t: (k: string, o?: Record<string, unknown
   return { tone: hiveTone(h), tip };
 }
 
-export function FleetPills({ fleet, failed, hidden }: { fleet: SwarmOutFleet | null; failed: boolean; hidden: boolean }) {
+export function FleetPills({ fleet, failed }: { fleet: SwarmOutFleet | null; failed: boolean }) {
   const { t } = useTranslation();
-  const short = useShortfall(hidden);
   if (!fleet) return failed ? <span className="text-small text-[var(--color-text-muted)]" data-testid="so-fleet-failed">{t('swarmOut.fleet.failed')}</span> : null;
   return (
     <div className="flex flex-wrap gap-1.5 min-w-0" role="list" aria-label={t('swarmOut.board.fleetTitle')} data-testid="so-fleet">
@@ -82,13 +65,6 @@ export function FleetPills({ fleet, failed, hidden }: { fleet: SwarmOutFleet | n
           </button></span>
         );
       })}
-      {short && (
-        <span role="listitem" className="inline-flex"><button type="button" onClick={openSwarmOutSettings} data-testid="so-fleet-short"
-          className="inline-flex items-center px-2.5 py-[3px] rounded-full text-meta whitespace-nowrap"
-          style={{ color: TONE_VAR.attention, background: `color-mix(in srgb, ${TONE_VAR.attention} 10%, transparent)` }}>
-          {short.state === 'cannot_build' ? t('swarmOut.fleet.cannotBuild') : t('swarmOut.fleet.short', { count: short.short ?? 0 })}
-        </button></span>
-      )}
     </div>
   );
 }

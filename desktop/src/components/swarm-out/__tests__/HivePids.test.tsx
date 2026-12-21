@@ -67,7 +67,7 @@ beforeEach(async () => {
   ]);
   mocks.instances.mockResolvedValue([]);
   mocks.get.mockResolvedValue({ state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
-    hive: { state: 'ready', desired: 1, counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: {} } });
+    hive: { state: 'available', counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: {} } });
   mocks.elastic.mockResolvedValue({ host_version: '2.7.0', can_enable: true, reason: null, standby: false, standby_last: null, size: null, hives: [] });
   await i18n.changeLanguage('en');
 });
@@ -126,7 +126,7 @@ describe("a Hive's process table on its row", () => {
       name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
       streaming: 0, saturated: false, memory_percent: 10, carrier, cert_valid_until: null, blocked });
     render(<FleetPills fleet={{ running: 3, hives: [hive('a', null, 'ec2'), hive('b', 'pid_exhaustion', 'ec2'),
-      hive('c', 'pid_exhaustion', 'ssh')] }} failed={false} hidden />);
+      hive('c', 'pid_exhaustion', 'ssh')] }} failed={false} />);
     const pills = await screen.findAllByTestId('so-fleet-pill');
     expect(pills.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
     expect(pills[1].getAttribute('title')).toBe('running out of PIDs');

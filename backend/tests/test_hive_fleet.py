@@ -1,17 +1,21 @@
-"""How many Hives (hive/fleet.py, routers aws_account /hive-fleet and hive /replace; design
-2026-10-31-swarmai-aws-account §7.3).
+"""The SwarmAI account's resident Hives (hive/fleet.py, routers aws_account /hives and
+/hive-fleet, hive /replace; design 2026-10-31-swarmai-aws-account §7.3 without its desired
+count).
 
 Questions answered:
-1. raising the desired count creates exactly the difference, also for repeated and
-   concurrent requests; never above 8; lowering creates and deletes nothing; with more
-   than 8 already only lowering is possible.
-2. status: ready / short / over / cannot_build, and an unset count is
-   max(min_desired, counted): an upgrader with no Hive sees "1 short" without Elastic
-   Workers on standby and is not short with it; nothing is created for them.
+1. "Add" creates exactly one Hive per click: a repeated, concurrent or retried request of
+   the same click (its request id, kept on the row: also after a restart, and the
+   database refuses a second row with it) creates nothing more; never above 8, counting
+   Hives kept in another account; a refused or failed add changes no default; only the
+   person may add, and never on a Hive. Migration v35 adds the column to a v34 store.
+2. status has no target count: no shortfall, surplus or "later" for any number of Hives,
+   whatever an older version left in ``hive_fleet``; PUT /hive-fleet writes only the
+   defaults for new Hives and refuses a count.
 3. without Elastic Workers on standby the last Hive can only be replaced; a replacement counts as one Hive, the old one is
    deleted once the new one runs, and kept when the new one fails.
-4. reconcile: an instance EC2 no longer has stops counting (nothing created to make up
-   for it); a failed lookup changes nothing.
+4. reconcile: an instance EC2 no longer has is marked on its own row (it stops counting,
+   the reason says it was deleted outside SwarmAI) and nothing is created to make up for
+   it; a failed lookup changes nothing.
 5. provisioner: every resource is tagged swarmai:managed in its create call, and a role
    gets the SwarmAI boundary when the account has it.
 """
@@ -92,19 +96,27 @@ async def _rows(where="1=1"):
         return [r[0] for r in await (await c.execute(f"SELECT id FROM hive_instances WHERE {where}")).fetchall()]
 
 
+def _add(client, request_id, **defaults):
+    return client.post("/api/aws-account/hives", json={"request_id": request_id, **defaults})
+
+
 @pytest.mark.asyncio
-async def test_raising_creates_exactly_the_difference(client, _no_real_deploys):
+async def test_add_creates_exactly_one_per_click(client, _no_real_deploys):
     await _seed(1)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3})
-    assert r.status_code == 200 and r.json()["hive"]["state"] == "ready"
+    r = await _add(client, "click-0001")
+    assert r.status_code == 200 and r.json()["hive"]["state"] == "available"
+    (created,) = await _rows("status = 'pending'")
+    assert r.json()["created"] == created and _no_real_deploys.deploy.await_count == 1
+    again = await _add(client, "click-0001")                     # the same click, repeated
+    assert again.status_code == 200 and again.json()["created"] == created
+    assert await _rows("status = 'pending'") == [created]
+    assert _no_real_deploys.deploy.await_count == 1
+    assert (await _add(client, "click-0002")).status_code == 200  # a second click: one more
     assert len(await _rows("status = 'pending'")) == 2
-    assert _no_real_deploys.deploy.await_count == 2
-    await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3})
-    assert len(await _rows("status = 'pending'")) == 2           # repeated: nothing more
 
 
 @pytest.mark.asyncio
-async def test_concurrent_raises_create_only_the_difference(client, monkeypatch):
+async def test_concurrent_requests_of_one_click_create_one(client, monkeypatch):
     await _seed(1)
     real = ha.counted
 
@@ -114,88 +126,199 @@ async def test_concurrent_raises_create_only_the_difference(client, monkeypatch)
         return n
     import hive.accounts as mod
     monkeypatch.setattr(mod, "counted", slow)
-    await asyncio.gather(*(client.put("/api/aws-account/hive-fleet", json={"desired_count": 4}) for _ in range(4)))
-    assert len(await _rows("status = 'pending'")) == 3
+    rs = await asyncio.gather(*(_add(client, "click-same") for _ in range(4)))
+    assert {r.status_code for r in rs} == {200}
+    assert len(await _rows("status = 'pending'")) == 1
+    assert len({r.json()["created"] for r in rs}) == 1
+    # three different clicks at the same time: three, each counted under the lock
+    await asyncio.gather(*(_add(client, f"click-{i}-abcd") for i in range(3)))
+    assert len(await _rows("status = 'pending'")) == 4
 
 
 @pytest.mark.asyncio
-async def test_never_above_eight_and_lowering_creates_nothing(client):
-    await _seed(2)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 9})
-    assert r.status_code == 409
-    assert (await client.put("/api/aws-account/hive-fleet", json={"desired_count": 1})).json()["hive"] | {} and len(await _rows()) == 2
-    st = await fleet.status(_db())
-    assert st["state"] == "over" and st["over"] == 1
-    await _seed(7, prefix="o", ref="swarmai")                    # 9 already (over the limit)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 8})
-    assert r.status_code == 200 and len(await _rows("status = 'pending'")) == 0
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 8})
-    assert len(await _rows("status = 'pending'")) == 0
+async def test_a_retry_after_a_restart_returns_the_same_hive(client, _no_real_deploys):
+    """Nothing about the click is kept in the process: the row is the record, so a request
+    retried after the backend restarted (its answer lost) finds the Hive it created."""
+    first = (await _add(client, "click-restart")).json()["created"]
+    import importlib
+    importlib.reload(fleet)                                       # a fresh process's module state
+    again = await _add(client, "click-restart")
+    assert again.status_code == 200 and again.json()["created"] == first
+    assert await _rows("status = 'pending'") == [first] and _no_real_deploys.deploy.await_count == 1
+    async with aiosqlite.connect(str(_db())) as c:                # and the store refuses a second row
+        with pytest.raises(aiosqlite.IntegrityError):
+            await c.execute("INSERT INTO hive_instances (id, name, account_ref, status, request_id, "
+                            "created_at, updated_at) VALUES ('x2', 'x2', 'swarmai', 'pending', "
+                            "'click-restart', 't', 't')")
+
+
+@pytest.mark.asyncio
+async def test_a_click_whose_hive_failed_builds_one_again(client, _no_real_deploys):
+    """The click asked for a Hive that counts: when the one it made failed (no instance,
+    so it no longer counts), the same click builds one again instead of answering with the
+    failed one; the failed row stays for its own Retry or Delete."""
+    failed = (await _add(client, "click-failed")).json()["created"]
+    async with aiosqlite.connect(str(_db())) as c:
+        await c.execute("UPDATE hive_instances SET status = 'error' WHERE id = ?", (failed,))
+        await c.commit()
+    r = await _add(client, "click-failed", instance_type="t4g.large")
+    assert r.status_code == 200 and r.json()["created"] != failed
+    assert await _rows("status = 'pending'") == [r.json()["created"]]
+    assert sorted(await _rows()) == sorted([failed, r.json()["created"]])
+    assert fleet.get_config()["instance_type"] == "t4g.large"
+    async with aiosqlite.connect(str(_db())) as c:
+        ids = dict(await (await c.execute("SELECT id, request_id FROM hive_instances")).fetchall())
+    assert ids == {failed: None, r.json()["created"]: "click-failed"}
+    assert _no_real_deploys.deploy.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_click_refused_at_eight_keeps_its_id(client, _no_real_deploys):
+    failed = (await _add(client, "click-full8")).json()["created"]
+    async with aiosqlite.connect(str(_db())) as c:
+        await c.execute("UPDATE hive_instances SET status = 'error' WHERE id = ?", (failed,))
+        await c.commit()
+    await _seed(8, prefix="full")
+    r = await _add(client, "click-full8")
+    assert r.status_code == 409 and "At most 8 Hives" in r.json()["detail"]
+    async with aiosqlite.connect(str(_db())) as c:
+        rows = await (await c.execute("SELECT id, request_id FROM hive_instances "
+                                      "WHERE request_id IS NOT NULL OR status = 'pending'")).fetchall()
+    assert rows == [(failed, "click-full8")]                       # nothing created, id kept
+    assert _no_real_deploys.deploy.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_commit_saves_no_default(client, monkeypatch, _no_real_deploys):
+    fleet._save_config({"instance_type": "m7g.xlarge"})
+    real = fleet._connect
+
+    async def failing(db_path):
+        conn = await real(db_path)
+
+        async def commit():
+            raise RuntimeError("disk full")
+        conn.commit = commit
+        return conn
+    monkeypatch.setattr(fleet, "_connect", failing)
+    with pytest.raises(RuntimeError):
+        await fleet.add_one(_db(), start_deploy=lambda iid: None, request_id="click-commit",
+                            defaults={"instance_type": "t4g.large", "region": "eu-west-1"})
+    assert fleet.get_config() == {"instance_type": "m7g.xlarge"}
+    assert await _rows("status = 'pending'") == []
+
+
+@pytest.mark.asyncio
+async def test_a_hive_cannot_add_hives(client, monkeypatch, _no_real_deploys):
+    from core import aws_account
+    monkeypatch.setattr(aws_account, "is_hive_mode", lambda: True)
+    r = await _add(client, "click-on-hive")
+    assert r.status_code == 403
+    assert await _rows("status = 'pending'") == [] and _no_real_deploys.deploy.await_count == 0
+
+
+def test_migration_v35_adds_the_request_id(tmp_path):
+    import sqlite3
+
+    from tests.test_carriers_agentcore import _make_db
+    from database.sqlite import CURRENT_SCHEMA_VERSION
+    path = tmp_path / "m.db"
+    _make_db(path)
+    with sqlite3.connect(path) as c:
+        assert "request_id" in {r[1] for r in c.execute("PRAGMA table_info(hive_instances)")}
+        c.execute("INSERT INTO hive_accounts (id, account_id, created_at) VALUES ('a', '1', 'now')")
+        c.execute("INSERT INTO hive_instances (id, name, account_ref, created_at, updated_at) "
+                  "VALUES ('i', 'n', 'a', 'now', 'now')")
+        c.execute("DROP INDEX idx_hive_instances_request_id")       # a v34 store: no index yet
+        c.execute("PRAGMA user_version = 34")
+    _make_db(path)
+    with sqlite3.connect(path) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 35
+        assert c.execute("SELECT id, request_id FROM hive_instances").fetchall() == [("i", None)]
+        assert "idx_hive_instances_request_id" in {r[1] for r in c.execute("PRAGMA index_list(hive_instances)")}
+
+
+@pytest.mark.asyncio
+async def test_never_above_eight(client):
+    await _seed(7)
+    assert (await _add(client, "click-eight")).status_code == 200
+    r = await _add(client, "click-nine")
+    assert r.status_code == 409 and "At most 8 Hives" in r.json()["detail"]
+    assert len(await _rows("status = 'pending'")) == 1
 
 
 @pytest.mark.asyncio
 async def test_hives_of_another_account_count_toward_eight(client):
     await _seed(6, ref="kept-old", prefix="k")                   # kept from the previous account
     await _seed(1)
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 3})
-    assert r.status_code == 409                                   # 7 + 2 would be 9
-    assert len(await _rows("status = 'pending'")) == 0
-    r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 2})
-    assert r.status_code == 200 and len(await _rows("status = 'pending'")) == 1
+    assert (await _add(client, "click-seven")).status_code == 200
+    assert (await _add(client, "click-eight")).status_code == 409   # 6 + 2 is 8
+    assert len(await _rows("status = 'pending'")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_request_without_a_well_formed_click_id_is_refused(client):
+    assert (await client.post("/api/aws-account/hives", json={})).status_code == 400   # the app answers a bad body with 400
+    assert (await _add(client, "x")).status_code == 409
+    assert await _rows("status = 'pending'") == []
 
 
 @pytest.mark.asyncio
 async def test_the_route_is_the_persons(client, _no_real_deploys):
-    """Raising the count is the person's consent: an agent's or a job's key is refused."""
+    """Adding a Hive is the person's consent: an agent's or a job's key is refused."""
     from core import caller_identity
     await _seed(1)
     for key in (caller_identity.agent_key("sess-fleet"), caller_identity.issue_job("job-fleet")):
-        r = await client.put("/api/aws-account/hive-fleet", json={"desired_count": 2},
-                             headers={caller_identity.HEADER: key})
+        r = await client.post("/api/aws-account/hives", json={"request_id": "click-agent"},
+                              headers={caller_identity.HEADER: key})
         assert r.status_code == 403
     assert len(await _rows("status = 'pending'")) == 0
     assert _no_real_deploys.deploy.await_count == 0
 
 
+_NO_TARGET = ("short", "over", "desired", "dismissed")
+
+
 @pytest.mark.asyncio
-async def test_status_and_the_upgrade_default(client, monkeypatch):
+@pytest.mark.parametrize("standby", [False, True])
+async def test_status_has_no_target_count(client, monkeypatch, standby):
+    from core import aws_account
     from hive import agentcore_provisioner as ep
-    monkeypatch.setattr(ep, "standby_on", lambda: False)           # no Elastic Workers: a Hive is needed
-    assert (await fleet.status(_db()))["state"] == "short"         # unset, no Hive: 1 short
-    assert len(await _rows()) == 0                                  # nothing created for them
-    await _seed(2)
+    monkeypatch.setattr(ep, "standby_on", lambda: standby)
     st = await fleet.status(_db())
-    assert (st["state"], st["desired"], st["monthly_usd"]) == ("ready", 2, 238)
+    assert st["state"] == "available" and st["counted"] == 0
+    assert not set(_NO_TARGET) & set(st)
+    assert len(await _rows()) == 0                                  # nothing created for them
+    # what an older version left (a count of 3, "later" not chosen) is not read
+    aws_account._cfg().update({"hive_fleet": {"desired_count": 3, "dismissed": False}})
+    await _seed(1)
+    st = await fleet.status(_db())
+    assert (st["state"], st["counted"], st["monthly_usd"]) == ("available", 1, 119)
+    assert not set(_NO_TARGET) & set(st)
+    await _seed(4, prefix="m")
     await _seed(1, status="error", ec2=None, prefix="f")           # a failed create: not counted
     st = await fleet.status(_db())
-    assert st["counted"] == 2
-    # one line per counted Hive on the account page; the failed create is not one
-    assert [(h["name"], h["status"], h["region"]) for h in st["hives"]] == [
-        ("s-running-0", "running", "us-east-1"), ("s-running-1", "running", "us-east-1")]
-    from core import aws_account
-    await fleet.set_defaults()
-    aws_account._cfg().update({"hive_fleet": {"desired_count": 4}})
+    assert st["state"] == "available" and st["counted"] == 5 and not set(_NO_TARGET) & set(st)
+    assert len(st["hives"]) == 5 and all(h["status"] == "running" for h in st["hives"])
+    # what is missing for creating one is said (where the person adds), never as a shortfall
     monkeypatch.setattr(aws_account, "get_record", lambda: {"capabilities": {
         "hive": {"status": "missing", "detail": "missing ec2:RunInstances"}}})
     st = await fleet.status(_db())
-    assert st["state"] == "cannot_build" and st["short"] == 2
+    assert st["state"] == "available" and st["capability"]["status"] == "missing"
     monkeypatch.setattr(ha, "swarmai_account", lambda: None)
     assert (await fleet.status(_db()))["state"] == "unavailable"
 
 
 @pytest.mark.asyncio
-async def test_an_unset_count_with_elastic_workers_on_standby_is_not_short(client, monkeypatch):
-    # Elastic Workers on standby is somewhere to run tasks: min_desired is 0, so an install
-    # that never set a count and has no Hive is ready, not "1 Hive short"
-    from hive import agentcore_provisioner as ep
-    monkeypatch.setattr(ep, "standby_on", lambda: True)
-    st = await fleet.status(_db())
-    assert (st["state"], st["desired"], st["counted"]) == ("ready", 0, 0)
-    assert "short" not in st
-    assert len(await _rows()) == 0
-    await _seed(2)                                                   # Hives it has still count
-    st = await fleet.status(_db())
-    assert (st["state"], st["desired"]) == ("ready", 2)
+async def test_the_fleet_route_writes_only_the_defaults(client, _no_real_deploys):
+    await _seed(1)
+    r = await client.put("/api/aws-account/hive-fleet", json={"instance_type": "t4g.large"})
+    assert r.status_code == 200 and r.json()["hive"]["instance_type"] == "t4g.large"
+    assert await _rows("status = 'pending'") == [] and _no_real_deploys.deploy.await_count == 0
+    for stale in ({"desired_count": 3}, {"dismissed": True}):    # an old client's count or "later"
+        assert (await client.put("/api/aws-account/hive-fleet", json=stale)).status_code == 400
+    assert fleet.get_config() == {"instance_type": "t4g.large"}
+    assert await _rows("status = 'pending'") == []
 
 
 @pytest.mark.asyncio
@@ -252,6 +375,14 @@ async def test_reconcile_follows_ec2_and_creates_nothing(client, monkeypatch):
     assert sorted(out["gone"]) == sorted(ids[:2])
     st = await fleet.status(_db())
     assert st["counted"] == 1 and len(await _rows("status = 'pending'")) == 0
+    assert not set(_NO_TARGET) & set(st)                         # no fleet-level total
+    # each one is said on its own row: why, and that Retry rebuilds it, Delete removes it
+    async with aiosqlite.connect(str(_db())) as c:
+        rows = await (await c.execute("SELECT status, ec2_instance_id, error_message FROM hive_instances "
+                                      "WHERE id IN (?, ?)", tuple(ids[:2]))).fetchall()
+    for status_, ec2_id, why in rows:
+        assert (status_, ec2_id) == ("error", None)
+        assert "deleted outside SwarmAI" in why and "Retry" in why and "Delete" in why
     # a lookup that fails: everything stays as it is
     ids2 = await _seed(1, prefix="z")
 
@@ -309,21 +440,34 @@ async def test_everything_is_tagged_while_created(tmp_path, boundary):
 
 
 @pytest.mark.asyncio
-async def test_a_refused_raise_changes_no_default(client):
+async def test_a_refused_add_changes_no_default(client):
     await _seed(8, prefix="full")
     fleet._save_config({"instance_type": "m7g.xlarge", "region": "us-east-1"})
-    r = await client.put("/api/aws-account/hive-fleet", json={
-        "desired_count": 9, "instance_type": "t4g.large", "region": "eu-west-1"})
+    r = await _add(client, "click-full", instance_type="t4g.large", region="eu-west-1")
     assert r.status_code == 409
     assert fleet.get_config() == {"instance_type": "m7g.xlarge", "region": "us-east-1"}
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_add_uses_and_saves_its_defaults(client):
+    r = await _add(client, "click-dflt", instance_type="t4g.large", region="eu-west-1")
+    assert r.status_code == 200
+    assert {k: fleet.get_config()[k] for k in ("instance_type", "region")} == {
+        "instance_type": "t4g.large", "region": "eu-west-1"}
+    async with aiosqlite.connect(str(_db())) as c:
+        row = await (await c.execute("SELECT instance_type, region, status FROM hive_instances "
+                                     "WHERE id = ?", (r.json()["created"],))).fetchone()
+    assert tuple(row) == ("t4g.large", "eu-west-1", "pending")
 
 
 @pytest.mark.asyncio
 async def test_a_replacement_written_meanwhile_is_never_lost(client, monkeypatch):
     await _seed(1)
     monkeypatch.setattr(ha, "fleet_lock", asyncio.Lock())         # this test's own event loop
-    async with ha.fleet_lock:                                     # set_desired waits here...
-        task = asyncio.create_task(fleet.set_desired(_db(), 1, start_deploy=lambda iid: None))
+    async with ha.fleet_lock:                                     # add_one waits here...
+        task = asyncio.create_task(fleet.add_one(_db(), start_deploy=lambda iid: None,
+                                                 request_id="click-meanwhile",
+                                                 defaults={"instance_type": "t4g.large"}))
         await asyncio.sleep(0.05)
         fleet._save_config({**fleet.get_config(), "replacing": {"new": "old"}})   # ...replace() ran
     await task

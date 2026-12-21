@@ -83,8 +83,8 @@ function view(over: Partial<AwsAccountView> = {}): AwsAccountView {
 }
 
 const fleet = (over = {}) => ({
-  state: 'ready' as const, desired: 2, counted: 2, counted_all: 2, max: 8, instance_type: 'm7g.xlarge',
-  region: 'us-east-1', monthly_usd: 238, dismissed: false, prices: { 'm7g.xlarge': 119 }, ...over,
+  state: 'available' as const, counted: 2, counted_all: 2, max: 8, instance_type: 'm7g.xlarge',
+  region: 'us-east-1', monthly_usd: 238, prices: { 'm7g.xlarge': 119 }, ...over,
 });
 
 beforeEach(() => {

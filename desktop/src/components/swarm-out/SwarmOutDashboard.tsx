@@ -125,7 +125,7 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
         <h2 className="m-0 text-title font-semibold whitespace-nowrap">{t('ui.SwarmOutDashboard.title')}</h2>
         <div className="inline-flex rounded-lg p-[2px] bg-[var(--color-bg-chrome)] flex-shrink-0">{seg('run', t('swarmOut.view.run'))}{seg('history', t('swarmOut.view.history'))}{seg('settings', t('swarmOut.view.settings'))}</div>
         <div className={`${compact ? 'w-full' : 'ml-auto'} min-w-0 flex ${compact ? 'justify-start' : 'justify-end'}`}>
-          <FleetPills fleet={fleet} failed={fleetFailed} hidden={hidden} />
+          <FleetPills fleet={fleet} failed={fleetFailed} />
         </div>
       </div>
       <div key={view} className={`so-view-in flex-1 overflow-y-auto overflow-x-hidden ${padX} ${compact ? 'pt-4 pb-6' : 'pt-5 pb-8'}`}

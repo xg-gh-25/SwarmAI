@@ -18,13 +18,16 @@
  *    and version;
  *  ③ the machines, one list: resident Hives (EC2) and SSH machines (SshMachinesSection,
  *    design 2026-11-24-swarm-out-ssh-machine §8). A closed row is its name, its kind and its
- *    state (for EC2 its idle stop in a few words); a broken one opens by itself and offers
- *    retry, an SSH machine whose certificate expired shows its renewal without opening. An
+ *    state (for EC2 its idle stop in a few words); a broken one (also one whose EC2 instance
+ *    was deleted outside SwarmAI: the backend's reconcile marks that row) opens by itself,
+ *    says why and offers retry (rebuild), with delete under "More"; an SSH machine whose certificate expired shows its renewal without opening. An
  *    opened row is the three things the person changes: how long it keeps running
  *    (PUT /hive/instances/{id}/idle-stop, only idleStopSettable; restart), who can sign in
  *    (HiveAccess) and its Brains (HiveBrains); the rest (machine, address, the Host key
  *    rotation, delete) is under "More". "+ Add a machine" asks which kind; an EC2 Hive names
- *    its monthly cost before anything is created;
+ *    its monthly cost before anything is created, and each confirm creates exactly one
+ *    (POST /aws-account/hives with the click's own request id). There is no target count:
+ *    nothing here says the account has fewer or more Hives than wanted;
  *  ④ defaults for new machines, one line, opened with Edit: the instance type, the default
  *    idle stop (for new Hives and Hives without their own), the region;
  *  ⑤ Hives in other accounts (desktop only), then what SwarmAI does by itself, folded.
@@ -766,6 +769,8 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
   const [confirm, setConfirm] = useState<{ id: string; what: 'delete' | 'retry' | 'restart' } | null>(null);
   // "+ Add a machine": which kind is being chosen or added
   const [addMode, setAddMode] = useState<null | 'choose' | 'ec2' | 'ssh'>(null);
+  // the EC2 confirm on screen: its own request id, so a repeated click creates one Hive
+  const [addRequest, setAddRequest] = useState<string | null>(null);
   const [elasticOpen, setElasticOpen] = useState(false);
   const [editingDefaults, setEditingDefaults] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
@@ -825,9 +830,6 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
   const others = legacy.swarmai ? legacy.shown.filter((a) => a.role !== 'swarmai') : legacy.shown;
   const standbyOn = elastic?.standby === true;
   const needChoice = severalAccounts && !chosen && !standbyOn;
-  const desired = fleetStatus?.desired ?? null;
-  const counted = fleetStatus?.counted ?? 0;
-  const short = fleetStatus?.state === 'short' && (fleetStatus.short ?? 0) > 0 ? fleetStatus.short ?? 0 : 0;
   const connected = (v: AwsAccountView) => { keepView(v); onConnected?.(v); void load(); };
   const minutesWord = (m: number) => (m === 0 ? t('swarmOut.settings.never') : t('swarmOut.settings.minutes', { count: m }));
   const sshList = ssh.list ?? [];
@@ -1041,24 +1043,6 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
             <SshMachinesSection onError={setError} onMachines={onMachines}
               adding={addMode === 'ssh'} onAddingChange={(v) => setAddMode(v ? 'ssh' : null)} />
           </div>
-          {short > 0 && desired != null && (
-            <div className="flex flex-wrap items-center gap-3 px-[18px] py-3 border-t border-[var(--color-border)] text-body" data-testid="so-hive-short"
-              style={{ background: `color-mix(in srgb, ${TONE_VAR.attention} 7%, transparent)` }}>
-              <span className="flex-1 min-w-0" style={{ color: TONE_VAR.attention }}>{t('swarmOut.fleet.short', { count: short })}</span>
-              <button type="button" className="btn-sm btn-primary disabled:opacity-50" disabled={busy} data-testid="so-hive-short-build"
-                onClick={() => void act(() => awsAccountService.setFleet({ desired_count: desired }))}>
-                {price != null ? t('swarmOut.setup.buildShortCost', { count: short, usd: price }) : t('swarmOut.setup.buildShort', { count: short })}</button>
-              {!fleetStatus?.dismissed && (
-                <button type="button" className={link} disabled={busy} data-testid="so-hive-short-later"
-                  onClick={() => void act(() => awsAccountService.setFleet({ dismissed: true }))}>{t('swarmOut.setup.later')}</button>
-              )}
-            </div>
-          )}
-          {/* what is missing for building one (a permission, a default VPC to create) */}
-          {fleetStatus?.state === 'cannot_build' && fleetStatus.capability && (
-            <div className="px-[18px] py-3 border-t border-[var(--color-border)]" data-testid="so-hive-cannot">
-              <CapabilityLine cap={fleetStatus.capability} checking={false} onView={keepView} /></div>
-          )}
         </div>
         {/* + Add a machine: which kind first; an EC2 Hive names its cost before it is built */}
         {addMode !== 'ssh' && (
@@ -1069,15 +1053,13 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
             )}
             {addMode === 'choose' && (
               <div className="flex flex-col gap-2 max-w-[560px]" data-testid="so-machine-choose">
-                {short === 0 && (
-                  <button type="button" className={`${card} text-left px-4 py-3 hover:bg-[var(--color-hover)] disabled:opacity-50`}
-                    disabled={busy || read.account === undefined} data-testid="so-hive-add"
-                    onClick={() => (swarmaiMode ? setAddMode('ec2') : setDeployLegacy(true))}>
-                    <span className="flex items-center gap-2 font-semibold">{t('swarmOut.page.addEc2')}<Kind>{t('swarmOut.board.ec2')}</Kind></span>
-                    <span className={`block text-small ${muted}`}>
-                      {t('swarmOut.page.addEc2Note')}{price != null ? ` · ${t('swarmOut.settings.addCost', { usd: price })}` : ''}</span>
-                  </button>
-                )}
+                <button type="button" className={`${card} text-left px-4 py-3 hover:bg-[var(--color-hover)] disabled:opacity-50`}
+                  disabled={busy || read.account === undefined} data-testid="so-hive-add"
+                  onClick={() => { if (swarmaiMode) { setAddRequest(crypto.randomUUID()); setAddMode('ec2'); } else setDeployLegacy(true); }}>
+                  <span className="flex items-center gap-2 font-semibold">{t('swarmOut.page.addEc2')}<Kind>{t('swarmOut.board.ec2')}</Kind></span>
+                  <span className={`block text-small ${muted}`}>
+                    {t('swarmOut.page.addEc2Note')}{price != null ? ` · ${t('swarmOut.settings.addCost', { usd: price })}` : ''}</span>
+                </button>
                 <button type="button" className={`${card} text-left px-4 py-3 hover:bg-[var(--color-hover)] disabled:opacity-50`}
                   disabled={busy} data-testid="so-ssh-add" onClick={() => setAddMode('ssh')}>
                   <span className="flex items-center gap-2 font-semibold">{t('swarmOut.page.addSsh')}<Kind>{t('swarmOut.board.ssh')}</Kind></span>
@@ -1087,12 +1069,21 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
               </div>
             )}
             {addMode === 'ec2' && (
-              <div className="flex flex-wrap items-center gap-3">
-                <button type="button" className="btn-sm btn-primary disabled:opacity-50" disabled={busy} data-testid="so-hive-add-go"
-                  onClick={() => void act(async () => { await awsAccountService.setFleet({ desired_count: Math.max(desired ?? 0, counted) + 1 }); setAddMode(null); })}>
-                  {price != null ? t('swarmOut.settings.addConfirm', { usd: price, account: view?.account?.account_id ?? '' })
-                    : t('swarmOut.setup.addConfirmNoCost', { account: view?.account?.account_id ?? '' })}</button>
-                <button type="button" className={link} onClick={() => setAddMode(null)}>{t('swarmOut.setup.cancel')}</button>
+              <div className="flex flex-col gap-2">
+                {/* what is missing for building one (a permission, a default VPC to create) */}
+                {fleetStatus?.capability?.status === 'missing' && (
+                  <div className="max-w-[560px]" data-testid="so-hive-cannot">
+                    <CapabilityLine cap={fleetStatus.capability} checking={false} onView={keepView} /></div>
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  {/* one click, one Hive: disabled while in flight, and a repeat of the same
+                      request id creates nothing more on the backend */}
+                  <button type="button" className="btn-sm btn-primary disabled:opacity-50" disabled={busy || !addRequest} data-testid="so-hive-add-go"
+                    onClick={() => { const id = addRequest; if (!id) return; void act(async () => { await awsAccountService.addHive(id); setAddMode(null); setAddRequest(null); }); }}>
+                    {price != null ? t('swarmOut.settings.addConfirm', { usd: price, account: view?.account?.account_id ?? '' })
+                      : t('swarmOut.setup.addConfirmNoCost', { account: view?.account?.account_id ?? '' })}</button>
+                  <button type="button" className={link} onClick={() => { setAddMode(null); setAddRequest(null); }}>{t('swarmOut.setup.cancel')}</button>
+                </div>
               </div>
             )}
           </div>

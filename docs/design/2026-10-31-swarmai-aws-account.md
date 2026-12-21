@@ -1,6 +1,6 @@
 ---
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-21
 title: "SwarmAI 账号：一个 AWS 账号，产品底层统一管理"
 status: 已实现（v2.4.0）：§9 第 1–5 步全部落地；§10 按推荐实现；Anthropic key 已去掉，设置页改为 Swarm AWS Account + LLM Models（见 2026-11-01-settings-account-merge.md）；AWS 登录、真实 SSO 尚未端到端跑过
 related: docs/design/2026-10-31-human-proof-verification.md · docs/design/2026-10-31-swarm-out-ops-registry.md
@@ -587,6 +587,12 @@ Hive 模式（`SWARMAI_MODE=hive`）只检查 Bedrock 和它自己那几个 S3 �
 动作清单生成。
 
 ### 7.3 Hive 数量：期望值和对齐
+
+> **2026-12-21 删除了期望数量。** 本节的 `hive_fleet.desired_count`（以及"少 N 台"、"以后再说"和 Need-You 的
+> 那一项）已从代码里去掉：Swarm Out 现在跑在好几种载体上（EC2 Hive、人的 SSH 机器、Elastic Workers），派到哪里由系统决定，
+> 一个 EC2 Hive 的目标台数不再代表人想要的任何东西，旧值还会一直报"少 N 台"。现在是"添加一台"每点一次建一台（点的时候写明
+> 月费，这一下就是同意；同一次点击带同一个请求 id，重复或并发的请求只建一台），8 台上限、对齐 EC2（在 EC2 里被删掉的 Hive
+> 标在它自己那一行，带重建和删除）、替换和最后一台的规则照旧。下面的期望数量部分只作历史记录。
 
 - `hive_fleet.desired_count` 是用户定的（向导、设置页），1 到 8。
 - **最多 8 台**（XG 定，防误操作）。所有会让 Hive 变多的路由——改期望数量、`POST /api/hive/instances`

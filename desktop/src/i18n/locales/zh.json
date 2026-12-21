@@ -806,9 +806,7 @@
         "noAccount": "已连接的账号"
       },
       "fleet": {
-        "count_one": "保留 {{count}} 个 Hive",
-        "count_other": "保留 {{count}} 个 Hive",
-        "none": "不保留"
+        "none": "默认规格和区域"
       },
       "ssh": {
         "anyTask": "任何任务",
@@ -917,9 +915,6 @@
       "used": "{{count}} 个在跑",
       "busy": "忙 · {{count}} 个在跑，新任务会排队",
       "memory": "内存占用 {{percent}}%",
-      "short_one": "比你要的少 {{count}} 台 Hive",
-      "short_other": "比你要的少 {{count}} 台 Hive",
-      "cannotBuild": "这个账号还不能建 Hive",
       "startsWhenNeeded": " · 要用时自动启动",
       "elastic": {
         "ready": "待命 · 每个任务一台新机器",
@@ -1876,9 +1871,6 @@
       "hivesUnreadable": "读不到常驻 Hive 列表，稍后再打开这里",
       "dismiss": "知道了",
       "chooseFirst": "先在下面选 Elastic Workers 用哪个账户",
-      "buildShort": "补上 {{count}} 台",
-      "buildShortCost": "补上 {{count}} 台（每台约 ${{usd}} / 月）",
-      "later": "稍后",
       "addConfirmNoCost": "在账户 {{account}} 建 1 台 Hive"
     },
     "cost": {
@@ -2983,11 +2975,9 @@
     "loading": "加载中…",
     "loadFailed": "账号信息加载失败。",
     "connectFirst": "Hive 需要 AWS 账号。连上后，在 Swarm Out → 设置 里创建。",
-    "count": "数量",
     "type": "规格",
     "month": "月",
     "region": "区域",
-    "max": "1 到 {{max}} 台。",
     "checking": "正在检查这个账号能不能在这里建 Hive…",
     "canCreate": "这个账号能在这里建 Hive。",
     "cannotCreate": "这个账号还不能在这里建 Hive。",
@@ -3000,7 +2990,7 @@
     "templateFailed": "复制失败",
     "create_one": "创建 {{count}} 台 Hive，约 ${{usd}}/月，建在账号 {{account}} 里",
     "create_other": "创建 {{count}} 台 Hive，约 ${{usd}}/月，建在账号 {{account}} 里",
-    "createLater": "补好权限后在设置里创建",
+    "createLater": "补好权限后在 Swarm Out 设置里创建",
     "continue": "继续",
     "skip": "以后再建",
     "notWaiting": "建一台最长要 20 分钟，不用等：进度在设置页和 Swarm Out 里看。",
@@ -3008,10 +2998,7 @@
     "createNoPrice_other": "创建 {{count}} 台 Hive，建在账号 {{account}} 里（价格未知）",
     "continueWithout": "不创建，继续",
     "creating": "创建中…",
-    "noRoom": "已经有 {{n}} 台 Hive（所有账号合计最多 {{max}} 台）。调小数量，或先删掉一台。",
-    "maxElsewhere": "合计 1 到 {{max}} 台；其中 {{n}} 台在之前的账号里。",
-    "fewer": "减少 Hive",
-    "more": "增加 Hive",
+    "noRoom": "已经有 {{n}} 台 Hive（所有账号合计最多 {{max}} 台）。先删掉一台才能再建。",
     "existing_one": "这个账号里已有 {{count}} 台 Hive。",
     "existing_other": "这个账号里已有 {{count}} 台 Hive。",
     "createDefaultVpc": "在 {{region}} 创建默认 VPC",

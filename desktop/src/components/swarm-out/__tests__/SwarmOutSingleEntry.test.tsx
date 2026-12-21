@@ -10,8 +10,10 @@
  * 3. the settings view: the account with its Account ID and Region, the Elastic Workers
  *    switch (and the account choice with several accounts: saved at once on standby, shown
  *    again, fixed once it runs), each Hive with login info and delete (a broken one open by
- *    itself, with its reason and retry), "add one" naming the cost before anything is
- *    created, what blocks building one.
+ *    itself, with its reason and retry; so is one whose EC2 instance was deleted outside
+ *    SwarmAI, with rebuild and delete), "add one" naming the cost before anything is
+ *    created and creating exactly one per click, what blocks building one; no row or
+ *    button says the account has fewer Hives than wanted (there is no wanted count).
  * 4. no Hive nav card and no hive overlay remain.
  * 5. an upgrading user sees the note once.
  * 6. no locale says Elastic Hive or points to a Hive page.
@@ -24,6 +26,7 @@ import zh from '../../../i18n/locales/zh.json';
 const mocks = {
   runs: vi.fn(), fleet: vi.fn(), get: vi.fn(), elastic: vi.fn(), standby: vi.fn(), setFleet: vi.fn(),
   instances: vi.fn(), accounts: vi.fn(), del: vi.fn(), cfg: vi.fn(), updateCfg: vi.fn(), retry: vi.fn(),
+  addHive: vi.fn(),
 };
 vi.mock('../../../services/swarmOut', () => ({
   swarmOutService: { runs: (...a: unknown[]) => mocks.runs(...a), fleet: (...a: unknown[]) => mocks.fleet(...a), answer: vi.fn() },
@@ -32,7 +35,7 @@ vi.mock('../../../services/awsAccount', () => ({
   awsAccountService: {
     get: (...a: unknown[]) => mocks.get(...a), elasticStatus: (...a: unknown[]) => mocks.elastic(...a),
     setElasticStandby: (...a: unknown[]) => mocks.standby(...a), setFleet: (...a: unknown[]) => mocks.setFleet(...a),
-    createDefaultVpc: vi.fn(), permissionTemplate: vi.fn(), check: vi.fn(),
+    addHive: (...a: unknown[]) => mocks.addHive(...a), createDefaultVpc: vi.fn(), permissionTemplate: vi.fn(), check: vi.fn(),
   },
   problemOf: (e: unknown) => ({ kind: 'error', message: String(e) }),
 }));
@@ -68,7 +71,7 @@ const fleetRow = (over: Record<string, unknown>) => ({
 const FLEET = { running: 0, hives: [fleetRow({}), fleetRow({ name: 'elastic', status: 'ready', carrier: 'agentcore', instance_type: 'agentcore' })] };
 const ACCOUNT = (over: Record<string, unknown> = {}) => ({
   state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
-  hive: { state: 'ready', desired: 1, counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: { 'm7g.xlarge': 119 } }, ...over,
+  hive: { state: 'available', counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: { 'm7g.xlarge': 119 } }, ...over,
 });
 const ELASTIC = (over: Record<string, unknown> = {}) => ({
   host_version: '2.5.5', can_enable: true, reason: null, standby: true, standby_last: 'ready',
@@ -94,6 +97,7 @@ beforeEach(() => {
   mocks.cfg.mockResolvedValue({ hiveIdleStopMinutes: 120 });
   mocks.standby.mockResolvedValue({ standby: false });
   mocks.setFleet.mockResolvedValue(ACCOUNT());
+  mocks.addHive.mockResolvedValue(ACCOUNT());
   window.localStorage.setItem(NOTE_SEEN_KEY, '1');
   desktop.on = false;
 });
@@ -154,10 +158,11 @@ describe('Swarm Out as the only place for Hives', () => {
     // add one: which kind first, then the cost is named, nothing is created before the confirm
     fireEvent.click(screen.getByTestId('so-machine-add'));
     fireEvent.click(screen.getByTestId('so-hive-add'));
-    expect(mocks.setFleet).not.toHaveBeenCalled();
+    expect(mocks.addHive).not.toHaveBeenCalled();
     expect(screen.getByTestId('so-hive-add-go')).toHaveTextContent('119');
     fireEvent.click(screen.getByTestId('so-hive-add-go'));
-    await waitFor(() => expect(mocks.setFleet).toHaveBeenCalledWith({ desired_count: 2 }));
+    await waitFor(() => expect(mocks.addHive).toHaveBeenCalledWith(expect.any(String)));
+    expect(mocks.setFleet).not.toHaveBeenCalled();
     // the idle stop time is the person's setting (defaults open with Edit)
     fireEvent.click(screen.getByTestId('so-defaults-edit'));
     fireEvent.change(screen.getByTestId('so-idle'), { target: { value: '60' } });
@@ -165,7 +170,7 @@ describe('Swarm Out as the only place for Hives', () => {
   });
 
   it('the settings view: several accounts, the person chooses the one for Elastic Workers', async () => {
-    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'unavailable', desired: null, counted: 0 } }));
+    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'unavailable', counted: 0 } }));
     mocks.elastic.mockResolvedValue(ELASTIC({ standby: false, hives: [] }));
     const own = (id: string) => ({ id, accountId: id, label: id, authMethod: 'access_keys', defaultRegion: 'us-east-1',
       createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 });
@@ -180,7 +185,7 @@ describe('Swarm Out as the only place for Hives', () => {
   });
 
   it('the settings view: several accounts on standby, the choice is saved at once and shown again', async () => {
-    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'unavailable', desired: null, counted: 0 } }));
+    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'unavailable', counted: 0 } }));
     mocks.elastic.mockResolvedValue(ELASTIC({ standby: true, hives: [], chosen_account: 'a1' }));
     const own = (id: string) => ({ id, accountId: id, label: id, authMethod: 'access_keys', defaultRegion: 'us-east-1',
       createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 });
@@ -194,7 +199,7 @@ describe('Swarm Out as the only place for Hives', () => {
   });
 
   it('the settings view: once Elastic Workers runs, its account is shown, not chosen', async () => {
-    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'unavailable', desired: null, counted: 0 } }));
+    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'unavailable', counted: 0 } }));
     mocks.elastic.mockResolvedValue(ELASTIC({ hives: [{ ...ELASTIC().hives[0], account_ref: 'a2' }] }));
     const own = (id: string) => ({ id, accountId: id, label: `label-${id}`, authMethod: 'access_keys', defaultRegion: 'us-east-1',
       createdAt: 't', verifiedAt: 't', role: 'own', hiveCount: 0 });
@@ -217,27 +222,68 @@ describe('Swarm Out as the only place for Hives', () => {
     await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('h1', true));
   });
 
-  it('the settings view: Hives short of what was asked: build them or later; "add one" never asks for fewer', async () => {
-    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'short', desired: 3, counted: 1, short: 2, instance_type: 'm7g.xlarge',
-      region: 'us-east-1', prices: { 'm7g.xlarge': 119 }, dismissed: false } }));
+  it('the settings view: a Hive whose EC2 instance was deleted outside SwarmAI says so on its own row, with rebuild and delete', async () => {
+    // what the backend's reconcile writes on the row (hive/fleet.reconcile)
+    const why = 'Its EC2 instance no longer exists (deleted outside SwarmAI). Retry builds it again; Delete removes what is left.';
+    mocks.instances.mockResolvedValue([INSTANCE, { ...INSTANCE, id: 'h2', name: 'gone', status: 'error', ec2InstanceId: null, errorMessage: why }]);
+    mocks.retry.mockResolvedValue(undefined);
+    mocks.del.mockResolvedValue(undefined);
     render(<SwarmOutSettings />);
-    const line = await screen.findByTestId('so-hive-short');
-    expect(screen.queryByTestId('so-hive-add')).toBeNull();          // the shortage is the one way to add here
-    fireEvent.click(within(line).getByTestId('so-hive-short-build'));
-    await waitFor(() => expect(mocks.setFleet).toHaveBeenCalledWith({ desired_count: 3 }));
-    fireEvent.click(await screen.findByTestId('so-hive-short-later'));
-    await waitFor(() => expect(mocks.setFleet).toHaveBeenCalledWith({ dismissed: true }));
+    const rows = await screen.findAllByTestId('so-hive-row');
+    expect(rows).toHaveLength(2);
+    const row = rows[1];
+    expect(within(row).getByTestId('so-hive-error')).toHaveTextContent('deleted outside SwarmAI');
+    expect(within(rows[0]).queryByTestId('so-hive-error')).toBeNull();
+    expect(screen.queryByTestId('so-hive-short')).toBeNull();          // on its row, never as a fleet total
+    fireEvent.click(within(row).getByTestId('so-hive-retry'));
+    fireEvent.click(await within(row).findByTestId('so-hive-retry-go'));
+    await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('h2', false));   // no instance left: rebuilt
+    fireEvent.click(within(row).getByTestId('so-hive-delete'));
+    fireEvent.click(await within(row).findByTestId('so-hive-delete-go'));
+    await waitFor(() => expect(mocks.del).toHaveBeenCalledWith('h2'));
   });
 
-  it('the settings view: "add one" asks for one more than both what is there and what was asked', async () => {
-    // three asked for, one built (this account could not build the rest): one more is four, never two
-    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'cannot_build', desired: 3, counted: 1, short: 2, instance_type: 'm7g.xlarge',
-      region: 'us-east-1', prices: { 'm7g.xlarge': 119 }, capability: { status: 'missing', detail: 'x' } } }));
+  it('the settings view: no shortfall row, whatever the account status says, and adding is always offered', async () => {
+    // an older backend's status (a count of 3, one built), and the current one
+    for (const hive of [{ state: 'short', desired: 3, counted: 1, short: 2, dismissed: false, instance_type: 'm7g.xlarge',
+      region: 'us-east-1', prices: { 'm7g.xlarge': 119 } }, ACCOUNT().hive]) {
+      forgetSettingsForTests();
+      mocks.get.mockResolvedValue(ACCOUNT({ hive }));
+      const { unmount } = render(<SwarmOutSettings />);
+      await screen.findByTestId('so-hive-row');
+      expect(screen.queryByTestId('so-hive-short')).toBeNull();
+      expect(screen.queryByTestId('so-hive-short-build')).toBeNull();
+      expect(screen.queryByTestId('so-hive-short-later')).toBeNull();
+      fireEvent.click(screen.getByTestId('so-machine-add'));
+      expect(screen.getByTestId('so-hive-add')).toBeInTheDocument();
+      unmount();
+    }
+    expect(mocks.setFleet).not.toHaveBeenCalled();
+    expect(mocks.addHive).not.toHaveBeenCalled();
+  });
+
+  it('the settings view: one click creates one Hive; a new confirm is a new request; what blocks building is said there', async () => {
+    let finish: (v: unknown) => void = () => {};
+    mocks.addHive.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+    mocks.get.mockResolvedValue(ACCOUNT({ hive: { ...ACCOUNT().hive, capability: { status: 'missing', detail: 'x', missing: ['ec2:RunInstances'] } } }));
     render(<SwarmOutSettings />);
     fireEvent.click(await screen.findByTestId('so-machine-add'));
     fireEvent.click(await screen.findByTestId('so-hive-add'));
+    expect(screen.getByTestId('so-hive-cannot')).toHaveTextContent('ec2:RunInstances');
+    const go = screen.getByTestId('so-hive-add-go');
+    fireEvent.click(go);
+    fireEvent.click(go);                                               // a double click while in flight
+    expect(go).toBeDisabled();
+    finish(ACCOUNT());
+    await waitFor(() => expect(screen.queryByTestId('so-hive-add-go')).toBeNull());
+    expect(mocks.addHive).toHaveBeenCalledTimes(1);
+    const first = mocks.addHive.mock.calls[0][0] as string;
+    expect(first).toMatch(/^[A-Za-z0-9_-]{8,64}$/);                   // the shape the backend accepts
+    fireEvent.click(screen.getByTestId('so-machine-add'));
+    fireEvent.click(screen.getByTestId('so-hive-add'));
     fireEvent.click(screen.getByTestId('so-hive-add-go'));
-    await waitFor(() => expect(mocks.setFleet).toHaveBeenCalledWith({ desired_count: 4 }));
+    await waitFor(() => expect(mocks.addHive).toHaveBeenCalledTimes(2));
+    expect(mocks.addHive.mock.calls[1][0]).not.toBe(first);
   });
 
   it('the settings view: no "none" before the Hives are read, and an unreadable list says so', async () => {
@@ -258,11 +304,14 @@ describe('Swarm Out as the only place for Hives', () => {
     expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ state: 'connected' }));
   });
 
-  it('the settings view: what blocks building a Hive is shown', async () => {
-    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'cannot_build', desired: 1, counted: 0, short: 1, prices: { 'm7g.xlarge': 119 },
+  it('the settings view: what blocks building a Hive is shown where one is added, not as a standing line', async () => {
+    mocks.get.mockResolvedValue(ACCOUNT({ hive: { state: 'available', counted: 0, prices: { 'm7g.xlarge': 119 },
       capability: { status: 'missing', no_default_vpc: true, region: 'eu-west-1', detail: 'no default VPC in eu-west-1' } } }));
     render(<SwarmOutSettings />);
-    expect(await screen.findByTestId('so-hive-cannot')).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('so-machine-add'));
+    expect(screen.queryByTestId('so-hive-cannot')).toBeNull();
+    fireEvent.click(screen.getByTestId('so-hive-add'));
+    expect(within(screen.getByTestId('so-hive-cannot')).getByTestId('create-default-vpc')).toBeInTheDocument();
   });
 
   it('Hives in other accounts are here (moved from the App\'s account page): only accounts that still hold Hives', async () => {

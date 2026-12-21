@@ -42,7 +42,7 @@ import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
 
 const never = () => new Promise(() => {});
 const VIEW = { state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
-  hive: { state: 'ready', desired: 1, counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: {} } };
+  hive: { state: 'available', counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: {} } };
 const HIVE = {
   id: 'remote-demo', name: 'remote-demo', ownerName: null, hiveType: 'my', accountRef: 'swarmai', region: 'us-east-1',
   instanceType: 'm7g.xlarge', ec2InstanceId: 'i-1', ec2PublicIp: null, elasticIpAllocId: null, securityGroupId: null,

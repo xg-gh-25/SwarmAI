@@ -335,13 +335,9 @@ _TEXT_EN = {
     "todo_title_overdue_other": "{n} overdue ToDos untouched for {days}+ days",
     "todo_summary": "{n} in ToDo",
     "todo_detail": "Nothing closes them on a timer: Swarm closes the done ones and asks you about the rest.",
-    # the SwarmAI AWS account and its Hives
+    # the SwarmAI AWS account
     "aws_title_needs_login": "Sign in to the SwarmAI AWS account again",
     "aws_title_mismatch": "The SwarmAI AWS sign-in reaches another account",
-    "hive_short_one": "{n} Hive short of what you asked for",
-    "hive_short_other": "{n} Hives short of what you asked for",
-    "hive_cannot_build": "Hives cannot be created in this account",
-    "hive_short_detail": "Create them in Swarm Out → Settings, or choose Later.",
     # SSH machines
     "ssh_summary": "SSH machine {name}",
     "ssh_cert_soon_title": "Renew {name}'s SSH certificate within {m} minutes",
@@ -494,10 +490,6 @@ _TEXT_ZH = {
     "todo_detail": "它们不会到时自动关闭：Swarm 关掉已做完的，其余的再问你。",
     "aws_title_needs_login": "重新登录 SwarmAI AWS 账号",
     "aws_title_mismatch": "SwarmAI AWS 登录连到了另一个账号",
-    "hive_short_one": "Hive 比你要的少 {n} 个",
-    "hive_short_other": "Hive 比你要的少 {n} 个",
-    "hive_cannot_build": "这个账号里建不了 Hive",
-    "hive_short_detail": "到 Swarm Out → 设置里创建，或者选「以后再说」。",
     "ssh_summary": "SSH 机器 {name}",
     "ssh_cert_soon_title": "{m} 分钟内续期 {name} 的 SSH 证书",
     "ssh_cert_soon_detail_one": "机器上它的 SSH 证书 {m} 分钟后到期，那里的 {n} 个任务会失去 git 和登录权限：{fix}。",
@@ -1956,13 +1948,11 @@ def _collect_cdf_health() -> list[AttentionItem]:
 
 def _collect_aws_account() -> list[AttentionItem]:
     """The SwarmAI AWS account (design 2026-10-31-swarmai-aws-account §7.1): a sign-in
-    that expired or reaches another account is BLOCKING (chat, Hive and storage stop);
-    fewer Hives than the person asked for is one REVIEW item until they say "later"
-    (``hive_fleet.dismissed``), never more than once at a time. Reads the record and the
-    last Hive status the account page or the reconcile loop computed. A click on the
-    sign-in items opens Settings → Swarm AWS Account (``context.kind`` aws_account), on
-    the Hive item the Swarm Out tab's settings (``context.kind`` swarm_out, ``view``
-    settings). Read-only; fail-soft."""
+    that expired or reaches another account is BLOCKING (chat, Hive and storage stop).
+    A click opens Settings → Swarm AWS Account (``context.kind`` aws_account). How many
+    Hives the account has is no item: there is no count the person asked for (a Hive
+    deleted outside SwarmAI is shown on its own row in Swarm Out settings). Reads the
+    record only. Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
         from core import aws_account
@@ -1982,22 +1972,6 @@ def _collect_aws_account() -> list[AttentionItem]:
                 dispatch={"message": _prompt("Open Settings → Swarm AWS Account: "
                                              + _en(title_key).lower() + "."),
                           "context": ctx}))
-        from hive import fleet
-        st = fleet.last_status() or {}
-        if st.get("state") in ("short", "cannot_build") and not st.get("dismissed"):
-            n = int(st.get("short") or 0)
-            title_key = _n("hive_short", n) if st["state"] == "short" else "hive_cannot_build"
-            title = _t(title_key, n=n)
-            detail = (str((st.get("capability") or {}).get("detail") or "")
-                      if st["state"] == "cannot_build" else _t("hive_short_detail"))
-            # Hives are set up in the Swarm Out tab's settings (the App's account page no
-            # longer shows them): the row opens that view
-            items.append(AttentionItem(
-                id="aws_account:hive", source="aws_account", tier=TIER_REVIEW, brain=None,
-                title=title, summary=acct, detail=_one_line(detail, 400),
-                dispatch={"message": _prompt("Open Swarm Out → Settings: "
-                                             + _en(title_key, n=n).lower() + "."),
-                          "context": {"kind": "swarm_out", "view": "settings"}}))
     except Exception as exc:
         logger.warning("attention: aws_account source failed: %s", exc)
     return items

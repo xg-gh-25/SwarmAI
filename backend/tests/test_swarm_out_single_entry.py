@@ -3,10 +3,8 @@ docs/design/2026-11-20-swarm-out-multi-carrier.md §6.8; mock
 Knowledge/Mockups/2026-11-23-swarm-out-single-entry.html v3).
 
 Questions answered:
-1. a delete is one fewer Hive: the wanted count goes down by the Hives that stopped
-   counting, so nothing is short; deleting a row that never counted (a failed create, one
-   half of a replacement) leaves it as it is, also while a wanted Hive is not built yet;
-   deletes at the same time lower it exactly as far as the Hives that went.
+1. a delete removes the Hive and writes nothing to ``hive_fleet`` (there is no wanted
+   count to lower); afterwards nothing is short, whatever an older version left there.
 2. the SwarmAI account's last Hive may go while Elastic Workers is on standby, and is
    refused with the reason while it is off.
 3. the person's Elastic Workers switch: off with no runtime only records it; off with one
@@ -43,125 +41,25 @@ ROOT = Path(__file__).resolve().parents[1]
 # ── 1, 2: deleting ──────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_a_delete_lowers_the_desired_count(client, monkeypatch):
+@pytest.mark.parametrize("which", ["counted", "failed", "half_of_a_pair"])
+async def test_a_delete_writes_no_count(client, monkeypatch, which):
     monkeypatch.setattr(ep, "standby_on", lambda: False)
     ids = await _seed(2)
-    fleet._save_config({"desired_count": 2})
-    r = await client.delete(f"/api/hive/instances/{ids[0]}")
-    assert r.status_code == 200
-    st = await fleet.status(_db())
-    assert fleet.get_config()["desired_count"] == 1 and st["state"] == "ready" and st["counted"] == 1
-
-
-@pytest.mark.asyncio
-async def test_deleting_a_row_that_never_counted_keeps_the_desired_count(client, monkeypatch):
-    monkeypatch.setattr(ep, "standby_on", lambda: False)
-    await _seed(2)
     (failed,) = await _seed(1, status="error", ec2=None, prefix="f")
-    fleet._save_config({"desired_count": 2})
-    r = await client.delete(f"/api/hive/instances/{failed}")
-    assert r.status_code == 200
+    stale = {"desired_count": 3, "dismissed": False,
+             **({"replacing": {ids[1]: ids[0]}} if which == "half_of_a_pair" else {})}
+    fleet._save_config(dict(stale))
+    gone = failed if which == "failed" else ids[0]
+    r = await client.delete(f"/api/hive/instances/{gone}")
+    assert r.status_code == 200 and gone not in await _rows()
+    assert fleet.get_config() == stale                     # an older version's keys: left, unread
     st = await fleet.status(_db())
-    assert fleet.get_config()["desired_count"] == 2 and st["state"] == "ready" and st["counted"] == 2
-
-
-@pytest.mark.asyncio
-async def test_deleting_one_half_of_a_replacement_keeps_the_desired_count(client, monkeypatch):
-    monkeypatch.setattr(ep, "standby_on", lambda: False)
-    old, new = await _seed(2)
-    fleet._save_config({"desired_count": 1, "replacing": {new: old}})
-    r = await client.delete(f"/api/hive/instances/{old}")
-    assert r.status_code == 200 and fleet.get_config()["desired_count"] == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("pair", [False, True])
-async def test_deletes_at_the_same_time_lower_the_count_as_far_as_the_hives_that_went(
-        client, monkeypatch, _no_real_deploys, pair):
-    # both deletes are inside their AWS cleanup before either row goes
-    monkeypatch.setattr(ep, "standby_on", lambda: True)
-    ids = await _seed(3)
-    fleet._save_config({"desired_count": 2 if pair else 3,
-                        **({"replacing": {ids[1]: ids[0]}} if pair else {})})
-    inside, go = [], asyncio.Event()
-
-    async def cleanup(iid):
-        inside.append(iid)
-        if len(inside) == 2:
-            go.set()
-        await go.wait()
-        await _mark_deleted(iid)
-    _no_real_deploys.cleanup = cleanup
-    r1, r2 = await asyncio.gather(client.delete(f"/api/hive/instances/{ids[0]}"),
-                                  client.delete(f"/api/hive/instances/{ids[1]}"))
-    assert r1.status_code == r2.status_code == 200 and len(inside) == 2
-    # two Hives went (or the one a pair counted as): one is left, one is wanted
-    assert fleet.get_config()["desired_count"] == 1
-
-
-@pytest.mark.asyncio
-async def test_deleting_a_hive_while_short_lowers_by_that_one(client, monkeypatch):
-    # three wanted, two built (one could not be): deleting one leaves two wanted, not one
-    monkeypatch.setattr(ep, "standby_on", lambda: True)
-    ids = await _seed(2)
-    fleet._save_config({"desired_count": 3})
-    assert (await client.delete(f"/api/hive/instances/{ids[0]}")).status_code == 200
-    assert fleet.get_config()["desired_count"] == 2
-
-
-@pytest.mark.asyncio
-async def test_a_delete_counts_only_itself_when_another_row_changes_meanwhile(client, monkeypatch):
-    # another writer (reconcile marking a Hive gone outside SwarmAI) changes a row while the
-    # delete runs: a trigger does it inside the DELETE itself; only the deleted Hive counts
-    import aiosqlite
-    monkeypatch.setattr(ep, "standby_on", lambda: True)
-    gone, other, _ = await _seed(3)
-    fleet._save_config({"desired_count": 3})
-    async with aiosqlite.connect(str(_db())) as c:
-        await c.execute(f"CREATE TRIGGER t_meanwhile AFTER DELETE ON hive_instances WHEN OLD.id = '{gone}' "
-                        f"BEGIN UPDATE hive_instances SET status = 'error', ec2_instance_id = NULL "
-                        f"WHERE id = '{other}'; END")
-        await c.commit()
-    try:
-        assert (await client.delete(f"/api/hive/instances/{gone}")).status_code == 200
-    finally:
-        async with aiosqlite.connect(str(_db())) as c:
-            await c.execute("DROP TRIGGER IF EXISTS t_meanwhile")
-            await c.commit()
-    assert fleet.get_config()["desired_count"] == 2
-
-
-@pytest.mark.asyncio
-async def test_a_hive_still_wanted_stays_wanted_through_deletes(client, monkeypatch, _no_real_deploys):
-    monkeypatch.setattr(ep, "standby_on", lambda: True)
-    # short by one: one counted Hive and a failed create the person deletes to try again
-    (kept,) = await _seed(1)
-    (failed,) = await _seed(1, status="error", ec2=None, prefix="f")
-    fleet._save_config({"desired_count": 2})
-    assert (await client.delete(f"/api/hive/instances/{failed}")).status_code == 200
-    assert fleet.get_config()["desired_count"] == 2
-    # a failed create and a counted Hive deleted at the same time: one fewer
-    more = await _seed(1, prefix="m")
-    (failed2,) = await _seed(1, status="error", ec2=None, prefix="g")
-    inside, go = [], asyncio.Event()
-
-    async def cleanup(iid):
-        inside.append(iid)
-        if len(inside) == 2:
-            go.set()
-        await go.wait()
-        await _mark_deleted(iid)
-    _no_real_deploys.cleanup = cleanup
-    r1, r2 = await asyncio.gather(client.delete(f"/api/hive/instances/{failed2}"),
-                                  client.delete(f"/api/hive/instances/{more[0]}"))
-    assert r1.status_code == r2.status_code == 200
-    assert fleet.get_config()["desired_count"] == 1 and await _rows() == [kept]
+    assert st["state"] == "available" and not {"short", "over", "desired", "dismissed"} & set(st)
 
 
 @pytest.mark.asyncio
 async def test_the_last_hive_needs_elastic_workers(client, monkeypatch):
     (only,) = await _seed(1)
-    fleet._save_config({"desired_count": 1})
     monkeypatch.setattr(ep, "standby_on", lambda: False)
     r = await client.delete(f"/api/hive/instances/{only}")
     assert r.status_code == 409 and "nothing would be left to run tasks" in r.json()["detail"]
@@ -170,7 +68,7 @@ async def test_the_last_hive_needs_elastic_workers(client, monkeypatch):
     r = await client.delete(f"/api/hive/instances/{only}")
     assert r.status_code == 200 and await _rows() == []
     st = await fleet.status(_db())
-    assert fleet.get_config()["desired_count"] == 0 and st["state"] == "ready"
+    assert st["state"] == "available" and st["counted"] == 0 and "short" not in st
 
 
 # ── 3, 4, 5: the Elastic Workers switch ─────────────────────────────────────────

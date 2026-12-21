@@ -259,29 +259,23 @@ def todos_many(mp, tmp):
     return _todos(mp, tmp, 3, 2)
 
 
-def _aws(monkeypatch, state, fleet_status):
+def _aws(monkeypatch, state):
     from core import aws_account
-    from hive import fleet
     monkeypatch.setattr(aws_account, "is_hive_mode", lambda: False)
     monkeypatch.setattr(aws_account, "get_record", lambda: (
         {"state": state, "account_id": "123456789012"} if state else None))
     monkeypatch.setattr(aws_account, "view", lambda: {"remediation": {"fix_text": "Run aws sso login."}})
-    monkeypatch.setattr(fleet, "last_status", lambda: fleet_status)
     return aa._collect_aws_account()
 
 
 def aws_needs_login(mp, tmp):
     from core import aws_account
-    return _aws(mp, aws_account.NEEDS_LOGIN, {"state": "short", "short": 1})
+    return _aws(mp, aws_account.NEEDS_LOGIN)
 
 
 def aws_mismatch(mp, tmp):
     from core import aws_account
-    return _aws(mp, aws_account.MISMATCH, {"state": "short", "short": 2})
-
-
-def aws_cannot_build(mp, tmp):
-    return _aws(mp, None, {"state": "cannot_build", "capability": {"detail": "No quota."}})
+    return _aws(mp, aws_account.MISMATCH)
 
 
 def _ssh(monkeypatch, reasons, *, waiting=0, cert_soon=False, hint="", login_hint="",

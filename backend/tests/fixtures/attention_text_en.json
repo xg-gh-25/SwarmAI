@@ -1,13 +1,4 @@
 {
- "aws_cannot_build": [
-  {
-   "detail": "No quota.",
-   "id": "aws_account:hive",
-   "message": "Open Swarm Out → Settings: hives cannot be created in this account.",
-   "summary": "",
-   "title": "Hives cannot be created in this account"
-  }
- ],
  "aws_mismatch": [
   {
    "detail": "Run aws sso login.",
@@ -15,13 +6,6 @@
    "message": "Open Settings → Swarm AWS Account: the swarmai aws sign-in reaches another account.",
    "summary": "123456789012",
    "title": "The SwarmAI AWS sign-in reaches another account"
-  },
-  {
-   "detail": "Create them in Swarm Out → Settings, or choose Later.",
-   "id": "aws_account:hive",
-   "message": "Open Swarm Out → Settings: 2 hives short of what you asked for.",
-   "summary": "123456789012",
-   "title": "2 Hives short of what you asked for"
   }
  ],
  "aws_needs_login": [
@@ -31,13 +15,6 @@
    "message": "Open Settings → Swarm AWS Account: sign in to the swarmai aws account again.",
    "summary": "123456789012",
    "title": "Sign in to the SwarmAI AWS account again"
-  },
-  {
-   "detail": "Create them in Swarm Out → Settings, or choose Later.",
-   "id": "aws_account:hive",
-   "message": "Open Swarm Out → Settings: 1 hive short of what you asked for.",
-   "summary": "123456789012",
-   "title": "1 Hive short of what you asked for"
   }
  ],
  "bots": [

@@ -1,24 +1,23 @@
-"""How many Hives: the desired count, the Hive status and keeping the table true to EC2
-(design 2026-10-31-swarmai-aws-account §7.1, §7.3).
+"""The SwarmAI account's resident Hives: adding one, their status and keeping the table
+true to EC2 (design 2026-10-31-swarmai-aws-account §7.1, §7.3; §7.3's desired count was
+removed: Swarm Out runs on several carriers and the system decides where work runs, so a
+target count of EC2 Hives stood for nothing the person wants).
 
-- ``hive_fleet`` in config.json (only these routes write it): ``desired_count`` 1..8
-  (0..8 while Elastic Workers is on standby: ``min_desired``; a delete lowers it by one),
-  ``instance_type`` and ``region`` for new Hives, ``replacing`` (new id -> old id).
-  Missing on an install that never set it: desired = max(``min_desired``, Hives that
-  count) — an upgrader with no Hive and no Elastic Workers on standby sees "1 short" and
-  one button; with Elastic Workers on standby they need no Hive and are not short.
-  Nothing is created for them.
-- ``set_desired``: raising it is the person's consent: under the fleet lock it counts,
-  inserts exactly the difference as ``pending`` rows and writes the count in one
-  transaction, then starts those deploys. Repeated or concurrent requests only ever
-  create the difference. Lowering it creates and deletes nothing: the person picks which
-  Hive to delete. Never above ``MAX_HIVES`` (more than that already: only lowering).
-- ``status``: ``ready`` | ``short`` (n) | ``over`` (n) | ``cannot_build`` (the
-  capability check says what is missing) | ``unavailable`` (no SwarmAI account).
-  Only the Hives in the SwarmAI account count here (another account's are listed apart).
+- ``hive_fleet`` in config.json (only these routes write it): ``instance_type`` and
+  ``region`` for new Hives, ``replacing`` (new id -> old id). Keys an older version wrote
+  there (a desired count, a "later" flag) are not read.
+- ``add_one``: the person's click is the consent for exactly one Hive: under the fleet
+  lock it counts and inserts one ``pending`` row in one transaction, then starts its
+  deploy. The click's request id, kept on the row, makes a repeated, concurrent or
+  retried request of the same click return the Hive it already created, also after a
+  restart. Never above ``MAX_HIVES``.
+- ``status``: ``available`` | ``unavailable`` (no SwarmAI account), the Hives that count,
+  the defaults, prices and the "can it create" capability. Only the Hives in the SwarmAI
+  account count here (another account's are listed apart).
 - ``reconcile``: the table follows EC2 — an instance EC2 no longer has (deleted in the
-  console) is marked so it no longer counts; nothing is created to replace it (that
-  costs money, and the deletion may have been on purpose). A lookup that fails counts as
+  console) is marked on its own row (``error``, with the reason) so it no longer counts;
+  nothing is created to replace it (that costs money, and the deletion may have been on
+  purpose): its row offers Retry (rebuild) and Delete. A lookup that fails counts as
   present. A replacement that is running retires the Hive it replaces.
 - ``replace``: a new Hive first, then the old one is deleted (without Elastic Workers on
   standby the last one can only be replaced, never deleted).
@@ -27,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,21 +96,10 @@ async def _connect(db_path: Path):
     return conn
 
 
-#: what counted for a delete's own accounting: a Hive whose AWS cleanup already ran
-#: (``provisioner.cleanup`` ends by writing ``status = 'deleted'``) still counts until its
-#: row goes, by the EC2 instance it had; a row that never had one (a failed create, one
-#: marked gone outside SwarmAI) still does not
-_DELETE_COUNTED_SQL = ("COALESCE(carrier, 'ec2') = 'ec2' "
-                       "AND NOT (status = 'error' AND ec2_instance_id IS NULL) "
-                       "AND (status != 'deleted' OR ec2_instance_id IS NOT NULL)")
-
-
-async def _counted_ids(conn, *, mid_delete: bool = False) -> set:
-    """The ids of the SwarmAI account's Hives that count (``ha.COUNTED_SQL``); with
-    *mid_delete*, also those whose delete is under way (``_DELETE_COUNTED_SQL``)."""
+async def _counted_ids(conn) -> set:
+    """The ids of the SwarmAI account's Hives that count (``ha.COUNTED_SQL``)."""
     cur = await conn.execute(
-        f"SELECT id FROM hive_instances WHERE account_ref = ? AND "
-        f"{_DELETE_COUNTED_SQL if mid_delete else ha.COUNTED_SQL}",
+        f"SELECT id FROM hive_instances WHERE account_ref = ? AND {ha.COUNTED_SQL}",
         (ha.SWARMAI_ROW_ID,))
     return {r[0] for r in await cur.fetchall()}
 
@@ -139,27 +128,11 @@ def _replacing() -> dict:
     return dict(get_config().get("replacing") or {})
 
 
-#: the last status computed (the account page, the reconcile loop): Need-You reads it
-#: from a worker thread without touching the database (core/attention_authority)
-_last_status: Optional[dict] = None
-
-
-def last_status() -> Optional[dict]:
-    return dict(_last_status) if _last_status else None
-
-
 async def status(db_path: Path) -> dict:
-    global _last_status
-    out = await _status(db_path)
-    _last_status = out
-    return out
-
-
-async def _status(db_path: Path) -> dict:
     mode = ha.swarmai_account()
     fleet = get_config()
     if mode is None:
-        return {"state": "unavailable", "desired": None, "counted": 0}
+        return {"state": "unavailable", "counted": 0}
     conn = await _connect(db_path)
     try:
         counted = await _counted_in_swarmai(conn)
@@ -171,35 +144,22 @@ async def _status(db_path: Path) -> dict:
         types = [h["instance_type"] for h in hives]
     finally:
         await conn.close()
-    counted_now = counted
-    desired = fleet.get("desired_count")
-    if not isinstance(desired, int):
-        desired = max(min_desired(), counted_now)
     caps = (aws_account.get_record() or {}).get("capabilities") or {}
-    hive_cap = caps.get("hive") or {}
-    out = {"desired": desired, "counted": counted_now, "counted_all": counted_all,
-           "max": ha.MAX_HIVES, "instance_type": fleet.get("instance_type") or DEFAULT_TYPE,
-           "region": fleet.get("region") or mode["region"],
-           "monthly_usd": sum(MONTHLY_USD.get(t, 0) for t in types),
-           "dismissed": bool(fleet.get("dismissed")),
-           # per instance type, so the page can name the monthly cost of what a raise creates
-           "prices": dict(MONTHLY_USD),
-           # the Hives that count, one line each on the account page (design §6.5)
-           "hives": [{"id": h["id"], "name": h["name"], "instance_type": h["instance_type"],
-                      "region": h["region"], "status": h["status"],
-                      "created_at": h["created_at"]} for h in hives]}
-    if counted_now < desired:
-        out.update(state="cannot_build" if hive_cap.get("status") == "missing" else "short",
-                   short=desired - counted_now, capability=hive_cap)
-    elif counted_now > desired:
-        out.update(state="over", over=counted_now - desired)
-    else:
-        out["state"] = "ready"
-    return out
+    return {"state": "available", "counted": counted, "counted_all": counted_all,
+            "max": ha.MAX_HIVES, "instance_type": fleet.get("instance_type") or DEFAULT_TYPE,
+            "region": fleet.get("region") or mode["region"],
+            "monthly_usd": sum(MONTHLY_USD.get(t, 0) for t in types),
+            # per instance type, so the add button can name the monthly cost of one
+            "prices": dict(MONTHLY_USD),
+            # what is missing for creating one (shown where the person adds a Hive)
+            "capability": caps.get("hive") or None,
+            # the Hives that count, one line each on the account page (design §6.5)
+            "hives": [{"id": h["id"], "name": h["name"], "instance_type": h["instance_type"],
+                       "region": h["region"], "status": h["status"],
+                       "created_at": h["created_at"]} for h in hives]}
 
 
-def _checked_defaults(instance_type: Optional[str] = None, region: Optional[str] = None,
-                      dismissed: Optional[bool] = None) -> dict:
+def _checked_defaults(instance_type: Optional[str] = None, region: Optional[str] = None) -> dict:
     """The defaults to write, validated before anything is written."""
     from hive.provisioner import ALLOWED_INSTANCE_TYPES
     out: dict = {}
@@ -208,114 +168,78 @@ def _checked_defaults(instance_type: Optional[str] = None, region: Optional[str]
             raise ValueError("instance type not allowed")
         out["instance_type"] = instance_type
     if region is not None:
-        import re
         if not re.fullmatch(r"[a-z]{2}(-[a-z]+)+-\d", region):
             raise ValueError("not an AWS region")
         out["region"] = region
-    if dismissed is not None:
-        out["dismissed"] = bool(dismissed)
     return out
 
 
-async def set_desired(db_path: Path, desired: int, *, start_deploy,
-                      defaults: Optional[dict] = None) -> dict:
-    """Write the desired count (and *defaults*, saved only when the count is accepted);
-    raising it creates exactly the difference (then ``start_deploy(id)`` for each new
-    row, after the commit). Every read-modify-write of ``hive_fleet`` happens under the
-    fleet lock and re-reads the config inside it (a replacement written meanwhile stays)."""
+#: the shape of a click's request id (the desktop sends a UUID); kept on the row it
+#: created (``hive_instances.request_id``, unique where set)
+_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+async def add_one(db_path: Path, *, start_deploy, request_id: str,
+                  defaults: Optional[dict] = None) -> dict:
+    """Create one Hive in the SwarmAI account (the person clicked "Add", which names its
+    monthly cost: that click is the consent for exactly one). Under the fleet lock it
+    counts and inserts one ``pending`` row, carrying *request_id* (one per click), in one
+    transaction (refused when it would make more than ``MAX_HIVES`` across accounts),
+    saves *defaults* only once that commit succeeded, then starts its deploy. A
+    *request_id* a row already carries returns that Hive and creates nothing while it
+    counts: a repeated, concurrent or retried request of one click, also after a restart
+    (the row is the record, and its unique index refuses a second). A Hive of that click
+    that no longer counts (a failed create) gives up the id and one is built again. Every read-modify-write of
+    ``hive_fleet`` happens under the fleet lock and re-reads the config inside it (a
+    replacement written meanwhile stays)."""
     if ha.swarmai_account() is None:
         raise ValueError("connect the SwarmAI account first")
-    low = min_desired()
-    if not isinstance(desired, int) or not low <= desired <= ha.MAX_HIVES:
-        raise ValueError(f"between {low} and {ha.MAX_HIVES} Hives")
+    if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+        raise ValueError("not a request id")
     changes = _checked_defaults(**(defaults or {}))
-    new_ids: list = []
     async with ha.fleet_lock:
         fleet = {**get_config(), **changes}
         await ha.ensure_swarmai_row(db_path)
         conn = await _connect(db_path)
         try:
-            counted = await _counted_in_swarmai(conn)
+            cur = await conn.execute(f"SELECT id, ({ha.COUNTED_SQL}) FROM hive_instances "
+                                     "WHERE request_id = ?", (request_id,))
+            seen = await cur.fetchone()
+            if seen is not None and seen[1]:
+                return {"created": seen[0], "repeated": True}
             counted_all = await ha.counted(conn)
-            create = max(0, desired - counted)
-            if create and counted_all + create > ha.MAX_HIVES:
-                raise ValueError(ha.over_limit_message(counted_all))
+            if counted_all + 1 > ha.MAX_HIVES:
+                raise ValueError(ha.over_limit_message(counted_all))   # nothing written
+            if seen is not None:
+                # the Hive this click made no longer counts (its create failed, EC2 lost
+                # it): the click asked for one that counts, so it builds one again; the old
+                # row keeps its Retry and Delete, and gives up the id (unique), in the same
+                # transaction as the insert
+                await conn.execute("UPDATE hive_instances SET request_id = NULL WHERE id = ?",
+                                   (seen[0],))
             mode = ha.swarmai_account() or {}
-            for _ in range(create):
-                row = new_row(name=await _free_name(conn), account_ref=ha.SWARMAI_ROW_ID,
-                              region=fleet.get("region") or mode.get("region") or "us-east-1",
-                              instance_type=fleet.get("instance_type") or DEFAULT_TYPE,
-                              hive_type="my")
-                await insert_rows(conn, [row])
-                new_ids.append(row["id"])
-            fleet.update(desired_count=desired, dismissed=False)
-            _save_config(fleet)
+            row = new_row(name=await _free_name(conn), account_ref=ha.SWARMAI_ROW_ID,
+                          region=fleet.get("region") or mode.get("region") or "us-east-1",
+                          instance_type=fleet.get("instance_type") or DEFAULT_TYPE,
+                          hive_type="my")
+            row["request_id"] = request_id
+            await insert_rows(conn, [row])
             await conn.commit()
         finally:
             await conn.close()
-    for iid in new_ids:
-        start_deploy(iid)
-    return {"desired": desired, "created": new_ids}
+        if changes:
+            _save_config(fleet)       # only for a Hive that was accepted and written
+    start_deploy(row["id"])
+    return {"created": row["id"], "repeated": False}
 
 
-async def set_defaults(*, instance_type: Optional[str] = None, region: Optional[str] = None,
-                       dismissed: Optional[bool] = None) -> dict:
-    changes = _checked_defaults(instance_type, region, dismissed)
+async def set_defaults(*, instance_type: Optional[str] = None,
+                       region: Optional[str] = None) -> dict:
+    changes = _checked_defaults(instance_type, region)
     async with ha.fleet_lock:
         fleet = {**get_config(), **changes}
         _save_config(fleet)
     return fleet
-
-
-def min_desired() -> int:
-    """The fewest resident Hives the SwarmAI account may have: 0 while Elastic Workers is
-    on standby (it is then somewhere to run tasks), else 1 (design 2026-11-20-swarm-out-
-    multi-carrier §6.8; the at-least-one rule of design §7.3 holds without it)."""
-    from hive.agentcore_provisioner import standby_on
-    return 0 if standby_on() else 1
-
-
-async def delete_and_lower(db_path: Path, instance_id: str,
-                           account_ref: Optional[str]) -> Optional[int]:
-    """Delete a Hive's row; for one of the SwarmAI account, one fewer is then wanted: the
-    desired count goes down by the Hives that stopped counting with this delete (never
-    below ``min_desired``), so the account is not reported short and nobody is asked to
-    create one again. The row's own effect is worked out from one read of the counted
-    Hives (with it and without it), under the fleet lock just before its delete, so each
-    delete counts only itself, whatever else changes rows meanwhile: a row that never counted (a failed
-    create, one gone outside SwarmAI), or one half of a replacement pair while the other
-    half counts, changes nothing; a Hive still wanted but not built stays wanted; deletes
-    at the same time lower it exactly as far as the Hives that went. Returns the new count,
-    or None when it did not change."""
-    if account_ref != ha.SWARMAI_ROW_ID or ha.swarmai_account() is None:
-        conn = await _connect(db_path)
-        try:
-            await conn.execute("DELETE FROM hive_instances WHERE id = ?", (instance_id,))
-            await conn.commit()
-        finally:
-            await conn.close()
-        return None
-    async with ha.fleet_lock:
-        conn = await _connect(db_path)
-        try:
-            # the delete route ran the AWS cleanup first, which marked the row (and any
-            # delete running at the same time) 'deleted': judged by COUNTED_SQL it would
-            # never have counted and nothing would be lowered
-            ids = await _counted_ids(conn, mid_delete=True)
-            went = _count(ids) - _count(ids - {instance_id})
-            await conn.execute("DELETE FROM hive_instances WHERE id = ?", (instance_id,))
-            await conn.commit()
-        finally:
-            await conn.close()
-        fleet = get_config()
-        desired = fleet.get("desired_count")
-        if went <= 0 or not isinstance(desired, int):
-            return None
-        fleet["desired_count"] = max(min_desired(), desired - went)
-        _save_config(fleet)
-        logger.info("hive fleet: %s deleted, desired count %s -> %s", instance_id[:8], desired,
-                    fleet["desired_count"])
-        return fleet["desired_count"]
 
 
 async def is_last(db_path: Path, instance_id: str) -> bool:

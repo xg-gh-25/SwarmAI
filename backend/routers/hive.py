@@ -848,9 +848,9 @@ async def update_instance(instance_id: str, body: Optional[HiveInstanceUpdate] =
 
 @router.delete("/instances/{instance_id}")
 async def delete_instance(instance_id: str):
-    """Delete a Hive and clean up all AWS resources; one fewer is then wanted (the desired
-    count goes down by the Hives that stopped counting with it). Without Elastic Workers on standby the SwarmAI account's last
-    Hive is refused (design §7.3: somewhere must be left to run tasks)."""
+    """Delete a Hive and clean up all AWS resources. Without Elastic Workers on standby the
+    SwarmAI account's last Hive is refused (design §7.3: somewhere must be left to run
+    tasks)."""
     _require_desktop()
     await _refuse_not_ec2(instance_id)
     async with _conn() as c:
@@ -861,7 +861,8 @@ async def delete_instance(instance_id: str):
     if _is_elastic(dict(found)):
         raise HTTPException(status_code=409, detail=ELASTIC_NOT_EC2)
     from hive import fleet
-    if (hive_accounts.swarmai_account() is not None and fleet.min_desired() > 0
+    from hive.agentcore_provisioner import standby_on
+    if (hive_accounts.swarmai_account() is not None and not standby_on()
             and await fleet.is_last(db.db_path, instance_id)):
         raise HTTPException(status_code=409, detail=(
             "This is your last Hive and Elastic Workers is off, so nothing would be left to "
@@ -877,9 +878,10 @@ async def delete_instance(instance_id: str):
     except Exception as e:
         logger.warning("Cleanup had errors (continuing with DB delete): %s", e)
 
-    # Always delete DB record even if AWS cleanup had partial failures; one fewer is then
-    # wanted (fleet.delete_and_lower: by the Hives that stopped counting with it)
-    await fleet.delete_and_lower(db.db_path, instance_id, dict(found).get("account_ref"))
+    # Always delete DB record even if AWS cleanup had partial failures
+    async with _conn() as c:
+        await c.execute("DELETE FROM hive_instances WHERE id = ?", (instance_id,))
+        await c.commit()
     return {"deleted": True}
 
 

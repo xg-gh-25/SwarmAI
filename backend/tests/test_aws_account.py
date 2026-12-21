@@ -358,7 +358,7 @@ def test_settings_put_cannot_write_the_account_chat_or_fleet(cfg):
         r = TestClient(app).put("/api/settings", headers={
             caller_identity.HEADER: caller_identity.start_person()}, json={
             aa.RECORD_KEY: {"source": "keys", "account_id": OTHER},
-            aa.CHAT_KEY: {"via": "anthropic"}, aa.HIVE_FLEET_KEY: {"desired_count": 99}})
+            aa.CHAT_KEY: {"via": "anthropic"}, aa.HIVE_FLEET_KEY: {"instance_type": "t4g.large"}})
         assert r.status_code == 200
     finally:
         settings_router._config_manager = None

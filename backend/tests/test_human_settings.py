@@ -223,6 +223,17 @@ async def test_a_group_whose_feature_is_not_in_use_is_absent(ws, tmp_path):
     assert _one(reply, "ssh_machine", "desk")["change"]["path"] == "/api/hive/ssh/id-desk"
 
 
+async def test_the_hive_row_shows_only_the_defaults_for_new_hives(ws, cfg):
+    """A count an older version kept in ``hive_fleet`` (with its "later" flag) is not read:
+    the row shows the size and region of a new Hive, and its change writes only those."""
+    from core import human_settings as hs
+    await _add_hive()
+    cfg.update({"hive_fleet": {"desired_count": 3, "dismissed": True, "instance_type": "t4g.large"}})
+    row = _one(await hs.collect(), "hive_fleet")
+    assert row["value"] == {"instance_type": "t4g.large"}
+    assert row["change"]["body"] == {"instance_type": "<type>", "region": "<region>"}
+
+
 async def test_an_elastic_workers_row_alone_shows_the_hives(ws):
     from core import human_settings as hs
     await _add_hive(carrier="agentcore", name="elastic")

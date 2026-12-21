@@ -2,14 +2,17 @@
  * HiveSetupStep — wizard step ⑤ (design 2026-10-31-swarmai-aws-account §6.1 ⑤, §7.3).
  *
  * Questions answered:
- * 1. the default is 1 Hive; the button names the count, the monthly cost and the
- *    account; clicking it sends the count, size and region and goes on without waiting.
+ * 1. with no Hive yet the step offers exactly one: the button names it, its monthly cost
+ *    and the account; clicking it creates one (size, region and this step's request id,
+ *    the same on a repeated click) and goes on without waiting. No count is asked.
  * 2. the "can it create" check runs for the region chosen here; when it fails the
  *    button only moves on (nothing is created) and the template is offered.
- * 3. Hives already in the account: "already N", nothing more is created by default.
+ * 3. Hives already in the account: "already N", nothing is offered or created (more are
+ *    added one at a time in Swarm Out settings).
  * 4. no account (chat only, or Hive unavailable): the step says so and moves on.
  * 5. where tasks run: Elastic Workers (AgentCore Runtime) on by default next to 1 Hive
  *    (EC2); switched off, the step records it before going on.
+ * 6. at the limit of 8 across accounts nothing can be created and the step says why.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -19,12 +22,14 @@ import type { AwsAccountView, FleetStatus } from '../../../services/awsAccount';
 const mockGet = vi.fn();
 const mockCheck = vi.fn();
 const mockSetFleet = vi.fn();
+const mockAddHive = vi.fn();
 const mockStandby = vi.fn();
 vi.mock('../../../services/awsAccount', () => ({
   awsAccountService: {
     get: (...a: unknown[]) => mockGet(...a),
     check: (...a: unknown[]) => mockCheck(...a),
     setFleet: (...a: unknown[]) => mockSetFleet(...a),
+    addHive: (...a: unknown[]) => mockAddHive(...a),
     setElasticStandby: (...a: unknown[]) => mockStandby(...a),
     permissionTemplate: vi.fn(),
   },
@@ -38,8 +43,8 @@ vi.mock('react-i18next', () => ({
 
 const A = '444455556666';
 function fleet(over: Partial<FleetStatus> = {}): FleetStatus {
-  return { state: 'short', desired: 1, counted: 0, counted_all: 0, max: 8, instance_type: 'm7g.xlarge',
-           region: 'us-east-1', monthly_usd: 0, dismissed: false, short: 1,
+  return { state: 'available', counted: 0, counted_all: 0, max: 8, instance_type: 'm7g.xlarge',
+           region: 'us-east-1', monthly_usd: 0,
            prices: { 'm7g.xlarge': 119, 'm7g.large': 60 }, ...over };
 }
 function view(hive: FleetStatus | null, hiveCap: Record<string, unknown> = { status: 'ok', region: 'us-east-1' }): AwsAccountView {
@@ -53,21 +58,30 @@ function view(hive: FleetStatus | null, hiveCap: Record<string, unknown> = { sta
   };
 }
 
-beforeEach(() => { for (const m of [mockGet, mockCheck, mockSetFleet, mockStandby]) m.mockReset(); });
+beforeEach(() => { for (const m of [mockGet, mockCheck, mockSetFleet, mockAddHive, mockStandby]) m.mockReset(); });
 
 describe('HiveSetupStep', () => {
-  it('defaults to 1 and names what the button does', async () => {
+  it('offers one Hive, names what the button does, and asks no count', async () => {
     mockGet.mockResolvedValue(view(fleet()));
-    mockSetFleet.mockResolvedValue(view(fleet({ state: 'ready', counted: 1 })));
+    mockAddHive.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(view(fleet({ counted: 1 })));
     const onDone = vi.fn();
     render(<HiveSetupStep onDone={onDone} />);
     const go = await screen.findByTestId('hive-go');
     expect(go).toHaveTextContent(`hiveFleet.create|1,119,${A}`);
-    fireEvent.click(screen.getByTestId('hive-plus'));
-    expect(go).toHaveTextContent(`hiveFleet.create|2,238,${A}`);
-    fireEvent.click(go);
+    expect(screen.queryByTestId('hive-stepper')).toBeNull();
+    expect(screen.queryByTestId('hive-count')).toBeNull();
+    fireEvent.change(screen.getByTestId('hive-type'), { target: { value: 'm7g.large' } });
+    expect(go).toHaveTextContent(`hiveFleet.create|1,60,${A}`);
+    fireEvent.click(go);                                          // fails: the step stays
+    await waitFor(() => expect(screen.getByTestId('hive-error')).toHaveTextContent('offline'));
+    fireEvent.click(go);                                          // tried again: the same click
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(mockSetFleet).toHaveBeenCalledWith({ desired_count: 2, instance_type: 'm7g.xlarge', region: 'us-east-1' });
+    expect(mockAddHive).toHaveBeenCalledTimes(2);
+    const [id1, body] = mockAddHive.mock.calls[0];
+    expect(body).toEqual({ instance_type: 'm7g.large', region: 'us-east-1' });
+    expect(id1).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(mockAddHive.mock.calls[1][0]).toBe(id1);
+    expect(mockSetFleet).not.toHaveBeenCalled();
     expect(mockCheck).not.toHaveBeenCalled();                     // already checked for this region
   });
 
@@ -84,7 +98,7 @@ describe('HiveSetupStep', () => {
     expect(go).toHaveTextContent('hiveFleet.createLater');
     fireEvent.click(go);
     expect(onDone).toHaveBeenCalled();
-    expect(mockSetFleet).not.toHaveBeenCalled();
+    expect(mockAddHive).not.toHaveBeenCalled();
     expect(mockCheck).toHaveBeenCalledTimes(1);                   // once per region, not a loop
   });
 
@@ -98,13 +112,34 @@ describe('HiveSetupStep', () => {
     expect(mockCheck).toHaveBeenCalledTimes(1);
   });
 
-  it('Hives already in the account: nothing more is created by default', async () => {
-    mockGet.mockResolvedValue(view(fleet({ state: 'ready', desired: 2, counted: 2, counted_all: 2, short: 0 })));
-    mockSetFleet.mockResolvedValue(view(fleet({ state: 'ready', desired: 2, counted: 2 })));
-    render(<HiveSetupStep onDone={vi.fn()} />);
+  it('a Hive created when going on then fails: the step shows it is there and offers no second one', async () => {
+    mockGet.mockResolvedValue(view(fleet()));
+    mockAddHive.mockResolvedValue(view(fleet({ counted: 1, counted_all: 1 })));
+    mockStandby.mockRejectedValue(new Error('backend down'));
+    const onDone = vi.fn();
+    render(<HiveSetupStep onDone={onDone} />);
+    fireEvent.click(await screen.findByTestId('hive-step-elastic-switch'));   // off: recorded on going on
+    fireEvent.click(screen.getByTestId('hive-go'));
+    await waitFor(() => expect(screen.getByTestId('hive-error')).toHaveTextContent('hiveFleet.elasticOffFailed'));
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.getByTestId('hive-existing')).toHaveTextContent('1');
+    expect(screen.getByTestId('hive-go')).toHaveTextContent('hiveFleet.continue');
+    expect(screen.queryByTestId('hive-type')).toBeNull();
+    fireEvent.click(screen.getByTestId('hive-go'));                            // tried again: nothing created
+    await waitFor(() => expect(mockStandby).toHaveBeenCalledTimes(2));
+    expect(mockAddHive).toHaveBeenCalledTimes(1);
+  });
+
+  it('Hives already in the account: nothing is offered or created', async () => {
+    mockGet.mockResolvedValue(view(fleet({ counted: 2, counted_all: 2 })));
+    const onDone = vi.fn();
+    render(<HiveSetupStep onDone={onDone} />);
     expect(await screen.findByTestId('hive-existing')).toHaveTextContent('2');
     expect(screen.getByTestId('hive-go')).toHaveTextContent('hiveFleet.continue');
-    expect(screen.getByTestId('hive-count')).toHaveTextContent('2');
+    expect(screen.queryByTestId('hive-type')).toBeNull();
+    fireEvent.click(screen.getByTestId('hive-go'));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(mockAddHive).not.toHaveBeenCalled();
   });
 
   it('no Hive available: says so and moves on', async () => {
@@ -126,11 +161,11 @@ describe('HiveSetupStep', () => {
     mockGet.mockResolvedValue(view(fleet({ counted: 0, counted_all: 8 })));
     const onDone = vi.fn();
     render(<HiveSetupStep onDone={onDone} />);
-    expect(await screen.findByTestId('hive-no-room')).toBeInTheDocument();
-    expect(screen.getByTestId('hive-limit')).toHaveTextContent('hiveFleet.maxElsewhere');
+    expect(await screen.findByTestId('hive-no-room')).toHaveTextContent('hiveFleet.noRoom|8,8');
+    expect(screen.getByTestId('hive-go')).toHaveTextContent('hiveFleet.continueWithout');
     fireEvent.click(screen.getByTestId('hive-go'));
     expect(onDone).toHaveBeenCalled();
-    expect(mockSetFleet).not.toHaveBeenCalled();
+    expect(mockAddHive).not.toHaveBeenCalled();
   });
 
   it('going back to a region whose check is running shows its answer (no stuck "checking")', async () => {
@@ -186,14 +221,14 @@ describe('HiveSetupStep', () => {
 
   it('onboarding: elastic workers on, one hive', async () => {
     mockGet.mockResolvedValue(view(fleet()));
-    mockSetFleet.mockResolvedValue(view(fleet({ state: 'ready', counted: 1 })));
+    mockAddHive.mockResolvedValue(view(fleet({ counted: 1 })));
     mockStandby.mockResolvedValue({ standby: false });
     const onDone = vi.fn();
     render(<HiveSetupStep onDone={onDone} />);
     const sw = await screen.findByTestId('hive-step-elastic-switch');
     expect(sw).toBeChecked();
     expect(screen.getByTestId('hive-step-elastic')).toHaveTextContent('AgentCore Runtime');
-    expect(screen.getByTestId('hive-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('hive-go')).toHaveTextContent(`hiveFleet.create|1,119,${A}`);
     // left on: nothing is recorded (on is the default)
     fireEvent.click(screen.getByTestId('hive-skip'));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -203,5 +238,6 @@ describe('HiveSetupStep', () => {
     fireEvent.click(screen.getByTestId('hive-go'));
     await waitFor(() => expect(mockStandby).toHaveBeenCalledWith(false));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(2));
+    expect(mockAddHive).toHaveBeenCalledTimes(1);
   });
 });

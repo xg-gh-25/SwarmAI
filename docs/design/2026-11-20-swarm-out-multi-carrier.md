@@ -2,7 +2,7 @@
 title: Swarm Out 多执行面：派发层、AgentCore 弹性 Hive、工具层
 date: 2026-11-20
 created: 2026-11-20
-updated: 2026-12-20
+updated: 2026-12-21
 project: SwarmAI
 status: 评审完成，D1–D9 全部已定（XG 2026-11-20）；AgentCore spike 已做完（2026-11-20，结果在 §6.1）。下一步按 §12 第 1–3 步落地
 related: docs/design/2026-10-30-dispatch-center.md（派单中心）；Projects/SwarmAI/2-understanding/knowledge/designs/2026-10-27-swarm-out-hive-hld.md（Swarm Out v0）；Knowledge/Designs/2026-10-08-swarm-hive-mind-TECH-DESIGN.md（D1 载体、D2 记录先落共享层）；docs/design/2026-10-29-hive-run-record-and-worker-role.md（run record）；图：Knowledge/Designs/2026-11-20-agentcore-carrier-e2e.html
@@ -227,7 +227,8 @@ EC2 上。代价是每个 run 多一两分钟冷启动，以及按用量计费�
 两处行为变化：
 
 - **D5（G2）**：在跑的 EC2 都满、**而且用不了排在第 1 层的弹性 Hive**（这个账户没开通、到配额、被限流、runtime 镜像不是本 Host 的版本），才轮到第 3 层停着的 EC2。版本不够不算满，不会因此启动一台更旧的。Hive 的台数是人定的
-  （`hive_fleet.desired_count`，`backend/hive/fleet.py`），用上它们在人的同意之内；空闲 120 分钟后仍会自动停。
+  （当时是 `hive_fleet.desired_count`；2026-12-21 起期望数量已删除，台数就是人一台台加出来的，见
+  2026-10-31-swarmai-aws-account §7.3 的说明），用上它们在人的同意之内；空闲 120 分钟后仍会自动停。
 - **G4**：排序键加"正在派发数"。`_IN_FLIGHT` 改成只按 hive id 记，在调度选定时加一次（今天派发 spec 时套了两层
   `_Dispatching`，`:620`、`:1007`，同一个派发记了两次）。
 

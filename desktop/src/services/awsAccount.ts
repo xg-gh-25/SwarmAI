@@ -21,19 +21,19 @@ export interface Capability {
   region?: string;
 }
 
+/** The SwarmAI account's resident Hives (backend hive/fleet.status). There is no target
+ *  count: the person adds one Hive per click, and a Hive deleted outside SwarmAI is said on
+ *  its own row. */
 export interface FleetStatus {
-  state: 'ready' | 'short' | 'over' | 'cannot_build' | 'unavailable';
-  desired: number | null;
+  state: 'available' | 'unavailable';
   counted: number;
   counted_all?: number;
   max?: number;
-  short?: number;
-  over?: number;
   instance_type?: string;
   region?: string;
   monthly_usd?: number;
-  dismissed?: boolean;
-  capability?: Capability;
+  /** what is missing for creating one (shown where the person adds a Hive) */
+  capability?: Capability | null;
   /** monthly estimate per instance type (shown, never a cap) */
   prices?: Record<string, number>;
   /** the Hives that count, oldest first */
@@ -230,8 +230,15 @@ export const awsAccountService = {
     await systemService.setAuthMethod(method, account.context ?? undefined);
     return this.get();
   },
-  async setFleet(body: { desired_count?: number; instance_type?: string; region?: string; dismissed?: boolean }): Promise<AwsAccountView> {
+  /** the defaults for new Hives (type, region): creates nothing */
+  async setFleet(body: { instance_type?: string; region?: string }): Promise<AwsAccountView> {
     return (await api.put<AwsAccountView>('/aws-account/hive-fleet', body)).data;
+  },
+  /** create exactly one Hive (the person's click, which names its cost); `requestId` is the
+   *  click's own: sent again (a double click, a retried request) it creates nothing more.
+   *  `instance_type` / `region` become the defaults once the Hive is accepted. */
+  async addHive(requestId: string, defaults: { instance_type?: string; region?: string } = {}): Promise<AwsAccountView> {
+    return (await api.post<AwsAccountView>('/aws-account/hives', { request_id: requestId, ...defaults })).data;
   },
   // ── Elastic Workers (backend routers/hive.py /elastic) ──
   async elasticStatus(): Promise<ElasticStatus> {

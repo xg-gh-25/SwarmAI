@@ -196,10 +196,9 @@ function useValueText() {
       case 'hive_elastic_account':
         return str(v) ? <span className="font-mono">{str(v)}</span> : t('settings.human.elastic.noAccount');
       case 'hive_fleet': {
+        // the size and region of a new resident Hive (there is no count of Hives to keep)
         const o = obj(v);
-        return typeof o.desired_count === 'number'
-          ? t('settings.human.fleet.count', { count: o.desired_count })
-          : t('settings.human.fleet.none');
+        return [str(o.instance_type), str(o.region)].filter(Boolean).join(' · ') || t('settings.human.fleet.none');
       }
       case 'ssh_machine': {
         const o = obj(v);

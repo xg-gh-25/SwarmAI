@@ -120,7 +120,7 @@ describe('where tasks can run, in the header', () => {
     const { FleetPills } = await import('./FleetPills');
     const opened = vi.fn();
     window.addEventListener('swarm:open-swarm-out-settings', opened);
-    render(<FleetPills hidden failed={false} fleet={{ running: 1, hives: [
+    render(<FleetPills failed={false} fleet={{ running: 1, hives: [
       { name: 'explorer', status: 'running', region: null, version: '2.3.0-hive8', instance_type: 'm7g.2xlarge',
         reachable: true, streaming: 2, saturated: false, memory_percent: 58, carrier: 'ec2' },
       { name: 'demo', status: 'running', region: null, version: '2.3.0', instance_type: 'm7g.xlarge',

@@ -94,6 +94,21 @@ describe('HumanSettingsTab — what it shows', () => {
     expect(setGrant).not.toHaveBeenCalled();
   });
 
+  it('the resident Hives row shows the size and region of a new one, never a count to keep', async () => {
+    const fleetRow = (value: Record<string, unknown>) => row({ id: 'hive_fleet', key: 'hive_fleet', group: 'hives', value,
+      change: editor('swarm-out-settings', '/api/aws-account/hive-fleet') });
+    get.mockResolvedValue(reply({ settings: [fleetRow({ instance_type: 't4g.large', region: 'eu-west-1' })] }));
+    const { unmount } = render(<HumanSettingsTab />);
+    await screen.findByTestId('human-row-hive_fleet');
+    expect(value('human-row-hive_fleet')).toBe('t4g.large · eu-west-1');
+    unmount();
+    // what an older backend sent (a count) is not shown as one
+    get.mockResolvedValue(reply({ settings: [fleetRow({ desired_count: 3 })] }));
+    render(<HumanSettingsTab />);
+    await screen.findByTestId('human-row-hive_fleet');
+    expect(value('human-row-hive_fleet')).toBe('Default size and region');
+  });
+
   it('none of the configuration rows is shown, and no file is named', async () => {
     render(<HumanSettingsTab />);
     await screen.findByTestId('human-settings');

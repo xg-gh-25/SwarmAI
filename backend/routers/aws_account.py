@@ -20,7 +20,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from core import aws_account, aws_detect, aws_permissions, aws_signin, executors
 from core.app_config_manager import AppConfigManager
@@ -275,35 +275,52 @@ async def permission_template():
     return aws_permissions.template(rec.get("account_id"))
 
 
-# ── how many Hives (§7.3) ─────────────────────────────────────────────────────
+# ── the SwarmAI account's resident Hives (§7.3, without its desired count) ────
 
 class Fleet(BaseModel):
-    desired_count: Optional[int] = None
+    """The defaults for new Hives. A field this route no longer has (an old client's
+    count or "later") is refused, never silently ignored."""
+    model_config = ConfigDict(extra="forbid")
     instance_type: Optional[str] = None
     region: Optional[str] = None
-    dismissed: Optional[bool] = None   # "later": Need-You stops asking, the page still shows it
 
 
 @router.put("/hive-fleet")
 async def set_fleet(body: Fleet):
-    """Raising the count creates exactly the difference (the person's consent: the
-    button names the count, the monthly estimate and the account)."""
+    """Save the instance type and region new Hives get; creates and deletes nothing."""
     if aws_account.is_hive_mode():
         raise HTTPException(status_code=403, detail="Hive management is only available from the desktop app.")
     from hive import fleet
     try:
-        defaults = {"instance_type": body.instance_type, "region": body.region,
-                    "dismissed": body.dismissed}
-        if body.desired_count is not None:
-            # the defaults are saved with the count, and only when the count is accepted
-            from routers.hive import start_deploy
-            await fleet.set_desired(_db_path(), body.desired_count, start_deploy=start_deploy,
-                                    defaults=defaults)
-        else:
-            await fleet.set_defaults(**defaults)
+        await fleet.set_defaults(instance_type=body.instance_type, region=body.region)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return await _view()
+
+
+class AddHive(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    #: one per click: a repeated or concurrent request with it creates nothing more
+    request_id: str
+    #: saved as the defaults, and only when the Hive is accepted
+    instance_type: Optional[str] = None
+    region: Optional[str] = None
+
+
+@router.post("/hives")
+async def add_hive(body: AddHive):
+    """Create exactly one Hive (the person's consent: the button names its monthly cost
+    and the account); refused at the limit of 8."""
+    if aws_account.is_hive_mode():
+        raise HTTPException(status_code=403, detail="Hive management is only available from the desktop app.")
+    from hive import fleet
+    from routers.hive import start_deploy
+    try:
+        out = await fleet.add_one(_db_path(), start_deploy=start_deploy, request_id=body.request_id,
+                                  defaults={"instance_type": body.instance_type, "region": body.region})
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {**await _view(), "created": out["created"]}
 
 
 class DefaultVpc(BaseModel):

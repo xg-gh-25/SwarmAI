@@ -1574,7 +1574,6 @@ async def lifespan(app: FastAPI):
             while True:
                 try:
                     await _fleet.reconcile(_hdb.db_path, cleanup=_delete_row)
-                    await _fleet.status(_hdb.db_path)   # what Need-You shows (cached)
                 except Exception:
                     logger.warning("hive fleet reconcile failed", exc_info=True)
                 try:

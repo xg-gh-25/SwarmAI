@@ -90,8 +90,7 @@ SETTINGS: "dict[str, tuple[str, str]]" = {
     "hive_elastic_standby": ("hives", "Whether Elastic Workers is kept ready to take work."),
     "hive_elastic_account": ("hives", "The AWS account Elastic Workers runs in when several "
                                       "are connected."),
-    "hive_fleet": ("hives", "How many resident Hives to keep, and the default size and region "
-                            "of a new one."),
+    "hive_fleet": ("hives", "The default size and region of a new resident Hive."),
     "ssh_machine": ("hives", "What this SSH machine takes: any task, or only tasks that need "
                              "the private network or name it."),
     "aws_account": ("aws", "The AWS account SwarmAI signs in to for models, storage and Hives."),
@@ -220,11 +219,11 @@ def _hive_settings() -> "list[dict]":
         _row("hive_elastic_account", ac.chosen_account(), default=None,
              change=_editor("swarm-out-settings", "PUT", "/api/hive/elastic/standby",
                             {"on": True, "account_ref": "<account>"})),
-        _row("hive_fleet", {k: fleet_cfg.get(k) for k in ("desired_count", "instance_type", "region")
+        _row("hive_fleet", {k: fleet_cfg.get(k) for k in ("instance_type", "region")
                             if k in fleet_cfg},
              default={},
              change=_editor("swarm-out-settings", "PUT", "/api/aws-account/hive-fleet",
-                            {"desired_count": "<n>", "instance_type": "<type>", "region": "<region>"})),
+                            {"instance_type": "<type>", "region": "<region>"})),
     ]
 
 
