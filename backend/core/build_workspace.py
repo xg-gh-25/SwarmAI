@@ -74,7 +74,10 @@ nothing decides on them) and never under ``WT_ROOT/<run>/``, which the sweep qua
 an owner with no live run (a run record and a worktree under ``WT_ROOT/<run>/``), no
 session worktree left or no work order left (a ``t-`` owner: the order's release, or the
 order sweep after its retention, removed it) gives its workspace back (``remove``), and
-its results file is deleted
+its results file is deleted. An owner a task's agent named by its work id when it called the
+provider itself (``so_<id>``, ``hive-so_<id>-…``: ``_TASK_NAMED_RE``) is that task's and goes
+the same way once its order is gone; a name of any other shape is no one's this module
+knows of and is left alone
 (a task's lives in the order's checks directory, which the release removed); a base's
 owner also gives its workspace back at the end of the check run that made it
 (``remove_owner``); a remove that fails is
@@ -134,6 +137,11 @@ FAILURES_FILE = "remove-failures.json"
 OWNER_RE = re.compile(r"^[rst]-[A-Za-z0-9._-]{1,200}$")
 #: a task's owner, ``t-<work id>`` or a base's ``t-<work id>-b<n>``
 _TASK_OWNER_RE = re.compile(r"^t-(so_[0-9a-f]{12})(?:-b[0-9]{1,20})?$")
+#: an owner a task's agent named itself when it called the provider directly instead of
+#: through this module: its work id, bare or with a prefix and a suffix of its own
+#: (``so_<id>``, ``hive-so_<id>``, ``so_<id>-native``). Nothing here makes one, so no
+#: live run or session has it; it is that task's, live while its order is (``reconcile``).
+_TASK_NAMED_RE = re.compile(r"^(?:[a-z]{1,16}-)?(so_[0-9a-f]{12})(?:[-_.][A-Za-z0-9._-]{1,60})?$")
 #: the daemon's variables a provider on a Hive gets (``_provider_env``)
 PROVIDER_ENV_KEEP = ("PATH", "HOME", "LANG")
 _RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_]{1,64}$")
@@ -800,16 +808,25 @@ def _live_task_ids() -> set[str]:
         return {"*"}
 
 
+def _task_id(owner: str) -> Optional[str]:
+    """The work id of a task's owner (``_TASK_OWNER_RE``) or of an owner its agent named by
+    it (``_TASK_NAMED_RE``), else None."""
+    m = _TASK_OWNER_RE.fullmatch(owner) or _TASK_NAMED_RE.fullmatch(owner)
+    return m.group(1) if m else None
+
+
 def _task_live(owner: str, ids: set[str]) -> bool:
-    m = _TASK_OWNER_RE.fullmatch(owner)
-    if m is None:
+    wid = _task_id(owner)
+    if wid is None:
         return False                    # not a task's owner shape: no order can hold it
-    return "*" in ids or m.group(1) in ids
+    return "*" in ids or wid in ids
 
 
 def _drop_result(owner: str, run_dirs: Mapping[str, Path]) -> None:
     if owner.startswith("t-"):
         return                          # in the order's checks directory, gone with it
+    if not OWNER_RE.fullmatch(owner):
+        return                          # an owner a task named itself: no results file here
     if owner.startswith("r-"):
         d = run_dirs.get(owner[2:])
         target = result_file(d) if d is not None else None
@@ -847,15 +864,19 @@ def reconcile(workspace: "str | Path") -> dict:
         except (ValueError, AttributeError) as exc:
             report["errors"].append(clean_line(f"{prof.name}: {exc}", OUTPUT_MAX))
             continue
-        owners = [o for o in listed if isinstance(o, str) and OWNER_RE.fullmatch(o)]
+        # this module's owners, and those a task's agent named by its work id; any other
+        # name is no one's this module knows of, and is left alone
+        owners = [o for o in listed if isinstance(o, str)
+                  and (OWNER_RE.fullmatch(o) or _TASK_NAMED_RE.fullmatch(o))]
         for key in [k for k, v in failures.items()
                     if v.get("provider") == prof.name and v.get("owner") not in owners]:
             failures.pop(key)               # removed some other way since
         live_runs, run_dirs = _live_run_owners(workspace)     # judged after the list
         live = live_runs | _live_session_owners()
-        tasks = _live_task_ids() if any(o.startswith("t-") for o in owners) else set()
+        tasked = [o for o in owners if _task_id(o) is not None]
+        tasks = _live_task_ids() if tasked else set()
         for owner in owners:
-            if owner in live or (owner.startswith("t-") and _task_live(owner, tasks)):
+            if owner in live or (owner in tasked and _task_live(owner, tasks)):
                 report["kept"].append(owner)
                 continue
             with try_run_lock(_lock_dir(owner)) as got:

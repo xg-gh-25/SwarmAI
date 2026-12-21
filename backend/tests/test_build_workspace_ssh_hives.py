@@ -469,6 +469,25 @@ def test_reconcile_removes_a_tasks_workspaces_once_its_order_ends(hive):
     assert {f"t-{W1}", f"t-{W1}-b42"} <= set(gone["removed"]) and not (hive["ws_root"] / f"t-{W1}").exists()
 
 
+
+def test_reconcile_gives_back_a_lease_a_tasks_agent_named_by_its_work_id_once_its_order_ends(hive):
+    """An agent that called the provider itself, naming the lease by its task's work id (as
+    Hive agents did: so_<id>, hive-so_<id>, so_<id>-native), had a lease nothing gave back:
+    it is that task's, kept while its order is, given back once the order is gone; a name
+    holding no work id is no one's this module knows and stays."""
+    _order(hive, {"setup": [], "validations": []})
+    other = "so_" + "e" * 12                                   # a work id this Hive holds no order of
+    named = [W1, f"hive-{W1}", f"{W1}-native", f"{other}-dk", "build-by-hand"]
+    (hive["ws_root"] / ".extra-owners").write_text(json.dumps(named))
+    kept = bw.reconcile(hive["ws"])
+    assert {W1, f"hive-{W1}", f"{W1}-native", "build-by-hand"}.isdisjoint(kept["removed"])
+    assert {W1, f"hive-{W1}", f"{W1}-native"} <= set(kept["kept"])
+    assert kept["removed"] == [f"{other}-dk"]                  # its order is not on this Hive
+    assert hw.release(hive["ws"], W1, lambda sid: False)
+    gone = bw.reconcile(hive["ws"])
+    assert {W1, f"hive-{W1}", f"{W1}-native"} <= set(gone["removed"])
+    assert "build-by-hand" not in gone["removed"] + gone["kept"]   # not a task's: not touched
+
 # ── 4 ────────────────────────────────────────────────────────────────────────
 @pytest.fixture
 def lagging(tmp_path, monkeypatch):
