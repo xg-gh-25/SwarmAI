@@ -1035,11 +1035,19 @@ def _archive_postcondition(plan: Mapping[str, Any]) -> bool:
     return path.is_file() and _path_hash(path) == plan.get("archive_hash")
 
 
+def _current_anchor(conn: sqlite3.Connection, anchor: str) -> str:
+    """Where the entry *anchor* names is now: a unit the re-home moved is named at its
+    new place (``rehome.current_anchor``), whatever anchor a decision declared for it."""
+    from .rehome import current_anchor
+    return current_anchor(conn, anchor, _workspace()) if anchor else anchor
+
+
 def _relations_postcondition(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> bool:
     for relation in plan.get("relations", []):
         row = conn.execute(
             "SELECT 1 FROM ingestion_relations WHERE subject_anchor=? AND predicate=? AND object_anchor=?",
-            (relation["subject_anchor"], relation["predicate"], relation["object_anchor"]),
+            (_current_anchor(conn, str(relation["subject_anchor"])), relation["predicate"],
+             _current_anchor(conn, str(relation["object_anchor"]))),
         ).fetchone()
         if row is None:
             return False
@@ -1136,11 +1144,14 @@ def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
     stopped the worker at every start. A relation to an entry that was withdrawn since
     it was declared (``_retired``: a replayed decision, such as a re-home, carries the
     relations its first review declared) is dropped without an event: the entry left by
-    a recorded decision, so there is nothing to fix."""
+    a recorded decision, so there is nothing to fix. An anchor naming the old place of a
+    unit the re-home moved is recorded at its current place (``_current_anchor``): the
+    old block is gone from its file but kept in the file's archive copies, so
+    ``_anchor_exists`` would take it for a live entry."""
     for relation in plan.get("relations", []):
         predicate = relation.get("predicate")
-        subject = str(relation.get("subject_anchor") or "")
-        object_anchor = str(relation.get("object_anchor") or "")
+        subject = _current_anchor(conn, str(relation.get("subject_anchor") or ""))
+        object_anchor = _current_anchor(conn, str(relation.get("object_anchor") or ""))
         try:
             if predicate not in {"supersedes", "derived_from"}:
                 raise ValueError("unknown predicate")

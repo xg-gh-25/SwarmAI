@@ -25,8 +25,8 @@ the General Brain. ``rehome`` moves each one there:
    (``writer.apply_unit``), its recorded basis unchanged; the write plan of its first write
    is kept under its op id with ``#moved-from:<time>``. A write that does not finish puts the
    unit back as it was (its old decision, destination and plan).
-3. Withdraw: the claim support and the relations naming the old block are moved to the new
-   one, and the old block is withdrawn (``governed_edit.withdraw``, status ``moved``: no
+3. Withdraw: the claim support and the relations naming the old block (as subject or
+   object, ``_follow_relations``) are moved to the new one, and the old block is withdrawn (``governed_edit.withdraw``, status ``moved``: no
    withdrawal a restatement is refused for, ``withdrawn.MOVED``). A withdrawal a concurrent
    edit made stale is tried again at the next pass (the unit's row stays ``writing``).
 4. Record: the ``unit_rehome`` row (``moved``), and an ``ingestion_events`` row
@@ -38,7 +38,12 @@ again, except one left for where its evidence came from (``cited_external``,
 the rule it was judged by), which is judged once more under the rule in force. ``provenance_backlog`` runs it from the daily maintenance after a verified backup;
 ``python -m core.ingestion.rehome --dry-run`` prints the plan and writes nothing.
 
-Public: ``rehome``, ``remaining``, ``main``, ``ensure_table``, ``EVENT``, ``PER_PASS``.
+A relation recorded after a unit moved that names the unit's old place is recorded at its
+current place (``current_anchor``, asked by ``writer._write_relations``); ``follow_moves``
+(``--follow-moves``) makes the rows recorded before that rule name it too.
+
+Public: ``rehome``, ``remaining``, ``current_anchor``, ``follow_moves``, ``main``,
+``ensure_table``, ``EVENT``, ``PER_PASS``.
 """
 from __future__ import annotations
 
@@ -301,8 +306,7 @@ def _withdraw_old(conn: sqlite3.Connection, unit_id: str, from_anchor: str, root
             # what supported or named the entry follows it to its new place
             conn.execute("UPDATE OR IGNORE claim_support SET claim_anchor=? WHERE claim_anchor=? "
                          "AND inactive=0", (new_anchor, anchor))
-            conn.execute("UPDATE OR IGNORE ingestion_relations SET object_anchor=? "
-                         "WHERE object_anchor=? AND inactive=0", (new_anchor, anchor))
+            _follow_relations(conn, anchor, new_anchor)
             conn.commit()
         try:
             governed_edit.withdraw(anchor, f"moved to {to_path}"[:500], actor=ACTOR, status="moved")
@@ -319,6 +323,97 @@ def _withdraw_old(conn: sqlite3.Connection, unit_id: str, from_anchor: str, root
                                             ensure_ascii=False, sort_keys=True)))
     conn.commit()
     return "moved"
+
+
+def _follow_relations(conn: sqlite3.Connection, old_anchor: str, new_anchor: str) -> int:
+    """The active relations naming *old_anchor*, as subject or object, name *new_anchor*
+    (an entry moved from the one to the other). A relation already recorded at the new
+    anchor is not made twice: its copy at the old one stays as it is (ended when the old
+    block is withdrawn). Returns how many rows changed."""
+    before = conn.total_changes
+    for column in ("subject_anchor", "object_anchor"):
+        conn.execute(f"UPDATE OR IGNORE ingestion_relations SET {column}=? "
+                     f"WHERE {column}=? AND inactive=0", (new_anchor, old_anchor))
+    return conn.total_changes - before
+
+
+def current_anchor(conn: sqlite3.Connection, anchor: str, workspace_root: Path | str) -> str:
+    """Where the entry *anchor* names is now: its anchor at its new home when it names a
+    unit this module moved (a ``moved`` row whose old file is *anchor*'s, under the same
+    cand identity), else *anchor*. The writer asks this of every relation it records
+    (``writer._write_relations``): a replayed decision carries the anchors its first review
+    declared, and the old block of a moved entry is still in its file's archive copies, so
+    the old anchor would be taken for a live entry."""
+    root = Path(workspace_root)
+    seen: set[str] = set()
+    current = anchor
+    while current not in seen:               # a unit is moved at most once; never loops
+        seen.add(current)
+        try:
+            path_value, _section, identity = current.rsplit("#", 2)
+        except ValueError:
+            return current
+        if not identity.startswith("cand:") or not _table(conn, "unit_rehome"):
+            return current
+        unit_id = identity[len("cand:"):]
+        row = conn.execute("SELECT from_path, to_path FROM unit_rehome WHERE unit_id=? "
+                           "AND state='moved'", (unit_id,)).fetchone()
+        if row is None or str(row[0]) != path_value or not row[1] or str(row[1]) == path_value:
+            return current
+        from .overrides import _cdf_anchor
+        cand = unit_id[:-len(".unit")] if unit_id.endswith(".unit") else unit_id
+        moved = _cdf_anchor(root, str(root / str(row[1])), cand)
+        if moved is None:                     # not readable at its new home: unchanged
+            return current
+        current = moved
+    return current
+
+
+def follow_moves(conn: sqlite3.Connection, workspace_root: Path | str, *,
+                 dry_run: bool = False) -> list[dict[str, str]]:
+    """Every active relation still naming the old place of a moved unit, as subject or
+    object, made to name its current place (``current_anchor``): what a move made before
+    relations followed both ways, or a replay recorded at the old anchor, left behind.
+    A row whose relation is already recorded, active, at the current anchor is a copy of
+    it: ended (``inactive``). *dry_run*: report only. Returns one ``{column, from, to,
+    subject_anchor, predicate, object_anchor, action}`` per row (``followed``, ``ended``,
+    or ``kept``: the relation is recorded at the current anchor but ended, so the row is
+    left as it is)."""
+    root = Path(workspace_root)
+    out: list[dict[str, str]] = []
+    if not (_table(conn, "unit_rehome") and _table(conn, "ingestion_relations")):
+        return out
+    moved = conn.execute("SELECT unit_id, from_path FROM unit_rehome WHERE state='moved'").fetchall()
+    for unit_id, from_path in moved:
+        prefix, suffix = f"{from_path}#", f"#cand:{unit_id}"
+        for column, other in (("subject_anchor", "object_anchor"), ("object_anchor", "subject_anchor")):
+            rows = conn.execute(
+                f"SELECT subject_anchor, predicate, object_anchor FROM ingestion_relations "
+                f"WHERE inactive=0 AND substr({column},1,?)=? AND substr({column},-?)=?",
+                (len(prefix), prefix, len(suffix), suffix)).fetchall()
+            for subject, predicate, obj in rows:
+                old = subject if column == "subject_anchor" else obj
+                new = current_anchor(conn, old, root)
+                if new == old:
+                    continue
+                key = {"subject_anchor": subject, "predicate": predicate, "object_anchor": obj}
+                moved_key = dict(key, **{column: new})
+                there = conn.execute(
+                    "SELECT inactive FROM ingestion_relations WHERE subject_anchor=? AND predicate=? "
+                    "AND object_anchor=?", (moved_key["subject_anchor"], predicate,
+                                            moved_key["object_anchor"])).fetchone()
+                action = "followed" if there is None else ("ended" if not there[0] else "kept")
+                out.append(dict(key, column=column, **{"from": old, "to": new, "action": action}))
+                if dry_run or action == "kept":
+                    continue
+                if action == "followed":
+                    conn.execute(f"UPDATE ingestion_relations SET {column}=? WHERE subject_anchor=? "
+                                 f"AND predicate=? AND object_anchor=?", (new, subject, predicate, obj))
+                else:
+                    conn.execute("UPDATE ingestion_relations SET inactive=1 WHERE subject_anchor=? "
+                                 "AND predicate=? AND object_anchor=?", (subject, predicate, obj))
+    conn.commit()
+    return out
 
 
 def rehome(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: bool = False,
@@ -388,10 +483,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=None, help="at most this many units (default: all)")
     parser.add_argument("--before", default=None,
                         help="only units whose candidate arrived before this ISO time")
+    parser.add_argument("--follow-moves", action="store_true",
+                        help="only make the relations still naming a moved unit's old place "
+                             "name its current one (follow_moves)")
     args = parser.parse_args(argv)
     from config import get_swarmws
     from .store import connect_ro, connect_rw
     conn = connect_ro() if args.dry_run else connect_rw()
+    if args.follow_moves:
+        try:
+            rows = follow_moves(conn, Path(get_swarmws()), dry_run=args.dry_run)
+        finally:
+            conn.close()
+        for row in rows:
+            print(json.dumps(row, ensure_ascii=False, sort_keys=True))
+        print(f"{'would change' if args.dry_run else 'changed'} {len(rows)} relation row(s)")
+        return 0
     try:
         result = rehome(conn, Path(get_swarmws()), dry_run=args.dry_run, limit=args.limit,
                         before=args.before)
