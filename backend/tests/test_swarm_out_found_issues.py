@@ -392,3 +392,35 @@ def test_update_hive_asks_for_this_hosts_version_unless_told(monkeypatch, capsys
     assert cli.main(["update-hive", "--hive", "h1"]) == 1
     assert "pass --version" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["detail"]
     assert len(sent) == 2
+
+
+def test_update_hive_sends_an_ssh_machine_to_its_own_route(monkeypatch, capsys):
+    """An SSH machine is updated by the agent too: update-hive posts to /ssh/<id>/update (this
+    Host's build, no version) instead of the EC2 route, and refuses another version."""
+    from scripts import swarm_out as cli
+    monkeypatch.setattr(cli, "UPDATE_EVERY_S", 0)
+    sent = []
+    monkeypatch.setattr(cli, "_call", lambda method, path, body=None, **k: sent.append((path, body)) or 0)
+    monkeypatch.setattr(cli, "_fleet_row", lambda name: {"name": "m1", "open_runs": 0, "capable": True,
+                                                         "version": "2.4.0", "on_host_build": True})
+    monkeypatch.setattr(cli, "_hive_id", lambda name: "i1")
+    monkeypatch.setattr(cli, "_status_of", lambda name: "running")
+    monkeypatch.setattr(cli, "_host_version", lambda: "2.4.0")
+    monkeypatch.setattr(cli, "_carrier_of", lambda name: "ssh")
+    assert cli.main(["update-hive", "--hive", "m1"]) == 0
+    assert sent == [("/ssh/i1/update", None)]
+    assert cli.main(["update-hive", "--hive", "m1", "--version", "2.3.0"]) == 1
+    assert "SSH machine" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["detail"]
+    assert len(sent) == 1
+    monkeypatch.setattr(cli, "_carrier_of", lambda name: "ec2")
+    assert cli.main(["update-hive", "--hive", "m1"]) == 0
+    assert sent[-1] == ("/instances/i1/update", {"version": "2.4.0"})
+
+
+def test_an_agent_may_update_an_ssh_machine():
+    """hive.ssh.update is open to the agent as hive.update and hive.elastic.update are."""
+    from core import swarm_out_ops as ops
+    ssh = ops.match("POST", "/api/hive/ssh/m1/update")
+    ec2 = ops.match("POST", "/api/hive/instances/i1/update")
+    assert ssh is not None and ssh.name == "hive.ssh.update"
+    assert ssh.callers == ec2.callers and ops.OWNER in ssh.callers

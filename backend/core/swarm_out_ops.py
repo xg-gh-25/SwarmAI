@@ -238,12 +238,14 @@ _STATIC: "tuple[Op, ...]" = (
     # adding one installs software on the person's machine and creates a role in the
     # account, and its settings decide what runs with the person's identity there, so these
     # are the person's, as Elastic Workers' are. An agent reads the machines in hive.list
-    # (core/swarm_out.hives lists every row with its carrier); a machine follows the Host's
-    # version by itself (core/carriers/ssh.follow_host), so an agent needs no update route
+    # (core/swarm_out.hives lists every row with its carrier). A machine follows the Host's
+    # version by itself when idle (core/carriers/ssh.follow_host); updating one now is the
+    # agent's as well as the person's, as an EC2 Hive's update and Elastic Workers' are
+    # (`swarm_out update-hive` sends it here for an SSH machine)
     _op("hive.ssh.list", "GET", f"{_HV}/ssh", _P, "read"),
     _op("hive.ssh.add", "POST", f"{_HV}/ssh", _P, "off_machine"),
     _op("hive.ssh.retry", "POST", f"{_HV}/ssh/{{machine_id}}/retry", _P, "off_machine"),
-    _op("hive.ssh.update", "POST", f"{_HV}/ssh/{{machine_id}}/update", _P, "change"),
+    _op("hive.ssh.update", "POST", f"{_HV}/ssh/{{machine_id}}/update", _PO, "change"),
     _op("hive.ssh.options", "PATCH", f"{_HV}/ssh/{{machine_id}}", _P, "change"),
     _op("hive.ssh.remove", "DELETE", f"{_HV}/ssh/{{machine_id}}", _P, "irreversible"),
     # ── the SwarmAI AWS account (routers/aws_account.py; design

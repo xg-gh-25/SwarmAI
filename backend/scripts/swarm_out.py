@@ -816,7 +816,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("hives")
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "
                    "(turn it on, update or repair it); refused when the person turned it off")
-    u = sub.add_parser("update-hive", help="update a Hive to a release (default: this Host's own version)")
+    u = sub.add_parser("update-hive", help="update a Hive to a release (default: this Host's own version; an SSH machine: this Host's build only)")
     u.add_argument("--hive", required=True, help="the Hive's name")
     u.add_argument("--version", help="a release version, e.g. 2.3.0 (default: the version this Host runs, "
                                      "which is what makes the Hive take this Host's runs)")
@@ -1015,6 +1015,12 @@ def _status_of(name: str) -> "str | None":
     return next((h.get("status") for h in hives if isinstance(h, dict) and h.get("name") == name), None)
 
 
+def _carrier_of(name: str) -> "str | None":
+    """The Hive's carrier as the Host lists it (``ec2``, ``ssh``, ``agentcore``), or None."""
+    hives = (_fetch("/hives") or {}).get("hives") or []
+    return next((h.get("carrier") for h in hives if isinstance(h, dict) and h.get("name") == name), None)
+
+
 def _error_of(name: str) -> "str | None":
     """What the Hive's card says went wrong last (its row's error_message), or None."""
     hives = (_fetch("/hives") or {}).get("hives") or []
@@ -1082,8 +1088,17 @@ def _update_hive(args) -> int:
         print(json.dumps({"ok": False, "detail": "cannot read this Host's version; pass --version"}))
         return 1
     asked_host = host_version is not None and str(version).removeprefix("v") == str(host_version).removeprefix("v")
-    body = {"version": version}
-    rc = _call("POST", f"/instances/{hid}/update", body, api="hive")
+    if _carrier_of(args.hive) == "ssh":
+        # an SSH machine is updated to this Host's own build only (routers/hive.ssh_update
+        # takes no version), so another version asked for is refused, not silently replaced
+        if not asked_host:
+            print(json.dumps({"ok": False, "detail": (
+                f"Hive {args.hive} is an SSH machine: it updates only to this Host's version "
+                f"({host_version}), not {version}")}))
+            return 1
+        rc = _call("POST", f"/ssh/{hid}/update", None, api="hive")
+    else:
+        rc = _call("POST", f"/instances/{hid}/update", {"version": version}, api="hive")
     if rc != 0:
         return rc
     deadline = time.monotonic() + UPDATE_WAIT_S
