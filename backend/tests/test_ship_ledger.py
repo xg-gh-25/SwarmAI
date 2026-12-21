@@ -300,6 +300,29 @@ def test_non_forward_entries_are_no_landing(tmp_path, owners):
     assert got[2]["owner"]["kind"] == "outside" and len({lg["id"] for lg in got}) == 3
 
 
+def test_an_amended_commit_is_a_landing_onto_its_parent(tmp_path, owners):
+    # git commit --amend replaces the last commit: the amended one must ship, and the
+    # one it replaced has left the branch (it was a landing of its own)
+    repo = _repo(tmp_path / "r")
+    a = _commit(repo, "a")
+    (Path(repo) / "b").write_text("b\n")
+    _g(repo, "add", "-A")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "b")
+    b = _head(repo)
+    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--amend", "-m", "b, reworded")
+    b2 = _head(repo)
+    got = _landings(repo)
+    assert [(lg["onto"], lg["new"]) for lg in got][-2:] == [(a, b), (a, b2)]
+    assert got[-1]["shas"] == [b2]
+    assert len({lg["id"] for lg in got}) == len(got)
+    # a reset onto a commit with the same parent is still a rewrite, no landing
+    _g(repo, "checkout", "-q", "-b", "other", a)
+    c = _commit(repo, "c")
+    _g(repo, "checkout", "-q", "main")
+    _g(repo, "reset", "-q", "--hard", c)
+    assert [lg["new"] for lg in _landings(repo)][-1] == b2
+
+
 def test_reftable_repo_reads_the_same(tmp_path, owners):
     path = tmp_path / "rt"
     r = subprocess.run(["git", "init", "-q", "-b", "main", "--ref-format=reftable", str(path)],

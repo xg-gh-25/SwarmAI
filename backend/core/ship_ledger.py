@@ -353,12 +353,34 @@ def _landing_id(branch: str, old: str, new: str, at: int, message: str) -> str:
     return "l_" + hashlib.sha256(raw).hexdigest()[:16]
 
 
+def _first_parent(repo: Path, sha: str) -> Optional[str]:
+    rc, out = _git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^1", ok=(0, 1, 128))
+    out = out.strip()
+    return out if rc == 0 and _SHA.fullmatch(out) else None
+
+
+def _amended_onto(repo: Path, old: str, new: str, msg: str) -> Optional[str]:
+    """The commit an amend replaced *old* on, when the entry is ``git commit --amend``
+    (git's own reflog action) and *new* sits on the same first parent as *old*; None for
+    any other rewrite. An amend replaces the branch's last commit, so its landing is the
+    amended commit onto that parent: without it the amended commit is on no landing and
+    never ships, while the landing of the commit it replaced has left the branch."""
+    if not msg.startswith("commit (amend): ") or not (_SHA.fullmatch(old) and _SHA.fullmatch(new)):
+        return None
+    parent = _first_parent(repo, new)
+    return parent if parent and parent == _first_parent(repo, old) else None
+
+
 def _landing(repo: Path, branch: str, entry: "tuple[str, str, int, str]") -> Optional[Landing]:
     old, new, at, msg = entry
     commits = _commits(repo, old, new)
     if commits is None:
-        return None
-    return {"id": _landing_id(branch, old, new, at, msg), "branch": branch, "onto": old, "new": new,
+        onto = _amended_onto(repo, old, new, msg)
+        commits = _commits(repo, onto, new) if onto else None
+        if commits is None:
+            return None
+        old = onto
+    return {"id": _landing_id(branch, entry[0], new, at, msg), "branch": branch, "onto": old, "new": new,
             "shas": [c[0] for c in reversed(commits)], "owner": _owner(msg, commits),
             "at": at, "reflog": msg[:MAX_REFLOG_CHARS]}
 
