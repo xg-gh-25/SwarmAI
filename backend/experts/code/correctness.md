@@ -8,7 +8,7 @@ visibility: public
 ---
 
 # Correctness Specialist Review
-<!-- version: 2026-12-18 -->
+<!-- version: 2026-12-21 -->
 
 Scope: Dispatched for every pipeline change, whatever its size; a native review calls it as the change needs.
 
@@ -97,6 +97,7 @@ Modifiers: +3 concrete failure demo, +2 reachable from user action, -4 test file
 - Spec: every acceptance criterion of the requirement is actually implemented, not only tested.
 - Person steps: every step the change or design puts before the person (a setting or switch to fill, an approval or confirm button, a Needs You item, a manual click, "you run X") names which of four reasons makes it theirs: an intent only they know; an irreversible or off-machine act; their data or privacy reaching others; their sign-in, account or money. A step with none of these is a finding: the agent or the product should do it. HIGH when the requirement asks for the flow to run by itself.
 - Fix chains: when the handout lists earlier fixes of the same area (this session's, or earlier rounds of the same run), decide whether this change removes the cause they share or closes one more path of it. One more path while the shared cause stays (the next restart, input or caller hits the same shape) is a finding: name the shared cause and the change that removes it. HIGH when it is the third fix of the same shape.
+- Contract sweep: when the change fixes a function that broke what it promises (its name, docstring or caller's expectation, e.g. "the save never leaves an empty index"), list every case of that promise (each input state it can be called in, each error path, each side effect it leaves) and check each one, not only the case that was reported. Another case of the same promise still broken is a finding in this round, named with its input; a fix that covers one case of a broken promise while its sibling cases stay broken is the same patch chain as above.
 - Semantic filters: a regex, keyword or name list that decides what content means (private or not, product-specific or not, an intent) is a finding when this change adds terms or patterns to it: every new wording needs another edit, so judge it where the content is written or with a model, and keep a deterministic list only for a finite set of exact identifiers read from existing constants.
 - Validation report: the commands it lists can see this change. A behaviour the change adds or alters has a test that runs it and would fail without the change; a report that ran only unrelated tests, or reports a test as passing that was never run, is a finding.
 
