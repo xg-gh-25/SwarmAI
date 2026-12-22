@@ -56,6 +56,9 @@ GATE_CLASS = {
     # holds a turn's stop once for an answer in the user's language; refuses no call
     "reply_language_check": ADVISORY, "doc_rewrite_check": ADVISORY,
     "doc_rewrite_snapshot": OBSERVE,
+    # masks credentials in a tool's output before the model, transcript or stream hold
+    # it (updatedToolOutput); never refuses a call
+    "tool_output_redaction": SAFETY,
     "parallel_nudge": ADVISORY, "rerun_nudge": ADVISORY, "rerun_nudge_failure": ADVISORY,
     "post_compact_summary": OBSERVE, "pre_compact_flag": OBSERVE,
     "post_compact_injection": OBSERVE, "notification_capture": OBSERVE,

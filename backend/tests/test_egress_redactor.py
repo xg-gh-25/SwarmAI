@@ -9,6 +9,8 @@ the fix would break (→ RED).
 
 from __future__ import annotations
 
+import pytest
+
 
 from channels.egress_redactor import (
     StreamRedactor,
@@ -207,3 +209,71 @@ def test_bare_jwt_redacted():
     out = redact_text(f"the session token is {jwt} ok")
     assert jwt not in out
     assert "[REDACTED]" in out
+
+
+def test_a_long_token_streamed_in_small_chunks_stays_linear():
+    """A long run with no whitespace (a base64 blob, a Bearer value) fed a few
+    characters at a time took 12 s for 20 000 characters: every feed searched the whole
+    withheld run again. 80 000 characters now take well under a second."""
+    import time
+    from channels.egress_redactor import StreamRedactor
+    for text in ("Bearer " + "A1b2" * 20000 + " end", "B" * 80000 + " end",
+                 ("word " * 16000)):
+        r = StreamRedactor()
+        start = time.perf_counter()
+        out = "".join(r.feed(text[i:i + 4]) for i in range(0, len(text), 4)) + r.flush()
+        assert time.perf_counter() - start < 3.0
+        assert ("A1b2A1b2" not in out) if text.startswith("Bearer") else out == text
+
+
+@pytest.mark.parametrize("chunks", [
+    ["-----BEGIN RSA PRIVATE KEY-----\n", "MIIBsecretBODY\n", "-----END", " RSA", " PRIV",
+     "ATE KEY-----\n", "after"],
+    ["-----BEGIN RSA PRIVATE KEY-----\nMIIBsecretBODY", "\n-----END RSA PRIVATE",
+     " KEY-----\nafter"],
+    ["-----BEGIN RSA PRI", "VATE KEY-----\nMIIBsecretBODY\n", "-----END RSA PRIVATE KEY-----"],
+])
+def test_a_private_key_body_is_never_emitted_before_its_whole_footer(chunks):
+    """A bare ``-----END`` counted as the block's end: the body went out unredacted while
+    the rest of the footer was still arriving."""
+    from channels.egress_redactor import StreamRedactor
+    r = StreamRedactor()
+    out = "".join(r.feed(c) for c in chunks) + r.flush()
+    assert "MIIBsecretBODY" not in out and "[REDACTED]" in out
+
+
+def test_a_begin_that_is_not_a_private_key_holds_nothing_back():
+    import time
+    from channels.egress_redactor import StreamRedactor
+    text = "-----BEGIN CERTIFICATE----- " + "word " * 16000
+    r = StreamRedactor()
+    start = time.perf_counter()
+    emitted = [r.feed(text[i:i + 4]) for i in range(0, len(text), 4)]
+    assert time.perf_counter() - start < 3.0
+    assert "".join(emitted).startswith("-----BEGIN CERTIFICATE----- word")
+
+
+def test_a_second_header_before_the_footer_releases_nothing():
+    """The open block is the FIRST header with no footer after it: holding only the
+    last one emitted the first header and its body."""
+    from channels.egress_redactor import StreamRedactor, redact_text
+    head = "-----BEGIN RSA PRIVATE KEY-----\n"
+    chunks = [head, "SECRETONE\n", "more ", head, "SECRETTWO\n", "x ",
+              "-----END RSA PRIVATE KEY-----\n", "tail"]
+    r = StreamRedactor()
+    streamed = "".join(r.feed(c) for c in chunks)
+    assert "SECRETONE" not in streamed and "SECRETTWO" not in streamed
+    assert "SECRETONE" not in streamed + r.flush()
+    assert "SECRETONE" not in redact_text("".join(chunks))
+
+
+def test_an_open_private_key_block_held_over_a_long_reply_stays_linear():
+    import time
+    from channels.egress_redactor import StreamRedactor
+    text = "-----BEGIN RSA PRIVATE KEY-----\n" + "word " * 16000
+    r = StreamRedactor()
+    start = time.perf_counter()
+    emitted = "".join(r.feed(text[i:i + 4]) for i in range(0, len(text), 4))
+    assert time.perf_counter() - start < 3.0
+    assert "word" not in emitted          # nothing past the open header goes out
+    assert "word" not in r.flush()        # and at the end the unclosed block is masked

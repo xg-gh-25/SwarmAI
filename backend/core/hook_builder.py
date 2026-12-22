@@ -763,6 +763,17 @@ async def build_hooks(
         registry.register("PostToolUse", create_run_intent_hook(), "run_intent",
                           matcher=_RI_MATCHER)
 
+    # ── PostToolUse: credentials masked in tool output (every tool) ──
+    # Never a deny: a tool's output holding a credential shape (an AWS key id, secret,
+    # session token, a bearer token ...) is handed back masked as updatedToolOutput, so
+    # neither the model, the CLI's transcript nor the stream ever holds it; fails open
+    # (core/tool_output_redaction.py). Every session, attended or not. Matcher "*" (all
+    # tools) puts it in a group of its own: a solo hook runs without the chain's
+    # per-hook timeout, which would let a large output through unmasked.
+    from core.tool_output_redaction import MATCHER as _TOR_MATCHER, create_tool_output_redaction_hook
+    registry.register("PostToolUse", create_tool_output_redaction_hook(),
+                      "tool_output_redaction", matcher=_TOR_MATCHER)
+
     # ── PostToolUse: batch-independent-calls nudge (all tools) ──
     # Inject-only, never a deny: after a round of tool results, one sentence asks the
     # model to request every independent item in one response (Anthropic's documented

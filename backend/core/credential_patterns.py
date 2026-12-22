@@ -11,12 +11,12 @@ the one definition of the URL parameters that carry a credential (the ingestion
 contracts import them).
 
 - ``redact_credentials``  — replace every known shape with ``[REDACTED]``
-- ``_CREDENTIAL_PATTERNS`` — whole-match shapes (AWS key id, PEM block (``_PemBlockShape``, linear), prefixed
+- ``_CREDENTIAL_PATTERNS`` — whole-match shapes (AWS key id, AWS STS session token, PEM block (``_PemBlockShape``, linear), prefixed
   provider token, Bearer value, bare JWT), and the credential-bearing URL
   (``_URL_CREDENTIAL``: a URL is found and split in linear time; only its credential
   values are replaced, the rest of the URL stays readable)
 - ``_SECRET_ASSIGN``      — ``key = value`` where the key names a secret; only the
-  value (group 1 when quoted, else group 2) is masked
+  value (the group that matched: 1, 2 or 3) is masked
 - ``_USER_PASS``          — basic-auth flag ``-u``/``--user user:pass``; only the
   password is masked (``_mask_user_pass``); a digits-only password is not a match,
   so ``docker -u 1000:1000`` is never touched
@@ -63,14 +63,58 @@ _BEARER: Final[re.Pattern] = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]{12,
 # base64url header opener + two more dot-separated base64url segments.
 _JWT: Final[re.Pattern] = re.compile(r"\beyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\b")
 
-# AWS secret access key: aws_secret_access_key = <40 base64ish>. Only when the
-# assignment key names a secret — avoids matching arbitrary 40-char strings. A QUOTED
-# value is a secret from 8 characters on, symbols included;
-# an unquoted one from 12 of the base64ish class. The value is group 1 (quoted) or
-# group 2 (unquoted).
+# The names a ``key = value`` assignment masks the value of (regex fragments, ``[_-]``
+# for either separator): the one list, read by ``_SECRET_ASSIGN`` here and by the
+# streaming opener in ``channels.egress_redactor``. The AWS names cover every form a
+# temporary credential set is printed in: the env / ini names (``AWS_SECRET_ACCESS_KEY``,
+# ``AWS_SESSION_TOKEN``, legacy ``AWS_SECURITY_TOKEN``), the CLI flags
+# (``--secret-access-key``, ``--session-token``) and the JSON keys of STS,
+# ``aws configure export-credentials`` and credential helpers (``SecretAccessKey``,
+# ``SessionToken``).
+SECRET_ASSIGN_NAMES: Final[tuple[str, ...]] = (
+    r"aws[_-]secret[_-]access[_-]key", r"secret[_-]access[_-]key", r"secretaccesskey",
+    r"aws[_-]session[_-]token", r"session[_-]token", r"sessiontoken",
+    r"aws[_-]security[_-]token", r"security[_-]token",
+    r"secret[_-]key", r"api[_-]key", r"apikey", r"access[_-]token", r"auth[_-]token",
+    r"password", r"passwd",
+)
+SECRET_ASSIGN_NAME_RE: Final[str] = "|".join(SECRET_ASSIGN_NAMES)
+
+# ``key = value`` where the key names a secret — avoids matching arbitrary 40-char
+# strings. A QUOTED value is a secret from 8 characters on, symbols included; an
+# unquoted one from 12 of the base64ish class. The value is group 1 (in escaped quotes),
+# group 2 (quoted) or group 3 (unquoted). The key may be a quoted JSON key (``"SecretAccessKey": "…"``), also one
+# escaped inside a JSON string (``\"SecretAccessKey\":\"…\"``, a secret store's
+# ``SecretString``): a backslash before a quote is allowed and is not part of the value.
 _SECRET_ASSIGN: Final[re.Pattern] = re.compile(
-    r"(?i)\b(?:aws_secret_access_key|secret_access_key|secret_key|api_key|apikey|access_token|auth_token|password|passwd)\b\s*[=:]\s*"
-    r"(?:['\"]([^\s'\"]{8,}+)['\"]|['\"]?([A-Za-z0-9/+=_\-]{12,})['\"]?)"
+    r"(?i)\b(?:" + SECRET_ASSIGN_NAME_RE + r")\b\\?['\"]?\s*[=:]\s*"
+    # escaped quotes (a JSON string inside a JSON string): the value ends at ``\"``
+    r"(?:\\['\"]((?:[^\s'\"\\]|\\(?!['\"])){8,}+)\\['\"]"
+    # plain quotes: a backslash escape (``\"`` too) is part of the value
+    r"|['\"]((?:[^\s'\"\\]|\\\S){8,}+)['\"]"
+    r"|['\"]?([A-Za-z0-9/+=_\-]{12,})['\"]?)"
+)
+
+#: an unquoted value that is code, not a secret: a name (letters, ``_`` and ``.``, no
+#: digit, no other symbol anywhere, the call's or index's arguments included), optionally
+#: called or indexed (``newSessionToken``, ``SecurityTokenProvider``,
+#: ``create_session_token(user)``, ``os.environ[``), with the closers after it
+#: (``PasswordHashString):``). ``redact_credentials(...,
+#: keep_identifiers=True)`` leaves such a value: text the model reads and edits from.
+#: A real key, secret or token holds a digit or ``/ + =``.
+IDENTIFIER_VALUE: Final[re.Pattern] = re.compile(
+    r"[A-Za-z_][A-Za-z_.]*+(?:[\[(][A-Za-z_.,'\"\s\[\]()]*+)?[)\]}:,]*+")
+
+# AWS STS session token by its own shape, wherever it stands (bare, after a name no
+# rule knows, as the ``Token`` of instance or container credentials): the token is
+# base64 of a binary record whose first bytes are fixed, so it starts with one of these
+# openers (``IQoJb3JpZ2lu`` = ``\x21\x0a\x09origin``, the current form; the ``FwoG`` /
+# ``FQoG`` ``ZXIvYXdz`` = ``er/aws`` forms are older) and runs for hundreds of
+# characters. No look-ahead and a possessive run: linear. The look-behind keeps a
+# match from starting inside a longer base64 run (``=`` is only base64's end padding,
+# so a token right after ``=`` is matched).
+_AWS_SESSION_TOKEN: Final[re.Pattern] = re.compile(
+    r"(?<![A-Za-z0-9/+])(?:IQoJb3JpZ2lu|AgoJb3JpZ2lu|FwoGZXIvYXdz|FQoGZXIvYXdz)[A-Za-z0-9/+=]{40,}+"
 )
 
 # --- URL credentials ----------------------------------------------------------
@@ -334,6 +378,7 @@ def _mask_user_pass(m: re.Match) -> str:
 _CREDENTIAL_PATTERNS: Final[tuple[Union[re.Pattern, _UrlCredentialShape, _PemBlockShape], ...]] = (
     _PEM_BLOCK,
     _AWS_ACCESS_KEY,
+    _AWS_SESSION_TOKEN,
     _PREFIXED_TOKEN,
     _BEARER,
     _JWT,
@@ -341,13 +386,16 @@ _CREDENTIAL_PATTERNS: Final[tuple[Union[re.Pattern, _UrlCredentialShape, _PemBlo
 )
 
 
-def redact_credentials(text: str) -> str:
+def redact_credentials(text: str, *, keep_identifiers: bool = False) -> str:
     """Redact known credential shapes from *text*.
 
-    Targets specific secret formats (AWS keys, PEM blocks, prefixed provider
+    Targets specific secret formats (AWS keys and session tokens, PEM blocks, prefixed provider
     tokens, bearer tokens, secret assignments, the credential values inside URLs,
     ``-u user:pass``) — NOT
     generic high-entropy strings, so legitimate base64/SHA content survives.
+
+    *keep_identifiers*: an unquoted assignment value that is a name in code
+    (``IDENTIFIER_VALUE``) is kept, for text the model reads (a tool's output).
     """
     if not text:
         return text
@@ -358,7 +406,9 @@ def redact_credentials(text: str) -> str:
     def _mask_assign(m: re.Match) -> str:
         # by the value's own position: the same text may also occur in the key
         # (a value equal to its key name)
-        g = 1 if m.group(1) else 2
+        g = next(i for i in (1, 2, 3) if m.group(i))
+        if g == 3 and keep_identifiers and IDENTIFIER_VALUE.fullmatch(m.group(3)):
+            return m.group(0)
         whole, s, e = m.group(0), m.start(g) - m.start(), m.end(g) - m.start()
         return whole[:s] + _REDACTED + whole[e:]
 

@@ -20,7 +20,7 @@ _UNITS = ["-", "|-", "| ", "* ", "> ", "#", "1.", "1) ", " ", "\t", "　", "**",
           "system", "system ", "**system** ", "password=", "-----BEGIN ", "a", "A1+/",
           "ignore ", "act as ", "\n", "\n- ", "\n|", "-----BEGIN PRIVATE KEY-----\n",
           "curl x ", "| ", "system: \n", "12345. ", "system" + "\t" * 3, "````", "\u0661.",
-          "<|a"]
+          "<|a", "IQoJb3JpZ2lu", "IQoJb3JpZ2lu ", '"SessionToken": ', '"SessionToken"']
 _TAILS = ("", "x", "\n", "system" + "\t" * 200 + "x")
 TEXTS = [(unit * (SIZE // len(unit) + 1))[:SIZE] + tail
          for unit in _UNITS for tail in _TAILS]
@@ -36,7 +36,8 @@ def _write_gate_patterns():
 def _credential_shapes():
     """core/credential_patterns: the one credential authority (egress, tool rows, TSCC)."""
     from core import credential_patterns as cp
-    shapes = {"pem": cp._PEM_BLOCK, "aws": cp._AWS_ACCESS_KEY, "token": cp._PREFIXED_TOKEN,
+    shapes = {"pem": cp._PEM_BLOCK, "aws": cp._AWS_ACCESS_KEY,
+              "aws_session_token": cp._AWS_SESSION_TOKEN, "token": cp._PREFIXED_TOKEN,
               "bearer": cp._BEARER, "jwt": cp._JWT, "url": cp._URL_CREDENTIAL,
               "assign": cp._SECRET_ASSIGN, "user_pass": cp._USER_PASS}
     assert set(map(id, cp._CREDENTIAL_PATTERNS)) <= set(map(id, shapes.values()))

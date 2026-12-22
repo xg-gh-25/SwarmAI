@@ -15,6 +15,8 @@ functions only transform content for the UI replay path (SSE + SQLite).
 - ``tool_result_text``         — Plain text of a ToolResultBlock's content
 - ``redact_display``           — Credential redaction for any displayed tool text, run on a
                                  bounded window BEFORE the cut (summary, outcome, preview)
+- ``redact_tool_text``         — The same masking on a whole text the model reads (a
+                                 tool's output), names in code kept
 - ``_extract_mcp_tool_name``   — Extracts server/tool from ``mcp__Server__tool`` names
 - ``MAX_SUMMARY_LENGTH``       — 200 characters
 - ``_NAMED_SECRET``            — Key-name-anchored secret values (display only); value
@@ -29,7 +31,7 @@ import re
 import logging
 from typing import Any, Optional
 
-from core.credential_patterns import redact_credentials
+from core.credential_patterns import IDENTIFIER_VALUE, redact_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +61,7 @@ TRUNCATION_LIMIT: int = 500
 _NAMED_SECRET = re.compile(
     r"""(?i)(?<![\w$-])(?P<key>[\w-]*?(?:password|passwd|pwd|pass|api[_-]?key|secret[_-]?key"""
     r"""|access[_-]?key|aws[_-]?secret|secret|credentials?|token|bearer)['"]?[^\S\n]*[=:][^\S\n]*)"""
-    r"""(?:(?P<q>['"])(?P<qv>[^\s'"][^\n]*?)(?:(?P=q)|(?=\n)|$)|(?P<uv>[^\s'",;]++))"""
+    r"""(?:(?P<q>['"])(?P<qv>(?:\\.|[^\s'"\\])(?:\\.|[^\n\\])*?)(?:(?P=q)|(?=\n)|$)|(?P<uv>[^\s'",;]++))"""
 )
 _KEY_NAME = re.compile(r"([\w-]+)['\"]?\s*[=:]")
 
@@ -76,7 +78,7 @@ _SECRET_FLAG_ARG = re.compile(
 )
 
 
-def _mask_named(m: re.Match) -> str:
+def _mask_named(m: re.Match, keep_identifiers: bool = False) -> str:
     key, quote = m.group("key"), m.group("q")
     value = m.group("qv") if quote else m.group("uv")
     tail = ""
@@ -93,17 +95,19 @@ def _mask_named(m: re.Match) -> str:
         return m.group(0)  # a variable reference, not its value
     if not value or (name and value.lower() == name.group(1).lower()):
         return m.group(0)  # password=password
+    if keep_identifiers and not quote and IDENTIFIER_VALUE.fullmatch(value):
+        return m.group(0)  # a name in code the model reads: sessionToken: newSessionToken
     if quote:
         closed = m.group(0).endswith(quote) and len(m.group(0)) > len(key) + 1 + len(value)
         return key + quote + "[REDACTED]" + (quote if closed else "")
     return key + "[REDACTED]" + tail
 
 
-def _redact_named(text: str) -> str:
+def _redact_named(text: str, keep_identifiers: bool = False) -> str:
     """Name-anchored secrets (display only — too broad for channel prose). A URL's
     ``user:password@`` for any scheme is masked by ``redact_credentials``, which runs
-    first."""
-    text = _NAMED_SECRET.sub(_mask_named, text)
+    first. *keep_identifiers*: see ``redact_tool_text``."""
+    text = _NAMED_SECRET.sub(lambda m: _mask_named(m, keep_identifiers), text)
     text = _SECRET_FLAG_ARG.sub(lambda m: m.group(1) + "[REDACTED]", text)
     return _BASIC_AUTH.sub(lambda m: m.group(1) + "[REDACTED]", text)
 
@@ -174,6 +178,21 @@ def redact_display(text: str, limit: int) -> str:
     redacted = _redact_named(redact_credentials(window))
     redacted = _PEM_UNTERMINATED.sub("[REDACTED]", redacted)
     return redacted[:limit]
+
+
+def redact_tool_text(text: str, *, keep_identifiers: bool = True) -> str:
+    """Every credential ``redact_display`` masks, on the whole *text* (no window, no cut),
+    for text the MODEL reads: a tool's output (core/tool_output_redaction). Two
+    differences, both so the model can still work with code it sees: an unquoted value
+    that is a name in code (``sessionToken: newSessionToken``, ``password: PasswordStr``,
+    ``core.credential_patterns.IDENTIFIER_VALUE``) is kept, and a private-key header with
+    no footer is not masked to the end of the text (``redact_display`` does that only
+    because its window may cut a block in half). *keep_identifiers* False: prose nobody
+    edits from (a job's result), names in code masked too."""
+    if not text:
+        return text
+    return _redact_named(redact_credentials(text, keep_identifiers=keep_identifiers),
+                         keep_identifiers=keep_identifiers)
 
 
 def _extract_mcp_tool_name(name: str) -> tuple[str | None, str]:

@@ -874,8 +874,13 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
         # prints no JSON, so its spend is not known here.
         _ledger_cli_run(proc.stdout, surface="job", run_key=f"job:{job.id}:{start.isoformat()}", job_id=job.id)
 
+        # A job's CLI runs --bare (no hooks), so a credential a tool printed reaches the
+        # model unmasked (core/tool_output_redaction cannot run there) and may come
+        # back in what the run prints: masked before any of it is kept or shown.
+        from core.tool_summarizer import redact_tool_text
+
         if proc.returncode != 0:
-            error_text = proc.stderr or proc.stdout
+            error_text = redact_tool_text(proc.stderr or proc.stdout or "", keep_identifiers=False)
             return JobResult(
                 job_id=job.id, timestamp=start,
                 status="failed",
@@ -902,6 +907,7 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
         if not result_text or result_text.startswith("API Error"):
             # No usable result — an error
             result_text = ""
+        result_text = redact_tool_text(result_text, keep_identifiers=False)
 
         if (api_err := cli_api_error(output)) is not None:
             # The CLI exited 0 but the run was an API error (is_error / "API
@@ -909,6 +915,7 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
             # transient auth path (not counted in consecutive_failures),
             # throttling/overload is a retryable failure, anything else fails.
             kind, detail = api_err
+            detail = redact_tool_text(detail, keep_identifiers=False)
             if kind == "auth":
                 status = "auth_failed"
                 summary = f"API auth error: {detail[:200]}. Will retry on next scheduler tick."
