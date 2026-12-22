@@ -189,7 +189,14 @@ numbered text options ("reply with a number"). Only this question.
    goal, every input it needs (links, pasted content) and where to leave results. When
    finishing the task needs facts only this conversation or this machine holds that you
    cannot write into it, or the person's answers along the way, it is not a Hive task: do
-   that part here, and dispatch only the parts that stand alone. The
+   that part here, and dispatch only the parts that stand alone. The task never carries
+   the person's approval of an act that is theirs (a write outside the Hive such as on a
+   production account, an irreversible step, their data reaching others), and never tells
+   the run to skip a step its task or runbook keeps for the person: an approval the person
+   gave for another task or an earlier run does not carry over, however similar the work.
+   Quote an approval only when the person gave it for this task in this conversation, with
+   their words; otherwise leave the step as the task has it, so the run asks for it when it
+   gets there. You answer for the run's waits, never for the person's approvals. The
    task text is at most 20000 characters: `spec` and `dispatch` refuse a longer one,
    naming the field (`body.task`) and the limit. Put long material (logs, data, a long
    design) in a repository the Brain binds or in the Brain itself, and name its path in
@@ -425,7 +432,7 @@ numbered text options ("reply with a number"). Only this question.
 
    | `state` · `state_reason` | What you do |
    |---|---|
-   | `waiting` · question / decision / approval, `who: you` | Yours: you dispatched the run, so you answer for what stays inside it (a question or decision about the task, a command that touches only the Hive's own workspace, the run's own authorization). Run `card <dispatch_id> <request_id>`, read what it shows, decide from the task, its acceptance and the Brain as you would decide it yourself, then `answer` with one of its option labels (`--pick`, or `--answers-file` for several questions) and why. The Hive records it as your answer, never the person's. The card then shows the wait `sent`, then `taken`; end the turn |
+   | `waiting` · question / decision / approval, `who: you` | Yours: you dispatched the run, so you answer for what stays inside it (a question or decision about the task, a command that touches only the Hive's own workspace, the run's own authorization for what stays on the Hive; never an approval of something outside it, which is the person's). Run `card <dispatch_id> <request_id>`, read what it shows, decide from the task, its acceptance and the Brain as you would decide it yourself, then `answer` with one of its option labels (`--pick`, or `--answers-file` for several questions) and why. The Hive records it as your answer, never the person's. The card then shows the wait `sent`, then `taken`; end the turn |
    | `waiting` · any, `who: person` | Only an older Hive asks one: a current Hive denies at once what would be the person's to approve. Tell the person in one line that the run waits for them in the Swarm Out panel, end the turn, and update that Hive when the run ends |
    | `waiting` · `answer_refused` | The Hive did not use the answer (`refused_reason`): run `card` again and answer the wait as it stands now |
    | `running` · `background` | The turn ended but its sub-agents or background commands still run; their end starts the turn that writes the real result. Not finished: judge nothing yet, end the turn |
