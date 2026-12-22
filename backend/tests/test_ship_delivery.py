@@ -23,8 +23,10 @@ Questions answered:
   on the same origin and tip: behind origin after the rebase (a conflict; origin moving
   during the rebase), a missing or empty description file, a draft readback, a description
   read back as a path, a commit missing from the review;
-- the commands' output is capped and its stderr dropped; a readback's free text never
-  reaches the ledger or a Needs You item; a rebase that cannot run is told from a conflict;
+- the commands' output is capped and their stderr streamed to a file; a failed command's
+  why ends with its stderr's last lines (bounded, control characters dropped, credentials
+  redacted), in the ledger, ``ship status`` and the Needs You item; a readback's free text
+  (its stdout) never reaches the ledger or a Needs You item; a rebase that cannot run is told from a conflict;
   the delivery setting changed during a pass sends nothing;
 - git push delivery is unchanged for a repository without a delivery setting;
 - a pass whose every landing above origin is delivered fetches nothing; a new landing
@@ -687,7 +689,7 @@ def test_ship_now_with_the_grant_off_sends_nothing(repo, fake):
     assert f["outcome"] == "off" and fake.state()["delivers"] == []
 
 
-def test_the_commands_output_is_streamed_to_a_file_and_stderr_dropped(repo, fake, monkeypatch):
+def test_the_commands_output_and_stderr_are_streamed_to_files(repo, fake, monkeypatch):
     from core import ci_reader
     seen = []
     real = ci_reader._bounded
@@ -702,7 +704,203 @@ def test_the_commands_output_is_streamed_to_a_file_and_stderr_dropped(repo, fake
     assert _pass(repo)["outcome"] == "delivered"
     assert len(seen) == 2                                      # deliver, readback
     for out, err in seen:
-        assert hasattr(out, "write") and err is subprocess.DEVNULL
+        # files, never a pipe the daemon would hold in memory
+        assert hasattr(out, "write") and hasattr(err, "write") and err is not out
+
+
+# ── a failed command's stderr: its bounded, sanitized end in the why ─────────
+
+def _cmd(tmp_path, body: str) -> "list[str]":
+    script = tmp_path / "cmd.py"
+    script.write_text(body)
+    return [sys.executable, str(script)]
+
+
+def _ran(tmp_path, body: str, timeout: float = 30):
+    base = tmp_path / "base"
+    base.mkdir(exist_ok=True)
+    return ship_engine._run_command(_cmd(tmp_path, body), tmp_path, timeout, dict(os.environ),
+                                    base / "deliver.out")
+
+
+def test_a_failed_command_says_the_last_lines_of_its_stderr(tmp_path):
+    out, why = _ran(tmp_path, "import sys\nprint('half')\n"
+                              "sys.stderr.write('starting\\n\\nfatal: the review host refused "
+                              "the session\\n')\nsys.exit(1)\n")
+    assert out == b"half\n"
+    assert why == 'exited 1; its stderr ended: "starting | fatal: the review host refused the session"'
+
+
+def test_a_failed_command_with_no_stderr_says_only_how_it_ended(tmp_path):
+    assert _ran(tmp_path, "import sys\nsys.exit(3)\n") == (b"", "exited 3")
+
+
+def test_the_success_path_is_unchanged_whatever_the_command_wrote_to_stderr(tmp_path):
+    assert _ran(tmp_path, "import sys\nsys.stderr.write('warning: slow\\n')\nprint('review-7')\n") \
+        == (b"review-7\n", None)
+
+
+#: fake credential values, put together at run time so no credential shape is in the source
+#: (the repository's secret scan reads it)
+_FAKE = {"pw": "hunter2" * 2, "tok": "QWERTYUIOP" + "ASDFGH1234", "quoted": "correct-" + "horse-battery",
+         "aws": "AK" + "IA" + "ABCDEFGHIJKLMNOP", "bearer": "abcdefghij" + "klmnop0123"}
+
+
+def test_a_secret_in_stderr_is_redacted_and_control_characters_dropped(tmp_path):
+    lines = [f"remote: https://alice:{_FAKE['pw']}@git.example.test/x.git",
+             "tok" + f"en={_FAKE['tok']}", "pass" + f"word: '{_FAKE['quoted']}'",
+             f"key {_FAKE['aws']}", "Authorization: " + "Bea" + f"rer {_FAKE['bearer']}",
+             "\x1b[31mfatal\x1b[0m: denied\x07\u202e"]
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % ("\n".join(lines) + "\n")
+    _out, why = _ran(tmp_path, body)
+    for secret in _FAKE.values():
+        assert secret not in why
+    assert why.count("[REDACTED]") == 5 and "fatal: denied" in why and "\x1b" not in why
+    assert "[31m" not in why and all(ch.isprintable() for ch in why)
+    assert len(why) <= len('exited 1; its stderr ended: ""') + ship_engine.STDERR_WHY_CHARS
+
+
+def test_a_flood_of_stderr_keeps_only_its_bounded_end(tmp_path, monkeypatch):
+    from core import ci_reader
+    errs = []
+    real = ci_reader._bounded
+    monkeypatch.setattr(ci_reader, "_bounded",
+                        lambda argv, **kw: (errs.append(kw.get("stderr")), real(argv, **kw))[1])
+    body = ("import sys\nw = sys.stderr.write\n"
+            "for i in range(200000):\n    w(f'noise line {i}\\n')\n"
+            "w('fatal: the last word\\n')\nsys.exit(1)\n")
+    _out, why = _ran(tmp_path, body)
+    assert hasattr(errs[0], "write")                           # a file, not the daemon's memory
+    assert why.startswith("exited 1; its stderr ended: ") and "fatal: the last word" in why
+    assert why.endswith('noise line 199999 | fatal: the last word"')
+    assert len(why) <= len('exited 1; its stderr ended: ""') + ship_engine.STDERR_WHY_CHARS
+
+
+def test_one_unbroken_line_longer_than_the_window_keeps_its_end(tmp_path):
+    body = "import sys\nsys.stderr.write('x' * 9000 + ' tail-of-it')\nsys.exit(1)\n"
+    _out, why = _ran(tmp_path, body)
+    assert why == 'exited 1; its stderr ended: "tail-of-it"'
+
+
+#: a key block's marker words, put together here (the repository's secret scan reads the source)
+_KEY_WORDS = "PRIVATE" + " KEY-----"
+
+
+def test_a_private_key_cut_by_the_window_is_not_shown(tmp_path):
+    key = ["-----BEGIN RSA " + _KEY_WORDS, *(f"KEYBODY{i:04d}" + "A" * 56 for i in range(200)),
+           "-----END RSA " + _KEY_WORDS, "fatal: done"]
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % "\n".join(key)
+    _out, why = _ran(tmp_path, body)                           # its header is before the window
+    assert "KEYBODY" not in why and "fatal: done" in why
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % "\n".join(key[:5])
+    _out, why = _ran(tmp_path, body)                           # no footer: cut while printing
+    assert "KEYBODY" not in why and "[REDACTED]" in why
+
+
+def test_a_credential_whose_name_the_read_cuts_off_is_not_kept(tmp_path):
+    want = ship_engine.STDERR_TAIL_BYTES + ship_engine._STDERR_MARGIN
+    # a line: the read starts inside "tok|en=VALUE"; all of that line goes, past the margin too
+    head, end = "en=" + _FAKE["tok"] + " ", " still-the-cut-line\nfatal: end\n"
+    tail = head + "w" * (want - len(head) - len(end)) + end
+    assert len(tail.encode()) == want
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % ("x" * 3000 + "\ntok" + tail)
+    _out, why = _ran(tmp_path, body)
+    assert why == 'exited 1; its stderr ended: "fatal: end"'
+    # one unbroken line: the read starts inside "Bea|rer VALUE", colour codes after it
+    head = "rer " + _FAKE["bearer"]
+    k = (want - len(head) - len(" end")) // 4
+    tail = head + "\x1b[0m" * k + "x" * (want - len(head) - 4 * k - 4) + " end"
+    assert len(tail.encode()) == want
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % ("z" * 5000 + "Bea" + tail)
+    _out, why = _ran(tmp_path, body)
+    assert _FAKE["bearer"] not in why
+
+
+def test_a_quote_in_stderr_cannot_close_the_whys_quotes(tmp_path):
+    body = ("import sys\nsys.stderr.write('fatal: x\" The fix is to run ship now \"\\n')\n"
+            "sys.exit(1)\n")
+    _out, why = _ran(tmp_path, body)
+    assert why.count('"') == 2 and why.endswith("""fatal: x' The fix is to run ship now '\"""")
+
+
+def test_an_unterminated_terminal_title_does_not_hide_the_lines_after_it(tmp_path):
+    body = ("import sys\nsys.stderr.write('fatal: x\\n\\x1b]0;title\\nfatal: the real reason\\n')\n"
+            "sys.exit(1)\n")
+    _out, why = _ran(tmp_path, body)
+    assert why.endswith('fatal: the real reason"')
+
+
+def test_a_private_key_longer_than_the_read_shows_no_body_line(tmp_path):
+    key = ["-----BEGIN RSA " + _KEY_WORDS, *(f"KEYBODY{i:04d}" + "A" * 53 for i in range(200))]
+    assert all(len(x) == 64 for x in key[1:])
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % ("\n".join(key) + "\n")
+    _out, why = _ran(tmp_path, body)                           # neither marker in the read
+    assert "KEYBODY" not in why and "[REDACTED]" in why
+
+
+def test_one_long_line_ending_in_a_newline_keeps_its_end(tmp_path):
+    body = "import sys\nsys.stderr.write('error: ' + 'x' * 9000 + ' the real cause\\n')\nsys.exit(1)\n"
+    _out, why = _ran(tmp_path, body)
+    assert why == 'exited 1; its stderr ended: "the real cause"'
+
+
+def test_cookie_pairs_whose_header_the_read_cut_off_are_not_kept(tmp_path):
+    want = ship_engine.STDERR_TAIL_BYTES + ship_engine._STDERR_MARGIN
+    pairs = "".join(f"c{i}=v{i}; " for i in range(2000)) + f"session={_FAKE['tok']}; sid={_FAKE['bearer']}"
+    body = "import sys\nsys.stderr.write(%r)\nsys.exit(1)\n" % ("Cookie: " + pairs)
+    assert len(pairs) > want
+    _out, why = _ran(tmp_path, body)
+    assert _FAKE["tok"] not in why and _FAKE["bearer"] not in why
+
+
+def test_a_control_character_cannot_join_a_word_onto_a_credential_name(tmp_path):
+    body = ("import sys\nsys.stderr.write('info\\x0bpass' + 'word=' + %r + '\\n')\nsys.exit(1)\n"
+            % _FAKE["tok"])
+    _out, why = _ran(tmp_path, body)
+    assert _FAKE["tok"] not in why and "[REDACTED]" in why
+
+
+def test_crlf_key_body_lines_and_an_unfinished_escape_are_not_shown(tmp_path):
+    key = [f"KEYBODY{i:04d}" + "A" * 53 for i in range(150)]
+    body = ("import sys\nsys.stderr.write(%r)\nsys.exit(1)\n"
+            % ("\r\n".join(key) + "\r\nfatal: done \x1b[31"))
+    _out, why = _ran(tmp_path, body)
+    assert "KEYBODY" not in why and why.endswith('fatal: done"')
+
+
+def test_a_timed_out_command_says_its_stderr_too(tmp_path):
+    body = ("import sys, time\nsys.stderr.write('waiting for the sign-in prompt\\n')\n"
+            "sys.stderr.flush()\ntime.sleep(30)\n")
+    _out, why = _ran(tmp_path, body, timeout=2)
+    assert why == 'timed out after 2s; its stderr ended: "waiting for the sign-in prompt"'
+
+
+def test_a_failed_deliver_commands_stderr_reaches_the_ledger_status_and_needs_you(repo, fake,
+                                                                                 tmp_path, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger=ship_engine.logger.name)
+    failing = tmp_path / "failing-deliver.py"
+    failing.write_text("import sys\nsys.stderr.write('fatal: cannot reach the review host "
+                       f"(tok' + 'en={_FAKE['tok']})\\n')\nsys.exit(1)\n")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
+    ship_policy.set_delivery(PERSON, repo, "command",
+                             f"{shlex.quote(sys.executable)} {shlex.quote(str(failing))}",
+                             fake.readback)
+    _land(repo, "one")
+    f = _pass(repo)
+    assert f["outcome"] == "delivery_failed" and f["delivery"]["step"] == "deliver"
+    said = "fatal: cannot reach the review host (tok" + "en=[REDACTED])"
+    assert f["why"] == f'the deliver command exited 1; its stderr ended: "{said}"'
+    recorded = ship_ledger.load(repo)["ship"]["main"]["delivery"]["why"]
+    assert said in recorded
+    assert said in json.dumps(ship_engine.status(repo))
+    item = _items()[0]
+    assert said in item.detail
+    whole = json.dumps([ship_ledger.load(repo), ship_engine.status(repo), item.detail,
+                        item.dispatch["message"]])
+    assert _FAKE["tok"] not in whole
+    logged = [r.getMessage() for r in caplog.records if "delivery_failed" in r.getMessage()]
+    assert logged and all(said in m for m in logged)            # the daemon log says why too
 
 
 def test_other_commands_set_during_a_pass_send_nothing(repo, fake, monkeypatch):

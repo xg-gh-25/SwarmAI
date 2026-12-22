@@ -421,3 +421,56 @@ def test_importing_summarizer_does_not_load_channel_stack():
     )
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "False"
+
+
+# --- command output (``redact_credentials(..., command_output=True)``) -----------------
+
+_V = "QWERTYUIOP" + "ASDFGH1234"          # put together here: no credential shape in the source
+
+
+@pytest.mark.parametrize("line", [
+    "tok" + f"en={_V}", "TOK" + f"EN: {_V}", "sec" + f"ret = {_V}", "client_" + f"secret={_V}",
+    "refresh_" + f"token={_V}", "id_" + f"token={_V}", '"refresh' + f'Token": "{_V}"',
+    "//registry.example.test/:_auth" + f"Token={_V}", "GITLAB_" + f"TOKEN={_V}",
+    "unrecognized arguments: --tok" + f"en {_V}", "--pass" + f"word '{_V}'",
+    "> Authorization: Basic " + _V, "Authorization: tok" + f"en {_V}",
+    "Cookie: session_id=" + _V + "; theme=dark", "Set-Cookie: sid=" + _V,
+    "glpat-" + _V + "abcd", "npm_" + _V + "abcdefghijklmnop",
+    "+ export CI_JOB_" + f"TOKEN={_V}", "GITHUB_PERSONAL_ACCESS_" + f"TOKEN={_V}",
+    "API_" + f"TOKEN_2={_V}", "--github-api-" + f"token {_V}", "X-Vault-" + f"Token: hvs.{_V}",
+    "tok" + f"en=abc.{_V}", "pass" + f"word=p@ss{_V}", "--pass" + f"word p@ss{_V}",
+    "Authorization: " + _V,
+])
+def test_command_output_masks_what_a_command_prints(line):
+    from core.credential_patterns import redact_credentials
+    out = redact_credentials(f"fatal: {line} (exit 1)", command_output=True)
+    assert _V not in out and "[REDACTED]" in out and out.startswith("fatal: ")
+
+
+@pytest.mark.parametrize("text", ["Token: CancellationTokenSource", "sec" + "ret: my-k8s-secret-name",
+                                  "tok" + f"en={_V}", "Authorization: Basic " + _V])
+def test_chat_text_is_not_held_to_the_command_output_shapes(text):
+    from core.credential_patterns import redact_credentials
+    assert redact_credentials(text) == text                 # the default is unchanged
+
+
+@pytest.mark.parametrize("text", [f"max_tokens={_V}", f"tokens={_V}", "secret: true",
+                                  "exited 1 after 3 retries", "--token-file /tmp/abcdefghijkl",
+                                  f"CancellationTokenSource={_V}", "Authorization: denied"])
+def test_command_output_keeps_words_that_only_contain_token_or_secret(text):
+    from core.credential_patterns import redact_credentials
+    assert redact_credentials(text, command_output=True) == text
+
+
+@pytest.mark.parametrize("line", ["fatal: (tok" + f"en={_V})", "--pass" + f"word {_V}",
+                                  "Authorization: Basic " + _V, "Cookie: a=" + _V])
+def test_command_output_redaction_is_idempotent(line):
+    from core.credential_patterns import redact_credentials
+    once = redact_credentials(line, command_output=True)
+    assert _V not in once and redact_credentials(once, command_output=True) == once
+
+
+def test_command_output_leaves_the_bracket_after_a_value():
+    from core.credential_patterns import redact_credentials
+    out = redact_credentials("fatal: (tok" + f"en={_V}) and [pass" + f"word={_V}]", command_output=True)
+    assert out == "fatal: (tok" + "en=[REDACTED]) and [pass" + "word=[REDACTED]]"

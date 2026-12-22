@@ -10,7 +10,9 @@ The TSCC security scan reads ``_CREDENTIAL_PATTERNS`` + ``_SECRET_ASSIGN`` only
 the one definition of the URL parameters that carry a credential (the ingestion
 contracts import them).
 
-- ``redact_credentials``  — replace every known shape with ``[REDACTED]``
+- ``redact_credentials``  — replace every known shape with ``[REDACTED]``; with
+  ``command_output=True`` (a command's stderr, a log line; never chat text) also the
+  ``_COMMAND_*`` shapes, too broad for prose
 - ``_CREDENTIAL_PATTERNS`` — whole-match shapes (AWS key id, AWS STS session token, PEM block (``_PemBlockShape``, linear), prefixed
   provider token, Bearer value, bare JWT), and the credential-bearing URL
   (``_URL_CREDENTIAL``: a URL is found and split in linear time; only its credential
@@ -86,14 +88,51 @@ SECRET_ASSIGN_NAME_RE: Final[str] = "|".join(SECRET_ASSIGN_NAMES)
 # group 2 (quoted) or group 3 (unquoted). The key may be a quoted JSON key (``"SecretAccessKey": "…"``), also one
 # escaped inside a JSON string (``\"SecretAccessKey\":\"…\"``, a secret store's
 # ``SecretString``): a backslash before a quote is allowed and is not part of the value.
-_SECRET_ASSIGN: Final[re.Pattern] = re.compile(
-    r"(?i)\b(?:" + SECRET_ASSIGN_NAME_RE + r")\b\\?['\"]?\s*[=:]\s*"
-    # escaped quotes (a JSON string inside a JSON string): the value ends at ``\"``
-    r"(?:\\['\"]((?:[^\s'\"\\]|\\(?!['\"])){8,}+)\\['\"]"
-    # plain quotes: a backslash escape (``\"`` too) is part of the value
-    r"|['\"]((?:[^\s'\"\\]|\\\S){8,}+)['\"]"
-    r"|['\"]?([A-Za-z0-9/+=_\-]{12,})['\"]?)"
-)
+def _assign_shape(name: str, unquoted: str = r"[A-Za-z0-9/+=_\-]{12,}") -> re.Pattern:
+    """The ``key = value`` shape for the key regex *name*, an *unquoted* value matching the
+    given regex."""
+    return re.compile(
+        r"(?i)" + name + r"\\?['\"]?\s*[=:]\s*"
+        # escaped quotes (a JSON string inside a JSON string): the value ends at ``\"``
+        r"(?:\\['\"]((?:[^\s'\"\\]|\\(?!['\"])){8,}+)\\['\"]"
+        # plain quotes: a backslash escape (``\"`` too) is part of the value
+        r"|['\"]((?:[^\s'\"\\]|\\\S){8,}+)['\"]"
+        r"|['\"]?(" + unquoted + r")['\"]?)"
+    )
+
+
+_SECRET_ASSIGN: Final[re.Pattern] = _assign_shape(r"\b(?:" + SECRET_ASSIGN_NAME_RE + r")\b")
+
+# --- Command output only (``redact_credentials(..., command_output=True)``) -----------
+# What a command's stderr or a log line prints, too broad for chat text, where
+# ``Token: CancellationTokenSource`` or ``secret: <a Kubernetes secret's name>`` is prose
+# (and the streaming egress would hold back every chunk ending in "token"): any name that
+# ends in the word ``token`` / ``secret`` (``token=``, ``refresh_token``, ``refreshToken``,
+# ``CI_JOB_TOKEN``, ``API_TOKEN_2``, ``X-Vault-Token``, npm's ``:_authToken``,
+# ``--github-api-token``), with
+# any unquoted value of 8 characters or more up to a space, quote, ``;`` or ``,``
+# (``hvs.…``, ``p@ss…``); the same names as a ``--flag value``; an ``Authorization:``
+# header's value (any scheme but Bearer, which every mode masks, or none); a ``Cookie:`` /
+# ``Set-Cookie:`` header's value; GitLab and npm tokens by their prefix. ``tokens``,
+# ``max_tokens`` and ``--token-file`` are no such name: the word does not end there.
+_COMMAND_NAME: Final[str] = (r"(?:\b(?:" + SECRET_ASSIGN_NAME_RE + r")\b"
+                             r"|(?<![\w-])[\w-]*?(?:token|secret)(?:[_-]?\d+)?(?![\w-]))")
+#: an unquoted value: 8 characters or more up to a space, quote, ``;`` or ``,``, its closing
+#: bracket left (``(token=[REDACTED])``); one already ``[REDACTED]`` stays (a second pass
+#: changes nothing)
+_COMMAND_VALUE: Final[str] = r"(?!\[REDACTED\])[^\s'\";,]{7,}[^\s'\";,)\]}>]"
+_COMMAND_ASSIGN: Final[re.Pattern] = _assign_shape(_COMMAND_NAME, _COMMAND_VALUE)
+_COMMAND_FLAG: Final[re.Pattern] = re.compile(
+    r"(?i)(?<![\w-])--(?:(?:" + SECRET_ASSIGN_NAME_RE + r")(?![\w-])"
+    r"|[\w-]*?(?:token|secret)(?:[_-]?\d+)?(?![\w-]))"
+    r"\s+(?:'([^\s']{8,})'|\"([^\s\"]{8,})\"|("
+    + _COMMAND_VALUE + r"))")
+_COMMAND_AUTH_HEADER: Final[re.Pattern] = re.compile(
+    r"(?i)\b(?:proxy-)?authorization\s*:[ \t]*(?:(?:basic|token|digest|negotiate|ntlm|bearer)"
+    r"[ \t]+)?([^\r\n]{8,})")
+_COMMAND_COOKIE: Final[re.Pattern] = re.compile(r"(?i)\b(?:set-)?cookie\s*:[ \t]*([^\r\n]+)")
+_COMMAND_PREFIXED: Final[re.Pattern] = re.compile(
+    r"\b(?:(?:glpat|glptt|gldt)-[A-Za-z0-9_\-]{20,}|npm_[A-Za-z0-9]{36})\b")
 
 #: an unquoted value that is code, not a secret: a name (letters, ``_`` and ``.``, no
 #: digit, no other symbol anywhere, the call's or index's arguments included), optionally
@@ -386,7 +425,15 @@ _CREDENTIAL_PATTERNS: Final[tuple[Union[re.Pattern, _UrlCredentialShape, _PemBlo
 )
 
 
-def redact_credentials(text: str, *, keep_identifiers: bool = False) -> str:
+def _mask_group(m: re.Match) -> str:
+    """*m* with only its value (the group that matched) replaced by ``[REDACTED]``."""
+    g = next(i for i in range(1, (m.re.groups or 0) + 1) if m.group(i))
+    whole, s, e = m.group(0), m.start(g) - m.start(), m.end(g) - m.start()
+    return whole[:s] + _REDACTED + whole[e:]
+
+
+def redact_credentials(text: str, *, keep_identifiers: bool = False,
+                       command_output: bool = False) -> str:
     """Redact known credential shapes from *text*.
 
     Targets specific secret formats (AWS keys and session tokens, PEM blocks, prefixed provider
@@ -396,11 +443,21 @@ def redact_credentials(text: str, *, keep_identifiers: bool = False) -> str:
 
     *keep_identifiers*: an unquoted assignment value that is a name in code
     (``IDENTIFIER_VALUE``) is kept, for text the model reads (a tool's output).
+
+    *command_output*: *text* is what a command printed (its stderr, a log line), never chat
+    text: the command-output shapes are masked too (``_COMMAND_*``: every name ending in
+    token or secret, its ``--flag value`` form, an Authorization scheme, a cookie header,
+    GitLab and npm tokens).
     """
     if not text:
         return text
     for pat in _CREDENTIAL_PATTERNS:
         text = pat.sub(_REDACTED, text)
+    if command_output:
+        text = _COMMAND_PREFIXED.sub(_REDACTED, text)
+        text = _COMMAND_AUTH_HEADER.sub(_mask_group, text)
+        text = _COMMAND_COOKIE.sub(_mask_group, text)
+        text = _COMMAND_FLAG.sub(_mask_group, text)
 
     # Secret assignments: keep the key name, redact only the value (group 1).
     def _mask_assign(m: re.Match) -> str:
@@ -412,7 +469,7 @@ def redact_credentials(text: str, *, keep_identifiers: bool = False) -> str:
         whole, s, e = m.group(0), m.start(g) - m.start(), m.end(g) - m.start()
         return whole[:s] + _REDACTED + whole[e:]
 
-    text = _SECRET_ASSIGN.sub(_mask_assign, text)
+    text = (_COMMAND_ASSIGN if command_output else _SECRET_ASSIGN).sub(_mask_assign, text)
     # Basic auth on a curl / wget line: keep ``-u user:``, mask the password.
     text = _USER_PASS.sub(_mask_user_pass, text)
     return text

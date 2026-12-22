@@ -2352,8 +2352,11 @@ def _collect_ship_deliveries() -> list[AttentionItem]:
     names a tip the local branch still holds. Its id is the failure's fingerprint
     (repository, branch, origin, tip, step), so the passes that find the same failure
     again raise no second item. Fixed text over SHIP's own fields: of what a readback
-    printed only a state word reaches it, of a deliver command only the review's
-    reference. A set's failure (core/ship_sets: one review across repositories) is
+    printed on stdout only a state word reaches it, of a deliver command's stdout only the
+    review's reference; of a command that failed, its stderr's end reaches Why as one
+    quoted line, sanitized and redacted (core/ship_engine ``_stderr_tail``: no control
+    characters, no double quote), and an unattended session gets the whole message
+    inside the UNTRUSTED fence (core/attention_auto ``attended_text``). A set's failure (core/ship_sets: one review across repositories) is
     recorded on every member with one fingerprint and raises one item for the whole set,
     naming its repositories, landings and owners. Read-only."""
     from datetime import datetime, timezone

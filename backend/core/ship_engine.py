@@ -228,8 +228,9 @@ floors, in the order a pass applies them (no model decides any of them):
   history, so the rebase put the work on commits its last checks never built (design
   docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.4; recorded only,
   nothing is held for it: the code host's own build on the review catches what breaks). The commands' output
-  is read at most ``MAX_COMMAND_OUTPUT`` bytes (their stderr is dropped) and is parsed,
-  never recorded: what the
+  is read at most ``MAX_COMMAND_OUTPUT`` bytes and is parsed, never recorded; their stderr is
+  streamed to a file and only its sanitized end reaches the why of a command that failed
+  (``_run_command``): what the
   ledger keeps of a readback is a state word (``_state_word``). A stored delivery SHIP
   cannot use (``invalid``) delivers nothing by any method: no fetch, no push, no command.
 
@@ -1148,8 +1149,15 @@ def _done(repo: Path, branch: str, facts: dict, scans: Optional[dict] = None) ->
     level = logging.INFO if facts["outcome"] in ("pushed", "diverged", "push_failed",
                                                    "scan_failed", "delivered",
                                                    "delivery_failed") else logging.DEBUG
-    logger.log(level, "ship_engine: %s %s: %s%s", repo.name, branch, facts["outcome"],
-               f" {facts['pushed'][:12]}" if facts.get("pushed") else "")
+    said = ""
+    if facts["outcome"] == "delivery_failed" and facts.get("why"):
+        # why a delivery stopped (a failed command's stderr tail among it), redacted again
+        # for the log: other steps' reasons name the checkout's config
+        from core.credential_patterns import redact_credentials
+        said = (" (" + redact_credentials(_clean(facts["why"], ship_ledger.MAX_WHY_CHARS),
+                                          command_output=True) + ")")
+    logger.log(level, "ship_engine: %s %s: %s%s%s", repo.name, branch, facts["outcome"],
+               f" {facts['pushed'][:12]}" if facts.get("pushed") else "", said)
     return facts
 
 
@@ -1759,28 +1767,115 @@ def _description_problem(path: Path) -> Optional[str]:
     return None
 
 
+#: how much of the end of a command's stderr is read back (streamed to a file, never held
+#: whole), and how much of that, as one line, reaches its ``why``
+STDERR_TAIL_BYTES = 4096
+STDERR_WHY_CHARS = 300
+#: read before the tail and redacted with it, then dropped with the line the read starts
+#: inside: a credential whose name the read cuts off lies there, never in what is kept
+_STDERR_MARGIN = 1024
+#: terminal escape sequences (colours, cursor moves, titles): dropped whole, not left as
+#: their printable remainder; an unterminated title ends at its line, an unfinished
+#: sequence at the end of the output goes with its parameters
+_ESCAPE_SEQ = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[@-_])")
+#: a private key's body line (64 base64 characters, not all hex: a sha256 stays), shown
+#: when neither its header nor its footer is in the read (a key longer than the read)
+_PEM_BODY_LINE = re.compile(r"(?m)^(?=[0-9a-fA-F]*[g-zG-Z+/])[A-Za-z0-9+/]{64}\r?$")
+#: after a cut inside one unbroken line: the ``key=value;`` pairs at its start, whose key
+#: (a cookie header, say) lay before the read
+_CUT_PAIRS = re.compile(r"(?:[^\s=;]+=[^\s;]*;?[ \t]*)+")
+#: a line break with more of the output after it (a final newline is none)
+_INNER_BREAK = re.compile(r"[\r\n](?=\s*\S)")
+
+
+def _stderr_tail(path: Path) -> str:
+    """The end of the stderr a command streamed to *path*, as one line safe to record, log
+    and show, or "" when it wrote none. At most ``STDERR_TAIL_BYTES`` plus
+    ``_STDERR_MARGIN`` are read from the file's end; escape sequences and other control
+    characters are dropped and credentials redacted over the whole read
+    (core/credential_patterns ``redact_credentials``, ``command_output=True``; and a private
+    key only partly in the read: its footer with no header, a header with no footer, its
+    body lines); only then, when the read starts inside the file, the line it starts inside
+    is dropped (in one unbroken line, a final newline aside, everything up to a space past
+    the margin and the ``key=value;`` pairs right after it), so no credential whose name was
+    cut off is kept. Then its last non-empty lines, joined with
+    " | ", up to ``STDERR_WHY_CHARS`` characters (the end kept); a double quote becomes a
+    single one, so the tail cannot close the quotes the why puts around it."""
+    from core.credential_patterns import _PEM_FOOT, _PEM_HEAD, _REDACTED, redact_credentials
+    want = STDERR_TAIL_BYTES + _STDERR_MARGIN
+    try:
+        with open(path, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - want))
+            raw = fh.read(want)
+    except OSError:
+        return ""
+    text = _ESCAPE_SEQ.sub("", raw.decode("utf-8", "replace"))
+    # a control character becomes a space, so it cannot join two words into one that no
+    # credential name matches (an escape sequence is dropped whole: a name it splits stays one)
+    text = "".join(ch if ch.isprintable() or ch in "\t\r\n" else " " for ch in text)
+    text = redact_credentials(text, command_output=True)
+    foot = _PEM_FOOT.search(text)
+    if foot and not _PEM_HEAD.search(text, 0, foot.start()):
+        text = _REDACTED + text[foot.end():]          # its header was before the read
+    head = _PEM_HEAD.search(text)
+    if head:
+        text = text[:head.start()] + _REDACTED        # no footer: cut while printing
+    text = _PEM_BODY_LINE.sub(_REDACTED, text)
+    if size > want:
+        cut = _INNER_BREAK.search(text)
+        if cut:
+            text = text[cut.end():]
+        else:                                   # one unbroken line (a final newline aside)
+            cut = re.compile(r"\s").search(text, _STDERR_MARGIN)
+            text = text[cut.end():] if cut else ""
+            pairs = _CUT_PAIRS.match(text)
+            text = text[pairs.end():] if pairs else text
+    lines = [ln for ln in (" ".join(x.split()) for x in text.splitlines()) if ln]
+    kept: "list[str]" = []
+    for line in reversed(lines):
+        room = STDERR_WHY_CHARS - sum(len(x) + 3 for x in kept)
+        if len(line) <= room:
+            kept.insert(0, line)
+            continue
+        if not kept:
+            kept.insert(0, "\u2026" + line[-(STDERR_WHY_CHARS - 1):])
+        break
+    return " | ".join(kept).replace('"', "'")
+
+
+def _with_stderr(why: str, err_path: Path) -> str:
+    """*why*, followed by the end of the command's stderr when it wrote any."""
+    tail = _stderr_tail(err_path)
+    return f'{why}; its stderr ended: "{tail}"' if tail else why
+
+
 def _run_command(argv: "list[str]", cwd: Path, timeout: float, env: dict,
                  out_path: Path) -> "tuple[bytes, Optional[str]]":
     """Run the person's *argv* bounded (its process group is killed at *timeout*), with no
     shell, its stdout streamed to *out_path* and read back at most
-    ``MAX_COMMAND_OUTPUT`` bytes, its stderr dropped; (stdout, None) when it exited 0, else
-    (stdout, why). Its output is data: it is parsed, never shown or recorded as it is."""
+    ``MAX_COMMAND_OUTPUT`` bytes, its stderr streamed to *out_path* with the suffix
+    ``.err``; (stdout, None) when it exited 0, else (stdout, why). Its stdout is data: it is
+    parsed, never shown or recorded as it is. Of its stderr only the end is read, and only
+    when it exited non-zero or timed out: the why then ends with that tail as one line,
+    sanitized (``_stderr_tail``), so a failure the daemon alone sees can be diagnosed."""
     from core import ci_reader
+    err_path = out_path.with_suffix(".err")
     try:
-        with open(out_path, "wb") as fh:
-            # stderr is never read: dropped, so it cannot fill the daemon's memory either
+        with open(out_path, "wb") as fh, open(err_path, "wb") as eh:
+            # both streams go to files, so neither can fill the daemon's memory
             p = ci_reader._bounded(argv, timeout=timeout, env=env, cwd=str(cwd), stdout=fh,
-                                   stderr=subprocess.DEVNULL)
+                                   stderr=eh)
         with open(out_path, "rb") as fh:
             out = fh.read(MAX_COMMAND_OUTPUT + 1)
     except subprocess.TimeoutExpired:
-        return b"", f"timed out after {int(timeout)}s"
+        return b"", _with_stderr(f"timed out after {int(timeout)}s", err_path)
     except (OSError, subprocess.SubprocessError) as e:
         return b"", f"could not start ({type(e).__name__})"
     if len(out) > MAX_COMMAND_OUTPUT:
         return b"", f"printed more than {MAX_COMMAND_OUTPUT} bytes"
     if p.returncode != 0:
-        return out, f"exited {p.returncode}"
+        return out, _with_stderr(f"exited {p.returncode}", err_path)
     return out, None
 
 
