@@ -2096,7 +2096,8 @@ def mint_wanted(machine_id: str, until: Any, now: float, host_until: Any = None)
 async def mint_due(now: Optional[float] = None) -> list[str]:
     """Start the certificate renewal (``mint``) of every running machine the toolkit's
     renewal applies to (``mint_declared``) whose last answer (``ssh.last_admission``) reported a
-    certificate that ends within CERT_WARN_S (``mint_wanted``), at most once per MINT_EVERY_S
+    certificate that ends within CERT_WARN_S (``mint_wanted``) or no certificate file at all
+    (``cert_missing``: the same renewal writes its first one), at most once per MINT_EVERY_S
     each. Nothing when
     the agent socket to forward is not on this computer. Names of the machines started. Run by
     hive_idle.check_once every round, after the probes."""
@@ -2120,8 +2121,12 @@ async def mint_due(now: Optional[float] = None) -> list[str]:
         except ValueError:
             continue
         last = ssh.last_admission(mid)
-        if last is None or not mint_wanted(mid, (last[1] or {}).get("cert_valid_until"), now,
-                                           host_until):
+        if last is None:
+            continue
+        # a machine with no certificate file at all (cert_missing) gets its first one the same way:
+        # its Hive cannot clone internal repositories until it has one
+        if (last[1] or {}).get("cert_missing") is not True and not mint_wanted(
+                mid, (last[1] or {}).get("cert_valid_until"), now, host_until):
             continue
         if now - _MINT_STARTED.get(mid, float("-inf")) < MINT_EVERY_S:
             continue

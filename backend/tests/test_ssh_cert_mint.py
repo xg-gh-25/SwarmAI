@@ -255,3 +255,17 @@ def test_an_ended_certificate_points_to_this_computers_sign_in_when_it_is_renewe
     _, detail = ssh.attention_words("s1", "dev-dsk", ssh.CERT_EXPIRED, cfg)
     assert detail == ("Its SSH certificate on the machine has expired, so it takes no task: "
                       "on the machine, run mwinit -o.")
+
+
+def test_a_machine_with_no_certificate_file_gets_its_first_one_the_same_way(world):
+    """A machine whose Hive reports no certificate file at all (cert_missing: Midway put its
+    certificate only in the SSH agent, which the container never uses) gets one from this
+    computer's sign-in at the next round, at most once per MINT_EVERY_S, instead of waiting for
+    the person to sign in on it."""
+    now = time.time()
+    world["ssh"]._LAST["s1"] = (now, {"cert_valid_until": None, "cert_missing": True, "capable": True}, False)
+    assert _round(now) == ["dev-dsk"]
+    assert world["calls"] == [(HOST, COMMAND, "certificate renewal", str(world["sock"]))]
+    assert _round(now + 60) == []                                     # not again within MINT_EVERY_S
+    world["ssh"]._LAST["s1"] = (now, {"cert_valid_until": None, "cert_missing": False, "capable": True}, False)
+    assert _round(now + sp.MINT_EVERY_S + 1) == []                    # no end reported, not missing: left

@@ -1318,9 +1318,10 @@ def cert_fix(cfg: dict[str, Any], lang: str = "en") -> str:
 def missing_fix(cfg: dict[str, Any], lang: str = "en") -> str:
     """What puts an SSH certificate file on a machine that has none, in words (no final stop):
     the person's renew command on the machine (``cert_renew_hint``), else running their SSH
-    sign-in there so that it writes a file. Never this computer's renewal (``mint_due``):
-    it renews a certificate the machine reports, and this one reports none. Fixed words and
-    the person's own settings only."""
+    sign-in there so that it writes a file. A machine the toolkit's renewal applies to gets
+    its first certificate from this computer's sign-in at the next round
+    (hive/ssh_provisioner.mint_due), so for it these words are what to do only when that
+    renewal fails. Fixed words and the person's own settings only."""
     hint = str(cfg.get("cert_renew_hint") or "").strip()
     return _w(lang, "missing_fix_hint", hint=hint) if hint else _w(lang, "missing_fix")
 
