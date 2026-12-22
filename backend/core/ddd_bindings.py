@@ -57,6 +57,9 @@ def _default_bindings_root() -> Path:
 #: the shape of a delivery-contract value (``remote_kind``, ``build_system``): a short
 #: identifier, lowercase letters, digits, '-' and '_'
 CONTRACT_VALUE = r"^[a-z0-9][a-z0-9_-]{0,39}$"
+#: the shape of ``delivery_contract.delivery_group``: a name as people write one, letters,
+#: digits, '-', '_', '.' and '/' (a version set's name is the natural group)
+DELIVERY_GROUP = r"^[A-Za-z0-9][A-Za-z0-9_./-]{0,99}$"
 #: the ``remote_kind`` / ``build_system`` values the product itself delivers and builds
 #: with. Any other value is a deployment's own, given by its code host profile, and only a
 #: ``kind: internal`` profile may give one (``core.code_host_profiles``).
@@ -143,8 +146,9 @@ class DeliveryContract(BaseModel):
     #: delivered by the same toolkit profile that takes several repositories in one review
     #: (core/code_host_profiles ``multi_repo``) and that name the same group are delivered
     #: as one set when one owner's landings link them (core/ship_sets); absent: the
-    #: repository is a set of its own
-    delivery_group: Optional[str] = Field(default=None, pattern=CONTRACT_VALUE)
+    #: repository is a set of its own. Only compared for equality, so it takes the natural
+    #: group name as written, a version set's name included (``CMHKMatrixService/development``)
+    delivery_group: Optional[str] = Field(default=None, pattern=DELIVERY_GROUP)
 
     @field_validator("reviewers", mode="before")
     @classmethod

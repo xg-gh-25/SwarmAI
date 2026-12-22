@@ -606,3 +606,18 @@ def test_classify_malformed_bindings_is_none_failsafe(tmp_path: Path):
 def test_classify_empty_bindings_list_is_none(tmp_path: Path):
     _write_bindings(tmp_path, {"bindings": []})
     assert classify_project(tmp_path) == "none"
+
+
+def test_delivery_group_takes_a_version_set_name_and_refuses_free_text():
+    """A version set's name is the natural delivery group (docs/design/2026-12-21-ship-delivery-sets.md):
+    a binding that writes it as is still loads; text no group name looks like does not."""
+    import pytest
+    from pydantic import ValidationError
+    from core.ddd_bindings import DeliveryContract
+    base = {"remote_kind": "code-amazon-cr", "build_system": "brazil", "branch": "mainline"}
+    c = DeliveryContract(**base, delivery_group="CMHKMatrixService/development")
+    assert c.delivery_group == "CMHKMatrixService/development"
+    assert DeliveryContract(**base, delivery_group="vs1").delivery_group == "vs1"
+    for bad in ("two words", "/leading-slash", "a:b", ""):
+        with pytest.raises(ValidationError):
+            DeliveryContract(**base, delivery_group=bad)

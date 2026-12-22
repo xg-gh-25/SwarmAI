@@ -56,7 +56,8 @@ does not know `multi_repo` refuses the whole profile file (`extra` forbidden), s
 writes it only once its installs run a release that knows it, as for `workspace.reclaim`.
 
 **Group.** A binding names its group in `delivery_contract.delivery_group` (shape
-`CONTRACT_VALUE`, core/ddd_bindings). For a version-set based build system the version set
+`DELIVERY_GROUP`, core/ddd_bindings: letters, digits, `-`, `_`, `.` and `/`, compared for
+equality only). For a version-set based build system the version set's name, as written,
 is the natural group. A binding without one is a set of its own.
 
 **The pass** (core/ship_engine `_pass_locked`, core/ship_sets `deliver`). A pass over a
