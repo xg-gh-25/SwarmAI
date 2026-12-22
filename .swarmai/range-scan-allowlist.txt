@@ -265,3 +265,6 @@ d0fdff109e4de0fe  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:263: the sam
 7caf9e309275aa0f  # 0e7359689 commit message: names the same made-up test fixture skill as the entries above, not a real skill
 53faa52902e9b3ca  # 0e7359689 .swarmai/range-scan-allowlist.txt:258: an allowlist comment quoting a made-up test fixture name, not a real one
 ddbff9cb70b78500  # 0e7359689 .swarmai/range-scan-allowlist.txt:262: the same made-up fixture name in a second allowlist comment
+39eb913a900ff0e5  # backend/tests/test_tool_output_redaction.py:30: a fake STS-style session token (FAKE/ExAmPlE pieces) in the credential-masking test fixture, no secret
+9dc800bcccede790  # backend/tests/test_tool_output_redaction.py:30: the same fake fixture line, read as a secret keyword
+f4a77174c4037334  # backend/tests/test_tool_output_redaction.py:255: made-up passwords the masking test must mask, no secret
