@@ -2235,4 +2235,10 @@ async def set_options(machine_id: str, general_tasks: Optional[bool] = None,
         if not _HINT_RE.fullmatch(login_renew_hint):
             raise ValueError("the renew command is one short line of plain text")
         keys["login_renew_hint"] = login_renew_hint
-    return await _merge_config(machine_id, **keys)
+    out = await _merge_config(machine_id, **keys)
+    if cert_renew_hint is not None:
+        # whether the machine uses SSH certificates is judged at its probe (core/carriers/ssh
+        # uses_certificates): its row says the new answer within seconds, not a round later
+        from core.carriers import ssh
+        ssh.probe_soon(machine_id, machine_id)
+    return out

@@ -171,6 +171,7 @@ before asking** (step 4): a task a Hive cannot do is refused at once, not after 
 | `spec` refuses because of the Project Agent (it has problems, or a command has no source in the repository) | do not ask: fix the definition (`project-agent.yaml`, or the skill or command it names), run `spec` again, and tell the person in one line what you changed |
 | `spec` refuses for any other reason | do not ask: run `dispatch` once with the same arguments. It refuses with the same reasons, records the refusal and shows a refusal card (what to do instead is on it); then stop |
 | a machine in `hives` shows `blocked` `signin_expired` | do not ask: the sign-in its private work needs has lapsed there, so it takes no task that needs the private network or names it; general tasks still go to it. Send a private task to another machine that reaches the private network (leave out `--hive`, or name that one); if none can take it, it is refused as below. Renewing that sign-in is the person's: say so in one line (Needs You shows it after a while); the machine takes private tasks again once its next check passes |
+| a machine in `hives` shows `blocked` `cert_missing` | do not ask: it signs in with an SSH certificate (its renew command is set, or the internal toolkit renews it) and its Hive finds no certificate file in `~/.ssh` there (it signs in to internal git with that file, never the SSH agent), so it takes no task that needs the private network or names it; general tasks still go to it. Send a private task elsewhere as for `signin_expired`. Putting the file there is the person's (their renew command on the machine, shown on its row in Swarm Out settings): say so in one line; the machine takes private tasks again at its next probe after the file is there |
 | the task needs something a Hive cannot reach that the checks do not see (an internal service or site, a corporate-only tool) | do not ask: pass `--needs-private "<what, in one sentence>"`; the task then goes only to a machine that reaches a private network (an SSH machine), and is refused when none can take it (it can add a reason, never remove one) |
 
 On the desktop ask with AskUserQuestion; in a channel session ask the same question as
@@ -269,7 +270,7 @@ numbered text options ("reply with a number"). Only this question.
    with `private_reach` false no SSH machine reaches one, so treat it as refused; with it
    true, `dispatch` places it on such a machine, and refuses it (the same card) only when
    none can take it now (for example its SSH certificate expired, or the sign-in its private
-   work needs lapsed there: `signin_expired`). Refused for one mode only:
+   work needs lapsed there: `signin_expired`, or it has no SSH certificate file: `cert_missing`). Refused for one mode only:
    take the mode that can run, and say after dispatching that the other cannot run on a
    Hive. Otherwise ask what the table says to ask, run `spec` again if an answer changed
    it, then run

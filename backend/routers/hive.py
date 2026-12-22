@@ -1415,7 +1415,8 @@ async def ssh_machines():
     a login certificate that ended is why a machine stops answering. ``blocked``: ``disk_full``
     or ``crash_loop`` when the machine's last health look found it so, ``signin_expired`` when
     that look's sign-in check failed (it then takes no private or named task; general tasks
-    still go there), or ``cert_unreadable``
+    still go there), ``cert_missing`` when its Hive finds no SSH certificate file in ``~/.ssh``
+    (the same tasks kept away), or ``cert_unreadable``
     when its Hive says its certificate files cannot be used (core/carriers/ssh
     ``shown_reason``; placement sends it no task), with ``blocked_detail`` in words,
     ``free_gb`` (the smaller free space of its home's and docker's disks) and ``restarts``

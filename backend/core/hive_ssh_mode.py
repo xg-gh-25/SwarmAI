@@ -19,7 +19,13 @@ What the mode changes, and where:
   file) and no other is readable and still valid; the Host then blocks the machine
   (``cert_unreadable``, core/carriers/ssh). An ``ssh-keygen`` that timed out or could not run
   says nothing about a file, so it never counts as damaged: a busy machine does not block
-  itself.
+  itself. And ``ssh_cert_missing`` (``cert_state``): ``~/.ssh`` holds no ``*-cert.pub`` at all.
+  The container signs in to internal git with the certificate FILE next to its key, never the
+  SSH agent (which it cannot reach): a sign-in that put its certificate only in the agent
+  leaves such a machine unable to clone any internal repository. The Host then sends it no
+  task that needs the private network or names it, when it knows the machine signs in with a
+  certificate; other tasks still go there (``cert_missing``, core/carriers/ssh
+  ``uses_certificates``). A folder that cannot be read says nothing.
 """
 from __future__ import annotations
 
@@ -121,11 +127,16 @@ def _read_one(path: Path) -> Any:
 
 
 def _reads(home: Optional[Path]) -> Optional[list[Any]]:
-    """What ``_read_one`` says of each ``~/.ssh/*-cert.pub``; None when the folder cannot be read."""
+    """What ``_read_one`` says of each ``~/.ssh/*-cert.pub`` ([] when there is none, also when
+    ``~/.ssh`` does not exist); None when the folder cannot be read."""
     d = (home or Path.home()) / ".ssh"
+    # listed directly, not with Path.glob: glob reads a folder it may not open as an empty one
     try:
-        paths = sorted(d.glob("*-cert.pub"))
-    except OSError:
+        with os.scandir(d) as it:
+            paths = sorted(d / e.name for e in it if e.name.endswith("-cert.pub"))
+    except FileNotFoundError:
+        return []
+    except OSError:                        # not readable, or not a folder: nothing is known
         return None
     return [_read_one(p) for p in paths]
 
@@ -145,12 +156,16 @@ def _latest(ends: list[float]) -> Optional[float]:
 
 
 def cert_state(home: Optional[Path] = None, now: Optional[float] = None) -> dict[str, Any]:
-    """``admission-state``'s certificate fields: ``ssh_cert_valid_until`` (``cert_valid_until``)
-    and ``ssh_cert_unreadable``, True when at least one certificate file is DAMAGED and no
-    certificate is readable and still valid at *now*. A file not known (``ssh-keygen`` timed
-    out) is neither. Blocking: call it off the loop."""
-    reads = _reads(home) or []
+    """``admission-state``'s certificate fields: ``ssh_cert_valid_until`` (``cert_valid_until``),
+    ``ssh_cert_unreadable``, True when at least one certificate file is DAMAGED and no
+    certificate is readable and still valid at *now*, and ``ssh_cert_missing``, True when
+    ``~/.ssh`` was read and holds no certificate file at all (module doc). A file not known
+    (``ssh-keygen`` timed out) is none of them; a folder that cannot be read is not missing.
+    Blocking: call it off the loop."""
+    got = _reads(home)
+    reads = got or []
     ends = [v for v in reads if isinstance(v, float)]
     now = time.time() if now is None else now
     unreadable = any(v == DAMAGED for v in reads) and not any(e > now for e in ends)
-    return {"ssh_cert_valid_until": _latest(ends), "ssh_cert_unreadable": unreadable}
+    return {"ssh_cert_valid_until": _latest(ends), "ssh_cert_unreadable": unreadable,
+            "ssh_cert_missing": got == []}

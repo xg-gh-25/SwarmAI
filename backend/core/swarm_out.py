@@ -433,7 +433,8 @@ async def hives() -> dict[str, Any]:
         rows.append(row)
     # why a running SSH machine takes no task now (core/carriers/ssh.machine_reason: from its last
     # probe and health look, never the stored status alone: one that stopped answering stays
-    # 'running' in its row; ``signin_expired`` keeps only private and named tasks away), None
+    # 'running' in its row; ``signin_expired`` and ``cert_missing`` keep only private and named
+    # tasks away), None
     # otherwise or when not known yet; the dispatch hint (run_protocol
     # cli_commands._running_hives) leaves such a machine out
     # an EC2 Hive's, when its process table is heading for PID exhaustion (core/hive_pids, which
@@ -1582,12 +1583,15 @@ async def _placement_refused(brain: str, title: str, placement: Any, message: st
     reason (``_record_refusal``), and the error that says them: each one tried and why
     it could not, each one passed over for want of time (``open_with_failover``'s
     *message* says how much), each one placement left out. *why_private*: why the task
-    needs a private network (``task_spec.private_needs``), said in the refusal."""
+    needs a private network (``task_spec.private_needs``), said in the refusal. An SSH machine
+    left out for its SSH certificate (none, ended, unreadable) says so with what fixes it
+    (core/carriers/ssh ``skipped_words``)."""
+    from core.carriers import ssh as ssh_carrier
     tried = {n for n, _ in placement.tried}
     passed = [f"{o.name}: not tried, too little of the dispatch's time was left"
               for o in (placement.offer, *placement.candidates) if o is not None and o.name not in tried]
     reasons = [f"{n}: {why}" for n, why in placement.tried] + passed + \
-        [f"{n}: {why}" for n, why in placement.skipped]
+        [f"{n}: {why}" for n, why in await ssh_carrier.skipped_words(placement.skipped)]
     if not reasons:
         reasons = ["no Hive was offered: none this Host may run tasks on is running or able to start"]
     logger.info("swarm_out: no location for %s (%s)", brain, message)
@@ -1920,7 +1924,7 @@ class HiveUnavailable(SwarmOutError, LocationUnavailable):
     2026-11-20-swarm-out-multi-carrier §4.4 step 3). ``why``: ``unreachable``,
     ``out_of_date`` or ``saturated``, from an SSH machine also ``cert_expired``,
     ``disk_full``, ``crash_loop`` or, for a task that needs a private network or names it,
-    ``signin_expired`` (core/carriers/ssh), and from either ``pid_exhaustion``
+    ``signin_expired`` or ``cert_missing`` (core/carriers/ssh), and from either ``pid_exhaustion``
     (core/hive_pids: its process table heading for PID exhaustion); the message says it in
     words."""
 
@@ -3899,7 +3903,8 @@ FLEET_KEYS = ("name", "status", "version", "region", "instance_type",
               "cert_valid_until",
               # an SSH machine's own reason it takes no task: "disk_full" or "crash_loop" from its
               # last health look, "signin_expired" (its sign-in check failed there: it takes no
-              # private or named task), or "cert_unreadable" (core/carriers/ssh.shown_reason); for any
+              # private or named task), "cert_missing" (no SSH certificate file there: the same
+              # tasks kept away), or "cert_unreadable" (core/carriers/ssh.shown_reason); for any
               # running Hive, "pid_exhaustion" when its process table is heading for PID
               # exhaustion (core/hive_pids); None otherwise
               "blocked",

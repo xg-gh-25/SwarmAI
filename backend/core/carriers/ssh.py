@@ -39,7 +39,14 @@ sync. What differs, and lives here:
   in place once it holds no task, a bounded number of times. ``cert_unreadable``: the
   machine has SSH certificate files but none it can use (one is empty or damaged, none is
   readable and valid: core/hive_ssh_mode ``cert_state``); a Hive from before that field never
-  says so and is not blocked by it.
+  says so and is not blocked by it. ``cert_missing``: the machine's ``~/.ssh`` holds no
+  certificate file at all (``ssh_cert_missing``), so its container, which signs in to internal
+  git with that file and never the SSH agent, can clone no internal repository; like a lapsed
+  sign-in it keeps away only a task that needs a private network or names the machine, and the
+  fix is the person's command on the machine (``missing_fix``). Only a machine known to use SSH
+  certificates is judged so (``uses_certificates``: the person set its renew command, or the
+  internal toolkit renews its certificate): one that signs in with plain keys never had one.
+  A Hive from before that field never says so.
 - **What the machine is now** (``machine_reason``): its fault, whatever the task (all but
   ``not_general`` and ``saturated``), from its last probe (``_LAST``, with why it did not answer:
   ``no_answer``, the tunnel down or its Hive silent behind a tunnel that is up) and its last
@@ -100,6 +107,11 @@ CERT_EXPIRED, NOT_GENERAL = "cert_expired", "not_general"
 SIGNIN_EXPIRED = "signin_expired"
 #: the machine's certificate files are there, but none can be used (core/hive_ssh_mode)
 CERT_UNREADABLE = "cert_unreadable"
+#: the machine has no certificate file at all (core/hive_ssh_mode ``ssh_cert_missing``): only
+#: a task that needs a private network or names the machine is kept away
+CERT_MISSING = "cert_missing"
+#: the reasons that keep only such tasks away: a general task still goes to the machine
+PRIVATE_ONLY = frozenset({SIGNIN_EXPIRED, CERT_MISSING})
 #: ... and the two the machine's own health look finds (``health_reason``)
 DISK_FULL, CRASH_LOOP = "disk_full", "crash_loop"
 #: ... and the one its Hive's process table says (core/hive_pids, also ``health_reason``)
@@ -185,6 +197,7 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
     got["cert_valid_until"] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     # only a Hive that says so: one from before the field is not blocked by it
     got["cert_unreadable"] = d.get("ssh_cert_unreadable") is True
+    got["cert_missing"] = d.get("ssh_cert_missing") is True
     got["bot_inputs"] = bot_inputs(d)
     return got
 
@@ -214,15 +227,19 @@ def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
     """Why the machine cannot take this task now, or None (design §4.2). *health*: the reason
     its last health look found (``health_reason``), before ``unreachable``: it says why the
     Hive does not answer, and a nearly full disk blocks a Hive that still answers. No
-    certificate reported does not block: not every machine uses SSH certificates. *signin*:
-    ``signin_reason``, which blocks only a task that needs a private network or names the
-    machine."""
+    certificate end reported does not block a general task: not every machine uses SSH
+    certificates; a machine known to use them (``uses_certificates``) whose Hive says it has no
+    certificate file (``cert_missing``, judged in ``admission``) takes no task that needs a
+    private network or names it. *signin*: ``signin_reason``, which blocks
+    only those tasks too."""
     now = _now() if now is None else now
     if not needs.private and needs.named is None and not cfg["general_tasks"]:
         return NOT_GENERAL
     why = fault(probe, now, health)
     if why is not None:
         return why
+    if _signs_in(needs) and missing(probe) is not None:
+        return CERT_MISSING
     if signin == SIGNIN_EXPIRED and _signs_in(needs):
         return SIGNIN_EXPIRED
     if (probe or {}).get("saturated"):
@@ -234,6 +251,30 @@ def _signs_in(needs: Optional[Needs]) -> bool:
     """Whether a task with *needs* is one a lapsed sign-in keeps away (``signin_expired``): it
     needs a private network, or names the machine."""
     return needs is not None and (bool(needs.private) or needs.named is not None)
+
+
+def uses_certificates(cfg: dict[str, Any]) -> bool:
+    """Whether the machine is known to sign in with an SSH certificate, so that having no
+    certificate file there (``cert_missing``) keeps its private work away: the person set the
+    command that renews its certificate (``cert_renew_hint``), or the internal toolkit renews
+    its certificate from this computer's sign-in (hive/ssh_provisioner.mint_declared). A
+    machine that signs in with plain keys has neither. Blocking (it may read the toolkit's
+    manifest): call it off the loop. A change of the renew command is judged at the machine's
+    next probe, which saving it starts (hive/ssh_provisioner.set_options). Never raises."""
+    if str(cfg.get("cert_renew_hint") or "").strip():
+        return True
+    try:
+        from hive import ssh_provisioner
+        return ssh_provisioner.mint_declared(str(cfg.get("ssh_host") or "")) is not None
+    except Exception as e:  # noqa: BLE001 — not known: not judged
+        logger.info("carriers.ssh: the toolkit's certificate renewal unreadable (%s)", type(e).__name__)
+        return False
+
+
+def missing(probe: Optional[dict[str, Any]]) -> Optional[str]:
+    """``cert_missing`` when the machine's Hive said at *probe* that it has no SSH certificate
+    file (``parse_admission``), else None."""
+    return CERT_MISSING if (probe or {}).get("cert_missing") is True else None
 
 
 def fault(probe: Optional[dict[str, Any]], now: float, health: Optional[str] = None) -> Optional[str]:
@@ -397,7 +438,11 @@ class SshLocation:
         except Exception as e:                          # unreachable, timed out, not JSON
             logger.warning("carriers.ssh: admission probe of %s failed (%s)", self.name, type(e).__name__)
             return None
-        return parse_admission(d)
+        got = parse_admission(d)
+        # plain keys: no certificate is expected (the toolkit's manifest is read off the loop)
+        if got is not None and got["cert_missing"] and not await asyncio.to_thread(uses_certificates, cfg):
+            got["cert_missing"] = False
+        return got
 
     async def probe(self) -> dict[str, Any]:
         from core import swarm_out
@@ -420,7 +465,9 @@ class SshLocation:
         (``health_reason``, after the look in flight: a nearly full disk or a Hive in a restart
         loop; for a task that needs a private network or names the machine, also a lapsed
         sign-in: ``signin_reason``), then its ``admission-state`` as an EC2 Hive's is read
-        (``swarm_out._require_work_orders``), then its certificate. Each of these failing is LocationUnavailable, before anything is
+        (``swarm_out._require_work_orders``), then its certificate (for a task that needs a
+        private network or names the machine, also a certificate file it has at all:
+        ``cert_missing``). Each of these failing is LocationUnavailable, before anything is
         written to the machine. A machine another Swarm Run holds the task's Brain on is
         refused (SwarmOutError)."""
         from core import swarm_out
@@ -452,6 +499,14 @@ class SshLocation:
             raise swarm_out.HiveUnavailable(
                 f"SSH machine {self.name}'s SSH certificate cannot be read (a certificate file in ~/.ssh is "
                 "empty or damaged); renew it on the machine; nothing was sent", CERT_UNREADABLE)
+        try:
+            cfg = config(rec)
+        except ValueError:
+            cfg = {}
+        if _signs_in(needs) and body.get("ssh_cert_missing") is True \
+                and await asyncio.to_thread(uses_certificates, cfg):
+            raise swarm_out.HiveUnavailable(
+                f"SSH machine {self.name}: {refusal_words(CERT_MISSING, cfg)}; nothing was sent", CERT_MISSING)
         logger.info("carriers.ssh: opened round %s of %s on %s", round, dispatch_id, self.name)
         return RunHandle(carrier=SSH, location_id=rec["id"], round=int(round), run_ref=None,
                          address=None, auth_ref=f"hive_instances:{rec['id']}", opened_at=_now())
@@ -702,7 +757,8 @@ def no_answer(location_id: str) -> Optional[str]:
 
 def machine_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
     """What is wrong with the machine now (``fault``: its health reason, else what its last
-    probe found, else ``signin_reason``, which keeps only private and named tasks away), or
+    probe found, else ``missing`` and ``signin_reason``, which keep only private and named
+    tasks away: PRIVATE_ONLY), or
     None when nothing is or it is not known: never probed, its last probe older than
     HEALTH_MAX_AGE_S or caught its tunnel being built for the first time."""
     return _reason(location_id, now)[1]
@@ -718,12 +774,12 @@ def _reason(location_id: str, now: Optional[float] = None) -> tuple[bool, Option
     last = _LAST.get(lid)
     if last is None or now - last[0] > HEALTH_MAX_AGE_S or (last[1] is None and last[2]):
         return False, None
-    return True, fault(last[1], now) or signin_reason(lid, now)
+    return True, fault(last[1], now) or missing(last[1]) or signin_reason(lid, now)
 
 
 #: the reasons a machine's row names itself (``shown_reason``): what the machine lacks beside
 #: an answer (the panel says ``unreachable`` and ``cert_expired`` from the probe's fields)
-SHOWN = (DISK_FULL, CRASH_LOOP, PID_EXHAUSTION, CERT_UNREADABLE, SIGNIN_EXPIRED)
+SHOWN = (DISK_FULL, CRASH_LOOP, PID_EXHAUSTION, CERT_UNREADABLE, SIGNIN_EXPIRED, CERT_MISSING)
 
 
 def shown_reason(location_id: str) -> Optional[str]:
@@ -763,10 +819,10 @@ def observe(location_id: str, now: Optional[float] = None) -> None:
         _BLOCKED.pop(lid, None)
         return
     e = _BLOCKED.get(lid)
-    # new, the clock moved back, or the reason moved to or from a lapsed sign-in: that one lets
-    # general tasks in and can last for days, so its time says nothing of a machine that takes
-    # no task at all, nor the other way round
-    if e is None or now < e["last"] or (e["reason"] != why and SIGNIN_EXPIRED in (e["reason"], why)):
+    # new, the clock moved back, or the reason moved to or from one that lets general tasks in
+    # (PRIVATE_ONLY: a lapsed sign-in, no certificate file) and can last for days, so its time
+    # says nothing of a machine that takes no task at all, nor the other way round
+    if e is None or now < e["last"] or (e["reason"] != why and bool(PRIVATE_ONLY & {e["reason"], why})):
         _BLOCKED[lid] = {"reason": why, "since": now, "last": now, "counted": 0.0, "paused": False}
         return
     gap = now - e["last"]
@@ -1085,6 +1141,24 @@ _WORDS_EN = {
     "unreadable_detail": ("A certificate file in ~/.ssh on the machine is empty or damaged (a "
                           "renewal on a full disk leaves it so) and no valid one is left, so it "
                           "takes no task: {fix}."),
+    "health_missing": ("it has no SSH certificate file in ~/.ssh (its Hive signs in to internal git "
+                       "with that file, never the SSH agent), so it takes no task that needs the "
+                       "private network or names it; other tasks still go there"),
+    "missing_title": "Put an SSH certificate file on {name}",
+    "missing_detail": ("Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in "
+                       "to internal git with that file, never the SSH agent, so it can clone no "
+                       "internal repository and takes no task that needs the private network or "
+                       "names it; other tasks still go there: {fix}. If that writes no file, the "
+                       "machine has no SSH key to sign yet: make one there with ssh-keygen first."),
+    "missing_fix_hint": "on the machine, run {hint}",
+    "missing_fix": ("on the machine, run your SSH sign-in so that it writes the certificate to a "
+                    "file in ~/.ssh, not only to the SSH agent"),
+    "refuse_missing": ("it has no SSH certificate file in ~/.ssh (its Hive signs in to internal git "
+                       "with that file, never the SSH agent), so it takes no task that needs the "
+                       "private network or names it: {fix}"),
+    "refuse_expired": "its SSH certificate on the machine has expired: {fix}",
+    "refuse_unreadable": ("its SSH certificate on the machine cannot be read (a certificate file in "
+                          "~/.ssh is empty or damaged): {fix}"),
     "signin_title": "Sign in again on {name}",
     "signin_detail": ("The sign-in its private tasks need has lapsed on the machine (its sign-in "
                       "check fails), so it takes no task that needs the private network or names "
@@ -1136,6 +1210,14 @@ _WORDS_ZH = {
     "cert_detail": "它在机器上的 SSH 证书已过期，所以不接任务：{fix}。",
     "unreadable_title": "{name} 的 SSH 证书读不出来",
     "unreadable_detail": "机器上 ~/.ssh 里的一个证书文件是空的或坏了（在满了的磁盘上续期会这样），也没有剩下有效的，所以它不接任务：{fix}。",
+    "health_missing": "它的 ~/.ssh 里没有 SSH 证书文件（它的 Hive 用这个文件登录内部 git，从不用 SSH agent），所以它不接需要内网或点名它的任务；其他任务照常发过去",
+    "missing_title": "给 {name} 放一个 SSH 证书文件",
+    "missing_detail": "它的 Hive 在机器的 ~/.ssh 里找不到 SSH 证书文件：它用这个文件登录内部 git，从不用 SSH agent，所以克隆不了任何内部仓库，也不接需要内网或点名它的任务；其他任务照常发过去：{fix}。如果这样还是没有写出文件，说明机器上还没有可签名的 SSH 密钥：先在那里用 ssh-keygen 生成一个。",
+    "missing_fix_hint": "在机器上运行 {hint}",
+    "missing_fix": "在机器上运行你的 SSH 登录命令，让它把证书写成 ~/.ssh 里的文件，而不是只放进 SSH agent",
+    "refuse_missing": "它的 ~/.ssh 里没有 SSH 证书文件（它的 Hive 用这个文件登录内部 git，从不用 SSH agent），所以它不接需要内网或点名它的任务：{fix}",
+    "refuse_expired": "它在机器上的 SSH 证书已过期：{fix}",
+    "refuse_unreadable": "它在机器上的 SSH 证书读不出来（~/.ssh 里有证书文件是空的或坏了）：{fix}",
     "signin_title": "在 {name} 上重新登录",
     "signin_detail": "机器上私有任务需要的登录已经失效（它的登录检查不通过），所以它不接需要内网或点名它的任务；其他任务照常发过去：{fix}。检查一通过，它就会重新接这些任务。",
     "signin_fix": "在机器上重新登录",
@@ -1174,6 +1256,8 @@ def health_words(location_id: str, lang: str = "en") -> str:
         return hive_pids.words(str(location_id), lang)
     if why is None and machine_reason(location_id) == SIGNIN_EXPIRED:
         return _w(lang, "health_signin")
+    if why is None and machine_reason(location_id) == CERT_MISSING:
+        return _w(lang, "health_missing")
     return ""
 
 
@@ -1231,6 +1315,57 @@ def cert_fix(cfg: dict[str, Any], lang: str = "en") -> str:
     return _w(lang, "mint_fix", host=host, m=m, machine=machine)
 
 
+def missing_fix(cfg: dict[str, Any], lang: str = "en") -> str:
+    """What puts an SSH certificate file on a machine that has none, in words (no final stop):
+    the person's renew command on the machine (``cert_renew_hint``), else running their SSH
+    sign-in there so that it writes a file. Never this computer's renewal (``mint_due``):
+    it renews a certificate the machine reports, and this one reports none. Fixed words and
+    the person's own settings only."""
+    hint = str(cfg.get("cert_renew_hint") or "").strip()
+    return _w(lang, "missing_fix_hint", hint=hint) if hint else _w(lang, "missing_fix")
+
+
+def refusal_words(reason: str, cfg: dict[str, Any], lang: str = "en") -> str:
+    """Why a machine with a certificate *reason* took no task, with the fix (no final stop),
+    for the dispatch refusal (``skipped_words``, ``open_run``); '' for any other reason. Fixed
+    words and the person's own settings only."""
+    if reason == CERT_MISSING:
+        return _w(lang, "refuse_missing", fix=missing_fix(cfg, lang))
+    if reason == CERT_EXPIRED:
+        return _w(lang, "refuse_expired", fix=cert_fix(cfg, lang))
+    if reason == CERT_UNREADABLE:
+        hint = str(cfg.get("cert_renew_hint") or "").strip()
+        return _w(lang, "refuse_unreadable",
+                  fix=_w(lang, "on_machine_hint", hint=hint) if hint else _w(lang, "on_machine"))
+    return ""
+
+
+async def skipped_words(skipped: Any) -> tuple[tuple[str, str], ...]:
+    """Placement's ``skipped`` (name, reason) with the words and fix of an SSH machine's
+    certificate reason added to its reason (``refusal_words``), so a refused dispatch says why
+    and what fixes it; every other entry as it is. Never raises: unreadable machines leave the
+    reasons as they are."""
+    pairs = tuple(tuple(x) for x in skipped)
+    if not any(why in (CERT_MISSING, CERT_EXPIRED, CERT_UNREADABLE) for _, why in pairs):
+        return pairs
+    try:
+        rows = {str(r.get("name")): r for r in await _rows()}
+    except Exception as e:  # noqa: BLE001 — the codes alone still say why
+        logger.info("carriers.ssh: machines unreadable for the refusal (%s)", type(e).__name__)
+        return pairs
+    out = []
+    for name, why in pairs:
+        r = rows.get(name)
+        words = ""
+        if r is not None:
+            try:
+                words = refusal_words(why, config(r))
+            except ValueError:
+                words = refusal_words(why, {})
+        out.append((name, f"{why} ({words})" if words else why))
+    return tuple(out)
+
+
 def signin_fix(cfg: dict[str, Any], lang: str = "en") -> str:
     """What renews the sign-in the toolkit's check tests on the machine, in words (no final
     stop): signing in again on the machine, where the check runs; when the person set the
@@ -1283,6 +1418,8 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
         return _w(lang, "unreadable_title", name=name), _w(lang, "unreadable_detail", fix=on_machine)
     if reason == SIGNIN_EXPIRED:
         return _w(lang, "signin_title", name=name), _w(lang, "signin_detail", fix=signin_fix(cfg, lang))
+    if reason == CERT_MISSING:
+        return _w(lang, "missing_title", name=name), _w(lang, "missing_detail", fix=missing_fix(cfg, lang))
     if reason == OUT_OF_DATE:
         return _w(lang, "old_title", name=name), _w(lang, "old_detail")
     return _w(lang, "other_title", name=name), _w(lang, "other_detail", reason=reason)

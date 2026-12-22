@@ -357,8 +357,10 @@ export interface SshMachine {
    *  loop; from its Hive, its certificate files there but none usable, or its process table
    *  heading for PID exhaustion (backend core/hive_pids); from that look's sign-in check, the
    *  sign-in its private tasks need lapsed there (`signin_expired`: it still takes general tasks);
+   *  from its Hive, no SSH certificate file in ~/.ssh at all (`cert_missing`: it takes no task
+   *  that needs the private network or names it, general tasks still go there);
    *  null when nothing is wrong or it was not looked at yet */
-  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | 'signin_expired' | null;
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | 'signin_expired' | 'cert_missing' | null;
   /** the blocked reason in the backend's words, with the numbers (its PIDs, its disk) */
   blocked_detail?: string;
   /** its Hive's process table now (backend core/hive_pids.summary); null when not known */

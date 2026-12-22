@@ -334,6 +334,11 @@ def ssh_signin_hint(mp, tmp):
     return _ssh(mp, [ssh.SIGNIN_EXPIRED], login_hint="mwinit -s")
 
 
+def ssh_cert_missing(mp, tmp):
+    from core.carriers import ssh
+    return _ssh(mp, [ssh.CERT_MISSING, ssh.CERT_MISSING], waiting=1, hint="mwinit -o")
+
+
 def ssh_host_cert(mp, tmp):
     from core.carriers import ssh
     return _ssh(mp, [ssh.UNREACHABLE], host_cert_ended=True, login_hint="mwinit -s")

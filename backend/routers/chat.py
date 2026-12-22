@@ -1116,8 +1116,9 @@ def _bots_hosting() -> int:
 
 async def _ssh_machine_state() -> dict:
     """On an SSH machine's Hive only (core/hive_ssh_mode): the end of its latest SSH
-    certificate, and whether its certificate files are there but none can be used
-    (``ssh_cert_unreadable``), which the Host reads before it sends a task (design
+    certificate, whether its certificate files are there but none can be used
+    (``ssh_cert_unreadable``) and whether it has none at all (``ssh_cert_missing``), which the
+    Host reads before it sends a task (design
     2026-11-24-swarm-out-ssh-machine §5.2, 2026-12-14-persistent-ssh-machine-hive §3 E).
     Nothing elsewhere."""
     from core import hive_ssh_mode

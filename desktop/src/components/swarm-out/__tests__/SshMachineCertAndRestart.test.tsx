@@ -2,7 +2,7 @@
  * An SSH machine's certificate and its restart, as the settings list says them (design
  * docs/design/2026-12-14-persistent-ssh-machine-hive.md §3 E, F): a machine whose certificate
  * files are there but none can be read (backend ``cert_unreadable``), a machine whose
- * certificate ends within the hour (CERT_WARN_S), and a machine whose stopped Hive the Host is
+ * certificate ends within a few hours (CERT_SOON_S), and a machine whose stopped Hive the Host is
  * starting again (status ``restarting``).
  *
  * Questions: (1) is a machine with an unreadable certificate red with its own word, does opening
@@ -78,8 +78,8 @@ describe("an SSH machine's certificate and restart", () => {
     expect(row('ok-box').dataset.tone).toBe('ok');
     expect(within(row('ok-box')).queryByTestId('so-ssh-cert-soon')).toBeNull();
     const m = (x: Partial<SshMachine>) => ({ ...MACHINES[0], ...x }) as unknown as SshMachine;
-    expect(certEndsSoon(m({ cert_valid_until: now + 59 * 60 }), Date.now())).toBe(true);
-    expect(certEndsSoon(m({ cert_valid_until: now + 61 * 60 }), Date.now())).toBe(false);
+    expect(certEndsSoon(m({ cert_valid_until: now + 179 * 60 }), Date.now())).toBe(true);
+    expect(certEndsSoon(m({ cert_valid_until: now + 181 * 60 }), Date.now())).toBe(false);
     expect(certEndsSoon(m({ cert_valid_until: now - 60 }), Date.now())).toBe(false);   // ended: said as expired
   });
 

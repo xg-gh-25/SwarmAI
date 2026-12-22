@@ -70,7 +70,8 @@ def test_ssh_mode_identity_and_admission(monkeypatch, tmp_path):
                     str(home / ".ssh" / "id_ed25519.pub")], check=True)
     until = m.cert_valid_until(home)
     assert until is not None and abs(until - (time.time() + 3600)) < 180
-    assert m.cert_state(home) == {"ssh_cert_valid_until": until, "ssh_cert_unreadable": False}
+    assert m.cert_state(home) == {"ssh_cert_valid_until": until, "ssh_cert_unreadable": False,
+                              "ssh_cert_missing": False}
     state = {"ssh_cert_valid_until": 1234.0, "ssh_cert_unreadable": False}
     monkeypatch.setattr(m, "cert_state", lambda home=None: state)
     assert asyncio.run(chat._ssh_machine_state()) == state

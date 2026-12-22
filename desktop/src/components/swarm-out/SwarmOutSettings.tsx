@@ -222,18 +222,33 @@ export const hostCertEnded = (m: SshMachine, now: number) =>
 
 /** How long before this computer's certificate ends the row says so. */
 const HOST_CERT_WARN_S = 3600;
-/** How long before the machine's own SSH certificate ends the row says so (backend
- *  core/carriers/ssh CERT_WARN_S: Needs You says it too while a task runs there). */
-export const CERT_WARN_S = 3600;
+/** How long before the machine's own SSH certificate ends the row says so, with the time left,
+ *  so it is renewed before its tasks lose git (a sign-in certificate lasts some 10-20 hours;
+ *  backend core/carriers/ssh CERT_WARN_S, the last hour, is when Needs You says it too while a
+ *  task runs there). */
+export const CERT_SOON_S = 3 * 3600;
 
-/** The machine's own SSH certificate ends within CERT_WARN_S (and has not ended). */
+/** The machine's own SSH certificate ends within CERT_SOON_S (and has not ended). */
 export const certEndsSoon = (m: SshMachine, now: number) =>
   m.status === 'running' && typeof m.cert_valid_until === 'number'
-  && m.cert_valid_until * 1000 > now && m.cert_valid_until * 1000 - now < CERT_WARN_S * 1000;
+  && m.cert_valid_until * 1000 > now && m.cert_valid_until * 1000 - now < CERT_SOON_S * 1000;
 
-/** The colour of an SSH machine's blocked note: a lapsed sign-in keeps only private and named
- *  tasks away, so it is attention; every other reason keeps every task away. */
-const blockedTone = (m: SshMachine) => (m.blocked === 'signin_expired' ? TONE_VAR.attention : TONE_VAR.error);
+/** The time left until *end* (Unix seconds) in words: "2 h 5 min", or "40 min" under an hour
+ *  (at least 1 min). */
+export function timeLeft(end: number, now: number, t: (k: string, o?: Record<string, unknown>) => string): string {
+  const min = Math.max(1, Math.floor((end * 1000 - now) / 60_000));
+  if (min < 60) return t('swarmOut.ssh.leftMinutes', { m: min });
+  return min % 60 ? t('swarmOut.ssh.leftHours', { h: Math.floor(min / 60), m: min % 60 })
+    : t('swarmOut.ssh.leftHoursOnly', { h: min / 60 });
+}
+
+/** The reasons that keep only private and named tasks away (backend core/carriers/ssh
+ *  PRIVATE_ONLY): a lapsed sign-in, no SSH certificate file. General tasks still go there. */
+const PRIVATE_ONLY: ReadonlyArray<SshMachine['blocked']> = ['signin_expired', 'cert_missing'];
+
+/** The colour of an SSH machine's blocked note: a reason that keeps only private and named
+ *  tasks away is attention; every other reason keeps every task away. */
+const blockedTone = (m: SshMachine) => (PRIVATE_ONLY.includes(m.blocked) ? TONE_VAR.attention : TONE_VAR.error);
 
 /** An SSH machine's tone and state word (design 2026-11-24-swarm-out-ssh-machine §8). */
 
@@ -249,11 +264,13 @@ export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<st
   if (m.blocked === 'cert_unreadable') return { tone: 'error', word: t('swarmOut.ssh.certUnreadable') };
   // the sign-in its private tasks need lapsed there: general tasks still go to it
   if (m.blocked === 'signin_expired' && m.reachable !== false) return { tone: 'attention', word: t('swarmOut.ssh.signinExpired') };
+  // no SSH certificate file there: it can clone no internal repository, general tasks still go
+  if (m.blocked === 'cert_missing' && m.reachable !== false) return { tone: 'attention', word: t('swarmOut.ssh.certMissing') };
   // this computer cannot log in: its own certificate ended (only said while the machine does
   // not answer: a computer may hold an unrelated old certificate)
   if (hostCertEnded(m, now)) return { tone: 'error', word: t('swarmOut.ssh.hostCertExpired') };
   if (m.reachable === false) return { tone: 'error', word: t('swarmOut.fleet.unreachable') };
-  // its certificate ends within the hour: still taking tasks, to be renewed soon
+  // its certificate ends within a few hours (CERT_SOON_S): still taking tasks, to be renewed soon
   if (m.reachable && certEndsSoon(m, now)) return { tone: 'attention', word: hiveStatusLabel(m.status) };
   return { tone: m.reachable ? 'ok' : 'unknown', word: hiveStatusLabel(m.status) };
 }
@@ -338,7 +355,8 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
   // (hours after a renewal that worked) shows its renew button, never an old "started"
   const startedHere = (key: string) => renewing[key] != null && now - renewing[key] < RENEW_WATCH_MS;
   const watching = (machines ?? []).some((m) =>
-    (startedHere(m.id) && isExpired(m)) || (startedHere(loginKey(m.id)) && hostCertEnded(m, now)));
+    (startedHere(m.id) && (isExpired(m) || m.blocked === 'cert_missing'))
+    || (startedHere(loginKey(m.id)) && hostCertEnded(m, now)));
   // the command that renews this computer's login certificate, being set for a machine
   const [loginHintFor, setLoginHintFor] = useState<{ id: string; text: string } | null>(null);
   const startLoginRenew = (m: SshMachine) => {
@@ -356,6 +374,16 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
     const timer = setInterval(() => { void load(); }, unknown || watching ? 3000 : 10000);
     return () => clearInterval(timer);
   }, [changing, unknown, watching, load]);
+  // a certificate ending within a few hours shows the time left: the clock moves every minute
+  // while any running machine's certificate has not ended (so one enters that window, and turns
+  // red once it ends, without reading the list again)
+  const ending = (machines ?? []).some((m) => m.status === 'running' && typeof m.cert_valid_until === 'number'
+    && m.cert_valid_until * 1000 > now);
+  useEffect(() => {
+    if (!ending) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [ending]);
   const startRenew = (m: SshMachine) => {
     if (!m.config.ssh_host) return;
     const command = renewCommand(m.config.ssh_host, m.config.cert_renew_hint);
@@ -395,6 +423,8 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
         const st = sshTone(m, now, t);
         const isOpen = open.has(m.id) || confirm === m.id;
         const expired = isExpired(m);
+        // no certificate file at all: put one there the way an ended one is renewed
+        const missing = m.status === 'running' && m.blocked === 'cert_missing' && !expired;
         return (
           <div key={m.id} className="border-t border-[var(--color-border)]" data-testid="so-ssh-row" data-tone={st.tone}>
             <MachineHead open={isOpen} onToggle={() => toggle(m.id)} tone={st.tone} name={m.name} kind={t('swarmOut.board.ssh')}
@@ -466,16 +496,20 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
               );
             })()}
             {/* the one thing to do, without opening the row, and the way to do it from here */}
-            {/* ... and one ending within the hour: renewed the same way, before it ends */}
-            {(expired || certEndsSoon(m, now)) && (() => {
+            {/* ... one ending within a few hours, with the time left: renewed the same way,
+                before it ends; and one with no certificate file at all: put there the same way */}
+            {(expired || missing || certEndsSoon(m, now)) && (() => {
               const hint = (m.config.cert_renew_hint ?? '').trim();
               const started = startedHere(m.id);
               const end = m.cert_valid_until as number;
+              const left = !expired && !missing ? timeLeft(end, now, t) : '';
               return (
                 <div className={`${detailPad(compact)} pr-[18px] pb-3 -mt-1 text-small flex flex-col gap-2`} data-testid="so-ssh-renew-box">
-                  <div style={{ color: expired ? TONE_VAR.error : TONE_VAR.attention }} data-testid={expired ? 'so-ssh-renew' : 'so-ssh-cert-soon'}>
+                  <div style={{ color: expired ? TONE_VAR.error : TONE_VAR.attention }}
+                    data-testid={expired ? 'so-ssh-renew' : missing ? 'so-ssh-cert-missing' : 'so-ssh-cert-soon'}>
                     {expired ? (hint ? t('swarmOut.ssh.renewWith', { hint }) : t('swarmOut.ssh.renew'))
-                      : hint ? t('swarmOut.ssh.certEndsWith', { time: clock(end), hint }) : t('swarmOut.ssh.certEnds', { time: clock(end) })}
+                      : missing ? (hint ? t('swarmOut.ssh.certMissingWith', { hint }) : t('swarmOut.ssh.certMissingRenew'))
+                        : hint ? t('swarmOut.ssh.certEndsWith', { time: clock(end), left, hint }) : t('swarmOut.ssh.certEnds', { time: clock(end), left })}
                   </div>
                   {m.config.ssh_host && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <button type="button" className={started ? 'btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)]' : 'btn-sm btn-primary'}
@@ -492,7 +526,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                         onClick={() => setHintFor({ id: m.id, text: '' })}>{t('swarmOut.ssh.hintSet')}</button>
                     )}
                   </div>}
-                  {started && <div className={muted} data-testid="so-ssh-renew-started">{hint ? t('swarmOut.ssh.renewStarted') : t('swarmOut.ssh.renewStartedShell')}</div>}
+                  {started && <div className={muted} data-testid="so-ssh-renew-started">{hint ? t('swarmOut.ssh.renewStarted') : missing ? t('swarmOut.ssh.renewStartedMissing') : t('swarmOut.ssh.renewStartedShell')}</div>}
                   {hintFor?.id === m.id && (
                     <div className="flex flex-wrap items-center gap-2 max-w-[520px]" data-testid="so-ssh-hint-form">
                       <input className={`${input} flex-1 min-w-[180px] font-mono`} value={hintFor.text} maxLength={120} autoFocus
@@ -514,14 +548,15 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                     data-testid="so-ssh-error">{m.error_message}</div>
                 )}
                 {m.status === 'running' && m.blocked && m.blocked !== 'pid_exhaustion' && (
-                  // a lapsed sign-in still lets general tasks in: attention, not error
+                  // a lapsed sign-in or no certificate file still lets general tasks in: attention, not error
                   <div className="px-2.5 py-2 rounded-md break-words" style={{ color: blockedTone(m), background: `color-mix(in srgb, ${blockedTone(m)} 7%, transparent)` }}
                     data-testid="so-ssh-blocked">
                     {m.blocked === 'disk_full'
                       ? t('swarmOut.ssh.diskFullDetail', { free: m.free_gb ?? 0 })
                       : m.blocked === 'cert_unreadable' ? t('swarmOut.ssh.certUnreadableDetail')
                         : m.blocked === 'signin_expired' ? t('swarmOut.ssh.signinExpiredDetail')
-                          : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
+                          : m.blocked === 'cert_missing' ? t('swarmOut.ssh.certMissingDetail')
+                            : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
                   </div>
                 )}
                 {m.status === 'running' && m.reachable === false && m.tunnel_error && (

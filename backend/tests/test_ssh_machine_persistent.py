@@ -287,7 +287,8 @@ def test_an_empty_certificate_blocks_the_machine_and_a_timeout_does_not(tmp_path
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     monkeypatch.setattr(m, "_cache", {})
-    assert m.cert_state(home) == {"ssh_cert_valid_until": None, "ssh_cert_unreadable": False}, "no certificate"
+    assert m.cert_state(home) == {"ssh_cert_valid_until": None, "ssh_cert_unreadable": False,
+                                  "ssh_cert_missing": True}, "no certificate"
     (home / ".ssh" / "id_ecdsa-cert.pub").write_bytes(b"")          # what mwinit wrote on the full disk
     assert m.cert_state(home)["ssh_cert_unreadable"] is True
     (home / ".ssh" / "id_ecdsa-cert.pub").write_text("not a certificate\n")
@@ -360,7 +361,8 @@ def test_a_validity_form_not_read_here_is_not_damage(tmp_path, monkeypatch):
     def keygen(*a, **k):
         return subprocess.CompletedProcess(a, 0, stdout="        Valid: during the new moon\n", stderr="")
     monkeypatch.setattr(m.subprocess, "run", keygen)
-    assert m.cert_state(tmp_path) == {"ssh_cert_valid_until": None, "ssh_cert_unreadable": False}
+    assert m.cert_state(tmp_path) == {"ssh_cert_valid_until": None, "ssh_cert_unreadable": False,
+                                      "ssh_cert_missing": False}, "a file is there"
 
 
 def test_open_run_refuses_a_machine_whose_certificate_cannot_be_read(machines, monkeypatch, carrier):

@@ -63,11 +63,12 @@ DISK_FULL = "disk_full"             # an SSH machine's disk is nearly full (core
 CRASH_LOOP = "crash_loop"           # an SSH machine's Hive restarts in a loop
 CERT_UNREADABLE = "cert_unreadable"  # an SSH machine's certificate files are there, none usable
 SIGNIN_EXPIRED = "signin_expired"    # an SSH machine's sign-in for private work lapsed (a private Bot only)
+CERT_MISSING = "cert_missing"        # an SSH machine has no SSH certificate file (a private Bot only)
 
 #: what a check could not decide now: it says nothing about whether the place can meet
 #: the Bot's needs (core/bots/hosting leaves a Bot hosted there alone on these)
 TRANSIENT = frozenset({NO_ANSWER, CERT_EXPIRED, OUT_OF_DATE, STOPPED, DISK_FULL, CRASH_LOOP, CERT_UNREADABLE,
-                       SIGNIN_EXPIRED})
+                       SIGNIN_EXPIRED, CERT_MISSING})
 
 #: what one carrier's offers may take (as Swarm Out's ``OFFERS_TIMEOUT_S``)
 OFFERS_TIMEOUT_S = 15.0
@@ -183,6 +184,8 @@ def words(code: str, place: str) -> str:
         return f"{label}'s SSH certificate cannot be read (renew it on the machine)"
     if code == SIGNIN_EXPIRED:
         return f"the sign-in private work needs has lapsed on {label} (sign in again there)"
+    if code == CERT_MISSING:
+        return f"{label} has no SSH certificate file in ~/.ssh (put one there with your SSH sign-in on the machine)"
     if code == DISK_FULL:
         return f"{label}'s disk is nearly full (update it to clear the Hive's build cache, or free space there)"
     if code == CRASH_LOOP:
@@ -234,7 +237,7 @@ def _obstacles(offer: Offer, hosting: dict[str, Optional[int]]) -> list[str]:
         return [NOT_RESIDENT]
     if offer.tier == TIER_COLD:
         return [STOPPED]
-    if offer.blocked in (CERT_EXPIRED, DISK_FULL, CRASH_LOOP, CERT_UNREADABLE, SIGNIN_EXPIRED):
+    if offer.blocked in (CERT_EXPIRED, DISK_FULL, CRASH_LOOP, CERT_UNREADABLE, SIGNIN_EXPIRED, CERT_MISSING):
         return [str(offer.blocked)]
     version = hosting.get(offer.location_id)
     if offer.blocked == "unreachable" or version is None:

@@ -301,20 +301,21 @@ def _running_hives() -> list[str] | None:
     """Names of the person's Hives that can take a run now, from the list ``swarm_out
     hives`` reads (the local daemon's /api/swarm-out/hives): a running Hive that is not
     blocked (``blocked``: an SSH machine that does not answer, or whose disk, Hive or
-    certificate keeps it from a task, core/carriers/ssh.machine_reason; a lapsed sign-in for
-    private work, ``signin_expired``, is not counted: the machine still takes a general run, and
-    placement sends a private one elsewhere) and not at its capacity
+    certificate keeps it from a task, core/carriers/ssh.machine_reason; a reason that keeps only
+    private and named work away, a lapsed sign-in (``signin_expired``) or no SSH certificate file
+    (``cert_missing``), core/carriers/ssh.PRIVATE_ONLY, is not counted: the machine still takes a
+    general run, and placement sends a private one elsewhere) and not at its capacity
     (``load_runs`` >= ``capacity``: placement passes it over, core/carriers/capacity), or
     Elastic Workers on standby (carrier ``agentcore``, status ``ready``: placement takes it
     first); None when the list cannot be read."""
-    from core.carriers.ssh import SIGNIN_EXPIRED
+    from core.carriers.ssh import PRIVATE_ONLY
     from core.run_protocol import child_cli
     out = child_cli._http("GET", "/hives", timeout=HIVE_LIST_TIMEOUT_S)
     rows = out.get("hives") if isinstance(out, dict) else None
     if not isinstance(rows, list):
         return None
     return [str(r["name"]) for r in rows
-            if isinstance(r, dict) and r.get("name") and r.get("blocked") in (None, "", SIGNIN_EXPIRED)
+            if isinstance(r, dict) and r.get("name") and (not r.get("blocked") or r.get("blocked") in PRIVATE_ONLY)
             and not _full(r)
             and (r.get("status") == "running"
                  or (r.get("carrier") == "agentcore" and r.get("status") == "ready"))]

@@ -26,6 +26,10 @@ function placeOf(h: SwarmOutFleetHive, t: (k: string, o?: Record<string, unknown
   if (h.carrier === 'ssh' && h.status === 'running' && h.blocked === 'signin_expired') {
     return { tone: 'attention', tip: t('swarmOut.ssh.signinExpired') };
   }
+  // no SSH certificate file there: no internal work, general tasks still go to it
+  if (h.carrier === 'ssh' && h.status === 'running' && h.blocked === 'cert_missing') {
+    return { tone: 'attention', tip: t('swarmOut.ssh.certMissing') };
+  }
   if (h.carrier === 'ssh' && h.status === 'running' && h.blocked) {
     return { tone: 'error', tip: t(h.blocked === 'disk_full' ? 'swarmOut.ssh.diskFull'
       : h.blocked === 'cert_unreadable' ? 'swarmOut.ssh.certUnreadable' : 'swarmOut.ssh.crashLoop') };

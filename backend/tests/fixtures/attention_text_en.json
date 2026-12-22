@@ -493,6 +493,22 @@
    "title": "box1's SSH certificate cannot be read"
   }
  ],
+ "ssh_cert_missing": [
+  {
+   "detail": "Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.",
+   "id": "ssh_machine:m0",
+   "message": "Open Swarm Out → Settings: put an SSH certificate file on box0.\n\nWhat to do: Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.\n\nReferences: SSH machine box0",
+   "summary": "SSH machine box0",
+   "title": "Put an SSH certificate file on box0"
+  },
+  {
+   "detail": "Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.",
+   "id": "ssh_machine:m1",
+   "message": "Open Swarm Out → Settings: put an SSH certificate file on box1.\n\nWhat to do: Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.\n\nReferences: SSH machine box1",
+   "summary": "SSH machine box1",
+   "title": "Put an SSH certificate file on box1"
+  }
+ ],
  "ssh_cert_soon": [
   {
    "detail": "Its SSH certificate on the machine ends in 10 minutes, and 1 task there would lose git and sign-in access: renew it on the machine.",
