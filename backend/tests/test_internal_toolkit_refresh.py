@@ -7,6 +7,7 @@
 4. A Brain that is not internal is left alone.
 5. On a Hive, or with no toolkit, nothing runs.
 6. A provisioning failure never stops the session and is not retried for the same toolkit.
+7. Every process start runs it first, the early spawn included.
 
 A temp toolkit (the test's own data dir) and a temp workspace, made-up names only.
 """
@@ -110,20 +111,32 @@ def test_a_provisioning_failure_never_stops_the_session_and_is_not_retried(world
     assert len(projected) == 1
 
 
-def test_a_spawn_refreshes_before_the_process_starts(world, monkeypatch):
-    """SessionUnit._spawn runs the refresh before it starts the CLI process."""
+@pytest.mark.parametrize("entry", ["spawn", "early_spawn"])
+def test_every_process_start_refreshes_before_the_process_starts(world, monkeypatch, entry):
+    """A session's process starts through SessionUnit._spawn_client, from _spawn and from the
+    early spawn alike; the refresh runs in it, before the spawn budget check and the CLI."""
     from core import session_unit as su
     order = []
+
+    class Stop(Exception):
+        pass
 
     async def fake_ensure(workspace):
         order.append("refresh")
         return False
 
-    async def fake_spawn_client(self, options, config):
-        order.append("spawn")
-        return None
+    async def fake_budget(self):
+        order.append("budget")
+        raise Stop()
+
+    async def no_preflight(self):
+        return False
     monkeypatch.setattr(itr, "ensure_current", fake_ensure)
-    monkeypatch.setattr(su.SessionUnit, "_spawn_client", fake_spawn_client)
+    monkeypatch.setattr(su.SessionUnit, "_check_spawn_budget", fake_budget)
+    monkeypatch.setattr(su.SessionUnit, "_credential_preflight", no_preflight)
     unit = su.SessionUnit.__new__(su.SessionUnit)
-    asyncio.run(su.SessionUnit._spawn(unit, options=None))
-    assert order == ["refresh", "spawn"]
+    run = (su.SessionUnit._spawn(unit, options=None) if entry == "spawn"
+           else su.SessionUnit._early_spawn_job(unit, None, None))
+    with pytest.raises(Stop):
+        asyncio.run(run)
+    assert order == ["refresh", "budget"]
