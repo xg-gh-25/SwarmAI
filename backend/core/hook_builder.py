@@ -354,6 +354,33 @@ async def build_hooks(
             "unattended_bash_gate", matcher="Bash",
         )
 
+    # ── PreToolUse: restatement gate (every tool) ──
+    # AGENT.md § Assumptions / Plan: the first tool call of a turn the person typed,
+    # with no text written before it in that turn, is refused once with the reason
+    # (say how you understand the request first); the second call always goes through
+    # (core/restatement_gate). Facts come from the stream reader's ledger, the
+    # person's turns from input_origin; a sub-agent's call, a session nobody watches
+    # and a run's session are passed. Registered FIRST in the Bash and
+    # AskUserQuestion groups, so its refusal ends those chains before
+    # dangerous_command_gate / ask_question_gate put a card in front of the person for
+    # a call that is not run (matcher groups run in parallel, measured); the
+    # no-matcher instance decides every other tool. Bounded by itself, fails open.
+    if session_context is not None and not agent_config.get("unattended"):
+        from core.restatement_gate import create_restatement_gate
+        registry.register(
+            "PreToolUse", create_restatement_gate(session_context),
+            "restatement_gate_bash", matcher="Bash",
+        )
+        registry.register(
+            "PreToolUse", create_restatement_gate(session_context),
+            "restatement_gate_ask", matcher="AskUserQuestion",
+        )
+        registry.register(
+            "PreToolUse",
+            create_restatement_gate(session_context, skip_tools=("Bash", "AskUserQuestion")),
+            "restatement_gate",
+        )
+
     # ── PreToolUse: background-command guard (Bash-scoped) ──
     # Default-deny backgrounding (run_in_background / trailing &/nohup/setsid)
     # except a narrow long-lived-service allowlist. Closes the background
@@ -536,11 +563,10 @@ async def build_hooks(
         session_context=hook_session_context,
         ask_question_mgr=ask_question_manager,
     )
-    # no_timeout=True: blocks up to 4h in wait_for_answer. It currently solo-occupies
-    # the AskUserQuestion matcher slot so it's bare-registered (no chain, no 5s) — but
-    # that exemption is ACCIDENTAL (a 2nd AskUserQuestion hook would silently chain it
-    # and re-introduce the 5s guillotine). Declaring no_timeout makes the exemption
-    # EXPLICIT and future-proof (run_6e780e00).
+    # no_timeout=True: blocks up to 4h in wait_for_answer. It shares the
+    # AskUserQuestion matcher slot with restatement_gate_ask (registered first, so its
+    # refusal ends the chain before a question card is posted); no_timeout keeps the
+    # chain from cutting the answer wait at 5s (run_6e780e00).
     registry.register("PreToolUse", ask_gate, "ask_question_gate", matcher="AskUserQuestion", no_timeout=True)
     logger.info(f"AskUserQuestion gate attached for session_key: {session_key}")
 
@@ -556,9 +582,11 @@ async def build_hooks(
     # HookMatcher.timeout AND _build_chain awaits every member without the 5s guard.
     # governance_file_gate is a FAST gate — it must not share that group's 4h wait.
     # Fix: governance_file_gate is registered with its own matcher (below), which
-    # is behavior-preserving (it early-returns approve for every other tool),
-    # so external_approval_gate is the SOLO occupant of the None group (solo → no chain
-    # → its no_timeout only affects itself).
+    # is behavior-preserving (it early-returns approve for every other tool). The None
+    # group's other members are restatement_gate (registered first, so its refusal
+    # ends the chain before an approval card is posted) and, in a read-only unattended
+    # session, the tool scope gate: both bound themselves well inside the chain's 5s
+    # per-hook cut, which still applies to them; only this gate is awaited unbounded.
     # A session nobody watches (core/unattended) refuses what it would ask: a card there
     # would wait hours for nobody.
     external_gate = create_external_approval_gate(

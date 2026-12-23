@@ -173,7 +173,10 @@ async def write_user_message(
         unit._gate_mark = None
         if gate is not None and gate[0] is reader:
             notif_mark = gate[1]
-    claim = reader.claim(msg_uuid, kind, notif_mark=notif_mark)
+    # a person's message carries its id to the reader (core/restatement_gate); only a
+    # send is one: a continuation or compact in the person's turn is not their words
+    person_key = getattr(unit, "_turn_person_key", None) if kind == "human" else None
+    claim = reader.claim(msg_uuid, kind, notif_mark=notif_mark, person_key=person_key)
     message = {
         "type": "user",
         "message": {"role": "user", "content": content},

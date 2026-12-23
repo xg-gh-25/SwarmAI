@@ -399,6 +399,26 @@ def user_message_events(session_id: str, limit: int = 200) -> tuple[str, ...]:
     return tuple(str(row[0]) for row in rows)
 
 
+def person_message_ids(session_id: str, message_ids: Sequence[str]) -> frozenset[str]:
+    """Which of *message_ids* (persisted user rows) the person wrote: the rows whose send
+    recorded a ``user_message`` event under that row id (``record_user_input_parts``,
+    ``ref``). Empty when none did or the ledger cannot be read."""
+    ids = [str(m) for m in message_ids if m]
+    if not session_id or not ids or not _db_path().exists():
+        return frozenset()
+    try:
+        uri = f"file:{_db_path().resolve()}?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT ref FROM session_inputs WHERE session_id = ? "
+                f"AND kind = 'user_message' AND ref IN ({','.join('?' * len(ids))})",
+                (session_id, *ids),
+            ).fetchall()
+    except sqlite3.Error:
+        return frozenset()
+    return frozenset(str(r[0]) for r in rows)
+
+
 def latest_user_event_id(session_id: str) -> str | None:
     """Return the newest authenticated ``user_message`` event for one session."""
     if not session_id or not _db_path().exists():

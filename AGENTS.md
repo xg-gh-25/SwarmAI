@@ -372,7 +372,14 @@ implementations in `security_hooks.py`). By category:
    `pipeline-expert` sub-agent type (Read/Grep/Glob/Bash only, effort medium, `maxTurns`
    the one counter of its loop). `expert_type_gate` (Agent|Task, app sessions, main
    thread) denies an `EXPERT-ID:` spawn of any other type; it fails open.
-6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image).
+6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image);
+   `restatement_gate` (`core/restatement_gate.py`; every tool, registered first in the Bash
+   and AskUserQuestion groups so its refusal comes before an approval or question card): the
+   first tool call of a turn the person typed (`input_origin == "person"`), with no non-empty
+   text before it, is refused once per person message (AGENT.md § Assumptions / Plan). Facts
+   come from `CliStreamReader`'s in-order frames (the transcript does not hold the assistant
+   message yet when PreToolUse fires); sub-agent calls (`agent_id`), unattended sessions and
+   a run's sessions (Project Agent pin, Hive work order) are not checked.
    This repo's own wording and frontend-style rules are not product hooks: run
    `python scripts/lint_terms.py --staged` before committing here (CI runs it on each push's
    added lines).

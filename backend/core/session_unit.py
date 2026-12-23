@@ -877,6 +877,11 @@ class SessionUnit:
         # use the current session_id — even when the subprocess is reused
         # across multiple run_conversation() calls.
         self._hook_session_context: Optional[dict] = None
+        # The id of the person's message the router is sending now (input_origin
+        # "person"), None for any other send: the human claim carries it to the
+        # stream reader (core/restatement_gate). Set and cleared by the router
+        # around send(), so a retry inside the send keeps it.
+        self._turn_person_key: Optional[str] = None
 
         # ── Per-session system-prompt cache (run_1dc710db) ──────────────
         # The system prompt built at this unit's FIRST spawn, reused on later turns
@@ -1306,6 +1311,7 @@ class SessionUnit:
             self._stream_reader = None
             return
         from .cli_stream_reader import CliStreamReader
+        from .restatement_gate import ledger_for
         self._stream_reader = CliStreamReader(
             client, self.session_id,
             on_injected=self._on_reader_injected,
@@ -1315,6 +1321,9 @@ class SessionUnit:
             on_bg_frame=self._on_reader_bg_frame,
             on_steer_echo=lambda uuid, outcome: self._steer_event("echo", uuid, outcome, True),
             on_steer_end=lambda uuid, outcome, seen: self._steer_event("end", uuid, outcome, seen),
+            # the hook context outlives this client: a respawn's reader feeds the same
+            # ledger the session's restatement_gate reads
+            ledger=ledger_for(getattr(self, "_hook_session_context", None)),
         )
         self._stream_reader.start()
 

@@ -132,6 +132,23 @@ async def _resolve_task_env(ctx: dict, session_id: str, work_id: Optional[str]) 
     ctx[TASK_ENV_KEY] = env
 
 
+async def _first_person_row(session_id: str, rows: list) -> Optional[str]:
+    """The id of the first of *rows* (queued user rows, in delivery order) the person
+    wrote, from the provenance their send recorded (``session_inputs``); None when none
+    did or it cannot be read. A queued row keeps its id (``mark_pending_by_id``)."""
+    ids = [getattr(r, "id", None) for r in rows]
+    if not any(ids):
+        return None
+    from . import executors
+    from .session_inputs import person_message_ids
+    try:
+        mine = await executors.run_in("io", person_message_ids, session_id, [i for i in ids if i])
+    except Exception as exc:  # noqa: BLE001 — the turn goes on unchecked, as before
+        logger.warning("session_router: provenance of queued rows unread (%s)", type(exc).__name__)
+        return None
+    return next((i for i in ids if i in mine), None)
+
+
 def _clean_blocks_for_persist(blocks: list, *, assistant: bool = True) -> list:
     """Return a NEW blocks list with raw tool-call leaks stripped from every text
     block — the single write-side clean (run_2bdec5c0, re-homed run_719886ee).
@@ -3561,6 +3578,8 @@ class SessionRouter:
             )
             return
 
+        # a queued row of the person's makes this their turn (core/restatement_gate)
+        person_key = await _first_person_row(session_id, claimed)
         try:
             # Deliver the coalesced turn. The rows already exist in the DB
             # (sent=0, claimed); run_conversation re-persisting a user row is
@@ -3573,6 +3592,7 @@ class SessionRouter:
                 session_id=session_id,
                 terminal_context=terminal,
                 _drained_pending=True,
+                _drained_person_key=person_key,
             )
             # CRITICAL (Gate-2 F1): run_conversation reports many failures as
             # YIELDED error events (SESSION_BUSY on a drain-vs-user race,
@@ -4156,8 +4176,13 @@ class SessionRouter:
         row_metadata: Optional[dict] = None,
         work_id: Optional[str] = None,
         steer: bool = True,
+        _drained_person_key: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """Entry point for chat requests: one turn, published to the session hub.
+
+        ``_drained_person_key`` (internal, the drain worker): the id of a queued row
+        the person wrote, when the drained set has one (``_first_person_row``); the
+        turn's claim carries it (core/restatement_gate), nothing else changes.
 
         ``steer``: a send that finds a turn of the session running may go into that
         turn (design chat-steer D1/D2). False: it is always queued behind the turn
@@ -4209,6 +4234,7 @@ class SessionRouter:
             input_origin=input_origin, writer=writer,
             opener=opener, project_agent=project_agent,
             row_metadata=row_metadata, work_id=work_id, steer=steer,
+            _drained_person_key=_drained_person_key,
         )
         async with aclosing(self._published_turn(
             agen, session_id=session_id,
@@ -4306,10 +4332,13 @@ class SessionRouter:
     async def _try_steer(self, unit: Any, session_id: str, row_id: Optional[str],
                          client_id: Optional[str], content: Any,
                          editor_context: Optional[dict],
-                         terminal_context: Optional[dict]) -> bool:
+                         terminal_context: Optional[dict],
+                         person: bool = False) -> bool:
         """Write the message into the running turn (design chat-steer D2). True: it
         is on the CLI's stdin as a ``priority: next`` message and its row is a steer
-        in flight; False: nothing written, the caller queues it as before."""
+        in flight; False: nothing written, the caller queues it as before.
+        *person*: the person typed it (``input_origin == "person"``); its row id then
+        goes on the claim as its ``person_key`` (core/restatement_gate)."""
         from . import session_pending
         if not (row_id and client_id and content):
             return False
@@ -4347,7 +4376,8 @@ class SessionRouter:
                 b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"))[:200]
             unit._steer_rows[msg_uuid] = (row_id, client_id, preview)
             unit._steer_hook = self._on_steer_event
-            reader.claim(msg_uuid, "steer", client_id=client_id)
+            reader.claim(msg_uuid, "steer", client_id=client_id,
+                         person_key=row_id if person else None)
             # the SDK user-message shape write_user_message sends, plus priority
             message = {"type": "user", "message": dict(role="user", content=query),
                        "parent_tool_use_id": None, "uuid": msg_uuid, "priority": "next"}
@@ -4486,6 +4516,7 @@ class SessionRouter:
         row_metadata: Optional[dict] = None,
         work_id: Optional[str] = None,
         steer: bool = True,
+        _drained_person_key: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """One chat turn (called through ``run_conversation``).
 
@@ -4694,7 +4725,8 @@ class SessionRouter:
                         if steer and await self._try_steer(
                                 unit, session_id, persisted_msg_id, client_id,
                                 content if content else user_message,
-                                editor_context, terminal_context):
+                                editor_context, terminal_context,
+                                person=input_origin == "person"):
                             receipt["steer"] = True
                             yield receipt
                             return
@@ -5218,6 +5250,7 @@ class SessionRouter:
         # ride a turn whose reply goes to another sender.
         # Steady-state (nothing claimed) returns [] fast → zero added cost.
         _coalesced_pending_seqs: list[int] = []
+        _coalesced_person_key: Optional[str] = None
         try:
             if not _drained_pending and turn_sender_key in (None, ("owner",)):
                 _claimed_pending = await self._claim_cold_spawn_pending(unit, session_id)
@@ -5247,6 +5280,7 @@ class SessionRouter:
                             query_content, session_id,
                         )
                     _coalesced_pending_seqs = [c.pending_seq for c in _claimed_pending]
+                    _coalesced_person_key = await _first_person_row(session_id, _claimed_pending)
                     logger.info(
                         "session_router.cold_spawn_coalesce session_id=%s "
                         "count=%d seqs=%s — merged pending into cold-spawn turn",
@@ -5269,6 +5303,12 @@ class SessionRouter:
         _coalesce_saw_terminal = False
         # the key this turn's recall deferred its usage records under (_unified_recall_body)
         _usage_sid = getattr(unit, "_app_session_id", None) or unit.session_id
+        # whose words this send writes: the person's message id goes on its claim
+        # (core/restatement_gate): the arriving message's, else a queued row of theirs
+        # this turn delivers (drained, or coalesced into it); any other origin, none
+        _person_key = ((persisted_msg_id or client_id) if input_origin == "person"
+                       else _drained_person_key or _coalesced_person_key)
+        unit._turn_person_key = _person_key
         try:
             async for event in unit.send(
                 query_content=query_content,
@@ -5563,6 +5603,8 @@ class SessionRouter:
                 return
             raise  # Re-raise non-SessionBusyError exceptions
         finally:
+            if getattr(unit, "_turn_person_key", None) == _person_key:
+                unit._turn_person_key = None
             # The recall usage records, after the send and off the pre-send interval
             # (design 2026-11-30-every-turn-weight §2.3 ③): submitted, never awaited.
             _flush_recall_usage(_usage_sid)

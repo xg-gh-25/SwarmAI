@@ -237,8 +237,9 @@ class _SteerReader:
         self.error = None
         self._claims: dict = {}
 
-    def claim(self, uuid: str, kind: str, client_id: str | None = None):
-        c = SimpleNamespace(kind=kind, client_id=client_id)
+    def claim(self, uuid: str, kind: str, client_id: str | None = None,
+              person_key: str | None = None):
+        c = SimpleNamespace(kind=kind, client_id=client_id, person_key=person_key)
         self._claims[uuid] = c
         return c
 
@@ -768,8 +769,11 @@ async def _generate() -> dict:
                 patch("core.turn_writer.datetime", stamp), \
                 patch("core.turn_stop.datetime", SimpleNamespace(now=lambda tz=None: clock.now())), \
                 patch("core.background_agents._now_ms", lambda: int(clock.t.timestamp() * 1000)), \
-                patch("core.session_events.time.time_ns",       # activity_seq (chat-turn-liveness S1)
-                      lambda: int(clock.t.timestamp() * 1_000_000_000)), \
+                patch("core.session_events.time", SimpleNamespace(  # activity_seq, last_event_at
+                      time_ns=lambda: int(clock.t.timestamp() * 1_000_000_000),
+                      time=lambda: clock.t.timestamp())), \
+                patch("core.turn_outcome.datetime",              # a turn outcome's "at"
+                      SimpleNamespace(now=lambda tz=None: clock.now())), \
                 patch("core.session_state.publish", lambda *_a, **_k: None), \
                 patch.object(SessionRouter, "enqueue_drain", lambda *_a, **_k: None):
             # (enqueue_drain: the generator drives every drain itself, in order

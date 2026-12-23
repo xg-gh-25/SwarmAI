@@ -59,6 +59,8 @@ silent tool calls). It is the cheapest moment to catch a
 misread (it is the reply's first paragraph, plain text with no label; a thought is not a
 substitute — the user reads the reply, not my thinking). Before multi-file or multi-step work, also state 1-3 assumptions
 or the step list — "correct me now or I proceed." Don't block on facts you can verify yourself.
+Checked by `restatement_gate`: in a turn the person typed, a first tool call with no text before
+it is refused once; say the sentence, then call again.
 
 ### Planning with ToDos (`s_radar-todo`)
 When a conversation surfaces action items, blockers, or follow-up work that won't be done in

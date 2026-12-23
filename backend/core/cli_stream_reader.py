@@ -61,6 +61,13 @@ end frame, or until it has gone longer than its cap without a sign of life
 (``BG_AGENT_SILENCE_CAP_S`` / ``BG_SILENT_TASK_CAP_S``; logged once), so a lost end
 frame can no longer exempt its session from reclaim forever.
 
+Restatement ledger (``ledger``, core/restatement_gate): where the CLI consumes a user
+message (a claimant's turn opening, an echo, a transfer, a steer read) the ledger starts a
+segment under that claim's ``person_key``, and a turn's end (its result, or an idle that
+abandons it) ends it; every main-agent assistant frame is given to it in stream order, so
+the PreToolUse hook can tell whether text came before a turn's first tool call.
+Bookkeeping only: it never changes routing.
+
 Failure:
 
 - The stream ENDS (EOF): the open turn and every waiting claim end as an ended stream
@@ -85,7 +92,7 @@ from core.awake_clock import awake_time  # liveness durations exclude sleep
 from collections import OrderedDict
 from typing import Any, Callable, Optional
 
-from claude_agent_sdk import ResultMessage, SystemMessage, UserMessage
+from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, UserMessage
 
 from core.background_agents import normalize_status  # the one terminal-status list
 
@@ -186,6 +193,9 @@ class TurnStream:
         self.kind = kind
         self.uuid = uuid
         self.client_id: Optional[str] = None  # a steer claim's message (D3/D4)
+        # the id of the person's message this claim writes, None for any other
+        # message (core/restatement_gate: only a person's turn is checked)
+        self.person_key: Optional[str] = None
         self._steer_reported = False  # on_steer_end fired
         self._steer_outcome: Optional[str] = None  # folded / opened / reader_closed
         self.origin: Optional[dict] = None
@@ -248,8 +258,12 @@ class CliStreamReader:
         on_bg_frame: Optional[Callable[[str, Any], None]] = None,
         on_steer_echo: Optional[Callable[[str, str], None]] = None,
         on_steer_end: Optional[Callable[[str, str, bool], None]] = None,
+        ledger: Any = None,
     ) -> None:
         self._client = client
+        # core/restatement_gate.TurnTextLedger: told where each consumed user message
+        # starts a segment and given every main-agent assistant frame, in stream order
+        self._ledger = ledger
         self._on_steer_echo = on_steer_echo
         self._on_steer_end = on_steer_end
         self._on_task = on_task
@@ -377,8 +391,12 @@ class CliStreamReader:
 
     def claim(self, uuid: str, kind: str = "human",
               notif_mark: Optional[int] = None,
-              client_id: Optional[str] = None) -> TurnStream:
+              client_id: Optional[str] = None,
+              person_key: Optional[str] = None) -> TurnStream:
         """Register the next turn's owner. Call BEFORE writing the query.
+
+        *person_key*: the id of the person's message being written (None for any
+        other message), handed to the ledger where the CLI consumes it.
 
         *notif_mark*: the finished-task count the caller saw when it decided the CLI
         was quiescent (its gate). A notification after that point means the next
@@ -388,6 +406,7 @@ class CliStreamReader:
             raise self.error
         ts = TurnStream(kind, uuid)
         ts.client_id = client_id
+        ts.person_key = person_key
         ts._notif_mark = self._notif_count if notif_mark is None else notif_mark
         self._claims[uuid] = ts
         if kind == "steer":
@@ -507,7 +526,18 @@ class CliStreamReader:
                 logger.warning("cli_stream_reader.injected_turn_unhandled session_id=%s", self._session_id)
         self._idle = False
         self._open.opened_at = awake_time()
+        self._segment(self._open)
         self._open._put(msg)
+
+    def _segment(self, ts: Optional[TurnStream]) -> None:
+        """The CLI consumed *ts*'s message (or opened a turn of its own), or with None
+        a turn ended: the ledger starts a segment there."""
+        if self._ledger is None:
+            return
+        try:
+            self._ledger.start(ts.person_key if ts is not None else None)
+        except Exception:  # noqa: BLE001 — a guard's bookkeeping never stops reading
+            logger.exception("cli_stream_reader.ledger_failed session_id=%s", self._session_id)
 
     def _steer_read(self, ts: TurnStream, into: TurnStream, outcome: str) -> None:
         """Put the steer's marker at its echo into *into* and report the echo."""
@@ -545,6 +575,7 @@ class CliStreamReader:
         if claim is None:
             return
         claim.echo_seen = True
+        self._segment(claim)
         if cur is None:
             # an echo outside any turn (should not happen): the claimant owns what follows
             claim.opened_at = awake_time()
@@ -575,6 +606,21 @@ class CliStreamReader:
                        self._session_id, uuid, cur.kind)
 
     def _route(self, msg: Any) -> None:
+        try:
+            self._dispatch(msg)
+        finally:
+            # after the dispatch (and also when it raised): a frame that opens a turn
+            # is recorded in that turn's segment (the ledger, core/restatement_gate),
+            # never in the one before
+            if (self._ledger is not None and isinstance(msg, AssistantMessage)
+                    and not getattr(msg, "parent_tool_use_id", None)):
+                try:
+                    self._ledger.observe(msg)
+                except Exception:  # noqa: BLE001 — a guard's bookkeeping never stops reading
+                    logger.exception("cli_stream_reader.ledger_failed session_id=%s",
+                                     self._session_id)
+
+    def _dispatch(self, msg: Any) -> None:
         parent = getattr(msg, "parent_tool_use_id", None)
         if parent and self._bg_tool:
             # its sub-agent is working. shortcut: a foreground Agent nested inside a
@@ -610,6 +656,7 @@ class CliStreamReader:
                             self._merged._end(TurnAbandoned("the CLI went idle before the turn's result"))
                         self._open = None
                         self._merged = None
+                        self._segment(None)
                     self._mark_idle()
                 else:
                     self._idle = False
@@ -730,6 +777,7 @@ class CliStreamReader:
             ts._end()
         self._open = None
         self._merged = None
+        self._segment(None)  # what follows is no longer that message's turn
         if not self._state_seen:
             self._mark_idle()
 

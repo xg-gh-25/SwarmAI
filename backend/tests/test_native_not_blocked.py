@@ -38,6 +38,10 @@ GATE_CLASS = {
     "background_command_guard": SESSION, "image_read_dedup_guard": SESSION,
     # a recursive scan of the whole disk or a home folder: minutes, and macOS privacy prompts
     "disk_scan_guard": SESSION,
+    # the person's view of their own turn: the first call of a turn they typed, with no
+    # sentence before it, is refused once (AGENT.md § Assumptions / Plan); the second passes
+    "restatement_gate": SESSION, "restatement_gate_bash": SESSION,
+    "restatement_gate_ask": SESSION,
     "run_owner_gate": RUN, "run_owner_gate_approved": RUN, "run_amend_gate": RUN,
     "active_run_commit_gate": RUN, "audit_marker_write_gate": RUN,
     "expert_type_gate": RUN, "worktree_write_gate": RUN,
