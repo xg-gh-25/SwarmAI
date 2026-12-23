@@ -76,13 +76,16 @@ def _toplevel(path: str) -> Optional[str]:
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="SwarmAI-Agent ship", description="Tell SHIP an owner's word.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("now", "hold", "release", "status", "delivered"):
+    for name in ("now", "hold", "release", "status", "delivered", "close"):
         sp = sub.add_parser(name)
         sp.add_argument("--repo", default=None, help="a checkout of the repository (default: here)")
-        if name in ("hold", "release"):
+        if name in ("hold", "release", "close"):
             sp.add_argument("--landing", required=True, help="the landing id (ship status lists them)")
         if name == "hold":
             sp.add_argument("--why", required=True, help="the question the person is asked")
+        if name == "close":
+            sp.add_argument("--as", dest="commits", required=True, action="append",
+                            help="an origin commit its change reached origin as (repeat)")
         if name == "delivered":
             sp.add_argument("--landing", required=True, action="append",
                             help="a landing the review carries (repeat for each)")
@@ -150,8 +153,10 @@ def main(argv: "list[str]") -> int:
         if args.undo:
             body["undo"] = True
         return _call("POST", "/api/ship/delivered", body, None, TIMEOUT_S)
-    if args.cmd in ("hold", "release"):
+    if args.cmd in ("hold", "release", "close"):
         body["landing"] = args.landing
+    if args.cmd == "close":
+        body["commits"] = list(args.commits)
     if args.cmd == "hold":
         body["why"] = args.why
     return _call("POST", f"/api/ship/{args.cmd}", body, None, TIMEOUT_S)

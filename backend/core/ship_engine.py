@@ -252,6 +252,10 @@ floors, in the order a pass applies them (no model decides any of them):
   than ``HAND_WAIT_S`` (once nothing below is left to send) is recorded as a stopped
   delivery at the step ``by_hand`` (one Needs You item for the owners), still sending
   nothing; ``ship delivered --undo`` withdraws a mistaken mark.
+- **Closed by hand** (``owner_close``, ``ship close``): a landing whose commits left the
+  branch and whose change reached origin in an edited form (a re-land after a scan hold)
+  is closed as ``shipped``, once the named origin commits are checked to change every file
+  it changed; only the record changes, nothing is sent.
 
 Floor 6 (counters, the revert at the budget) is part C's; this module reads nothing of
 it to decide. Holds the engine raised are checked again every pass (a passing scan
@@ -262,7 +266,7 @@ ledger (``ship_ledger.record_ship``).
 
 Public: ``ship_pass``, ``granted``, ``queue_now``, ``ship_now``, ``status``,
 ``pass_state``, ``owner_hold``, ``owner_release``, ``mark_fix``, ``set_grant``,
-``set_ci_command``, ``set_delivery``, ``owner_delivered``, ``MAX_HAND_LANDINGS``, ``HAND_WAIT_S``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
+``set_ci_command``, ``set_delivery``, ``owner_delivered``, ``owner_close``, ``MAX_CLOSE_COMMITS``, ``MAX_HAND_LANDINGS``, ``HAND_WAIT_S``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
 ``MAX_HARNESS_FINDINGS``, ``ShipError``.
 """
@@ -2704,6 +2708,93 @@ def owner_delivered(caller: Caller, repo_hint: "str | Path", landing_ids: "list[
     led = ship_ledger.record_hand_delivery(real, branch, ids, ref, None if person else me)
     by_id = {x["id"]: x for x in led["landings"]}
     return {"repo": str(real), "branch": branch, "landings": [by_id[i] for i in ids]}
+
+
+#: at most this many origin commits name where one landing's change went (``owner_close``)
+MAX_CLOSE_COMMITS = 10
+
+
+def _files_of(real: Path, rng: "list[str]") -> "set[str]":
+    rc, out = ship_ledger._git(real, "diff", "--name-only", "--no-renames", *rng, ok=(0,))
+    return {line for line in out.splitlines() if line}
+
+
+def owner_close(caller: Caller, repo_hint: "str | Path", landing_id: str,
+                commits: "list[str]") -> dict:
+    """Close a landing whose commits left the branch, whose change reached origin as
+    *commits* in a form SHIP's own check cannot match (ship_ledger ``_reconcile_left`` compares
+    patch-ids and trees; a re-land that edited the content, the usual answer to an exposure
+    scan's hold, matches neither, so the landing stays ``left_branch``, "its work may be
+    lost", for good). It changes only the record: such a landing is never pushed, so closing
+    it decides nothing SHIP sends; what it removes is a warning, so it is checked, not
+    trusted: each of *commits* (1 to ``MAX_CLOSE_COMMITS``) is on origin's branch and was
+    committed no earlier than a day before the landing, and together they change every file
+    the landing changed (``onto..new``). The person or any agent session may close one
+    (the landing's owner session is usually long gone); an owner's hold is closed only by
+    that owner or the person. Nothing is written when a check fails. Returns ``{repo,
+    branch, landing}``."""
+    _person_or_agent(caller, "closing a landing that left the branch")
+    shas = list(dict.fromkeys(str(c).strip() for c in (commits or ()) if str(c).strip()))
+    if not shas:
+        raise ShipError("name the origin commit its change reached origin as (--as <sha>)")
+    if len(shas) > MAX_CLOSE_COMMITS:
+        raise ShipError(f"at most {MAX_CLOSE_COMMITS} commits")
+    real, branch = bound_for(repo_hint)
+    lg = _landing(real, str(landing_id))
+    if lg.get("branch") != branch:
+        raise ShipError(f"landing {lg['id']} is not of {branch}")
+    if lg.get("on_remote") or lg.get("state") == "shipped":
+        raise ShipError(f"landing {lg['id']} is already on origin")
+    if ship_ledger.on_branch(real, branch, [lg]):
+        raise ShipError(f"landing {lg['id']} is still on {branch}: SHIP sends it, there is "
+                        "nothing to close")
+    me = _caller_key(caller)
+    person = caller_identity.speaks_for_person(caller)
+    if (lg.get("state") == "held" and ((lg.get("hold") or {}).get("by") or "owner") == "owner"
+            and not person and _owner_key(lg) != me):
+        raise caller_identity.CallerRefused("an owner's hold is closed only by that owner "
+                                            "session or the person")
+    onto, new = str(lg.get("onto") or ""), str(lg.get("new") or "")
+    gone = ship_ledger._missing(real, [onto, new])
+    if not (ship_ledger._SHA.fullmatch(onto) and ship_ledger._SHA.fullmatch(new)) or gone:
+        raise ShipError(f"landing {lg['id']}'s commits are not in this repository: what it "
+                        "changed cannot be checked")
+    rc, tip = ship_ledger._git(real, "rev-parse", "--verify", "--quiet",
+                               f"refs/remotes/origin/{branch}^{{commit}}", ok=(0, 1, 128))
+    tip = tip.strip()
+    if rc != 0 or not ship_ledger._SHA.fullmatch(tip):
+        raise ShipError(f"origin/{branch} cannot be read here (fetch it first)")
+    full = []
+    for sha in shas:
+        rc, out = ship_ledger._git(real, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}",
+                                   ok=(0, 1, 128))
+        out = out.strip()
+        if rc != 0 or not ship_ledger._SHA.fullmatch(out):
+            raise ShipError(f"{sha[:40]!r} is no commit of this repository")
+        full.append(out)
+    on_origin = ship_ledger._contained(real, full, tip)
+    if missing := [s[:12] for s in full if s not in on_origin]:
+        raise ShipError(f"not on origin/{branch}: {', '.join(missing)}")
+    floor = int(lg.get("at") or 0) - ship_ledger.LEFT_MARGIN_S
+    for sha in full:
+        rc, when = ship_ledger._git(real, "log", "-1", "--format=%ct", sha, ok=(0,))
+        if int(when.strip() or 0) < floor:
+            raise ShipError(f"{sha[:12]} was committed before the landing: it cannot be "
+                            "where its change went")
+    wanted = _files_of(real, [onto, new])
+    have: "set[str]" = set()
+    for sha in full:
+        # what it changed against its first parent (a root commit: everything it holds)
+        rc, out = ship_ledger._git(real, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only",
+                                   "--no-renames", "-m", "--first-parent", sha, ok=(0,))
+        have |= {line for line in out.splitlines() if line}
+    if missing := sorted(wanted - have):
+        raise ShipError(f"{', '.join(s[:12] for s in full)} do not change "
+                        f"{', '.join(missing[:5])}{' ...' if len(missing) > 5 else ''}, which "
+                        f"landing {lg['id']} changed")
+    led = ship_ledger.record_close(real, branch, lg["id"], full, None if person else me)
+    by_id = {x["id"]: x for x in led["landings"]}
+    return {"repo": str(real), "branch": branch, "landing": by_id[lg["id"]]}
 
 
 def _withdraw_hand(caller: Caller, repo_hint: "str | Path", ids: "list[str]") -> dict:

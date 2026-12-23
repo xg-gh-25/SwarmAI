@@ -1321,6 +1321,37 @@ def record_hand_delivery(repo: "str | Path", branch: str, landing_ids: "list[str
         return led
 
 
+def record_close(repo: "str | Path", branch: str, landing_id: str, commits: "list[str]",
+                 session: Optional[str]) -> dict:
+    """Close a landing whose commits left the branch as ``shipped``: its change reached origin
+    as *commits*, which neither the patch-ids nor the tree check could match (a re-land that
+    changed the content, as after an exposure-scan hold). core/ship_engine ``owner_close``
+    checks who asks and that *commits* are on origin and change every file the landing
+    changed; here only that it is of *branch* and not on origin. Its hold (a scan's, or an
+    owner's the engine let close) is cleared; ``closed`` ``{as, session, at, was: {state,
+    hold}}`` keeps what it was (*session* None: the person). Nothing is pushed or delivered:
+    a landing that left the branch never is."""
+    _check_branch(branch)
+    with _update(repo) as led:
+        lg = _find(led, landing_id)
+        if lg.get("branch") != branch:
+            raise LedgerError(f"landing {lg['id']} is not of {branch}")
+        if lg.get("state") == "shipped" or lg.get("on_remote"):
+            raise LedgerError(f"landing {lg['id']} is already on origin")
+        hold = lg.get("hold") or {}
+        who = "the person" if session is None else f"session {session}"
+        why = f"{_LEFT}; its change reached origin as {', '.join(c[:12] for c in commits)} (closed by {who})"
+        if hold:
+            why += f": the {hold.get('by') or 'owner'} hold is moot once origin holds its change"
+        lg["closed"] = {"as": list(commits), "session": session, "at": _now(),
+                        "was": {"state": lg.get("state"), "hold": lg.get("hold")}}
+        lg["hold"] = None
+        lg["left_branch"] = False
+        lg.pop("reached", None)
+        _set(lg, "shipped", why)
+        return led
+
+
 def clear_hand_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]") -> dict:
     """Withdraw the hand-delivery marks of *landing_ids* (a mistaken ``ship delivered``,
     or a hand review that was abandoned): each is SHIP's to deliver again, and one row

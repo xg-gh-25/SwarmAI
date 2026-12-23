@@ -21,6 +21,10 @@ grant, and an owner's hold, release and ``ship now``.
                                                                  it delivered them itself, or
                                                                  (undo) withdraws that record
                                                                  (ship_engine ``owner_delivered``)
+    POST /api/ship/close                {repo, landing, commits: [sha]}  the person or an agent
+                                                                 session: a landing that left the
+                                                                 branch reached origin as these
+                                                                 commits (ship_engine ``owner_close``)
 
 ``repo`` is any checkout or worktree of a bound repository (the same origin). The grant
 and the CI reader command (the command core/ship_ci reads each pushed sha with; a
@@ -93,6 +97,11 @@ class DeliveredBody(RepoBody):
     review: Optional[str] = Field(default=None, max_length=200)
     # withdraw the hand-delivery marks instead (a mistaken record, an abandoned review)
     undo: bool = False
+
+
+class CloseBody(LandingBody):
+    # the origin commits the landing's change reached origin as
+    commits: list[str] = Field(min_length=1, max_length=ship_engine.MAX_CLOSE_COMMITS)
 
 
 class HoldBody(LandingBody):
@@ -187,6 +196,14 @@ async def ship_delivered(body: DeliveredBody, request: Request):
     delivers them again."""
     return await _run(ship_engine.owner_delivered, caller_identity.of_request(request), body.repo,
                       body.landings, body.review, body.undo)
+
+
+@router.post("/close")
+async def ship_close(body: CloseBody, request: Request):
+    """A landing whose commits left the branch reached origin as these commits, in an edited
+    form SHIP's own check cannot match: its record closes (nothing is sent)."""
+    return await _run(ship_engine.owner_close, caller_identity.of_request(request), body.repo,
+                      body.landing, body.commits)
 
 
 @router.post("/release/person")

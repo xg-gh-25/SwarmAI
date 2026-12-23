@@ -1013,13 +1013,16 @@ def test_cli_maps_each_command_to_its_route(repo, monkeypatch):
     assert ship_cli.main(["hold", "--landing", "l_1", "--why", "sure?"]) == 0
     assert ship_cli.main(["release", "--landing", "l_1", "--repo", str(repo)]) == 0
     assert ship_cli.main(["status"]) == 0
+    assert ship_cli.main(["close", "--landing", "l_1", "--as", "abc1234", "--as", "def5678"]) == 0
     r = str(repo)
     assert calls == [
         ("POST", "/api/ship/now", {"repo": r}, None),
         ("POST", "/api/ship/hold", {"repo": r, "landing": "l_1", "why": "sure?"}, None),
         ("POST", "/api/ship/release", {"repo": r, "landing": "l_1"}, None),
-        ("GET", "/api/ship/status", None, {"repo": r})]
+        ("GET", "/api/ship/status", None, {"repo": r}),
+        ("POST", "/api/ship/close", {"repo": r, "landing": "l_1", "commits": ["abc1234", "def5678"]}, None)]
     assert ship_cli.main(["hold", "--landing", "l_1"]) == 64          # --why is required
+    assert ship_cli.main(["close", "--landing", "l_1"]) == 64         # --as is required
     assert ship_cli.main(["push"]) == 64
 
 

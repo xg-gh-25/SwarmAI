@@ -521,3 +521,60 @@ def test_a_rewake_says_a_fix_that_left_the_branch_must_land_again(repo):
     ship_ledger.refresh(repo, "main")
     text = swarm_out_wake._recorded(_fix_red(repo, fix_id))
     assert "left the branch" in text and "landed again" in text
+
+
+# ── closed by hand (ship_engine.owner_close) ────────────────────────────────
+
+from core.caller_identity import PERSON, Caller, CallerRefused  # noqa: E402
+
+
+def _edited_reland(repo, name):
+    """A landing held by a scan, then reset away and landed again with its content edited
+    (the internal name taken out), which reaches origin: neither the patch-ids nor the tree
+    check can match it. Returns (its landing id, its sha, the origin commit)."""
+    a = _land(repo, name, {f"{name}.txt": "uses internal-name\n"})
+    led = ship_ledger.refresh(repo, "main")
+    lid = next(lg["id"] for lg in led["landings"] if lg["new"] == a)
+    ship_ledger.hold(repo, lid, "the terms scan found an internal name", by="scan",
+                     facts={"logs": [], "missing": []})
+    _follow_origin(repo)
+    there = _to_origin(repo, {f"{name}.txt": "uses a placeholder\n"}, f"{name}, scrubbed")
+    _follow_origin(repo)
+    ship_ledger.refresh(repo, "main")
+    lg = _lg(repo, a)
+    assert lg["state"] == "held" and lg["left_branch"] is True          # SHIP cannot tell
+    return lid, a, there
+
+
+def test_an_edited_reland_is_closed_by_naming_its_origin_commit(repo):
+    lid, a, there = _edited_reland(repo, "one")
+    out = ship_engine.owner_close(Caller("agent", SID), repo, lid, [there[:10]])
+    lg = _lg(repo, a)
+    assert out["landing"]["state"] == "shipped" and lg["state"] == "shipped"
+    assert lg["hold"] is None and lg["left_branch"] is False
+    assert f"reached origin as {there[:12]}" in lg["why"] and "scan hold is moot" in lg["why"]
+    assert lg["closed"]["as"] == [there] and lg["closed"]["was"]["state"] == "held"
+    assert ship_engine.status(repo)["unshipped"] == []
+    ship_ledger.refresh(repo, "main")                                      # stays closed
+    assert _lg(repo, a)["state"] == "shipped"
+
+
+def test_a_close_is_refused_unless_the_named_commits_are_where_its_change_went(repo):
+    lid, a, there = _edited_reland(repo, "one")
+    other = _to_origin(repo, {"elsewhere.txt": "x\n"}, "another change")
+    _follow_origin(repo)
+    local = _land(repo, "local-only")                                      # not on origin
+    ship_ledger.refresh(repo, "main")
+    agent = Caller("agent", SID)
+    for commits, says in (([other], "do not change one.txt"), ([local], "not on origin"),
+                          (["0" * 40], "no commit"), ([], "name the origin commit")):
+        with pytest.raises(ship_engine.ShipError, match=says):
+            ship_engine.owner_close(agent, repo, lid, commits)
+    with pytest.raises(ship_engine.ShipError, match="still on main"):     # SHIP sends it
+        ship_engine.owner_close(agent, repo, _lg(repo, local)["id"], [there])
+    with pytest.raises(CallerRefused):
+        ship_engine.owner_close(Caller("job", "j"), repo, lid, [there])
+    assert _lg(repo, a)["state"] == "held"                                 # nothing written
+    ship_engine.owner_close(PERSON, repo, lid, [there])
+    with pytest.raises(ship_engine.ShipError, match="already on origin"):
+        ship_engine.owner_close(agent, repo, lid, [there])
