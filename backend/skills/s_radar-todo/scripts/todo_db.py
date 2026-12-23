@@ -63,7 +63,9 @@ _SECRET_PARAM = re.compile(r"(?i)(^|[&;])([^=&;]*(?:token|key|secret|sig|signatu
 _KIND_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#@+=~%?&!,;$()\[\]-]{0,299}$")
 _STATE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-_COND_KEYS = frozenset({"kind", "ref", "states", "at", "then"})
+_COND_KEYS = frozenset({"kind", "ref", "states", "at", "then", "by"})
+_WORK_REF_RE = re.compile(r"^(?:so_[0-9a-f]{12}|pl_[0-9a-f]{8})$")
+_MAX_WORK_REFS = 40
 
 
 def _normalize_source_ref(value: str | None) -> str | None:
@@ -110,6 +112,8 @@ def _check_condition(cond) -> str | None:
     kind = cond.get("kind")
     if not isinstance(kind, str) or not _KIND_RE.fullmatch(kind):
         return "'kind' is a short lowercase name"
+    if "by" in cond:
+        return "'by' is written by Swarm when a Swarm Out dispatch attaches the condition, never given"
     then = cond.get("then", "expire" if kind == "date" else "done")
     if then not in ("done", "expire"):
         return "'then' is done or expire"
@@ -131,17 +135,23 @@ def _check_condition(cond) -> str | None:
     if "at" in cond:
         return "only a date condition has 'at'"
     ref = cond.get("ref")
-    if not isinstance(ref, str) or not _REF_RE.fullmatch(ref.strip()):
+    if kind == "swarm_out_work":
+        members = [m.strip() for m in ref.split(",")] if isinstance(ref, str) and ref.strip() else []
+        if not members or not all(_WORK_REF_RE.fullmatch(m) for m in members):
+            return "a swarm_out_work 'ref' lists Swarm Out runs (so_…) and plans (pl_…), comma-separated"
+        if len(set(members)) > _MAX_WORK_REFS:
+            return f"a swarm_out_work condition waits for at most {_MAX_WORK_REFS} runs and plans"
+    elif not isinstance(ref, str) or not _REF_RE.fullmatch(ref.strip()):
         return "'ref' names the object: up to 300 characters, no spaces, not starting with '-'"
     states = cond.get("states")
     if states is None:
-        if kind != "swarm_out_run":
+        if kind not in ("swarm_out_run", "swarm_out_work"):
             return "'states' lists the states that mean the condition holds"
         states = ["accepted"]
     if (not isinstance(states, list) or not states or len(states) > 8
             or not all(isinstance(x, str) and _STATE_RE.fullmatch(x) for x in states)):
         return "'states' is a list of 1 to 8 lowercase words"
-    if kind == "swarm_out_run" and any(x not in ("accepted", "closed") for x in states):
+    if kind in ("swarm_out_run", "swarm_out_work") and any(x not in ("accepted", "closed") for x in states):
         return "a Swarm Out run's states are accepted, closed"
     return None
 

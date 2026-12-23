@@ -105,6 +105,9 @@ _STATIC: "tuple[Op, ...]" = (
     # their own
     _op("plan.write", "POST", f"{_SO}/plans", (OWNER,), "change"),
     _op("plan.view", "GET", f"{_SO}/plans", _PO, "read"),
+    # its owner's explicit end (``swarm_out plan finish``): no package is added or
+    # dispatched again, so a ToDo that waits for the plan may close once all are accepted
+    _op("plan.finish", "POST", f"{_SO}/plans/{{plan_id}}/finish", (OWNER,), "change"),
     # ── the Swarm Out session the backend sends to (core/swarm_hub) ──
     # the session it started while the tab had none, and the tab's adoption of it
     _op("hub.view", "GET", f"{_SO}/hub", _P, "read"),
@@ -374,7 +377,7 @@ AGENT_LIMITED = frozenset({"run.accept", "run.return_prepare", "run.return_land"
                            # names this one (its SWARM_APP_SESSION_ID), so another session's
                            # plan is never rewritten by a direct call. plan.view shares its
                            # path (the gate matches paths): an agent reads with `plan show`
-                           "plan.write", "plan.view"})
+                           "plan.write", "plan.view", "plan.finish"})
 
 
 @lru_cache(maxsize=1)

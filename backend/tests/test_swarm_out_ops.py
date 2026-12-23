@@ -121,11 +121,12 @@ def test_only_restart_widens_the_agents_hive_rights():
         assert by_name[name].callers == {PERSON}, name
     assert PERSON in by_name["hive.start"].callers
     # beyond reads, the owner agent's Hive rights are exactly these: restart, start, and
-    # keeping a Hive up to date (an EC2 Hive's update, the elastic Hive's image update),
-    # revoking a login key and replacing the origin secret (neither grants anyone access)
+    # keeping a Hive up to date (an EC2 Hive's update, an SSH machine's update to this
+    # Host's build, the elastic Hive's image update), revoking a login key and replacing
+    # the origin secret (neither grants anyone access)
     hive_agent = {op.name for op in swarm_out_ops.ops()
                   if op.name.startswith("hive.") and OWNER in op.callers and op.weight != "read"}
-    assert hive_agent == {"hive.restart", "hive.start", "hive.update", "hive.elastic.update",
+    assert hive_agent == {"hive.restart", "hive.start", "hive.update", "hive.ssh.update", "hive.elastic.update",
                           "hive.elastic.standby_round", "hive.idle_stop",
                           "hive.access.revoke", "hive.origin_secret.rotate"}, hive_agent
     # who may log in: the agent may revoke a key (it only takes access away); making a key,
@@ -149,7 +150,8 @@ def test_only_restart_widens_the_agents_hive_rights():
 _SAMPLE = {"dispatch_id": "so_0123456789ab", "run_id": "run_0123456789ab", "sid": "s-abc123", "hive_id": "hv1",
            "session_id": "s-abc123", "request_id": "req1", "account_id": "acc1",
            "instance_id": "inst1", "location_id": "loc1", "machine_id": "m1", "brain": "SwarmAI", "work_id": "w1", "key": "k1",
-           "seq": "3", "client_id": "c1", "task_id": "t1", "user": "alice", "bot_id": "inbox-bot"}
+           "seq": "3", "client_id": "c1", "task_id": "t1", "user": "alice", "bot_id": "inbox-bot",
+           "plan_id": "pl_0123abcd"}
 
 
 def _concrete(template: str) -> str:

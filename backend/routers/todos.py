@@ -185,6 +185,54 @@ async def suggest_done(todo_id: str, request: SuggestDoneRequest):
             "done_when": cond}
 
 
+class AwaitDispatchRequest(BaseModel):
+    """The Swarm Out work a dispatch of this ToDo went out as: its run, or its plan."""
+    dispatch_id: Optional[str] = Field(default=None, pattern=r"^so_[0-9a-f]{12}$")
+    plan: Optional[str] = Field(default=None, pattern=r"^pl_[0-9a-f]{8}$")
+
+
+@router.post("/{todo_id}/await-dispatch")
+async def await_dispatch(todo_id: str, body: AwaitDispatchRequest, request: Request):
+    """A Swarm Out dispatch carrying this ToDo's work went out (``swarm_out dispatch
+    --todo``): the ToDo waits for that run or plan to be accepted
+    (todo_manager.attach_on_dispatch, core/todo_conditions ``swarm_out_work``). The
+    condition is marked as the dispatch's, so only the session that answers for that run
+    (``swarm_run.owner_of``) or plan (``swarm_out_plans.owner``) may name it; the person
+    may name any (403 for another agent session or any other caller). Always 200 for the
+    ToDo's own state (gone, closed, in review, or with a condition no dispatch attached:
+    ``attached: false`` and the reason), since the dispatch has gone out either way; 400
+    when neither or both are named, 404 for a run or plan this machine does not know."""
+    import asyncio
+    from core import caller_identity, swarm_out, swarm_out_plans, swarm_run
+    if (body.dispatch_id is None) == (body.plan is None):
+        raise HTTPException(status_code=400, detail="name the dispatch_id or the plan, one of them")
+    caller = caller_identity.of_request(request)
+    if caller_identity.speaks_for_person(caller):
+        session = None                      # the person names any of their runs or plans
+    elif caller.kind == "agent" and caller.id and not caller.restricted:
+        session = caller.id
+    else:
+        raise HTTPException(status_code=403, detail="only the session that dispatched the work names it")
+    if body.dispatch_id is not None:
+        did = body.dispatch_id
+        row = await asyncio.to_thread(
+            lambda: next((r for r in swarm_out._read_log() if r.get("dispatch_id") == did), None))
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"no Swarm Out run {did} on this machine")
+        owner = await asyncio.to_thread(swarm_run.owner_of, row)
+        member = did
+    else:
+        doc = await asyncio.to_thread(swarm_out_plans.load, body.plan)
+        if doc is None:
+            raise HTTPException(status_code=404, detail=f"no Swarm Out plan {body.plan} on this machine")
+        owner = await asyncio.to_thread(swarm_out_plans.owner, doc)
+        member = str(body.plan)
+    if session is not None and owner != session:
+        raise HTTPException(status_code=403, detail=f"{member} is not this session's: only the session "
+                                                    "that answers for it names it")
+    return {"todo_id": todo_id, **await todo_manager.attach_on_dispatch(todo_id, member)}
+
+
 @router.post("/{todo_id}/confirm")
 async def confirm_todo(todo_id: str, request: Request):
     """The person confirms a ToDo waiting for them (To Confirm): it is closed as done.

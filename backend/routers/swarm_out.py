@@ -877,6 +877,34 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class PlanFinishBody(BaseModel):
+    """A session plan's end (core/swarm_out_plans.finish): its owner says no package is
+    added to it or dispatched again."""
+    session: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/plans/{plan_id}/finish")
+async def plan_finish(plan_id: str, body: PlanFinishBody, request: Request) -> dict[str, Any]:
+    """Finish a session plan: the answer is the plan as ``GET /plans`` shows it, with
+    ``outcome`` (``swarm_out_plans.outcome``: what a ToDo that waits for it reads). Refused
+    (400) for another session's plan or one with a package that did not go out."""
+    _require_desktop()
+    import asyncio
+    from core import swarm_out_plans
+    if not swarm_out_plans.valid_id(plan_id):
+        raise HTTPException(status_code=400, detail="not a plan id (pl_ and 8 hex digits)")
+    session = _session_of(request, body.session)
+
+    def end() -> dict[str, Any]:
+        doc = swarm_out_plans.finish(session, plan_id)
+        return {"ok": True, "plan": swarm_out_plans.view(doc, swarm_out._read_log(), swarm_out.snapshot()),
+                "outcome": swarm_out_plans.outcome(plan_id)}
+    try:
+        return await asyncio.to_thread(end)
+    except swarm_out_plans.PlanRefused as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/sessions/{session_id}/open-runs")
 async def session_open_runs(session_id: str) -> dict[str, Any]:
     """The Hive runs *session_id* answers for that have not settled

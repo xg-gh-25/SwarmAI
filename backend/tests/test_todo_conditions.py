@@ -113,6 +113,15 @@ def test_the_cli_checks_conditions_as_the_backend_does():
         {"kind": "swarm_out_run", "ref": "so_0123456789ab"},
         {"kind": "swarm_out_run", "ref": "so_0123456789ab", "states": ["accepted", "closed"]},
         {"kind": "swarm_out_run", "ref": "x", "states": ["merged"]},
+        {"kind": "swarm_out_work", "ref": "so_0123456789ab"},
+        {"kind": "swarm_out_work", "ref": "so_0123456789ab,pl_0123abcd", "states": ["accepted", "closed"]},
+        {"kind": "swarm_out_work", "ref": "pl_0123abcd,pl_0123abcd"},
+        {"kind": "swarm_out_work", "ref": "so_0123456789ab,"}, {"kind": "swarm_out_work", "ref": "r1"},
+        {"kind": "swarm_out_work", "ref": "so_0123456789ab", "states": ["merged"]},
+        {"kind": "swarm_out_work", "ref": ",".join(f"so_{i:012x}" for i in range(41))},
+        {"kind": "swarm_out_work", "ref": ",".join(f"so_{i:012x}" for i in range(40))},
+        {"kind": "swarm_out_work", "ref": "so_0123456789ab", "by": "dispatch"},
+        {"kind": "swarm_out_work", "ref": 3}, {"kind": "review", "ref": "r1", "states": ["m"], "by": "x"},
         {"kind": "review", "ref": "https://x.test/r/1?a=1", "states": ["merged"]},
         {"kind": "review", "ref": "r1"}, {"kind": "review", "ref": "-x", "states": ["merged"]},
         {"kind": "review", "ref": "a b", "states": ["merged"]},
@@ -260,7 +269,7 @@ def test_the_product_names_no_internal_system():
     text = Path(tc.__file__).read_text(encoding="utf-8").lower()
     for word in ("crux", "matrix", "brazil", "midway", "amazon"):
         assert word not in text, word
-    assert tc.BUILTIN_KINDS == ("date", "swarm_out_run")
+    assert tc.BUILTIN_KINDS == ("date", "swarm_out_run", "swarm_out_work")
 
 
 # ── the sweep ─────────────────────────────────────────────────────────────────

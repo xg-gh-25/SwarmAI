@@ -37,6 +37,7 @@ The condition, one JSON object::
 
     {"kind": "date", "at": "2026-12-20", "then": "expire"}
     {"kind": "swarm_out_run", "ref": "so_0123456789ab", "states": ["accepted"]}
+    {"kind": "swarm_out_work", "ref": "so_0123456789ab,pl_0123abcd", "states": ["accepted"], "by": "dispatch"}
     {"kind": "<a kind the toolkit declares>", "ref": "<the object>", "states": ["merged"]}
 
 - ``date``: met once ``at`` (an ISO time, or a date: the end of that day in this machine's
@@ -47,6 +48,14 @@ The condition, one JSON object::
 - ``swarm_out_run``: the local settle record of that Swarm Out dispatch
   (``core.swarm_out_settle.closed_state``): ``accepted`` or ``closed`` (an open run reads
   ``open``). ``states`` defaults to ``["accepted"]``.
+- ``swarm_out_work``: the Swarm Out work a ToDo went out as, ``ref`` its runs (``so_…``)
+  and plans (``pl_…``), comma-separated, at most ``MAX_WORK_REFS``. ``accepted`` when
+  every run is accepted and every plan is finished with all its packages accepted
+  (``core.swarm_out_plans.outcome``); ``closed`` as soon as one of them can no longer be
+  (a run closed; a finished plan with a package closed); else ``open``. A plan has one
+  explicit end, ``swarm_out plan finish``: before it a plan whose packages are all
+  accepted is only between waves and reads ``open``, so a ToDo is never closed while its
+  plan can still take another package. ``states`` defaults to ``["accepted"]``.
 - any other kind exists only when the installed internal toolkit declares it in
   ``toolkit.toml``::
 
@@ -58,6 +67,23 @@ The condition, one JSON object::
   ``states``. A command line's first word may be a path inside the toolkit
   (resolved there; one that leaves it is refused), as for code host profiles.
 
+A ToDo handed to Swarm Out (core/todo_handoff) gets its condition from the dispatch
+itself: ``swarm_out dispatch|dispatch-many|plan dispatch --todo <id>``, once the run (or
+the plan) went out, calls ``POST /todos/{id}/await-dispatch``
+(``todo_manager.attach_on_dispatch``, one conditional write), which writes a
+``swarm_out_work`` condition marked ``"by": "dispatch"`` (``for_dispatch``; ``parse``
+refuses ``by`` from any caller, ``new=True``). ``add_dispatch`` decides: a ToDo that is
+gone, closed or in review, or that carries a condition no dispatch attached (the person's,
+an agent's ``suggest-done``), is left as it is and the dispatch still succeeds, its output
+saying why nothing was attached; a later dispatch of the same ToDo (another run, another
+plan, a next wave) joins the dispatch's condition, so the ToDo waits for all of its work.
+When one of its runs ends ``closed`` without being accepted, the sweep removes the
+condition as for any final state (``detach_condition``): the ToDo is open work again. The
+rest of that work that can still be accepted (a plan still running) is kept in its work
+packet (``dispatch_rejoin``), and the ToDo's next dispatch waits for it too, so a retry
+after a sweep never waits for less than one before it (``add_dispatch`` drops a closed
+member the same way).
+
 Whatever cannot be read (no toolkit, a kind nobody declares, a command that fails, times
 out or answers something else, a record that cannot be read) is unknown: the ToDo is left
 exactly as it is, on every install.
@@ -67,10 +93,11 @@ thread, a review, a ticket: a URL or ``<kind>:<id>``): ``todo_manager.create`` r
 open ToDo with the same one (not one waiting in review) instead of making another,
 whatever its title.
 
-Public: ``ConditionError``, ``BUILTIN_KINDS``, ``SWARM_SOURCE_TYPES``, ``parse``,
-``attachable``, ``dumps``,
-``loads_stored``, ``normalize_source_ref``, ``toolkit_kinds``, ``observe``, ``evidence_of``,
-``describe``, ``owner_is_person``, ``check_row``, ``check_one``, ``sweep``, ``start_sweep``.
+Public: ``ConditionError``, ``BUILTIN_KINDS``, ``BY_DISPATCH``, ``MAX_WORK_REFS``,
+``SWARM_SOURCE_TYPES``, ``parse``, ``attachable``, ``for_dispatch``, ``by_dispatch``,
+``add_dispatch``, ``open_members``, ``dumps``, ``loads_stored``, ``normalize_source_ref``, ``toolkit_kinds``,
+``observe``, ``evidence_of``, ``describe``, ``describe_condition``, ``owner_is_person``,
+``check_row``, ``check_one``, ``sweep``, ``start_sweep``.
 """
 from __future__ import annotations
 
@@ -86,7 +113,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 
-BUILTIN_KINDS = ("date", "swarm_out_run")
+BUILTIN_KINDS = ("date", "swarm_out_run", "swarm_out_work")
 #: the source types of a ToDo Swarm made, closed by Swarm when its condition holds; every
 #: other type (``manual``, and any type added later) is the person's
 SWARM_SOURCE_TYPES = frozenset({"chat", "ai_detected", "email", "slack", "meeting", "integration"})
@@ -94,6 +121,11 @@ SWARM_SOURCE_TYPES = frozenset({"chat", "ai_detected", "email", "slack", "meetin
 SWEEP_CONCURRENCY = 4
 THEN = ("done", "expire")
 SWARM_OUT_STATES = ("accepted", "closed")
+#: ``by`` of a condition a Swarm Out dispatch attached (``swarm_out dispatch --todo``): the
+#: only condition a later dispatch of the same ToDo adds to; any other is left as it is
+BY_DISPATCH = "dispatch"
+#: the runs and plans one ``swarm_out_work`` condition waits for, at most
+MAX_WORK_REFS = 40
 #: a toolkit command still running after this is ended and says nothing
 TOOLKIT_TIMEOUT_S = 30
 MAX_SOURCE_REF = 500
@@ -103,7 +135,9 @@ _KIND_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#@+=~%?&!,;$()\[\]-]{0,299}$")
 _STATE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _MAX_STATES = 8
-_KEYS = frozenset({"kind", "ref", "states", "at", "then"})
+_KEYS = frozenset({"kind", "ref", "states", "at", "then", "by"})
+# a member of a swarm_out_work ref: a dispatch id or a plan id
+_WORK_REF_RE = re.compile(r"^(?:so_[0-9a-f]{12}|pl_[0-9a-f]{8})$")
 _URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 # a URL query parameter whose name says it carries a credential
 _SECRET_PARAM = re.compile(r"(?i)(^|[&;])([^=&;]*(?:token|key|secret|sig|signature|password|passwd|auth|credential|session)[^=&;]*)=[^&;]*")
@@ -135,8 +169,10 @@ def _at_of(value: Any) -> "datetime":
 def parse(value: Any, *, new: bool = False) -> dict:
     """The condition *value* (a dict, or its JSON text) checked and in its stored form:
     ``kind``, ``ref`` (not for date), ``states`` (not for date), ``at`` (date only),
-    ``then``. ConditionError for anything else. *new*: it is being attached now, so a date
-    that has already passed is refused (a condition waits for a fact still to come). The
+    ``then``, and ``by`` as stored (a dispatch's ``swarm_out_work`` only). ConditionError
+    for anything else. *new*: it is being attached now, so a date that has already passed
+    is refused (a condition waits for a fact still to come), and so is ``by`` (only
+    ``for_dispatch`` writes it). The
     radar CLI (todo_db.py ``_check_condition``) applies the same rules; a test holds the
     two equal."""
     if isinstance(value, str):
@@ -160,6 +196,15 @@ def parse(value: Any, *, new: bool = False) -> dict:
         raise ConditionError("a date condition only lapses a ToDo (then: expire): a date is "
                              "no evidence that work was done")
     out: dict = {"kind": kind}
+    by = value.get("by")
+    if by is not None:
+        # written by Swarm when a dispatch attaches the condition (``for_dispatch``), never
+        # given by a caller: it decides which condition a later dispatch may add to
+        if new:
+            raise ConditionError("'by' is written by Swarm when a Swarm Out dispatch attaches the "
+                                 "condition (swarm_out dispatch --todo), never given")
+        if by != BY_DISPATCH or kind != "swarm_out_work":
+            raise ConditionError("'by' is only 'dispatch', on a swarm_out_work condition")
     if kind == "date":
         if "ref" in value or "states" in value:
             raise ConditionError("a date condition has only 'at' and 'then'")
@@ -173,21 +218,95 @@ def parse(value: Any, *, new: bool = False) -> dict:
     if "at" in value:
         raise ConditionError("only a date condition has 'at'")
     ref = value.get("ref")
-    if not isinstance(ref, str) or not _REF_RE.fullmatch(ref.strip()):
+    if kind == "swarm_out_work":
+        ref = ",".join(_work_refs(ref))
+    elif not isinstance(ref, str) or not _REF_RE.fullmatch(ref.strip()):
         raise ConditionError("'ref' names the object: up to 300 characters, no spaces, "
                              "not starting with '-'")
     states = value.get("states")
     if states is None:
-        if kind != "swarm_out_run":
+        if kind not in ("swarm_out_run", "swarm_out_work"):
             raise ConditionError("'states' lists the states that mean the condition holds")
         states = ["accepted"]
     if (not isinstance(states, list) or not states or len(states) > _MAX_STATES
             or not all(isinstance(s, str) and _STATE_RE.fullmatch(s) for s in states)):
         raise ConditionError(f"'states' is a list of 1 to {_MAX_STATES} lowercase words")
-    if kind == "swarm_out_run" and any(s not in SWARM_OUT_STATES for s in states):
+    if kind in ("swarm_out_run", "swarm_out_work") and any(s not in SWARM_OUT_STATES for s in states):
         raise ConditionError(f"a Swarm Out run's states are {', '.join(SWARM_OUT_STATES)}")
     out.update(ref=ref.strip(), states=list(dict.fromkeys(states)), then=then)
+    if by is not None:
+        out["by"] = by
     return out
+
+
+def _work_refs(ref: Any) -> list[str]:
+    """The members of a ``swarm_out_work`` ref: dispatch ids (``so_…``) and plan ids
+    (``pl_…``), comma-separated, each once, 1 to MAX_WORK_REFS. ConditionError otherwise."""
+    if not isinstance(ref, str) or not ref.strip():
+        raise ConditionError("a swarm_out_work 'ref' lists Swarm Out runs (so_…) and plans (pl_…), "
+                             "comma-separated")
+    members = [m.strip() for m in ref.split(",")]
+    if not all(_WORK_REF_RE.fullmatch(m) for m in members):
+        raise ConditionError("a swarm_out_work 'ref' lists Swarm Out runs (so_ and 12 hex digits) and "
+                             "plans (pl_ and 8 hex digits), comma-separated")
+    members = list(dict.fromkeys(members))
+    if len(members) > MAX_WORK_REFS:
+        raise ConditionError(f"a swarm_out_work condition waits for at most {MAX_WORK_REFS} runs and plans")
+    return members
+
+
+def for_dispatch(member: str) -> dict:
+    """The condition a Swarm Out dispatch attaches to the ToDo it carries
+    (``swarm_out dispatch --todo``): the run (``so_…``) or the plan (``pl_…``) it went out
+    as, accepted, marked ``by: dispatch``. ConditionError for anything else."""
+    return {**parse({"kind": "swarm_out_work", "ref": member}, new=True), "by": BY_DISPATCH}
+
+
+def by_dispatch(cond: Optional[dict]) -> bool:
+    """*cond* (parsed) was attached by a Swarm Out dispatch, not given by the person or by
+    an agent's ``suggest-done``."""
+    return isinstance(cond, dict) and cond.get("by") == BY_DISPATCH and cond.get("kind") == "swarm_out_work"
+
+
+def add_dispatch(stored: Any, member: str, rejoin: Any = None) -> "tuple[Optional[dict], str, str]":
+    """What a dispatch of the run or plan *member* (``so_…`` / ``pl_…``) does to a ToDo whose
+    stored condition is *stored*: ``(the condition to write or None, result, reason)``.
+
+    - none: ``attached``, the dispatch's own condition (``for_dispatch``), joined by the
+      work *rejoin* names (``dispatch_rejoin``: what the sweep kept when one member of an
+      earlier dispatch condition closed, ``open_members``) that can still be accepted, so
+      a retry after a sweep waits for the same work as one before it;
+    - one no dispatch attached (the person's, an agent's ``suggest-done``, one that cannot
+      be read): ``skipped``, left as it is;
+    - the dispatch's own, naming *member* already: ``already``;
+    - the dispatch's own, naming other work: ``added``, *member* joins it, so the ToDo
+      waits for all of it; a member already ``closed`` is dropped (it would only free the
+      ToDo at the next sweep, and this dispatch is its next try); past MAX_WORK_REFS:
+      ``full``, and the caller removes the condition rather than let part of the work
+      close the ToDo.
+
+    Blocking (it reads the members' states)."""
+    mine = for_dispatch(member)
+    if stored is None or stored == "":
+        earlier = [m for m in (rejoin.split(",") if isinstance(rejoin, str) else [])
+                   if _WORK_REF_RE.fullmatch(m) and m != member]
+        kept = open_members(earlier)[: MAX_WORK_REFS - 1]
+        return ({**mine, "ref": ",".join([*kept, member])} if kept else mine), "attached", ""
+    try:
+        cond = parse(loads_stored(stored) or stored)
+    except ConditionError:
+        return None, "skipped", "its condition cannot be read (the ToDo sweep removes it); left as it is"
+    if not by_dispatch(cond):
+        return None, "skipped", ("it already waits for a condition no dispatch attached "
+                                 f"({describe_condition(cond)}); left as it is")
+    members = cond["ref"].split(",")
+    if member in members:
+        return None, "already", f"it already waits for {member}"
+    kept = open_members(members)
+    if len(kept) + 1 > MAX_WORK_REFS:
+        return None, "full", (f"it would wait for more than {MAX_WORK_REFS} runs and plans, so its "
+                              "condition is removed: one ToDo's work goes out as one plan")
+    return {**cond, "ref": ",".join([*kept, member])}, "added", ""
 
 
 def attachable(cond: dict) -> None:
@@ -325,6 +444,39 @@ def _swarm_out_state(ref: str) -> Optional[str]:
         return None
 
 
+def open_members(members: list[str]) -> list[str]:
+    """The members of a ``swarm_out_work`` condition that can still be accepted (any state
+    but ``closed``; one that cannot be read is kept). Blocking."""
+    return [m for m in members if _member_state(m) != "closed"]
+
+
+def _member_state(ref: str) -> Optional[str]:
+    """``accepted`` / ``closed`` / ``open`` of one ``swarm_out_work`` member, or None when it
+    cannot be read: a run's local settle record; a plan's ``swarm_out_plans.outcome``
+    (accepted only once it is finished and all its packages are, so a plan that can still
+    take another wave never reads accepted)."""
+    if ref.startswith("so_"):
+        return _swarm_out_state(ref)
+    from core import swarm_out_plans
+    try:
+        return swarm_out_plans.outcome(ref)
+    except Exception as exc:  # noqa: BLE001 — an unreadable plan is unknown, never a fact
+        logger.warning("todo_conditions: Swarm Out plan %s unreadable (%s)", ref, type(exc).__name__)
+        return None
+
+
+def _work_state(ref: str) -> Optional[str]:
+    """All of a ``swarm_out_work`` condition's members: ``closed`` when one is (it can no
+    longer be accepted), else None when one cannot be read, ``accepted`` when every one is,
+    else ``open``."""
+    got = [_member_state(m) for m in ref.split(",")]
+    if "closed" in got:
+        return "closed"
+    if None in got:
+        return None
+    return "accepted" if all(g == "accepted" for g in got) else "open"
+
+
 def observe(cond: dict, *, now: Optional[datetime] = None,
             kinds: Optional[dict[str, str]] = None) -> Optional[dict]:
     """``{"met", "observed", "source", "final"}`` for the parsed *cond*, or None when the fact
@@ -338,9 +490,9 @@ def observe(cond: dict, *, now: Optional[datetime] = None,
         passed = (now or datetime.now(timezone.utc)) >= at
         return {"met": passed, "observed": "passed" if passed else "not_yet", "source": "date",
                 "final": passed}
-    if kind == "swarm_out_run":
-        state, source = _swarm_out_state(cond["ref"]), "swarm_out_run"
-        final = state == "closed"
+    if kind in ("swarm_out_run", "swarm_out_work"):
+        state = (_swarm_out_state if kind == "swarm_out_run" else _work_state)(cond["ref"])
+        source, final = kind, state == "closed"
     else:
         command = (toolkit_kinds() if kinds is None else kinds).get(kind)
         if command is None:
@@ -365,8 +517,18 @@ def describe(evidence: dict) -> str:
     when = evidence.get("checked_at", "")
     if cond.get("kind") == "date":
         return f"the date {cond.get('at')} has passed (checked {when})"
-    what = "Swarm Out run" if cond.get("kind") == "swarm_out_run" else str(cond.get("kind"))
-    return f"{what} {cond.get('ref')} is {evidence.get('observed')} (checked {when})"
+    return f"{describe_condition(cond)} is {evidence.get('observed')} (checked {when})"
+
+
+def describe_condition(cond: dict) -> str:
+    """What *cond* (parsed) waits on, in a few words, without its state."""
+    if cond.get("kind") == "date":
+        return f"the date {cond.get('at')}"
+    if cond.get("kind") == "swarm_out_run":
+        return f"Swarm Out run {cond.get('ref')}"
+    if cond.get("kind") == "swarm_out_work":
+        return f"Swarm Out work {str(cond.get('ref') or '').replace(',', ', ')}"
+    return f"{cond.get('kind')} {cond.get('ref')}"
 
 
 def owner_is_person(row: dict) -> bool:
@@ -401,7 +563,12 @@ async def check_row(row: dict, kinds: Optional[dict[str, str]] = None) -> str:
     evidence = evidence_of(cond, obs)
     if not obs["met"]:
         if obs.get("final"):
-            return "detached" if await todo_manager.detach_condition(row, evidence) else "unchanged"
+            # a dispatch's condition: what of its work can still be accepted is kept for the
+            # ToDo's next dispatch (``add_dispatch`` rejoin), so a retry never waits for less
+            keep = (await asyncio.to_thread(open_members, cond["ref"].split(","))
+                    if by_dispatch(cond) else [])
+            return ("detached" if await todo_manager.detach_condition(row, evidence, keep=keep)
+                    else "unchanged")
         return "unchanged"
     if person:
         note = (f"[{evidence['checked_at']}] Its condition holds: {describe(evidence)}. "
@@ -473,6 +640,8 @@ def start_sweep() -> bool:
     return True
 
 
-__all__ = ["BUILTIN_KINDS", "ConditionError", "SWARM_SOURCE_TYPES", "attachable", "check_one", "check_row",
-           "describe", "dumps", "evidence_of", "loads_stored", "normalize_source_ref", "observe",
-           "owner_is_person", "parse", "start_sweep", "sweep", "toolkit_kinds"]
+__all__ = ["BUILTIN_KINDS", "BY_DISPATCH", "ConditionError", "MAX_WORK_REFS", "SWARM_SOURCE_TYPES",
+           "add_dispatch", "open_members", "attachable", "by_dispatch", "check_one", "check_row", "describe",
+           "describe_condition", "dumps", "evidence_of", "for_dispatch", "loads_stored",
+           "normalize_source_ref", "observe", "owner_is_person", "parse", "start_sweep", "sweep",
+           "toolkit_kinds"]

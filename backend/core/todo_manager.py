@@ -386,6 +386,64 @@ class ToDoManager:
                 return True
         return False
 
+    async def attach_on_dispatch(self, todo_id: str, member: str) -> dict:
+        """A Swarm Out dispatch that carries this ToDo's work went out as the run or plan
+        *member* (``so_…`` / ``pl_…``; ``swarm_out ... --todo``): give the ToDo the
+        condition that waits for it (core/todo_conditions.add_dispatch decides: attached,
+        added to the dispatch's own condition, already there, or skipped with the reason)
+        and a note saying so, in ONE conditional write on the row as read (an edit, a
+        close or another dispatch meanwhile is read again, up to the retries). Returns
+        ``{"result", "attached": bool, "reason", "done_when"}``; ``result`` is
+        ``attached | added | already | skipped | removed`` (``removed``: the dispatch's
+        condition would have grown past what one condition holds, so it was removed and
+        the ToDo is open work again). Never raises for the ToDo's state: the dispatch has
+        gone out whatever this answers."""
+        import asyncio as _asyncio
+        from core.credential_patterns import redact_credentials
+        from core.todo_conditions import add_dispatch, describe_condition, dumps
+        for _ in range(_CAS_TRIES):
+            row = await db.todos.get(todo_id)
+            if not row:
+                return {"result": "skipped", "attached": False, "reason": f"there is no ToDo {todo_id}"}
+            if row.get("status") not in ACTIVE_STATUSES:
+                return {"result": "skipped", "attached": False,
+                        "reason": f"the ToDo is closed ({row.get('status')}); left as it is"}
+            if row.get("review_state"):
+                return {"result": "skipped", "attached": False,
+                        "reason": "the ToDo waits for the person's confirmation; left as it is"}
+            try:
+                ctx = json.loads(row.get("linked_context") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                ctx = {}
+            ctx = ctx if isinstance(ctx, dict) else {}
+            cond, result, reason = await _asyncio.to_thread(add_dispatch, row.get("done_when"), member,
+                                                            ctx.get("dispatch_rejoin"))
+            if result in ("skipped", "already"):
+                return {"result": result, "attached": result == "already", "reason": reason,
+                        "done_when": _stored_object(row.get("done_when"))}
+            ctx.pop("dispatch_rejoin", None)        # taken into this condition, or dropped with it
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+            if result == "full":
+                note = f"[{stamp}] Dispatched again as {member}, but {reason}. It is open work again."
+                updates = {"done_when": None}
+            else:
+                note = (f"[{stamp}] Dispatched to Swarm Out as {member}: it now waits for "
+                        f"{describe_condition(cond)} (attached by the dispatch) and closes once "
+                        "that is accepted (a plan: once it is finished and every package is).")
+                updates = {"done_when": dumps(cond)}
+            existing = ctx.get("notes") or ""
+            note = redact_credentials(note)
+            ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
+            updates["linked_context"] = json.dumps(ctx, ensure_ascii=False)
+            if await db.todos.update_if(todo_id, updates, status_in=ACTIVE_STATUSES, review_state_null=True,
+                                        where_eq={"updated_at": row.get("updated_at")}):
+                logger.info("ToDo %s: dispatch %s %s", todo_id[:8], member, result)
+                if result == "full":
+                    return {"result": "removed", "attached": False, "reason": reason, "done_when": None}
+                return {"result": result, "attached": True, "reason": "", "done_when": cond}
+        return {"result": "skipped", "attached": False,
+                "reason": "the ToDo kept changing while the condition was written; left as it is"}
+
     async def close_on_fact(self, row: dict, evidence: dict) -> bool:
         """Close a ToDo Swarm made because its completion condition holds
         (core/todo_conditions): ``then: done`` -> ``handled``, review ``confirmed`` of kind
@@ -446,13 +504,15 @@ class ToDoManager:
         return moved
 
     async def detach_condition(self, row: dict, evidence: Optional[dict], *,
-                               why: str = "") -> bool:
+                               why: str = "", keep: "Optional[list[str]]" = None) -> bool:
         """The fact *row*'s condition waits for can no longer come (the Swarm Out run it
         names ended without being accepted, a toolkit state that is final; *evidence* says
         what was seen), or the stored condition cannot be checked at all (*evidence* None,
         *why* the reason): the condition is removed and a note says so, so the ToDo is plain
-        open work again instead of waiting forever. One conditional write on the row as
-        read. True when written."""
+        open work again instead of waiting forever. *keep*: the runs and plans of a
+        dispatch's condition that can still be accepted, kept in the work packet
+        (``dispatch_rejoin``) for the ToDo's next dispatch to wait for too. One conditional
+        write on the row as read. True when written."""
         from core.todo_conditions import describe
         try:
             ctx = json.loads(row.get("linked_context") or "{}")
@@ -466,6 +526,11 @@ class ToDoManager:
         else:
             note = (f"[{stamp}] Its completion condition could not be checked ({why[:200]}) "
                     "and was removed. It is open work again.")
+        ctx.pop("dispatch_rejoin", None)
+        if keep:
+            ctx["dispatch_rejoin"] = ",".join(keep)
+            note += (f" The rest of its work ({', '.join(keep)}) is still counted: the next dispatch "
+                     "of this ToDo waits for it too.")
         existing = ctx.get("notes") or ""
         ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
         moved = await db.todos.update_if(
@@ -505,6 +570,7 @@ class ToDoManager:
                            "reviewed_at": None, "done_when": None}
                 status_in: tuple = ACTIVE_STATUSES
             elif status in (ToDoStatus.HANDLED.value, ToDoStatus.CANCELLED.value):
+                ctx.pop("dispatch_rejoin", None)    # its work is not carried into a new one
                 ctx.pop("review_suggested_by", None)
                 ctx.pop("review_suggested_then", None)
                 evidence = loads_stored(row.get("closed_by"))

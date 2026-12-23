@@ -509,6 +509,13 @@ def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dic
             _INFLIGHT[(key, wp)] = _INFLIGHT.get((key, wp), 0) + 1
 
 
+def in_flight(key: str) -> list[str]:
+    """The packages of plan *key* whose dispatch ``reserve`` let through and that has not
+    ended yet (no row of it may be in the log)."""
+    with _FLIGHT_LOCK:
+        return sorted(wp for (k, wp), n in _INFLIGHT.items() if k == key and n > 0)
+
+
 def release(key: str, wp: str) -> None:
     """The dispatch ``reserve`` let through has ended (its row, if one was written, is in
     the log now)."""

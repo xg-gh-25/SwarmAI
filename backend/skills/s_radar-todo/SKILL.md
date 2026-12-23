@@ -112,6 +112,11 @@ owner or condition through the app's API; you report work done with `suggest-don
   run is accepted (`"states": ["accepted", "closed"]` also counts a discarded one). A run that
   ends closed without being accepted frees the ToDo: the condition goes, a note says so, and
   it is open work again.
+- `--done-when '{"kind": "swarm_out_work", "ref": "<so_… or pl_…>[,…]"}'`: done once every
+  run named is accepted and every plan named is finished (`swarm_out plan finish`) with all
+  its packages accepted. A Swarm Out dispatch with `--todo <id>` attaches this itself (marked
+  `"by": "dispatch"`, which only the dispatch writes), and a later dispatch of the same ToDo
+  adds to it; a condition you give is never changed by a dispatch.
 - `--done-when '{"kind": "<kind>", "ref": "<object>", "states": ["<state>"]}'`: a kind the
   installed internal toolkit declares (its `toolkit.toml` `[todo_conditions]`), such as a
   review's or a ticket's state. With no toolkit, or a kind it does not declare, the condition

@@ -11,11 +11,12 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <f> [--brain <B>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>] [--repos A,B] [--base <repo>=<ref>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--plan <pl_…> | --new]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}> [--plan <pl_…> | --new]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--plan <pl_…> | --new] [--todo <todo id>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}> [--plan <pl_…> | --new] [--todo <todo id>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_…>] W1 W2 … | --again W --note-file <f>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_…>] W1 W2 … | --again W --note-file <f> [--todo <todo id>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan finish --plan <pl_…>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out watch <dispatch_id> [...] [--since <token>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out card <dispatch_id> <request_id>
@@ -63,6 +64,17 @@ work goes into its plan (``--plan <pl_…>``), a different piece of work into a 
 (``--new``). A session that answers for a plan (open, or done within
 core/swarm_out_plans.DONE_SHOWN_DAYS) and names neither is refused before anything is sent,
 with those plans listed (``_which_plan``); a session with none needs neither.
+
+``--todo <id>`` on ``dispatch``, ``dispatch-many`` and ``plan dispatch``: the work is that
+ToDo's (a ToDo handed to Swarm Out, core/todo_handoff). Once the run went out (a plan:
+once the plan was written and a package went out or waits in it), the ToDo is given the
+condition that closes it when that work is accepted (``POST /api/todos/{id}/await-dispatch``,
+core/todo_conditions ``swarm_out_work``): a loose run's, or the plan's, which holds only
+once the plan is finished (``plan finish``: no package is added or dispatched again) and
+every package is accepted, so a ToDo is never closed while its plan can take another
+wave. A ToDo that is gone, closed, in review, or carries a condition no dispatch
+attached is left as it is; the dispatch still succeeds, and its output's ``todo`` says
+what was attached or why nothing was.
 
 Every task goes under a Brain's Project Agent (``General`` = the Runner Agent, for a
 task that belongs to no Brain); its repositories are every one the Brain binds, or the
@@ -147,10 +159,11 @@ def _framed(data) -> str:
 
 
 def _call(method: str, path: str, body: dict | None = None, timeout: int = 120,
-          api: str = "swarm-out", framed: bool = False, reply=None) -> int:
+          api: str = "swarm-out", framed: bool = False, reply=None, timed_out_todo: "dict | None" = None) -> int:
     """Call the daemon and print its JSON answer (``framed``: as Hive-written data); exit
     status 0, or 1 on a refusal (``_http_error``) or no answer. ``reply(out)``: prints the
-    answer or the refusal itself instead and returns the exit status."""
+    answer or the refusal itself instead and returns the exit status. *timed_out_todo*:
+    what a ``--todo`` dispatch with no answer says about its ToDo."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(_base(api) + path, data=data, method=method,
                                  headers={"Content-Type": "application/json", **_caller()})
@@ -172,11 +185,11 @@ def _call(method: str, path: str, body: dict | None = None, timeout: int = 120,
         return 1
     except urllib.error.URLError as e:
         if isinstance(getattr(e, "reason", None), TimeoutError):
-            return _timed_out(path)
+            return _timed_out(path, timed_out_todo)
         print(json.dumps({"ok": False, "detail": "the SwarmAI daemon is not reachable"}))
         return 1
     except TimeoutError:
-        return _timed_out(path)
+        return _timed_out(path, timed_out_todo)
 
 
 def _http_error(e: urllib.error.HTTPError) -> dict:
@@ -297,7 +310,7 @@ def _which_plan(args, session: str, how: str) -> "tuple[dict | None, int | None]
     None)`` with ``--plan`` (read by its id; refused unless this session answers for it),
     ``(None, None)`` with ``--new`` or when the session answers for no plan that is open or
     was done within core/swarm_out_plans.DONE_SHOWN_DAYS (what ``GET /plans?session=``
-    lists), else ``(None, 1)``: refused, printed, with those plans listed, before anything
+    lists; a finished plan takes nothing more and is not counted), else ``(None, 1)``: refused, printed, with those plans listed, before anything
     is asked or sent. *how*: what this command's ``--plan`` does, for the refusal."""
     if getattr(args, "plan", None):
         got = _json("GET", f"/plans?plan={urllib.parse.quote(str(args.plan))}")
@@ -317,7 +330,9 @@ def _which_plan(args, session: str, how: str) -> "tuple[dict | None, int | None]
     if got.get("ok") is False:
         return None, _refused(f"could not read this session's plans ({got.get('detail')}): name the plan "
                               "(--plan <id>) or start a new one (--new); nothing was sent")
-    plans = [p for p in got.get("plans") or [] if isinstance(p, dict) and p.get("plan")]
+    # a finished plan takes nothing more (core/swarm_out_plans.finish): never a candidate
+    plans = [p for p in got.get("plans") or [] if isinstance(p, dict) and p.get("plan")
+             and not p.get("finished_at")]
     if not plans:
         return None, None
     return None, _refused(_NAME_THE_PLAN.format(how=how), plans=[
@@ -449,7 +464,9 @@ def _dispatch_many(args) -> int:
                         "next": (f"`plan dispatch --plan {pid} {c['wp']}` once {', '.join(ups)} "
                                  + ("is" if len(ups) == 1 else "are") + " done")})
     ok = all(r.get("ok") is True for r in results)
-    print(json.dumps({"ok": ok, "plan": pid, "results": results}, ensure_ascii=False, indent=2))
+    todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
+    print(json.dumps({"ok": ok, "plan": pid, "results": results, **({"todo": todo} if todo else {})},
+                     ensure_ascii=False, indent=2))
     text = _plan_text(session, pid)
     if text:
         print("\n" + text)
@@ -490,9 +507,10 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
     [got] = dispatch_plan.send_specced(_json, [pkg], specced, session=session, link={"plan": pid},
                                        timeout=DISPATCH_TIMEOUT_S)
     got.pop("frozen", None)
+    todo = _await_todo(getattr(args, "todo", None), plan=pid if _went_out([got]) else "")
     # plan dispatch's shape: the chat draws the plan card from it (core/swarm_out_plan_card)
-    print(json.dumps({"ok": got.get("ok") is True, "plan": pid, "dispatched": [{**got, "index": 0}]},
-                     ensure_ascii=False, indent=2))
+    print(json.dumps({"ok": got.get("ok") is True, "plan": pid, "dispatched": [{**got, "index": 0}],
+                      **({"todo": todo} if todo else {})}, ensure_ascii=False, indent=2))
     text = _plan_text(session, pid)
     if text:
         print("\n" + text)
@@ -503,12 +521,13 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
 _SENDS = ("/dispatch", "/dispatch/batch")
 
 
-def _json(method: str, path: str, body: dict | None = None, timeout: float = 120) -> dict:
+def _json(method: str, path: str, body: dict | None = None, timeout: float = 120,
+          api: str = "swarm-out") -> dict:
     """One call to the daemon that returns its JSON (never prints): a refusal is
     ``{"ok": False, "status", "detail"}``, a dispatch that may have gone out says
     ``maybe_sent`` (as ``_call`` does)."""
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(_base() + path, data=data, method=method,
+    req = urllib.request.Request(_base(api) + path, data=data, method=method,
                                  headers={"Content-Type": "application/json", **_caller()})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -523,6 +542,31 @@ def _json(method: str, path: str, body: dict | None = None, timeout: float = 120
         return {"ok": False, "status": None,
                 "detail": f"the SwarmAI daemon did not answer ({type(getattr(e, 'reason', e)).__name__})",
                 **({"maybe_sent": True} if path in _SENDS else {})}
+
+
+def _went_out(results: list) -> bool:
+    """A package of the plan went out, or may have (no answer came: ``maybe_sent``), or
+    waits in it unsent: the plan carries the ToDo's work, so the ToDo waits for it."""
+    return any(isinstance(r, dict) and (r.get("ok") is True or r.get("maybe_sent")) for r in results)
+
+
+def _await_todo(todo_id: "str | None", *, dispatch_id: str = "", plan: str = "") -> "dict | None":
+    """``--todo``: the ToDo *todo_id* waits for the run *dispatch_id* or the plan *plan* that
+    just went out (``POST /api/todos/{id}/await-dispatch``, the daemon's controlled write).
+    What the output's ``todo`` says: ``{todo_id, attached, result, reason}``; None without
+    ``--todo``. Never fails the command: the work went out whatever this answers."""
+    if not todo_id:
+        return None
+    if not dispatch_id and not plan:
+        return {"todo_id": todo_id, "attached": False, "result": "skipped",
+                "reason": "nothing went out, so the ToDo waits for nothing new"}
+    body = {"dispatch_id": dispatch_id} if dispatch_id else {"plan": plan}
+    got = _json("POST", f"/{urllib.parse.quote(todo_id)}/await-dispatch", body, api="todos")
+    if got.get("ok") is False:
+        return {"todo_id": todo_id, "attached": False, "result": "skipped",
+                "reason": f"the ToDo could not be given its condition: {got.get('detail')}"}
+    return {"todo_id": todo_id, **{k: got.get(k) for k in ("attached", "result", "reason") if k in got},
+            **({"done_when": got["done_when"]} if got.get("done_when") else {})}
 
 
 def _no_session() -> int:
@@ -547,11 +591,13 @@ def _print_plans(out: dict) -> int:
 
 
 def _plan(args) -> int:
-    """``plan write|show|dispatch``: a session's dispatch plan (core/swarm_out_plans,
+    """``plan write|show|dispatch|finish``: a session's dispatch plan (core/swarm_out_plans,
     design 2026-11-30-session-dispatch-plan §4.3). The daemon keeps the plan; this calls its
     routes. ``dispatch`` sends the packages named (``/spec`` for each one's revision, then
     one ``/dispatch/batch`` naming the plan and each package: ``_plan_dispatch``); a
-    package whose upstream is not done goes out too, and its result says so."""
+    package whose upstream is not done goes out too, and its result says so. ``finish``
+    ends the plan (core/swarm_out_plans.finish): no package is added or dispatched again,
+    and a ToDo that waits for it closes once every package is accepted."""
     session = _session()
     if session is None:
         return _no_session()
@@ -588,6 +634,15 @@ def _plan(args) -> int:
                 out = {**out, "plans": [p for p in out.get("plans") or [] if p.get("plan") == args.plan]}
             return _print_plans(out)
         return _call("GET", f"/plans?session={urllib.parse.quote(session)}", reply=shown)
+    if args.plan_cmd == "finish":
+        def ended(out: dict) -> int:
+            if out.get("ok") is False:
+                print(json.dumps(out, ensure_ascii=False))
+                return 1
+            print(json.dumps({"ok": True, "plan": args.plan, "outcome": out.get("outcome")}, ensure_ascii=False))
+            print("\n" + str((out.get("plan") or {}).get("text") or ""))
+            return 0
+        return _call("POST", f"/plans/{args.plan}/finish", {"session": session}, reply=ended)
     return _plan_dispatch(args, session)
 
 
@@ -606,7 +661,8 @@ def _plan_dispatch(args, session: str) -> int:
     if args.plan:
         plans = [p for p in plans if p.get("plan") == args.plan]
     else:
-        plans = [p for p in plans if not p.get("done")]
+        # a finished plan takes no dispatch any more (core/swarm_out_plans.finish)
+        plans = [p for p in plans if not p.get("done") and not p.get("finished_at")]
     if len(plans) != 1:
         print(json.dumps({"ok": False, "detail": (
             f"no plan {args.plan} of this session" if args.plan else
@@ -653,18 +709,19 @@ def _plan_dispatch(args, session: str) -> int:
                            + ("was done" if st == "waiting" else "closed") + ": the plan marks it")
     text = _plan_text(session, pid)
     ok = all(r.get("ok") for r in results)
-    print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or []},
-                     ensure_ascii=False, indent=2))
+    todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
+    print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or [],
+                      **({"todo": todo} if todo else {})}, ensure_ascii=False, indent=2))
     if text:
         print("\n" + text)
     return 0 if ok else 1
 
 
-def _timed_out(path: str) -> int:
+def _timed_out(path: str, todo: "dict | None" = None) -> int:
     if path == "/dispatch":
         print(json.dumps({"ok": False, "maybe_sent": True, "detail": (
             "no answer in time; the task may be running on the Hive. Check the Hive's own "
-            "page (or `runs`) before sending it again")}))
+            "page (or `runs`) before sending it again"), **({"todo": todo} if todo else {})}))
     elif path == "/dispatch/batch":
         print(json.dumps({"ok": False, "maybe_sent": True, "detail": (
             "no answer in time; some of the tasks may be running on Hives. Check `runs` "
@@ -720,6 +777,30 @@ def _ship(args) -> int:
     return _call("POST", "/ship/reverted", {**body, "commit": args.commit})
 
 
+def _todo_id(v: str) -> str:
+    """A ToDo id (it goes into a URL path)."""
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v or ""):
+        raise argparse.ArgumentTypeError(f"not a ToDo id: {v!r}")
+    return v
+
+
+def _plan_id(v: str) -> str:
+    """A plan id as the daemon writes it (it goes into a URL path)."""
+    import re
+    if not re.fullmatch(r"pl_[0-9a-f]{8}", v or ""):
+        raise argparse.ArgumentTypeError(f"not a plan id: {v!r}")
+    return v
+
+
+def _todo_flag(p: argparse.ArgumentParser) -> None:
+    """``--todo``: the ToDo whose work this dispatch carries (``_await_todo``)."""
+    p.add_argument("--todo", type=_todo_id, default=None,
+                   help="the ToDo whose work this is (a dispatched ToDo's id): once it went out, the ToDo "
+                        "waits for it and closes when it is accepted (a plan: once it is finished, "
+                        "`plan finish`, and every package is)")
+
+
 def _plan_flags(p: argparse.ArgumentParser, plan_help: str) -> None:
     """``--plan`` / ``--new``, one of them, on a command that sends new tasks."""
     g = p.add_mutually_exclusive_group()
@@ -761,6 +842,7 @@ def _parser() -> argparse.ArgumentParser:
             d.add_argument("--revision", required=True, help="the revision `spec` showed")
             _plan_flags(d, "the plan this task adds a package to (its id, pl_…): the next wave of its piece "
                            "of work")
+            _todo_flag(d)
     pl = sub.add_parser("plan", help="a dispatch plan: the packages, what each waits for, their state")
     pls = pl.add_subparsers(dest="plan_cmd", required=True)
     pw = pls.add_parser("write", help="check and keep a plan (a new one, or --plan's rewritten)")
@@ -779,6 +861,10 @@ def _parser() -> argparse.ArgumentParser:
     pd.add_argument("--plan", default=None, help="the plan (default: this session's one open plan)")
     pd.add_argument("--again", default="", help="dispatch this package again (a new dispatch, counted)")
     pd.add_argument("--note-file", default="", help="with --again: what the next attempt must do differently")
+    _todo_flag(pd)
+    pf = pls.add_parser("finish", help="end a plan: no package is added or dispatched again (a ToDo that "
+                                       "waits for it closes once every package is accepted)")
+    pf.add_argument("--plan", required=True, type=_plan_id, help="the plan (its id, pl_…)")
     # the ship loop's CI station (core/ship_ci; design 2026-12-01-ship-loop §4.3): a red on a
     # pushed commit is its landings' owners' (or the steward's) to fix, rerun once or revert
     sh = sub.add_parser("ship", help="a red CI line you own: status, rerun once, record a fix or a revert")
@@ -808,6 +894,7 @@ def _parser() -> argparse.ArgumentParser:
         "a JSON list of tasks, or {\"title\", \"items\": [...]}: each with title, brief, brain, task or "
         "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base, "
         "repos (a list of repository names, or \"A,B\")]"))
+    _todo_flag(many)
     jm = sub.add_parser("job-message", help="from a scheduled job: hand work to the Swarm Out "
                         "session, whose agent dispatches it (needs no session id)")
     jm.add_argument("--job", required=True, help="the job's name, shown in the message")
@@ -1325,10 +1412,22 @@ def main(argv: list[str] | None = None) -> int:
         if view is not None or args.new:
             return _dispatch_in_plan(args, session, body, view)
         # a session with no plan: a loose run, as before
+        lost = ({"todo_id": args.todo, "attached": False, "result": "skipped",
+                 "reason": "no dispatch id came back (the task may have gone out): once `runs` shows it, "
+                           "give the ToDo its condition with s_radar-todo's suggest-done --done-when"}
+                if args.todo else None)
+
+        def sent(out: dict) -> int:
+            did = out.get("dispatch_id") if out.get("ok") is not False else None
+            todo = (lost if out.get("maybe_sent") else
+                    _await_todo(args.todo, dispatch_id=str(did) if isinstance(did, str) else ""))
+            print(json.dumps({**out, **({"todo": todo} if todo else {})}, ensure_ascii=False,
+                             **({"indent": 2} if out.get("ok") is not False else {})))
+            return 0 if out.get("ok") is not False else 1
         return _call("POST", "/dispatch", {**body, "hive": args.hive, "title": args.title,
                                            "brief": args.brief, "revision": args.revision,
                                            "session": session},
-                     timeout=DISPATCH_TIMEOUT_S)
+                     timeout=DISPATCH_TIMEOUT_S, reply=sent, timed_out_todo=lost)
     if args.cmd == "job-message":
         return _job_message(args)
     if args.cmd == "hives":

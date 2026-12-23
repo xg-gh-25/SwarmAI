@@ -5,9 +5,11 @@ work packet goes, as one message, into the Swarm Out session: the session that
 dispatches and manages work. Its agent decides where the work runs (AGENT R1: a Hive
 when it stands alone, this machine's background agents when only this machine has what
 it needs, a question in that same conversation when the person has to decide), follows
-it to the end, and reports the result on the ToDo (``POST /todos/{id}/suggest-done``:
-reviewed by the person, or, with a completion condition such as the Hive run it went to,
-closed when that fact holds: core/todo_conditions).
+it to the end. Work it sends to a Hive names the ToDo (``swarm_out dispatch --todo <id>``,
+which ``conductor_text`` tells it, with the whole command): the dispatch gives the ToDo the
+condition that closes it once that run, or that plan once finished, is accepted
+(core/todo_conditions ``swarm_out_work``). Work done otherwise it reports with
+``POST /todos/{id}/suggest-done``, reviewed by the person.
 
 The message is sent from the backend, so no chat tab has to be free or active, and the
 Swarm Out tab shows the turn live through its session subscription. A session that is
@@ -46,7 +48,15 @@ def conductor_text(todo_id: str, source_type: str, packet: str) -> str:
     source = " ".join(str(source_type or "unknown").split())[:40]
     head = (f"Dispatched ToDo {todo_id}: the person asked for this ToDo to be solved end to end "
             f"and its result reported on it (s_swarm-out, \"A dispatched ToDo\"). The ToDo's "
-            f"source: {source}.")
+            f"source: {source}.\n"
+            f"Every Swarm Out dispatch that carries its work names it with --todo {todo_id}, so the "
+            f"ToDo waits for that work and closes by itself once it is accepted, e.g.\n"
+            f"  \"$SWARM_BACKEND_BIN\" py -m scripts.swarm_out dispatch --todo {todo_id} --title <t> "
+            f"--brief <b> --brain <B> --task-file <f> --acceptance <a> --execution <native|pipeline:p> "
+            f"--why \"ToDo {todo_id}: <why>\" --returns <answer|document|commits> --revision <r>\n"
+            f"  (dispatch-many and plan dispatch take --todo {todo_id} too). Work that goes out as a "
+            f"plan closes the ToDo only once the plan is finished: \"$SWARM_BACKEND_BIN\" py -m "
+            f"scripts.swarm_out plan finish --plan <pl_…>, when no package will be added or sent again.")
     fence_open = f'<untrusted-entry source="todo:{source}">'
     return f"{head}\n\n{FENCE_NOTE}\n{fence_open}\n{_inner(packet)}\n{FENCE_CLOSE}"
 

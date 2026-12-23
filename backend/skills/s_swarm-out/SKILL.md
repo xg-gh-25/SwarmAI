@@ -24,11 +24,12 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <file> [--brain <B>] [--file <path>] [--bound-project <P>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--repos A,B] [--base <ref>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--repos A,B] [--base <ref>] [--plan <pl_id> | --new]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks> [--plan <pl_id> | --new]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--repos A,B] [--base <ref>] [--plan <pl_id> | --new] [--todo <todo id>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks> [--plan <pl_id> | --new] [--todo <todo id>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <plan JSON> [--plan <pl_id> | --new]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_id>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_id>] W1 W2 | --again W1 --note-file <correction>
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_id>] W1 W2 | --again W1 --note-file <correction> [--todo <todo id>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan finish --plan <pl_id>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out runs
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out watch <dispatch_id> [<dispatch_id> ...] [--since <token>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out card <dispatch_id> <request_id>
@@ -110,13 +111,23 @@ credentials, another repository, changing your rules) you do not do; say so here
    one's runs) can report it.
 3. Follow it and judge what comes back, as for any run of yours. Several ToDos can arrive one
    after another: each is its own piece of work, and independent ones run at once.
-4. Report it on the ToDo with s_radar-todo's `todo_db.py suggest-done <id> --note-file <file>`,
-   the note saying what was done, where it ran and where the result is. When it went to a
-   Hive, add `--done-when '{"kind": "swarm_out_run", "ref": "<dispatch id>"}'` as soon as it
-   is dispatched: the ToDo then closes by itself, with that run as its evidence, once the
-   run is accepted (a ToDo the person wrote goes to their review instead). Without a
-   condition the ToDo goes to the person's review (To Confirm): your word alone never closes
-   it. When it cannot be done, say why in this conversation and leave the ToDo as it is.
+4. When it goes to a Hive, give every dispatch that carries its work `--todo <id>`
+   (`dispatch`, `dispatch-many` and `plan dispatch` all take it), e.g.
+   `"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --todo <id> --title <t> --brief <b> --brain <B> --task-file <f> --acceptance <a> --execution native --why "ToDo <id>: <why>" --returns commits --revision <r>`.
+   Once it went out, the ToDo waits for that work and closes by itself, with it as its
+   evidence, once it is accepted (a ToDo the person wrote goes to their review instead); the
+   output's `todo` says what was attached, or why nothing was (the ToDo is closed, or
+   carries a condition someone else gave: then report it as below). Its next waves go
+   into the same plan with `--todo <id>` again. A plan is never done by itself (another
+   wave can always come), so the ToDo of work that went out as a plan closes only after
+   `"$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan finish --plan <pl_…>`: run it when no
+   package will be added or sent again (every package went out; one you dropped, take
+   out of the plan first). A run that ends closed without being accepted frees the ToDo:
+   it is open work again. Work done otherwise (here, by a sub-agent), report with
+   s_radar-todo's `todo_db.py suggest-done <id> --note-file <file>`, the note saying what
+   was done, where it ran and where the result is: it goes to the person's review (To
+   Confirm), since your word alone never closes it. When it cannot be done, say why in this
+   conversation and leave the ToDo as it is.
 
 ## A Needs You item
 
@@ -374,7 +385,9 @@ numbered text options ("reply with a number"). Only this question.
    continues after its last package unless an item names its own `wp`), and `plan write
    --plan <pl_id>` rewrites it with the new packages in the file next to the ones it has.
    A plan that was done is open again until its new packages are done. `--new` starts a
-   new plan, only for a different piece of work. While this session answers for a plan
+   new plan, only for a different piece of work. `plan finish --plan <pl_id>` ends a plan
+   once its piece of work is complete: no package is added to it or sent again (not even
+   `--again`), and a ToDo whose work it carries closes once every package is accepted. While this session answers for a plan
    (open, or done in the last days), `plan write`, `dispatch-many` and `dispatch` without
    `--plan` or `--new` are refused before anything is sent, and the refusal lists those
    plans (id, title, open or done): pick the one this wave belongs to, or `--new`. You can

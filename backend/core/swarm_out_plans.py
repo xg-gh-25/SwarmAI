@@ -23,6 +23,14 @@ snapshot every time it is read.
   carries the package's work as the plan has it (its frozen fields), and the counters
   (core/dispatch_plan.reserve) let it through. Dependencies are not checked: an unready
   package is sent, and the view marks it.
+- ``finish``: the plan's one explicit end. Its owner says no package will be added or
+  dispatched again (every package went out); from then on a rewrite and every dispatch of
+  it, ``--again`` included, are refused. A plan whose packages are all accepted is only
+  ``done`` (a later wave can still be added to it); ``outcome`` reads a plan as finished
+  work: ``accepted`` once it is finished and every package's latest dispatch is
+  accepted, ``closed`` once it is finished and one of them can no longer be (closed, or
+  never sent), else ``open``. A ToDo dispatched to a plan waits for that
+  (core/todo_conditions ``swarm_out_work``).
 - ``view`` / ``session_views`` / ``run_view`` / ``all_views`` / ``plan_view``: what ``GET
   /api/swarm-out/plans`` answers (``?session=``, ``?run=``, ``?scope=all``: every plan of
   this person on this Host, for the Swarm Out panel; design
@@ -184,6 +192,9 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
             if owner(doc) != session:
                 raise PlanRefused(f"{plan_id} is another session's plan: only the session that answers for it "
                                   "rewrites it")
+            if doc.get("finished_at"):
+                raise PlanRefused(f"{plan_id} is finished: no package is added to it any more. More work "
+                                  "is a new plan (--new)")
             if expect is not None and _rev(doc) != expect:
                 raise PlanRefused(f"{plan_id} changed since it was read (another write of it ran meanwhile): "
                                   "run the command again; nothing was written")
@@ -244,6 +255,9 @@ def check_dispatch(plan_id: str, wp: str, session: Optional[str], fields: dict[s
             raise PlanRefused(f"there is no plan {plan_id}")
         if owner(doc) != session:
             raise PlanRefused(f"only the session that answers for {plan_id} dispatches its packages")
+        if doc.get("finished_at"):
+            raise PlanRefused(f"{plan_id} is finished: none of its packages is dispatched again. More work "
+                              "is a new plan (--new)")
         pkg = next((c for c in doc.get("packages") or [] if isinstance(c, dict) and c.get("wp") == wp), None)
         if pkg is None:
             raise PlanRefused(f"{wp} is not a package of {plan_id} (`swarm_out plan show --plan {plan_id}`)")
@@ -280,6 +294,69 @@ def dispatch_ended(plan_id: str, wp: str, *, sent_nothing: bool, again: bool = F
             _write(_sent_path(plan_id), sorted(_read_sent(plan_id) - {wp}))
     except OSError:
         logger.warning("swarm_out_plans: %s %s stays marked sent (the mark could not be written)", plan_id, wp)
+
+
+# ── its end ──────────────────────────────────────────────────────────────────
+
+def finish(session: Optional[str], plan_id: str, *, log: Callable[[], list[dict]] = _log) -> dict[str, Any]:
+    """End the plan *plan_id*: no package is added to it or dispatched again (``write`` and
+    ``check_dispatch`` refuse from now on). Its owner only, and only when every package
+    went out (the dispatch log has a row of it: one never sent is removed from the plan
+    first, or dispatched) and none is being dispatched now (a first dispatch or an
+    ``--again`` that ``check_dispatch`` let through, under the same lock, is waited for);
+    a plan finished already is returned as it is. Raises PlanRefused."""
+    if not valid_id(plan_id):
+        raise PlanRefused("not a plan id (pl_ and 8 hex digits)")
+    with _LOCK:
+        doc = load(plan_id)
+        if doc is None:
+            raise PlanRefused(f"there is no plan {plan_id}")
+        if owner(doc) != session:
+            raise PlanRefused(f"{plan_id} is another session's plan: only the session that answers for it "
+                              "finishes it")
+        if doc.get("finished_at"):
+            return doc
+        # a dispatch let through (check_dispatch reserves under this same lock) and not
+        # ended yet, a first one or an --again: the plan is not finished under it
+        flying = dispatch_plan.in_flight(plan_id)
+        if flying:
+            raise PlanRefused(f"{', '.join(flying)} is being dispatched now: finish the plan once that "
+                              "dispatch has answered")
+        # a dispatch row, not only the sent mark: a package still going out has no row
+        # yet, and the plan is finished only on what reached the log
+        sent = {str(r.get("wp")) for r in _rows_of(plan_id, log()) if r.get("wp")}
+        unsent = [str(c.get("wp")) for c in doc.get("packages") or []
+                  if isinstance(c, dict) and c.get("wp") not in sent]
+        if unsent:
+            raise PlanRefused(f"{', '.join(unsent)} did not go out (or is still going out): dispatch {'it' if len(unsent) == 1 else 'them'}, "
+                              f"or take {'it' if len(unsent) == 1 else 'them'} out of the plan "
+                              f"(`swarm_out plan write --plan {plan_id}`), before finishing it")
+        doc = {**doc, "finished_at": _now(), "updated_at": _now(), "rev": _rev(doc) + 1}
+        try:
+            _write(_path(plan_id), doc)
+        except OSError as exc:
+            raise PlanRefused(f"the plan could not be kept ({type(exc).__name__})") from None
+    return doc
+
+
+def outcome(plan_id: str) -> Optional[str]:
+    """The plan as finished work: ``accepted`` (finished, every package's latest dispatch
+    accepted), ``closed`` (finished, and a package's latest dispatch is closed or it never
+    went out: it can no longer be accepted), ``open`` (not finished, or a package still
+    runs), or None when there is no such plan. Reads files; call it off the event loop."""
+    from core import swarm_out
+    doc = load(plan_id)
+    if doc is None:
+        return None
+    if not doc.get("finished_at"):
+        return "open"
+    v = view(doc, swarm_out._read_log(), swarm_out.snapshot())
+    states = [i.get("state") for i in v.get("packages") or []]
+    if not states:
+        return "closed"
+    if any(st not in ("done", "sent") for st in states):
+        return "closed"
+    return "accepted" if all(st == "done" for st in states) else "open"
 
 
 # ── what a plan looks like now ───────────────────────────────────────────────
@@ -364,9 +441,11 @@ def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, 
     facts = facts_of(rows, snap, records=records)
     out = _derived(packages, rows, facts, now)
     out.update(kind="plan", plan=pid, title=doc.get("title"), owner=owner(doc), updated_at=doc.get("updated_at"),
-               rev=_rev(doc))
+               rev=_rev(doc), finished_at=doc.get("finished_at"))
     out["notes"] = _notes(packages, out, doc.get("task_at") if isinstance(doc.get("task_at"), dict) else {})
     out["text"] = dispatch_plan.render_text(out)
+    if doc.get("finished_at"):
+        out["text"] += f"\nfinished {doc['finished_at']}: no package is added or dispatched again"
     return out
 
 
