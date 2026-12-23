@@ -1737,7 +1737,7 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 33 — hive_instances.claim_boot: the boot id of the process that claimed a row (2026-12-18)
 # 34 — messages.claim_owner + hive_instances.claim_owner: who holds a claim (core/owner_id) (2026-12-18)
 # 35 — hive_instances.request_id: the "Add" click that created a Hive, unique (2026-12-21)
-CURRENT_SCHEMA_VERSION = 35
+CURRENT_SCHEMA_VERSION = 36
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
 #: Bot's protected records (goal, acceptance, ...) through core.bots.store, the latest version per kind
@@ -3782,6 +3782,30 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v35: hive_instances.request_id")
+
+        if current_version < 36 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 35:
+            # Version 36: todos.done_when, closed_by and source_ref (core/todo_conditions: a
+            # ToDo's completion condition, the evidence an automatic close stored, the external
+            # object it is about) and the source_ref index. The legacy block adds them only to a
+            # store at user_version 0 and the SCHEMA only to a new one, so every store already
+            # at 35 needs this step. Additive only: three nullable columns, no row touched.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(todos)")).fetchall()}
+                if cols:                                   # no table: nothing to add to
+                    for col in ("done_when", "closed_by", "source_ref"):
+                        if col not in cols:
+                            await conn.execute(f"ALTER TABLE todos ADD COLUMN {col} TEXT")
+                    await conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_todos_source_ref ON todos(source_ref)")
+                await conn.execute("PRAGMA user_version = 36")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v36: todos.done_when, closed_by, source_ref")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

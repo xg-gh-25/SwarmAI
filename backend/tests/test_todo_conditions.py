@@ -572,3 +572,28 @@ def test_an_answer_is_read_even_when_the_command_leaves_a_child_behind(tmp_path,
     if alive:
         os.kill(child, signal.SIGKILL)
     assert not alive, "the command's child outlived its answer"
+
+
+def test_migration_v36_adds_the_condition_columns_to_a_v35_store(tmp_path):
+    """A store already at user_version 35 (every existing install) gets done_when,
+    closed_by and source_ref and the source_ref index; its ToDos stay as they were."""
+    import sqlite3
+
+    from tests.test_carriers_agentcore import _make_db
+    from database.sqlite import CURRENT_SCHEMA_VERSION
+    path = tmp_path / "m.db"
+    _make_db(path)
+    with sqlite3.connect(path) as c:
+        c.execute("INSERT INTO todos (id, workspace_id, title, source_type, status, priority, "
+                  "created_at, updated_at) VALUES ('t', 'w', 'x', 'manual', 'pending', 'none', 'now', 'now')")
+        c.execute("DROP INDEX idx_todos_source_ref")
+        for col in ("done_when", "closed_by", "source_ref"):     # a v35 store: no columns yet
+            c.execute(f"ALTER TABLE todos DROP COLUMN {col}")
+        c.execute("PRAGMA user_version = 35")
+    _make_db(path)
+    with sqlite3.connect(path) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION >= 36
+        cols = {r[1] for r in c.execute("PRAGMA table_info(todos)")}
+        assert {"done_when", "closed_by", "source_ref"} <= cols
+        assert "idx_todos_source_ref" in {r[1] for r in c.execute("PRAGMA index_list(todos)")}
+        assert c.execute("SELECT id, title, done_when, source_ref FROM todos").fetchall() == [("t", "x", None, None)]
