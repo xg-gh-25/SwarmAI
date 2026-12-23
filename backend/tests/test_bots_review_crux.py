@@ -50,6 +50,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -286,6 +287,34 @@ def test_queue_unknown_format_raises():
     with pytest.raises(QueueFormatError):   # a row that does not fit the header
         parse_queue(page(["|[x][1]|[CR-100000001][2]|[1][3]|OPEN|"]))
     assert parse_queue('Nothing to review\n**Metadata:** {"cr_count":"(0)"}') == []
+
+
+def test_queue_title_with_unescaped_pipes_reads_as_one_cell():
+    # measured 2026-12-23: the page leaves a title's "|" unescaped inside its link (and
+    # escapes its brackets); one such row refused the whole queue for days
+    title = "[\\[PkgA\\] feat\\(v2\\): rows are A | B | C | D \\(0.179.0, T-11410\\)][275]"
+    assert parse_queue(page([row("CR-100000001", 1, "SHIPPED", summary=title),
+                             row("CR-100000002", 2)])) == [crux.QueueRow("CR-100000001", 1, "SHIPPED"),
+                                                          crux.QueueRow("CR-100000002", 2, "OPEN")]
+    with pytest.raises(QueueFormatError, match="cells"):    # an unclosed link is never read short
+        parse_queue(page([row("CR-100000001", 1, summary="[a | b][2")]))
+
+
+async def test_connect_reads_every_row_a_check_reads(source, server):
+    # a row older than connect's window used to fail every check while each reconnect
+    # called the queue healthy; connect now reads the widest window a check reads
+    state = source._load_state()
+    state["bots"]["bot1"] = 0.0                     # a Bot whose floor is far back
+    crux._write_json(source._state_path(), state)
+    await source.outstanding("bot1", {})
+    check = parse_qs(urlsplit(server.calls[-1][1]["urls"][0]).query)
+    await source.connect()
+    connect = parse_qs(urlsplit(server.calls[-1][1]["urls"][0]).query)
+    assert connect["start_time"] == check["start_time"] and connect["end_time"] == check["end_time"]
+    bad = "|[x][1]|[CR-100000003][2]|[1][3]|[a [b][4]||OPEN|now|"
+    server.queue = page([bad])
+    with pytest.raises(QueueFormatError):
+        await source.connect()
 
 
 def test_queue_count_mismatch_raises():

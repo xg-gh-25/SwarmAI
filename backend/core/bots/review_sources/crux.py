@@ -61,7 +61,8 @@ merged rows alike, so turning the option on brings the person's own changes that
 already stable and inside a Bot's floor (and the queue's look-back) at its next wake, as
 a change newly in the reviewer queue does. ``parse_queue`` reads either page's markdown table by column name
 (``ID``, ``Revision``, ``Status``; every other column is ignored, so the own page's table,
-which has no ``Author`` column, reads the same), checks that every row has the header's
+which has no ``Author`` column, reads the same; a ``|`` inside a link's text, as a title's
+unescaped one, is not a cell border: ``_cells``), checks that every row has the header's
 cell count and that the row count equals the page's ``cr_count``. A page it does not
 recognise raises ``QueueFormatError`` and never reads as "nothing new", whichever of the
 two it is; a page with no table is an empty queue only when its ``cr_count`` says 0.
@@ -86,7 +87,9 @@ the workspace. It holds nothing about what a Bot was woken for or reviewed: that
 Bot's cursor, in its ledger (``core.bots.review.handled``).
 
 **Online and outstanding** (design 2026-12-14-bots-restart-reconcile R1): ``connect``
-starts the server and reads the queue once (a sign-in that expired raises
+starts the server and reads the queue once, over the same widest window ``outstanding``
+reads (``LOOKBACK_DAYS``), so a connect that succeeds never reports a queue healthy that a
+check cannot read (a sign-in that expired raises
 ``SourceAuthError``); ``outstanding(bot_id, done, follow=..., stable_after_s=...)`` counts
 the stable revisions newer than *done* and the follow-up threads of *follow*, from the
 queue, ``get-cr-info`` and the followed changes' comments only (no review page, no blob).
@@ -326,12 +329,41 @@ _IDENTITY_TRIAL: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars
 # ---------------------------------------------------------------------------
 
 def _cells(line: str) -> list[str]:
+    """The cells of a table row. A ``|`` separates cells only outside a link's text: the
+    queue page puts a change's title in a link and leaves a ``|`` in it unescaped
+    (measured 2026-12-23: a title "rows are A | B | C | D" made a 10-cell row under a
+    7-cell header), while it escapes the brackets a title holds (``\\[``), so an unescaped
+    ``[`` ... ``]`` is link syntax. An escaped character (``\\|``) never separates; an
+    unclosed ``[`` keeps the rest of the row in one cell, so the row's count is wrong and
+    the page is refused, never read short."""
     body = line.strip()
     if body.startswith("|"):
         body = body[1:]
     if body.endswith("|") and not body.endswith("\\|"):
         body = body[:-1]
-    return [c.strip() for c in re.split(r"(?<!\\)\|", body)]
+    cells: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            cur.append(body[i:i + 2])
+            i += 2
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]" and depth:
+            depth -= 1
+        elif ch == "|" and not depth:
+            cells.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    cells.append("".join(cur).strip())
+    return cells
 
 
 def _cr_count(markdown: str) -> int:
@@ -386,6 +418,14 @@ def parse_queue(markdown: str) -> list[QueueRow]:
     if len(rows) != count:
         raise QueueFormatError(f"queue page lists {len(rows)} rows but cr_count says {count}")
     return rows
+
+
+def _queue_days(now: float, back: timedelta) -> tuple[str, str]:
+    """The queue's ``start_time`` and ``end_time`` for a read looking *back* from *now*:
+    a day of margin on each side."""
+    today = datetime.fromtimestamp(now, tz=timezone.utc)
+    return ((today - back - timedelta(days=1)).strftime("%Y-%m-%d"),
+            (today + timedelta(days=1)).strftime("%Y-%m-%d"))
 
 
 #: the reviewer queue page and the person's own queue page (module docstring, Queue)
@@ -1040,10 +1080,7 @@ class CruxReviewSource:
         alias, host = self._need_identity()
         now = self._clock()
         back = min(max(timedelta(seconds=now - floor), timedelta(0)), timedelta(days=LOOKBACK_DAYS))
-        today = datetime.fromtimestamp(now, tz=timezone.utc)
-        start = (today - back - timedelta(days=1)).strftime("%Y-%m-%d")
-        end = (today + timedelta(days=1)).strftime("%Y-%m-%d")
-        rows = await self._read_queue(alias, host, start, end)
+        rows = await self._read_queue(alias, host, *_queue_days(now, back))
         latest: dict[str, int] = {}
         # merged by change id: a change can be listed twice in one page (reviewer and
         # watcher) or in both pages (the person's own change they also watch)
@@ -1083,13 +1120,14 @@ class CruxReviewSource:
         return bool(self.alias and self.host)
 
     async def connect(self) -> None:
-        """Start the server and read the queue once (module docstring, Online): raises
-        ``SourceAuthError`` for a sign-in that expired, ``SourceUnavailable`` when the
-        alias or host is not set or the queue cannot be read."""
+        """Start the server and read the queue once (module docstring, Online), over the
+        widest window ``outstanding`` reads: a connect that succeeds is the health report
+        that clears an earlier failure, so it must read every row a check reads (a
+        narrower read once called a queue healthy for days while every check failed on
+        an older row). Raises ``SourceAuthError`` for a sign-in that expired,
+        ``SourceUnavailable`` when the alias or host is not set or the queue cannot be read."""
         alias, host = self._need_identity()
-        day = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
-        await self._read_queue(alias, host, (day - timedelta(days=1)).strftime("%Y-%m-%d"),
-                               (day + timedelta(days=1)).strftime("%Y-%m-%d"))
+        await self._read_queue(alias, host, *_queue_days(self._clock(), timedelta(days=LOOKBACK_DAYS)))
 
     def _floor(self, state: dict, bot_id: str, cursor: Any) -> float:
         """The Bot's floor (module docstring, When a revision is pending); kept in *state*."""
