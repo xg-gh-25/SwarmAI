@@ -90,8 +90,9 @@ Bot's cursor, in its ledger (``core.bots.review.handled``).
 starts the server and reads the queue once, over the same widest window ``outstanding``
 reads (``LOOKBACK_DAYS``), so a connect that succeeds never reports a queue healthy that a
 check cannot read (a sign-in that expired raises
-``SourceAuthError``); ``outstanding(bot_id, done, follow=..., stable_after_s=...)`` counts
-the stable revisions newer than *done* and the follow-up threads of *follow*, from the
+``SourceAuthError``); ``outstanding(bot_id, done, follow=..., stable_after_s=...)`` says
+whether anything waits (it stops at the first stable revision newer than *done*, else
+counts the follow-up threads of *follow*; a scan cut short keeps its progress), from the
 queue, ``get-cr-info`` and the followed changes' comments only (no review page, no blob).
 
 **The review page** (§9.1) is the one read that carries the diff, the tip commits and the
@@ -1067,10 +1068,17 @@ class CruxReviewSource:
         return self.alias, self.host
 
     async def _scan(self, state: dict, floor: float, skip: Callable[[str, int], bool],
-                    stable_s: float = STABLE_S) -> list[tuple[_Change, int]]:
+                    stable_s: float = STABLE_S, *, first_only: bool = False) -> list[tuple[_Change, int]]:
         """The stable pending revisions in the queue (module docstring) last updated at or
         after *floor* whose change and queue revision *skip* does not rule out; updates
-        *state* (the caller saves it).
+        *state* (the caller saves it, also when the scan fails or is cancelled).
+        *first_only*: stop at the first one found (``outstanding`` only asks whether any
+        waits).
+
+        A scan cut short (*first_only*, a failed call, a cancellation) keeps what it saw:
+        each change it reached has its new ``seen`` and ``known`` entry, and a change it did
+        not reach keeps its last ``seen`` revision, so the next scan goes on from there and
+        a change's stability count is never reset by a scan that did not look at it.
 
         ``state["known"]`` keeps each queued change's revision, ``lastUpdatedAt`` and
         packages from its last ``get-cr-info``: a change whose queued revision is the known
@@ -1090,28 +1098,33 @@ class CruxReviewSource:
         known: dict = state["known"]
         seen: dict[str, int] = {}
         out: list[tuple[_Change, int]] = []
-        for change, queued in sorted(latest.items()):
-            seen[change] = queued
-            if skip(change, queued):
-                continue
-            facts = known.get(change)
-            if isinstance(facts, dict) and facts.get("revision") == queued and (
-                    float(facts.get("updated_at", 0)) < floor
-                    or (self.packages and not self.packages & set(facts.get("packages") or ()))):
-                continue
-            info = await self._cr_info(change)
-            seen[change] = info.revision
-            known[change] = {"revision": info.revision, "updated_at": info.updated_at,
-                             "packages": list(info.packages)}
-            if info.updated_at < floor:
-                continue
-            if self.packages and not self.packages & set(info.packages):
-                continue
-            stable = info.merged or (now - info.updated_at >= stable_s and prev_seen.get(change) == info.revision)
-            if stable:
-                out.append((info, info.revision))
-        state["seen"] = seen
-        state["known"] = {c: f for c, f in known.items() if c in latest}
+        try:
+            for change, queued in sorted(latest.items()):
+                if skip(change, queued):
+                    seen[change] = queued
+                    continue
+                facts = known.get(change)
+                if isinstance(facts, dict) and facts.get("revision") == queued and (
+                        float(facts.get("updated_at", 0)) < floor
+                        or (self.packages and not self.packages & set(facts.get("packages") or ()))):
+                    seen[change] = queued
+                    continue
+                info = await self._cr_info(change)
+                seen[change] = info.revision
+                known[change] = {"revision": info.revision, "updated_at": info.updated_at,
+                                 "packages": list(info.packages)}
+                if info.updated_at < floor:
+                    continue
+                if self.packages and not self.packages & set(info.packages):
+                    continue
+                stable = info.merged or (now - info.updated_at >= stable_s and prev_seen.get(change) == info.revision)
+                if stable:
+                    out.append((info, info.revision))
+                    if first_only:
+                        break
+        finally:
+            state["seen"] = {**{c: r for c, r in prev_seen.items() if c in latest and c not in seen}, **seen}
+            state["known"] = {c: f for c, f in known.items() if c in latest}
         return out
 
     # -- the §8 contract --------------------------------------------------
@@ -1153,18 +1166,23 @@ class CruxReviewSource:
 
     async def outstanding(self, bot_id: str, cursor: Any, *, follow: Optional[dict] = None,
                           stable_after_s: Optional[float] = None) -> int:
-        """How many stable revisions newer than *cursor*'s, and follow-up threads of
-        *follow*, wait for this Bot (module docstring, Online): what ``pending`` and
-        ``followups`` would give, read without a review page."""
+        """Whether anything waits for this Bot (module docstring, Online): 1 when a stable
+        revision newer than *cursor*'s does (the scan stops at the first, so a backlog of
+        hundreds of changes costs one check a few calls, never one call per change), else
+        the follow-up threads of *follow*; what ``pending`` and ``followups`` would give,
+        read without a review page. The runtime wakes a Bot on any count above 0."""
         last = self._done_at(cursor)
         async with self._lock:
             state = self._load_state()
             floor = self._floor(state, bot_id, cursor)
-            found = await self._scan(state, floor, lambda c, r: last(c) >= r,
-                                     STABLE_S if stable_after_s is None else float(stable_after_s))
-            _write_json(self._state_path(), state)
+            try:
+                found = await self._scan(state, floor, lambda c, r: last(c) >= r,
+                                         STABLE_S if stable_after_s is None else float(stable_after_s),
+                                         first_only=True)
+            finally:
+                _write_json(self._state_path(), state)
         count = len(found)
-        if follow:
+        if follow and not count:
             threads, _stops = await self.followups(bot_id, follow)
             count += len(threads)
         return count
@@ -1268,9 +1286,11 @@ class CruxReviewSource:
         async with self._lock:
             state = self._load_state()
             floor = self._floor(state, bot_id, cursor)
-            found = await self._scan(state, floor, lambda c, r: last(c) >= r,
-                                     STABLE_S if stable_after_s is None else float(stable_after_s))
-            _write_json(self._state_path(), state)
+            try:
+                found = await self._scan(state, floor, lambda c, r: last(c) >= r,
+                                         STABLE_S if stable_after_s is None else float(stable_after_s))
+            finally:
+                _write_json(self._state_path(), state)
         threads = []
         for info, rev in found:
             try:

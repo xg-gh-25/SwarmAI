@@ -47,6 +47,7 @@ reserved host ``review.example.test``; no network, no real server; time is a fix
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import re
@@ -331,6 +332,44 @@ async def test_unknown_queue_page_is_an_error_not_nothing_new(source, server):
 
 
 # -- pending, stability, cursor ----------------------------------------------
+
+def _infos(server) -> list[str]:
+    return [a["cr"] for n, a in server.calls if n == "CodeReviewReadActions" and a["action"] == "get-cr-info"]
+
+
+async def test_a_backlog_costs_a_check_one_call_and_the_wake_reads_it_all(source, server):
+    # measured 2026-12-23: after days without a check, one call per queued change outlasted
+    # the runtime's 120 s check budget every time, so the Bot never woke
+    changes = [f"CR-1000001{i:02d}" for i in range(30)]
+    for c in changes:
+        server.add_change(c, 1, merged=True, updated=NOW - 60)
+    server.queue = page([row(c, 1, "SHIPPED") for c in changes])
+    assert await source.outstanding("bot1", {}) == 1
+    assert _infos(server) == [changes[0]]
+    threads, _ = await source.pending("bot1", {})
+    assert [t.id for t in threads] == [f"crux:{c}@1" for c in changes]
+
+
+async def test_a_check_cut_short_keeps_its_progress(source, server, clock, monkeypatch):
+    changes = [f"CR-1000002{i:02d}" for i in range(5)]
+    for c in changes:
+        server.add_change(c, 1, updated=NOW - 1200)          # open: stable once seen unchanged
+    server.queue = page([row(c, 1) for c in changes])
+    real = server.call_tool
+
+    async def hangs_on_the_fourth(name, args, *, timeout=None):
+        if name == "CodeReviewReadActions" and args.get("cr") == changes[3]:
+            await asyncio.Event().wait()                     # the check's budget runs out here
+        return await real(name, args, timeout=timeout)
+    monkeypatch.setattr(server, "call_tool", hangs_on_the_fourth)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(source.outstanding("bot1", {}), 0.5)
+    monkeypatch.setattr(server, "call_tool", real)
+    clock.t += 300
+    server.calls.clear()
+    # the three changes the cut-short check saw count as seen unchanged: one call, a wake
+    assert await source.outstanding("bot1", {}) == 1
+    assert _infos(server) == [changes[0]]
 
 async def test_open_revision_becomes_pending_once_stable(source, server, clock):
     server.add_change("CR-100000001", 2, updated=NOW - 1200)
