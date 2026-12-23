@@ -46,7 +46,7 @@ import json
 import os
 import random
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -118,6 +118,11 @@ class _Clock:
     def now(self) -> datetime:
         self.t += timedelta(milliseconds=10)
         return self.t
+
+    def epoch(self) -> float:
+        """``t`` in seconds since the epoch, read as UTC: the fixture is the same on a
+        machine in any time zone (a naive datetime's ``timestamp()`` uses the local one)."""
+        return self.t.replace(tzinfo=timezone.utc).timestamp()
 
 
 # ── scenario model ───────────────────────────────────────────────────────────
@@ -768,10 +773,10 @@ async def _generate() -> dict:
                 patch("core.session_pending.datetime", stamp), \
                 patch("core.turn_writer.datetime", stamp), \
                 patch("core.turn_stop.datetime", SimpleNamespace(now=lambda tz=None: clock.now())), \
-                patch("core.background_agents._now_ms", lambda: int(clock.t.timestamp() * 1000)), \
+                patch("core.background_agents._now_ms", lambda: int(clock.epoch() * 1000)), \
                 patch("core.session_events.time", SimpleNamespace(  # activity_seq, last_event_at
-                      time_ns=lambda: int(clock.t.timestamp() * 1_000_000_000),
-                      time=lambda: clock.t.timestamp())), \
+                      time_ns=lambda: int(clock.epoch() * 1_000_000_000),
+                      time=lambda: clock.epoch())), \
                 patch("core.turn_outcome.datetime",              # a turn outcome's "at"
                       SimpleNamespace(now=lambda tz=None: clock.now())), \
                 patch("core.session_state.publish", lambda *_a, **_k: None), \
