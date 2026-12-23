@@ -27,6 +27,7 @@ function mk(over: Partial<ToDo> = {}): ToDo {
     taskId: null, reviewState: null, reviewKind: null,
     dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
     completedAt: null, reviewedAt: null,
+    sourceRef: null, doneWhen: null, closedBy: null,
     createdAt: '2026-08-01T00:00:00+00:00', updatedAt: '2026-08-01T00:00:00+00:00',
     ...over,
   };
@@ -35,9 +36,9 @@ function mk(over: Partial<ToDo> = {}): ToDo {
 const NOW = new Date('2026-08-07T12:00:00+00:00');
 
 describe('deriveStatus', () => {
-  it('Completed when reviewState is completed/confirmed OR status=handled', () => {
-    expect(deriveStatus(mk({ reviewState: 'completed' }))).toBe('Completed');
+  it('Completed when reviewState is confirmed OR status=handled', () => {
     expect(deriveStatus(mk({ reviewState: 'confirmed' }))).toBe('Completed');
+    expect(deriveStatus(mk({ status: 'handled', reviewState: 'completed' }))).toBe('Completed');
     expect(deriveStatus(mk({ status: 'handled' }))).toBe('Completed');
   });
   it('Cancelled when status is cancelled/deleted OR reviewState=rejected (terminal-not-done)', () => {
@@ -120,6 +121,26 @@ describe('filterByRange', () => {
   });
 });
 
+describe('To Confirm', () => {
+  it('an open ToDo in review waits for the person: To Confirm, never Completed', () => {
+    for (const status of ['pending', 'overdue', 'in_discussion'] as const) {
+      expect(deriveStatus(mk({ status, reviewState: 'completed' }))).toBe('To Confirm');
+    }
+    // also when it was dispatched: the suggestion is what the person decides now
+    expect(deriveStatus(mk({ reviewState: 'completed', dispatchedTabLabel: 'Swarm Out',
+                             dispatchedAt: '2026-08-02T00:00:00+00:00' }))).toBe('To Confirm');
+    // a rejected or cancelled one stays Cancelled
+    expect(deriveStatus(mk({ status: 'cancelled', reviewState: 'completed' }))).toBe('Cancelled');
+  });
+  it('counts as open work for the person and offers no tab dispatch', () => {
+    const k = computeKpis([mk({ reviewState: 'completed' }), mk({}), mk({ status: 'handled' })]);
+    expect(k.open).toBe(2);
+    expect(k.toConfirm).toBe(1);
+    expect(k.completed).toBe(1);
+    expect(canDoInTab(mk({ reviewState: 'completed' }))).toBe(false);
+  });
+});
+
 describe('computeKpis', () => {
   it('counts open / in-progress / completed and completion rate', () => {
     const rows = [
@@ -186,7 +207,8 @@ describe('canDoInTab', () => {
     sourceType: 'manual', status: 'pending', priority: 'none', dueDate: null,
     linkedContext: null, taskId: null, reviewState: null, reviewKind: null,
     dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
-    completedAt: null, reviewedAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+    completedAt: null, reviewedAt: null, sourceRef: null, doneWhen: null, closedBy: null,
+    createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
   } as unknown as ToDo;
   it('offers an open ToDo, and one already in a chat tab', () => {
     expect(canDoInTab(base)).toBe(true);

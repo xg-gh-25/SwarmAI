@@ -1401,6 +1401,41 @@ class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
 
+    async def find_open_by_source_ref(self, source_ref: str, *,
+                                      status_in: "tuple[str, ...]",
+                                      review_state_null: bool = False) -> Optional[T]:
+        """The oldest ToDo whose status is in *status_in* (and, with *review_state_null*,
+        that is not in review) and whose ``source_ref`` is exactly *source_ref* (already
+        normalized: core/todo_conditions.normalize_source_ref), or None. Readers:
+        ``todo_manager.create`` and a Bot's ``create_todo`` (one open ToDo per source object)."""
+        if not source_ref or not status_in:
+            return None
+        marks = ", ".join("?" for _ in status_in)
+        review = " AND review_state IS NULL" if review_state_null else ""
+        async with self._get_connection() as conn:
+            conn.row_factory = aiosqlite.Row
+            async with conn.execute(
+                f"SELECT * FROM {self.table_name} WHERE source_ref = ? AND status IN ({marks})"
+                f"{review} ORDER BY created_at, rowid LIMIT 1", (source_ref, *status_in)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return self._row_to_dict(row) if row else None
+
+    async def list_with_condition(self, *, status_in: "tuple[str, ...]") -> list[T]:
+        """The ToDos whose status is in *status_in* and that carry a ``done_when``,
+        oldest first. Reader: ``core.todo_conditions.sweep``."""
+        if not status_in:
+            return []
+        marks = ", ".join("?" for _ in status_in)
+        async with self._get_connection() as conn:
+            conn.row_factory = aiosqlite.Row
+            async with conn.execute(
+                f"SELECT * FROM {self.table_name} WHERE done_when IS NOT NULL AND done_when != '' "
+                f"AND status IN ({marks}) ORDER BY created_at, rowid", status_in
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [self._row_to_dict(row) for row in rows]
+
     async def list_by_status(self, status: str) -> list[T]:
         """List all ToDos with a specific status (across all workspaces)."""
         async with self._get_connection() as conn:
@@ -2318,6 +2353,9 @@ class SQLiteDatabase(BaseDatabase):
         dispatched_at TEXT,
         completed_at TEXT,
         reviewed_at TEXT,
+        done_when TEXT,
+        closed_by TEXT,
+        source_ref TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (workspace_id) REFERENCES swarm_workspaces(id) ON DELETE CASCADE,
@@ -4023,11 +4061,12 @@ class SQLiteDatabase(BaseDatabase):
             # ⚠️ FUTURE-TRAP (run_d28de5fd): this table-rebuild's INSERT..SELECT copies
             # ONLY the columns listed below. It is a one-time source_type migration and
             # is inert on any DB that already has 'chat' (all current DBs). If you EVER
-            # re-trigger a todos rebuild, you MUST add the 7 flow-closure columns
+            # re-trigger a todos rebuild, you MUST add the 10 additive columns
             # (review_state, review_kind, dispatched_session_id, dispatched_tab_label,
-            # dispatched_at, completed_at, reviewed_at) to BOTH the CREATE and the
-            # INSERT..SELECT here, or they will be silently DROPPED. The flow-closure
-            # migration (Step 3) runs AFTER this block precisely to avoid that drop.
+            # dispatched_at, completed_at, reviewed_at, done_when, closed_by, source_ref)
+            # to BOTH the CREATE and the INSERT..SELECT here, or they will be silently
+            # DROPPED. The additive migration (Step 3) runs AFTER this block precisely to
+            # avoid that drop.
             await conn.execute("BEGIN IMMEDIATE")
             try:
                 await conn.execute("""
@@ -4089,6 +4128,11 @@ class SQLiteDatabase(BaseDatabase):
             "dispatched_at": "TEXT",
             "completed_at": "TEXT",
             "reviewed_at": "TEXT",
+            # a ToDo's completion condition, the evidence an automatic close stored, and
+            # the external object it is about (core/todo_conditions)
+            "done_when": "TEXT",
+            "closed_by": "TEXT",
+            "source_ref": "TEXT",
         }
         for _col, _decl in _flow_cols.items():
             if _col not in todo_column_names:
@@ -4100,6 +4144,9 @@ class SQLiteDatabase(BaseDatabase):
         )
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_todos_dispatched_session ON todos(dispatched_session_id)"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_todos_source_ref ON todos(source_ref)"
         )
         await conn.commit()
 

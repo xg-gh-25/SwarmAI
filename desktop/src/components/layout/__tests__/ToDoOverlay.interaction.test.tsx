@@ -39,6 +39,8 @@ vi.mock('../../../services/todos', () => ({
     retreat: vi.fn(),
     markHandled: vi.fn(),
     markCancelled: vi.fn(),
+    confirm: vi.fn(),
+    reopen: vi.fn(),
     listAttachments: vi.fn(),
     uploadAttachment: vi.fn(),
     deleteAttachment: vi.fn(),
@@ -56,6 +58,7 @@ function mkTodo(over: Partial<ToDo> = {}): ToDo {
     taskId: null, reviewState: null, reviewKind: null,
     dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
     completedAt: null, reviewedAt: null,
+    sourceRef: null, doneWhen: null, closedBy: null,
     createdAt: RECENT, updatedAt: RECENT,
     ...over,
   };
@@ -478,5 +481,69 @@ describe('ToDoOverlay (flat table)', () => {
     } finally {
       document.removeEventListener('swarm:open-file', openSpy as EventListener);
     }
+  });
+});
+
+describe('ToDoOverlay: To Confirm, Confirm and Reopen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockHistory([]);
+    (todosService.listAttachments as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  });
+
+  it('a ToDo in review shows To Confirm with Confirm and Reopen, and no dispatch', async () => {
+    const waiting = mkTodo({ reviewState: 'completed' });
+    mockList([waiting]);
+    (todosService.confirm as ReturnType<typeof vi.fn>).mockResolvedValue(
+      mkTodo({ status: 'handled', reviewState: 'confirmed', reviewKind: 'manual' }));
+    renderQ(<ToDoContent onDispatch={() => true} onDispatchToTab={() => true} close={() => {}} />);
+    const row = await screen.findByTestId('todo-row');
+    expect(within(row).queryByText('Completed')).toBeNull();
+    expect(within(row).queryByTestId('todo-action-dispatch')).toBeNull();
+    expect(within(row).queryByTestId('todo-action-dispatch-tab')).toBeNull();
+    fireEvent.click(row);
+    expect(await screen.findByTestId('todo-drawer-toconfirm')).toBeTruthy();
+    expect(screen.queryByTestId('todo-drawer-dispatch')).toBeNull();
+    fireEvent.click(screen.getByTestId('todo-drawer-confirm'));
+    await waitFor(() => expect(todosService.confirm).toHaveBeenCalledWith('t1'));
+    expect(todosService.markHandled).not.toHaveBeenCalled();
+  });
+
+  it('Reopen on a ToDo in review calls the reopen endpoint', async () => {
+    mockList([mkTodo({ reviewState: 'completed' })]);
+    (todosService.reopen as ReturnType<typeof vi.fn>).mockResolvedValue(mkTodo());
+    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
+    fireEvent.click(await screen.findByTestId('todo-row'));
+    fireEvent.click(await screen.findByTestId('todo-drawer-reopen'));
+    await waitFor(() => expect(todosService.reopen).toHaveBeenCalledWith('t1'));
+    // the drawer now shows the reopened ToDo: open work again
+    expect(await screen.findByTestId('todo-drawer-dispatch')).toBeTruthy();
+  });
+
+  it('a ToDo Swarm closed on a fact says which fact, when, and can be reopened', async () => {
+    const closed = mkTodo({
+      status: 'handled', reviewState: 'confirmed', reviewKind: 'auto',
+      closedBy: { by: 'swarm', condition: { kind: 'swarm_out_run', ref: 'so_0123456789ab', states: ['accepted'], then: 'done' },
+                  observed: 'accepted', source: 'swarm_out_run', then: 'done', checkedAt: RECENT },
+    });
+    mockList([]);
+    mockHistory([closed]);
+    (todosService.reopen as ReturnType<typeof vi.fn>).mockResolvedValue(mkTodo());
+    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
+    await screen.findByTestId('todo-overlay');
+    fireEvent.click(screen.getByTestId('todo-chip-All'));
+    fireEvent.click(await screen.findByTestId('todo-row'));
+    const fact = await screen.findByTestId('todo-drawer-closedby');
+    expect(fact.textContent).toContain('so_0123456789ab');
+    expect(fact.textContent).toContain('accepted');
+    fireEvent.click(screen.getByTestId('todo-drawer-reopen'));
+    await waitFor(() => expect(todosService.reopen).toHaveBeenCalledWith('t1'));
+  });
+
+  it('an open ToDo with a condition says what closes it', async () => {
+    mockList([mkTodo({ doneWhen: { kind: 'date', at: '2026-12-20', then: 'expire' } })]);
+    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
+    fireEvent.click(await screen.findByTestId('todo-row'));
+    expect((await screen.findByTestId('todo-drawer-doneWhen')).textContent).toContain('2026-12-20');
   });
 });

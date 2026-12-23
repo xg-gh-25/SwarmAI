@@ -5,8 +5,9 @@ work packet goes, as one message, into the Swarm Out session: the session that
 dispatches and manages work. Its agent decides where the work runs (AGENT R1: a Hive
 when it stands alone, this machine's background agents when only this machine has what
 it needs, a question in that same conversation when the person has to decide), follows
-it to the end, and reports the result on the ToDo (``POST /todos/{id}/suggest-done``,
-reviewed by the person).
+it to the end, and reports the result on the ToDo (``POST /todos/{id}/suggest-done``:
+reviewed by the person, or, with a completion condition such as the Hive run it went to,
+closed when that fact holds: core/todo_conditions).
 
 The message is sent from the backend, so no chat tab has to be free or active, and the
 Swarm Out tab shows the turn live through its session subscription. A session that is

@@ -240,3 +240,33 @@ async def test_a_todo_that_keeps_changing_is_left_as_it_is(monkeypatch):
     assert result.startswith("not done") and len(edits) == 2
     assert (await db.todos.get(old))["title"] == "Review the CRUX requests"
     assert len(await _todos()) == 1
+
+
+async def test_about_names_the_object_across_threads_and_expires_lapses():
+    """A reminder about the same object arrives on a new thread each time (a mail per day):
+    ``about`` makes it the object's one open ToDo, whatever the thread or the title; an
+    ``expires`` date gives the ToDo a date condition that lapses it."""
+    from core.bots.executor import _create_todo
+    await ensure_default_workspace()
+    a = {"action": "create_todo", "thread": "mail-1",
+         "args": {"title": "Review waiting: change 12", "about": "https://code.example.test/r/12/",
+                  "expires": "2999-12-20"}}
+    b = {"action": "create_todo", "thread": "mail-2",
+         "args": {"title": "Reminder (2nd): please review", "about": "HTTPS://code.example.test/r/12"}}
+    first = await _create_todo(_ctx(), a)
+    second = await _create_todo(_ctx(), b)
+    rows = _open(await _todos())
+    assert len(rows) == 1 and _id(first) == _id(second)
+    assert "already open for the same object" in second
+    assert rows[0]["source_ref"] == "https://code.example.test/r/12"
+    assert rows[0]["done_when"] == {"kind": "date", "at": "2999-12-20", "then": "expire"}
+    other = await _create_todo(_ctx(), {"action": "create_todo", "thread": "mail-3",
+                                        "args": {"title": "Review waiting: change 13",
+                                                 "about": "https://code.example.test/r/13"}})
+    assert _id(other) != _id(first)
+    # an expiry already past (a hostile or stale message) gives no condition
+    past = await _create_todo(_ctx(), {"action": "create_todo", "thread": "mail-4",
+                                       "args": {"title": "Old notice", "about": "ticket:77",
+                                                "expires": "2020-01-01"}})
+    row = next(r for r in await _todos() if r["id"] == _id(past))
+    assert row["done_when"] is None

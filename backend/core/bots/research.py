@@ -79,7 +79,9 @@ RESEARCH_PREAMBLE = (
 
 _ACTION_HELP = {
     "draft_reply": "prepare a reply to the thread in the app, from your notes (args: none)",
-    "create_todo": "add a ToDo for the person (args: title)",
+    "create_todo": "add a ToDo for the person (args: title; optional about: the URL or id "
+                   "of the object it is about, e.g. the review or ticket a reminder names; "
+                   "optional expires YYYY-MM-DD when it no longer matters after that day)",
     "close_aware_item": "mark the thread's item done in the app (args: none)",
     "notify_self": "tell the person in a direct message: who, what, due, the action (args: none)",
     "send_reply": "send the prepared reply (only the person sends: it is prepared for them)",

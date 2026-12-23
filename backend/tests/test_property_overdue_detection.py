@@ -11,6 +11,7 @@ while leaving other ToDos unaffected.
 import pytest
 from hypothesis import given, strategies as st
 from datetime import datetime, timezone, timedelta
+from uuid import uuid4
 
 from database import db
 from core.todo_manager import todo_manager
@@ -88,7 +89,9 @@ class TestOverduePendingToDosBecomOverdue:
 
         todo_data = ToDoCreate(
             workspace_id=ws_id,
-            title=title,
+            # every example is its own ToDo: the title dedup would otherwise hand back
+            # an earlier example's (already overdue) ToDo with the same generated title
+            title=f"{title} {uuid4().hex[:8]}",
             source_type=source_type,
             priority=priority,
             due_date=past_due,
@@ -143,7 +146,9 @@ class TestFutureDueDateRemainingPending:
 
         todo_data = ToDoCreate(
             workspace_id=ws_id,
-            title=title,
+            # every example is its own ToDo: the title dedup would otherwise hand back
+            # an earlier example's (already overdue) ToDo with the same generated title
+            title=f"{title} {uuid4().hex[:8]}",
             source_type=source_type,
             priority=priority,
             due_date=future_due,
@@ -197,7 +202,9 @@ class TestNonPendingToDosUnaffected:
         # Create as pending first, then update to the target status
         todo_data = ToDoCreate(
             workspace_id=ws_id,
-            title=title,
+            # every example is its own ToDo: the title dedup would otherwise hand back
+            # an earlier example's (already overdue) ToDo with the same generated title
+            title=f"{title} {uuid4().hex[:8]}",
             source_type=ToDoSourceType.MANUAL,
             priority=priority,
             due_date=past_due,

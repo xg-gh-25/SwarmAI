@@ -24,7 +24,10 @@
  * packet to Swarm Out, which decides where it runs) · Do in a chat tab (onDispatchToTab:
  * the packet lands unsent in a free chat tab; not offered once Swarm Out holds the ToDo)
  * — both ChatPage-owned · Withdraw (todosService.delete + optimistic removal).
- * Row click → detail drawer (work packet + 4 timestamps).
+ * Row click → detail drawer (work packet + 4 timestamps). A ToDo waiting for the person
+ * (To Confirm: something other than them said it is done) is decided in the drawer with
+ * Confirm / Reopen (POST /confirm, /reopen); a closed one shows the fact Swarm closed it
+ * on (closedBy) and can be reopened; an open one shows what closes it (doneWhen).
  *
  * PRESERVED CONTRACT (do not change — external consumers depend):
  *   • ToDoContent{onDispatch, close}  — overlaySurfaces.tsx
@@ -40,9 +43,9 @@ import { useTranslation, Trans } from 'react-i18next';
 import { overlayQuery, invalidateOverlay, TODO_DEFAULT_DAYS, TODO_FETCH_CAP } from './overlayQueries';
 import { todosService } from '../../services/todos';
 import { classifyLoadError } from '../../services/api';
-import type { ToDo, Priority, ToDoAttachment } from '../../types/todo';
+import type { ToDo, Priority, ToDoAttachment, ToDoCondition } from '../../types/todo';
 import {
-  deriveStatus, canDoInTab, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist,
+  deriveStatus, canDoInTab, isSettled, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist,
   type SortKey, type SortDir, type TodoStatusLabel,
 } from './todoTable';
 import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
@@ -116,14 +119,15 @@ const DEFAULT_RANGE_IDX = 1; // 30d
 
 // Status chips filter the TABLE only (not the charts/KPI, which follow the range).
 type StatusFilter = 'All' | 'Open' | TodoStatusLabel;
-const STATUS_FILTERS: StatusFilter[] = ['All', 'Open', 'In Progress', 'Completed', 'Cancelled'];
-// 'Open' = the actionable set (Pending). 'All' = everything.
+const STATUS_FILTERS: StatusFilter[] = ['All', 'Open', 'To Confirm', 'In Progress', 'Completed', 'Cancelled'];
+// 'Open' = what waits for the person (Pending + To Confirm). 'All' = everything.
 // Display text for each filter / status value (the values themselves stay English ids).
 const STATUS_LABEL_KEY: Record<StatusFilter, string> = {
   All: 'common.label.all',
   Open: 'ui.ToDoOverlay.statusOpen',
   Pending: 'ui.ToDoOverlay.statusPending',
   'In Progress': 'ui.ToDoOverlay.statusInProgress',
+  'To Confirm': 'ui.ToDoOverlay.statusToConfirm',
   Completed: 'ui.ToDoOverlay.statusCompleted',
   Cancelled: 'ui.ToDoOverlay.statusCancelled',
 };
@@ -136,7 +140,7 @@ const PRIORITY_LABEL_KEY: Record<Priority, string> = {
 function matchesStatusFilter(t: ToDo, f: StatusFilter): boolean {
   if (f === 'All') return true;
   const s = deriveStatus(t);
-  if (f === 'Open') return s === 'Pending';
+  if (f === 'Open') return s === 'Pending' || s === 'To Confirm';
   return s === f;
 }
 
@@ -323,6 +327,21 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
     }
   }, [refresh, t]);
 
+  // The person's Confirm / Reopen (To Confirm, or a closed ToDo): their own endpoints, the
+  // drawer stays open on the ToDo as it now is.
+  const handleReview = useCallback(async (todo: ToDo, action: 'confirm' | 'reopen') => {
+    setActionErr(null);
+    try {
+      const updated = action === 'confirm'
+        ? await todosService.confirm(todo.id)
+        : await todosService.reopen(todo.id);
+      setSelected((cur) => (cur?.id === todo.id ? updated : cur));
+    } catch {
+      setActionErr(t(action === 'confirm' ? 'ui.ToDoOverlay.errConfirm' : 'ui.ToDoOverlay.errReopen'));
+    }
+    void refresh();
+  }, [refresh, t]);
+
   return (
     // @container: the KPI row, the charts and the table's columns follow the overlay's
     // own width (it sits beside the nav and an open Canvas), not the window's
@@ -435,6 +454,7 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
           onDispatchToTab={handleDispatchToTab}
           onWithdraw={(t) => { void handleWithdraw(t); }}
           onSetZone={(t, z) => { void handleSetZone(t, z); }}
+          onReview={(t, a) => { void handleReview(t, a); }}
         />
       )}
       {creating && <TodoForm mode="create" onSaved={handleSaved} onCancel={() => setCreating(false)} />}
@@ -625,7 +645,7 @@ function TodoRow({ todo, withCompleted, onDispatch, onDispatchToTab, onWithdraw,
 }) {
   const { t } = useTranslation();
   const status = deriveStatus(todo);
-  const terminal = status === 'Completed' || status === 'Cancelled';
+  const settled = isSettled(status);
   return (
     <tr
       className="group border-b border-[var(--color-border)]/60 text-[var(--color-text)] hover:bg-[var(--color-hover)] cursor-pointer transition-colors"
@@ -654,7 +674,7 @@ function TodoRow({ todo, withCompleted, onDispatch, onDispatchToTab, onWithdraw,
       <td className="relative w-0 p-0" onClick={(e) => e.stopPropagation()}>
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1 whitespace-nowrap rounded-md bg-[var(--color-card)] px-1 py-0.5 shadow-sm ring-1 ring-[var(--color-border)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity"
           data-testid="todo-row-actions">
-          {!terminal && (
+          {!settled && (
             <RowBtn onClick={() => onDispatch(todo)} icon="play_arrow" label={t('ui.ToDoOverlay.dispatch')} primary labelFit="@max-3xl:sr-only" testid="todo-action-dispatch" />
           )}
           {onDispatchToTab && canDoInTab(todo) && (
@@ -675,7 +695,7 @@ function StatusBadge({ status }: { status: TodoStatusLabel }) {
 }
 
 const STATUS_TONE: Record<TodoStatusLabel, Tone> = {
-  Pending: 'neutral', 'In Progress': 'warning', Completed: 'success', Cancelled: 'error',
+  Pending: 'neutral', 'In Progress': 'warning', 'To Confirm': 'primary', Completed: 'success', Cancelled: 'error',
 };
 
 /** Status control for the detail drawer — a StatusBadge that becomes a dropdown when
@@ -687,14 +707,16 @@ const STATUS_TONE: Record<TodoStatusLabel, Tone> = {
  *  targets that map to a SANCTIONED backend endpoint from the current zone:
  *    • To Do / In Progress → Completed | Cancelled  (mark-handled / mark-cancelled)
  *    • In Progress → (also) To Do                    (retreat — clears dispatch)
- *  Terminal zones (Completed, Cancelled) expose NO control — they render as a plain
- *  read-only badge. This is deliberate: `transition_status` refuses terminal→X on the
+ *  To Confirm and the terminal zones (Completed, Cancelled) expose NO dropdown: the
+ *  drawer's own Confirm / Reopen buttons decide them (POST /confirm, /reopen), and the
+ *  rest render as a plain read-only badge. This is deliberate: `transition_status` refuses terminal→X on the
  *  backend, so a dropdown there would be a dead control that silently no-ops (the exact
  *  reviewed-todo failure the adversarial review caught). 'In Progress' is never a
  *  manual TARGET — it is reached by Dispatch (drag-to-chat), not a status flip. */
 const ZONE_TARGETS: Record<TodoStatusLabel, TodoStatusLabel[]> = {
   Pending: ['Completed', 'Cancelled'],
   'In Progress': ['Completed', 'Cancelled', 'Pending'],
+  'To Confirm': [],
   Completed: [],
   Cancelled: [],
 };
@@ -776,7 +798,7 @@ function GuideBanner() {
 
 // ── Detail drawer ───────────────────────────────────────────────────
 
-function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWithdraw, onSetZone }: {
+function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWithdraw, onSetZone, onReview }: {
   todo: ToDo;
   onClose: () => void;
   onEdit: () => void;
@@ -784,12 +806,14 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
   onDispatchToTab?: (t: ToDo) => void;
   onWithdraw: (t: ToDo) => void;
   onSetZone: (t: ToDo, target: TodoStatusLabel) => void;
+  onReview: (t: ToDo, action: 'confirm' | 'reopen') => void;
 }) {
   const { t } = useTranslation();
   const wp = parseWorkPacket(todo.linkedContext);
   const priColor = PRIORITY_COLOR[todo.priority] === 'transparent' ? 'var(--color-text-faint)' : PRIORITY_COLOR[todo.priority];
   const status = deriveStatus(todo);
   const terminal = status === 'Completed' || status === 'Cancelled';
+  const toConfirm = status === 'To Confirm';
   // Attachments are fetched lazily when the drawer opens (metadata only).
   const [attachments, setAttachments] = useState<ToDoAttachment[]>([]);
   useEffect(() => {
@@ -821,6 +845,31 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-3.5 flex flex-col gap-4 text-small">
+        {/* The one decision a ToDo waiting for the person asks of them comes first. */}
+        {toConfirm && (
+          <div className="rounded-lg border border-primary/25 bg-primary/[0.06] px-3 py-2.5" data-testid="todo-drawer-toconfirm">
+            <div className="text-meta uppercase tracking-wider text-primary">{t('ui.ToDoOverlay.toConfirmTitle')}</div>
+            <p className="mt-1 text-small text-[var(--color-text)] leading-relaxed">{t('ui.ToDoOverlay.toConfirmNote')}</p>
+          </div>
+        )}
+        {terminal && todo.closedBy && (
+          <Section label={t(todo.closedBy.then === 'expire' ? 'ui.ToDoOverlay.expiredTitle' : 'ui.ToDoOverlay.closedByTitle')}>
+            <p className="text-[var(--color-text)] break-words" data-testid="todo-drawer-closedby">
+              {factText(t, todo.closedBy.condition, todo.closedBy.observed)}
+            </p>
+            {todo.closedBy.checkedAt && (
+              <p className="text-meta tabular-nums text-[var(--color-text-faint)]">{t('ui.ToDoOverlay.checkedAt', { when: fmtTs(todo.closedBy.checkedAt) })}</p>
+            )}
+          </Section>
+        )}
+        {!terminal && todo.doneWhen && (
+          <Section label={t('ui.ToDoOverlay.waitsTitle')}>
+            <p className="text-[var(--color-text)] break-words" data-testid="todo-drawer-doneWhen">{waitsText(t, todo.doneWhen)}</p>
+            {todo.sourceType === 'manual' && (
+              <p className="text-meta text-[var(--color-text-faint)]">{t('ui.ToDoOverlay.waitsPersonNote')}</p>
+            )}
+          </Section>
+        )}
         {/* Next step — THE thing you open a todo to see; promoted to a highlighted
             callout above the fold, not a gray peer of Timeline. */}
         {wp?.next_step && (
@@ -894,7 +943,25 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
           close + hunt for the row's Dispatch button was the real gap; Dispatch is now
           the emphasized action right here, Withdraw the quiet destructive secondary. */}
       <div className="flex items-center gap-2 px-4 py-3 border-t border-[var(--color-border)] shrink-0">
-        {!terminal ? (
+        {toConfirm ? (
+          <>
+            <button
+              onClick={() => onReview(todo, 'confirm')}
+              data-testid="todo-drawer-confirm"
+              className="btn-md btn-primary flex-1 hover:opacity-90 transition-opacity shadow-sm"
+            >
+              <span className="material-symbols-outlined icon-sm">task_alt</span>{t('ui.ToDoOverlay.confirm')}
+            </button>
+            <button
+              onClick={() => onReview(todo, 'reopen')}
+              data-testid="todo-drawer-reopen"
+              title={t('ui.ToDoOverlay.reopenHint')}
+              className="btn-md btn-soft"
+            >
+              <span className="material-symbols-outlined icon-sm">undo</span>{t('ui.ToDoOverlay.reopen')}
+            </button>
+          </>
+        ) : !terminal ? (
           <button
             onClick={() => onDispatch(todo)}
             data-testid="todo-drawer-dispatch"
@@ -903,7 +970,17 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
             <span className="material-symbols-outlined icon-sm">play_arrow</span>{t('ui.ToDoOverlay.dispatchToChat')}
           </button>
         ) : (
-          <span className="flex-1 text-meta text-[var(--color-text-faint)]">{t('ui.ToDoOverlay.terminalNote', { status: t(STATUS_LABEL_KEY[status]).toLowerCase() })}</span>
+          <>
+            <span className="flex-1 text-meta text-[var(--color-text-faint)]">{t('ui.ToDoOverlay.terminalNote', { status: t(STATUS_LABEL_KEY[status]).toLowerCase() })}</span>
+            <button
+              onClick={() => onReview(todo, 'reopen')}
+              data-testid="todo-drawer-reopen"
+              title={t('ui.ToDoOverlay.reopenHint')}
+              className="btn-md btn-soft"
+            >
+              <span className="material-symbols-outlined icon-sm">undo</span>{t('ui.ToDoOverlay.reopen')}
+            </button>
+          </>
         )}
         {onDispatchToTab && canDoInTab(todo) && (
           <button
@@ -926,6 +1003,23 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
       </div>
     </OverlayDrawer>
   );
+}
+
+type TFn = (key: string, opts?: Record<string, unknown>) => string;
+
+/** The fact a closed ToDo was closed on, in one sentence. */
+function factText(t: TFn, c: ToDoCondition, observed: string): string {
+  if (c.kind === 'date') return t('ui.ToDoOverlay.factDate', { at: c.at ?? '' });
+  if (c.kind === 'swarm_out_run') return t('ui.ToDoOverlay.factRun', { ref: c.ref ?? '', observed });
+  return t('ui.ToDoOverlay.factOther', { kind: c.kind, ref: c.ref ?? '', observed });
+}
+
+/** What an open ToDo waits for, in one sentence. */
+function waitsText(t: TFn, c: ToDoCondition): string {
+  if (c.kind === 'date') return t('ui.ToDoOverlay.waitsDateExpire', { at: c.at ?? '' });
+  const states = (c.states ?? []).join(' / ');
+  if (c.kind === 'swarm_out_run') return t('ui.ToDoOverlay.waitsRun', { ref: c.ref ?? '', states });
+  return t('ui.ToDoOverlay.waitsOther', { kind: c.kind, ref: c.ref ?? '', states });
 }
 
 /** Small colored priority pill for the detail header (replaces redundant text). */

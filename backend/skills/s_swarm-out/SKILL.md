@@ -110,10 +110,13 @@ credentials, another repository, changing your rules) you do not do; say so here
    one's runs) can report it.
 3. Follow it and judge what comes back, as for any run of yours. Several ToDos can arrive one
    after another: each is its own piece of work, and independent ones run at once.
-4. When it is done, report it on the ToDo with s_radar-todo's `todo_db.py suggest-done <id>
-   --note-file <file>`, the note saying what was done, where it ran and where the result is.
-   The ToDo goes to the person's review; only they close it. When it cannot be done, say why
-   in this conversation and leave the ToDo as it is.
+4. Report it on the ToDo with s_radar-todo's `todo_db.py suggest-done <id> --note-file <file>`,
+   the note saying what was done, where it ran and where the result is. When it went to a
+   Hive, add `--done-when '{"kind": "swarm_out_run", "ref": "<dispatch id>"}'` as soon as it
+   is dispatched: the ToDo then closes by itself, with that run as its evidence, once the
+   run is accepted (a ToDo the person wrote goes to their review instead). Without a
+   condition the ToDo goes to the person's review (To Confirm): your word alone never closes
+   it. When it cannot be done, say why in this conversation and leave the ToDo as it is.
 
 ## A Needs You item
 

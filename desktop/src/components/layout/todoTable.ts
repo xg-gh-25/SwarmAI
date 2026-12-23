@@ -6,13 +6,17 @@
  * ALL functions are pure + React-free so they unit-test independently. The React
  * surface (ToDoContent) is a thin renderer over these.
  *
- * Status derivation collapses (status, reviewState, dispatched_*) to 4 flat labels.
+ * Status derivation collapses (status, reviewState, dispatched_*) to 5 flat labels.
  * A terminal state wins over a dispatch signal (a dispatched-then-confirmed todo is
- * Completed, not In Progress). Precedence (Gate-2 correctness fix):
- *   Completed  status=handled OR reviewState in (confirmed, completed)
- *   Cancelled  status in (cancelled, deleted) OR reviewState=rejected
+ * Completed, not In Progress). Precedence:
+ *   Cancelled   status in (cancelled, deleted) OR reviewState=rejected
+ *   Completed   status=handled OR reviewState=confirmed
+ *   To Confirm  open (pending / overdue / in_discussion) with reviewState=completed:
+ *               something other than the person said it is done (a model, a session,
+ *               a met condition on the person's own ToDo); it waits for the person's
+ *               Confirm or Reopen and is NOT done yet
  *   In Progress dispatched (session/tab/at) OR status=in_discussion
- *   Pending    everything else (pending / overdue)
+ *   Pending     everything else (pending / overdue)
  *
  * ⚠️ `reviewState='rejected'` is CANCELLED, not Completed. The backend reject flow
  * sets status=cancelled + reviewState=rejected AND spawns a fresh pending todo — the
@@ -22,7 +26,7 @@
  */
 import type { ToDo } from '../../types/todo';
 
-export type TodoStatusLabel = 'Pending' | 'In Progress' | 'Completed' | 'Cancelled';
+export type TodoStatusLabel = 'Pending' | 'In Progress' | 'To Confirm' | 'Completed' | 'Cancelled';
 
 /** The 7 sortable table columns. */
 export type SortKey = 'priority' | 'title' | 'source' | 'status' | 'created' | 'updated' | 'completed';
@@ -39,8 +43,9 @@ export const PRIORITY_RANK: Record<ToDo['priority'], number> = {
 const STATUS_RANK: Record<TodoStatusLabel, number> = {
   Pending: 0,
   'In Progress': 1,
-  Completed: 2,
-  Cancelled: 3,
+  'To Confirm': 2,
+  Completed: 3,
+  Cancelled: 4,
 };
 
 /** Derive the flat table status label from the raw ToDo (precedence-ordered). */
@@ -51,8 +56,12 @@ export function deriveStatus(t: ToDo): TodoStatusLabel {
   if (t.status === 'cancelled' || t.status === 'deleted' || t.reviewState === 'rejected') {
     return 'Cancelled';
   }
-  if (t.status === 'handled' || t.reviewState === 'confirmed' || t.reviewState === 'completed') {
+  if (t.status === 'handled' || t.reviewState === 'confirmed') {
     return 'Completed';
+  }
+  if (t.reviewState === 'completed') {
+    // only a suggestion: open work until the person confirms it (or reopens it)
+    return 'To Confirm';
   }
   if (t.dispatchedAt || t.dispatchedSessionId || t.dispatchedTabLabel || t.status === 'in_discussion') {
     return 'In Progress';
@@ -60,14 +69,19 @@ export function deriveStatus(t: ToDo): TodoStatusLabel {
   return 'Pending';
 }
 
-/** Whether the person may still take a ToDo into a chat tab themselves: it is open and
- *  not already with Swarm Out. Once Swarm Out holds it (the hand-off records
+/** A label with no work to start: closed, or waiting for the person's Confirm / Reopen
+ *  (the backend refuses a hand-off of a ToDo in review). */
+export function isSettled(status: TodoStatusLabel): boolean {
+  return status === 'Completed' || status === 'Cancelled' || status === 'To Confirm';
+}
+
+/** Whether the person may still take a ToDo into a chat tab themselves: it is open, not
+ *  waiting for their confirmation, and not already with Swarm Out. Once Swarm Out holds it (the hand-off records
  *  dispatchedTabLabel = "Swarm Out"), a tab dispatch would overwrite that record, and the
  *  ToDo could then be handed to Swarm Out a second time while it is still working on it;
  *  retreat it first. */
 export function canDoInTab(t: ToDo): boolean {
-  const status = deriveStatus(t);
-  return status !== 'Completed' && status !== 'Cancelled' && t.dispatchedTabLabel !== 'Swarm Out';
+  return !isSettled(deriveStatus(t)) && t.dispatchedTabLabel !== 'Swarm Out';
 }
 
 /** Primary comparator value for a sort key (higher = later in a `desc` sort). */
@@ -115,7 +129,8 @@ export function filterByRange(rows: ToDo[], days: number | null, now: Date = new
 }
 
 export interface TodoKpis {
-  open: number;        // Pending
+  open: number;        // Pending + To Confirm (what waits for the person: the Open filter)
+  toConfirm: number;   // of which waiting for the person's Confirm / Reopen
   inProgress: number;
   completed: number;
   completionRate: number; // completed / (all non-cancelled); 0 on empty
@@ -127,17 +142,19 @@ export interface TodoKpis {
  *  numerator nor denominator. If deriveStatus's rejected→Cancelled precedence changes,
  *  this rate silently shifts — the deriveStatus + computeKpis tests lock them together. */
 export function computeKpis(rows: ToDo[]): TodoKpis {
-  let open = 0, inProgress = 0, completed = 0, nonCancelled = 0;
+  let open = 0, toConfirm = 0, inProgress = 0, completed = 0, nonCancelled = 0;
   for (const t of rows) {
     const s = deriveStatus(t);
     if (s === 'Cancelled') continue;
     nonCancelled++;
     if (s === 'Pending') open++;
+    else if (s === 'To Confirm') { open++; toConfirm++; }
     else if (s === 'In Progress') inProgress++;
     else if (s === 'Completed') completed++;
   }
   return {
     open,
+    toConfirm,
     inProgress,
     completed,
     completionRate: nonCancelled === 0 ? 0 : completed / nonCancelled,

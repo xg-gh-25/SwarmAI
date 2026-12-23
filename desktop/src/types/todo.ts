@@ -56,8 +56,33 @@ export interface ToDo {
   dispatchedAt: string | null;
   completedAt: string | null;
   reviewedAt: string | null;
+  /** The external object the ToDo is about (normalized URL or `<kind>:<id>`). */
+  sourceRef: string | null;
+  /** What the ToDo waits for: a fact a machine checks (backend core/todo_conditions). */
+  doneWhen: ToDoCondition | null;
+  /** The evidence Swarm closed it on; null when it was not closed that way. */
+  closedBy: ToDoClosedBy | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A completion condition, as the backend stores it (core/todo_conditions.parse). */
+export interface ToDoCondition {
+  kind: string;
+  ref?: string;
+  states?: string[];
+  at?: string;
+  then: 'done' | 'expire';
+}
+
+/** What an automatic close recorded (core/todo_conditions.evidence_of). */
+export interface ToDoClosedBy {
+  by: 'swarm';
+  condition: ToDoCondition;
+  observed: string;
+  source: string;
+  then: 'done' | 'expire';
+  checkedAt: string;
 }
 
 export interface ToDoCreateRequest {

@@ -564,3 +564,156 @@ class TestTodoAttachmentSecurity:
         resp = client.get(f"/api/todos/{created['id']}/attachments")
         assert resp.status_code == 200
         assert resp.json()["attachments"] == []
+
+
+# ---------------------------------------------------------------------------
+# Completion conditions, Confirm and Reopen (core/todo_conditions)
+# ---------------------------------------------------------------------------
+
+class TestConfirmReopenAndConditions:
+    """The person confirms or reopens; an agent's suggest-done can attach a fact that closes
+    a ToDo Swarm made."""
+
+    def test_invalid_done_when_refused(self, client: TestClient, workspace_id: str):
+        bad = client.post("/api/todos", json={"workspace_id": workspace_id, "title": "x",
+                                              "source_type": "chat",
+                                              "done_when": {"kind": "review", "ref": "r"}})
+        assert bad.status_code == 400
+        assert not any(t["title"] == "x" for t in client.get("/api/todos/history").json()["todos"])
+        todo = _create_todo(client, workspace_id, title="needs a fact", source_type="chat")
+        resp = client.post(f"/api/todos/{todo['id']}/suggest-done",
+                           json={"note": "sent", "done_when": {"kind": "date"}})
+        assert resp.status_code == 400
+        assert _read(client, todo["id"])["done_when"] is None
+
+    def test_confirm_and_reopen_are_person_only(self, client: TestClient, workspace_id: str):
+        from core import caller_identity
+        todo = _create_todo(client, workspace_id, title="Agent wants to close")
+        client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "done"})
+        agent = {caller_identity.HEADER: caller_identity.agent_key("some-agent-session")}
+        for action in ("confirm", "reopen"):
+            assert client.post(f"/api/todos/{todo['id']}/{action}", headers=agent).status_code == 403
+        after = _read(client, todo["id"])
+        assert after["status"] == "pending" and after["review_state"] == "completed"
+
+    def test_confirm_closes_a_todo_in_review(self, client: TestClient, workspace_id: str):
+        todo = _create_todo(client, workspace_id, title="Confirm me")
+        assert client.post(f"/api/todos/{todo['id']}/confirm").status_code == 409   # not in review
+        client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "done"})
+        resp = client.post(f"/api/todos/{todo['id']}/confirm")
+        assert resp.status_code == 200
+        row = _read(client, todo["id"])
+        assert row["status"] == "handled" and row["review_state"] == "confirmed"
+        assert row["review_kind"] == "manual" and row["reviewed_at"]
+
+    def test_reopen_returns_a_suggestion_to_open_work(self, client: TestClient, workspace_id: str):
+        import json as _json
+        todo = _create_todo(client, workspace_id, title="Not really done")
+        client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "done"})
+        resp = client.post(f"/api/todos/{todo['id']}/reopen")
+        assert resp.status_code == 200
+        row = _read(client, todo["id"])
+        assert row["status"] == "pending" and row["review_state"] is None and row["completed_at"] is None
+        ctx = _json.loads(row["linked_context"])
+        assert "review_suggested_by" not in ctx and "Reopened by the person" in ctx["notes"]
+        assert client.post(f"/api/todos/{todo['id']}/reopen").status_code == 409  # open, not in review
+
+    def test_suggest_done_with_a_met_condition_closes_a_swarm_todo(self, client: TestClient,
+                                                                    workspace_id: str, monkeypatch):
+        from core import swarm_out_settle
+        monkeypatch.setattr(swarm_out_settle, "load",
+                            lambda did: {"settled": {"outcome": "passed"}} if did == "so_0123456789ab" else {})
+        run = {"kind": "swarm_out_run", "ref": "so_0123456789ab"}
+        swarm = _create_todo(client, workspace_id, title="Swarm's", source_type="chat")
+        resp = client.post(f"/api/todos/{swarm['id']}/suggest-done", json={"note": "on a Hive", "done_when": run})
+        assert resp.status_code == 200 and resp.json()["closed"] is True
+        row = _read(client, swarm["id"])
+        assert row["status"] == "handled" and row["review_kind"] == "auto"
+        assert row["closed_by"]["condition"]["ref"] == "so_0123456789ab"
+        assert row["closed_by"]["observed"] == "accepted"
+        # the person's own ToDo with the same fact only goes to their review
+        mine = _create_todo(client, workspace_id, title="Mine", source_type="manual")
+        resp = client.post(f"/api/todos/{mine['id']}/suggest-done", json={"note": "on a Hive", "done_when": run})
+        assert resp.json()["moved"] is True and resp.json()["closed"] is False
+        row = _read(client, mine["id"])
+        assert row["status"] == "pending" and row["review_state"] == "completed"
+
+    def test_a_condition_whose_date_has_passed_is_refused(self, client: TestClient, workspace_id: str):
+        """A caller cannot close a ToDo by attaching a fact it makes up: a new date condition
+        must still lie ahead, on every door (suggest-done, create, update)."""
+        past = {"kind": "date", "at": "2020-01-01", "then": "done"}
+        todo = _create_todo(client, workspace_id, title="Not closable by a past date", source_type="chat")
+        assert client.post(f"/api/todos/{todo['id']}/suggest-done",
+                           json={"note": "x", "done_when": past}).status_code == 400
+        assert client.put(f"/api/todos/{todo['id']}", json={"done_when": past}).status_code == 400
+        assert client.post("/api/todos", json={"workspace_id": workspace_id, "title": "y",
+                                               "source_type": "chat", "done_when": past}).status_code == 400
+        row = _read(client, todo["id"])
+        assert row["status"] == "pending" and row["done_when"] is None
+
+    def test_mark_handled_is_person_only(self, client: TestClient, workspace_id: str):
+        from core import caller_identity
+        todo = _create_todo(client, workspace_id, title="Only I close it")
+        agent = {caller_identity.HEADER: caller_identity.agent_key("some-agent-session")}
+        assert client.post(f"/api/todos/{todo['id']}/mark-handled", headers=agent).status_code == 403
+        assert _read(client, todo["id"])["status"] == "pending"
+        assert client.post(f"/api/todos/{todo['id']}/mark-handled").status_code == 200
+        assert _read(client, todo["id"])["status"] == "handled"
+
+    def test_suggest_done_with_a_future_condition_waits(self, client: TestClient, workspace_id: str,
+                                                        monkeypatch):
+        from core import swarm_out_settle
+        monkeypatch.setattr(swarm_out_settle, "load", lambda did: {})        # still running
+        todo = _create_todo(client, workspace_id, title="Waits", source_type="chat")
+        run = {"kind": "swarm_out_run", "ref": "so_0123456789ab"}
+        resp = client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "dispatched", "done_when": run})
+        assert resp.json()["waiting"] is True and resp.json()["moved"] is False
+        row = _read(client, todo["id"])
+        assert row["status"] == "pending" and row["review_state"] is None
+        assert row["done_when"] == {**run, "states": ["accepted"], "then": "done"}
+        # a date is no evidence of done work and is given only when a ToDo is made
+        later = {"kind": "date", "at": "2999-01-01"}
+        assert client.post(f"/api/todos/{todo['id']}/suggest-done",
+                           json={"note": "x", "done_when": later}).status_code == 400
+        assert client.put(f"/api/todos/{todo['id']}", json={"done_when": later}).status_code == 400
+
+    def test_status_owner_and_condition_change_only_by_the_person(self, client: TestClient,
+                                                                   workspace_id: str):
+        """PUT cannot close a ToDo, relabel the person's ToDo as Swarm's, or attach a
+        condition for anyone but the person; other edits stay open to agents."""
+        from core import caller_identity
+        mine = _create_todo(client, workspace_id, title="Mine", source_type="manual")
+        agent = {caller_identity.HEADER: caller_identity.agent_key("some-agent-session")}
+        for body in ({"status": "handled"}, {"source_type": "chat"},
+                     {"done_when": {"kind": "swarm_out_run", "ref": "so_0123456789ab"}}):
+            assert client.put(f"/api/todos/{mine['id']}", json=body, headers=agent).status_code == 403
+        row = _read(client, mine["id"])
+        assert row["status"] == "pending" and row["source_type"] == "manual" and row["done_when"] is None
+        assert client.put(f"/api/todos/{mine['id']}", json={"priority": "high"}, headers=agent).status_code == 200
+
+    def test_reopen_auto_closed_drops_condition(self, client: TestClient, workspace_id: str,
+                                                 monkeypatch):
+        """An automatic close is undone by Reopen, and the fact it closed on does not close it
+        again: the condition is gone (the sweep checks only ToDos that carry one), the
+        evidence is named in the note."""
+        import json as _json
+        from core import swarm_out_settle
+        monkeypatch.setattr(swarm_out_settle, "load", lambda did: {"settled": {"outcome": "passed"}})
+        todo = _create_todo(client, workspace_id, title="Closed too early", source_type="chat")
+        client.post(f"/api/todos/{todo['id']}/suggest-done", json={
+            "note": "x", "done_when": {"kind": "swarm_out_run", "ref": "so_0123456789ab"}})
+        assert _read(client, todo["id"])["status"] == "handled"
+        resp = client.post(f"/api/todos/{todo['id']}/reopen")
+        assert resp.status_code == 200
+        row = _read(client, todo["id"])
+        assert row["status"] == "pending" and row["review_state"] is None
+        assert row["done_when"] is None and row["closed_by"] is None
+        assert "Swarm had closed it because Swarm Out run so_0123456789ab is accepted" in \
+            _json.loads(row["linked_context"])["notes"]
+
+    def test_create_with_source_ref_returns_the_open_one(self, client: TestClient, workspace_id: str):
+        a = _create_todo(client, workspace_id, title="Reminder 1", source_type="email",
+                         source_ref="https://x.test/review/7")
+        b = _create_todo(client, workspace_id, title="Reminder 2 reworded", source_type="email",
+                         source_ref="HTTPS://X.TEST/review/7/")
+        assert a["id"] == b["id"] and b["source_ref"] == "https://x.test/review/7"

@@ -89,7 +89,38 @@ Every todo's `linked_context` field stores a JSON object with structured context
 - `--source-type`: `manual` | `chat` | `email` | `slack` | `meeting` | `integration`
   (not `ai_detected`: see below)
 - `--source`: Source reference (e.g. "Slack #general thread", "email from X")
-- `--due-date`: ISO date string
+- `--due-date`: ISO date string (work past it shows overdue; it never closes the ToDo)
+- `--source-ref`: the external object the ToDo is about (a URL, or `<kind>:<id>` such as
+  `review:1234`). One open ToDo per object: when one is already open for it, `add` prints
+  that one and adds nothing, whatever its title. Give it for every ToDo made from a message
+  about something (a review, a ticket, a mail thread), so a second reminder does not add a
+  second ToDo.
+- `--done-when JSON` / `--expires DATE`: what the ToDo waits for (below).
+
+### What a ToDo waits for (completion conditions)
+
+A ToDo can carry one fact a machine can check. The daemon checks it about every half hour.
+When it holds, a ToDo you made (any source type but `manual`) is closed with that fact as
+its evidence, which the person sees on the ToDo and can undo with Reopen; a `manual` ToDo,
+the person's own, goes to their review instead. Only the person changes a ToDo's status,
+owner or condition through the app's API; you report work done with `suggest-done`.
+
+- `--expires 2026-12-20` (on `add` only): a notice that no longer matters after that day
+  lapses then. A date is given when the ToDo is made and only lapses it: it never marks work
+  done, and it is not attached to an existing ToDo later.
+- `--done-when '{"kind": "swarm_out_run", "ref": "<dispatch id>"}'`: done once that Swarm Out
+  run is accepted (`"states": ["accepted", "closed"]` also counts a discarded one). A run that
+  ends closed without being accepted frees the ToDo: the condition goes, a note says so, and
+  it is open work again.
+- `--done-when '{"kind": "<kind>", "ref": "<object>", "states": ["<state>"]}'`: a kind the
+  installed internal toolkit declares (its `toolkit.toml` `[todo_conditions]`), such as a
+  review's or a ticket's state. With no toolkit, or a kind it does not declare, the condition
+  is never checked on this machine and the ToDo stays as it is.
+
+Use a condition when the text would otherwise say "after X is merged", "once the run is
+done" or "before <date>". A condition waits for a fact still to come: a date already past is
+refused. `update <id> --done-when clear` removes one. When the person reopens a ToDo, its
+condition is removed.
 
 ### List todos
 
@@ -167,9 +198,12 @@ Valid statuses: `pending`, `overdue`, `in_discussion`, `handled`, `cancelled`, `
 "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py suggest-done <todo_id> --note-file <file>
 ```
 
-The ToDo goes to the person's review (only they close it); the note says what was done,
-where it ran and where the result is. Use it for a ToDo you worked on, such as one
-dispatched to you; `status <id> handled` is for the person's own word that it is done.
+The ToDo goes to the person's review (it shows as To Confirm; they confirm or reopen it);
+the note says what was done, where it ran and where the result is. Your word alone never
+closes it. Add `--done-when` when the work is finished by a fact that comes
+later (the Hive run it went to being accepted, a review being merged): the ToDo then waits
+for that fact and closes on it. Use it for a ToDo you worked on, such as one dispatched to
+you; `status <id> handled` is for the person's own word that it is done.
 
 ### Delete a todo
 

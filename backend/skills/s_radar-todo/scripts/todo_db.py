@@ -25,11 +25,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 # This module writes DIRECTLY to data.db: it must honor SWARM_DATA_DIR, or a
 # sandboxed/test run mutates the production store.
@@ -50,6 +52,136 @@ VALID_SOURCE_TYPES = ("manual", "email", "slack", "meeting", "integration", "cha
 # scan, credential redaction: core.todo_manager), which this direct-SQLite writer
 # cannot apply. A ToDo the agent makes in a chat, with the user there, is ``chat``.
 ADD_SOURCE_TYPES = tuple(t for t in VALID_SOURCE_TYPES if t != "ai_detected")
+
+
+#: the statuses of open work (core/todo_manager.ACTIVE_STATUSES)
+OPEN_STATUSES = ("pending", "overdue", "in_discussion")
+MAX_SOURCE_REF = 500
+_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_SECRET_PARAM = re.compile(r"(?i)(^|[&;])([^=&;]*(?:token|key|secret|sig|signature|password|passwd|auth|credential|session)[^=&;]*)=[^&;]*")
+# the condition rules of core/todo_conditions.parse (a test holds the two equal)
+_KIND_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#@+=~%?&!,;$()\[\]-]{0,299}$")
+_STATE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_COND_KEYS = frozenset({"kind", "ref", "states", "at", "then"})
+
+
+def _normalize_source_ref(value: str | None) -> str | None:
+    """The source object key as the backend compares it. An identical copy of
+    core/todo_conditions.normalize_source_ref (this script cannot import the backend; a
+    test holds the two equal): whitespace collapsed; a URL with its scheme and host
+    lowercased, its fragment and a trailing ``/`` dropped, the value of a query parameter
+    named like a credential replaced; anything else case-folded."""
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    if not text:
+        return None
+    if _URL_RE.match(text):
+        parts = urlsplit(text)
+        path = parts.path.rstrip("/")
+        query = _SECRET_PARAM.sub(lambda m: f"{m.group(1)}{m.group(2)}=REDACTED", parts.query)
+        text = urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
+    else:
+        text = text.casefold()
+    if len(text) > MAX_SOURCE_REF:
+        sys.exit(f"--source-ref is at most {MAX_SOURCE_REF} characters")
+    return text
+
+
+def _date_at(text: str) -> datetime:
+    """When a date condition is met (core/todo_conditions._at_of): an ISO time, naive = this
+    machine's zone, or a bare date, the end of that day in this machine's zone."""
+    from datetime import date, time, timedelta
+    if len(text) == 10:
+        day = date.fromisoformat(text)
+        return datetime.combine(day + timedelta(days=1), time(0, 0)).astimezone()
+    moment = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    return moment if moment.tzinfo else moment.astimezone()
+
+
+def _check_condition(cond) -> str | None:
+    """Why *cond* cannot be attached now, or None when it can: the rules of
+    core/todo_conditions.parse(new=True), which the daemon applies when it reads it."""
+    if not isinstance(cond, dict):
+        return "the condition is a JSON object"
+    if set(cond) - _COND_KEYS:
+        return f"the condition has unknown keys {sorted(set(cond) - _COND_KEYS)}"
+    kind = cond.get("kind")
+    if not isinstance(kind, str) or not _KIND_RE.fullmatch(kind):
+        return "'kind' is a short lowercase name"
+    then = cond.get("then", "expire" if kind == "date" else "done")
+    if then not in ("done", "expire"):
+        return "'then' is done or expire"
+    if kind == "date" and then != "expire":
+        return "a date condition only lapses a ToDo (then: expire): a date is no evidence that work was done"
+    if kind == "date":
+        if "ref" in cond or "states" in cond:
+            return "a date condition has only 'at' and 'then'"
+        at = cond.get("at")
+        if not isinstance(at, str) or not at.strip():
+            return "a date condition needs 'at': an ISO date or time"
+        try:
+            moment = _date_at(at.strip())
+        except ValueError:
+            return "'at' is not an ISO date or time"
+        if moment <= datetime.now(timezone.utc):
+            return "the date has already passed: a condition waits for a fact still to come"
+        return None
+    if "at" in cond:
+        return "only a date condition has 'at'"
+    ref = cond.get("ref")
+    if not isinstance(ref, str) or not _REF_RE.fullmatch(ref.strip()):
+        return "'ref' names the object: up to 300 characters, no spaces, not starting with '-'"
+    states = cond.get("states")
+    if states is None:
+        if kind != "swarm_out_run":
+            return "'states' lists the states that mean the condition holds"
+        states = ["accepted"]
+    if (not isinstance(states, list) or not states or len(states) > 8
+            or not all(isinstance(x, str) and _STATE_RE.fullmatch(x) for x in states)):
+        return "'states' is a list of 1 to 8 lowercase words"
+    if kind == "swarm_out_run" and any(x not in ("accepted", "closed") for x in states):
+        return "a Swarm Out run's states are accepted, closed"
+    return None
+
+
+def _done_when(args: argparse.Namespace, *, attach: bool = False) -> str | None:
+    """The completion condition the arguments give (``--done-when`` JSON, or ``--expires``
+    DATE for ``{"kind": "date", "at": DATE, "then": "expire"}``), as stored, or None. It is
+    checked with the daemon's own rules (``_check_condition``); one that fails exits."""
+    raw = getattr(args, "done_when", None)
+    expires = getattr(args, "expires", None)
+    if raw and expires:
+        sys.exit("give --done-when or --expires, not both")
+    if expires:
+        cond = {"kind": "date", "at": expires.strip(), "then": "expire"}
+    elif raw:
+        try:
+            cond = json.loads(raw)
+        except json.JSONDecodeError:
+            sys.exit("--done-when is a JSON object, e.g. "
+                     '\'{"kind": "swarm_out_run", "ref": "so_0123456789ab"}\'')
+    else:
+        return None
+    why = _check_condition(cond)
+    if why:
+        sys.exit(f"--done-when: {why}")
+    if attach and cond.get("kind") == "date":
+        # core/todo_conditions.attachable: a date is given when the ToDo is made
+        sys.exit("a date is given when the ToDo is made (--expires on add), not attached later")
+    return json.dumps(cond, ensure_ascii=False, sort_keys=True)
+
+
+def _require_columns(conn: sqlite3.Connection, *names: str) -> None:
+    """Exit with a clear message when data.db does not have *names* yet (a daemon older than
+    this CLI has not migrated it)."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(todos)")}
+    missing = [n for n in names if n not in have]
+    if missing:
+        conn.close()
+        sys.exit(f"this database has no {', '.join(missing)} column yet: restart SwarmAI so "
+                 "it updates its database, then run the command again")
 
 
 def _connect() -> sqlite3.Connection:
@@ -231,6 +363,19 @@ def _row_to_dict_safe(row) -> dict:
     return {k: row[k] for k in row.keys()}
 
 
+def _add_condition_args(parser: argparse.ArgumentParser, clearable: bool = False,
+                        expires: bool = False) -> None:
+    """The completion condition arguments (core/todo_conditions in the backend)."""
+    parser.add_argument("--done-when", default=None, metavar="JSON",
+                        help="The fact the ToDo waits for, e.g. '{\"kind\": \"swarm_out_run\", "
+                             "\"ref\": \"so_0123456789ab\"}' or a kind the internal toolkit "
+                             "declares with 'ref' and 'states'"
+                             + (" ('clear' removes it)" if clearable else ""))
+    if expires:
+        parser.add_argument("--expires", default=None, metavar="DATE",
+                            help="It no longer matters after this date (YYYY-MM-DD): it lapses then")
+
+
 def _add_context_args(parser: argparse.ArgumentParser) -> None:
     """Add shared linked-context arguments to a subparser."""
     g = parser.add_argument_group("context", "Structured context for work packet")
@@ -251,22 +396,39 @@ def _add_context_args(parser: argparse.ArgumentParser) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_add(args: argparse.Namespace) -> None:
+    source_ref = _normalize_source_ref(args.source_ref)
+    done_when = _done_when(args)
     conn = _connect()
     now = _now_iso()
     todo_id = str(uuid.uuid4())
     linked_context = _build_linked_context(args)
 
-    conn.execute(
-        """INSERT INTO todos (id, workspace_id, title, description, source,
-           source_type, status, priority, due_date, linked_context, task_id,
-           created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, NULL, ?, ?)""",
-        (
-            todo_id, WORKSPACE_ID, args.title, args.description, args.source,
-            args.source_type, args.priority, args.due_date, linked_context,
-            now, now,
-        ),
-    )
+    extra = [name for name, value in (("source_ref", source_ref), ("done_when", done_when)) if value]
+    _require_columns(conn, *extra)
+    if source_ref:
+        # one open ToDo per source object, whatever its title, not one waiting in review
+        # (core/todo_manager.create)
+        marks = ",".join("?" for _ in OPEN_STATUSES)
+        same = conn.execute(
+            f"SELECT id, title FROM todos WHERE source_ref = ? AND status IN ({marks}) "
+            "AND review_state IS NULL ORDER BY created_at LIMIT 1",
+            (source_ref, *OPEN_STATUSES)).fetchone()
+        if same:
+            conn.close()
+            print(f'📌 Already on Radar for the same source: "{same["title"]}" [{same["id"][:8]}]')
+            print(json.dumps({"id": same["id"], "title": same["title"], "existing": True}, indent=2))
+            return
+
+    # only the columns it has values for: an add without a source or a condition works on a
+    # database an older daemon has not migrated yet
+    columns = ["id", "workspace_id", "title", "description", "source", "source_type", "status",
+               "priority", "due_date", "linked_context", "task_id", *extra, "created_at",
+               "updated_at"]
+    values = [todo_id, WORKSPACE_ID, args.title, args.description, args.source,
+              args.source_type, "pending", args.priority, args.due_date, linked_context, None,
+              *(source_ref if n == "source_ref" else done_when for n in extra), now, now]
+    conn.execute(f"INSERT INTO todos ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+                 values)
     conn.commit()
     conn.close()
 
@@ -353,13 +515,26 @@ def cmd_update(args: argparse.Namespace) -> None:
     if args.due_date is not None:
         updates.append("due_date = ?")
         params.append(args.due_date if args.due_date != "clear" else None)
+    if args.done_when == "clear":
+        _require_columns(conn, "done_when")
+        updates.append("done_when = ?")
+        params.append(None)
+    else:
+        done_when = _done_when(args, attach=True)
+        if done_when:
+            _require_columns(conn, "done_when")
+            updates.append("done_when = ?")
+            params.append(done_when)
 
     # Merge context: existing + new structured args
     new_ctx = _build_linked_context(args)
     if new_ctx:
         existing_ctx = _parse_linked_context(row["linked_context"])
         incoming_ctx = json.loads(new_ctx)
-        # Merge: new values overwrite, lists extend
+        # Merge: new values overwrite, lists extend. The review marks are the product's
+        # (core/todo_manager.REVIEW_MARKS): never set from here.
+        for k in ("review_suggested_by", "review_suggested_then"):
+            incoming_ctx.pop(k, None)
         for k, v in incoming_ctx.items():
             if isinstance(v, list) and isinstance(existing_ctx.get(k), list):
                 # Deduplicate when extending lists
@@ -400,11 +575,13 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 
 def cmd_suggest_done(args: argparse.Namespace) -> None:
-    """Report that a ToDo's work is done: the daemon puts it in the person's review
-    (``POST /api/todos/{id}/suggest-done``); only the person closes it. Unlike the other
-    commands this goes through the daemon, not data.db, so the review rules hold (a
-    model's verdict is never auto-confirmed). The caller key is this session's
-    ``SWARM_CALLER_KEY``, sent only to the local daemon."""
+    """Report that a ToDo's work is done (``POST /api/todos/{id}/suggest-done``). Without a
+    condition the daemon puts it in the person's review: your word alone never closes it.
+    With ``--done-when`` / ``--expires`` the ToDo waits for that fact, and once it holds the
+    daemon closes a ToDo Swarm made, with the fact as its evidence (one the person wrote goes
+    to their review). Unlike the other commands this goes through the daemon, not data.db,
+    so those rules hold. The caller key is this session's ``SWARM_CALLER_KEY``, sent only to
+    the local daemon."""
     import urllib.error
     import urllib.parse
     import urllib.request
@@ -420,17 +597,28 @@ def cmd_suggest_done(args: argparse.Namespace) -> None:
     port = port if port.isdigit() else "18321"
     key = os.environ.get("SWARM_CALLER_KEY", "").strip()
     url = f"http://127.0.0.1:{port}/api/todos/{urllib.parse.quote(full_id, safe='')}/suggest-done"
-    req = urllib.request.Request(url, data=json.dumps({"note": note}).encode(), method="POST",
+    body: dict = {"note": note}
+    done_when = _done_when(args, attach=True)
+    if done_when:
+        body["done_when"] = json.loads(done_when)
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json",
                                           **({"X-Swarm-Caller-Key": key} if key else {})})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             out = json.load(r)
     except urllib.error.HTTPError as e:
-        # the daemon refuses a note that is empty or over 2000 characters (422)
+        # the daemon refuses a note that is empty or over 2000 characters (422), and a
+        # condition it cannot use (400)
         sys.exit(f"refused ({e.code}): {e.read().decode('utf-8', 'replace')[:300]}")
     except OSError as e:
         sys.exit(f"the daemon did not answer: {type(e).__name__}")
+    if out.get("closed"):
+        print(f"[{full_id[:8]}] closed: its condition already holds")
+        return
+    if out.get("waiting"):
+        print(f"[{full_id[:8]}] waits for its condition; it closes once that holds")
+        return
     if not out.get("moved"):
         # nothing changed: the ToDo was closed, or a person's review or edit came first
         sys.exit(f"[{full_id[:8]}] not moved: it is already in review or closed")
@@ -467,6 +655,10 @@ def main() -> None:
     p_add.add_argument("--source-type", choices=ADD_SOURCE_TYPES, default="manual",
                        help="Source type (ai_detected is written only by the backend)")
     p_add.add_argument("--due-date", default=None, help="Due date (ISO format)")
+    p_add.add_argument("--source-ref", default=None,
+                       help="The external object it is about (a URL or <kind>:<id>): an open "
+                            "ToDo for the same one is kept instead of adding another")
+    _add_condition_args(p_add, expires=True)
     _add_context_args(p_add)
 
     # --- list ---
@@ -487,6 +679,7 @@ def main() -> None:
     p_update.add_argument("--description", "-d", default=None, help="New description")
     p_update.add_argument("--priority", "-p", choices=VALID_PRIORITIES, default=None, help="New priority")
     p_update.add_argument("--due-date", default=None, help="New due date (ISO format, or 'clear')")
+    _add_condition_args(p_update, clearable=True)
     _add_context_args(p_update)
 
     # --- status ---
@@ -499,6 +692,7 @@ def main() -> None:
     p_done.add_argument("todo_id", help="Todo ID (or prefix)")
     p_done.add_argument("--note-file", required=True,
                         help="what was done, where it ran, where the result is (1 to 2000 characters)")
+    _add_condition_args(p_done)
 
     # --- delete ---
     p_delete = sub.add_parser("delete", help="Delete a todo")

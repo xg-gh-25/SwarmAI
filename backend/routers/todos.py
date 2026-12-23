@@ -118,12 +118,24 @@ async def list_todo_history(
     return {"todos": merged[:limit], "count": len(merged)}
 
 
+#: what only the person changes through PUT: closing or reopening (status), who a ToDo
+#: belongs to (source_type decides whether Swarm may close it) and what closes it
+_PERSON_FIELDS = ("status", "source_type", "done_when")
+
+
 @router.put("/{todo_id}", response_model=ToDoResponse)
-async def update_todo(todo_id: str, data: ToDoUpdate):
+async def update_todo(todo_id: str, data: ToDoUpdate, request: Request):
     """Update an existing ToDo.
 
-    Requirement 6.4: PUT /api/todos/{id} to update a ToDo.
+    Requirement 6.4: PUT /api/todos/{id} to update a ToDo. A change of ``status``,
+    ``source_type`` or ``done_when`` is the person's only (403 for anyone else): an agent
+    reports work done through ``/suggest-done``, which attaches a condition. A date
+    condition is given when the ToDo is made, never by PUT (400).
     """
+    from core import caller_identity
+    if any(getattr(data, f) is not None for f in _PERSON_FIELDS):
+        caller_identity.require_person(caller_identity.of_request(request),
+                                       "changing a ToDo's status, owner or condition")
     try:
         todo = await todo_manager.update(todo_id, data)
     except ValueError as e:
@@ -135,19 +147,71 @@ async def update_todo(todo_id: str, data: ToDoUpdate):
 
 class SuggestDoneRequest(BaseModel):
     note: str = Field(..., min_length=1, max_length=2000)
+    #: the fact the work waits for (core/todo_conditions): checked now and by the sweep
+    done_when: Optional[dict] = None
 
 
 @router.post("/{todo_id}/suggest-done")
 async def suggest_done(todo_id: str, request: SuggestDoneRequest):
-    """Something other than a person (a model, a migration) says this ToDo is done.
+    """Something other than the person (an agent, the dispatch conductor) says this ToDo's
+    work is done.
 
-    It goes to review as a suggestion (todo_manager.to_review, suggested=True): it is
-    never auto-confirmed, and only a person's Confirm closes it (a Reject puts the work
-    back in To Do). An automated writer never closes a person's ToDo itself."""
+    Without ``done_when`` it goes to review as a suggestion (todo_manager.to_review,
+    suggested=True): never auto-confirmed, the person confirms or reopens it. A model's word
+    never closes a ToDo.
+
+    With ``done_when`` (a completion condition, core/todo_conditions) the note is kept and
+    the condition is attached and checked at once: when the fact already holds, a ToDo Swarm
+    made is closed with the evidence (``closed``) and the person's own goes to their review
+    (``moved``); otherwise the ToDo waits for the fact (``waiting``), which the ToDo sweep
+    checks from then on. 400 for a condition that cannot be used, or a date (a date only
+    lapses a ToDo, and is given when it is made)."""
+    from core import todo_conditions
     if not await todo_manager.get(todo_id):
         raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
-    moved = await todo_manager.to_review(todo_id, request.note, source="api", suggested=True)
-    return {"todo_id": todo_id, "moved": moved}
+    if request.done_when is None:
+        moved = await todo_manager.to_review(todo_id, request.note, source="api", suggested=True)
+        return {"todo_id": todo_id, "moved": moved}
+    try:
+        cond = todo_conditions.parse(request.done_when, new=True)
+        todo_conditions.attachable(cond)
+    except todo_conditions.ConditionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not await todo_manager.attach_condition(todo_id, cond, request.note):
+        return {"todo_id": todo_id, "moved": False}
+    result = await todo_conditions.check_one(todo_id)
+    return {"todo_id": todo_id, "moved": result in ("closed", "suggested"),
+            "closed": result == "closed", "waiting": result not in ("closed", "suggested"),
+            "done_when": cond}
+
+
+@router.post("/{todo_id}/confirm")
+async def confirm_todo(todo_id: str, request: Request):
+    """The person confirms a ToDo waiting for them (To Confirm): it is closed as done.
+    The person's only (``caller_identity.require_person``: 403 for anyone else); 409 when it
+    is not waiting in review."""
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "confirming a ToDo")
+    if not await todo_manager.get(todo_id):
+        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
+    if not await todo_manager.confirm(todo_id):
+        raise HTTPException(status_code=409, detail="this ToDo is not waiting for confirmation")
+    return await todo_manager.get(todo_id)
+
+
+@router.post("/{todo_id}/reopen")
+async def reopen_todo(todo_id: str, request: Request):
+    """The person reopens a ToDo: one waiting for confirmation, or one that is closed (by
+    Swarm on a fact, or by anyone), goes back to open work (todo_manager.reopen; a closed one
+    loses its completion condition, so the same fact does not close it again). The person's
+    only (403 for anyone else); 409 when it is neither."""
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "reopening a ToDo")
+    if not await todo_manager.get(todo_id):
+        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
+    if not await todo_manager.reopen(todo_id):
+        raise HTTPException(status_code=409, detail="this ToDo is neither closed nor waiting for confirmation")
+    return await todo_manager.get(todo_id)
 
 
 @router.delete("/{todo_id}")
@@ -167,11 +231,15 @@ async def delete_todo(todo_id: str):
 # ---------------------------------------------------------------------------
 
 @router.post("/{todo_id}/mark-handled")
-async def mark_todo_handled(todo_id: str):
+async def mark_todo_handled(todo_id: str, request: Request):
     """Mark a ToDo as handled (completed).
 
-    Used by frontend action buttons in the Radar sidebar.
+    The person's only (the ToDo drawer's status control; ``caller_identity.require_person``:
+    403 for anyone else), as Confirm and Cancel are. An agent reports work done through
+    ``/suggest-done``.
     """
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "closing a ToDo")
     transitioned = await todo_manager.transition_status(
         todo_id, "handled", source="manual",
     )
@@ -212,7 +280,7 @@ async def dispatch_todo(todo_id: str, request: DispatchTodoRequest):
     dispatched_session_id too. A NEW tab has no session_id until first send, so
     the frontend calls this again (or PUT) to backfill it then.
 
-    CRITICAL: status STAYS 'pending' (the locked invariant) — dispatch does NOT
+    CRITICAL: status STAYS 'pending' — dispatch does NOT
     set 'in_discussion' (that's the separate drag-to-chat bind-session concern).
     A dispatched todo is derived into ② by (dispatched_session_id OR
     dispatched_tab_label) non-null AND review_state NULL.

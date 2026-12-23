@@ -8,7 +8,50 @@ import type {
   ToDoUpdateRequest,
   ToDoStatus,
   ToDoAttachment,
+  ToDoCondition,
+  ToDoClosedBy,
 } from '../types/todo';
+
+/** A stored JSON object column: an object, or its JSON text (an archived row keeps the
+ *  raw text), else null. */
+function storedObject(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function toCondition(value: unknown): ToDoCondition | null {
+  const c = storedObject(value);
+  if (!c || typeof c.kind !== 'string') return null;
+  return {
+    kind: c.kind,
+    ref: typeof c.ref === 'string' ? c.ref : undefined,
+    states: Array.isArray(c.states) ? c.states.filter((x): x is string => typeof x === 'string') : undefined,
+    at: typeof c.at === 'string' ? c.at : undefined,
+    then: c.then === 'expire' ? 'expire' : 'done',
+  };
+}
+
+function toClosedBy(value: unknown): ToDoClosedBy | null {
+  const e = storedObject(value);
+  const condition = toCondition(e?.condition);
+  if (!e || !condition) return null;
+  return {
+    by: 'swarm',
+    condition,
+    observed: String(e.observed ?? ''),
+    source: String(e.source ?? ''),
+    then: e.then === 'expire' ? 'expire' : 'done',
+    checkedAt: String(e.checked_at ?? ''),
+  };
+}
 
 /** Convert snake_case API response to camelCase frontend type. */
 export function toCamelCase(data: Record<string, unknown>): ToDo {
@@ -33,6 +76,9 @@ export function toCamelCase(data: Record<string, unknown>): ToDo {
     dispatchedAt: (data.dispatched_at as string) ?? null,
     completedAt: (data.completed_at as string) ?? null,
     reviewedAt: (data.reviewed_at as string) ?? null,
+    sourceRef: (data.source_ref as string) ?? null,
+    doneWhen: toCondition(data.done_when),
+    closedBy: toClosedBy(data.closed_by),
     createdAt: data.created_at as string,
     updatedAt: data.updated_at as string,
   };
@@ -95,6 +141,19 @@ export const todosService = {
   /** Mark a ToDo as handled (completed). */
   async markHandled(id: string): Promise<void> {
     await api.post(`/todos/${id}/mark-handled`);
+  },
+
+  /** The person confirms a ToDo waiting for them (To Confirm): it closes as done. */
+  async confirm(id: string): Promise<ToDo> {
+    const response = await api.post(`/todos/${id}/confirm`);
+    return toCamelCase(response.data);
+  },
+
+  /** The person reopens a ToDo waiting for them, or a closed one: it is open work again
+   *  (a closed one loses its completion condition, so the same fact does not close it). */
+  async reopen(id: string): Promise<ToDo> {
+    const response = await api.post(`/todos/${id}/reopen`);
+    return toCamelCase(response.data);
   },
 
   /** Mark a ToDo as cancelled (dismissed). */

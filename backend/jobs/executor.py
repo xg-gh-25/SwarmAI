@@ -1113,9 +1113,10 @@ def _handle_maintenance(
         if orphaned:
             actions.append(f"Pruned orphaned state: {', '.join(orphaned)}")
 
-    # An open ToDo is never closed on a timer (design 2026-10-31-continue-lookback-todo
-    # r3: only a person closes the person's work); one untouched for long is shown in
-    # Needs You instead (core.attention_authority._collect_stale_todos).
+    # An open ToDo is never closed for its age (design 2026-10-31-continue-lookback-todo
+    # r3); only a completion condition it carries closes one Swarm made (core/
+    # todo_conditions, in the lifecycle sweep). One untouched for long is shown in Needs
+    # You instead (core.attention_authority._collect_stale_todos).
     from schemas.todo import TODO_LIFECYCLE
 
     # Purge terminal todos (handled/cancelled/deleted) older than 14 days

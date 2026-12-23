@@ -52,6 +52,38 @@ def _redact_context(linked_context: Optional[str]) -> Optional[str]:
     return json.dumps(clean(value), ensure_ascii=False)
 
 
+#: the work-packet keys only the product writes (to_review); confirm reads them
+REVIEW_MARKS = ("review_suggested_by", "review_suggested_then")
+
+
+def _keep_review_marks(incoming: Optional[str], stored: Optional[str]) -> Optional[str]:
+    """*incoming* (an edit's work packet) with the review marks as *stored* holds them: an
+    edit neither adds, changes nor drops one. Text that is not a JSON object is kept as it
+    is (it holds no marks)."""
+    try:
+        new = json.loads(incoming) if incoming else None
+    except (json.JSONDecodeError, TypeError):
+        return incoming
+    if not isinstance(new, dict):
+        return incoming
+    try:
+        old = json.loads(stored) if stored else {}
+    except (json.JSONDecodeError, TypeError):
+        old = {}
+    old = old if isinstance(old, dict) else {}
+    for key in REVIEW_MARKS:
+        new.pop(key, None)
+        if key in old:
+            new[key] = old[key]
+    return json.dumps(new, ensure_ascii=False)
+
+
+def _stored_object(value) -> Optional[dict]:
+    """A stored JSON-object column (the table read may already have parsed it) as a dict."""
+    from core.todo_conditions import loads_stored
+    return loads_stored(value)
+
+
 class ToDoManager:
     """Manages ToDo entities (Signals) in the Daily Work Operating Loop.
 
@@ -110,9 +142,28 @@ class ToDoManager:
             workspace_id = await self._get_default_workspace_id()
             logger.debug(f"Defaulting workspace_id to SwarmWS: {workspace_id}")
 
-        # Dedup gate: if a pending/in_discussion todo with same title(+source)
-        # already exists, return it instead of creating a duplicate.
-        if data.title and dedup_by_title:
+        from core.credential_patterns import redact_credentials
+        from core.todo_conditions import dumps, normalize_source_ref, parse
+        # a completion condition is checked before anything is written (ConditionError is
+        # a ValueError: POST answers 400); a new one cannot already have passed its date
+        done_when = dumps(parse(data.done_when, new=True)) if data.done_when is not None else None
+        # stored, shown and compared without a credential a link may carry (every source)
+        source_ref = normalize_source_ref(redact_credentials(data.source_ref)
+                                          if data.source_ref else None)
+
+        # Dedup gate. A ToDo about an external object (source_ref) is that object's one
+        # open ToDo, whatever its title (an email or Slack triage words the same reminder
+        # differently each time); two objects sharing a title are two ToDos. One waiting in
+        # review takes no new work (the person would confirm it and lose the new request).
+        # Otherwise an open ToDo with the same title(+source) is returned instead of a
+        # duplicate.
+        if source_ref:
+            existing = await db.todos.find_open_by_source_ref(
+                source_ref, status_in=ACTIVE_STATUSES, review_state_null=True)
+            if existing:
+                logger.debug("Dedup gate: todo %s is open for the same source object", existing["id"][:8])
+                return self._dict_to_response(existing)
+        elif data.title and dedup_by_title:
             existing = await self._find_duplicate(workspace_id, data.title, data.source)
             if existing:
                 logger.debug("Dedup gate: returning existing todo %s", existing["id"][:8])
@@ -145,6 +196,8 @@ class ToDoManager:
             "due_date": data.due_date.isoformat() if data.due_date else None,
             "linked_context": linked_context_str,
             "task_id": None,
+            "source_ref": source_ref,
+            "done_when": done_when,
             "created_at": now,
             "updated_at": now,
         }
@@ -256,22 +309,28 @@ class ToDoManager:
         if scan_text(title) or scan_text(description or "", sentence_split=True):
             raise ValueError("ai_detected ToDo refused: injection pattern")
         return data.model_copy(update={"title": title, "description": description,
-                                       "linked_context": _redact_context(data.linked_context)})
+                                       "linked_context": _redact_context(data.linked_context),
+                                       "source_ref": redact_credentials(data.source_ref)
+                                       if data.source_ref else data.source_ref})
 
     async def list_all(self) -> "list[dict]":
         """Every ToDo row, any status (single-workspace model)."""
         return list(await db.todos.list())
 
     async def to_review(self, todo_id: str, note: str, *, source: str,
-                        suggested: bool = False) -> bool:
+                        suggested: bool = False, marks: Optional[dict] = None) -> bool:
         """Put an active ToDo with no review state into review (``review_state=
-        'completed'``, status unchanged; only a person's Confirm sets ``handled``),
+        'completed'``, status unchanged; the person's Confirm sets ``handled``, and a ToDo
+        Swarm made is also closed when its completion condition holds: ``close_on_fact``),
         appending *note* to its ``linked_context.notes`` in the same write. ONE
         conditional write per try (``db.todos.update_if``, only while the row is as
         read), so a Confirm, Reject or edit made meanwhile wins. True when it moved.
 
-        ``suggested``: a model said the work is done (not a recorded outcome); the
-        mark ``review_suggested_by`` records who said so. Only a person confirms it."""
+        ``suggested``: something other than the person said the work is done (a model,
+        or a met condition on the person's own ToDo); the mark ``review_suggested_by``
+        records who said so. Only the person confirms it. *marks*: more keys for the work
+        packet in the same write (a condition's suggestion records ``review_suggested_then``,
+        which ``confirm`` reads)."""
         from core.credential_patterns import redact_credentials
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
         for _ in range(_CAS_TRIES):
@@ -289,6 +348,8 @@ class ToDoManager:
             ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
             if suggested:
                 ctx["review_suggested_by"] = source
+            ctx.pop("review_suggested_then", None)    # each review carries its own marks
+            ctx.update(marks or {})
             if await db.todos.update_if(
                     todo_id, {"review_state": "completed", "completed_at": now,
                               "linked_context": json.dumps(ctx, ensure_ascii=False)},
@@ -297,6 +358,174 @@ class ToDoManager:
                 logger.info("ToDo %s: to review (source=%s)", todo_id[:8], source)
                 return True
         logger.info("ToDo %s: changed meanwhile or not active; left as it is", todo_id[:8])
+        return False
+
+    async def attach_condition(self, todo_id: str, cond: dict, note: str) -> bool:
+        """Give an open ToDo the completion condition *cond* (already parsed:
+        core/todo_conditions.parse) and append *note* (what was done; redacted) to its work
+        packet's notes, in ONE conditional write on the row as read (a concurrent edit or
+        close wins after the retries). True when it was written."""
+        from core.credential_patterns import redact_credentials
+        from core.todo_conditions import dumps
+        note = redact_credentials(note)
+        for _ in range(_CAS_TRIES):
+            row = await db.todos.get(todo_id)
+            if not row or row.get("status") not in ACTIVE_STATUSES:
+                return False
+            try:
+                ctx = json.loads(row.get("linked_context") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                ctx = {}
+            ctx = ctx if isinstance(ctx, dict) else {}
+            existing = ctx.get("notes") or ""
+            ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
+            if await db.todos.update_if(
+                    todo_id, {"done_when": dumps(cond),
+                              "linked_context": json.dumps(ctx, ensure_ascii=False)},
+                    status_in=ACTIVE_STATUSES, where_eq={"updated_at": row.get("updated_at")}):
+                return True
+        return False
+
+    async def close_on_fact(self, row: dict, evidence: dict) -> bool:
+        """Close a ToDo Swarm made because its completion condition holds
+        (core/todo_conditions): ``then: done`` -> ``handled``, review ``confirmed`` of kind
+        ``auto``; ``then: expire`` -> ``cancelled`` (a review suggestion it had is dropped).
+        *evidence* goes into ``closed_by``; nothing else of the ToDo changes. ONE
+        conditional write on *row* as read (still open, unchanged since, still Swarm's), so a
+        person's edit, Confirm or close made meanwhile wins. Never for the person's own ToDo
+        (``todo_conditions.owner_is_person``: only their Confirm closes it). True when it
+        was closed."""
+        from core.todo_conditions import owner_is_person
+        if owner_is_person(row):
+            return False
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        closed_by = json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+        if evidence.get("then") == "expire":
+            updates = {"status": ToDoStatus.CANCELLED.value, "review_state": None,
+                       "closed_by": closed_by}
+        else:
+            updates = {"status": ToDoStatus.HANDLED.value, "review_state": "confirmed",
+                       "review_kind": "auto", "reviewed_at": now,
+                       "completed_at": row.get("completed_at") or now, "closed_by": closed_by}
+        moved = await db.todos.update_if(
+            row["id"], updates, status_in=ACTIVE_STATUSES,
+            where_eq={"updated_at": row.get("updated_at"), "source_type": row.get("source_type")})
+        if moved:
+            logger.info("ToDo %s: closed by Swarm (%s, %s)", row["id"][:8],
+                        updates["status"], evidence.get("source"))
+        return moved
+
+    async def confirm(self, todo_id: str) -> bool:
+        """The person confirms a ToDo waiting in review (open, ``review_state='completed'``):
+        ``handled``, review ``confirmed`` of kind ``manual``; ``cancelled`` instead when what
+        it waits on is a lapse (a date condition with ``then: expire`` suggested it:
+        ``review_suggested_then``). One conditional write on the row as read: True when it
+        was in review and is now closed."""
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        row = await db.todos.get(todo_id)
+        if not row or row.get("status") not in ACTIVE_STATUSES or row.get("review_state") != "completed":
+            return False
+        try:
+            ctx = json.loads(row.get("linked_context") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            ctx = None
+        updates: dict = {"review_state": "confirmed", "review_kind": "manual", "reviewed_at": now}
+        lapsed = False
+        if isinstance(ctx, dict) and "review_suggested_then" in ctx:
+            # the mark is this review's only: cleared with it (a work packet that holds
+            # none, or is not a JSON object, is not written)
+            lapsed = ctx.pop("review_suggested_then") == "expire"
+            updates["linked_context"] = json.dumps(ctx, ensure_ascii=False)
+        status = ToDoStatus.CANCELLED.value if lapsed else ToDoStatus.HANDLED.value
+        moved = await db.todos.update_if(
+            todo_id, {"status": status, **updates},
+            status_in=ACTIVE_STATUSES,
+            where_eq={"review_state": "completed", "updated_at": row.get("updated_at")})
+        if moved:
+            logger.info("ToDo %s: confirmed by the person (%s)", todo_id[:8], status)
+        return moved
+
+    async def detach_condition(self, row: dict, evidence: Optional[dict], *,
+                               why: str = "") -> bool:
+        """The fact *row*'s condition waits for can no longer come (the Swarm Out run it
+        names ended without being accepted, a toolkit state that is final; *evidence* says
+        what was seen), or the stored condition cannot be checked at all (*evidence* None,
+        *why* the reason): the condition is removed and a note says so, so the ToDo is plain
+        open work again instead of waiting forever. One conditional write on the row as
+        read. True when written."""
+        from core.todo_conditions import describe
+        try:
+            ctx = json.loads(row.get("linked_context") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            ctx = {}
+        ctx = ctx if isinstance(ctx, dict) else {}
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        if evidence is not None:
+            note = (f"[{stamp}] What it waited for ended otherwise: {describe(evidence)}. "
+                    "It is open work again.")
+        else:
+            note = (f"[{stamp}] Its completion condition could not be checked ({why[:200]}) "
+                    "and was removed. It is open work again.")
+        existing = ctx.get("notes") or ""
+        ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
+        moved = await db.todos.update_if(
+            row["id"], {"done_when": None, "linked_context": json.dumps(ctx, ensure_ascii=False)},
+            status_in=ACTIVE_STATUSES, where_eq={"updated_at": row.get("updated_at")})
+        if moved:
+            logger.info("ToDo %s: its condition ended otherwise; open work again", row["id"][:8])
+        return moved
+
+    async def reopen(self, todo_id: str) -> bool:
+        """The person reopens a ToDo: one waiting in review goes back to open work (its review,
+        suggestion and ``done_when`` cleared); one that is closed (``handled`` / ``cancelled``, by Swarm or
+        anyone) goes back to ``pending`` with its review, dispatch, ``closed_by`` and
+        ``done_when`` cleared, so the fact it was closed on does not close it again. A note in
+        its work packet says so (and why Swarm had closed it). One conditional write per try
+        on the row as read. True when it was reopened."""
+        from core.todo_conditions import describe, loads_stored
+        for _ in range(_CAS_TRIES):
+            row = await db.todos.get(todo_id)
+            if not row:
+                return False
+            status = row.get("status")
+            try:
+                ctx = json.loads(row.get("linked_context") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                ctx = {}
+            ctx = ctx if isinstance(ctx, dict) else {}
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+            if status in ACTIVE_STATUSES and row.get("review_state") == "completed":
+                by = ctx.pop("review_suggested_by", None)
+                ctx.pop("review_suggested_then", None)
+                note = f"[{stamp}] Reopened by the person: not done yet."
+                if by == "condition" or row.get("done_when"):
+                    note += (" Its completion condition was removed so the same fact does not "
+                             "send it back for confirmation.")
+                updates = {"review_state": None, "review_kind": None, "completed_at": None,
+                           "reviewed_at": None, "done_when": None}
+                status_in: tuple = ACTIVE_STATUSES
+            elif status in (ToDoStatus.HANDLED.value, ToDoStatus.CANCELLED.value):
+                ctx.pop("review_suggested_by", None)
+                ctx.pop("review_suggested_then", None)
+                evidence = loads_stored(row.get("closed_by"))
+                note = f"[{stamp}] Reopened by the person."
+                if evidence:
+                    note += (f" Swarm had closed it because {describe(evidence)}; its completion "
+                             "condition was removed so the same fact does not close it again.")
+                updates = {"status": ToDoStatus.PENDING.value, "review_state": None,
+                           "review_kind": None, "completed_at": None, "reviewed_at": None,
+                           "closed_by": None, "done_when": None, "dispatched_session_id": None,
+                           "dispatched_tab_label": None, "dispatched_at": None}
+                status_in = (ToDoStatus.HANDLED.value, ToDoStatus.CANCELLED.value)
+            else:
+                return False
+            existing = ctx.get("notes") or ""
+            ctx["notes"] = f"{existing}\n{note}".strip() if existing else note
+            updates["linked_context"] = json.dumps(ctx, ensure_ascii=False)
+            if await db.todos.update_if(todo_id, updates, status_in=status_in,
+                                        where_eq={"updated_at": row.get("updated_at")}):
+                logger.info("ToDo %s: reopened by the person (was %s)", todo_id[:8], status)
+                return True
         return False
 
     async def transition_status(
@@ -381,8 +610,17 @@ class ToDoManager:
             # string verbatim (the caller is responsible for read-merge-preserving
             # the full packet — see the frontend edit path); unlike create() we do
             # NOT re-run validate_linked_context (which injects _missing_fields) —
-            # a manual edit must not have machinery fields forced onto it.
-            updates["linked_context"] = data.linked_context
+            # a manual edit must not have machinery fields forced onto it. The review
+            # marks the product writes (who suggested the ToDo done, whether it is a
+            # lapse) stay as stored: confirm reads them, so no edit sets or forges them.
+            updates["linked_context"] = _keep_review_marks(data.linked_context,
+                                                           existing.get("linked_context"))
+
+        if data.done_when is not None:
+            from core.todo_conditions import attachable, dumps, parse
+            cond = parse(data.done_when, new=True)
+            attachable(cond)
+            updates["done_when"] = dumps(cond)
 
         if not updates:
             return self._dict_to_response(existing)
@@ -611,6 +849,9 @@ class ToDoManager:
             dispatched_at=self._parse_datetime(data.get("dispatched_at")),
             completed_at=self._parse_datetime(data.get("completed_at")),
             reviewed_at=self._parse_datetime(data.get("reviewed_at")),
+            source_ref=data.get("source_ref"),
+            done_when=_stored_object(data.get("done_when")),
+            closed_by=_stored_object(data.get("closed_by")),
             created_at=self._parse_datetime(data["created_at"]) or datetime.now(timezone.utc),
             updated_at=self._parse_datetime(data["updated_at"]) or datetime.now(timezone.utc),
         )

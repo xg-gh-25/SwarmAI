@@ -95,6 +95,13 @@ class ToDoCreate(BaseModel):
         description="JSON string with reference metadata, e.g. "
                     '{"type": "thread", "thread_id": "abc123"}'
     )
+    source_ref: Optional[str] = Field(
+        None, max_length=1000,
+        description="The external object this ToDo is about (a URL or <kind>:<id>): an open "
+                    "ToDo with the same one is returned instead of a new one "
+                    "(core/todo_conditions.normalize_source_ref)")
+    done_when: Optional[dict] = Field(
+        None, description="A machine-checkable completion condition (core/todo_conditions)")
 
 
 class ToDoUpdate(BaseModel):
@@ -114,6 +121,9 @@ class ToDoUpdate(BaseModel):
         max_length=10000,
         description="JSON string with reference metadata"
     )
+    done_when: Optional[dict] = Field(
+        None, description="A machine-checkable completion condition (core/todo_conditions); "
+                          "omitted = unchanged")
 
 
 class ToDoResponse(BaseModel):
@@ -142,12 +152,15 @@ class ToDoResponse(BaseModel):
     task_id: Optional[str] = Field(None, description="ID of the Task if this ToDo was converted")
     # ToDo flow-closure fields (run_d28de5fd) — review dimension is ORTHOGONAL to status.
     review_state: Optional[str] = Field(None, description="Review dimension: completed (awaiting review) / confirmed / rejected. NULL = not yet in review.")
-    review_kind: Optional[str] = Field(None, description="How the review resolved: manual (human), or auto on a row an older version's 7-day auto-confirm closed.")
+    review_kind: Optional[str] = Field(None, description="How the review resolved: manual (the person's Confirm), or auto (a met completion condition closed a ToDo Swarm made, or an older version's 7-day auto-confirm).")
     dispatched_session_id: Optional[str] = Field(None, description="Dead snapshot of the chat session this todo was dispatched to (one-way link, never a live ref).")
     dispatched_tab_label: Optional[str] = Field(None, description="Display-only tab label at dispatch time (e.g. 'Tab 3').")
     dispatched_at: Optional[datetime] = Field(None, description="When the todo was dispatched to a tab.")
     completed_at: Optional[datetime] = Field(None, description="When the AI reply marked it completed (via sweep).")
     reviewed_at: Optional[datetime] = Field(None, description="When the review resolved (confirm/reject/auto).")
+    source_ref: Optional[str] = Field(None, description="The normalized external object this ToDo is about.")
+    done_when: Optional[dict] = Field(None, description="Its completion condition (core/todo_conditions).")
+    closed_by: Optional[dict] = Field(None, description="The evidence Swarm closed it on (core/todo_conditions.evidence_of); null when not closed that way.")
     created_at: datetime = Field(..., description="Timestamp when the ToDo was created")
     updated_at: datetime = Field(..., description="Timestamp when the ToDo was last updated")
 

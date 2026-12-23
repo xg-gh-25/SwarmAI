@@ -188,7 +188,7 @@ def _todo_db():
 
 def test_the_conductor_reports_through_suggest_done(client, monkeypatch, tmp_path):
     """`todo_db.py suggest-done` puts the ToDo in review as a suggestion through the
-    daemon (only the person closes it), with this session's caller key."""
+    daemon (the person confirms it), with this session's caller key."""
     import io
     import sys
     import urllib.request

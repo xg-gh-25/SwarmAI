@@ -9,7 +9,8 @@ It creates no ToDo (design docs/design/2026-10-31-continue-lookback-todo.md D2 r
 ToDo is written by the person, or by the agent in the session, which says so in its
 reply). The summary is shown every open ToDo and names the ones the session finished;
 ``apply_todo_actions`` sends each to review as a suggestion through the guarded write
-(``todo_manager.to_review``): only a person closes it. A row holds no follow-up list.
+(``todo_manager.to_review``): a model's verdict closes nothing, the person confirms it
+(only a completion condition that holds closes a ToDo Swarm made: core/todo_conditions). A row holds no follow-up list.
 
 Key public symbols:
 
@@ -463,8 +464,8 @@ async def apply_todo_actions(actions: list[dict[str, str]], *, session_id: str, 
                              session_title: str) -> dict:
     """Apply a summary's ToDo actions (already checked by ``_valid_todos`` against the
     ToDos it was shown): each ``done`` goes to review through ``todo_manager.to_review``
-    as a suggestion (only an active ToDo with no review state moves; no auto-confirm; a
-    person closes it). Any other action is ignored: the summary creates no ToDo (design
+    as a suggestion (only an active ToDo with no review state moves; no auto-confirm; the
+    person confirms it). Any other action is ignored: the summary creates no ToDo (design
     2026-10-31-continue-lookback-todo D2 r4). One failing action does not stop the
     others. Returns ``{"to_review"}`` (ids)."""
     from core.todo_manager import todo_manager

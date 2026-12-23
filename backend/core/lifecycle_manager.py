@@ -1275,15 +1275,18 @@ class LifecycleManager:
     # ── Radar ToDo sweep ─────────────────────────────────────────────
 
     async def _sweep_todos(self) -> None:
-        """Periodic sweep: mark overdue todos, then refresh the north star headline.
+        """Periodic sweep: mark overdue todos, check completion conditions, then refresh
+        the north star headline.
 
         Non-fatal — failures are logged and skipped. Called from
         maintenance loop every 30th cycle (~30 min).
 
-        check_overdue() — pending todos past due_date → overdue. Nothing here moves a
-        ToDo into review or closes one: the work's own session suggests it done
-        (todo_manager.to_review) and only a person confirms it (design
-        2026-10-31-continue-lookback-todo r3).
+        check_overdue() — pending todos past due_date → overdue (never closed).
+        todo_conditions.sweep() — an open ToDo whose completion condition holds (a recorded
+        fact: a date passed, a Swarm Out run accepted, a state the internal toolkit reads) is
+        closed with its evidence when Swarm made it, and put into the person's review when
+        they made it. A model's verdict closes nothing: the work's own session only suggests
+        it done (todo_manager.to_review) and the person confirms it.
         """
         try:
             from core.todo_manager import todo_manager
@@ -1293,6 +1296,13 @@ class LifecycleManager:
                 logger.info("lifecycle_manager.todo_sweep: %d overdue", overdue_count)
         except Exception as exc:
             logger.warning("lifecycle_manager.todo_sweep failed: %s", exc)
+        try:
+            from core import todo_conditions
+            # in a task of its own: a toolkit check may take up to its timeout, and the
+            # maintenance cycle (TTL, reaping, state persistence) must not wait for it
+            todo_conditions.start_sweep()
+        except Exception as exc:
+            logger.warning("lifecycle_manager.todo_sweep: condition check failed: %s", exc)
         # the north star headline the prompt reads (core.north_star): DB reads only, no
         # model call, off the event loop
         try:

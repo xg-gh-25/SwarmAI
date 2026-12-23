@@ -6,9 +6,10 @@ docs/design/2026-10-25-landings-consumers.md D3), never from a git time window
 
 1. **Explicit binding** — the session's metadata holds a ``todo_id`` (a ToDo dragged
    into the chat). With a recorded outcome the ToDo goes to review
-   (``review_state='completed'``, status unchanged, as the dispatch sweeper does):
-   only a person's Confirm sets ``handled`` (the ToDo model's locked invariant,
-   routers/todos.py). Without one it becomes ``in_discussion``. Only an active ToDo
+   (``review_state='completed'``, status unchanged): a session's outcome is not a
+   completion fact, so it is a suggestion the person confirms or reopens (POST
+   /api/todos/{id}/confirm, /reopen); only a completion condition that holds closes a
+   ToDo Swarm made (core/todo_conditions). Without an outcome it becomes ``in_discussion``. Only an active ToDo
    (pending / overdue / in_discussion, not yet in review) is changed, by ONE
    conditional write (``db.todos.update_if``), so a Confirm / Reject meanwhile wins.
 2. **Implicit file matching** — no binding: the session's changed files are matched

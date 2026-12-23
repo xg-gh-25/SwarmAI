@@ -217,7 +217,11 @@ async def _close_aware_item(ctx: WakeContext, action: dict) -> str:
 async def _create_todo(ctx: WakeContext, action: dict) -> str:
     """The ToDo for this thread. One Bot keeps one open ToDo per thread: the same work is
     named by the Bot's id and the thread's id, never by the title (the model words it anew
-    on every wake), so the open one is retitled instead of a second being created.
+    on every wake), so the open one is retitled instead of a second being created. An
+    ``about`` (the external object the thread is about) names the work across threads: an
+    open ToDo for the same object (``source_ref``) is the one, whatever its thread or title.
+    ``expires`` (YYYY-MM-DD) gives the ToDo a date condition: it lapses on its own
+    (core/todo_conditions) once that day has passed.
 
     Open means pending / overdue / in_discussion and not in review (a ToDo waiting for
     the person's Confirm is closed as soon as they confirm, so new work is not folded
@@ -230,11 +234,36 @@ async def _create_todo(ctx: WakeContext, action: dict) -> str:
     from core.credential_patterns import redact_credentials
     from core.todo_manager import ACTIVE_STATUSES, todo_manager
     from schemas.todo import ToDoCreate, ToDoSourceType, ToDoUpdate
-    title = " ".join(str((action.get("args") or {}).get("title") or "").split())[:TITLE_CHARS]
+    args = action.get("args") or {}
+    title = " ".join(str(args.get("title") or "").split())[:TITLE_CHARS]
     if not title:
         return "not done: no title"
     thread = action.get("thread")
     link = {"type": "bot", "bot": ctx.bot_id, "thread": thread}
+    # the external object the ToDo is about (``about``: a review, a ticket, a URL): one open
+    # ToDo per object across threads (a reminder mail per day is a new thread each time),
+    # and ``expires`` (YYYY-MM-DD, a day still to come; one already past is dropped): a
+    # notice that lapses once its date has passed
+    from core import todo_conditions
+    try:
+        # stored as the ai_detected gate stores it (credentials redacted), so the lookup
+        # compares like with like
+        about = todo_conditions.normalize_source_ref(
+            redact_credentials(str(args.get("about") or "")) or None)
+    except todo_conditions.ConditionError:
+        about = None
+    if about:
+        same_object = await db.todos.find_open_by_source_ref(
+            about, status_in=ACTIVE_STATUSES, review_state_null=True)
+        if same_object:
+            return f"ToDo {same_object['id']} (already open for the same object)"
+    done_when = None
+    if args.get("expires"):
+        try:
+            done_when = todo_conditions.parse({"kind": "date", "at": str(args["expires"])[:10],
+                                              "then": "expire"}, new=True)
+        except todo_conditions.ConditionError:
+            done_when = None
     if thread:
         stored_title = redact_credentials(title)    # what the ai_detected gate stores
         for _ in range(2):
@@ -262,7 +291,8 @@ async def _create_todo(ctx: WakeContext, action: dict) -> str:
     todo = await todo_manager.create(ToDoCreate(
         workspace_id="", title=title, source=f"Bot {ctx.definition.name}"[:1000],
         source_type=ToDoSourceType.AI_DETECTED,
-        linked_context=json.dumps({**link, "bot_title": title})),
+        linked_context=json.dumps({**link, "bot_title": title}),
+        source_ref=about, done_when=done_when),
         dedup_by_title=not thread)
     return f"ToDo {todo.id}"
 
