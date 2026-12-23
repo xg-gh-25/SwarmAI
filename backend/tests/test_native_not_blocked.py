@@ -20,11 +20,12 @@ import pytest
 
 #: §3.4 of the usable-by-anyone design, one class per registered hook. Before adding a
 #: hook to build_hooks, put it here: the class is the answer to P3's question "what does
-#: this protect, for every user?". Only SAFETY, SESSION and RUN entries may refuse a
+#: this protect, for every user?". Only SAFETY, SESSION, RUN and INTENT entries may refuse a
 #: call; ADVISORY and OBSERVE hooks inform or record.
 SAFETY = "safety"            # dangerous / irreversible / off-machine actions, a human's answer
 SESSION = "session"          # the session itself: no hang, no runaway token burn
 RUN = "run"                  # the integrity of a pipeline run the user started
+INTENT = "intent"            # the person sees how their request was read before work starts
 ADVISORY = "advisory"        # memory / DDD / repo guidance: reminders, never a refusal
 OBSERVE = "observe"          # logging, capture, tracking, compaction continuity
 GATE_CLASS = {
@@ -40,8 +41,8 @@ GATE_CLASS = {
     "disk_scan_guard": SESSION,
     # the person's view of their own turn: the first call of a turn they typed, with no
     # sentence before it, is refused once (AGENT.md § Assumptions / Plan); the second passes
-    "restatement_gate": SESSION, "restatement_gate_bash": SESSION,
-    "restatement_gate_ask": SESSION,
+    "restatement_gate": INTENT, "restatement_gate_bash": INTENT,
+    "restatement_gate_ask": INTENT,
     "run_owner_gate": RUN, "run_owner_gate_approved": RUN, "run_amend_gate": RUN,
     "active_run_commit_gate": RUN, "audit_marker_write_gate": RUN,
     "expert_type_gate": RUN, "worktree_write_gate": RUN,

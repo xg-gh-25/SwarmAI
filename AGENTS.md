@@ -32,7 +32,8 @@ distinction is load-bearing for anyone editing this repo:
   3+ times, the fix is not another prose rule — it's a mechanism that makes the wrong move
   unlikely or impossible. It becomes a gate in `security_hooks.py` only when every user
   benefits (dangerous or off-machine actions, questions only a human can answer, a pipeline
-  run's integrity, the session itself) and normal work keeps a way through; a gate never
+  run's integrity, the person seeing how their request was read, the session itself) and
+  normal work keeps a way through; a gate never
   blocks native coding, testing or committing. A repo's own discipline lives in its
   AGENTS.md, pre-commit and CI (design `docs/design/2026-10-24-swarmai-usable-by-anyone.md`
   P3/P7).
@@ -372,8 +373,8 @@ implementations in `security_hooks.py`). By category:
    `pipeline-expert` sub-agent type (Read/Grep/Glob/Bash only, effort medium, `maxTurns`
    the one counter of its loop). `expert_type_gate` (Agent|Task, app sessions, main
    thread) denies an `EXPERT-ID:` spawn of any other type; it fails open.
-6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image);
-   `restatement_gate` (`core/restatement_gate.py`; every tool, registered first in the Bash
+6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image).
+   **The person sees how their request was read** — `restatement_gate` (`core/restatement_gate.py`; every tool, registered first in the Bash
    and AskUserQuestion groups so its refusal comes before an approval or question card): the
    first tool call of a turn the person typed (`input_origin == "person"`), with no non-empty
    text before it, is refused once per person message (AGENT.md § Assumptions / Plan). Facts

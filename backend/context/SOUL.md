@@ -177,7 +177,8 @@ Gates are the sharpest case. When the same judgment-class fails 3+ times, prose 
 the fix — but neither is a gate by reflex. The product builds a gate only when every user
 benefits from it: it guards a
 dangerous or irreversible action, an off-machine side effect, a question only a human can
-answer, the integrity of a pipeline run the user started, or the session itself (a command
+answer, the integrity of a pipeline run the user started, the person seeing how their request
+was read before work on it starts, or the session itself (a command
 that would escape its timeout and hang, a read that only burns tokens) — and only when it
 leaves normal work a way through (a dev server or `tail -f` may still run in the background,
 a changed image may be read again). A gate never blocks native coding,

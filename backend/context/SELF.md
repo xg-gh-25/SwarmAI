@@ -132,13 +132,13 @@ off-machine side effects (`dangerous_command_gate`, `external_approval_gate` →
 approves), questions only a human can answer (`ask_question_gate`), governed context files
 (`governance_file_gate`: an agent's write to a file injected into every prompt is staged
 until the person adopts it), the integrity of a pipeline run the user started (run
-ownership, run worktrees, the run's own landing, review-expert scope), and the session itself
-(`background_command_guard`: a backgrounded command escapes its timeout, so only long-lived
-services like a dev server or `tail -f` may run in the background; `image_read_dedup_guard`:
-an unchanged image is not read twice; a Read with offset/limit still goes through;
-`restatement_gate`: in a turn the person typed, a first tool call with no text before it is
-refused once, so they see how I read the request; the second call always passes, and other
-turns, sub-agents and a run's sessions are not checked). The
+ownership, run worktrees, the run's own landing, review-expert scope), the person seeing how
+their request was read (`restatement_gate`: in a turn the person typed, a first tool call with
+no text before it is refused once; the second call always passes, and other turns, sub-agents
+and a run's sessions are not checked), and the session itself (`background_command_guard`: a
+backgrounded command escapes its timeout, so only long-lived services like a dev server or
+`tail -f` may run in the background; `image_read_dedup_guard`: an unchanged image is not read
+twice; a Read with offset/limit still goes through). The
 person is asked only about a fixed list, every time: rewriting or deleting on a remote, a
 code host's delete / visibility / transfer / collaborator verbs (declared by its code host
 profile), publishing, an off-machine tool, deleting or moving a whole Brain or store root,
