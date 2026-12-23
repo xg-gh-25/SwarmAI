@@ -20,7 +20,16 @@ does not drop a path that is already staged. With no commit there is nothing
 the index must keep, so it is emptied before the next ``git add -A`` (the index
 only: the working tree is never touched).
 
-Public: ``fallback_identity_args``, ``drop_index_if_unborn``.
+**A checkout's identity for a Hive's clone.** A writable clone a Hive makes of a
+dispatched repository (core/hive_workspace ``_clone_into``) commits as the person whose
+Host sent the task: ``checkout_identity`` reads the ``user.name`` / ``user.email`` the
+Host's own checkout of the repository has in git's config (an ``includeIf`` included),
+which the work order carries as the repository's ``author`` (core/task_repos
+``author_value``). None, and the clone keeps the product identity, when the checkout has
+no explicit pair (git's guess from the host name is never sent) or the repository's
+``[landing] author`` is ``swarm`` (core/repo_pipeline_config).
+
+Public: ``fallback_identity_args``, ``drop_index_if_unborn``, ``checkout_identity``.
 """
 from __future__ import annotations
 
@@ -87,3 +96,28 @@ def drop_index_if_unborn(cwd: str | os.PathLike[str]) -> bool:
         logger.warning("could not empty the index of unborn %s: %s", cwd,
                        r.stderr.strip() if r else "git did not run")
     return True
+
+
+def checkout_identity(checkout: str | os.PathLike[str]) -> dict[str, str] | None:
+    """``{"name", "email"}``: the git identity the repository checked out at *checkout*
+    commits with on this machine, from git's config there (``user.name`` and
+    ``user.email``, both set and non-empty); None when either is missing, git could not
+    be asked, the value is not one a work order keeps (core/task_repos ``author_value``),
+    or the repository's committed ``.swarmai/pipeline.toml`` says ``[landing] author =
+    "swarm"`` (or git could not read it)."""
+    from core import repo_pipeline_config
+    from core.task_repos import TaskRepoError, author_value
+    cwd = str(checkout)
+    values = []
+    for key in ("user.name", "user.email"):
+        r = _git(["config", "--get", key], cwd)
+        if r is None or r.returncode != 0 or not r.stdout.strip():
+            return None
+        values.append(r.stdout.strip())
+    settings = repo_pipeline_config.read_at(cwd, "HEAD", timeout=_PROBE_TIMEOUT_S)
+    if settings is None or settings.author == "swarm":
+        return None
+    try:
+        return author_value({"name": values[0], "email": values[1]})
+    except TaskRepoError:
+        return None

@@ -393,7 +393,9 @@ def _brain_repos(d: Path, mid: str, mode_repos: list[str],
     uncommitted changes (not sent); without one, or with one that has nothing its remote
     branch lacks (``_only_behind``, ``from_remote``): the remote at the branch, so the Hive
     starts from the latest code. ``contract``: the binding's ``delivery_contract`` as
-    written, for a Hive's build workspace provider.
+    written, for a Hive's build workspace provider. ``author``: the git identity this
+    machine's checkout commits with (core/git_identity ``checkout_identity``), absent
+    when it has none; a Hive's writable clone of the repository commits as it.
     ``checkout_kind``: the kind of checkout (core.repo_placement), which admission reads for a
     task that returns commits. (design 2026-10-30-hive-task-repos-from-host §2)
     *bases*: a repository given a base starts at that commit (``sha``; ``base`` keeps the
@@ -453,6 +455,12 @@ def _brain_repos(d: Path, mid: str, mode_repos: list[str],
                     row.update(sha=None, from_remote=True)
             except repo_ship.ShipError as e:
                 row["error"] = str(e)
+            # the identity this checkout commits with: a Hive's writable clone commits as
+            # the person, not as the product (core/git_identity ``checkout_identity``)
+            from core.git_identity import checkout_identity
+            author = checkout_identity(roots[name])
+            if author is not None:
+                row["author"] = author
         elif name in bases:
             row["error"] = f"a base needs this machine's checkout of {name}, and there is none"
         out.append(row)

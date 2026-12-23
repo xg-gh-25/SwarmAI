@@ -705,7 +705,9 @@ def _work_repos(declared: list[dict], returns: Optional[str] = None) -> list[dic
     without a Task Spec writes in every repository it names). *returns*: what the task
     returns (its Project Agent record); a writable repository of one that returns no
     commits is marked ``in_place`` (core/task_spec ``delivers_in_place``: it delivers from
-    the Hive, whose SHIP passes over it, core/ship_ledger)."""
+    the Hive, whose SHIP passes over it, core/ship_ledger). A writable repository keeps
+    its ``author`` (the identity this machine's checkout commits with, core/task_repos
+    ``author_value``): the Hive's clone of it commits as that person."""
     in_place = returns not in (None, "commits")
     out, names = [], set()
     for r in declared:
@@ -717,6 +719,8 @@ def _work_repos(declared: list[dict], returns: Optional[str] = None) -> list[dic
                     "name": name, "access": r.get("access") if r.get("access") in ("read", "write") else "write",
                     # the binding's delivery contract, for the Hive's build workspace provider
                     **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {})})
+        if out[-1]["access"] == "write" and isinstance(r.get("author"), dict):
+            out[-1]["author"] = r["author"]      # who the Hive's clone commits as (core/hive_workspace)
         if in_place and out[-1]["access"] == "write":
             out[-1]["in_place"] = True
     return out
@@ -1864,7 +1868,8 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     row = await dispatch(placement.offer.name, title, spec["task"], origin,
                          [{"url": r["url"], "ref": r["ref"], **({"sha": r["sha"]} if r.get("sha") else {}),
                            "name": r["name"], "access": r["access"],
-                           **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {})}
+                           **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {}),
+                           **({"author": r["author"]} if isinstance(r.get("author"), dict) else {})}
                           for r in spec["repos"]],
                          segment=task_spec.segment(spec, run_id, work_id=work_id, detach=detach),
                          agent=agent, dispatch_id=dispatch_id, deadline=deadline,
@@ -3596,7 +3601,8 @@ def _new_round_work(row: dict[str, Any], starts: list) -> list[dict[str, Any]]:
     core/carriers/agentcore ``_returned_starts``) when it differs from the start: the
     Hive counts the round's commits from there (core/task_repos) and runs a failed check
     again there (core/hive_workspace ``base_clone``). A writable repository of a run that
-    returns no commits is ``in_place`` again (``_work_repos``)."""
+    returns no commits is ``in_place`` again, and one keeps the ``author`` the run
+    declared (``_work_repos``)."""
     declared = {r.get("url"): r for r in row.get("repos") or [] if isinstance(r, dict)}
     agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else {}
     in_place = agent.get("returns") not in (None, "commits")
@@ -3607,6 +3613,9 @@ def _new_round_work(row: dict[str, Any], starts: list) -> list[dict[str, Any]]:
            if (declared.get(s["url"]) or {}).get("access") in ("read", "write") else "write"}
            for s in starts if isinstance(s, dict) and isinstance(s.get("url"), str)]
     for r in out:
+        author = (declared.get(r["url"]) or {}).get("author")
+        if r["access"] == "write" and isinstance(author, dict):
+            r["author"] = author             # the run's own identity, as its first round had it
         if in_place and r["access"] == "write":
             r["in_place"] = True
     return out

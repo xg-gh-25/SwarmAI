@@ -28,6 +28,8 @@ ref's reflog at the session's start (``_pulled_upstream``), so a task that pushe
 declared branch still shows its commits instead of moving its own base.
 
 - ``parse(items)``        — validated ``[{url, ref, dir}]``; raises ``TaskRepoError``.
+- ``author_value(v)``     — a repository's ``author`` (the git identity a writable clone
+  commits as) as kept in a work order, or None.
 - ``hive_max_repos(state)`` — how many repositories a Hive takes in a task, from its
   admission state.
 - ``repo_dir(url)``       — the workspace-relative directory of a repository.
@@ -42,6 +44,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 import subprocess
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -163,8 +166,41 @@ def contract_value(v: Any) -> Optional[dict[str, Any]]:
     return json.loads(text)
 
 
+#: the longest name or e-mail an ``author`` may carry (git takes longer ones; a work
+#: order's identity is a person's, never a document)
+MAX_AUTHOR_CHARS = 200
+_AUTHOR_BAD = re.compile(r"[<>]")
+#: control, format (bidi and zero-width marks) and line / paragraph separator characters:
+#: none belongs in a name, and each can make a commit's author read as someone else's
+_AUTHOR_BAD_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def author_value(v: Any) -> Optional[dict[str, str]]:
+    """A repository's ``author`` as kept in a work order: ``{"name", "email"}``, the git
+    identity the Host's own checkout of the repository commits with (core/git_identity
+    ``checkout_identity``), which the Hive's writable clone of it is given
+    (core/hive_workspace ``_clone_into``) so the task's commits are the person's. None
+    for none. Each part one line of 1 to ``MAX_AUTHOR_CHARS`` characters with no control
+    character (nor a format or line-separator one), no ``<`` or ``>`` (git's own
+    delimiters) and no leading ``-``, the e-mail with an ``@``.
+    Raises TaskRepoError otherwise."""
+    if v is None:
+        return None
+    if not isinstance(v, dict) or set(v) != {"name", "email"}:
+        raise TaskRepoError("a repository's author is not {name, email}")
+    name, email = v["name"], v["email"]
+    for part in (name, email):
+        if not isinstance(part, str) or not part.strip() or len(part) > MAX_AUTHOR_CHARS \
+                or _AUTHOR_BAD.search(part) or part != part.strip() or part.startswith("-") \
+                or any(unicodedata.category(ch) in _AUTHOR_BAD_CATEGORIES for ch in part):
+            raise TaskRepoError("a repository's author is not a git name and e-mail")
+    if "@" not in email or " " in email:
+        raise TaskRepoError("a repository's author e-mail is not an e-mail")
+    return {"name": name, "email": email}
+
+
 def parse(items: Any) -> list[dict[str, Optional[str]]]:
-    """Validated ``[{url, ref, dir[, sha, name, access, contract]}]`` (``ref`` None = the remote's
+    """Validated ``[{url, ref, dir[, sha, name, access, contract, author]}]`` (``ref`` None = the remote's
     default branch; ``sha``: the host's commit, its bundle kept on the Hive,
     core/hive_repo_inbox), one entry per directory. ``dir``: the shared clone's
     (``repo_dir``), or a work order's worktree when the entry names one
@@ -199,6 +235,7 @@ def parse(items: Any) -> list[dict[str, Optional[str]]]:
         if sha is not None and ref is None:
             raise TaskRepoError("a repository with a commit needs its branch")
         contract = contract_value(item.get("contract"))
+        author = author_value(item.get("author"))
         d = repo_dir(url)
         work = item.get("dir")
         if work == d:
@@ -219,6 +256,8 @@ def parse(items: Any) -> list[dict[str, Optional[str]]]:
             entry["base"] = base
         if contract is not None:
             entry["contract"] = contract
+        if author is not None:
+            entry["author"] = author
         if work is not None:
             entry["name"], entry["access"] = item["name"], item["access"]
         else:

@@ -507,18 +507,25 @@ def _move(src: Path, dest: Path) -> None:
 
 
 def _clone_into(m: Path, r: dict[str, Any], target: Path, work_id: str, detached: bool = False) -> None:
-    """A writable clone also gets SwarmAI's own commit identity in its config: a Hive has
-    no git user, so the agent's ``git commit`` (and a pipeline landing that uses the
-    repository's own identity) would otherwise fail or borrow an author. The Host lands
-    the work under its own author either way (``hive_return``). *detached*: check the
+    """A writable clone also gets a commit identity in its config: the order's ``author``
+    for the repository (the identity the Host's own checkout of it commits with,
+    core/git_identity ``checkout_identity``), so the task's commits are the person's and
+    a delivery made from here (a review the repository's own command sends) carries no
+    product identity; SwarmAI's own (``SWARM_IDENTITY``) when the order names none (no
+    checkout on the Host, a Host older than this field, or the repository's ``[landing]
+    author`` is ``swarm``). Without one the agent's ``git commit`` (and a pipeline landing
+    that uses the repository's own identity) would fail or borrow the machine's. The Host
+    lands returned work under its own author either way (``hive_return``). *detached*: check the
     commit out detached even when writable (``base_clone``: its source, the task's clone,
     already has the task's branch, which the clone takes along)."""
     if not _ok(_git(None, "clone", "--no-checkout", "--no-tags", "--reference", str(m), "--",
                     str(m), str(target))):
         raise WorkError(ERR_WORKTREE)
     from core.repo_pipeline_config import SWARM_IDENTITY
-    ident = [("config", "user.name", SWARM_IDENTITY[0]),
-             ("config", "user.email", SWARM_IDENTITY[1])] if r["access"] == "write" else []
+    author = r.get("author") if isinstance(r.get("author"), dict) else None
+    name, email = (author["name"], author["email"]) if author else SWARM_IDENTITY
+    ident = [("config", "user.name", name),
+             ("config", "user.email", email)] if r["access"] == "write" else []
     steps = [*ident,
              ("remote", "set-url", "origin", r["url"]),
              ("fetch", "--no-tags", "--quiet", str(m), "+refs/remotes/origin/*:refs/remotes/origin/*"),
@@ -549,6 +556,7 @@ def _parse(work_id: str, repos: Any) -> list[dict[str, Any]]:
             raise WorkError(ERR_BAD_ORDER)               # a base goes with the round's own start
         try:
             contract = task_repos.contract_value(r.get("contract"))
+            author = task_repos.author_value(r.get("author"))
         except task_repos.TaskRepoError:
             raise WorkError(ERR_BAD_ORDER) from None
         names.add(name)
@@ -561,8 +569,10 @@ def _parse(work_id: str, repos: Any) -> list[dict[str, Any]]:
         # ``in_place``: a writable clone of a task that returns no commits, delivered from
         # here by the repository's own command (core/task_spec ``delivers_in_place``); SHIP
         # here passes over it (core/ship_ledger ``_hive_orders``)
+        # ``author``: the identity a writable clone commits as (``_clone_into``)
         out.append({"name": name, "url": d["url"], "ref": d["ref"], "sha": d.get("sha"), "access": access,
                     **({"base": base} if base else {}), **({"contract": contract} if contract is not None else {}),
+                    **({"author": author} if author is not None and access == "write" else {}),
                     **({"in_place": True} if access == "write" and r.get("in_place") is True else {})})
     return out
 
@@ -1210,9 +1220,12 @@ def bind(workspace: Path, work_id: str, session_id: str) -> bool:
 
 def task_repos_of(order: dict[str, Any]) -> list[dict[str, Any]]:
     """The order's repositories as ``sessions.metadata.task_repos`` entries
-    (core/task_repos.parse reads ``dir``, ``name`` and ``access``)."""
+    (core/task_repos.parse reads ``dir``, ``name`` and ``access``). A writable one keeps
+    its ``author``: the Host's dispatch row is made of these, and a new round of the run
+    (core/swarm_out ``_new_round_work``) gives its clone the same identity."""
     return [{"url": r["url"], "ref": r["ref"], "sha": r["sha"], "name": r["name"],
-             "access": r["access"], "dir": r["dir"], **({"base": r["base"]} if r.get("base") else {})}
+             "access": r["access"], "dir": r["dir"], **({"base": r["base"]} if r.get("base") else {}),
+             **({"author": r["author"]} if r["access"] == "write" and isinstance(r.get("author"), dict) else {})}
             for r in order.get("repos") or []]
 
 
