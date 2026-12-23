@@ -339,6 +339,16 @@ numbered text options ("reply with a number"). Only this question.
      is refused when a package waits for itself or the packages make a cycle (the cycle
      is named). Then `plan dispatch W1` sends the ready packages and prints the graph.
 
+   What a package waits for is another package's result it builds on: its code, its
+   contract, its data. Two packages that only touch the same lines of one repository (its
+   version number, a README or changelog entry, the same few lines of a file) wait for
+   nothing: send both at once, and write into each task that it rebases onto the newest
+   mainline before it delivers and raises the version from the one mainline has then.
+   The second to land replays its change in minutes; a queue of "after X merges" makes
+   every package wait for the slowest review. Order them only when a replay would mean
+   redoing the work. A large change across many modules that do not depend on each other
+   goes out as several packages whose files do not overlap, not as one long package.
+
    What changes with a plan, and what you tell the person when it matters:
    - The whole file is checked before anything goes out: one bad item (a task over
      20000 characters, no `acceptance`, `execution` or `returns`, a `base` that is not
