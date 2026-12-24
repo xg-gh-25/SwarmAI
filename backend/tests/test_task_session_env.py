@@ -5,7 +5,7 @@ in core/session_router ``_resolve_task_env`` and core/prompt_builder ``with_task
 Real git, a real work order and real bash, through the real spawn path: the router puts
 the order's environment in the session context, ``build_options`` builds the CLI's
 options from it, and a Bash command runs the way the CLI the product pins (Claude Code
-2.1.301, bundled with claude-agent-sdk 0.2.168) runs one: the text of the file named by
+2.1.354, bundled with claude-agent-sdk 0.2.201; measured on it and on 2.1.301) runs one: the text of the file named by
 ``CLAUDE_ENV_FILE``, read once at the session's first Bash command, before ``eval`` of the
 command, the pieces joined with `` && ``.
 

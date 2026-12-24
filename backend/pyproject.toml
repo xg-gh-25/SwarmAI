@@ -13,9 +13,10 @@ dependencies = [
     "pydantic>=2.10.0",
     "pydantic-settings>=2.6.0",
     # Claude Agent SDK
-    # 0.2.168 bundles Claude Code CLI 2.1.301; Opus 5.5 needs CLI >= 2.1.280
-    # (0.2.109's bundled 2.1.190 rejects it with API Error 400).
-    "claude-agent-sdk==0.2.168",
+    # 0.2.201 bundles Claude Code CLI 2.1.354, the first CLI that knows Opus 5.6 /
+    # Sonnet 5.6 (model_registry.MIN_CLI_VERSION; 0.2.200 bundles 2.1.353). Opus 5.5
+    # needs CLI >= 2.1.280 (0.2.109's bundled 2.1.190 rejects it with API Error 400).
+    "claude-agent-sdk==0.2.201",
     # SQLite
     "aiosqlite>=0.20.0",
     # the Host's Hive CA and an SSH machine's own key (hive/ssh_identity); present transitively

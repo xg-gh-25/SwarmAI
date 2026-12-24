@@ -704,3 +704,23 @@ class TestSecondPassRegressions:
             assert reg._is_recognized_claude(legacy) is True, legacy
             assert reg.context_window_for(legacy) == reg.DEFAULT_CONTEXT_WINDOW, legacy
             assert reg.is_large_context_model(legacy) is False, legacy
+
+
+def test_pinned_sdk_bundles_a_cli_every_registered_model_accepts():
+    """The claude-agent-sdk pin exists so its bundled Claude Code CLI knows every model
+    in the registry: MIN_CLI_VERSION is the floor each model needs (an older CLI answers
+    a chat on it with a 400). The SDK records the CLI it bundles in ``_cli_version``.
+
+    Teeth: pinning an SDK whose bundled CLI is below a floor (0.2.168 bundles 2.1.301,
+    Opus 5.6 needs 2.1.354) turns this RED.
+    """
+    from claude_agent_sdk._cli_version import __cli_version__
+    from jobs.cli_result import parse_cli_version
+
+    bundled = parse_cli_version(__cli_version__)
+    assert bundled is not None, __cli_version__
+    for model, floor in reg.MIN_CLI_VERSION.items():
+        assert bundled >= floor, (
+            f"the pinned claude-agent-sdk bundles Claude Code {__cli_version__}, "
+            f"below the {'.'.join(map(str, floor))} that {model} needs"
+        )

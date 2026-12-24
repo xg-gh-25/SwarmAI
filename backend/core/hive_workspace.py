@@ -837,8 +837,8 @@ AGENT_ENV_FILE = "agent-env.sh"
 #: (``task_session_env``)
 SESSION_ENV_FILE = "session-env.sh"
 #: the variable the Claude Code CLI reads a script from, which it runs in the shell of each
-#: Bash command before the command (Claude Code 2.1.301, the CLI claude-agent-sdk 0.2.168
-#: bundles: its session environment loader reads ``CLAUDE_ENV_FILE`` from the process
+#: Bash command before the command (Claude Code 2.1.354, the CLI claude-agent-sdk 0.2.201
+#: bundles, as measured first on 2.1.301: its session environment loader reads ``CLAUDE_ENV_FILE`` from the process
 #: environment, a missing file is no script; the bash provider puts the script before
 #: ``eval <command>``. Documented in Claude Code's settings, environment variables).
 CLAUDE_ENV_FILE = "CLAUDE_ENV_FILE"
