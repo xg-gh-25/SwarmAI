@@ -114,6 +114,13 @@ describe('ContentBlockRenderer — ask_user_question (Root 3 / 3A)', () => {
     expect(optionA.disabled).toBe(false);
   });
 
+  it('the pending question can be answered while its session counts as busy (it waits for this answer)', () => {
+    render(
+      <ContentBlockRenderer block={questionBlock('tu-1')} onAnswerQuestion={vi.fn()} pendingToolUseId="tu-1" isStreaming />,
+    );
+    expect(screen.getByText('Option A').closest('button')!.disabled).toBe(false);
+  });
+
   it('multi-select answered summary shows ALL chosen options (as chips, not a flat string)', () => {
     // Multi-select answers are persisted as a ", "-joined string. The summary
     // must show every pick — not lose/truncate them — and split them so an
@@ -179,8 +186,7 @@ describe('ContentBlockRenderer — ask_user_question (Root 3 / 3A)', () => {
   });
 
   it('answered summary takes precedence even while streaming (disabled && !hasAnswers)', () => {
-    // isStreaming=true would disable the interactive form, but an answered block
-    // must STILL render its read-only summary, not a greyed form.
+    // busy (isStreaming) or not, an answered block renders its read-only summary, never a form.
     const block = questionBlock('tu-1', { 'Which approach?': 'Option A' });
     render(
       <ContentBlockRenderer

@@ -221,11 +221,12 @@ export function ContentBlockRenderer({
     // — a question can be non-pending yet unanswered (e.g. mid-stream). When
     // answered, AskUserQuestion renders its read-only summary (ignores disabled).
     const hasAnswers = !!block.answers && Object.keys(block.answers).length > 0;
-    // Disable the interactive form when it's not the live pending question or
-    // while streaming — unchanged behavior for the still-unanswered case.
-    // readOnly (History preview) always disables (answered blocks still render
-    // their read-only summary, which ignores `disabled`).
-    const disabled = !isPending || !!isStreaming || !!readOnly;
+    // Only the live pending question can be answered; readOnly (History preview) never
+    // (answered blocks still render their read-only summary, which ignores `disabled`).
+    // Never by `isStreaming`: a session that waits for this answer counts as busy
+    // (activity `waiting_input`, the bee stays on), so its own question could not be
+    // answered. Once answered, the question is no longer the pending one.
+    const disabled = !isPending || !!readOnly;
 
     return (
       <AskUserQuestion
