@@ -117,7 +117,7 @@ export function Kind({ ac, children }: { ac?: boolean; children: React.ReactNode
 /** A card's icon tile: a 34 px rounded square tinted with its kind's colour. */
 function IconTile({ icon, tint }: { icon: string; tint: string }) {
   return (
-    <span aria-hidden className="material-symbols-outlined flex-none w-[34px] h-[34px] rounded-[10px] inline-flex items-center justify-center text-[18px]"
+    <span aria-hidden className="material-symbols-outlined icon-md flex-none w-[34px] h-[34px] rounded-[10px] inline-flex items-center justify-center"
       style={{ color: tint, background: `color-mix(in srgb, ${tint} 13%, transparent)` }}>{icon}</span>
   );
 }
