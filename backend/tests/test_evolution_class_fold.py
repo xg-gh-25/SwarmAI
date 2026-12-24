@@ -336,6 +336,47 @@ def test_i5_withdraw_folded_unit_removes_only_its_line(env):
                               _evolution_shards(env["evolution"])) == 92
 
 
+def _active(conn) -> set[tuple[str, str]]:
+    return {(r[0], r[1]) for r in conn.execute(
+        "SELECT subject_anchor, object_anchor FROM ingestion_relations WHERE inactive=0")}
+
+
+def test_a_governed_edit_keeps_the_relations_of_a_folded_unit(env):
+    """A folded unit is still in the file, as its fold line: an edit elsewhere in the file, or
+    the merge by hand that folds a block, ends no relation of it (184 were ended by one)."""
+    from core.ingestion import governed_edit
+    from core.ingestion.writer import apply_unit
+    conn, target = env["conn"], env["evolution"]
+    plain = f"{EVOLUTION}#{SECTION}#cand:{PLAIN_CAND}"
+    assert apply_unit(_decision(), _unit_row(conn), conn) == "done"
+    conn.execute("INSERT INTO ingestion_relations(subject_anchor,predicate,object_anchor,created) "
+                 "VALUES (?,'derived_from',?,'2026-11-30T00:00:00+00:00')", (plain, UNIT_ANCHOR))
+    conn.commit()
+    before = _active(conn)
+    assert {(UNIT_ANCHOR, CLASS_ANCHOR), (plain, UNIT_ANCHOR)} <= before
+
+    def edit(old: str, new: str) -> None:
+        text = target.read_text(encoding="utf-8")
+        assert text.count(old) == 1
+        governed_edit.apply_user_edit(target, text.replace(old, new).encode("utf-8"),
+                                      expected_revision=governed_edit.revision_of(target), actor="agent:test")
+    edit("A fifth round is not a fix.", "A fifth round is never a fix.")
+    assert _active(conn) == before
+    # the plain block becomes a fold line of the class, by hand
+    block = (f"### C090 | 2026-10-31\n- **Correction**: **Two review rounds, then stop** "
+             f"A fifth round is never a fix.\n<!-- cand:{PLAIN_CAND} -->\n")
+    text = target.read_text(encoding="utf-8")
+    line = f"- C090 (2026-10-31): Two review rounds, then stop <!-- cand:{PLAIN_CAND} -->\n"
+    merged = text.replace(block, "").replace(
+        f"<!-- cand:{CLASS_CAND} -->", f"{line}<!-- cand:{CLASS_CAND} -->")
+    governed_edit.apply_user_edit(target, merged.encode("utf-8"),
+                                  expected_revision=governed_edit.revision_of(target), actor="agent:test")
+    assert _active(conn) == before
+    # a unit whose line is really gone loses its relations
+    edit(line, "")
+    assert _active(conn) == {(s, o) for s, o in before if plain not in (s, o)}
+
+
 def test_a_folded_unit_said_again_is_not_folded_again(judged, tmp_path, monkeypatch):
     """Its text is only in the shard: the restatement check reads it there."""
     from core.ingestion import pipeline_v2

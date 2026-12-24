@@ -1880,6 +1880,10 @@ def _apply_baseline_patch_unlocked(patch: Mapping[str, Any], *, conn: sqlite3.Co
             f"{path_value}#{unit.get('section', '')}#{unit.get('identity', unit.get('byte_hash', ''))}"
             for unit in entry.get("units", [])
         }
+        # a unit folded into a class entry is there as its fold line, with no unit of its own
+        folded = folded_identities(target)
+        surviving_anchors |= {anchor for anchor in patch.get("invalidate_anchors", [])
+                              if anchor.startswith(f"{path_value}#") and anchor.rsplit("#", 1)[-1] in folded}
         for old_path, old_entry in list(files.items()):
             if old_path != path_value and old_entry.get("file_hash") == entry["file_hash"]:
                 files.pop(old_path)
