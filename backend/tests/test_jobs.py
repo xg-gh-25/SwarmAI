@@ -116,6 +116,22 @@ class TestCronUtils:
         now = datetime(2026, 3, 24, 14, 5, tzinfo=timezone.utc)
         assert is_cron_due("0 8,14,20 * * *", last_run, now) is True
 
+    @pytest.mark.parametrize("expr,last,now,due", [
+        # a monthly job comes due again a month after its last run, not only within a week of it
+        ("0 6 1 * *", (2026, 3, 1, 6, 5), (2026, 3, 31, 23, 59), False),
+        ("0 6 1 * *", (2026, 3, 1, 6, 5), (2026, 4, 1, 6, 1), True),
+        # missed while the machine was off: caught up later
+        ("0 6 1 * *", (2026, 3, 1, 6, 5), (2026, 4, 20, 9, 0), True),
+        ("0 6 1 1 *", (2025, 1, 1, 6, 5), (2025, 12, 31, 9, 0), False),
+        ("0 6 1 1 *", (2025, 1, 1, 6, 5), (2026, 1, 1, 6, 0), True),
+        ("0 6 31 2 *", (2020, 1, 1, 0, 0), (2026, 1, 1, 0, 0), False),   # no such date
+        ("0 6 * * *", (2026, 3, 2, 6, 0), (2026, 3, 1, 6, 0), False),     # a last run ahead of the clock
+    ])
+    def test_schedules_rarer_than_weekly(self, expr, last, now, due):
+        from jobs.cron_utils import is_cron_due
+        at = lambda t: datetime(*t, tzinfo=timezone.utc)  # noqa: E731
+        assert is_cron_due(expr, at(last), at(now)) is due
+
     def test_step_every_15_min(self):
         from jobs.cron_utils import is_cron_due
         last_run = datetime(2026, 3, 24, 10, 0, tzinfo=timezone.utc)

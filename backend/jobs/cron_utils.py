@@ -34,43 +34,10 @@ def is_cron_due(cron_expr: str, last_run: datetime, now: datetime | None = None)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
 
-    parts = cron_expr.strip().split()
-    if len(parts) != 5:
-        raise ValueError(f"Invalid cron expression (expected 5 fields): {cron_expr}")
-
-    minute_spec, hour_spec, dom_spec, month_spec, dow_spec = parts
-
-    # Walk each minute from last_run+1min to now, check if any matches.
-    # Cap at 7 days to ensure weekly jobs catch up after a long weekend
-    # (laptop closed Friday → opened Monday → weekly jobs still fire).
-    # Optimization: for gaps >24h, skip to the start of each candidate day
-    # rather than walking every minute.
-    check = last_run.replace(second=0, microsecond=0) + timedelta(minutes=1)
-    max_check = min(now, last_run + timedelta(days=7))
-
-    while check <= max_check:
-        if (
-            _matches(minute_spec, check.minute, 0, 59) and
-            _matches(hour_spec, check.hour, 0, 23) and
-            _matches(dom_spec, check.day, 1, 31) and
-            _matches(month_spec, check.month, 1, 12) and
-            _matches(dow_spec, check.weekday(), 0, 6, is_dow=True)
-        ):
-            return True
-
-        # Skip optimization: if hour and DOW don't match, jump ahead.
-        # For weekly jobs (specific DOW+hour), this turns 10K iterations
-        # into ~7 iterations (one per day).
-        if not _matches(dow_spec, check.weekday(), 0, 6, is_dow=True):
-            # Jump to next day start
-            check = (check + timedelta(days=1)).replace(hour=0, minute=0)
-        elif not _matches(hour_spec, check.hour, 0, 23):
-            # Jump to next hour
-            check = (check + timedelta(hours=1)).replace(minute=0)
-        else:
-            check += timedelta(minutes=1)
-
-    return False
+    # Every minute since the last run counts, however long ago it was: a monthly job's next
+    # run is weeks after its last one, and one missed while the machine was off is caught up.
+    due = next_fire(cron_expr, last_run, horizon_days=max((now - last_run).days, 0) + 1)
+    return due is not None and due <= now
 
 
 def _matches(spec: str, value: int, min_val: int, max_val: int, is_dow: bool = False) -> bool:
