@@ -409,6 +409,38 @@ def test_a_long_command_keeps_its_check():
     assert sor.summarize(proj, False, agent)["checks"] == [{"id": "tests", "status": "ran"}]
 
 
+@pytest.mark.parametrize("blocks", [
+    [{"type": "pipeline_run", "runId": "run_0c12a39c", "profile": "trivial", "requirement": "bump the SDK"}],
+    [{"type": "pipeline_stage", "runId": "run_0c12a39c", "stage": "build", "status": "completed",
+      "profile": "trivial", "ordinal": 5}],
+])
+def test_a_run_that_stopped_short_of_its_summary_is_still_the_tasks_run(blocks):
+    """A pipeline run that never reached an end status writes pipeline_run /
+    pipeline_stage blocks and no pipeline_summary. The host reads a Hive's turn only
+    through this projection, so dropping those blocks made it report "no pipeline run"
+    (execution_check differs / no_run) for a run that ran. Teeth: removing either type
+    from _READ_BLOCKS turns its case red."""
+    from core import hive_records as hr
+    from core import swarm_out_results as sor
+    rows = _turn_rows("done", cmd='"$SWARM_BACKEND_BIN" pipeline-v1 status --run-id run_0c12a39c')
+    rows[1]["content"] = rows[1]["content"] + blocks
+    proj = json.loads(hr.turn_projection(rows))["rows"]
+    agent = {"brain": "B", "execution": "pipeline", "profile": "trivial", "run_id": "run_0c12a39c"}
+    res = sor.summarize(proj, False, agent)
+    assert [r["run_id"] for r in res["pipeline_runs"]] == ["run_0c12a39c"]
+    assert sor.execution_check(res, agent) == {"state": "matches", "why": None}
+
+
+def test_without_any_pipeline_block_the_check_still_says_no_run():
+    """The other side of the same check: a pipeline task whose turn shows no run at all
+    is still reported as not having made one."""
+    from core import hive_records as hr
+    from core import swarm_out_results as sor
+    proj = json.loads(hr.turn_projection(_turn_rows("done")))["rows"]
+    agent = {"brain": "B", "execution": "pipeline", "profile": "trivial", "run_id": "run_0c12a39c"}
+    assert sor.execution_check(sor.summarize(proj, False, agent), agent) == {"state": "differs", "why": "no_run"}
+
+
 # ── the Hive's endpoints ─────────────────────────────────────────────────────
 
 def test_the_record_endpoints(hive_ws, monkeypatch):

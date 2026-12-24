@@ -107,9 +107,14 @@ SEALED_BUNDLES = "sealed-bundles.json"     # {key: {base, head, seq, sha256, siz
 SESSION_RE = re.compile(r"[A-Za-z0-9_-]{8,80}")
 KEY_RE = re.compile(r"[0-9a-f]{16}")
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
+#: The blocks a turn entry keeps: every block the host's summary reads
+#: (core/swarm_out_results.summarize). The pipeline ones are all three: a run that stops
+#: short of an end status writes pipeline_run / pipeline_stage blocks but no
+#: pipeline_summary, and the host's execution check knows the run only from them; keeping
+#: the summary alone read every such run as "no pipeline run".
 _READ_BLOCKS = frozenset({"turn_outcome", "turn_stop", "turn_notice", "text", "turn_deliverables",
                           "turn_changes", "tool_use", "tool_result", "cmd_permission_request",
-                          "ask_user_question", "pipeline_summary"})
+                          "ask_user_question", "pipeline_run", "pipeline_stage", "pipeline_summary"})
 
 
 def _now() -> str:
