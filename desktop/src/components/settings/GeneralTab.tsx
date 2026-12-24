@@ -1,5 +1,5 @@
 /**
- * General settings tab: Language + Theme + Accent + the repository workspace + the voice entry.
+ * General settings tab: Language + Theme + Accent + system notifications + the repository workspace + the voice entry.
  *
  * Extracted from SettingsPage.tsx — same UI, scoped to its own tab. The repository
  * workspace (`repos_dir`) is where `artifact_cli bind --url` clones a Brain's code
@@ -12,6 +12,7 @@ import { settingsService } from '../../services/settings';
 import { useTheme, ACCENT_PRESETS } from '../../contexts/ThemeContext';
 import { LANGUAGE_STORAGE_KEY } from '../../i18n';
 import WorktreeBaseSection from './WorktreeBaseSection';
+import NotificationsSection from './NotificationsSection';
 import VoiceEntrySection from './VoiceEntrySection';
 
 export default function GeneralTab() {
@@ -97,6 +98,9 @@ export default function GeneralTab() {
           ))}
         </div>
       </section>
+
+      {/* System notifications (desktop only) */}
+      <NotificationsSection />
 
       {/* Repository workspace */}
       <section className="bg-[var(--color-card)] rounded-lg p-6 border border-[var(--color-border)]">

@@ -213,6 +213,9 @@
       "streaming": "正在运行",
       "unread": "有未读消息"
     },
+    "notify": {
+      "group": "{{count}} 个对话有新情况"
+    },
     "taskState": {
       "finished": "已完成",
       "waits": "等你处理",
@@ -789,6 +792,16 @@
       "awsLocal": "Bedrock，用本机的 AWS 凭证",
       "awsLocalLead": "还没连接 Swarm AWS 账号；Hive、云存储、语音要先连接。",
       "connect": "连接账号"
+    },
+    "notifications": {
+      "title": "系统通知",
+      "description": "你在用其他应用时：对话需要你处理、没做完就停了或连不上模型，或者 2 分钟以上的工作完成了，就会通知你。",
+      "denied": "系统屏蔽了 SwarmAI 的通知，所以不会显示。要允许通知，请打开：{{where}}。",
+      "where": {
+        "mac": "系统设置 > 通知 > SwarmAI",
+        "windows": "设置 > 系统 > 通知，打开“通知”和列表中的 SwarmAI",
+        "linux": "桌面环境的通知设置"
+      }
     },
     "reposDir": {
       "title": "仓库工作区",

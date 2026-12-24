@@ -22,7 +22,7 @@
  *                    have answered about now; a source that fails or lags gives none.
  *
  * @exports TaskState, TaskFacts, LastTurn, StopWhy, TaskItem, SourceState, deriveTaskState,
- *   readLastTurn
+ *   readLastTurn, notSent
  */
 import type { ContentBlock, Message, TextContent, TurnOutcomeContent } from '../../types';
 import { isUnsentUser } from '../../hooks/streaming-guards';
@@ -105,7 +105,7 @@ const WHY = new Map<string, LastTurn['end']>([
 const TURN_WORK = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
 
 /** A user bubble that is no message of a turn yet: queued, waiting to be read, or never sent. */
-const notSent = (m: Message) => isUnsentUser(m) || m.sendState === 'failed';
+export const notSent = (m: Message) => isUnsentUser(m) || m.sendState === 'failed';
 
 /** How the last turn after the newest message sent ended, from its blocks; null when there
  *  is none, when its end is not recorded, or when it only paused for a prompt. */

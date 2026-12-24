@@ -27,6 +27,9 @@ api.defaults.adapter = ((config: { url?: string }) => {
   return Promise.reject(Object.assign(new Error('offline'), { isAxiosError: true }));
 }) as never;
 
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
+vi.mock('../chat/useStateNotifications', () => ({ useStateNotifications: notify }));
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '../../contexts/ThemeContext';
@@ -50,5 +53,9 @@ describe('ChatPage — backend unreachable', () => {
     expect(commits).toBeLessThan(60);
     expect(calls['/agents/default'] ?? 0).toBeLessThanOrEqual(3);
     expect(screen.getByText(/Failed to Load Agent/i)).toBeTruthy();
+    // the page hands its tabs' task states and the backend's status to the system notifications
+    const [states, backend] = notify.mock.lastCall!;
+    expect(Object.values(states as object)[0]).toMatchObject({ state: { kind: expect.any(String) } });
+    expect(typeof backend).toBe('string');
   }, 30_000);
 });

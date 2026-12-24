@@ -3487,6 +3487,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags 2.13.1",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]
@@ -5063,8 +5065,11 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 name = "swarmai"
 version = "2.10.0"
 dependencies = [
+ "block2",
  "futures",
  "image",
+ "notify-rust",
+ "objc2-user-notifications",
  "portable-pty",
  "reqwest 0.12.28",
  "serde",
@@ -5081,8 +5086,10 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-winrt-notification",
  "time",
  "tokio",
+ "windows 0.61.3",
  "xcap",
 ]
 

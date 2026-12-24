@@ -213,6 +213,9 @@
       "streaming": "Streaming",
       "unread": "Unread messages"
     },
+    "notify": {
+      "group": "{{count}} chats have news"
+    },
     "taskState": {
       "finished": "Finished",
       "waits": "Waiting for you",
@@ -789,6 +792,16 @@
       "awsLocal": "Bedrock, with this computer's AWS credentials",
       "awsLocalLead": "No Swarm AWS account is connected yet; Hives, cloud storage and voice need one.",
       "connect": "Connect an account"
+    },
+    "notifications": {
+      "title": "System notifications",
+      "description": "Notifies you in other apps when a chat needs you, stops early or can't reach the model, or when work of 2 minutes or more finishes.",
+      "denied": "Your system blocks notifications from SwarmAI, so none appear. To allow them: {{where}}.",
+      "where": {
+        "mac": "System Settings > Notifications > SwarmAI",
+        "windows": "Settings > System > Notifications, turn on Notifications and SwarmAI in the list",
+        "linux": "your desktop's notification settings"
+      }
     },
     "reposDir": {
       "title": "Repository workspace",

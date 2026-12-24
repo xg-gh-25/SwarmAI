@@ -53,3 +53,16 @@ tauri-plugin-deep-link = "2"
 # The voice entry's push-to-talk and stop shortcuts, held while another app is in front (src/voice.rs).
 # ~2.3: 2.4 needs tauri ^2.12, which would move the whole tauri stack; move it with tauri.
 tauri-plugin-global-shortcut = "~2.3"
+
+# System notifications (src/notify.rs): the real permission, and the click on Windows and Linux.
+# The versions tauri-plugin-notification and the tauri stack already resolve to.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotificationSettings", "UNUserNotificationCenter"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
+windows = { version = "0.61", features = ["UI_Notifications"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4.18"

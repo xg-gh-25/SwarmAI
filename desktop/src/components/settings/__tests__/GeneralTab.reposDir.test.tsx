@@ -59,3 +59,17 @@ describe('GeneralTab repository workspace', () => {
     expect(await screen.findByText('Could not save the folder')).toBeTruthy();
   });
 });
+
+it('GeneralTab offers the system notifications on the desktop, not in the web UI', async () => {
+  mockGet.mockResolvedValue({});
+  const web = render(<GeneralTab />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  expect(screen.queryByRole('switch', { name: 'System notifications' })).toBeNull();
+  web.unmount();
+  const shell = window as unknown as Record<string, unknown>;
+  shell.__TAURI_INTERNALS__ = { invoke: () => Promise.resolve('granted') };
+  try {
+    render(<GeneralTab />);
+    expect(await screen.findByRole('switch', { name: 'System notifications' })).toBeTruthy();
+  } finally { delete shell.__TAURI_INTERNALS__; }
+});

@@ -4,6 +4,7 @@ use std::env;
 
 /// Integrated-terminal PTY commands (app-level, not a plugin). See terminal.rs.
 mod terminal;
+mod notify;
 mod pty_pump;
 use terminal::TerminalState;
 
@@ -3426,6 +3427,9 @@ pub fn run() {
             // Deep links: the pending swarmai:// URL, take-once (see deliver_deep_link)
             take_deep_link,
             backend_newer_than_app,
+            // System notifications: the real permission, and one that brings the window forward
+            notify::notification_permission,
+            notify::notification_show,
             // Voice entry (see voice.rs): shortcuts, the overlay window, Stop
             #[cfg(desktop)]
             voice::voice_set_ptt_shortcut,
@@ -3470,6 +3474,9 @@ pub fn run() {
                     .fullscreen(false)
                     .center()
                     .zoom_hotkeys_enabled(false)
+                    // macOS suspends a minimized or hidden view after some minutes: the page
+                    // then hears of no change of a chat, and has none to notify of (notify.rs)
+                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                     .devtools(devtools);
 
                 // title_bar_style and hidden_title are macOS-only APIs
@@ -3563,6 +3570,18 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             match event {
+                // The app is opened again (a notification of ours or the Dock icon is clicked)
+                // with its window minimized or hidden: tao leaves the window there. Asked of the
+                // window itself: the voice overlay counts as a visible one.
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => {
+                    let away = app_handle.get_webview_window("main").is_some_and(|w| {
+                        w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true)
+                    });
+                    if away {
+                        focus_main_window(app_handle);
+                    }
+                }
                 tauri::RunEvent::Exit => {
                     // Best-effort: emit before block_on freezes event loop
                     let _ = app_handle.emit("shutdown-started", ());

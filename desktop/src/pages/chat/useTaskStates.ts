@@ -18,7 +18,7 @@
  * ``enteredAt`` is when the tab's state began: the moment it changed here, or, for a state
  * found on load, when the last turn ended.
  *
- * @exports TabTaskState, useTaskStates, taskFactsOf
+ * @exports TabTaskState, useTaskStates, taskFactsOf, stateKey
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { UnifiedTab } from '../../hooks/useUnifiedTabState';
@@ -183,7 +183,7 @@ interface Seen {
 }
 
 /** The same state or another one: a second question is a new wait, one more agent is not. */
-const stateKey = (s: TaskState) => (s.kind === 'waits_for_you' ? `${s.kind}:${s.what.type}:${s.what.id}` : s.kind);
+export const stateKey = (s: TaskState) => (s.kind === 'waits_for_you' ? `${s.kind}:${s.what.type}:${s.what.id}` : s.kind);
 
 export function useTaskStates(tabIds: string[], getTab: (tabId: string) => TaskTab | undefined): Record<string, TabTaskState> {
   const seenRef = useRef(new Map<string, Seen>());

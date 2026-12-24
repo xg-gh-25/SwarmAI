@@ -188,7 +188,7 @@ Open **Settings** (gear icon at the bottom of the left sidebar). It has 7 tabs:
 
 | Tab | What It Does |
 |-----|-------------|
-| **General** | Language, theme, accent color, the repository workspace |
+| **General** | Language, theme, accent color, system notifications (desktop), the repository workspace |
 | **Swarm AWS Account** | Your AWS account sign-in, main region, and what the account can use (Bedrock, cloud storage, voice) |
 | **LLM Models** | Where the model is called from, thinking, the model list and the default model |
 | **Channels** | Connected channels; add, edit or disconnect Slack |

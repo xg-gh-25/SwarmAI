@@ -52,6 +52,7 @@ import { ChatHeader, ChatInput, TabView, AlertsPill } from './chat/components';
 import { TabNoticeBar } from './chat/components/TabNoticeBar';
 import { TaskStateLine } from './chat/components/TaskStateLine';
 import { useTaskStates } from './chat/useTaskStates';
+import { useStateNotifications } from './chat/useStateNotifications';
 import { resetTabToNewSession as resetTabById } from './chat/resetTab';
 import { tabNoticeStore, type NoticeTarget } from '../stores/tabNoticeStore';
 import { terminalLocation } from '../stores/terminalLocation';
@@ -2850,6 +2851,8 @@ export default function ChatPage() {
 
   // Every open tab's task state: the header's marks and the line above the input.
   const taskStates = useTaskStates(openTabs.map((tab) => tab.id), (id) => tabMapRef.current.get(id));
+  // ...and the system's notification when one changes while the person is in another app.
+  useStateNotifications(taskStates, health.status);
   const inputReadOnly = isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId;
   const inputDisabled = health.status === 'disconnected' || isLimited('/chat') || isWaitingForBusy || isRefreshing;
 
