@@ -56,12 +56,9 @@ logger = logging.getLogger(__name__)
 
 REVIEW_VERSION = "cdf-review-r19-v1"
 ALLOWED_KINDS = ("cognition", "reference", "event")
-# On a worker Hive the review may also leave a todo (design 2026-11-30-cdf-gaps-out-of-ddd
-# §2.2): the person's ToDos are not on the Hive, so no ToDo can be made in the session, and
-# the dispatched task ends with its last reply. Each todo cites an item of what the agent
-# itself said (that it leaves the work for later). On the host the session's own agent
-# makes a ToDo, with the person there.
-WORKER_KINDS = ALLOWED_KINDS + ("todo",)
+# A worker Hive's review records the same kinds: no review leaves a todo, since a ToDo is
+# made only when the person asks for one (the person's rule, 2026-12-24).
+WORKER_KINDS = ALLOWED_KINDS
 CORRECTIONS_SHOWN = 8   # the captured corrections closest to a new correction, for `repeats`
 EARLIER_SHOWN = 10      # this session's earlier units closest to a unit: a long session has hundreds,
                         # and all of them under every unit made the relations prompt pass 1M tokens
@@ -396,9 +393,7 @@ def _left_work(allowed: tuple[str, ...]) -> str:
                 "where it stopped.")
     return ("Work you said in the record that you leave for later is a todo: one piece of "
             "work of one project, what is to be done and why it is not done yet, its first concrete step, "
-            "what counts as done (acceptance), its priority with one sentence why, and why it was "
-            "left (left_because: scope, capability, review_cap, waits_on with its start_when, or "
-            "needs_person with its person_reason), citing "
+            "what counts as done (acceptance), its priority with one sentence why, citing "
             "the item of what you said where you left it for later. Never a release step "
             "(push, build, restart, deploy), never work you only inferred was unfinished, never "
             "a correction of a Brain entry (that is a cognition unit's overrides).")

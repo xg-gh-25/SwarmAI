@@ -15,7 +15,9 @@ import pytest
 
 from schemas.todo import ToDoCreate, ToDoSourceType
 
-SOURCE_TYPES = [t.value for t in ToDoSourceType]
+#: every source type a create may carry: an ai_detected one is never created
+#: (``test_no_model_creates_a_todo_on_its_own``)
+SOURCE_TYPES = [t.value for t in ToDoSourceType if t is not ToDoSourceType.AI_DETECTED]
 _PACKET = json.dumps({"next_step": "open the review", "acceptance": "the review has an answer"})
 
 
@@ -111,9 +113,25 @@ async def test_model_written_person_owner_needs_reason(tdb):
                                                 owner="person"), by_person=True)
     assert mine.person_reason is None and mine.owner.value == "person"
     for reason in ("intent", "irreversible", "privacy", "account"):
-        made = await todo_manager.create(_data(source_type="ai_detected", person_reason=reason,
+        made = await todo_manager.create(_data(source_type="chat", person_reason=reason,
                                                title=f"reason {reason}"))
         assert made.person_reason == reason
+
+
+@pytest.mark.parametrize("by_person", [True, False])
+async def test_no_model_creates_a_todo_on_its_own(tdb, by_person):
+    """The person's rule, 2026-12-24: an ``ai_detected`` create (CDF, a Bot, any unattended
+    writer) is refused, however complete and clean, before any other check, and nothing
+    is written."""
+    from core.todo_manager import AutomaticToDoRefused, todo_manager
+    for data in (_data(source_type="ai_detected"),
+                 _data(source_type="ai_detected", owner="swarm", person_reason=None,
+                       start_when={"kind": "date", "at": "2999-01-01"}),
+                 _data(source_type="ai_detected", priority="none")):
+        with pytest.raises(AutomaticToDoRefused):
+            await todo_manager.create(data, by_person=by_person)
+    assert issubclass(AutomaticToDoRefused, ValueError)      # the route answers 400
+    assert await _count(tdb) == 0
 
 
 def test_effective_owner_of_a_todo_written_before_the_field():

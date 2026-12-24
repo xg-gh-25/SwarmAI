@@ -1,9 +1,0 @@
-name: AutoToDo Bot
-keeps: every open ToDo is moving or closed on checked evidence, and only what the person alone can decide waits on them
-inputs: [todos]
-triggers:
-  - input: todos
-  - timer: "07:30"
-runtime:
-  home: local
-report: none

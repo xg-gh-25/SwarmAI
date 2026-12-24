@@ -112,3 +112,21 @@ def test_a_seed_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
     monkeypatch.setattr(templates, "_write_new", write)
     assert seed_inbox_bot(ws) == "created"
     assert load_bot(ws, INBOX_BOT).problems == []
+
+
+def test_no_autotodo_bot_is_shipped_or_seeded_at_startup():
+    """A Bot never makes or works a ToDo (the person's rule, 2026-12-24): the Inbox Bot is the
+    only template, nothing at startup seeds an AutoToDo Bot or installs a ToDo input for
+    Bots, and the Inbox Bot's SOP proposes no ToDo action."""
+    import importlib.util
+    from pathlib import Path
+    from core.bots import templates
+    backend = Path(__file__).resolve().parents[1]
+    assert sorted(p.name for p in (backend / "templates" / "bots").iterdir() if p.is_dir()) == [INBOX_BOT]
+    assert not hasattr(templates, "seed_autotodo_bot") and not hasattr(templates, "AUTOTODO_BOT")
+    assert importlib.util.find_spec("core.todo_bot_input") is None
+    main = (backend / "main.py").read_text(encoding="utf-8").lower()
+    assert "autotodo" not in main and "todo_bot_input" not in main
+    sop = (template_dir() / "SOP.md").read_text(encoding="utf-8")
+    for action in ("create_todo", "hand_off_todo", "close_todo", "update_todo"):
+        assert action not in sop, action

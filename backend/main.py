@@ -1785,8 +1785,6 @@ async def lifespan(app: FastAPI):
     from core.bots.triggers import hosted_mode as _bots_hosted_mode
     from core.bots.triggers import should_run as _bots_should_run
     if _bots_should_run(backend_mode, _bjson_written, os.environ.get("SWARMAI_CARRIER")):
-        from core.todo_bot_input import start_for_person as _todo_bot_start
-        _todo_bot_start(hosted=_bots_hosted_mode(backend_mode))   # the AutoToDo Bot's input
         from core.bots.triggers import run_timer_loop as _bots_timer_loop
         _bots_timer_task = asyncio.create_task(
             _bots_timer_loop(hosted=_bots_hosted_mode(backend_mode)), name="bots-timer")

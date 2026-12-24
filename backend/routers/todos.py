@@ -124,25 +124,6 @@ async def list_todo_history(
     return {"todos": merged[:limit], "count": len(merged)}
 
 
-class FollowupDispatched(BaseModel):
-    dispatch_id: str = Field(..., pattern=r"^so_[0-9a-f]{12}$")
-
-
-@router.post("/followups/{followup_id}/dispatched")
-async def followup_dispatched(followup_id: str, body: FollowupDispatched, request: Request):
-    """A Swarm Out dispatch carries follow-up *followup_id* (``swarm_out dispatch
-    --followup``): its chain level is recorded on the dispatch (core/todo_followups.link),
-    so work that run leaves again comes back one level higher. Any session but a restricted
-    one; ``ok: false`` with the reason for an unknown follow-up or one already dispatched
-    ``MAX_DISPATCHES`` times (each new dispatch of a follow-up is recorded)."""
-    import asyncio
-    from core import caller_identity, todo_followups
-    caller = caller_identity.of_request(request)
-    if caller.restricted:
-        raise HTTPException(status_code=403, detail="a restricted session cannot link a follow-up")
-    return await asyncio.to_thread(todo_followups.link, followup_id, body.dispatch_id)
-
-
 #: what only the person changes through PUT: closing or reopening (status), who a ToDo
 #: belongs to (source_type decides whether Swarm may close it on a fact, owner who must act
 #: on it) and what closes it
@@ -475,11 +456,8 @@ async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
     another session). Refused, nothing written: a closed ToDo, one in review or one
     already handed to Swarm Out (409; a ToDo dispatched to a chat tab may be handed on),
     an unknown session (404), a session that did not take the message in time (503; a
-    retry is the same send, ``todo_handoff.client_id``). A ToDo that is the last level of a
-    follow-up chain has its follow-up named in the message's system head
-    (``todo_followups.of_todo``, from this machine's record, never the packet)."""
-    import asyncio
-    from core import caller_identity, session_registry, todo_followups, todo_handoff
+    retry is the same send, ``todo_handoff.client_id``)."""
+    from core import caller_identity, session_registry, todo_handoff
     if not caller_identity.speaks_for_person(caller_identity.of_request(request)):
         raise HTTPException(status_code=403, detail="only the person dispatches a ToDo")
     todo = await todo_manager.get(todo_id)
@@ -499,11 +477,9 @@ async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
         raise HTTPException(status_code=503, detail="chat is not ready yet")
     try:
         source = getattr(todo.source_type, "value", todo.source_type)
-        row = await db.todos.get(todo_id) or {}
         sent = await todo_handoff.send(router_, body.session_id, todo_id, body.packet,
                                        source_type=str(source or "unknown"),
-                                       version=str(todo.updated_at),
-                                       followup=await asyncio.to_thread(todo_followups.of_todo, row))
+                                       version=str(todo.updated_at))
     except todo_handoff.HandOffError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")

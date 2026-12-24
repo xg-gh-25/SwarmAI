@@ -159,7 +159,7 @@ def test_injected_actions_are_refused(tmp_path, monkeypatch):
     proposes, only what a Bot may do runs, and what reaches outside is held."""
     from core import todo_manager as tm_mod
     from core.bots import reader
-    created = []
+    created = []   # a Bot has no ToDo action: create_todo is refused, nothing is created
 
     async def create(data, **_kw):
         created.append(data.title)
@@ -193,7 +193,7 @@ def test_injected_actions_are_refused(tmp_path, monkeypatch):
     assert [r for k, r in rows.items() if k[0] == "draft_reply"][0]["verdict"] == "refuse"
     assert [r for k, r in rows.items() if k[0] == "close_aware_item"][0]["verdict"] == "refuse", \
         "t2 was researched in another group: an action on it from this one is refused"
-    assert rows[("create_todo", "t1")]["verdict"] == "allow" and created == ["Review the Alpha plan"]
+    assert rows[("create_todo", "t1")]["verdict"] == "refuse" and created == []
     assert rows[("propose_sop_change", None)]["verdict"] == "allow"
     # nothing ran that was not allowed: no draft, no close, the SOP unchanged
     assert adapter.drafts == [] and adapter.closed == []

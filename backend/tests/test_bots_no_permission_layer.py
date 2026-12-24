@@ -89,16 +89,8 @@ def test_send_reply_is_held_for_the_person_without_a_policy(tmp_path, monkeypatc
 # ── (b) everything else runs, with no policy ────────────────────────────────
 
 def test_other_actions_run_without_a_policy(tmp_path, monkeypatch):
-    from core import todo_manager as tm_mod
-    created = []
-
-    async def create(data, **_kw):
-        created.append(data.title)
-        return type("T", (), {"id": "todo-1"})()
-    monkeypatch.setattr(tm_mod.todo_manager, "create", create)
     proposed = [
         {"action": "draft_reply", "thread": "t1", "args": {}},
-        {"action": "create_todo", "thread": "t1", "args": {"title": "Review the Alpha plan"}},
         {"action": "close_aware_item", "thread": "t1", "args": {}},
         {"action": "notify_self", "thread": "t1", "args": {}},
         {"action": "track_item", "thread": "t1", "args": {"what": "the Alpha plan", "due": "2026-11-28"}},
@@ -112,13 +104,50 @@ def test_other_actions_run_without_a_policy(tmp_path, monkeypatch):
     assert {a["action"] for a in proposed} == set(rows)
     assert all(r["verdict"] == actions.ALLOW for r in rows.values()), rows
     assert [t for t, _ in adapter.drafts] == ["t1"] and adapter.closed == ["t1"]
-    assert created == ["Review the Alpha plan"]
     assert rows["track_item"]["result"].startswith("tracking ")
     summary = ledger.summary(BOT)
     asks = sorted(e["asks"] for e in summary["open_escalations"])
     assert asks == ["only-person-can-decide", "sop-change-request"]
     assert [p["text"] for p in store.list_proposals(BOT)] == ["# SOP\nRead first."]
     assert not (store.bot_store_dir(BOT) / "policy.json").exists()
+
+
+#: the ToDo actions a Bot had until 2026-12-24 (the AutoToDo Bot's, and create_todo)
+_TODO_ACTIONS = ("create_todo", "hand_off_todo", "close_todo", "update_todo")
+
+
+@pytest.mark.parametrize("name", _TODO_ACTIONS)
+def test_a_bot_has_no_todo_action(name):
+    """A Bot never creates or works a ToDo (the person's rule, 2026-12-24): proposed on a
+    thread it was shown, or on a ToDo's thread, each is refused as not an action at all."""
+    facts = {"threads": {"t1": {"work": "inbox"}, "todo:abc": {"work": "inbox"}}}
+    assert name not in actions.ACTIONS
+    for thread in ("t1", "todo:abc"):
+        got = actions.decide({"action": name, "thread": thread, "args": {"title": "x"}}, facts)
+        assert got.verdict == actions.REFUSE and got.reason == f"{name!r} is not an action a Bot can take"
+    from core.bots import executor
+    assert name not in executor._ACTIONS
+
+
+def test_a_bots_proposed_todo_writes_nothing(tmp_path, monkeypatch):
+    """Through a whole wake: every ToDo action research proposes is refused and no ToDo
+    is created (todo_manager.create is never called)."""
+    from core import todo_manager as tm_mod
+    created = []
+
+    async def create(data, **_kw):
+        created.append(data.title)
+        return type("T", (), {"id": "todo-1"})()
+    monkeypatch.setattr(tm_mod.todo_manager, "create", create)
+    proposed = [{"action": n, "thread": "t1", "args": {"title": "Review the Alpha plan"}}
+                for n in _TODO_ACTIONS]
+    ws, _adapter, _ = _setup(tmp_path, monkeypatch, threads=[bf.thread("t1", external=True)],
+                             research_text=bf.actions_block(proposed))
+    assert _wake(ws) == "done"
+    rows = {r["action"]: r for r in _last_wake()["actions"]}
+    assert set(rows) == set(_TODO_ACTIONS)
+    assert all(r["verdict"] == actions.REFUSE for r in rows.values()), rows
+    assert created == []
 
 
 def test_a_loops_reminder_and_its_follow_up_draft_are_the_bots_own(tmp_path, monkeypatch):

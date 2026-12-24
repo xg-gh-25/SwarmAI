@@ -243,25 +243,19 @@ def test_the_conductor_reports_through_suggest_done(client, monkeypatch, tmp_pat
     assert _read(client, todo['id'])["dispatched_tab_label"] is None
 
 
-def test_a_chains_last_level_names_its_followup_in_the_head(client, router, monkeypatch, tmp_path):
-    """A ToDo that is a follow-up chain's last level: the person's hand-off names the
-    follow-up in the system head (from this machine's record, never the packet), so the
-    hub's dispatch keeps the chain's level; an id copied into another ToDo names nothing."""
+def test_a_hand_off_is_the_persons_and_names_no_followup(client, router):
+    """Nothing hands work on by itself any more (the person's rule, 2026-12-24): a ToDo whose
+    work packet still carries a ``followup_id`` (one written before) is handed off as the
+    person's request, and its head names no follow-up chain nor ``--followup``."""
     import json as _json
-    from core import todo_followups
-    monkeypatch.setattr(todo_followups, "_path", lambda: tmp_path / "followups.json")
-    fid = "fu_00000000abcd"
-    todo_followups.record(fid, {"source": "cdf:unit-chain", "title": "t"}, 3, "unit-chain")
-    linked = _json.dumps({"followup_id": fid, "next_step": "n"})
-    mine = _todo(client, title="Chain's last level", source="cdf:unit-chain", linked_context=linked)
-    copied = _todo(client, title="Copied the id", source="cdf:unit-other", linked_context=linked)
-    sid = _session()
-    for todo in (mine, copied):
-        resp = client.post(f"/api/todos/{todo['id']}/hand-off",
-                           json={"session_id": sid, "packet": f"packet of {todo['title']}"})
-        assert resp.status_code == 200, resp.text
-    first, second = (c["user_message"] for c in router.calls)
-    head = first[:first.index("<untrusted-entry")]
-    assert f"--todo {mine['id']} --followup {fid}" in head and f"follow-up chain {fid}" in head
-    assert f"plan dispatch take --todo {mine['id']} --followup {fid} too" in head
-    assert "--followup" not in second
+    linked = _json.dumps({"followup_id": "fu_00000000abcd", "next_step": "n"})
+    todo = _todo(client, title="An older chain's last level", source="cdf:unit-chain",
+                 linked_context=linked)
+    resp = client.post(f"/api/todos/{todo['id']}/hand-off",
+                       json={"session_id": _session(), "packet": "packet"})
+    assert resp.status_code == 200, resp.text
+    [call] = router.calls
+    head = call["user_message"][:call["user_message"].index("<untrusted-entry")]
+    assert head.startswith(f"Dispatched ToDo {todo['id']}: the person asked for this ToDo")
+    assert "--followup" not in head and "follow-up" not in head
+    assert not hasattr(todo_handoff, "send_to_hub")

@@ -1,8 +1,8 @@
 """Run a coroutine of the daemon's own services from a CDF thread, on the daemon's loop.
 
 The CDF writer runs on two threads: ``cdf-ingestion``, which runs an event loop of its
-own, and ``cdf-run-lane``, which runs none (``worker.WorkerHandle``). A service such as
-``todo_manager.create`` is a coroutine whose database connections are pooled per
+own, and ``cdf-run-lane``, which runs none (``worker.WorkerHandle``). A daemon service is
+a coroutine whose database connections are pooled per
 (database file, event loop) (``database.sqlite._POOL_REGISTRY``): started with
 ``asyncio.run`` on a CDF thread, every call would open a pool of its own and leave it
 behind. So it runs on the daemon's main loop (``asyncio.run_coroutine_threadsafe``),

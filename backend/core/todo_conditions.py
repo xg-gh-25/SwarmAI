@@ -5,8 +5,9 @@ A ToDo may carry one condition (``todos.done_when``, a JSON object). The ToDo sw
 each open ToDo's condition; a ``suggest-done`` that attaches one checks it at once
 (``routers/todos.py``). When the fact holds:
 
-- a ToDo Swarm made (``SWARM_SOURCE_TYPES``: chat, ai_detected, which covers CDF, Bots and
-  Hive lessons, email, slack, meeting, integration; any other type, ``manual`` and one
+- a ToDo Swarm made (``SWARM_SOURCE_TYPES``: chat, ai_detected, which covers the ToDos CDF,
+  Bots and Hive lessons made before 2026-12-24 (none is made on its own since), email, slack,
+  meeting, integration; any other type, ``manual`` and one
   added later, is the person's) is closed by Swarm
   (``todo_manager.close_on_fact``): ``then: done`` sets ``handled`` (review ``confirmed``,
   kind ``auto``), ``then: expire`` sets ``cancelled``. The evidence (which fact, what was
@@ -23,7 +24,7 @@ condition is removed with a note saying what was seen (``todo_manager.detach_con
 the ToDo is plain open work again, never left waiting forever.
 
 A condition is attached for a fact still to come: a new one (``parse(..., new=True)``:
-create, update, suggest-done, a Bot's ``expires``) whose date has already passed is
+create, update, suggest-done) whose date has already passed is
 refused. What else a caller may attach is a real record it names (a Swarm Out run that
 was accepted, a state the person's toolkit reads), and the evidence says exactly which,
 so the person sees what closed it and can reopen it. The sweep runs in
@@ -44,7 +45,7 @@ The condition, one JSON object::
 - ``date``: met once ``at`` (an ISO time, or a date: the end of that day in this machine's
   time zone) has passed. It only lapses a ToDo (``then`` is always ``expire``: a date is no
   evidence that work was done), and it is given when the ToDo is made (create, the radar
-  CLI's ``add --expires``, a Bot's ``expires``), never attached later
+  CLI's ``add --expires``), never attached later
   (``attachable``), so no caller can lapse an existing ToDo by naming a date.
 - ``swarm_out_run``: the local settle record of that Swarm Out dispatch
   (``core.swarm_out_settle.closed_state``): ``accepted`` or ``closed`` (an open run reads

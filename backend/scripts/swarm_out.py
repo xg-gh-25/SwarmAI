@@ -88,11 +88,6 @@ the same object); the same package again (``plan dispatch --again``, which sends
 package's own value) is, while its run is open. ``dispatch --todo <id>`` and each new
 ``dispatch-many --todo <id>`` item without one use ``todo:<id>``.
 
-``--followup fu_<id>`` on the same three: the work is that follow-up task's (a run's
-leftover, core/todo_followups). Every dispatch that went out is recorded on it
-(``POST /api/todos/followups/{id}/dispatched``), so what each of those runs leaves comes
-back one chain level higher; the output's ``followup`` says what was recorded.
-
 Every task goes under a Brain's Project Agent (``General`` = the Runner Agent, for a
 task that belongs to no Brain); its repositories are every one the Brain binds, or the
 ones ``--repos`` names (``"repos"`` in a dispatch-many item or a plan package), each one
@@ -507,9 +502,8 @@ def _dispatch_many(args) -> int:
         return 1
     ok = all(r.get("ok") is True for r in results)
     todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
-    follow = _link_sent(getattr(args, "followup", None), results)
-    print(json.dumps({"ok": ok, "plan": pid, "results": results, **({"todo": todo} if todo else {}),
-                      **({"followup": follow} if follow else {})}, ensure_ascii=False, indent=2))
+    print(json.dumps({"ok": ok, "plan": pid, "results": results, **({"todo": todo} if todo else {})},
+                     ensure_ascii=False, indent=2))
     text = _plan_text(session, pid)
     if text:
         print("\n" + text)
@@ -559,10 +553,9 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
                          ensure_ascii=False, indent=2))
         return 1
     todo = _await_todo(getattr(args, "todo", None), plan=pid if _went_out([got]) else "")
-    follow = _link_sent(getattr(args, "followup", None), [got])
     # plan dispatch's shape: the chat draws the plan card from it (core/swarm_out_plan_card)
     print(json.dumps({"ok": got.get("ok") is True, "plan": pid, "dispatched": [{**got, "index": 0}],
-                      **({"todo": todo} if todo else {}), **({"followup": follow} if follow else {})},
+                      **({"todo": todo} if todo else {})},
                      ensure_ascii=False, indent=2))
     text = _plan_text(session, pid)
     if text:
@@ -789,9 +782,8 @@ def _plan_dispatch(args, session: str) -> int:
     text = _plan_text(session, pid)
     ok = all(r.get("ok") for r in results)
     todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
-    follow = _link_sent(getattr(args, "followup", None), results)
     print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or [],
-                      **({"todo": todo} if todo else {}), **({"followup": follow} if follow else {})},
+                      **({"todo": todo} if todo else {})},
                      ensure_ascii=False, indent=2))
     if text:
         print("\n" + text)
@@ -871,41 +863,6 @@ def _needs_list(v: str) -> list:
     return [x.strip() for x in (v or "").split(",") if x.strip()]
 
 
-def _followup_id(v: str) -> str:
-    """A follow-up id as the daemon writes it (core/todo_followups)."""
-    import re
-    if not re.fullmatch(r"fu_[0-9a-f]{12}", v or ""):
-        raise argparse.ArgumentTypeError(f"not a follow-up id: {v!r}")
-    return v
-
-
-def _link_followup(followup: "str | None", dispatch_id: str) -> "dict | None":
-    """``--followup``: record that *dispatch_id* carries that follow-up (its chain level,
-    ``POST /api/todos/followups/{id}/dispatched``). Never fails the command."""
-    if not followup or not dispatch_id:
-        return None
-    got = _json("POST", f"/followups/{urllib.parse.quote(followup)}/dispatched",
-                {"dispatch_id": dispatch_id}, api="todos")
-    return {"followup": followup, **{k: got.get(k) for k in ("ok", "depth", "detail") if k in got}}
-
-
-def _followup_flag(p: argparse.ArgumentParser) -> None:
-    """``--followup``: the follow-up task the dispatch carries (``dispatch``, ``dispatch-many``
-    and ``plan dispatch`` alike): every dispatch that goes out records its chain level."""
-    p.add_argument("--followup", type=_followup_id, default=None,
-                   help="the follow-up task this work carries (fu_…, named in the follow-up message or "
-                        "a dispatched ToDo's first lines): every dispatch that goes out records its chain level")
-
-
-def _link_sent(followup: "str | None", results: list) -> "list | None":
-    """``_link_followup`` for every dispatch of *results* that went out (a plan's batch)."""
-    if not followup:
-        return None
-    return [got for r in results if isinstance(r, dict) and r.get("ok") is True
-            and isinstance(r.get("dispatch_id"), str)
-            for got in [_link_followup(followup, r["dispatch_id"])] if got]
-
-
 def _plan_id(v: str) -> str:
     """A plan id as the daemon writes it (it goes into a URL path)."""
     import re
@@ -981,7 +938,6 @@ def _parser() -> argparse.ArgumentParser:
                             "<kind>:<id> (a URL only for one with no id), at most 200 characters. One open dispatch per value: a second one "
                             "is refused, naming the open run (with --todo and none: todo:<id>)")
         if name == "dispatch":
-            _followup_flag(d)
             d.add_argument("--revision", required=True, help="the revision `spec` showed")
             _plan_flags(d, "the plan this task adds a package to (its id, pl_…): the next wave of its piece "
                            "of work")
@@ -1005,7 +961,6 @@ def _parser() -> argparse.ArgumentParser:
     pd.add_argument("--again", default="", help="dispatch this package again (a new dispatch, counted)")
     pd.add_argument("--note-file", default="", help="with --again: what the next attempt must do differently")
     _todo_flag(pd)
-    _followup_flag(pd)
     pf = pls.add_parser("finish", help="end a plan: no package is added or dispatched again (a ToDo that "
                                        "waits for it closes once every package is accepted)")
     pf.add_argument("--plan", required=True, type=_plan_id, help="the plan (its id, pl_…)")
@@ -1039,7 +994,6 @@ def _parser() -> argparse.ArgumentParser:
         "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base, "
         "repos (a list of repository names, or \"A,B\")]"))
     _todo_flag(many)
-    _followup_flag(many)
     jm = sub.add_parser("job-message", help="from a scheduled job: hand work to the Swarm Out "
                         "session, whose agent dispatches it (needs no session id)")
     jm.add_argument("--job", required=True, help="the job's name, shown in the message")
@@ -1605,9 +1559,7 @@ def main(argv: list[str] | None = None) -> int:
             did = out.get("dispatch_id") if out.get("ok") is not False else None
             todo = (lost if out.get("maybe_sent") else
                     _await_todo(args.todo, dispatch_id=str(did) if isinstance(did, str) else ""))
-            follow = _link_followup(args.followup, str(did) if isinstance(did, str) else "")
-            print(json.dumps({**out, **({"todo": todo} if todo else {}),
-                              **({"followup": follow} if follow else {})}, ensure_ascii=False,
+            print(json.dumps({**out, **({"todo": todo} if todo else {})}, ensure_ascii=False,
                              **({"indent": 2} if out.get("ok") is not False else {})))
             return 0 if out.get("ok") is not False else 1
         return _call("POST", "/dispatch", {**body, "hive": args.hive, "title": args.title,

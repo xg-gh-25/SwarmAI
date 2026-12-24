@@ -365,7 +365,7 @@ def _next_step(engine, *, previous_stage: str | None = None,
                             "(Event plus optional architecture Cognition), decisions "
                             "(decision), corrections (correction or pitfall), practices "
                             "(guideline or process), and open_work (todo: work this run "
-                            "leaves for later, at most two, each with left_because, priority, "
+                            "leaves for later, at most two, each with priority, "
                             "priority_reason and acceptance); every row is a contracts_v2 "
                             "unit with run evidence, and any section may be empty"))
         elif lifecycle.deliver_route(state) == "finish":

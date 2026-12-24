@@ -3,9 +3,10 @@ docs/design/2026-12-24-todo-admission-and-close-judge.md §3).
 
 ``check(data, by_person=...)`` is called by ``todo_manager.create`` for every source:
 the app's form and the person's own clicks (``POST /api/todos`` with the person's
-caller), the radar skill's CLI (which creates through the same route, as an agent), the
-CDF writer (``core.ingestion.writer``), a Bot (``core.bots.executor``) and Swarm's own
-routing of leftovers (``core.todo_followups``). It looks at the fields only and raises
+caller) and the radar skill's CLI (which creates through the same route, as an agent,
+when the person asked for the ToDo). No model creates a ToDo on its own: an
+``ai_detected`` create is refused before admission (``todo_manager.AutomaticToDoRefused``,
+the person's rule of 2026-12-24). It looks at the fields only and raises
 ``AdmissionError`` (a ValueError: the route answers 400) naming what is missing:
 
 - ``priority`` is high, medium or low: ``none`` is never written;
@@ -22,7 +23,8 @@ routing of leftovers (``core.todo_followups``). It looks at the fields only and 
 
 ``effective_owner(row)`` is who must act on a stored ToDo: its ``owner``, or for a row
 written before the field existed a default from where it came from (§8: ``manual``,
-``email``, ``slack``, ``meeting`` and a Bot's ToDo are the person's, any other Swarm's).
+``email``, ``slack``, ``meeting`` and a ToDo a Bot made before 2026-12-24 are the person's,
+any other Swarm's).
 ``SQL_EFFECTIVE_OWNER`` is the same rule as a SQL expression over the ``todos`` table
 (``owner_sql`` builds it for a table that lacks a column).
 
@@ -42,7 +44,7 @@ OWNERS = ("person", "swarm")
 PERSON_REASONS = ("intent", "irreversible", "privacy", "account")
 #: the source types whose ToDos written before ``owner`` existed are the person's (§8)
 LEGACY_PERSON_TYPES = ("manual", "email", "slack", "meeting")
-#: the ``source`` a Bot's ToDo carries (core/bots/executor._create_todo)
+#: the ``source`` a ToDo a Bot made carries (Bots made ToDos until 2026-12-24; their rows stay)
 BOT_SOURCE_PREFIX = "Bot "
 #: what a refused Swarm ToDo with nothing to wait for is told (§3.1)
 NO_START = ("a ToDo of Swarm's (owner=swarm) needs start_when: a condition a machine can "
@@ -68,7 +70,7 @@ def parse_start(value: Any) -> dict:
     ``date`` (``at``, still to come) or a kind the machine checks (``swarm_out_run``,
     ``swarm_out_work``, or one the internal toolkit declares) with ``ref`` and
     ``states``; plus an optional ``note`` (at most MAX_NOTE characters): the part a
-    machine cannot check, which the AutoToDo Bot judges. A Swarm Out run or plan already
+    machine cannot check, kept for whoever takes the ToDo. A Swarm Out run or plan already
     in one of its states does not wait for anything: refused."""
     from core import todo_conditions as tc
     if isinstance(value, str):

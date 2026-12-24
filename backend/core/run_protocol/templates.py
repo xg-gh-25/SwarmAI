@@ -118,8 +118,6 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
                        "what": "what is to be done and why it is not done yet",
                        "next_step": "the first concrete step", "acceptance": "what counts as done",
                        "priority": "medium", "priority_reason": "why this priority, one sentence",
-                       "left_because": "waits_on",
-                       "start_when": "{\"kind\": \"date\", \"at\": \"2026-01-31\"}",
                        "evidence": ["<ANCHOR>"]}],
     },
     # REVIEW: review-address --artifact -

@@ -52,63 +52,36 @@ def test_needs_are_parsed_and_admitted():
     assert task_spec.needs_check(ok, private_reach=True)["unmet"] == []
 
 
-def test_the_cli_sends_needs_and_links_a_followup():
+def _load_cli(name: str):
     import importlib.util
     from pathlib import Path
     path = Path(__file__).resolve().parents[1] / "scripts" / "swarm_out.py"
-    spec = importlib.util.spec_from_file_location("swarm_out_cli_under_test", path)
+    spec = importlib.util.spec_from_file_location(name, path)
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
-    args = cli._parser().parse_args(["dispatch", "--title", "t", "--task", "x", "--brain", "B",
-                                     "--acceptance", "a", "--execution", "native", "--returns", "answer",
-                                     "--revision", "r", "--needs", "internal_login, repo:swarmai",
-                                     "--followup", "fu_0123456789ab"])
-    assert args.needs == ["internal_login", "repo:swarmai"] and args.followup == "fu_0123456789ab"
-    with pytest.raises(SystemExit):
-        cli._parser().parse_args(["dispatch", "--title", "t", "--task", "x", "--brain", "B",
-                                  "--acceptance", "a", "--execution", "native", "--returns", "answer",
-                                  "--revision", "r", "--followup", "not-a-followup"])
+    return cli
 
 
-def test_every_dispatch_of_a_plan_records_the_followup(monkeypatch, capsys, tmp_path):
-    """dispatch-many, plan dispatch and dispatch --plan take --followup like dispatch, and
-    every dispatch of the batch that went out is recorded on the follow-up; a refused one
-    is not."""
-    import importlib.util
-    import json
-    from pathlib import Path
-    path = Path(__file__).resolve().parents[1] / "scripts" / "swarm_out.py"
-    spec = importlib.util.spec_from_file_location("swarm_out_cli_followup", path)
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
-    linked: list = []
-
-    def fake_json(method, route, body=None, **kw):
-        if "/followups/" in route:
-            linked.append((route.split("/")[2], body["dispatch_id"]))
-            return {"ok": True, "level": 3}
-        raise AssertionError(route)
-    monkeypatch.setattr(cli, "_json", fake_json)
-    results = [{"ok": True, "dispatch_id": "so_aaaaaaaaaaaa"}, {"ok": False, "detail": "refused"},
-               {"ok": True, "dispatch_id": "so_bbbbbbbbbbbb"}]
-    got = cli._link_sent("fu_0123456789ab", results)
-    assert linked == [("fu_0123456789ab", "so_aaaaaaaaaaaa"), ("fu_0123456789ab", "so_bbbbbbbbbbbb")]
-    assert [g["ok"] for g in got] == [True, True]
-    assert cli._link_sent(None, results) is None
+def test_the_cli_sends_needs_and_takes_no_followup(tmp_path):
+    """--needs is parsed; --followup is gone (no follow-up chain exists since the person's
+    rule of 2026-12-24) from dispatch, dispatch-many and plan dispatch alike."""
+    cli = _load_cli("swarm_out_cli_under_test")
+    base = ["dispatch", "--title", "t", "--task", "x", "--brain", "B", "--acceptance", "a",
+            "--execution", "native", "--returns", "answer", "--revision", "r"]
+    args = cli._parser().parse_args([*base, "--needs", "internal_login, repo:swarmai"])
+    assert args.needs == ["internal_login", "repo:swarmai"] and not hasattr(args, "followup")
     tasks = tmp_path / "tasks.json"
     tasks.write_text("[]")
-    for argv in (["dispatch-many", "--title", "t", "--file", str(tasks), "--followup", "fu_0123456789ab"],
+    for argv in ([*base, "--followup", "fu_0123456789ab"],
+                 ["dispatch-many", "--title", "t", "--file", str(tasks), "--followup", "fu_0123456789ab"],
                  ["plan", "dispatch", "W1", "--followup", "fu_0123456789ab"]):
-        assert cli._parser().parse_args(argv).followup == "fu_0123456789ab"
+        with pytest.raises(SystemExit):
+            cli._parser().parse_args(argv)
+    assert not any(hasattr(cli, n) for n in ("_link_sent", "_link_followup", "_followup_flag"))
 
 
 def _cli_with(monkeypatch, linked: list, plans: list | None = None):
-    import importlib.util
-    from pathlib import Path
-    path = Path(__file__).resolve().parents[1] / "scripts" / "swarm_out.py"
-    spec = importlib.util.spec_from_file_location("swarm_out_cli_followup_paths", path)
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
+    cli = _load_cli("swarm_out_cli_followup_paths")
 
     def fake_json(method, route, body=None, **kw):
         if "/followups/" in route:
@@ -125,7 +98,7 @@ def _cli_with(monkeypatch, linked: list, plans: list | None = None):
     return cli
 
 
-def test_plan_dispatch_and_dispatch_in_a_plan_record_the_followup(monkeypatch, capsys):
+def test_plan_dispatch_and_dispatch_in_a_plan_record_no_followup(monkeypatch, capsys):
     import argparse
     import json
     from core import dispatch_plan
@@ -134,22 +107,22 @@ def test_plan_dispatch_and_dispatch_in_a_plan_record_the_followup(monkeypatch, c
     cli = _cli_with(monkeypatch, linked, [plan])
     monkeypatch.setattr(dispatch_plan, "send_batch", lambda *a, **k: [
         {"wp": "W1", "ok": True, "dispatch_id": "so_aaaaaaaaaaaa"}, {"wp": "W2", "ok": False, "detail": "no"}])
-    args = argparse.Namespace(plan=None, wp=["W1", "W2"], again="", note_file="", todo=None,
-                              followup="fu_0123456789ab")
+    args = argparse.Namespace(plan=None, wp=["W1", "W2"], again="", note_file="", todo=None)
     cli._plan_dispatch(args, "sess")
     out = json.loads(capsys.readouterr().out.split("\n\n")[0])
-    assert linked == ["so_aaaaaaaaaaaa"] and out["followup"][0]["ok"] is True
+    assert out["plan"] == "pl_00000001" and "followup" not in out
     # dispatch --new: a plan of one package, sent in one batch
     monkeypatch.setattr(dispatch_plan, "send_specced", lambda *a, **k: [
         {"wp": "W1", "ok": True, "dispatch_id": "so_cccccccccccc"}])
-    one = argparse.Namespace(title="t", brief="", hive=None, revision="r", todo=None, new=True,
-                             followup="fu_0123456789ab")
+    one = argparse.Namespace(title="t", brief="", hive=None, revision="r", todo=None, new=True)
     body = {"brain": "B", "task": "x", "acceptance": "a", "execution": "native", "returns": "answer"}
     cli._dispatch_in_plan(one, "sess", body, None)
-    assert linked == ["so_aaaaaaaaaaaa", "so_cccccccccccc"]
+    out = json.loads(capsys.readouterr().out.split("\n\n")[0])
+    assert out["dispatched"][0]["dispatch_id"] == "so_cccccccccccc" and "followup" not in out
+    assert linked == []
 
 
-def test_dispatch_many_records_the_followup_on_each_dispatch(monkeypatch, capsys, tmp_path):
+def test_dispatch_many_records_no_followup(monkeypatch, capsys, tmp_path):
     import argparse
     import json
     from core import dispatch_plan
@@ -164,7 +137,8 @@ def test_dispatch_many_records_the_followup_on_each_dispatch(monkeypatch, capsys
             "execution": "native", "why": "w", "returns": "answer"}
     tasks = tmp_path / "tasks.json"
     tasks.write_text(json.dumps([item, {**item, "title": "t2"}]))
-    args = argparse.Namespace(title="Piece", file=str(tasks), plan=None, new=True, todo=None,
-                              followup="fu_0123456789ab")
-    assert cli._dispatch_many(args) == 0, capsys.readouterr().out
-    assert linked == ["so_000000000000", "so_000000000001"]
+    args = argparse.Namespace(title="Piece", file=str(tasks), plan=None, new=True, todo=None)
+    assert cli._dispatch_many(args) == 0
+    out = json.loads(capsys.readouterr().out.split("\n\n")[0])
+    assert [d["dispatch_id"] for d in out["results"]] == ["so_000000000000", "so_000000000001"]
+    assert "followup" not in out and linked == []

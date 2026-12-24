@@ -49,7 +49,7 @@ it cannot be built").
   (wait, don't approve, can approve, fix after merge).
 - **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and
   `{timer: "HH:MM"}` (every day at that local time). One or more.
-- **Actions** (what it does): `draft_reply`, `create_todo`, `close_aware_item`,
+- **Actions** (what it does): `draft_reply`, `close_aware_item`,
   `notify_self` (a direct message to the person), `track_item`, `close_item`, asking the
   person (`escalate`) and proposing a new SOP, and for a review Bot writing its comments as
   drafts on the change, which only the person sees. A Bot is a SwarmAI session nobody
@@ -109,7 +109,7 @@ Before writing anything, check every part against "The parts that exist today":
   the executor needs that action first.
 - a goal the person cannot say as their own sentence: no Bot; a goal is only their words.
 
-Offer to record the missing part as a ToDo. Write no files for a Bot that cannot be built.
+Say what is missing. Write no files for a Bot that cannot be built.
 
 ## Write the Bot
 

@@ -23,11 +23,7 @@ works to its default goal, its definition's ``keeps`` line (``research.goal_line
 whose protected store holds a record (its acceptance, or an older version's
 ``policy.json``) is the person's: deleting its folder does not bring the template back.
 
-The AutoToDo Bot (``seed_autotodo_bot``, design 2026-12-24-todo-admission-and-close-judge
-§5) is seeded the same way, at startup on the backend that runs the person's Bots.
-
-Public: ``INBOX_BOT``, ``AUTOTODO_BOT``, ``template_dir``, ``definition_bytes``,
-``seed_inbox_bot``, ``seed_autotodo_bot``.
+Public: ``INBOX_BOT``, ``template_dir``, ``definition_bytes``, ``seed_inbox_bot``.
 """
 from __future__ import annotations
 
@@ -43,7 +39,6 @@ from core.bots.definition import BOTS_DIR, DEFINITION_FILE, SOP_FILE
 logger = logging.getLogger(__name__)
 
 INBOX_BOT = "inbox"
-AUTOTODO_BOT = "autotodo"
 _FILES = (DEFINITION_FILE, SOP_FILE)
 
 
@@ -91,21 +86,6 @@ def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional
     files = {name: (source / name).read_bytes() for name in _FILES}
     files[DEFINITION_FILE] = definition_bytes(source, calendar)
     return _seed(ws, INBOX_BOT, files, "the Inbox Bot")
-
-
-def seed_autotodo_bot(workspace: Path) -> Optional[str]:
-    """Create the AutoToDo Bot from its template (design
-    docs/design/2026-12-24-todo-admission-and-close-judge.md §5), as ``seed_inbox_bot``
-    does: only when ``Bots/autotodo`` does not exist and its protected store holds no
-    record, the shipped SOP accepted with the definition's inputs. Called at startup on
-    the backend that runs the Bots for the person (``main``), once the ``todos`` input is
-    installed (core/todo_bot_input). Returns ``created`` or None."""
-    ws = Path(workspace)
-    if not _may_seed(ws, AUTOTODO_BOT):
-        return None
-    source = template_dir(AUTOTODO_BOT)
-    files = {name: (source / name).read_bytes() for name in _FILES}
-    return _seed(ws, AUTOTODO_BOT, files, "the AutoToDo Bot")
 
 
 def _may_seed(ws: Path, bot_id: str) -> bool:

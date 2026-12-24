@@ -344,8 +344,8 @@ def _unit_failed(conn: sqlite3.Connection, owner: Owner, unit_id: str, exc: Exce
     with a live write plan belongs to ``writer.recover``. Otherwise the unit (queued, or
     ``writing`` with no plan yet) is deferred with the error's fingerprint, so the
     bounded retries apply and it is poisoned instead of retried forever. An OS or
-    sqlite operational error, or no daemon loop for a ToDo's create (``main_loop``), is
-    the machine's, not the unit's (``environment``)."""
+    sqlite operational error, or no daemon loop for a service a CDF thread runs on it
+    (``main_loop``), is the machine's, not the unit's (``environment``)."""
     from pydantic import ValidationError
     from .main_loop import Unavailable
     logger.warning("CDF unit %s failed: %s: %s", unit_id, type(exc).__name__, exc)
@@ -1199,8 +1199,9 @@ class WorkerHandle:
         from core.app_role import is_worker
         self.extract_only = is_worker()
         try:
-            # the writer creates a ToDo on the daemon's loop, the one this is started from
-            # (core.ingestion.main_loop); started outside a loop (a test), none is recorded
+            # a CDF thread runs the daemon's services on the daemon's loop, the one this is
+            # started from (core.ingestion.main_loop); started outside a loop (a test), none
+            # is recorded
             from .main_loop import set_loop
             set_loop(asyncio.get_running_loop())
         except RuntimeError:

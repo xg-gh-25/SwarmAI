@@ -24,7 +24,6 @@ Key public symbols:
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Annotated, Literal, TypeAlias
@@ -113,12 +112,6 @@ UNIT_RULES: dict[str, tuple[str, ...]] = {
              f"title at most {TODO_TITLE_MAX} characters",
              "next_step is the first concrete step; acceptance says what counts as done",
              "priority is high, medium or low, with priority_reason: one sentence on why",
-             "left_because says why it was left: scope (the task did not allow it), capability "
-             "(this machine lacked what it needs), review_cap (the review rounds ran out), "
-             "waits_on (it waits for an event) or needs_person (only the person can decide or do it)",
-             'left_because=waits_on needs start_when: the condition as JSON text, '
-             '{"kind": "date", "at": "YYYY-MM-DD"} or {"kind": "swarm_out_run", "ref": "so_<id>"}',
-             "left_because=needs_person needs person_reason: intent, irreversible, privacy or account",
              "a correction of a Brain entry is never a todo: it is a cognition unit's overrides"),
     "reference": ("source_url, when given, is https with a host and no credentials",
                   "reference_kind=link needs source_url"),
@@ -257,8 +250,8 @@ class EventUnit(_Unit):
         return self
 
 
-#: why a todo unit's work was left (design 2026-12-24-todo-admission-and-close-judge §6):
-#: it decides where the work goes (core/todo_followups.route)
+#: why a todo unit's work was left (design 2026-12-24-todo-admission-and-close-judge §6);
+#: optional and read by nothing since no ToDo is made from a todo unit (writer ``todo_off``)
 LeftBecause = Literal["scope", "capability", "review_cap", "waits_on", "needs_person"]
 
 
@@ -267,11 +260,10 @@ class TodoUnit(_Unit):
     leave for later (design 2026-11-30-cdf-gaps-out-of-ddd §2.1): one piece of work of
     one Brain. Never a release step and never a state of the moment. Never reinforced.
 
-    Where it goes is decided by ``left_because`` (design 2026-12-24-todo-admission-and-
-    close-judge §6, core/todo_followups): ``scope`` / ``capability`` / ``review_cap`` work
-    is handed to the Swarm Out hub as a follow-up task (no ToDo; the third level of a chain
-    becomes a ToDo of Swarm's); ``waits_on`` becomes a ToDo of Swarm's with its
-    ``start_when``; ``needs_person`` a ToDo of the person's with its ``person_reason``."""
+    The CDF writer makes no ToDo from it and hands its work nowhere: it ends rejected
+    ``todo_off`` (a ToDo is made only when the person asks for one, the person's rule of
+    2026-12-24). ``left_because``, ``start_when`` and ``person_reason`` may still be carried;
+    nothing routes on them."""
 
     kind: Literal["todo"] = "todo"
     scope: Scope
@@ -282,11 +274,11 @@ class TodoUnit(_Unit):
     next_step: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
     # what counts as done: what the close judge checks a claim against
     acceptance: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
-    left_because: LeftBecause
+    left_because: LeftBecause | None = None
     priority: Literal["high", "medium", "low"]
     priority_reason: str = Field(min_length=1, max_length=500)
-    # left_because=waits_on: the start condition as JSON text (a flat field: the
-    # structured-output schema carries no nested objects)
+    # the start condition as JSON text (a flat field: the structured-output schema carries
+    # no nested objects)
     start_when: str | None = Field(default=None, max_length=1000)
     person_reason: Literal["intent", "irreversible", "privacy", "account"] | None = None
     why: str | None = Field(default=None, max_length=TODO_TEXT_MAX)
@@ -297,18 +289,6 @@ class TodoUnit(_Unit):
     def _project(self):
         if not str(self.scope or "").startswith("project:"):
             raise ValueError('a todo is the work of one Brain: scope "project:<name>"')
-        if self.left_because == "waits_on":
-            try:
-                start = json.loads(self.start_when or "")
-            except ValueError:
-                start = None
-            if not isinstance(start, dict) or not start.get("kind"):
-                raise ValueError("left_because=waits_on needs start_when: the condition as JSON "
-                                 'text, e.g. {"kind": "date", "at": "2026-12-31"}')
-        elif self.start_when is not None:
-            raise ValueError("start_when is only for left_because=waits_on")
-        if self.left_because == "needs_person" and self.person_reason is None:
-            raise ValueError("left_because=needs_person needs person_reason")
         return self
 
 
@@ -437,7 +417,8 @@ TIMELINE_PATH = ".context/TIMELINE.md"
 # COMMON_DDD is a General Brain document (Knowledge/Library/<subject>.md, sectioned like a
 # DDD): the home of a unit whose project does not exist (route_general). rerouted_from
 # marks a unit its evidence kept out of the every-turn files (pipeline_v2._admitted).
-# TODO is no file: the writer creates a ToDo of the unit's project (todo_manager).
+# TODO is no file: the writer makes no ToDo from it and rejects the unit ``todo_off``
+# (a ToDo is made only when the person asks for one).
 StoreV2 = Literal["KNOWLEDGE", "COMMON_DDD", "STEERING", "USER", "TOOLS", "EVOLUTION", "DDD", "MEMORY",
                   "TIMELINE", "TODO"]
 

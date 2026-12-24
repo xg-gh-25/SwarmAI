@@ -1370,44 +1370,13 @@ class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
                 result["linked_context"] = json.dumps(lc, ensure_ascii=False)
         return result
 
-    async def list_by_linked_context(self, match: dict, *, status_in: "tuple[str, ...]",
-                                     review_state_null: bool = False) -> list[T]:
-        """The ToDos whose status is in *status_in* (and, with *review_state_null*, that
-        are not in review) and whose linked_context JSON holds every top-level key of
-        *match* with exactly that value, oldest first. A row whose linked_context is not
-        valid JSON never matches. Keys and values are bound as parameters (the JSON path
-        too), so nothing from them reaches the SQL text.
-
-        Reader: ``core/bots/executor._create_todo`` (a Bot's open ToDo for one thread
-        is the one with ``{"type": "bot", "bot": <id>, "thread": <id>}``)."""
-        if not match or not status_in:
-            return []
-        where = [f"status IN ({', '.join('?' for _ in status_in)})"]
-        params: list = list(status_in)
-        if review_state_null:
-            where.append("review_state IS NULL")
-        for key, value in match.items():
-            if not isinstance(key, str) or '"' in key or "\\" in key:
-                raise ValueError(f"linked_context key not usable as a JSON path: {key!r}")
-            where.append("CASE WHEN json_valid(linked_context) "
-                         "THEN json_extract(linked_context, ?) END = ?")
-            params += [f'$."{key}"', value]
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE {' AND '.join(where)} "
-                "ORDER BY created_at, rowid", params
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
     async def find_open_by_source_ref(self, source_ref: str, *,
                                       status_in: "tuple[str, ...]",
                                       review_state_null: bool = False) -> Optional[T]:
         """The oldest ToDo whose status is in *status_in* (and, with *review_state_null*,
         that is not in review) and whose ``source_ref`` is exactly *source_ref* (already
-        normalized: core/todo_conditions.normalize_source_ref), or None. Readers:
-        ``todo_manager.create`` and a Bot's ``create_todo`` (one open ToDo per source object)."""
+        normalized: core/todo_conditions.normalize_source_ref), or None. Reader:
+        ``todo_manager.create`` (one open ToDo per source object)."""
         if not source_ref or not status_in:
             return None
         marks = ", ".join("?" for _ in status_in)

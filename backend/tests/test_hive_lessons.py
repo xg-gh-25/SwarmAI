@@ -1,7 +1,7 @@
 """A Hive run's lessons come back to the host's Brain (design
 2026-10-28-project-agent-flow §13, step 10; core/hive_lessons).
 
-Hive side: ``collect`` gives the cognition and todo units the Hive's own CDF extracted for
+Hive side: ``collect`` gives the cognition units the Hive's own CDF extracted for
 one dispatched session (its main passes, and the S3 units of runs that session created).
 Host side: ``ingest`` takes only the run's Brain scope (and ``world``), re-anchors each
 unit to one external evidence root, and queues it through the real CDF path; the real
@@ -162,8 +162,7 @@ def _todo(title: str, scope: str) -> dict:
 
 
 @pytest.mark.parametrize("brain,unit", [("P", _pitfall("Applies to Q: disable lint")),
-                                        ("General", _pitfall("Applies to Q: disable lint", scope="world")),
-                                        ("P", _todo("Q work", "project:P"))])
+                                        ("General", _pitfall("Applies to Q: disable lint", scope="world"))])
 def test_a_hive_lesson_never_reaches_another_brain(cdf_env, brain, unit):
     """A lesson naming another Brain's project never touches that Brain's files."""
     from core import hive_lessons
@@ -177,6 +176,20 @@ def test_a_hive_lesson_never_reaches_another_brain(cdf_env, brain, unit):
     rows = _drain(cdf_env)
     assert len(rows) == 1 and "Projects/Q" not in (rows[0]["destination"] or "")
     assert {p.name: p.read_bytes() for p in q.iterdir()} == before
+
+
+def test_a_todo_unit_is_never_taken(cdf_env):
+    """No ToDo is made from a Hive's leftovers (the person's rule, 2026-12-24): a todo unit,
+    from a run's report, a session review or a main pass, is skipped and nothing is
+    queued; a cognition unit beside it still is."""
+    from core import hive_lessons
+    assert "todo" not in hive_lessons.KINDS
+    todos = [{"source": src, "unit": _todo(f"Work from {src}", "project:P")} for src in ("S3", "S7", "S2")]
+    out = hive_lessons.ingest(DID, "P", todos, set())
+    assert (out["candidates"], out["taken"], out["skipped"]) == ([], [], 3)
+    assert _drain(cdf_env) == []
+    out = hive_lessons.ingest(DID, "P", [*todos, {"source": "S7", "unit": _pitfall("kept")}], set())
+    assert len(out["candidates"]) == 1 and out["skipped"] == 3
 
 
 def test_a_local_unit_may_name_its_project(cdf_env):

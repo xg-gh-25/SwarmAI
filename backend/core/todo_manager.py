@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 #: the statuses an automatic write may change (handled / cancelled / deleted are final)
 ACTIVE_STATUSES = ("pending", "overdue", "in_discussion")
+
+
+class AutomaticToDoRefused(ValueError):
+    """A model tried to create a ToDo on its own (``ai_detected``): never written."""
 #: a write that lost to a concurrent edit is retried on a fresh read this many times
 _CAS_TRIES = 2
 
@@ -117,25 +121,24 @@ class ToDoManager:
             raise ValueError("SwarmWS workspace config not found. Please initialize the application first.")
         return default_workspace["id"]
 
-    async def create(self, data: ToDoCreate, *, dedup_by_title: bool = True,
-                     by_person: bool = False) -> ToDoResponse:
+    async def create(self, data: ToDoCreate, *, by_person: bool = False) -> ToDoResponse:
         """Create a new ToDo.
 
         Args:
             data: ToDoCreate schema with ToDo details.
                   If workspace_id is not provided, defaults to SwarmWS.
-            dedup_by_title: return an open ToDo with the same title (+source) instead
-                  of creating one. False for a caller whose ToDo is named by an id it
-                  assigns (a Bot's thread, core/bots/executor._create_todo) and that has
-                  already looked for it: a title shared by two threads, or by a ToDo in
-                  review, is then not the same work.
             by_person: the person writes it themselves (``POST /api/todos`` with the
                   person's caller: the app's form, a click); any other caller is a model.
 
         Every create passes the admission checks first (core/todo_admission: a priority,
         an owner, a start condition for Swarm's, and for a model's ToDo the reasons and
         the work packet), whatever its source: AdmissionError (a ValueError) and nothing
-        is written. A ToDo written wakes the Bots that read ToDos (core/todo_bot_input).
+        is written.
+
+        No ToDo is made by a model on its own (the person's rule, 2026-12-24): an
+        ``ai_detected`` create (CDF, a Bot, any unattended writer) is refused with
+        ``AutomaticToDoRefused`` (a ValueError) and nothing is written. A ToDo comes only
+        from the person (the app's form, a click) or from an agent the person asked for one.
 
         Returns:
             ToDoResponse: The created ToDo (or existing if deduplicated).
@@ -144,9 +147,10 @@ class ToDoManager:
         """
         import asyncio as _asyncio
         from core import todo_admission
-        admitted = await _asyncio.to_thread(todo_admission.check, data, by_person=by_person)
         if data.source_type.value == "ai_detected":
-            data = self.gate_ai_detected(data)
+            raise AutomaticToDoRefused(
+                "no ToDo is created automatically: a ToDo is made only when the person asks for one")
+        admitted = await _asyncio.to_thread(todo_admission.check, data, by_person=by_person)
 
         # Default workspace_id to SwarmWS if not provided
         workspace_id = data.workspace_id
@@ -175,7 +179,7 @@ class ToDoManager:
             if existing:
                 logger.debug("Dedup gate: todo %s is open for the same source object", existing["id"][:8])
                 return self._dict_to_response(existing)
-        elif data.title and dedup_by_title:
+        elif data.title:
             existing = await self._find_duplicate(workspace_id, data.title, data.source)
             if existing:
                 logger.debug("Dedup gate: returning existing todo %s", existing["id"][:8])
@@ -217,12 +221,6 @@ class ToDoManager:
 
         result = await db.todos.put(todo_dict)
         logger.info(f"Created ToDo {todo_id} in workspace {workspace_id}")
-        try:
-            from core.todo_bot_input import wake_on_new
-            wake_on_new()
-        except Exception:  # noqa: BLE001 — a hint to the Bots, never the ToDo's write
-            logger.debug("ToDo %s: no Bot check started", todo_id[:8], exc_info=True)
-
         return self._dict_to_response(result)
 
     async def get(self, todo_id: str) -> Optional[ToDoResponse]:
@@ -308,10 +306,9 @@ class ToDoManager:
 
     @staticmethod
     def gate_ai_detected(data: ToDoCreate) -> ToDoCreate:
-        """The gate for a ToDo a model wrote (``ai_detected``): every write of one goes
-        through this manager (the session summary, the migration, CDF's todo units, POST
-        and PUT /api/todos, a review's re-created copy; the radar skill's CLI writes no
-        ai_detected ToDo): credentials redacted (in the title, the description and every
+        """The gate for a ToDo a model wrote (``ai_detected``): no new one is created
+        (``create`` refuses it, ``AutomaticToDoRefused``), so this guards an edit of one
+        made before 2026-12-24 (PUT /api/todos, ``update``): credentials redacted (in the title, the description and every
         text of linked_context, which is shown and put into a dispatched agent's
         prompt), and refused
         (ValueError) when the injection scanner flags the title or a sentence of the

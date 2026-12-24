@@ -30,8 +30,9 @@ def _no_gap_entry(ws: Path) -> None:
 
 
 def test_no_source_writes_a_gap_entry(cdf_env, main_loop, monkeypatch) -> None:
-    """S3, S7 and S6 end to end: left-over work becomes a ToDo, a lasting weak point a
-    pitfall, and nothing is written as a gap."""
+    """S3, S7 and S6 end to end: left-over work becomes no ToDo (the run's todo unit ends
+    rejected ``todo_off``, a Hive's is not taken: the person's rule, 2026-12-24), a lasting
+    weak point a pitfall, and nothing is written as a gap."""
     from core import hive_lessons
     from core.ingestion import api_v2
     from core.ingestion.sources import s3_run
@@ -78,9 +79,10 @@ def test_no_source_writes_a_gap_entry(cdf_env, main_loop, monkeypatch) -> None:
     hive_lessons.ingest(DID, "General", [{"source": "S7", "unit": _pitfall("World lesson", scope="world")}],
                         set())
     rows = _drain(cdf_env, run_lane=True)
-    assert {r["state"] for r in rows} == {"written"}, rows
-    assert sorted(t["title"] for t in _todos(cdf_env)) == [
-        "Add a recovery test for the run lane", "Hive work left for later"]
+    todo_rows = [r for r in rows if json.loads(r["claim_group"]).get("kind") == "todo"]
+    assert [(r["state"], r["reason"]) for r in todo_rows] == [("rejected", "todo_off")], rows
+    assert {r["state"] for r in rows if r not in todo_rows} == {"written"}, rows
+    assert _todos(cdf_env) == []
     assert "The platform stops idle sessions" in (cdf_env["ddd"] / "IMPROVEMENT.md").read_text(encoding="utf-8")
     _no_gap_entry(cdf_env["workspace"])
 

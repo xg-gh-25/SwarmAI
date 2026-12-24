@@ -4,7 +4,7 @@ it (design docs/design/2026-12-24-todo-admission-and-close-judge.md §4, D2).
 **Who claims** (``claim``): ``POST /api/todos/{id}/suggest-done`` without a completion
 condition (the radar CLI's ``suggest-done``, the Swarm Out hub reporting a result), the
 lifecycle hook when a session bound to a ToDo ends with something done, the activity
-summary's ``done``, and the AutoToDo Bot's ``close_todo``. None of them closes a ToDo
+summary's ``done``. None of them closes a ToDo
 itself, and none sends it to the person to confirm.
 
 **The claim** names its evidence, each a string ``parse_evidence`` reads:

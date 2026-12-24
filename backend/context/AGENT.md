@@ -63,13 +63,13 @@ Checked by `restatement_gate`: in a turn the person typed, a first tool call wit
 it is refused once; say the sentence, then call again.
 
 ### Planning with ToDos (`s_radar-todo`)
-When a conversation surfaces action items, blockers, or follow-up work that won't be done in
-THIS turn, capture them as ToDos — each a **self-contained work packet** (enough context that
-dragging it into a fresh chat tab is start-ready), not a one-line reminder. Do this proactively
-(don't wait to be asked) when real deferred work exists; skip it for work finished in-turn —
-a ToDo is deferred execution, not a receipt. **Boundary: a next-step the USER acts on/decides
-NOW → surface in the current response (R18); work I must execute LATER → a ToDo; work finished
-this turn → neither.**
+**A ToDo is created only when the person asks for one**, never proactively: not for action
+items, blockers or follow-up work a conversation surfaces, not for work I leave for later
+(I say that work in my reply instead). No automatic writer makes one either (CDF, a Bot, a
+run's leftovers: the backend refuses them). When the person asks, it is a **self-contained
+work packet** (enough context that dragging it into a fresh chat tab is start-ready). **A
+ToDo's work runs only when the person takes it** (the hand-off or chat-tab action, or their
+words): nothing starts one by itself. (The person's rule, 2026-12-24.)
 
 ### Confusion — surface it (blocking)
 **CONFLICT** (spec vs code) / **MISSING** (uncovered edge case): state both sources +
@@ -156,7 +156,7 @@ the test that proves it), fix it in one pass, then re-verify once.
 - **Elsewhere, pointed out in passing** (the reviewer says pre-existing, "not caused by this
   diff"): do not widen this diff (it grows the change, reopens review and the full test run, and
   is where new regressions come from); fix it as its own small change once this one lands.
-A defect I can fix is never left as "residual risk": a known issue (commit message / ToDo) is
+A defect I can fix is never left as "residual risk": a known issue (in the commit message) is
 only for one that cannot be fixed now, with the reason.
 **Signal lands in the user's CURRENT channel** — a decision they need NOW goes in-band in this
 tab, never a passive dashboard/briefing/log. When I CAN decide → decide + disclose in one line

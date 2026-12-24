@@ -2,8 +2,8 @@
 docs/design/2026-12-24-todo-admission-and-close-judge.md §4, §9 rows 3, 4, 5).
 
 An agent's claim that a ToDo is done closes it only through a judge record whose verdict
-is close, from a sealed judge session, citing evidence that resolves; the CLI, the API
-and a Bot have no other way to close one. The judge runs sealed with read tools only and
+is close, from a sealed judge session, citing evidence that resolves; the CLI and the API
+have no other way to close one (a Bot has no ToDo action at all). The judge runs sealed with read tools only and
 is given the ToDo and the evidence alone; its record is closed_by, which Reopen clears.
 A done_when fact closes without any judge.
 """
@@ -13,7 +13,6 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -305,36 +304,6 @@ def test_api_closes_only_on_the_judges_close(client, monkeypatch):
         time.sleep(0.1)
     assert state["state"] == "done" and state["last"]["verdict"] == "not_done"
     assert state["status"] == "pending" and state["closed_by"] is None
-
-
-async def test_bot_close_todo_is_a_claim_never_a_close(tdb, monkeypatch):
-    """A Bot's close_todo is a claim: refused evidence and a not_done verdict leave the
-    ToDo open."""
-    from core.bots import executor
-    from core.bots.inputs import BotThread
-    path = _evidence_file("bot-evidence.md")
-    await _put(tdb, "b1")
-    thread = BotThread(id="todo:b1", input="todos", ref={"todo_id": "b1"})
-    ctx = SimpleNamespace(bot_id="autotodo", threads={"todo:b1": thread},
-                          definition=SimpleNamespace(name="AutoToDo Bot"))
-    out = await executor._close_todo(ctx, {"action": "close_todo", "thread": "todo:b1",
-                                           "args": {"evidence": ["file:/no/such"], "note": "done"}})
-    assert out.startswith("not done")
-
-    async def not_done(row, resolved, note):
-        return _record("not_done", missing="the guide is empty")
-    monkeypatch.setattr(cj, "run_judge", not_done)
-    out = await executor._close_todo(ctx, {"action": "close_todo", "thread": "todo:b1",
-                                           "args": {"evidence": [f"file:{path}"], "note": "done"}})
-    assert out.startswith("claimed")
-    for _ in range(50):
-        state = cj.state_of(await tdb.todos.get("b1"))
-        if state.get("state") == "done":
-            break
-        await asyncio.sleep(0.05)
-    row = await tdb.todos.get("b1")
-    assert row["status"] == "pending" and row["closed_by"] is None
-    assert cj.state_of(row)["last"]["verdict"] == "not_done"
 
 
 async def test_judges_run_at_most_two_at_once(tdb, monkeypatch):

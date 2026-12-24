@@ -98,7 +98,7 @@
         "hold": 1,
         "refuse": 0
       },
-      "create_todo": {
+      "track_item": {
         "allow": 1,
         "hold": 0,
         "refuse": 0
@@ -163,11 +163,11 @@
         "reason": "1 thread(s), 0 due item(s)",
         "actions": [
           {
-            "action": "create_todo",
+            "action": "track_item",
             "thread": "t-priya",
             "verdict": "allow",
             "reason": "the policy allows it",
-            "result": "ToDo td-1"
+            "result": "tracking t-priya"
           }
         ],
         "measures": {

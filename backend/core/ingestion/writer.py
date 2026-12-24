@@ -1,8 +1,8 @@
 """Journaled CDF corpus writer, recovery, and baseline management.
 
 - ``apply_unit`` materializes one judged unit through an immutable write plan; a unit
-  routed to store TODO becomes a ToDo instead (``_apply_todo``: its plan records the
-  intent, then the ToDo it made).
+  routed to store TODO makes no ToDo and is rejected (``_apply_todo``: a ToDo is made only
+  when the person asks for one, the person's rule of 2026-12-24).
 - ``recover`` resumes plans from postconditions and abandons stale plans.
 - ``ensure_baseline`` preserves baseline sovereignty.
 """
@@ -16,7 +16,6 @@ import os
 import re
 import sqlite3
 import tempfile
-import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -1240,27 +1239,13 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
 
 
 # ── the TODO destination (design 2026-11-30-cdf-gaps-out-of-ddd §2.3) ─────────────────
-# Where a todo unit's work goes is decided first, by its ``left_because``
-# (core/todo_followups.route, design 2026-12-24-todo-admission-and-close-judge §6): Swarm's
-# own work a run could not do (scope / capability / review_cap) is handed to the Swarm Out
-# hub as a follow-up task and no ToDo is written (``done`` records ``followup:<id>``), until
-# the chain's last level, which is a ToDo of Swarm's starting the next day; waits_on is a
-# ToDo of Swarm's with the unit's start condition, needs_person one of the person's. A unit
-# without left_because (written before the field) is rejected (``todo_refused``).
-# A ToDo is one ai_detected ToDo through todo_manager.create, run on the
-# daemon's main loop (core.ingestion.main_loop). Its plan is an ingestion_unit journal row
-# whose target is TODO_TARGET (no file) and whose tree_manifest carries the ToDo it is
-# for: ``planned`` is the intent; ``done`` records ``todo:<id>`` in anchors_present.
-# Idempotent by the ToDo's source ``cdf:<unit id>``, found in any status (a ToDo the
-# person handled is still the one this unit made): checked before every create, so a
-# retry, a recovery after a crash, or a create that answered after its timeout never
-# makes a second one. Not created, and the unit rejected (terminal): an open CDF ToDo of
-# the project with the same normalized title or the one a run's report declared it the
-# same as (``already_exists``), or the ai_detected gate refusing it (``todo_refused``).
-# Anything else that fails (no main loop, a timeout, the database) abandons the plan and
-# raises: the worker's _unit_failed retries the unit with backoff.
+# A todo unit makes no ToDo and starts no work: a ToDo is made only when the person asks
+# for one, and work leaves the ToDo list only when the person takes it (the person's rule,
+# 2026-12-24). Its plan is still an ingestion_unit journal row whose target is TODO_TARGET
+# (no file), so a unit routed here ends once, rejected ``todo_off`` (terminal); a ToDo an
+# earlier version already made from the unit (source ``cdf:<unit id>``) is kept as its
+# result, so a retried plan never ends twice.
 TODO_TARGET = "TODO"
-TODO_CREATE_TIMEOUT_S = 60.0      # a genuine hang only: a slow create is normal
 
 
 def _todo_of(plan: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -1297,8 +1282,7 @@ def _todo_spec(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[str
     spec = {"source": f"cdf:{unit_id}", "title": str(group.get("title") or "").strip(),
             "description": description, "linked_context": linked, "project": project,
             "same": group.get("same"), "acceptance": acceptance, origin[0]: origin[1],
-            **{k: group.get(k) for k in ("left_because", "priority", "priority_reason",
-                                         "start_when", "person_reason")}}
+            **{k: group.get(k) for k in ("priority", "priority_reason")}}
     spec["hash"] = _hash(json.dumps(spec, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     return spec
 
@@ -1318,34 +1302,13 @@ def _apply_todo(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[st
     return _execute_todo(conn, _load_plan(row))
 
 
-def _create_todo(data: Any) -> str:
-    """Create the ToDo on the daemon's main loop; its id."""
-    from core.todo_manager import todo_manager
-    from .main_loop import run
-    return str(run(todo_manager.create(data), timeout=TODO_CREATE_TIMEOUT_S).id)
-
-
-def _same_todo(spec: Mapping[str, Any]) -> str | None:
-    """The open CDF ToDo of the unit's project this is the same work as: the one its
-    report declared, else one with the same normalized title."""
-    from core.cdf_todos import normalize_title, open_cdf_todos_sync
-    open_todos = open_cdf_todos_sync(str(spec.get("project") or ""))
-    declared = spec.get("same")
-    if declared and any(t["id"] == declared for t in open_todos):
-        return str(declared)
-    title = normalize_title(str(spec.get("title") or ""))
-    return next((t["id"] for t in open_todos if title and normalize_title(t["title"]) == title), None)
-
-
-def _finish_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], todo_id: str, *,
-                 anchor: str = "todo") -> str:
-    """The plan done on the ToDo it made (``anchor`` ``todo``), or on the follow-up it
-    handed to the Swarm Out hub (``followup``: *todo_id* is the follow-up's id)."""
+def _finish_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], todo_id: str) -> str:
+    """The plan done on the ToDo an earlier version made from the unit."""
     epoch = int(plan.get("owner_epoch") or 0)
-    manifest = {"todo": {**(_todo_of(plan) or {}), f"{anchor}_id": todo_id}}
+    manifest = {"todo": {**(_todo_of(plan) or {}), "todo_id": todo_id}}
     conn.execute("UPDATE ingestion_writes SET step='done',anchors_present=?,tree_manifest=?,"
                  "intended_bytes=NULL,updated_at=? WHERE op_id=? AND step='planned' AND owner_epoch=?",
-                 (json.dumps([f"{anchor}:{todo_id}"]), json.dumps(manifest, ensure_ascii=False),
+                 (json.dumps([f"todo:{todo_id}"]), json.dumps(manifest, ensure_ascii=False),
                   _iso(), plan["op_id"], epoch))
     conn.execute("UPDATE ingestion_units SET state='written',updated_at=? WHERE unit_id=? "
                  "AND state='writing' AND owner_epoch=?", (_iso(), plan["unit_id"], epoch))
@@ -1380,16 +1343,15 @@ def _refuse_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], reason: str,
 
 
 def _execute_todo(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
-    """Make the ToDo of a TODO plan at ``planned`` (module note above); the final step.
-    Any failure abandons the plan and is raised (the unit is judged again)."""
+    """End a TODO plan at ``planned`` (module note above); the final step. Any failure
+    abandons the plan and is raised (the unit is judged again)."""
     if plan["step"] != "planned":
         return str(plan["step"])
     if not _claim_step(conn, str(plan["op_id"]), "planned", int(plan.get("owner_epoch") or 0)):
         return "fenced"
     spec = _todo_of(plan) or {}
     try:
-        with _todo_lock(str(spec.get("project") or "")):
-            return _make_todo(conn, plan, spec)
+        return _make_todo(conn, plan, spec)
     except Exception:
         if conn.in_transaction:
             conn.rollback()
@@ -1397,67 +1359,14 @@ def _execute_todo(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
         raise
 
 
-_TODO_LOCKS: dict[str, threading.Lock] = {}
-_TODO_LOCKS_GUARD = threading.Lock()
-
-
-def _todo_lock(project: str) -> threading.Lock:
-    """One lock per project for the same-work check and the create: the run lane and the
-    ingestion thread both write todos, and two of the same work checked at once would
-    both find nothing and both be created."""
-    with _TODO_LOCKS_GUARD:
-        return _TODO_LOCKS.setdefault(project, threading.Lock())
-
-
-def _send_followup(spec: Mapping[str, Any], level: int, unit_id: str) -> str:
-    """Hand the follow-up to the Swarm Out hub on the daemon's main loop; its id."""
-    from core import todo_followups
-    from .main_loop import run
-    return str(run(todo_followups.send(spec, level, unit_id), timeout=TODO_CREATE_TIMEOUT_S))
-
-
 def _make_todo(conn: sqlite3.Connection, plan: dict[str, Any], spec: Mapping[str, Any]) -> str:
-    """Finish on the ToDo already made from this unit; route the unit by its left_because
-    (core/todo_followups.route): a follow-up for the Swarm Out hub, or a ToDo; refuse the
-    same work as an open one or what admission or the gate refuses, else create it."""
-    from pydantic import ValidationError
-    from core import todo_admission, todo_followups
+    """End the unit (module note above): on the ToDo an earlier version already made from
+    it, else rejected ``todo_off``. Never creates a ToDo nor hands work anywhere."""
     from core.cdf_todos import find_by_source_sync
-    from core.todo_manager import ToDoManager
-    from schemas.todo import ToDoCreate, ToDoSourceType
     made = find_by_source_sync(str(spec["source"]))
     if made is not None:
         return _finish_todo(conn, plan, str(made["id"]))
-    where = todo_followups.route(spec)
-    if where["to"] == "refuse":
-        logger.info("CDF todo %s refused: %s", plan["unit_id"], where["why"])
-        return _refuse_todo(conn, plan, "todo_refused")
-    if where["to"] == "followup":
-        return _finish_todo(conn, plan, _send_followup(spec, where["level"], str(plan["unit_id"])),
-                            anchor="followup")
-    same = _same_todo(spec)
-    if same is not None:
-        return _refuse_todo(conn, plan, "already_exists", same_todo=same)
-    linked = dict(spec["linked_context"])
-    if where.get("level"):
-        # the chain's last level: the ToDo is a follow-up of its own, so its later hand-off
-        # (``--followup``) keeps the level (core/todo_followups.record)
-        fid = todo_followups.followup_id(str(plan["unit_id"]))
-        todo_followups.record(fid, spec, where["level"], str(plan["unit_id"]))
-        linked.update(followup_level=where["level"], followup_id=fid)
-    try:
-        data = ToDoManager.gate_ai_detected(ToDoCreate(
-            workspace_id="", title=spec["title"], description=spec["description"],
-            source=spec["source"], source_type=ToDoSourceType.AI_DETECTED,
-            priority=spec.get("priority") or "none", priority_reason=spec.get("priority_reason"),
-            owner=where["owner"], start_when=where.get("start_when"),
-            person_reason=where.get("person_reason"),
-            linked_context=json.dumps(linked, ensure_ascii=False)))
-        todo_admission.check(data, by_person=False)
-    except (ValidationError, ValueError) as exc:
-        logger.info("CDF todo %s refused: %s", plan["unit_id"], exc)
-        return _refuse_todo(conn, plan, "todo_refused")
-    return _finish_todo(conn, plan, _create_todo(data))
+    return _refuse_todo(conn, plan, "todo_off")
 
 
 def apply_unit(decision: UnitDecision | Mapping[str, Any], unit_row: Any,

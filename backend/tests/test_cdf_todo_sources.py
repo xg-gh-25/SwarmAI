@@ -1,8 +1,9 @@
 """Who may produce a ``todo`` unit (design docs/design/2026-11-30-cdf-gaps-out-of-ddd.md
-§2.2, §2.4, §6): the run's agent in its REFLECT report (``open_work``, at most two), a
-person's answer in a run, and the session review on a worker Hive (at most two per
-session, each citing what the agent itself said). The session review on the host
-produces none. A Hive's todo comes back through ``hive_lessons`` only from S3 or S7.
+§2.2, §2.4, §6): the run's agent in its REFLECT report (``open_work``, at most two) and a
+person's answer in a run. No session review produces one, on the host or on a worker
+Hive, and a Hive's todo never comes back through ``hive_lessons``. The writer makes no
+ToDo from any todo unit (``todo_off``, tests/test_cdf_todo_writer.py): a ToDo is made only
+when the person asks for one (the person's rule, 2026-12-24).
 """
 from __future__ import annotations
 
@@ -14,11 +15,9 @@ import pytest
 
 from tests.test_cdf_s7_review import _cli_transcript, _conversation, model  # noqa: F401
 from tests.test_cdf_todo_contract import todo
-from tests.test_cdf_todo_writer import _todos, main_loop  # noqa: F401 -- fixture
 from tests.test_cdf_v2_e2e import SESSION, _drain, cdf_env  # noqa: F401 -- the fixture
 
 BACKEND = Path(__file__).resolve().parent.parent
-DID = "so_" + "d" * 12
 
 
 def _event(**over):
@@ -115,9 +114,12 @@ def _s7_inbox() -> list[dict]:
         conn.close()
 
 
-def test_the_host_review_records_no_todo(cdf_env, tmp_path, monkeypatch, model) -> None:
+@pytest.mark.parametrize("worker", [False, True])
+def test_no_review_records_a_todo(cdf_env, tmp_path, monkeypatch, model, worker) -> None:
+    """The host's session review and a worker Hive's alike: no todo kind, no todo_units in
+    the schema, and a todo the model gives anyway is invalid and queued nowhere."""
     from core.ingestion.sources import s7_review
-    monkeypatch.setattr("core.app_role.is_worker", lambda: False)
+    monkeypatch.setattr("core.app_role.is_worker", lambda: worker)
     assert "todo" not in s7_review.allowed_kinds()
     assert "todo_units" not in s7_review.review_schema()["properties"]
     prompt = s7_review.build_prompt(s7_review.allowed_kinds(), {"user_messages": 1}, "", "")
@@ -130,67 +132,12 @@ def test_the_host_review_records_no_todo(cdf_env, tmp_path, monkeypatch, model) 
     assert out["units"] == 0 and out["invalid"] == 1 and _s7_inbox() == []
 
 
-def test_the_worker_review_records_the_todos_of_its_own_words(cdf_env, tmp_path, monkeypatch, model) -> None:
-    from core.ingestion.sources import s7_review
-    monkeypatch.setattr("core.app_role.is_worker", lambda: True)
-    assert "todo" in s7_review.allowed_kinds()
-    assert "todo_units" in s7_review.review_schema()["properties"]
-    sdk = _cli_transcript(tmp_path, monkeypatch)
-    users = _conversation(cdf_env)
-    units = [todo(title="Said by the person only", evidence=[f"event:{users[0]}"]),
-             todo(title="First later", evidence=["r1"]),
-             todo(title="Second later", evidence=["r1", f"event:{users[2]}"]),
-             todo(title="Third later", evidence=["r1"])]
-    out = s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None,
-                                   runner=_todo_runner(units))
-    assert [p["title"] for p in _s7_inbox()] == ["First later", "Second later", "Third later"]
-    assert out["units"] == 3 and out["invalid"] == 1
-    from core.ingestion.store import connect_ro
-    conn = connect_ro()
-    try:
-        reasons = [i["reason"] for r in conn.execute(
-            "SELECT invalid_units FROM extraction_attempts WHERE source='S7'")
-            for i in json.loads(r[0] or "[]")]
-    finally:
-        conn.close()
-    assert reasons == ["todo_without_own_words"]
-
-
-def test_the_hive_takes_a_todo_from_a_run_or_a_review_only(cdf_env) -> None:
+def test_the_hive_gives_no_todo_back(tmp_path, monkeypatch) -> None:
+    """Worker side: a todo an older Hive left in its inbox is not collected for the host;
+    a cognition unit beside it is."""
     from core import hive_lessons
-    assert hive_lessons.KINDS == ("cognition", "todo")
-    lessons = [{"source": "S3", "unit": todo(title="From the run")},
-               {"source": "S7", "unit": todo(title="From the review")},
-               {"source": "S2", "unit": todo(title="From the session pass")},
-               {"unit": todo(title="No source")},
-               {"source": "S7", "unit": {"kind": "gap", "gap_kind": "risk", "scope": "project:P",
-                                         "title": "An older Hive's gap", "what": "w",
-                                         "proposed_next": "n", "evidence": ["event:x"]}}]
-    out = hive_lessons.ingest(DID, "P", lessons, set())
-    assert len(out["taken"]) == 2 and out["skipped"] == 3
-
-
-def test_a_hive_todo_becomes_one_todo_however_often_it_is_settled(cdf_env, main_loop) -> None:
-    from core import hive_lessons
-    # the run's todo and the review's todo of one session say the same: the run's is kept
-    lessons = [{"source": "S7", "unit": todo(what="The review's account of it.")},
-               {"source": "S3", "unit": todo(what="The run's account of it.")}]
-    first = hive_lessons.ingest(DID, "P", lessons, set())
-    assert len(first["candidates"]) == 2
-    _drain(cdf_env)
-    lost = hive_lessons.ingest(DID, "P", lessons, set())       # the record lost its digests
-    assert lost["candidates"] == first["candidates"]
-    _drain(cdf_env)
-    rows = _todos(cdf_env)
-    assert len(rows) == 1 and "The run's account of it." in rows[0]["description"]
-    assert f"Hive dispatch {DID}" in rows[0]["description"]
-    assert json.loads(rows[0]["linked_context"])["dispatch_id"] == DID
-
-
-def test_the_hive_gives_its_todos_back(tmp_path, monkeypatch) -> None:
-    """Worker side: a todo stays in the inbox and is collected for the host."""
-    from core import hive_lessons
-    from tests.test_hive_lessons import SID, _inbox
+    from tests.test_hive_lessons import SID, _inbox, _pitfall
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
-    _inbox([("S7", SID, "main", todo(title="Left for later"))])
-    assert [x["unit"]["title"] for x in hive_lessons.collect(SID)["lessons"]] == ["Left for later"]
+    _inbox([("S7", SID, "main", todo(title="Left for later")),
+            ("S7", SID, "main", _pitfall("Kept lesson"))])
+    assert [x["unit"]["kind"] for x in hive_lessons.collect(SID)["lessons"]] == ["cognition"]

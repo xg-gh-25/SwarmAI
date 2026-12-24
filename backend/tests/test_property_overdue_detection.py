@@ -40,7 +40,8 @@ todo_title_strategy = st.text(
     max_size=100,
 ).filter(lambda x: x.strip())
 
-source_type_strategy = st.sampled_from(list(ToDoSourceType))
+# every source type a create may carry: an ai_detected ToDo is never created (todo_manager)
+source_type_strategy = st.sampled_from([t for t in ToDoSourceType if t is not ToDoSourceType.AI_DETECTED])
 # a ToDo is written with a real priority (core/todo_admission: none is refused)
 priority_strategy = st.sampled_from([p for p in Priority if p is not Priority.NONE])
 

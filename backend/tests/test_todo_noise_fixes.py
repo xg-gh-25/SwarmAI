@@ -36,7 +36,7 @@ def _create_todo(client: TestClient, workspace_id: str, **overrides) -> dict:
         "workspace_id": workspace_id,
         "title": overrides.pop("title", "Test ToDo"),
         "source": overrides.pop("source", "test_source"),
-        "source_type": overrides.pop("source_type", "ai_detected"),
+        "source_type": overrides.pop("source_type", "chat"),
         "priority": overrides.pop("priority", "medium"),
         "owner": overrides.pop("owner", "person"),
         **overrides,
@@ -59,7 +59,7 @@ class TestDeduplicateGate:
             "workspace_id": workspace_id,
             "title": "Evolution proposal: s_foo (conf 24%)",
             "source": "evolution_pipeline",
-            "source_type": "ai_detected",
+            "source_type": "chat",
             "priority": "medium", "owner": "person",
         })
         assert resp.status_code == 201
@@ -79,7 +79,7 @@ class TestDeduplicateGate:
             "workspace_id": workspace_id,
             "title": "Streaming fix2",
             "source": "pipeline:run_xyz",
-            "source_type": "ai_detected",
+            "source_type": "chat",
             "priority": "medium", "owner": "person",
         })
         todo2 = resp.json()
@@ -93,7 +93,7 @@ class TestDeduplicateGate:
             "workspace_id": workspace_id,
             "title": "Fix bug X",
             "source": "source_b",
-            "source_type": "ai_detected",
+            "source_type": "chat",
             "priority": "medium", "owner": "person",
         })
         assert resp.status_code == 201
@@ -111,7 +111,7 @@ class TestDeduplicateGate:
             "workspace_id": workspace_id,
             "title": "Old task",
             "source": "evolution_pipeline",
-            "source_type": "ai_detected",
+            "source_type": "chat",
             "priority": "medium", "owner": "person",
         })
         assert resp.status_code == 201

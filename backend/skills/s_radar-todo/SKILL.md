@@ -1,6 +1,6 @@
 ---
 name: radar-todo
-description: "Manage SwarmAI ToDos: add, list, edit, complete, delete; each todo is a self-contained work packet. Also creates todos from action items. TRIGGER: \"add todo\", \"create todo\", \"my todos\", \"加个待办\". NOT FOR: calendar events."
+description: "Manage SwarmAI ToDos: add, list, edit, complete, delete; each todo is a self-contained work packet. Only when the person asks: never proactively. TRIGGER: \"add todo\", \"create todo\", \"my todos\", \"加个待办\". NOT FOR: calendar events."
 tier: always
 ---
 # ToDo Skill
@@ -108,7 +108,7 @@ Every todo's `linked_context` field stores a JSON object with structured context
 - `--start-when JSON`: what Swarm's own ToDo waits for before it can start, e.g.
   `'{"kind": "date", "at": "2026-12-31"}'`, `'{"kind": "swarm_out_run", "ref": "so_<id>"}'` or a
   kind the internal toolkit declares; an optional `"note"` names the part a machine cannot
-  check (the AutoToDo Bot judges it)
+  check
 - `--description` / `-d`: Why this todo exists + background
 - `--source-type`: `chat` (default) | `email` | `slack` | `meeting` | `integration`
   (not `manual`, the person's own form, nor `ai_detected`: see below)
@@ -269,90 +269,27 @@ person's, in the app.
 > in the work packet. A chat todo about work-with-a-doc that omits `design_docs`
 > is an incomplete work packet.
 
-### AI-detected todos (source_type=`ai_detected`) — not written by this skill
+### Only the person asks for a ToDo
 
-An `ai_detected` ToDo is one a model writes without the user in the loop (a run's or a
-Hive's leftover work, a Bot). The backend writes it through its own gate (credentials
-redacted; refused when the injection scanner flags its text), so `add` does not accept
-`--source-type ai_detected`. Nothing writes one after a session: the activity summary
-only claims an open ToDo the session finished, for the close judge, it never creates one.
-A run's leftover work that is Swarm's own (out of the task's scope, a capability the
-machine lacked, review rounds run out) is handed to Swarm Out as a follow-up, not written
-as a ToDo. A ToDo you create during a chat, with the user there, is a `chat` ToDo; give
-it `--description` (why, and what triggered it), `--next-step`, `--acceptance` and
-`--files`.
+**Create a ToDo only when the person asks for one in this conversation** ("add a todo",
+"加个待办", "remind me", "put this on my list"). Never create one on your own: not for
+action items, blockers or follow-up work a conversation surfaces, not at the end of a
+task, not for work you decided to leave for later. Say that work in your reply instead.
+(The person's rule, 2026-12-24.)
 
-## Proactive ToDo Detection
+Nothing else creates a ToDo: the backend refuses an `ai_detected` one (a run's or a Hive's
+leftover, a Bot, the session summary), so `add` does not accept `--source-type
+ai_detected`.
 
-A ToDo has two ways in: the user asks for one in a session, or you, the agent in the
-session, record work that was decided to be done later and say so in your reply. No
-ToDo is written after the session. So when a session leaves real work for later, this
-is the only moment it gets recorded: decide it here, with the rules below.
-
-### Before you create one
-
-1. **Swarm can do it now** → no ToDo: hand it to Swarm Out now.
-2. **You cannot say what breaks if it is never done** → no ToDo.
-3. **An open ToDo is already about the same object** → no ToDo: update that one.
-4. **A release step or a state of the moment** (push, build, deploy, "waiting for CI") →
-   no ToDo.
-5. **A Brain entry is out of date** → no ToDo: correct the entry through CDF (an override
-   or a withdrawal).
-
-Then ask: **"Would the user regret NOT seeing this tomorrow?"** If you're not confident the
-answer is yes → don't create it.
-
-### Announce in chat
-
-- **Always announce in chat.** Never create silently. Show the user what you added:
-  ```
-  📌 Added to ToDo: "Test SSE disconnect with real network kill" (🔴 high)
-  ```
-  User can immediately say "remove that" if it's noise. Silent creation = shadow
-  decisions = trust violation.
-
-### When to Create (passes regret test)
-
-1. **User commits to future action**: "I'll do X tomorrow", "need to follow up on Y",
-   "let me think about Z" — people forget verbal commitments. Capture before it's lost.
-
-2. **Blocker identified**: Work can't proceed because of a dependency, missing info,
-   or approval needed. Without a visible todo, the blocker gets buried in chat history.
-
-3. **COE follow-up**: Patch ships now, the real architectural fix is the todo. Without
-   it, the fix never happens. (Evidence: 3 COEs in our history with this exact pattern.)
-
-### When NOT to Create (fails regret test)
-
-- **Vague observations** — "might want to look at X" is not a todo. If you can't fill
-  `next_step` with a concrete action, it's not ready.
-- **Minor improvements** — "could refactor this function" is not worth a todo slot.
-  Note it in the session, move on.
-
-### Context Requirements for Proactive Todos
-
-Every proactive todo MUST have:
-- `--priority` and `--priority-reason`
-- `--owner` with `--person-reason` (person) or `--start-when` (swarm)
-- `--next-step` — concrete first action (not "investigate" — an actual step)
-- `--acceptance` — measurable definition of done
-- `--files` — for code-related todos, all files involved
-- `--description` — WHY this was flagged, what triggered detection
-- `--source-type chat`
-
-Should have (when applicable):
-- `--design-docs` — if a design doc exists for this work
-- `--commits` — recent related commits
-- `--memory-refs` — any MEMORY.md COEs, lessons, or decisions that apply
-- `--blockers` — what's blocking, if anything
+A ToDo you create because the person asked is a `chat` ToDo; give it `--description`
+(why, and what they asked), `--next-step`, `--acceptance` and `--files`.
 
 ## Lifecycle
 
 Open ToDos (pending, overdue, in_discussion) are never closed on a timer; a pending or overdue one of
-the person's left untouched shows in Needs You (one of Swarm's is Swarm's own matter). The
-AutoToDo Bot looks after the open ones every day and whenever one is written: it claims the
-ones already done for the close judge, merges duplicates, hands Swarm's own to Swarm Out
-once their start has come, and corrects a priority or owner that does not fit. A ToDo
+the person's left untouched shows in Needs You (one of Swarm's is Swarm's own matter). A ToDo's
+work runs only when the person takes it (the ToDo page's hand-off or "do in a chat tab", or
+their words in chat): nothing starts a ToDo by itself. A ToDo
 dragged into a chat is `in_discussion` while that chat runs, and back to `pending` when it
 ends. Handled, cancelled and deleted ToDos are appended to
 `Knowledge/Archives/todo-archive.jsonl` and removed from the DB 14 days after their last update.
@@ -366,5 +303,6 @@ ends. Handled, cancelled and deleted ToDos are appended to
 - **Writes through the daemon**: `add`, `suggest-done`, a cancel and a delete call the local
   daemon (`SWARM_BACKEND_PORT`, as this session: `SWARM_CALLER_KEY`); `update` and a move
   between open statuses write SQLite directly (WAL mode, safe with the backend's reads).
-- **Drag-to-chat**: When user drags a todo into chat, frontend sends the todo ID.
-  Agent calls `get <id>` to load the full work packet, then executes.
+- **Drag-to-chat**: When the user drags a todo into chat, frontend sends the todo ID.
+  That is the person taking it: the agent calls `get <id>` to load the full work packet,
+  then executes. Never start a ToDo's work the person did not take.
