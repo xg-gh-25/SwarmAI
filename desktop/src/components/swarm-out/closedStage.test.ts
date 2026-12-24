@@ -39,12 +39,13 @@ describe('closed stage', () => {
     expect(new Set(labels).size).toBe(4);
     for (const l of labels) {
       expect(l).not.toMatch(/^swarmOut\./);          // a real text, not a missing key
-      expect(l).not.toBe(stageLabel('closed'));      // the reason, not the bare stage
     }
+    // the reason, not the bare stage: only "discarded" is the outcome word itself
+    expect(labels.filter((l) => l !== stageLabel('closed'))).toEqual(['Reverted', 'Expired', 'Hive gone']);
     expect(labels).toEqual(['Discarded', 'Reverted', 'Expired', 'Hive gone']);
-    // a reason this build does not know reads as the stage itself
-    expect(stageLabel('closed', 'something_new')).toBe('Closed');
-    expect(stageLabel('closed', null)).toBe('Closed');
+    // a reason this build does not know reads as the stage itself: the outcome word
+    expect(stageLabel('closed', 'something_new')).toBe('Discarded');
+    expect(stageLabel('closed', null)).toBe('Discarded');
     // the other stages keep their own words
     expect(stageLabel('accepted')).toBe('Accepted');
   });

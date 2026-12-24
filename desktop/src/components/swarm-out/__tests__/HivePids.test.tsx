@@ -127,10 +127,11 @@ describe("a Hive's process table on its row", () => {
       streaming: 0, saturated: false, memory_percent: 10, carrier, cert_valid_until: null, blocked });
     render(<FleetPills fleet={{ running: 3, hives: [hive('a', null, 'ec2'), hive('b', 'pid_exhaustion', 'ec2'),
       hive('c', 'pid_exhaustion', 'ssh')] }} failed={false} />);
-    const pills = await screen.findAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
-    expect(pills[1].getAttribute('title')).toBe('running out of PIDs');
-    expect(pills[2].getAttribute('title')).toBe('running out of PIDs');
+    // every place in the header's list; the two that take no task are pills of their own
+    const places = await screen.findAllByTestId('so-fleet-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
+    const pills = screen.getAllByTestId('so-fleet-pill');
+    expect(pills.map((p) => p.getAttribute('title'))).toEqual(['running out of PIDs', 'running out of PIDs']);
   });
 
   it('reads in Chinese too', async () => {

@@ -101,7 +101,7 @@ export function nodeLook(t: TFunction, p: DispatchPlanPackage, rows: Map<string,
   if (p.state === 'ready') return { ...base, dot: 'hollow', word: w(t, 'chat.swarmOut.plan.node.ready', 'Ready to dispatch'), tone: null };
   if (p.state === 'upstream_closed') {
     return { ...base, dot: 'hollow', tone: 'error', glyph: '✕',
-      word: w(t, 'chat.swarmOut.plan.node.upstreamClosed', `upstream ${(p.closed_upstream ?? []).join(sep)} closed`, { wps: (p.closed_upstream ?? []).join(sep) }) };
+      word: w(t, 'chat.swarmOut.plan.node.upstreamClosed', `upstream ${(p.closed_upstream ?? []).join(sep)} discarded`, { wps: (p.closed_upstream ?? []).join(sep) }) };
   }
   return { ...base, dot: 'hollow', tone: null,
     word: w(t, 'chat.swarmOut.plan.node.waits', `waits for ${(p.waits_for ?? []).join(sep)}`, { wps: (p.waits_for ?? []).join(sep) }) };

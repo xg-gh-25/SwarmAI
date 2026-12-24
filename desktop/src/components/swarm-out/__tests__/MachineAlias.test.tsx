@@ -104,14 +104,23 @@ describe('the pill and the where tag', () => {
   it('show the alias with the raw name on hover, and the raw name once cleared', () => {
     const fleet: SwarmOutFleet = { running: 2, hives: [fh(RAW, { alias: 'Dev B' }), fh('elastic', { carrier: 'agentcore', status: 'ready' })] };
     const { rerender } = render(<FleetPills failed={false} fleet={fleet} />);
-    const [pill, elastic] = screen.getAllByTestId('so-fleet-pill');
+    // every place ready: listed on the summary's hover, the raw name beside the alias
+    const [place, elastic] = screen.getAllByTestId('so-fleet-place');
+    expect(place.dataset.name).toBe('Dev B');
+    expect(place.textContent).toContain(RAW);
+    expect(elastic.dataset.name).toBe('Elastic Workers');
+    // a place that cannot take a task is its own pill: the alias, the raw name on hover
+    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW, { alias: 'Dev B', blocked: 'pid_exhaustion' })] }} />);
+    const pill = screen.getByTestId('so-fleet-pill');
     expect(within(pill).getByTestId('so-fleet-pill-name').textContent).toBe('Dev B');
     expect(pill.getAttribute('title')).toContain(RAW);
-    expect(within(elastic).getByTestId('so-fleet-pill-name').textContent).toBe('Elastic Workers');
-    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW)] }} />);
+    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW, { blocked: 'pid_exhaustion' })] }} />);
     const cleared = screen.getByTestId('so-fleet-pill');
     expect(within(cleared).getByTestId('so-fleet-pill-name').textContent).toBe(RAW);
     expect(cleared.getAttribute('title')).not.toContain(RAW);
+    rerender(<FleetPills failed={false} fleet={{ running: 1, hives: [fh(RAW)] }} />);
+    expect(screen.getByTestId('so-fleet-place').textContent).toContain(RAW);
+    expect(screen.getByTestId('so-fleet-place').textContent?.split(RAW)).toHaveLength(2);   // named once, no raw line
   });
 
   it('the run card names where it ran by the alias, the raw name in its title', () => {

@@ -128,16 +128,23 @@ describe('where tasks can run, in the header', () => {
       { name: 'elastic', status: 'ready', region: null, version: '2.3.0', instance_type: 'agentcore',
         reachable: null, streaming: null, saturated: null, memory_percent: null, carrier: 'agentcore' },
     ] }} />);
+    // the place that cannot take a task is a pill of its own; the ready ones are one summary
     const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => [p.getAttribute('data-carrier'), p.getAttribute('data-tone')]))
+    expect(pills.map((p) => [p.getAttribute('data-carrier'), p.getAttribute('data-tone')])).toEqual([['ec2', 'error']]);
+    expect(screen.getByTestId('so-fleet-summary').textContent).toContain('2 places ready');
+    // every place on hover: its name, EC2 or AgentCore, its load
+    const places = screen.getAllByTestId('so-fleet-place');
+    expect(places.map((p) => [p.getAttribute('data-carrier'), p.getAttribute('data-tone')]))
       .toEqual([['ec2', 'ok'], ['ec2', 'error'], ['agentcore', 'ok']]);
-    expect(pills[0].textContent).toContain('explorer');
-    expect(pills[0].getAttribute('title')).toMatch(/2/);
-    expect(pills[0].getAttribute('title')).toMatch(/58%/);
-    expect(pills[2].textContent).toContain('Elastic Workers');
+    expect(places[0].textContent).toContain('explorer');
+    expect(places[0].textContent).toMatch(/2 running/);
+    expect(places[0].textContent).toMatch(/58%/);
+    expect(places[2].textContent).toContain('Elastic Workers');
     expect(screen.getByTestId('so-fleet').textContent).not.toMatch(/\d+ of \d+ slots/);
-    fireEvent.click(pills[1]);
+    fireEvent.click(pills[0]);
     expect(opened).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('so-fleet-summary'));
+    expect(opened).toHaveBeenCalledTimes(2);
     window.removeEventListener('swarm:open-swarm-out-settings', opened);
   });
 });

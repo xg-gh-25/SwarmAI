@@ -13,7 +13,8 @@
  *  - I8: is a group with a run that waits on the person first, its frame (head, line,
  *    rail) never amber, and a group that waits only on the agent not moved first?
  *  - I9: are the section count and the verdict counted in pieces of work (a group or a
- *    loose run is one, a piece that waits on the person counted once)?
+ *    loose run is one, a piece that waits on the person counted once), and only pieces
+ *    with a live run (a plan whose packages were never sent is on the folded line)?
  *  - is today's RunningCard drawn unchanged inside a group (only the package id, what it
  *    waits for and the attempt added); do J / K walk the runs in the order shown; is the
  *    Canvas plan section gone?
@@ -116,20 +117,25 @@ describe('I5: every run once, and a run of a plan never lost', () => {
     const g = (await screen.findAllByTestId('so-group'))[0];
     await waitFor(() => expect(within(g).getByTestId('so-group-progress').textContent).toContain('1/2 done'));
     expect(within(g).getByTestId('so-group-line').dataset.wp).toBe('W1');
-    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);
+    expect(screen.queryAllByTestId('so-done-line')).toHaveLength(0);
+    expect(screen.queryAllByTestId('so-done-day')).toHaveLength(0);
     expect(cardIds()).toEqual(['d2']);
   });
 });
 
 describe('I6: a group is the id written at dispatch, never the title', () => {
   it('two runs with one title and two plans are two groups; runs of neither stand alone', () => {
+    // two packages each: a one-package plan is drawn as its run's card, not a group
     board([run('p1', 'running', { plan: 'pl_0000000a', wp: 'W1', title: 'Fix login' }),
+      run('q1', 'running', { plan: 'pl_0000000a', wp: 'W2', title: 'Fix login' }),
       run('p2', 'running', { plan: 'pl_0000000b', wp: 'W1', title: 'Fix login' }),
+      run('q2', 'running', { plan: 'pl_0000000b', wp: 'W2', title: 'Fix login' }),
       run('l1', 'running', { title: 'Fix login' }), run('l2', 'running', { title: 'Fix login' }),
-      run('c1', 'running', { parent_run: 'run_0000000000aa', wp: 'W1', title: 'Fix login' })]);
+      run('c1', 'running', { parent_run: 'run_0000000000aa', wp: 'W1', title: 'Fix login' }),
+      run('c2', 'running', { parent_run: 'run_0000000000aa', wp: 'W2', title: 'Fix login' })]);
     expect(groups().map((g) => g.dataset.group).sort()).toEqual(['plan:pl_0000000a', 'plan:pl_0000000b', 'run:run_0000000000aa']);
     const inGroups = groups().flatMap((g) => within(g).getAllByTestId('so-run-card').map((c) => c.dataset.id));
-    expect(inGroups.sort()).toEqual(['c1', 'p1', 'p2']);
+    expect(inGroups.sort()).toEqual(['c1', 'c2', 'p1', 'p2', 'q1', 'q2']);
     expect(cardIds().filter((id) => !inGroups.includes(id)).sort()).toEqual(['l1', 'l2']);
     expect([groupKey({ plan: null, parent_run: null }), groupKey({ plan: 'pl_x', parent_run: null }),
       groupKey({ plan: null, parent_run: 'run_y' })]).toEqual([null, 'plan:pl_x', 'run:run_y']);
@@ -137,19 +143,20 @@ describe('I6: a group is the id written at dispatch, never the title', () => {
 });
 
 describe('I7: a package sent again', () => {
-  it('shows its latest run, says the attempt, and its big card lists both', async () => {
+  it('shows its latest run, says the attempt, and its big card lists both (a one-package plan: its run\'s card)', async () => {
     const first = run('t1', 'closed', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', sent_at: at(120), why: 'discarded' });
     const second = run('t2', 'running', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', sent_at: at(20) });
     plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatches: 2, dispatch_id: 't2', attempts: [
       { dispatch_id: 't1', sent_at: first.sent_at, hive: 'elastic', stage: 'closed', ended: at(100) },
       { dispatch_id: 't2', sent_at: second.sent_at, hive: 'explorer', stage: 'running', ended: null }] })])]);
     board([first, second]);
-    await screen.findByTestId('so-group');
-    await waitFor(() => expect(screen.getByTestId('so-run-title').textContent).toContain('parser'));
+    await waitFor(() => expect(plansFn).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('so-run-title').textContent).toBe('parser'));
+    expect(screen.queryByTestId('so-group')).toBeNull();
     expect(cardIds()).toEqual(['t2']);                              // the earlier attempt is not a card
     expect(screen.queryAllByTestId('so-group-line')).toHaveLength(0);
-    expect(screen.getByTestId('so-attempt').textContent).toBe(' · attempt 2');
-    expect(screen.getByTestId('so-station-sub').textContent).toBe('BUILD 3/7 · attempt 2');
+    // which attempt, after the live stage, in the card's one sentence (never in the title)
+    expect(screen.getByTestId('so-now-line').textContent).toBe('On the Hive · BUILD 3/7 · attempt 2 · Edit backend/x.py');
     expect(screen.getByTestId('so-run-title').textContent).not.toContain('attempt');
     fireEvent.click(screen.getByTestId('so-run-title'));
     const tries = await screen.findAllByTestId('swarm-out-review-attempt');
@@ -164,7 +171,7 @@ describe('I7: a package sent again', () => {
     board([run('t1', 'closed', { plan: 'pl_00000001', wp: 'W1', sent_at: at(120) }),
       run('t2', 'running', { plan: 'pl_00000001', wp: 'W1', sent_at: at(20) })]);
     expect(cardIds()).toEqual(['t2']);
-    expect(screen.getByTestId('so-attempt').textContent).toBe(' · attempt 2');
+    expect(screen.getByTestId('so-now-line').textContent).toContain(' · attempt 2');
   });
 });
 
@@ -236,11 +243,13 @@ describe('I9: counted in pieces of work', () => {
 });
 
 describe('I9: a plan with nothing running is not "followed"', () => {
-  it('an open plan whose packages are not sent yet is a piece under Running, neither followed nor running', () => {
+  it('an open plan whose packages are not sent yet is not under Running: it is on the folded line', () => {
     const doc = plan('pl_00000001', [pkg('W1', { sent: false, state: 'ready', dispatches: 0, seconds: null })]);
     const rows = [run('l1', 'running')];
     const parts = boardParts(rows, [], NOW);
-    expect(boardPieces({ ...parts, all: rows, plans: [doc] }).counts).toEqual({ running: 2, you: 0, follows: 1, others: 0, recent: 0 });
+    const p = boardPieces({ ...parts, all: rows, plans: [doc] });
+    expect(p.counts).toEqual({ running: 1, you: 0, follows: 1, others: 0, recent: 0 });
+    expect(p.unsent.map((u) => u.key)).toEqual(['plan:pl_00000001']);
   });
 });
 
@@ -257,16 +266,17 @@ describe('the card, the walk and the sections', () => {
     };
     const alone = strip(screen.getByTestId('so-run-card'));
     unmount();
-    board([run('c1', 'running', { title: 'W1 · parser', plan: 'pl_00000001', wp: 'W1' })]);
-    const inGroup = screen.getByTestId('so-run-card');
-    expect(within(screen.getByTestId('so-group')).getByTestId('so-run-card')).toBe(inGroup);
+    board([run('c1', 'running', { title: 'W1 · parser', plan: 'pl_00000001', wp: 'W1' }),
+      run('c2', 'running', { title: 'W2 · docs', plan: 'pl_00000001', wp: 'W2' })]);
+    const inGroup = screen.getAllByTestId('so-run-card').find((c) => c.dataset.id === 'c1')!;
+    expect(within(screen.getByTestId('so-group')).getAllByTestId('so-run-card')[0]).toBe(inGroup);
     expect(strip(inGroup)).toBe(alone);
     expect(within(inGroup).getByTestId('so-wp').textContent).toBe('W1');
     expect(within(inGroup).getByTestId('so-run-title').textContent).toBe('W1 parser');
     // the five stations, the still partial fill after the current one, the now line
     expect(within(inGroup).getAllByTestId('so-station')).toHaveLength(5);
     expect(inGroup.querySelectorAll('.so-flow')).toHaveLength(1);
-    expect(within(inGroup).getByTestId('so-now').textContent).toContain('backend/x.py');
+    expect(within(inGroup).getByTestId('so-now-line').textContent).toContain('backend/x.py');
   });
 
   it('J walks the runs in the order shown: the groups as sorted, then the loose runs', async () => {
@@ -291,16 +301,21 @@ describe('the card, the walk and the sections', () => {
     plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { state: 'done', dispatch_id: 'd1' })], { done: true })]);
     board([run('d1', 'accepted', { plan: 'pl_00000001', wp: 'W1' })]);
     await waitFor(() => expect(plansFn).toHaveBeenCalled());
-    expect(await screen.findAllByTestId('so-done-row')).toHaveLength(1);
+    fireEvent.click(await screen.findByTestId('so-done-accepted'));       // the day's accepted, folded
+    expect(screen.getAllByTestId('so-done-line')).toHaveLength(1);
     expect(screen.queryByTestId('so-plans')).toBeNull();
     expect(screen.queryByTestId('so-plan-done-row')).toBeNull();
     expect(screen.queryAllByTestId('so-group')).toHaveLength(0);
   });
 
-  it('the Swarm Out panel reads every plan of this person, and names where each came from', async () => {
-    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatch_id: 'a1' })], { owner_title: 'Pollinate 发版阻断项' })]);
-    render(<RunBoard source={source([run('a1', 'running', { plan: 'pl_00000001', wp: 'W1' })])} now={NOW} />);
-    expect((await screen.findByTestId('so-group-from')).textContent).toBe('from “Pollinate 发版阻断项”');
+  it('the Swarm Out panel reads every plan of this person, and names where each came from on hover', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatch_id: 'a1' }), pkg('W2', { dispatch_id: 'a2' })], { owner_title: 'Pollinate 发版阻断项' })]);
+    render(<RunBoard source={source([run('a1', 'running', { plan: 'pl_00000001', wp: 'W1' }), run('a2', 'running', { plan: 'pl_00000001', wp: 'W2' })])} now={NOW} />);
+    await waitFor(() => expect(screen.getByTestId('so-group-head').getAttribute('title')).toBe('from “Pollinate 发版阻断项”'));
+    // not as visible text: only its hover title, and a copy for screen readers
+    const head = screen.getByTestId('so-group-head');
+    expect(head.querySelector('[data-testid="so-group-from"]')).toBeNull();
+    expect([...head.querySelectorAll('span')].filter((x) => x.textContent?.includes('Pollinate')).map((x) => x.className)).toEqual(['sr-only']);
     expect(plansFn).toHaveBeenCalledWith({ scope: 'all' });
   });
 

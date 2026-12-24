@@ -105,13 +105,15 @@ beforeEach(() => {
 describe('Swarm Out as the only place for Hives', () => {
   it('the header names every place a task can run', async () => {
     render(<SwarmOutDashboard />);
-    const pills = await screen.findAllByTestId('so-fleet-pill');
+    // no place is blocked: one summary, every place listed on hover
+    expect(await screen.findByTestId('so-fleet-summary')).toBeInTheDocument();
+    const pills = screen.getAllByTestId('so-fleet-place');
     expect(pills.map((p) => p.getAttribute('data-carrier'))).toEqual(['ec2', 'agentcore']);
     expect(pills[1]).toHaveTextContent('Elastic Workers');
     // every Hive stopped: the run view stays, and nothing asks the person to start one
     expect(screen.getByTestId('so-run-board')).toBeInTheDocument();
     expect(screen.queryByTestId('swarm-out-hive-guide')).toBeNull();
-    expect(pills[0].getAttribute('title')).toContain('swarmOut.fleet.startsWhenNeeded');
+    expect(pills[0].textContent).toContain('swarmOut.fleet.startsWhenNeeded');
   });
 
   it('no account: one card that connects it right there, never the App\'s Settings', async () => {
@@ -354,7 +356,7 @@ describe('Swarm Out as the only place for Hives', () => {
     expect(screen.queryByTestId('swarm-out-single-entry-note')).toBeNull();
     first.unmount();
     render(<SwarmOutDashboard />);
-    await screen.findAllByTestId('so-fleet-pill');
+    await screen.findAllByTestId('so-fleet-place');
     expect(screen.queryByTestId('swarm-out-single-entry-note')).toBeNull();
   });
 

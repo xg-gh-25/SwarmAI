@@ -278,6 +278,9 @@
   --text-title--line-height: 22px;
   --text-display: 20px;
   --text-display--line-height: 26px;
+  /* a headline figure (the Swarm Out idle hero's numbers, the history's verdict) */
+  --text-figure: 28px;
+  --text-figure--line-height: 34px;
 
   /* Primary colors (unchanged for both themes) */
   --color-primary: #2b6cee;
@@ -1984,6 +1987,12 @@ body {
 @keyframes so-bump { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.25); } }
 @keyframes so-view-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .so-live { animation: so-breathe 2.8s ease-in-out infinite; }
+/* the idle hero's honeycomb (RunBoard IdleHero): one cell per place, breathing in turn; the
+   one animation on the run view while nothing runs */
+@keyframes so-hex-breathe { 0%, 100% { fill-opacity: .10; } 50% { fill-opacity: .28; } }
+.so-hex-cell { fill-opacity: .14; animation: so-hex-breathe 4.8s ease-in-out infinite; }
+/* the run view keeps four type sizes (16 / 14 / 13 / 12 px): its package chips are 12 px */
+.so-board .so-wp { font-size: var(--text-small); line-height: 17px; }
 .so-card { transition: box-shadow .18s ease, transform .18s ease, border-color .3s ease; box-shadow: 0 1px 2px rgb(15 23 42 / .06), 0 2px 8px rgb(15 23 42 / .04); }
 .so-card--click:hover { transform: translateY(-1px); box-shadow: 0 4px 16px rgb(15 23 42 / .10); }
 :root.dark .so-card { box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
@@ -2047,7 +2056,7 @@ body {
 .so-pg-fold:hover { color: var(--color-text-secondary); }
 @media (prefers-reduced-motion: reduce) {
   .so-live, .so-card--you, .so-enter, .so-fresh, .so-pop, .so-bump,
-  .so-view-in { animation: none; }
+  .so-view-in, .so-hex-cell { animation: none; }
   .so-card, .so-card--click:hover, .so-grow, .so-width, .so-expand, .so-switch, .so-switch::after, .so-card .so-hover { transition: none; transform: none; }
 }
 

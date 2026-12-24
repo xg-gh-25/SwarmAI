@@ -21,7 +21,8 @@
  *      when more than one ran, and whether it is a lower bound (``active_partial``: a
  *      turn without a CLI duration, counted up to its end). Work is null when no result
  *      says it.
- *  - ``minutesText`` / ``waitText``: "18 min" and "2 h" / "3 d" for a longer wait.
+ *  - ``minutesText`` / ``waitText``: "18 min" and "2 h" / "3 d" for a longer wait;
+ *    ``elapsedText``: "1 h 41 min", how long a running card has run.
  *
  * Pure: nothing is fetched or decided here.
  */
@@ -150,4 +151,14 @@ export function waitText(m: number | null): string {
   if (m == null) return '—';
   if (m < 60) return minutesText(m);
   return m < 48 * 60 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`;
+}
+
+/** How long something has run: "41 min" under an hour, "1 h 41 min" under two days, else
+ *  "3 d 2 h" (a zero second unit left out); "—" when not known. */
+export function elapsedText(m: number | null): string {
+  if (m == null) return '—';
+  if (m < 60) return minutesText(m);
+  if (m < 48 * 60) { const h = Math.floor(m / 60), r = m % 60; return r ? `${h} h ${r} min` : `${h} h`; }
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  return h ? `${d} d ${h} h` : `${d} d`;
 }

@@ -1,6 +1,8 @@
 /**
  * Recently done is one list of pieces of work, the latest to end first (design
- * docs/design/2026-11-30-runs-grouped-by-plan.md §4.3; runGroups ``done``).
+ * docs/design/2026-11-30-runs-grouped-by-plan.md §4.3; runGroups ``done``), drawn by day
+ * with a day's accepted pieces folded into one line (calmBoard.test.tsx asks about the
+ * days themselves).
  *
  * Questions:
  *  - does boardPieces mix done plans and loose runs in one list by end time (a plan's end
@@ -95,11 +97,11 @@ describe('one list, the latest to end first', () => {
   it('draws the list in that order, one row each', async () => {
     plansFn.mockResolvedValue([plan('pl_00000002', [pkg('W1', { dispatch_id: 'p2a' }), pkg('W2', { dispatch_id: 'p2b' })])]);
     board([done('l1', 10), done('p2a', 50, { plan: 'pl_00000002', wp: 'W1' }), done('p2b', 5, { plan: 'pl_00000002', wp: 'W2' })]);
-    await screen.findByTestId('so-plan-done-row');
-    const list = screen.getByTestId('so-recent-list');
-    const order = [...list.children].map((c) => (c as HTMLElement).dataset.plan ?? (c as HTMLElement).dataset.title);
+    await waitFor(() => expect(screen.getByTestId('so-recent-count').textContent).toBe('2'));
+    fireEvent.click(screen.getByTestId('so-done-accepted'));            // both accepted, folded
+    const rows = screen.getByTestId('so-done-accepted-rows');
+    const order = [...rows.children].map((c) => (c as HTMLElement).dataset.plan ?? (c as HTMLElement).dataset.title);
     expect(order).toEqual(['pl_00000002', 'task l1']);
-    expect(screen.getByTestId('so-recent').textContent).toContain('2');
   });
 });
 
@@ -108,9 +110,11 @@ describe('a done plan of one package', () => {
     plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatch_id: 'd1' })])]);
     board([done('d1', 20, { plan: 'pl_00000001', wp: 'W1', title: 'W1 · design', hive: 'explorer' })]);
     await waitFor(() => expect(plansFn).toHaveBeenCalled());
-    const [row] = await screen.findAllByTestId('so-done-row');
+    fireEvent.click(await screen.findByTestId('so-done-accepted'));
+    const [row] = screen.getAllByTestId('so-done-line');
     expect(row.dataset.title).toBe('W1 · design');
-    expect(within(row).getByTestId('so-where').textContent).toContain('explorer');
+    expect(row.textContent).toContain('design');
+    expect(row.textContent).not.toContain('W1');                     // the package id is not repeated
     expect(screen.queryByTestId('so-plan-done-row')).toBeNull();
     fireEvent.click(row);
     expect((await screen.findByTestId('swarm-out-review-title')).textContent).toContain('design');
@@ -119,10 +123,12 @@ describe('a done plan of one package', () => {
   it('is a line with its end when its run is not on the board', async () => {
     plansFn.mockResolvedValue([plan('pl_00000001', [pkg('W1', { dispatch_id: 'gone', done_at: at(120) })], { updated_at: at(120) })]);
     board([]);
-    const line = await screen.findByTestId('so-group-line');
-    expect(line.closest('[data-testid="so-plan-done"]')).toBeTruthy();
-    expect(line.textContent).toContain('2h');                                        // when it ended
-    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);
+    fireEvent.click(await screen.findByTestId('so-done-accepted'));
+    const [line] = screen.getAllByTestId('so-done-line');
+    expect(line.dataset.title).toBe('W1 work');
+    const end = new Date(Date.parse(at(120)));
+    expect(line.textContent).toContain(`${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`);   // when it ended
+    expect(line.getAttribute('role')).toBeNull();                                   // no run here to open
   });
 });
 
@@ -132,13 +138,15 @@ describe('a done plan of two packages or more', () => {
       { title: 'Ship loop' })]);
     board([done('p2a', 50, { plan: 'pl_00000002', wp: 'W1', title: 'W1 · ledger' }),
       done('p2b', 5, { plan: 'pl_00000002', wp: 'W2', title: 'W2 · CI reader' })]);
+    await waitFor(() => expect(plansFn).toHaveBeenCalled());
+    fireEvent.click(await screen.findByTestId('so-done-accepted'));
     const row = await screen.findByTestId('so-plan-done-row');
     expect(within(row).getByTestId('so-plan-done-text').textContent).toBe('Ship loop · 2 runs');
     expect(within(row).getByTestId('so-plan-done-end').textContent).toBe(`· ${new Date(Date.parse(at(5))).getHours().toString().padStart(2, '0')}:${new Date(Date.parse(at(5))).getMinutes().toString().padStart(2, '0')}`);
     expect(row.textContent?.startsWith('✓')).toBe(true);
     expect(row.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryAllByTestId('so-group-line')).toHaveLength(0);
-    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);                  // its runs are not rows of their own
+    expect(screen.queryAllByTestId('so-done-line')).toHaveLength(0);                 // its runs are not rows of their own
     fireEvent.click(row);
     const lines = screen.getAllByTestId('so-group-line');
     expect(lines.map((l) => l.dataset.wp)).toEqual(['W1', 'W2']);
@@ -154,6 +162,8 @@ describe('a done plan of two packages or more', () => {
       plan('pl_00000003', [pkg('W1', { dispatch_id: 'b1' }), pkg('W2', { dispatch_id: 'b2' })])]);
     board([done('a1', 10, { plan: 'pl_00000002', wp: 'W1' }), done('a2', 10, { plan: 'pl_00000002', wp: 'W2' }),
       done('b1', 40, { plan: 'pl_00000003', wp: 'W1' }), done('b2', 40, { plan: 'pl_00000003', wp: 'W2' })]);
+    await waitFor(() => expect(screen.getByTestId('so-recent-count').textContent).toBe('2'));
+    fireEvent.click(screen.getByTestId('so-done-accepted'));
     await waitFor(() => expect(screen.getAllByTestId('so-plan-done-row')).toHaveLength(2));
     const [first, second] = screen.getAllByTestId('so-plan-done-row');
     fireEvent.click(second);

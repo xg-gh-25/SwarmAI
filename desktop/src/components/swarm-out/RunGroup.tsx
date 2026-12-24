@@ -6,8 +6,11 @@
  * the person is said by the run's own card (its amber bar and decide strip), never by
  * the frame, so nothing here is amber.
  *  - Head: an h3 (the plan's name; a Swarm Run's with a light "Swarm Run" before it), one
- *    progress figure (done / all not dropped, the dropped counted apart) with the longest chain's time, and in the Swarm Out
- *    panel the session it came from, light, on the right.
+ *    progress figure (done / all not dropped, the dropped counted apart) with the longest
+ *    chain's time; in the Swarm Out panel the session it came from is the head's hover
+ *    title, not text.
+ *  - Only a plan of two packages or more is a group: a one-package plan is its run's card
+ *    (runGroups.boardPieces). Every title is shown without a tracker id (./title).
  *  - One line under it, only what the rail does not show (runGroups.groupLine); none
  *    when there is nothing to add.
  *  - The rail (a list in dependency order, the run waiting on the person first): a live
@@ -24,7 +27,11 @@
  *    plan card has, design docs/design/2026-11-30-plan-dag-in-chat.md §4.8); the fold is
  *    kept per group.
  *  - A done plan of two packages or more is not a group: Recently done draws it as one
- *    row (``DonePlanRow``) that opens in place to the same lines (``Line``).
+ *    row (``DonePlanRow``, ✓ when something of it was accepted, – when nothing was) that
+ *    opens in place to the same lines (``Line``).
+ *  - The plans with no live run and packages never sent are not groups either: the board
+ *    folds them into one muted line (``UnsentPlans``) that opens in place to one line per
+ *    plan; nothing in it is amber (their dispatching agent handles them).
  */
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -33,7 +40,8 @@ import { ErrorBoundary } from '../common/ErrorBoundary';
 import { planDuration } from './PlanView';
 import { ago, clock, stageLabel, stageOf } from './runReview';
 import { DROPPED_GLYPH, droppedWord } from './stage';
-import { groupLine, isDroppedItem, type GroupItem, type RunGroup } from './runGroups';
+import { groupLine, isDroppedItem, type GroupItem, type RunGroup, type UnsentPlan } from './runGroups';
+import { displayTitle } from './title';
 import { TONE_VAR } from './tone';
 import { minutesText } from './where';
 
@@ -91,8 +99,8 @@ export function AfterAndMark({ after, early, closedLater }: { after?: string[]; 
     closedLater?.length ? t('swarmOut.group.closedLater', { wps: closedLater.join(sep) }) : null].filter(Boolean) as string[];
   return (
     <>
-      {after && after.length > 0 && <span className={`text-meta font-medium ml-1 ${dim}`} data-testid="so-after">← {after.join(sep)}</span>}
-      {marks.length > 0 && <span className="ml-1 font-bold cursor-help" style={{ color: TONE_VAR.attention }} title={marks.join('\n')}
+      {after && after.length > 0 && <span className={`text-small font-medium ml-1 ${dim}`} data-testid="so-after">← {after.join(sep)}</span>}
+      {marks.length > 0 && <span className="ml-1 font-bold cursor-help text-[var(--color-text-secondary)]" title={marks.join('\n')}
         data-testid="so-mark">!</span>}
     </>
   );
@@ -116,16 +124,16 @@ export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' 
         ago(r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
       : t('swarmOut.group.sentNoRow');
   const mark = x.mark === 'ok' ? { c: TONE_VAR.ok, s: '✓' } : dropped ? { c: TONE_VAR.unknown, s: DROPPED_GLYPH }
-    : x.mark === 'off' ? { c: TONE_VAR.error, s: '–' } : { c: TONE_VAR.busy, s: '●' };
+    : x.mark === 'off' ? { c: 'var(--color-text-dim)', s: '–' } : { c: TONE_VAR.busy, s: '●' };
   const open = r ? () => onOpen(r) : undefined;
   return (
     <div role={open ? 'button' : undefined} tabIndex={open ? 0 : undefined} aria-haspopup={open ? 'dialog' : undefined}
       onClick={open} onKeyDown={open ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } : undefined}
-      className={`flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[12.5px] min-w-0 ${muted} ${open ? 'cursor-pointer hover:bg-[var(--color-hover)]' : ''}`}
+      className={`flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-body min-w-0 ${muted} ${open ? 'cursor-pointer hover:bg-[var(--color-hover)]' : ''}`}
       data-testid="so-group-line" data-wp={x.wp} data-mark={x.mark} data-dropped={dropped || undefined}>
       <span aria-hidden className="w-2.5 font-bold flex-none" style={{ color: mark.c }}>{mark.s}</span>
       <WpChip wp={x.wp} />
-      <span className="truncate text-[var(--color-text-secondary)]" title={x.title}>{x.title}</span>
+      <span className="truncate text-[var(--color-text-secondary)]" title={x.title}>{displayTitle(x.title)}</span>
       <AfterAndMark after={x.pkg?.after} early={x.pkg?.early} closedLater={x.pkg?.closed_later} />
       <span className={`ml-auto pl-2 whitespace-nowrap tabular-nums ${dim}`}>{right}</span>
     </div>
@@ -133,22 +141,25 @@ export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' 
 }
 
 /** A done plan of two packages or more in Recently done (runGroups ``done``): one muted
- *  row, "✓ <title> · N runs · <end>", a button that opens in place to its packages' lines
- *  (each opens its big card). Whether it is open is the caller's (in memory, per plan). */
-export function DonePlanRow({ plan, lines, endAt, now, open, onToggle, onOpenRun }: {
+ *  row, "✓ <title> · N runs · <end>" ("–" when nothing of it was accepted), a button that
+ *  opens in place to its packages' lines (each opens its big card). Whether it is open is
+ *  the caller's (in memory, per plan). */
+export function DonePlanRow({ plan, lines, endAt, now, open, onToggle, onOpenRun, outcome = 'accepted' }: {
   plan: DispatchPlanView; lines: Extract<GroupItem, { kind: 'line' }>[]; endAt: number; now: number;
   open: boolean; onToggle: () => void; onOpenRun: (r: SwarmOutRun) => void;
+  outcome?: 'accepted' | 'discarded';
 }) {
   const { t } = useTranslation();
   const end = endAt > 0 ? clock(new Date(endAt).toISOString(), now) : '';
-  const text = t('swarmOut.plan.doneLine', { title: plan.title, count: plan.packages.length });
+  const text = t('swarmOut.plan.doneLine', { title: displayTitle(plan.title), count: plan.packages.length });
+  const ok = outcome === 'accepted';
   return (
     <div data-testid="so-plan-done" data-plan={plan.plan} data-open={open || undefined}>
       <button type="button" aria-expanded={open} onClick={onToggle} title={t(open ? 'swarmOut.plan.doneClose' : 'swarmOut.plan.doneOpen')}
-        className={`w-full flex items-center gap-2 px-2.5 py-2 -mx-2.5 rounded-lg text-left text-[12.5px] min-w-0 cursor-pointer hover:bg-[var(--color-hover)] ${muted}`}
-        data-testid="so-plan-done-row">
-        <span aria-hidden className="w-2.5 font-bold flex-none" style={{ color: TONE_VAR.ok }}>✓</span>
-        <span className="truncate text-[var(--color-text-secondary)]" data-testid="so-plan-done-text">{text}</span>
+        className={`w-full flex items-center gap-2 px-2.5 py-1.5 -mx-2.5 rounded-lg text-left text-body min-w-0 cursor-pointer hover:bg-[var(--color-hover)] ${muted}`}
+        data-testid="so-plan-done-row" data-outcome={outcome}>
+        <span aria-hidden className="w-2.5 font-bold flex-none" style={{ color: ok ? TONE_VAR.ok : 'var(--color-text-dim)' }}>{ok ? '✓' : '–'}</span>
+        <span className="truncate text-[var(--color-text-secondary)]" title={plan.title} data-testid="so-plan-done-text">{text}</span>
         {end && <span className={`whitespace-nowrap tabular-nums ${dim}`} data-testid="so-plan-done-end">· {end}</span>}
         <span aria-hidden className={`ml-auto pl-2 flex-none ${dim}`}>{open ? '▾' : '▸'}</span>
       </button>
@@ -176,15 +187,15 @@ function Ghost({ x }: { x: Extract<GroupItem, { kind: 'ghost' }> }) {
     <div>
       <div role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((o) => !o); } }}
-        className={`flex items-center gap-2 px-3 py-2 rounded-[10px] border border-dashed border-[var(--color-border)] text-[12.5px] cursor-pointer min-w-0 ${dim} hover:text-[var(--color-text-muted)]`}
+        className={`flex items-center gap-2 px-3 py-2 rounded-[10px] border border-dashed border-[var(--color-border)] text-body cursor-pointer min-w-0 ${dim} hover:text-[var(--color-text-muted)]`}
         data-testid="so-group-ghost" data-wp={x.wp} data-state={p.state} data-dropped={p.dropped || undefined}>
         <WpChip wp={x.wp} />
-        <span className={`truncate ${muted}`} title={x.title}>{x.title}</span>
+        <span className={`truncate ${muted}`} title={x.title}>{displayTitle(x.title)}</span>
         <AfterAndMark after={p.after} />
         <span className="ml-auto pl-2 whitespace-nowrap" style={bad ? { color: TONE_VAR.error } : undefined}>{right}</span>
       </div>
       {open && (
-        <div className={`mt-1.5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
+        <div className={`mt-1.5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-small whitespace-pre-wrap break-words ${muted}`}
           data-testid="so-group-ghost-detail">
           <div className={dim}>{p.dropped ? droppedWord(t, p, sep) : t('swarmOut.plan.notSent')}</div>
           <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.task')}</b>  {p.task}</div>
@@ -198,7 +209,7 @@ function Ghost({ x }: { x: Extract<GroupItem, { kind: 'ghost' }> }) {
 function More({ text, onClick, testId }: { text: string; onClick: () => void; testId: string }) {
   return (
     <button type="button" onClick={onClick} data-testid={testId}
-      className={`text-left text-[12px] py-0.5 ${muted} hover:text-[var(--color-text-secondary)]`}>{text}</button>
+      className={`text-left text-small py-0.5 ${muted} hover:text-[var(--color-text-secondary)]`}>{text}</button>
   );
 }
 
@@ -230,7 +241,7 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
   /** every row of the runs answer (who waits on whom, for the folded graph) */
   runs: SwarmOutRun[];
   now: number;
-  /** the Swarm Out panel: the title of the session it came from */
+  /** the Swarm Out panel: the title of the session it came from (the head's hover title) */
   from?: string | null;
   /** today's RunningCard for a live package */
   renderCard: (x: Extract<GroupItem, { kind: 'run' }>) => React.ReactNode;
@@ -242,7 +253,8 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
   const [open, setOpen] = useState({ done: false, ghost: false, run: false });
   const folded = storedFold && !group.you;           // a wait on the person is never folded away
   const fetched = useRunTitle(group.kind === 'run' && !group.plan ? group.id : null);
-  const title = group.plan?.title ?? (group.kind === 'run' ? fetched ?? group.id : group.id);
+  const fullTitle = group.plan?.title ?? (group.kind === 'run' ? fetched ?? group.id : group.id);
+  const title = displayTitle(fullTitle);
   const sep = t('sessionRuns.wakeSep');
   const line = groupLine(group, sep).map((p) => t(`swarmOut.group.line.${p.key}`, p.values));
   const running = group.items.filter((x) => x.kind === 'run').length;
@@ -255,26 +267,25 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
   return (
     <section data-testid="so-group" data-group={group.key} data-you={group.you || undefined} data-folded={folded || undefined}
       aria-label={title}>
-      <div className="flex items-baseline gap-2.5 mb-[3px] min-w-0" data-testid="so-group-head">
-        <h3 className="m-0 text-[14.5px] font-semibold truncate min-w-0" title={title}>
-          {group.kind === 'run' && <span className={`text-[11px] font-medium mr-1 ${muted}`}>{t('swarmOut.group.kindRun')}</span>}
+      <div className="flex items-baseline gap-2.5 mb-1 min-w-0" data-testid="so-group-head"
+        title={from ? t('swarmOut.group.from', { title: from }) : undefined}>
+        <h3 className="m-0 text-heading font-semibold truncate min-w-0" title={fullTitle}>
+          {group.kind === 'run' && <span className={`text-small font-medium mr-1 ${muted}`}>{t('swarmOut.group.kindRun')}</span>}
           {title}
+          {from && <span className="sr-only"> · {t('swarmOut.group.from', { title: from })}</span>}
         </h3>
-        <span className={`text-[12px] whitespace-nowrap tabular-nums ${muted}`} data-testid="so-group-progress">
+        <span className={`text-small whitespace-nowrap tabular-nums ${muted}`} data-testid="so-group-progress">
           <b className="font-semibold text-[var(--color-text-secondary)]">{t('swarmOut.group.progress', { done: group.done, total: group.total })}</b>
           {group.dropped > 0 && <span data-testid="so-group-dropped"> · {t('swarmOut.group.droppedCount', { count: group.dropped })}</span>}
           {chain && <> · {chain}</>}
         </span>
         {!group.you && (
-          <button type="button" className={`text-[11.5px] ${dim} hover:text-[var(--color-text-muted)]`} data-testid="so-group-fold"
+          <button type="button" className={`text-small ${dim} hover:text-[var(--color-text-muted)]`} data-testid="so-group-fold"
             aria-expanded={!folded} onClick={() => setFold(!folded)}>{t(folded ? 'swarmOut.group.unfold' : 'swarmOut.group.fold')}</button>
         )}
-        {/* shrinks eight times faster than the title: in a narrow dashboard "from …" gives
-            way first, so the group's own name stays readable */}
-        {from && <span className={`ml-auto min-w-0 shrink-[8] text-[11.5px] whitespace-nowrap truncate ${dim}`} data-testid="so-group-from">{t('swarmOut.group.from', { title: from })}</span>}
       </div>
       {said.length > 0 && (
-        <div className="mb-2.5 text-[12.5px] text-[var(--color-text-secondary)]" data-testid="so-group-line-says">{said.join(' · ')}</div>
+        <div className="mb-2.5 text-body text-[var(--color-text-secondary)]" data-testid="so-group-line-says">{said.join(' · ')}</div>
       )}
       {folded ? (group.plan && (
         <div className="mt-1.5" data-testid="so-group-layers">
@@ -286,7 +297,7 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
       )) : (
         <ul className="so-rail" role="list" data-testid="so-group-rail">
           {railOf(group.items, open).map((e, i) => (
-            <li key={e.kind === 'item' ? `${e.x.kind}:${e.x.wp}` : `fold:${e.kind}:${i}`}>
+            <li key={e.kind === 'item' ? `${e.x.kind}:${e.x.wp}${e.x.kind === 'run' ? `:${e.x.run.dispatch_id}` : ''}` : `fold:${e.kind}:${i}`}>
               {e.kind === 'item' ? (
                 e.x.kind === 'run' ? renderCard(e.x)
                   : e.x.kind === 'line' ? <Line x={e.x} now={now} onOpen={onOpenRun} />
@@ -306,5 +317,44 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
         </ul>
       )}
     </section>
+  );
+}
+
+/** The plans with no live run and packages never sent (runGroups ``unsent``): one muted
+ *  line under Running, "N plans have packages never sent; their dispatching agent handles
+ *  them", that opens in place to one line per plan: its title, which packages, since when.
+ *  Nothing here is amber: the person has nothing to do with it. Open or not is kept for
+ *  this view only. */
+export function UnsentPlans({ plans, now }: { plans: UnsentPlan[]; now: number }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  if (plans.length === 0) return null;
+  const sep = t('sessionRuns.wakeSep');
+  return (
+    <div className="mt-3" data-testid="so-unsent" data-open={open || undefined}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className={`w-full flex items-center gap-2 px-2.5 py-1.5 -mx-2.5 rounded-lg text-left text-body min-w-0 cursor-pointer hover:bg-[var(--color-hover)] ${muted}`}
+        data-testid="so-unsent-toggle">
+        <span aria-hidden className={`w-2.5 flex-none ${dim}`}>◇</span>
+        {/* "never sent" while every plan has a package never sent; neutral when one only
+            has a package sent whose run is not on this board */}
+        <span className="min-w-0">{t(plans.every((u) => u.wps.length > 0) ? 'swarmOut.board.unsent' : 'swarmOut.board.unsentOpen', { count: plans.length })}</span>
+        <span aria-hidden className={`ml-auto pl-2 flex-none ${dim}`}>{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="pl-5 pb-1" data-testid="so-unsent-lines">
+          {plans.map((u) => (
+            <div key={u.key} className={`flex items-center gap-2 py-1 text-body min-w-0 ${muted}`} data-testid="so-unsent-line" data-plan={u.plan.plan}>
+              <span className="truncate text-[var(--color-text-secondary)]" title={u.plan.title}>{displayTitle(u.plan.title)}</span>
+              <span className={`ml-auto pl-2 whitespace-nowrap tabular-nums ${dim}`}>
+                {[u.wps.length ? t('swarmOut.board.unsentWps', { wps: u.wps.join(sep) }) : null,
+                  u.out.length ? t('swarmOut.board.unsentOut', { wps: u.out.join(sep) }) : null,
+                  u.since > 0 ? t('swarmOut.board.unsentSince', { since: clock(new Date(u.since).toISOString(), now) }) : null].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

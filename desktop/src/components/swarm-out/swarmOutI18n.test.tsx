@@ -243,8 +243,12 @@ describe('status colours follow ./tone', () => {
     for (const t of ['task rich', 'task halted', 'task waits']) expect(within(card(t)).getByTestId('so-you-pill')).toBeTruthy();
     expect(card('task running').getAttribute('data-kind')).toBe('run');
     expect(within(card('task running')).queryByTestId('so-you-pill')).toBeNull();
-    const pills = await screen.findAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.dataset.tone)).toEqual(FLEET.hives.map(hiveTone));
+    // every place, in the header's list, in its tone; the ones that cannot take a task are
+    // also pills of their own
+    const places = await screen.findAllByTestId('so-fleet-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(FLEET.hives.map(hiveTone));
+    expect(screen.getAllByTestId('so-fleet-pill').map((p) => p.dataset.tone))
+      .toEqual(FLEET.hives.map(hiveTone).filter((x) => x === 'attention' || x === 'error'));
   });
 
   it('every Hive full: its place is amber', async () => {

@@ -95,9 +95,9 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 50
 async function openSwarmOut() {
   await waitFor(() => expect(screen.getByTestId('swarm-out-icon')).toBeTruthy(), { timeout: 5000 });
   fireEvent.click(screen.getByTestId('swarm-out-icon'));
-  // the run board shows both runs: a running one as a card, a settled one as a row under
-  // "Recently done" (always shown, nothing to expand)
-  await waitFor(() => expect(screen.queryAllByTestId('so-run-card').length + screen.queryAllByTestId('so-done-row').length).toBe(2), { timeout: 5000 });
+  // the run board shows both runs: a running one as a card, a settled one counted under
+  // "Recently done" (an accepted one folded into its day's line, opened by openRun)
+  await waitFor(() => expect(screen.queryAllByTestId('so-run-card').length + Number(screen.queryByTestId('so-recent-count')?.textContent ?? 0)).toBe(2), { timeout: 5000 });
 }
 /** How a person opens a run's Hive session from the run board: a running run's card has
  *  "Open session"; a settled run's row opens its big card, whose command opens it. */
@@ -107,7 +107,11 @@ async function openRun(title: string) {
     await act(async () => { fireEvent.click(within(card).getByTestId('so-open-session')); });
     return;
   }
-  const row = screen.getAllByTestId('so-done-row').find((r) => r.dataset.title === title)!;
+  // Recently done folds a day's accepted runs into one line: open them first
+  for (const fold of screen.queryAllByTestId('so-done-accepted')) {
+    if (fold.getAttribute('aria-expanded') === 'false') await act(async () => { fireEvent.click(fold); });
+  }
+  const row = screen.getAllByTestId('so-done-line').find((r) => r.dataset.title === title)!;
   await act(async () => { fireEvent.click(row); });
   const cmd = await screen.findByTestId('swarm-out-cmd-open_session', {}, { timeout: 5000 });
   await act(async () => { fireEvent.click(cmd); });

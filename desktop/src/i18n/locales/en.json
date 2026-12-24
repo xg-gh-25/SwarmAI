@@ -497,7 +497,7 @@
           "answering": "Being answered",
           "ready": "Ready to dispatch",
           "waits": "waits for {{wps}}",
-          "upstreamClosed": "upstream {{wps}} closed",
+          "upstreamClosed": "upstream {{wps}} discarded",
           "notSent": "Did not go out",
           "unsure": "Not sure it went out",
           "aria": "{{wp}} {{title}}, {{state}}"
@@ -922,6 +922,8 @@
       "busy": "Busy · {{count}} running, a new task queues",
       "memory": "Memory in use {{percent}}%",
       "startsWhenNeeded": " · starts by itself when needed",
+      "summary_one": "{{count}} place ready",
+      "summary_other": "{{count}} places ready",
       "elastic": {
         "ready": "on standby · a new machine per task",
         "enabling": "getting ready (about 6 minutes)",
@@ -1267,7 +1269,7 @@
         "awaiting": "Awaiting acceptance",
         "stopped": "Stopped",
         "accepted": "Accepted",
-        "closed": "Closed"
+        "closed": "Discarded"
       },
       "closed": {
         "discarded": "Discarded",
@@ -1627,7 +1629,7 @@
         "rerun": "Re-ran with a correction",
         "stop": "Stopped",
         "land": "Landed",
-        "accept": "Passed it",
+        "accept": "Accepted it",
         "take_over": "Took it over",
         "discard": "Discarded",
         "escalate": "Handed a wait over",
@@ -1794,10 +1796,9 @@
     "board": {
       "running": "Running",
       "recent": "Recently done",
-      "recentWindow": "Last 72 hours",
+      "recentWindow": "72 hours · older ones are in History",
       "emptyRunning": "Nothing is running. Say what to do in the chat on the right and Swarm sends it out.",
       "emptyRecent": "Nothing finished in the last 72 hours.",
-      "agentHolds": "Agent on it",
       "agentAt": "agent on it",
       "waitsYou": "Waiting for you",
       "openCard": "Open card",
@@ -1818,8 +1819,49 @@
         "rounds_one": "{{count}} round",
         "rounds_other": "{{count}} rounds",
         "waitAgent": "waiting on agent {{dur}}",
-        "waitYou": "waiting on you {{dur}}"
-      }
+        "waitYou": "waiting on you {{dur}}",
+        "since": "since {{at}} · {{dur}}"
+      },
+      "now": {
+        "onHive": "On the Hive",
+        "sent": "Sent, waiting for the Hive to take it",
+        "back": "The Hive worked {{min}} and handed it back",
+        "backAtLeast": "The Hive worked ≥ {{min}} and handed it back",
+        "backNoMin": "The Hive handed it back",
+        "asked": "The Hive asked a question",
+        "agent": "{{back}} · {{what}} ({{dur}})",
+        "agentNoDur": "{{back}} · {{what}}",
+        "stopped": "The Hive stopped",
+        "nobody": "nobody has taken it on",
+        "unfollowed": "no session follows it; act on its card",
+        "unknownSession": "Sent; its session is not known"
+      },
+      "unsent_one": "{{count}} plan has packages never sent; its dispatching agent handles it",
+      "unsent_other": "{{count}} plans have packages never sent; their dispatching agent handles them",
+      "day": {
+        "today": "Today",
+        "yesterday": "Yesterday",
+        "counts": "{{n}} done · {{a}} accepted · {{d}} discarded",
+        "accepted": "{{count}} accepted",
+        "times": "×{{count}}"
+      },
+      "idle": {
+        "title": "Nothing is running right now",
+        "free_one": "{{count}} place free, ready to take a task",
+        "free_other": "All {{count}} places free, ready to take a task",
+        "blocked": "{{names}} can't take a task now · {{count}} other free",
+        "blockedOnly": "{{names}} can't take a task now",
+        "accepted": "accepted, 72 hours",
+        "discarded": "discarded",
+        "last": "last done · {{title}}",
+        "lastNone": "nothing done yet",
+        "ask": "→ Say what to do on the right; Swarm sends it out"
+      },
+      "unsentWps": "{{wps}} not sent",
+      "unsentOut": "{{wps}} sent, not on this board",
+      "unsentSince": "since {{since}}",
+      "unsentOpen_one": "{{count}} plan is not finished; its dispatching agent handles it",
+      "unsentOpen_other": "{{count}} plans are not finished; their dispatching agent handles them"
     },
     "hist": {
       "range": "Time range",
@@ -1988,14 +2030,14 @@
       "waitsYou": "{{wp}} waits for you",
       "ready": "Ready to dispatch: {{wps}}",
       "next": "Next: {{wp}} waits for {{wps}}",
-      "closedNext": "{{wp}}: upstream closed ({{wps}})",
+      "closedNext": "{{wp}}: upstream discarded ({{wps}})",
       "dropped": "Will not go out",
       "droppedUpstream": "upstream {{wps}} discarded",
       "allSent": "Every package is out",
       "allSentDropped": "Every package left is out · {{wps}} will not go out",
       "allDone": "All {{count}} packages done",
       "early": "sent before {{wps}} was done",
-      "closedLater": "{{wps}} closed after it was sent",
+      "closedLater": "{{wps}} discarded after it was sent",
       "task": "Task",
       "acceptance": "Acceptance",
       "notSent": "Not dispatched yet",
@@ -2005,7 +2047,7 @@
       "doneOpen": "Show its runs",
       "doneClose": "Hide its runs",
       "state": {
-        "closed": "closed"
+        "closed": "discarded"
       }
     },
     "group": {
@@ -2024,15 +2066,15 @@
       "used": "took {{min}}",
       "ghostWaits": "waits for {{wps}}",
       "ghostReady": "ready to send",
-      "ghostClosed": "upstream {{wps}} closed",
+      "ghostClosed": "upstream {{wps}} discarded",
       "sentNoRow": "sent",
       "early": "sent before upstream {{wps}} was done",
-      "closedLater": "upstream {{wps}} closed after it was sent",
+      "closedLater": "upstream {{wps}} discarded after it was sent",
       "runningCount": "{{count}} running",
       "line": {
-        "closed": "{{wp}} closed · for the agent to handle",
+        "closed": "{{wp}} discarded · for the agent to handle",
         "ready": "{{wps}} ready · for the agent to send",
-        "upstreamClosed": "{{wp}}'s upstream {{wps}} closed",
+        "upstreamClosed": "{{wp}}'s upstream {{wps}} discarded",
         "waits": "{{wps}} waits for {{ups}}",
         "waitsMany": "{{count}} wait for {{ups}}"
       }

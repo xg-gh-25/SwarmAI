@@ -92,10 +92,11 @@ describe('an SSH machine that cannot keep a task', () => {
       streaming: 0, saturated: false, memory_percent: 10, carrier: 'ssh', cert_valid_until: null, blocked });
     render(<FleetPills fleet={{ running: 3, hives: [hive('ok-box', null), hive('full-box', 'disk_full'), hive('loop-box', 'crash_loop')] }}
       failed={false} />);
-    const pills = await screen.findAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
-    expect(pills[1].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.diskFull'));
-    expect(pills[2].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.crashLoop'));
+    // every place in the header's list; the two that take no task are pills of their own
+    const places = await screen.findAllByTestId('so-fleet-place');
+    expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
+    const pills = screen.getAllByTestId('so-fleet-pill');
+    expect(pills.map((p) => p.getAttribute('title'))).toEqual([i18n.t('swarmOut.ssh.diskFull'), i18n.t('swarmOut.ssh.crashLoop')]);
   });
 });
 

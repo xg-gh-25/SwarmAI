@@ -131,9 +131,13 @@ describe('the run view', () => {
   it('recently done is the last 72 hours, the latest first', async () => {
     vi.mocked(swarmOutService.runs).mockResolvedValue({ ...RUNS, runs: [...RUNS.runs, run('g', 'stopped', { sent_at: ago(80) })] });
     render(<SwarmOutDashboard now={NOW} />);
-    const rows = await screen.findAllByTestId('so-done-row');
+    // stopped with nothing taken: each is a discarded row of its day, the newest day first
+    const rows = await screen.findAllByTestId('so-done-line');
     expect(rows.map((r) => r.dataset.title).sort()).toEqual(['task c', 'task d', 'task e', 'task f']);   // g: 80 h ago
+    expect(rows.map((r) => r.dataset.outcome)).toEqual(['off', 'off', 'off', 'off']);
     expect(rows.at(-1)!.dataset.title).toBe('task d');
+    expect(screen.getAllByTestId('so-done-day').map((d) => within(d).getByTestId('so-done-day-head').textContent?.slice(0, 2)))
+      .toEqual(['今天', '昨天']);
   });
 
   it('every card says Brain · Project Agent, EC2 or AgentCore with the place, and its start with its duration', async () => {
@@ -147,15 +151,22 @@ describe('the run view', () => {
     expect(within(p).getByTestId('so-brain').textContent).toBe('SwarmAI · code-change');
     expect(within(p).getByTestId('so-where').getAttribute('data-carrier')).toBe('ec2');
     expect(within(p).getByTestId('so-where').textContent).toBe('EC2explorer');
-    expect(within(p).getByTestId('so-when').textContent).toBe('10/28 11:42·运行 18 min');   // a running card's running time
+    expect(within(p).getByTestId('so-when').textContent).toBe('11:42 起 · 已 18 min');   // a running card's start and time so far
     expect(within(q).getByTestId('so-where').textContent).toBe('AgentCoreElastic Workers');
   });
 
   it('the header says what each place reports, on hover', async () => {
     render(<SwarmOutDashboard now={NOW} />);
+    // the two that cannot take a task are pills of their own, the rest one summary
     const pills = await screen.findAllByTestId('so-fleet-pill');
-    expect(pills.map((r) => r.getAttribute('title'))).toEqual(['1 个在跑 · 内存占用 60%', '内存吃紧 · 4 个在跑，新任务会排队', '连不上', '已关机 · 要用时自动启动']);
-    expect(pills.map((r) => r.getAttribute('data-tone'))).toEqual(['ok', 'attention', 'error', 'unknown']);
+    expect(pills.map((r) => r.getAttribute('title'))).toEqual(['内存吃紧 · 4 个在跑，新任务会排队', '连不上']);
+    expect(pills.map((r) => r.getAttribute('data-tone'))).toEqual(['attention', 'error']);
+    expect(screen.getByTestId('so-fleet-summary').textContent).toContain('2 处可派');
+    // every place on hover, each with what it reports
+    const places = screen.getAllByTestId('so-fleet-place');
+    expect(places.map((r) => r.getAttribute('data-tone'))).toEqual(['ok', 'attention', 'error', 'unknown']);
+    expect(places.map((r) => r.textContent)).toEqual([expect.stringContaining('1 个在跑 · 内存占用 60%'),
+      expect.stringContaining('内存吃紧 · 4 个在跑，新任务会排队'), expect.stringContaining('连不上'), expect.stringContaining('已关机 · 要用时自动启动')]);
   });
 
   it('no pill says how many Hives the account has: only the places a task can run', async () => {
@@ -165,11 +176,13 @@ describe('the run view', () => {
     for (const st of [{ state: 'available', counted: 1 }, { state: 'unavailable', counted: 0 }, null]) {
       mockAccount.mockResolvedValue({ state: 'connected', hive: st });
       const { unmount } = render(<SwarmOutDashboard now={NOW} />);
-      const pills = await screen.findAllByTestId('so-fleet-pill');
-      expect(pills).toHaveLength(3);
+      const places = await screen.findAllByTestId('so-fleet-place');
+      expect(places).toHaveLength(3);
       await waitFor(() => expect(mockAccount).toHaveBeenCalled());
       await act(async () => { await Promise.resolve(); });          // the account read has answered
-      expect(within(screen.getByTestId('so-fleet')).getAllByRole('listitem')).toHaveLength(3);
+      // all three ready: one summary, three dots, nothing counting the account's Hives
+      expect(within(screen.getByTestId('so-fleet')).getAllByRole('listitem')).toHaveLength(1);
+      expect(screen.getAllByTestId('so-fleet-dot')).toHaveLength(3);
       expect(screen.queryByTestId('so-fleet-short')).toBeNull();
       unmount();
     }
@@ -184,7 +197,9 @@ describe('the run view', () => {
   it('with no runs at all, each part says it in one line', async () => {
     vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: [], asks: [], errors: [] });
     render(<SwarmOutDashboard now={NOW} />);
-    expect((await screen.findByTestId('so-running-empty')).textContent).toContain('没有在跑的任务');
+    // nothing runs: the idle hero in place of the Running section
+    expect((await screen.findByTestId('so-idle-hero')).textContent).toContain('此刻没有任务在跑');
+    expect(screen.queryByTestId('so-running-empty')).toBeNull();
     expect(screen.getByText('过去 72 小时没有做完的任务。')).toBeTruthy();
   });
 
@@ -243,7 +258,8 @@ describe('SwarmOutDashboard and the Hives it can dispatch to', () => {
     render(<SwarmOutDashboard now={NOW} />);
     expect(await screen.findByTestId('so-run-board')).toBeTruthy();
     expect(screen.queryByTestId('swarm-out-hive-guide')).toBeNull();
-    expect((await screen.findAllByTestId('so-fleet-pill')).map((p) => p.getAttribute('data-tone'))).toEqual(['unknown']);
+    expect((await screen.findAllByTestId('so-fleet-place')).map((p) => p.getAttribute('data-tone'))).toEqual(['unknown']);
+    expect(screen.queryAllByTestId('so-fleet-pill')).toHaveLength(0);              // stopped is not blocked
   });
 
   it('before the fleet is known, shows no guide and no pills (an unreachable daemon is not "no Hive")', () => {

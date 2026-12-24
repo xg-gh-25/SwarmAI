@@ -497,7 +497,7 @@
           "answering": "等回答",
           "ready": "可以派了",
           "waits": "等 {{wps}}",
-          "upstreamClosed": "上游 {{wps}} 已关闭",
+          "upstreamClosed": "上游 {{wps}} 已丢弃",
           "notSent": "没派出去",
           "unsure": "不确定派出去没有",
           "aria": "{{wp}} {{title}}，{{state}}"
@@ -922,6 +922,8 @@
       "busy": "忙 · {{count}} 个在跑，新任务会排队",
       "memory": "内存占用 {{percent}}%",
       "startsWhenNeeded": " · 要用时自动启动",
+      "summary_one": "{{count}} 处可派",
+      "summary_other": "{{count}} 处可派",
       "elastic": {
         "ready": "待命 · 每个任务一台新机器",
         "enabling": "准备中（约 6 分钟）",
@@ -1174,7 +1176,7 @@
       "noTerminal": "本机终端的输出不能发给 Hive 会话。",
       "denyOnly": "这条命令太长或含有隐藏字符，这里只能拒绝。",
       "closed": "这一单已丢弃或已过期，会话打不开。",
-      "readOnly": "这一单已通过，会话只读。"
+      "readOnly": "这一单已接受，会话只读。"
     },
     "execution": {
       "differs": "执行方式和派发时定的不同：{{why}}",
@@ -1266,8 +1268,8 @@
         "needs_answer": "等你回答",
         "awaiting": "待验收",
         "stopped": "已停止",
-        "accepted": "已通过",
-        "closed": "已关闭"
+        "accepted": "已接受",
+        "closed": "已丢弃"
       },
       "closed": {
         "discarded": "已丢弃",
@@ -1319,15 +1321,15 @@
       "cmd": {
         "accept": {
           "verdict": {
-            "name": "通过",
+            "name": "接受",
             "does": "达到验收标准，这一单了结"
           },
           "land": {
-            "name": "通过",
+            "name": "接受",
             "does": "把提交落地到本机 main，这一单了结"
           },
           "manual": {
-            "name": "我已手工合进去，通过",
+            "name": "我已手工合进去，接受",
             "does": "提交没法直接合，你自己合进去了"
           }
         },
@@ -1452,7 +1454,7 @@
       "openSwarmOut": "打开 Swarm Out",
       "cleanupSoonLong": "3 天内清理这一单的记录，之后提交就落不了地了。",
       "manualWhy": "提交没封进 bundle，或者合不进当前分支，没法从这里落地。你自己合进去后再确认。",
-      "manualConfirm": "我已手工合进去：通过",
+      "manualConfirm": "我已手工合进去：接受",
       "retry": "再试一次",
       "landNoUrl": "没有可以取回这些提交的地址：请手工合并。",
       "doneJustNow": "刚做完",
@@ -1627,7 +1629,7 @@
         "rerun": "修正重跑",
         "stop": "停止",
         "land": "落地",
-        "accept": "通过",
+        "accept": "接受",
         "take_over": "接手自己做",
         "discard": "丢弃",
         "escalate": "把等待交给人",
@@ -1794,10 +1796,9 @@
     "board": {
       "running": "在跑",
       "recent": "最近完成",
-      "recentWindow": "过去 72 小时",
+      "recentWindow": "72 小时 · 更早的在历史里",
       "emptyRunning": "没有在跑的任务。在右边说要做什么，Swarm 会派出去。",
       "emptyRecent": "过去 72 小时没有做完的任务。",
-      "agentHolds": "agent 处理中",
       "agentAt": "agent 在处理",
       "waitsYou": "等你",
       "openCard": "打开卡片",
@@ -1818,8 +1819,49 @@
         "rounds_one": "{{count}} 轮",
         "rounds_other": "{{count}} 轮",
         "waitAgent": "等 agent {{dur}}",
-        "waitYou": "等你 {{dur}}"
-      }
+        "waitYou": "等你 {{dur}}",
+        "since": "{{at}} 起 · 已 {{dur}}"
+      },
+      "now": {
+        "onHive": "在 Hive 上",
+        "sent": "已派出，等 Hive 接手",
+        "back": "Hive 干了 {{min}} 已交回",
+        "backAtLeast": "Hive 干了 ≥ {{min}} 已交回",
+        "backNoMin": "Hive 已交回",
+        "asked": "Hive 提了问题",
+        "agent": "{{back}}，{{what}}（{{dur}}）",
+        "agentNoDur": "{{back}}，{{what}}",
+        "stopped": "Hive 停了",
+        "nobody": "没人接手",
+        "unfollowed": "没有会话在跟，在大卡上处理",
+        "unknownSession": "已派出，它的会话不知道"
+      },
+      "unsent_one": "{{count}} 个计划有包一直没派出，由派出它的 agent 处理",
+      "unsent_other": "{{count}} 个计划有包一直没派出，由派出它们的 agent 处理",
+      "day": {
+        "today": "今天",
+        "yesterday": "昨天",
+        "counts": "{{n}} 件 · {{a}} 接受 · {{d}} 丢弃",
+        "accepted": "{{count}} 件已接受",
+        "times": "×{{count}}"
+      },
+      "idle": {
+        "title": "此刻没有任务在跑",
+        "free_one": "{{count}} 处空着，随时可派",
+        "free_other": "{{count}} 处都空着，随时可派",
+        "blocked": "{{names}} 现在接不了任务 · 其余 {{count}} 处空着",
+        "blockedOnly": "{{names}} 现在接不了任务",
+        "accepted": "72 小时接受",
+        "discarded": "丢弃",
+        "last": "最后完成 · {{title}}",
+        "lastNone": "还没有完成的",
+        "ask": "→ 在右边说要做什么，Swarm 派出去"
+      },
+      "unsentWps": "{{wps}} 没派出",
+      "unsentOut": "{{wps}} 已派出，这里没有它的记录",
+      "unsentSince": "{{since}} 起",
+      "unsentOpen_one": "{{count}} 个计划还没完成，由派出它的 agent 处理",
+      "unsentOpen_other": "{{count}} 个计划还没完成，由派出它们的 agent 处理"
     },
     "hist": {
       "range": "时间范围",
@@ -1829,10 +1871,10 @@
       "r90": "90 天",
       "all": "全部",
       "rangeText": "{{from}} – {{to}} · {{count}} 个任务",
-      "verdict": "通过验收，没有人插手",
+      "verdict": "被接受，没有人插手",
       "prev": "前 {{days}} 天 {{un}} / {{n}}",
       "prevNone": "前一段时间没有任务",
-      "ok": "通过",
+      "ok": "接受",
       "off": "丢弃",
       "warn": "停止",
       "open": "进行中",
@@ -1850,7 +1892,7 @@
         "name": "名字",
         "runs": "任务",
         "result": "结果",
-        "unattended": "通过且没人插手",
+        "unattended": "接受且没人插手",
         "median": "Hive 工作中位",
         "cost": "花费"
       },
@@ -1895,13 +1937,13 @@
         "model": "只看模型"
       },
       "cannot": "还比不出来",
-      "cannotWhy": "AgentCore 这段时间只有 {{count}} 个任务；同一类活两边各有 {{min}} 个通过的才比",
+      "cannotWhy": "AgentCore 这段时间只有 {{count}} 个任务；同一类活两边各有 {{min}} 个接受的才比",
       "even": "差不多",
       "saves": "{{who}} 省 {{pct}}%",
       "modelLower": "模型费 {{who}} 低 {{pct}}%",
-      "whatAll": "同一类活比，每个通过的任务（模型 + 机器）",
-      "whatModel": "同一类活比，每个通过的任务只算模型",
-      "compared": "比了 {{kinds}} 类活 · {{count}} 个通过的任务",
+      "whatAll": "同一类活比，每个接受的任务（模型 + 机器）",
+      "whatModel": "同一类活比，每个接受的任务只算模型",
+      "compared": "比了 {{kinds}} 类活 · {{count}} 个接受的任务",
       "factsAll": "总花费 {{total}} · 模型 {{model}} · 机器 {{machine}}（{{share}}%），其中 EC2 闲置 {{idle}}",
       "factsModel": "模型花费 {{model}} · 输出 {{out}} token · 缓存命中 {{hit}}%",
       "busy": "常驻 Hive 忙碌",
@@ -1914,11 +1956,11 @@
       "col": {
         "kind": "活的类型",
         "where": "跑在",
-        "accepted": "通过",
-        "bar": "每个通过的任务",
+        "accepted": "接受",
+        "bar": "每个接受的任务",
         "per": "$ / 个"
       },
-      "noneAccepted": "没有通过",
+      "noneAccepted": "没有接受的",
       "few": "样本不够",
       "empty": "这段时间没有能算机器费的任务。",
       "tok": {
@@ -1928,7 +1970,7 @@
         "cache_write": "缓存写",
         "hit": "缓存命中"
       },
-      "tokNote": "每格是每个通过的任务的平均值。token 数里大部分是缓存读，所以主数用 $；缓存命中两边应当接近，差得多说明一边在重来。",
+      "tokNote": "每格是每个接受的任务的平均值。token 数里大部分是缓存读，所以主数用 $；缓存命中两边应当接近，差得多说明一边在重来。",
       "recordedSince": "EC2 开机记录从 {{at}} 开始。",
       "noEc2Record": "还没有 EC2 开机记录。",
       "noRecord": "后端还没有记录机器费。",
@@ -1988,14 +2030,14 @@
       "waitsYou": "{{wp}} 等你处理",
       "ready": "可派：{{wps}}",
       "next": "下一步：{{wp}} 等 {{wps}}",
-      "closedNext": "{{wp}}：上游关了（{{wps}}）",
+      "closedNext": "{{wp}}：上游丢弃了（{{wps}}）",
       "dropped": "不会再派",
       "droppedUpstream": "上游 {{wps}} 已丢弃",
       "allSent": "所有包都已派出",
       "allSentDropped": "其余包都已派出 · {{wps}} 不会再派",
       "allDone": "{{count}} 个包全部完成",
       "early": "先于 {{wps}} 完成派出",
-      "closedLater": "派出后 {{wps}} 关了",
+      "closedLater": "派出后 {{wps}} 被丢弃",
       "task": "任务",
       "acceptance": "验收",
       "notSent": "还没派",
@@ -2005,7 +2047,7 @@
       "doneOpen": "展开各单",
       "doneClose": "收起各单",
       "state": {
-        "closed": "关了"
+        "closed": "已丢弃"
       }
     },
     "group": {
@@ -2024,15 +2066,15 @@
       "used": "用了 {{min}}",
       "ghostWaits": "等 {{wps}}",
       "ghostReady": "可以派了",
-      "ghostClosed": "上游 {{wps}} 已关闭",
+      "ghostClosed": "上游 {{wps}} 已丢弃",
       "sentNoRow": "已派",
       "early": "先于上游 {{wps}} 派出",
-      "closedLater": "派出后上游 {{wps}} 关了",
+      "closedLater": "派出后上游 {{wps}} 被丢弃",
       "runningCount": "{{count}} 单在跑",
       "line": {
-        "closed": "{{wp}} 已关闭 · 等 agent 处理",
+        "closed": "{{wp}} 已丢弃 · 等 agent 处理",
         "ready": "{{wps}} 可以派了 · 等 agent 派出",
-        "upstreamClosed": "{{wp}} 的上游 {{wps}} 已关闭",
+        "upstreamClosed": "{{wp}} 的上游 {{wps}} 已丢弃",
         "waits": "{{wps}} 等 {{ups}}",
         "waitsMany": "{{count}} 个等 {{ups}}"
       }

@@ -1,77 +1,97 @@
 /**
- * FleetPills — where tasks can run, as one small pill per place in the Swarm Out header
- * (design: Knowledge/Mockups/2026-11-23-swarm-out-dashboard-redesign-v6.html): Elastic
- * Workers (AgentCore) and each Hive (EC2), a dot in its tone (./tone.hiveTone; Elastic
- * Workers by its standby state), its state on hover. Each machine is named by the alias the
- * person gave it (./where machineName), its raw name on hover with its state. A place that cannot take a task
- * turns red or amber; a click opens the Swarm Out settings, where it is fixed. There is no
- * pill for how many Hives the account has: no count is wanted, so none can be short.
+ * FleetPills — where tasks can run, in the Swarm Out header (design: Knowledge/Mockups/
+ * 2026-11-23-swarm-out-dashboard-redesign-v6.html; the calm redesign of the run view §7).
+ * Each place is Elastic Workers (AgentCore), a Hive (EC2) or an SSH machine, in its tone
+ * (./places.placeOf).
+ *  - A place that cannot take a task (amber or red) is a pill of its own, first: its name,
+ *    its carrier, its state on hover.
+ *  - Every other place is counted in one summary, "N places ready" and one small dot per
+ *    place in its tone; hovering or focusing it shows a popover that lists each place (its
+ *    shown name, carrier and state, the raw name where an alias is shown); Escape, a click
+ *    or leaving closes it, and it keeps to the edge the header row is set against.
+ * Each machine is named by the alias the person gave it (./where machineName). A click opens
+ * the Swarm Out settings, where a place is fixed. There is no pill for how many Hives the
+ * account has: no count is wanted, so none can be short.
  */
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutFleet, SwarmOutFleetHive } from '../../services/swarmOut';
+import type { SwarmOutFleet } from '../../services/swarmOut';
 import { openSwarmOutSettings } from '../common/settingsEvents';
-import { hiveStatusLabel } from './live';
-import { hiveTone, TONE_VAR, type Tone } from './tone';
+import { blockedPlace, placeOf } from './places';
+import { TONE_VAR } from './tone';
 import { carrierLabelKey, machineName, machineRawName } from './where';
 
-function placeOf(h: SwarmOutFleetHive, t: (k: string, o?: Record<string, unknown>) => string): { tone: Tone; tip: string } {
-  if (h.carrier === 'agentcore') {
-    return { tone: h.status === 'ready' ? 'ok' : h.status === 'failed' ? 'error' : 'attention',
-      tip: t(`swarmOut.fleet.elastic.${h.status}`, { defaultValue: h.status }) };
-  }
-  // any Hive whose process table is heading for PID exhaustion (backend core/hive_pids), and an
-  // SSH machine whose disk is nearly full, whose Hive restarts in a loop or whose certificate
-  // cannot be read, takes no task: the panel's settings say what to do
-  if (h.status === 'running' && h.blocked === 'pid_exhaustion') return { tone: 'error', tip: t('swarmOut.pids.degraded') };
-  // its sign-in for private work lapsed: it still takes general tasks, so attention, not error
-  if (h.carrier === 'ssh' && h.status === 'running' && h.blocked === 'signin_expired') {
-    return { tone: 'attention', tip: t('swarmOut.ssh.signinExpired') };
-  }
-  // no SSH certificate file there: no internal work, general tasks still go to it
-  if (h.carrier === 'ssh' && h.status === 'running' && h.blocked === 'cert_missing') {
-    return { tone: 'attention', tip: t('swarmOut.ssh.certMissing') };
-  }
-  if (h.carrier === 'ssh' && h.status === 'running' && h.blocked) {
-    return { tone: 'error', tip: t(h.blocked === 'disk_full' ? 'swarmOut.ssh.diskFull'
-      : h.blocked === 'cert_unreadable' ? 'swarmOut.ssh.certUnreadable' : 'swarmOut.ssh.crashLoop') };
-  }
-  // an SSH machine whose SSH certificate ended takes no new task: the person renews it there
-  if (h.carrier === 'ssh' && h.status === 'running' && typeof h.cert_valid_until === 'number'
-      && h.cert_valid_until * 1000 <= Date.now()) {
-    return { tone: 'error', tip: t('swarmOut.ssh.certExpired') };
-  }
-  const count = { count: h.streaming ?? 0 };
-  const tip = h.status !== 'running' ? `${hiveStatusLabel(h.status)}${h.status === 'stopped' ? t('swarmOut.fleet.startsWhenNeeded') : ''}`
-    : !h.reachable ? t('swarmOut.fleet.unreachable')
-      : h.saturated ? t(h.memory_percent == null ? 'swarmOut.fleet.busy' : 'swarmOut.fleet.full', count)
-        : [t('swarmOut.fleet.used', count), h.memory_percent != null ? t('swarmOut.fleet.memory', { percent: Math.round(h.memory_percent) }) : null].filter(Boolean).join(' · ');
-  return { tone: hiveTone(h), tip };
+/** Focus that came from the keyboard (``:focus-visible``); a browser that cannot say counts
+ *  every focus as one. */
+function keyboardFocus(el: Element): boolean {
+  try { return el.matches(':focus-visible'); } catch { return true; }
 }
 
-export function FleetPills({ fleet, failed }: { fleet: SwarmOutFleet | null; failed: boolean }) {
+export function FleetPills({ fleet, failed, align = 'right' }: {
+  fleet: SwarmOutFleet | null; failed: boolean;
+  /** which edge of the summary the popover keeps to: the side the header row is set against
+   *  (right in the wide layout, left in the compact one, where the row starts at the left) */
+  align?: 'left' | 'right';
+}) {
   const { t } = useTranslation();
+  const popId = useId();
+  // shown on hover or keyboard focus; Escape, a click or leaving closes it
+  const [pop, setPop] = useState(false);
+  useEffect(() => {
+    if (!pop) return undefined;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setPop(false); };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [pop]);
   if (!fleet) return failed ? <span className="text-small text-[var(--color-text-muted)]" data-testid="so-fleet-failed">{t('swarmOut.fleet.failed')}</span> : null;
+  const places = fleet.hives.map((h) => ({ h, p: placeOf(h, t), name: machineName(h), raw: machineRawName(h) }));
+  const bad = places.filter((x) => blockedPlace(x.p));
+  const rest = places.filter((x) => !blockedPlace(x.p));
   return (
     <div className="flex flex-wrap gap-1.5 min-w-0" role="list" aria-label={t('swarmOut.board.fleetTitle')} data-testid="so-fleet">
-      {fleet.hives.map((h) => {
-        const p = placeOf(h, t);
-        const bad = p.tone === 'error' || p.tone === 'attention';
-        // the person's alias in place of the name, the raw name on hover with its state
-        const raw = machineRawName(h);
-        return (
-          <span key={h.name} role="listitem" className="inline-flex"><button type="button" onClick={openSwarmOutSettings}
-            title={raw ? `${raw} · ${p.tip}` : p.tip}
-            className="inline-flex items-center gap-1.5 max-w-[220px] pl-2 pr-2.5 py-[3px] rounded-full text-meta whitespace-nowrap"
-            style={bad ? { color: TONE_VAR[p.tone], background: `color-mix(in srgb, ${TONE_VAR[p.tone]} 10%, transparent)` }
-              : { color: 'var(--color-text-secondary)', background: 'var(--color-bg-chrome)' }}
-            data-testid="so-fleet-pill" data-tone={p.tone} data-carrier={h.carrier ?? 'ec2'}>
-            <span aria-hidden className="w-[7px] h-[7px] rounded-full flex-none" style={{ background: TONE_VAR[p.tone] }} />
-            <span className="truncate" data-testid="so-fleet-pill-name">{machineName(h)}</span>
-            <span className="opacity-60">{t(carrierLabelKey(h.carrier))}</span>
-            <span className="sr-only">{p.tip}</span>
-          </button></span>
-        );
-      })}
+      {bad.map(({ h, p, name, raw }) => (
+        <span key={h.name} role="listitem" className="inline-flex"><button type="button" onClick={openSwarmOutSettings}
+          title={raw ? `${raw} · ${p.tip}` : p.tip}
+          className="inline-flex items-center gap-1.5 max-w-[220px] pl-2 pr-2.5 py-[3px] rounded-full text-small whitespace-nowrap"
+          style={{ color: TONE_VAR[p.tone], background: `color-mix(in srgb, ${TONE_VAR[p.tone]} 10%, transparent)` }}
+          data-testid="so-fleet-pill" data-tone={p.tone} data-carrier={h.carrier ?? 'ec2'}>
+          <span aria-hidden className="w-[7px] h-[7px] rounded-full flex-none" style={{ background: TONE_VAR[p.tone] }} />
+          <span className="truncate" data-testid="so-fleet-pill-name">{name}</span>
+          <span className="opacity-60">{t(carrierLabelKey(h.carrier))}</span>
+          <span className="sr-only">{p.tip}</span>
+        </button></span>
+      ))}
+      {rest.length > 0 && (
+        <span role="listitem" className="relative inline-flex"
+          onMouseEnter={() => setPop(true)} onMouseLeave={() => setPop(false)}>
+          <button type="button" onClick={() => { setPop(false); openSwarmOutSettings(); }} aria-describedby={popId}
+            onFocus={(e) => { if (keyboardFocus(e.currentTarget)) setPop(true); }} onBlur={() => setPop(false)}
+            className="inline-flex items-center gap-2 pl-2.5 pr-2.5 py-[3px] rounded-full text-small whitespace-nowrap"
+            style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-chrome)' }}
+            data-testid="so-fleet-summary">
+            <span>{t('swarmOut.fleet.summary', { count: rest.length })}</span>
+            <span aria-hidden className="inline-flex gap-[3px]">
+              {rest.map(({ h, p }) => <span key={h.name} className="w-[6px] h-[6px] rounded-full" style={{ background: TONE_VAR[p.tone] }}
+                data-testid="so-fleet-dot" data-tone={p.tone} />)}
+            </span>
+          </button>
+          {/* the places, on hover or focus (every place, the blocked ones too) */}
+          <div id={popId} role="tooltip"
+            className={`${pop ? 'block' : 'hidden'} absolute ${align === 'left' ? 'left-0' : 'right-0'} top-full z-20 mt-1.5 min-w-[240px] max-w-[320px] p-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg text-small`}
+            data-testid="so-fleet-popover" data-open={pop || undefined}>
+            {places.map(({ h, p, name, raw }) => (
+              <div key={h.name} className="flex items-baseline gap-2 px-1.5 py-1 min-w-0" data-testid="so-fleet-place" data-name={name} data-tone={p.tone} data-carrier={h.carrier ?? 'ec2'}>
+                <span aria-hidden className="w-[6px] h-[6px] rounded-full flex-none translate-y-[-1px]" style={{ background: TONE_VAR[p.tone] }} />
+                <span className="font-semibold text-[var(--color-text)] whitespace-nowrap">{name}</span>
+                <span className="text-[var(--color-text-dim)] whitespace-nowrap">{t(carrierLabelKey(h.carrier))}</span>
+                <span className="ml-auto pl-2 text-right text-[var(--color-text-muted)] min-w-0 break-words">
+                  {p.tip}{raw && <span className="block text-[var(--color-text-dim)]">{raw}</span>}
+                </span>
+              </div>
+            ))}
+          </div>
+        </span>
+      )}
     </div>
   );
 }
