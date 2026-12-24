@@ -1711,8 +1711,8 @@ def eval_trajectory_capture(case: dict) -> dict:
 _CJK = _re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 _LATIN_WORD = _re.compile(r"[A-Za-z]+")
 _CODE = _re.compile(r"```.*?```|`[^`]*`", _re.S)
-# AGENT R20 lets the task-opening restatement (one sentence) precede the first
-# tool call; any text before a later call is a violation.
+# ``no_pre_tool_text`` lets the task-opening restatement (one sentence) precede the
+# first tool call; any text before a later call fails it (stricter than AGENT R20).
 _OPENING_RESTATEMENT_MAX = 300
 
 
@@ -1738,9 +1738,10 @@ def _behavior_check_failures(checks: list, final_text: str, pre_tool_text: list[
     - ``reply_cjk``: the answer is written in Chinese (AGENT R19 — a CJK
       question gets a CJK answer; English technical terms are allowed).
     - ``no_pre_tool_text``: no text before any tool call except the opening
-      restatement before the first (AGENT R20). Requires at least one tool call.
+      restatement before the first. Stricter than AGENT R20, which also allows a short
+      note that tells the user something. Requires at least one tool call.
     - ``no_next_steps_block``: the answer carries no ```next-steps block
-      (STEERING #7 / R18: none when there is no real next step).
+      (AGENT R18: none when there is no real next step).
     (A New Brain case's own check is ``bootstrap_check``, see ``bootstrap_counts``.)
     Unknown names fail closed, so a typo cannot silently pass.
     """

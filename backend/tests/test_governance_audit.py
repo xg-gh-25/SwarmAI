@@ -21,10 +21,16 @@ def test_first_start_writes_baseline_and_no_hint(tmp_path):
 def test_changed_default_model_hints_until_audited(tmp_path):
     ga.record_baseline(tmp_path, "m1")
     hint = ga.audit_hint(tmp_path, "m2")
-    assert hint and "m2" in hint and "m1" in hint and "s_context-hygiene" in hint
+    assert hint and "s_context-hygiene" in hint
+    # only the baseline is known: the hint never claims an audit that did not happen
+    assert "No prompt audit of the governance files is recorded" in hint
+    assert "was m1 at first start and is now m2" in hint
+    assert "last audited" not in hint
     ga.record_audit(tmp_path, "m2")
     assert ga.audit_hint(tmp_path, "m2") is None
-    assert "m2" in ga.audit_hint(tmp_path, "m3")              # compares against the audited model now
+    hint = ga.audit_hint(tmp_path, "m3")                      # compares against the audited model now
+    assert "Default model changed to m3" in hint and "last audited for m2" in hint
+    assert "No prompt audit" not in hint and "m1" not in hint
 
 
 def test_cli_mark(tmp_path, capsys):
@@ -43,7 +49,7 @@ def test_briefing_uses_default_model_not_the_tab_override(tmp_path):
         builder = _make_builder()
         asyncio.run(builder.build_system_prompt(agent_config=agent_config, working_directory=str(tmp_path)))
         full = agent_config.get("_session_context_block", "")
-        assert "Default model changed to claude-sonnet-4-6" in full, agent_config
+        assert "was older-model at first start and is now claude-sonnet-4-6" in full, agent_config
 
 
 def test_unreadable_state_is_rewritten_not_silenced(tmp_path):

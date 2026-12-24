@@ -416,6 +416,14 @@ class TestDeferredPromptInjection:
         assert "paste" in text
         assert "give up" in text or "do not give up" in text or "don't give up" in text
 
+    def test_guidance_lets_a_tools_file_route_stand(self):
+        """Enable + resend is the default, not the only route: a TOOLS.md that describes
+        another working way to call the server must not be contradicted here."""
+        text = self._guidance_text()
+        assert "DEFAULT ROUTE" in text
+        assert "TOOLS file describes another working way to call that server" in text
+        assert "only correct route" not in text
+
 
 # ---------------------------------------------------------------------------
 # AC5: Session respawn with additional MCPs

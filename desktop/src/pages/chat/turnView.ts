@@ -1149,7 +1149,8 @@ function computeStepLabel(block: ToolUseContent): StepLabel {
 
 // ── Next steps ──────────────────────────────────────────────────────────────
 //
-// STEERING #7 format: a desktop reply may END with a fenced ```next-steps block,
+// AGENT.md R18 format (it states the limits below to the model, keep them equal):
+// a desktop reply may END with a fenced ```next-steps block,
 // one action per line. It is lifted out of the rendered answer and shown as
 // clickable chips. While streaming, any trailing fragment that could still
 // become that fence is hidden so the raw block never flashes.

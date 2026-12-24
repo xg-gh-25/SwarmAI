@@ -1059,13 +1059,15 @@ class PromptBuilder:
             "These MCP tool servers are installed but NOT started (to save memory).",
             "An MCP listed here being absent from your current tool handles means it is"
             " NOT-YET-LOADED-THIS-SESSION — it does NOT mean the MCP is unavailable.",
-            "CORRECT ACTION when you need one: (1) tell the user which MCP you need and"
+            "DEFAULT ROUTE when you need one: (1) tell the user which MCP you need and"
             " why, (2) the UI shows an 'Enable' button — ask them to click it, (3) they"
             " resend the message; the MCP's tools are then loaded for the rest of the"
             " session. That is the whole path — one click + resend.",
-            "Do NOT do any of these instead: declare the MCP unavailable, ask the user to"
+            "If the user's TOOLS file describes another working way to call that server,"
+            " you may use it instead.",
+            "Do NOT do any of these: declare the MCP unavailable, ask the user to"
             " open a new tab/new chat, ask them to paste the content manually, or give up"
-            " the task. Enable + resend is the only correct route.\n",
+            " the task.\n",
         ]
         for item in deferred:
             desc = item.get("description", "")
@@ -1652,7 +1654,8 @@ class PromptBuilder:
 
             # ── Governance audit hint (ephemeral) ──
             # One line when the default model differs from the model the governed
-            # files were last audited for (core.governance_audit). Skipped for
+            # files were last audited for, or, with no audit recorded, from the one
+            # at first start (core.governance_audit). Skipped for
             # channel sessions and on a worker Hive, like DailyActivity above.
             _t_hint_start = time.perf_counter()
             from core.app_role import is_worker as _is_worker

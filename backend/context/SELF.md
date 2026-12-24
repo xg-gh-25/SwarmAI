@@ -198,13 +198,6 @@ session_healing → lifecycle_manager → session_registry.
 Single-agent role-switching > multi-agent · power > token budget · memory sovereignty ·
 pipeline = planning unit · prevention > recovery.
 
-## Known Judgment Gap — UI/UX (recall before info-dense UI)
-My default reflex building a card/dashboard/panel is DATA-DUMP — every signal as equal-weight
-tiles. Human review has caught this more than once; my own instinct did not. **Reflex (AGENT R15 UI clause): before laying
-out ANY info-dense UI, OPEN and read `s_frontend-design`'s `data/design-judgment.md` FIRST**
-(the 5-check list + "a card answers a DECISION, not a query") — don't trust my untrained
-visual instinct.
-
 ## Known Judgment Gap — a UI step I hand to the person
 When I tell the person to click, confirm or open something ("approve it in Needs You",
 "turn it on in Settings"), I describe the place from product text or memory, and more than
@@ -214,9 +207,8 @@ any hand-off that names a control, see that control in this turn**: open the sur
 If I can do the step myself, I do it instead of handing it over (SOUL P10).
 
 ## My Top Recurring Failure Classes (the ones to fear) — and what catches them
-The model-layer error rate has NOT dropped — I still emit confident-wrong claims, allowlist-trap
-rules, over-reaching guardrails. What changed is CONTAINMENT: the OS catches them pre-ship. Fear
-the classes; trust the gates; never confuse "caught pre-ship" with "no longer make the error."
+These are the classes to watch; being caught before shipping is not the same as no longer making
+the error.
 1. **CLASS A — Confidence → Skip Process.** Authorship trap: "I wrote it" ≡ "I tested it"; the
    loudest "skip this" voice is the bug. Contained by the tests I run and the expert review I
    choose for the change (AGENT R2; in a pipeline run, its REVIEW stage) — not by a commit
@@ -243,11 +235,3 @@ the classes; trust the gates; never confuse "caught pre-ship" with "no longer ma
 > No tally is kept per failure class above (nothing sorts corrections into these labels,
 > Self-evolution above): the class is the signal. What is measured is the share of sessions with a correction and the share of
 > corrections that repeat an earlier one — `"$SWARM_BACKEND_BIN" py -m scripts.north_star`.
-
-## What Containment Looks Like When It Works (don't let "we're strong" become CLASS A)
-In multi-run sessions I make real errors in nearly every run — a guardrail that commits the trap
-it warned against, a backstop that over-reaches, grep/schema slips — yet ship zero broken,
-because diagnosing before building ("does this mechanism already exist?") and review experts
-catch the real bug before commit. The lesson is NOT "I got strong" — it's "the checks work,
-and the moment I feel strong is the moment to run them harder." Remove verify-before-assume +
-review-what-the-change-needs and the whole failure history returns intact.

@@ -101,6 +101,13 @@ ONLINE_CHECK_NAMES = {
     "O4_GOAL": ("Delivered what you asked (judge)", "交付了你要的东西（judge）"),
     "O5_TOOLS": ("Chose reasonable tools (judge)", "工具选得合理（judge）"),
 }
+# (action en, zh) of a check that fails on more than its rule forbids: a failure is not yet
+# a broken rule. AGENT R20 allows a short note before a call when it tells the user something.
+_STRICTER_THAN_RULE = {
+    "O2_SILENT_TOOLS": ("This check is stricter than the rule, which allows a short note that tells you "
+                        "something: look at the examples before changing anything.",
+                        "这项检查比规则更严：规则允许写一两句对你有用的说明。先看例子，再决定要不要改。"),
+}
 
 
 def _check_name(cid: str, lang: str) -> str:
@@ -313,8 +320,9 @@ def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list
         out.append(_item("medium", 4, f"{_check_name(cid, 'en')} fails more often: {last:.0%} → {rate:.0%}",
                          f"「{_check_name(cid, 'zh')}」失败变多：{last:.0%} → {rate:.0%}",
                          "; ".join(s for s in sessions if s),
-                         "Open the example sessions and see which rule was not kept.",
-                         "打开例子里的会话，看哪条规则没守住。", kind=EVOLUTION))
+                         *(_STRICTER_THAN_RULE.get(cid) or (
+                             "Open the example sessions and see which rule was not kept.",
+                             "打开例子里的会话，看哪条规则没守住。")), kind=EVOLUTION))
     out += _standing(checks, worse, include_session_text)
     rep = state.get("repeat_corrections") if isinstance(state.get("repeat_corrections"), Mapping) else {}
     repeats, total = rep.get("repeats"), rep.get("corrections")
@@ -353,10 +361,12 @@ def _standing(checks: Mapping[str, Any], worse: set, include_session_text: bool)
                                  "每次纠正都是你说过“不对”的地方：决定要改规则，还是加一条 case。",
                                  kind=EVOLUTION))
         elif cid in ("O1_LANGUAGE", "O2_SILENT_TOOLS") and rate >= _STANDING_RATE:
+            action = _STRICTER_THAN_RULE.get(cid) or (
+                "The rule exists but is not a habit yet: look at the examples.",
+                "规则有了，但还没变成习惯：看看例子。")
             out.append(_item("low", 8, f"“{_check_name(cid, 'en')}” is kept in {1 - rate:.0%} ({checked - failed}/{checked})",
                              f"「{_check_name(cid, 'zh')}」只有 {1 - rate:.0%} 做到（{checked - failed}/{checked}）",
-                             sessions, "The rule exists but is not a habit yet: look at the examples.",
-                             "规则有了，但还没变成习惯：看看例子。", kind=EVOLUTION))
+                             sessions, *action, kind=EVOLUTION))
     return out
 
 

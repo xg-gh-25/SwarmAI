@@ -6,7 +6,8 @@ entry leaves only by a declared override or a withdrawal. R1 ends with the condu
 paragraph (independent parts run at once on the carrier there is: the person's Hives,
 otherwise background sub-agents or separate session worktrees here), R18 says that the
 first next step is the one action that starts all those parts, and R1 / § Iterative
-Refinement point at both. The earlier R18 sentence, which covered only a person with a
+Refinement point at both. R18 also states the ```next-steps block the desktop turns into
+chips. The earlier R18 sentence, which covered only a person with a
 Hive, is gone. The shipped skills and templates must not name a context-file
 section that SWARMAI.md no longer has, nor send the agent to ``context_recall_cli --domains``
 (kept for eval probes only; the agent's recall command is ``cognition find``).
@@ -78,6 +79,18 @@ def _r1_block(text: str) -> str:
 def test_r18_ends_with_the_independent_parts_sentence():
     r18 = _paragraph(_agent(), "**R18.")
     assert r18.endswith(R18_INDEPENDENT + " (SOUL P3+P4)")
+
+
+def test_r18_states_the_next_steps_limits_the_desktop_parser_applies():
+    """The desktop cuts a longer line and drops extra ones, so the prompt must state the
+    parser's own limits (desktop/src/pages/chat/turnView.ts)."""
+    parser = (BACKEND.parent / "desktop/src/pages/chat/turnView.ts").read_text(encoding="utf-8")
+    fence = re.search(r"NEXT_FENCE = '(```[\w-]+)'", parser).group(1)
+    steps = re.search(r"MAX_NEXT_STEPS = (\d+)", parser).group(1)
+    chars = re.search(r"MAX_STEP_CHARS = (\d+)", parser).group(1)
+    r18 = _paragraph(_agent(), "**R18.")
+    assert fence in r18
+    assert f"at most {steps} lines, each at most {chars} characters" in r18
 
 
 def test_r1_ends_with_the_conductor_paragraph():

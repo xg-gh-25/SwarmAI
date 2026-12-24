@@ -206,7 +206,7 @@ VPC origins
 ## 5. 单独设计：LLM 以新用户身份每晚用一遍 App
 
 为什么值得：UI 可发现性是 XG 纠正最多的一类（EVOLUTION C096 那一组），我们自己的直觉抓不到
-（SELF.md "Known Judgment Gap — UI/UX"）。KiroCrew 的做法是只给模型看截图、只让它点鼠标敲键盘，
+（AGENT.md R15 的 UI 部分）。KiroCrew 的做法是只给模型看截图、只让它点鼠标敲键盘，
 单开一个"新手卡点"通道，按（功能，控件）去重，每晚最多新开 5 条。
 
 已经核实的前提：前端能脱离 Tauri 在浏览器里跑（`desktop/src/services/tauri.ts:17-27` 的

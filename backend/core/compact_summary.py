@@ -46,7 +46,8 @@ _LATE_RETRY_S = 1.0
 
 # OS-layer prompt text (XG approved 2026-10-18): what a session that continues
 # from the summary needs most and the CLI's nine sections do not ask for. Keep it
-# free of tool-call markup (R20 prevention): it is model input.
+# free of tool-call markup: it is model input, and markup in history is copied
+# (core/leak_transcript).
 SUMMARY_INSTRUCTIONS = """SwarmAI summary rules (apply on top of the sections above; keep the <analysis> and <summary> wrapper):
 - Open the summary with an "Overview" of 2-3 sentences: who the user is, which repository or working directory, and the latest request in the user's own words.
 - State only verified facts. Give commit hashes, file paths, test counts and command results only if they appear in tool output in this conversation. If a value was stated and later corrected, give the corrected value and say it was corrected.

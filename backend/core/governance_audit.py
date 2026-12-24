@@ -73,13 +73,21 @@ def record_baseline(workspace_dir: str | Path, default_model: str | None) -> boo
 
 
 def audit_hint(workspace_dir: str | Path, default_model: str | None) -> str | None:
-    """One briefing line when the default model differs from the last audited one."""
+    """One briefing line when the default model differs from the last audited one, or,
+    with no audit recorded, from the default model at first start."""
     state = _read(workspace_dir)
     if not state or not default_model:
         return None
-    last = state.get("audited_model") or state.get("baseline_model")
+    audited, baseline = state.get("audited_model"), state.get("baseline_model")
+    last = audited or baseline
     if not last or last == default_model:
         return None
+    if not audited:
+        return (
+            f"- No prompt audit of the governance files is recorded; the default model was "
+            f"{baseline} at first start and is now {default_model}. Run a prompt audit "
+            f"(s_context-hygiene) for instructions written for the earlier model."
+        )
     return (
         f"- Default model changed to {default_model}; the governance files were last "
         f"audited for {last}. Run a prompt audit (s_context-hygiene) for instructions "

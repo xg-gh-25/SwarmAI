@@ -9,7 +9,8 @@ and tasks got done in real use.
   same check functions the offline behavior cases use:
   - O1_LANGUAGE: the reply is in the user's language (R19; ``reply_cjk`` /
     ``eval_runner.prose_language``);
-  - O2_SILENT_TOOLS: no text before a tool call except the opening restatement (R20;
+  - O2_SILENT_TOOLS: no text before a tool call except the opening restatement (stricter
+    than AGENT R20, which also allows a short note that tells the user something;
     ``no_pre_tool_text`` over ``scenario_runner.pre_tool_text_lengths``);
   - O3_CORRECTIONS: the share of sessions in which the user corrected the agent, from
     the corrections the after-session review recorded (``queries.read_corrections``:
@@ -214,8 +215,8 @@ def check_language(turn: dict) -> tuple[bool, str]:
 
 
 def check_silent_tools(turn: dict) -> tuple[bool, str]:
-    """(applies, failure reason or ""). R20: no text before a tool call except the
-    opening restatement."""
+    """(applies, failure reason or ""). No text before a tool call except the
+    opening restatement (stricter than AGENT R20, see the module docstring)."""
     from scripts.eval_runner import _behavior_check_failures
     from scripts.scenario_runner import pre_tool_text_lengths
 

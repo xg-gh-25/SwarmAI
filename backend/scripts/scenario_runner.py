@@ -228,8 +228,8 @@ def parse_pre_tool_text(stdout: str) -> list[int]:
 
     Text is counted from the previous tool_use (or the start) up to the next
     tool_use, across stream events. Used by the ``no_pre_tool_text`` check
-    (AGENT R20: a response that makes a tool call carries no text before it,
-    except the one restatement sentence that opens a task).
+    (no text before a call except the one restatement sentence that opens a task;
+    stricter than AGENT R20).
     """
     blocks: list = []
     for line in stdout.splitlines():

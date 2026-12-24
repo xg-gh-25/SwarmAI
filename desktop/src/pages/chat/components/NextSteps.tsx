@@ -1,7 +1,7 @@
 /**
  * NextSteps — the reply's proposed next actions as clickable chips.
  *
- * Source: the trailing ```next-steps block of the final answer (STEERING #7
+ * Source: the trailing ```next-steps block of the final answer (AGENT.md R18
  * format), lifted out by `deriveTurnView` (pages/chat/turnView.ts) so the raw
  * block is never rendered. Each chip has two actions:
  *   - click the text → ADD it to the input box after what is already there (a

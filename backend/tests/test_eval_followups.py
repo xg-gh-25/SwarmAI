@@ -279,13 +279,19 @@ def test_rule8_standing_online_signals():
     habit = state(O2_SILENT_TOOLS={"rate": 0.5, "checked": 200, "failed": 100})
     items = build_follow_ups(_clean_history(), CASES, habit, NOW)
     assert _kinds(items) == {(8, "evolution")} and "50%" in items[0]["what"]["zh"]
+    # R20 allows a note that tells the user something: the check never says the rule was broken
+    assert "stricter than the rule" in items[0]["action"]["en"] and "更严" in items[0]["action"]["zh"]
+    language = build_follow_ups(_clean_history(), CASES,
+                                state(O1_LANGUAGE={"rate": 0.5, "checked": 200, "failed": 100}), NOW)
+    assert "not a habit yet" in language[0]["action"]["en"]
     # under the threshold: not a signal
     assert build_follow_ups(_clean_history(), CASES, state(O2_SILENT_TOOLS={"rate": 0.09, "checked": 100,
                                                                           "failed": 9}), NOW) == []
     # already listed as worse than last week: not twice
     worse = dict(habit, trend=[{"week": "2026-W42", "rates": {"O2_SILENT_TOOLS": 0.2}},
                                {"week": "2026-W43", "rates": {}}])
-    assert [i["rule"] for i in build_follow_ups(_clean_history(), CASES, worse, NOW)] == [4]
+    items = build_follow_ups(_clean_history(), CASES, worse, NOW)
+    assert [i["rule"] for i in items] == [4] and "stricter than the rule" in items[0]["action"]["en"]
     on_disk = build_follow_ups(_clean_history(), CASES, corrected, NOW, include_session_text=False)
     assert "Chat D" not in repr(on_disk)
 
