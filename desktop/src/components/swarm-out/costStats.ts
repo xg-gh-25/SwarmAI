@@ -57,6 +57,11 @@ export interface CostView {
   tokens: Tokens;
   /** runs left out of the ``all`` layer: their machine cost is unknown */
   leftOut: number;
+  /** the runs counted in this layer, how many of them were accepted, and how many have no
+   *  or only a partial model cost (the sums are then "at least") */
+  runs: number;
+  accepted: number;
+  costMissing: number;
   /** the earliest EC2 record start, null when there is none */
   recordedSince: string | null;
   /** the runs answer carries machine records (false: an older backend) */
@@ -148,8 +153,13 @@ export function costStats(runs: SwarmOutRun[], machines: SwarmOutMachines | null
   const tokens = zero();
   let model = 0;
   let busyAll = 0;
+  let counted = 0;
+  let acceptedAll = 0;
+  let costMissing = 0;
   for (const r of runs) {
     if (layer === 'all' && !machine.has(r)) continue;
+    counted += 1;
+    if (r.result?.cost_usd == null || r.result.cost_partial) costMissing += 1;
     const kind = kindOf(r);
     const carrier = runWhere(r, null).carrier;
     const row = kinds.get(kind) ?? { kind, sides: {} };
@@ -157,7 +167,7 @@ export function costStats(runs: SwarmOutRun[], machines: SwarmOutMachines | null
     const side = row.sides[carrier] ?? { n: 0, accepted: 0, model: 0, busy: 0, idle: 0, tokens: zero() };
     row.sides[carrier] = side;
     side.n += 1;
-    if (outcomeOf(r) === 'ok') side.accepted += 1;
+    if (outcomeOf(r) === 'ok') { side.accepted += 1; acceptedAll += 1; }
     side.model += num(r.result?.cost_usd);
     model += num(r.result?.cost_usd);
     addTokens(side.tokens, r);
@@ -171,8 +181,27 @@ export function costStats(runs: SwarmOutRun[], machines: SwarmOutMachines | null
     kinds: [...kinds.values()].sort((a, b) => total(b) - total(a)),
     model, busy: busyAll, idle: layer === 'all' ? idleAll : 0, onHours, activeHours, tokens,
     leftOut: layer === 'all' ? leftOut : 0,
+    runs: counted, accepted: acceptedAll, costMissing,
     recordedSince: starts.length ? new Date(Math.min(...starts)).toISOString() : null,
     hasMachines: machines != null,
+  };
+}
+
+/** The one spend of the range, the same everywhere the History view shows it (the hero,
+ *  the cost card, the table's facts): the layer's model plus machine (in use and EC2
+ *  idle). ``atLeast`` when some run's cost is unknown: left out for its machine, or with
+ *  no or a partial model cost. ``perAccepted`` is null with no accepted run. */
+export function costTotals(view: CostView): {
+  total: number; model: number; machine: number; idle: number; perAccepted: number | null; atLeast: boolean; none: boolean;
+} {
+  const machine = view.busy + view.idle;
+  const total = view.model + machine;
+  return {
+    total, model: view.model, machine, idle: view.idle,
+    perAccepted: view.accepted > 0 ? total / view.accepted : null,
+    atLeast: view.leftOut > 0 || view.costMissing > 0,
+    // nothing to show: no run counted and no EC2 idle hour either
+    none: view.runs === 0 && total === 0,
   };
 }
 

@@ -8,14 +8,18 @@
  * a month are the bars weeks; (4) is the verdict next to the same length of time before;
  * (5) does a group row filter the records, and its ✕ undo it; (6) does a record open the
  * run's big card, J walking the list; (7) does a group by "where it ran" name EC2 or
- * AgentCore.
+ * AgentCore; (8) one screen: the hero (the unattended share as a percentage with its change
+ * in points), a cost card whose table is behind 明细, the top five groups with their
+ * accepted share, at most five runs that need a look, one spend total everywhere, and every
+ * chart in the quiet --so-data-* colours.
  */
 process.env.TZ = 'Asia/Shanghai';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutResult, type SwarmOutRun } from '../../services/swarmOut';
 import { HistoryView } from './HistoryView';
-import { bars, groups, inRange, matches, outcomeOf, previousRange, summarize, unattended } from './historyStats';
+import { bars, groups, inRange, matches, outcomeOf, previousRange, shownTitle, summarize, unattended } from './historyStats';
+import { TONE_VAR } from './tone';
 import i18n from '../../i18n';
 
 beforeAll(async () => { await i18n.changeLanguage('zh'); });
@@ -99,33 +103,57 @@ describe('the numbers (historyStats)', () => {
   it('(7) grouped by where it ran: EC2 or AgentCore and the name', () => {
     expect(groups(V, 'where', null).map((g) => [g.key, g.sum.n])).toEqual([['EC2 · explorer', 7], ['AgentCore · Elastic Workers', 1]]);
     expect(V.filter((r) => matches(r, 'human')).map((r) => r.title)).toEqual(['task vb']);
-    expect(V.filter((r) => matches(r, 'off')).map((r) => r.title)).toEqual(['task vc']);
+    // 丢弃 includes the stopped runs, as the view counts them; 已停止 is those alone
+    expect(V.filter((r) => matches(r, 'off')).map((r) => r.title)).toEqual(['task vc', 'task vd']);
+    expect(V.filter((r) => matches(r, 'warn')).map((r) => r.title)).toEqual(['task vd']);
+  });
+
+  it('a title is shown without its taskei#<uuid> prefix', () => {
+    expect(shownTitle('taskei#0b6f9c1e-2d4a-4e8b-9f3a-1c2d3e4f5a6b Fix the login')).toBe('Fix the login');
+    expect(shownTitle('taskei#0b6f9c1e-2d4a-4e8b-9f3a-1c2d3e4f5a6b: Fix the login')).toBe('Fix the login');
+    expect(shownTitle('Fix taskei#x in the parser')).toBe('Fix taskei#x in the parser');
+    // only the uuid and its separator go: a word of hex letters after it stays
+    expect(shownTitle('taskei#0b6f9c1e-2d4a-4e8b-9f3a-1c2d3e4f5a6b-add cache')).toBe('add cache');
+    expect(shownTitle('taskei#ab- decode')).toBe('taskei#ab- decode');
   });
 });
 
+// the machines the view prices its EC2 runs with: h1 on for the last 100 days at $0.2 an hour
+const MACHINES = {
+  ec2: [{ hive_id: 'h1', name: 'explorer', instance_type: 'm7g.xlarge', hourly_usd: 0.2, recorded_since: ago(24 * 100), on: [[ago(24 * 100), ago(0)]] as [string, string][] }],
+  agentcore: { vcpu: 2, memory_gib: 8, idle_timeout_s: 900, usd_per_vcpu_hour: 0.0895, usd_per_gib_hour: 0.00945 }, estimate: true,
+};
+const showAll = () => fireEvent.click(screen.getByTestId('history-show-all'));
+
 describe('the view', () => {
   beforeEach(() => {
-    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: V, asks: [], errors: [] });
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: V, asks: [], errors: [], machines: MACHINES });
     vi.mocked(swarmOutService.result).mockResolvedValue({ dispatch_id: V[0].dispatch_id, record: { result: { ...V[0].result!, report: 'the reply' },
       fetch_error: null, checked_at: ago(0), fetched_at: ago(0) } });
   });
 
-  it('(2) 7 days by default; the range drives the verdict, the split, the bars, the groups and the records', async () => {
+  it('(2) 7 days by default; the range drives the hero, the bars, the groups and the records', async () => {
     render(<HistoryView hidden={false} now={NOW} />);
-    const v = await screen.findByTestId('history-verdict');
+    const v = await screen.findByTestId('history-hero-share');
+    // 1 of the 4 runs that ended was accepted with no one stepping in (ve still runs)
     expect(v.getAttribute('data-value')).toBe('1');
-    expect(v.textContent).toContain('/ 5');
+    expect(v.textContent).toBe('25%');
+    expect(screen.getByTestId('history-hero-main-label').textContent).toBe('无人介入就接受 · 1 / 4');
     expect(screen.getByTestId('history-window').querySelector('[aria-pressed="true"]')!.textContent).toBe('7 天');
     expect(screen.getByTestId('history-range-text').textContent).toContain('5 个任务');
+    expect(screen.getByTestId('history-hero-tasks').textContent).toContain('5');
     // the median is of the Hive's work time, and says so
-    expect(screen.getByTestId('history-facts').textContent).toContain('Hive 工作中位');
-    expect(screen.getByTestId('history-count-off').textContent).toContain('1');
+    expect(screen.getByTestId('history-hero-median').textContent).toContain('Hive 工作中位数');
     expect(screen.getAllByTestId('history-bar')).toHaveLength(7);
-    expect(screen.getAllByTestId('so-done-row')).toHaveLength(5);
     expect(screen.getAllByTestId('history-group').map((g) => g.dataset.group)).toEqual(['无', '通用']);
+    // the whole list is one click away
+    expect(screen.queryAllByTestId('so-done-row')).toHaveLength(0);
+    expect(screen.getByTestId('history-show-all').textContent).toContain('查看全部 5 个任务');
+    showAll();
+    expect(screen.getAllByTestId('so-done-row')).toHaveLength(5);
     fireEvent.click(within(screen.getByTestId('history-window')).getByText('30 天'));
-    expect(screen.getByTestId('history-verdict').getAttribute('data-value')).toBe('3');
-    expect(screen.getByTestId('history-verdict').textContent).toContain('/ 7');
+    expect(screen.getByTestId('history-hero-share').getAttribute('data-value')).toBe('3');
+    expect(screen.getByTestId('history-hero-main-label').textContent).toContain('3 / 6');
     expect(screen.getAllByTestId('history-bar')).toHaveLength(30);
     expect(screen.getAllByTestId('so-done-row')).toHaveLength(7);
     fireEvent.click(within(screen.getByTestId('history-window')).getByText('90 天'));
@@ -133,9 +161,75 @@ describe('the view', () => {
     expect(screen.getAllByTestId('so-done-row')).toHaveLength(8);
   });
 
-  it('(4) the verdict sits next to the same length of time before it', async () => {
+  it('(4) the hero gives the change in points against the same length of time before, and nothing for "all"', async () => {
     render(<HistoryView hidden={false} now={NOW} />);
-    expect((await screen.findByTestId('history-prev')).textContent).toBe('前 7 天 2 / 2');
+    // 25% now, 2 of 2 the 7 days before
+    expect((await screen.findByTestId('history-hero-change')).textContent).toBe('↓ 75 个点，上期 100%（2 / 2）');
+    expect(screen.getByTestId('history-hero-change').dataset.dir).toBe('down');
+    expect(screen.getByTestId('history-hero-tasks').textContent).toContain('上期 2');
+    fireEvent.click(within(screen.getByTestId('history-window')).getByText('全部'));
+    expect(screen.queryByTestId('history-hero-change')).toBeNull();
+    expect(screen.getByTestId('history-hero-tasks').textContent).not.toContain('上期');
+  });
+
+  it('(4) a rise is in the quiet green', async () => {
+    const up = [
+      run('u1', result(), { stage: 'accepted', sent_at: at(0) }),
+      run('u2', result(), { stage: 'accepted', sent_at: at(1) }),
+      run('u3', result(), { stage: 'accepted', sent_at: at(8) }),
+      run('u4', result(), { stage: 'closed', why: 'discarded', sent_at: at(9) }),
+    ];
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: up, asks: [], errors: [] });
+    render(<HistoryView hidden={false} now={NOW} />);
+    const c = await screen.findByTestId('history-hero-change');
+    expect(c.textContent).toBe('↑ 50 个点，上期 50%（1 / 2）');
+    expect(c.dataset.dir).toBe('up');
+    expect(c.getAttribute('style')).toContain('--so-data-ok-ink');
+  });
+
+  it('one spend number: the hero, the cost card and its detail say the same total', async () => {
+    render(<HistoryView hidden={false} now={NOW} />);
+    const hero = await screen.findByTestId('history-hero-spend');
+    const card = screen.getByTestId('history-cost-card');
+    fireEvent.click(screen.getByTestId('history-cost-detail-toggle'));
+    const detail = screen.getByTestId('cost-facts');
+    const usd = hero.dataset.usd;
+    expect(Number(usd)).toBeGreaterThan(8);           // model $8 plus the machine
+    expect(card.dataset.usd).toBe(usd);
+    expect(detail.dataset.usd).toBe(usd);
+    // ve has no result yet: its cost is unknown, so the total is "at least"
+    expect(hero.textContent).toContain('≥');
+    expect(hero.textContent).toContain('每个接受任务 ≥ $');
+    // the parts of the same total say "at least" too
+    expect(screen.getByTestId('cost-split-labels').textContent).toMatch(/^模型 ≥ \$[\d.,]+ · 机器 ≥ \$/);
+    expect(detail.textContent).toContain('总花费 ≥ $');
+  });
+
+  it('a range with no ended run yet does not blame the period before', async () => {
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: [
+      run('r1', null, { stage: 'running', state: 'running', sent_at: at(0) }),
+      run('p1', result(), { stage: 'accepted', sent_at: at(9) }),
+    ], asks: [], errors: [] });
+    render(<HistoryView hidden={false} now={NOW} />);
+    expect((await screen.findByTestId('history-hero-share')).textContent).toBe('—');
+    expect(screen.queryByTestId('history-hero-change')).toBeNull();
+  });
+
+  it('a day says what it holds: accepted, discarded and still running', async () => {
+    render(<HistoryView hidden={false} now={NOW} />);
+    await screen.findByTestId('history-hero-share');
+    const today = screen.getAllByTestId('history-bar').at(-1)!;
+    expect(today.getAttribute('title')).toBe('10/29 · 接受 1 · 丢弃 0 · 在跑 1');
+  });
+
+  it('a picked group brings the filtered list into view', async () => {
+    const seen = vi.fn();
+    Element.prototype.scrollIntoView = seen;
+    render(<HistoryView hidden={false} now={NOW} />);
+    await screen.findByTestId('history-hero-share');
+    fireEvent.click(screen.getAllByTestId('history-group').find((g) => g.dataset.group === '通用')!);
+    expect(seen).toHaveBeenCalled();
+    expect(seen.mock.contexts[0]).toBe(screen.getByTestId('history-records'));
   });
 
   it('counts the tasks refused at intake, and how many needed a private network', async () => {
@@ -144,10 +238,12 @@ describe('the view', () => {
     expect((await screen.findByTestId('history-refusals')).textContent).toBe('拒收 4 次 · 其中需要私有网络的 3 次');
   });
 
-  it('(5) a group row filters the records, the filters on top; its ✕ undoes it', async () => {
+  it('(5) a group row opens the records filtered, the filters on top; its ✕ undoes it', async () => {
     render(<HistoryView hidden={false} now={NOW} />);
-    await screen.findByTestId('history-verdict');
+    await screen.findByTestId('history-hero-share');
+    expect(screen.queryByTestId('history-records')).toBeNull();
     fireEvent.click(screen.getAllByTestId('history-group').find((g) => g.dataset.group === '通用')!);
+    expect(screen.getByTestId('history-records')).toBeTruthy();
     expect(screen.getAllByTestId('so-done-row')).toHaveLength(1);
     expect(screen.getByTestId('history-group-chip').textContent).toBe('通用 ✕');
     fireEvent.click(screen.getByTestId('history-group-chip'));
@@ -158,7 +254,8 @@ describe('the view', () => {
 
   it('(6) a record opens the run\'s big card; J walks the records', async () => {
     render(<HistoryView hidden={false} now={NOW} />);
-    await screen.findByTestId('history-verdict');
+    await screen.findByTestId('history-hero-share');
+    showAll();
     const rows = screen.getAllByTestId('so-done-row');
     fireEvent.click(rows[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
@@ -168,5 +265,127 @@ describe('the view', () => {
     expect(within(overlay).getByRole('dialog').getAttribute('aria-label')).toContain(rows[1].dataset.title!);
     fireEvent.click(within(overlay).getByTestId('swarm-out-review-close'));
     expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull();
+  });
+
+  it('stopped runs count as 丢弃 in the bars and the legend: two outcome colours, no amber', async () => {
+    render(<HistoryView hidden={false} now={NOW} />);
+    await screen.findByTestId('history-hero-share');
+    const legend = screen.getByTestId('history-legend');
+    expect(legend.textContent).toBe('接受 2 · 丢弃 2 · 在跑 1');     // vc discarded + vd stopped
+    const segs = [...screen.getByTestId('history-bars').querySelectorAll('[data-outcome]')].map((s) => s.getAttribute('data-outcome'));
+    expect(segs.filter((o) => o === 'off')).toHaveLength(2);
+    expect(segs.every((o) => o === 'ok' || o === 'off')).toBe(true);
+    // a day with none is a 2 px track
+    expect(screen.getAllByTestId('history-bar').filter((b) => b.dataset.count === '0').every((b) => b.querySelector('[data-track]'))).toBe(true);
+  });
+
+  it('every chart is drawn in the quiet data colours, never a status colour', async () => {
+    render(<HistoryView hidden={false} now={NOW} />);
+    await screen.findByTestId('history-hero-share');
+    fireEvent.click(screen.getByTestId('history-cost-detail-toggle'));
+    const charts = [...document.querySelectorAll('[data-chart]')];
+    expect([...new Set(charts.map((c) => c.getAttribute('data-chart')))].sort()).toEqual(['busy', 'cost', 'days', 'groups', 'split']);
+    const fills = charts.flatMap((c) => [c, ...c.querySelectorAll('*')]).map((e) => (e as HTMLElement).style.background).filter(Boolean);
+    expect(fills.length).toBeGreaterThan(5);
+    for (const f of fills) {
+      expect(f).toContain('--so-data-');
+      for (const tone of Object.values(TONE_VAR)) expect(f).not.toContain(tone);
+    }
+  });
+});
+
+describe('the cost card', () => {
+  const T = NOW - 3600_000;
+  let seq = 0;
+  const crun = (ac: boolean, cost: number): SwarmOutRun => {
+    seq += 1;
+    return {
+      ...run(`c${seq}`, result({ active_s: 600, cost_usd: cost })), sent_at: new Date(T).toISOString(),
+      hive_id: ac ? 'el' : 'h1', hive: ac ? 'elastic' : 'explorer', stage: 'accepted', rounds: [{ carrier: ac ? 'agentcore' : 'ec2' }],
+      project_agent: { brain: 'SwarmAI', mode: 'code-change', revision: 'r', profile: 'p', acceptance: 'a', execution: 'native' },
+      ...(ac ? { machine: { seconds: 600, usd: 0.1 } } : {}),
+    } as SwarmOutRun;
+  };
+  const five = (ac: boolean, cost: number) => Array.from({ length: 5 }, () => crun(ac, cost));
+
+  it('says the comparison in one sentence with the model / machine split; 明细 opens the whole table', async () => {
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: [...five(false, 4), ...five(true, 3)], asks: [], errors: [], machines: MACHINES });
+    render(<HistoryView hidden={false} now={NOW} />);
+    const s = await screen.findByTestId('cost-sentence');
+    expect(s.textContent).toMatch(/^同类工作，AgentCore 每个接受任务比 EC2 省 \d+%$/);
+    expect(s.querySelector('[data-figure]')!.getAttribute('style')).toContain('--so-data-ok-ink');
+    const split = screen.getByTestId('cost-split');
+    expect(split.querySelectorAll('[data-seg]').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByTestId('cost-split-labels').textContent).toMatch(/^模型 \$[\d.,]+ · 机器 \$[\d.,]+ · EC2 空闲 \$[\d.,]+$/);
+    // the table is behind 明细
+    expect(screen.queryByTestId('history-cost')).toBeNull();
+    expect(screen.queryByTestId('cost-busy')).toBeNull();
+    fireEvent.click(screen.getByTestId('history-cost-detail-toggle'));
+    expect(screen.getByTestId('history-cost')).toBeTruthy();
+    expect(screen.getByTestId('cost-layer')).toBeTruthy();
+    expect(screen.getAllByTestId('cost-side').map((x) => x.dataset.carrier)).toEqual(['ec2', 'agentcore']);
+    expect(screen.getByTestId('cost-busy').textContent).toContain('常驻 Hive 忙碌');
+  });
+
+  it('with nothing to compare, the sentence is the total per accepted task', async () => {
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: five(false, 4), asks: [], errors: [], machines: MACHINES });
+    render(<HistoryView hidden={false} now={NOW} />);
+    expect((await screen.findByTestId('cost-sentence')).textContent).toMatch(/^每个接受任务 \$[\d.]+（模型 \+ 机器）$/);
+  });
+});
+
+describe('the group card', () => {
+  it('shows the five largest groups with their accepted share, then 其余 N 个', async () => {
+    const brains = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    const rs = brains.flatMap((b, i) => Array.from({ length: 8 - i }, (_, j) => run(`${b}${j}`, result(), {
+      sent_at: at(0), stage: j === 0 ? 'closed' : j === 1 ? 'stopped' : 'accepted', why: j === 0 ? 'discarded' : undefined,
+      project_agent: { ...GENERAL, brain: b },
+    })));
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: rs, asks: [], errors: [] });
+    render(<HistoryView hidden={false} now={NOW} />);
+    await screen.findByTestId('history-hero-share');
+    const lines = screen.getAllByTestId('history-group');
+    expect(lines.map((g) => g.dataset.group)).toEqual(['A', 'B', 'C', 'D', 'E']);
+    // A: 8 runs, 6 accepted, 1 discarded, 1 stopped (counted as discarded)
+    expect(within(lines[0]).getByTestId('history-group-share').textContent).toBe('75%');
+    expect(lines[0].textContent).toContain('8');
+    const more = screen.getByTestId('history-groups-more');
+    expect(more.textContent).toContain('其余 2 个');
+    fireEvent.click(more);
+    expect(screen.getAllByTestId('history-group')).toHaveLength(7);
+    // a new range starts with the five again
+    fireEvent.click(within(screen.getByTestId('history-window')).getByText('30 天'));
+    expect(screen.getAllByTestId('history-group')).toHaveLength(5);
+  });
+});
+
+describe('需要看一眼的', () => {
+  it('lists at most five discarded-or-stepped-in runs, newest first, the title without its taskei prefix', async () => {
+    const rs = [
+      run('n0', result(), { stage: 'accepted', sent_at: at(0, 1) }),                                     // fine: not listed
+      run('n1', result(), { stage: 'accepted', sent_at: at(0, 2), person_decisions: 1, title: 'taskei#0b6f9c1e-2d4a-4e8b-9f3a-1c2d3e4f5a6b Fix the login' }),
+      ...Array.from({ length: 6 }, (_, i) => run(`d${i}`, result(), { stage: i % 2 ? 'stopped' : 'closed', why: i % 2 ? undefined : 'discarded', sent_at: at(1 + i) })),
+    ];
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: rs, asks: [], errors: [] });
+    render(<HistoryView hidden={false} now={NOW} />);
+    await screen.findByTestId('history-hero-share');
+    const rows = screen.getAllByTestId('history-look-row');
+    expect(rows.map((r) => r.dataset.id)).toEqual([rs[1], ...rs.slice(2, 6)].map((r) => r.dispatch_id));
+    expect(rows[0].textContent).toContain('Fix the login');
+    expect(rows[0].textContent).not.toContain('taskei#');
+    expect(rows[0].textContent).toContain('介入 1 次');
+    expect(rows[1].textContent).toContain('已丢弃');
+    expect(rows[2].textContent).toContain('已停止');
+    expect(rows[0].textContent).toContain('explorer');
+    // a row opens the run's big card
+    fireEvent.click(rows[0]);
+    expect(await screen.findByTestId('swarm-out-review-overlay')).toBeTruthy();
+  });
+
+  it('with nothing to look at: one muted line and the same link', async () => {
+    vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: [run('ok', result(), { stage: 'accepted', sent_at: at(0) })], asks: [], errors: [] });
+    render(<HistoryView hidden={false} now={NOW} />);
+    expect((await screen.findByTestId('history-look-none')).textContent).toBe('没有需要看一眼的');
+    expect(screen.getByTestId('history-show-all').textContent).toContain('查看全部 1 个任务');
   });
 });

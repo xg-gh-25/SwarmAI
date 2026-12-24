@@ -1870,31 +1870,16 @@
       "r60": "60 天",
       "r90": "90 天",
       "all": "全部",
-      "rangeText": "{{from}} – {{to}} · {{count}} 个任务",
-      "verdict": "被接受，没有人插手",
-      "prev": "前 {{days}} 天 {{un}} / {{n}}",
-      "prevNone": "前一段时间没有任务",
+      "prevNone": "上期没有结束的任务",
       "ok": "接受",
       "off": "丢弃",
-      "warn": "停止",
       "open": "进行中",
-      "facts": "{{count}} 个任务 · Hive 工作中位 {{min}} · 花费 {{cost}}",
-      "perDay": "每根柱子 = 一天",
       "perWeek": "每根柱子 = 一周",
-      "dayTip": "{{day}} · {{count}} 个",
-      "groups": "按什么看",
+      "dayTip": "{{day}} · 接受 {{ok}} · 丢弃 {{off}}",
       "dim": {
         "brain": "Brain",
-        "agent": "Project Agent",
-        "where": "运行在"
-      },
-      "col": {
-        "name": "名字",
-        "runs": "任务",
-        "result": "结果",
-        "unattended": "接受且没人插手",
-        "median": "Hive 工作中位",
-        "cost": "花费"
+        "agent": "Agent",
+        "where": "在哪跑"
       },
       "records": "所有任务",
       "filter": {
@@ -1905,7 +1890,30 @@
       },
       "more": "再显示 {{count}} 个",
       "none": "这个筛选下没有任务。",
-      "empty": "这段时间没有派出任务。"
+      "empty": "这段时间没有派出任务。",
+      "running": "在跑",
+      "shareLabel": "无人介入就接受 · {{un}} / {{n}}",
+      "up": "↑ {{d}} 个点，上期 {{pct}}%（{{un}} / {{n}}）",
+      "down": "↓ {{d}} 个点，上期 {{pct}}%（{{un}} / {{n}}）",
+      "flat": "与上期持平，上期 {{pct}}%（{{un}} / {{n}}）",
+      "tasks": "任务",
+      "prevTasks": "上期 {{n}}",
+      "median": "Hive 工作中位数",
+      "spend": "花费（模型 + 机器）",
+      "perAccepted": "每个接受任务 {{v}}",
+      "groupsTitle": "按 {{dim}} · 任务数 · 接受率",
+      "groupsMore": "其余 {{n}} 个 ▸",
+      "groupsLess": "收起 ▴",
+      "look": "需要看一眼的",
+      "lookNone": "没有需要看一眼的",
+      "hideAll": "收起全部任务 ▴",
+      "dayTipOpen": "在跑 {{count}}",
+      "rangeText_one": "{{from}} – {{to}} · {{count}} 个任务",
+      "rangeText_other": "{{from}} – {{to}} · {{count}} 个任务",
+      "showAll_one": "查看全部 {{count}} 个任务 ▸",
+      "showAll_other": "查看全部 {{count}} 个任务 ▸",
+      "groupTip_one": "{{name}} · {{count}} 个任务 · 无人介入就接受 {{un}} / {{count}} · Hive 工作中位数 {{min}} · 花费 {{cost}}",
+      "groupTip_other": "{{name}} · {{count}} 个任务 · 无人介入就接受 {{un}} / {{count}} · Hive 工作中位数 {{min}} · 花费 {{cost}}"
     },
     "setup": {
       "region": "Region",
@@ -1931,7 +1939,7 @@
       "addConfirmNoCost": "在账户 {{account}} 建 1 台 Hive"
     },
     "cost": {
-      "title": "花费",
+      "title": "成本明细",
       "layer": {
         "all": "含机器",
         "model": "只看模型"
@@ -1977,7 +1985,16 @@
       "leftOut_one": "{{count}} 个任务没有机器费记录，没算进来。",
       "leftOut_other": "{{count}} 个任务没有机器费记录，没算进来。",
       "estimate": "机器费是估算：EC2 = 开机小时 × 机型时价，按任务时长摊到任务上（闲置也摊进去）；AgentCore = 会话秒数 × 8 GB 内存单价 + 任务时长 × 2 vCPU 单价。S3 和流量不算。",
-      "modelNote": "只算模型：适合看某种跑法是否更容易重试、出错。机器费没算，这一层不用来判断哪边省钱。"
+      "modelNote": "只算模型：适合看某种跑法是否更容易重试、出错。机器费没算，这一层不用来判断哪边省钱。",
+      "cardTitle": "成本",
+      "detail": "明细 ▸",
+      "detailClose": "收起 ▴",
+      "line": "同类工作，{{who}} 每个接受任务比 {{other}} 省 <g>{{pct}}%</g>",
+      "lineEven": "同类工作，{{who}} 和 {{other}} 每个接受任务花得差不多",
+      "linePer": "每个接受任务 {{v}}（模型 + 机器）",
+      "lineNone": "这段时间没有接受的任务，共花费 {{v}}",
+      "splitLabel": "模型 {{model}} · 机器 {{machine}}",
+      "splitIdle": "EC2 空闲 {{idle}}"
     },
     "page": {
       "canRun": "可以派任务",

@@ -9,7 +9,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { SwarmOutMachines, SwarmOutRun } from '../../services/swarmOut';
-import { costStats, kindOf, perAccepted, verdict, MIN_ACCEPTED } from './costStats';
+import { costStats, costTotals, kindOf, perAccepted, verdict, MIN_ACCEPTED } from './costStats';
 
 const T = Date.parse('2026-11-23T12:00:00Z');
 const h = (n: number) => new Date(T - n * 3600_000).toISOString();
@@ -131,5 +131,22 @@ describe('verdict', () => {
     expect(kindOf(run({ sent: 1, execution: 'pipeline' }))).toBe('code-change · pipeline');
     expect(kindOf(run({ sent: 1 }))).toBe('code-change');
     expect(kindOf({ ...run({ sent: 1 }), project_agent: undefined })).toBe('other');
+  });
+});
+
+describe('costTotals (the one spend of the History view)', () => {
+  it('is model plus machine; "at least" when a cost is unknown; EC2 idle alone is still spend', () => {
+    const known = costStats([run({ sent: 2, active_h: 1, cost: 2 })], MACHINES, T - 10 * 3600_000, T, 'all');
+    const k = costTotals(known);
+    expect(k.total).toBeCloseTo(known.model + known.busy + known.idle);
+    expect([k.atLeast, k.none]).toEqual([false, false]);
+    expect(k.perAccepted).toBeCloseTo(k.total);
+    const unknown = costStats([run({ sent: 2, ac: true, machine: null })], MACHINES, T - 10 * 3600_000, T, 'all');
+    expect(costTotals(unknown).atLeast).toBe(true);
+    // no run in the range, but h1 was on: its idle hours are spend, not "nothing"
+    const idle = costTotals(costStats([], MACHINES, T - 10 * 3600_000, T, 'all'));
+    expect(idle.total).toBeGreaterThan(0);
+    expect(idle.none).toBe(false);
+    expect(costTotals(costStats([], null, T - 10 * 3600_000, T, 'all')).none).toBe(true);
   });
 });

@@ -1870,31 +1870,16 @@
       "r60": "60 days",
       "r90": "90 days",
       "all": "All",
-      "rangeText": "{{from}} – {{to}} · {{count}} tasks",
-      "verdict": "accepted with no one stepping in",
-      "prev": "previous {{days}} days {{un}} / {{n}}",
-      "prevNone": "no tasks before this",
+      "prevNone": "No task ended in the period before",
       "ok": "Accepted",
       "off": "Discarded",
-      "warn": "Stopped",
       "open": "In progress",
-      "facts": "{{count}} tasks · Hive work median {{min}} · spend {{cost}}",
-      "perDay": "one bar = one day",
       "perWeek": "one bar = one week",
-      "dayTip": "{{day}} · {{count}}",
-      "groups": "Group by",
+      "dayTip": "{{day}} · {{ok}} accepted · {{off}} discarded",
       "dim": {
         "brain": "Brain",
-        "agent": "Project Agent",
-        "where": "Runs on"
-      },
-      "col": {
-        "name": "Name",
-        "runs": "Tasks",
-        "result": "Result",
-        "unattended": "Accepted, no one stepped in",
-        "median": "Hive work median",
-        "cost": "Spend"
+        "agent": "Agent",
+        "where": "Where"
       },
       "records": "All tasks",
       "filter": {
@@ -1905,7 +1890,30 @@
       },
       "more": "Show {{count}} more",
       "none": "No task matches this filter.",
-      "empty": "No task was sent in this time."
+      "empty": "No task was sent in this time.",
+      "running": "Running",
+      "shareLabel": "Accepted, no one stepped in · {{un}} / {{n}}",
+      "up": "↑ {{d}} pts, previous {{pct}}% ({{un}} / {{n}})",
+      "down": "↓ {{d}} pts, previous {{pct}}% ({{un}} / {{n}})",
+      "flat": "Same as before, previous {{pct}}% ({{un}} / {{n}})",
+      "tasks": "Tasks",
+      "prevTasks": "previous {{n}}",
+      "median": "Hive work median",
+      "spend": "Spend (model + machine)",
+      "perAccepted": "{{v}} per accepted task",
+      "groupsTitle": "By {{dim}} · tasks · accepted",
+      "groupsMore": "{{n}} more ▸",
+      "groupsLess": "Fewer ▴",
+      "look": "Worth a look",
+      "lookNone": "Nothing needs a look",
+      "hideAll": "Hide the full list ▴",
+      "dayTipOpen": "{{count}} running",
+      "rangeText_one": "{{from}} – {{to}} · {{count}} task",
+      "rangeText_other": "{{from}} – {{to}} · {{count}} tasks",
+      "showAll_one": "See the {{count}} task ▸",
+      "showAll_other": "See all {{count}} tasks ▸",
+      "groupTip_one": "{{name}} · {{count}} task · accepted with no one stepping in {{un}} / {{count}} · Hive work median {{min}} · spend {{cost}}",
+      "groupTip_other": "{{name}} · {{count}} tasks · accepted with no one stepping in {{un}} / {{count}} · Hive work median {{min}} · spend {{cost}}"
     },
     "setup": {
       "region": "Region",
@@ -1931,7 +1939,7 @@
       "addConfirmNoCost": "Build 1 Hive in account {{account}}"
     },
     "cost": {
-      "title": "Cost",
+      "title": "Cost details",
       "layer": {
         "all": "With machine",
         "model": "Model only"
@@ -1977,7 +1985,16 @@
       "leftOut_one": "{{count}} task has no machine cost record and is left out.",
       "leftOut_other": "{{count}} tasks have no machine cost record and are left out.",
       "estimate": "Machine cost is an estimate: EC2 = hours on × the instance's hourly price, shared among tasks by their active time (idle included); AgentCore = session seconds × the 8 GB memory price + active time × the 2 vCPU price. S3 and traffic are not counted.",
-      "modelNote": "Model only: shows whether one carrier retries or fails more. Machine cost is not included, so this layer does not tell which carrier is cheaper."
+      "modelNote": "Model only: shows whether one carrier retries or fails more. Machine cost is not included, so this layer does not tell which carrier is cheaper.",
+      "cardTitle": "Cost",
+      "detail": "Details ▸",
+      "detailClose": "Hide ▴",
+      "line": "Same kind of work: {{who}} costs <g>{{pct}}%</g> less per accepted task than {{other}}",
+      "lineEven": "Same kind of work: {{who}} and {{other}} cost about the same per accepted task",
+      "linePer": "{{v}} per accepted task (model + machine)",
+      "lineNone": "No task was accepted in this range; spend {{v}}",
+      "splitLabel": "Model {{model}} · machine {{machine}}",
+      "splitIdle": "EC2 idle {{idle}}"
     },
     "page": {
       "canRun": "Work can run",

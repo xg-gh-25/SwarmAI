@@ -3,7 +3,7 @@
  * dashboard-redesign-v6.html, the History view), as pure functions over /runs.
  *
  * One time range drives every number on the page (RANGES; 7 days by default): the
- * verdict, the split bar, the bars, the groups and the records. The range is whole local
+ * hero, the bars, the cost, the groups, the runs that need a look and the records. The range is whole local
  * calendar days, today included (live.inWindow); "all" starts at the first run's day.
  *
  * Each run is one of four outcomes, from the stage the backend gives it (runReview.stageOf):
@@ -11,8 +11,9 @@
  *  - ``off``: closed (discarded, reverted, expired, its Hive gone);
  *  - ``warn``: stopped and nobody took it on;
  *  - ``open``: still running, or waiting on an answer or an acceptance.
- * The verdict counts the runs accepted with no one stepping in (``unattended``): a
- * discarded run is never "done", whatever its Hive said about how it ended. How often a
+ * The view draws two of them: accepted, and discarded with stopped folded in (discardedOf).
+ * The verdict counts the runs accepted with no one stepping in (``unattended``), as a share
+ * of the runs that ended (unattendedShare): a discarded run is never "done", whatever its Hive said about how it ended. How often a
  * person stepped in is the run's decision record (``person_decisions``) when there is one,
  * else what its result counted (live.interventionsOf); a run that cannot tell is not
  * unattended.
@@ -44,6 +45,20 @@ export function personSteps(r: SwarmOutRun): number | null {
 
 export const unattended = (r: SwarmOutRun): boolean => outcomeOf(r) === 'ok' && personSteps(r) === 0;
 
+/** A run that needs a look: it ended without being accepted (discarded, closed or
+ *  stopped), or someone stepped in. A run still going is the run view's, not this list's. */
+export function needsLook(r: SwarmOutRun): boolean {
+  const o = outcomeOf(r);
+  if (o === 'open') return false;
+  return o !== 'ok' || (personSteps(r) ?? 0) > 0;
+}
+
+/** The title without the ``taskei#<uuid>`` a Taskei task puts in front of it. */
+export function shownTitle(title: string): string {
+  const rest = title.replace(/^taskei#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[\s:·|–—-]+|$)/i, '');
+  return rest || title;
+}
+
 export interface Summary {
   n: number;
   by: Record<Outcome, number>;
@@ -72,6 +87,22 @@ export function summarize(runs: SwarmOutRun[]): Summary {
   const m = Math.floor(active.length / 2);
   const med = active.length === 0 ? null : active.length % 2 ? active[m] : (active[m - 1] + active[m]) / 2;
   return { n: runs.length, by, unattended: un, medianMin: med == null ? null : Math.round(med / 60), cost, costMissing };
+}
+
+/** The two outcomes the view draws: a stopped run counts as discarded (the run view says
+ *  "stopped" as its reason). */
+export const discardedOf = (by: Record<Outcome, number>): number => by.off + by.warn;
+
+/** Accepted with no one stepping in, of the runs that ended; null when none ended. */
+export function unattendedShare(s: Summary): number | null {
+  const ended = s.n - s.by.open;
+  return ended > 0 ? s.unattended / ended : null;
+}
+
+/** Accepted of the runs accepted or discarded; null when none is either. */
+export function acceptedShare(s: Summary): number | null {
+  const d = s.by.ok + discardedOf(s.by);
+  return d > 0 ? s.by.ok / d : null;
 }
 
 const dayStart = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -173,8 +204,11 @@ export function groups(runs: SwarmOutRun[], dim: GroupDim, fleet: SwarmOutFleet 
 export type RecordFilter = 'all' | 'human' | 'off' | 'warn';
 export const RECORD_FILTERS: readonly RecordFilter[] = ['all', 'human', 'off', 'warn'];
 
+/** A record filter: "discarded" includes the stopped runs (as the view counts them,
+ *  discardedOf); "stopped" is those alone. */
 export function matches(r: SwarmOutRun, f: RecordFilter): boolean {
   if (f === 'all') return true;
   if (f === 'human') return (personSteps(r) ?? 0) > 0;
-  return outcomeOf(r) === f;
+  const o = outcomeOf(r);
+  return f === 'off' ? o === 'off' || o === 'warn' : o === f;
 }

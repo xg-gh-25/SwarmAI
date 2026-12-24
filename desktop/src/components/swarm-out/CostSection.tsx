@@ -1,6 +1,6 @@
 /**
- * CostSection — the history's cost (mock Knowledge/Mockups/2026-11-23-swarm-out-dashboard-
- * redesign-v7.html, the "花费" box), under the verdict, for the history's time range.
+ * CostSection — the history's cost table, the detail behind the cost card's 明细
+ * (./HistoryView), for the history's time range.
  *
  * Two layers on one table (./costStats): "with machine" (default; which carrier is
  * cheaper) and "model only" (whether a kind of work costs more, or retries more, on one
@@ -9,13 +9,15 @@
  * with machine, the EC2 Hives' busy share; then one block per kind of work, a row per
  * carrier with a three-part bar (model, machine in use, EC2 idle) and dollars per accepted
  * run. A block opens to its tokens per accepted run. Machine cost is an estimate, and runs
- * whose machine cost is unknown are counted, never guessed.
+ * whose machine cost is unknown are counted, never guessed. The bars are in the quiet data
+ * colours (index.css --so-data-*); the total on its facts line is costStats.costTotals, the
+ * one spend the whole History view shows.
  */
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutMachines, SwarmOutRun } from '../../services/swarmOut';
 import {
-  comparable, costStats, MIN_ACCEPTED, perAccepted, SHOWN_CARRIERS, verdict,
+  comparable, costStats, costTotals, MIN_ACCEPTED, perAccepted, SHOWN_CARRIERS, verdict,
   type CostLayer, type KindRow, type Tokens,
 } from './costStats';
 import { Kind } from './SwarmOutSettings';
@@ -23,12 +25,14 @@ import { carrierLabelKey, stamp, type Carrier } from './where';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
-const card = 'so-card rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]';
+const card = 'so-card rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)]';
 const SEG = {
-  model: 'color-mix(in srgb, var(--color-primary) 75%, transparent)',
-  busy: 'var(--color-zone-work)',
-  idle: 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-text-dim) 75%, transparent) 0 3px, color-mix(in srgb, var(--color-text-dim) 25%, transparent) 3px 6px)',
+  model: 'var(--so-data-cost)',
+  busy: 'var(--so-data-machine)',
+  idle: 'repeating-linear-gradient(135deg, var(--so-data-machine) 0 3px, var(--so-data-track) 3px 6px)',
 };
+/** the cheaper side's number, in the quiet green that reads as text */
+const INK_OK = 'var(--so-data-ok-ink)';
 
 export const money = (v: number): string =>
   v >= 100 ? `$${Math.round(v).toLocaleString('en-US')}` : v >= 10 ? `$${v.toFixed(1)}` : `$${v.toFixed(2)}`;
@@ -50,8 +54,7 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
     if (p && (k.sides[c]!.accepted >= MIN_ACCEPTED)) max = Math.max(max, p.total);
   }
   if (!max) for (const k of view.kinds) for (const c of SHOWN_CARRIERS) max = Math.max(max, perAccepted(k.sides[c])?.total ?? 0);
-  const machine = view.busy + view.idle;
-  const total = view.model + machine;
+  const { total, machine, atLeast } = costTotals(view);
   const cols = compact ? 'grid-cols-[minmax(0,96px)_74px_minmax(0,1fr)_60px_12px]' : 'grid-cols-[minmax(0,150px)_86px_54px_minmax(0,1fr)_64px_12px]';
   const width = (x: number) => (grown && max ? `${Math.min(100, (x / max) * 100)}%` : '0%');
   const big = !v ? t('swarmOut.cost.cannot')
@@ -72,7 +75,7 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
         <span className="truncate font-semibold" title={kind}>{first ? kind : ''}</span>
         <span><Kind ac={c === 'agentcore'}>{t(carrierLabelKey(c))}</Kind></span>
         {!compact && <span className={`text-right tabular-nums ${muted}`}>{s.accepted} / {s.n}</span>}
-        <span className="flex h-2.5 rounded-sm overflow-hidden" style={{ opacity: few ? 0.3 : 1 }} aria-hidden>
+        <span className="flex h-2 rounded-sm overflow-hidden" style={{ opacity: few ? 0.3 : 1 }} data-chart="cost" aria-hidden>
           {p && <>
             <span className="so-width block h-full" style={{ width: width(p.model), background: SEG.model }} />
             {layer === 'all' && <span className="so-width block h-full" style={{ width: width(p.busy), background: SEG.busy }} />}
@@ -80,7 +83,7 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
           </>}
         </span>
         <span className={`text-right tabular-nums ${!p || few ? `text-small font-normal ${dim}` : 'font-semibold'}`}
-          style={low ? { color: 'var(--color-status-success)' } : undefined} data-testid="cost-per-accepted" data-low={low || undefined}>
+          style={low ? { color: INK_OK } : undefined} data-testid="cost-per-accepted" data-low={low || undefined}>
           {!p ? t('swarmOut.cost.noneAccepted') : few ? t('swarmOut.cost.few') : money(p.total)}
         </span>
         <span className={`text-center ${dim} transition-transform`} aria-hidden style={{ transform: first && open.has(kind) ? 'rotate(90deg)' : undefined }}>{first ? '›' : ''}</span>
@@ -88,9 +91,9 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
     );
   };
   return (
-    <section className={`${card} px-[18px] py-4 mt-8`} data-testid="history-cost" data-layer={layer}>
+    <section className={`${card} px-5 py-4`} data-testid="history-cost" data-layer={layer}>
       <div className="flex items-center gap-2.5 mb-3">
-        <span className="text-body font-semibold">{t('swarmOut.cost.title')}</span>
+        <span className={`text-small font-semibold ${muted}`}>{t('swarmOut.cost.title')}</span>
         <span className="ml-auto inline-flex rounded-lg p-[2px] bg-[var(--color-bg-chrome)]" role="group" aria-label={t('swarmOut.cost.title')} data-testid="cost-layer">
           {(['all', 'model'] as const).map((l) => (
             <button key={l} type="button" aria-pressed={layer === l} onClick={() => setLayer(l)}
@@ -101,38 +104,38 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
         </span>
       </div>
       <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1">
-        <span className={`font-semibold tabular-nums ${v ? 'text-[28px] leading-[34px]' : 'text-[20px] leading-[28px] text-[var(--color-text-secondary)]'}`}
-          style={v && layer === 'all' && Math.abs(v.pct) >= 1 ? { color: 'var(--color-status-success)' } : undefined} data-testid="cost-verdict" data-pct={v ? Math.round(v.pct) : undefined}>
+        <span className={`text-title font-semibold tabular-nums ${v ? '' : 'text-[var(--color-text-secondary)]'}`}
+          style={v && layer === 'all' && Math.abs(v.pct) >= 1 ? { color: INK_OK } : undefined} data-testid="cost-verdict" data-pct={v ? Math.round(v.pct) : undefined}>
           {big}
         </span>
-        <span className="text-heading flex-1 min-w-[200px]">
+        <span className={`text-body flex-1 min-w-[200px] ${muted}`}>
           {v ? t(layer === 'all' ? 'swarmOut.cost.whatAll' : 'swarmOut.cost.whatModel') : t('swarmOut.cost.cannotWhy', { count: acRuns, min: MIN_ACCEPTED })}
         </span>
-        {v && <span className="text-small px-2 py-px rounded-full bg-[var(--color-bg-chrome)] text-[var(--color-text-muted)] whitespace-nowrap">{t('swarmOut.cost.compared', { kinds: v.kinds, count: v.accepted })}</span>}
+        {v && <span className={`text-small whitespace-nowrap ${dim}`}>{t('swarmOut.cost.compared', { kinds: v.kinds, count: v.accepted })}</span>}
       </div>
-      <div className={`mt-2.5 text-small ${muted}`} data-testid="cost-facts">
+      <div className={`mt-2.5 text-small ${muted}`} data-testid="cost-facts" data-usd={layer === 'all' ? total.toFixed(2) : undefined}>
         {layer === 'all'
-          ? t('swarmOut.cost.factsAll', { total: money(total), model: money(view.model), machine: money(machine), share: total ? Math.round((machine / total) * 100) : 0, idle: money(view.idle) })
+          ? t('swarmOut.cost.factsAll', { total: `${atLeast ? '≥ ' : ''}${money(total)}`, model: money(view.model), machine: money(machine), share: total ? Math.round((machine / total) * 100) : 0, idle: money(view.idle) })
           : t('swarmOut.cost.factsModel', { model: money(view.model), out: tok(view.tokens.output), hit: Math.round(hit(view.tokens) * 100) })}
       </div>
       {layer === 'all' && view.onHours > 0 && (
         <div className={`mt-0.5 text-small ${muted} flex items-center gap-1.5`} data-testid="cost-busy">
           {t('swarmOut.cost.busy')}
-          <span className="relative inline-block w-16 h-1.5 rounded-sm overflow-hidden" style={{ background: SEG.idle }} aria-hidden>
+          <span className="relative inline-block w-16 h-1.5 rounded-sm overflow-hidden" style={{ background: SEG.idle }} data-chart="busy" aria-hidden>
             <span className="so-width absolute inset-y-0 left-0" style={{ width: grown ? `${(view.activeHours / view.onHours) * 100}%` : '0%', background: SEG.busy }} />
           </span>
           <b className="font-semibold text-[var(--color-text)] tabular-nums">{Math.round((view.activeHours / view.onHours) * 100)}%</b>
           <span>{t('swarmOut.cost.busyHours', { on: Math.round(view.onHours).toLocaleString('en-US'), active: view.activeHours.toFixed(1) })}</span>
         </div>
       )}
-      <div className={`flex gap-3.5 mt-[18px] mb-1.5 text-meta ${muted}`}>
+      <div className={`flex gap-3.5 mt-[18px] mb-1.5 text-small ${muted}`}>
         <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2 rounded-sm" style={{ background: SEG.model }} />{t('swarmOut.cost.seg.model')}</span>
         {layer === 'all' && <>
           <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2 rounded-sm" style={{ background: SEG.busy }} />{t('swarmOut.cost.seg.busy')}</span>
           <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2 rounded-sm" style={{ background: SEG.idle }} />{t('swarmOut.cost.seg.idle')}</span>
         </>}
       </div>
-      <div className={`grid ${cols} gap-x-3 px-2 pb-1 text-meta ${dim}`}>
+      <div className={`grid ${cols} gap-x-3 px-2 pb-1 text-small ${dim}`}>
         <span>{t('swarmOut.cost.col.kind')}</span><span>{t('swarmOut.cost.col.where')}</span>
         {!compact && <span className="text-right">{t('swarmOut.cost.col.accepted')}</span>}
         <span>{t('swarmOut.cost.col.bar')}</span><span className="text-right">{t('swarmOut.cost.col.per')}</span><span />
@@ -150,8 +153,8 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
             {isOpen && (
               <div className={`so-view-in grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-x-3 gap-y-1 pb-3 text-small tabular-nums text-[var(--color-text-secondary)] ${compact ? 'px-2' : 'pl-[170px] pr-2'}`} data-testid="cost-tokens">
                 <span />
-                {(['input', 'output', 'cache_read', 'cache_write'] as const).map((f) => <span key={f} className={`text-right text-meta ${dim}`}>{t(`swarmOut.cost.tok.${f}`)}</span>)}
-                <span className={`text-right text-meta ${dim}`}>{t('swarmOut.cost.tok.hit')}</span>
+                {(['input', 'output', 'cache_read', 'cache_write'] as const).map((f) => <span key={f} className={`text-right text-small ${dim}`}>{t(`swarmOut.cost.tok.${f}`)}</span>)}
+                <span className={`text-right text-small ${dim}`}>{t('swarmOut.cost.tok.hit')}</span>
                 {has.map((c) => {
                   const s = k.sides[c]!;
                   const d = Math.max(1, s.accepted);
@@ -161,13 +164,13 @@ export function CostSection({ runs, machines, from, to, grown, compact }: {
                     <span key={`${c}-h`} className="text-right">{Math.round(hit(s.tokens) * 100)}%</span>,
                   ];
                 })}
-                <span className={`col-span-6 text-meta ${dim} mt-0.5`}>{t('swarmOut.cost.tokNote')}</span>
+                <span className={`col-span-6 text-small ${dim} mt-0.5`}>{t('swarmOut.cost.tokNote')}</span>
               </div>
             )}
           </div>
         );
       })}
-      <div className={`mt-2.5 text-meta ${dim}`} data-testid="cost-note">
+      <div className={`mt-2.5 text-small ${dim}`} data-testid="cost-note">
         {layer === 'all'
           ? <>
             {!view.hasMachines ? t('swarmOut.cost.noRecord') : view.recordedSince ? t('swarmOut.cost.recordedSince', { at: stamp(view.recordedSince) }) : t('swarmOut.cost.noEc2Record')}

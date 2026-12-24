@@ -225,6 +225,7 @@ describe('the history view', () => {
     render(<SwarmOutDashboard now={NOW} />);
     fireEvent.click(screen.getByRole('button', { name: '历史' }));
     await screen.findByTestId('history-range-bar');
+    fireEvent.click(await screen.findByTestId('history-show-all'));
     expect(screen.getAllByTestId('so-done-row')).toHaveLength(6);
     const days = screen.getAllByTestId('history-bar').map((d) => Number(d.getAttribute('data-count')));
     expect(days).toHaveLength(7);

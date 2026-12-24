@@ -45,7 +45,7 @@ describe.each([
   ['en', { running: 'Running 12 min', agent: 'Worked 18 min · waiting on agent 1 h', you: 'Worked 10 min · waiting on you 2 h',
     done: 'Worked 2 min · 2 rounds', partial: 'Worked ≥ 18 min', sent: '11/23 08:08 delivered · dispatch took 15s', median: 'Hive work median' }],
   ['zh', { running: '运行 12 min', agent: '干了 18 min · 等 agent 1 h', you: '干了 10 min · 等你 2 h',
-    done: '干了 2 min · 2 轮', partial: '干了 ≥ 18 min', sent: '11/23 08:08 送达 · 派发用了 15 秒', median: 'Hive 工作中位' }],
+    done: '干了 2 min · 2 轮', partial: '干了 ≥ 18 min', sent: '11/23 08:08 送达 · 派发用了 15 秒', median: 'Hive 工作中位数' }],
 ] as const)('run time in %s', (lang, want) => {
   it('each state says what its number measures', async () => {
     await i18n.changeLanguage(lang);
@@ -61,7 +61,6 @@ describe.each([
     render(<DispatchHero r={run({ timings: [{ step: 'pick', seconds: 5 }, { step: 'sync', seconds: 10 }] })} now={NOW} />);
     const sent = within(screen.getByTestId('swarm-out-card-track')).getAllByTestId('swarm-out-card-station')[0];
     expect(sent.textContent).toContain(want.sent.replace('11/23 ', ''));   // today: the time alone
-    expect(i18n.t('swarmOut.hist.col.median')).toBe(want.median);
-    expect(i18n.t('swarmOut.hist.facts', { count: 3, min: '8 min', cost: '$1' })).toContain(`${want.median} 8 min`);
+    expect(i18n.t('swarmOut.hist.median')).toBe(want.median);
   });
 });

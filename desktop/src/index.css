@@ -1972,6 +1972,20 @@ body {
    refreshing). The current station is marked by its colour and halo, the segment after it
    by a still partial fill. Only a card that opens something (so-card--click) lifts on
    hover. Every one stops under reduced motion. */
+/* Swarm Out data colours (the History view's charts: the day bars, the cost split, the
+   group bars, the cost table's bars). A chart is read for its shape, so it is drawn quiet:
+   each status colour mixed into the card, for both themes (the mix follows the theme's own
+   values). Full-strength status colours stay for status (a dot, a badge). --so-data-ok-ink
+   is the quiet green for a number in text (a rise, the cheaper side), dark enough to read
+   at 12-14 px, where the fill mix would be too pale. */
+:root {
+  --so-data-ok: color-mix(in srgb, var(--color-status-success) 62%, var(--color-card));
+  --so-data-off: color-mix(in srgb, var(--color-text-dim) 70%, var(--color-card));
+  --so-data-cost: color-mix(in srgb, var(--color-status-warning) 55%, var(--color-card));
+  --so-data-machine: color-mix(in srgb, var(--color-zone-work) 70%, var(--color-card));
+  --so-data-track: color-mix(in srgb, var(--color-text) 6%, transparent);
+  --so-data-ok-ink: color-mix(in srgb, var(--color-status-success) 75%, var(--color-text));
+}
 @keyframes so-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @keyframes so-glow {
   0%, 100% { box-shadow: 0 1px 2px rgb(15 23 42 / .06), 0 0 0 0 transparent; }

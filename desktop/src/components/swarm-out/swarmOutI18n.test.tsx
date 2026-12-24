@@ -170,8 +170,16 @@ describe('in English, nothing on the panel is Chinese', () => {
     render(<SwarmOutDashboard now={NOW} />);
     await screen.findAllByTestId('so-run-card');
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    await screen.findByTestId('history-summary');
+    expect(cjkIn(panel().outerHTML)).toEqual([]);
+    // what is one click away: the whole cost table and every run
+    fireEvent.click(screen.getByTestId('history-cost-detail-toggle'));
+    fireEvent.click(screen.getByTestId('history-show-all'));
     await screen.findAllByTestId('so-done-row');
     expect(cjkIn(panel().outerHTML)).toEqual([]);
+    // a count of one reads as one
+    expect(i18n.t('swarmOut.hist.showAll', { count: 1 })).toBe('See the 1 task ▸');
+    expect(i18n.t('swarmOut.hist.rangeText', { from: 'a', to: 'b', count: 1 })).toBe('a – b · 1 task');
   });
 
   it('the setup guide (no AWS account yet)', () => {

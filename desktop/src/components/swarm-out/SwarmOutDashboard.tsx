@@ -8,8 +8,9 @@
  * where tasks can run (FleetPills, one pill per place). Three views:
  *  - Run (RunBoard): what is running, a run that needs the person marked on its own card,
  *    and what finished in the last 72 hours.
- *  - History (HistoryView): one time range for every number: how much was accepted with
- *    no one stepping in, the runs by Brain, Project Agent or where they ran, every run.
+ *  - History (HistoryView): one time range for every number, on one screen: how much was
+ *    accepted with no one stepping in, the cost, the runs by Brain, Project Agent or where
+ *    they ran, the runs that need a look; the cost table and every run one click away.
  *  - Settings (SwarmOutSettings): everything about where tasks run, the AWS account
  *    included; nothing here sends the person to the App's Settings.
  * OPEN_SWARM_OUT_SETTINGS (any link to the Hives) opens the settings view; ChatPage
