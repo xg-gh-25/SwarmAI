@@ -9,9 +9,9 @@
 schema: 2
 features:
   - id: first-run-setup-q8rx
-    title: A fresh install opens the setup wizard, and Configure later reaches the chat
+    title: A fresh install opens the setup wizard, and Configure later reaches the chat with three ways to start
     reach: Start SwarmAI for the first time
-    expect: The Setup Wizard asks to connect an AWS account (ADA or AWS SSO); Configure later opens the chat
+    expect: The Setup Wizard asks to connect an AWS account (ADA or AWS SSO); Configure later opens the chat, whose empty screen offers three sentences to begin with; a click fills the input and sends nothing; from the 5th chat on they are gone
     target: app
     owns:
       - backend/hive/

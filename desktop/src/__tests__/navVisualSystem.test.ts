@@ -84,6 +84,7 @@ export const FILES = [
   'components/workspace-explorer/ExplorerToolbar.tsx',
   'components/workspace-explorer/OpenFileButton.tsx',
   'pages/chat/components/WelcomeScreen.tsx',
+  'pages/chat/components/ChatStarter.tsx',
   'pages/chat/components/ChatHeader.tsx',
   'pages/chat/components/SessionTabBar.tsx',
   'pages/chat/components/TabStatusIndicator.tsx',

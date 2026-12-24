@@ -2,7 +2,7 @@
 title: Welcome screen v2 — one brand, one queue
 date: 2026-10-24
 created: 2026-10-24
-updated: 2026-10-24
+updated: 2026-12-24
 project: SwarmAI
 status: accepted — mockup approved 2026-10-24
 ---
@@ -11,7 +11,8 @@ status: accepted — mockup approved 2026-10-24
 
 The new-chat Welcome screen (`desktop/src/pages/chat/components/WelcomeScreen.tsx`)
 is the starting point of a new conversation. v2 keeps the SwarmAI logo and slogan,
-shows what is waiting for the user, and nothing else. Mockup agreed 2026-10-24
+shows what is waiting for the user, and nothing else; someone new also gets three
+sentences to begin with (§ Starters for someone new). Mockup agreed 2026-10-24
 (honeycomb brand, light + dark).
 
 ## Problems with v1
@@ -117,6 +118,48 @@ and scrolling inside the card, and collapses again.
 **Open:** a paused run with an open owner tab could switch to that tab instead of
 starting a new chat; not done (every source behaves the same for now).
 
+## Starters for someone new (2026-12-24)
+
+A new user's empty chat said only "Nothing needs your decision right now": nothing showed
+what Swarm can do. Under the Needs you card, someone new now sees three starters.
+
+**Who sees them.** Fewer than 5 chats (`NEW_USER_CHATS`). The count is the length of the
+session list ChatPage already loads and refetches after every turn (react-query key
+`['chatSessions', 'default']`); the screen only reads that cache and requests nothing. A
+session is stored with its first message, so an empty tab is not counted. Not loaded, or
+its read failed: nothing shows. From the 5th chat on the screen is the calm one above.
+Limit: the list also holds sessions no person typed in (a channel conversation, a Bot's
+research), so someone who sets those up first loses the starters earlier; and it holds the
+chats there are now, so someone who deletes their history down to fewer than 5 sees the
+starters again. Remembering "has had 5 chats" would need a store of its own, which three
+quiet cards do not justify.
+
+**What a click does.** The sentence goes into this tab's input, focused, after anything
+already typed (`append`), and is never sent; it ends where the person completes it. The
+button is `ChatStarter`, shared with the Swarm Out tab's welcome.
+
+| Starter | What answers it on a fresh install |
+|---|---|
+| Understand a project | the file tools every chat has |
+| Work with a document or link | `Read` and `WebFetch`, which every chat has; `s_pdf`, `s_docx`, `s_xlsx` for the formats |
+| Keep track of a task | `s_radar-todo`; the ToDo shows in the left nav's ToDo |
+
+**Rejected:** "Every weekday at 9:00, …" (a scheduled task) as the third. The job
+scheduler runs only in `daemon` and `hive` mode (`main.py`), so on the Windows and Linux
+desktop apps the job would be created and never run. It can come back once the scheduler
+runs there; a starter that depends on the platform was not worth a second wording.
+
+**Where they sit.** After the card has landed (or failed), so Needs you comes first and
+the starters do not move under the pointer. Three across in a normal column, fewer per row
+as the Canvas narrows it. In a window up to 700px high each sentence is one line, so all
+three fit above the input at 1024×640, with the account banner and one Needs you item; with
+more items they are reached by scrolling this screen (what waits on the person comes first,
+and the hero stays as it is for everyone), and the input never moves. The whole sentence is
+the button's tooltip.
+
+**No account connected.** The banner stays the one call to action. The starters show, and
+their one hint ("Fills the input, never sends") promises nothing about a reply.
+
 ## Deleted
 
 - `BrainHomeView.tsx` + test (Brain Hub stays in the left nav).
@@ -144,4 +187,9 @@ starting a new chat; not done (every source behaves the same for now).
 - Rendering the Welcome screen issues no `/system/briefing` or `/ddd/brains` request.
 - Pill and Welcome card read one query key (one request for both).
 - `navVisualSystem` ratchet stays `{}` with `WelcomeScreen.tsx` in `FILES`.
+- With 0 or 4 chats the three starters show; with 5 or more, while the count or the card
+  is loading, or when the count cannot be read, they do not.
+- A starter's click fills the input, keeps what was typed and sends nothing (real
+  `ChatInput`); the first-run walk (`first-run-setup-q8rx`) does it from the keyboard, in
+  the regular and the compact window.
 - Each test is mutation-checked: revert the fix, the test goes red.

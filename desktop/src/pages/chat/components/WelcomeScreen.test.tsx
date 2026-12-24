@@ -11,12 +11,16 @@
  *     card) and collapses again; "Open all" opens the Needs You overlay.
  *   - No dead reads: rendering issues no /system/briefing or /ddd/brains request.
  *   - Empty queue shows one calm line; a failed read hides the section.
+ *   - Starters: shown to someone with fewer than 5 chats, after the Needs you card; not
+ *     from the 5th chat on, nor while the count or the card is loading, nor when the count
+ *     could not be read; a click fills the real ChatInput without sending and keeps what
+ *     was typed.
  * Methodology: render the real component in a real QueryClientProvider with the
  * attention service and the api client mocked.
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const fetchAttention = vi.fn();
@@ -31,12 +35,13 @@ vi.mock('../../../services/api', () => ({ default: { get: (...a: unknown[]) => a
 const dispatchUiCommand = vi.fn(() => true);
 vi.mock('../../../utils/uiCommands', () => ({ dispatchUiCommand: (...a: unknown[]) => dispatchUiCommand(...a) }));
 
-// t() returns the key, except this screen's own ui.WelcomeScreen.* text and the
-// shared row's source label (NeedsYouRow: needYou.source.*), which the app's i18n
+// t() returns the key, except this screen's own ui.WelcomeScreen.* text, the starters'
+// sentences and the shared row's source label (NeedsYouRow: needYou.source.*), which the app's i18n
 // (test-setup) turns into their real English.
 vi.mock('react-i18next', async () => {
   const { default: i18n } = await import('../../../i18n');
-  const real = (k: string) => k.startsWith('ui.WelcomeScreen.') || k.startsWith('needYou.source.');
+  const real = (k: string) => k.startsWith('ui.WelcomeScreen.') || k.startsWith('needYou.source.')
+    || k.startsWith('chat.welcome.starters.');
   return {
     initReactI18next: { type: '3rdParty', init: () => {} },
     useTranslation: () => ({
@@ -49,6 +54,9 @@ import { WelcomeScreen as WelcomeScreenImpl } from './WelcomeScreen';
 import { personCount, useAttentionQueue } from '../../../hooks/useAttentionQueue';
 import { landedTransform } from './welcomeBee';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../injectChatInput';
+import { ChatInput } from './ChatInput';
+import en from '../../../i18n/locales/en.json';
+import zh from '../../../i18n/locales/zh.json';
 
 // Extra props (onFocusClick / onItemClick) are passed on purpose: the old screen
 // took them and sent on click; the new one must ignore them.
@@ -226,6 +234,121 @@ describe('WelcomeScreen v2', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByTestId('welcome-needs')).toBeNull();
     expect(screen.getByTestId('welcome-wordmark')).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Starters: for someone new. The count is the session list ChatPage loads into the
+// ['chatSessions', 'default'] query; the screen only reads that cache.
+// ---------------------------------------------------------------------------
+
+describe('WelcomeScreen starters', () => {
+  const IDS = ['project', 'document', 'todo'] as const;
+  const chats = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, agentId: 'default', title: `Chat ${i}` }));
+  const shown = () => screen.queryByTestId('welcome-starters');
+
+  function renderWith(chatCount: number | undefined, extra?: React.ReactNode) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    if (chatCount !== undefined) qc.setQueryData(['chatSessions', 'default'], chats(chatCount));
+    return { qc, ...render(<QueryClientProvider client={qc}><WelcomeScreen />{extra}</QueryClientProvider>) };
+  }
+
+  beforeEach(() => { fetchAttention.mockResolvedValue({ items: [], counts: { blocking: 0, review: 0 } }); });
+
+  it.each([0, 4])('someone with %i chats sees the three, each a label and the sentence it fills', async (n) => {
+    renderWith(n);
+    await screen.findByTestId('welcome-starters');
+    for (const id of IDS) {
+      const { label, text } = en.chat.welcome.starters[id];
+      const b = screen.getByTestId(`welcome-starter-${id}`);
+      expect(b.tagName).toBe('BUTTON');               // reached with Tab, pressed with Enter
+      expect(within(b).getByText(label)).toBeTruthy();
+      expect(b.textContent).toContain(text);
+    }
+  });
+
+  it.each([5, 40])('with %i chats the screen stays calm', async (n) => {
+    renderWith(n);
+    await screen.findByTestId('welcome-needs-empty');
+    expect(shown()).toBeNull();
+  });
+
+  it('goes when the 5th chat arrives in the list', async () => {
+    const { qc } = renderWith(4);
+    await screen.findByTestId('welcome-starters');
+    act(() => { qc.setQueryData(['chatSessions', 'default'], chats(5)); });
+    await waitFor(() => expect(shown()).toBeNull());
+  });
+
+  it('while the count is unknown nothing shows, and the screen does not ask for it', async () => {
+    renderWith(undefined);
+    await screen.findByTestId('welcome-needs-empty');
+    expect(shown()).toBeNull();
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it('a count that could not be read shows nothing', async () => {
+    const { qc } = renderWith(undefined);
+    await act(async () => {
+      await qc.prefetchQuery({ queryKey: ['chatSessions', 'default'], queryFn: () => Promise.reject(new Error('down')) });
+    });
+    await screen.findByTestId('welcome-needs-empty');
+    expect(shown()).toBeNull();
+  });
+
+  it('come after the Needs you card: not before it has landed, and below it', async () => {
+    let land: (v: unknown) => void = () => {};
+    fetchAttention.mockReturnValue(new Promise((r) => { land = r; }));
+    renderWith(0);
+    expect(shown()).toBeNull();
+    await act(async () => { land({ items: [item(1)], counts: { blocking: 1, review: 0 } }); });
+    const starters = await screen.findByTestId('welcome-starters');
+    const card = screen.getByTestId('welcome-needs');
+    expect(card.compareDocumentPosition(starters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('still show when the Needs you read failed', async () => {
+    fetchAttention.mockRejectedValue(new Error('down'));
+    renderWith(0);
+    expect(await screen.findByTestId('welcome-starters')).toBeTruthy();
+    expect(screen.queryByTestId('welcome-needs')).toBeNull();
+  });
+
+  // The real ChatInput listens: what the click does is read from the box and onSend.
+  function Box({ typed, onSend }: { typed: string; onSend: () => void }) {
+    const [value, setValue] = React.useState(typed);
+    return (
+      <ChatInput inputValue={value} onInputChange={setValue} onSend={onSend} onStop={() => {}} isStreaming={false}
+        selectedAgentId="default" attachments={[]} onAddFiles={() => {}} onRemoveFile={() => {}}
+        isProcessingFiles={false} fileError={null} canAddMore isExpanded={false} onExpandedChange={() => {}} />
+    );
+  }
+
+  it.each(IDS)('%s: a click fills the input and sends nothing', async (id) => {
+    const onSend = vi.fn();
+    renderWith(0, <Box typed="" onSend={onSend} />);
+    fireEvent.click(await screen.findByTestId(`welcome-starter-${id}`));
+    const box = screen.getByTestId('chat-input') as HTMLTextAreaElement;
+    expect(box.value).toBe(en.chat.welcome.starters[id].text);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(injected.map((d) => d.outcome)).toEqual(['filled']);
+  });
+
+  it('what was already typed is kept', async () => {
+    const onSend = vi.fn();
+    renderWith(0, <Box typed="my own words" onSend={onSend} />);
+    fireEvent.click(await screen.findByTestId('welcome-starter-document'));
+    expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).value)
+      .toBe(`my own words\n\n${en.chat.welcome.starters.document.text}`);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('each sentence ends where the person completes it, in English and Chinese', () => {
+    for (const id of IDS) {
+      expect(en.chat.welcome.starters[id].text).toMatch(/: $/);
+      expect(zh.chat.welcome.starters[id].text).toMatch(/：$/);
+    }
   });
 });
 

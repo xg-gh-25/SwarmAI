@@ -82,7 +82,23 @@
       "nothing": "Nothing needs your decision right now",
       "more": "{{n}} more",
       "less": "Show less",
-      "swarmHandles": "Swarm is handling {{n}}"
+      "swarmHandles": "Swarm is handling {{n}}",
+      "starters": {
+        "title": "Ways to start",
+        "hint": "Fills the input, never sends",
+        "project": {
+          "label": "Understand a project",
+          "text": "Look at the project in this folder and tell me what it does and how to run it: "
+        },
+        "document": {
+          "label": "Work with a document or link",
+          "text": "Read this and give me a one-page summary with what I should do about it: "
+        },
+        "todo": {
+          "label": "Keep track of a task",
+          "text": "Add this to my ToDos, with the next step and how I'll know it's done: "
+        }
+      }
     },
     "loadingAgent": "Loading agent...",
     "agentLoadFailed": "Failed to Load Agent",

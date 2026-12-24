@@ -13,6 +13,9 @@
  *   ↑ = send it now and start the session. "N more" expands the list in place,
  *   capped in height so it scrolls inside the card; "Open all" opens the overlay.
  * - Durable: an empty queue is one calm line; a failed read hides the card.
+ * - Starters: someone new (fewer than NEW_USER_CHATS chats) also gets three sentences to
+ *   begin with, under the card. A click fills the input, never sends. Everyone else, and
+ *   while the count is unknown, sees the calm screen.
  * - Top-aligned (no vertical centring), so a late read never moves the hero.
  * - The streaming bee (same drawing) flies in once (3.6s) and lands on the logo;
  *   hovering the landed logo sends it on one lap. Geometry in welcomeBee.ts.
@@ -24,6 +27,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { overlayQuery } from '../../../components/layout/overlayQueries';
 import { NeedsYouRow } from '../../../components/layout/NeedsYouRow';
+import { ChatStarter } from './ChatStarter';
 import { dispatchInjectChatInput } from '../injectChatInput';
 import { dispatchUiCommand } from '../../../utils/uiCommands';
 import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
@@ -216,6 +220,52 @@ function NeedsYouCard() {
 }
 
 // ---------------------------------------------------------------------------
+// Starters — for someone new
+// ---------------------------------------------------------------------------
+
+/** From this many chats on, a person knows what the input is for. */
+const NEW_USER_CHATS = 5;
+
+const STARTERS = [
+  { id: 'project', icon: 'folder_open' },
+  { id: 'document', icon: 'description' },
+  { id: 'todo', icon: 'checklist' },
+] as const;
+
+/** Whether this person has had fewer than NEW_USER_CHATS chats; false while unknown.
+ *  Reads the session list ChatPage loads and refetches after every turn (same query key)
+ *  and never requests it: a session is stored with its first message, so an empty tab is
+ *  not in the list. Not loaded, or its read failed = no data = not shown. */
+function useIsNewUser(): boolean {
+  const { data } = useQuery({ ...overlayQuery.historySessions('default'), enabled: false });
+  return data !== undefined && data.length < NEW_USER_CHATS;
+}
+
+function Starters() {
+  const { t } = useTranslation();
+  const isNew = useIsNewUser();
+  // After the card has landed (or failed): what waits on the person comes first, and the
+  // starters never move under the pointer when the card takes its real height.
+  const { isPending } = useQuery(overlayQuery.needsYou());
+  if (!isNew || isPending) return null;
+  return (
+    <section data-testid="welcome-starters" aria-labelledby="welcome-starters-title" className="welcome-rise mt-5">
+      <div className="flex items-baseline justify-between gap-3 mb-[7px] px-0.5 text-meta text-[var(--color-text-muted)]">
+        <h2 id="welcome-starters-title" className="font-semibold uppercase tracking-[0.05em]">{t('chat.welcome.starters.title')}</h2>
+        <span>{t('chat.welcome.starters.hint')}</span>
+      </div>
+      {/* three across in a normal chat column, one per row when the Canvas narrows it */}
+      <div className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
+        {STARTERS.map(({ id, icon }) => (
+          <ChatStarter key={id} icon={icon} testId={`welcome-starter-${id}`}
+            label={t(`chat.welcome.starters.${id}.label`)} text={t(`chat.welcome.starters.${id}.text`)} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Bee — the same drawing as the streaming bee, but it LANDS: the streaming bee
 // never lands (a running turn), this one flies in once and settles on the logo
 // (ready). Hovering the landed logo sends it on one lap. Reduced motion, a hidden
@@ -305,6 +355,7 @@ export const WelcomeScreen: React.FC = () => {
         </p>
       </div>
       <NeedsYouCard />
+      <Starters />
     </div>
   </div>
   );

@@ -5,7 +5,7 @@
  * It answers one question: what can I do here. The fleet, what waits on the person
  * and the runs are on the dashboard to the left; this side repeats none of them.
  *
- * - Three starters. A click puts the sentence into the input, after anything already
+ * - Three starters (ChatStarter, shared with the app's welcome screen). A click puts the sentence into the input, after anything already
  *   typed, and never sends it: the person finishes it and sends.
  * - With no running Hive the dispatch starter becomes the one notice: why nothing can
  *   be dispatched, and a button that opens the Hive card. Asking about results and
@@ -18,7 +18,7 @@
 import { useEffect, useState } from 'react';
 import { openSwarmOutSettings } from '../common/settingsEvents';
 import { useTranslation } from 'react-i18next';
-import { dispatchInjectChatInput } from '../../pages/chat/injectChatInput';
+import { ChatStarter } from '../../pages/chat/components/ChatStarter';
 import { swarmOutService, type SwarmOutFleet } from '../../services/swarmOut';
 
 const FLEET_POLL_MS = 30_000;
@@ -52,25 +52,6 @@ export function canDispatch(fleet: SwarmOutFleet | null): boolean | null {
   return fleet.hives.some((h) => (h.carrier === 'agentcore' ? ELASTIC_TAKES : h.carrier === 'ssh' ? SSH_TAKES : EC2_TAKES).has(h.status));
 }
 
-function Starter({ icon, text, hint, strong, testId }: {
-  icon: string; text: string; hint?: string; strong?: boolean; testId: string;
-}) {
-  return (
-    <button type="button" data-testid={testId}
-      className="w-full flex items-center gap-2.5 px-3.5 py-[11px] rounded-[10px] border bg-[var(--color-card)] text-left text-[13.5px] text-[var(--color-text)] hover:bg-[var(--color-hover)] transition-colors"
-      style={{ borderColor: strong ? 'color-mix(in srgb, var(--color-brand) 55%, var(--color-border))' : 'var(--color-border)' }}
-      // after what the person already typed, never over it
-      onClick={() => dispatchInjectChatInput({ text, focus: true, append: true })}>
-      <span className="material-symbols-outlined icon-sm text-[var(--color-brand)] w-[18px] text-center self-start mt-[1px]" aria-hidden>{icon}</span>
-      {/* the hint on its own line: the column can be 360px wide */}
-      <span className="flex-1 min-w-0 flex flex-col">
-        <span>{text}</span>
-        {hint && <span className="text-[11.5px] text-[var(--color-text-dim)]">{hint}</span>}
-      </span>
-    </button>
-  );
-}
-
 export function SwarmOutWelcome({ hidden = false }: { hidden?: boolean }) {
   const { t } = useTranslation();
   const fleet = useFleetWhileShown(hidden);
@@ -100,11 +81,11 @@ export function SwarmOutWelcome({ hidden = false }: { hidden?: boolean }) {
               </button>
             </div>
           ) : (
-            <Starter icon="north_east" text={t('swarmOut.welcome.dispatch')} hint={t('swarmOut.welcome.dispatchHint')}
+            <ChatStarter icon="north_east" text={t('swarmOut.welcome.dispatch')} hint={t('swarmOut.welcome.dispatchHint')}
               strong testId="swarm-out-start-dispatch" />
           )}
-          <Starter icon="schedule" text={t('swarmOut.welcome.results')} testId="swarm-out-start-results" />
-          <Starter icon="call_split" text={t('swarmOut.welcome.breakDown')} testId="swarm-out-start-break" />
+          <ChatStarter icon="schedule" text={t('swarmOut.welcome.results')} testId="swarm-out-start-results" />
+          <ChatStarter icon="call_split" text={t('swarmOut.welcome.breakDown')} testId="swarm-out-start-break" />
         </div>
         <div className="mt-[22px] flex flex-wrap items-center gap-y-1 text-[12px] text-[var(--color-text-muted)]" data-testid="swarm-out-welcome-steps">
           {steps.map((s, i) => (

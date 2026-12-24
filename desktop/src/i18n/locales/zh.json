@@ -82,7 +82,23 @@
       "nothing": "现在没有需要你决定的事",
       "more": "还有 {{n}} 项",
       "less": "收起",
-      "swarmHandles": "Swarm 在处理 {{n}} 件"
+      "swarmHandles": "Swarm 在处理 {{n}} 件",
+      "starters": {
+        "title": "可以这样开始",
+        "hint": "只填进输入框，不会发送",
+        "project": {
+          "label": "看懂一个项目",
+          "text": "看看这个文件夹里的项目，告诉我它是做什么的、怎么跑起来："
+        },
+        "document": {
+          "label": "读一份文档或链接",
+          "text": "读一下这个，用一页讲清重点和我该怎么做："
+        },
+        "todo": {
+          "label": "记下一件要做的事",
+          "text": "把这件事加进待办，写上下一步和完成标准："
+        }
+      }
     },
     "loadingAgent": "正在加载 Agent...",
     "agentLoadFailed": "加载 Agent 失败",
