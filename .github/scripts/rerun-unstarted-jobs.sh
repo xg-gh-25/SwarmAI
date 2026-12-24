@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rerun a failed Release or CI run when its only failures are jobs no runner ever picked up.
 #
-# Usage: rerun-unstarted-jobs.sh <run id>     (GH_REPO and GH_TOKEN set)
+# Usage: rerun-unstarted-jobs.sh <run id> [<attempt>]     (GH_REPO and GH_TOKEN set)
 #
 # GitHub sometimes finds no hosted runner for a job (macOS arm64 capacity, seen in three
 # release runs): the job waits about 15 minutes and is cancelled with zero steps run, which
@@ -12,9 +12,20 @@
 # A run that a newer run of the same workflow, branch and event has superseded is not rerun:
 # CI cancels the in-progress runs of its concurrency group, so rerunning the old run would
 # cancel the newer one, which tests a later commit anyway.
+#
+# <attempt> is the attempt of the run that just failed. From the second one on, the rerun
+# waits RERUN_WAIT_S seconds (default 300) before it checks and reruns: capacity that was
+# missing for one 15-minute wait is often still missing right after it, and a rerun queued at
+# once only spends the next attempt on the same gap. The check that the run is not superseded
+# comes after the wait, so a commit pushed meanwhile still wins.
 set -euo pipefail
 
 run="$1"
+attempt="${2:-1}"
+if [ "$attempt" -ge 2 ]; then
+  echo "attempt $attempt of run $run failed: waiting ${RERUN_WAIT_S:-300}s before rerunning"
+  sleep "${RERUN_WAIT_S:-300}"
+fi
 
 # ':' is never in a git ref name, so it separates the fields even when the branch is empty
 IFS=: read -r workflow branch event <<< "$(gh api "repos/${GH_REPO}/actions/runs/${run}" \

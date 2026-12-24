@@ -288,17 +288,24 @@ esac
 """
 
 
-def _rerun(tmp_path, jobs: list[tuple[str, int, str]]):
+FAKE_SLEEP = """#!/usr/bin/env bash
+echo "sleep $*" >> "$FAKE_LOG"
+"""
+
+
+def _rerun(tmp_path, jobs: list[tuple[str, int, str]], *args: str):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     (bindir / "gh").write_text(FAKE_GH_JOBS)
     (bindir / "gh").chmod(0o755)
+    (bindir / "sleep").write_text(FAKE_SLEEP)          # the wait is recorded, never slept
+    (bindir / "sleep").chmod(0o755)
     (tmp_path / "jobs").write_text("".join(f"{c}\t{n}\t{name}\n" for c, n, name in jobs))
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "FAKE_LOG": str(tmp_path / "log"),
            "FAKE_JOBS": str(tmp_path / "jobs"), "GH_REPO": "o/r"}
-    r = subprocess.run(["bash", str(RERUN), "123"], capture_output=True, text=True, env=env, timeout=30)
+    r = subprocess.run(["bash", str(RERUN), "123", *args], capture_output=True, text=True, env=env, timeout=30)
     log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
-    return r, [line for line in log.splitlines() if line.startswith("run rerun")]
+    return r, [line for line in log.splitlines() if line.startswith(("run rerun", "sleep"))]
 
 
 def test_a_job_no_runner_picked_up_is_rerun(tmp_path):
@@ -309,6 +316,14 @@ def test_a_job_no_runner_picked_up_is_rerun(tmp_path):
                                   ("skipped", 0, "publish")])
     assert r.returncode == 0, r.stdout + r.stderr
     assert reruns == ["run rerun 123 --failed"]
+
+
+@pytest.mark.parametrize("attempt, waits", [("1", []), ("2", ["sleep 300"]), ("5", ["sleep 300"])])
+def test_a_rerun_after_the_first_waits_before_it_reruns(tmp_path, attempt, waits):
+    # the pool that missed one 15-minute wait often misses the next one queued at once
+    r, calls = _rerun(tmp_path, [("cancelled", 0, "backend-macos")], attempt)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls == [*waits, "run rerun 123 --failed"]
 
 
 @pytest.mark.parametrize("jobs", [
@@ -324,9 +339,10 @@ def test_a_run_with_a_failure_that_ran_is_left_for_a_person(tmp_path, jobs):
 
 def test_the_rerun_follows_every_failed_release_run_a_bounded_number_of_times():
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "release-rerun.yml").read_text())
-    assert wf[True]["workflow_run"] == {"workflows": ["Release"], "types": ["completed"]}
+    assert wf[True]["workflow_run"] == {"workflows": ["Release", "CI"], "types": ["completed"]}
     assert wf["permissions"] == {"actions": "write", "contents": "read"}
     job = wf["jobs"]["rerun"]
     assert "github.event.workflow_run.conclusion == 'failure'" in job["if"]
-    assert "github.event.workflow_run.run_attempt < 3" in job["if"]
-    assert "rerun-unstarted-jobs.sh" in "\n".join(s.get("run", "") for s in job["steps"])
+    assert "github.event.workflow_run.run_attempt < 6" in job["if"]     # five reruns at most
+    run = "\n".join(s.get("run", "") for s in job["steps"])
+    assert "rerun-unstarted-jobs.sh" in run and "github.event.workflow_run.run_attempt }}" in run
