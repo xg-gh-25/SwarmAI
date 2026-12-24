@@ -60,6 +60,7 @@ computer's sign-in, so a machine whose certificate ended is renewed unattended
     cert_mint = "example-cli renew --quiet"   # run on the machine, unattended
     forward_agent = "/tmp/example-agent.sock"  # this computer's agent, forwarded for that call
     session_check = "example-cli status -q"   # optional: run on the machine, exit 0 = signed in
+    mounts = ["/var/run/example-agent"]       # optional: also shown in the Hive's container
     hosts = ["*.dev.example.test"]             # the machines it applies to
 
 ``session_check`` says whether the sign-in a private task needs on the machine (the one its
@@ -68,13 +69,27 @@ look runs it over SSH (``hive.ssh_provisioner.machine_health``, no agent forward
 machine where it exits non-zero takes no task that needs the private network or names it
 (``signin_expired``, core/carriers/ssh). The check must not prompt and must exit 1-254 when
 the sign-in has lapsed: exit 255 (ssh's own failure code) and a check still running after
-``SIGNIN_CHECK_TIMEOUT_S`` say nothing, so a lapse reported that way blocks nothing. Either
-command may be declared alone; the table is
-read whole by both readers, so a value one of them cannot use makes both refuse it.
+``SIGNIN_CHECK_TIMEOUT_S`` say nothing, so a lapse reported that way blocks nothing.
+
+``mounts`` names paths of the machine its Hive's container also shows, at the same path and
+always read-only (``hive.ssh_provisioner``: added to the machine's own mounts at each install
+and update, each checked on the machine first): the machine's own sign-in, the directory that
+holds its agent's socket and its client, so the tools a task runs in the container sign in with
+the machine's live session (the one ``cert_mint`` renews) rather than a copy in the home that
+only the person renews. Name a socket's directory, never the socket: a bind mount keeps the file
+it found, and a socket made again later would not be seen. A path is checked by the
+provisioner's own mount rule (``hive.ssh_provisioner._mount_ok``: absolute, in its normal form,
+never ``/``, ``/tmp``, a docker socket or a directory above them, nothing under /proc, /sys or
+/dev); on the machine a path that is missing, or that the person could point elsewhere, is left
+out.
+
+Each of ``cert_mint``, ``session_check`` and ``mounts`` may be declared alone; the table is read
+whole by every reader, so a value one of them cannot use makes all of them refuse it.
 
 Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``CertMint``,
-``SessionCheck``, ``toolkit_dir()``, ``installed()``, ``profiles_dir()``, ``skills_dir()``,
-``gates_dir()``, ``manifest()``, ``cert_mint()``, ``session_check()``, ``gate_source(name)``,
+``SessionCheck``, ``MachineMounts``, ``toolkit_dir()``, ``installed()``, ``profiles_dir()``,
+``skills_dir()``, ``gates_dir()``, ``manifest()``, ``cert_mint()``, ``session_check()``,
+``machine_mounts()``, ``gate_source(name)``,
 ``is_internal_skill(name)``.
 """
 from __future__ import annotations
@@ -145,6 +160,28 @@ class SessionCheck:
     def covers(self, host: str) -> bool:
         h = str(host or "").lower()
         return any(fnmatch.fnmatchcase(h, p.lower()) for p in self.hosts)
+
+
+@dataclass(frozen=True)
+class MachineMounts:
+    """Paths of an SSH machine its Hive's container shows too, read-only at the same path
+    (``[ssh_machine]`` ``mounts``), on the machines whose SSH host matches one of *hosts*
+    (matched as ``CertMint.covers``)."""
+
+    paths: tuple[str, ...]
+    hosts: tuple[str, ...]
+
+    def covers(self, host: str) -> bool:
+        h = str(host or "").lower()
+        return any(fnmatch.fnmatchcase(h, p.lower()) for p in self.hosts)
+
+
+def _mount_path_ok(path: object) -> bool:
+    """A declared mount path the container may show: the provisioner's own mount rule
+    (``hive.ssh_provisioner._mount_ok``) for a read-only mount of it, so the two never
+    disagree about a path."""
+    from hive.ssh_provisioner import _mount_ok
+    return isinstance(path, str) and not path.endswith(":ro") and _mount_ok(f"{path}:ro")
 
 
 @dataclass(frozen=True)
@@ -252,19 +289,19 @@ def manifest() -> Optional[Manifest]:
 def _ssh_machine() -> Optional[dict]:
     """The toolkit's ``[ssh_machine]`` table, every value checked; None with no toolkit or no
     such table. Raises ``ToolkitError`` when the manifest or the table cannot be used: an
-    unknown key, a command that is not plain, a relative socket, no host, or neither command
-    declared."""
+    unknown key, a command that is not plain, a relative socket, a mount the container may not
+    show, no host, or none of cert_mint, session_check and mounts declared."""
     data = _manifest_data()
     if data is None or "ssh_machine" not in data:
         return None
     table = data["ssh_machine"]
     if not isinstance(table, dict):
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] must be a table")
-    unknown = sorted(set(table) - {"cert_mint", "forward_agent", "session_check", "hosts"})
+    unknown = sorted(set(table) - {"cert_mint", "forward_agent", "session_check", "mounts", "hosts"})
     if unknown:
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] has unknown keys {unknown}")
-    if "cert_mint" not in table and "session_check" not in table:
-        raise ToolkitError(f"{MANIFEST}: [ssh_machine] declares neither cert_mint nor session_check")
+    if not {"cert_mint", "session_check", "mounts"} & set(table):
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] declares none of cert_mint, session_check and mounts")
     for key in ("cert_mint", "session_check"):
         command = table.get(key)
         if key in table and (not isinstance(command, str) or not _MINT_COMMAND.fullmatch(command)):
@@ -276,7 +313,13 @@ def _ssh_machine() -> Optional[dict]:
     if (not isinstance(hosts, list) or not hosts
             or not all(isinstance(h, str) and _HOST_PATTERN.fullmatch(h) for h in hosts)):
         raise ToolkitError(f"{MANIFEST}: [ssh_machine] hosts must be a list of host patterns")
-    return {**table, "forward_agent": sock, "hosts": tuple(dict.fromkeys(hosts))}
+    mounts = table.get("mounts", [])
+    if not isinstance(mounts, list) or not all(_mount_path_ok(m) for m in mounts):
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] mounts must be a list of absolute paths in "
+                           "their normal form (letters, digits and . _ / -), never /, /tmp, a "
+                           "docker socket or a directory above them, nor under /proc, /sys or /dev")
+    paths = tuple(dict.fromkeys(mounts))
+    return {**table, "forward_agent": sock, "hosts": tuple(dict.fromkeys(hosts)), "mounts": paths}
 
 
 def cert_mint() -> Optional[CertMint]:
@@ -296,6 +339,15 @@ def session_check() -> Optional[SessionCheck]:
     if table is None or "session_check" not in table:
         return None
     return SessionCheck(command=table["session_check"], hosts=table["hosts"])
+
+
+def machine_mounts() -> Optional[MachineMounts]:
+    """The toolkit's ``[ssh_machine]`` mounts (``MachineMounts``); None with no toolkit, no
+    such table or no ``mounts`` in it. Raises ``ToolkitError`` as ``cert_mint``."""
+    table = _ssh_machine()
+    if table is None or not table["mounts"]:
+        return None
+    return MachineMounts(paths=table["mounts"], hosts=table["hosts"])
 
 
 def gate_source(name: str) -> Optional[Path]:

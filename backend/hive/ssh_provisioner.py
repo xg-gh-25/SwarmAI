@@ -34,8 +34,27 @@ Steps of ``add`` / ``retry`` (``_install``):
    ``role_arn``, ``profile_arn``, ``identity_region``, ``cn``, ``not_after``, ``aws_profile``).
 5. **start**: the environment file (mode 600, sent on ssh's stdin, never on a command line)
    and the container (``--restart unless-stopped``, the machine's network, the person's
-   ``$HOME`` and the configured mounts); every other image of the Hive and the build cache
+   ``$HOME``, the configured mounts and, read-only, the paths the internal toolkit declares
+   for the machine: ``_container_mounts``); every other image of the Hive and the build cache
    removed; then ``/health`` through the tunnel.
+
+**The machine's own sign-in in the container.** The container sees the person's home, so a
+sign-in kept there as a file (on a Cloud Desktop, the Midway cookie) is the one its tools find,
+and only the person renews that file. The internal toolkit can declare paths of the machine
+the container shows too, read-only at the same path (``core.internal_toolkit.machine_mounts``:
+the directory of the machine's sign-in agent's socket and its client, ``mounts_declared``): the
+tools a task runs then sign in with the machine's live session, the one ``mint_due`` keeps
+renewed from this computer's sign-in. They are read from the toolkit at each install and
+update, never stored in ``carrier_config``; a machine they do not cover, or a manifest that
+cannot be used, starts with its own mounts only. On the machine (``_RUN_HIVE``) each one is
+resolved to where it really is and left out, with a line on stderr, when it is not there, when
+that place or the path itself passes through anything the person owns or can write (their home,
+/tmp, a link a task could point elsewhere), or is /proc, /sys, /dev or a docker socket; what is
+left is bound at its resolved place (``--mount ... readonly``), so a later start follows no link
+again and never creates a missing path: such a start fails, and the restart round starts it
+again (``restart_plan``: docker recorded an error). A configured mount whose path the machine
+does not have is left out of ``docker run`` too, which would otherwise create it there as an
+empty directory of root's.
 
 **Build cache.** Every install and update builds an image on the machine, and a BuildKit build
 leaves its steps in docker's build cache, which ``docker rmi`` of the old image never frees (a
@@ -298,6 +317,43 @@ def check_settings(ssh_host: Any, mounts: Any = None, cert_renew_hint: Any = "",
         raise ValueError("the machine's port must be between 1024 and 65535")
 
 
+#: the toolkit errors already logged by ``mounts_declared`` (each said once)
+_MOUNTS_ERRORS: set[str] = set()
+
+
+def mounts_declared(host: str) -> tuple[str, ...]:
+    """The paths the internal toolkit declares for the Hive container of the machine at *host*
+    (``core.internal_toolkit.machine_mounts``), or none: no toolkit, no ``mounts``, another
+    host, or a manifest that cannot be used (logged once). Never raises."""
+    from core import internal_toolkit
+    try:
+        decl = internal_toolkit.machine_mounts()
+    except internal_toolkit.ToolkitError as e:
+        if str(e) not in _MOUNTS_ERRORS:
+            _MOUNTS_ERRORS.add(str(e))
+            logger.warning("ssh_provisioner: the toolkit's mounts cannot be used (%s)", e)
+        return ()
+    except Exception as e:  # noqa: BLE001 — the config or the toolkit directory unreadable: none
+        logger.info("ssh_provisioner: the toolkit's mounts not read (%s)", type(e).__name__)
+        return ()
+    return decl.paths if decl is not None and decl.covers(host) else ()
+
+
+def _container_mounts(cfg: dict[str, Any]) -> list[str]:
+    """What the Hive container is started with besides the home: the machine's configured
+    mounts (``carrier_config.mounts``), then each path the toolkit declares for it
+    (``mounts_declared``, already passing ``_mount_ok``) as ``path:machine``, which the start
+    script checks on the machine and binds read-only (``_RUN_HIVE``); one the configured mounts
+    already name is left out."""
+    out = list(cfg.get("mounts") or [])
+    named = {m.removesuffix(":ro") for m in out}
+    for path in mounts_declared(cfg.get("ssh_host", "")):
+        if path not in named:
+            out.append(f"{path}:machine")
+            named.add(path)
+    return out
+
+
 #: the directories under / that belong to the system itself, never mounted from the machine:
 #: the container has its own, and a machine's own toolchains and workspaces live elsewhere
 STANDARD_TOP_DIRS = frozenset({"bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "libx32",
@@ -344,13 +400,16 @@ def _mount_ok(m: Any) -> bool:
     """A mount the machine's start script may split on spaces and pass to ``docker run -v``:
     an absolute path in its normal form (no '.', '..', '//' or trailing '/'), optionally
     ':ro', never the root, a docker socket or a folder above one (each gives a run root on the
-    machine), and never /tmp (``_NEVER_MOUNTED``)."""
+    machine), never /tmp (``_NEVER_MOUNTED``), and nothing under /proc, /sys or /dev (a kernel
+    link there, /proc/1/root, is the machine's whole root). The internal toolkit's declared
+    mounts are checked by this same rule (``core.internal_toolkit``)."""
     import posixpath
     if not isinstance(m, str) or not MOUNT_RE.fullmatch(m):
         return False
     path = m.removesuffix(":ro")
     if posixpath.normpath(path) != path or path == "/" or path.startswith("//") \
-            or posixpath.basename(path).startswith("docker.sock"):
+            or posixpath.basename(path).startswith("docker.sock") \
+            or path.split("/")[1] in ("proc", "sys", "dev"):
         return False
     # the path itself or a folder above it: a mount of /var shows /var/run/docker.sock too
     return not any(p == path or p.startswith(path + "/") for p in _NEVER_MOUNTED)
@@ -657,8 +716,11 @@ awk -v b="$begin" -v e="$end" 'index($0, b) == 1 {skip = 1; next} skip && index(
 '''
 
 # The Hive container, the same for an install and an update. A mount 'path:ro' becomes
-# '-v path:path:ro'. A home reached through a link (/home/<user> -> /local/home/<user>) is also
-# mounted at its real path: docker mounts the link's target at $HOME, and a link inside the home
+# '-v path:path:ro'; a mount whose path the machine does not have is left out (docker would
+# create it, an empty directory of root's, on the machine). A mount 'path:machine' (one the
+# toolkit declares, _container_mounts) is checked on the machine and bound read-only at the
+# place it resolves to (module docstring, "The machine's own sign-in"). A home reached through a link
+# (/home/<user> -> /local/home/<user>) is also mounted at its real path: docker mounts the link's target at $HOME, and a link inside the home
 # that names the real path (a command installed in the home whose links point at
 # <real home>/...) would otherwise point at nothing in the container. It is the same directory,
 # so a run sees nothing it did not already see; a real path with a space is left out (the mounts
@@ -678,9 +740,36 @@ env="$tmp/hive.env"; (umask 077; cat > "$env")
 '''
 
 _RUN_HIVE = r'''
+# a path no task can point elsewhere: neither it nor a directory above it is the person's or
+# writable by them (a link in such a directory could be changed to name their agent's socket)
+fixed() {
+  p="$1"
+  while :; do
+    if [ -O "$p" ] || [ -w "$p" ]; then return 1; fi
+    [ "$p" = / ] && return 0
+    p="$(dirname -- "$p")"
+  done
+}
 mounts=""
 for m in "$@"; do
+  case "$m" in
+    *:machine)
+      src="${m%:machine}"
+      real="$(readlink -f -- "$src" 2>/dev/null || true)"
+      why=""
+      if [ -z "$real" ] || [ ! -e "$real" ]; then why="not on the machine"
+      else
+        case "$real" in
+          /|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|*/docker.sock*|*[!A-Za-z0-9._/-]*) why="it is $real" ;;
+          *) { fixed "$src" && fixed "$real"; } || why="the person can change it" ;;
+        esac
+      fi
+      if [ -n "$why" ]; then echo "swarmai-hive: $src is not mounted: $why" >&2; continue; fi
+      mounts="$mounts --mount type=bind,src=$real,dst=$src,readonly"
+      continue ;;
+  esac
   src="${m%:ro}"
+  [ -e "$src" ] || continue
   if [ "$src" = "$m" ]; then mounts="$mounts -v $src:$src"; else mounts="$mounts -v $src:$src:ro"; fi
 done
 home_real="$(readlink -f "$HOME" 2>/dev/null || echo "$HOME")"
@@ -1387,7 +1476,7 @@ async def _install(machine_id: str) -> None:
     await _set(machine_id, auth_user=user_name, auth_password=password)
     row.update(auth_user=user_name, auth_password=password)
     pass_hash = await asyncio.to_thread(_hash, password)
-    await _run(host, _bash(START_SH, tag, *cfg["mounts"]), env_file(row, cfg, pass_hash, region),
+    await _run(host, _bash(START_SH, tag, *_container_mounts(cfg)), env_file(row, cfg, pass_hash, region),
                timeout=120, step="start")
     await _health(machine_id, version=version)
     await _merge_config(machine_id, image_tag=tag)          # the image the container runs (renew)
@@ -1641,7 +1730,8 @@ async def update(machine_id: str, version: str) -> bool:
             raise SshInstallError("update: the machine has no password recorded; retry its install")
         cfg["_home"] = home
         pass_hash = await asyncio.to_thread(_hash, row["auth_password"])
-        await _run(host, _bash(SWAP_SH, tag, secrets.token_hex(8), *cfg["mounts"]), env_file(row, cfg, pass_hash, region),
+        await _run(host, _bash(SWAP_SH, tag, secrets.token_hex(8), *_container_mounts(cfg)),
+                   env_file(row, cfg, pass_hash, region),
                    timeout=180, step="update")
         swapped = True
         await _health(machine_id, version=version)

@@ -338,12 +338,16 @@ def test_container_mounts_and_env_from_stdin(tmp_path):
     Host's (stdin), kept outside the home only while docker reads it, and nothing of it
     stays on the machine: on an install and on an update alike."""
     home = str(tmp_path / "home")
+    apollo, work = tmp_path / "apollo", tmp_path / "workplace"     # paths the machine has
+    apollo.mkdir()
+    work.mkdir()
     for script, attempt in ((sp.START_SH, ()), (sp.SWAP_SH, ("a1b2c3",))):
-        argv, seen, gone = _docker_args(tmp_path, script, b"SWARMAI_MODE=hive\n", VERSION, *attempt, "/apollo:ro", "/workplace")
+        argv, seen, gone = _docker_args(tmp_path, script, b"SWARMAI_MODE=hive\n", VERSION, *attempt,
+                                        f"{apollo}:ro", str(work))
         labels = [argv[i + 1] for i, a in enumerate(argv) if a == "--label"]
         assert labels == [f"swarmai.attempt={a}" for a in attempt], labels
         vols = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
-        assert vols == [f"{home}:{home}", "/apollo:/apollo:ro", "/workplace:/workplace"], vols
+        assert vols == [f"{home}:{home}", f"{apollo}:{apollo}:ro", f"{work}:{work}"], vols
         used = argv[argv.index("--env-file") + 1]
         assert used.startswith("/tmp/swarmai-hive-env.") and not used.startswith(home)
         assert seen == "SWARMAI_MODE=hive\n" and gone
@@ -359,11 +363,13 @@ def test_a_home_reached_through_a_link_is_mounted_at_its_real_path_too(tmp_path)
     real.mkdir(parents=True)
     (tmp_path / "home").symlink_to(real)
     home = str(tmp_path / "home")
+    apollo = tmp_path / "apollo"
+    apollo.mkdir()
     for script, attempt in ((sp.START_SH, ()), (sp.SWAP_SH, ("a1b2c3",))):
-        argv, _, _ = _docker_args(tmp_path, script, b"SWARMAI_MODE=hive\n", VERSION, *attempt, "/apollo:ro")
+        argv, _, _ = _docker_args(tmp_path, script, b"SWARMAI_MODE=hive\n", VERSION, *attempt, f"{apollo}:ro")
         vols = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
         real_path = os.path.realpath(real)
-        assert vols == [f"{home}:{home}", "/apollo:/apollo:ro", f"{real_path}:{real_path}"], vols
+        assert vols == [f"{home}:{home}", f"{apollo}:{apollo}:ro", f"{real_path}:{real_path}"], vols
 
 
 def test_machine_facts_and_region_are_checked(world):
