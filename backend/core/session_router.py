@@ -3258,21 +3258,27 @@ class SessionRouter:
             return (-rss, u.last_used)
 
         idle_units.sort(key=_eviction_key)
-        victim = idle_units[0]
-        logger.info(
-            "session_router.evict session_id=%s (idle %.0fs%s)",
-            victim.session_id,
-            now - victim.last_used,
-            ", forced" if force else "",
-        )
-
-        # Fire hooks before killing — Gap 1 fix
-        # (enqueue_hooks_for_unit marks the unit, and unmarks it if the build failed)
-        if self._lifecycle_manager and not victim._hooks_enqueued:
-            await self._lifecycle_manager.enqueue_hooks_for_unit(victim)
-
-        await victim.kill()
-        return True
+        for victim in idle_units:
+            # Fire hooks before killing — Gap 1 fix
+            # (enqueue_hooks_for_unit marks the unit, and unmarks it if the build failed)
+            if self._lifecycle_manager and not victim._hooks_enqueued:
+                await self._lifecycle_manager.enqueue_hooks_for_unit(victim)
+            # A send during that await started a turn on it (or a Stop recycles it): the
+            # next candidate, never a live turn. One that ended meanwhile (another path's
+            # kill, a crash) did free its slot: kill() waits for that teardown.
+            if victim.state in (SessionState.STREAMING, SessionState.WAITING_INPUT) \
+                    or self.is_busy(victim.session_id) \
+                    or (victim.has_background_work and victim.is_channel_session):
+                continue
+            logger.info(
+                "session_router.evict session_id=%s (idle %.0fs%s)",
+                victim.session_id,
+                now - victim.last_used,
+                ", forced" if force else "",
+            )
+            await victim.kill()
+            return True
+        return False
 
     def _on_unit_state_change(
         self, session_id: str, old_state: SessionState, new_state: SessionState,

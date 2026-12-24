@@ -337,6 +337,7 @@ async def _read(kind: str, adapter: Any, call: Callable[[], Any], timeout: float
     """Run one read of input *kind* (``connect`` or ``outstanding``) under *timeout* and
     report its health (module docstring): ``(answered, value)``. Never raises but for a
     cancellation."""
+    from core import executors
     from core.bots import inputs
     own = getattr(adapter, "REPORTS_HEALTH", False)
     try:
@@ -349,10 +350,10 @@ async def _read(kind: str, adapter: Any, call: Callable[[], Any], timeout: float
         fix, why = _fix_of(exc)
         if isinstance(exc, asyncio.TimeoutError):
             why = f"it did not answer in {int(timeout)} s"
+        # an adapter that reports its own sources reports what it could; a source with no
+        # report yet (a hang) is reported here, so none stays connecting
+        sources = await executors.run_in("io", inputs.health_sources, kind) if own else [""]
         if inputs.is_registered(kind, "", adapter):
-            # an adapter that reports its own sources reports what it could; a source
-            # with no report yet (a hang) is reported here, so none stays connecting
-            sources = inputs.health_sources(kind) if own else [""]
             seen = {(h["kind"], h["source"]) for h in inputs.health()}
             for src in sources:
                 if not own or isinstance(exc, asyncio.TimeoutError) or (kind, src) not in seen:
@@ -375,10 +376,12 @@ async def connect_inputs(hosted: bool = False, timeout: float = CONNECT_TIMEOUT_
     except Exception:  # noqa: BLE001 — nothing known to connect: the checks connect them
         logger.warning("bots: the inputs the Bots read could not be listed", exc_info=True)
         return []
+    found = sorted(inputs.adapters().items())
+    ready = await inputs.configured_of([a for _k, a in found])
     todo = []
-    for kind, adapter in sorted(inputs.adapters().items()):
-        if kind not in read or not inputs.source_configured(adapter):
-            for src in inputs.health_sources(kind) or [""]:
+    for (kind, adapter), ok in zip(found, ready):
+        if kind not in read or not ok:
+            for src in await executors.run_in("io", inputs.health_sources, kind) or [""]:
                 inputs.forget_health(kind, src)
             if kind == inputs.CODE_REVIEW:
                 for src in inputs.review_sources():
@@ -401,10 +404,12 @@ async def _reconnect(now: float, hosted: bool) -> None:
     bad = {h["kind"] for h in inputs.unhealthy()}
     for kind in sorted(bad):
         adapter = inputs.adapter_for(kind)
-        if adapter is None or not inputs.source_configured(adapter):
+        if adapter is None:
             continue
         last = _reconnected.get(kind)
         if last is not None and now - last < inputs.check_every(adapter):
+            continue
+        if not await inputs.is_configured(adapter):
             continue
         _reconnected[kind] = now
         fn = getattr(adapter, "connect", None)
@@ -447,19 +452,21 @@ def _hold(bot_id: str, hosted: bool, now: float, seconds: Optional[float] = None
     _held[bot_id] = now + span
 
 
-def _due_inputs(defn: Any, kinds: Optional[set], force: bool, now: float) -> list[tuple[str, Any]]:
-    """``(kind, adapter)`` of each input of *defn* it wakes on whose check is due."""
+async def _due_inputs(defn: Any, kinds: Optional[set], force: bool, now: float) -> list[tuple[str, Any]]:
+    """``(kind, adapter)`` of each input of *defn* it wakes on whose check is due. The caller
+    marks them as checked before its next await."""
     from core.bots import inputs
     out = []
     for kind in defn.inputs:
         if not defn.wakes_on_input(kind) or (kinds and kind not in kinds):
             continue
         adapter = inputs.adapter_for(kind)
-        if adapter is None or not inputs.source_configured(adapter) \
-                or not _due((defn.id, kind), inputs.check_every(adapter), now, force):
-            continue
-        out.append((kind, adapter))
-    return out
+        if adapter is not None and _due((defn.id, kind), inputs.check_every(adapter), now, force):
+            out.append((kind, adapter))
+    ready = await inputs.configured_of([a for _k, a in out])
+    # due still: another check of the Bot (a hint) may have made one of them meanwhile
+    return [(kind, a) for (kind, a), ok in zip(out, ready)
+            if ok and _due((defn.id, kind), inputs.check_every(a), now, force)]
 
 
 async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: bool,
@@ -475,7 +482,7 @@ async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: boo
     defn = await executors.run_in("io", _definition, bot_id, hosted)
     if defn.problems:
         return None
-    due = _due_inputs(defn, kinds, force, now)
+    due = await _due_inputs(defn, kinds, force, now)
     loops_key = (bot_id, "~loops")
     # the open loops' activity comes from the Bot's own inputs: a hint for one of them
     # checks them too

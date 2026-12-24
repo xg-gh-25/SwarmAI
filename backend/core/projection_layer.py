@@ -27,8 +27,10 @@ Lifecycle:
 import logging
 import os
 import shutil
+import stat
 from pathlib import Path
 
+from core import executors
 from core.manifest_loader import ManifestLoader
 from core.skill_manager import SkillManager
 from core.ddd_paths import ddd_path  # six-section layout resolver (SSOT)
@@ -152,16 +154,20 @@ def _skill_fingerprint(root: Path) -> tuple[frozenset[str], float]:
     """
     paths: set[str] = set()
     max_mtime = -1.0
-    if not root.exists():
-        return frozenset(), max_mtime
-    for p in root.rglob("*"):
-        if any(part in _FRESHNESS_SKIP_DIRS for part in p.relative_to(root).parts):
-            continue
-        if p.is_file():
-            paths.add(str(p.relative_to(root)))
-            m = p.stat().st_mtime
-            if m > max_mtime:
-                max_mtime = m
+    top = str(root)
+    for folder, dirnames, filenames in os.walk(top):
+        dirnames[:] = [d for d in dirnames if d not in _FRESHNESS_SKIP_DIRS]
+        rel = "" if folder == top else os.path.relpath(folder, top)
+        for name in filenames:
+            if name in _FRESHNESS_SKIP_DIRS:
+                continue
+            try:
+                st = os.stat(os.path.join(folder, name))
+            except OSError:          # a dangling link, or gone since it was listed
+                continue
+            if stat.S_ISREG(st.st_mode):
+                paths.add(os.path.join(rel, name))
+                max_mtime = max(max_mtime, st.st_mtime)
     return frozenset(paths), max_mtime
 
 
@@ -277,11 +283,26 @@ class ProjectionLayer:
             allowed_skills: Folder names the current agent may access.
                 Ignored when *allow_all* is ``True``.
             allow_all: If ``True``, project all skills from every tier.
+
+        The files are compared and copied on the 'skills' pool, whose one thread runs
+        projections whole and in the order they were asked for here. The skill list is read
+        and the job queued with no await in between, so a later projection never has the
+        older list.
         """
+        cache = await self._skill_manager.get_cache()
+        await executors.run_in(
+            "skills", self._project, cache, workspace_path, allowed_skills, allow_all)
+
+    def _project(
+        self,
+        cache: dict,
+        workspace_path: Path,
+        allowed_skills: list[str] | None,
+        allow_all: bool,
+    ) -> None:
+        """``project_skills`` for the skill list *cache*. Blocking; only on the 'skills' pool."""
         skills_dir = workspace_path / ".claude" / "skills"
         skills_dir.mkdir(parents=True, exist_ok=True)
-
-        cache = await self._skill_manager.get_cache()
 
         # Platform filter: Hive (EC2 Linux) excludes macOS/desktop skills
         is_hive = os.environ.get("SWARMAI_MODE") == "hive"
@@ -321,11 +342,12 @@ class ProjectionLayer:
             )
 
         # Create or update copies for each target skill
+        tier_roots = self._tier_roots()
         for folder_name, skill_path in target_skills.items():
             link_path = skills_dir / folder_name
 
             # Validate the skill source before copying
-            if not self._validate_skill_source(skill_path):
+            if not self._validate_skill_source(skill_path, tier_roots):
                 logger.warning(
                     "Skipping skill '%s': source path %s is outside "
                     "known tier directories",
@@ -498,7 +520,7 @@ class ProjectionLayer:
                         exc,
                     )
 
-    def _validate_skill_source(self, source: Path) -> bool:
+    def _validate_skill_source(self, source: Path, tier_roots: list[Path] | None = None) -> bool:
         """Verify *source* resolves within a known tier directory.
 
         Resolves the source path to its canonical form and checks that
@@ -507,6 +529,7 @@ class ProjectionLayer:
 
         Args:
             source: The path to validate (typically ``SkillInfo.path``).
+            tier_roots: ``_tier_roots()``, when the caller checks many sources.
 
         Returns:
             ``True`` if the source is within a known tier directory,
@@ -516,7 +539,11 @@ class ProjectionLayer:
             resolved = source.resolve()
         except OSError:
             return False
+        roots = self._tier_roots() if tier_roots is None else tier_roots
+        return any(resolved.is_relative_to(root) for root in roots)
 
+    def _tier_roots(self) -> list[Path]:
+        """The resolved directories a skill source may lie in."""
         tier_roots = [
             self._skill_manager.builtin_path,
             self._skill_manager.user_skills_path,
@@ -543,18 +570,29 @@ class ProjectionLayer:
         if ws_root is not None:
             tier_roots.append(ws_root / "Projects")
 
+        resolved_roots: list[Path] = []
         for tier_root in tier_roots:
             try:
-                resolved_root = tier_root.resolve()
-                if resolved.is_relative_to(resolved_root):
-                    return True
+                resolved_roots.append(tier_root.resolve())
             except (OSError, ValueError):
                 continue
-
-        return False
+        return resolved_roots
 
 
 _refresh_lock: "asyncio.Lock | None" = None   # one skill re-scan at a time (it sets the workspace)
+
+
+def refresh_lock() -> "asyncio.Lock":
+    """Held over a whole refresh (manifest, scan, projection: three jobs of the 'skills'
+    pool), here and at boot (``initialization_manager``). A process start takes it before its
+    toolkit check (``core.internal_toolkit_refresh``), so it cannot slip in between the scan
+    and the copy."""
+    import asyncio
+
+    global _refresh_lock
+    if _refresh_lock is None:
+        _refresh_lock = asyncio.Lock()
+    return _refresh_lock
 
 
 async def refresh_workspace_skills(workspace: Path, *, why: str) -> None:
@@ -565,17 +603,12 @@ async def refresh_workspace_skills(workspace: Path, *, why: str) -> None:
     gone). Called after a Brain is installed or deleted. One at a time; a failure is
     logged (*why* names the caller) and never raised: the change itself has already
     happened and its skills follow on the next refresh."""
-    import asyncio
-
-    global _refresh_lock
-    if _refresh_lock is None:
-        _refresh_lock = asyncio.Lock()
     from core import ddd_skill_registry
     from core.skill_manager import skill_manager
-    async with _refresh_lock:
+    async with refresh_lock():
         try:
             skill_manager.workspace_root = workspace
-            await asyncio.to_thread(ddd_skill_registry.build_manifest, workspace)
+            await executors.run_in("skills", ddd_skill_registry.build_manifest, workspace)
             # project_skills reads the cache; scan_all() alone returns a fresh dict and
             # leaves the cache from boot, so a Brain installed or deleted since then
             # would keep its old skill set

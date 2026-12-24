@@ -27,6 +27,7 @@ import logging
 import os
 import subprocess
 import time
+from core import executors
 from core.awake_clock import awake_time  # liveness durations exclude sleep
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
@@ -209,13 +210,14 @@ class LifecycleManager:
 
             msg_count = await db.messages.count_by_session(unit.session_id)
             session = await session_manager.get_session(unit.session_id)
+            input_ids = await executors.run_in("short_reads", session_input_ids, unit.session_id)
             return HookContext(
                 session_id=unit.session_id,
                 agent_id=unit.agent_id,
                 message_count=msg_count,
                 session_start_time=session.created_at if session else "",
                 session_title=session.title if session else "Unknown",
-                input_event_ids=session_input_ids(unit.session_id),
+                input_event_ids=input_ids,
                 sdk_session_id=getattr(unit, "_sdk_session_id", None),
             )
         except Exception as exc:
@@ -243,12 +245,16 @@ class LifecycleManager:
         if not self._hook_executor:
             return
         unit._hooks_enqueued = True
-        ctx = await self._build_hook_context(unit)
-        if ctx:
-            await self._owe_hooks([unit.session_id])
-            self.enqueue_hooks(ctx)
-        else:
-            unit._hooks_enqueued = False
+        queued = False
+        try:
+            ctx = await self._build_hook_context(unit)
+            if ctx:
+                await self._owe_hooks([unit.session_id])
+                self.enqueue_hooks(ctx)
+                queued = True
+        finally:
+            if not queued:         # failed, or the caller was cancelled: a later pass fires them
+                unit._hooks_enqueued = False
 
     @staticmethod
     async def _owe_hooks(session_ids: list) -> None:
@@ -521,6 +527,8 @@ class LifecycleManager:
                 # Fire hooks before killing (same pattern as Tier 1 eviction)
                 if not unit._hooks_enqueued:
                     await self.enqueue_hooks_for_unit(unit)
+                    if not self._still_idle(unit) or unit.has_background_work:
+                        continue
 
                 # compact → kill (preserves _sdk_session_id for lazy resume)
                 # 30s timeout prevents compact hang from blocking maintenance loop.
@@ -538,8 +546,16 @@ class LifecycleManager:
                         "session=%s: %s — proceeding to kill",
                         unit.session_id[:8], exc,
                     )
+                # a send during the compact waits for it, then runs its turn: not killed
+                if not self._still_idle(unit):
+                    continue
                 # the rich "where I left off" context for the lazy --resume
+                had_checkpoint = getattr(unit, "_heal_checkpoint", None) is not None
                 await unit._arm_recovery_checkpoint("rss_proactive")
+                if not self._still_idle(unit):
+                    if not had_checkpoint:
+                        unit._heal_checkpoint = None
+                    continue
                 await unit.kill()
                 unit._last_proactive_restart = time.monotonic()
         except Exception as exc:
@@ -977,15 +993,7 @@ class LifecycleManager:
                 "lifecycle_manager.idle_hooks session_id=%s idle=%.0fs",
                 unit.session_id, idle_seconds,
             )
-            # marked before the await, as in enqueue_hooks_for_unit: a turn that
-            # starts during it clears the mark and keeps its own hooks
-            unit._hooks_enqueued = True
-            ctx = await self._build_hook_context(unit)
-            if ctx:
-                await self._owe_hooks([unit.session_id])
-                self.enqueue_hooks(ctx)
-            else:
-                unit._hooks_enqueued = False
+            await self.enqueue_hooks_for_unit(unit)
 
     async def _check_ttl(self) -> None:
         """Kill SessionUnits that have been IDLE longer than TTL.
@@ -1027,6 +1035,8 @@ class LifecycleManager:
                     # Only fire again if they haven't (e.g., executor wired late).
                     if not unit._hooks_enqueued:
                         await self.enqueue_hooks_for_unit(unit)
+                        if not self._still_idle(unit) or unit.has_background_work:
+                            continue
                     await self._kill_and_release(unit)
 
     async def _kill_and_release(self, unit) -> None:
@@ -1035,6 +1045,12 @@ class LifecycleManager:
         turn_before = session_events.hub().open_turn_id(unit.session_id)
         await unit.kill()
         self._release_unless_taken(unit.session_id, turn_before)
+
+    def _still_idle(self, unit) -> bool:
+        """Whether *unit* is still the idle one that was picked, asked after an await between
+        the pick and the kill (its hook context, its compact): a send during it starts a turn,
+        which must not be killed (that turn cleared the hook mark and keeps its own hooks)."""
+        return unit.state == SessionState.IDLE and not self._busy(unit.session_id)
 
     @staticmethod
     def _log_ttl_held(unit, idle_seconds: float) -> None:
@@ -1093,7 +1109,7 @@ class LifecycleManager:
         """
         from .session_router import PREWARM_SESSION_PREFIX
 
-        owned = self._owned_session_ids()
+        owned = await executors.run_in("short_reads", self._owned_session_ids)
         if owned is None:
             return  # ownership unknowable this cycle — fail safe, reap nothing
 
@@ -1124,6 +1140,8 @@ class LifecycleManager:
             )
             if not unit._hooks_enqueued:
                 await self.enqueue_hooks_for_unit(unit)
+                if not self._still_idle(unit):
+                    continue
             await self._kill_and_release(unit)
 
     def _busy(self, session_id: str) -> bool:
@@ -1360,11 +1378,14 @@ class LifecycleManager:
             from core.backup_manager import BackupManager
             from datetime import datetime, timedelta
 
-            if not hasattr(self, "_backup_manager"):
-                self._backup_manager = BackupManager()
+            def _status() -> dict:
+                if not hasattr(self, "_backup_manager"):
+                    self._backup_manager = BackupManager()
+                return self._backup_manager.get_status()
 
             # Skip if <24h since last backup
-            status = self._backup_manager.get_status()
+            # 'subprocess': it asks git for the remote when no repository is recorded
+            status = await executors.run_in("subprocess", _status)
             last = status.get("last_backup")
             if last:
                 try:
@@ -1491,6 +1512,8 @@ class LifecycleManager:
 
                 if not victim._hooks_enqueued:
                     await self.enqueue_hooks_for_unit(victim)
+                    if not (_evictable(victim) and self._still_idle(victim)):
+                        continue
 
                 await victim.kill()
                 evicted += 1
@@ -1648,7 +1671,8 @@ class LifecycleManager:
                     message_count=msg_count,
                     session_start_time=created,
                     session_title=getattr(session, "title", "Unknown") or "Unknown",
-                    input_event_ids=session_input_ids(sid),
+                    input_event_ids=await executors.run_in(
+                        "short_reads", session_input_ids, sid),
                     backlog=True,
                 ))
 
@@ -1977,7 +2001,7 @@ class LifecycleManager:
             # ── MCP server orphan reaping ──────────────────────────────────
             # Merge all MCP patterns into a single pgrep call to reduce
             # fork overhead (was: one pgrep per MCP server name).
-            mcp_patterns = self._get_mcp_server_patterns()
+            mcp_patterns = await executors.run_in("short_reads", self._get_mcp_server_patterns)
             if mcp_patterns:
                 merged_pattern = "|".join(mcp_patterns)
                 await self._reap_by_pattern(

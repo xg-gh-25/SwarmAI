@@ -337,13 +337,13 @@ async def read_live(record: dict, groups: list[tuple[dict, list[str]]]) -> dict:
     "error"}`` from the record's source (module docstring, Live); never raises but for a
     cancellation. A source that is not registered, or says it is not set up here, is not
     called."""
-    from core.bots.inputs import REVIEW_SOURCES, BotThread, review_sources, source_configured
+    from core.bots.inputs import REVIEW_SOURCES, BotThread, is_configured, review_sources
     from core.bots.review import record_ref
     from core.inbox.sources.base import SourceAuthError
     thread = BotThread(id=str(record.get("thread") or ""), input="code_review", ref=record_ref(record))
     out: dict = {"state": None, "facts": {}, "details": None, "whole": False, "error": ""}
     adapter = review_sources().get(str(thread.ref.get("source") or ""))
-    if adapter is None or not source_configured(adapter):
+    if adapter is None or not await is_configured(adapter):
         out["error"] = "the review source is not set up here"
         return out
     errors: list[str] = []

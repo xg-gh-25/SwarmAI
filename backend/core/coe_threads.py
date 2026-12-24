@@ -18,6 +18,10 @@ After the CDF cutover distillation never runs, so every new day is in the delta 
 the registry stays as the frozen baseline. Matching is by ``coe_key`` only (the key the
 registry uses), never by shared words. Nothing here writes a file.
 
+Every day stays in the delta, so what a day's two files say is kept in memory
+(``_days``) and a file is read again only when its own state (inode, size, mtime)
+changed. All of it is blocking file work: an async caller runs it on a thread pool.
+
 Reader: the DailyActivity summariser (open COE titles, so a later report of the same
 problem reuses its title and key).
 
@@ -30,6 +34,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -99,15 +104,56 @@ def _day_file(knowledge: Path, name: str) -> Path | None:
     return None
 
 
-def _undistilled_sidecars(workspace: Path) -> list[Path]:
+#: file -> (its state when read, what it said): the days of the last ``coe_states`` call
+#: (replaced whole by the next one, so a deleted day leaves with it)
+_days: dict[Path, tuple[tuple[int, int, int], Any]] = {}
+
+
+def _kept(path: Path, read: Callable[[Path], tuple[Any, bool]], seen: dict) -> Any:
+    """What *read* says of *path*: ``_days``'s answer while the file is unchanged. The state
+    is taken before the read, so a file replaced meanwhile is read again next time.
+    *read* returns ``(answer, whole)``; an answer that is not whole is not kept."""
+    st = path.stat()
+    state = (st.st_ino, st.st_size, st.st_mtime_ns)
+    entry = _days.get(path)
+    if entry is None or entry[0] != state:
+        answer, whole = read(path)
+        if not whole:
+            return answer
+        entry = (state, answer)
+    seen[path] = entry
+    return entry[1]
+
+
+def _is_distilled(md: Path) -> tuple[bool, bool]:
+    from core.daily_activity_writer import parse_frontmatter
+
+    fm, _ = parse_frontmatter(md.read_text(encoding="utf-8"))
+    return bool((fm or {}).get("distilled")), True
+
+
+def _day_signals(jsonl: Path) -> tuple[tuple[tuple[str, str, str], ...], bool]:
+    """``(signal, key, topic)`` of each COE signal in one sidecar, in file order."""
+    from core.daily_activity_writer import read_jsonl_sidecar_whole
+
+    records, whole = read_jsonl_sidecar_whole(jsonl)
+    out = []
+    for rec in records:
+        signal = str(rec.get("coe_signal") or "").strip()
+        topic = str(rec.get("coe_topic") or "").strip()
+        key = coe_key(topic) if topic else ""
+        if signal in _SIGNALS and key:
+            out.append((signal, key, topic))
+    return tuple(out), whole
+
+
+def _undistilled_sidecars(workspace: Path, seen: dict) -> list[Path]:
     """JSONL sidecars of DailyActivity days whose .md is not marked distilled, by date.
 
     The .md (live or archived) carries the ``distilled`` flag. A sidecar whose .md is
     gone everywhere is skipped: archives are deleted after 365 days, so a COE whose
     last signal is older than that is no longer shown (stated limit, not a guess).
     """
-    from core.daily_activity_writer import parse_frontmatter
-
     knowledge = workspace / "Knowledge"
     out = []
     for jsonl in sorted((knowledge / "DailyActivity").glob("*.jsonl"), key=lambda p: p.name):
@@ -115,32 +161,31 @@ def _undistilled_sidecars(workspace: Path) -> list[Path]:
         if md is None:
             continue
         try:
-            fm, _ = parse_frontmatter(md.read_text(encoding="utf-8"))
+            distilled = _kept(md, _is_distilled, seen)
         except OSError:
             continue
-        if not (fm or {}).get("distilled"):
+        if not distilled:
             out.append(jsonl)
     return out
 
 
 def coe_states(workspace: str | Path) -> dict[str, COEState]:
-    """Registry baseline with every undistilled day's COE signals folded on top."""
-    from core.daily_activity_writer import read_jsonl_sidecar
-
+    """Registry baseline with every undistilled day's COE signals folded on top. Blocking."""
+    global _days
     ws = Path(workspace)
     memory = ws / ".context" / "MEMORY.md"
     try:
         states = _registry_baseline(memory.read_text(encoding="utf-8"))
     except FileNotFoundError:
         states = {}
-    for path in _undistilled_sidecars(ws):
+    seen: dict[Path, tuple[tuple[int, int, int], Any]] = {}
+    for path in _undistilled_sidecars(ws, seen):
         day = path.stem[:10]
-        for rec in read_jsonl_sidecar(path):
-            signal = str(rec.get("coe_signal") or "").strip()
-            topic = str(rec.get("coe_topic") or "").strip()
-            key = coe_key(topic) if topic else ""
-            if signal not in _SIGNALS or not key:
-                continue
+        try:
+            signals = _kept(path, _day_signals, seen)
+        except OSError:          # gone since it was listed
+            continue
+        for signal, key, topic in signals:
             st = states.get(key)
             if st is None:
                 st = states[key] = COEState(key=key, title=topic.strip("*").strip())
@@ -149,6 +194,7 @@ def coe_states(workspace: str | Path) -> dict[str, COEState]:
             else:
                 st.open = False
             st.last = day
+    _days = seen
     return states
 
 

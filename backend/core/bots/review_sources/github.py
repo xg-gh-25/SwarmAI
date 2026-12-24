@@ -764,6 +764,11 @@ class GitHubReviewSource:
         target.write_bytes(data)
         written.append(rel)
 
+    async def _save(self, into: Path, rel: str, data: bytes, written: list[str]) -> None:
+        """``_put`` on the 'bots' pool, as a wake's other file work."""
+        from core import executors
+        await executors.run_in("bots", self._put, into, rel, data, written)
+
     @staticmethod
     def _same_head(snap: dict, sha: str) -> None:
         if snap["sha"] != sha:
@@ -772,14 +777,13 @@ class GitHubReviewSource:
     async def fetch(self, thread: BotThread, into: Path) -> list[str]:
         repo, number, sha = self._target(thread)
         into = Path(into)
-        into.mkdir(parents=True, exist_ok=True)
         snap = await self._pull(repo, number)
         self._same_head(snap, sha)
         files = await self._files(repo, number)
         self._same_head(await self._pull(repo, number), sha)
         written: list[str] = []
         skipped: list[dict] = []
-        self._put(into, "diff.patch", _diff_text(files).encode("utf-8"), written)
+        await self._save(into, "diff.patch", _diff_text(files).encode("utf-8"), written)
         for index, f in enumerate(files):
             name = f.get("filename")
             rel = _safe_rel(name) if _clean_name(f) else None
@@ -796,7 +800,7 @@ class GitHubReviewSource:
             if data is None:
                 skipped.append({"path": rel, "why": f"not readable, or larger than {MAX_FILE_BYTES} bytes"})
                 continue
-            self._put(into, f"files/{repo}/{rel}", data, written)
+            await self._save(into, f"files/{repo}/{rel}", data, written)
         if snap["standards_ref"]:
             await self._standards(repo, snap["standards_ref"], into, written, skipped)
         tickets = []
@@ -809,11 +813,11 @@ class GitHubReviewSource:
             if isinstance(issue, dict):
                 text = (f"# {issue.get('title') or ''}\n\n{issue.get('html_url') or ''} · {issue.get('state') or ''}\n\n"
                         f"{issue.get('body') or ''}\n")
-                self._put(into, f"tickets/issue-{n}.md", text.encode("utf-8"), written)
+                await self._save(into, f"tickets/issue-{n}.md", text.encode("utf-8"), written)
         comments = await self._comments_file(repo, number, skipped)
         if comments is not None:
-            self._put(into, "comments.json", json.dumps(comments, indent=2, ensure_ascii=False).encode("utf-8"),
-                      written)
+            await self._save(into, "comments.json",
+                             json.dumps(comments, indent=2, ensure_ascii=False).encode("utf-8"), written)
         meta = {
             "source": SOURCE, "change": f"{repo}#{number}", "revision": thread.ref.get("revision"),
             "repo": repo, "number": number, "sha": sha, "base_sha": snap["base_sha"],
@@ -826,7 +830,7 @@ class GitHubReviewSource:
             "skipped": skipped,
             "tickets_not_read": sorted(set(_TICKET_ID.findall(snap["title"]))),
         }
-        self._put(into, "change.json", json.dumps(meta, indent=2, ensure_ascii=False).encode("utf-8"), written)
+        await self._save(into, "change.json", json.dumps(meta, indent=2, ensure_ascii=False).encode("utf-8"), written)
         return written
 
     async def _comments_file(self, repo: str, number: int, skipped: list[dict]) -> Optional[list[dict]]:
@@ -863,7 +867,7 @@ class GitHubReviewSource:
         if isinstance(agents, dict) and agents.get("type") == "file" and _SHA.match(str(agents.get("sha") or "")):
             data = await self._blob(repo, str(agents["sha"]), MAX_STANDARD_BYTES)
             if data is not None:
-                self._put(into, f"standards/{repo}/AGENTS.md", data, written)
+                await self._save(into, f"standards/{repo}/AGENTS.md", data, written)
         kiro = await self._get_or_none("contents", f"repos/{repo}/contents/.kiro?ref={ref}")
         steering = next((e for e in kiro if isinstance(e, dict) and e.get("name") == "steering"
                          and e.get("type") == "dir"), None) if isinstance(kiro, list) else None
@@ -885,7 +889,7 @@ class GitHubReviewSource:
             if data is None:
                 skipped.append({"path": where, "why": f"not readable, or larger than {MAX_STANDARD_BYTES} bytes"})
                 continue
-            self._put(into, f"standards/{repo}/{where}", data, written)
+            await self._save(into, f"standards/{repo}/{where}", data, written)
 
     # -- drafts -----------------------------------------------------------------------
 

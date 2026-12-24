@@ -84,7 +84,7 @@ core/preserve.py:prune  # exempt: removes old preserve-store entries
 core/product_registry.py:ProductRegistry._atomic_write_json  # exempt: product registry JSON
 core/product_registry.py:ProductRegistry._mutate  # exempt: product registry lock
 core/projection_layer.py:ProjectionLayer._cleanup_stale_entries  # exempt: projected skill copies under .claude/skills/
-core/projection_layer.py:ProjectionLayer.project_skills  # exempt: projected skill copies under .claude/skills/
+core/projection_layer.py:ProjectionLayer._project  # exempt: projected skill copies under .claude/skills/
 core/projection_layer.py:project_experts  # exempt: projected expert prompts under .claude/experts/
 core/security_hooks.py:create_active_run_commit_gate._gate  # exempt: via gate_force: force_bypass audit log
 core/security_hooks.py:create_audit_marker_write_gate.audit_marker_write_gate  # exempt: via gate_force: force_bypass audit log

@@ -72,7 +72,8 @@ research or the executor: such an input feeds the digest (``must_handle``) only.
 acceptance is what keeps an input the person never accepted out of a wake.
 
 Optional too: ``configured()`` -> whether its sources are set up on this machine (a
-machine with the adapter but no sign-in reads nothing: ``readable_kinds``).
+machine with the adapter but no sign-in reads nothing: ``readable_kinds``); it may look at
+the disk, never the network.
 
 A thread carries the input's own facts about it (``BotThread.facts``: who, the thread,
 when, the lane, ``needs_reply``), read from the input's records, not from a model. The
@@ -128,7 +129,8 @@ Public: ``INPUT_KINDS``, ``declare_kind``, ``LEGACY_ACCEPTED_INPUTS``, ``accepte
 ``readable_kinds``, ``READS_AS_OWNER``, ``PERSONAL_KINDS``, ``PERSONAL_INPUTS``, ``INPUT_WORDS``, ``WORK``, ``REPLY``, ``REVIEW``,
 ``work_of``, ``ReviewComment``, ``ReviewSources``, ``register_review_source``,
 ``review_sources``, ``report_health``, ``forget_health``, ``unhealthy``, ``health``,
-``health_sources``, ``input_health``, ``source_configured``, ``is_registered``.
+``health_sources``, ``input_health``, ``source_configured``, ``configured_of``,
+``is_configured``, ``is_registered``.
 """
 from __future__ import annotations
 
@@ -361,8 +363,10 @@ def adapters() -> dict[str, InputAdapter]:
 def readable_kinds() -> list[str]:
     """The input kinds this machine reads with its own sign-ins: an adapter is registered
     and, when it says (an optional ``configured()``), it has its sources set up here. What
-    a Hive reports in ``admission-state`` (``bot_inputs``) for a Bot's placement. In
-    memory only: never a store read, never a network call."""
+    a Hive reports in ``admission-state`` (``bot_inputs``) for a Bot's placement.
+    Never a store read, never a network call; a source may look its command up on PATH
+    (some 0.05 ms, so ``admission-state``, which must answer also when no thread can start,
+    asks it directly)."""
     out = []
     for kind in sorted(_ADAPTERS):
         configured = getattr(_ADAPTERS[kind], "configured", None)
@@ -449,7 +453,7 @@ class ReviewSources:
         tried = ok = 0
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             fn = getattr(adapter, "connect", None)
-            if not source_configured(adapter):
+            if not await is_configured(adapter):
                 forget_health(CODE_REVIEW, source)
                 continue
             tried += 1
@@ -483,7 +487,7 @@ class ReviewSources:
         total = 0
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
             fn = getattr(adapter, "outstanding", None)
-            if not callable(fn) or not source_configured(adapter):
+            if not callable(fn) or not await is_configured(adapter):
                 continue
             mine = {k: v for k, v in follow.items() if isinstance(v, dict) and v.get("source") == source}
             extra = {} if stable is None else {"stable_after_s": stable}
@@ -522,7 +526,7 @@ class ReviewSources:
         from core.inbox.sources.base import SourceAuthError
         threads: list[BotThread] = []
         for source, adapter in sorted(_REVIEW_SOURCES.items()):
-            if not source_configured(adapter):
+            if not await is_configured(adapter):
                 forget_health(CODE_REVIEW, source)
                 continue
             try:
@@ -566,7 +570,7 @@ class ReviewSources:
             mine = {k: v for k, v in (follow or {}).items()
                     if isinstance(v, dict) and v.get("source") == source}
             fn = getattr(adapter, "followups", None)
-            if not mine or not callable(fn) or not source_configured(adapter):
+            if not mine or not callable(fn) or not await is_configured(adapter):
                 continue
             try:
                 found, stopped = await fn(bot_id, mine)
@@ -605,7 +609,7 @@ class ReviewSources:
             return []
 
     def configured(self) -> bool:
-        for source, adapter in _REVIEW_SOURCES.items():
+        for source, adapter in list(_REVIEW_SOURCES.items()):     # read in a pool thread
             fn = getattr(adapter, "configured", None)
             try:
                 if not callable(fn) or fn():
@@ -661,9 +665,9 @@ def forget_health(kind: str, source: str) -> None:
 
 
 def source_configured(adapter: Any) -> bool:
-    """Whether *adapter* says it is set up on this machine (an optional ``configured()``,
-    in memory only); one without ``configured()`` counts as set up, one whose
-    ``configured()`` raises as not set up. A source not set up is never read: not
+    """Whether *adapter* says it is set up on this machine (an optional ``configured()``);
+    one without ``configured()`` counts as set up, one whose ``configured()`` raises as not
+    set up. ``configured()`` may look at the disk: an async caller asks ``configured_of``. A source not set up is never read: not
     connected or asked what waits (``core.bots.triggers``, ``ReviewSources.connect`` and
     ``outstanding``) and not asked for its pending threads (``ReviewSources.pending``)."""
     configured = getattr(adapter, "configured", None)
@@ -675,6 +679,21 @@ def source_configured(adapter: Any) -> bool:
         logger.warning("bots inputs: %s cannot say whether it is set up (%s)",
                        type(adapter).__name__, type(exc).__name__)
         return False
+
+
+async def configured_of(adapters: list) -> list[bool]:
+    """``source_configured`` of each of *adapters*, asked off the event loop in one hop: a
+    source may look at the disk to say it (GitHub's searches PATH for its command)."""
+    from core import executors
+    if not adapters:
+        return []
+    return await executors.run_in("io", lambda: [source_configured(a) for a in adapters])
+
+
+async def is_configured(adapter: Any) -> bool:
+    """``configured_of`` for one adapter: ask it right before the adapter is read, not for
+    several ahead of slow reads."""
+    return (await configured_of([adapter]))[0]
 
 
 def health() -> list[dict]:
@@ -718,7 +737,8 @@ def health_sources(kind: str) -> list[str]:
 def input_health(kind: str) -> tuple[str, list[dict]]:
     """``(state, reports)`` of input *kind* on this backend: ``connecting`` while one of its
     sources (``health_sources``) has no report yet since the backend started,
-    ``unhealthy`` with the reports that say it cannot be read, else ``ok``. In memory only."""
+    ``unhealthy`` with the reports that say it cannot be read, else ``ok``. Blocking
+    (``health_sources`` asks each source whether it is set up)."""
     reports = dict(_HEALTH)
     keys = [(kind, src) for src in health_sources(kind)]
     bad = [dict(reports[k]) for k in keys if k in reports and not reports[k]["ok"]]

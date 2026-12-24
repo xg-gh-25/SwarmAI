@@ -32,7 +32,6 @@ Key public symbols:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -44,6 +43,7 @@ from pathlib import Path
 from utils.file_lock import md_lock
 from typing import Any
 
+from core import executors
 from .credential_patterns import redact_credentials
 from .session_hooks import HookContext
 from .summarization import StructuredSummary
@@ -419,8 +419,14 @@ def read_jsonl_sidecar(jsonl_path: Path) -> list[dict[str, Any]]:
     file doesn't exist.
 
     """
+    return read_jsonl_sidecar_whole(jsonl_path)[0]
+
+
+def read_jsonl_sidecar_whole(jsonl_path: Path) -> tuple[list[dict[str, Any]], bool]:
+    """``read_jsonl_sidecar``'s records, and whether the file was read to its end: a caller
+    that keeps the answer must not keep one a failed read cut short."""
     if not jsonl_path.is_file():
-        return []
+        return [], False
 
     records: list[dict[str, Any]] = []
     try:
@@ -435,7 +441,8 @@ def read_jsonl_sidecar(jsonl_path: Path) -> list[dict[str, Any]]:
                     logger.warning("Malformed JSONL line %d in %s: %s", lineno, jsonl_path, exc)
     except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Failed to read JSONL sidecar %s: %s", jsonl_path, exc)
-    return records
+        return records, False
+    return records, True
 
 
 # Free-text StructuredSummary fields that carry text drawn from the conversation and
@@ -515,13 +522,13 @@ async def write_daily_activity(
     jsonl_path = da_dir / f"{day_name}.jsonl"
 
     # Write markdown (primary — must succeed)
-    await asyncio.to_thread(_atomic_read_modify_write, file_path, summary, context)
+    await executors.run_in("daily_activity", _atomic_read_modify_write, file_path, summary, context)
     logger.info("Wrote DailyActivity entry to %s", file_path)
 
     # Write JSONL sidecar (best-effort — failure doesn't block)
     try:
         record = _summary_to_jsonl_record(summary, context)
-        await asyncio.to_thread(_write_jsonl_sidecar, jsonl_path, record)
+        await executors.run_in("daily_activity", _write_jsonl_sidecar, jsonl_path, record)
         logger.debug("Wrote JSONL sidecar to %s", jsonl_path)
     except Exception as exc:
         logger.warning("JSONL sidecar write failed (non-blocking): %s", exc)

@@ -501,6 +501,24 @@ async def apply_todo_actions(actions: list[dict[str, str]], *, session_id: str, 
     return done
 
 
+def _before_summary(workspace: Path, session_id: str, day: date,
+                    open_problems: "list[str] | None") -> "tuple[list[str], dict[str, str] | None]":
+    """What a summary is told from the workspace's files: the open problem titles (*open_problems*
+    when the caller has them) and the session's earlier row. Blocking."""
+    if open_problems is None:
+        open_problems = _open_problem_titles(workspace)
+    return open_problems, earlier_row(workspace, session_id, day)
+
+
+def _day_commits(since: str, files: list[str], session_id: str, covered: list[dict],
+                 until: "datetime | None", workspace: Path) -> list[str]:
+    """``_capture_git_activity`` with the evidence the *covered* messages hold (each one's
+    JSON is parsed for it). Blocking."""
+    return DailyActivityExtractionHook._capture_git_activity(
+        since, files, session_id, _bash_call_windows(covered), until, workspace,
+        commit_subjects(covered))
+
+
 def _merged(previous: "list | None", new: list) -> list:
     """Previous items, then new ones not already there (order kept)."""
     out = list(previous or [])
@@ -530,12 +548,14 @@ async def summarize_session_day(
     or empty — never the user's words.
     """
     end = len(day_messages) if end is None else end
+    problems, earlier = await executors.run_in(
+        "daily_activity", _before_summary, workspace, context.session_id, day, open_problems)
     summary = await pipeline.summarize(
         day_messages[start:end],
         session_id=context.session_id,
         open_todos=open_todos,
-        open_problems=open_problems if open_problems is not None else _open_problem_titles(workspace),
-        earlier=earlier_row(workspace, context.session_id, day),
+        open_problems=problems,
+        earlier=earlier,
         day=day.isoformat(),
         so_far=record_of(previous) if previous else None,
     )
@@ -553,9 +573,8 @@ async def summarize_session_day(
         except ValueError:
             until = None
     summary.git_commits = await executors.run_in(
-        "subprocess", DailyActivityExtractionHook._capture_git_activity, window_start,
-        list(summary.files_modified or []), context.session_id,
-        _bash_call_windows(covered), until, workspace, commit_subjects(covered),
+        "subprocess", _day_commits, window_start, list(summary.files_modified or []),
+        context.session_id, covered, until, workspace,
     )
     if not summary.enriched and not summary.summary_sentence and summary.git_commits:
         summary.summary_sentence = "Commits: " + "; ".join(summary.git_commits)
@@ -658,7 +677,7 @@ class DailyActivityExtractionHook:
         actions are applied before its row is written; the next part is shown the open
         ToDos again.
         """
-        row = current_row(workspace, context.session_id, day)
+        row = await executors.run_in("daily_activity", current_row, workspace, context.session_id, day)
         start = resume_point(row, day_messages)
         if start == len(day_messages):
             logger.debug("DailyActivity of %s unchanged for session %s", day, context.session_id)
@@ -692,7 +711,8 @@ class DailyActivityExtractionHook:
             written = True
             if not summary.enriched:
                 return written      # model unavailable: the next idle starts again
-            previous = current_row(workspace, context.session_id, day)
+            previous = await executors.run_in(
+                "daily_activity", current_row, workspace, context.session_id, day)
             start = end
         return written
 

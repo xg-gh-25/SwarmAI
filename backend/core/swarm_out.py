@@ -482,21 +482,27 @@ async def _hive_statuses() -> dict[str, str]:
         return {r[0]: r[1] for r in await cur.fetchall()}
 
 
-async def _row_and_account(hive_ref: str) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
-    """The Hive's row (by id or name) and its account row, unvalidated."""
-    import aiosqlite
-    async with aiosqlite.connect(_db_path()) as conn:
-        conn.row_factory = aiosqlite.Row
-        await conn.execute("PRAGMA busy_timeout = 3000")
-        cur = await conn.execute(
-            "SELECT * FROM hive_instances WHERE id = ? OR name = ?", (hive_ref, hive_ref))
-        rows = [dict(r) for r in await cur.fetchall()]
+def _read_row_and_account(hive_ref: str) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
+    """``_row_and_account``. Blocking."""
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(_db_path(), timeout=3.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM hive_instances WHERE id = ? OR name = ?", (hive_ref, hive_ref))]
         if len(rows) != 1:
             raise SwarmOutError(f"no single Hive named {hive_ref!r}")
         inst = rows[0]
-        cur = await conn.execute("SELECT * FROM hive_accounts WHERE id = ?", (inst["account_ref"],))
-        acct = await cur.fetchone()
+        acct = conn.execute("SELECT * FROM hive_accounts WHERE id = ?", (inst["account_ref"],)).fetchone()
     return inst, (dict(acct) if acct is not None else None)
+
+
+async def _row_and_account(hive_ref: str) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
+    """The Hive's row (by id or name) and its account row, unvalidated. One read on a pool
+    thread that is there already: aiosqlite starts a thread per connection, and the event loop
+    waits in ``Thread.start()`` until it first runs (seconds while other threads are busy)."""
+    from core import executors
+    return await executors.run_in("hive_rows", _read_row_and_account, hive_ref)
 
 
 # A Hive by id or name, and the same after starting a stopped one: the EC2 carrier's

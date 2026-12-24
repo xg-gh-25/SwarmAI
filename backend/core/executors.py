@@ -61,6 +61,11 @@ another, and MUST never touch the default pool the event loop schedules on):
   elastic_session — core/carriers/agentcore's session resolution, off 'aws_account'
   elastic_probe — a runtime's readiness for placement and a location's probe, and the
                 Elastic Workers panel's live state (GetAgentRuntime, the session quota)
+  skills      — the skill tiers' scan, the copy into .claude/skills and the internal
+                toolkit's check: one thread, so none of them overlaps another
+  daily_activity — the DailyActivity hook's file scans and its writes under a day's lock
+  short_reads — the lifecycle loop's one-file and one-query reads
+  hive_rows   — one Hive's row and account, the SSH machines' rows (short sqlite reads)
   hive_session / hive_lifecycle — hive/provisioner's session resolution, and an EC2
                 Hive's start and stop (EC2 waiters, CloudFront, SSM health checks)
 """
@@ -156,6 +161,25 @@ _POOL_SPECS: dict[str, int] = {
                       # waits only for a cleanup of its own Brain, which may queue behind
                       # another Brain's copy (measured: 9 ms for a 4.7 MB Brain) but never
                       # behind any other class of work.
+    "skills": 1,      # core/skill_manager's tier scan, core/projection_layer's copy into
+                      # .claude/skills, the skill registry's manifest and the toolkit check of
+                      # core/internal_toolkit_refresh. ONE thread is the lock: jobs run whole, in
+                      # the order the event loop asked for them, so two projections never write
+                      # one tree together and a later one never loses to an earlier skill list,
+                      # also after a caller was cancelled. A process start waits here, so not on
+                      # 'spawn': a projection copies whole skills, and that pool takes no slow
+                      # writer.
+    "daily_activity": 1,  # hooks/daily_activity_hook and core/daily_activity_writer: the day
+                      # rows, the open problems (every day's files at the first read) and the
+                      # writes under a day file's lock, which another process may hold. The hook
+                      # runs one session at a time; nothing else waits here.
+    "short_reads": 2,  # core/lifecycle_manager: one file or one query each (a session's input
+                      # ids, the open tabs, the MCP config). A turn waits on the input ids when
+                      # it evicts an idle session, and so does a session delete: never put a
+                      # scan, or anything that waits for a lock, here.
+    "hive_rows": 2,   # core/swarm_out._row_and_account and core/carriers/ssh._rows: one short
+                      # sqlite read each. aiosqlite starts a thread per connection, and the
+                      # event loop waits in Thread.start() until that thread first runs.
     "aws_account": 2,  # core/aws_account: credential resolution for every child process's
                       # `swarmai` profile (ada up to a minute, STS). One lock serializes it,
                       # so it must not hold 'spawn' workers a cold session's preflight needs.

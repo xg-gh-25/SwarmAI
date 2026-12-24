@@ -281,42 +281,46 @@ class InitializationManager:
         except Exception as e:
             logger.warning("Failed to clean stale git index.lock: %s", e)
 
-        # Step 0: Build the DDD skill registry manifest (before scan, so the
-        # ddd tier reads a fresh manifest). Fail-soft: a registry error must not
-        # block skill discovery. Wires the workspace root onto the singleton so
-        # its ddd tier (and projection's source validation) can resolve
-        # Projects/*/skills/. (run_597f4ed1, Run 2 REGISTRY+MOUNT)
-        try:
-            from core.skill_manager import skill_manager as _sm0
-            from core import ddd_skill_registry
-            _ws = Path(workspace_path)
-            _sm0.workspace_root = _ws
-            ddd_skill_registry.build_manifest(_ws)
-            logger.info("DDD skill registry manifest built during refresh")
-        except Exception as e:
-            logger.error("DDD registry build failed during refresh (non-fatal): %s", e)
+        # Steps 0-2 are one refresh of the projected skills: a process start waits for all
+        # of it, and none installed meanwhile interleaves (projection_layer.refresh_lock)
+        from core.projection_layer import refresh_lock
+        async with refresh_lock():
+            # Step 0: Build the DDD skill registry manifest (before scan, so the
+            # ddd tier reads a fresh manifest). Fail-soft: a registry error must not
+            # block skill discovery. Wires the workspace root onto the singleton so
+            # its ddd tier (and projection's source validation) can resolve
+            # Projects/*/skills/. (run_597f4ed1, Run 2 REGISTRY+MOUNT)
+            try:
+                from core.skill_manager import skill_manager as _sm0
+                from core import ddd_skill_registry
+                _ws = Path(workspace_path)
+                _sm0.workspace_root = _ws
+                await executors.run_in("skills", ddd_skill_registry.build_manifest, _ws)
+                logger.info("DDD skill registry manifest built during refresh")
+            except Exception as e:
+                logger.error("DDD registry build failed during refresh (non-fatal): %s", e)
 
-        # Step 1: Re-scan skills (MUST run before projection)
-        _sm = None
-        try:
-            from core.skill_manager import skill_manager as _sm
-            # project_skills below reads the cache, which scan_all() alone leaves as it was
-            _sm.invalidate_cache()
-            await _sm.get_cache()
-            logger.info("SkillManager scan completed during refresh")
-        except Exception as e:
-            logger.error("Skill scan failed during refresh (non-fatal): %s", e)
-
-        # Step 2: Re-project skills (uses the cache rebuilt in step 1)
-        try:
-            if _sm is None:
+            # Step 1: Re-scan skills (MUST run before projection)
+            _sm = None
+            try:
                 from core.skill_manager import skill_manager as _sm
-            from core.projection_layer import ProjectionLayer
-            _projection = ProjectionLayer(_sm)
-            await _projection.project_skills(Path(workspace_path), allow_all=True)
-            logger.info("Skill symlinks projected during refresh")
-        except Exception as e:
-            logger.error("Skill projection failed during refresh (non-fatal): %s", e)
+                # project_skills below reads the cache, which scan_all() alone leaves as it was
+                _sm.invalidate_cache()
+                await _sm.get_cache()
+                logger.info("SkillManager scan completed during refresh")
+            except Exception as e:
+                logger.error("Skill scan failed during refresh (non-fatal): %s", e)
+
+            # Step 2: Re-project skills (uses the cache rebuilt in step 1)
+            try:
+                if _sm is None:
+                    from core.skill_manager import skill_manager as _sm
+                from core.projection_layer import ProjectionLayer
+                _projection = ProjectionLayer(_sm)
+                await _projection.project_skills(Path(workspace_path), allow_all=True)
+                logger.info("Skill symlinks projected during refresh")
+            except Exception as e:
+                logger.error("Skill projection failed during refresh (non-fatal): %s", e)
 
         # Step 3: Refresh built-in context files
         # Note: templates_dir uses __file__-relative path here, which is safe
@@ -342,7 +346,7 @@ class InitializationManager:
         # Actual installation is deferred to user consent or explicit request.
         try:
             from core.cli_tool_provisioner import check_all_tools
-            status = check_all_tools()
+            status = await executors.run_in("io", check_all_tools)
             if status["missing"]:
                 missing_ids = [t["id"] for t in status["missing"]]
                 logger.warning(

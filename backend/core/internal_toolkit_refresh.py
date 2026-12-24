@@ -35,6 +35,8 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from core import executors
+
 logger = logging.getLogger(__name__)
 
 #: the digest of the toolkit last applied, in the app data dir
@@ -61,6 +63,16 @@ def toolkit_digest() -> Optional[str]:
     manifest = tk.toolkit_dir() / tk.MANIFEST
     h.update(manifest.read_bytes() if manifest.is_file() else b"-")
     return h.hexdigest()
+
+
+def _unapplied() -> Optional[str]:
+    """The installed toolkit's digest when it is not the one applied last; None when there is
+    nothing to do (a Hive, no toolkit, already applied). Blocking."""
+    from core.app_role import is_worker
+    if is_worker():
+        return None
+    digest = toolkit_digest()
+    return None if digest is None or digest == _applied() else digest
 
 
 def _applied() -> Optional[str]:
@@ -103,24 +115,25 @@ def _provision_internal_brains(workspace: Path) -> list[str]:
 async def ensure_current(workspace: Path) -> bool:
     """Bring the internal Brains' copies and the workspace projection in step with the
     installed toolkit when it changed since the last refresh. True when a refresh ran. Never
-    raises: a failure is logged and the session starts as it would have."""
+    raises: a failure is logged and the session starts as it would have.
+
+    It waits for a skill refresh in progress (at boot, after a Brain install), so the process
+    about to start does not read ``.claude/skills/`` while that one copies. A refresh that
+    begins after this check is not waited for."""
     global _lock
     try:
-        from core.app_role import is_worker
-        if is_worker():
-            return False
-        digest = await asyncio.to_thread(toolkit_digest)
-        if digest is None:
-            return False
         if _lock is None:
             _lock = asyncio.Lock()
         async with _lock:                     # one refresh at a time; a spawn that waited sees it done
-            if digest == _applied():
+            from core.projection_layer import refresh_lock, refresh_workspace_skills
+            async with refresh_lock():
+                digest = await executors.run_in("skills", _unapplied)
+            if digest is None:
                 return False
-            lines = await asyncio.to_thread(_provision_internal_brains, Path(workspace))
-            from core.projection_layer import refresh_workspace_skills
+            # not on 'skills': it may wait for a Brain's run lock another process holds
+            lines = await executors.run_in("io", _provision_internal_brains, Path(workspace))
             await refresh_workspace_skills(Path(workspace), why="internal toolkit update")
-            await asyncio.to_thread(_record, digest)
+            await executors.run_in("skills", _record, digest)
         for line in lines:
             logger.info("internal toolkit refresh: %s", line)
         return True

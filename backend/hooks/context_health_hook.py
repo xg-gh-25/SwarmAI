@@ -572,8 +572,10 @@ class ContextHealthHook:
         swallowed. (run_669e29f6)
         """
         try:
-            from core import ddd_skill_registry
-            ddd_skill_registry.build_manifest(root)
+            from core import ddd_skill_registry, executors
+            # on the 'skills' thread, as every writer of it: a list of Projects/ read before
+            # a Brain was installed must not replace the manifest written after
+            executors.get_pool("skills").submit(ddd_skill_registry.build_manifest, root).result()
         except Exception as exc:  # noqa: BLE001 — must never break context-health
             logger.debug("context_health: DDD skill registry refresh skipped: %s", exc)
 

@@ -26,6 +26,8 @@ from typing import Literal
 
 import yaml
 
+from core import executors
+
 logger = logging.getLogger(__name__)
 
 
@@ -393,12 +395,14 @@ class SkillManager:
         self.workspace_root = workspace_root
 
         # Cache state — populated by scan_all(), invalidated by invalidate_cache().
-        # The lock serialises cache rebuilds so concurrent invalidations
-        # don't race.  Readers see either the old or new dict (atomic
-        # reference swap), never a partial state.
+        # The lock makes concurrent readers share one rebuild.  Readers see either
+        # the old or new dict (atomic reference swap), never a partial state.
+        # ``_generation`` counts invalidations: the scan runs on a thread, so one
+        # that was asked for before an invalidation must not count as after it.
         self._cache: dict[str, SkillInfo] = {}
         self._cache_lock: asyncio.Lock = asyncio.Lock()
         self._cache_valid: bool = False
+        self._generation: int = 0
 
     @property
     def toolkit_skills_path(self) -> Path:
@@ -437,7 +441,12 @@ class SkillManager:
     # ------------------------------------------------------------------
 
     async def scan_all(self) -> dict[str, SkillInfo]:
-        """Scan all tiers, apply precedence, return unified dict.
+        """``_scan_tiers`` on the 'skills' pool (one thread: scans never overlap each
+        other or a projection), never on the event loop."""
+        return await executors.run_in("skills", self._scan_tiers)
+
+    def _scan_tiers(self) -> dict[str, SkillInfo]:
+        """Scan all tiers, apply precedence, return unified dict. Blocking.
 
         Scans built-in, external-app, ddd (DDD skill registry), the internal toolkit's
         skills, user, and plugin in that order (on the person's private SSH machine Hive
@@ -906,62 +915,38 @@ class SkillManager:
     async def get_cache(self) -> dict[str, SkillInfo]:
         """Return cached skills, rebuilding if invalidated.
 
-        If the cache is valid, returns immediately.  Otherwise acquires
-        ``_cache_lock`` (with a 5-second timeout) and rebuilds.  A
-        double-check after acquiring the lock avoids redundant rescans
-        when multiple coroutines race.
-
-        On lock timeout:
-        - If a stale cache exists, return it with a warning.
-        - If this is the first scan (empty cache), block until complete.
+        If the cache is valid, returns immediately.  Otherwise waits for the
+        rebuild, its own or the one in progress, however long the scan takes:
+        a caller that invalidated the cache (a Brain installed or deleted)
+        projects what this returns, so it must never be the old skill set.
         """
-        if self._cache_valid:
-            return self._cache
-
-        # First scan with empty cache — must block until complete
-        is_first_scan = not self._cache
-
-        try:
-            await asyncio.wait_for(
-                self._rebuild_cache(), timeout=5.0
-            )
-        except asyncio.TimeoutError:
-            if is_first_scan:
-                # No fallback — block until the rebuild finishes
-                logger.warning(
-                    "Cache lock timeout on first scan — "
-                    "blocking until rebuild completes"
-                )
-                await self._rebuild_cache()
-            else:
-                logger.warning(
-                    "Cache lock timeout — returning stale cache"
-                )
-
+        if not self._cache_valid:
+            await self._rebuild_cache()
         return self._cache
 
     async def _rebuild_cache(self) -> None:
-        """Acquire the lock and rebuild the cache if still invalid.
+        """Acquire the lock and rebuild the cache while it is invalid.
 
-        Double-checks ``_cache_valid`` after acquiring the lock so that
-        only one coroutine performs the actual rescan.
+        ``_cache_valid`` is read after acquiring the lock, so coroutines that
+        waited for another one's rescan use it.  A scan during which the cache
+        was invalidated again may have read the tiers before that change: it is
+        scanned again.
         """
         async with self._cache_lock:
-            # Double-check: another coroutine may have rebuilt while
-            # we were waiting for the lock.
-            if self._cache_valid:
-                return
-
-            new_cache = await self.scan_all()
-            # Atomic swap — readers see old or new, never partial
-            self._cache = new_cache
-            self._cache_valid = True
+            while not self._cache_valid:
+                generation = self._generation
+                new_cache = await self.scan_all()
+                # Atomic swap — readers see old or new, never partial
+                self._cache = new_cache
+                self._cache_valid = generation == self._generation
 
     def invalidate_cache(self) -> None:
         """Mark cache as stale.  Next ``get_cache()`` triggers rescan.
 
-        This is synchronous — it only flips the flag.
+        This is synchronous — it flips the flag and marks a scan in progress
+        as too old to be the answer.
         """
+        self._generation += 1
         self._cache_valid = False
 
 # Global singleton — importable as ``from core.skill_manager import skill_manager``

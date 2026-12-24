@@ -169,21 +169,27 @@ def _now() -> float:
     return time.time()
 
 
-async def _rows() -> list[dict[str, Any]]:
-    """Every SSH machine's row with its account's role fields, by name."""
-    import aiosqlite
+def _read_rows() -> list[dict[str, Any]]:
+    """``_rows``. Blocking."""
+    import sqlite3
+    from contextlib import closing
+
     from core import swarm_out
-    async with aiosqlite.connect(swarm_out._db_path()) as conn:
-        conn.row_factory = aiosqlite.Row
-        await conn.execute("PRAGMA busy_timeout = 3000")
-        cur = await conn.execute("PRAGMA table_info(hive_instances)")
-        if "carrier" not in {r[1] for r in await cur.fetchall()}:
+    with closing(sqlite3.connect(swarm_out._db_path(), timeout=3.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        if "carrier" not in {r[1] for r in conn.execute("PRAGMA table_info(hive_instances)")}:
             return []
-        cur = await conn.execute(
+        return [dict(r) for r in conn.execute(
             "SELECT i.*, a.auth_method AS _auth_method, a.account_id AS _account_id "
             "FROM hive_instances i LEFT JOIN hive_accounts a ON a.id = i.account_ref "
-            "WHERE i.carrier = ? ORDER BY i.name", (SSH,))
-        return [dict(r) for r in await cur.fetchall()]
+            "WHERE i.carrier = ? ORDER BY i.name", (SSH,))]
+
+
+async def _rows() -> list[dict[str, Any]]:
+    """Every SSH machine's row with its account's role fields, by name (one read on a pool
+    thread, as ``swarm_out._row_and_account``)."""
+    from core import executors
+    return await executors.run_in("hive_rows", _read_rows)
 
 
 def parse_admission(d: Any) -> Optional[dict[str, Any]]:
