@@ -295,13 +295,13 @@ def test_the_run_report_reads_the_same_standard(tmp_path, monkeypatch):
 
 def test_every_uncovered_commit_reaches_the_extractor_whole(tmp_path, quiet):
     """R2.4: volume falls because extraction asks for less, never because something
-    cuts: every commit no door covers is read in full, up to the most one extraction
-    reads (a larger one: test_ddd_refresh_oversized_and_failures)."""
+    cuts: every commit no door covers is read in full, up to the most one commit may
+    hold (a larger one: test_ddd_refresh_oversized_and_failures)."""
     calls, _attempts = quiet
     repo = _repo(tmp_path / "r")
     shas = [_head(_commit(repo, f"f{n}.py", str(n), f"the person's change {n}"))
             for n in range(3)]
-    rows = [{"sha": sha, "repository": str(repo), "record": f"{sha} " + "x" * 20_000}
+    rows = [{"sha": sha, "repository": str(repo), "record": f"{sha} " + "x" * (s4_code.COMMIT_CHARS - 100)}
             for sha in shas]
     s4_code.extract_commits(rows, run_landed_commits=set())
     sent = "".join(call[0][2] for call in calls)

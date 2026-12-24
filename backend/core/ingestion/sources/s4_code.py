@@ -14,8 +14,8 @@ cites own work; a teammate's commit stays of unknown origin. It writes no events
 history already records what landed, and the events of that work come from the session
 review (S7) and the run report (S3) that hold its context.
 
-A commit's record is at most ``BATCH_CHARS`` (``_bounded``): a commit that carries built or
-vendored files is megabytes, and no model call can read it. What is shown is whole: the
+A commit's record is at most ``COMMIT_CHARS`` (``_bounded``): a commit that carries built, test
+or vendored files is megabytes, and reading it is reading a code base. What is shown is whole: the
 message, then whole file diffs, smallest first; what is left out is named with its size.
 """
 from __future__ import annotations
@@ -31,11 +31,16 @@ from . import commit_coverage, common
 from .extract_llm import EXTRACTOR_VERSION
 
 _ALLOWED = ("cognition",)
-# characters of commit records per extractor call, and the most one commit's record holds.
+# characters of commit records per extractor call.
 # Inside a 1M-token window whatever the text: a token is at least one byte, and the JSON
 # the batch is sent as writes a character in at most 6 bytes (a control character as
 # \u0000; a quote or newline takes 2, CJK text 3, an emoji 4), so at most 900,000 tokens
 BATCH_CHARS = 150_000
+# characters one commit's record holds at most. What is worth keeping of someone else's commit
+# is what changed and why: its message, and enough of its diff to check it. Without a limit of
+# its own a week's commits of one install were 200M characters, nine tenths of them built
+# bundles and test data
+COMMIT_CHARS = 20_000
 
 # where one file's diff starts in ``git show``: a commit's (--git), a merge's (--cc,
 # --combined). The message is indented and a diff's own lines carry a prefix, so neither
@@ -77,11 +82,11 @@ def _by_folder(files: list[tuple[str, int]], depth: int) -> str:
 
 
 def _fit(head: str, diffs: list[str]) -> str | None:
-    """*head*, then as many whole *diffs* as fit in BATCH_CHARS, smallest first (in the
+    """*head*, then as many whole *diffs* as fit in COMMIT_CHARS, smallest first (in the
     commit's order), then the name and size of every one left out; None when *head* leaves
     no room for that. Too many files to name each: they are named by folder, in at most
     half the room, so that diffs are still shown."""
-    room = BATCH_CHARS - len(head)
+    room = COMMIT_CHARS - len(head)
     if sum(map(len, diffs)) <= room:
         return head + "".join(diffs)
     if not diffs:
@@ -115,12 +120,12 @@ def _fit(head: str, diffs: list[str]) -> str | None:
 
 
 def _bounded(record: str) -> str:
-    """*record* (one commit as ``git show`` prints it) in at most BATCH_CHARS characters,
+    """*record* (one commit as ``git show`` prints it) in at most COMMIT_CHARS characters,
     unchanged when it already is. Nothing is cut in the middle: the commit's header, its
     message and each file's diff are shown whole or named with their size. The header and
     the message come first; the message is left out only when it leaves no room even to
     name the files."""
-    if len(record) <= BATCH_CHARS:
+    if len(record) <= COMMIT_CHARS:
         return record
     starts = [m.start() for m in _FILE_DIFF.finditer(record)]
     ends = starts[1:] + [len(record)]
@@ -133,14 +138,14 @@ def _bounded(record: str) -> str:
         fitted = _fit(shown, diffs)
         if fitted is not None:
             return fitted
-    raise ValueError(f"BATCH_CHARS={BATCH_CHARS} has no room to name a commit's parts")
+    raise ValueError(f"COMMIT_CHARS={COMMIT_CHARS} has no room to name a commit's parts")
 
 
 def _bounded_row(row: dict[str, Any]) -> dict[str, Any]:
     """*row* with its record bounded (``_bounded``)."""
     field = "record" if row.get("record") else "content"
     text = str(row.get(field) or "")
-    return row if len(text) <= BATCH_CHARS else {**row, field: _bounded(text)}
+    return row if len(text) <= COMMIT_CHARS else {**row, field: _bounded(text)}
 
 
 def landed_commit_shas(workspace: Any) -> set[str]:
@@ -249,7 +254,7 @@ def extract_commits(commits: Iterable[dict[str, Any]], *,
 def _batches(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """*rows* in consecutive batches of at most BATCH_CHARS of records, each read by one
     extractor call: with every commit in one call, a reply cut at its token limit loses
-    every unit of the call. No record is larger than a batch (``_bounded``)."""
+    every unit of the call. No record is larger than COMMIT_CHARS (``_bounded``)."""
     batches: list[list[dict[str, Any]]] = []
     size = 0
     for row in rows:

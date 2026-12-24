@@ -80,6 +80,7 @@ def test_s4_reads_large_batches_in_several_calls(monkeypatch):
     calls = []
     monkeypatch.setattr(s4_code.api_v2, "register_root", lambda *a: "root")
     monkeypatch.setattr(s4_code.common, "extract_and_enqueue", lambda *a, **k: calls.append(a[1]) or [a[1]])
+    monkeypatch.setattr(s4_code, "COMMIT_CHARS", s4_code.BATCH_CHARS)      # the batching alone
     big = "x" * (s4_code.BATCH_CHARS // 2 + 1)
     rows = [{"sha": f"s{i}", "repository": "/r", "record": big} for i in range(3)]
     out = s4_code.extract_commits(rows, run_landed_commits=set())

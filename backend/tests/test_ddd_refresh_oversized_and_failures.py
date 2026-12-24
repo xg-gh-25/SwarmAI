@@ -19,7 +19,7 @@ import pytest
 from core.ingestion.sources import extract_llm, s4_code
 from jobs.handlers import ddd_refresh
 
-BOUND = s4_code.BATCH_CHARS
+BOUND = s4_code.COMMIT_CHARS
 
 
 def _git(repo, *args, stdin=None):
@@ -89,7 +89,7 @@ def test_a_record_within_the_bound_is_unchanged(tmp_path):
 
 def test_the_smallest_diffs_are_kept_and_every_other_file_is_named(tmp_path):
     repo = _repo(tmp_path / "r")
-    sizes = {f"f{n}.src": n * 10_000 for n in range(1, 9)}      # 360,000 characters in all
+    sizes = {f"f{n}.src": n * (BOUND * 7 // 100) for n in range(1, 9)}      # 2.5 times the bound in all
     _commit(repo, {name: "y" * size + "\n" for name, size in sizes.items()})
     record = _record(repo)
     bounded = s4_code._bounded(record)
@@ -152,7 +152,7 @@ def test_too_many_files_to_name_each_are_named_by_folder():
     assert bounded.startswith(head) and own in bounded          # a small source diff survives
     shown = len(_diffs(bounded))
     counted = [int(n.replace(",", "")) for n in re.findall(r"^- .+: ([\d,]+) files, ", bounded, re.MULTILINE)]
-    assert shown > 100 and shown + sum(counted) == 9_001        # each file is shown or counted
+    assert shown > 10 and shown + sum(counted) == 9_001        # each file is shown or counted
 
 
 @pytest.mark.parametrize("line, path", [
