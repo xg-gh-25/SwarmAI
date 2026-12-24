@@ -591,7 +591,9 @@ numbered text options ("reply with a number"). Only this question.
      is `auto`, SHIP (the daemon) pushes the landing, and you answer for it until CI is
      green on the pushed commit: do not `git push` that branch yourself (run
      `"$SWARM_BACKEND_BIN" ship now` when it must go out at once), and take a red with
-     `swarm_out ship status|fixed|rerun|reverted`. Where SHIP delivers the repository as a
+     `swarm_out ship status|fixed|rerun|reverted`. SHIP watches that CI: a red wakes
+     you once this session is idle, so report the landing and end the turn; never poll
+     CI or schedule a check of it. Where SHIP delivers the repository as a
      code review, it delivers landings that must merge together as one review when the
      code host profile takes several repositories; do not publish a review of the landed
      commits yourself. If you did, record it at once with `"$SWARM_BACKEND_BIN" ship

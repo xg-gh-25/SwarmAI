@@ -18,6 +18,10 @@ Usage::
   and ``ship status`` shows it: ``pass.queued`` above 0 or a ``pass.running_since``
   while it waits or runs, then ``last_ended`` / ``last_explicit`` / ``last_error`` and
   the outcome in ``last_pass``. Do not run it again meanwhile: it is still coming.
+  Either way it then says on stderr who watches CI on the push (``AFTER_NOW``): SHIP
+  does, and a red wakes the landing's owner session once that session is idle
+  (core/swarm_out_wake, a red line), so the session reports and ends its turn instead
+  of polling CI or scheduling checks of it.
 - ``hold``: the owner is not sure: its landing and everything above it wait, and the
   person gets one Needs You item with the question. ``release`` undoes it.
 - A fix of a red line is recorded with ``swarm_out ship fixed --red <sha> --landing <id>``
@@ -132,6 +136,14 @@ def _call(method: str, path: str, body: Optional[dict], query: Optional[dict],
     return 0
 
 
+#: what ``now`` says after its answer: who watches CI on the push. A session that polls CI
+#: itself (a sleep loop, a scheduled check) holds the person's tab and is never idle, which
+#: is when the red wake reaches it.
+AFTER_NOW = ("ship: SHIP watches CI on what it pushes. A red wakes each live owner of the "
+             "landings it covers once that session is idle (a job no runner picked up is not a "
+             "red). Do not poll CI or schedule a check of it: report and end the turn.\n")
+
+
 def main(argv: "list[str]") -> int:
     ap = _parser()
     try:
@@ -159,4 +171,7 @@ def main(argv: "list[str]") -> int:
         body["commits"] = list(args.commits)
     if args.cmd == "hold":
         body["why"] = args.why
-    return _call("POST", f"/api/ship/{args.cmd}", body, None, TIMEOUT_S)
+    rc = _call("POST", f"/api/ship/{args.cmd}", body, None, TIMEOUT_S)
+    if args.cmd == "now" and rc in (0, 2):
+        sys.stderr.write(AFTER_NOW)
+    return rc

@@ -1004,6 +1004,20 @@ def test_scan_python_is_the_backends_own(monkeypatch):
 
 # ── the CLI ─────────────────────────────────────────────────────────────────
 
+def test_ship_now_says_ship_watches_ci_so_the_session_stops(monkeypatch, capsys):
+    """After `ship now` (pushed, or still running in the daemon) the session is told who
+    watches CI, so it ends its turn and the red wake can reach it; nothing else says it."""
+    from core import ship_cli
+    for rc in (0, 2, 1):
+        monkeypatch.setattr(ship_cli, "_call", lambda m, p, b, q, t, rc=rc: rc)
+        assert ship_cli.main(["now", "--repo", "/tmp"]) == rc
+        err = capsys.readouterr().err
+        assert (ship_cli.AFTER_NOW in err) is (rc != 1)
+    monkeypatch.setattr(ship_cli, "_call", lambda m, p, b, q, t: 0)
+    assert ship_cli.main(["release", "--landing", "l_1", "--repo", "/tmp"]) == 0
+    assert ship_cli.AFTER_NOW not in capsys.readouterr().err
+
+
 def test_cli_maps_each_command_to_its_route(repo, monkeypatch):
     from core import ship_cli
     calls = []
