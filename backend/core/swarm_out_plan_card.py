@@ -232,6 +232,11 @@ def cards(command: str, output: str, since: Optional[float], session_id: Optiona
         did = "sent" if items is not None else "unsure"
         # a plan this session neither answers for nor sent anything of draws nothing:
         # the call's text alone never puts another session's plan in this chat
+        if not rows and doc is None and not_sent and got is not None and got.get("plan_kept") is False:
+            # the call's own new plan, removed because nothing of it went out
+            # (scripts/swarm_out ``_forget``): each item it could not send, from its own answer
+            return [swarm_out_card.failure(n["detail"] or "not dispatched", titles.get(n["wp"]) or n["wp"], None, None,
+                                           maybe_sent=n["maybeSent"]) for n in not_sent]
         if not rows and (doc is None or swarm_out_plans.owner(doc) != session_id):
             return []
         if not rows and not not_sent and did != "unsure":

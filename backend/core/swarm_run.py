@@ -272,6 +272,34 @@ def set_owner(dispatch_id: str, session: str, previous: Optional[str], by: str, 
         _OWNERS["stamp"] = ("written",)         # the next read takes the file as written
 
 
+def forget_owner(key: str) -> None:
+    """Drop the owner entry of *key* (a session plan that is removed: core/swarm_out_plans
+    ``forget_unsent``); nothing to do when it has none. Written like ``set_owner``; a
+    write that fails raises OSError and leaves the file as it was (no stray temp file)."""
+    import json
+    import os
+    import secrets
+    p = _owners_path()
+    with _OWNERS_LOCK:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except ValueError:
+            return                              # a file that does not read holds no adoption
+        if not isinstance(d, dict) or key not in d:
+            return
+        d.pop(key)
+        tmp = p.parent / f".{p.name}.{secrets.token_hex(6)}.tmp"
+        try:
+            tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+            os.replace(tmp, p)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+        _OWNERS["stamp"] = ("written",)
+
+
 def check_child_dispatch(parent_run: str, wp: str, session: Optional[str],
                          rows: "Iterable[dict] | Callable[[], Iterable[dict]]", *,
                          again: bool = False) -> Lead:

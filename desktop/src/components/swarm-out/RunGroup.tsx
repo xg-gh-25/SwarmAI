@@ -106,7 +106,9 @@ export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' 
         return sec != null ? t('swarmOut.group.used', { min: minutesText(Math.max(0, Math.round(sec / 60))) }) : null;
       })(), ago(x.pkg?.done_at ?? r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
     : x.mark === 'off'
-      ? [r ? stageLabel(stageOf(r), r.why) : t('swarmOut.plan.state.closed'), ago(r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
+      ? [x.pkg?.dropped_why ? `${stageLabel('closed', 'discarded')}: ${x.pkg.dropped_why}`
+          : r ? stageLabel(stageOf(r), r.why) : t('swarmOut.plan.state.closed'),
+        ago(r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
       : t('swarmOut.group.sentNoRow');
   const mark = x.mark === 'ok' ? { c: TONE_VAR.ok, s: '✓' } : x.mark === 'off' ? { c: TONE_VAR.error, s: '–' } : { c: TONE_VAR.busy, s: '●' };
   const open = r ? () => onOpen(r) : undefined;

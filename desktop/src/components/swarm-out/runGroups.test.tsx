@@ -325,3 +325,17 @@ describe('the card, the walk and the sections', () => {
     await waitFor(() => expect(screen.getByTestId('so-group').dataset.folded).toBe('true'));
   });
 });
+
+describe('a dropped package', () => {
+  it('its line says it was discarded, with the reason the plan carries', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [
+      pkg('W1', { state: 'closed', stage: 'closed', dispatch_id: 'x1', dropped: true, dropped_why: 'the person said stop' }),
+      pkg('W2', { dispatch_id: 'x2' })])]);
+    board([run('x1', 'closed', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', why: 'discarded' }),
+      run('x2', 'running', { plan: 'pl_00000001', wp: 'W2', title: 'W2 · docs' })]);
+    const g = (await screen.findAllByTestId('so-group'))[0];
+    const line = await within(g).findByTestId('so-group-line');
+    expect(line.dataset.wp).toBe('W1');
+    await waitFor(() => expect(line.textContent).toContain(`${i18n.t('swarmOut.review.closed.discarded')}: the person said stop`));
+  });
+});

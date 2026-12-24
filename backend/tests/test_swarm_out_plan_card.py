@@ -391,3 +391,18 @@ def test_v10_a_loose_dispatch_after_a_plans_one_is_carded_from_its_own_answer():
     assert b is not None and (b["title"], b["brain"], b["hive"]) == ("loose", "Lib", "h2") and "changed" in b["error"]
     # alone, a loose dispatch's card reads its first answer as before
     assert swarm_out_card.card(loose, refused, time.time(), None, SID)["title"] == "loose"
+
+
+def test_a_new_plan_not_kept_draws_each_item_it_could_not_send():
+    # dispatch-many --new whose every send was refused removes its plan (scripts/swarm_out
+    # `_forget`): the card is each item's failure, from the call's own answer
+    stderr = (f"plan {PID} written; sending its 2 package(s) in one batch "
+              f"(cut off before the result: `plan show --plan {PID}`, never dispatch-many again)\n")
+    answer = json.dumps({"ok": False, "plan": None, "plan_kept": False,
+                         "detail": "plan not kept: nothing went out; fix the items and run the same command again",
+                         "results": [{"index": 0, "wp": "W1", "title": "one", "ok": False, "detail": "placement refused it"},
+                                     {"index": 1, "wp": "W2", "title": "two", "ok": False, "detail": "placement refused it"}]},
+                        indent=2)
+    got = plan_card.cards(f"{CLI} dispatch-many --file /tmp/m.json --title t --new", stderr + answer, time.time(), SID)
+    assert [b["type"] for b in got] == ["swarm_out_dispatch", "swarm_out_dispatch"]
+    assert sp.load(PID) is None

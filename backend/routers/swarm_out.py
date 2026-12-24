@@ -905,6 +905,25 @@ async def plan_finish(plan_id: str, body: PlanFinishBody, request: Request) -> d
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/plans/{plan_id}/forget")
+async def plan_forget(plan_id: str, body: PlanFinishBody, request: Request) -> dict[str, Any]:
+    """Remove a session plan nothing went out of (core/swarm_out_plans.forget_unsent): what
+    ``dispatch-many --new`` and ``dispatch --new`` call when every send of the plan they
+    just wrote was refused. Refused (400) for another session's plan, one written more
+    than once, or one a package of which went out or may have."""
+    _require_desktop()
+    import asyncio
+    from core import swarm_out_plans
+    if not swarm_out_plans.valid_id(plan_id):
+        raise HTTPException(status_code=400, detail="not a plan id (pl_ and 8 hex digits)")
+    session = _session_of(request, body.session)
+    try:
+        await asyncio.to_thread(swarm_out_plans.forget_unsent, session, plan_id)
+    except swarm_out_plans.PlanRefused as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "plan": plan_id, "removed": True}
+
+
 @router.get("/sessions/{session_id}/open-runs")
 async def session_open_runs(session_id: str) -> dict[str, Any]:
     """The Hive runs *session_id* answers for that have not settled

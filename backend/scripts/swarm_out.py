@@ -385,7 +385,10 @@ def _dispatch_many(args) -> int:
     names it (``--plan``) or says this is another piece of work (``--new``). A package is
     retried with ``plan dispatch --again``. Prints ``{"ok", "plan", "results": [{index,
     wp, title, ok, dispatch_id | detail}]}`` in the file's order, then the plan's text
-    DAG. Exit 1 when any item did not go out."""
+    DAG. Exit 1 when any item did not go out. A new plan (not ``--plan``) none of whose
+    packages went out (every send refused, none that may have gone) is removed again
+    (``_forget``): the answer says ``plan_kept: false`` and the same command, run again
+    once the items are fixed, writes the one plan."""
     from core import dispatch_plan
     session = _session()
     if session is None:
@@ -472,6 +475,14 @@ def _dispatch_many(args) -> int:
                         "waits_for": ups,
                         "next": (f"`plan dispatch --plan {pid} {c['wp']}` once {', '.join(ups)} "
                                  + ("is" if len(ups) == 1 else "are") + " done")})
+    if view is None and not _any_sent(results) and _forget(session, pid):
+        # this call's own new plan, and not one package went out: kept, it would only be a
+        # dead copy of the plan the same command writes once the items are fixed
+        results = [{k: v for k, v in r.items() if k != "next"} for r in results]
+        todo = _await_todo(args.todo)
+        print(json.dumps({"ok": False, "plan": None, "plan_kept": False, "detail": _NOT_KEPT, "results": results,
+                          **({"todo": todo} if todo else {})}, ensure_ascii=False, indent=2))
+        return 1
     ok = all(r.get("ok") is True for r in results)
     todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
     print(json.dumps({"ok": ok, "plan": pid, "results": results, **({"todo": todo} if todo else {})},
@@ -489,7 +500,8 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
     one), then the package sent in one ``/dispatch/batch`` with the revision ``spec``
     showed (``--revision``: a definition changed since is refused, as for a loose
     dispatch). Prints ``{"ok", "plan", "dispatched": [{wp, ok, dispatch_id | detail, ...}]}``
-    (``plan dispatch``'s shape, which the plan card reads) then the plan's text DAG."""
+    (``plan dispatch``'s shape, which the plan card reads) then the plan's text DAG. With
+    ``--new``, a send that was refused removes the plan it wrote (``plan_kept: false``)."""
     from core import dispatch_plan
     kept = _kept(view) if view is not None else []
     pkg = {"wp": f"W{_last_w([c['wp'] for c in kept]) + 1}", "title": args.title, "brain": body["brain"],
@@ -516,6 +528,12 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
     [got] = dispatch_plan.send_specced(_json, [pkg], specced, session=session, link={"plan": pid},
                                        timeout=DISPATCH_TIMEOUT_S)
     got.pop("frozen", None)
+    if view is None and not _any_sent([got]) and _forget(session, pid):
+        todo = _await_todo(getattr(args, "todo", None))
+        print(json.dumps({"ok": False, "plan": None, "plan_kept": False, "detail": f"{_NOT_KEPT} ({got.get('detail')})",
+                          "dispatched": [{**got, "index": 0}], **({"todo": todo} if todo else {})},
+                         ensure_ascii=False, indent=2))
+        return 1
     todo = _await_todo(getattr(args, "todo", None), plan=pid if _went_out([got]) else "")
     # plan dispatch's shape: the chat draws the plan card from it (core/swarm_out_plan_card)
     print(json.dumps({"ok": got.get("ok") is True, "plan": pid, "dispatched": [{**got, "index": 0}],
@@ -551,6 +569,29 @@ def _json(method: str, path: str, body: dict | None = None, timeout: float = 120
         return {"ok": False, "status": None,
                 "detail": f"the SwarmAI daemon did not answer ({type(getattr(e, 'reason', e)).__name__})",
                 **({"maybe_sent": True} if path in _SENDS else {})}
+
+
+#: what a command that wrote a new plan and sent nothing of it says
+_NOT_KEPT = "plan not kept: nothing went out; fix the items and run the same command again"
+
+
+def _any_sent(results: list) -> bool:
+    """A package went out or may have (a dispatch id, or no answer came: ``maybe_sent``); a
+    package left waiting in the plan unsent is not one."""
+    return any(isinstance(r, dict) and (r.get("dispatch_id") or r.get("maybe_sent")
+                                        or (r.get("ok") is True and r.get("sent") is not False))
+               for r in results)
+
+
+def _forget(session: str, pid: str) -> bool:
+    """Remove the plan *pid* this command just wrote and sent nothing of
+    (core/swarm_out_plans.forget_unsent, which refuses one anything went out of); False
+    when the daemon kept it (the answer then names the plan as usual)."""
+    got = _json("POST", f"/plans/{urllib.parse.quote(pid)}/forget", {"session": session})
+    if got.get("ok") is not True:
+        print(f"plan {pid} kept: {got.get('detail')}", file=sys.stderr, flush=True)
+        return False
+    return True
 
 
 def _went_out(results: list) -> bool:
@@ -662,13 +703,16 @@ def _plan_dispatch(args, session: str) -> int:
     out with too); a package whose spec is refused says why and the others go out. A
     package whose upstream is not done goes out too, and its result says so."""
     from core import dispatch_plan
-    listed = _json("GET", f"/plans?session={urllib.parse.quote(session)}")
+    # a named plan by its id: also one done long ago (every package accepted or dropped),
+    # which this session's listing no longer shows, so `--again` on a dropped package works
+    listed = _json("GET", f"/plans?plan={urllib.parse.quote(str(args.plan))}" if args.plan
+                   else f"/plans?session={urllib.parse.quote(session)}")
     if listed.get("ok") is False:
         print(json.dumps(listed, ensure_ascii=False))
         return 1
     plans = [p for p in listed.get("plans") or [] if isinstance(p, dict)]
     if args.plan:
-        plans = [p for p in plans if p.get("plan") == args.plan]
+        plans = [p for p in plans if p.get("plan") == args.plan and p.get("owner") == session]
     else:
         # a finished plan takes no dispatch any more (core/swarm_out_plans.finish)
         plans = [p for p in plans if not p.get("done") and not p.get("finished_at")]

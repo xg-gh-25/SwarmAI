@@ -23,10 +23,14 @@ snapshot every time it is read.
   carries the package's work as the plan has it (its frozen fields), and the counters
   (core/dispatch_plan.reserve) let it through. Dependencies are not checked: an unready
   package is sent, and the view marks it.
+- ``forget_unsent``: a plan that nothing went out of, removed by the command that just
+  wrote it (``dispatch-many --new`` / ``dispatch --new`` whose every send was refused).
 - ``finish``: the plan's one explicit end. Its owner says no package will be added or
   dispatched again (every package went out); from then on a rewrite and every dispatch of
-  it, ``--again`` included, are refused. A plan whose packages are all accepted is only
-  ``done`` (a later wave can still be added to it); ``outcome`` reads a plan as finished
+  it, ``--again`` included, are refused. A plan whose packages are all accepted, or
+  dropped (core/dispatch_plan.derive: discarded on purpose, or behind packages that were),
+  is only ``done`` (a later wave can still be added to it, and ``--again`` on a dropped
+  package opens it again); ``outcome`` reads a plan as finished
   work: ``accepted`` once it is finished and every package's latest dispatch is
   accepted, ``closed`` once it is finished and one of them can no longer be (closed, or
   never sent), else ``open``. A ToDo dispatched to a plan waits for that
@@ -212,7 +216,9 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
                        for wp, c in new.items()}
         else:
             plan_id = "pl_" + secrets.token_hex(4)
-            while _path(plan_id).exists():
+            # an id whose sent mark is still on disk is taken too: a new plan never reads
+            # another plan's mark
+            while _path(plan_id).exists() or _sent_path(plan_id).exists():
                 plan_id = "pl_" + secrets.token_hex(4)
             doc = {"plan": plan_id, "session": session, "person": person or "", "created_at": now}
             task_at = {c["wp"]: now for c in packages}
@@ -296,6 +302,55 @@ def dispatch_ended(plan_id: str, wp: str, *, sent_nothing: bool, again: bool = F
         logger.warning("swarm_out_plans: %s %s stays marked sent (the mark could not be written)", plan_id, wp)
 
 
+def forget_unsent(session: Optional[str], plan_id: str, *, log: Callable[[], list[dict]] = _log) -> None:
+    """Remove the plan *plan_id* that nothing went out of: its file, its sent mark and its
+    owner entry. What ``dispatch-many --new`` and ``dispatch --new`` call when the plan they
+    just wrote sent nothing (each send refused), so a plan kept only as a dead copy of the
+    one written when the command is run again never stays. Refused (PlanRefused) unless
+    *session* answers for it, it was written exactly once (``rev`` 1: no later wave, no
+    finish), no row of the dispatch log names it, no sent mark holds a package (one that
+    may have gone out) and none is being dispatched now; all checked under the lock a
+    dispatch's check marks its package under."""
+    from core import swarm_run
+    if not valid_id(plan_id):
+        raise PlanRefused("not a plan id (pl_ and 8 hex digits)")
+    with _LOCK:
+        doc = load(plan_id)
+        if doc is None:
+            raise PlanRefused(f"there is no plan {plan_id}")
+        if owner(doc) != session:
+            raise PlanRefused(f"{plan_id} is another session's plan: only the session that answers for it "
+                              "removes it")
+        if _rev(doc) != 1 or doc.get("finished_at"):
+            raise PlanRefused(f"{plan_id} was written more than once: it is kept")
+        if dispatch_plan.in_flight(plan_id) or _sent(plan_id, log()):
+            raise PlanRefused(f"a package of {plan_id} went out, or may have: it is kept")
+        # each step leaves a whole plan until the last: its sent mark removed (it holds no
+        # package, checked above, so a plan kept without it is the same plan), the plan
+        # file moved out of the plans' listing (a hidden name no glob reads), its owner
+        # entry dropped (the file moved back when that fails: plan and entry stay
+        # together), then the moved file removed (a failure there leaves a hidden file
+        # nothing reads)
+        gone = _path(plan_id).with_name(f".{plan_id}.{secrets.token_hex(6)}.gone")
+        try:
+            _sent_path(plan_id).unlink(missing_ok=True)
+            os.replace(_path(plan_id), gone)
+        except OSError as exc:
+            raise PlanRefused(f"the plan could not be removed ({type(exc).__name__}): it is kept") from None
+        try:
+            swarm_run.forget_owner(plan_id)
+        except OSError as exc:
+            try:
+                os.replace(gone, _path(plan_id))
+            except OSError:
+                logger.error("swarm_out_plans: %s could not be put back after its owner entry stayed", plan_id)
+            raise PlanRefused(f"the plan could not be removed ({type(exc).__name__}): it is kept") from None
+        try:
+            gone.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("swarm_out_plans: %s of a removed plan stays on disk", gone.name)
+
+
 # ── its end ──────────────────────────────────────────────────────────────────
 
 def finish(session: Optional[str], plan_id: str, *, log: Callable[[], list[dict]] = _log) -> dict[str, Any]:
@@ -363,7 +418,8 @@ def outcome(plan_id: str) -> Optional[str]:
 
 def _times(dispatch_id: str) -> dict[str, Any]:
     """From the run's settle record: the stage it says (accepted / closed / none), when it
-    was accepted and when it was closed."""
+    was accepted and when it was closed, and whether an explicit discard closed it
+    (``discarded``, with ``discard_why``: ``_discard_of``)."""
     from core import swarm_out_settle
     try:
         rec = swarm_out_settle.load(dispatch_id)
@@ -378,13 +434,39 @@ def _times(dispatch_id: str) -> dict[str, Any]:
                               settled.get("at") if state == "accepted" else None)
                   if isinstance(t, str) and t)
     closed = rec.get("abandoned_at") or (settled.get("at") if state == "closed" else None)
-    return {"stage": state, "done_at": done[0] if done else None, "closed_at": closed}
+    out = {"stage": state, "done_at": done[0] if done else None, "closed_at": closed}
+    discard = _discard_of(rec) if state == "closed" else None
+    if discard is not None:
+        out.update(discarded=True, discard_why=discard)
+    return out
+
+
+def _discard_of(rec: dict[str, Any]) -> Optional[str]:
+    """The why of an explicit discard of the run (one line), None when it was not
+    discarded: closed by expiry, its Hive gone or a revert is not one. Discarded: the
+    discard's own mark (``abandoned_at``, written only by core/swarm_out_settle.discard,
+    which only the discard route calls, for the agent or the person; or its settled
+    outcome ``abandoned``), or a discard command in the run's decision record. The why:
+    the last discard command's (core/swarm_out_record, the agent's ``--why`` or the
+    person's; kept best-effort after the discard), else the discard's note."""
+    cmds = rec.get("commands") if isinstance(rec.get("commands"), list) else []
+    last = None
+    for c in cmds:
+        if isinstance(c, dict) and "discard" in (c.get("command"), c.get("decision")):
+            last = c
+    settled = rec.get("settled") if isinstance(rec.get("settled"), dict) else {}
+    if last is None and not rec.get("abandoned_at") and settled.get("outcome") != "abandoned":
+        return None
+    why = dispatch_plan._line((last or {}).get("why")) or dispatch_plan._line(rec.get("discard_note"))
+    return why or ("discarded by the person" if (last or {}).get("by") == "person" else "discarded")
 
 
 def facts_of(rows: Iterable[dict], snapshot_rows: dict[str, dict], *, records: bool = True) -> dict[str, dict]:
-    """dispatch id -> ``{stage, done_at, closed_at}`` for *rows*: the stage the runs
-    snapshot shows, else the settle record's; the times from the settle record (none with
-    ``records`` False: the stage alone)."""
+    """dispatch id -> ``{stage, done_at, closed_at[, discarded, discard_why]}`` for *rows*:
+    the stage the runs snapshot shows, else the settle record's; the times and the discard
+    from the settle record (none with ``records`` False: the stage alone, and a discard
+    only from the snapshot row: ``closed`` with why ``discarded``, core/swarm_out_settle
+    derive, its reason then unknown)."""
     out = {}
     for r in rows:
         did = str(r.get("dispatch_id") or "")
@@ -394,6 +476,8 @@ def facts_of(rows: Iterable[dict], snapshot_rows: dict[str, dict], *, records: b
         t = _times(did) if records else {}
         out[did] = {"stage": snap.get("stage") or t.get("stage"), "done_at": t.get("done_at"),
                     "closed_at": t.get("closed_at")}
+        if t.get("discarded") or (snap.get("stage") == dispatch_plan.CLOSED and snap.get("why") == "discarded"):
+            out[did].update(discarded=True, discard_why=t.get("discard_why"))
     return out
 
 
@@ -496,8 +580,8 @@ def owned_by(session: str) -> list[dict[str, Any]]:
 
 def session_views(session: str, *, now: Any = None) -> list[dict[str, Any]]:
     """What ``GET /plans?session=`` answers: every open plan the session answers for, and
-    those done within DONE_SHOWN_DAYS (the latest written first). Reads files; call it off
-    the event loop."""
+    those done within DONE_SHOWN_DAYS (the latest written first; ``_shown``: a plan nothing
+    ever went out of counts as done). Reads files; call it off the event loop."""
     from core import swarm_out
     docs = owned_by(session)
     if not docs:
@@ -525,13 +609,27 @@ def plan_view(plan_id: str, *, now: Any = None) -> Optional[dict[str, Any]]:
     return view(doc, swarm_out._read_log(), swarm_out.snapshot(), now=now)
 
 
+def _ended_at(item: dict[str, Any]) -> float:
+    """When a package ended: accepted, or its latest dispatch closed when it is dropped (0:
+    no such time)."""
+    t = dispatch_plan._epoch(item.get("done_at"))
+    if t is None and item.get("dropped") and item.get("attempts"):
+        t = dispatch_plan._epoch(item["attempts"][-1].get("ended"))
+    return t or 0
+
+
 def _shown(v: dict[str, Any], doc: dict[str, Any], t_now: float) -> bool:
-    """Open, or done within DONE_SHOWN_DAYS: done when its last package was accepted; a
-    record without that time: when the plan was last written (never 0: the plan would
-    vanish the moment it is done)."""
-    last = max([dispatch_plan._epoch(i.get("done_at")) or 0 for i in v["packages"]]
-               + [dispatch_plan._epoch(doc.get("updated_at")) or t_now])
-    return not (v["done"] and t_now - last > DONE_SHOWN_DAYS * 86400)
+    """Open, or done within DONE_SHOWN_DAYS: done when its last package was accepted or
+    its dropped dispatch closed; a record without that time: when the plan was last
+    written (never 0: the plan would vanish the moment it is done). A plan none of whose
+    packages was ever dispatched (no row of the log names it) counts as done too: it
+    leaves once it was last written more than DONE_SHOWN_DAYS ago (its file stays)."""
+    written = dispatch_plan._epoch(doc.get("updated_at")) or t_now
+    old = DONE_SHOWN_DAYS * 86400
+    if not any(i.get("dispatches") for i in v["packages"]) and not dispatch_plan.in_flight(str(doc.get("plan"))):
+        return t_now - written <= old
+    last = max([_ended_at(i) for i in v["packages"]] + [written])
+    return not (v["done"] and t_now - last > old)
 
 
 # ── every plan of this person (the Swarm Out panel) ──────────────────────────
@@ -753,11 +851,13 @@ def digest_line(row: dict[str, Any], data: dict[str, Any], now: Any = None) -> O
 # ── who answers for a plan ───────────────────────────────────────────────────
 
 def is_open(doc: dict[str, Any], log: Optional[list[dict]] = None) -> bool:
-    """Not every package's latest dispatch is accepted (from the settle records; the runs
-    snapshot when it has them)."""
+    """The plan still has work its owner answers for: it is not done (a package neither
+    accepted nor dropped: core/dispatch_plan.derive), or it is not finished and a package
+    is dropped (``plan dispatch --again`` may still send that one). From the settle
+    records; the runs snapshot when it has them."""
     from core import swarm_out
     v = view(doc, swarm_out._read_log() if log is None else log, swarm_out.snapshot())
-    return not v["done"]
+    return not v["done"] or (not doc.get("finished_at") and any(i.get("dropped") for i in v["packages"]))
 
 
 def hand_over(from_session: str, to_session: str, person: str, log: Optional[list[dict]] = None) -> list[str]:

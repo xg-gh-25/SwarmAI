@@ -160,6 +160,12 @@ export interface DispatchPlanPackage {
   early?: string[];
   /** the packages it waits for that closed after it was sent */
   closed_later?: string[];
+  /** ended on purpose (backend core/dispatch_plan.derive): its latest dispatch was
+   *  discarded, or it waits behind packages that were; its state stays ``closed`` /
+   *  ``upstream_closed``. A plan whose packages are all accepted or dropped is done. */
+  dropped?: boolean;
+  /** why: the discard's reason, or "upstream W2 dropped" */
+  dropped_why?: string | null;
   /** from its latest send to its acceptance or close, or to now; null: not sent */
   seconds: number | null;
   task?: string;

@@ -355,7 +355,7 @@ def cli(monkeypatch):
     monkeypatch.setenv("SWARM_APP_SESSION_ID", SID)
     calls: list = []
     answers: dict = {}
-    view = {"plan": "pl_0123abcd", "done": False, "text": "plan pl_0123abcd", "rev": 1,
+    view = {"plan": "pl_0123abcd", "owner": SID, "done": False, "text": "plan pl_0123abcd", "rev": 1,
             "packages": [{**_pkg("W1"), "state": "ready"}]}
 
     def fake(method, path, body=None, timeout=120, api="swarm-out"):

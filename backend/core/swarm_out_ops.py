@@ -108,6 +108,9 @@ _STATIC: "tuple[Op, ...]" = (
     # its owner's explicit end (``swarm_out plan finish``): no package is added or
     # dispatched again, so a ToDo that waits for the plan may close once all are accepted
     _op("plan.finish", "POST", f"{_SO}/plans/{{plan_id}}/finish", (OWNER,), "change"),
+    # a plan nothing went out of, removed by the command that just wrote it
+    # (``dispatch-many --new`` / ``dispatch --new`` whose every send was refused)
+    _op("plan.forget", "POST", f"{_SO}/plans/{{plan_id}}/forget", (OWNER,), "change"),
     # ── the Swarm Out session the backend sends to (core/swarm_hub) ──
     # the session it started while the tab had none, and the tab's adoption of it
     _op("hub.view", "GET", f"{_SO}/hub", _P, "read"),

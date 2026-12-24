@@ -227,8 +227,9 @@ def test_i4_hive_and_needs_private_reach_dispatch_and_needs_private_is_frozen(da
                            _item("plain")], "--title", "Where", capsys=capsys)
     assert rc == 0, out
     pid = out["plan"]
-    assert [(s["hive_ref"], s["needs_private"]) for s in d["sent"]] == [("hive-x", "it reads the build farm"),
-                                                                        (None, "")]
+    # the batch's items go out at once, so in no fixed order: each is matched by its wp
+    assert {s["wp"]: (s["hive_ref"], s["needs_private"]) for s in d["sent"]} == {
+        "W1": ("hive-x", "it reads the build farm"), "W2": (None, "")}
     doc = sp.load(pid)
     raw = {"title": "Where", "packages": [dict(c) for c in doc["packages"]]}
     raw["packages"][0]["needs_private"] = "something else"
@@ -267,7 +268,9 @@ def test_i7_each_package_lists_its_attempts_by_id(daemon, capsys, tmp_path):
 
 # ── I10: every plan of this person ──────────────────────────────────────────
 
-def _doc(pid, session, person, updated="2026-11-30T08:00:00Z"):
+def _doc(pid, session, person, updated=None):
+    # written now (a plan nothing went out of is listed for DONE_SHOWN_DAYS after its last write)
+    updated = updated or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return {"plan": pid, "session": session, "person": person, "title": f"plan {pid}", "created_at": updated,
             "updated_at": updated, "task_at": {},
             "packages": [{"wp": "W1", "title": "one", "brain": "Lib", "task": "t", "acceptance": "a",

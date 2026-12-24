@@ -19,8 +19,10 @@ Everything here is deterministic and reads no file:
 - ``frozen_changes(old, new, keys)``: what a rewrite changes of a package that went out.
 - ``derive(packages, rows, facts, now)``: what the plan looks like now, computed and never
   stored: each package's layer, its state (ready / waits for X / upstream closed, or sent
-  with its Swarm Out stage, done, closed), the marks "sent before its upstream" and
-  "upstream closed later", the ready packages and the longest chain with durations.
+  with its Swarm Out stage, done, closed), whether it is dropped (discarded on purpose, or
+  behind packages that were), the marks "sent before its upstream" and "upstream closed
+  later", the ready packages, whether the plan is done (every package accepted or
+  dropped) and the longest chain with durations.
 - ``render_text(view)``: the layered text DAG ``plan show`` prints for the agent, and a
   channel reply carries (core/swarm_out_plan_card).
 - ``reserve(...)`` / ``release(...)``: the dispatch counters every plan shares (at most
@@ -241,15 +243,25 @@ def derive(packages: list[dict[str, Any]], rows: Iterable[dict[str, Any]],
     """What the plan looks like now, from three inputs only: its *packages* (validated),
     the dispatch *rows* that carry its packages (``wp``, ``dispatch_id``, ``sent_at``; in
     the dispatch log's order, oldest first) and *facts* about those dispatches
-    (dispatch id -> ``{stage, done_at, closed_at}``: the Swarm Out stage and when it was
-    accepted or closed). *now*: an ISO time or epoch seconds (default: the clock).
+    (dispatch id -> ``{stage, done_at, closed_at, discarded, discard_why}``: the Swarm Out
+    stage, when it was accepted or closed, and whether an explicit discard closed it, with
+    that command's why). *now*: an ISO time or epoch seconds (default: the clock).
 
     A package is done when its latest dispatch is ``accepted``. A package not sent is
     ``ready`` (every package it waits for is done), ``upstream_closed`` (one of them has a
-    latest dispatch that is ``closed``: discarded, its Hive gone, expired, reverted), else
-    ``waiting`` (``waits_for``: the ones not done). A sent one is ``done``, ``closed`` or
-    ``sent`` with its stage, and two marks: ``early`` (the upstream packages none of whose
-    dispatches had been accepted when it was sent) and ``closed_later`` (those that closed after it was sent). The
+    latest dispatch that is ``closed``: discarded, its Hive gone, expired, reverted, or is
+    a package not sent that is dropped), else ``waiting`` (``waits_for``: the ones not
+    done). A sent one is ``done``, ``closed`` or ``sent`` with its stage, and two marks:
+    ``early`` (the upstream packages none of whose dispatches had been accepted when it
+    was sent) and ``closed_later`` (those that closed after it was sent).
+
+    Every package carries ``dropped`` and ``dropped_why``: a ``closed`` one whose latest
+    dispatch was closed by an explicit discard (its facts say ``discarded``, with
+    ``discard_why``) is dropped, and so is an ``upstream_closed`` one each of whose closed
+    upstream packages is dropped (``dropped_why``: "upstream W2 dropped"). A package
+    closed any other way is not: it still needs its agent's decision. The plan is
+    ``done`` when every package is either accepted or dropped (so nothing is live and
+    nothing can still go out). The
     longest chain is the one with the most packages along ``after`` (a tie: the longer
     time, then the plan's order); a sent package's time runs from its latest send to its
     acceptance or close, or to now."""
@@ -321,8 +333,24 @@ def derive(packages: list[dict[str, Any]], rows: Iterable[dict[str, Any]],
                         stage=st, dispatch_id=r.get("dispatch_id"), sent_at=r.get("sent_at"),
                         early=early, closed_later=later,
                         seconds=max(0, int(stop - sent_at)) if stop is not None and sent_at is not None else None)
+        item.update(dropped=False, dropped_why=None)
+        if item["state"] == "closed" and fact(wp).get("discarded"):
+            item.update(dropped=True, dropped_why=_line(fact(wp).get("discard_why")) or "discarded")
         out.append(item)
     items = {i["wp"]: i for i in out}
+    # a package not sent behind dropped ones (in layer order: its upstream is judged first)
+    for c in sorted(packages, key=lambda c: layer[c["wp"]]):
+        i = items[c["wp"]]
+        if i["sent"]:
+            continue
+        ups = list(c.get("after") or [])
+        gone = [u for u in ups if u in items and not items[u]["sent"] and items[u]["dropped"]]
+        if gone:
+            i.update(state="upstream_closed",
+                     closed_upstream=[u for u in ups if u in set(i["closed_upstream"]) | set(gone)])
+        shut = i.get("closed_upstream") or []
+        if i["state"] == "upstream_closed" and shut and all(items[u]["dropped"] for u in shut):
+            i.update(dropped=True, dropped_why=f"upstream {', '.join(shut)} dropped")
     # the longest chain: most packages, then the longest time, then the plan's order
     best: dict[str, tuple[int, int, list[str]]] = {}
     for c in sorted(packages, key=lambda c: layer[c["wp"]]):
@@ -340,8 +368,17 @@ def derive(packages: list[dict[str, Any]], rows: Iterable[dict[str, Any]],
     return {"packages": out,
             "layers": [by_layer[k] for k in sorted(by_layer)],
             "ready": [i["wp"] for i in out if i["state"] == "ready"],
-            "done": all(i["state"] == "done" for i in out),
+            "done": all(i["state"] == "done" or i["dropped"] for i in out),
             "longest": {"chain": chain, "seconds": tip[1]}}
+
+
+#: how much of a discard's why a package carries (one line)
+MAX_DROPPED_WHY_CHARS = 200
+
+
+def _line(text: Any) -> str:
+    """*text* as one line of at most MAX_DROPPED_WHY_CHARS ("" for none)."""
+    return " ".join(str(text or "").split())[:MAX_DROPPED_WHY_CHARS]
 
 
 # ── the text DAG ─────────────────────────────────────────────────────────────
@@ -367,7 +404,9 @@ _STAGE_WORD = {"running": "running", "needs_answer": "waiting for an answer", "a
 def label(item: dict[str, Any]) -> str:
     """One package as the text DAG shows it."""
     wp, st = item["wp"], item["state"]
-    if st == "done":
+    if item.get("dropped"):
+        word = "dropped: " + str(item.get("dropped_why") or "discarded")
+    elif st == "done":
         word = "✓"
     elif st == "closed":
         word = "✗ closed"
@@ -418,6 +457,8 @@ def summary_line(view: dict[str, Any]) -> str:
     what waits (``plan <title>: W6 ready; W8 waits for W6``)."""
     bits = []
     for i in view.get("packages") or []:
+        if i.get("dropped"):
+            continue
         if i["state"] == "ready":
             bits.append(f"{i['wp']} ready")
         elif i["state"] == "waiting":
@@ -430,6 +471,9 @@ def summary_line(view: dict[str, Any]) -> str:
     n = len(view.get("packages") or [])
     if not bits:
         if view.get("done"):
+            dropped = sum(1 for i in view.get("packages") or [] if i.get("dropped"))
+            if dropped:
+                return f"plan {title}: all {n} packages ended ({dropped} dropped)"
             return f"plan {title}: all {n} packages done"
         return f"plan {title}: every package sent, none waiting to go"
     return f"plan {title}: " + "; ".join(bits)

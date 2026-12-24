@@ -390,10 +390,20 @@ numbered text options ("reply with a number"). Only this question.
    ...` add the new tasks as new packages of that plan (its title stays, `W` numbering
    continues after its last package unless an item names its own `wp`), and `plan write
    --plan <pl_id>` rewrites it with the new packages in the file next to the ones it has.
-   A plan that was done is open again until its new packages are done. `--new` starts a
+   A plan that was done is open again until its new packages are done. A package whose run
+   you discard on purpose (`discard --why`, or the person discards it) counts as ended: it
+   shows as dropped with that why, and so does a package not sent that waits only for
+   dropped ones. Once every package is accepted or dropped the plan shows as done and
+   leaves the listings after a few days, with no rewrite. A package closed any other way
+   (expired, Hive gone) still needs your decision. A ToDo whose work the plan carries
+   still closes only on `plan finish`, which needs every package sent: take a dropped
+   package that never went out out of the plan first (`plan write --plan <pl_id>`), then
+   finish it. When a new plan sends nothing (every send refused), it is not kept: fix the
+   items and run the same command again.
+   `--new` starts a
    new plan, only for a different piece of work. `plan finish --plan <pl_id>` ends a plan
    once its piece of work is complete: no package is added to it or sent again (not even
-   `--again`), and a ToDo whose work it carries closes once every package is accepted. While this session answers for a plan
+   `--again`), and a ToDo whose work it carries closes once every package is accepted or has ended otherwise (a dropped one included). While this session answers for a plan
    (open, or done in the last days), `plan write`, `dispatch-many` and `dispatch` without
    `--plan` or `--new` are refused before anything is sent, and the refusal lists those
    plans (id, title, open or done): pick the one this wave belongs to, or `--new`. You can
