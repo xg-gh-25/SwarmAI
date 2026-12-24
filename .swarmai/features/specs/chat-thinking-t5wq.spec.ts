@@ -10,6 +10,10 @@ test('a thought, its answer, and the turn after', { tag: '@start:chat' }, async 
   await input.press('Enter');
   await expect(shown('turn-answer').last()).toContainText('Here is the answer after thinking.', { timeout: 60_000 });
   await expect(shown('streaming-bee')).toHaveCount(0, { timeout: 30_000 });
+  // the group folds by itself shortly after the turn ended: open it as a person does
+  const group = shown('thinking-toggle').last();
+  await expect(group).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
+  await group.click();
   const thought = shown('thought').last();
   await expect(thought).toBeVisible();
   const toggle = thought.getByTestId('thought-toggle');
@@ -18,6 +22,7 @@ test('a thought, its answer, and the turn after', { tag: '@start:chat' }, async 
   await input.fill('and then [fm:hello]');
   await input.press('Enter');
   await expect(shown('turn-answer').last()).toContainText('Hello from the scripted model.', { timeout: 60_000 });
+  await expect(shown('streaming-bee')).toHaveCount(0, { timeout: 30_000 });   // closing a working tab asks first
   const same = tabs.filter({ hasText: 'think first [fm:think]' });   // an earlier walk's tab may share the title
   const n = await same.count();
   await same.last().getByRole('button', { name: /^Close / }).click();
