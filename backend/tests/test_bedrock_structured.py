@@ -252,7 +252,10 @@ def test_a_model_that_accepts_temperature_gets_it(client) -> None:
 
 @pytest.mark.parametrize("model, forced", [
     ("claude-opus-5-5", False), ("us.anthropic.claude-opus-5-5", False),
-    ("claude-opus-5", True), ("claude-opus-4-8", True), ("claude-sonnet-4-6", True), (None, True),
+    ("claude-opus-5-6", False), ("claude-sonnet-5-5", False), ("claude-sonnet-5-6", False),
+    ("us.anthropic.claude-sonnet-5-6", False), ("claude-opus-6", False),
+    ("claude-opus-5", True), ("claude-sonnet-5", True), ("claude-opus-4-8", True),
+    ("claude-sonnet-4-6", True), ("claude-haiku-4-5", True), (None, True),
 ])
 def test_forced_tool_choice_follows_the_measured_table(model, forced) -> None:
     from model_registry import supports_forced_tool_choice

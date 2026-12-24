@@ -166,6 +166,14 @@ class TestFlagshipOrdering:
             "claude-opus-5 must NOT be first (it is intentionally not the default)"
         )
 
+    @pytest.mark.parametrize("short_name", ["claude-opus-5-6", "claude-sonnet-5-6"])
+    def test_the_5_6_models_resolve_and_carry_their_cli_floor(self, short_name):
+        """Both 5.6 models are selectable with no Bedrock discovery first, and a
+        headless job checks the CLI floor (2.1.354) that added them."""
+        assert reg.resolve_bedrock_id(short_name) == f"us.anthropic.{short_name}"
+        assert reg.min_cli_version_for(short_name) == (2, 1, 354)
+        assert reg.MODEL_NAMES[0] != short_name
+
     def test_opus_5_5_resolves_bedrock_id(self):
         """The 5-5 Bedrock id must resolve (it is the live inference-profile)."""
         assert reg.resolve_bedrock_id("claude-opus-5-5") == "us.anthropic.claude-opus-5-5"
@@ -329,8 +337,13 @@ class TestTemperatureDerivation:
         ("claude-opus-4-7", False),
         ("claude-opus-4-8", False),
         ("claude-opus-5", False),
+        ("claude-opus-5-6", False),
         ("claude-opus-6", False),
         ("claude-sonnet-4-6", True),
+        ("claude-sonnet-5", False),
+        ("claude-sonnet-5-5", False),
+        ("claude-sonnet-5-6", False),
+        ("us.anthropic.claude-sonnet-5-6", False),
         ("claude-haiku-3", True),
         ("gpt-4", True),
         (None, True),
@@ -365,8 +378,13 @@ class TestDisabledThinkingDerivation:
         ("claude-opus-4-8", True),
         ("claude-opus-5", False),
         ("claude-opus-5-5", False),
+        ("claude-opus-5-6", False),
         ("claude-opus-6", False),
         ("claude-sonnet-4-6", True),
+        ("claude-sonnet-5", True),
+        ("claude-sonnet-5-5", False),
+        ("claude-sonnet-5-6", False),
+        ("us.anthropic.claude-sonnet-5-6", False),
         ("claude-haiku-3", True),
         ("gpt-4", True),
         (None, True),

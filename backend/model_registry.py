@@ -70,6 +70,13 @@ import re
 #   cognition, and did not converge on adversarial loops, so it was rolled back.
 #   Do NOT re-sort this registry by version number; that would silently
 #   re-promote it via settings.py's available_models[0] auto-reset.
+# - claude-opus-5-6 and claude-sonnet-5-6 (released 2026-12-21) are selectable but
+#   NOT the flagship. Two preconditions every user would have to meet first: a
+#   Claude Code CLI >= 2.1.354 (MIN_CLI_VERSION below; an older CLI rejects them),
+#   and, on Bedrock, the account's data retention mode at ``aws_review`` (Opus 5.6
+#   requires it; under the default mode Bedrock answers "data retention mode
+#   'default' is not available for this model"). A default that fails on a fresh
+#   install is no default, so promoting one stays a human decision once both hold.
 #
 # What the promotion was NOT based on: an OS-Eval A/B. No current evaluator can
 # discriminate production models — ``eval_runner.eval_llm_judge`` asks a pinned
@@ -86,8 +93,10 @@ import re
 MODEL_REGISTRY: dict[str, str] = {
     "claude-opus-5-5": "us.anthropic.claude-opus-5-5",
     "claude-opus-4-8": "us.anthropic.claude-opus-4-8",
+    "claude-opus-5-6": "us.anthropic.claude-opus-5-6",
     "claude-opus-5": "us.anthropic.claude-opus-5",
     "claude-opus-4-6": "us.anthropic.claude-opus-4-6-v1",
+    "claude-sonnet-5-6": "us.anthropic.claude-sonnet-5-6",
     "claude-sonnet-4-6": "us.anthropic.claude-sonnet-4-6",
 }
 
@@ -338,27 +347,66 @@ def model_version(model: str | None) -> tuple[str, int, int] | None:
 def _opus_version(base: str) -> tuple[int, int] | None:
     """Parse an OPUS short name into a comparable ``(major, minor)`` tuple.
 
-    Thin wrapper over :func:`_model_version` kept for the temperature rule,
-    which is opus-specific.
+    Thin wrapper over :func:`_model_version` for the opus family.
     """
     return _model_version(base, "claude-opus-")
 
 
-# Opus 4.7 and later reject ``temperature != 1`` when adaptive thinking is on.
-_MIN_OPUS_REJECTING_TEMPERATURE: tuple[int, int] = (4, 7)
+# Request rules, each a per-family version floor: a model of that family at or past
+# the floor rejects the request with a 400 ValidationException. FAMILY comparisons,
+# never allowlists: an allowlist ({"claude-opus-4-7", "claude-opus-4-8"}) silently
+# mis-answered every NEWER model (claude-opus-5 was absent, read as "supports
+# temperature", and had one sent that it rejects); a floor keeps the next model of a
+# family correct with no code edit. A family absent from a table (haiku, anything
+# unrecognized) keeps the historical default: the request is supported.
+#
+# MEASURED on Bedrock (Converse, 2026-12-24) for every opus and sonnet below:
+#
+#   model              custom temperature   thinking "disabled"   forced tool choice
+#   claude-opus-4-6    accepts              accepts               accepts
+#   claude-opus-4-8    rejects              accepts               accepts
+#   claude-opus-5      rejects              rejects               accepts
+#   claude-opus-5-5    rejects              rejects               rejects
+#   claude-opus-5-6    rejects              rejects               rejects
+#   claude-sonnet-4-6  accepts              accepts               accepts
+#   claude-sonnet-5    rejects              accepts               accepts
+#   claude-sonnet-5-5  rejects              rejects               rejects
+#   claude-sonnet-5-6  rejects              rejects               rejects
+#
+# Opus 4.7 rejects a temperature too (adaptive thinking on), hence its (4, 7) floor.
+_REJECTS_CUSTOM_TEMPERATURE_FROM: dict[str, tuple[int, int]] = {
+    "claude-opus-": (4, 7),
+    "claude-sonnet-": (5, 0),
+}
+# thinking.type "disabled" and "enabled" (manual budget) both 400 past the floor;
+# adaptive is the only accepted on-mode.
+_REJECTS_DISABLED_THINKING_FROM: dict[str, tuple[int, int]] = {
+    "claude-opus-": (5, 0),
+    "claude-sonnet-": (5, 5),
+}
+# Converse toolChoice "tool" / "any": a 400 'tool_choice: type "tool" and "any" are
+# not supported for this model'.
+_REJECTS_FORCED_TOOL_CHOICE_FROM: dict[str, tuple[int, int]] = {
+    "claude-opus-": (5, 5),
+    "claude-sonnet-": (5, 5),
+}
+
+
+def _rejects(model: str | None, floors: dict[str, tuple[int, int]]) -> bool:
+    """True when ``model`` belongs to a family in ``floors`` at or past its floor."""
+    base = normalize_short_name(model)
+    for family, floor in floors.items():
+        version = _model_version(base, family)
+        if version is not None:
+            return version >= floor
+    return False
 
 
 def supports_custom_temperature(model: str | None) -> bool:
     """Return True when ``model`` accepts a ``temperature`` other than 1.
 
-    A FAMILY comparison, not a hardcoded allowlist. The allowlist form
-    (``{"claude-opus-4-7", "claude-opus-4-8"}``) silently mis-answered for every
-    NEWER opus: ``claude-opus-5`` was absent from the set, so it read as
-    "supports temperature" and would have had a temperature sent that it
-    rejects. Comparing versions keeps a future opus correct with no code edit.
-
-    Non-opus models (sonnet, haiku, anything unrecognized) are treated as
-    supporting a custom temperature — the historical default.
+    Opus from 4.7 and Sonnet from 5 reject one (the measured table above); any
+    other model is treated as accepting it, the historical default.
 
     Args:
         model: Short name, full Bedrock ID, or ``None``.
@@ -366,32 +414,16 @@ def supports_custom_temperature(model: str | None) -> bool:
     Returns:
         True if a custom temperature may be sent.
     """
-    version = _opus_version(normalize_short_name(model))
-    if version is None:
-        return True
-    return version < _MIN_OPUS_REJECTING_TEMPERATURE
-
-
-# Opus 5 and later reject thinking.type "disabled" and "enabled" (manual budget):
-# both return a 400 invalid_request_error. Adaptive is the only accepted on-mode.
-# (Threshold is (5, 0) not (5, 5): opus-5 is also adaptive-first, and silently
-# upgrading a disabled/enabled request to adaptive is harmless for it — the guard
-# that consumes this just avoids sending a mode the model will 400 on.)
-_MIN_OPUS_REJECTING_DISABLED_THINKING: tuple[int, int] = (5, 0)
+    return not _rejects(model, _REJECTS_CUSTOM_TEMPERATURE_FROM)
 
 
 def supports_disabled_thinking(model: str | None) -> bool:
     """Return True when ``model`` accepts ``thinking.type`` "disabled"/"enabled".
 
-    A FAMILY comparison, not a hardcoded allowlist — the exact shape of
-    :func:`supports_custom_temperature`, and for the same reason: an allowlist
-    (``{"claude-opus-5-5"}``) would silently mis-answer the NEXT opus, reading it
-    as "supports disabled" and sending a mode it 400s on. Comparing versions
-    keeps a future opus correct with no code edit.
-
-    Non-opus models (sonnet, haiku, anything unrecognized) and falsy input are
-    treated as supporting a disabled thinking mode — the historical default — so
-    this never down-grades a model that genuinely accepts ``disabled``.
+    Opus from 5 and Sonnet from 5.5 accept only adaptive (the measured table
+    above). Non-listed families (haiku, anything unrecognized) and falsy input are
+    treated as supporting a disabled thinking mode, the historical default, so this
+    never down-grades a model that genuinely accepts ``disabled``.
 
     The single family rule behind :func:`supported_thinking_modes` /
     :func:`effective_thinking_mode`, which ``prompt_builder.build_options`` (the
@@ -405,32 +437,19 @@ def supports_disabled_thinking(model: str | None) -> bool:
     Returns:
         True if a disabled/enabled thinking mode may be sent.
     """
-    version = _opus_version(normalize_short_name(model))
-    if version is None:
-        return True
-    return version < _MIN_OPUS_REJECTING_DISABLED_THINKING
-
-
-# Models that reject a forced tool choice (Converse toolChoice "tool" / "any": a 400
-# "tool_choice: type "tool" and "any" are not supported for this model"). MEASURED on
-# Bedrock, 2026-10-28: claude-opus-5-5 rejects it; claude-opus-5, claude-opus-4-8,
-# claude-opus-4-6 and claude-sonnet-4-6 accept it. Not a version rule: no rule fits
-# (opus-5 accepts, opus-5-5 does not), and the capability does not follow
-# supports_disabled_thinking either. A model missing here that rejects it fails loudly
-# (a ValidationException on the first structured call), never silently.
-_REJECTS_FORCED_TOOL_CHOICE: frozenset[str] = frozenset({"claude-opus-5-5"})
+    return not _rejects(model, _REJECTS_DISABLED_THINKING_FROM)
 
 
 def supports_forced_tool_choice(model: str | None) -> bool:
     """Return True when ``model`` accepts a forced tool choice (Converse
     ``toolChoice`` "tool"). ``jobs.bedrock.structured`` forces its answer tool on
     such a model and lets any other model choose ("auto") while telling it to answer
-    through the tool.
+    through the tool. Opus and Sonnet from 5.5 reject it (the measured table above).
 
     Args:
         model: Short name, full Bedrock ID, or ``None``.
     """
-    return normalize_short_name(model) not in _REJECTS_FORCED_TOOL_CHOICE
+    return not _rejects(model, _REJECTS_FORCED_TOOL_CHOICE_FROM)
 
 
 THINKING_MODES: tuple[str, ...] = ("adaptive", "enabled", "disabled")
@@ -439,8 +458,8 @@ THINKING_MODES: tuple[str, ...] = ("adaptive", "enabled", "disabled")
 def supported_thinking_modes(model: str | None) -> list[str]:
     """Thinking modes ``model`` accepts on the wire.
 
-    Opus >= 5 accepts only ``adaptive`` (``disabled``/``enabled`` 400); every
-    other model accepts all three. Derived from :func:`supports_disabled_thinking`
+    Opus >= 5 and Sonnet >= 5.5 accept only ``adaptive`` (``disabled``/``enabled``
+    400); every other model accepts all three. Derived from :func:`supports_disabled_thinking`
     so there is exactly one rule. Exposed to the Settings UI via /api/settings.
     """
     return list(THINKING_MODES) if supports_disabled_thinking(model) else ["adaptive"]
@@ -517,6 +536,10 @@ def default_bedrock_model_map() -> dict[str, str]:
 # when a model with a newer floor is registered.
 MIN_CLI_VERSION: dict[str, tuple[int, int, int]] = {
     "claude-opus-5-5": (2, 1, 280),
+    # Claude Code 2.1.354 added both (its CHANGELOG: "Added Claude Opus 5.6
+    # (`claude-opus-5-6`)", "Added Claude Sonnet 5.6 (`claude-sonnet-5-6`)").
+    "claude-opus-5-6": (2, 1, 354),
+    "claude-sonnet-5-6": (2, 1, 354),
 }
 
 
