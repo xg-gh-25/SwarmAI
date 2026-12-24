@@ -136,10 +136,10 @@ def test_lookup_rate_counts_working_sessions_without_a_lookup():
     now = datetime.now(timezone.utc)
     at = now.astimezone().replace(tzinfo=None)
     db = sqlite3.connect(":memory:")
-    db.execute("CREATE TABLE messages (session_id, role, content, metadata, created_at)")
+    db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id, role, content, metadata, created_at)")
 
     def add(sid, role, text, i, kind="text"):
-        db.execute("INSERT INTO messages VALUES (?,?,?,?,?)",
+        db.execute("INSERT INTO messages(session_id, role, content, metadata, created_at) VALUES (?,?,?,?,?)",
                    (sid, role, json.dumps([{"type": kind, "text": text}]), "{}",
                     (at - timedelta(milliseconds=i)).isoformat()))
     for sid, n in (("searched", 4), ("never", 5), ("short", 3)):
