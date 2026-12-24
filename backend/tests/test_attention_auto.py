@@ -122,12 +122,24 @@ def test_person_items_and_worker_hives_never_start(env, monkeypatch, tmp_path):
 
 
 def _fake_router(monkeypatch, events):
+    """The router over scripted events; the session it names is the one the run asked for."""
+    from types import SimpleNamespace
     from core import agent_defaults, session_registry
+    from core.session_unit import SessionState
 
     calls = []
 
     class Router:
         stopped: list = []
+        released: list = []
+        state = SessionState.STREAMING
+
+        def get_unit(self, session_id):
+            return SimpleNamespace(state=Router.state, _send_generation=1)
+
+        async def release_session(self, session_id, *, force=False):
+            Router.released.append(session_id)
+            return {"status": "released"}
 
         async def interrupt_session(self, session_id):
             Router.stopped.append(session_id)
@@ -140,13 +152,14 @@ def _fake_router(monkeypatch, events):
                 for ev in events:
                     if ev == "HANG":
                         await asyncio.sleep(3600)
-                    yield ev
+                    yield {**ev, "sessionId": kw["session_id"]} if "sessionId" in ev else ev
+                if not any(ev.get("type") == "cmd_permission_request" for ev in events):
+                    Router.state = SessionState.IDLE     # the turn ran to its end
             return gen()
 
     async def cfg(_agent_id):
         return {"id": "default", "enable_web_tools": True}
     router = Router()
-    Router.stopped = []
     monkeypatch.setattr(session_registry, "session_router", router, raising=False)
     monkeypatch.setattr(agent_defaults, "build_agent_config", cfg)
     _fake_router.last = router
@@ -172,15 +185,15 @@ def _shown(env, item, now=None):
 
 def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
     # 1. no RESULT line
-    _fake_router(monkeypatch, [{"type": "session_start", "sessionId": "s1"},
-                               {"type": "assistant", "content": [{"type": "text", "text": "I looked."}]},
-                               {"type": "result"}])
+    calls = _fake_router(monkeypatch, [{"type": "session_start", "sessionId": "s1"},
+                                       {"type": "assistant", "content": [{"type": "text", "text": "I looked."}]},
+                                       {"type": "result"}])
     item = _item("ingestion:stalled", "stalled")
     rec = _run_one(env, tmp_path, item)
     assert rec["state"] == aa.FAILED and "without saying" in rec["note"]
     shown = _shown(env, item)
     assert shown.handler == authority.HANDLER_AGENT   # not the person's to decide
-    assert shown.auto["state"] == "queued" and shown.auto["session_id"] == "s1"
+    assert shown.auto["state"] == "queued" and shown.auto["session_id"] == calls[0]["session_id"]
     assert shown.auto["note"].startswith("The automatic run did not finish it")
     assert shown.detail == "the original detail"
 
@@ -211,12 +224,13 @@ def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
 
     # 4b. an approval request nobody can give
     env["path"].unlink()
-    _fake_router(monkeypatch, [{"type": "session_start", "sessionId": "s-perm"},
-                               {"type": "cmd_permission_request", "requestId": "r1"}])
+    calls = _fake_router(monkeypatch, [{"type": "session_start", "sessionId": "s-perm"},
+                                       {"type": "cmd_permission_request", "requestId": "r1"}])
     rec = _run_one(env, tmp_path, item)
     assert rec["state"] == aa.FAILED and "approval" in rec["note"]
-    # the waiting turn is stopped, so no CLI process and open request are left behind
-    assert _fake_router.last.stopped == ["s-perm"]
+    # the waiting turn is stopped and its session closed, so no CLI process and open
+    # request are left behind
+    assert _fake_router.last.stopped == [calls[0]["session_id"]] == _fake_router.last.released
 
     # 5. a CDF item resolved, but still queued STALE_DONE_S later
     env["path"].unlink()

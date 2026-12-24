@@ -41,10 +41,17 @@ It runs on the backend's main event loop, through ``session_registry.session_rou
 a process where that router was never initialized (the job scheduler, a script) is
 refused with ``UnattendedRefused`` before anything starts.
 
-A turn that asks a question or an approval nobody can give is stopped
-(``interrupt_session``) and reported as ``stopped="question"`` / ``"approval"``; an error
-event as ``stopped="error"`` with its text. The caller's hang guard is its own
-(``asyncio.wait_for`` around this call).
+A turn that asks a question or an approval nobody can give is stopped and reported as
+``stopped="question"`` / ``"approval"``; an error event as ``stopped="error"`` with its
+text. The caller's hang guard is its own (``asyncio.wait_for`` around this call).
+
+However the run ends (a result, an error, a question, an approval, an exception, a
+cancel, the caller's timeout), its session ends with it: nobody continues a one-shot
+session, so its CLI process is closed before the call returns (``_close_session``; one
+still starting when the run is cancelled is closed once it is up). The turn's stream is
+read to its end, never left at ``result`` or ``error``: the turn moves its unit out of
+STREAMING only after it has yielded that event, so a reader that leaves there keeps the
+unit STREAMING, and its process alive, until the watchdog kills it.
 
 Public: ``ReadScope``, ``UnattendedRun``, ``UnattendedRefused``, ``run_unattended``,
 ``unattended_config``, ``create_tool_scope_gate``, ``seal``, ``is_sealed``, ``is_sealed_strict``,
@@ -53,6 +60,7 @@ Public: ``ReadScope``, ``UnattendedRun``, ``UnattendedRefused``, ``run_unattende
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -61,6 +69,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +138,9 @@ _SID_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,159}")
 SEAL_KEEP_S = 30 * 24 * 3600
 # Reads each running scoped session's gate let through, by run token.
 _READS: dict[str, list[dict]] = {}
+# The closes under way (``_close_session``), kept referenced: one goes on to its end when
+# the run that started it is cancelled again.
+_CLOSING: "set[asyncio.Task]" = set()
 
 
 def _sealed_dir() -> Path:
@@ -323,51 +335,94 @@ async def run_unattended(message: str, *, preamble: str,
     out = UnattendedRun()
     texts: list[str] = []
     deltas: list[str] = []
+    # named here, not read off an event: the session can be closed whatever was seen
+    session_id = str(uuid4())
+    ended = False       # the turn said how it ended; what follows is its bookkeeping
     try:
-        async with aclosing(router.run_conversation(
-            agent_id=agent_id, user_message=preamble + message, agent_config=config,
-            enable_skills=False, enable_mcp=False, input_origin="system",
-        )) as conversation:
-            async for event in conversation:
-                kind = event.get("type")
-                if kind == "session_start":
-                    out.session_id = event.get("sessionId") or out.session_id
-                    if sealed and out.session_id:
-                        from core import executors
-                        await executors.run_in("io", seal, out.session_id)
-                    if on_session is not None:
-                        on_session(out.session_id)
-                elif kind == "assistant":
-                    for block in event.get("content") or []:
-                        if isinstance(block, dict) and block.get("type") == "text":
-                            texts.append(str(block.get("text") or ""))
-                elif kind == "text_delta":
-                    deltas.append(str(event.get("text") or ""))
-                elif kind == "error":
-                    out.stopped = "error"
-                    out.detail = " ".join(str(event.get("error") or "unknown error").split())[:200]
-                    break
-                elif kind == "ask_user_question":
-                    out.stopped = "question"
-                    break
-                elif kind == "cmd_permission_request":
-                    out.stopped = "approval"
-                    break
-                elif kind == "result":
-                    break
-        if out.stopped in ("question", "approval") and out.session_id:
-            # The turn waits on an answer nobody will give: stop it, so the session
-            # does not keep its CLI process and a pending request open.
-            try:
-                await router.interrupt_session(out.session_id)
-            except Exception:  # noqa: BLE001 — the run is reported stopped either way
-                logger.warning("unattended: could not stop session %s", out.session_id,
-                               exc_info=True)
+        try:
+            if sealed:
+                from core import executors
+                await executors.run_in("io", seal, session_id)
+            async with aclosing(router.run_conversation(
+                agent_id=agent_id, user_message=preamble + message, agent_config=config,
+                enable_skills=False, enable_mcp=False, input_origin="system",
+                session_id=session_id,
+            )) as conversation:
+                async for event in conversation:
+                    if out.session_id is None and event.get("sessionId"):
+                        out.session_id = session_id     # the router took it
+                        if on_session is not None:
+                            on_session(session_id)
+                    if ended:
+                        continue
+                    kind = event.get("type")
+                    if kind == "assistant":
+                        for block in event.get("content") or []:
+                            if isinstance(block, dict) and block.get("type") == "text":
+                                texts.append(str(block.get("text") or ""))
+                    elif kind == "text_delta":
+                        deltas.append(str(event.get("text") or ""))
+                    elif kind == "error":
+                        ended = True
+                        out.stopped = "error"
+                        out.detail = " ".join(
+                            str(event.get("error") or "unknown error").split())[:200]
+                    elif kind == "ask_user_question":
+                        ended = True
+                        out.stopped = "question"
+                    elif kind == "cmd_permission_request":
+                        ended = True
+                        out.stopped = "approval"
+                    elif kind == "result":
+                        ended = True
+        except Exception:  # noqa: BLE001 — raised again unless the run's outcome is known
+            if not ended:
+                raise
+            logger.warning("unattended: session %s failed after its turn ended", session_id,
+                           exc_info=True)
     finally:
-        if token:
-            out.reads = _READS.pop(token, [])
+        try:
+            closing = asyncio.create_task(
+                _close_session(router, session_id, _open_turn(router, session_id)),
+                name=f"unattended-close-{session_id[:8]}")
+            _CLOSING.add(closing)
+            closing.add_done_callback(_CLOSING.discard)
+            await asyncio.shield(closing)
+        finally:
+            if token:
+                out.reads = _READS.pop(token, [])
     out.text = "\n".join(texts) if texts else "".join(deltas)
     return out
+
+
+def _open_turn(router: Any, session_id: str) -> Optional[int]:
+    """The run's own turn when it is still open (the unit's send generation), else None.
+    Asked the moment the run's stream is over, before anything is awaited: no other turn
+    can have started by then, and none can start while this one is open."""
+    from core.session_unit import SessionState
+    unit = router.get_unit(session_id)
+    if unit is None or unit.state not in (SessionState.STREAMING, SessionState.WAITING_INPUT):
+        return None
+    return unit._send_generation
+
+
+async def _close_session(router: Any, session_id: str, open_turn: Optional[int]) -> None:
+    """End the session of a run that is over, however it ended. Never raises.
+
+    The run's turn is stopped when it is still open (``_open_turn``), then the CLI process
+    is closed. ``release_session`` leaves a unit that streams alone, so a turn the person
+    started on the session after the run's own is not ended with it."""
+    force = False
+    if open_turn is not None:
+        try:
+            await router.interrupt_session(session_id)
+        except Exception:  # noqa: BLE001 — the release below ends the turn instead
+            force = _open_turn(router, session_id) == open_turn
+            logger.warning("unattended: could not stop session %s", session_id, exc_info=True)
+    try:
+        await router.release_session(session_id, force=force)
+    except Exception:  # noqa: BLE001 — the run's outcome stands
+        logger.error("unattended: could not close session %s", session_id, exc_info=True)
 
 
 def scope_gate_for(agent_config: dict):

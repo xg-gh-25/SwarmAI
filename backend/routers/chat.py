@@ -1729,7 +1729,7 @@ async def delete_session(session_id: str):
 
     # 2. Clean up SessionUnit subprocess
     unit = _get_router().get_unit(session_id)
-    if unit and unit.is_alive:
+    if unit and (unit.is_alive or unit.pid is not None):   # DEAD, teardown cut short
         await unit.kill()
 
     # 3. Delete messages and session from DB

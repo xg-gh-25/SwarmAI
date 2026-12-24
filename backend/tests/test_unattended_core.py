@@ -14,10 +14,12 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from core import unattended
+from core.session_unit import SessionState
 from core.unattended import READ_TOOLS, ReadScope, UnattendedRefused, create_tool_scope_gate
 
 
@@ -181,15 +183,21 @@ def test_a_run_records_reads_seals_the_session_and_stops_on_a_question(monkeypat
     stopped = []
 
     class Router:
+        def get_unit(self, sid):
+            return SimpleNamespace(state=SessionState.WAITING_INPUT, _send_generation=1)
+
         async def interrupt_session(self, sid):
             stopped.append(sid)
+
+        async def release_session(self, sid, *, force=False):
+            stopped.append((sid, force))
 
         def run_conversation(self, **kw):
             configs.append(kw)
             gate = unattended.scope_gate_for(kw["agent_config"])
 
             async def gen():
-                yield {"type": "session_start", "sessionId": "s-r"}
+                yield {"type": "session_start", "sessionId": kw["session_id"]}
                 # the CLI calls the hook before each tool
                 await gate({"tool_name": "Read", "tool_input": {"file_path": "/r/a.md"}}, None, None)
                 await gate({"tool_name": "Read", "tool_input": {"file_path": "/etc/passwd"}}, None, None)
@@ -207,9 +215,11 @@ def test_a_run_records_reads_seals_the_session_and_stops_on_a_question(monkeypat
     assert configs[0]["user_message"] == "p:m" and configs[0]["enable_mcp"] is False
     assert configs[0]["enable_skills"] is False
     assert run.reads == [{"tool": "Read", "path": "/r/a.md"}]
-    assert run.stopped == "question" and stopped == ["s-r"] and run.text == "done"
-    assert unattended.is_sealed("s-r")
-    unattended._SEALED.discard("s-r")
+    sid = run.session_id
+    assert sid and sid == configs[0]["session_id"]
+    assert run.stopped == "question" and stopped == [sid, (sid, False)] and run.text == "done"
+    assert unattended.is_sealed(sid)
+    unattended._SEALED.discard(sid)
     assert unattended._READS == {}
 
 

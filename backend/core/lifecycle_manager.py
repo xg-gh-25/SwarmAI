@@ -1009,8 +1009,14 @@ class LifecycleManager:
                     # Only fire again if they haven't (e.g., executor wired late).
                     if not unit._hooks_enqueued:
                         await self.enqueue_hooks_for_unit(unit)
-                    await unit.kill()
-                    self._release_session_state(unit.session_id)
+                    await self._kill_and_release(unit)
+
+    async def _kill_and_release(self, unit) -> None:
+        """Close an idle unit's process and drop the session's module state."""
+        from . import session_events
+        turn_before = session_events.hub().open_turn_id(unit.session_id)
+        await unit.kill()
+        self._release_unless_taken(unit.session_id, turn_before)
 
     @staticmethod
     def _log_ttl_held(unit, idle_seconds: float) -> None:
@@ -1100,8 +1106,7 @@ class LifecycleManager:
             )
             if not unit._hooks_enqueued:
                 await self.enqueue_hooks_for_unit(unit)
-            await unit.kill()
-            self._release_session_state(unit.session_id)
+            await self._kill_and_release(unit)
 
     def _busy(self, session_id: str) -> bool:
         """The router's one busy check (SessionRouter.is_busy, docs/design/
@@ -1113,6 +1118,18 @@ class LifecycleManager:
         except Exception:  # noqa: BLE001 — fail safe: treat as busy, kill nothing
             logger.debug("lifecycle busy check failed session=%s", session_id, exc_info=True)
             return True
+
+    @staticmethod
+    def _release_unless_taken(session_id: str, turn_before: Optional[str]) -> None:
+        """``_release_session_state`` after a kill, unless a turn took the session while
+        its process was being closed (a message queued on it is delivered as soon as its
+        turn ends). Dropping the state then would drop that turn's claim, and the session
+        would read as free while the turn cold-starts. ``turn_before``: the session's
+        ``open_turn_id`` before the kill."""
+        from . import session_events
+        turn_now = session_events.hub().open_turn_id(session_id)
+        if turn_now is None or turn_now == turn_before:
+            LifecycleManager._release_session_state(session_id)
 
     @staticmethod
     def _release_session_state(session_id: str) -> None:

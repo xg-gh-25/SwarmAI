@@ -84,6 +84,26 @@ async def test_orphan_idle_unowned_past_grace_is_reaped():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["orphan", "ttl"])
+async def test_a_turn_admitted_during_the_kill_keeps_its_claim(monkeypatch, path):
+    """The kill waits for the CLI to exit; a message sent meanwhile claims the session.
+    Dropping the session's state then would drop that claim under the turn."""
+    from core import session_events
+    hub = session_events.SessionEventHub(buffer_size=50, queue_size=50)
+    monkeypatch.setattr(session_events, "_hub", hub)
+    age = PAST_GRACE if path == "orphan" else LifecycleManager.TTL_SECONDS + 60
+    unit = _make_unit("taken-1", SessionState.IDLE, idle_age=age)
+
+    async def kill():
+        assert hub.try_claim_turn("taken-1", "next-turn")
+    unit.kill = AsyncMock(side_effect=kill)
+    mgr = _make_manager([unit])
+    await (_run(mgr, owned=set()) if path == "orphan" else mgr._check_ttl())
+    unit.kill.assert_awaited_once()
+    assert hub.open_turn_id("taken-1") == "next-turn"
+
+
+@pytest.mark.asyncio
 async def test_waiting_input_session_is_never_reaped():
     """Gate-1 BLOCK: user stepped away mid-question (WAITING_INPUT) must survive,
     even though its SSE stream is closed and it is not in open_tabs."""

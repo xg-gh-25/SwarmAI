@@ -67,7 +67,7 @@ def _row(cid: str, sid: str = "s", owner: str = sr.OWNER, status: str = sr.RESER
 @pytest.mark.asyncio
 async def test_v13_database_migrates_to_v14(tmp_path):
     import aiosqlite
-    from database.sqlite import SQLiteDatabase
+    from database.sqlite import CURRENT_SCHEMA_VERSION, SQLiteDatabase
     path = str(tmp_path / "m.db")
     d = SQLiteDatabase(path)
     await d.initialize()
@@ -77,7 +77,8 @@ async def test_v13_database_migrates_to_v14(tmp_path):
         await conn.commit()
         await d._run_versioned_migrations(conn, 13)
         await d._run_versioned_migrations(conn, 13)          # idempotent
-        assert (await (await conn.execute("PRAGMA user_version")).fetchone())[0] == 17   # v15-v17 chain on
+        assert (await (await conn.execute("PRAGMA user_version")).fetchone())[0] == \
+            CURRENT_SCHEMA_VERSION                               # the later ones chain on
         cols = [r[1] for r in await (await conn.execute("PRAGMA table_info(send_requests)")).fetchall()]
     assert cols == list(SQLiteDatabase.SEND_REQUEST_COLS)
 

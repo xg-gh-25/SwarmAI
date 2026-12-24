@@ -428,16 +428,14 @@ async def run_judge(row: dict, resolved: list[dict], note: str) -> dict:
     ws = str(_workspace())
     record: dict = {"verdict": "stopped", "evidence": [], "missing": "", "reason": None,
                     "judge_session": None, "at": _now()}
-    started: list = []
     try:
         run = await asyncio.wait_for(unattended.run_unattended(
             judge_message(row, resolved, note), preamble=PREAMBLE, tools=unattended.READ_TOOLS,
             read_scope=unattended.ReadScope(roots=(ws,), workspace=ws),
-            scope={"kind": "todo_close_judge", "todo": str(row.get("id"))}, sealed=True,
-            on_session=started.append), JUDGE_TIMEOUT_S)
+            scope={"kind": "todo_close_judge", "todo": str(row.get("id"))}, sealed=True),
+            JUDGE_TIMEOUT_S)
     except asyncio.TimeoutError:
         record["missing"] = f"the judge did not answer within {int(JUDGE_TIMEOUT_S)} s"
-        await _stop_session(next((sid for sid in started if sid), None))
         return record
     except (unattended.UnattendedRefused, LookupError) as exc:
         record["missing"] = f"no judge could run here ({exc})"[:300]
@@ -452,20 +450,6 @@ async def run_judge(row: dict, resolved: list[dict], note: str) -> dict:
         return record
     record.update(got)
     return record
-
-
-async def _stop_session(session_id: Optional[str]) -> None:
-    """Stop a judge session that hung, so its process does not outlive the judgment."""
-    if not session_id:
-        return
-    from core import session_registry
-    router = session_registry.session_router
-    if router is None:
-        return
-    try:
-        await router.interrupt_session(session_id)
-    except Exception:  # noqa: BLE001 — the judgment ends stopped either way
-        logger.warning("close judge: could not stop session %s", session_id[:8], exc_info=True)
 
 
 def _sealed(session_id: Optional[str]) -> bool:

@@ -4230,6 +4230,11 @@ class SessionRouter:
         ``row_metadata`` (a system turn only): recorded on the persisted user row's
         metadata (``user_row_metadata``); the Swarm Out wake marks its message with it.
 
+        ``agent_config``: the config of this send alone (core/unattended: its tools,
+        scope and seal). The queue keeps a message, not a config, and the drain builds
+        the default agent's, so such a send is never queued: one that cannot run now
+        gets the error and its row back (``_hand_back_send``).
+
         A turn without a client_id of its own (drain, channel, task, skill
         creator) gets a server one, so its persisted assistant rows and a
         subscribed tab's live bubble share the ``{client_id}-asst`` key (no
@@ -4564,6 +4569,8 @@ class SessionRouter:
         # flow (pure observability). Segment accumulators: slot + recall (this turn).
         _ttft_t0 = time.perf_counter()
         _ttft_recorded = False
+        # a send with a config of its own is never queued (run_conversation's docstring)
+        queueable = agent_config is None
         _ttft_slot_ms = 0.0
         _ttft_recall_ms: Optional[float] = None
         # The person is active: the model-access warmer keeps the CLI's model cache
@@ -4744,7 +4751,7 @@ class SessionRouter:
                     # route), which would run a non-owner sender's text with the
                     # owner's tools. It goes on to unit.send, which answers a busy unit
                     # with SESSION_BUSY, and the gateway tells the sender to retry.
-                    if not channel_context:
+                    if not channel_context and queueable:
                         if steer and await self._try_steer(
                                 unit, session_id, persisted_msg_id, client_id,
                                 content if content else user_message,
@@ -4800,7 +4807,7 @@ class SessionRouter:
             # the message is durably queued server-side, not just handed back to
             # the frontend. retryPayload retained ONLY as the persist-failed fallback.
             queue_pending_seq: Optional[int] = None
-            if user_content and persisted_msg_id:
+            if user_content and persisted_msg_id and queueable:
                 try:
                     from . import session_pending
                     queue_pending_seq = await session_pending.mark_pending_by_id(
@@ -5491,6 +5498,7 @@ class SessionRouter:
                 if (
                     event.get("history_dropped")
                     and user_content
+                    and queueable
                     and persisted_msg_id
                 ):
                     try:
@@ -5583,7 +5591,7 @@ class SessionRouter:
                 pending_seq: Optional[int] = None
                 # not a channel message: a drained row runs without its channel
                 # context (see the admission branch above)
-                if user_content and persisted_msg_id and not channel_context:
+                if user_content and persisted_msg_id and not channel_context and queueable:
                     try:
                         from . import session_pending
                         pending_seq = await session_pending.mark_pending_by_id(
@@ -5804,7 +5812,8 @@ class SessionRouter:
         *,
         force: bool = False,
     ) -> dict:
-        """Free a session's concurrency slot on tab close (R6b).
+        """Free a session's concurrency slot on tab close (R6b), and when an unattended
+        run ends (core/unattended).
 
         This is the on-demand equivalent of ``_check_ttl``'s release recipe:
         kill the subprocess (slot freed — ``alive_count`` counts ``is_alive``)
@@ -5874,6 +5883,7 @@ class SessionRouter:
         """``release_session`` past its skips: interrupt + kill an active unit (force), or
         kill an idle one, and drop the session's module state."""
         from .lifecycle_manager import LifecycleManager
+        turn_before = session_events.hub().open_turn_id(session_id)
 
         # Active states are never raw-killed: the turn is still running.
         if unit.state in (SessionState.STREAMING, SessionState.WAITING_INPUT):
@@ -5890,7 +5900,7 @@ class SessionRouter:
             await unit.interrupt()
             if unit.is_alive:
                 await unit.kill()
-            LifecycleManager._release_session_state(session_id)
+            LifecycleManager._release_unless_taken(session_id, turn_before)
             logger.info(
                 "session_router.release interrupted+freed active session_id=%s "
                 "alive_count=%d",
@@ -5898,11 +5908,14 @@ class SessionRouter:
             )
             return {"status": "released", "alive_count": self.alive_count}
 
-        # IDLE / COLD / DEAD → free the slot. kill() is idempotent and
-        # short-circuits when already COLD/DEAD, so this is safe on any of them.
-        if unit.is_alive:
+        # IDLE / COLD / DEAD → free the slot. kill() is idempotent, so this is safe on
+        # any of them. Asked by the process, not only the state: a cancel inside a
+        # teardown leaves a DEAD unit that still owns its CLI (SessionUnit.kill), and
+        # one before the send leaves a CLI nobody adopted.
+        if unit.is_alive or unit.pid is not None:
             await unit.kill()
-        LifecycleManager._release_session_state(session_id)
+        unit.release_early_spawn("session released")
+        LifecycleManager._release_unless_taken(session_id, turn_before)
         logger.info(
             "session_router.release freed slot session_id=%s alive_count=%d",
             session_id, self.alive_count,
@@ -6231,7 +6244,8 @@ class SessionRouter:
         except Exception as exc:
             logger.warning("Failed to persist session state on shutdown: %s", exc)
 
-        alive = [u for u in self._units.values() if u.is_alive]
+        # by the process too: a DEAD unit whose teardown was cut short still owns its CLI
+        alive = [u for u in self._units.values() if u.is_alive or u.pid is not None]
         logger.info("session_router.disconnect_all: killing %d alive units", len(alive))
 
         async def _close(unit: SessionUnit) -> None:

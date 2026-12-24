@@ -4243,19 +4243,6 @@ class SessionUnit:
         # the usage ledger counts a resumed process's first result from the totals the
         # CLI restored, not from zero (core/usage_accounting.CliResults)
         self._spawned_with_resume = bool(getattr(options, "resume", None))
-        if getattr(options, "resume", None):
-            try:
-                from functools import partial
-                from . import executors
-                from .session_inputs import record_session_input
-                await executors.run_in(
-                    "io", partial(
-                        record_session_input, self.session_id, "resume", "external",
-                        str(options.resume), ref=str(options.resume),
-                    ),
-                )
-            except Exception:
-                logger.warning("session resume provenance write failed", exc_info=True)
         self.last_used = awake_time()
         # The client's one stream consumer, for its whole life (I1). Started
         # before the unit leaves COLD, so no frame (and no control request
@@ -4354,9 +4341,24 @@ class SessionUnit:
         )
 
         # COLD → IDLE (subprocess is alive and ready)
+        # Nothing above is awaited: a COLD unit never owns a CLI, so a cancel (or a kill)
+        # that lands in the write below finds an IDLE unit and closes it.
         self._compaction_guard.reset_all()  # Fresh subprocess — full reset
         if self.state == SessionState.COLD:
             self._transition(SessionState.IDLE)
+        if getattr(options, "resume", None):
+            try:
+                from functools import partial
+                from . import executors
+                from .session_inputs import record_session_input
+                await executors.run_in(
+                    "io", partial(
+                        record_session_input, self.session_id, "resume", "external",
+                        str(options.resume), ref=str(options.resume),
+                    ),
+                )
+            except Exception:
+                logger.warning("session resume provenance write failed", exc_info=True)
 
     # ── Early spawn: the cold turn's CLI starts while its recall runs ────────
 
@@ -4473,7 +4475,13 @@ class SessionUnit:
             self.release_early_spawn("resume id or sender changed")
             return False
         t0 = time.perf_counter()
-        spawned = await asyncio.shield(early.task)
+        try:
+            spawned = await asyncio.shield(early.task)
+        except asyncio.CancelledError:
+            # the turn was cancelled while it waited: staged again, so the turn's end
+            # closes the CLI (release_early_spawn) instead of the adoption window
+            self._early_spawn = early
+            raise
         if spawned is None or early.closed:
             return False
         early.claimed = True
@@ -5358,18 +5366,23 @@ class SessionUnit:
         making the R4 "single recovery transaction" invariant true end-to-end.
         """
         async with self._lock:
-            if self.state in (SessionState.COLD, SessionState.DEAD):
-                # Already dead or never started — just ensure COLD
+            if self.state == SessionState.COLD or (
+                    self.state == SessionState.DEAD and self._wrapper is None):
+                # Already dead or never started — just ensure COLD. A DEAD unit that
+                # still holds its wrapper is torn down below: a cancel landed inside its
+                # teardown, before the signal.
                 if self.state == SessionState.DEAD:
                     self._cleanup_internal()
                     self._transition(SessionState.COLD)
                 return
 
             graceful = self._graceful_teardown_due()
-            self._transition(SessionState.DEAD)
+            if self.state != SessionState.DEAD:
+                self._transition(SessionState.DEAD)
             await self._force_kill(graceful=graceful)
-            self._cleanup_internal()
-            self._transition(SessionState.COLD)
+            if self.state == SessionState.DEAD:   # else the PID watchdog finished it first
+                self._cleanup_internal()
+                self._transition(SessionState.COLD)
 
     def _graceful_teardown_due(self) -> bool:
         """Whether a teardown starting now may close the CLI gracefully first: the unit

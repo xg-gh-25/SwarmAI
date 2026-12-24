@@ -85,6 +85,35 @@ async def test_ttft_spawn_segment_is_the_wait():
 
 
 @pytest.mark.asyncio
+async def test_a_send_cancelled_while_it_waits_leaves_the_spawn_to_the_turns_end():
+    """A turn cancelled while its send waits for the early CLI: the router's
+    release_early_spawn at the turn's end closes that CLI, not the 60 s window."""
+    unit = _unit()
+    spawned = _spawned()
+    up = asyncio.Event()
+
+    async def slow_spawn(*_a, **_k):
+        await up.wait()
+        return spawned
+    with patch.object(SessionUnit, "_spawn_client", new=slow_spawn):
+        unit.start_early_spawn(ClaudeAgentOptions(), None)
+        send = asyncio.create_task(_drain(unit._ensure_spawned(ClaudeAgentOptions(), None)))
+        while unit._early_spawn is not None:          # the send took it and waits
+            await asyncio.sleep(0)
+        send.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await send
+        unit.release_early_spawn()                    # what the router does at the turn's end
+        up.set()
+        for _ in range(200):
+            if spawned.wrapper.__aexit__.await_count:
+                break
+            await asyncio.sleep(0.01)
+    spawned.wrapper.__aexit__.assert_awaited_once()
+    assert unit.state == SessionState.COLD and unit._client is None
+
+
+@pytest.mark.asyncio
 async def test_early_spawn_failure_falls_back_to_normal_spawn():
     """Forced execution: the early spawn raises a non-retriable error → the send's own
     fallback chain handles that error exactly as one of its own spawn (no second
