@@ -13,10 +13,11 @@
  * the Swarm Out settings, where a place is fixed. There is no pill for how many Hives the
  * account has: no count is wanted, so none can be short.
  */
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutFleet } from '../../services/swarmOut';
 import { openSwarmOutSettings } from '../common/settingsEvents';
+import { useEscape } from '../../hooks/useLayer';
 import { blockedPlace, placeOf } from './places';
 import { TONE_VAR } from './tone';
 import { carrierLabelKey, machineName, machineRawName } from './where';
@@ -37,12 +38,8 @@ export function FleetPills({ fleet, failed, align = 'right' }: {
   const popId = useId();
   // shown on hover or keyboard focus; Escape, a click or leaving closes it
   const [pop, setPop] = useState(false);
-  useEffect(() => {
-    if (!pop) return undefined;
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setPop(false); };
-    document.addEventListener('keydown', esc);
-    return () => document.removeEventListener('keydown', esc);
-  }, [pop]);
+  // Escape closes it, through the one layer stack (hooks/useLayer), however it opened
+  useEscape(pop, () => setPop(false));
   if (!fleet) return failed ? <span className="text-small text-[var(--color-text-muted)]" data-testid="so-fleet-failed">{t('swarmOut.fleet.failed')}</span> : null;
   const places = fleet.hives.map((h) => ({ h, p: placeOf(h, t), name: machineName(h), raw: machineRawName(h) }));
   const bad = places.filter((x) => blockedPlace(x.p));
