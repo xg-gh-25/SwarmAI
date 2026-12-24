@@ -9,6 +9,8 @@
  * so Canvas diffs the file against that baseline. Any other fragment is dropped.
  * A link `[<name>](#swarm-bot=<id>)` renders as the Bot draft card (BotDraftLink); in a
  * Hive session's content, as its text.
+ * A surface may add rehype steps and components of its own through
+ * `MarkdownExtensionContext` (markdownExtension.ts); without one nothing changes.
  *
  * @exports default MarkdownRenderer — the memoized renderer component
  * @exports OPEN_FILE_EVENT — the open-file CustomEvent name
@@ -30,6 +32,7 @@ import { loadHighlighter, loadedHighlighter, loadMermaid, useKatexPlugin } from 
 import { getApiBaseUrl } from '../../services/tauri';
 import { useTheme } from '../../contexts/ThemeContext';
 import { MarkdownLiveContext } from './markdownLive';
+import { MarkdownExtensionContext } from './markdownExtension';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { copyToClipboard } from '../../utils/clipboard';
 import { openExternal } from '../../utils/openExternal';
@@ -1133,8 +1136,9 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
   basePath,
 }: MarkdownRendererProps) {
   const remote = useContext(RemoteContentContext);
+  const extension = useContext(MarkdownExtensionContext);
   // When basePath is provided, override the img component to resolve local paths
-  const components = useMemo(() => {
+  const ownComponents = useMemo(() => {
     if (remote) return remoteMarkdownComponents;
     if (basePath === undefined) return baseMarkdownComponents;
     return {
@@ -1149,10 +1153,14 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
       ),
     };
   }, [basePath, remote]);
+  const extraComponents = extension?.components;
+  const components = useMemo(() => (extraComponents ? { ...ownComponents, ...extraComponents } : ownComponents),
+    [ownComponents, extraComponents]);
 
   const katexPlugin = useKatexPlugin(content);
+  const extraPlugins = extension?.rehypePlugins ?? NO_REHYPE_PLUGINS;
   const rehypePlugins = useMemo<PluggableList>(
-    () => (katexPlugin ? [katexPlugin] : NO_REHYPE_PLUGINS), [katexPlugin]);
+    () => (katexPlugin ? [...extraPlugins, katexPlugin] : extraPlugins), [extraPlugins, katexPlugin]);
 
   return (
     <div className={`markdown-content min-w-0 ${className}`}>

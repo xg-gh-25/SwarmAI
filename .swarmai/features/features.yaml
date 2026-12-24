@@ -319,6 +319,19 @@ features:
       - desktop/src/components/swarm-out/planLayout.ts
       - desktop/src/pages/chat/components/PlanCard.tsx
     spec: specs/plan-card-dag-p4c8.spec.ts
+  - id: chat-ref-names-j6vd
+    title: An internal id in a reply reads as the name of the work it stands for
+    reach: Ask something whose answer names a dispatch, a plan, a pipeline run and a commit by id
+    expect: Each known id is a chip with its title, or an icon when it stands alone in brackets; the tooltip has the whole title and the id, on hover and keyboard focus; the commit is looked up only when pointed at; an unknown id and a command stay as written; the dispatch's chip opens its big card
+    target: app
+    owns:
+      - backend/core/ref_names.py
+      - backend/routers/ref_names.py
+      - desktop/src/pages/chat/components/RefName.tsx
+      - desktop/src/pages/chat/components/RefRunCard.tsx
+      - desktop/src/pages/chat/components/RefTip.tsx
+      - desktop/src/services/refNames.ts
+    spec: specs/chat-ref-names-j6vd.spec.ts
   - id: bots-inbox-bot-goal-r4wk
     title: A new Inbox Bot runs to its default goal, and to the person's once written
     reach: Click Bots in the left nav; the Inbox Bot comes online without a goal; open its Settings, write a goal, save it

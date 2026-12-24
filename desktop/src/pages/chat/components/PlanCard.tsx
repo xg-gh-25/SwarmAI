@@ -82,7 +82,7 @@ function headOf(t: TFunction, b: SwarmOutPlanContent): ReactNode {
 }
 
 /** The big card with its own clock: only an open one ticks (a card in the history does not). */
-function TimedOverlay(props: Omit<ComponentProps<typeof RunOverlay>, 'now'>) {
+export function TimedOverlay(props: Omit<ComponentProps<typeof RunOverlay>, 'now'>) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);

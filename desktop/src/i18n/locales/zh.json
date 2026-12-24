@@ -431,6 +431,21 @@
       "submit": "提交回答",
       "submitMany": "提交全部回答"
     },
+    "ref": {
+      "kind": {
+        "dispatch": "Swarm Out 运行",
+        "plan": "派发计划",
+        "run": "Pipeline 运行",
+        "commit": "提交"
+      },
+      "runState": {
+        "running": "运行中",
+        "paused": "已暂停",
+        "completed": "已完成",
+        "failed": "失败",
+        "abandoned": "已关闭"
+      }
+    },
     "swarmOut": {
       "running": "{{n}} 在跑",
       "waiting": "{{n}} 等你",

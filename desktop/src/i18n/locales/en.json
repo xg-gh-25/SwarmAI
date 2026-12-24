@@ -431,6 +431,21 @@
       "submit": "Submit Answer",
       "submitMany": "Submit Answers"
     },
+    "ref": {
+      "kind": {
+        "dispatch": "Swarm Out run",
+        "plan": "Dispatch plan",
+        "run": "Pipeline run",
+        "commit": "Commit"
+      },
+      "runState": {
+        "running": "Running",
+        "paused": "Paused",
+        "completed": "Completed",
+        "failed": "Failed",
+        "abandoned": "Abandoned"
+      }
+    },
     "swarmOut": {
       "running": "{{n}} running",
       "waiting": "{{n}} waiting for you",

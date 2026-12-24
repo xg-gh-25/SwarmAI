@@ -9,12 +9,15 @@
  * @exports ContentBlockRenderer — The routing component
  */
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tf } from '../tf';
 import type { ContentBlock, EscalationContent } from '../../../types';
 import { MarkdownRenderer, AskUserQuestion } from '../../../components/common';
 import { MarkdownLiveContext } from '../../../components/common/markdownLive';
+import { MarkdownExtensionContext, type MarkdownExtension } from '../../../components/common/markdownExtension';
+import { REF_TAG, rehypeRefNames } from '../refNames';
+import { RefName } from './RefName';
 import { InlinePermissionRequest } from './InlinePermissionRequest';
 import { EscalationBlock } from './EscalationBlock';
 
@@ -37,6 +40,10 @@ import { EscalationBlock } from './EscalationBlock';
  */
 const STREAM_RENDER_THROTTLE_MS = 200;
 
+/** An assistant's text shows the title of an id it names (pages/chat/refNames.ts). This is
+ *  the only place that adds it: user messages, files and cards render without it. */
+const REF_COMPONENTS: MarkdownExtension['components'] = { [REF_TAG]: RefName };
+
 /**
  * Renders streaming markdown text, but throttles the value fed to MarkdownRenderer
  * so the expensive parse runs at most once per STREAM_RENDER_THROTTLE_MS. This is a
@@ -47,7 +54,7 @@ const STREAM_RENDER_THROTTLE_MS = 200;
  * updates within a window are coalesced and the LATEST value is flushed when the
  * window elapses (trailing edge) so the final token is never dropped.
  */
-function StreamingMarkdownText({ text, live = true }: { text: string; live?: boolean }) {
+function StreamingMarkdownText({ text, live = true, growing = live }: { text: string; live?: boolean; growing?: boolean }) {
   const [throttledText, setThrottledText] = useState(text);
   // Timestamp of the last committed render (0 = none yet → leading edge fires now).
   const lastRenderRef = useRef<number>(0);
@@ -90,9 +97,16 @@ function StreamingMarkdownText({ text, live = true }: { text: string; live?: boo
   // Resting: the full final text at once, from the SAME component instance, so the
   // stream's end re-renders the markdown in place instead of remounting it (a remount
   // re-runs mermaid and code highlighting, which reads as a flash).
+  const shown = live ? throttledText : text;
+  // the throttled text is still cut short after its block is whole: its end is not the end yet
+  const unfinished = growing || shown !== text;
+  const extension = useMemo<MarkdownExtension>(
+    () => ({ rehypePlugins: [[rehypeRefNames, { live: unfinished }]], components: REF_COMPONENTS }), [unfinished]);
   return (
     <MarkdownLiveContext.Provider value={live}>
-      <MarkdownRenderer content={live ? throttledText : text} />
+      <MarkdownExtensionContext.Provider value={extension}>
+        <MarkdownRenderer content={shown} />
+      </MarkdownExtensionContext.Provider>
     </MarkdownLiveContext.Provider>
   );
 }
@@ -161,6 +175,9 @@ interface ContentBlockRendererProps {
    *  callback presence, so omitting callbacks alone would still render
    *  live-looking controls. */
   readOnly?: boolean;
+  /** This text block is the one still being written: a streaming message's earlier blocks are
+   *  whole. Absent: as `isStreaming`. */
+  growing?: boolean;
 }
 
 export function ContentBlockRenderer({
@@ -172,6 +189,7 @@ export function ContentBlockRenderer({
   pendingPermissionRequestId,
   isStreaming,
   readOnly,
+  growing,
 }: ContentBlockRendererProps) {
   if (block.type === 'text') {
     // Render markdown in BOTH states so formatting (headings/lists/code/math) is
@@ -181,7 +199,7 @@ export function ContentBlockRenderer({
     // same instance renders the full final text unthrottled — what every historical
     // message renders. (run_087e097e supersedes the plaintext branch of run_00e0e872.)
     // One element type in both states: the end of the stream only stops the throttle.
-    return <StreamingMarkdownText text={block.text || ''} live={!!isStreaming} />;
+    return <StreamingMarkdownText text={block.text || ''} live={!!isStreaming} growing={growing} />;
   }
 
   if (block.type === 'ask_user_question') {

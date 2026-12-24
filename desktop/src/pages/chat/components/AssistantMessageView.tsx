@@ -50,6 +50,8 @@ const SwarmRunCard = lazy(() => import('./SwarmRunCard').then((m) => ({ default:
 // lazy like the Swarm Run card: the plan's graph reads runReview, which binds the app's
 // i18n when it is imported, and a chat message must not load it at import
 const PlanCard = lazy(() => import('./PlanCard').then((m) => ({ default: m.PlanCard })));
+// the big card of a dispatch an id in the reply names (RefName), loaded on the first click
+const RefRunCard = lazy(() => import('./RefRunCard').then((m) => ({ default: m.RefRunCard })));
 import { TurnZoneList, ZONE_GAP } from './TurnZones';
 import type { ZoneContext } from './TurnZones';
 import { deriveTurnView, extractNextSteps, hasTurnChanges } from '../turnView';
@@ -63,6 +65,7 @@ import { useTranslation } from 'react-i18next';
 import { tf } from '../tf';
 import { ASSISTANT_NAME } from '../assistantName';
 import { ReadOnlyContext } from '../readOnlyContext';
+import { RefHostContext, type RefHost } from '../refNames';
 import { AssistantHeader } from './AssistantHeader';
 import { StreamingBee } from './StreamingBee';
 import { CompactChip, compactRunningLabel } from './CompactNotice';
@@ -249,6 +252,12 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 }) => {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  // the dispatch whose big card an id in the reply opened (RefName), and whether it is there yet
+  const [refRun, setRefRun] = useState<{ id: string; shown: boolean } | null>(null);
+  const onRefRunShown = useCallback(() => setRefRun((r) => (r ? { ...r, shown: true } : r)), []);
+  const closeRefRun = useCallback(() => setRefRun(null), []);
+  const opening = refRun && !refRun.shown ? refRun.id : null;
+  const refHost = useMemo<RefHost>(() => ({ sessionId, opening, openRun: (id) => setRefRun({ id, shown: false }) }), [sessionId, opening]);
   // The user's open/closed CHOICE per zone (turnZones ids: `thinking`, `ph-…`,
   // `stage-<name>`) and thought (`th-<ordinal>`), keyed by ids that are stable while the turn
   // streams AND across the stream-end reconcile that drops live-only tool_result
@@ -368,10 +377,11 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   // Render ONE block via ContentBlockRenderer (markdown text + the interactive
   // interrupt widgets). Tool calls never come through here — they are light strips in
   // a phase group (TurnZones), which takes its status from the projection.
-  const renderBlock = (block: ContentBlock, key: string) => (
+  const renderBlock = (block: ContentBlock, key: string, growing?: boolean) => (
     <ContentBlockRenderer
       key={key}
       block={block}
+      growing={growing}
       onAnswerQuestion={onAnswerQuestion}
       onPermissionDecision={onPermissionDecision}
       onEscalationSelect={onEscalationSelect}
@@ -440,6 +450,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
       </section>
     );
   };
+  // the text still being written: the message's last block, by the ordinal the zones key it by
+  const growingUnit = view.units.find((u) => 'textOrdinal' in u && u.index === turnContent.length - 1);
+  const growingKey = growingUnit && 'textOrdinal' in growingUnit ? `tx-${growingUnit.textOrdinal}-b` : null;
   const ctx: ZoneContext = {
     scope: memoryScope,
     isStreaming: !!isStreaming,
@@ -449,7 +462,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
     choice: (id) => processChoice.get(id),
     choose: chooseProcess,
     focusedAgentId,
-    renderText: (text, key) => <div className="text-[14px]">{renderBlock({ type: 'text', text }, key)}</div>,
+    renderText: (text, key) => <div className="text-[14px]">{renderBlock({ type: 'text', text }, key, !!isStreaming && key === growingKey)}</div>,
     renderNeeds,
     renderProducts: (z) => <ProductList blocks={z.blocks} />,
     renderDispatch: (z) => (z.block.type === 'swarm_run'
@@ -560,6 +573,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 
   return (
     <ReadOnlyContext.Provider value={!!readOnly}>
+    <RefHostContext.Provider value={refHost}>
     <div ref={messageRef} className="assistant-message group/msg min-w-0 flex gap-2.5 items-start">
       {afterSteer ? (
         /* the reply goes on under the steer: same column, no avatar (chat-steer §7) */
@@ -673,6 +687,12 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 
     </div>
     </div>
+    {refRun && (
+      <ErrorBoundary fallback={null}><Suspense fallback={null}>
+        <RefRunCard key={refRun.id} dispatchId={refRun.id} onShown={onRefRunShown} onClose={closeRefRun} />
+      </Suspense></ErrorBoundary>
+    )}
+    </RefHostContext.Provider>
     </ReadOnlyContext.Provider>
   );
 };

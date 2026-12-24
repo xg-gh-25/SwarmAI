@@ -1,0 +1,54 @@
+# A reply that names a dispatch, a plan, a pipeline run and a commit by id. The sandbox has no
+# Hive, so the Bash call keeps the records where the daemon keeps them (this sandbox's data
+# folder and workspace) and prints the reply, which the next step says as it is.
+steps:
+  - text: "I will look up what was sent."
+    tool_use:
+      name: Bash
+      input:
+        description: Look up what was sent
+        command: |-
+          python3 - <<'EOF'
+          import json, os, pathlib, subprocess, time
+          data = os.environ.get("SWARM_DATA_DIR")
+          if not data:  # only the replay sandbox's own data folder, never the real one
+              raise SystemExit("SWARM_DATA_DIR is not set: refusing to write test records")
+          data = pathlib.Path(data)
+          sid, now = os.environ.get("SWARM_APP_SESSION_ID", ""), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+          state = data / "state" / "swarm-out"
+          (state / "plans").mkdir(parents=True, exist_ok=True)
+          so, pl, run = "so_00000000b001", "pl_0b1c2d3e", "run_0b1c2d3e"
+          (state / "plans" / f"{pl}.json").write_text(json.dumps(
+              {"plan": pl, "session": sid, "person": "", "created_at": now, "updated_at": now, "task_at": {},
+               "title": "Three part upload cleanup", "packages": []}))
+          log = state / "dispatches.jsonl"
+          if not log.exists() or so not in log.read_text():
+              with open(log, "a") as f:
+                  f.write(json.dumps({"dispatch_id": so, "hive_id": "h1", "hive": "explorer", "session_id": None,
+                                      "title": "Fix the signer timeout", "origin": "swarm-out", "sent_at": now,
+                                      "dispatched_from": sid, "repos": [], "repo_notes": [],
+                                      "project_agent": {"brain": "SwarmAI", "mode": "code-change", "revision": "r1",
+                                                        "profile": None, "acceptance": "tests pass", "returns": "commits"}}) + "\n")
+          project = data / "SwarmWS" / "Projects" / "RefWalk"
+          runs = project / ".artifacts" / "runs" / run
+          runs.mkdir(parents=True, exist_ok=True)
+          (runs / "run.json").write_text(json.dumps({"id": run, "status": "completed", "profile": "bugfix",
+                                                     "requirement": "Retry an upload the network dropped halfway, keeping the parts the server already has"}))
+          repo = data / "ref-walk-repo"
+          git = ["git", "-C", str(repo), "-c", "user.name=walk", "-c", "user.email=walk@example.com"]
+          if not (repo / ".git").exists():
+              repo.mkdir()
+              subprocess.run([*git, "init", "-q"], check=True)
+              subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "fix(upload): resume from the last part the server kept"], check=True)
+          (project / "bindings.yaml").write_text(
+              f"ddd_spec_version: '1.0'\nbindings:\n- repo: uploader\n  kind: external\n  clone: https://example.com/uploader.git\n  worktree: {repo}\n"
+              "  delivery_contract: {remote_kind: github-pr, build_system: none, branch: main}\n")
+          sha = subprocess.run([*git, "rev-parse", "--short=9", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+          print(f"""I sent {so} to a Hive as the first part of `{pl}`; {run} covers the rest.
+
+          The timeout fix（{so}）landed as `{sha}`, and the retry ({run}) is done.
+
+          - Not known here: so_ffffffffffff
+          - A command stays a command: `swarm_out follow {so}`""")
+          EOF
+  - text: "{last_tool_result}"

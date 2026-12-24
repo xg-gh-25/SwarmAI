@@ -739,6 +739,8 @@ function PhaseNote({ text, renderKey, hasWork, open, onToggle, ctx }: {
   const toggle = (e: MouseEvent) => {
     if (!hasWork) return;
     const target = e.target as Element;
+    // a click in what the text opened over the page (a card, a tooltip: portals) is not on it
+    if (!e.currentTarget.contains(target)) return;
     if (target.closest('a, button:not([data-testid="segment-toggle"])')) return;
     if (window.getSelection()?.toString()) return;
     onToggle(!open);

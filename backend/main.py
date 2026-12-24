@@ -2183,6 +2183,9 @@ app.include_router(swarm_out_router, prefix="/api/swarm-out", tags=["swarm-out"]
 # the ship loop's owner commands on a red CI line (core/ship_ci), under Swarm Out's prefix
 from routers.ship import router as ship_router  # noqa: E402
 app.include_router(ship_router, prefix="/api/swarm-out/ship", tags=["swarm-out"])
+# the titles of the ids a chat reply names (core/ref_names), under the same prefix and guard
+from routers.ref_names import router as ref_names_router  # noqa: E402
+app.include_router(ref_names_router, prefix="/api/swarm-out/names", tags=["swarm-out"])
 from routers.swarm_out_remote import router as swarm_out_remote_router  # noqa: E402
 # a dispatched Hive session opened in a tab (docs/design/2026-10-29-swarm-out-hive-session-tab.md)
 app.include_router(swarm_out_remote_router, prefix="/api/swarm-out/remote", tags=["swarm-out"])

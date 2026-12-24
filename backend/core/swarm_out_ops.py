@@ -76,6 +76,8 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.fleet", "GET", f"{_SO}/fleet", _PO, "read"),
     _op("run.list", "GET", f"{_SO}/runs", _PO, "read"),
     _op("run.result", "GET", f"{_SO}/runs/{{dispatch_id}}/result", _PO, "read"),
+    # the title of each id a chat reply names (core/ref_names); a POST for its length only
+    _op("ref.names", "POST", f"{_SO}/names", _PO, "read"),
     # the correction being sent on a run now (its step), or its last failure: memory only
     _op("run.sending", "GET", f"{_SO}/runs/{{dispatch_id}}/sending", _PO, "read"),
     _op("run.refresh", "POST", f"{_SO}/runs/{{dispatch_id}}/refresh", _PO, "read"),
