@@ -25,6 +25,14 @@ from core.ingestion import api
 from core.ingestion.api import SCHEMA_DDL
 
 
+@pytest.fixture(autouse=True)
+def _this_process_is_the_live_owner(monkeypatch):
+    """The owner rows here name this process, which does not hold the owner lock file the
+    liveness check looks for (``status._owner_alive``; tested on its own)."""
+    monkeypatch.setattr("core.ingestion.status._owner_alive",
+                        lambda pid, started_at=None: pid == os.getpid())
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
