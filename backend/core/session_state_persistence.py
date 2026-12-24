@@ -21,6 +21,13 @@ Key invariants (PE-reviewed):
 - Staleness check: discard if >24hr old (F9)
 - File NOT deleted on read — next persist cycle overwrites atomically (crash-safe)
 - Lazy injection at get_or_create_unit (not boot-time restore on empty dict)
+- ``background: true`` on an entry: the session had background work of its CLI alive (an
+  agent, a command, or a finished one it had not answered yet) when it was written. The
+  work dies with the process, so the next start continues such a session
+  (core/restart_continue). ``background_at``: the work's last sign of life (epoch
+  seconds), so work silent for hours (a dev server beside an idle chat) is told from an
+  agent that was busy. Both optional: a file without them, from an older version, loads
+  the same and names no session.
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ def persist_session_state(
     units: Dict[str, Any],
     state_file: Path,
     pending_ids: Optional[Dict[str, str]] = None,
+    pending_background: Optional[Dict[str, float]] = None,
 ) -> int:
     """Persist live session metadata to disk for crash/restart recovery.
 
@@ -49,6 +57,9 @@ def persist_session_state(
         state_file: Path to write the state JSON.
         pending_ids: Unconsumed cached sdk_session_ids (from router._persisted_sdk_ids).
             Merged into the output so sessions not yet re-opened survive a second restart.
+        pending_background: those of them whose background work ended with an earlier
+            restart and which were not continued yet, with its last sign of life (kept for
+            the same reason).
 
     Returns:
         Number of sessions persisted.
@@ -72,6 +83,8 @@ def persist_session_state(
                 "turn_count": health.turn_count if health else 0,
                 "last_used": getattr(unit, "last_used", 0),
             }
+            if getattr(unit, "has_background_work", False) is True:
+                state[sid].update(_background(unit.background_sign_at()))
             count += 1
 
     # Merge unconsumed cached IDs for sessions not yet re-opened.
@@ -85,6 +98,8 @@ def persist_session_state(
                     "turn_count": 0,
                     "last_used": 0,
                 }
+                if pending_background and sid in pending_background:
+                    state[sid].update(_background(pending_background[sid]))
                 count += 1
 
     if count == 0:
@@ -104,6 +119,28 @@ def persist_session_state(
 
     logger.debug("Persisted %d session state(s) to %s", count, state_file)
     return count
+
+
+def _background(sign_at: float) -> Dict[str, Any]:
+    return {"background": True, "background_at": sign_at}
+
+
+def load_background_sessions(state_file: Path) -> Dict[str, float]:
+    """The sessions the file says had background work alive -> its last sign of life
+    (module docstring; 0 when not said). Read before ``load_persisted_state``, which judges
+    the file's age and removes a broken one; a file that cannot be read names none."""
+    try:
+        state = json.loads(state_file.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(state, dict):
+        return {}
+    out: Dict[str, float] = {}
+    for sid, meta in state.items():
+        if isinstance(meta, dict) and meta.get("background") is True and meta.get("sdk_session_id"):
+            at = meta.get("background_at")
+            out[sid] = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else 0.0
+    return out
 
 
 def load_persisted_state(state_file: Path) -> Dict[str, str]:

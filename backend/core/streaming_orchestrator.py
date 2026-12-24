@@ -2913,6 +2913,24 @@ class StreamingOrchestrator:
                         sdk_error_code,
                     )
 
+                    if getattr(self._parent, "_user_stopped_current_turn", False) is True:
+                        # The Stop's own result: the turn ends here with no terminal
+                        # event (core/turn_outcome ``none``; the ``turn_stop`` block says
+                        # it was stopped). Asked by the durable flag: ``interrupt()``
+                        # clears ``_interrupted`` as soon as the CLI acknowledges it,
+                        # often before this result is read, and the result then went on
+                        # to the failure path below and was recorded as ``sdk_error``.
+                        # Never retried, healed or continued. The unit may be past the
+                        # turn already (the Stop recycles its process): left as it is.
+                        self._parent._interrupted = False
+                        if self._parent.state in (SessionState.STREAMING, SessionState.WAITING_INPUT):
+                            self._parent._transition(SessionState.IDLE)
+                        self._parent.last_used = awake_time()
+                        logger.info(
+                            "session_unit.stopped_turn_result session_id=%s subtype=%s "
+                            "error_text=%.200s", self._parent.session_id, subtype, error_text)
+                        return
+
                     if self._parent._interrupted:
                         self._parent._interrupted = False
                         self._parent._transition(SessionState.IDLE)
@@ -3195,7 +3213,8 @@ class StreamingOrchestrator:
                 if _is_injected_turn(self._parent) and _is_blank_api_result(
                     content_emitted=self._parent._content_emitted,
                     is_error=is_error,
-                    interrupted=self._parent._interrupted,
+                    interrupted=(self._parent._interrupted
+                                 or getattr(self._parent, "_user_stopped_current_turn", False) is True),
                     output_tokens=output_tok,
                     subtype=subtype,
                 ):
@@ -3207,7 +3226,8 @@ class StreamingOrchestrator:
                 elif _is_blank_api_result(
                     content_emitted=self._parent._content_emitted,
                     is_error=is_error,
-                    interrupted=self._parent._interrupted,
+                    interrupted=(self._parent._interrupted
+                                 or getattr(self._parent, "_user_stopped_current_turn", False) is True),
                     output_tokens=output_tok,
                     subtype=subtype,
                 ):

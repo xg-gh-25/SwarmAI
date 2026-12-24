@@ -3,7 +3,8 @@
  *
  * Branches on `message.role`:
  * - `'user'`      -> delegates to UserMessageView (minimal text bubble); a Swarm Out
- *                    wake (its row's `metadata.origin === 'wake'`) is a WakeLine instead
+ *                    wake (its row's `metadata.origin === 'wake'`) is a WakeLine instead,
+ *                    a continuation after a restart (`'restart'`) a RestartLine
  * - `'assistant'`  -> delegates to AssistantMessageView (branded SwarmAI layout)
  *
  * All layout, avatar, header, and content rendering logic lives in the
@@ -25,7 +26,7 @@ import type { Message } from '../../../types';
 import type { ContextWarning } from '../../../hooks/useChatStreamingLifecycle';
 import { UserMessageView } from './UserMessageView';
 import { AssistantMessageView } from './AssistantMessageView';
-import { WakeLine, wakeOf } from './WakeLine';
+import { RestartLine, WakeLine, isRestart, wakeOf } from './WakeLine';
 
 export interface MessageBubbleProps {
   message: Message;
@@ -88,6 +89,7 @@ function MessageBubbleImpl({
   if (message.role === 'user') {
     const wake = wakeOf(message);
     if (wake) return <WakeLine message={message} wake={wake} />;
+    if (isRestart(message)) return <RestartLine message={message} />;
     return (
       <UserMessageView
         message={message}

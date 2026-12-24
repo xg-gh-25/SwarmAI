@@ -39,7 +39,9 @@ it and that it has not seen gets one system message:
   change wakes the session once.
 - **only when idle**: no turn open or starting (``SessionRouter.is_busy``) and no queued
   message (core/session_pending). A message sent while the session is busy would be
-  merged with the person's own words into one turn. A busy session is not counted down:
+  merged with the person's own words into one turn. Nor while the session waits for its
+  continuation after a restart (core/restart_continue ``waiting``): that turn carries the
+  digest, so one restart is one turn. A busy session is not counted down:
   it is looked at again after the next refresh.
 - **again, a bounded number of times**: a woken turn that did nothing leaves the run seen
   and unchanged, so no change wakes it again. A run that still needs its owner, that the
@@ -359,7 +361,9 @@ def _person_handled_unseen(r: dict, owner: str, data: dict[str, Any],
 
 
 async def _idle(router: Any, session: str) -> bool:
-    from core import session_pending
+    from core import restart_continue, session_pending
+    if restart_continue.waiting(session):
+        return False              # its continuation after a restart carries the digest itself
     if router.is_busy(session):
         return False
     try:

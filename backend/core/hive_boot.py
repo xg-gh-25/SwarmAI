@@ -39,7 +39,7 @@ Otherwise it writes ``turn_outcome.daemon_stopped_block`` with the ``repos`` a n
 computes (``SessionRouter._task_repo_facts``: the killed turn's commits still come back)
 through a ``TurnWriter``, like a turn's own outcome, and seals the turn with
 ``SessionRouter._seal_turn_record`` (``hive_records.seal_turn`` under the session's seal
-lock). The outcome's ``at`` is when the turn last wrote (``_ended_at``), not the boot's;
+lock). The outcome's ``at`` is when the turn last wrote (``ended_at``), not the boot's;
 its gate refusals are marked partial unless the turn only sat on its question. A second run changes nothing: the turn's last outcome is then
 ``daemon_stopped`` (never written again) and the marker is at the newest row. Rows that cannot be read:
 that session is skipped with a warning. It never reruns anything; a rerun stays the
@@ -50,7 +50,12 @@ backend died (core/hive_rescue), before it starts the backend again: ``SealRoute
 the router there, the three seal steps of ``SessionRouter`` and nothing else (no session
 runs in that process).
 
-Public: ``STARTED_AT``, ``close_open_turns``, ``SealRouter``.
+Every other session's open turns are closed by core/restart_continue, on any install, with
+the same reading and the same write (``open_turn``, ``ended_at``, ``write_stopped``) and no
+seal; it leaves the sessions bound to an order (``order_sessions``) to this module.
+
+Public: ``STARTED_AT``, ``close_open_turns``, ``SealRouter``, ``order_sessions``,
+``unreadable_orders``, ``open_turn``, ``ended_at``, ``write_stopped``.
 """
 from __future__ import annotations
 
@@ -88,7 +93,7 @@ def _blocks(row: dict) -> list[dict]:
     return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
 
 
-def _open_turn(rows: list[dict], marker: Optional[str], paused_closes: bool) -> Optional[str]:
+def open_turn(rows: list[dict], marker: Optional[str], paused_closes: bool) -> Optional[str]:
     """How the newest turn in *rows* (chronological, the newest ``TURN_ROWS``) was left
     open by the daemon's death, or None: ``open`` (no outcome, rows never sealed),
     ``continued`` (it paused, then its continuation — an answer or a permission, which
@@ -125,7 +130,7 @@ def _open_turn(rows: list[dict], marker: Optional[str], paused_closes: bool) -> 
     return "paused" if paused_closes else None
 
 
-def _ended_at(rows: list[dict]) -> Optional[str]:
+def ended_at(rows: list[dict]) -> Optional[str]:
     """When the cut-off turn last wrote, in UTC like an outcome's: its newest row's time
     (a row appended to carries ``updated_at``), never before the turn's last outcome."""
     from core import hive_records
@@ -142,20 +147,13 @@ def _ended_at(rows: list[dict]) -> Optional[str]:
     return max(out).isoformat() if out else None
 
 
-async def _close_one(router: Any, workspace: Any, session_id: str, waiting: Optional[set]) -> bool:
-    from core import hive_records, turn_outcome
+async def write_stopped(router: Any, session_id: str, rows: list[dict], how: str) -> bool:
+    """Write the ``daemon_stopped`` outcome of the turn *rows* end with (``open_turn`` said
+    *how* it was left open), as a turn's own outcome is written. False, nothing written,
+    when the session moved on while its repositories were read."""
+    from core import turn_outcome
     from core.turn_writer import TurnWriter
     from database import db
-    # rows that cannot be read raise: close_open_turns skips the session with a warning
-    rows = await db.messages.list_by_session_paginated(session_id, limit=hive_records.TURN_ROWS)
-    rows = [r for r in rows or [] if isinstance(r, dict)]
-    marker = await asyncio.to_thread(
-        lambda: hive_records._sealed_through(hive_records.session_dir(workspace, session_id)))
-    how = _open_turn(rows, marker, waiting is not None and session_id not in waiting)
-    if how is None:
-        return False
-    if how == "unsealed":
-        return await _seal_and_check(router, workspace, session_id, how)
     repos = await router._task_repo_facts(session_id)
     # nothing may have started in the session meanwhile (the start order of the boot keeps
     # turns out; this keeps a row of the outcome out of a turn that started anyway)
@@ -166,12 +164,27 @@ async def _close_one(router: Any, workspace: Any, session_id: str, waiting: Opti
         return False
     writer = TurnWriter(router, session_id, row_key=None, label="daemon-stopped")
     try:
-        written = await writer.record_outcome(
+        return await writer.record_outcome(
             # a turn that sat on its question counted its refusals in its paused outcome
-            turn_outcome.daemon_stopped_block(repos, at=_ended_at(rows), partial=how != "paused"))
+            turn_outcome.daemon_stopped_block(repos, at=ended_at(rows), partial=how != "paused"))
     finally:
         await writer.close()
-    if not written:
+
+
+async def _close_one(router: Any, workspace: Any, session_id: str, waiting: Optional[set]) -> bool:
+    from core import hive_records
+    from database import db
+    # rows that cannot be read raise: close_open_turns skips the session with a warning
+    rows = await db.messages.list_by_session_paginated(session_id, limit=hive_records.TURN_ROWS)
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    marker = await asyncio.to_thread(
+        lambda: hive_records._sealed_through(hive_records.session_dir(workspace, session_id)))
+    how = open_turn(rows, marker, waiting is not None and session_id not in waiting)
+    if how is None:
+        return False
+    if how == "unsealed":
+        return await _seal_and_check(router, workspace, session_id, how)
+    if not await write_stopped(router, session_id, rows, how):
         return False
     return await _seal_and_check(router, workspace, session_id, how)
 
@@ -195,10 +208,33 @@ async def _seal_and_check(router: Any, workspace: Any, session_id: str, how: str
     return True
 
 
+def order_sessions(workspace: Any) -> list[str]:
+    """The sessions this Hive's orders are bound to (core/hive_workspace), each once; none
+    off a Hive. Blocking (file reads)."""
+    from core import hive_records, hive_workspace
+    if not hive_records.on_hive():
+        return []
+    out: list[str] = []
+    for wid in hive_workspace._orders():
+        sid = (hive_workspace.load(workspace, wid) or {}).get("session_id")
+        if isinstance(sid, str) and hive_records.SESSION_RE.fullmatch(sid) and sid not in out:
+            out.append(sid)
+    return out
+
+
+def unreadable_orders(workspace: Any) -> list[str]:
+    """The orders of this Hive whose record does not read: ``order_sessions`` cannot name
+    their sessions. Blocking (file reads)."""
+    from core import hive_records, hive_workspace
+    if not hive_records.on_hive():
+        return []
+    return [wid for wid in hive_workspace._orders() if hive_workspace.load(workspace, wid) is None]
+
+
 async def close_open_turns(router: Any) -> int:
     """Close each turn the daemon's death left open (module doc); how many it closed.
     Only on a Hive. Never raises: a failure is logged per session."""
-    from core import hive_records, hive_workspace, pipeline_human
+    from core import hive_records, pipeline_human
     from core.project_registry import get_swarmws
     if not hive_records.on_hive():
         return 0
@@ -207,18 +243,8 @@ async def close_open_turns(router: Any) -> int:
         return 0
     workspace = get_swarmws()
 
-    def bound_sessions() -> list[str]:
-        out: list[str] = []
-        seen: set[str] = set()
-        for wid in hive_workspace._orders():
-            sid = (hive_workspace.load(workspace, wid) or {}).get("session_id")
-            if isinstance(sid, str) and hive_records.SESSION_RE.fullmatch(sid) and sid not in seen:
-                seen.add(sid)
-                out.append(sid)
-        return out
-
     try:
-        sessions = await asyncio.to_thread(bound_sessions)
+        sessions = await asyncio.to_thread(order_sessions, workspace)
     except Exception as exc:  # noqa: BLE001 — never holds the boot
         logger.warning("hive_boot: the orders could not be read (%s)", type(exc).__name__)
         return 0

@@ -99,13 +99,16 @@ class ComputerUse:
     ``subprocess`` pool by default)."""
 
     def __init__(self, backend: Any, publish: guards.Publish, *, run: Optional[Run] = None,
-                 idle_s: float = 120.0, max_s: float = 1800.0) -> None:
+                 idle_s: float = 120.0, max_s: float = 1800.0,
+                 was_stopped: Callable[[str], bool] = lambda _sid: False) -> None:
         self.backend = backend
         self._publish_raw = publish
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.keeper = guards.LeaseKeeper(backend, self._publish, idle_s=idle_s, max_s=max_s)
         self._run = run or _subprocess_pool
         self._sessions: dict[str, _SessionState] = {}
+        #: whether the person's Stop of a session still holds from before (a restart)
+        self._was_stopped = was_stopped
         self._lock: Optional[asyncio.Lock] = None
         self._watchdog: Optional[asyncio.Task] = None
 
@@ -114,7 +117,7 @@ class ComputerUse:
     def _state(self, session_id: str) -> _SessionState:
         st = self._sessions.get(session_id)
         if st is None:
-            st = self._sessions[session_id] = _SessionState()
+            st = self._sessions[session_id] = _SessionState(stopped=self._was_stopped(session_id))
         return st
 
     def _mutex(self) -> asyncio.Lock:
@@ -438,6 +441,12 @@ class ComputerUse:
         async with self._mutex():
             await self._end("user_stop", sid)
         return sid
+
+    def stop_holds(self, session_id: str) -> bool:
+        """Whether the person's Stop of the session is in force in this process (a stopped
+        session's state is kept until they write)."""
+        st = self._sessions.get(session_id)
+        return st is not None and st.stopped
 
     def on_person_message(self, session_id: str) -> None:
         """The person wrote to the session (their own message, not a system turn): their

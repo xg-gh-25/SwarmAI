@@ -1101,6 +1101,25 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
             row = await cursor.fetchone()
             return row[0] if row else 0
 
+    async def sessions_written_since(self, since: str) -> list[str]:
+        """The sessions with a row created at or after *since* (the column's own naive
+        local format), read from the (session_id, created_at) index alone."""
+        async with self._get_connection() as conn:
+            cursor = await conn.execute(
+                f"SELECT DISTINCT session_id FROM {self.table_name} WHERE created_at >= ?", (since,))
+            return [r[0] for r in await cursor.fetchall() if r[0]]
+
+    async def newest_user_rows(self, session_id: str, limit: int = 50) -> list[dict]:
+        """The session's newest user rows, newest first, queued ones included, without
+        their content: ``{id, role, created_at, sent, metadata}``."""
+        async with self._get_connection() as conn:
+            conn.row_factory = aiosqlite.Row
+            cursor = await conn.execute(
+                f"SELECT id, role, created_at, sent, metadata FROM {self.table_name} "
+                "WHERE session_id = ? AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (session_id, limit))
+            return [self._row_to_dict(row) for row in await cursor.fetchall()]
+
     async def role_counts_by_session(self, role: str, since: str | None = None) -> dict[str, int]:
         """ONE aggregate GROUP BY → {session_id: count} for messages of `role`,
         across ALL sessions. Replaces the session-quality sampler's N+1 pattern

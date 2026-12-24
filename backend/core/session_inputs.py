@@ -9,7 +9,7 @@
 - ``session_input_ids`` returns the persisted ledger carried into lifecycle hooks.
 - ``user_authored_text`` verifies and returns only a person's authored message text
   (optionally only of one session); ``user_message_events`` lists a session's own
-  messages, newest first.
+  messages, newest first; ``person_wrote_in`` says whether it has any.
 
 Every tool result is registered the same way whatever its tool (root kind ``tool_text``,
 trust ``external``). Nothing in a result's text is ever a measurement: a field named
@@ -397,6 +397,27 @@ def user_message_events(session_id: str, limit: int = 200) -> tuple[str, ...]:
     except sqlite3.Error:
         return ()
     return tuple(str(row[0]) for row in rows)
+
+
+#: the ledger kinds only a person's send records (``record_user_input_parts``: a system
+#: or channel-peer send is one event of its own kind)
+_PERSON_KINDS = ("user_message", "attachment", "quote", "fenced_content")
+
+
+def person_wrote_in(session_id: str) -> bool:
+    """Whether the person ever sent a message in *session_id* (an attachment alone
+    counts). False when none did or the ledger cannot be read."""
+    if not session_id or not _db_path().exists():
+        return False
+    try:
+        uri = f"file:{_db_path().resolve()}?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
+            return conn.execute(
+                "SELECT 1 FROM session_inputs WHERE session_id = ? "
+                f"AND kind IN ({','.join('?' * len(_PERSON_KINDS))}) LIMIT 1",
+                (session_id, *_PERSON_KINDS)).fetchone() is not None
+    except sqlite3.Error:
+        return False
 
 
 def person_message_ids(session_id: str, message_ids: Sequence[str]) -> frozenset[str]:

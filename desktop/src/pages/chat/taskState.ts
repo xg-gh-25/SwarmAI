@@ -135,7 +135,7 @@ export function readLastTurn(messages: readonly Message[]): LastTurn | null {
   // the live error, until the turn's own record arrives (it never does for a send refused
   // before its turn started)
   if (last.isError) return { end: 'error', code: last.errorCode, at: end?.at, card: true };
-  if (end?.end === 'error') return { ...end, card: !!deriveTurnView(last.content, false).failure };
+  if (end?.end === 'error' || end?.end === 'restarted') return { ...end, card: !!deriveTurnView(last.content, false).failure };
   return end;
 }
 

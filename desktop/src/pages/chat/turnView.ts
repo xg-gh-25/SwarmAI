@@ -192,7 +192,8 @@ export interface TurnView {
   units: TurnUnit[];
   /** The message's last turn ended in an error and only its persisted `turn_outcome`
    *  says so (a reloaded turn: the live error line and its card are gone). Shown as the
-   *  same error card as live, not as a unit. */
+   *  same error card as live, not as a unit. Or a restart cut it (`daemon_stopped`, code
+   *  `DAEMON_STOPPED`, no message: the card has its own words) and nothing came after it. */
   failure?: { code?: string; message: string; suggestedAction?: string;
     /** the raw API error, and when the turn ended: a model that could not be reached */
     detail?: string; at?: string };
@@ -458,6 +459,8 @@ export function deriveTurnView(
   let turnFrom = 0;
   /** The text unit a persisted error outcome was shown as, and that outcome. */
   let failedOutcome: { unit: TurnUnit; block: TurnOutcomeContent } | undefined;
+  /** The latest turn end a restart of SwarmAI caused. */
+  let cutOutcome: TurnOutcomeContent | undefined;
   // One tool step (and its sub-agent children) into the open process segment. `stand`:
   // a stand-in Agent step for sub-agent calls whose Agent was called in an earlier turn
   // (a background agent still running): running while the turn streams, else done.
@@ -579,8 +582,12 @@ export function deriveTurnView(
       // shown, `supersededLive`) and after a reload alike. The message's last turn gets
       // the error card (`failure`, set below: its Continue acts on the latest turn); an
       // earlier one keeps a line. A turn persisted while the CLI's own "API Error: ..."
-      // line was still shown as a reply holds that line: not twice.
-      const failed = block.ended === 'error' ? block.message?.trim() : undefined;
+      // line was still shown as a reply holds that line: not twice. A turn the person
+      // stopped did not fail, whatever its outcome says: before the backend recorded a
+      // Stop as `none`, many read `error` (core/turn_outcome).
+      const stoppedTurn = content.slice(turnFrom, index).some((b) => b.type === 'turn_stop' && b.turn !== false);
+      if (block.ended === 'daemon_stopped' && !stoppedTurn) cutOutcome = block;
+      const failed = block.ended === 'error' && !stoppedTurn ? block.message?.trim() : undefined;
       if (failed && !content.slice(turnFrom, index).some((b) => b.type === 'text'
           && !(b as TextContent)._liveError && (b.text || '').includes(failed))) {
         seg = null;
@@ -683,8 +690,10 @@ export function deriveTurnView(
   // It is the last turn's when no turn ended after it: no later turn_outcome, and only
   // display blocks after it (a turn stopped at once writes no text, but its own outcome).
   let failure: TurnView['failure'];
-  if (failedOutcome && content.slice(content.indexOf(failedOutcome.block) + 1)
-    .every((b) => b.type !== 'turn_outcome' && DISPLAY_TYPES.has(b.type))) {
+  const endsTheMessage = (end: TurnOutcomeContent) => content.slice(content.indexOf(end) + 1)
+    .every((b) => b.type !== 'turn_outcome' && DISPLAY_TYPES.has(b.type));
+  if (cutOutcome && endsTheMessage(cutOutcome)) failure = { code: 'DAEMON_STOPPED', message: '' };
+  if (failedOutcome && endsTheMessage(failedOutcome.block)) {
     units.splice(units.indexOf(failedOutcome.unit), 1);
     const b = failedOutcome.block;
     failure = {

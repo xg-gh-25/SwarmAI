@@ -41,7 +41,9 @@ command that names one as a path, ``names_person_only_store``):
   never starts a process or asks the CLI;
 - ``computer_use_switch.json`` — the person's switch for Computer use (``core.computer_use``):
   written by the person's enable of its entry (``routers/mcp.py``), removed when the entry
-  is turned off.
+  is turned off;
+- ``computer_use_stopped/`` — one marker per session whose computer use the person stopped,
+  there until they write in it (``core.computer_use.is_stopped``).
 
 An annotation from a server that does not run on this machine as a local process (an
 http / sse server, or a stdio command handed a URL anywhere in its arguments or
@@ -126,6 +128,8 @@ IDENTITY_KEY = "mcp_server_identity"
 
 PERSON_ONLY_FILES = ("tool_risk_overrides.json", "mcp_tool_answers.json",
                      "mcp_tool_annotations.json", "computer_use_switch.json")
+#: the directory of the person's Stops of computer use, as closed to agents as the files
+COMPUTER_USE_STOPS = "computer_use_stopped"
 
 _NAME_RE = re.compile(r"[^a-zA-Z0-9_-]")
 
@@ -162,9 +166,11 @@ def answers_path() -> Path:
 def person_only_paths() -> list[Path]:
     """The stores no agent may write (module doc), and the person's Computer use switch
     (``core.computer_use.switch_path``: written only by the person's enable of the entry,
-    ``routers/mcp.update_catalog_entry``)."""
+    ``routers/mcp.update_catalog_entry``) and everything in the directory of their Stops
+    of it."""
     from core.tool_risk import overrides_path
-    return [overrides_path(), answers_path(), annotations_path(), _data_dir() / PERSON_ONLY_FILES[3]]
+    return [overrides_path(), answers_path(), annotations_path(), _data_dir() / PERSON_ONLY_FILES[3],
+            _data_dir() / COMPUTER_USE_STOPS / "**"]
 
 
 def person_only_rules() -> list[str]:
@@ -175,7 +181,7 @@ def person_only_rules() -> list[str]:
 
 #: a store's name used as a path: after a directory separator, a redirect or ``tee``
 _STORE_PATH_RE = re.compile(
-    r"(?:/|>>?\s*|\btee\s+(?:-a\s+)?)(" + "|".join(re.escape(n) for n in PERSON_ONLY_FILES)
+    r"(?:/|>>?\s*|\btee\s+(?:-a\s+)?)(" + "|".join(re.escape(n) for n in (*PERSON_ONLY_FILES, COMPUTER_USE_STOPS))
     + r")\b", re.IGNORECASE)
 
 

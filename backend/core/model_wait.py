@@ -8,8 +8,8 @@ again at once it fails again, sent when the network is back it works. No other e
 waits, so this is not a retry of failed turns.
 
 Who waits: a turn the person started (a message they typed, one of theirs that was
-queued, a continuation of this module, and an answer or a background report that follows
-one of those), never in a channel's session and never in one dispatched to a Hive. The
+queued, a continuation of this module or after a restart (``core/restart_continue``), and
+an answer or a background report that follows one of those), never in a channel's session and never in one dispatched to a Hive. The
 router says so on the unit (``TurnWait``) when it admits a turn; a Bot, a job and a wake
 of the system have their own way to try again, so their turns carry none.
 
@@ -17,7 +17,8 @@ What a wait is: one row per session (``model_waits``), read into memory at start
 is gone when any of these deletes it, and exactly one can: its continuation (``take``,
 once the turn is claimed and holds a slot), the person's next message, Stop, Stop
 waiting, deleting the session (``end``). A continuation that took its row runs or is lost
-with the process; it is never started a second time.
+with the process; it is never started a second time here (one the process's end cut is
+closed and continued by ``core/restart_continue``, like any turn).
 
 The probe: one model call with one output token for all waits together, ``PROBE_PAUSES``
 apart, by a loop that ends when nothing waits. ``try_now`` runs one at once, or joins the

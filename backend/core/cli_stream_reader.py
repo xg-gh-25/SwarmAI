@@ -381,6 +381,13 @@ class CliStreamReader:
         return [{"id": tid, "tool_use_id": t.tool_use_id, "title": t.description[:200], "kind": t.task_type}
                 for tid, t in list(self._bg.items()) if tid in live]
 
+    @property
+    def background_seen_at(self) -> Optional[float]:
+        """The newest sign of life of the background tasks that count as running
+        (``awake_time()``), None when none does."""
+        live = self.background_tasks
+        return max((t.last_at for tid, t in list(self._bg.items()) if tid in live), default=None)
+
     def _bg_untool(self, task_id: Optional[str]) -> None:
         """Drop *task_id*'s tool_use_id mapping, only if it still points at it."""
         t = self._bg.get(task_id) if task_id else None

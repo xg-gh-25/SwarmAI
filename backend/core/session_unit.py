@@ -1272,6 +1272,15 @@ class SessionUnit:
         r = getattr(self, "_stream_reader", None)
         return r is not None and r.turn_pending
 
+    def background_sign_at(self) -> float:
+        """When the session's background work last gave a sign of life (epoch seconds): now
+        while one that finished waits for its answer, else its live tasks' newest frame.
+        Meaningful while ``has_background_work``."""
+        r = getattr(self, "_stream_reader", None)
+        answering = self._queued_injected() or (r is not None and r.turn_pending)
+        seen = r.background_seen_at if r is not None and not answering else None
+        return time.time() - (max(0.0, awake_time() - seen) if seen is not None else 0.0)
+
     @property
     def background_task_ids(self) -> frozenset:
         """The CLI background tasks that still count as running (empty: no reader)."""

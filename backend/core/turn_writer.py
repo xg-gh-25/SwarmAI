@@ -82,6 +82,9 @@ class TurnWriter:
         self._closed = False
         self._outcome_recorded = False   # record_outcome writes one block per turn
         self._lock = asyncio.Lock()
+        #: how the running turn ends (core/turn_outcome ``OutcomeRecorder``), set by
+        #: ``_published_turn`` with ``begin``: a Stop and a shutdown tell it so
+        self.outcome: Any = None
 
     @property
     def session_id(self) -> Optional[str]:

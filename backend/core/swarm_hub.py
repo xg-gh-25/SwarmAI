@@ -212,13 +212,21 @@ def target() -> str:
 
 async def send_message(router: Any, session_id: Optional[str], text: str, *,
                        client_id: str, label: str,
-                       wait: Optional[float] = None) -> dict[str, Any]:
+                       wait: Optional[float] = None, agent_id: str = "default",
+                       row_metadata: Optional[dict[str, Any]] = None,
+                       started: Optional[asyncio.Event] = None,
+                       ended: Optional[asyncio.Event] = None) -> dict[str, Any]:
     """Send *text* into *session_id* (None: a new session) as one system message, never
     steered into a running turn. Returns the router's ``accepted`` receipt (``sessionId``,
     ``queued``) once it owns the message; raises HubSendError when it does not within
     *wait* seconds (default ACCEPT_WAIT_S; the send may still be taken later: a retry
     with the same *client_id* is then the router's duplicate). The turn is read to its
-    end in a task of its own."""
+    end in a task of its own.
+
+    *row_metadata* goes on the message's row (session_router ``user_row_metadata``).
+    *started* is set once the turn runs (its process is up), *ended* once it is over;
+    both are set when the send ends any other way, so a caller can wait for either
+    (core/restart_continue: one continuation after another)."""
     accepted = asyncio.Event()
     receipt: dict[str, Any] = {}
 
@@ -226,20 +234,27 @@ async def send_message(router: Any, session_id: Optional[str], text: str, *,
         try:
             # skills and MCPs on: the send may be what spawns the session's process, and
             # the Swarm Out session needs s_swarm-out (the prewarm path spawns the same way)
-            gen = router.run_conversation(agent_id="default", user_message=text,
+            extra = {"row_metadata": row_metadata} if row_metadata is not None else {}
+            gen = router.run_conversation(agent_id=agent_id, user_message=text,
                                           session_id=session_id, client_id=client_id,
                                           enable_skills=True, enable_mcp=True,
-                                          input_origin="system", steer=False)
+                                          input_origin="system", steer=False, **extra)
             async with contextlib.aclosing(gen) as events:
                 async for ev in events:
                     if isinstance(ev, dict) and ev.get("type") == "accepted" and not accepted.is_set():
                         receipt.update(ev)
                         accepted.set()
+                    if started is not None and isinstance(ev, dict) and ev.get("type") == "session_start":
+                        started.set()
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — reported to the caller as not taken
             logger.warning("swarm_hub: sending %s to %s failed (%s)", label,
                            (session_id or "a new session")[:8], type(exc).__name__)
+        finally:
+            for ev_ in (started, ended):
+                if ev_ is not None:
+                    ev_.set()
 
     task = asyncio.create_task(drain(), name=f"swarm-hub-{label}"[:60])
     _DRAINS.add(task)

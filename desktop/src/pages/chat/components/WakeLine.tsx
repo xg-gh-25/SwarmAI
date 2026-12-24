@@ -12,7 +12,11 @@
  *
  * Text a run's dispatcher wrote (a title) is plain text, never translated.
  *
- * @exports WakeLine, wakeOf
+ * RestartLine — the system message that continued this session after SwarmAI restarted
+ * (backend core/restart_continue), told the same way by ``metadata.origin === "restart"``
+ * and drawn as the same line.
+ *
+ * @exports WakeLine, wakeOf, RestartLine, isRestart
  */
 import { useTranslation } from 'react-i18next';
 import type { Message } from '../../../types';
@@ -20,6 +24,34 @@ import { tf } from '../tf';
 
 /** the agent's colour (Swarm Out's "agent holds it" pill) */
 const AGENT = 'var(--line-judge)';
+
+/** One line of the system's in the chat; what the agent read is on hover. */
+function SystemLine({ message, text, testId, kind }: { message: Message; text: string; testId: string; kind?: string }) {
+  const rule = { background: `color-mix(in srgb, ${AGENT} 45%, transparent)` };
+  return (
+    <div className="flex items-center gap-3 py-2 px-4 select-none" role="note" data-testid={testId}
+      data-kind={kind} title={textOf(message)}>
+      <div className="flex-1 h-px" style={rule} />
+      <span className="text-xs whitespace-nowrap overflow-hidden text-ellipsis max-w-[80%] inline-flex items-center gap-1.5"
+        style={{ color: AGENT }}>
+        <span aria-hidden="true">⬡</span>
+        <span className="truncate">{text}</span>
+      </span>
+      <div className="flex-1 h-px" style={rule} />
+    </div>
+  );
+}
+
+/** Whether a user row is the message that continued the session after a restart. */
+export function isRestart(message: Message): boolean {
+  return message.role === 'user' && (message.metadata as Record<string, unknown> | undefined)?.origin === 'restart';
+}
+
+export function RestartLine({ message }: { message: Message }) {
+  const { t } = useTranslation();
+  return <SystemLine message={message} testId="restart-line"
+    text={tf(t, 'chat.restartContinued', 'Continued after a restart')} />;
+}
 
 export interface WakeInfo {
   kind: string;
@@ -62,16 +94,5 @@ export function WakeLine({ message, wake }: { message: Message; wake: WakeInfo }
       : quiet ? tf(t, 'sessionRuns.wakeQuiet', '{{names}}: no new events for a while · Swarm checks why', { names })
       : back ? tf(t, 'sessionRuns.wakeDone', '{{names}} came back · Swarm takes over: review the diff → land → judge', { names })
         : tf(t, 'sessionRuns.wakeChanged', '{{names}} changed · Swarm takes over', { names });
-  return (
-    <div className="flex items-center gap-3 py-2 px-4 select-none" role="note" data-testid="wake-line"
-      data-kind={wake.kind} title={textOf(message)}>
-      <div className="flex-1 h-px" style={{ background: `color-mix(in srgb, ${AGENT} 45%, transparent)` }} />
-      <span className="text-xs whitespace-nowrap overflow-hidden text-ellipsis max-w-[80%] inline-flex items-center gap-1.5"
-        style={{ color: AGENT }}>
-        <span aria-hidden="true">⬡</span>
-        <span className="truncate">{text}</span>
-      </span>
-      <div className="flex-1 h-px" style={{ background: `color-mix(in srgb, ${AGENT} 45%, transparent)` }} />
-    </div>
-  );
+  return <SystemLine message={message} text={text} testId="wake-line" kind={wake.kind} />;
 }

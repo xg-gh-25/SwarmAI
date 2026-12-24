@@ -5,7 +5,9 @@
  * Questions: after a reload (no live line) is the last turn's error the error card
  * (view.failure) and not a line? Live (the line and the outcome both present) is it shown
  * once, by the outcome card once it arrives? An earlier failed turn: a line where it ended, no card? A turn persisted with the
- * CLI's own "API Error" line as text: once? A completed turn: nothing added?
+ * CLI's own "API Error" line as text: once? A completed turn: nothing added? A turn the
+ * person stopped whose old outcome says `error`: no card, no line? A turn a restart cut:
+ * the restart card while it is the last, nothing once it went on or was stopped?
  */
 import { describe, it, expect } from 'vitest';
 import { deriveTurnView } from './turnView';
@@ -16,6 +18,42 @@ const outcome = (ended: string, message: string | null = MSG) =>
   ({ type: 'turn_outcome', ended, message } as unknown as ContentBlock);
 const shown = (content: ContentBlock[]) => deriveTurnView(content, false).units
   .filter((u) => 'text' in u && typeof u.text === 'string' && u.text.includes(MSG));
+
+describe('a turn the person stopped', () => {
+  const stop = { type: 'turn_stop', at: 'T', calls: [] } as unknown as ContentBlock;
+
+  it('is stopped, not failed, also where its outcome was recorded as an error', () => {
+    const view = deriveTurnView([{ type: 'text', text: 'Working.' } as ContentBlock, stop, outcome('error')], false);
+    expect(view.failure).toBeUndefined();
+    expect(view.units.map((u) => ('text' in u ? u.text : u.kind))).toEqual(['Working.']);
+    expect(view.stoppedMarker).toBe(true);
+  });
+
+  it('a later turn in the same message that failed is still a failure', () => {
+    expect(deriveTurnView([stop, outcome('none', null), outcome('error')], false).failure).toEqual({ message: MSG });
+  });
+
+  it('stopping background agents after the turn does not hide its error', () => {
+    const agents = { type: 'turn_stop', turn: false, calls: [], agents: [] } as unknown as ContentBlock;
+    expect(deriveTurnView([agents, outcome('error')], false).failure).toEqual({ message: MSG });
+  });
+});
+
+describe('a turn a restart cut', () => {
+  const cut = outcome('daemon_stopped', null);
+
+  it('gives the restart card while nothing came after it', () => {
+    expect(deriveTurnView([{ type: 'text', text: 'Working.' } as ContentBlock, cut], false).failure)
+      .toEqual({ code: 'DAEMON_STOPPED', message: '' });
+  });
+
+  it('says nothing once a turn went on after it, or when the person had stopped it', () => {
+    expect(deriveTurnView([cut, { type: 'text', text: 'Done.' } as ContentBlock, outcome('completed')], false).failure)
+      .toBeUndefined();
+    expect(deriveTurnView([{ type: 'turn_stop', calls: [] } as unknown as ContentBlock, cut], false).failure)
+      .toBeUndefined();
+  });
+});
 
 describe('a turn that ended in an error', () => {
   it('after a reload the last turn\'s persisted outcome becomes the error card, not a line', () => {

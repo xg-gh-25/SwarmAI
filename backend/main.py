@@ -1537,6 +1537,14 @@ async def lifespan(app: FastAPI):
             logger.info("Reopened %d dangling pending-message claim(s)", reopened)
     except Exception as exc:  # pragma: no cover - non-fatal startup guard
         logger.warning("reopen_dangling_claims failed (non-fatal): %s", exc)
+    # A turn the last process left open is closed as daemon_stopped, and the chats it was
+    # working in are picked to go on by themselves (core/restart_continue). Awaited here,
+    # before anything below can start a turn; the owner of backend.json only. The sends run
+    # in a task of their own once the server answers (_continue_after_restart below).
+    from core import restart_continue as _restart_continue
+    _restart_continue_on = _restart_continue.should_run(bool(_bjson_written))
+    if _restart_continue_on:
+        await _restart_continue.plan(session_registry.session_router)
     # Desktop CLI sessions reach the Bedrock thinking gateway on this port.
     from core.bedrock_thinking_gateway import set_listen_port as _set_gw_port
     _set_gw_port(backend_port)
@@ -1906,22 +1914,32 @@ async def lifespan(app: FastAPI):
     # this server accepts requests: the warm-up CLI asks it for the SwarmAI account's
     # credentials and is pointed at its thinking gateway.
     _warmer_start_task = None
+
+    async def _server_answers() -> bool:
+        for _ in range(300):   # up to about 30 s for uvicorn to listen
+            if await asyncio.to_thread(_is_port_listening, "127.0.0.1", backend_port):
+                return True
+            await asyncio.sleep(0.1)
+        logger.info("port %d not listening", backend_port)
+        return False
+
     if _bjson_written:
         async def _start_model_access_warmer() -> None:
             from core import model_access_warmer
-            for _ in range(300):   # up to about 30 s for uvicorn to listen
-                if await asyncio.to_thread(_is_port_listening, "127.0.0.1", backend_port):
-                    break
-                await asyncio.sleep(0.1)
-            else:
-                logger.info("model_access_warmer: port %d not listening, not started",
-                            backend_port)
+            if not await _server_answers():
+                logger.info("model_access_warmer: not started")
                 return
             pb = session_registry.prompt_builder
             if pb is not None:
                 await model_access_warmer.start(app_config, pb.warm_up_template)
 
         _warmer_start_task = asyncio.create_task(_start_model_access_warmer())
+
+    # The chats the restart cut go on, one after another (core/restart_continue), once
+    # this server accepts requests: a session's process asks it for its credentials.
+    _restart_continue_task = asyncio.create_task(
+        _restart_continue.run(session_registry.session_router, _server_answers),
+        name="restart-continue") if _restart_continue_on else None
 
     # The shutdown steps, run at most once (_run_teardown_once): by this lifespan's
     # exit, or first by the exit that follows /shutdown in subprocess mode.
@@ -1999,6 +2017,8 @@ async def lifespan(app: FastAPI):
             _bots_timer_task.cancel()
         if _attention_auto_task and not _attention_auto_task.done():
             _attention_auto_task.cancel()
+        if _restart_continue_task and not _restart_continue_task.done():
+            _restart_continue_task.cancel()   # what it had not sent is picked again next start
         try:
             from core import attention_auto as _attention_auto
             if _attention_auto._current is not None and not _attention_auto._current.done():
@@ -2562,6 +2582,8 @@ async def shutdown(request: Request):
             content={"status": "shutting_down"},
             background=BackgroundTask(_schedule_child_exit),
         )
+    if session_registry.session_router is not None:
+        session_registry.session_router.reopen()   # dev: this process goes on
     return {"status": "shutting_down"}
 
 

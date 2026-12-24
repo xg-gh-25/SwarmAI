@@ -92,6 +92,7 @@
       "details": "Details",
       "resumed": "The model couldn't be reached here. The reply went on when it could."
     },
+    "restartContinued": "Continued after a restart",
     "title": "Chat",
     "welcome": {
       "needsYou": "Needs you",
@@ -4086,6 +4087,8 @@
       "serviceUnavailable": "Service Unavailable",
       "slotsBusy": "Too Many Chats Running",
       "interrupted": "Interrupted",
+      "restarted": "Stopped by a restart",
+      "restartedMessage": "SwarmAI restarted while working on this. What was done so far is kept.",
       "errorOccurred": "An error occurred",
       "retryWhenSlotOpens": "↻ Retry when another chat finishes",
       "rateLimitExpired": "✓ Rate limit expired — you may resume.",

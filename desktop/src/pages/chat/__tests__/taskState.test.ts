@@ -110,5 +110,7 @@ describe('readLastTurn: how the transcript says the last turn ended', () => {
     expect(readLastTurn([ask, msg('assistant', [text('x'), outcome('error', { message: 'boom', code: 'E' })])]))
       .toMatchObject({ end: 'error', code: 'E', card: true });
     expect(readLastTurn([ask, msg('assistant', [text('x'), outcome('error')])])).toMatchObject({ end: 'error', card: false });
+    // the restart card has Continue itself
+    expect(readLastTurn([ask, msg('assistant', [text('x'), outcome('daemon_stopped')])])).toMatchObject({ end: 'restarted', card: true });
   });
 });

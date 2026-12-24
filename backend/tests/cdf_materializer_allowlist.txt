@@ -89,6 +89,7 @@ core/projection_layer.py:project_experts  # exempt: projected expert prompts und
 core/security_hooks.py:create_active_run_commit_gate._gate  # exempt: via gate_force: force_bypass audit log
 core/security_hooks.py:create_audit_marker_write_gate.audit_marker_write_gate  # exempt: via gate_force: force_bypass audit log
 core/session_router.py:SessionRouter._run_conversation_impl  # exempt: opener.open(session_id, unit) is a session opener, not a file (mode unreadable: flagged fail-closed)
+core/session_router.py:SessionRouter.run_conversation  # exempt: via computer_use.on_person_message: computer_use_stopped/<session>, the marker of the person's Stop
 core/session_state_persistence.py:load_persisted_state  # exempt: session state file
 core/session_state_persistence.py:persist_session_state  # exempt: session state file
 core/session_unit.py:SessionUnit._force_kill  # exempt: via kill_audit.record: kill audit log

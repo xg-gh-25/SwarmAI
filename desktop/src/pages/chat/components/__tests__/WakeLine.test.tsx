@@ -7,12 +7,16 @@
  * say so; is a message the person typed a bubble even when it starts with the marker
  * text, and is a wake from before the metadata left as it was; does a wake about a silent
  * Hive say that instead of "changed"; does a wake about a running run with no new events
- * say that, not "changed" nor "not answering".
+ * say that, not "changed" nor "not answering". A continuation after a restart
+ * (`origin: restart`): one system line in both languages, never a bubble; the same text
+ * typed by the person is a bubble.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MessageBubble } from '../MessageBubble';
 import type { Message } from '../../../../types';
+import en from '../../../../i18n/locales/en.json';
+import zh from '../../../../i18n/locales/zh.json';
 
 const MARKER = '[Swarm Out auto-continue] Runs you dispatched need you (listed above).';
 const user = (text: string, metadata?: Message['metadata']): Message => ({
@@ -23,6 +27,32 @@ const user = (text: string, metadata?: Message['metadata']): Message => ({
 // the user bubble watches its width (jsdom has no ResizeObserver)
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+});
+
+describe('a continuation after a restart', () => {
+  const TEXT = '[SwarmAI restarted] SwarmAI restarted while you were working. Continue that work.';
+
+  it('is one system line, not a message the person typed', () => {
+    render(<MessageBubble message={user(TEXT, { client_id: 'restart-continue-1', origin: 'restart', restart: { kind: 'turn' } })} />);
+    const line = screen.getByTestId('restart-line');
+    expect(line.textContent).toContain('Continued after a restart');
+    expect(line.getAttribute('title')).toBe(TEXT);
+    expect(screen.queryByText(TEXT)).toBeNull();
+    expect(screen.queryByTestId('wake-line')).toBeNull();
+  });
+
+  it('has its words in both languages', () => {
+    expect(en.chat.restartContinued).toBe('Continued after a restart');
+    expect(zh.chat.restartContinued).toMatch(/重启/);
+    expect(zh.ui.ChatErrorMessage.restarted).toMatch(/重启/);
+    expect(zh.ui.ChatErrorMessage.restartedMessage).toMatch(/重启/);
+  });
+
+  it("the person's own message with that text stays a bubble", () => {
+    render(<MessageBubble message={user(TEXT, { client_id: 'local-1' })} />);
+    expect(screen.queryByTestId('restart-line')).toBeNull();
+    expect(screen.getByText(TEXT)).toBeTruthy();
+  });
 });
 
 describe('a wake row', () => {

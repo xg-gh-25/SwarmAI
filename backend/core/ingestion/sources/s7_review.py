@@ -220,18 +220,22 @@ def knowledge_view(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     store's own bookkeeping (session, timestamps, model, client ids: measured 2026-11-03
     at three times the size of what the rows said). Shown: the person's messages and what
     the agent said, whole; the files a turn changed (paths and status); a declared
-    check's Bash exit status; how a turn ended when it did not complete; per message one line of
+    check's Bash exit status; how a turn ended when it did not complete (``stopped``: the
+    person pressed Stop); per message one line of
     the tools used, consecutive messages that only used tools as one line. Not shown: the
     agent's thoughts, a tool call's command or input, a call's outcome line, the cards the
     app draws (a pipeline stage, deliverables, a dispatch, a permission prompt). A row left
     with nothing to show is not shown."""
     from core import session_inputs
+    from core.turn_outcome import is_stop
     calls = session_inputs.tool_calls(rows)
+    stopped = False          # the person stopped the turn being read
     out: list[dict[str, Any]] = []
     tools_of: dict[int, list[dict[str, Any]]] = {}    # out index -> the tool blocks it stands for
     for row in rows:
         content = row.get("content")
         if row.get("role") == "user" or not isinstance(content, list):
+            stopped = False
             out.append({"id": row.get("id"), "role": row.get("role"), "content": content})
             continue
         blocks = [b for b in content if isinstance(b, dict)]
@@ -245,8 +249,15 @@ def knowledge_view(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 shown.append({"type": "turn_changes", "files": [
                     {k: f[k] for k in _CHANGE_FIELDS if k in f}
                     for f in block.get("files") or [] if isinstance(f, dict)]})
-            elif kind == "turn_outcome" and block.get("ended") not in (None, "completed"):
-                shown.append({k: block[k] for k in ("type", "ended", "subtype") if k in block})
+            elif is_stop(block):
+                stopped = True
+            elif kind == "turn_outcome":
+                if stopped:
+                    # the person's Stop, also where an older outcome recorded it as an error
+                    shown.append({"type": "turn_outcome", "ended": "stopped"})
+                elif block.get("ended") not in (None, "completed"):
+                    shown.append({k: block[k] for k in ("type", "ended", "subtype") if k in block})
+                stopped = False
             elif kind == "tool_result" and (found := _measured_result(block, calls)):
                 measured.append(found)
         last = len(out) - 1

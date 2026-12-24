@@ -21,7 +21,7 @@ session_id}`` goes out on the session's event stream (``core.session_events``, o
 turn); ``POST /api/computer/stop`` (``routers/computer.py``) is the person's Stop.
 
 Public: ``SERVER_NAME``, ``CATALOG_ID``, ``offered``, ``available_here``, ``enabled_in``,
-``controller``, ``get_computer_mcp_server``, ``lease_holder``, ``user_stop``,
+``controller``, ``get_computer_mcp_server``, ``lease_holder``, ``user_stop``, ``is_stopped``,
 ``on_person_message``, ``on_turn_end``, ``confirmation``, ``decided``, ``switch_path``,
 ``set_switch``, ``switch_on``, ``ACT_CONFIRMED_TOOL``.
 """
@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -122,7 +123,7 @@ def controller() -> ComputerUse:
     global _CONTROLLER
     if _CONTROLLER is None:
         from .backends import default_backend
-        _CONTROLLER = ComputerUse(default_backend(), _hub_publish)
+        _CONTROLLER = ComputerUse(default_backend(), _hub_publish, was_stopped=is_stopped)
     return _CONTROLLER
 
 
@@ -137,6 +138,57 @@ def get_computer_mcp_server(session_context: dict):
         return None
 
 
+# ── the person's Stop, kept across a restart ─────────────────────────────────
+# One marker file per stopped session, there until the person writes in it: a restart
+# forgets the controller, never their Stop. Its being there is the whole fact, so there is
+# nothing to parse, and one session's Stop never rewrites another's.
+
+_SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")
+
+
+def _stop_marker(session_id: str) -> Optional[Path]:
+    """In a directory no agent writes (``core.mcp_declarations.person_only_paths``)."""
+    from config import get_app_data_dir
+    from core.mcp_declarations import COMPUTER_USE_STOPS
+    if not _SID_RE.fullmatch(session_id or ""):
+        return None
+    return Path(get_app_data_dir()) / COMPUTER_USE_STOPS / session_id
+
+
+def _keep_stop(session_id: str) -> None:
+    """Write the session's marker. Blocking."""
+    marker = _stop_marker(session_id)
+    if marker is None:
+        return
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    except OSError as exc:
+        logger.warning("computer_use: the person's Stop will not outlive a restart (%s)", exc)
+
+
+def _lift_stop(session_id: str) -> None:
+    """Remove the session's marker (one unlink; on the event loop, so that it is ordered
+    with the controller's own state)."""
+    marker = _stop_marker(session_id)
+    try:
+        if marker is not None:
+            marker.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("computer_use: the person's Stop of %s could not be lifted for good (%s)",
+                       session_id, exc)
+
+
+def is_stopped(session_id: str) -> bool:
+    """Whether the person stopped the session's computer use and has not written in it
+    since. A marker that cannot be checked counts as one."""
+    marker = _stop_marker(session_id)
+    try:
+        return marker is not None and marker.exists()
+    except OSError:
+        return True
+
+
 def lease_holder():
     """The current lease (``guards.Lease``: app, session_id), None when none."""
     return _CONTROLLER.lease_holder() if _CONTROLLER is not None else None
@@ -146,13 +198,26 @@ async def user_stop(session_id: Optional[str] = None) -> Optional[str]:
     """The person's Stop (``POST /api/computer/stop``)."""
     if _CONTROLLER is None:
         return None
-    return await _CONTROLLER.user_stop(session_id)
+    lease = _CONTROLLER.lease_holder()
+    sid = session_id or (lease.session_id if lease is not None else None)
+    if not sid:
+        return None
+    try:
+        return await _CONTROLLER.user_stop(sid)     # in force before its first await
+    finally:
+        # then for a restart, off the loop: the Stop itself never waits for a disk
+        await asyncio.to_thread(_keep_stop, sid)
+        if not _CONTROLLER.stop_holds(sid):
+            _lift_stop(sid)                         # the person wrote meanwhile
 
 
 def on_person_message(session_id: Optional[str]) -> None:
     """The person wrote to *session_id* (``session_router.run_conversation`` with
     ``input_origin == "person"``): their computer-use Stop is lifted."""
-    if _CONTROLLER is not None and session_id:
+    if not session_id:
+        return
+    _lift_stop(session_id)
+    if _CONTROLLER is not None:
         _CONTROLLER.on_person_message(session_id)
 
 

@@ -353,3 +353,135 @@ async def test_a_cancel_after_the_outcome_was_written_never_doubles_it():
     assert await writer.record_outcome({"type": "turn_outcome", "ended": "completed"}) is False
     await writer.close()
     assert len(await _outcomes(sid)) == 1
+
+
+# ── the person's Stop (module doc of core/turn_outcome) ───────────────────────
+
+_SDK_ERROR = ({"type": "error", "code": "SDK_ERROR", "message": "aborted"},
+              {"type": "result", "subtype": "sdk_error", "stop_reason": "error", "total_cost_usd": 0.4})
+
+
+def test_a_stops_own_error_is_the_stop_not_a_failure():
+    rec = OutcomeRecorder()
+    rec.stopped()
+    for e in _SDK_ERROR:
+        rec.note(e)
+    b = rec.block()
+    assert (b["ended"], b["subtype"], b["code"], b["message"]) == ("none", None, None, None)
+    assert b["cli_cost_total"] == 0.4, "what it cost is still known"
+    rec = OutcomeRecorder()
+    rec.stopped()
+    rec.crashed(RuntimeError("killed"))
+    assert (rec.block()["ended"], rec.block()["exception"]) == ("none", None)
+    rec = OutcomeRecorder()                  # it finished before the Stop reached it
+    rec.stopped()
+    rec.note({"type": "result", "subtype": "success"})
+    assert rec.block()["ended"] == "completed"
+
+
+def test_a_shutdown_is_told_from_a_stop_and_from_an_ending():
+    rec = OutcomeRecorder()
+    rec.shutting_down()
+    rec.note({"type": "error", "code": "TURN_ABANDONED", "message": "cut"})
+    b = rec.block(repos=[])
+    assert (b["ended"], b["code"], b["repos"]) == ("daemon_stopped", None, [])
+    rec = OutcomeRecorder()
+    rec.stopped()
+    rec.shutting_down()
+    assert rec.block()["ended"] == "none"
+
+
+def test_only_a_stop_of_a_turn_is_a_stop():
+    from core.turn_outcome import is_stop
+    assert is_stop({"type": "turn_stop"}) and not is_stop({"type": "turn_stop", "turn": False})
+    assert not is_stop({"type": "turn_outcome"}) and not is_stop(None)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_turn_ends_as_none_with_its_receipt():
+    """The router's real path: the Stop's receipt is written while the turn runs, then the
+    stopped process reports an error."""
+    from database import db
+    sid = "s-to-stop"
+    router = _router()
+    running, stopped = asyncio.Event(), asyncio.Event()
+
+    async def cli(**kwargs):
+        yield {"type": "session_start", "sessionId": sid}
+        yield {"type": "assistant", "model": "test", "content": [{"type": "text", "text": "working"}]}
+        running.set()
+        await stopped.wait()
+        for ev in _SDK_ERROR:
+            yield dict(ev)
+    turn = asyncio.create_task(_turn(router, sid, cli))
+    await running.wait()
+    unit = router.get_unit(sid)
+    unit._transition(SessionState.STREAMING)
+
+    async def interrupt(**_kw):
+        stopped.set()
+        return True
+    with patch.object(unit, "interrupt", interrupt):
+        assert (await router.interrupt_session(sid))["success"]
+    await turn
+    [o] = await _outcomes(sid)
+    assert (o["ended"], o["subtype"], o["message"]) == ("none", None, None)
+    kinds = [b["type"] for r in await db.messages.list_by_session(sid) for b in r["content"]]
+    assert "turn_stop" in kinds
+
+
+def _stop_result(**kw):
+    from claude_agent_sdk import ResultMessage
+    return ResultMessage(**{"subtype": "error_during_execution", "duration_ms": 9000, "duration_api_ms": 10,
+                            "is_error": True, "num_turns": 1, "session_id": "sdk-test", "result": "Request aborted",
+                            "usage": {"input_tokens": 1, "output_tokens": 0}, **kw})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleared", [True, False])
+@pytest.mark.parametrize("worked", [True, False])
+@pytest.mark.parametrize("result", [
+    {}, {"result": ""}, {"result": "API Error: 529 overloaded_error"},
+    {"subtype": "success", "is_error": False, "result": ""}])
+async def test_the_result_of_a_stopped_turn_is_no_failure_and_is_never_retried(cleared, worked, result):
+    """The real orchestrator. *cleared*: ``interrupt()`` was acknowledged, and cleared its
+    own flag, before the result was read: the case recorded as ``sdk_error``."""
+    from tests.test_tool_call_leak_guard import _drive, _make_orchestrator
+    orch = _make_orchestrator()
+    orch._parent._content_emitted = worked
+    orch._parent._user_stopped_current_turn = True
+    orch._parent._interrupted = not cleared
+    with patch("core.usage_accounting.record_sync", lambda rows: None):
+        events, raised = await _drive(orch, [_stop_result(**result)])
+    assert raised is None, "nothing re-runs a turn the person stopped"
+    assert not [e for e in events if e.get("type") == "error" or e.get("subtype") == "sdk_error"]
+
+
+@pytest.mark.asyncio
+async def test_the_same_result_with_no_stop_is_still_a_failure():
+    from tests.test_tool_call_leak_guard import _drive, _make_orchestrator
+    orch = _make_orchestrator()
+    orch._parent._content_emitted = True
+    with patch("core.usage_accounting.record_sync", lambda rows: None):
+        events, raised = await _drive(orch, [_stop_result()])
+    assert raised is None and [e["subtype"] for e in events if e.get("type") == "result"] == ["sdk_error"]
+
+
+def test_readers_take_an_old_stop_recorded_as_an_error_as_a_stop():
+    """Rows from before the fix stay as they are: the ``turn_stop`` decides."""
+    from core.ingestion.sources.s7_review import knowledge_view
+    from core.swarm_out_results import summarize
+    old = {"type": "turn_outcome", "ended": "error", "subtype": "sdk_error", "message": "aborted"}
+    user = {"id": "u", "role": "user", "content": [{"type": "text", "text": "go"}]}
+
+    def rows(*blocks):
+        return [user, *({"id": f"a{i}", "role": "assistant", "content": [b]} for i, b in enumerate(blocks))]
+    stop, agents_only = {"type": "turn_stop", "calls": []}, {"type": "turn_stop", "turn": False}
+    assert summarize(rows(stop, old))["ended"] == "stopped" and summarize(rows(stop, old))["error"] is None
+
+    def seen(*blocks):
+        return [b for r in knowledge_view(rows(*blocks)) if r["role"] == "assistant" for b in r["content"]]
+    assert seen(stop, old) == [{"type": "turn_outcome", "ended": "stopped"}]
+    assert seen(agents_only, old) == [{"type": "turn_outcome", "ended": "error", "subtype": "sdk_error"}]
+    # one Stop is one turn's: a later turn that failed is a failure
+    assert [b["ended"] for b in seen(stop, old, old)] == ["stopped", "error"]

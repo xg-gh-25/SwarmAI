@@ -18,6 +18,8 @@
  *                             expiry), with a button to the account page
  * - the model could not be reached (`MODEL_REGION_BLOCKED`, `MODEL_UNREACHABLE`,
  *   `MODEL_CREDENTIALS_MISSING`) — ModelBlockedCard: worded here, waits, Try now
+ * - `DAEMON_STOPPED`        — SwarmAI restarted under the turn (turnView `failure`):
+ *                             informational, its words are here
  * - any other code (an interrupted turn, a timeout, a failed call) — a Continue button
  *   when `onContinue` is given (the last message only): the turn stopped early, so
  *   this is where asking it to go on belongs. A card with its own action above
@@ -59,6 +61,11 @@ export interface ChatErrorMessageProps {
   inert?: boolean;
 }
 
+/** Not a failure of the call: amber, less alarming (no code: an interrupted turn). */
+const INFORMATIONAL_CODES = new Set([
+  'SDK_SUBPROCESS_TIMEOUT', 'AGENT_TIMEOUT', 'QUEUE_TIMEOUT', 'ACCOUNT_NOT_CONNECTED', 'DAEMON_STOPPED',
+]);
+
 /** Codes whose card already carries the one action that fixes it: no Continue. */
 const OWN_ACTION_CODES = new Set([
   'CREDENTIALS_EXPIRED', 'ACCOUNT_NOT_CONNECTED', 'QUEUE_TIMEOUT', 'RATE_LIMIT_EXCEEDED',
@@ -70,6 +77,7 @@ const OWN_ACTION_CODES = new Set([
 export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, sessionId, outcomeAt, inert }: ChatErrorMessageProps) {
   const { t } = useTranslation();
   const { triggerHealthCheck } = useHealth();
+  const informational = !error.code || INFORMATIONAL_CODES.has(error.code);
 
   // SERVICE_UNAVAILABLE triggers immediate health check (a live failure only)
   useEffect(() => {
@@ -98,7 +106,7 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
       className={`border-l-4 rounded-r-lg p-4 my-2 ${
         // Informational errors (timeouts, queue) get amber styling — less alarming.
         // Hard errors (rate limit, credentials, service down) get red.
-        error.code === 'SDK_SUBPROCESS_TIMEOUT' || error.code === 'AGENT_TIMEOUT' || error.code === 'QUEUE_TIMEOUT' || error.code === 'ACCOUNT_NOT_CONNECTED' || !error.code
+        informational
           ? 'border-amber-500 bg-amber-950/30'
           : 'border-red-500 bg-red-950/40'
       }`}
@@ -107,7 +115,7 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
       {/* Error header */}
       <div className="flex items-center gap-2 mb-1">
         <span className={`material-symbols-outlined icon-sm ${
-          error.code === 'SDK_SUBPROCESS_TIMEOUT' || error.code === 'AGENT_TIMEOUT' || error.code === 'QUEUE_TIMEOUT' || error.code === 'ACCOUNT_NOT_CONNECTED' || !error.code
+          informational
             ? 'text-amber-400'
             : 'text-red-400'
         }`}>
@@ -115,12 +123,14 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
             ? 'schedule'
             : error.code === 'QUEUE_TIMEOUT'
               ? 'hourglass_top'
+              : error.code === 'DAEMON_STOPPED'
+                ? 'restart_alt'
               : !error.code
                 ? 'sync_problem'
                 : 'error'}
         </span>
         <span className={`font-semibold text-sm ${
-          error.code === 'SDK_SUBPROCESS_TIMEOUT' || error.code === 'AGENT_TIMEOUT' || error.code === 'QUEUE_TIMEOUT' || error.code === 'ACCOUNT_NOT_CONNECTED' || !error.code
+          informational
             ? 'text-amber-400'
             : 'text-red-400'
         }`}>
@@ -138,6 +148,8 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
                     ? t('credentialBanner.chat.notConnected')
                     : error.code === 'QUEUE_TIMEOUT'
                       ? t('ui.ChatErrorMessage.slotsBusy')
+                    : error.code === 'DAEMON_STOPPED'
+                      ? t('ui.ChatErrorMessage.restarted')
                       : error.code ?? t('ui.ChatErrorMessage.interrupted')}
         </span>
       </div>
@@ -146,6 +158,8 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, session
       <p className="text-[var(--color-text)] text-sm mb-1">
         {error.code === 'ACCOUNT_NOT_CONNECTED'
           ? t('credentialBanner.remedy.not_connected.message')
+          : error.code === 'DAEMON_STOPPED'
+          ? t('ui.ChatErrorMessage.restartedMessage')
           : (error.message ?? t('ui.ChatErrorMessage.errorOccurred'))}
       </p>
 

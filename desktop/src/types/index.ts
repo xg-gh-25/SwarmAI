@@ -504,8 +504,9 @@ export interface TurnChangesContent {
 }
 
 /** How a turn ended — written by the BACKEND at every started turn's end
- *  (core/turn_outcome). A display block the chat does not render; Swarm Out reads it
- *  from a Hive to tell a finished run from a failed one. */
+ *  (core/turn_outcome). The chat renders only an error and a restart's cut, as the error
+ *  card (turnView `failure`); Swarm Out reads it from a Hive to tell a finished run from a
+ *  failed one. A turn with a `turn_stop` was stopped, even where this says `error`. */
 export interface TurnOutcomeContent {
   type: 'turn_outcome';
   ended: 'completed' | 'turn_limit' | 'error' | 'crashed' | 'paused' | 'none' | 'daemon_stopped' | string;

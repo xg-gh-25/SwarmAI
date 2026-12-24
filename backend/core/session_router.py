@@ -38,6 +38,7 @@ from . import session_events
 from .turn_writer import TurnWriter
 from . import transcript_feed  # noqa: F401 — publishes out-of-turn transcript changes
 from . import transcript_order
+from . import turn_outcome
 from .session_unit import SessionState, SessionUnit
 from .turn_phase import PREPARING as TURN_PHASE_PREPARING, turn_phase_event
 
@@ -2220,8 +2221,10 @@ _SEAL_TASKS: set = set()
 _SEAL_LOCKS: dict = {}
 
 
-#: the keys a system turn's sender may record on its user row (the Swarm Out wake's)
-SYSTEM_ROW_KEYS = ("origin", "wake")
+#: the keys a system turn's sender may record on its user row (the Swarm Out wake's, a
+#: restart's continuation's), and the origins it may claim
+SYSTEM_ROW_KEYS = ("origin", "wake", "restart")
+SYSTEM_ROW_ORIGINS = ("wake", "restart")
 
 
 def user_row_metadata(client_id: Optional[str], input_origin: str,
@@ -2231,14 +2234,16 @@ def user_row_metadata(client_id: Optional[str], input_origin: str,
     2026-10-31-swarm-run §5.10), so no reader counts it as the person's.
 
     *row_metadata*: what a system turn's sender records about its message (the Swarm Out
-    wake: ``origin: wake`` and the runs it is about, core/swarm_out_wake), merged only
+    wake: ``origin: wake`` and the runs it is about, core/swarm_out_wake; the
+    continuation after a restart: ``origin: restart``, core/restart_continue), merged only
     for ``input_origin == "system"``: a message the person typed, a channel's or the
-    Host's never carries it. Only the wake's own keys are taken (``SYSTEM_ROW_KEYS``):
-    never ``client_id``, and never another origin."""
+    Host's never carries it. Only these senders' own keys are taken (``SYSTEM_ROW_KEYS``):
+    never ``client_id``, and never another origin (``SYSTEM_ROW_ORIGINS``)."""
     meta = {"client_id": client_id} if client_id else {}
     if input_origin == "host":
         meta["origin"] = "host"
-    if input_origin == "system" and isinstance(row_metadata, dict) and row_metadata.get("origin") == "wake":
+    if input_origin == "system" and isinstance(row_metadata, dict) \
+            and row_metadata.get("origin") in SYSTEM_ROW_ORIGINS:
         meta.update({k: row_metadata[k] for k in SYSTEM_ROW_KEYS if k in row_metadata})
     return meta or None
 
@@ -2313,19 +2318,18 @@ class SessionRouter:
         # Design §2B fix: old restore_session_state() iterated _units which is
         # empty at boot. This caches the mapping; get_or_create_unit() injects.
         self._persisted_sdk_ids: dict[str, str] = {}
-        try:
-            from .session_state_persistence import load_persisted_state
-            from jobs.paths import APP_DATA_DIR
-
-            state_file = APP_DATA_DIR / "session_state.json"
-            self._persisted_sdk_ids = load_persisted_state(state_file)
-            if self._persisted_sdk_ids:
-                logger.info(
-                    "Cached %d persisted session identities for lazy injection",
-                    len(self._persisted_sdk_ids),
-                )
-        except Exception as exc:
-            logger.debug("Could not load persisted session state: %s", exc)
+        #: the sessions whose background work ended with the last process and that were
+        #: not continued yet (core/restart_continue)
+        self.persisted_background: dict[str, float] = {}     # -> its last sign of life
+        #: the sessions the state file says have background work now (``_note_background``)
+        self._background_noted: set[str] = set()
+        self._shut_down = False             # disconnect_all ran
+        self._load_session_state()
+        if self._persisted_sdk_ids:
+            logger.info(
+                "Cached %d persisted session identities for lazy injection",
+                len(self._persisted_sdk_ids),
+            )
 
     # ── Unit management ───────────────────────────────────────────
 
@@ -3308,6 +3312,9 @@ class SessionRouter:
             session_state.refresh_activity(session_id, self._units.get(session_id))
             session_state.publish(self, session_id)
 
+        if new_state != SessionState.STREAMING:
+            self._note_background(session_id)
+
         # EVERY kill path (evict / TTL / orphan / crash / poison / shutdown) funnels
         # through _transition(DEAD) → here, keyed on the `prewarm-` PREFIX.
         if new_state == SessionState.DEAD and session_id.startswith(PREWARM_SESSION_PREFIX):
@@ -3327,6 +3334,55 @@ class SessionRouter:
             # was busy, run now (drain_pending / the sink decide from the state)
             self.kick(session_id)
 
+    def _note_background(self, session_id: str) -> None:
+        """Keep the state file right about the session's background work, as it changes: a
+        turn that ends with some alive, and the end of the last of it. The periodic save
+        (every 60 s) would miss either when the process dies in between, and the next
+        start continues the session by this fact (core/restart_continue). Writes only
+        when the fact changed: a few entries of JSON, on the loop like the periodic save."""
+        noted = getattr(self, "_background_noted", None)
+        if noted is None or getattr(self, "_shut_down", False):
+            return
+        unit = self._units.get(session_id)
+        alive = getattr(unit, "has_background_work", False) is True
+        if alive == (session_id in noted):
+            return
+        (noted.add if alive else noted.discard)(session_id)
+        self.save_session_state()
+
+    def _load_session_state(self) -> None:
+        """Cache the state file's identities and background facts, for the sessions not
+        opened (again)."""
+        try:
+            from .session_state_persistence import load_background_sessions, load_persisted_state
+            from jobs.paths import APP_DATA_DIR
+
+            state_file = APP_DATA_DIR / "session_state.json"
+            background = load_background_sessions(state_file)
+            self._persisted_sdk_ids = load_persisted_state(state_file)
+            self.persisted_background = {s: at for s, at in background.items()
+                                         if s in self._persisted_sdk_ids}
+        except Exception as exc:  # noqa: BLE001 — they resume cold, as with no file
+            logger.debug("Could not load persisted session state: %s", exc)
+
+    def save_session_state(self, final: bool = False) -> int:
+        """Write the live sessions' identities to the state file
+        (core/session_state_persistence), with the cached ones not opened again yet so they
+        survive a second restart. How many; a failure is logged. Nothing once the
+        shutdown's own save (*final*) is written: its units are being killed."""
+        if getattr(self, "_shut_down", False) and not final:
+            return 0
+        try:
+            from .session_state_persistence import persist_session_state
+            from jobs.paths import APP_DATA_DIR
+            return persist_session_state(
+                self._units, APP_DATA_DIR / "session_state.json",
+                pending_ids=getattr(self, "_persisted_sdk_ids", None) or {},
+                pending_background=getattr(self, "persisted_background", None) or {})
+        except Exception as exc:  # noqa: BLE001 — best effort, never breaks its caller
+            logger.warning("Failed to persist session state: %s", exc)
+            return 0
+
     # ── CLI-initiated turns (core/cli_stream_reader.py) ───────────
 
     def _on_unit_cli_event(self, session_id: str, kind: str) -> None:
@@ -3340,6 +3396,7 @@ class SessionRouter:
         elif kind == "idle":
             from . import session_state
             session_state.refresh_work(session_id, self._units.get(session_id))
+            self._note_background(session_id)
             self.enqueue_drain(session_id)
         elif kind == "background_agent":
             self._publish_background_agents(session_id)
@@ -3513,6 +3570,8 @@ class SessionRouter:
         """
         if session_id in self._drain_enqueued:
             return
+        if self.shutting_down:
+            return      # queued messages stay queued: a turn cut now ends by kicking this
         try:
             self._drain_enqueued.add(session_id)
             self._drain_queue.put_nowait(session_id)
@@ -3992,6 +4051,8 @@ class SessionRouter:
         outcome = OutcomeRecorder()   # how the turn ended: written at its end
         outcome_written = False
         produced = False              # the model wrote something (core/model_wait)
+        row_id: Optional[str] = None  # the message's row, from its receipt
+        over = False                  # it ended by itself, not by a cancel
 
         def unit_of(s):
             return getattr(self, "_units", {}).get(s)
@@ -4010,6 +4071,7 @@ class SessionRouter:
                         yield ev
                         continue
                     if ev.get("type") == "accepted" or ev.pop("_post_only", False):
+                        row_id = ev.get("userMessageId") or row_id
                         yield ev
                         continue
                     if not started:
@@ -4026,6 +4088,7 @@ class SessionRouter:
                             continue
                         started = True
                         writer.begin(sid)
+                        writer.outcome = outcome
                         yield publish({"type": "turn_start", "source": source})
                     outcome.note(ev, getattr(unit_of(sid), "pid", None)
                                  if ev.get("type") == "result" else None)
@@ -4033,6 +4096,7 @@ class SessionRouter:
                         isinstance(b, dict) and b.get("type") in ("text", "thinking", "tool_use")
                         for b in ev.get("content") or []))
                     yield publish(ev)
+                over = True
                 if started:
                     # the turn ran to its end: the outcome goes out like any block of
                     # the turn, so a live tab holds what a reload shows
@@ -4049,12 +4113,15 @@ class SessionRouter:
                 # an unexpected exception: the SSE wrapper builds its error frame
                 # outside this turn, so the outcome names the crash here
                 outcome.crashed(exc)
+                over = True
                 raise
             finally:
                 try:
                     # a continuation cut off before the model wrote anything (a Stop, a
-                    # delete, the backend stopping) changed nothing: the card of the turn
-                    # it continued stays the last word (core/model_wait)
+                    # delete) changed nothing: the card of the turn it continued stays the
+                    # last word (core/model_wait). One the backend's shutdown cut is
+                    # recorded as such: its wait is taken, so the next start continues it
+                    # (core/restart_continue)
                     untouched = source == "resume" and not produced and outcome.ended() == "none"
                     if started and not outcome_written and not untouched:
                         # an exception or a close: nothing can be yielded any more, so
@@ -4063,6 +4130,8 @@ class SessionRouter:
                         block = await self._write_turn_outcome(writer, sid, outcome)
                         if block is not None:
                             publish({"type": "assistant", "content": [block], "model": None})
+                    elif over and not started and row_id and opener is not None and opener.opened:
+                        await self._mark_not_started(row_id)
                 finally:
                     # however the outcome write went (a second cancel can land in it),
                     # the turn is closed, ended and its session released
@@ -4090,6 +4159,25 @@ class SessionRouter:
                     for s in ended:
                         if hub.take_waiters(s):
                             self.kick(s)
+
+    async def _mark_not_started(self, row_id: str) -> None:
+        """The turn of the message *row_id* was over before it started (no sign-in, no
+        process, the person's Stop while the process was retried): such a turn writes no
+        outcome, so its row says so (``metadata.not_started``) and the next start does not
+        take it for one the restart cut (core/restart_continue). Not for a message that
+        went back to the queue (it will have its turn), and not at a shutdown: there the
+        turn is a cut one."""
+        if getattr(self, "_shut_down", False):
+            return
+        try:
+            from database import db
+            row = await db.messages.get(row_id)
+            meta = (row or {}).get("metadata")
+            if row is not None and row.get("sent") != 0:
+                await db.messages.update(row_id, {"metadata": {
+                    **(meta if isinstance(meta, dict) else {}), "not_started": True}})
+        except Exception as exc:  # noqa: BLE001 — the turn's end goes on
+            logger.warning("session_router.mark_not_started_failed row=%s: %s", row_id, exc)
 
     async def _write_turn_outcome(self, writer: TurnWriter, session_id: Optional[str],
                                   outcome: object) -> Optional[dict]:
@@ -4694,6 +4782,8 @@ class SessionRouter:
                 return
         elif user_content and not _drained_pending:
             title = (user_message or "Chat")[:50]
+            if input_origin == "system" and (row_metadata or {}).get("origin") == "restart":
+                title = "New Chat"      # store_session: no new title, the chat keeps its own
             row_written = False
             try:
                 await session_manager.store_session(session_id, agent_id, title)
@@ -4850,7 +4940,10 @@ class SessionRouter:
             enable_skills=enable_skills or tools.enable_skills,
             enable_mcp=enable_mcp or tools.enable_mcp,
             fruitless=resume_wait.attempts if resume_wait is not None else 0,
-        ) if persons_turn or resume_wait is not None else None
+        ) if persons_turn or resume_wait is not None or (
+            # the continuation of a chat a restart cut (core/restart_continue): it is the
+            # person's turn going on, and right after a start the network may not be back
+            input_origin == "system" and (row_metadata or {}).get("origin") == "restart") else None
         if slot_result == "timeout":
             error_event = _build_error_event(
                 code="QUEUE_TIMEOUT",
@@ -5815,6 +5908,9 @@ class SessionRouter:
         # after what the running turn has shown but not yet written (a step's result)
         running = TurnWriter.running(session_id)
         if running is not None:
+            recorder = getattr(running, "outcome", None)
+            if recorder is not None and turn_outcome.is_stop(block):
+                recorder.stopped()            # before the interrupt: its error is the Stop's
             await running.flush()
         # a steer the CLI reads from here on belongs to the stopped turn: its row is
         # placed before this receipt, not between it and the products (T29)
@@ -6265,6 +6361,43 @@ class SessionRouter:
         )
         await unit.kill()
 
+    async def _tell_turns_of_shutdown(self) -> None:
+        """Tell every running turn that SwarmAI is shutting down under it, except those of
+        a Hive's orders (core/hive_boot ``order_sessions``)."""
+        running = {sid: w for sid in list(self._units)
+                   if (w := TurnWriter.running(sid)) is not None and w.outcome is not None}
+        if not running:
+            return
+        orders: list[str] = []
+        try:
+            from . import hive_boot, hive_records
+            if hive_records.on_hive():
+                from .project_registry import get_swarmws
+                orders = await asyncio.to_thread(hive_boot.order_sessions, get_swarmws())
+        except Exception as exc:  # noqa: BLE001 — the turns keep the endings they had
+            logger.warning("disconnect_all: the orders could not be read (%s)", type(exc).__name__)
+            return
+        for sid, writer in running.items():
+            if sid not in orders:
+                writer.outcome.shutting_down()
+
+    @property
+    def shutting_down(self) -> bool:
+        """``disconnect_all`` ran: every turn is being ended. The queue's drain and the
+        continuations after a restart start nothing while it holds; a message sent now is
+        still taken, and the teardown's own ``disconnect_all`` ends it and saves it."""
+        return getattr(self, "_shut_down", False)
+
+    def reopen(self) -> None:
+        """After a ``/shutdown`` whose process goes on (dev mode): the router works again,
+        and what was held meanwhile goes. A session that still has its unit keeps its own
+        identity and background fact there, not the ones the shutdown saved."""
+        self._shut_down = False
+        for sid in list(self._units):
+            self._persisted_sdk_ids.pop(sid, None)
+            self.persisted_background.pop(sid, None)
+            self.kick(sid)
+
     async def disconnect_all(self) -> None:
         """Kill all alive SessionUnits. Called at shutdown.
 
@@ -6275,7 +6408,14 @@ class SessionRouter:
         survive daemon restart (enables fast --resume instead of cold resume).
         The units' sdk_session_id is intentionally NOT cleared — identity is
         preserved in the state file for restore on next startup.
+
+        A turn this cuts ends as ``daemon_stopped`` (core/turn_outcome
+        ``shutting_down``), told to it before anything here can end it, so the next start
+        continues it (core/restart_continue). A Hive's orders are left as they are: their
+        dispatcher decides.
         """
+        await self._tell_turns_of_shutdown()
+        self._shut_down = True
         # Root-1 SSOT Phase 2 (L3): cancel the serial drain worker so it doesn't
         # outlive the event loop on shutdown (a forever-blocking queue.get()).
         for _sid in list(getattr(self, "_drain_retry_timers", {})):
@@ -6288,24 +6428,20 @@ class SessionRouter:
                 logger.debug("disconnect_all: suppressed exception on a fail-safe path", exc_info=True)
                 pass
             self._drain_worker_task = None
-
-        # Persist live session identities (idle or mid-turn) for fast resume after restart (§2B/2C)
-        try:
-            from .session_state_persistence import persist_session_state
-            from jobs.paths import APP_DATA_DIR
-
-            state_file = APP_DATA_DIR / "session_state.json"
-            # Merge unconsumed cached IDs so they survive a second restart.
-            count = persist_session_state(
-                self._units, state_file, pending_ids=self._persisted_sdk_ids,
-            )
-            if count > 0:
-                logger.info("Persisted %d session identities before shutdown", count)
-        except Exception as exc:
-            logger.warning("Failed to persist session state on shutdown: %s", exc)
+        # what the worker had not taken: kicked again by the next start, or by reopen()
+        self._drain_queue, self._drain_enqueued = asyncio.Queue(), set()
 
         # by the process too: a DEAD unit whose teardown was cut short still owns its CLI
         alive = [u for u in self._units.values() if u.is_alive or u.pid is not None]
+        # Persist live session identities (idle or mid-turn) for fast resume after restart
+        # (§2B/2C). In subprocess mode /shutdown runs this and the lifespan's teardown runs it
+        # again, with these units killed by then: what is saved now is kept as not opened,
+        # so a later save writes it again beside whatever started in between.
+        count = self.save_session_state(final=True)
+        if count > 0:
+            logger.info("Persisted %d session identities before shutdown", count)
+            self._load_session_state()
+
         logger.info("session_router.disconnect_all: killing %d alive units", len(alive))
 
         async def _close(unit: SessionUnit) -> None:

@@ -15,10 +15,16 @@ terminal event is an ``error``, or an erroring ``result`` other than the turn li
 orchestrator's own ``error`` event, whose code and message the block then carries), ``turn_limit`` (a ``result`` with subtype
 ``turn_limit_reached``), ``completed`` (any other ``result``), ``paused`` (no terminal
 event; the turn stopped on a question or a permission prompt, whose continuation
-writes its own outcome), ``none`` (no terminal event: a Stop — its ``turn_stop`` block
-says so — an interrupt, a shutdown), ``daemon_stopped`` (never from a recorder: written
-when a Hive's daemon starts again for a turn its death left open, core/hive_boot). Facts
-only: the reader combines it with ``turn_stop`` / ``turn_notice``.
+writes its own outcome), ``none`` (no terminal event: an interrupt, or the person's Stop —
+its ``turn_stop`` block says so, and an error the Stop itself caused is the Stop's, not a
+failure: ``stopped``), ``daemon_stopped`` (SwarmAI stopped under the turn: written by a
+graceful shutdown, ``shutting_down``, or by the next start for a turn the process's death
+left open, core/hive_boot for a Hive's orders and core/restart_continue for every other
+session). Facts only: the reader combines it with ``turn_stop`` / ``turn_notice``.
+
+A Stop recorded before ``stopped`` existed can read ``error`` / ``sdk_error``: every
+reader takes a turn with a ``turn_stop`` block (``is_stop``) as stopped, whatever its
+outcome says. Stored rows are never rewritten.
 
 ``cli_cost_total`` is the CLI process's running total (``result.total_cost_usd``), not
 this turn's cost; ``cli_pid`` tells whether two outcomes come from one process.
@@ -28,7 +34,9 @@ A display block: ``context_injector`` keeps it out of resume history and the cha
 ``turnView`` lists it in ``DISPLAY_TYPES``.
 
 - ``BLOCK_TYPE``, ``ENDED``
-- ``OutcomeRecorder`` — ``note(event, pid)``, ``crashed(exc)``, ``block(repos)``
+- ``OutcomeRecorder`` — ``note(event, pid)``, ``crashed(exc)``, ``stopped()``,
+  ``shutting_down()``, ``block(repos)``
+- ``is_stop(block)`` — a ``turn_stop`` that stopped a turn
 - ``daemon_stopped_block(repos)`` — the outcome of a turn the daemon's death cut off
 - ``cost_increase(prev, value)`` / ``turn_costs(outcomes)``
 """
@@ -63,6 +71,12 @@ def _num(value: Any) -> Optional[float]:
     return float(value)
 
 
+def is_stop(block: Any) -> bool:
+    """Whether *block* says the person stopped the turn it is in: a ``turn_stop``
+    (core/turn_stop), unless it only stopped background agents (``turn`` False)."""
+    return isinstance(block, dict) and block.get("type") == "turn_stop" and block.get("turn") is not False
+
+
 class OutcomeRecorder:
     """The facts of one turn's ending, from the events it published."""
 
@@ -72,6 +86,8 @@ class OutcomeRecorder:
         self._error: Optional[dict] = None
         self._pid: Optional[int] = None
         self._exception: Optional[str] = None
+        self._stopped = False                # the person's Stop ended this turn
+        self._cut = False                    # SwarmAI shut down under this turn
 
     def note(self, event: Any, pid: Optional[int] = None) -> None:
         if not isinstance(event, dict):
@@ -87,7 +103,26 @@ class OutcomeRecorder:
     def crashed(self, exc: BaseException) -> None:
         self._exception = type(exc).__name__[:64]
 
+    def stopped(self) -> None:
+        """The person pressed Stop on this turn (its receipt is written): what the stopped
+        process still reports, an error included, is the Stop's."""
+        self._stopped = True
+
+    def shutting_down(self) -> None:
+        """SwarmAI is shutting down under this turn. A turn that already ended (an error
+        or a result on its way out) or was stopped keeps its own ending."""
+        if not self._stopped and self._from_events() in ("none", "paused"):
+            self._cut = True
+
     def ended(self) -> str:
+        ended = self._from_events()
+        if ended in ("completed", "turn_limit"):
+            return ended
+        if self._stopped:
+            return "none"
+        return "daemon_stopped" if self._cut else ended
+
+    def _from_events(self) -> str:
         if self._exception:
             return "crashed"
         if self._last == "error":
@@ -107,17 +142,19 @@ class OutcomeRecorder:
 
     def block(self, repos: Optional[list] = None) -> dict:
         r = self._result if self._last == "result" else None
+        ended = self.ended()
         # the error event's code and message, also when a result ended the failed turn
-        e = self._error if self.ended() == "error" else None
+        e = self._error if ended == "error" else None
+        silent = ended in ("none", "daemon_stopped")    # no terminal event of its own
         usage = (r or {}).get("usage")
         block: dict[str, Any] = {
-            "type": BLOCK_TYPE, "ended": self.ended(),
-            "subtype": _clip((r or {}).get("subtype"), 32),
+            "type": BLOCK_TYPE, "ended": ended,
+            "subtype": None if silent else _clip((r or {}).get("subtype"), 32),
             "code": _clip((e or {}).get("code"), 64),
             "message": _clip((e or {}).get("message"), 300),
             # what the person can do about it (the live card's 💡 line), for a reload
             "suggested_action": _clip((e or {}).get("suggested_action"), 300),
-            "exception": self._exception,
+            "exception": None if silent else self._exception,
             "duration_ms": _int((r or {}).get("duration_ms")),
             "num_turns": _int((r or {}).get("num_turns")),
             "cli_cost_total": _num((r or {}).get("total_cost_usd")),
@@ -137,7 +174,8 @@ class OutcomeRecorder:
 
 def daemon_stopped_block(repos: Optional[list] = None, at: Optional[str] = None,
                          partial: bool = True) -> dict:
-    """The outcome of a turn the daemon's death left open (core/hive_boot): the shape
+    """The outcome of a turn the daemon's death left open (core/hive_boot,
+    core/restart_continue): the shape
     ``OutcomeRecorder.block`` writes, with nothing the dead process knew. Its gate
     refusals are lost with it: ``{}`` marked ``gate_refusals_partial`` (``partial``
     False: a turn that only sat on its question, whose paused outcome counted them).

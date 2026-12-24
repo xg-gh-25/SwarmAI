@@ -34,6 +34,19 @@ function renderMessage(message: Partial<Message>) {
   </ToastProvider>);
 }
 
+describe('a turn a restart cut', () => {
+  it('shows that SwarmAI restarted, with Continue', () => {
+    renderMessage({ content: [
+      { type: 'text', text: 'Working on it.' } as ContentBlock,
+      outcome({ ended: 'daemon_stopped', code: null, message: null }),
+    ] });
+    expect(screen.getByText('Stopped by a restart')).toBeTruthy();
+    expect(screen.getByText(/SwarmAI restarted while working on this/)).toBeTruthy();
+    expect(screen.getByTestId('continue-button')).toBeTruthy();
+    expect(screen.getByRole('alert').className).toContain('border-amber-500');
+  });
+});
+
 describe('the error card, live and reloaded', () => {
   it('a reloaded failed turn shows the error card, once, without next steps', () => {
     renderMessage({ content: [
