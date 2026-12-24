@@ -133,7 +133,8 @@ describe('the calm Settings view', () => {
     const facts = within(card).getByTestId('so-ssh-facts').textContent ?? '';
     expect(facts).toContain('4 vCPU · 15 GB');
     expect(facts).toContain('40 GB free');
-    expect(facts).toMatch(/SSH certificate until \d\d:\d\d/);
+    // the time alone today, with its date once it ends after midnight (SwarmOutSettings clock)
+    expect(facts).toMatch(/SSH certificate until (\d\d?\/\d\d? )?\d\d:\d\d/);
     // an EC2 card: its address with copy and open
     const hive = screen.getByTestId('so-hive-row');
     expect(within(hive).getByTestId('so-hive-url').textContent).toBe('https://hive-a.example.cloudfront.net');
