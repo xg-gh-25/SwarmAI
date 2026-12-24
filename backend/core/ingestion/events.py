@@ -17,6 +17,15 @@ with one id, a restored file with no audit record) are evidence: Swarm inspects 
 them and never marks them handled. Resolving changes the event's ``resolved`` flag only: no
 unit, entry or file, and the row stays.
 
+A race (``user_race``) is the one such record that can be over without anyone deciding it,
+and only the writer closes it, on its own journal's facts: when the unit whose write lost the
+race is later written (or a re-home that lost one puts its unit back, written at its old
+home), its events are settled in the same transaction (``writer.settle_races``). A unit that is still deferred, or ended another way (poisoned,
+dropped, found the same as an entry), keeps its events. A person's edit that loses a race
+records none: the loss is raised to them at once and nothing is pending. The races of a
+repository sync and of a plan recovery resumes have nobody to tell and no unit to be written,
+or a unit as above, so they are recorded and stay.
+
 These refusals keep an honest mistake (a wrong id, an instruction read in an event's text)
 from closing what nobody looked at. They are not a boundary against a session that writes
 the store itself: the session's own gates are.
@@ -32,7 +41,8 @@ RESOLVABLE = frozenset({
     "relation_skipped", "crash", "gave_up", "spawn_failed", "summary_failed",
     "baseline_restored_from_backup", "recovery_failed",
 })
-#: records about the person's files: listed, never resolved here
+#: records about the person's files: listed, never resolved here (the writer itself settles
+#: a ``user_race`` when its unit is written)
 INTEGRITY = frozenset({"writer_unknown", "user_race", "id_collision", "restored_orphan"})
 #: every event kind a Needs You item shows, and so ``unresolved`` lists
 LISTED = RESOLVABLE | INTEGRITY | {"poison", "missing_section"}

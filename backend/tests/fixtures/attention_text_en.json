@@ -282,7 +282,7 @@
   {
    "detail": "{\"summary\": \"about user_race\", \"reason\": \"r\", \"prompt\": \"Add it.\"}",
    "id": "ingestion:user_race",
-   "message": "Inspect the Cognitive Distillation user-race record and preserve the user's version.\n\nRecorded detail: about user_race\n\nReferences: ingestion event 3",
+   "message": "A file changed while Cognitive Distillation was writing to it, and the file was kept as it is. Inspect the user-race record, preserve the user's version and tell me what changed. When the record names a unit, its write is tried again a few times and the record closes by itself once that unit is written; a unit that lost too many times is tried again only after `\"$SWARM_BACKEND_BIN\" ingest requeue --reason retries_exhausted`. You cannot mark the record handled.\n\nRecorded detail: about user_race\n\nReferences: ingestion event 3",
    "summary": "about user_race",
    "title": "A file changed while Cognitive Distillation was writing"
   },

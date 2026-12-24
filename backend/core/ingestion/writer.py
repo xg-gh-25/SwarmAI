@@ -965,6 +965,38 @@ def _event(conn: sqlite3.Connection, kind: str, detail: dict[str, Any]) -> None:
                  (_iso(), kind, json.dumps(detail, ensure_ascii=False, sort_keys=True)))
 
 
+def settle_races(conn: sqlite3.Connection, unit_id: str) -> None:
+    """Settle the open ``user_race`` events of a unit that becomes ``written``, inside the
+    caller's transaction: nothing they recorded is pending any more. Called only where the
+    unit's state becomes ``written`` (``_mark_written``, a re-home that puts the unit back),
+    so such a record closes on the journal's own facts; ``ingest resolve`` refuses the kind.
+    An event is tied to its unit by the ``unit_id`` in its detail, or, recorded before that
+    was there, by its op_id (``ingestion:<unit id>``)."""
+    conn.execute(
+        "UPDATE ingestion_events SET resolved=1 WHERE kind='user_race' AND resolved=0 "
+        "AND CASE WHEN json_valid(detail) THEN json_extract(detail,'$.unit_id')=? "
+        "OR json_extract(detail,'$.op_id')=? END", (unit_id, f"ingestion:{unit_id}"))
+
+
+def _mark_written(conn: sqlite3.Connection, unit_id: str, epoch: int | None = None) -> None:
+    """A ``writing`` unit whose plan is done becomes ``written`` (with *epoch*, only for
+    that owner), and its races are settled in the same transaction (``settle_races``). A
+    unit that ends any other way keeps its events."""
+    if not conn.in_transaction:      # the store's connections are autocommit
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        fence, owner = ("", ()) if epoch is None else (" AND owner_epoch=?", (epoch,))
+        moved = conn.execute("UPDATE ingestion_units SET state='written',updated_at=? "
+                             f"WHERE unit_id=? AND state='writing'{fence}", (_iso(), unit_id, *owner))
+        if moved.rowcount == 1:
+            settle_races(conn, unit_id)
+        conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+
+
 DEFER_LIMIT = 5   # a unit whose writes keep racing is poisoned after this many attempts
 
 
@@ -989,7 +1021,10 @@ def _defer(conn: sqlite3.Connection, plan: Mapping[str, Any], reason: str, *,
              reason, attempts, next_at, _iso(), plan["unit_id"]),
         )
     if event_kind is not None:
-        _event(conn, event_kind, {"op_id": plan["op_id"], "target_path": plan["target_path"], "reason": reason})
+        detail = {"op_id": plan["op_id"], "target_path": plan["target_path"], "reason": reason}
+        if plan.get("unit_id"):
+            detail["unit_id"] = plan["unit_id"]      # what settles it later (_mark_written)
+        _event(conn, event_kind, detail)
     conn.commit()
 
 
@@ -1177,7 +1212,14 @@ def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
         )
 
 
-def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
+def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any], *,
+                  caller_told: bool = False) -> str:
+    """Run *plan*'s remaining steps; the step it ended at (``deferred`` when its target
+    changed meanwhile, ``fenced`` when another owner took it). A lost race is recorded as a
+    ``user_race`` event unless *caller_told*: the caller raises the loss to whoever asked
+    for the edit (``apply_user_edit``: StaleRevision) and nothing is left to retry. Recovery
+    and a repository sync have nobody waiting for the answer, so theirs is recorded."""
+    race_event = None if caller_told else "user_race"
     epoch = int(plan.get("owner_epoch") or 0)
     target = _absolute(str(plan["target_path"]))
     materializer = get_materializer()
@@ -1195,7 +1237,7 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
             if current == "planned":
                 if not _archive_postcondition(plan) and plan.get("archive_path"):
                     if _path_hash(target) != plan.get("before_hash"):
-                        _defer(conn, plan, "user_race")
+                        _defer(conn, plan, "user_race", event_kind=race_event)
                         return "deferred"
                     fold = _fold_of(plan)
                     if fold is not None:
@@ -1207,7 +1249,7 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
             elif current == "archive_applied":
                 if not _target_postcondition(plan):
                     if _path_hash(target) != plan.get("before_hash"):
-                        _defer(conn, plan, "user_race")
+                        _defer(conn, plan, "user_race", event_kind=race_event)
                         return "deferred"
                     intended = plan.get("intended_bytes")
                     if intended is None:
@@ -1215,7 +1257,7 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
                     else:
                         materializer.write_bytes(target, bytes(intended), op_id=str(plan["op_id"]))
                     if not _target_postcondition(plan):
-                        _defer(conn, plan, "user_race")
+                        _defer(conn, plan, "user_race", event_kind=race_event)
                         return "deferred"
                     if str(plan["target_path"]).startswith("Knowledge/"):
                         from core.knowledge_store import sync_knowledge_file
@@ -1229,12 +1271,7 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
                 return "fenced"
             plan["step"] = following
     if plan["step"] == "done" and plan.get("unit_id"):
-        now = _iso()
-        conn.execute(
-            "UPDATE ingestion_units SET state='written',updated_at=? WHERE unit_id=? AND state='writing' AND owner_epoch=?",
-            (now, plan["unit_id"], epoch),
-        )
-        conn.commit()
+        _mark_written(conn, str(plan["unit_id"]), epoch)
     return str(plan["step"])
 
 
@@ -1310,9 +1347,7 @@ def _finish_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], todo_id: str
                  "intended_bytes=NULL,updated_at=? WHERE op_id=? AND step='planned' AND owner_epoch=?",
                  (json.dumps([f"todo:{todo_id}"]), json.dumps(manifest, ensure_ascii=False),
                   _iso(), plan["op_id"], epoch))
-    conn.execute("UPDATE ingestion_units SET state='written',updated_at=? WHERE unit_id=? "
-                 "AND state='writing' AND owner_epoch=?", (_iso(), plan["unit_id"], epoch))
-    conn.commit()
+    _mark_written(conn, str(plan["unit_id"]), epoch)
     return "done"
 
 
@@ -1474,14 +1509,12 @@ def _recover_plan(conn: sqlite3.Connection, plan: dict[str, Any], counts: dict[s
 
 def _finish_recovery(conn: sqlite3.Connection, counts: dict[str, int],
                      requeue_grace: timedelta | None = None) -> None:
-    conn.execute(
-        """UPDATE ingestion_units SET state='written',updated_at=?
-        WHERE state='writing' AND EXISTS (
+    for row in conn.execute(
+        """SELECT unit_id FROM ingestion_units WHERE state='writing' AND EXISTS (
           SELECT 1 FROM ingestion_writes w
           WHERE w.unit_id=ingestion_units.unit_id AND w.step='done'
-        )""",
-        (_iso(),),
-    )
+        )""").fetchall():
+        _mark_written(conn, str(row[0]))
     # judged, or writing whose plan was never inserted (the writer raised, or the
     # process died, between the worker's claim and the plan), or whose last plan was
     # abandoned: judge again

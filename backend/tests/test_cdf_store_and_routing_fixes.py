@@ -53,7 +53,7 @@ def test_v11_releases_settled_bytes_keeps_open_plans_and_resolves_breakers(tmp_p
 
     conn = connect_rw()
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 12
         kept = dict(conn.execute("SELECT op_id, intended_bytes IS NOT NULL FROM ingestion_writes"))
         assert kept == {"done-1": 0, "gone-1": 0, "open-1": 1}       # recovery still has what it needs
         assert conn.execute("SELECT resolved FROM ingestion_events WHERE kind='breaker'").fetchone()[0] == 1
@@ -61,7 +61,7 @@ def test_v11_releases_settled_bytes_keeps_open_plans_and_resolves_breakers(tmp_p
     finally:
         conn.close()
     assert Path(ingestion_db_path()).stat().st_size < before - 3_000_000
-    (backup,) = Path(ingestion_db_path()).parent.glob("ingestion.db.pre-v11-from-v10-*.bak")
+    (backup,) = Path(ingestion_db_path()).parent.glob("ingestion.db.pre-v12-from-v10-*.bak")
     check = sqlite3.connect(f"file:{backup}?mode=ro", uri=True)
     try:
         assert check.execute("SELECT COUNT(*) FROM ingestion_writes WHERE intended_bytes IS NOT NULL").fetchone()[0] == 3
@@ -213,6 +213,6 @@ def test_a_migration_leaves_one_backup_and_drops_the_older_migration_backups(tmp
     connect_rw().close()
 
     left = sorted(p.name for p in store.parent.glob(f"{store.name}.pre-v*.bak"))
-    assert len(left) == 1 and left[0].startswith(f"{store.name}.pre-v11-from-v10-"), left
+    assert len(left) == 1 and left[0].startswith(f"{store.name}.pre-v12-from-v10-"), left
     assert not any(store.parent.glob(f"{older.name}*"))          # its -wal/-shm went too
     assert other.read_bytes() == b"made by hand"

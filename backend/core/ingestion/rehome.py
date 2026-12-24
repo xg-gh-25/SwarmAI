@@ -218,7 +218,7 @@ def _record(conn: sqlite3.Connection, plan: dict, state: str, reason: str) -> No
 def _write(conn: sqlite3.Connection, plan: dict, root: Path) -> bool:
     """Step 2: the unit written at its new home (True), or put back as it was (False)."""
     from .provenance import ORIGIN_RULE
-    from .writer import apply_unit
+    from .writer import apply_unit, settle_races
     unit_id = plan["unit_id"]
     op_id = f"ingestion:{unit_id}"
     before = conn.execute("SELECT decision,destination,project,reason,attempts,next_attempt_at,"
@@ -273,6 +273,7 @@ def _write(conn: sqlite3.Connection, plan: dict, root: Path) -> bool:
             "UPDATE ingestion_units SET decision=?,destination=?,project=?,reason=?,attempts=?,"
             "next_attempt_at=?,error_class=?,owner_epoch=?,state='written',updated_at=? "
             "WHERE unit_id=?", (*before, _now(), unit_id))
+        settle_races(conn, unit_id)      # written again, at its old home; the move is retried
         conn.execute("DELETE FROM unit_rehome WHERE unit_id=? AND state='writing'", (unit_id,))
         conn.execute("COMMIT")
     except BaseException:

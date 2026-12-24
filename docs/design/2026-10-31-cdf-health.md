@@ -1,7 +1,7 @@
 ---
 title: "CDF health: is what the cognition system keeps worth keeping"
 created: 2026-10-31
-updated: 2026-12-18
+updated: 2026-12-24
 project: SwarmAI
 status: implemented (r3)
 ---
@@ -253,7 +253,14 @@ attempts), one source per problem:
   fails with nothing stalled (units waiting over a day); a poisoned unit no longer waits, so
   a poison is C8's, never C4's. A record about the person's files (`writer_unknown`,
   `user_race`, `id_collision`, `restored_orphan`) is evidence: its item asks Swarm to inspect
-  and report, and `ingest resolve` refuses it. `ingest resolve` also refuses an id above the
+  and report, and `ingest resolve` refuses it. One of them can be over by itself: a
+  `user_race` is settled by CDF's writer, never by an agent, in the transaction that marks the
+  unit it deferred `written` (`writer.settle_races`); a unit still deferred, or ended another
+  way, keeps it. A person's own edit that loses a race records nothing (they are told at once,
+  nothing is pending), while a repository sync or a resumed plan, with nobody to tell, does.
+  Store schema v12 settled the older events once (2026-12-24): those of a unit written since,
+  and those of an abandoned edit, including one recovery had resumed, which the old rows do
+  not tell apart. `ingest resolve` also refuses an id above the
   event the item's Swarm Out attempt named, and `ingest events` prints the events inside the
   UNTRUSTED fence.
 - **Every other failing check and every destination below its target is a `cdf_health`

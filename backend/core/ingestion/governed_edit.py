@@ -383,7 +383,8 @@ def apply_user_edit(path: Path, new_bytes: bytes | None, *, expected_revision: s
                 conn, op_id=op_id, path=target, before_hash=before,
                 new_bytes=new_bytes, archive=archive, baseline_patch=patch, actor=actor,
             )
-        result = _execute_plan(conn, plan)
+        # a lost race is raised to the caller below, so it leaves no event behind
+        result = _execute_plan(conn, plan, caller_told=True)
         if result != "done":
             if result == "deferred":
                 raise StaleRevision("file changed while the edit was being applied")

@@ -145,6 +145,30 @@ UPDATE ingestion_events SET resolved=1 WHERE kind='breaker' AND resolved=0;
 """
 
 
+# v12: the ``user_race`` events recorded before the writer settled them itself
+# (writer._mark_written) and before a person's edit stopped recording one. Two kinds are
+# over, by the journal's own facts: the event of a person's edit (its plan is abandoned,
+# nothing is pending), and the event of a unit written since (its row, or its eval-log
+# record once the 30-day cleanup removed the row). The person was told of a lost edit at
+# once, except one that recovery resumed after the process running it died; the old rows do
+# not tell the two apart, so those are settled as well (recorded from now on, such an event
+# stays). A repository sync is journaled as a ``user_edit`` too (op_id ``sync:``), but
+# nobody was told of its loss: its event stays, like that of a unit in any other state.
+# Only the ``resolved`` flag changes.
+_V12_DDL = """
+UPDATE ingestion_events SET resolved=1
+ WHERE kind='user_race' AND resolved=0 AND CASE WHEN json_valid(detail) THEN
+   EXISTS (SELECT 1 FROM ingestion_writes w
+            WHERE w.op_id=json_extract(detail,'$.op_id') AND w.op_kind='user_edit'
+              AND w.step='abandoned' AND w.op_id NOT LIKE 'sync:%')
+   OR EXISTS (SELECT 1 FROM ingestion_units u
+               WHERE 'ingestion:' || u.unit_id=json_extract(detail,'$.op_id') AND u.state='written')
+   OR EXISTS (SELECT 1 FROM ingestion_eval_log l
+               WHERE 'ingestion:' || l.unit_id=json_extract(detail,'$.op_id') AND l.state='written')
+ END;
+"""
+
+
 class MigrationBackupFailed(OSError):
     """The copy taken before a schema migration did not open or was incomplete: the
     migration does not run."""
@@ -351,7 +375,7 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
                 _assert_one_pragma(conn, name)
             script = (
                 f"BEGIN IMMEDIATE;\n{SCHEMA_DDL}\n{_V2_MIGRATION_DDL}\n{SCHEMA_V2_DDL}\n"
-                f"{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n"
+                f"{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n"
                 f"PRAGMA user_version={SCHEMA_V2_VERSION};\nCOMMIT;"
             )
             try:
@@ -367,16 +391,17 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
             # the steps an existing store at *version* still needs, in order
             steps = {
                 SCHEMA_VERSION: f"{_V2_MIGRATION_DDL}\n{SCHEMA_V2_DDL}\n{_USAGE_SCHEMA_DDL}\n"
-                                f"{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}",
-                3: f"{SCHEMA_V2_DDL}\n{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}",
-                6: f"{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}",
-                7: f"{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}",
-                8: f"{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}",
-                9: f"{_V10_DDL}\n{_V11_DDL}",
-                10: _V11_DDL,
+                                f"{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
+                3: f"{SCHEMA_V2_DDL}\n{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
+                6: f"{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
+                7: f"{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
+                8: f"{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
+                9: f"{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
+                10: f"{_V11_DDL}\n{_V12_DDL}",
+                11: _V12_DDL,
             }
             steps[4] = steps[5] = steps[3]
-            if version in steps and SCHEMA_V2_VERSION == 11:
+            if version in steps and SCHEMA_V2_VERSION == 12:
                 backup = _backup_before_migration(conn, path, int(version))
                 conn.executescript(
                     f"BEGIN IMMEDIATE;\n{steps[version]}\n"

@@ -128,7 +128,8 @@ AGENT_KINDS = frozenset({
     "missing_section",  # a governed file lacks the section CDF writes to: add it
     "restored_orphan",  # a restored file with no audit record: inspect, change nothing
     "writer_unknown",   # a governed file changed outside CDF: inspect what changed
-    "user_race",        # a file changed while CDF wrote it: keep the person's version
+    "user_race",        # a file changed while CDF wrote it: keep the person's version (the
+                        # record closes when the deferred unit is written)
     "repeat_class",     # a correction class keeps growing: change the place the mistake is made
     "cdf_health",       # a CDF health check fails or a destination is below target: fix the cause
     # CDF alarm events (core.ingestion.health.ALARM_KINDS), each an item of its kind
@@ -1703,14 +1704,21 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
 #: kind's unresolved events and mark them handled up to the newest one the item names
 #: (``ingest events`` / ``ingest resolve``, ``core.ingestion.events.RESOLVABLE``); a poison
 #: is resolved by its requeue, a missing section by its own release, a stall clears once
-#: CDF moves, and a record about the person's files is never resolved by Swarm.
+#: CDF moves, and a record about the person's files is never resolved by Swarm (a race is
+#: settled by the writer when the unit it deferred is written).
 _CDF_EVENT_PROMPTS = {
     # records about the person's files (a write outside CDF, a race with their edit, two
     # candidates with one id, a restored file): evidence Swarm inspects and never resolves
-    # (core.ingestion.events.INTEGRITY)
+    # (core.ingestion.events.INTEGRITY); a race whose unit is written later is settled by
+    # CDF's writer itself (core.ingestion.writer.settle_races)
     "id_collision": "Inspect the Cognitive Distillation ID collision and explain which candidate is trustworthy.",
     "writer_unknown": "Inspect the governed file change that bypassed Cognitive Distillation and tell me what changed.",
-    "user_race": "Inspect the Cognitive Distillation user-race record and preserve the user's version.",
+    "user_race": ("A file changed while Cognitive Distillation was writing to it, and the file was "
+                  "kept as it is. Inspect the user-race record, preserve the user's version and tell "
+                  "me what changed. When the record names a unit, its write is tried again a few "
+                  "times and the record closes by itself once that unit is written; a unit that "
+                  "lost too many times is tried again only after `\"$SWARM_BACKEND_BIN\" ingest "
+                  "requeue --reason retries_exhausted`. You cannot mark the record handled."),
     "poison": "Inspect the repeatedly failing Cognitive Distillation item and fix the root cause; then run `\"$SWARM_BACKEND_BIN\" ingest requeue --reason <its reason>` so those units are processed again.",
     "restored_orphan": "Inspect the restored Cognitive Distillation orphan without changing the restored file.",
     "missing_section": "Add the missing governed-file section so Cognitive Distillation can continue.",
