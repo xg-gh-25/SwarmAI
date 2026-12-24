@@ -487,9 +487,9 @@ def _render_block(decision: UnitDecision | Mapping[str, Any], unit_id: str,
     if store == "EVOLUTION":
         prefix = _evolution_prefix(group, answer)
         label = "Correction" if prefix == "C" else "Competence"
-        # a Holds mark is written only by the writer, on a class entry: one in a unit's own
-        # words would number every later correction past it (_next_evolution_id) and make
-        # a plain entry a class that units fold into (foldable)
+        # a Holds mark is written only by the writer, when a unit is folded in: one in a
+        # unit's own words would number every later correction past it (_next_evolution_id)
+        # and the first fold would append to that list instead of starting the entry's own
         title, body = _unmark_holds(_one_line(title)), _unmark_holds(body)
         return f"### {prefix}{sequence:03d} | {today}\n- **{label}**: **{title}** {body}\n{marker}"
     if store == "MEMORY":
@@ -560,7 +560,10 @@ def _evolution_shards(target: Path) -> list[str]:
 # is folded in: one line ``- C<n> (<date>): <title> <!-- cand:<id> -->`` before the
 # class's marker line and its number appended to Holds (the target step), the unit's block
 # verbatim in the month's archive shard (the archive step of the same plan, done first).
+# A standalone correction (the same block with no Holds list yet) becomes a class entry on
+# its first fold: it gains ``**Holds:** C<its own number>, C<the unit's>`` (_fold_into).
 
+CORRECTIONS_SECTION = "Corrections Captured"
 SHARD_SECTION = "Folded into class entries"
 _HOLDS_WORD = re.compile(r"((?:[Aa]lso )?[Hh]olds):")
 
@@ -578,37 +581,50 @@ _HOLDS_LIST = re.compile(r"(\*\*Holds:\*\*\s*)([CK]\d+(?:\s*,\s*[CK]\d+)*)")
 _FOLD_LINE = re.compile(r"^- ([CK])(\d+) \([^)\n]*\): [^\n]*?<!--\s*cand:(\S+?)\s*-->[ \t]*$",
                         re.MULTILINE)
 _OWN_MARKER = re.compile(r"^<!--\s*cand:[^>\n]*-->$")
+_CORRECTION_HEAD = re.compile(r"^### (C\d+) \|")
 _SHARD_MARKER = re.compile(r"<!--\s*cand:(\S+?)\s*-->")
 
 
-def foldable(text: str) -> bool:
-    """Whether the EVOLUTION block *text* is a class entry a unit can be folded into: it
-    has a Holds list and its last line is its own marker. A block whose marker is not its
-    last line (or that has none) is not: the fold line's marker would become the block's
-    identity (``units.cand_marker`` takes the last one)."""
+def foldable(text: str, section: str = CORRECTIONS_SECTION) -> bool:
+    """Whether a unit can be folded into the EVOLUTION block *text* of *section*: its last
+    line is its own marker, and it is a class entry (it has a Holds list) or a standalone
+    correction (``### C<n> |`` with a body, in the corrections section), which the first
+    fold makes a class entry. A block whose marker is not its last line (or that has none)
+    is not: the fold line's marker would become the block's identity (``units.cand_marker``
+    takes the last one). A standalone competence is not either."""
     lines = [line for line in (text or "").rstrip().splitlines() if line.strip()]
-    return (len(lines) >= 2 and lines[0].startswith("### ") and _HOLDS_LIST.search(text) is not None
-            and _OWN_MARKER.match(lines[-1].strip()) is not None)
+    if len(lines) < 2 or not lines[0].startswith("### ") or not _OWN_MARKER.match(lines[-1].strip()):
+        return False
+    if _HOLDS_LIST.search(text) is not None:
+        return True
+    return (section == CORRECTIONS_SECTION and len(lines) >= 3
+            and _CORRECTION_HEAD.match(lines[0]) is not None)
 
 
 def _class_span(content: str, rel: str, anchor: str, section: str) -> tuple[int, int] | None:
-    """(start, end) in *content* of the foldable class entry *anchor* names under *section*."""
+    """(start, end) in *content* of the foldable entry *anchor* names under *section*."""
     from .units import _parse_evolution
     identity = str(anchor or "").rsplit("#", 1)[-1]
     if not identity.startswith("cand:"):
         return None
     for unit in _parse_evolution(content, rel, {}):
-        if unit.identity == identity and unit.section == section and foldable(unit.text):
+        if unit.identity == identity and unit.section == section and foldable(unit.text, section):
             start = content.find(unit.text)
             return (start, start + len(unit.text)) if start >= 0 else None
     return None
 
 
 def _fold_into(block: str, line: str, number: str) -> str:
-    """The class *block* with *line* before its marker line and *number* appended to Holds."""
+    """The foldable *block* with *line* before its marker line and *number* appended to its
+    Holds list; a standalone correction gains the list, its own number first, at the end of
+    its body."""
     held = _HOLDS_LIST.search(block)
-    block = block[:held.end()] + f", {number}" + block[held.end():]
+    if held:
+        block = block[:held.end()] + f", {number}" + block[held.end():]
     head, _, marker = block.rstrip().rpartition("\n")
+    if not held:
+        own = _CORRECTION_HEAD.match(block).group(1)
+        head = f"{head.rstrip()} **Holds:** {own}, {number}"
     return f"{head}\n{line}\n{marker}"
 
 
@@ -851,8 +867,8 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
         sequence = _next_evolution_id(content, section, prefix, _withdrawn_evolution_texts(),
                                       _evolution_shards(target))
     block = _render_block(decision, unit_id, group, sequence=sequence)
-    # an adds to a class entry pipeline_v2 found foldable is folded in, when the entry is
-    # still one in the file as it is now; otherwise the block is written as always
+    # an adds to an entry pipeline_v2 found foldable is folded in, when the entry still is
+    # in the file as it is now; otherwise the block is written as always
     span = (_class_span(content, _relative(target), str(vector.get("fold") or ""), section)
             if store == "EVOLUTION" and vector.get("fold") else None)
     manifest = None

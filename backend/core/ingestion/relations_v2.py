@@ -6,14 +6,15 @@ correction) repeats an earlier correction. Code never judges that; it does two t
 
 - ``candidates(...)`` — retrieval only: for one unit, the entries it may be related to
   (the BM25 best of the every-turn files, the General Brain and the project's DDD, the
-  earlier units of the same session, and every captured correction), each shown as ``<id> | <first line>``
-  with its text, for the agent to declare against.
+  earlier units of the same session, and for a correction every EVOLUTION correction and
+  the closest of the General Brain's), each shown as ``<id> | <first line>`` with its
+  text, for the agent to declare against.
 - ``resolve(ref, pool)`` — the fact check: a declaration ``"<8-character id> | <first
   line>"`` stands only when the id and the first line name exactly one entry of the pool
   (``head_matches``, the same rule as an override, ``overrides.check``); an EVOLUTION
-  class entry a unit can be folded into (``writer.foldable``) is also named by its whole
-  first line alone, since folding a unit into it changes its id. A declaration that does not is ignored and recorded; the unit is
-  then treated as new (nothing is lost).
+  entry a unit can be folded into (``writer.foldable``) is also named by its whole first
+  line alone, since folding a unit into it changes its id. A declaration that does not is
+  ignored and recorded; the unit is then treated as new (nothing is lost).
 
 Ids are ``ddd_entry_lifecycle.unit_id`` of the entry's text (what ``knowledge find``
 prints for a DDD entry). ``restated`` finds the same text already written in the target
@@ -278,11 +279,11 @@ def resolve(ref: str | None, entries: list[Entry]) -> tuple[Entry | None, str]:
     found = [e for e in entries if e.id == uid and head_matches(_norm(e.head), head)]
     if not found:
         from .writer import foldable
-        # an EVOLUTION class entry's id changes with every unit folded into it (the id is
+        # a foldable EVOLUTION entry's id changes with every unit folded into it (the id is
         # a content hash), so a declaration made from an earlier listing names it by its
         # heading: "### C<n> | …" is unique in the file. Only such an entry: everywhere
         # else the id is checked
-        found = [e for e in entries if e.path == EVOLUTION_FILE and foldable(e.text)
+        found = [e for e in entries if e.path == EVOLUTION_FILE and foldable(e.text, e.section)
                  and _norm(e.head) == head]
     if len({e.anchor for e in found}) != 1:
         return None, "not_found" if not found else "ambiguous"

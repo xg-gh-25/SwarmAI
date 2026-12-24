@@ -551,9 +551,9 @@ def _with_overrides(decision: UnitDecision, checked) -> UnitDecision:
 
 
 def _class_basis(anchor: str) -> str:
-    """What the class entry *anchor* names rests on (unit_basis); unknown (no record, a
-    person's entry, an unreadable store) counts as the strongest, ``user``, as for an
-    override target (overrides._target_basis)."""
+    """What the entry *anchor* names (a class entry or a standalone correction) rests on
+    (unit_basis); unknown (no record, a person's entry, an unreadable store) counts as the
+    strongest, ``user``, as for an override target (overrides._target_basis)."""
     identity = anchor.rsplit("#", 1)[-1]
     if not identity.startswith("cand:"):
         return "user"
@@ -577,13 +577,14 @@ def _class_basis(anchor: str) -> str:
 
 
 def _fold_target(entry, destination, basis: str, checked) -> str | None:
-    """The anchor of the EVOLUTION class entry a unit declared to add to is folded into
-    (writer: one line and its number in the class, the unit verbatim in the month's archive
-    shard; design 2026-11-30-every-turn-weight ②), or None to write it as its own block:
-    the target is a foldable class entry under the unit's own section of the file it goes
-    to; the unit retires nothing (an override's anchor would be a fold line); and it rests
-    on no less than the class entry does (a class resting on the person's words is not
-    extended by an inference, as an override of it is refused, overrides.py)."""
+    """The anchor of the EVOLUTION entry a unit declared to add to is folded into (writer:
+    one line and its number in that entry, the unit verbatim in the month's archive shard;
+    design 2026-11-30-every-turn-weight ②), or None to write it as its own block: the
+    target is foldable (a class entry, or a standalone correction, which becomes one:
+    writer.foldable) under the unit's own section of the file it goes to; the unit retires
+    nothing (an override's anchor would be a fold line); and it rests on no less than the
+    target does (an entry resting on the person's words is not extended by an inference,
+    as an override of it is refused, overrides.py)."""
     from .writer import foldable
     if entry is None or destination.store != "EVOLUTION":
         return None
@@ -591,7 +592,7 @@ def _fold_target(entry, destination, basis: str, checked) -> str | None:
         return None
     if checked is not None and checked.targets:
         return None
-    if not foldable(entry.text):
+    if not foldable(entry.text, entry.section):
         return None
     order = contracts_v2.ROOT_TRUST_ORDER
     if order.get(basis, -1) < order[_class_basis(entry.anchor)]:

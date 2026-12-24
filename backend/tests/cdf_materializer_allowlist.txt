@@ -60,6 +60,7 @@ core/ingestion/pipeline_v2.py:reinforce_or_reject  # exempt: via store.connect_r
 core/ingestion/pipeline_v2.py:requeue_missing_sections  # exempt: via store.connect_rw: ingestion.db, CDF's own store
 core/ingestion/pipeline_v2.py:requeue_parked  # exempt: via store.connect_rw: ingestion.db, CDF's own store
 core/ingestion/pipeline_v2.py:requeue_units  # exempt: via store.connect_rw: ingestion.db, CDF's own store
+core/ingestion/sources/s7_review.py:_drop_fork  # exempt: removes the review's own CLI transcript; the module names EVOLUTION.md only in its prompt
 core/ingestion/usage.py:record_usage  # exempt: via store.connect_rw: ingestion.db unit_usage
 core/internal_provisioning.py:_copy_skill  # exempt: provisioning; copies a toolkit skill absent from the Brain into 4-capabilities/ through a staging dir under .artifacts/; never a governed doc
 core/internal_provisioning.py:_read_record  # exempt: renames an unreadable provenance record (.artifacts/internal-provisioning.json) aside; not a governed file

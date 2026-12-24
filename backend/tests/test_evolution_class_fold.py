@@ -1,5 +1,6 @@
 """EVOLUTION grows by class, not by block (design docs/design/2026-11-30-every-turn-weight.md
-§1.3 ① ② ③, invariants I1-I7 of §1.4).
+§1.3 ① ② ③, invariants I1-I7 of §1.4, I7 as reversed by its note of 2026-12-24: a
+standalone correction takes a fold too).
 
 Questions:
 - I1: does a declaration copied with the listing's path or marks resolve (for same / adds /
@@ -7,16 +8,22 @@ Questions:
   not_found; is an entry with an empty or short first line never matched by any
   declaration; does a class entry still resolve by its old id and its whole heading after
   a fold changed its id; is the copyable line free of decoration?
-- I2: does an ``adds`` to a class entry add only one line and one number to EVOLUTION.md,
+- I2: does an ``adds`` to a class entry or a standalone correction add only one line and one number to EVOLUTION.md,
   keep the unit verbatim in the month's archive shard, and stay findable there?
 - I3: after a crash between the archive and the target step, does recovery leave the unit
   once in each file?
 - I4: is the next number above every number in the shards and the Holds lines?
 - I5: does withdrawing a folded unit remove only its line and number, and mark its shard
   entry withdrawn?
-- I6: is a unit resting on less than its class entry written as its own block?
-- I7: is a unit whose target is no class entry written byte for byte as before?
-- ③: does the review's prompt ask for adds / same / repeats for an existing class?
+  Does withdrawing the entry itself take its folded lines with it, their text kept in the
+  shard; is an override declared from a listing older than the fold refused?
+- I6: is a unit resting on less than its class entry, or than its standalone target,
+  written as its own block?
+- I7: does a standalone correction gain its Holds list on the first fold and nothing else;
+  is a block whose marker is not on its last line, or a competence, still never folded into?
+- ③: does the review's prompt ask for adds / same / repeats for an existing class, adds
+  only for a new tell, with the EVOLUTION entry as the target and the signal in the title;
+  is a correction shown every EVOLUTION correction, however unlike it?
 """
 from __future__ import annotations
 
@@ -132,6 +139,16 @@ def _folded_text(number: int = 91) -> str:
         f"<!-- cand:{CLASS_CAND} -->", f"{line}\n<!-- cand:{CLASS_CAND} -->")
 
 
+def _folded_plain(*folds: tuple[int, str, str]) -> str:
+    """EVOLUTION_TEXT after each (number, title, unit id) is folded into the standalone C090."""
+    numbers = ", ".join(f"C{number:03d}" for number, _t, _u in folds)
+    lines = "".join(f"- C{number:03d} ({_today()}): {title} <!-- cand:{unit} -->\n"
+                    for number, title, unit in folds)
+    return EVOLUTION_TEXT.replace(
+        "A fifth round is not a fix.", f"A fifth round is not a fix. **Holds:** C090, {numbers}").replace(
+        f"<!-- cand:{PLAIN_CAND} -->", f"{lines}<!-- cand:{PLAIN_CAND} -->")
+
+
 def _block(number: int = 91) -> str:
     """The unit's block in today's format (writer._render_block, EVOLUTION)."""
     return (f"### C{number:03d} | {_today()}\n- **Correction**: **{TITLE}** {WHAT}\n"
@@ -209,7 +226,8 @@ def test_i1_class_resolves_by_old_id_after_fold():
     assert old.id != new.id                          # a fold changes the content id
     got, why = resolve(f"{old.id} | {CLASS_HEAD}", [new])
     assert (got, why) == (new, "")
-    # a block without a Holds line is matched by its id, never by its heading alone
+    # a block no unit can be folded into (no marker of its own) is matched by its id, never
+    # by its heading alone
     plain_before = "### C090 | 2026-10-31 · Two review rounds\n- **Correction**: a fifth round."
     plain = _entry(plain_before + " More.", path=path, section=SECTION, ident="cand:p")
     assert resolve(f"{_entry(plain_before).id} | ### C090 | 2026-10-31 · Two review rounds",
@@ -249,7 +267,11 @@ def test_i2_adds_to_class_folds_and_archives_verbatim(env):
     assert conn.execute("SELECT COUNT(*) FROM ingestion_events WHERE kind='relation_skipped'").fetchone()[0] == 0
 
 
-def test_i3_crash_between_archive_and_target_recovers_once(env, monkeypatch):
+@pytest.mark.parametrize("target, folded", [
+    (CLASS_ANCHOR, lambda: _folded_text()),
+    (PLAIN_ANCHOR, lambda: _folded_plain((91, TITLE, UNIT))),
+], ids=["class", "standalone"])
+def test_i3_crash_between_archive_and_target_recovers_once(env, monkeypatch, target, folded):
     from core.ingestion import writer
     conn = env["conn"]
     real = writer.get_materializer()
@@ -265,13 +287,13 @@ def test_i3_crash_between_archive_and_target_recovers_once(env, monkeypatch):
 
     monkeypatch.setattr(writer, "get_materializer", lambda: Dies())
     with pytest.raises(OSError):
-        writer.apply_unit(_decision(), _unit_row(conn), conn)
+        writer.apply_unit(_decision(fold=target, adds=target), _unit_row(conn), conn)
     assert UNIT in _shard(env["ws"]).read_text(encoding="utf-8")
     assert env["evolution"].read_text(encoding="utf-8") == EVOLUTION_TEXT
     monkeypatch.setattr(writer, "get_materializer", lambda: real)
     counts = writer.recover(conn)
     assert counts["recovered"] == 1
-    assert env["evolution"].read_text(encoding="utf-8") == _folded_text()
+    assert env["evolution"].read_text(encoding="utf-8") == folded()
     assert _shard(env["ws"]).read_text(encoding="utf-8").count(f"cand:{UNIT}") == 1
     assert conn.execute("SELECT state FROM ingestion_units WHERE unit_id=?", (UNIT,)).fetchone()[0] == "written"
 
@@ -369,37 +391,123 @@ def test_only_listed_numbers_count_and_a_title_holds_none(env):
 ])
 def test_a_plain_entry_cannot_write_a_holds_list(env, title, what):
     """A unit written as its own EVOLUTION entry (not folded) cannot carry a Holds list:
-    one in its title or body would number every later correction past it and would let a
-    plain entry pass as a class that units fold into."""
-    from core.ingestion.writer import (_HOLDS_LIST, _HOLDS_LISTS, _build_plan,
-                                       _next_evolution_id, foldable)
+    one in its title or body would number every later correction past it, and the first
+    unit folded into the entry would join that list instead of starting the entry's own."""
+    from core.ingestion.writer import (_HOLDS_LIST, _HOLDS_LISTS, _build_plan, _fold_into,
+                                       _next_evolution_id)
     row = _unit_row(env["conn"], title=title, what=what)
     plain = _build_plan(_decision(fold=None, adds=PLAIN_ANCHOR), row)["intended_bytes"].decode("utf-8")
     block = plain.split(f"<!-- cand:{PLAIN_CAND} -->", 1)[1].strip()
     assert _HOLDS_LISTS.findall(block) == [] and _HOLDS_LIST.search(block) is None
     assert _next_evolution_id(plain, SECTION, "C") == 92
-    assert not foldable(block)
+    assert _HOLDS_LISTS.findall(_fold_into(block, "- C092 (2026-12-24): t <!-- cand:u -->", "C092")) == [
+        "C091, C092"]
 
 
-def test_i7_non_class_target_byte_identical(env):
-    from core.ingestion.writer import _build_plan
+def test_i7_standalone_target_becomes_a_class_on_its_first_fold(env):
+    """One line and the Holds list with both numbers, nothing else, in the main file; the
+    unit verbatim in the shard; a second unit folds into the same block after it."""
+    from core.ingestion.writer import _evolution_shards, _next_evolution_id, apply_unit
+    conn, evolution = env["conn"], env["evolution"]
+    decision = _decision(fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR)
+    assert apply_unit(decision, _unit_row(conn), conn) == "done"
+    text = evolution.read_text(encoding="utf-8")
+    assert text == _folded_plain((91, TITLE, UNIT))
+    assert text.count("\n### C") == EVOLUTION_TEXT.count("\n### C")          # still one block
+    assert text.count("\n") == EVOLUTION_TEXT.count("\n") + 1                # one more line
+    assert _shard(env["ws"]).read_text(encoding="utf-8").count(_block()) == 1
+    assert _next_evolution_id(text, SECTION, "C", [], _evolution_shards(evolution)) == 92
+    second = "cand-eeeeeeeeeeeeeeeeeeeeeeee.unit"
+    assert apply_unit(_decision(second, fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR),
+                      _unit_row(conn, second, title="Another round", what="A sixth round."), conn) == "done"
+    assert evolution.read_text(encoding="utf-8") == _folded_plain(
+        (91, TITLE, UNIT), (92, "Another round", second))
+
+
+def test_i7_withdrawing_a_unit_folded_into_a_standalone_correction(env):
+    """Its line, its number and its archived text leave; the entry keeps its rule and its
+    own number, and takes the next fold."""
+    from core.ingestion import governed_edit
+    from core.ingestion.writer import apply_unit
     conn = env["conn"]
-    row = _unit_row(conn)
-    expected = EVOLUTION_TEXT.replace(
-        f"<!-- cand:{PLAIN_CAND} -->\n", f"<!-- cand:{PLAIN_CAND} -->\n\n{_block()}\n")
+    assert apply_unit(_decision(fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR), _unit_row(conn), conn) == "done"
+    governed_edit.withdraw(UNIT_ANCHOR, "not this kind", actor="user", status="withdrawn")
+    assert env["evolution"].read_text(encoding="utf-8") == EVOLUTION_TEXT.replace(
+        "A fifth round is not a fix.", "A fifth round is not a fix. **Holds:** C090")
+    shard = _shard(env["ws"]).read_text(encoding="utf-8")
+    assert WHAT not in shard and f"### C091 | withdrawn {_today()}" in shard
+    second = "cand-eeeeeeeeeeeeeeeeeeeeeeee.unit"
+    assert apply_unit(_decision(second, fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR),
+                      _unit_row(conn, second, title="Another round", what="A sixth round."), conn) == "done"
+    assert env["evolution"].read_text(encoding="utf-8") == _folded_plain((92, "Another round", second))
+
+
+def test_i7_withdrawing_the_entry_takes_its_folded_lines_and_keeps_their_text(env):
+    """Once folded into, it is one entry: withdrawn, it leaves whole, like any class entry;
+    the folded unit's text stays in the shard and no number is given again."""
+    from core.ingestion import governed_edit, withdrawn
+    from core.ingestion.writer import (_evolution_shards, _next_evolution_id, _withdrawn_evolution_texts,
+                                       apply_unit)
+    conn = env["conn"]
+    assert apply_unit(_decision(fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR), _unit_row(conn), conn) == "done"
+    governed_edit.withdraw(PLAIN_ANCHOR, "the rule no longer holds", actor="user", status="withdrawn")
+    text = env["evolution"].read_text(encoding="utf-8")
+    assert "C090" not in text and TITLE not in text and CLASS_HEAD in text
+    assert _block() in _shard(env["ws"]).read_text(encoding="utf-8")
+    (record,) = withdrawn.records(conn)
+    assert TITLE in record.text and "**Holds:** C090, C091" in record.text      # the record holds both
+    assert _next_evolution_id(text, SECTION, "C", _withdrawn_evolution_texts(),
+                              _evolution_shards(env["evolution"])) == 92
+
+
+def test_i7_an_override_from_a_listing_older_than_the_fold_is_refused(env):
+    """The deciding context never saw the folded line, so its override does not take it
+    out; declared again from the entry as it is now, it stands."""
+    from core.ingestion import overrides, relations_v2
+    from core.ingestion.writer import apply_unit
+    conn = env["conn"]
+
+    def ref() -> str:
+        return next(e for e in relations_v2.pool(env["ws"], None) if e.anchor == PLAIN_ANCHOR).shown()
+
+    def targets(declared: str) -> list[str]:
+        return overrides.check(conn, workspace=env["ws"], project=None, source="S7", declared=[declared],
+                               new_root_ids=(), cited_origin="own", destination_store="EVOLUTION",
+                               destination_path=EVOLUTION, basis="user").targets
+
+    before = ref()
+    assert targets(before) == [PLAIN_ANCHOR]
+    assert apply_unit(_decision(fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR), _unit_row(conn), conn) == "done"
+    assert targets(before) == [] and targets(ref()) == [PLAIN_ANCHOR]
+
+
+@pytest.mark.parametrize("old, new, number", [
+    (f"<!-- cand:{PLAIN_CAND} -->\n", f"<!-- cand:{PLAIN_CAND} -->\nA line written by hand.\n", 91),
+    ("### C090 | 2026-10-31", "### K090 | 2026-10-31", 82),       # C081 is the last correction then
+], ids=["marker_not_last", "competence"])
+def test_i7_a_block_that_takes_no_fold_is_left_as_it_is(env, old, new, number):
+    from core.ingestion.writer import _build_plan
+    text = EVOLUTION_TEXT.replace(old, new)
+    assert text != EVOLUTION_TEXT
+    env["evolution"].write_text(text, encoding="utf-8")
+    row = _unit_row(env["conn"])
     plain = _build_plan(_decision(fold=None, adds=PLAIN_ANCHOR), row)
-    marked = _build_plan(_decision(fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR), row)   # not a class
-    assert plain["intended_bytes"].decode("utf-8") == expected
+    marked = _build_plan(_decision(fold=PLAIN_ANCHOR, adds=PLAIN_ANCHOR), row)
+    assert _block(number) in plain["intended_bytes"].decode("utf-8")               # its own block
     assert marked["intended_bytes"] == plain["intended_bytes"] and not marked["archive_path"]
-    # the same unit to the class entry is folded: the target decides, nothing else
-    assert _build_plan(_decision(), row)["intended_bytes"].decode("utf-8") == _folded_text()
+
+
+def test_i7_a_correction_heading_outside_the_corrections_section_takes_no_fold():
+    from core.ingestion.writer import foldable
+    block = f"### C090 | 2026-10-31\n- **Correction**: **Two rounds** then stop.\n<!-- cand:{PLAIN_CAND} -->"
+    assert foldable(block, SECTION) and not foldable(block, "Competence Learned")
 
 
 # ── I6 and the decision: pipeline_v2 ────────────────────────────────────────
 
 @pytest.fixture
 def judged(tmp_path, monkeypatch):
-    """run_unit_v2 over a workspace holding EVOLUTION_TEXT, with the class entry's basis
+    """run_unit_v2 over a workspace holding EVOLUTION_TEXT, with the target entry's basis
     set by the test."""
     from core.ingestion import pipeline_v2, relations_v2
     from tests.test_cdf_refactor import _ws
@@ -416,7 +524,7 @@ def judged(tmp_path, monkeypatch):
     def run(*, class_basis: str, unit_basis: str, target: str = CLASS_ANCHOR, relation: str | None = "adds"):
         conn = connect_rw()
         conn.execute("INSERT OR REPLACE INTO unit_basis(unit_id,basis,recorded_at) VALUES (?,?,?)",
-                     (CLASS_CAND, class_basis, "t"))
+                     (target.rsplit("#cand:", 1)[1], class_basis, "t"))
         conn.commit()
         conn.close()
         entry = entries[target]
@@ -465,10 +573,17 @@ def test_class_basis_logs_an_unreadable_store(monkeypatch, caplog, connect):
     assert logged[0].exc_info and logged[0].exc_info[0] is sqlite3.OperationalError
 
 
-def test_i7_adds_to_a_plain_block_is_not_folded(judged):
-    plain = judged(class_basis="user", unit_basis="user", target=PLAIN_ANCHOR)
-    assert plain.decision == "write" and "fold" not in plain.version_vector
+def test_i7_adds_to_a_standalone_correction_is_folded(judged):
+    folded = judged(class_basis="user", unit_basis="user", target=PLAIN_ANCHOR)
+    assert folded.decision == "write" and folded.version_vector.get("fold") == PLAIN_ANCHOR
     assert judged(class_basis="user", unit_basis="user").version_vector.get("fold") == CLASS_ANCHOR
+
+
+def test_i6_weaker_basis_not_folded_into_a_standalone_correction(judged):
+    weaker = judged(class_basis="user", unit_basis="measured", target=PLAIN_ANCHOR)
+    assert weaker.decision == "write" and "fold" not in weaker.version_vector      # its own block
+    level = judged(class_basis="measured", unit_basis="measured", target=PLAIN_ANCHOR)
+    assert level.version_vector.get("fold") == PLAIN_ANCHOR
 
 
 # ── ③: the review's prompt ──────────────────────────────────────────────────
@@ -482,3 +597,52 @@ def test_prompt_asks_adds_same_repeats_for_existing_class():
     assert "a mistake made again also declares repeats" in text
     assert "declare overrides only when the entry's rule itself is wrong" in text
     assert "the whole current statement of that kind that overrides the entry" not in text
+
+
+def test_prompt_adds_only_for_a_new_tell_and_targets_the_evolution_entry():
+    from core.ingestion.sources import s7_review
+    unit = type("U", (), {"kind": "cognition", "type": "correction", "title": "t", "what": "w"})()
+    text = " ".join(s7_review.relation_prompt([unit], [[]]).split())
+    assert "For a correction, something more is only a new tell" in text
+    assert 'The same error again with no new tell is "same", however different the incident, ' \
+           "and still declares repeats" in text
+    assert "a new tell or instance" not in text
+    assert "When an entry of .context/EVOLUTION.md already states the kind of a correction, that entry is the target" in text
+    first = " ".join(s7_review.build_prompt(("cognition",), {}, "", "").split())
+    assert "A correction's title states both, the rule and the signal seen just before the mistake" in first
+
+
+def test_a_correction_is_shown_every_evolution_correction(tmp_path):
+    """The class least like the unit (not one word in common) is shown, whole; the General
+    Brain's corrections stay cut to the closest."""
+    from core.ingestion import relations_v2
+    from core.ingestion.contracts_v2 import SOURCE_UNIT
+    from core.ingestion.sources import s7_review
+    from tests.test_cdf_refactor import _ws
+    ws = _ws(tmp_path)
+    near = "\n\n".join(
+        f"### C{n} | 2026-11-01\n- **Correction**: **{TITLE}** {WHAT} Case {n}.\n<!-- cand:cand-{n}.unit -->"
+        for n in range(100, 130))
+    far = ("### C130 | 2026-11-02\n- **Correction**: **Zebra quartz** violin plankton. **Holds:** C099, C130\n"
+           "- C099 (2026-11-02): Obsidian walrus <!-- cand:cand-99.unit -->\n<!-- cand:cand-130.unit -->")
+    (ws / ".context" / "EVOLUTION.md").write_text(f"# Evolution\n\n## {SECTION}\n\n{near}\n\n{far}\n",
+                                                  encoding="utf-8")
+    library = ws / "Knowledge" / "Library"
+    library.mkdir(parents=True, exist_ok=True)
+    (library / "Agent self-knowledge.md").write_text(
+        "---\ningestion_candidate: n/a (multi-unit)\n---\n\n## What Failed\n\n" + "\n".join(
+            f"- [correction] **{TITLE}** {WHAT} General {n}. <!-- cand:cand-g{n}.unit -->" for n in range(40)),
+        encoding="utf-8")
+    recorded = relations_v2.corrections(relations_v2.pool(ws, None))
+    evolution = [e for e in recorded if e.path == EVOLUTION]
+    general = [e for e in recorded if e.path != EVOLUTION]
+    assert len(evolution) == 31 and len(general) == 40
+    unit = SOURCE_UNIT.validate_python(_cog(scope="agent", type="correction", title=TITLE, what=WHAT))
+    (shown,) = s7_review._candidates([unit], ws, None, [])
+    assert {e.anchor for e in evolution} <= {e.anchor for e in shown}
+    assert len([e for e in shown if e in general]) < len(general)
+    assert "violin plankton" in s7_review.relation_prompt([unit], [shown])
+    # any other unit keeps the similarity cut
+    lesson = SOURCE_UNIT.validate_python(_cog(scope="agent", title=TITLE, what=WHAT))
+    (other,) = s7_review._candidates([lesson], ws, None, [])
+    assert not any("Zebra" in e.text for e in other)

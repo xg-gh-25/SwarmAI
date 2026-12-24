@@ -295,6 +295,9 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
             continue
         if glob is None:
             glob = _global_entries(Path(workspace))
+        # by the id only, never by the heading alone as relations_v2.resolve does for an
+        # EVOLUTION entry a unit was folded into since the listing: an override takes the
+        # whole entry out, so it stands only for the text the deciding context was shown
         hits = [(e, kind) for e, kind in glob if e.id == uid and head_matches(normalize(e.head), head)]
         if not hits:
             local.append((ref, uid, head))

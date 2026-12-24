@@ -24,8 +24,9 @@
   items) and, for the user's words, a ``user_quote`` copied verbatim.
 - Turn two, in the same conversation: for each unit, code retrieves the entries it may
   relate to (``relations_v2.candidates``: the closest of the every-turn files and the
-  session project's DDD, the session's earlier units, every captured correction; for an
-  event, the closest recorded events, the pool a run's report is ranked against too,
+  session project's DDD, the session's earlier units; for a correction, every correction
+  in EVOLUTION, whole, and the closest of the General Brain's; for an event, the closest
+  recorded events, the pool a run's report is ranked against too,
   ``relations_v2.event_entries``) and the agent declares new / same / adds /
   overrides / repeats. A later step of an event already recorded is ``adds`` to it.
   Code only checks those declarations later (pipeline_v2); it never judges them.
@@ -54,12 +55,15 @@ from . import extract_llm, s2_session
 
 logger = logging.getLogger(__name__)
 
-REVIEW_VERSION = "cdf-review-r19-v1"
+REVIEW_VERSION = "cdf-review-r20-v1"
 ALLOWED_KINDS = ("cognition", "reference", "event")
 # A worker Hive's review records the same kinds: no review leaves a todo, since a ToDo is
 # made only when the person asks for one (the person's rule, 2026-12-24).
 WORKER_KINDS = ALLOWED_KINDS
-CORRECTIONS_SHOWN = 8   # the captured corrections closest to a new correction, for `repeats`
+# the General Brain's corrections closest to a new correction; EVOLUTION's are all shown (a
+# class entry is long and ranks badly: 26 of 36 corrections of an existing class were never
+# shown it, so they were declared new)
+GENERAL_CORRECTIONS_SHOWN = 8
 EARLIER_SHOWN = 10      # this session's earlier units closest to a unit: a long session has hundreds,
                         # and all of them under every unit made the relations prompt pass 1M tokens
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
@@ -468,9 +472,12 @@ concluded is in what you said; that is what to record from.{runs}
    is not a correction unit: no judgment went wrong, and recording it only adds noise to
    the files read every turn. A correction about how you work is written as the
    kind of judgment that went wrong: the rule that would have prevented it and the sign
-   that you are about to make it again, true in any project. Not the story of this
-   incident: the incident's particulars (the screen, API, file or project it happened in)
-   go in a unit of their own for that project, when they are worth keeping.
+   that you are about to make it again, true in any project. A correction's title states
+   both, the rule and the signal seen just before the mistake: when it is filed under an
+   entry of its kind, the title is all of it that stays in the file read every turn. Not
+   the story of this incident: the incident's particulars (the screen, API, file or
+   project it happened in) go in a unit of their own for that project, when they are worth
+   keeping.
 {write_when}
 {stays}
 8. Per kind of work:
@@ -484,7 +491,8 @@ Allowed kinds: {", ".join(allowed)}. Rules the validator enforces:
 {rules}
 - scope is {contracts_v2.SCOPE_RULE}.
 
-Do not record operational trivia, unverified guesses, restatements of memory you were given,
+Do not record operational trivia, unverified guesses, restatements of memory you were given
+(a mistake you made again is not one: record the correction, the next step says it repeats),
 or a log of what you did. Recording nothing is a valid answer.
 {extract_llm.QUOTE_RULE}{extract_llm.UNIT_SIZE_RULE}{extract_llm.EVENT_RULE}{contracts_v2.event_date_rule()}Evidence: cite every anchor the unit rests on: the person's messages and measured results
 in this index ("event:..."), and the items of the record below that carry what you did,
@@ -562,9 +570,10 @@ def relation_prompt(units: list[Any], shown: list[list[Any]],
 answering with the relations field of the schema, one item per unit, and every unit list
 left empty. For each unit:
 - "new": none of the entries below says it.
-- "same": an entry already says everything the unit says (target = that entry).
+- "same": an entry already says everything the unit says (target = that entry); for a
+  correction, everything but the particulars of the incident.
 - "adds": an entry is about the same particular thing and the unit adds something it does
-  not say (target = that entry).
+  not say (target = that entry); for a correction, only a new tell (below).
 - overrides: the entries this unit makes untrue, so they leave: the user changed the
   decision; the mechanism, feature or behaviour the entry describes was removed or
   reworked in this conversation (the unit recording the change names every entry about
@@ -577,13 +586,19 @@ left empty. For each unit:
   is different, next.
 - For a correction or a lesson about how you work, the same particular thing is the kind
   of judgment that went wrong, not the incident. When an entry already states that kind
-  (a class entry lists the corrections it holds on its **Holds:** line), the unit is
-  "adds" to it when it says something more (a new tell or instance: it is filed under
-  that entry), "same" when it says nothing more, and a mistake made again also declares
-  repeats. Write the whole statement of the kind and declare overrides only when the
-  entry's rule itself is wrong.
+  (a class entry lists the corrections it holds on its **Holds:** line; an entry without
+  that line states its kind too), the unit is "adds" to it when it says something more,
+  "same" when it says nothing more, and a mistake made again also declares repeats. For a
+  correction, something more is only a new tell: a signal seen just before the mistake
+  that the entry does not name (it is filed under that entry). The same error again with
+  no new tell is "same", however different the incident, and still declares repeats.
+  Write the whole statement of the kind and declare overrides only when the entry's rule
+  itself is wrong.
+- When an entry of .context/EVOLUTION.md already states the kind of a correction, that
+  entry is the target of "same", "adds" and repeats, never an entry of a project's
+  knowledge or of the general knowledge about the same thing.
 - repeats (corrections only): the earlier correction of the same mistake, when you made
-  it again.
+  it again; declared beside "same" or "adds", never instead of it.
 - An event an earlier review of this session recorded (marked "(this session)") that this
   unit finishes, corrects or restates: an event declares it in overrides. A unit that says
   the same as an event already recorded is "same".
@@ -949,6 +964,8 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
     events = relations_v2.event_entries(workspace)
     withdrawn_pool = relations_v2.withdrawn_entries(pipeline_v2._withdrawn_records())
     corrections = relations_v2.corrections(pool)
+    evolution = [e for e in corrections if e.path == relations_v2.EVOLUTION_FILE]
+    general = [e for e in corrections if e.path != relations_v2.EVOLUTION_FILE]
     out = []
     for unit in units:
         if getattr(unit, "kind", "") == "todo":
@@ -959,7 +976,10 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
         # about the same thing, so it is among the closest
         also = relations_v2.candidates(text, earlier, top=EARLIER_SHOWN)
         if getattr(unit, "type", None) == "correction":
-            also += relations_v2.candidates(text, corrections, top=CORRECTIONS_SHOWN)
+            # every EVOLUTION correction, not the closest: which class a mistake belongs to
+            # is the agent's judgment, and a class it is not shown cannot be declared
+            also += evolution
+            also += relations_v2.candidates(text, general, top=GENERAL_CORRECTIONS_SHOWN)
         also += relations_v2.candidates(text, withdrawn_pool, top=2)
         # an event is compared with the recorded events (TIMELINE without its month
         # summaries, ranked as a run's report is shown them); the rest with the shared pool
