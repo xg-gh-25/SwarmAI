@@ -161,7 +161,7 @@ describe('Health tab', () => {
     render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap });
     fireEvent.click(screen.getByTestId('cdf-health-tab'));
     const check = await screen.findByTestId('health-fix-check-C3');
-    expect(check).toHaveTextContent('7 of 100 units refused as invalid');
+    expect(check).toHaveTextContent('7 of 100 items refused as invalid');
     const place = screen.getByTestId('health-fix-dest-DDD');
     expect(place).toHaveTextContent('85%');
     expect(place).toHaveTextContent('20 scored · weak 1 · withdraw 2');

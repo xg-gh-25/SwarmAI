@@ -30,7 +30,7 @@ describe('WorktreeBaseSection', () => {
     render(<WorktreeBaseSection />);
     expect(await screen.findByText('In use now: /home/u/.swarm-ai')).toBeTruthy();
     expect(screen.getByText('/home/u/.swarm-ai/worktrees/run_a')).toBeTruthy();
-    expect((screen.getByLabelText('Worktree folder') as HTMLInputElement).value).toBe('~/SwarmAI');
+    expect((screen.getByLabelText('Folder for working copies') as HTMLInputElement).value).toBe('~/SwarmAI');
   });
 
   it('says why a folder is not used, and shows a refusal on save', async () => {
@@ -38,7 +38,7 @@ describe('WorktreeBaseSection', () => {
     mockSave.mockRejectedValue({ response: { data: { detail: 'worktree_base: hidden folder' } } });
     render(<WorktreeBaseSection />);
     expect(await screen.findByText('The folder you set is not used: /data/x does not exist')).toBeTruthy();
-    const input = screen.getByLabelText('Worktree folder');
+    const input = screen.getByLabelText('Folder for working copies');
     fireEvent.change(input, { target: { value: '  ~/.hidden ' } });
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() => expect(mockSave).toHaveBeenCalledWith('~/.hidden'));

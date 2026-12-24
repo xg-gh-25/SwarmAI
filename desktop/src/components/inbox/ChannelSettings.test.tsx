@@ -190,9 +190,9 @@ describe('Inbox channel settings: a connected source', () => {
     setup();
     const lines = await screen.findAllByTestId('inbox-source-latency');
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent('Arrival → Inbox p50 45 s · p90 14 min (last 7 days) · Arrival → draft p50 25 min · p90 2 h');
-    expect(lines[1]).toHaveTextContent('Arrival → Inbox p50 60 s · p90 2 min (last 7 days)');
-    expect(lines[1]).not.toHaveTextContent('draft');
+    expect(lines[0]).toHaveTextContent('In the Inbox within 45 s of arriving half the time, within 14 min 9 times in 10 (last 7 days) · Draft ready within 25 min half the time, within 2 h 9 times in 10');
+    expect(lines[1]).toHaveTextContent('In the Inbox within 60 s of arriving half the time, within 2 min 9 times in 10 (last 7 days)');
+    expect(lines[1]).not.toHaveTextContent(/draft/i);
     expect(screen.getAllByTestId('inbox-source-row')[0]).toHaveTextContent('every 2.5 minutes');
   });
 

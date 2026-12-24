@@ -52,7 +52,7 @@ describe('CostSection', () => {
     expect(screen.getByTestId('cost-verdict')).toHaveTextContent('模型费 AgentCore 低 25%');
     expect(screen.getByTestId('cost-facts')).toHaveTextContent('缓存命中');
     expect(screen.queryByTestId('cost-busy')).toBeNull();
-    expect(screen.getByTestId('cost-note')).toHaveTextContent('这一层不用来判断哪边省钱');
+    expect(screen.getByTestId('cost-note')).toHaveTextContent('不能用来判断哪边省钱');
 
     expect(screen.queryByTestId('cost-tokens')).toBeNull();
     fireEvent.click(within(screen.getByTestId('cost-kind')).getAllByTestId('cost-side')[0]);
@@ -70,7 +70,7 @@ describe('CostSection', () => {
 
   it('(5) an older backend with no machines says machine cost is not recorded', () => {
     render(<CostSection runs={five(false, 4)} machines={undefined} from={T - 86400_000} to={T} grown compact />);
-    expect(screen.getByTestId('cost-note')).toHaveTextContent('后端还没有记录机器费');
+    expect(screen.getByTestId('cost-note')).toHaveTextContent('还没有记录机器费');
     expect(screen.getByTestId('cost-note')).toHaveTextContent('5 个任务没有机器费记录');
   });
 });

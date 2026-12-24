@@ -50,7 +50,7 @@ describe('CMBrainOverlay needs-error classification', () => {
     renderOpen();
     const err = await screen.findByTestId('cm-needs-error');
     expect(err.textContent).toContain('nothing to do'); // WARN-1: nuance preserved
-    expect(err.textContent).toContain('backend may be unavailable');
+    expect(err.textContent).toContain('SwarmAI may not be running');
     expect(err.textContent).not.toContain('client error');
   });
 });

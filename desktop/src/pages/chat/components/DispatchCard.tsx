@@ -241,7 +241,7 @@ export function DispatchCard({ block, sessionId }: {
         )}
         {block.ok && block.execution && (
           <Row testId="dispatch-row-execution" k={k('row.execution', 'Runs')}>
-            {block.execution === 'native' ? k('native', 'native: in the session, no pipeline run')
+            {block.execution === 'native' ? k('native', 'done directly in the session, no pipeline')
               : k('pipeline', 'pipeline · {{profile}}', { profile: block.profile ?? '?' })}
             {/* the reason is a sentence: it wraps under the value, not in the one-line column */}
             {block.executionWhy && (

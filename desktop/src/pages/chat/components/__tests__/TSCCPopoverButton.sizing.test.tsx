@@ -58,7 +58,7 @@ function stubButtonRect() {
   };
 }
 
-const panel = () => screen.queryByRole('dialog', { name: 'TSCC context panel' });
+const panel = () => screen.queryByRole('dialog', { name: 'What Swarm sees in this chat' });
 
 beforeEach(() => {
   setViewport(1600, 1000);
@@ -72,7 +72,7 @@ afterEach(() => {
 describe('TSCC popover sizing', () => {
   it('opens sized within the safe region', () => {
     render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
-    fireEvent.click(screen.getByLabelText('TSCC context'));
+    fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
 
     const el = panel();
     expect(el).toBeInTheDocument();
@@ -86,7 +86,7 @@ describe('TSCC popover sizing', () => {
 
   it('closes instead of keeping an oversized box when the window gets too small', () => {
     render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
-    fireEvent.click(screen.getByLabelText('TSCC context'));
+    fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
     const before = parseInt(panel()!.style.width, 10);
     expect(before).toBeGreaterThan(120);
 
@@ -101,7 +101,7 @@ describe('TSCC popover sizing', () => {
 
   it('keeps the last good box through a degenerate boot-frame viewport', () => {
     render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
-    fireEvent.click(screen.getByLabelText('TSCC context'));
+    fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
     const before = panel()!.style.width;
 
     // Tauri reports 0x0 for a frame or two during startup — not a real resize.
@@ -116,7 +116,7 @@ describe('TSCC popover sizing', () => {
 
   it('reopens at the right size after the window grows back', () => {
     render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
-    fireEvent.click(screen.getByLabelText('TSCC context'));
+    fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
 
     act(() => {
       setViewport(200, 180);

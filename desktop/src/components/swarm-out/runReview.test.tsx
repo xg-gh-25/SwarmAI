@@ -263,7 +263,7 @@ describe('the command panel', () => {
     expect(btn.textContent).toContain('I merged it by hand');
     fireEvent.click(btn);
     expect(svc.manualLanded).not.toHaveBeenCalled();
-    expect(screen.getByTestId('swarm-out-review-manual').textContent).toContain('not sealed into a bundle');
+    expect(screen.getByTestId('swarm-out-review-manual').textContent).toContain('did not come back');
     fireEvent.click(screen.getByTestId('swarm-out-review-submit'));
     await waitFor(() => expect(svc.manualLanded).toHaveBeenCalledWith('x1'));
   });
@@ -345,7 +345,7 @@ describe('the command panel', () => {
     const done = panel(run('x1', 'stopped', { settle: { code: 'unsealed', why_not: ['code'], settled: null } }));
     fireEvent.click(screen.getByTestId('swarm-out-cmd-discard'));
     expect(svc.discard).not.toHaveBeenCalled();
-    expect(screen.getByTestId('swarm-out-review-discard').textContent).toContain('never sealed');
+    expect(screen.getByTestId('swarm-out-review-discard').textContent).toContain('never came back');
     fireEvent.change(screen.getByTestId('swarm-out-review-box'), { target: { value: 'not needed' } });
     fireEvent.click(screen.getByTestId('swarm-out-review-submit'));
     await waitFor(() => expect(svc.discard).toHaveBeenCalledWith('x1', 'not needed'));
@@ -364,12 +364,12 @@ describe('the command panel', () => {
     for (const bundle of [null, { available: false, error: 'too_large' }]) {
       panel(withRepos(bundle));
       fireEvent.click(screen.getByTestId('swarm-out-cmd-discard'));
-      expect(screen.getByTestId('swarm-out-review-discard').textContent).toContain('never sealed');
+      expect(screen.getByTestId('swarm-out-review-discard').textContent).toContain('never came back');
       cleanup();
     }
     panel(withRepos({ available: true }));
     fireEvent.click(screen.getByTestId('swarm-out-cmd-discard'));
-    expect(screen.getByTestId('swarm-out-review-discard').textContent).not.toContain('never sealed');
+    expect(screen.getByTestId('swarm-out-review-discard').textContent).not.toContain('never came back');
   });
 
   it('the card says commits are unsealed exactly when the backend reads them so (core/swarm_out_settle _code)', () => {

@@ -190,10 +190,10 @@ export function ChatHeader({
             role="status"
             data-testid="health-pill"
             title={health.issue?.detail}
-            aria-label={health.issue?.detail ?? t('health.disconnected', 'Backend Offline')}
+            aria-label={health.issue?.detail ?? t('health.disconnected', 'SwarmAI offline')}
           >
             <span className={`${DOT} ${TONE.error.dot}`} />
-            {health.issue?.short ?? t('health.disconnected', 'Backend Offline')}
+            {health.issue?.short ?? t('health.disconnected', 'SwarmAI offline')}
           </div>
         )}
         {health.status === 'initializing' && (

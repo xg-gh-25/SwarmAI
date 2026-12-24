@@ -6,8 +6,10 @@
  * Capabilities from a Settings tab to a first-class user-facing domain (run_b5d98151).
  *
  * Four views inside the host frame (Apps | Skills | Experts | Connections):
- *   • APPS        — the immutable App Registry projection. Phase A shows Pollinate
- *                   as catalog-only with profile accounting and no lifecycle controls.
+ *   • APPS        — the apps that come with SwarmAI (the immutable App Registry): name,
+ *                   description, version and whether each works on this computer. No
+ *                   lifecycle controls; the registry's own states and host profile names
+ *                   are never shown.
  *   • SKILLS      — abilities browsed by CURATED CATEGORY, with the signature skills
  *                   (pipeline, pollinate) as hero cards. Rows are plain-language
  *                   (icon + name + one-line description) — NO version/tier/folderName
@@ -66,15 +68,15 @@ import { BUILTIN_APP_BINDING_DIGEST } from '../../generated/appBindings';
 import { WorkbenchToolbar, OverlayDrawer } from './overlayShell';
 import { Hint, Segmented, StatusBadge } from '../overlay';
 
-/** Health dot presentation — the ONE scannable standout (Von Restorff). Qualitative only;
- *  no raw counts on the row (R30#4). Keyed by the qualitative status the backend folds. */
 /** Human-readable domain headers for the Experts view (R2). Falls back to the raw
  *  domain key for any domain not listed, so a new expert domain never renders blank. */
-const DOMAIN_LABEL: Record<string, string> = {
-  code: 'Code Review',
-  content: 'Content',
+const DOMAIN_LABEL_KEY: Record<string, string> = {
+  code: 'ui.CapabilitiesOverlay.domain_code',
+  content: 'ui.CapabilitiesOverlay.domain_content',
 };
 
+/** Health dot presentation — the ONE scannable standout (Von Restorff). Qualitative only;
+ *  no raw counts on the row (R30#4). Keyed by the qualitative status the backend folds. */
 const HEALTH_DOT: Record<SkillHealthStatus, { color: string; labelKey: string }> = {
   healthy: { color: 'var(--color-success, #4ade80)', labelKey: 'ui.CapabilitiesOverlay.healthHealthy' },
   low_success: { color: 'var(--color-danger, #f87171)', labelKey: 'ui.CapabilitiesOverlay.healthLowSuccess' },
@@ -82,12 +84,12 @@ const HEALTH_DOT: Record<SkillHealthStatus, { color: string; labelKey: string }>
   never_used: { color: 'var(--color-border-strong)', labelKey: 'ui.CapabilitiesOverlay.healthNeverUsed' },
 };
 
-/** Human-readable status word for the on-card health line. */
-const STATUS_LABEL: Record<SkillHealthStatus, string> = {
-  healthy: 'healthy',
-  low_success: 'low success',
-  stale: 'stale',
-  never_used: 'never used',
+/** The status word on the card's health line and in the drawer. */
+const STATUS_LABEL_KEY: Record<SkillHealthStatus, string> = {
+  healthy: 'ui.CapabilitiesOverlay.status_healthy',
+  low_success: 'ui.CapabilitiesOverlay.status_low_success',
+  stale: 'ui.CapabilitiesOverlay.status_stale',
+  never_used: 'ui.CapabilitiesOverlay.status_never_used',
 };
 
 /** Faint tier marker — deliberately muted so it does NOT compete with the health dot. */
@@ -117,9 +119,9 @@ type ViewMode = 'apps' | 'skills' | 'experts' | 'connections';
 
 /** The two signature abilities — rendered as heroes, the ONE thing that stands out.
  *  Keys are the exact folder_name (hyphenated, s_ prefix) — matched by `in SIGNATURE`. */
-const SIGNATURE: Record<string, { icon: string; blurb: string }> = {
-  's_autonomous-pipeline': { icon: 'rocket_launch', blurb: 'One sentence in → PR-ready code out. The delivery engine.' },
-  's_pollinate': { icon: 'local_florist', blurb: 'Your message → deck, poster, long image, report or social copy.' },
+const SIGNATURE: Record<string, { icon: string; blurbKey: string }> = {
+  's_autonomous-pipeline': { icon: 'rocket_launch', blurbKey: 'ui.CapabilitiesOverlay.signaturePipeline' },
+  's_pollinate': { icon: 'local_florist', blurbKey: 'ui.CapabilitiesOverlay.signaturePollinate' },
 };
 
 /** Category display order — the rest fall in alphabetically after these; Internal LAST. */
@@ -262,7 +264,7 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
       );
     }
     const dot = HEALTH_DOT[h.status];
-    const label = STATUS_LABEL[h.status];
+    const label = t(STATUS_LABEL_KEY[h.status]);
     const parts: string[] = [];
     if (typeof h.success_rate === 'number') parts.push(t('ui.CapabilitiesOverlay.successPct', { pct: Math.round(h.success_rate * 100) }));
     if (h.last_used) parts.push(t('ui.CapabilitiesOverlay.lastUsed', { date: h.last_used }));
@@ -443,7 +445,9 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
               {apps.map((app) => {
                 const profile = app.profileAccounting.find((item) => item.profile === currentProfile);
                 const bindingsMatch = app.bindingMapDigest === BUILTIN_APP_BINDING_DIGEST;
-                const compatible = profile?.supported === true && bindingsMatch;
+                const works = profile?.supported === true && bindingsMatch;
+                // supported nowhere is not this computer's fault: it is not finished yet
+                const elsewhere = app.profileAccounting.some((item) => item.supported);
                 return (
                   <div
                     key={app.appId}
@@ -453,24 +457,19 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
                     <div className="flex items-start gap-3">
                       <span className="material-symbols-outlined icon-md text-[var(--color-primary)]">local_florist</span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-heading font-semibold text-[var(--color-text)] truncate">{app.displayName}</span>
-                          <StatusBadge testid={`cap-app-state-${app.appId}`}>{app.evidenceState}</StatusBadge>
-                        </div>
+                        <div className="text-heading font-semibold text-[var(--color-text)] truncate">{app.displayName}</div>
                         <p className="text-small text-[var(--color-text-muted)] mt-1 line-clamp-2">{app.description}</p>
                       </div>
                     </div>
                     <div className="mt-4 pt-3 border-t border-[var(--color-border)] flex items-center gap-3">
-                      <StatusBadge
-                        tone={compatible ? 'success' : 'error'}
-                        testid={`cap-app-profile-${app.appId}`}
-                      >
-                        {bindingsMatch
-                          ? `${currentProfile ?? t('ui.CapabilitiesOverlay.unknownProfile')} · ${compatible ? t('ui.CapabilitiesOverlay.declaredCompatible') : t('ui.CapabilitiesOverlay.blocked')}`
-                          : t('ui.CapabilitiesOverlay.bindingsMismatch')}
+                      <StatusBadge tone={works || (bindingsMatch && !elsewhere) ? 'neutral' : 'error'} testid={`cap-app-works-${app.appId}`}>
+                        {!bindingsMatch
+                          ? t('ui.CapabilitiesOverlay.bindingsMismatch')
+                          : works ? t('ui.CapabilitiesOverlay.declaredCompatible')
+                          : elsewhere ? t('ui.CapabilitiesOverlay.blocked') : t('ui.CapabilitiesOverlay.notYet')}
                       </StatusBadge>
                       <span className="ml-auto text-meta text-[var(--color-text-faint)] tabular-nums">
-                        {t('ui.CapabilitiesOverlay.resourcesVersion', { count: app.resourceCount, version: app.version })}
+                        {t('ui.CapabilitiesOverlay.appVersion', { version: app.version })}
                       </span>
                     </div>
                     {/* Upstream source display for external apps */}
@@ -529,7 +528,7 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
                       <span className="material-symbols-outlined icon-md text-[var(--color-primary)]">{SIGNATURE[h.folderName]?.icon ?? 'auto_awesome'}</span>{h.name}
                     </div>
                     <div className="text-body text-[var(--color-text-muted)] mt-1">
-                      {SIGNATURE[h.folderName]?.blurb ?? h.description}
+                      {SIGNATURE[h.folderName] ? t(SIGNATURE[h.folderName].blurbKey) : h.description}
                     </div>
                     {/* Health line ON heroes too — the user asked for it on EVERY card */}
                     {healthLineFor(h)}
@@ -589,7 +588,7 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
               .map(([domain, list]) => (
                 <div key={domain} className="mb-8" data-testid={`cap-expert-group-${domain}`}>
                   <h2 className="text-small font-semibold text-[var(--color-text-muted)] uppercase tracking-wide mb-1">
-                    {DOMAIN_LABEL[domain] ?? domain}
+                    {DOMAIN_LABEL_KEY[domain] ? t(DOMAIN_LABEL_KEY[domain]) : domain}
                   </h2>
                   <div className="grid grid-cols-2 gap-3">
                     {list.map((e) => (
@@ -644,7 +643,8 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
         )}
       </div>
 
-      {/* Bottom CTAs */}
+      {/* Bottom CTAs — Apps needs none: its hint says how to use one */}
+      {view !== 'apps' && (
       <div className="flex items-center gap-3 px-6 py-3 border-t border-[var(--color-border)] bg-[var(--color-bg-chrome)]">
         {view === 'skills' ? (
           <button
@@ -654,10 +654,6 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
           >
             <span className="material-symbols-outlined icon-md">auto_awesome</span> {t('ui.CapabilitiesOverlay.teachSkill')}
           </button>
-        ) : view === 'apps' ? (
-          <span className="text-meta text-[var(--color-text-faint)]">
-            {t('ui.CapabilitiesOverlay.appsFooter')}
-          </span>
         ) : view === 'connections' ? (
           <span className="text-meta text-[var(--color-text-faint)]">
             {t('ui.CapabilitiesOverlay.connectionsFooter')}
@@ -666,6 +662,7 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
           <span className="text-meta text-[var(--color-text-faint)]">{t('ui.CapabilitiesOverlay.expertsFooter')}</span>
         )}
       </div>
+      )}
 
       {/* Detail drawer — dev metadata demoted here, off the row */}
       {selected && (
@@ -685,9 +682,9 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
               <div className="pt-3 border-t border-[var(--color-border)] text-small text-[var(--color-text-faint)] tabular-nums space-y-1">
                 <div>{t('ui.CapabilitiesOverlay.metaSource', { value: selected.sourceTier })}</div>
                 <div>{t('ui.CapabilitiesOverlay.metaVersion', { value: selected.version })}</div>
-                <div>{selected.tier === 'always' ? t('ui.CapabilitiesOverlay.metaLoadStartup', { value: selected.tier }) : t('ui.CapabilitiesOverlay.metaLoadOnUse', { value: selected.tier })}</div>
+                <div>{selected.tier === 'always' ? t('ui.CapabilitiesOverlay.metaLoadStartup') : t('ui.CapabilitiesOverlay.metaLoadOnUse')}</div>
                 {health[selected.folderName] && (
-                  <div>{t('ui.CapabilitiesOverlay.metaHealth', { value: health[selected.folderName].status })}
+                  <div>{t('ui.CapabilitiesOverlay.metaHealth', { value: STATUS_LABEL_KEY[health[selected.folderName].status] ? t(STATUS_LABEL_KEY[health[selected.folderName].status]) : health[selected.folderName].status })}
                     {typeof health[selected.folderName].success_rate === 'number'
                       ? ` · ${t('ui.CapabilitiesOverlay.successPct', { pct: Math.round((health[selected.folderName].success_rate as number) * 100) })}`
                       : ''}

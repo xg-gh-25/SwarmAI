@@ -278,8 +278,8 @@ describe('terminal errors — preserve the completed work above the interruption
     expect(result.textContent).toContain('Partial result survived.');
     expect(alert.textContent).toContain('Slots stayed busy.');
     expect(alert.contains(result)).toBe(false);
-    expect(screen.getAllByText('Slots Busy')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: /Retry when slot opens/ }));
+    expect(screen.getAllByText('Too Many Chats Running')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /Retry when another chat finishes/ }));
     expect(retry).toHaveBeenCalledOnce();
   });
 });

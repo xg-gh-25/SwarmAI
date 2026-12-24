@@ -31,9 +31,8 @@ describe('i18n runtime resources', () => {
 
   it('interpolates params under zh (ok toast)', async () => {
     await i18n.changeLanguage('zh');
-    const msg = i18n.t('settings.backup.toast.ok', { tablesExported: 3, commit: 'abc' });
-    expect(msg).toContain('3');
+    const msg = i18n.t('settings.backup.toast.ok', { commit: 'abc' });
     expect(msg).toContain('abc');
-    expect(msg).toContain('张表'); // Chinese, proves not English fallback
+    expect(msg).toContain('备份完成'); // Chinese, proves not English fallback
   });
 });

@@ -147,7 +147,8 @@ describe('JobsRunsOverlay interactions', () => {
     // AND explicitly name the create path so the agent creates the job in one step
     // rather than inferring intent (mirror of ToDo dispatch handing full context).
     expect(prompt).toContain('Nightly audit');    // name
-    expect(prompt).toContain('0 2 * * *');         // schedule (cron)
+    // the form's cron is UTC: said, or the skill would convert it a second time
+    expect(prompt).toContain('already in UTC: do not convert it): 0 2 * * *');
     expect(prompt).toMatch(/agent_task/);          // type present
     expect(prompt).toContain('audit deps');        // prompt/command body
     expect(prompt).toMatch(/s_job-manager/);       // names the create skill
@@ -313,5 +314,57 @@ describe('JobsRunsOverlay interactions', () => {
     await screen.findByTestId('job-detail-drawer');
     fireEvent.click(screen.getByTestId('job-action-run-now'));
     expect(await screen.findByTestId('job-run-error')).toBeTruthy();
+  });
+
+  describe('schedules in words', () => {
+    // the words themselves, in four timezones: utils/__tests__/cronWords.test.ts
+    const cron = '*/30 * * * *';
+    beforeEach(() => {
+      fn(jobsService.fetchRoster).mockResolvedValue([
+        mkRoster({ id: 'a', name: 'Sweep', schedule: cron, lastRun: '2026-07-31T06:00:00Z', source: 'system', type: 'log_patrol' }),
+        mkRoster({ id: 'b', name: 'Follow up', schedule: 'after:a', lastRun: null, lastStatus: 'never' }),
+      ]);
+    });
+
+    it('the list says when in words; the expression is the tooltip, labelled UTC', async () => {
+      renderQ(<JobsRunsContent onDispatch={() => true} close={() => {}} />);
+      const when = await screen.findAllByTestId('job-when');
+      expect(when.map((e) => e.textContent)).toEqual(['Every 30 minutes', 'After Sweep']);
+      expect(when.map((e) => e.getAttribute('title'))).toEqual([`${cron} (UTC)`, 'after:a']);
+    });
+
+    it('so does the runs timeline', async () => {
+      renderQ(<JobsRunsContent onDispatch={() => true} close={() => {}} />);
+      fireEvent.click(await screen.findByTestId('jobs-view-runs'));
+      const when = await screen.findByTestId('run-when');
+      expect(when.textContent).toBe('Every 30 minutes');
+      expect(when.getAttribute('title')).toBe(`${cron} (UTC)`);
+    });
+
+    it('the drawer shows the words and the expression labelled UTC, and no backend type name', async () => {
+      renderQ(<JobsRunsContent onDispatch={() => true} close={() => {}} />);
+      fireEvent.click((await screen.findAllByTestId('job-card'))[0]);
+      const drawer = await screen.findByTestId('job-detail-drawer');
+      expect(within(drawer).getByTestId('job-detail-when').textContent).toBe('Every 30 minutes');
+      expect(within(drawer).getByTestId('job-detail-cron').textContent).toBe(cron);
+      expect(within(drawer).getByText('Cron (UTC)')).toBeTruthy();
+      expect(drawer.textContent).not.toContain('log_patrol');
+    });
+
+    it('the New Job form says live when it will run', async () => {
+      renderQ(<JobsRunsContent onDispatch={() => true} close={() => {}} />);
+      fireEvent.click(screen.getByTestId('jobs-new-btn'));
+      expect(screen.queryByTestId('jobs-new-when')).toBeNull();
+      const type = (value: string) => fireEvent.change(screen.getByTestId('jobs-new-schedule'), { target: { value } });
+      const line = () => screen.getByTestId('jobs-new-when').textContent;
+      type('*/30 *');
+      expect(line()).toMatch(/^Five parts/);
+      type(cron);
+      expect(line()).toBe("Runs, in this computer's time: Every 30 minutes");
+      type('*/7 * * * *');
+      expect(line()).toBe('Runs as written: */7 * * * * (UTC)');
+      type('0 9 * * 7');
+      expect(line()).toBe('No date or time matches it');
+    });
   });
 });

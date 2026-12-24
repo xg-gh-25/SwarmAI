@@ -170,7 +170,7 @@ describe('groupSkills — fail-safe (§5)', () => {
   });
 });
 
-describe('CapabilitiesContent — Apps catalog-only default (Phase A)', () => {
+describe('CapabilitiesContent — Apps', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
@@ -180,47 +180,50 @@ describe('CapabilitiesContent — Apps catalog-only default (Phase A)', () => {
     });
   });
 
-  it('opens on Apps and renders Pollinate without lifecycle controls', async () => {
-    listApps.mockResolvedValue({
-      schemaVersion: 1,
-      hostContractVersion: '1',
-      currentProfile: 'desktop-daemon',
-      apps: [{
-        appId: 'pollinate', displayName: 'Pollinate', description: 'Media package',
-        version: '1.0.0', instanceMode: 'singleton', sourceTier: 'built-in',
-        evidenceState: 'catalog-only', lifecycleControls: [],
-        packageReleaseDigest: 'a'.repeat(64), executionReleaseDigest: null,
-        bindingMapDigest: 'b'.repeat(64), proofBlockers: ['proof-not-run'],
-        profileAccounting: [{ profile: 'desktop-daemon', contractVersion: '1',
-          capabilityDigest: 'c'.repeat(64), supported: true, blockedResources: [] }],
-        resourceCount: 4, upstreamSource: null,
-      }],
-    });
+  const oneApp = (over: { digest?: string; supported?: boolean; hive?: boolean } = {}): AppsCatalog => ({
+    schemaVersion: 1,
+    hostContractVersion: '1',
+    currentProfile: 'desktop-daemon',
+    apps: [{
+      appId: 'pollinate', displayName: 'Pollinate', description: 'Makes decks and posters',
+      version: '1.2.0', instanceMode: 'singleton', sourceTier: 'built-in',
+      evidenceState: 'catalog-only', lifecycleControls: [],
+      packageReleaseDigest: 'a'.repeat(64), executionReleaseDigest: null,
+      bindingMapDigest: over.digest ?? 'b'.repeat(64), proofBlockers: ['proof-not-run'],
+      profileAccounting: [{ profile: 'desktop-daemon', contractVersion: '1',
+        capabilityDigest: 'c'.repeat(64), supported: over.supported ?? true, blockedResources: [] },
+      { profile: 'hive', contractVersion: '1', capabilityDigest: 'c'.repeat(64), supported: over.hive ?? true, blockedResources: [] }],
+      resourceCount: 4, upstreamSource: null,
+    }],
+  });
+  /** The registry's own words: never shown to a person. */
+  const INTERNAL = /catalog|development|product-proven|desktop-|daemon|subprocess|hive|profile|binding|compiled|resource|Phase A|lifecycle|ownership|frontmatter/i;
+
+  it.each([
+    ['works here', {}, 'Works on this computer'],
+    ['blocked here', { supported: false }, 'Does not work on this computer'],
+    ['supported nowhere yet', { supported: false, hive: false }, 'Not available yet'],
+    ['made for another version', { digest: 'x'.repeat(64) }, 'Needs an update: install the latest SwarmAI'],
+  ])('an app that %s says so in plain words, with its version and no internal word', async (_, over, says) => {
+    listApps.mockResolvedValue(oneApp(over));
     renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
     const card = await screen.findByTestId('cap-app-pollinate');
-    expect(screen.getByTestId('cap-view-apps').getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByTestId('cap-app-state-pollinate').textContent).toContain('catalog-only');
-    expect(screen.getByTestId('cap-app-profile-pollinate').textContent).toContain('compatible');
+    expect(screen.getByTestId('cap-app-works-pollinate').textContent).toBe(says);
+    expect(card).toHaveTextContent('Version 1.2.0');
     expect(card.querySelector('button')).toBeNull();
+    // the whole page: hint, card and what used to be a footer
+    expect(screen.getByTestId('capabilities-overlay').textContent).not.toMatch(INTERNAL);
+  });
+
+  it('opens on Apps, says how to use one, and loads no other view', async () => {
+    listApps.mockResolvedValue(oneApp());
+    renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
+    await screen.findByTestId('cap-app-pollinate');
+    expect(screen.getByTestId('cap-view-apps').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('cap-apps-view')).toHaveTextContent('These apps come with SwarmAI. To use one, say what you want in chat.');
     expect(listSkills).not.toHaveBeenCalled();
   });
 
-  it('blocks compatibility when API and compiled binding digests differ', async () => {
-    listApps.mockResolvedValue({
-      schemaVersion: 1, hostContractVersion: '1', currentProfile: 'desktop-daemon',
-      apps: [{
-        appId: 'pollinate', displayName: 'Pollinate', description: 'Media', version: '1.0.0',
-        instanceMode: 'singleton', sourceTier: 'built-in', evidenceState: 'catalog-only',
-        lifecycleControls: [], packageReleaseDigest: 'a'.repeat(64), executionReleaseDigest: null,
-        bindingMapDigest: 'x'.repeat(64), proofBlockers: ['proof-not-run'],
-        resourceCount: 4, upstreamSource: null,
-        profileAccounting: [{ profile: 'desktop-daemon', contractVersion: '1',
-          capabilityDigest: 'c'.repeat(64), supported: true, blockedResources: [] }],
-      }],
-    });
-    renderQ(<CapabilitiesContent onDispatch={() => true} close={() => {}} />);
-    expect(await screen.findByTestId('cap-app-profile-pollinate')).toHaveTextContent('compiled bindings mismatch');
-  });
   it('renders verified upstream attribution for an external App', async () => {
     listApps.mockResolvedValue({
       schemaVersion: 1, hostContractVersion: '1', currentProfile: 'desktop-daemon',
@@ -295,8 +298,8 @@ describe('CapabilitiesContent — health dot (lazy + fail-safe) + tier marker (r
     await waitFor(() => expect(screen.getByTestId('cap-skill-s_deep-research')).toBeTruthy());
     await waitFor(() => expect(getHealth).toHaveBeenCalled());
     // Once SETTLED with no data, the health line renders NOTHING — never a perpetual
-    // "loading health…" (adversarial HIGH: reject/empty must not leave cards stuck loading).
-    await waitFor(() => expect(screen.queryByText(/loading health/i)).toBeNull());
+    // "checking its status…" (adversarial HIGH: reject/empty must not leave cards stuck loading).
+    await waitFor(() => expect(screen.queryByText(/checking its status/i)).toBeNull());
     expect(screen.queryByTestId('cap-healthline-s_deep-research')).toBeNull();
     // Card still present + clickable.
     expect(screen.getByTestId('cap-skill-s_deep-research')).toBeTruthy();
@@ -309,7 +312,7 @@ describe('CapabilitiesContent — health dot (lazy + fail-safe) + tier marker (r
     await waitFor(() => expect(screen.getByTestId('cap-skill-s_deep-research')).toBeTruthy());
     await waitFor(() => expect(getHealth).toHaveBeenCalled());
     // Settled-empty → no health lines at all (not a wall of perpetual loaders).
-    await waitFor(() => expect(screen.queryByText(/loading health/i)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/checking its status/i)).toBeNull());
     expect(screen.queryByTestId('cap-healthline-s_deep-research')).toBeNull();
   });
 
@@ -611,7 +614,7 @@ describe('CapabilitiesContent — Experts view (R2)', () => {
     expect(screen.getByTestId('cap-expert-health-good').getAttribute('data-valid')).toBe('true');
     expect(screen.getByTestId('cap-expert-health-good').textContent).toContain('ready');
     expect(screen.getByTestId('cap-expert-health-bad').getAttribute('data-valid')).toBe('false');
-    expect(screen.getByTestId('cap-expert-health-bad').textContent).toContain('malformed');
+    expect(screen.getByTestId('cap-expert-health-bad').textContent).toContain('file has an error');
   });
 
   it('FAIL-SAFE: experts fetch REJECTS → empty state, no crash, skills view still works', async () => {

@@ -76,7 +76,7 @@ describe('a compaction of the streaming turn', () => {
 
   it('running: the bee says so at once, and there is no line under the turn', () => {
     render(<ToastProvider><AssistantMessageView message={message} isLastAssistant sessionId="s1" isStreaming compactions={[running]} /></ToastProvider>);
-    expect(document.querySelector('.streaming-bee-note-text')?.textContent).toBe('Compacting conversation context…');
+    expect(document.querySelector('.streaming-bee-note-text')?.textContent).toBe('Summarizing earlier messages…');
     expect(screen.queryByTestId('compact-chip')).toBeNull();
   });
 

@@ -27,7 +27,7 @@ describe('ProjectAgentView identity and policies', () => {
     render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{ ...base, policies: [policy(1), policy(2)] }} />);
     expect(screen.getByTestId('pa-identity')).toHaveTextContent('The brain of the Demo service.');
     const list = screen.getByTestId('pa-policies');
-    expect(list).toHaveTextContent('Your requirements for this Brain, from its DDD (2)');
+    expect(list).toHaveTextContent('Your requirements for this Brain, from what it knows (2)');
     expect(list).toHaveAttribute('open');
     expect(screen.getByTestId('pa-policy-0')).toHaveTextContent('Policy 1 holds.');
     expect(screen.getByTestId('pa-policy-source-1')).toHaveTextContent('PROJECT.md:12');

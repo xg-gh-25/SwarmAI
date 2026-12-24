@@ -82,11 +82,11 @@ describe("a Hive's process table on its row", () => {
     expect(sshRow('ok-box').dataset.tone).toBe('ok');
     fireEvent.click(within(sshRow('ok-box')).getByTestId('so-ssh-toggle'));
     expect(within(sshRow('ok-box')).getByTestId('so-hive-pids-line').textContent)
-      .toBe('450 processes · 2 zombies · 900 of 32,768 PIDs in use');
+      .toBe('450 processes · 2 ended but not cleared · 900 of 32,768 process slots in use');
     expect(within(sshRow('ok-box')).queryByTestId('so-hive-pids-degraded')).toBeNull();
 
     expect(sshRow('leak-box').dataset.tone).toBe('error');
-    expect(sshRow('leak-box').textContent).toContain('running out of PIDs');
+    expect(sshRow('leak-box').textContent).toContain('running out of process slots');
     expect(within(sshRow('leak-box')).queryByTestId('so-ssh-update')).toBeNull();
     expect(within(sshRow('leak-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     const why = within(sshRow('leak-box')).getByTestId('so-hive-pids-degraded').textContent ?? '';
@@ -114,14 +114,14 @@ describe("a Hive's process table on its row", () => {
     render(<SwarmOutSettings fleet={fleet} />);
     const row = await screen.findByTestId('so-hive-row');
     expect(row.dataset.tone).toBe('error');
-    expect(within(row).getByTestId('so-hive-state').textContent).toBe('running out of PIDs');
+    expect(within(row).getByTestId('so-hive-state').textContent).toBe('running out of process slots');
     // why it takes no task is its attention strip, shown without opening the drawer
     expect(within(row).getByTestId('so-attention')).toBeInTheDocument();
     expect(within(row).getByTestId('so-hive-pids-degraded').textContent)
-      .toContain('13,400 of 32,768 PIDs in use, gone in about 2.5 h at this rate');
+      .toContain('13,400 of 32,768 in use, gone in about 2.5 h at this rate');
     expect(within(row).queryByTestId('so-hive-pids-line')).toBeNull();          // the numbers: in the drawer
     fireEvent.click(within(row).getByTestId('so-hive-toggle'));
-    expect(within(row).getByTestId('so-hive-pids-line').textContent).toContain('12,568 zombies');
+    expect(within(row).getByTestId('so-hive-pids-line').textContent).toContain('12,568 ended but not cleared');
   });
 
   it('its place in the header is red with the same word', async () => {
@@ -134,13 +134,13 @@ describe("a Hive's process table on its row", () => {
     const places = await screen.findAllByTestId('so-fleet-place');
     expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
     const pills = screen.getAllByTestId('so-fleet-pill');
-    expect(pills.map((p) => p.getAttribute('title'))).toEqual(['running out of PIDs', 'running out of PIDs']);
+    expect(pills.map((p) => p.getAttribute('title'))).toEqual(['running out of process slots', 'running out of process slots']);
   });
 
   it('reads in Chinese too', async () => {
     await i18n.changeLanguage('zh');
     const t = (k: string, o?: Record<string, unknown>) => i18n.t(k, o) as string;
-    expect(pidsLine(steady, t)).toBe('450 个进程 · 2 个僵尸进程 · 已用 900 / 32,768 个 PID');
+    expect(pidsLine(steady, t)).toBe('450 个进程 · 2 个已结束但没清掉 · 进程名额已用 900 / 32,768');
     expect(pidsLine({ ...steady, limit: null }, t)).toContain('上限未知');
   });
 });

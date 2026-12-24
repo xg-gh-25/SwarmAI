@@ -55,10 +55,10 @@ describe('the Brain of a run', () => {
     expect(lessonsLine(res())).toBeNull();
     expect(lessonsLine(res({ lessons: l() }))).toBeNull();
     expect(lessonsLine(res({ lessons: l({ returned: 3, pending: 2, skipped: 1 }) })))
-      .toBe('教训：2 条还没交给本机 CDF（本机知识库暂时不可用，下次检查再交）');
+      .toBe('教训：2 条还没存进本机的 Brain（刚才写不进去，下次检查再试）');
     expect(lessonsLine(res({ lessons: l({ returned: 1, skipped: 1 }) }))).toBe('教训：交回 1 条，都不是这个 Brain 的');
     expect(lessonsLine(res({ lessons: l({ returned: 5, sent: 3, written: 1, rejected: 1, judging: 1, pending: 1, skipped: 1 }) })))
-      .toBe('教训：交回 3 条，写进 Brain 1 条、没写入 1 条、处理中 1 条、另有 1 条还没交给本机 CDF（1 条不是这个 Brain 的，没收）');
+      .toBe('教训：交回 3 条，写进 Brain 1 条、没写入 1 条、处理中 1 条、另有 1 条还没存进本机的 Brain（1 条不是这个 Brain 的，没收）');
     expect(lessonsLine(res({ lessons: l({ error: 'not_supported' }) }))).toBe('教训：这台 Hive 还不能交回教训（需要更新 Hive）');
     expect(lessonsLine(res({ lessons: l({ error: 'hive_silent' }) }))).toBe('教训：这次没取回来，下次检查再试');
   });
@@ -68,7 +68,7 @@ describe('the Brain of a run', () => {
     expect(executionLine(res({ execution_check: { state: 'matches', why: null } }))).toBeNull();
     expect(executionLine(res({ execution_check: { state: 'not_yet', why: null } }))).toBeNull();
     expect(executionLine(res({ execution_check: { state: 'differs', why: 'made_a_run' } })))
-      .toBe('执行方式和派发时定的不同：native 任务建了 pipeline run');
+      .toBe('执行方式和派发时定的不同：本该直接做的任务，它走了 pipeline');
     expect(executionLine(res({ execution_check: { state: 'differs', why: 'other_profile' } })))
       .toBe('执行方式和派发时定的不同：run 用了别的 profile');
   });

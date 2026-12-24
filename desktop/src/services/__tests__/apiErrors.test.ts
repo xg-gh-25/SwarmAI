@@ -25,7 +25,7 @@ describe('parseApiError', () => {
 
   it('keeps the per-status text when the response says nothing', () => {
     expect(parseApiError(err(400, {})).message).toBe('Invalid request');
-    expect(parseApiError(err(404, 'gone')).message).toBe('Resource not found');
+    expect(parseApiError(err(404, 'gone')).message).toBe('Not found');
     expect(parseApiError(err(400, { detail: '   ' })).message).toBe('Invalid request');
   });
 

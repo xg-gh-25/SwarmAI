@@ -37,7 +37,7 @@ describe('FeatureChecks', () => {
     expect(within(rows[0]).getAllByTestId('pipeline-card-feature-shot')).toHaveLength(1);
     expect(rows[0].textContent).toContain('0-test-finished-1.png');
     expect(rows[1].textContent).toContain('✗');
-    expect(rows[1].textContent).toMatch(/base/);           // red at the run's base too
+    expect(rows[1].textContent).toMatch(/already failing before this run/);
     expect(within(box).getByTestId('pipeline-card-feature-missing').textContent).toContain('state-d4');
     expect(within(box).getByTestId('pipeline-card-feature-expectations').textContent).toContain("toHaveText('Hi')");
     expect(box.textContent).not.toMatch(/listed only/i);
@@ -60,12 +60,12 @@ describe('FeatureChecks', () => {
     expect(results[1].textContent).not.toContain('uncommitted');
   });
 
-  it('native: no "blocking is off" line, and a missing feature was not replayed since the session\'s commits', () => {
+  it('native: no "blocking is off" line, and a missing feature was not checked again since the session\'s commits', () => {
     render(<FeatureChecks fc={{ ...fc, blocking: false }} native />);
     const box = screen.getByTestId('pipeline-card-feature-checks');
     expect(box.textContent).not.toMatch(/listed only/i);
-    expect(within(box).getByTestId('pipeline-card-feature-missing').textContent).toMatch(/not replayed since/);
-    expect(box.textContent).not.toMatch(/final tree/);
+    expect(within(box).getByTestId('pipeline-card-feature-missing').textContent).toMatch(/not checked again since/);
+    expect(box.textContent).not.toMatch(/final code/);
   });
 
   it('says when blocking is off', () => {

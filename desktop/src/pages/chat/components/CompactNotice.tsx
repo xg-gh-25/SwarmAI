@@ -50,19 +50,19 @@ function CompactNoticeImpl({ message, isStreaming }: CompactNoticeProps) {
   } else if (info.phase === 'failed') {
     failed = true;
     icon = 'error';
-    title = tf(t, 'chat.compact.failed', 'Context compaction failed');
-    detail = tf(t, 'chat.compact.failedDetail', 'The conversation was not summarized; the turn continues with the full context.');
+    title = tf(t, 'chat.compact.failed', 'Could not summarize the earlier messages');
+    detail = tf(t, 'chat.compact.failedDetail', 'Nothing was summarized; the reply continues with the full conversation.');
   } else if (info.phase === 'running') {
     icon = 'compress';
     title = isStreaming
-      ? tf(t, 'chat.compact.running', 'Compacting conversation context…')
-      : tf(t, 'chat.compact.interrupted', 'Context compaction did not finish');
+      ? tf(t, 'chat.compact.running', 'Summarizing earlier messages…')
+      : tf(t, 'chat.compact.interrupted', 'Summarizing did not finish');
     detail = isStreaming
-      ? tf(t, 'chat.compact.runningDetail', 'Context reached the compaction threshold. Earlier messages are being summarized; this turn continues automatically when it is done.')
+      ? tf(t, 'chat.compact.runningDetail', 'This conversation has grown long, so its earlier messages are being summarized. The reply continues by itself when that is done.')
       : '';
   } else {
     title = tf(t, 'chat.compact.done', 'Conversation above has been summarized');
-    detail = tf(t, 'chat.compact.doneDetail', 'The conversation reached the context threshold. Earlier messages have been summarized, and the summary is sent to the agent as context instead of the full text.');
+    detail = tf(t, 'chat.compact.doneDetail', 'The conversation had grown long, so its earlier messages were summarized. From here on, Swarm works from the summary instead of the full text.');
     const parts: string[] = [];
     if (info.preTokens !== undefined && info.postTokens !== undefined) {
       parts.push(`${formatTokensK(info.preTokens)} → ${formatTokensK(info.postTokens)}`);
@@ -119,7 +119,7 @@ export const CompactNotice = memo(CompactNoticeImpl);
 
 /** The bee's line while a compaction of the streaming turn runs. */
 export function compactRunningLabel(t: ReturnType<typeof useTranslation>['t']): string {
-  return tf(t, 'chat.compact.running', 'Compacting conversation context…');
+  return tf(t, 'chat.compact.running', 'Summarizing earlier messages…');
 }
 
 function CompactChipImpl({ message, isStreaming }: CompactNoticeProps) {
@@ -135,17 +135,17 @@ function CompactChipImpl({ message, isStreaming }: CompactNoticeProps) {
   let failed = false;
   const parts: string[] = [];
   if (!info) {
-    title = (text || tf(t, 'chat.compact.chip', 'Context compacted')).split('\n')[0];
+    title = (text || tf(t, 'chat.compact.chip', 'Earlier messages summarized')).split('\n')[0];
   } else if (info.phase === 'failed') {
     failed = true;
     icon = 'error';
-    title = tf(t, 'chat.compact.failed', 'Context compaction failed');
-    why = tf(t, 'chat.compact.failedDetail', 'The conversation was not summarized; the turn continues with the full context.');
+    title = tf(t, 'chat.compact.failed', 'Could not summarize the earlier messages');
+    why = tf(t, 'chat.compact.failedDetail', 'Nothing was summarized; the reply continues with the full conversation.');
   } else if (info.phase === 'running') {
-    title = tf(t, 'chat.compact.interrupted', 'Context compaction did not finish');
+    title = tf(t, 'chat.compact.interrupted', 'Summarizing did not finish');
   } else {
-    title = tf(t, 'chat.compact.chip', 'Context compacted');
-    why = tf(t, 'chat.compact.doneDetail', 'The conversation reached the context threshold. Earlier messages have been summarized, and the summary is sent to the agent as context instead of the full text.');
+    title = tf(t, 'chat.compact.chip', 'Earlier messages summarized');
+    why = tf(t, 'chat.compact.doneDetail', 'The conversation had grown long, so its earlier messages were summarized. From here on, Swarm works from the summary instead of the full text.');
     if (info.preTokens !== undefined && info.postTokens !== undefined) {
       parts.push(`${formatTokensK(info.preTokens)} → ${formatTokensK(info.postTokens)}`);
     }

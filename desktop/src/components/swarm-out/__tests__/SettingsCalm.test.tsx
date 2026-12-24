@@ -282,7 +282,7 @@ describe('the calm Settings view', () => {
     await loaded();
     const pids = sshCard('dev-box-1');
     expect(pids.dataset.attention).toBe('error');
-    expect(within(pids).getByTestId('so-hive-pids-degraded')).toHaveTextContent('Heading for PID exhaustion');
+    expect(within(pids).getByTestId('so-hive-pids-degraded')).toHaveTextContent('Running out of process slots');
     const signin = sshCard('dev-box-2');
     expect(within(signin).getByTestId('so-ssh-tunnel')).toHaveTextContent('Connection refused');
     expect(within(signin).queryByTestId('so-ssh-blocked')).toBeNull();      // "other tasks still go there" would contradict it

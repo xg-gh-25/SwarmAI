@@ -202,7 +202,7 @@ describe('ChatPage — the Hive tab', () => {
     await openRun('First run');
     await settle();
     expect(hiveTabs()).toHaveLength(0);
-    expect(toasts.some((m) => /also a session on this machine|撞了/.test(m))).toBe(true);
+    expect(toasts.some((m) => /same id as a session on this machine|编号相同/.test(m))).toBe(true);
   }, 30_000);
 
   it('a relay 410 (the run was discarded or expired) closes the tab and says the run is closed', async () => {

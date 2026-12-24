@@ -28,16 +28,16 @@ describe('describeBackendIssue', () => {
       .toContain('95% used, macOS memory pressure critical');
     expect(describeBackendIssue('degraded', d({ stall: { cause: 'low_battery', battery: 3 } })).short).toBe('Slowed: low battery');
     const busy = describeBackendIssue('degraded', d({ loopAge: 12.4, stall: { cause: 'busy', busyWith: 'routers/artifacts.py:get_artifact_drift' } }));
-    expect(busy.short).toBe('Backend busy');
-    expect(busy.detail).toContain('for 12s in routers/artifacts.py → get_artifact_drift');
+    expect(busy.short).toBe('SwarmAI busy');
+    expect(busy.detail).toMatch(/for 12s;.*routers\/artifacts\.py → get_artifact_drift/);
   });
 
   it('not responding: stopped, paused, stuck — and a starved wedge is "slowed"', () => {
-    expect(describeBackendIssue('not_responding', d({ processAlive: false, heartbeatFresh: false })).short).toBe('Backend stopped');
-    expect(describeBackendIssue('not_responding', d({ processAlive: true, heartbeatFresh: false })).short).toBe('Backend paused');
+    expect(describeBackendIssue('not_responding', d({ processAlive: false, heartbeatFresh: false })).short).toBe('SwarmAI stopped');
+    expect(describeBackendIssue('not_responding', d({ processAlive: true, heartbeatFresh: false })).short).toBe('SwarmAI paused');
     const stuck = describeBackendIssue('not_responding', d({ processAlive: true, heartbeatFresh: true, loopAge: 40,
       stall: { cause: 'busy', starved: false, busyWith: 'core/x.py:f' } }));
-    expect(stuck.short).toBe('Backend stuck');
+    expect(stuck.short).toBe('SwarmAI stuck');
     expect(stuck.detail).toContain('for 40s: stuck in core/x.py → f');
     expect(describeBackendIssue('not_responding', d({ processAlive: true, heartbeatFresh: true, loopAge: 40,
       stall: { cause: 'cpu', starved: true } })).short).toBe('Slowed: CPU fully used');
@@ -46,8 +46,8 @@ describe('describeBackendIssue', () => {
   it('an old port-only payload still gets a plain message', () => {
     expect(d(18321)).toEqual({});
     expect(describeBackendIssue('degraded', d(18321)).short).toBe('Reconnecting…');
-    expect(describeBackendIssue('not_responding', d(null)).short).toBe('Backend not responding');
-    expect(describeBackendIssue('unreachable').short).toBe('Backend unreachable');
+    expect(describeBackendIssue('not_responding', d(null)).short).toBe('SwarmAI not responding');
+    expect(describeBackendIssue('unreachable').short).toBe('SwarmAI unreachable');
   });
 
   it('paused states only what was seen, not a guessed cause (an overloaded host pauses it too)', () => {
@@ -55,7 +55,7 @@ describe('describeBackendIssue', () => {
     const plain = describeBackendIssue('not_responding', d({ processAlive: true, heartbeatFresh: false }));
     for (const p of [watched, plain]) {
       expect(p.detail).toContain('has not run');
-      expect(p.detail).toContain('process is still there');
+      expect(p.detail).toContain('has not quit');
       expect(p.detail).not.toMatch(/slept|battery|suspended it/i);
     }
     expect(watched.detail).toContain('12s');
@@ -63,7 +63,7 @@ describe('describeBackendIssue', () => {
 
   it('a suspended process reads as paused, also on a degraded event', () => {
     const p = describeBackendIssue('degraded', d({ heartbeatFresh: false, processAlive: true, suspended: true }));
-    expect(p.short).toBe('Backend paused');
+    expect(p.short).toBe('SwarmAI paused');
     expect(p.cause).toBe('paused');
     expect(d({ suspended: 'yes' }).suspended).toBe(false);
   });
@@ -71,9 +71,9 @@ describe('describeBackendIssue', () => {
   it('past the watchdog cap a "suspension" while awake reads as stuck, not paused', () => {
     const i = describeBackendIssue('not_responding',
       d({ heartbeatFresh: false, processAlive: true, suspended: false, suspendedSecs: 600 }));
-    expect(i.short).toBe('Backend stuck');
-    expect(i.detail).toContain('has not run for 10 min while this Mac was awake');
+    expect(i.short).toBe('SwarmAI stuck');
+    expect(i.detail).toContain('for 10 min while this Mac was awake');
     expect(describeBackendIssue('not_responding',
-      d({ heartbeatFresh: false, processAlive: true })).short).toBe('Backend paused');
+      d({ heartbeatFresh: false, processAlive: true })).short).toBe('SwarmAI paused');
   });
 });

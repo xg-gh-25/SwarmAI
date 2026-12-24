@@ -88,52 +88,36 @@ function fmtK(n: number): string {
 // Tab 0: Flow — the system-prompt assembly pipeline (original requirement #1).
 // STATIC annotated diagram: the assembly stages are a fixed, documented pipeline
 // (prompt_builder.build_system_prompt -> context_directory_loader.load_all), so a
-// numbered vertical flow with fn names + chips IS the deliverable — no fetch.
+// numbered vertical flow IS the deliverable — no fetch. It is written for the person, not
+// for a developer: no function names, no cache or budget internals.
 // ---------------------------------------------------------------------------
 
-type ChipTone = 'b' | 'p' | 'g' | 'a' | '';
+type ChipTone = 'b' | 'p' | 'g' | '';
 /** titleKey and descKey are i18n keys; the Flow tab shows t(titleKey) / t(descKey). */
 interface FlowStage {
   n: number;
   titleKey: string;
-  fn: string;
   descKey: string;
-  chips: { t: string; tone: ChipTone }[];
+  chips?: { t: string; tone: ChipTone }[];
   accent?: 'accent' | 'recall' | 'gate';
 }
 
 const FLOW_STAGES: FlowStage[] = [
-  { n: 1, titleKey: 'ui.TSCCModules.flow1Title', fn: 'compute_token_budget()', accent: 'accent',
-    descKey: 'ui.TSCCModules.flow1Desc',
-    chips: [{ t: '≥500K → 100K', tone: 'b' }, { t: '≥200K → 50K', tone: '' }, { t: '≥64K → 30K', tone: '' }, { t: '<64K → L0 cache', tone: 'a' }] },
-  { n: 2, titleKey: 'ui.TSCCModules.flow2Title', fn: '_load_l1_if_fresh()',
-    descKey: 'ui.TSCCModules.flow2Desc',
-    chips: [{ t: 'hit → jump to 8', tone: '' }, { t: 'excluded-files → bypass', tone: 'a' }] },
-  { n: 3, titleKey: 'ui.TSCCModules.flow3Title', fn: '_assemble_from_sources()',
-    descKey: 'ui.TSCCModules.flow3Desc',
+  { n: 1, titleKey: 'ui.TSCCModules.flow1Title', descKey: 'ui.TSCCModules.flow1Desc', accent: 'accent' },
+  { n: 2, titleKey: 'ui.TSCCModules.flow2Title', descKey: 'ui.TSCCModules.flow2Desc' },
+  { n: 3, titleKey: 'ui.TSCCModules.flow3Title', descKey: 'ui.TSCCModules.flow3Desc',
     chips: [{ t: 'SWARMAI', tone: 'b' }, { t: 'IDENTITY', tone: 'b' }, { t: 'SOUL', tone: 'b' }, { t: 'SELF', tone: '' }, { t: 'AGENT', tone: '' }, { t: 'USER', tone: 'g' }, { t: 'STEERING', tone: 'g' }, { t: 'TOOLS', tone: 'g' }, { t: 'MEMORY', tone: 'p' }, { t: 'EVOLUTION', tone: 'p' }, { t: 'TIMELINE', tone: 'p' }] },
-  { n: 4, titleKey: 'ui.TSCCModules.flow4Title', fn: 'select_context_file()', accent: 'recall',
-    descKey: 'ui.TSCCModules.flow4Desc',
-    chips: [{ t: 'whole units', tone: 'p' }, { t: 'fixed budget', tone: '' }, { t: 'no state filter', tone: '' }] },
-  { n: 5, titleKey: 'ui.TSCCModules.flow5Title', fn: 'recall_all() → render', accent: 'recall',
-    descKey: 'ui.TSCCModules.flow5Desc',
-    chips: [{ t: 'context_files', tone: 'p' }, { t: 'ddd', tone: 'p' }, { t: 'library', tone: 'p' }, { t: 'session', tone: '' }, { t: 'codeintel', tone: '' }] },
-  { n: 6, titleKey: 'ui.TSCCModules.flow6Title', fn: '_enforce_token_budget()', accent: 'gate',
-    descKey: 'ui.TSCCModules.flow6Desc',
-    chips: [{ t: 'WARN 70%', tone: 'a' }, { t: 'CRITICAL 85%', tone: 'a' }] },
-  { n: 7, titleKey: 'ui.TSCCModules.flow7Title', fn: 'not cached',
-    descKey: 'ui.TSCCModules.flow7Desc',
-    chips: [{ t: 'DailyActivity ×2', tone: '' }, { t: 'briefing', tone: '' }, { t: 'UserObserver', tone: '' }, { t: 'sibling digest', tone: '' }, { t: 'resume ctx', tone: '' }, { t: 'UI state', tone: '' }] },
-  { n: 8, titleKey: 'ui.TSCCModules.flow8Title', fn: 'system_prompt', accent: 'accent',
-    descKey: 'ui.TSCCModules.flow8Desc',
-    chips: [] },
+  { n: 4, titleKey: 'ui.TSCCModules.flow4Title', descKey: 'ui.TSCCModules.flow4Desc', accent: 'recall' },
+  { n: 5, titleKey: 'ui.TSCCModules.flow5Title', descKey: 'ui.TSCCModules.flow5Desc', accent: 'recall' },
+  { n: 6, titleKey: 'ui.TSCCModules.flow6Title', descKey: 'ui.TSCCModules.flow6Desc', accent: 'gate' },
+  { n: 7, titleKey: 'ui.TSCCModules.flow7Title', descKey: 'ui.TSCCModules.flow7Desc' },
+  { n: 8, titleKey: 'ui.TSCCModules.flow8Title', descKey: 'ui.TSCCModules.flow8Desc', accent: 'accent' },
 ];
 
 const CHIP_TONE: Record<ChipTone, string> = {
   b: 'text-[#6ea8fe] border-[#6ea8fe]/30',
   p: 'text-[#a78bfa] border-[#a78bfa]/30',
   g: 'text-[#4ade80] border-[#4ade80]/30',
-  a: 'text-[#fbbf24] border-[#fbbf24]/30',
   '': 'text-[var(--color-text-muted)] border-[var(--color-border)]',
 };
 const ACCENT_BORDER: Record<string, string> = {
@@ -145,8 +129,7 @@ function FlowTab() {
   return (
     <div>
       <p className="text-[11px] text-[var(--color-text-muted)] mb-3 leading-relaxed">
-        {t('ui.TSCCModules.flowIntro')} <span className="font-mono">build_system_prompt() → load_all()</span>.
-        {t('ui.TSCCModules.flowIntroTail')}
+        {t('ui.TSCCModules.flowIntro')} {t('ui.TSCCModules.flowIntroTail')}
       </p>
       <div className="relative">
         {FLOW_STAGES.map((s, i) => (
@@ -160,12 +143,9 @@ function FlowTab() {
             </div>
             {/* stage card */}
             <div className={`flex-1 mb-2.5 rounded-lg border p-2.5 bg-[var(--color-hover)]/30 ${s.accent ? ACCENT_BORDER[s.accent] : 'border-[var(--color-border)]'}`}>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12.5px] font-semibold text-[var(--color-text)]">{t(s.titleKey)}</span>
-                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#38d9c4]/10 text-[#38d9c4]">{s.fn}</span>
-              </div>
+              <div className="text-[12.5px] font-semibold text-[var(--color-text)]">{t(s.titleKey)}</div>
               <div className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-snug">{t(s.descKey)}</div>
-              {s.chips.length > 0 && (
+              {s.chips && (
                 <div className="flex flex-wrap gap-1 mt-1.5">
                   {s.chips.map((c, j) => (
                     <span key={j} className={`text-[11px] font-mono px-1.5 py-0.5 rounded-full border ${CHIP_TONE[c.tone]}`}>{c.t}</span>

@@ -935,7 +935,7 @@ export function ChatInput({
               onPaste={handlePaste}
               placeholder={
                 disabled
-                  ? t('chat.disconnectedPlaceholder', 'Backend offline...')
+                  ? t('chat.disconnectedPlaceholder', 'SwarmAI is offline...')
                   : isStreaming
                     ? t('ui.ChatInput.placeholderStreaming')
                     : (placeholder ?? t('ui.ChatInput.placeholder'))

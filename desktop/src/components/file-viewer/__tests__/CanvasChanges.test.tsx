@@ -9,7 +9,7 @@
  * landing (branch → destination, commit count, on / not on) and opens its commits and
  * files, a file's diff via tree-diff with the landing's two trees; what could not be
  * read about landings is said; "Feature checks" lists, under Landed, each repo the
- * session replayed walks in (counts, "N not replayed", or "not known" after a restart)
+ * session replayed walks in (counts, "N not checked again", or "not known" after a restart)
  * and opens the run card's FeatureChecks view, and is absent without a replay; an
  * empty session says so; the tab reads
  * Changes only; a newly opened file brings the Artifacts tab forward; the Changes
@@ -248,7 +248,7 @@ describe('Changes tab (this session\'s transcript)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('swarmai');
     expect(within(rows[0]).getByTestId('changes-feature-counts').textContent).toBe('✓ 1✗ 2~ 1');
-    expect(within(rows[0]).getByTestId('changes-feature-missing').textContent).toBe('2 not replayed');
+    expect(within(rows[0]).getByTestId('changes-feature-missing').textContent).toBe('2 not checked again');
     expect(within(rows[1]).queryByTestId('changes-feature-missing')).toBeNull();
     expect(screen.queryByTestId('changes-feature-missing-unknown')).toBeNull();
     // each repo is its own selection
@@ -278,7 +278,7 @@ describe('Changes tab (this session\'s transcript)', () => {
       .toEqual([expect.stringContaining('todo-view-55s5'), expect.stringContaining('jobs-view-k98s')]);
     // native wording: no gate to be "off", no final tree
     expect(within(box).getAllByTestId('pipeline-card-feature-missing')[0].textContent)
-      .toContain("reached by this session's commits, not replayed since");
+      .toContain("touched by this session's commits, not checked again since");
     expect(box.textContent).not.toMatch(/listed only|final tree/i);
     // the header says the counts, not the block's title again
     expect(within(detail).getByTestId('changes-state').textContent).toContain('1 passed · 2 failed · 1 flaky · 0 could not run');
@@ -311,7 +311,7 @@ describe('Changes tab (this session\'s transcript)', () => {
     const row = await screen.findByTestId('changes-feature-repo');
     expect(within(row).getByTestId('changes-feature-missing-unknown').textContent).toMatch(/not known/);
     fireEvent.click(row);
-    expect(screen.getByTestId('changes-feature-unknown-note').textContent).toMatch(/not all of its commits were watched/);
+    expect(screen.getByTestId('changes-feature-unknown-note').textContent).toMatch(/not all of its commits were seen/);
   });
 
   it('feature checks: no section when the session replayed nothing', async () => {

@@ -44,7 +44,7 @@ function run(over: Partial<SwarmOutRun> = {}): SwarmOutRun {
   } as SwarmOutRun;
 }
 
-const ZH: Record<string, string> = { verdict: '等 agent 判定', files: '文件还没进 Brain', lessons: 'lessons 还没到' };
+const ZH: Record<string, string> = { verdict: '等 agent 判定', files: '文件还没进 Brain', lessons: '教训还没到' };
 
 describe('in English', () => {
   beforeAll(async () => { await i18n.changeLanguage('en'); });

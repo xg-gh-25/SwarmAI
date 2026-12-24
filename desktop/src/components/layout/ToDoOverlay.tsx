@@ -45,7 +45,7 @@ import { todosService } from '../../services/todos';
 import { classifyLoadError } from '../../services/api';
 import type { ToDo, Priority, ToDoAttachment, ToDoCondition } from '../../types/todo';
 import {
-  deriveStatus, canDoInTab, isSettled, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist,
+  deriveStatus, canDoInTab, isSettled, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist, sourceLabel,
   type SortKey, type SortDir, type TodoStatusLabel,
 } from './todoTable';
 import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
@@ -547,12 +547,12 @@ function SourceBars({ data }: { data: ReturnType<typeof sourceDist> }) {
   if (data.length === 0) return <div className="text-meta text-[var(--color-text-faint)] py-2">{t('ui.ToDoOverlay.noData')}</div>;
   const total = Math.max(1, data.reduce((s, d) => s + d.count, 0));
   return (
-    // one grid: the label column is as wide as the longest source name (ai_detected,
-    // integration), so names are read whole and every bar starts on the same line
+    // one grid: the label column is as wide as the longest source name, so names are read
+    // whole and every bar starts on the same line
     <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-meta">
       {data.map((d) => (
-        <div key={d.source} className="contents" title={`${d.source}: ${d.count}`}>
-          <span className="max-w-[10rem] text-[var(--color-text-muted)] truncate">{d.source}</span>
+        <div key={d.source} className="contents" title={`${sourceLabel(t, d.source)}: ${d.count}`}>
+          <span className="max-w-[10rem] text-[var(--color-text-muted)] truncate">{sourceLabel(t, d.source)}</span>
           <div className="h-2.5 rounded-sm bg-[var(--color-bg)] overflow-hidden">
             <div className="h-full bg-primary/70 rounded-sm" style={{ width: `${(d.count / total) * 100}%` }} />
           </div>
@@ -661,7 +661,7 @@ function TodoRow({ todo, withCompleted, onDispatch, onDispatchToTab, onWithdraw,
       <td className="px-3 py-2.5 w-full max-w-0">
         <span className="block truncate text-[var(--color-text)]" title={todo.title}>{todo.title}</span>
       </td>
-      <td className={`${fitOf('source')} px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-muted)] whitespace-nowrap`}>{todo.sourceType}</td>
+      <td className={`${fitOf('source')} px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-muted)] whitespace-nowrap`}>{sourceLabel(t, todo.sourceType)}</td>
       <td className="px-3 py-2.5 whitespace-nowrap"><StatusBadge status={status} /></td>
       <td className="px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap">{fmtTs(todo.createdAt)}</td>
       <td className={`${fitOf('updated')} px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap`}>{fmtTs(todo.updatedAt)}</td>
@@ -840,7 +840,7 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
         <div className="mt-2 flex items-center gap-2 flex-wrap pl-3.5">
           <StatusSelect todo={todo} onSetZone={onSetZone} />
           <PriorityPill priority={todo.priority} />
-          <span className="text-meta tabular-nums text-[var(--color-text-faint)]">{todo.sourceType}</span>
+          <span className="text-meta tabular-nums text-[var(--color-text-faint)]">{sourceLabel(t, todo.sourceType)}</span>
         </div>
       </div>
 

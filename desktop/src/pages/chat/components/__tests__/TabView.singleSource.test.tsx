@@ -271,7 +271,7 @@ describe('TabView — SESSION_BUSY wait: offline-aware + manual stop', () => {
     const { getByText, queryByText } = render(
       <TabView {...busyProps({ isBackendOffline: true })} />,
     );
-    expect(getByText(/Backend offline/i)).not.toBeNull();
+    expect(getByText(/SwarmAI is offline/i)).not.toBeNull();
     expect(queryByText('Waiting for response...')).toBeNull();
   });
 

@@ -137,7 +137,7 @@ describe('what a run did, for every kind of run', () => {
       tokens_partial: true, cost_usd: 40.12, models: null });
     const p = Object.fromEntries(tokenStats(partial).map((x) => [x.key, x]));
     expect([p.tokens.value, p.cacheRead.value, p.input.value]).toEqual(['≥ 5.6M', '≥ 5.4M', '≥ 53']);
-    expect(p.tokens.title).toContain('不含子 agent');
+    expect(p.tokens.title).toContain('不含它派出的子 agent');
     expect(Object.fromEntries(runStats(partial).map((x) => [x.key, x])).cost.sub).toBeUndefined();
   });
 

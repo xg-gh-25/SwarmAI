@@ -24,7 +24,7 @@
  * Cancelled. Lumping it into Completed (green) mislabels a rejected item as done — a
  * real case because history() surfaces rejected terminal todos into the table.
  */
-import type { ToDo } from '../../types/todo';
+import type { ToDo, ToDoSourceType } from '../../types/todo';
 
 export type TodoStatusLabel = 'Pending' | 'In Progress' | 'To Confirm' | 'Completed' | 'Cancelled';
 
@@ -39,6 +39,25 @@ export const PRIORITY_RANK: Record<ToDo['priority'], number> = {
   low: 2,
   none: 3,
 };
+
+/** The name shown for each source. Exhaustive: a value added to ToDoSourceType without a
+ *  name here fails the typecheck. Sorting and counting keep using the raw value. */
+const SOURCE_LABEL_KEY: Record<ToDoSourceType, string> = {
+  manual: 'ui.ToDoOverlay.source_manual',
+  email: 'ui.ToDoOverlay.source_email',
+  slack: 'ui.ToDoOverlay.source_slack',
+  meeting: 'ui.ToDoOverlay.source_meeting',
+  integration: 'ui.ToDoOverlay.source_integration',
+  chat: 'ui.ToDoOverlay.source_chat',
+  ai_detected: 'ui.ToDoOverlay.source_ai_detected',
+};
+
+/** The translated name of a source. A value this build does not know (a newer backend)
+ *  shows as it is. */
+export function sourceLabel(t: (key: string) => string, source: ToDoSourceType): string {
+  const key = SOURCE_LABEL_KEY[source];
+  return key ? t(key) : source;
+}
 
 const STATUS_RANK: Record<TodoStatusLabel, number> = {
   Pending: 0,
@@ -197,11 +216,11 @@ export function weeklyBuckets(rows: ToDo[]): WeekBucket[] {
   return [...map.values()].sort((a, b) => a.week.localeCompare(b.week));
 }
 
-export interface SourceCount { source: string; count: number; }
+export interface SourceCount { source: ToDoSourceType; count: number; }
 
 /** Count by sourceType, sorted by count desc (ties → source name asc). */
 export function sourceDist(rows: ToDo[]): SourceCount[] {
-  const map = new Map<string, number>();
+  const map = new Map<ToDoSourceType, number>();
   for (const t of rows) map.set(t.sourceType, (map.get(t.sourceType) ?? 0) + 1);
   return [...map.entries()]
     .map(([source, count]) => ({ source, count }))

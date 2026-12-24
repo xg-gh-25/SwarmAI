@@ -1183,7 +1183,7 @@ function DistributeView(
           <div className="border-t border-[var(--color-border)] px-3 py-2.5 text-meta leading-relaxed text-[var(--color-text-muted)] flex flex-col gap-2" data-testid="distribute-guideline-body">
             <div>
               <span className="font-semibold text-[var(--color-text)]">{t('ui.BrainHub.flowTitle')}</span>
-              <div className="mt-0.5"><Trans i18nKey="ui.BrainHub.flowBody" components={{ mono: <span className="font-mono" /> }} /></div>
+              <div className="mt-0.5">{t('ui.BrainHub.flowBody')}</div>
             </div>
             <div>
               <span className="font-semibold text-[var(--color-text)]">{t('ui.BrainHub.targetLegendTitle')}</span>
@@ -1197,7 +1197,7 @@ function DistributeView(
             </div>
             <div>
               <Trans i18nKey="ui.BrainHub.emitNotPublish"
-                components={{ strong: <span className="font-semibold text-[var(--color-text)]" />, mono: <span className="font-mono" /> }} />
+                components={{ strong: <span className="font-semibold text-[var(--color-text)]" /> }} />
             </div>
           </div>
         )}

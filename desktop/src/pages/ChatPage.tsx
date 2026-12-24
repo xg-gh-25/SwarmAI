@@ -2026,7 +2026,7 @@ export default function ChatPage() {
       }
     }).catch(error => {
       console.error('Failed to fetch default agent:', error);
-      setAgentLoadError(t('chat.defaultAgentError', 'Failed to load the default agent. Please restart the application or check the backend service.'));
+      setAgentLoadError(t('chat.defaultAgentError', 'Could not load Swarm. Restart SwarmAI and try again.'));
     });
   }, [agents, selectedAgentId, t]);
 

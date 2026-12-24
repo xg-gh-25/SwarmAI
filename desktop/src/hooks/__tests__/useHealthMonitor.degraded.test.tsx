@@ -125,6 +125,6 @@ describe('run_13094a88: backend-degraded → degraded state (inputs stay usable)
     expect(result.current.state.issue?.short).toBe('Slowed: low memory');
     act(() => { cbs.terminatedRestarting!({ heartbeatFresh: false, processAlive: true }); });
     expect(result.current.state.status).toBe('disconnected');
-    expect(result.current.state.issue?.short).toBe('Backend paused');
+    expect(result.current.state.issue?.short).toBe('SwarmAI paused');
   });
 });

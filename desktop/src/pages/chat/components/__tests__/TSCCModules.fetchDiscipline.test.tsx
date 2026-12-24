@@ -70,7 +70,7 @@ const scanResult = {
 };
 
 /** Tab buttons must be addressed by role — the summary strip renders the same
- *  words ("Recall", "Security") as stat labels, so a bare text query is
+ *  words ("Looked up", "Security") as stat labels, so a bare text query is
  *  ambiguous. */
 const tab = (label: string) =>
   screen.getByRole('button', { name: new RegExp(label) });
@@ -120,7 +120,7 @@ describe('TSCC panel fetch discipline', () => {
     render(<SystemPromptModule sessionId="s1" metadata={metadata} />);
     await waitFor(() => expect(getRecallSnapshot).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(tab('Recall'));
+    fireEvent.click(tab('Looked up'));
 
     // Real hits render from the shared snapshot, with no extra request.
     await waitFor(() =>
@@ -158,7 +158,7 @@ describe('TSCC budget gauge', () => {
     fireEvent.click(tab('Prompt'));
 
     expect(screen.getByText('120%')).toBeInTheDocument();
-    expect(screen.getByText('no cut · warn')).toBeInTheDocument();
+    expect(screen.getByText('over budget · nothing cut')).toBeInTheDocument();
   });
 
   it('says unknown rather than inventing a ceiling when none was reported', async () => {
@@ -171,7 +171,7 @@ describe('TSCC budget gauge', () => {
     fireEvent.click(tab('Prompt'));
 
     expect(
-      screen.getByText(/Budget not reported for this session/),
+      screen.getByText(/The budget of this chat is not known/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/in budget/)).not.toBeInTheDocument();
   });
@@ -188,7 +188,7 @@ describe('TSCC budget gauge', () => {
 });
 
 describe('TSCC recall miss', () => {
-  it('reports "ran but matched nothing" instead of "no recall ran"', async () => {
+  it('reports "looked but found nothing" instead of "nothing looked up yet"', async () => {
     vi.mocked(getRecallSnapshot).mockResolvedValue({
       ran: true,
       hits: [],
@@ -200,14 +200,14 @@ describe('TSCC recall miss', () => {
 
     render(<SystemPromptModule sessionId="s1" metadata={metadata} />);
     await waitFor(() => expect(getRecallSnapshot).toHaveBeenCalledTimes(1));
-    fireEvent.click(tab('Recall'));
+    fireEvent.click(tab('Looked up'));
 
     await waitFor(() =>
-      expect(screen.getByText(/Recall ran but matched nothing/)).toBeInTheDocument(),
+      expect(screen.getByText(/Swarm found nothing related/)).toBeInTheDocument(),
     );
     // The keywords that missed are the actionable part — keep them visible.
     expect(screen.getByText('evolution')).toBeInTheDocument();
-    expect(screen.queryByText(/No recall ran this session/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing has been looked up in this chat yet/)).not.toBeInTheDocument();
   });
 
   it('still distinguishes a session where recall never ran', async () => {
@@ -217,10 +217,10 @@ describe('TSCC recall miss', () => {
 
     render(<SystemPromptModule sessionId="s1" metadata={metadata} />);
     await waitFor(() => expect(getRecallSnapshot).toHaveBeenCalledTimes(1));
-    fireEvent.click(tab('Recall'));
+    fireEvent.click(tab('Looked up'));
 
     await waitFor(() =>
-      expect(screen.getByText(/No recall ran this session/)).toBeInTheDocument(),
+      expect(screen.getByText(/Nothing has been looked up in this chat yet/)).toBeInTheDocument(),
     );
   });
 });
@@ -234,7 +234,7 @@ describe('TSCC degraded banner', () => {
       />,
     );
 
-    expect(screen.getByText('Prompt assembled incomplete')).toBeInTheDocument();
+    expect(screen.getByText('Part of what Swarm needs is missing')).toBeInTheDocument();
     expect(
       screen.getByText('missing_core_sections: SOUL'),
     ).toBeInTheDocument();
@@ -244,7 +244,7 @@ describe('TSCC degraded banner', () => {
     render(<SystemPromptModule sessionId="s1" metadata={metadata} />);
 
     expect(
-      screen.queryByText('Prompt assembled incomplete'),
+      screen.queryByText('Part of what Swarm needs is missing'),
     ).not.toBeInTheDocument();
   });
 });

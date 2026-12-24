@@ -320,7 +320,7 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     expect(change('handled_share').textContent).toBe('+0.13 vs baseline');
     expect(change('handled_share').className).not.toContain('--color-status-');
     // the others in the table: measure | this week | last week | baseline | change
-    expect(cells('stored_p90_s')).toEqual(['Arrival → in the Inbox (p90)', '14 min', '13 min', 'No baseline', '+1 min vs last week']);
+    expect(cells('stored_p90_s')).toEqual(['Arrival → in the Inbox (9 in 10 within)', '14 min', '13 min', 'No baseline', '+1 min vs last week']);
     expect(change('stored_p90_s').className).toContain('--color-status-error');
     // within the grey band: muted, neither colour
     expect(change('sent_unedited_share').className).not.toContain('--color-status-');

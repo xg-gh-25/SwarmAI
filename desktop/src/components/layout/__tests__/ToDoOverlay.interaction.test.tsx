@@ -366,6 +366,16 @@ describe('ToDoOverlay (flat table)', () => {
     expect(screen.getByTestId('todo-sources')).toBeTruthy();
   });
 
+  it('the source is named in the bars, the table and the drawer, never the raw value', async () => {
+    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
+    const row = (await screen.findAllByTestId('todo-row'))[0];
+    expect(row).toHaveTextContent('Found by Swarm');
+    expect(screen.getByTestId('todo-sources')).toHaveTextContent('Found by Swarm');
+    fireEvent.click(row);
+    expect(await screen.findByTestId('todo-detail-drawer')).toHaveTextContent('Found by Swarm');
+    expect(screen.getByTestId('todo-overlay').textContent).not.toContain('ai_detected');
+  });
+
   it('guide banner is present', async () => {
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
     await screen.findByTestId('todo-overlay');

@@ -110,7 +110,7 @@ describe('OnboardingPage — no dead-ends', () => {
     await waitFor(() => {
       expect(screen.getByText('Connect your AWS account')).toBeInTheDocument();
     });
-    expect(screen.queryByText('LLM Authentication')).not.toBeInTheDocument();
+    expect(screen.queryByText('Connect the AI model')).not.toBeInTheDocument();
   });
 
   it('desktop order: account → Hive → Channels', async () => {
@@ -128,10 +128,10 @@ describe('OnboardingPage — no dead-ends', () => {
     expect(screen.queryByText('Hive')).not.toBeInTheDocument();          // gone from the rail too
   });
 
-  it('a Hive keeps the LLM Authentication step and has no Hive step', async () => {
+  it('a Hive keeps the model step and has no Hive step', async () => {
     mockGetAuthHint.mockResolvedValue(HIVE_HINT);
     render(<OnboardingPage onComplete={vi.fn()} />);
-    await waitFor(() => expect(screen.getByText('LLM Authentication')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Connect the AI model')).toBeInTheDocument());
     expect(screen.queryByText('Connect your AWS account')).not.toBeInTheDocument();
     expect(screen.queryByText('AWS Account')).not.toBeInTheDocument();
   });

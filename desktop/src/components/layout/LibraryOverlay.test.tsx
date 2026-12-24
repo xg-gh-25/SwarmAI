@@ -280,7 +280,7 @@ describe('LibraryOverlay — one search box for all tabs', () => {
     mockApi({ search: SEARCH, mounts: { count: 1, registry_ready: true, mounts: [] } });
     renderOverlay();
     await screen.findByTestId('library-panel-recent');
-    expect((await screen.findByTestId('library-search-hint')).textContent).toBe('17 files · 1 mount');
+    expect((await screen.findByTestId('library-search-hint')).textContent).toBe('17 files · 1 added folder');
     const input = screen.getByTestId('library-search-input');
     fireEvent.change(input, { target: { value: 'uv' } });
     fireEvent.submit(input.closest('form')!);
@@ -390,7 +390,7 @@ describe('LibraryOverlay — Browse is a live Knowledge/ tree', () => {
   it('with no mounts: a short line and the Add folder button', async () => {
     renderOverlay();
     await openTab('browse');
-    expect((await screen.findByTestId('library-mounted-empty')).textContent).toBe('No folders mounted.');
+    expect((await screen.findByTestId('library-mounted-empty')).textContent).toBe('No folders added.');
     expect(screen.getByTestId('library-add-folder')).toBeInTheDocument();
   });
 });
@@ -488,7 +488,7 @@ describe('LibraryOverlay — a docs folder indexed in the background', () => {
       await screen.findByTestId('library-mount-decks');
       act(() => { screen.getByTestId('library-add-folder').click(); });
       await waitFor(() => expect(reads).toBe(2));
-      expect(toasts.at(-1)).toMatch(/Indexing its files in the background/);
+      expect(toasts.at(-1)).toMatch(/Its files are being read in the background/);
       await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
       await waitFor(() => expect(screen.getByTestId('library-mount-decks').getAttribute('data-indexed')).toBe('true'));
     } finally {
@@ -509,7 +509,7 @@ describe('LibraryOverlay — How it works', () => {
     expect(written).toMatch(/Swarm distilled 2/);
     expect(written).toMatch(/From chats 2 · Scheduled jobs 2/);
     expect(screen.getByTestId('library-how-stored').textContent).toMatch(/Knowledge\/ 34 MB/);
-    expect(screen.getByTestId('library-how-stored').textContent).toMatch(/\+ 1 mount, indexed in place/);
+    expect(screen.getByTestId('library-how-stored').textContent).toMatch(/\+ 1 added folder, read where it is/);
     expect(screen.getByTestId('library-how-indexed').textContent).toMatch(/Full text/);
     expect(screen.getByTestId('library-how-recalled').textContent).toMatch(/Every session/);
   });

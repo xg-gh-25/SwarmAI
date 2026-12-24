@@ -875,7 +875,7 @@ function TabViewImpl({
           <Spinner size="sm" />
           <span className="text-sm">
             {isBackendOffline
-              ? t('chat.waitingBackendOffline', 'Backend offline — waiting to reconnect...')
+              ? t('chat.waitingBackendOffline', 'SwarmAI is offline — waiting to reconnect...')
               : t('chat.waitingForResponse', 'Waiting for response...')}
           </span>
           {onCancelBusyWait && tabId && (

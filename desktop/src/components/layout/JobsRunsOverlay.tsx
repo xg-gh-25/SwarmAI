@@ -24,6 +24,10 @@
  * tabs). So create/pause/edit/delete call `onDispatch(prompt)` — ChatPage lands +
  * activates a chat tab FIRST (mirror of handleDispatchTodo), THEN injects.
  *
+ * SCHEDULES are shown in words in this computer's own time (utils/cronWords: the backend
+ * evaluates cron in UTC); the expression itself, labelled UTC, is in the tooltip and the
+ * drawer, and the New Job form says the words live under its cron field.
+ *
  * GUIDE BANNER: persistent (both views), AI-native first — "ask Swarm in chat to
  * schedule a job" (chat sets cron/prompt/tools via s_job-manager), with the
  * minimal 4-field manual form as the explicit fallback.
@@ -39,6 +43,7 @@ import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError } from './OverlayState';
 import { classifyLoadError } from '../../services/api';
 import { jobsService, type JobRosterRow, type JobsOverview, type JobRunsResult } from '../../services/jobs';
+import { parseSchedule, rawSchedule, scheduleText } from '../../utils/cronWords';
 import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
 
 export interface JobsRunsContentProps {
@@ -52,6 +57,46 @@ export interface JobsRunsContentProps {
 }
 
 type ViewMode = 'jobs' | 'runs';
+
+type T = (key: string, opts?: Record<string, unknown>) => string;
+
+/** Shown names for the backend's values (jobs/models.py JobResult.status, plus "never");
+ *  a value not listed shows as it is. */
+const STATUS_LABEL_KEY: Record<string, string> = {
+  success: 'ui.JobsRunsOverlay.status_success',
+  partial: 'ui.JobsRunsOverlay.status_partial',
+  failed: 'ui.JobsRunsOverlay.status_failed',
+  skipped: 'ui.JobsRunsOverlay.status_skipped',
+  auth_failed: 'ui.JobsRunsOverlay.status_auth_failed',
+  never: 'ui.JobsRunsOverlay.status_never',
+};
+const statusLabel = (t: T, status: string) => (STATUS_LABEL_KEY[status] ? t(STATUS_LABEL_KEY[status]) : status);
+const sourceLabel = (t: T, source: string) => t(source === 'system' ? 'ui.JobsRunsOverlay.source_system' : 'ui.JobsRunsOverlay.source_user');
+
+/** What a job does each run. The types only SwarmAI's own jobs use share one name. */
+const TYPE_LABEL_KEY: Record<string, string> = {
+  agent_task: 'ui.JobsRunsOverlay.type_agent_task',
+  script: 'ui.JobsRunsOverlay.type_script',
+  notify: 'ui.JobsRunsOverlay.type_notify',
+};
+const typeLabel = (t: T, type: string) => t(TYPE_LABEL_KEY[type] ?? 'ui.JobsRunsOverlay.type_builtin');
+
+/** The line under the New Job form's cron field: when it will run, or what is missing. */
+function willRun(t: T, schedule: string): string {
+  const { kind } = parseSchedule(schedule);
+  const when = scheduleText(t, schedule);
+  if (kind === 'invalid') return t('ui.JobsRunsOverlay.cronShape');
+  if (kind === 'raw') return t('ui.JobsRunsOverlay.runsRaw', { when });
+  if (kind === 'never' || kind === 'after' || kind === 'event') return when;   // no clock time to place
+  return t('ui.JobsRunsOverlay.runsWhen', { when });
+}
+
+/** A job's schedule in words; an `after:` schedule names the job it waits for. */
+function jobSchedule(t: T, job: JobRosterRow, roster: JobRosterRow[]): string {
+  return job.schedule
+    ? scheduleText(t, job.schedule, { jobName: (id) => roster.find((j) => j.id === id)?.name })
+    : '—';
+}
 
 /** Health dot color from a roster row: red = failing, grey = disabled, green = ok. */
 function healthColor(j: JobRosterRow): string {
@@ -155,6 +200,7 @@ export function JobsRunsContent({ onDispatch, close }: JobsRunsContentProps) {
         {selected && !creating && (
           <JobDetailDrawer
             job={selected}
+            when={jobSchedule(t, selected, roster)}
             onClose={() => setSelectedId(null)}
             onRunNow={handleRunNow}
             onDispatch={dispatchToChat}
@@ -203,7 +249,7 @@ function JobsView({ roster, overview, onSelect }: {
             {t('ui.JobsRunsOverlay.emptyJobs')}{' '}<span className="text-primary ">{t('ui.JobsRunsOverlay.newJobPlus')}</span>{t('ui.JobsRunsOverlay.sentenceEnd')}
           </div>
         ) : (
-          roster.map((j) => <JobCard key={j.id} job={j} onSelect={onSelect} />)
+          roster.map((j) => <JobCard key={j.id} job={j} when={jobSchedule(t, j, roster)} onSelect={onSelect} />)
         )}
       </div>
     </div>
@@ -231,7 +277,8 @@ function OverviewStrip({ o }: { o: JobsOverview }) {
   );
 }
 
-function JobCard({ job, onSelect }: { job: JobRosterRow; onSelect: (j: JobRosterRow) => void }) {
+function JobCard({ job, when, onSelect }: { job: JobRosterRow; when: string; onSelect: (j: JobRosterRow) => void }) {
+  const { t } = useTranslation();
   return (
     <div
       className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 flex items-center gap-2.5 cursor-pointer hover:border-primary/40 transition-colors"
@@ -240,11 +287,11 @@ function JobCard({ job, onSelect }: { job: JobRosterRow; onSelect: (j: JobRoster
     >
       <span className="w-2 h-2 rounded-full shrink-0" style={{ background: healthColor(job) }} data-testid="job-health-dot" />
       <span className="flex-1 min-w-0 text-small text-[var(--color-text)] truncate">{job.name}</span>
-      <span className="text-meta font-mono text-[var(--color-text-faint)] shrink-0">{job.schedule || '—'}</span>
+      <span className="text-meta tabular-nums text-[var(--color-text-faint)] shrink-0" title={rawSchedule(t, job.schedule)} data-testid="job-when">{when}</span>
       <span className="text-meta tabular-nums text-[var(--color-text-muted)] shrink-0 w-[110px] text-right">{fmtTs(job.lastRun)}</span>
       <span className={`text-meta uppercase px-1.5 py-0.5 rounded shrink-0 ${
         job.source === 'system' ? 'text-[var(--color-text-faint)] bg-[var(--color-hover)]' : 'text-primary bg-primary/10'
-      }`}>{job.source}</span>
+      }`}>{sourceLabel(t, job.source)}</span>
     </div>
   );
 }
@@ -254,11 +301,11 @@ function JobCard({ job, onSelect }: { job: JobRosterRow; onSelect: (j: JobRoster
 function RunsView({ roster }: { roster: JobRosterRow[] }) {
   const { t } = useTranslation();
   // Each scheduled job's latest run (from roster lastRun), newest-first. Jobs only.
-  type Row = { key: string; name: string; status: string; detail: string; ts: string };
+  type Row = { key: string; name: string; status: string; when: string; raw: string; ts: string };
   const rows: Row[] = roster
     .filter((j) => j.lastRun)
     .map((j): Row => ({
-      key: `j-${j.id}`, name: j.name, status: j.lastStatus, detail: j.schedule, ts: j.lastRun ?? '',
+      key: `j-${j.id}`, name: j.name, status: j.lastStatus, when: jobSchedule(t, j, roster), raw: rawSchedule(t, j.schedule), ts: j.lastRun ?? '',
     }))
     // Sort on the parsed INSTANT, not the raw ISO string (job lastRun is UTC/Z;
     // Date.parse normalizes; invalid/empty stamps → NaN → 0 sort last).
@@ -273,7 +320,7 @@ function RunsView({ roster }: { roster: JobRosterRow[] }) {
           {rows.map((r) => (
             <div key={r.key} className="flex items-center gap-2.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5" data-testid="run-row">
               <span className="flex-1 min-w-0 text-small text-[var(--color-text)] truncate">{r.name}</span>
-              <span className="text-meta tabular-nums text-[var(--color-text-muted)] shrink-0">{r.detail}</span>
+              <span className="text-meta tabular-nums text-[var(--color-text-muted)] shrink-0" title={r.raw} data-testid="run-when">{r.when}</span>
               <StatusBadge status={r.status} />
               <span className="text-meta tabular-nums text-[var(--color-text-faint)] shrink-0 w-[110px] text-right">{fmtTs(r.ts)}</span>
             </div>
@@ -285,16 +332,19 @@ function RunsView({ roster }: { roster: JobRosterRow[] }) {
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const { t } = useTranslation();
   const ok = status === 'success' || status === 'completed';
   const bad = status === 'failed' || status === 'cancelled' || status === 'abandoned';
   const cls = ok ? 'text-[var(--color-status-success)] bg-[color-mix(in_srgb,var(--color-status-success)_10%,transparent)]' : bad ? 'text-[var(--color-status-error)] bg-[color-mix(in_srgb,var(--color-status-error)_10%,transparent)]' : 'text-[var(--color-text-muted)] bg-[var(--color-hover)]';
-  return <span className={`text-meta tabular-nums px-1.5 py-0.5 rounded shrink-0 ${cls}`}>{status}</span>;
+  return <span className={`text-meta tabular-nums px-1.5 py-0.5 rounded shrink-0 ${cls}`}>{statusLabel(t, status)}</span>;
 }
 
 // ── Detail drawer ───────────────────────────────────────────────────
 
-function JobDetailDrawer({ job, onClose, onRunNow, onDispatch }: {
+function JobDetailDrawer({ job, when, onClose, onRunNow, onDispatch }: {
   job: JobRosterRow;
+  /** Its schedule in words. */
+  when: string;
   onClose: () => void;
   onRunNow: (j: JobRosterRow) => Promise<boolean>;
   onDispatch: (prompt: string) => void;
@@ -324,7 +374,7 @@ function JobDetailDrawer({ job, onClose, onRunNow, onDispatch }: {
         <div className="flex-1 min-w-0">
           <div className="text-body font-semibold text-[var(--color-text)] leading-snug break-words">{job.name}</div>
           <div className="mt-0.5 flex items-center gap-2 text-meta tabular-nums text-[var(--color-text-faint)]">
-            <span>{job.type || '—'}</span><span>·</span><span>{job.source}</span><span>·</span><span>{job.lastStatus}</span>
+            <span>{job.type ? typeLabel(t, job.type) : '—'}</span><span>·</span><span>{sourceLabel(t, job.source)}</span><span>·</span><span>{statusLabel(t, job.lastStatus)}</span>
           </div>
         </div>
         <button onClick={onClose} data-testid="job-drawer-close" className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
@@ -335,7 +385,11 @@ function JobDetailDrawer({ job, onClose, onRunNow, onDispatch }: {
       <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-4 text-small">
         <Section label={t('ui.JobsRunsOverlay.schedule')}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 tabular-nums text-meta">
-            <dt className="text-[var(--color-text-faint)]">{t('ui.JobsRunsOverlay.cron')}</dt><dd className="font-mono text-[var(--color-text)] break-all">{job.schedule || '—'}</dd>
+            <dt className="text-[var(--color-text-faint)]">{t('ui.JobsRunsOverlay.when')}</dt><dd className="text-[var(--color-text)]" data-testid="job-detail-when">{when}</dd>
+            {/* an after: / on: schedule is no cron: its words above are all there is to say */}
+            {job.schedule && !/^(after|on):/.test(job.schedule) && (
+              <><dt className="text-[var(--color-text-faint)]">{t('ui.JobsRunsOverlay.cron')}</dt><dd className="font-mono text-[var(--color-text)] break-all" data-testid="job-detail-cron">{job.schedule}</dd></>
+            )}
             <dt className="text-[var(--color-text-faint)]">{t('ui.JobsRunsOverlay.totalRuns')}</dt><dd className="text-[var(--color-text)]">{job.totalRuns}</dd>
             <dt className="text-[var(--color-text-faint)]">{t('ui.JobsRunsOverlay.lastRun')}</dt><dd className="text-[var(--color-text)]">{fmtTs(job.lastRun)}</dd>
           </dl>
@@ -466,7 +520,7 @@ function NewJobForm({ onDispatch, onCreated, onCancel }: {
         `Create a new scheduled job for me using the s_job-manager skill. Confirm the details with me, then create it. Here's what I want:`,
         `- Name: ${n}`,
         `- Type: ${type}`,
-        `- Schedule (cron): ${s}`,
+        `- Schedule (cron, already in UTC: do not convert it): ${s}`,
         bodyLine,
       ].join('\n'),
     );
@@ -494,6 +548,9 @@ function NewJobForm({ onDispatch, onCreated, onCancel }: {
           <input value={schedule} onChange={(e) => setSchedule(e.target.value)} data-testid="jobs-new-schedule"
             className="w-full px-2 py-1.5 rounded-md bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] font-mono focus:border-primary/50 outline-none"
             placeholder="0 9 * * 1-5" />
+          {schedule.trim() && (
+            <div className="text-meta text-[var(--color-text-muted)]" data-testid="jobs-new-when">{willRun(t, schedule)}</div>
+          )}
         </FormField>
         <FormField label={t('common.label.type')}>
           <div className="flex gap-1">
@@ -501,7 +558,7 @@ function NewJobForm({ onDispatch, onCreated, onCancel }: {
               <button key={ct} onClick={() => setType(ct)} data-testid={`jobs-new-type-${ct}`}
                 className={`btn-sm btn-secondary transition-colors ${
                   type === ct ? 'border-primary/50 bg-primary/10 text-primary' : 'border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]'
-                }`}>{ct}</button>
+                }`}>{typeLabel(t, ct)}</button>
             ))}
           </div>
         </FormField>

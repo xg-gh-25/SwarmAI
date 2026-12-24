@@ -205,7 +205,7 @@ describe('HumanSettingsTab — changing a setting', () => {
     get.mockResolvedValue(r);
     render(<HumanSettingsTab />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
-      .toBe('Its origin is not a URL SHIP can send to');
+      .toBe('SwarmAI cannot send to this repository\'s remote address');
     const sw = screen.getByTestId('human-grant-switch-widget') as HTMLButtonElement;
     expect(sw.disabled).toBe(true);
     fireEvent.click(sw);

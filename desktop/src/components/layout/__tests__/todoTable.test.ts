@@ -14,10 +14,13 @@ import {
   computeKpis,
   weeklyBuckets,
   sourceDist,
+  sourceLabel,
   PRIORITY_RANK,
   type SortKey,
 } from '../todoTable';
-import type { ToDo } from '../../../types/todo';
+import type { ToDo, ToDoSourceType } from '../../../types/todo';
+import en from '../../../i18n/locales/en.json';
+import zh from '../../../i18n/locales/zh.json';
 
 function mk(over: Partial<ToDo> = {}): ToDo {
   return {
@@ -220,5 +223,25 @@ describe('canDoInTab', () => {
   it('refuses a closed ToDo', () => {
     expect(canDoInTab({ ...base, status: 'handled' } as ToDo)).toBe(false);
     expect(canDoInTab({ ...base, status: 'cancelled' } as ToDo)).toBe(false);
+  });
+});
+
+describe('sourceLabel', () => {
+  // the map behind it is a Record over ToDoSourceType: a new value without a name fails
+  // the typecheck, so listing them here is only for the words
+  const SOURCES: ToDoSourceType[] = ['manual', 'email', 'slack', 'meeting', 'integration', 'chat', 'ai_detected'];
+  const tOf = (loc: typeof en) => (key: string) => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], loc) as string;
+  it('names every source, in both languages', () => {
+    expect(SOURCES.map((s) => sourceLabel(tOf(en), s))).toEqual(
+      ['Added by you', 'Email', 'Slack', 'Meeting', 'Connected tool', 'From a chat', 'Found by Swarm']);
+    expect(SOURCES.map((s) => sourceLabel(tOf(zh as typeof en), s))).toEqual(
+      ['你添加的', '邮件', 'Slack', '会议', '接入的工具', '来自对话', 'Swarm 发现的']);
+  });
+  it('shows a value this build does not know as it is', () => {
+    expect(sourceLabel(tOf(en), 'from_the_future' as ToDoSourceType)).toBe('from_the_future');
+  });
+  it('sorting still goes by the raw value', () => {
+    const rows = [mk({ sourceType: 'manual' }), mk({ sourceType: 'ai_detected' }), mk({ sourceType: 'chat' })];
+    expect(sortTodos(rows, 'source', 'asc').map((r) => r.sourceType)).toEqual(['ai_detected', 'chat', 'manual']);
   });
 });

@@ -11,7 +11,7 @@
  *    CI reader (empty = GitHub Actions); the link
  *    "Change in Human settings" opens that tab;
  *  - a stored delivery setting that cannot be used shows its why; scanners.ok = false says
- *    SHIP holds every push;
+ *    SwarmAI holds every push;
  *  - a repository the routes do not know, or a daemon without E4's fields, changes nothing;
  *  - the CI reader command: Change, then Save sends the trimmed command (empty: null) and
  *    reads the status again; a refusal shows the route's text and keeps the form;
@@ -128,12 +128,12 @@ describe('RepoShip', () => {
     status.mockResolvedValue(st({ ship: 'auto', delivery: { method: 'invalid', why: 'a command delivery needs both commands' } }));
     render(<RepoShip path={REPO} now={NOW} />);
     expect((await screen.findByTestId('ship-delivery-invalid')).textContent)
-      .toBe('The delivery setting is not valid, so SHIP delivers nothing: a command delivery needs both commands');
+      .toBe('The delivery setting is not valid, so SwarmAI delivers nothing: a command delivery needs both commands');
     cleanup();
     status.mockResolvedValue(st({ ship: 'auto', delivery: { method: 'invalid', why: '' } }));
     render(<RepoShip path={REPO} now={NOW} />);
     expect((await screen.findByTestId('ship-delivery-invalid')).textContent)
-      .toBe('The delivery setting is not valid, so SHIP delivers nothing.');
+      .toBe('The delivery setting is not valid, so SwarmAI delivers nothing.');
   });
 
   it('a delivery that works is not shown here', async () => {
@@ -143,11 +143,11 @@ describe('RepoShip', () => {
     expect(screen.queryByTestId('ship-delivery-invalid')).toBeNull();
   });
 
-  it('scanners.ok = false: says SHIP holds every push, naming the missing programs', async () => {
+  it('scanners.ok = false: says SwarmAI holds every push, naming the missing programs', async () => {
     status.mockResolvedValue(st({ ship: 'auto', scanners: { ok: false, missing: ['gitleaks', 'bandit'] } }));
     render(<RepoShip path={REPO} now={NOW} />);
     expect((await screen.findByTestId('ship-scanners')).textContent)
-      .toBe('SHIP holds every push until these scan programs are available: gitleaks, bandit.');
+      .toBe('SwarmAI holds every push until these scan programs are available: gitleaks, bandit.');
   });
 
   it('unbound: a repository the routes do not know shows nothing', async () => {

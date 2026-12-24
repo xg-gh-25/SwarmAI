@@ -101,7 +101,7 @@ describe('usage view', () => {
   it('(2) shows the pipeline as a split of chat, apart from the surfaces', async () => {
     view();
     const a = await screen.findByTestId('usage-attribution');
-    expect(a.textContent).toContain('不进总数');
+    expect(a.textContent).toContain('不重复计入');
     expect(screen.getAllByTestId('usage-where-row').map((r) => r.firstChild?.textContent)).toEqual(['chat', 'cdf']);
     fireEvent.click(screen.getByRole('tab', { name: '按功能' }));
     expect(screen.queryByTestId('usage-attribution')).toBeNull();
@@ -123,7 +123,7 @@ describe('usage view', () => {
     expect(screen.getByText('走 pipeline 实现 Hive tab')).toBeTruthy();
     fireEvent.click(screen.getByTestId('usage-top-open'));
     expect(opened).toEqual(['Projects/SwarmAI/.artifacts/runs/run_1/REPORT.md']);
-    fireEvent.click(screen.getByRole('tab', { name: 'job' }));
+    fireEvent.click(screen.getByRole('tab', { name: '定时任务' }));
     fireEvent.click(screen.getByTestId('usage-top-open'));
     expect(openOverlay).toHaveBeenCalledWith('jobs');
     document.removeEventListener('swarm:open-file', onFile);

@@ -146,7 +146,7 @@ describe('TabView — compact-notice in-stream divider (AC5)', () => {
 
   it('the turn line: sizes, time and trigger, the summary one click away', () => {
     const view = render(<CompactChip message={withMeta('compact-r1', { compaction: record })} isStreaming={false} />);
-    expect(view.getByText('Context compacted')).not.toBeNull();
+    expect(view.getByText('Earlier messages summarized')).not.toBeNull();
     expect(view.getByText(/750K → 13K · 55s · auto/)).not.toBeNull();
     const toggle = view.getByRole('button', { name: /Conversation Summary/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -161,7 +161,7 @@ describe('TabView — compact-notice in-stream divider (AC5)', () => {
     expect(live.queryByTestId('compact-chip')).toBeNull();
     live.unmount();
     const after = render(<CompactChip message={running} isStreaming={false} />);
-    expect(after.getByText('Context compaction did not finish')).not.toBeNull();
+    expect(after.getByText('Summarizing did not finish')).not.toBeNull();
   });
 
   it('an earlier turn\'s running compaction goes with that turn, which is not streaming', () => {
@@ -182,7 +182,7 @@ describe('TabView — compact-notice in-stream divider (AC5)', () => {
     expect(done.getByTestId('compact-chip').firstElementChild?.className).not.toContain('--color-warning');
     done.unmount();
     const failed = render(<CompactChip message={withMeta('compact-live-2', { compactPhase: 'failed' })} isStreaming />);
-    expect(failed.getByText('Context compaction failed')).not.toBeNull();
+    expect(failed.getByText('Could not summarize the earlier messages')).not.toBeNull();
     expect(failed.getByTestId('compact-chip').firstElementChild?.className).toContain('--color-warning');
   });
 

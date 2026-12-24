@@ -59,6 +59,7 @@ features:
       - backend/routers/autonomous_jobs.py
       - backend/routers/jobs.py
       - desktop/src/components/layout/JobsRunsOverlay.tsx
+      - desktop/src/utils/cronWords.ts
     spec: specs/jobs-view-k98s.spec.ts
   - id: settings-view-ze9a
     title: Open Settings and close it with Escape

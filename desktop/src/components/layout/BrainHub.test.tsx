@@ -375,7 +375,7 @@ describe('BrainHub — Brain detail: fixed [Overview | Browse] sub-tabs (run_6c6
   it('the tabs are the parts of the Brain map plus Distribute; Brain (DDD) shows the docs, then the files', async () => {
     await openBrain();
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''));
-    expect(tabs).toEqual(['Overview', 'Needs you', 'Brain (DDD)', 'Project Agent', 'What it learned', 'Eval', 'Distribute']);
+    expect(tabs).toEqual(['Overview', 'Needs you', 'Brain', 'Project Agent', 'What it learned', 'Eval', 'Distribute']);
     expect(screen.getByTestId('brainhub-overview')).toBeTruthy();
     expect(screen.getByTestId('brainhub-browse')).toBeTruthy();
     // search sits in this tab, next to what it searches; the tab bar is navigation only
@@ -553,7 +553,7 @@ describe('BrainHub — Brain detail: fixed [Overview | Browse] sub-tabs (run_6c6
     (getCodeIntelGraphs as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   });
 
-  it('a graph an older parser wrote reads "rebuilding for a new parser", not its age', async () => {
+  it('a graph an older parser wrote reads "rebuilding after an update", not its age', async () => {
     (getCodeIntelSummary as ReturnType<typeof vi.fn>).mockResolvedValue({
       symbolCount: 10, edgeCount: 0, fileCount: 1, languages: {}, lastIndexedAt: null,
       indexedCommit: null, freshnessStatus: 'rebuilding',
@@ -561,7 +561,7 @@ describe('BrainHub — Brain detail: fixed [Overview | Browse] sub-tabs (run_6c6
     await openBrowse();
     fireEvent.click(await screen.findByTestId('codegraph-toggle'));
     const age = await screen.findByTestId('codeintel-age');
-    expect(age.textContent).toContain('rebuilding for a new parser');
+    expect(age.textContent).toContain('rebuilding after an update');
     expect(age.textContent).not.toContain('never indexed');
   });
 
@@ -842,7 +842,7 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     expect(screen.queryByTestId('distribute-open-aim')).toBeNull();
   });
 
-  it('F2: null source_changed_since renders "freshness unknown", NOT "up to date"', async () => {
+  it('F2: null source_changed_since renders "can\'t tell", NOT "up to date"', async () => {
     // The tristate null (uncommitted output) must never fall into the "up to date"
     // branch — that was the exact re-buried-bug Gate-1 flagged. Spec-review gap-fix.
     mockGetDistribution.mockResolvedValue({
@@ -851,7 +851,7 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     });
     await openDistribute();
     const row = screen.getByTestId('distribute-freshness');
-    expect(row.textContent).toContain('freshness unknown');
+    expect(row.textContent).toContain("can't tell if it is current");
     expect(row.textContent).not.toContain('up to date');
   });
 
@@ -911,7 +911,7 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
   });
 
   // ── run_8d2ec26c AC3: collapsed "How distribution works" guideline ────────────
-  it('AC3: guideline is collapsed by default and expands on click (flow + emit≠publish + mapping)', async () => {
+  it('AC3: guideline is collapsed by default and expands on click (steps + preparing is not publishing + mapping), with no skill id', async () => {
     await openDistribute();
     const toggle = screen.getByTestId('distribute-guideline-toggle');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -919,7 +919,8 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByTestId('distribute-guideline-body')).toBeTruthy());
     const body = screen.getByTestId('distribute-guideline-body').textContent ?? '';
-    expect(body).toContain('emit');       // emit ≠ publish rule
+    expect(body).toContain('Preparing is not publishing');
+    expect(body).not.toMatch(/s_ddd|emit/);
     expect(body).toContain('internal git package');  // target→repo mapping legend
     expect(body).toContain('aim-capabilities');
     expect(body).toContain('open-plugin');
