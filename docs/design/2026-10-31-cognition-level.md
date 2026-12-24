@@ -1,9 +1,9 @@
 ---
 title: "Swarm's cognition level: is it needing the person less"
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 project: SwarmAI
-status: implemented (r2: one instrument for every week)
+status: "implemented (r4: only what the person wrote, compared at equal session length)"
 ---
 
 # Swarm's cognition level
@@ -19,6 +19,13 @@ review's record checks the judge (of 14 conversations it recorded a correction i
 found 13), and the curve's line and the headline pool four weeks (single weeks swing by
 20-40 points), weighted by conversations.
 
+r4 (2026-12-24): two faults made the headline read "corrected 8% of 842, was 36%: better"
+when it was not. (a) Every `role='user'` row counted as the person's, and SwarmAI stores its
+own prompts as user rows: over 700 of the 842 sessions were Bot and automatic runs nobody
+corrected. With the same verdicts, the sessions the person wrote in gave 35 of 96, then 59
+of 108. (b) A session is corrected or not as a whole, so a longer one is likelier to be, and
+the two windows' sessions differed in length. § 2 and § 3 describe what is counted now.
+
 ## 1. What it answers
 
 Under the queue in the first Needs You tab: is Swarm needing the person less? The first tab
@@ -33,13 +40,23 @@ logged, rises whatever happens and says nothing about judgment.
 2. A weekly curve of both. Back-filled weeks are dashed. Vertical marks show where the rules
    the agent reads changed.
    The trend is computed once, in the backend (`cognition_level.trend`, r3 2026-11-15): the
-   last four weeks pooled against the four before, with a 95% interval for the difference of
-   the two corrected shares (Agresti-Caffo: one corrected and one clean session added to each
-   window, so a window at 0% or 100% still has a width). It says "better" or "worse" only
-   when the interval excludes zero, otherwise "no visible change (±X points)" with X the
-   interval's half-width; a window with fewer than 10 judged sessions gives no direction
-   ("too few sessions for a trend"). The prompt headline (`core.north_star`), the C&M rail
-   and this tab all read that one result and word it the same way
+   last four weeks pooled against the four before, **compared at equal session length** (r4).
+   Session-weeks are put in bands by the person's messages in them (1, 2-3, 4-7, 8-15, 16 or
+   more: `LENGTH_BANDS`), the shares are compared band by band, and the differences are
+   averaged with one mix for both windows: a band weighs `n1 * n2 / (n1 + n2)` of its two
+   session counts (Mantel-Haenszel), so a length only one window has weighs nothing. The 95%
+   interval takes the variance of that average when a band's two shares are one
+   (Cochran-Mantel-Haenszel: it holds with few sessions in a band; one corrected and one
+   clean session added, so 0% or 100% still has a width). In a simulation with no change at
+   any length, corrected shares of 10% to 85% and 12 to 100 sessions a window, it called a
+   direction in at most 5.5% of draws, whether or not the length mix moved; the plain
+   comparison of r3 did in 97% when the mix moved (100 sessions a window). What is left: lengths within one band, above all the open one, can
+   still differ. It says "better" or "worse" only when the interval excludes zero, otherwise
+   "no visible change (±X points)" with X the interval's half-width; a window with fewer than
+   10 judged sessions in the bands both have gives no direction ("too few sessions for a
+   trend"). The share shown first is the plain one; the two shares the verdict is about are
+   named "at equal session length" beside it. The prompt headline (`core.north_star`)
+   and this tab both read that one result and word it the same way
    (`backend/tests/fixtures/north_star_trend_wording.json` holds both sides to it). Before
    r3 the headline compared one week with the mean of the earlier weeks within ±5 points and
    the tab four weeks with four at ±5 points; at about 36 sessions a week the noise is about
@@ -53,20 +70,54 @@ logged, rises whatever happens and says nothing about judgment.
 
 | What | From |
 |---|---|
-| corrected sessions | `queries.read_corrections`: the corrections the after-session review recorded, and from when the record covers (`covered_from`) |
-| sessions per week | `data.db` messages with role `user`, by local ISO week (stored local, no offset) |
-| back-fill | `cdf_health.db` `correction_backfill`: one judge verdict per session-week that the record does not cover, up to `BACKFILL_WEEKS = 4` weeks back |
+| corrected sessions | the judge's verdicts (§ 4), one instrument for every week (r2); `queries.read_corrections` (the corrections the after-session review recorded, and from when the record covers, `covered_from`) checks them |
+| sessions per week | `data.db` user rows the person wrote (§ 3.1), by local ISO week (stored local, no offset) |
+| back-fill | `cdf_health.db` `correction_backfill`: one judge verdict per session-week of the weeks shown |
 | repeats | the review's `repeats` declaration on a recorded correction |
 | marks | `cdf_health.db` `rule_marks`: each health pass records the hash of `.context/{SOUL,AGENT,SELF,STEERING}.md` and the product version; a change is a mark; the first pass's are `:first` and not shown. Plus the day the record began |
 | mistakes | the newest `Knowledge/JobResults/<YYYY-MM>-brain-mistake-audit.json`, else a baseline report |
 | used | `status.north_star` |
 
+### 3.1 Whose message a user row is (r4)
+
+Decided per row in `core/person_rows.py`, never by the session or its title; the count of
+interventions in a pipeline run (`core/run_interventions`) reads the same rule.
+
+1. The provenance ledger (`session_inputs`, whose `ref` is the row's id) records whose words
+   every send is, from the router's `input_origin`. `user_message` is the person's; `system_prompt` is SwarmAI's or a Host
+   agent's; `channel_message` is somebody else's in a channel. The text is not looked at, with
+   one exception: the prompts a button sends for the person (continue a run, a decision note,
+   continue a Brain's setup, a ToDo dispatched from an empty Swarm Out tab, a task
+   dispatched to a Hive) are recorded as theirs, though
+   they did not write them, and do not count.
+2. A row with no such record (from before the ledger, 2026-10-28; whose record failed to be
+   written; or a message that is only a quote, a fenced block or an attachment, recorded in
+   parts): its `metadata.origin` `host` or `wake` says it is not the person's.
+3. Neither: the opening words of the prompts SwarmAI sends, read from the constants that send
+   them. Anything else is taken as the person's.
+
+Undecidable, and counted as the person's: a row with neither record nor mark whose text opens
+like no known prompt (a prompt reworded since, a channel peer's old message); what an agent or
+a job posted to the chat route before callers were identified (2026-12-01); a button's prompt
+outside the list (the Brain Hub's "Create" and "Add knowledge", Needs You's "send now": text
+built from a form or an item and sent at once, with nothing on the row that tells it from
+typed text). The other way round, words the person added to one of those prompts do not
+count.
+
+What this changes in the measures of the report:
+
+| Measure | Counted SwarmAI's own sessions | Now |
+|---|---|---|
+| corrected share, sessions per week | yes | the person's messages only |
+| known-class share, corrections per week, correction classes and `repeat_class` items | yes: the review also reads sessions SwarmAI started | a correction of a session the person never wrote in is left out (`persons_corrections`); one whose session the chat store no longer holds is kept |
+| sessions the review knows corrected or clean, agreement | yes | only sessions the person wrote in; "clean" is measured from the person's last message |
+| where mistakes come from (audit) | no: its unit is a mistake of the agent, pipeline findings included, not a session | unchanged |
+| accepted rules before and after | no: whether a mistake came back, whoever noticed it | unchanged |
+| knowledge used, CDF health, cost, marks, file sizes | no: no session of the person's in them | unchanged |
+
 A recorded correction belongs to the week of the session's last message from the person at
-or before the review recorded it (a review can run the next week). A week: a session
-corrected in the record counts corrected. A week starting at or after
-`covered_from` counts the others as not corrected. A week starting before it takes the
-others from the back-fill; a session neither recorded nor judged is not counted (`known`).
-A week with fewer than 3 known sessions has no rate.
+or before the review recorded it (a review can run the next week). A session not judged yet
+is not counted (`judged`). A week with fewer than 3 judged sessions has no rate.
 
 ## 4. The back-fill
 
@@ -74,8 +125,13 @@ Run by each health pass (job or re-check), once per session-week: a Bedrock call
 (`feature=cdf.health`) given only the person's own messages of that session and week, each an
 escaped JSON string inside its tag, asking whether the person corrected the agent at least
 once (a new request, a next step, approval or refining their own request is not). A week still
-running is judged again when it has more messages. A failed call leaves the session-week
-for the next pass, up to 3 attempts. Marks are a plain log (a change back is a mark too). Cost on this instance: 143 session-weeks,
+running is judged again when it has more messages of the person. A verdict keeps the digest
+of the text it was made on (`text_digest`); one from before that stands when the user rows it
+counted are the person's messages and nothing else, and is judged again otherwise (until
+then it is still read, but not once the judge has given up on the person's messages). No
+verdict is deleted: one of a session the person never wrote in is
+left out when read. A failed call leaves the session-week
+for the next pass, up to 3 attempts on the same messages. Marks are a plain log (a change back is a mark too). Cost on this instance: 143 session-weeks,
 about 8 minutes, a few dollars, once.
 
 ## 5. Not in this change
@@ -93,4 +149,7 @@ changes, audit selection (newest month, previous, baseline), route model, placem
 queue. Each guard mutation-checked. The trend
 (r3): `test_the_trend_is_called_only_outside_its_interval` (the interval, its width at 0%,
 the 10-judged minimum), and the shared wording in `test_north_star.py` and
-`CognitionLevel.test.tsx` over one case file.
+`CognitionLevel.test.tsx` over one case file. r4: `test_person_rows.py` (every prompt SwarmAI
+sends, from what builds it; the record over the text; the button prompts; the mark), and in
+`test_cognition_level.py` a Bot-only session, a mixed session, old verdicts, a change in
+length alone in both directions, and the stored rows to the headline end to end.

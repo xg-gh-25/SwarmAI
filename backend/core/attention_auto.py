@@ -163,6 +163,9 @@ def _stale_after(item: Any) -> float:
 _RESULT_RE = re.compile(r"^\s*RESULT:\s*(resolved|not resolved)\b\s*[—–:-]*\s*(.*)$",
                         re.IGNORECASE | re.MULTILINE)
 
+#: how the message of an attempt sent into the Swarm Out session begins (attended_text)
+ATTENDED_HEAD = "[Needs You] Swarm's own item"
+
 PREAMBLE = (
     "[Automatic run] SwarmAI started this session by itself to handle an item from "
     "Needs You. Nobody is watching: there is no one to ask, and you cannot browse, use "
@@ -751,7 +754,7 @@ def attended_text(item: Any, attempt: str, n: int, history: list) -> str:
     kind = _SAFE.sub("", str(_kind(item) or "unknown"))[:40]
     ident = _SAFE.sub("", str(getattr(item, "id", "")))[:120]
     head = (
-        f"[Needs You] Swarm's own item {ident} (kind {kind}), attempt {n} of {MAX_ATTEMPTS}. "
+        f"{ATTENDED_HEAD} {ident} (kind {kind}), attempt {n} of {MAX_ATTEMPTS}. "
         "SwarmAI sent it here by itself: it is Swarm's work from Needs You, not a request the "
         "person typed. Carry it out to the end from this session with your normal tools; do not "
         "dispatch it to a Hive as a task. A step that needs the person (an "

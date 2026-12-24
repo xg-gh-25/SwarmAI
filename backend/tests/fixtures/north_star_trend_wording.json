@@ -1,15 +1,59 @@
 {
- "_about": "Shared by backend/tests/test_north_star.py and desktop/src/components/layout/CognitionLevel.test.tsx: for each case, eight weeks (four of before_week, four of now_week) give this trend (core.ingestion.cognition_level.trend) and the prompt headline and the UI both say this verdict.",
+ "_about": "Shared by backend/tests/test_north_star.py and desktop/src/components/layout/CognitionLevel.test.tsx: for each case, eight weeks (four of before_week, four of now_week; `lengths` their [judged, corrected] per session-length band) give this trend (core.ingestion.cognition_level.trend) and the prompt headline and the UI both say this verdict.",
  "cases": [
   {
    "name": "a 5-point move at 36 sessions a week is noise",
    "before_week": {
     "judged": 36,
-    "corrected": 18
+    "corrected": 18,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      18
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "now_week": {
     "judged": 36,
-    "corrected": 16
+    "corrected": 16,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      16
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "trend": {
     "weeks": 4,
@@ -18,33 +62,143 @@
      "to": "2026-W46",
      "judged": 144,
      "corrected": 64,
-     "rate": 0.4444
+     "rate": 0.4444,
+     "compared": 144,
+     "even_rate": 0.4444
     },
     "before": {
      "from": "2026-W39",
      "to": "2026-W42",
      "judged": 144,
      "corrected": 72,
-     "rate": 0.5
+     "rate": 0.5,
+     "compared": 144,
+     "even_rate": 0.5
     },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 144,
+       "corrected": 64
+      },
+      "before": {
+       "judged": 144,
+       "corrected": 72
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     }
+    ],
     "difference": -0.0556,
-    "low": -0.1691,
-    "high": 0.0596,
-    "margin": 11,
+    "low": -0.1711,
+    "high": 0.06,
+    "margin": 12,
     "direction": "same",
     "min_judged": 10
    },
-   "verdict": "no visible change (±11 points)"
+   "verdict": "no visible change (±12 points)"
   },
   {
    "name": "a large fall in corrected sessions is better",
    "before_week": {
     "judged": 36,
-    "corrected": 18
+    "corrected": 18,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      18
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "now_week": {
     "judged": 36,
-    "corrected": 10
+    "corrected": 10,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      10
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "trend": {
     "weeks": 4,
@@ -53,18 +207,84 @@
      "to": "2026-W46",
      "judged": 144,
      "corrected": 40,
-     "rate": 0.2778
+     "rate": 0.2778,
+     "compared": 144,
+     "even_rate": 0.2778
     },
     "before": {
      "from": "2026-W39",
      "to": "2026-W42",
      "judged": 144,
      "corrected": 72,
-     "rate": 0.5
+     "rate": 0.5,
+     "compared": 144,
+     "even_rate": 0.5
     },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 144,
+       "corrected": 40
+      },
+      "before": {
+       "judged": 144,
+       "corrected": 72
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     }
+    ],
     "difference": -0.2222,
-    "low": -0.3282,
-    "high": -0.1101,
+    "low": -0.3351,
+    "high": -0.1094,
     "margin": 11,
     "direction": "better",
     "min_judged": 10
@@ -75,11 +295,55 @@
    "name": "a large rise in corrected sessions is worse",
    "before_week": {
     "judged": 36,
-    "corrected": 18
+    "corrected": 18,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      18
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "now_week": {
     "judged": 36,
-    "corrected": 25
+    "corrected": 25,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      25
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "trend": {
     "weeks": 4,
@@ -88,18 +352,84 @@
      "to": "2026-W46",
      "judged": 144,
      "corrected": 100,
-     "rate": 0.6944
+     "rate": 0.6944,
+     "compared": 144,
+     "even_rate": 0.6944
     },
     "before": {
      "from": "2026-W39",
      "to": "2026-W42",
      "judged": 144,
      "corrected": 72,
-     "rate": 0.5
+     "rate": 0.5,
+     "compared": 144,
+     "even_rate": 0.5
     },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 144,
+       "corrected": 100
+      },
+      "before": {
+       "judged": 144,
+       "corrected": 72
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     }
+    ],
     "difference": 0.1944,
-    "low": 0.0814,
-    "high": 0.3022,
+    "low": 0.0809,
+    "high": 0.308,
     "margin": 11,
     "direction": "worse",
     "min_judged": 10
@@ -110,11 +440,55 @@
    "name": "both windows at 0% still have a width",
    "before_week": {
     "judged": 10,
-    "corrected": 0
+    "corrected": 0,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      10,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "now_week": {
     "judged": 10,
-    "corrected": 0
+    "corrected": 0,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      10,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "trend": {
     "weeks": 4,
@@ -123,33 +497,143 @@
      "to": "2026-W46",
      "judged": 40,
      "corrected": 0,
-     "rate": 0.0
+     "rate": 0.0,
+     "compared": 40,
+     "even_rate": 0.0
     },
     "before": {
      "from": "2026-W39",
      "to": "2026-W42",
      "judged": 40,
      "corrected": 0,
-     "rate": 0.0
+     "rate": 0.0,
+     "compared": 40,
+     "even_rate": 0.0
     },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 40,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 40,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     }
+    ],
     "difference": 0.0,
-    "low": -0.0652,
-    "high": 0.0652,
-    "margin": 7,
+    "low": -0.0484,
+    "high": 0.0484,
+    "margin": 5,
     "direction": "same",
     "min_judged": 10
    },
-   "verdict": "no visible change (±7 points)"
+   "verdict": "no visible change (±5 points)"
   },
   {
    "name": "a window with fewer than 10 judged gives no trend",
    "before_week": {
     "judged": 36,
-    "corrected": 18
+    "corrected": 18,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      36,
+      18
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "now_week": {
     "judged": 2,
-    "corrected": 1
+    "corrected": 1,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
    },
    "trend": {
     "weeks": 4,
@@ -158,15 +642,371 @@
      "to": "2026-W46",
      "judged": 8,
      "corrected": 4,
-     "rate": 0.5
+     "rate": 0.5,
+     "compared": 8,
+     "even_rate": null
     },
     "before": {
      "from": "2026-W39",
      "to": "2026-W42",
      "judged": 144,
      "corrected": 72,
-     "rate": 0.5
+     "rate": 0.5,
+     "compared": 144,
+     "even_rate": null
     },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 8,
+       "corrected": 4
+      },
+      "before": {
+       "judged": 144,
+       "corrected": 72
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     }
+    ],
+    "difference": null,
+    "low": null,
+    "high": null,
+    "margin": null,
+    "direction": null,
+    "min_judged": 10
+   },
+   "verdict": "too few sessions for a trend"
+  },
+  {
+   "name": "longer sessions alone, the same share at each length, are no change",
+   "before_week": {
+    "judged": 35,
+    "corrected": 10,
+    "lengths": [
+     [
+      20,
+      2
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      10,
+      4
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      5,
+      4
+     ]
+    ]
+   },
+   "now_week": {
+    "judged": 40,
+    "corrected": 21,
+    "lengths": [
+     [
+      10,
+      1
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      10,
+      4
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      20,
+      16
+     ]
+    ]
+   },
+   "trend": {
+    "weeks": 4,
+    "now": {
+     "from": "2026-W43",
+     "to": "2026-W46",
+     "judged": 160,
+     "corrected": 84,
+     "rate": 0.525,
+     "compared": 160,
+     "even_rate": 0.3745
+    },
+    "before": {
+     "from": "2026-W39",
+     "to": "2026-W42",
+     "judged": 140,
+     "corrected": 40,
+     "rate": 0.2857,
+     "compared": 140,
+     "even_rate": 0.3745
+    },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 40,
+       "corrected": 4
+      },
+      "before": {
+       "judged": 80,
+       "corrected": 8
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 40,
+       "corrected": 16
+      },
+      "before": {
+       "judged": 40,
+       "corrected": 16
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 80,
+       "corrected": 64
+      },
+      "before": {
+       "judged": 20,
+       "corrected": 16
+      }
+     }
+    ],
+    "difference": 0.0,
+    "low": -0.0993,
+    "high": 0.0993,
+    "margin": 10,
+    "direction": "same",
+    "min_judged": 10
+   },
+   "verdict": "no visible change (±10 points)"
+  },
+  {
+   "name": "two windows with no session length in common give no trend",
+   "before_week": {
+    "judged": 30,
+    "corrected": 3,
+    "lengths": [
+     [
+      30,
+      3
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ]
+    ]
+   },
+   "now_week": {
+    "judged": 30,
+    "corrected": 27,
+    "lengths": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      30,
+      27
+     ]
+    ]
+   },
+   "trend": {
+    "weeks": 4,
+    "now": {
+     "from": "2026-W43",
+     "to": "2026-W46",
+     "judged": 120,
+     "corrected": 108,
+     "rate": 0.9,
+     "compared": 0,
+     "even_rate": null
+    },
+    "before": {
+     "from": "2026-W39",
+     "to": "2026-W42",
+     "judged": 120,
+     "corrected": 12,
+     "rate": 0.1,
+     "compared": 0,
+     "even_rate": null
+    },
+    "by_length": [
+     {
+      "from": 1,
+      "to": 1,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 120,
+       "corrected": 12
+      }
+     },
+     {
+      "from": 2,
+      "to": 3,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 4,
+      "to": 7,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 8,
+      "to": 15,
+      "now": {
+       "judged": 0,
+       "corrected": 0
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     },
+     {
+      "from": 16,
+      "to": null,
+      "now": {
+       "judged": 120,
+       "corrected": 108
+      },
+      "before": {
+       "judged": 0,
+       "corrected": 0
+      }
+     }
+    ],
     "difference": null,
     "low": null,
     "high": null,

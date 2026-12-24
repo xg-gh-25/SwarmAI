@@ -8,6 +8,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
+from core import person_rows, pipeline_human
 from core import run_interventions as RI
 
 T0 = datetime(2026, 10, 31, 9, 0, tzinfo=timezone.utc)
@@ -43,7 +44,7 @@ def test_messages_in_each_owner_window_count_and_the_rest_do_not(tmp_path):
         ("s-a", "user", "use the other table", _min(T0, 20)),                     # s-a while it owned
         ("s-a", "user", "unrelated later", _min(T1, 30)),                         # s-a after takeover
         ("s-b", "user", "where are you?", _min(T1, 15)),                          # s-b after takeover
-        ("s-b", "user", RI.CONTINUE_PREFIX + "run_x (project P): run ...", _min(T1, 40)),
+        ("s-b", "user", pipeline_human.continue_prompt("run_x", "P"), _min(T1, 40)),
         ("s-b", "assistant", "ok", _min(T1, 41)),
         ("s-b", "user", "after it finished", _min(T2, 30)),
     ])
@@ -80,7 +81,7 @@ def test_a_confirmed_landed_as_is_a_rescue():
 
 def test_the_dashboards_notes_are_not_corrections(tmp_path):
     db = _db(tmp_path, [
-        ("s-b", "user", RI.ANSWER_PREFIX + "q1 on the dashboard: a — files. Continue pipeline run run_x", _min(T1, 10)),
+        ("s-b", "user", "I answered decision q1 on the dashboard: a — files. Continue pipeline run run_x", _min(T1, 10)),
         ("s-b", "user", "and keep it small", _min(T1, 20)),
     ])
     assert RI.messages(RAW, db_path=db) == 1
@@ -149,21 +150,21 @@ def test_system_origin_messages_are_not_corrections(tmp_path):
 def test_messages_without_provenance_use_the_text_rule_and_unreadable_is_unknown(tmp_path, monkeypatch):
     db = _db(tmp_path, [
         ("s-a", "user", "use the other table", _min(T0, 20)),
-        ("s-b", "user", RI.CONTINUE_PREFIX + "run_x (project P): run ...", _min(T1, 40)),
+        ("s-b", "user", pipeline_human.continue_prompt("run_x", "P"), _min(T1, 40)),
         ("s-b", "user", "where are you?", _min(T1, 45)),
     ])
     # a ledger with no row for these messages (written before it existed): the text rule
     _ledger(db, [("s-b", "other", "system_prompt")])
     assert RI.messages(RAW, db_path=db) == 2
     # a ledger that cannot be read is "unknown", never a smaller count
-    real = RI._system_rows
+    real = person_rows.ledger_origins
 
-    def broken(conn, sid):
+    def broken(*a):
         raise sqlite3.OperationalError("database is locked")
-    monkeypatch.setattr(RI, "_system_rows", broken)
+    monkeypatch.setattr(person_rows, "ledger_origins", broken)
     assert RI.corrections(RAW, db_path=db) is None
     assert RI.for_run(RAW, db_path=db)["total"] is None
-    monkeypatch.setattr(RI, "_system_rows", real)
+    monkeypatch.setattr(person_rows, "ledger_origins", real)
     # a store without the ledger at all reads every row by its text
     (tmp_path / "plain").mkdir()
     plain = _db(tmp_path / "plain", [("s-a", "user", "use the other table", _min(T0, 20))])

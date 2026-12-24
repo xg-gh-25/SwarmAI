@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -266,6 +267,15 @@ def stalled(projects_dir: Path, now: Optional[float] = None, idle_s: float = STA
         if last and now - last >= idle_s:
             out.append((last, d))
     return [d for _last, d in sorted(out)]
+
+
+_RESUME_PROMPT = re.compile(r'Continue setting up the "[^\n]*" Brain'
+                            r'(?:, following the s_project-manager skill|\.\n\nRun the P6 check first)')
+
+
+def is_resume_prompt(text: str) -> bool:
+    """*text* is ``resume_prompt`` or the one the Brain Hub's "Continue setup" sends."""
+    return _RESUME_PROMPT.match(text) is not None
 
 
 def resume_prompt(name: str) -> str:

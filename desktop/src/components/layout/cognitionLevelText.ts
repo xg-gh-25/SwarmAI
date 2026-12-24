@@ -1,12 +1,12 @@
 /**
- * The cognition level's text and curve arithmetic, shared by the tab, the C&M rail and
+ * The cognition level's text and curve arithmetic, shared by the tab and
  * their tests. The trend itself is computed once, in the backend
  * (core/ingestion/cognition_level.trend: the last four weeks pooled against the four
- * before, with a 95% interval of the difference); this file only words it, in the same
+ * before at equal session length, with a 95% interval of the difference); this file only words it, in the same
  * verdicts the prompt headline uses (core/north_star.trend_verdict; both held to
  * backend/tests/fixtures/north_star_trend_wording.json).
  *
- * Key exports: `levelLine`, `trendVerdict`, `WINDOW`.
+ * Key exports: `levelLine`, `comparedLine`, `trendVerdict`, `WINDOW`.
  */
 import type { TFunction } from 'i18next';
 import type { LevelTrend } from '../../services/ingestion';
@@ -22,14 +22,20 @@ export function trendVerdict(t: TFunction, trend: { direction?: LevelTrend['dire
   return t('cogLevel.verdict.tooFew');
 }
 
+const notCorrected = (rate: number) => `${Math.round((1 - rate) * 100)}%`;
+
+/** The two shares the verdict is about, not corrected, at equal session length; null when
+ *  there are too few sessions to compare. */
+export function comparedLine(t: TFunction, trend: LevelTrend | null | undefined): string | null {
+  if (trend?.now.evenRate == null || trend.before.evenRate == null) return null;
+  return t('cogLevel.was', { now: notCorrected(trend.now.evenRate), before: notCorrected(trend.before.evenRate) });
+}
+
 /** The headline: the backend's trend, as shares not corrected (the tab's measure). */
 export function levelLine(t: TFunction, trend: LevelTrend | null | undefined): string {
-  if (!trend || trend.now.rate == null || trend.before.rate == null) {
-    return t('cogLevel.line.tooFew', { n: 2 * WINDOW });
-  }
-  return t('cogLevel.line.trend', {
-    now: `${Math.round((1 - trend.now.rate) * 100)}%`,
-    before: `${Math.round((1 - trend.before.rate) * 100)}%`,
-    verdict: trendVerdict(t, trend),
+  if (!trend || trend.now.rate == null) return t('cogLevel.line.tooFew', { n: 2 * WINDOW });
+  const compared = comparedLine(t, trend);
+  return t(compared ? 'cogLevel.line.trend' : 'cogLevel.line.alone', {
+    now: notCorrected(trend.now.rate), compared, verdict: trendVerdict(t, trend),
   });
 }

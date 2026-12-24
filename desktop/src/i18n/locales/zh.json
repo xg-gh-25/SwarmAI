@@ -2351,7 +2351,8 @@
     "empty": "还没有哪一周的对话够多，算不出来。",
     "line": {
       "tooFew": "还看不出趋势：要满 {{n}} 周的对话",
-      "trend": "近 4 周 {{now}} 的对话不用你纠正，前 4 周是 {{before}}：{{verdict}}"
+      "trend": "近 4 周 {{now}} 的对话不用你纠正；{{compared}}：{{verdict}}",
+      "alone": "近 4 周 {{now}} 的对话不用你纠正：{{verdict}}"
     },
     "verdict": {
       "better": "在变好",
@@ -2376,7 +2377,7 @@
     "of": "近 4 周 · {{n}} 个对话",
     "pts_one": "{{sign}} {{count}} 个百分点",
     "pts_other": "{{sign}} {{count}} 个百分点",
-    "was": "前 4 周 {{pct}}%",
+    "was": "同等对话长度下 {{now}}，前 4 周 {{before}}",
     "weeksLabel": "每周不用你纠正的对话比例",
     "changed": "规则改了：{{what}}",
     "kpi": {

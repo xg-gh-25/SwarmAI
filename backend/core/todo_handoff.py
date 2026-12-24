@@ -23,11 +23,12 @@ are the ToDo's, not words the person typed (CDF provenance, routers/chat
 Only the person hands a ToDo off (the person's rule, 2026-12-24: work leaves the ToDo
 list only when the person takes it); nothing hands one off on its own.
 
-Public: ``send``, ``conductor_text``, ``client_id``, ``ACCEPT_WAIT_S``, ``HandOffError``.
+Public: ``send``, ``conductor_text``, ``is_conductor_text``, ``client_id``, ``ACCEPT_WAIT_S``, ``HandOffError``.
 """
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,15 @@ ACCEPT_WAIT_S = 20.0
 
 class HandOffError(RuntimeError):
     """The conductor's session did not take the message; nothing was recorded."""
+
+
+_CONDUCTOR = re.compile(r"Dispatched ToDo \S+: the person asked for this ToDo to be solved ")
+
+
+def is_conductor_text(text: str) -> bool:
+    """*text* is ``conductor_text``, or the draft the desktop puts in a Swarm Out tab that
+    has no session yet (desktop/src/pages/chat/todoHandOff.ts ``conductorDraft``)."""
+    return _CONDUCTOR.match(text) is not None
 
 
 def conductor_text(todo_id: str, source_type: str, packet: str) -> str:

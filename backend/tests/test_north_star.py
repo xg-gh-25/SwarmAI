@@ -20,8 +20,16 @@ def _week(week, not_corrected, sessions=10, corrections=0, repeats=0):
 
 
 def _trend(now, before, direction, margin=11, low=0.18, high=0.40):
-    return {"weeks": 4, "now": {"from": "W41", "to": "W44", "judged": 140, "corrected": round(now * 140), "rate": now},
-            "before": {"from": "W37", "to": "W40", "judged": 150, "corrected": round(before * 150), "rate": before},
+    """Its plain shares differ from the compared ones (*now*, *before*) by 5 points."""
+    return {"weeks": 4,
+            "now": {"from": "W41", "to": "W44", "judged": 140, "corrected": 105, "rate": 0.75,
+                    "compared": 140, "even_rate": now},
+            "before": {"from": "W37", "to": "W40", "judged": 150, "corrected": 53, "rate": 0.35,
+                       "compared": 150, "even_rate": before},
+            "by_length": [{"from": 2, "to": 3, "now": {"judged": 60, "corrected": 25},
+                           "before": {"judged": 80, "corrected": 20}},
+                          {"from": 16, "to": None, "now": {"judged": 80, "corrected": 80},
+                           "before": {"judged": 70, "corrected": 33}}],
             "difference": round(now - before, 4), "low": low, "high": high, "margin": margin,
             "direction": direction, "min_judged": 10}
 
@@ -64,9 +72,13 @@ def parts(monkeypatch, tmp_path):
 def test_the_headline_says_the_state_and_its_direction(parts):
     snap = N.compute(NOW)
     cognition, cdf, needs = snap["headline"]
-    # the backend's trend: 70% corrected over 4 weeks against 40% before, interval above 0
-    assert cognition.startswith("Cognition (4 weeks to W44, 140 sessions judged): you corrected me in 70%")
-    assert "40% in the 4 weeks before: worse;" in cognition
+    # the backend's trend: 75% corrected over 4 weeks; the verdict is about the shares at
+    # equal session length, 70% against 40%, interval above 0
+    assert cognition.startswith("Cognition (4 weeks to W44, 140 sessions judged): you corrected me in 75% of them; "
+                                "at equal session length 70%, against 40% in the 4 weeks before: worse;")
+    assert any("W41–W44 corrected 75% of 140 judged, W37–W40 35% of 150; at equal session length 70% vs 40%, "
+               "difference +30 points" in line for line in snap["detail"])
+    assert any(line.endswith("2-3: 25 of 60 vs 20 of 80; 16+: 80 of 80 vs 33 of 70") for line in snap["detail"])
     # the known-class share over the trend's four weeks (design 2026-12-02-correction-loop-gaps
     # § 1.2): 10 of the 122 corrections fell into a class that already had one
     assert "new corrections in a known class: 8% of 122 (4 weeks)" in cognition and "missing 60%" in cognition
@@ -80,8 +92,9 @@ def test_the_measures_carry_the_same_readings_as_numbers(parts):
     """The C&M rail reads numbers, not the headline's words (measures_for_ui)."""
     m = N.compute(NOW)["measures"]
     cog, cdf = m["cognition"], m["cdf"]
-    assert cog["week"] == "W44" and cog["sessions"] == 140 and cog["corrected_rate"] == 0.7
-    assert cog["window_weeks"] == 4 and cog["before_rate"] == 0.4 and cog["direction"] == "worse"
+    assert cog["week"] == "W44" and cog["sessions"] == 140 and cog["corrected_rate"] == 0.75
+    assert cog["window_weeks"] == 4 and cog["before_rate"] == 0.35 and cog["direction"] == "worse"
+    assert (cog["even_rate"], cog["before_even_rate"]) == (0.7, 0.4)
     assert (cog["margin"], cog["low"], cog["high"]) == (11, 0.18, 0.40)
     assert cog["known_class_rate"] == round(10 / 122, 4) and cog["known_class_corrections"] == 122
     assert cog["known_class_weeks"] == 4

@@ -4,9 +4,10 @@
  * 2026-11-24-needs-you-redesign.html). It answers one question: is Swarm needing the
  * person less? One card, read top to bottom:
  *
- * - the share of the last four weeks' conversations the person did not have to correct,
- *   against the four weeks before. Better / worse is the backend's one trend (outside its
- *   95% interval), coloured only then, worded as the prompt words it (levelLine);
+ * - the share of the last four weeks' conversations the person did not have to correct;
+ *   beside it, that share and the four weeks before's at equal session length. Better /
+ *   worse is the backend's one trend of those two (outside its 95% interval), coloured
+ *   only then, worded as the prompt words it (levelLine);
  * - one bar per week (the last four in colour, a dashed line before them); a dot under a
  *   week whose rules changed, its labels in the bar's tooltip;
  * - three numbers: this week, this week's corrections that repeat an earlier one (amber
@@ -21,7 +22,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ingestionService, type CognitionLevelData, type LevelWeek } from '../../services/ingestion';
-import { levelLine } from './cognitionLevelText';
+import { comparedLine, levelLine } from './cognitionLevelText';
 import { Big, CARD, Compare, DIM, Kpis, MUTED, ZoneLabel, useGrown } from './needYouParts';
 
 const pct = (v: number) => Math.round(v * 100);
@@ -120,10 +121,12 @@ export function CognitionLevel() {
   const weeks = first < 0 ? [] : data.weeks.slice(first);
   const trend = data.trend;
   const now = trend?.now.rate != null ? 1 - trend.now.rate : null;
-  const before = trend?.before.rate != null ? 1 - trend.before.rate : null;
+  const compared = comparedLine(t, trend);
   const thisWeek = data.weeks[data.weeks.length - 1];
   const dir = trend?.direction;
-  const diff = now != null && before != null ? pct(now) - pct(before) : null;
+  // the change between the two shares as they are shown beside it
+  const diff = trend?.now.evenRate != null && trend.before.evenRate != null
+    ? pct(1 - trend.now.evenRate) - pct(1 - trend.before.evenRate) : null;
   return (
     <section className="mt-10" data-testid="cognition-level">
       <ZoneLabel>{t('cogLevel.title')}</ZoneLabel>
@@ -134,11 +137,11 @@ export function CognitionLevel() {
           <>
             <Big testid="level-big" value={String(pct(now))} unit="%" what={t('cogLevel.notCorrected')}
               of={t('cogLevel.of', { n: trend?.now.judged ?? 0 })}
-              compare={before == null ? undefined : (
+              compare={compared == null ? undefined : (
                 <span title={levelLine(t, trend)} data-testid="level-line">
                   <Compare testid="level-compare"
                     change={diff && (dir === 'better' || dir === 'worse') ? t('cogLevel.pts', { sign: diff > 0 ? '▲' : '▼', count: Math.abs(diff) }) : undefined}
-                    good={dir === 'better'} was={t('cogLevel.was', { pct: pct(before) })} />
+                    good={dir === 'better'} was={compared} />
                   <span className="sr-only">{levelLine(t, trend)}</span>
                 </span>
               )} />

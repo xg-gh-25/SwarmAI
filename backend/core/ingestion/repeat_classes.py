@@ -5,7 +5,8 @@ docs/design/2026-12-02-correction-loop-gaps.md § 1.2, § 2.2 B, § 4).
 A correction the after-session review declares ``repeats`` names the anchor of an earlier
 correction; by the review's instruction that means the new one fell into a class the
 earlier one opened (``queries.corrections`` keeps each (session, title) once and drops a
-repeat of the session's own entry). This module keys those repeats on the EVOLUTION class
+repeat of the session's own entry). One recorded in a session the person never wrote in is
+not counted, as in the cognition level (``_persons``). This module keys those repeats on the EVOLUTION class
 entry:
 
 - **class index** (``class_index``): every ``### C<n>`` block of ``.context/EVOLUTION.md`` is
@@ -446,10 +447,10 @@ def _refresh(conn: sqlite3.Connection, workspace: Path, now: datetime) -> int:
     window = _window_start(now)
     recorded = {cid: c["recorded_at"] for cid, c in _latest(changes(conn)).items() if c["recorded_at"]}
     found, _ = read_corrections(min([window, *recorded.values()]))
-    repeats = [c for c in found if c.get("anchor")]
     index = class_index(workspace)
     ing, data = _ing_ro(), health._data_ro()
     try:
+        repeats = _persons(data, [c for c in found if c.get("anchor")])
         classes_of = classify([c["anchor"] for c in repeats], index, ing)
         said = said_times(repeats, ing, data)
         grow = growing(repeats, classes_of, recorded, window, said)
@@ -565,10 +566,10 @@ def report(now: datetime | None = None, *, workspace: Path | None = None) -> dic
     starts = [datetime.combine(c["on"], time()).astimezone() for c in latest.values()]
     since = min([window, *[s - max(now - s, timedelta(0)) for s in starts]])
     found, _ = read_corrections(since)
-    repeats = [c for c in found if c.get("anchor")]
     index = class_index(workspace)
     ing, data = _ing_ro(), health._data_ro()
     try:
+        repeats = _persons(data, [c for c in found if c.get("anchor")])
         classes_of = classify([c["anchor"] for c in repeats], index, ing)
         messages = _messages(data, window, spans[-1][2])
         week_of: Callable[[dict], str] = lambda c: cl.correction_week(c, messages)  # noqa: E731
@@ -598,6 +599,18 @@ def report(now: datetime | None = None, *, workspace: Path | None = None) -> dic
                         "changes": sum(1 for c in found_changes if c["class_id"] == cid),
                         **before_after(events, change["on"], now)})
     return {"weeks": labels, "classes": classes, "changed": changed, "open_tab": open_tab}
+
+
+def _persons(data: sqlite3.Connection | None, found: list[dict]) -> list[dict]:
+    """The corrections the cognition level counts: none of a session the person never wrote
+    in (``cognition_level.persons_corrections``); all of them when the chat store is
+    unreadable (unknown)."""
+    from . import cognition_level as cl
+    try:
+        return cl.persons_corrections(data, found)
+    except sqlite3.Error:
+        logger.warning("repeat classes: chat store unreadable", exc_info=True)
+        return found
 
 
 def _messages(data: sqlite3.Connection | None, start: datetime, end: datetime) -> dict:

@@ -50,7 +50,7 @@ def _pct(x: float | None) -> str:
 
 def trend_verdict(trend: dict | None) -> str:
     """The verdict on the corrected share's trend (``cognition_level.trend``), in the words
-    the cognition tab and the C&M rail also use (en locale ``cogLevel.verdict``; both are
+    the cognition tab also uses (en locale ``cogLevel.verdict``; both are
     held to ``tests/fixtures/north_star_trend_wording.json``): "better" or "worse" only
     when the 95% interval excludes zero, otherwise "no visible change (±X points)"."""
     direction = (trend or {}).get("direction")
@@ -65,10 +65,19 @@ def _points(x: float | None) -> str:
     return "n/a" if x is None else f"{round(x * 100):+d}"
 
 
+def _length(band: dict) -> str:
+    """A length band's label: "1", "2-3", "16+"."""
+    if band["to"] is None:
+        return f"{band['from']}+"
+    return str(band["from"]) if band["from"] == band["to"] else f"{band['from']}-{band['to']}"
+
+
 def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
     """The headline line, the detail lines and the measures of the cognition level. The
     trend is the backend's one (``level["trend"]``: four weeks pooled against the four
-    before, with its 95% interval); this only words it."""
+    before within session-length bands, with its 95% interval); this only words it. The
+    first share is the plain one; the two compared are those at equal session length, the
+    ones the verdict is about."""
     weeks = [w for w in level.get("weeks") or [] if w.get("not_corrected_rate") is not None]
     detail = ["Cognition level (outcomes, not storage):"]
     tr = level.get("trend") or None
@@ -77,8 +86,9 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
     verdict = trend_verdict(tr)
     if now.get("rate") is not None:
         week, rate, sessions = now["to"], now["rate"], now["judged"]
-        compared = (f", {_pct(before['rate'])} in the {tr['weeks']} weeks before"
-                    if before.get("rate") is not None else "")
+        compared = (f"; at equal session length {_pct(now['even_rate'])}, against "
+                    f"{_pct(before['even_rate'])} in the {tr['weeks']} weeks before"
+                    if now.get("even_rate") is not None else "")
         head = (f"Cognition ({tr['weeks']} weeks to {week}, {sessions} sessions judged): "
                 f"you corrected me in {_pct(rate)} of them{compared}: {verdict}")
     elif weeks:
@@ -116,11 +126,15 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
         detail.append(f"  {w['week']}: corrected {_pct(1 - w['not_corrected_rate'])} of {w['sessions']} sessions"
                       + known)
     if now.get("judged") is not None:
-        interval = (f"; difference {_points(tr['difference'])} points, 95% interval "
+        interval = (f"; at equal session length {_pct(now['even_rate'])} vs {_pct(before['even_rate'])}, "
+                    f"difference {_points(tr['difference'])} points, 95% interval "
                     f"{_points(tr['low'])} to {_points(tr['high'])}" if tr.get("low") is not None else "")
         detail.append(f"  trend: {now['from']}–{now['to']} corrected {_pct(now.get('rate'))} of {now['judged']} "
                       f"judged, {before['from']}–{before['to']} {_pct(before.get('rate'))} of "
                       f"{before['judged']}{interval}: {verdict}")
+        detail.append("  by your messages in the session (corrected of judged, now vs before): " + "; ".join(
+            f"{_length(b)}: {b['now']['corrected']} of {b['now']['judged']} vs "
+            f"{b['before']['corrected']} of {b['before']['judged']}" for b in tr["by_length"]))
     detail.append(f"  {repeats}")
     if latest.get("corrections"):
         detail.append(f"  latest week {latest.get('week')}: new corrections in a known class "
@@ -141,6 +155,8 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
         "week": week, "sessions": sessions, "corrected_rate": round(rate, 4),
         "window_weeks": tr["weeks"] if now.get("rate") is not None else 1,
         "before_rate": before.get("rate") if now.get("rate") is not None else None,
+        # the two shares the direction is about, at equal session length
+        "even_rate": now.get("even_rate"), "before_even_rate": before.get("even_rate"),
         "margin": (tr or {}).get("margin"), "low": (tr or {}).get("low"), "high": (tr or {}).get("high"),
         "direction": (tr or {}).get("direction") if now.get("rate") is not None else None,
         "known_class_rate": share["rate"], "known_class_corrections": share["corrections"],

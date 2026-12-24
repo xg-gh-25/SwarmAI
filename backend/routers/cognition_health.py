@@ -183,15 +183,32 @@ class TrendWindow(Strict):
     to: str
     judged: int
     corrected: int
-    rate: float | None
+    rate: float | None          # the plain corrected share
+    compared: int               # judged sessions in length bands both windows have
+    even_rate: float | None     # the corrected share at the windows' common length mix
+
+
+class LengthCount(Strict):
+    judged: int
+    corrected: int
+
+
+class TrendBand(Strict):
+    """One session-length band, by the person's messages (``to`` None: no upper end)."""
+    from_: int = Field(alias="from")
+    to: int | None
+    now: LengthCount
+    before: LengthCount
 
 
 class LevelTrend(Strict):
     """The corrected share's trend (cognition_level.trend): four weeks pooled against the
-    four before, a 95% interval of the difference; direction None with too few judged."""
+    four before, compared at equal session length, a 95% interval of the difference;
+    direction None with too few compared."""
     weeks: int
     now: TrendWindow
     before: TrendWindow
+    by_length: list[TrendBand]
     difference: float | None
     low: float | None
     high: float | None

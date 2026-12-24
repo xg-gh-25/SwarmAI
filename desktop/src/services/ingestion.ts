@@ -218,13 +218,21 @@ export interface LevelWeek {
   notCorrectedRate: number | null; corrections: number; repeats: number; repeatRate: number | null;
   recordCorrected: number; recordClean: number;
 }
-/** One window of the trend: pooled weeks, ``rate`` the corrected share. */
-export interface TrendWindow { from: string; to: string; judged: number; corrected: number; rate: number | null }
+/** One window of the trend: pooled weeks, ``rate`` the plain corrected share, ``evenRate``
+ *  the corrected share at the length mix both windows are weighted to (over ``compared`` of
+ *  the judged sessions; null with too few to compare). */
+export interface TrendWindow {
+  from: string; to: string; judged: number; corrected: number; rate: number | null;
+  compared: number; evenRate: number | null;
+}
 /** The corrected share's trend, computed once by the backend (cognition_level.trend): the
- *  last four weeks pooled against the four before, with a 95% interval of the difference.
+ *  last four weeks pooled against the four before, compared at equal session length
+ *  (``byLength``: the bands), with a 95% interval of the difference of the even rates.
  *  `direction` is better / worse only when the interval excludes zero; null with too few. */
 export interface LevelTrend {
   weeks: number; now: TrendWindow; before: TrendWindow; difference: number | null;
+  byLength: Array<{ from: number; to: number | null;
+    now: { judged: number; corrected: number }; before: { judged: number; corrected: number } }>;
   low: number | null; high: number | null; margin: number | null;
   direction: 'better' | 'worse' | 'same' | null; minJudged: number;
 }

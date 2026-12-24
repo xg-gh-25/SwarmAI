@@ -7,12 +7,11 @@ An intervention is a time the run needed the person to go on, or to go right:
 - **correction** — a message the person sent into the run's session while it ran (the
   same measure as a Hive run's ``said``, ``core/swarm_out_results``). A message that only
   asks "where are you", or only says "go on", counts too: the run needed the person to go
-  on, and nothing here judges what a message meant. Who sent a message is read from the
-  provenance ledger the router writes for every user row (``core/session_inputs``, its
-  ``ref`` the message id): a row recorded as a ``system_prompt`` (a Swarm Out or Swarm
-  Run wake, a Host agent's correction on a Hive, any system-built turn) is not the
-  person's and never counts. A row with no provenance record (written before the ledger
-  existed) is read by its text, as before;
+  on, and nothing here judges what a message meant. Which rows are the person's is
+  ``core/person_rows``'s one rule (the provenance ledger the router writes, else the row's
+  mark, else the opening of SwarmAI's own prompts): a Swarm Out or Swarm Run wake, a Host
+  agent's correction on a Hive, any system-built turn, another person's channel message,
+  and the prompts the Pipelines view sends on a click never count;
 - **rescue** — the run could not land and the person landed it (``run-land``, landing
   ``human_override``), or confirmed it had already landed (``landed_as`` by a person).
 
@@ -31,29 +30,15 @@ Public:
 """
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from core import person_rows
+
 logger = logging.getLogger(__name__)
-
-#: the prompt the Pipelines view puts in the owner session to continue a run
-#: (core/pipeline_human.continue_prompt): sending it is not the person steering
-CONTINUE_PREFIX = "Continue pipeline run "
-#: the note the Pipelines view puts in front of it after a decision was answered there
-#: (desktop PipelineRunCard): the answer is already counted, as an answer
-ANSWER_PREFIX = "I answered decision "
-_NOT_STEERING = (CONTINUE_PREFIX, ANSWER_PREFIX)
-
-
-def _not_steering(text: str) -> bool:
-    """The continue prompt, a decision note, or a Swarm Out / Swarm Run wake (its marker,
-    new or legacy: core/swarm_out_wake), for a row the provenance ledger does not cover."""
-    from core.swarm_out_wake import is_wake_text
-    return text.startswith(_NOT_STEERING) or is_wake_text(text)
 
 
 def _utc(value: Any) -> datetime | None:
@@ -97,53 +82,9 @@ def _local_naive(dt: datetime) -> str:
     return dt.astimezone().replace(tzinfo=None).isoformat()
 
 
-def _is_steer(content: Any) -> bool:
-    """A message the person typed: it has a text block that is not the continue prompt,
-    a decision note or a Swarm Out / Swarm Run wake."""
-    try:
-        blocks = json.loads(content) if isinstance(content, str) and content.startswith("[") else None
-    except ValueError:
-        blocks = None
-    if blocks is None:
-        text = content if isinstance(content, str) else ""
-        return bool(text.strip()) and not _not_steering(text)
-    texts = [b.get("text", "") for b in blocks if isinstance(b, Mapping) and b.get("type") == "text"]
-    return any(t.strip() and not _not_steering(t) for t in texts)
-
-
 def _db_path() -> Path:
     from config import get_app_data_dir
     return Path(get_app_data_dir()) / "data.db"
-
-
-def _text_of(content: Any) -> str:
-    """The typed text of a message (its text blocks), for a correction's one line."""
-    try:
-        blocks = json.loads(content) if isinstance(content, str) and content.startswith("[") else None
-    except ValueError:
-        blocks = None
-    if blocks is None:
-        return content if isinstance(content, str) else ""
-    return "\n".join(b.get("text", "") for b in blocks if isinstance(b, Mapping) and b.get("type") == "text")
-
-
-#: the provenance kind of a user row the system built (core/session_inputs
-#: ``record_user_input_parts``: every origin but the person's and a channel peer's)
-SYSTEM_KIND = "system_prompt"
-
-
-def _system_rows(conn: sqlite3.Connection, session_id: str) -> set[str]:
-    """The ids of *session_id*'s user rows the provenance ledger records as system-built.
-    A store without the ledger (written before it existed) has none; any other read
-    error is raised, so the caller reports "unknown"."""
-    has_ledger = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_inputs'").fetchone()
-    if not has_ledger:
-        return set()
-    rows = conn.execute(
-        "SELECT ref FROM session_inputs WHERE session_id=? AND kind=? AND ref IS NOT NULL",
-        (session_id, SYSTEM_KIND)).fetchall()
-    return {str(r[0]) for r in rows}
 
 
 def corrections(raw: Mapping[str, Any], *, db_path: Path | None = None,
@@ -151,7 +92,7 @@ def corrections(raw: Mapping[str, Any], *, db_path: Path | None = None,
     """The person's messages sent into the run's sessions while it ran, oldest first, as
     ``{at, text}`` (``at`` as the chat store keeps it: local time); None when the chat
     store or its provenance ledger cannot be read, or the run never recorded its start
-    (never [] for "unknown"). A row the ledger records as system-built is left out."""
+    (never [] for "unknown"). Only what the person wrote (``core/person_rows``)."""
     if _utc(raw.get("created_at")) is None:
         return None              # a run that never recorded its start: unknown
     spans = windows(raw, now=now)
@@ -167,13 +108,9 @@ def corrections(raw: Mapping[str, Any], *, db_path: Path | None = None,
     try:
         out: list[dict[str, str]] = []
         for sid, start, end in spans:
-            system = _system_rows(conn, sid)
-            rows = conn.execute(
-                "SELECT id, content, created_at FROM messages WHERE session_id=? AND role='user' "
-                "AND created_at > ? AND created_at <= ? ORDER BY created_at",
-                (sid, _local_naive(start), _local_naive(end))).fetchall()
-            out += [{"at": str(at), "text": " ".join(_text_of(content).split())[:200]}
-                    for mid, content, at in rows if str(mid) not in system and _is_steer(content)]
+            rows = person_rows.read(conn, "session_id=? AND created_at > ? AND created_at <= ?",
+                                    (sid, _local_naive(start), _local_naive(end)))
+            out += [{"at": row.at, "text": " ".join(row.person.split())[:200]} for row in rows if row.person]
         return out
     except sqlite3.Error:
         return None

@@ -44,10 +44,12 @@ import { mapIngestionValue, type LevelTrend } from '../../services/ingestion';
 /** The cases the backend's headline test reads too (backend/tests/test_north_star.py). */
 const WORDING = JSON.parse(readFileSync(join(__dirname, '../../../../backend/tests/fixtures/north_star_trend_wording.json'),
   'utf8')) as { cases: Array<{ name: string; trend: unknown; verdict: string }> };
-const trendOf = (now: number, before: number, direction: LevelTrend['direction'], margin: number | null = 11): LevelTrend => ({
-  weeks: 4, now: { from: 'W15', to: 'W18', judged: 40, corrected: Math.round(40 * now), rate: now },
-  before: { from: 'W11', to: 'W14', judged: 40, corrected: Math.round(40 * before), rate: before },
-  difference: now - before, low: null, high: null, margin, direction, minJudged: 10,
+/** A trend whose plain share now is *now*, and whose two compared shares (equal session
+ *  length) are *even* and *before*; no direction, no comparison. */
+const trendOf = (now: number, before: number, direction: LevelTrend['direction'], margin: number | null = 11, even = now): LevelTrend => ({
+  weeks: 4, now: { from: 'W15', to: 'W18', judged: 40, corrected: Math.round(40 * now), rate: now, compared: 40, evenRate: direction && even },
+  before: { from: 'W11', to: 'W14', judged: 40, corrected: 20, rate: 0.5, compared: 40, evenRate: direction && before },
+  byLength: [], difference: direction && even - before, low: null, high: null, margin, direction, minJudged: 10,
 });
 
 const W = (week: string, rate: number | null, judged = 10, extra: Partial<LevelWeek> = {}): LevelWeek => ({
@@ -83,16 +85,19 @@ describe('cognition level', () => {
   it('words the backend trend and claims no direction of its own', () => {
     expect(levelLine(t, null)).toBe(t('cogLevel.line.tooFew', { n: 8 }));
     expect(levelLine(t, trendOf(0.4, 0.6, 'better'))).toBe(
-      "60% of the last 4 weeks' conversations needed no correction, 40% the 4 weeks before: better");
+      "60% of the last 4 weeks' conversations needed no correction; at equal length 60%, 4 weeks before 40%: better");
     expect(levelLine(t, trendOf(0.6, 0.4, 'worse'))).toBe(
-      "40% of the last 4 weeks' conversations needed no correction, 60% the 4 weeks before: worse");
+      "40% of the last 4 weeks' conversations needed no correction; at equal length 40%, 4 weeks before 60%: worse");
     // a 20-point move the backend's interval holds is no visible change, not "better"
     expect(levelLine(t, trendOf(0.4, 0.6, 'same', 21))).toBe(
-      "60% of the last 4 weeks' conversations needed no correction, 40% the 4 weeks before: no visible change (±21 points)");
-    expect(levelLine(t, trendOf(0.4, 0.6, null, null))).toContain(': too few sessions for a trend');
+      "60% of the last 4 weeks' conversations needed no correction; at equal length 60%, 4 weeks before 40%: no visible change (±21 points)");
+    // nothing to compare: the share alone, never the plain share before beside it
+    expect(levelLine(t, trendOf(0.4, 0.6, null, null))).toBe(
+      "60% of the last 4 weeks' conversations needed no correction: too few sessions for a trend");
   });
 
   it('sits under the queue in the first tab: the trend window\'s share against the 4 weeks before', async () => {
+    cognitionLevel.mockResolvedValue({ ...DATA, trend: trendOf(0.45, 0.6, 'better', 11, 0.5) });
     render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
     const section = await screen.findByTestId('cognition-level');
     expect(screen.getByTestId('needs-you-attention').compareDocumentPosition(section)
@@ -100,11 +105,12 @@ describe('cognition level', () => {
     // the big number is the backend trend's own window (1 - 0.45), not this week
     expect(screen.getByTestId('level-big-value')).toHaveTextContent('55%');
     const cmp = screen.getByTestId('level-compare');
-    expect(cmp).toHaveTextContent('▲ 15 points');
-    expect(cmp).toHaveTextContent('4 weeks before 40%');
+    // beside it, the change between the two shares at equal length (50% and 40%), not from 55%
+    expect(cmp).toHaveTextContent('▲ 10 points');
+    expect(cmp).toHaveTextContent('at equal length 50%, 4 weeks before 40%');
     expect(cmp.querySelector('b')?.getAttribute('style')).toContain('--color-status-success');
     // the prompt's wording, for a screen reader and on hover
-    expect(screen.getByTestId('level-line')).toHaveTextContent("55% of the last 4 weeks' conversations needed no correction, 40% the 4 weeks before: better");
+    expect(screen.getByTestId('level-line')).toHaveTextContent("55% of the last 4 weeks' conversations needed no correction; at equal length 50%, 4 weeks before 40%: better");
   });
 
   it('claims no change when the backend sees none, even across a gap', async () => {

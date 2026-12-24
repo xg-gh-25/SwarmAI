@@ -340,6 +340,29 @@ def test_changed_class_shows_before_and_after(env):
             "a check item for the review expert (abc123)") in lines
 
 
+def test_the_class_view_counts_no_session_the_person_never_wrote_in(env):
+    """A Bot's session is reviewed too: what the review records there is no correction by
+    the person, in the class view, its changed classes and its items as in the known-class
+    share. A session the chat store does not hold is unknown, and counted."""
+    from core.bots.research import RESEARCH_PREAMBLE
+    from core.ingestion import repeat_classes as rc
+    conn, ws, app = env["conn"], env["ws"], env["app"]
+    evolution(ws, CLASS_C10)
+    data = sqlite3.connect(app / "data.db", isolation_level=None)
+    data.execute("CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, "
+                 "created_at TEXT)")
+    at = (NOW - timedelta(days=1)).replace(tzinfo=None).isoformat()
+    for sid, text in (("bot", RESEARCH_PREAMBLE + "x"), ("mine", "no, decide it yourself")):
+        data.execute("INSERT INTO messages VALUES (?,?,'user',?,?)", (sid, sid, text, at))
+    data.close()
+    for sid in ("bot", "mine", "gone"):
+        unit(conn, f"r-{sid}", session=sid, title="x", repeats=_anchor("base10.unit"), at=NOW)
+    (row,) = rc.report(NOW, workspace=ws)["classes"]
+    assert (row["class_id"], row["total"]) == ("C010", 2)
+    with _health(app) as h:
+        assert rc.refresh_items(h, workspace=ws, now=NOW) == 0      # two conversations, not three
+
+
 def test_a_change_waits_for_a_running_pass(env, monkeypatch, capsys):
     """The pass reads the recorded changes and writes the items in one transaction: a change
     recorded meanwhile waits for it (here, refused at once), so the pass never writes back an

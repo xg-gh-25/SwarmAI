@@ -2351,7 +2351,8 @@
     "empty": "No week has enough conversations yet.",
     "line": {
       "tooFew": "Too early for a trend: it needs {{n}} weeks of conversations",
-      "trend": "{{now}} of the last 4 weeks' conversations needed no correction, {{before}} the 4 weeks before: {{verdict}}"
+      "trend": "{{now}} of the last 4 weeks' conversations needed no correction; {{compared}}: {{verdict}}",
+      "alone": "{{now}} of the last 4 weeks' conversations needed no correction: {{verdict}}"
     },
     "verdict": {
       "better": "better",
@@ -2376,7 +2377,7 @@
     "of": "last 4 weeks · {{n}} conversations",
     "pts_one": "{{sign}} {{count}} point",
     "pts_other": "{{sign}} {{count}} points",
-    "was": "4 weeks before {{pct}}%",
+    "was": "at equal length {{now}}, 4 weeks before {{before}}",
     "weeksLabel": "Share of conversations needing no correction, by week",
     "changed": "rules changed: {{what}}",
     "kpi": {
