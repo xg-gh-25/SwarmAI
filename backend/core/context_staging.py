@@ -207,6 +207,12 @@ def _record_path(record_id: str) -> Path:
     return staging_dir() / f"{record_id}.json"
 
 
+def _adopt_lock_path(path: str) -> Path:
+    """What adopts of one file wait on. Not the file's own ``md_lock``: the write inside
+    takes that one, and it is not reentrant."""
+    return staging_dir() / f"adopt-{_sha(path.encode('utf-8'))[:16]}"
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -577,19 +583,23 @@ def _adopt(record_id: str, *, decided_by: str) -> dict[str, Any]:
             raise NotAdoptable(record.get("why_not_adoptable") or "not adoptable")
         _still_protected(record)
         path = record["path"]
-        current, expected = _read(path), _revision(path)
         try:
-            new = _proposed(record, current)
-            if is_governed(path):
-                from core.ingestion.api import StaleRevision
-                from core.ingestion.governed_edit import apply_user_edit
-                try:
-                    revision = apply_user_edit(Path(path), new, expected_revision=expected,
-                                               actor=f"user:{decided_by}:staged-change")
-                except StaleRevision as exc:
-                    raise StagedConflict(str(exc)) from exc
-            else:
-                revision = _replace(path, new, expected)
+            # Two changes to one file adopted at the same moment: the second waits and is
+            # applied to the file the first left, instead of failing as a conflict and being
+            # recorded as a race with the person's edit.
+            with md_lock(_adopt_lock_path(path), blocking=True):
+                current, expected = _read(path), _revision(path)
+                new = _proposed(record, current)
+                if is_governed(path):
+                    from core.ingestion.api import StaleRevision
+                    from core.ingestion.governed_edit import apply_user_edit
+                    try:
+                        revision = apply_user_edit(Path(path), new, expected_revision=expected,
+                                                   actor=f"user:{decided_by}:staged-change")
+                    except StaleRevision as exc:
+                        raise StagedConflict(str(exc)) from exc
+                else:
+                    revision = _replace(path, new, expected)
         except (StagedConflict, MemoryGuardError) as exc:
             record["last_error"] = str(exc)
             _save(record)

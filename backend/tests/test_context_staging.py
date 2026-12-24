@@ -298,6 +298,40 @@ async def test_adopt_conflict_writes_nothing(cdf_env):
         assert context_staging.get(rec["id"])["status"] == "pending"
 
 
+async def test_two_adopts_of_one_file_at_once_both_apply(cdf_env, monkeypatch):
+    """The person clicks Adopt on two changes to one file at once: the second is applied to
+    what the first left, neither fails, and no race with the person's edit is recorded."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from core import context_staging
+    from core.ingestion.store import connect_rw
+    path = _workspace() / ".context" / "STEERING.md"
+    path.write_text("# Steering\n\nalpha\n\nbeta\n", encoding="utf-8")
+    first = await _stage_edit(path, "alpha", "ALPHA")
+    second = await _stage_edit(path, "beta", "BETA")
+    both_read = threading.Barrier(2)
+    real = context_staging._proposed
+
+    def proposed(record, current):
+        try:                      # hold each adopt until the other has read the file too
+            both_read.wait(timeout=1)
+        except threading.BrokenBarrierError:
+            pass                  # it is waiting its turn: the order under test
+        return real(record, current)
+
+    monkeypatch.setattr(context_staging, "_proposed", proposed)
+    with ThreadPoolExecutor(2) as pool:
+        done = [f.result(timeout=30) for f in
+                [pool.submit(context_staging.adopt, r["id"], caller=PERSON) for r in (first, second)]]
+    assert [r["status"] for r in done] == ["adopted", "adopted"]
+    assert path.read_text(encoding="utf-8") == "# Steering\n\nALPHA\n\nBETA\n"
+    conn = connect_rw()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM ingestion_events WHERE kind='user_race'").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 async def test_adopt_refused_by_memory_guard_stays_pending(cdf_env):
     from core import context_staging
     from core.memory_guard import MemoryGuardError
