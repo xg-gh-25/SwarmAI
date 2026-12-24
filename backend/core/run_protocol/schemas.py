@@ -5,7 +5,8 @@ Public symbols:
 - ``validate_design_spec`` — validate full/lite design, IDs and references.
 - ``SchemaIssue`` — one check-id/path/message result.
 - ``resolve_test_ref`` / ``test_refs`` — which repo path a DESIGN_SPEC test reference
-  names, and every reference of a design (DS-2a at PLAN, TS-4 at TEST).
+  names, and every reference of a design (DS-2a at PLAN, TS-4 at TEST; both get the
+  same known files from the engine, ``<repo>/<path>`` too in a run with several repos).
 - ``decision_issues`` — the problems of a ``decisions`` list (the agent's judgment calls,
   each ``{id: D<n>, question, choice, reason}``): DESIGN_SPEC and validation reports.
 - ``chosen_alternative`` / ``not_taken`` — which alternative a DESIGN_SPEC chose, and the
@@ -109,6 +110,9 @@ def _repo_path(value: Any, out: list[SchemaIssue], check: str, path: str) -> boo
 
 
 _TEST_NAME_SEP = re.compile(r"::|#| ")
+#: why a reference whose path is a repo's name alone resolves to nothing (several repos)
+REPO_NAME_ALONE = ("a repo's name alone names no test file: write `<repo>/<path>` (a "
+                   "top-level directory of the same name as `<its repo>/<directory>`)")
 
 
 def test_ref_path(value: str) -> str:
@@ -119,18 +123,21 @@ def test_ref_path(value: str) -> str:
     return _TEST_NAME_SEP.split(value, 1)[0]
 
 
-def resolve_test_ref(value: str, known: set[str] | frozenset[str]) -> str | None:
+def resolve_test_ref(value: str, known: set[str] | frozenset[str],
+                     repos: set[str] | frozenset[str] = frozenset()) -> str | None:
     """The path a test reference names, given the repo's *known* files: the longest
     prefix of *value* that ends at a separator (or is all of it) and is a known file
     or a directory holding one. A path may itself hold a space or ``#``
     (``My Tests/a.spec.ts``), so the first separator alone cannot tell (review of
     S6-4c: ``test dir/a.go`` read as the directory ``test``). None when no prefix is
-    known."""
+    known. *repos*: in a run with several repos, their names, the prefix of the
+    ``<repo>/<path>`` form; a name on its own is a whole repo (``.`` in the repo-path
+    form) and never a test path."""
     cuts = sorted({len(value), *(m.start() for m in _TEST_NAME_SEP.finditer(value))},
                   reverse=True)
     for cut in cuts:
         candidate = value[:cut]
-        if not candidate:
+        if not candidate or candidate in repos:
             continue
         if candidate in known:
             return candidate
@@ -617,7 +624,8 @@ def _consumers(document: Mapping[str, Any], out: list[SchemaIssue]) -> None:
 
 
 def _design_rows(document: Mapping[str, Any], requirement_ids: set[str],
-                 out: list[SchemaIssue], existing_files: set[str] | None = None) -> None:
+                 out: list[SchemaIssue], existing_files: set[str] | None = None,
+                 repos: set[str] | frozenset[str] = frozenset()) -> None:
     planned_test_files = {
         file for task in document.get("tasks", []) if isinstance(task, Mapping)
         for file in (task.get("creates_test_files") or []) if isinstance(file, str)
@@ -626,9 +634,10 @@ def _design_rows(document: Mapping[str, Any], requirement_ids: set[str],
     def test_exists(ref: Any, issue_path: str) -> None:
         if existing_files is None or not isinstance(ref, str):
             return
-        if resolve_test_ref(ref, existing_files | planned_test_files) is not None:
+        if resolve_test_ref(ref, existing_files | planned_test_files, repos) is not None:
             return
-        _issue(out, "DS-2a", issue_path, "test file does not exist and is not planned")
+        _issue(out, "DS-2a", issue_path, REPO_NAME_ALONE if test_ref_path(ref) in repos
+               else "test file does not exist and is not planned")
     properties = _id_rows(
         document.get("properties", []), out, check="DS-2a", path="properties",
         pattern=PROP_ID, allowed={"id", "statement", "validates", "test", "kind"},
@@ -696,7 +705,8 @@ def _design_rows(document: Mapping[str, Any], requirement_ids: set[str],
 
 def validate_design_spec(document: Any, *, variant: str,
                          requirement_ids: set[str],
-                         existing_files: set[str] | None = None) -> list[SchemaIssue]:
+                         existing_files: set[str] | None = None,
+                         repos: set[str] | frozenset[str] = frozenset()) -> list[SchemaIssue]:
     """Validate v13 DESIGN_SPEC ``full`` or ``lite`` and all ID references."""
     out: list[SchemaIssue] = []
     obj = _object(document, out, "DS-5", "$")
@@ -754,7 +764,7 @@ def validate_design_spec(document: Any, *, variant: str,
     for required in ("tasks", "exit_criteria"):
         if not isinstance(obj.get(required), list) or not obj.get(required):
             _issue(out, "DS-5", required, "must be a non-empty list")
-    _design_rows(obj, requirement_ids, out, existing_files)
+    _design_rows(obj, requirement_ids, out, existing_files, repos)
     _consumers(obj, out)
     if "security_boundaries" in obj:
         rows = _list(obj["security_boundaries"], out, "DS-6",
@@ -768,7 +778,8 @@ def validate_design_spec(document: Any, *, variant: str,
 
 def validate_contract(requirements: Mapping[str, Any], design: Mapping[str, Any], *,
                       requirement_variant: str, design_variant: str,
-                      profile: str, existing_files: set[str] | None = None) -> list[SchemaIssue]:
+                      profile: str, existing_files: set[str] | None = None,
+                      repos: set[str] | frozenset[str] = frozenset()) -> list[SchemaIssue]:
     """Validate both documents and the v13 cross-document checks."""
     issues = validate_requirements(requirements, variant=requirement_variant, profile=profile)
     req_meta: dict[str, Mapping[str, Any]] = {}
@@ -789,7 +800,7 @@ def validate_contract(requirements: Mapping[str, Any], design: Mapping[str, Any]
                     req_meta[row["id"]] = row
     issues += validate_design_spec(design, variant=design_variant,
                                    requirement_ids=set(req_meta),
-                                   existing_files=existing_files)
+                                   existing_files=existing_files, repos=repos)
     if not isinstance(design, Mapping):
         return issues
     task_refs = {ref for task in design.get("tasks", []) if isinstance(task, Mapping)

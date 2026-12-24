@@ -44,6 +44,13 @@ class CheckContext:
 CheckFn = Callable[[CheckContext], Result]
 
 
+def prefix_repos(context: CheckContext) -> frozenset[str]:
+    """The repo names a test reference may start with (``<repo>/<path>``): the run's
+    repos when it has several, else none (the engine's known files follow the same
+    rule, ``RunEngine._compute_current_code``)."""
+    return context.expected_repos if len(context.expected_repos) > 1 else frozenset()
+
+
 class CheckError(ValueError):
     """The registry, query or supplied check facts violate the protocol."""
 
@@ -340,7 +347,7 @@ def _schema_issues(context: CheckContext):
         context.requirements, context.design,
         requirement_variant=context.requirement_variant,
         design_variant=context.design_variant, profile=context.profile,
-        existing_files=set(context.existing_files),
+        existing_files=set(context.existing_files), repos=prefix_repos(context),
     )
 
 
@@ -559,12 +566,15 @@ def _evaluate_check(check_id: str, context: CheckContext) -> Result:
                        else f"open HIGH findings: {blocking}")
     if check_id == "TS-4":
         from core.run_protocol import schemas
-        known = set(context.existing_files)
-        missing = [f"{path} {ref!r}" for path, ref in schemas.test_refs(context.design or {})
-                   if schemas.resolve_test_ref(ref, known) is None]
+        known, repos = set(context.existing_files), prefix_repos(context)
+        unresolved = [(path, ref) for path, ref in schemas.test_refs(context.design or {})
+                      if schemas.resolve_test_ref(ref, known, repos) is None]
+        missing = [f"{path} {ref!r}" for path, ref in unresolved]
+        alone = any(schemas.test_ref_path(ref) in repos for _path, ref in unresolved)
         return _result(not missing, "every test reference names a file of the tested code"
                        if not missing else "test references that name no file of the "
-                       f"tested code (create the test or fix the reference): {missing[:10]}")
+                       f"tested code (create the test or fix the reference): {missing[:10]}"
+                       + (f"; {schemas.REPO_NAME_ALONE}" if alone else ""))
     if check_id == "DV-1":
         ok = any(event.get("kind") == "render" and event["payload"].get("document") == "REPORT"
                  for event in context.events)

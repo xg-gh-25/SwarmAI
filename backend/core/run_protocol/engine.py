@@ -917,7 +917,11 @@ class RunEngine:
         - an isolated repo: its own worktree only; a missing worktree is unknown,
           never replaced by the main checkout another session shares;
         - a shared run: the main checkout.
-        Returns (roots, code_trees, bases, existing_files, changed_by_repo)."""
+        Returns (roots, code_trees, bases, existing_files, changed_by_repo).
+
+        ``existing_files`` is every file of those trees by its repo path; in a run with
+        more than one repo also as ``<repo>/<path>``, the form a multi-repo plan names a
+        test in, so PLAN (DS-2a) and TEST (TS-4) resolve a reference the same way."""
         reserved = (_reserved_dir(self.run_id),)
         landed = self.landed_commits() if self.projection().get("landing") in (
             "landed", "human_override") else {}
@@ -930,6 +934,12 @@ class RunEngine:
         existing: set[str] = set()
         changed: dict[str, list[str]] = {}
         log = logging.getLogger(__name__)
+        several = len(expected) > 1
+
+        def known(name: str, paths: set[str]) -> None:
+            existing.update(paths)
+            if several:
+                existing.update(f"{name}/{p}" for p in paths)
         for name in expected:
             main = self.contract["repo_roots"].get(name)
             commit = landed.get(name)
@@ -938,7 +948,7 @@ class RunEngine:
                     roots[name] = main
                     code_trees[name] = git_tree.commit_code_tree(main, commit, reserved)
                     bases[name] = _git(main, "rev-parse", f"{commit}^")
-                    existing |= _tree_paths(main, commit)
+                    known(name, _tree_paths(main, commit))
                     changed[name] = sorted(p for p in _git(
                         main, "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames",
                         bases[name], commit).splitlines() if p and not p.startswith(reserved[0]))
@@ -952,7 +962,7 @@ class RunEngine:
                 roots[name] = root
                 code_trees[name] = git_tree.write_tree(root, reserved, {})
                 # the files of that tree (what git was told, new added files included)
-                existing |= _tree_paths(root, code_trees[name])
+                known(name, _tree_paths(root, code_trees[name]))
                 bases[name] = self._fork_base(name, root)
                 # the tree already holds committed, staged, unstaged and added changes
                 # (git_tree: the worktree's index copied, add -u): one diff against it
@@ -2016,13 +2026,14 @@ class RunEngine:
         else:
             path = self.run_dir / "artifacts" / "design_spec.json"
             if path.is_file():
+                ctx = self.check_context()
                 docs.write_design(
                     self._with_decisions(document, self._read_json(path, {})),
                     variant=lifecycle.caps(self.contract["profile"]).design,
                     profile=self.contract["profile"],
                     requirements=self._read_json(self.run_dir / "artifacts" / "requirements.json", {}),
-                    requirement_variant="full", existing_files=self.check_context().existing_files,
-                    blocking=set())
+                    requirement_variant="full", existing_files=ctx.existing_files,
+                    repos=checks.prefix_repos(ctx), blocking=set())
 
     @_one_operation
     def answer_decision(self, *, request_id: str, option_id: str,
@@ -2588,10 +2599,12 @@ class RunEngine:
                     self.run_dir / "artifacts" / "requirements.json", {})
                 artifact = self._with_decisions("DESIGN_SPEC", artifact)
                 self._check_knowledge_refs(artifact, "DS-5")
+                ctx = self.check_context()
                 docs.write_design(artifact, variant=lifecycle.caps(profile).design,
                                   profile=profile, requirements=requirements,
                                   requirement_variant="full",
-                                  existing_files=self.check_context().existing_files,
+                                  existing_files=ctx.existing_files,
+                                  repos=checks.prefix_repos(ctx),
                                   blocking=roster)
         except DocumentError as exc:
             forced = exc.issues or {next(iter(sorted(roster))): str(exc)}

@@ -240,15 +240,17 @@ def test_every_task_and_exit_reference_must_resolve():
             "exit_criteria[0].covers[0]"} <= paths(issues)
 
 
-def test_property_failure_task_and_exit_ids_are_strict_and_unique():
+def test_property_failure_and_exit_ids_are_strict_and_unique_a_task_row_shape_blocks_nothing():
+    """A task row's own shape is no check since DS-3 was removed (K5 part F1); its
+    references still report under DS-5."""
     doc = full_design()
     doc["properties"].append(copy.deepcopy(doc["properties"][0]))
     doc["failure_modes"][0]["id"] = "bad"
     doc["tasks"][0]["id"] = "T0"
     doc["exit_criteria"][0]["id"] = "X0"
     issues = sc.validate_design_spec(doc, variant="full", requirement_ids={"R1.1"})
-    assert {"properties", "failure_modes[0].id", "tasks[0].id",
-            "exit_criteria[0].id"} <= paths(issues)
+    assert {"properties", "failure_modes[0].id", "exit_criteria[0].id"} <= paths(issues)
+    assert "tasks[0].id" not in paths(issues)
 
 
 def test_full_design_requires_alternatives_chosen_flow_and_state_lifecycle():
@@ -294,8 +296,10 @@ def test_design_rejects_unsafe_probe_and_traversing_files():
                                "expect": {"rc": 0, "stdout": "empty"},
                                "covers": ["R1.1"]}
     issues = sc.validate_design_spec(doc, variant="lite", requirement_ids={"R1.1"})
-    assert {"tasks[0].file", "tasks[0].creates_test_files[0]", "exit_criteria[0].argv"} \
-        <= paths(issues)
+    # a task's own ``file`` is no check since DS-3 was removed (K5 part F1); a test
+    # file it plans to create still is (DS-2a)
+    assert {"tasks[0].creates_test_files[0]", "exit_criteria[0].argv"} <= paths(issues)
+    assert "tasks[0].file" not in paths(issues)
 
 
 def test_full_design_requires_security_boundaries():
@@ -315,7 +319,9 @@ def test_contract_checks_requirement_task_exit_and_failure_flow():
     design["design"]["flow"] = "request -> response"
     issues = sc.validate_contract(req, design, requirement_variant="full",
                                   design_variant="full", profile="full")
-    assert {"DS-1", "DS-6"} <= ids(issues)
+    assert "DS-1" in ids(issues)
+    # a flow without a failure step is no DS-6 issue since its word list went (D4-18)
+    assert "DS-6" not in ids(issues)
 
 
 def test_negative_or_universal_acceptance_requires_test_or_probe_exit():
@@ -362,9 +368,12 @@ def test_ds1_does_not_require_bugfix_c_e_u_ids_as_primary_requirements():
                    for message in ds1)
 
 
-def test_ds6_does_not_treat_incidental_no_as_a_failure_branch():
+def test_ds6_reads_no_failure_words_in_the_flow():
+    """DS-6's failure-word list on design.flow is gone (K5 part F2, D4-18): a flow in
+    any wording, with or without a failure step, raises no DS-6 issue."""
     req, design = full_requirements(), full_design()
-    design["design"]["flow"] = "request -> response with no delay"
-    issues = sc.validate_contract(req, design, requirement_variant="full",
-                                  design_variant="full", profile="full")
-    assert any(issue.check_id == "DS-6" for issue in issues)
+    for flow in ("request -> response with no delay", "请求 -> 响应"):
+        design["design"]["flow"] = flow
+        issues = sc.validate_contract(req, design, requirement_variant="full",
+                                      design_variant="full", profile="full")
+        assert not any(issue.check_id == "DS-6" for issue in issues), (flow, issues)

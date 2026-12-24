@@ -11,7 +11,7 @@ Drawings for the reader (optional): when the design has two or more parts that c
 Shapes the checks refuse (both measured runs had their first PLAN refused for one of these):
 - DS-6 (full): `design.states` is a non-empty list, each `{"name", "created_by", "removed_by"}` with text in all three (a change that keeps no new state names the state it touches, e.g. `{"name": "the event log", "created_by": "the run's create", "removed_by": "never: append-only"}`).
 - DS-6 (full): `alternatives` non-empty, `chosen` names one of them, and `properties`, `failure_modes` and `security_boundaries` are present (an empty list is fine).
-- DS-9a: every acceptance with `"negative": true` or `"universal": true` is in the `covers` of an exit with `"kind": "test"`; a test `ref` names a test file of the repo or one a task lists in `creates_test_files`.
+- DS-9a: every acceptance with `"negative": true` or `"universal": true` is in the `covers` of an exit with `"kind": "test"`; a test `ref` names a test file of the repo or one a task lists in `creates_test_files`. In a run with several repos, name a test file by its repo path or as `<repo>/<path>` (the repo's name in this run; the name alone is the whole repo and no test reference); TEST resolves both forms the same way.
 - DS-4a (bugfix): every `bugfix.unchanged` id is covered by a test exit. Plan the fail-to-pass test too: an exit whose test fails on the run's base and passes on the fix (BUILD reports it with `base_result`).
 - DS-1: every acceptance id is in some task's `requirements` and some exit's `covers`.
 

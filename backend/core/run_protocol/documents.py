@@ -453,10 +453,12 @@ class DocumentStore:
 
     def write_design(self, value: Mapping[str, Any], *, variant: str, profile: str,
                      requirements: Mapping[str, Any], requirement_variant: str,
-                     existing_files: set[str], blocking: set[str] | None = None) -> list[str]:
+                     existing_files: set[str], blocking: set[str] | None = None,
+                     repos: set[str] | frozenset[str] = frozenset()) -> list[str]:
         _refuse(schemas.validate_contract(
             requirements, value, requirement_variant=requirement_variant,
-            design_variant=variant, profile=profile, existing_files=existing_files), blocking)
+            design_variant=variant, profile=profile, existing_files=existing_files,
+            repos=repos), blocking)
         source = self.run_dir / "artifacts" / "design_spec.json"
         rendered = self.run_dir / "DESIGN_SPEC.md"
         text = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
