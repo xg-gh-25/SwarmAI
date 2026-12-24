@@ -29,6 +29,7 @@ import { reloadPlan, usePlanView, useSharedRuns } from '../../../components/swar
 import { PlanGraph, graphOrder } from '../../../components/swarm-out/PlanGraph';
 import { structureKey } from '../../../components/swarm-out/planLayout';
 import { planDuration, planVerdict } from '../../../components/swarm-out/PlanView';
+import { droppedWord } from '../../../components/swarm-out/stage';
 import { RunOverlay } from '../../../components/swarm-out/RunOverlay';
 import { TONE_VAR } from '../../../components/swarm-out/tone';
 import { getOverlayCtxBridge } from '../../../components/layout/overlayRegistry';
@@ -160,7 +161,7 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
         : v.kind === 'ready' ? t('swarmOut.plan.ready', { wps: v.wps.join(sep) })
           : v.kind === 'next' ? t('swarmOut.plan.next', { wp: v.wp, wps: v.wps.join(sep) })
             : v.kind === 'closed' ? t('swarmOut.plan.closedNext', { wp: v.wp, wps: v.wps.join(sep) })
-              : t('swarmOut.plan.allSent');
+              : v.dropped.length ? t('swarmOut.plan.allSentDropped', { wps: v.dropped.join(sep) }) : t('swarmOut.plan.allSent');
   const detail = shown && plan ? plan.packages.find((p) => p.wp === shown && !p.sent) : undefined;
   const missed = detail ? block.notSent.find((n) => n.wp === detail.wp) : undefined;
   const canCanvas = !readOnly && !!sessionId && !!plan && plan.owner === sessionId;
@@ -196,7 +197,8 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
           <div className={`mt-3 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
             data-testid="plan-card-detail" data-wp={detail.wp}>
             {missed?.detail && <div className="text-[var(--color-text-secondary)]">{missed.detail}</div>}
-            <div className={dim}>{missed?.maybeSent ? k('unsureDetail', 'Not sure it went out: look in Swarm Out before dispatching it again') : t('swarmOut.plan.notSent')}</div>
+            <div className={dim}>{missed?.maybeSent ? k('unsureDetail', 'Not sure it went out: look in Swarm Out before dispatching it again')
+              : detail.dropped ? droppedWord(t, detail, sep) : t('swarmOut.plan.notSent')}</div>
             <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.task')}</b>  {detail.task}</div>
             <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.acceptance')}</b>  {detail.acceptance}</div>
           </div>

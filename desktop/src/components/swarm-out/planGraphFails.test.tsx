@@ -36,7 +36,7 @@ describe('a plan drawing that fails', () => {
     logged.mockClear();
     window.localStorage.setItem('so-group-folded', JSON.stringify(['plan:pl_0123abcd']));
     render(<RunGroupView runs={[]} now={Date.now()} renderCard={() => null} onOpenRun={() => undefined}
-      group={{ key: 'plan:pl_0123abcd', kind: 'plan', id: 'pl_0123abcd', plan, items: [], you: false, done: 0, total: 1, changedAt: 0 }} />);
+      group={{ key: 'plan:pl_0123abcd', kind: 'plan', id: 'pl_0123abcd', plan, items: [], you: false, done: 0, total: 1, dropped: 0, changedAt: 0 }} />);
     expect(screen.getByTestId('so-group-layers')).toBeTruthy();       // folded: the drawing is asked for
     await waitFor(() => expect(logged).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));

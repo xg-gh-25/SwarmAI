@@ -9,7 +9,7 @@
  * every word goes through the ``t`` it is given. Labels: swarmOut.review.* in the locales.
  */
 import type { TFunction } from 'i18next';
-import type { SwarmOutClosedWhy, SwarmOutEndReason, SwarmOutRun, SwarmOutStage, SwarmOutWhyNot } from '../../services/swarmOut';
+import type { DispatchPlanPackage, SwarmOutClosedWhy, SwarmOutEndReason, SwarmOutRun, SwarmOutStage, SwarmOutWhyNot } from '../../services/swarmOut';
 import type { Tone } from './tone';
 
 type T = TFunction | ((key: string, o?: Record<string, unknown>) => unknown);
@@ -42,6 +42,39 @@ export function stageWord(t: T, stage: SwarmOutStage, why?: string | null): stri
       ? word(t, `swarmOut.review.closed.${why}`, why) : word(t, 'swarmOut.review.stage.closed', stage);
   }
   return word(t, `swarmOut.review.stage.${stage}`, stage);
+}
+
+/** The glyph of a plan package that ended on purpose (``dropped``): neither closed (–,
+ *  red, for its agent to decide) nor not sent (✕), so a compact node says it without colour. */
+export const DROPPED_GLYPH = '⊘';
+
+/** A plan package that ended on purpose (backend core/dispatch_plan.derive ``dropped``)
+ *  in the person's words, its ``dropped_why`` said: a discarded one "Discarded: <its
+ *  discard's reason>" ("Discarded" alone when none was given), one not sent behind
+ *  discarded packages "upstream W2 dropped". Neutral wherever it is drawn: nothing is
+ *  left for anyone to decide. */
+export function droppedWord(t: T, p: Pick<DispatchPlanPackage, 'sent' | 'dropped_why' | 'closed_upstream'>, sep = ', '): string {
+  if (p.sent) {
+    const base = stageWord(t, 'closed', 'discarded');
+    const why = p.dropped_why?.trim();
+    return why && why !== 'discarded' ? `${base}: ${why}` : base;
+  }
+  // not sent: said from its upstreams here (the backend's "upstream W2 dropped" is English)
+  const ups = p.closed_upstream ?? [];
+  if (!ups.length) return word(t, 'swarmOut.plan.dropped', 'Will not go out');
+  return word(t, 'swarmOut.plan.droppedUpstream', `upstream ${ups.join(sep)} discarded`, { wps: ups.join(sep) });
+}
+
+/** Whether a plan package is drawn as dropped: the plan says so and its run's *row*
+ *  (read more often) does not disagree. Given a row, the row decides: it must be the
+ *  dispatch the plan judged (not a later attempt) and closed; a row for a package the
+ *  plan calls not sent means the plan's view is behind it. The one predicate every plan
+ *  surface reads. */
+export function isDroppedPkg(p: Pick<DispatchPlanPackage, 'sent' | 'dropped' | 'dispatch_id'> | null | undefined,
+  row?: SwarmOutRun | null): boolean {
+  if (!p?.dropped) return false;
+  if (!row) return true;
+  return p.sent && p.dispatch_id === row.dispatch_id && stageOf(row) === 'closed';
 }
 
 /** Each stage's tone (./tone): what the dot and the status word take. */

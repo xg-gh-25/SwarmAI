@@ -31,6 +31,7 @@
 import type { DispatchPlanAttempt, DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { waitingSince } from './runReview';
 import { outcomeOf } from './historyStats';
+import { isDroppedPkg } from './stage';
 
 /** The group a run belongs to (``plan:<id>`` / ``run:<id>``), or null for a loose run. */
 export function groupKey(r: Pick<SwarmOutRun, 'plan' | 'parent_run'>): string | null {
@@ -71,9 +72,10 @@ export interface RunGroup {
   items: GroupItem[];
   /** one of its runs waits on the person */
   you: boolean;
-  /** packages done, of all its packages */
+  /** packages done, of its packages not dropped (a dropped one has ended: counted apart) */
   done: number;
   total: number;
+  dropped: number;
   /** when it last changed (ms) */
   changedAt: number;
 }
@@ -167,8 +169,9 @@ function buildGroup(key: string, rows: SwarmOutRun[], plan: DispatchPlanView | n
   // the run that waits on the person first; the rest keep the dependency order
   const sorted = [...items.filter((x) => x.kind === 'run' && x.you), ...items.filter((x) => !(x.kind === 'run' && x.you))];
   const done = items.filter((x) => x.kind === 'line' && x.mark === 'ok').length;
+  const dropped = items.filter(isDroppedItem).length;
   const changed = Math.max(0, ms(plan?.updated_at), ...rows.map((r) => Math.max(ms(r.sent_at), ms(waitingSince(r, asks)))));
-  return { key, kind, id, plan, items: sorted, you: sorted.some((x) => x.kind === 'run' && x.you), done, total: items.length, changedAt: changed };
+  return { key, kind, id, plan, items: sorted, you: sorted.some((x) => x.kind === 'run' && x.you), done, total: items.length - dropped, dropped, changedAt: changed };
 }
 
 /** What the board draws (see the header). *live*, *recent* and *you*: the board's own
@@ -266,20 +269,29 @@ function donePlan(key: string, rows: SwarmOutRun[], doc: DispatchPlanView, liveI
   return { kind: 'plan', key, plan: doc, lines, endAt };
 }
 
+/** A rail entry that has ended on purpose (stage.isDroppedPkg): a closed line, or a
+ *  package not sent. */
+export function isDroppedItem(x: GroupItem): boolean {
+  if (x.kind === 'ghost') return isDroppedPkg(x.pkg);
+  return x.kind === 'line' && x.mark === 'off' && isDroppedPkg(x.pkg, x.run);
+}
+
 /** The pieces of a group's one line: only what its rail does not show (a package closed,
  *  packages ready but not sent, a package whose upstream closed, what the packages not
- *  sent wait for); empty when there is nothing to add. Each is ``{key, values}`` for
+ *  sent wait for); empty when there is nothing to add. A dropped package (discarded on
+ *  purpose, or not sent behind discarded ones) has ended and is never one of them: its
+ *  own line or placeholder says why. Each is ``{key, values}`` for
  *  i18n (``swarmOut.group.line.<key>``); *sep* joins package ids. */
 export function groupLine(g: RunGroup, sep = ', '): { key: 'closed' | 'ready' | 'upstreamClosed' | 'waits' | 'waitsMany'; values: Record<string, string | number> }[] {
   const out: ReturnType<typeof groupLine> = [];
   const ghosts = g.items.filter((x): x is Extract<GroupItem, { kind: 'ghost' }> => x.kind === 'ghost');
   const saidClosed = new Set(ghosts.flatMap((x) => x.pkg.closed_upstream ?? []));
   for (const x of g.items) {
-    if (x.kind === 'line' && x.mark === 'off' && !saidClosed.has(x.wp)) out.push({ key: 'closed', values: { wp: x.wp } });
+    if (x.kind === 'line' && x.mark === 'off' && !isDroppedItem(x) && !saidClosed.has(x.wp)) out.push({ key: 'closed', values: { wp: x.wp } });
   }
   const ready = ghosts.filter((x) => x.pkg.state === 'ready').map((x) => x.wp);
   if (ready.length) out.push({ key: 'ready', values: { wps: ready.join(sep) } });
-  for (const x of ghosts.filter((y) => y.pkg.state === 'upstream_closed')) {
+  for (const x of ghosts.filter((y) => y.pkg.state === 'upstream_closed' && !isDroppedItem(y))) {
     out.push({ key: 'upstreamClosed', values: { wp: x.wp, wps: (x.pkg.closed_upstream ?? []).join(sep) } });
   }
   const byUps = new Map<string, string[]>();

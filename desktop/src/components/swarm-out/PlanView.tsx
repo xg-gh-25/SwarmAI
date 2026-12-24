@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import { swarmOutService, type DispatchPlanPackage, type DispatchPlanView, type SwarmOutRun } from '../../services/swarmOut';
 import { waitsOnPerson } from './runReview';
 import { PLANS_POLL_MS } from './runsPoll';
+import { droppedWord } from './stage';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { TONE_VAR } from './tone';
 
@@ -87,7 +88,8 @@ export type PlanVerdict =
   | { kind: 'ready'; wps: string[] }
   | { kind: 'next'; wp: string; wps: string[] }
   | { kind: 'closed'; wp: string; wps: string[] }
-  | { kind: 'sent' };
+  /** every package still to end is out; *dropped*: those that never will go out */
+  | { kind: 'sent'; dropped: string[] };
 
 /** The one line that stands out (see the header). */
 export function planVerdict(plan: DispatchPlanView, rows: Map<string, SwarmOutRun>): PlanVerdict {
@@ -97,9 +99,10 @@ export function planVerdict(plan: DispatchPlanView, rows: Map<string, SwarmOutRu
   if (plan.ready.length) return { kind: 'ready', wps: plan.ready };
   const waiting = plan.packages.find((p) => p.state === 'waiting');
   if (waiting) return { kind: 'next', wp: waiting.wp, wps: waiting.waits_for ?? [] };
-  const shut = plan.packages.find((p) => p.state === 'upstream_closed');
+  // a package dropped behind discarded ones has ended: not a closed upstream to decide on
+  const shut = plan.packages.find((p) => p.state === 'upstream_closed' && !p.dropped);
   if (shut) return { kind: 'closed', wp: shut.wp, wps: shut.closed_upstream ?? [] };
-  return { kind: 'sent' };
+  return { kind: 'sent', dropped: plan.packages.filter((p) => !p.sent && p.dropped).map((p) => p.wp) };
 }
 
 export function PlanView({ plan, runs, onOpenRun, title }: {
@@ -121,7 +124,7 @@ export function PlanView({ plan, runs, onOpenRun, title }: {
       : v.kind === 'ready' ? t('swarmOut.plan.ready', { wps: v.wps.join(', ') })
         : v.kind === 'next' ? t('swarmOut.plan.next', { wp: v.wp, wps: v.wps.join(', ') })
           : v.kind === 'closed' ? t('swarmOut.plan.closedNext', { wp: v.wp, wps: v.wps.join(', ') })
-            : t('swarmOut.plan.allSent');
+            : v.dropped.length ? t('swarmOut.plan.allSentDropped', { wps: v.dropped.join(', ') }) : t('swarmOut.plan.allSent');
   const detail = shown ? by.get(shown) : undefined;
   return (
     <div className="pb-3.5 mb-4 border-b border-[var(--color-border)] last:border-b-0 last:mb-0" data-testid="so-plan" data-plan={plan.plan}>
@@ -145,7 +148,7 @@ export function PlanView({ plan, runs, onOpenRun, title }: {
       {detail && !detail.sent && (
         <div className={`mt-2 ml-5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
           data-testid="so-plan-detail">
-          <div className={dim}>{t('swarmOut.plan.notSent')}</div>
+          <div className={dim}>{detail.dropped ? droppedWord(t, detail, t('sessionRuns.wakeSep')) : t('swarmOut.plan.notSent')}</div>
           <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.task')}</b>  {detail.task}</div>
           <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.acceptance')}</b>  {detail.acceptance}</div>
         </div>

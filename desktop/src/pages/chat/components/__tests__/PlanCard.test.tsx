@@ -289,3 +289,26 @@ describe('PlanGraph', () => {
     expect(ids()).toHaveLength(8);
   });
 });
+
+describe('PlanCard: a dropped package', () => {
+  it('says it will not go out, in the verdict and its detail, and outranks an old "did not go out"', async () => {
+    const dropped = plan({ packages: [
+      pkg('W1', { state: 'closed', stage: 'closed', dispatch_id: did(1), dropped: true, dropped_why: 'not needed' }),
+      pkg('W3', { after: ['W1'], layer: 1, sent: false, state: 'upstream_closed', closed_upstream: ['W1'], dispatches: 0, seconds: null,
+        dropped: true, dropped_why: 'upstream W1 dropped', task: 'the follow-up', acceptance: 'n/a' }),
+      pkg('W4', { stage: 'running', dispatch_id: did(4) }),
+    ], layers: [['W1', 'W4'], ['W3']] });
+    svc.plans.mockResolvedValue([dropped]);
+    svc.runs.mockResolvedValue({ runs: [row(did(1), { state: 'stopped', stage: 'closed', why: 'discarded' }), row(did(4))],
+      asks: [], answered: [] } as never);
+    render(<PlanCard block={block({ notSent: [{ wp: 'W3', detail: '', maybeSent: false }] })} sessionId={SID} />);
+    await screen.findByTestId('so-plan-graph');
+    await waitFor(() => expect(screen.getByTestId('plan-card-verdict').textContent).toBe('Every package left is out · W3 will not go out'));
+    expect(within(node('W3')).getByTestId('so-pg-word').textContent).toBe('upstream W1 discarded');
+    expect(within(node('W3')).getByTestId('so-pg-word').dataset.tone).toBe('muted');
+    fireEvent.click(node('W3'));
+    const d = screen.getByTestId('plan-card-detail');
+    expect(d.textContent).toContain('upstream W1 discarded');
+    expect(d.textContent).not.toContain(i18n.t('swarmOut.plan.notSent'));
+  });
+});

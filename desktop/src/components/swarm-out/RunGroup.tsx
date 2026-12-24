@@ -6,14 +6,16 @@
  * the person is said by the run's own card (its amber bar and decide strip), never by
  * the frame, so nothing here is amber.
  *  - Head: an h3 (the plan's name; a Swarm Run's with a light "Swarm Run" before it), one
- *    progress figure (done / all) with the longest chain's time, and in the Swarm Out
+ *    progress figure (done / all not dropped, the dropped counted apart) with the longest chain's time, and in the Swarm Out
  *    panel the session it came from, light, on the right.
  *  - One line under it, only what the rail does not show (runGroups.groupLine); none
  *    when there is nothing to add.
  *  - The rail (a list in dependency order, the run waiting on the person first): a live
  *    package is today's RunningCard (the caller draws it: ``renderCard``), a done or
  *    closed one a line that opens its big card, one not sent a dashed placeholder that
- *    shows its task and acceptance in place. Each names what it waits for (← W1); "sent
+ *    shows its task and acceptance in place. A dropped package (discarded on purpose, or
+ *    not sent behind discarded ones) has ended: its line or placeholder is grey with its
+ *    reason, never red. Each names what it waits for (← W1); "sent
  *    before its upstream" and "upstream closed later" are one small mark, said on hover.
  *  - Many packages: more than two done ones fold into one line, more than two not sent
  *    into one line, more than three running cards show three (the one waiting on the
@@ -30,7 +32,8 @@ import { swarmOutService, type DispatchPlanView, type SwarmOutRun } from '../../
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { planDuration } from './PlanView';
 import { ago, clock, stageLabel, stageOf } from './runReview';
-import { groupLine, type GroupItem, type RunGroup } from './runGroups';
+import { DROPPED_GLYPH, droppedWord } from './stage';
+import { groupLine, isDroppedItem, type GroupItem, type RunGroup } from './runGroups';
 import { TONE_VAR } from './tone';
 import { minutesText } from './where';
 
@@ -100,23 +103,26 @@ export function AfterAndMark({ after, early, closedLater }: { after?: string[]; 
 export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' }>; now: number; onOpen: (r: SwarmOutRun) => void }) {
   const { t } = useTranslation();
   const r = x.run;
+  // ended on purpose: neutral, its reason said (the plan's word; a closed one is red)
+  const dropped = isDroppedItem(x);
   const right = x.mark === 'ok'
     ? [(() => {
         const sec = x.pkg?.seconds ?? (r?.result?.ended_at ? (Date.parse(r.result.ended_at) - Date.parse(r.sent_at)) / 1000 : null);
         return sec != null ? t('swarmOut.group.used', { min: minutesText(Math.max(0, Math.round(sec / 60))) }) : null;
       })(), ago(x.pkg?.done_at ?? r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
     : x.mark === 'off'
-      ? [x.pkg?.dropped_why ? `${stageLabel('closed', 'discarded')}: ${x.pkg.dropped_why}`
+      ? [dropped ? droppedWord(t, x.pkg!, t('sessionRuns.wakeSep'))
           : r ? stageLabel(stageOf(r), r.why) : t('swarmOut.plan.state.closed'),
         ago(r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
       : t('swarmOut.group.sentNoRow');
-  const mark = x.mark === 'ok' ? { c: TONE_VAR.ok, s: '✓' } : x.mark === 'off' ? { c: TONE_VAR.error, s: '–' } : { c: TONE_VAR.busy, s: '●' };
+  const mark = x.mark === 'ok' ? { c: TONE_VAR.ok, s: '✓' } : dropped ? { c: TONE_VAR.unknown, s: DROPPED_GLYPH }
+    : x.mark === 'off' ? { c: TONE_VAR.error, s: '–' } : { c: TONE_VAR.busy, s: '●' };
   const open = r ? () => onOpen(r) : undefined;
   return (
     <div role={open ? 'button' : undefined} tabIndex={open ? 0 : undefined} aria-haspopup={open ? 'dialog' : undefined}
       onClick={open} onKeyDown={open ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } : undefined}
       className={`flex items-center gap-2 px-2 py-1.5 -mx-2 rounded-lg text-[12.5px] min-w-0 ${muted} ${open ? 'cursor-pointer hover:bg-[var(--color-hover)]' : ''}`}
-      data-testid="so-group-line" data-wp={x.wp} data-mark={x.mark}>
+      data-testid="so-group-line" data-wp={x.wp} data-mark={x.mark} data-dropped={dropped || undefined}>
       <span aria-hidden className="w-2.5 font-bold flex-none" style={{ color: mark.c }}>{mark.s}</span>
       <WpChip wp={x.wp} />
       <span className="truncate text-[var(--color-text-secondary)]" title={x.title}>{x.title}</span>
@@ -160,8 +166,10 @@ function Ghost({ x }: { x: Extract<GroupItem, { kind: 'ghost' }> }) {
   const [open, setOpen] = useState(false);
   const sep = t('sessionRuns.wakeSep');
   const p = x.pkg;
-  const bad = p.state === 'upstream_closed';
-  const right = p.state === 'ready' ? t('swarmOut.group.ghostReady')
+  // dropped: never to go out, its upstream discarded on purpose; neutral, nothing to decide
+  const bad = p.state === 'upstream_closed' && !p.dropped;
+  const right = p.dropped ? droppedWord(t, p, sep)
+    : p.state === 'ready' ? t('swarmOut.group.ghostReady')
     : bad ? t('swarmOut.group.ghostClosed', { wps: (p.closed_upstream ?? []).join(sep) })
       : t('swarmOut.group.ghostWaits', { wps: (p.waits_for ?? []).join(sep) });
   return (
@@ -169,7 +177,7 @@ function Ghost({ x }: { x: Extract<GroupItem, { kind: 'ghost' }> }) {
       <div role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((o) => !o); } }}
         className={`flex items-center gap-2 px-3 py-2 rounded-[10px] border border-dashed border-[var(--color-border)] text-[12.5px] cursor-pointer min-w-0 ${dim} hover:text-[var(--color-text-muted)]`}
-        data-testid="so-group-ghost" data-wp={x.wp} data-state={p.state}>
+        data-testid="so-group-ghost" data-wp={x.wp} data-state={p.state} data-dropped={p.dropped || undefined}>
         <WpChip wp={x.wp} />
         <span className={`truncate ${muted}`} title={x.title}>{x.title}</span>
         <AfterAndMark after={p.after} />
@@ -178,7 +186,7 @@ function Ghost({ x }: { x: Extract<GroupItem, { kind: 'ghost' }> }) {
       {open && (
         <div className={`mt-1.5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
           data-testid="so-group-ghost-detail">
-          <div className={dim}>{t('swarmOut.plan.notSent')}</div>
+          <div className={dim}>{p.dropped ? droppedWord(t, p, sep) : t('swarmOut.plan.notSent')}</div>
           <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.task')}</b>  {p.task}</div>
           <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.acceptance')}</b>  {p.acceptance}</div>
         </div>
@@ -241,7 +249,8 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
   const said = folded ? [t('swarmOut.group.runningCount', { count: running }), ...line].filter((_s, i) => i > 0 || running > 0) : line;
   const chain = group.plan ? planDuration(group.plan.longest.seconds) : null;
   const ghosts = group.items.filter((x) => x.kind === 'ghost');
-  const waitingOnly = ghosts.every((x) => x.kind === 'ghost' && (x.pkg.state === 'waiting' || x.pkg.state === 'upstream_closed'));
+  const waitingOnly = ghosts.every((x) => x.kind === 'ghost' && !x.pkg.dropped && (x.pkg.state === 'waiting' || x.pkg.state === 'upstream_closed'));
+  const droppedOnly = ghosts.length > 0 && ghosts.every(isDroppedItem);
   const rangeOf = (wps: string[]) => (wps.length > 3 ? `${wps[0]}–${wps[wps.length - 1]}` : wps.join(sep));
   return (
     <section data-testid="so-group" data-group={group.key} data-you={group.you || undefined} data-folded={folded || undefined}
@@ -253,6 +262,7 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
         </h3>
         <span className={`text-[12px] whitespace-nowrap tabular-nums ${muted}`} data-testid="so-group-progress">
           <b className="font-semibold text-[var(--color-text-secondary)]">{t('swarmOut.group.progress', { done: group.done, total: group.total })}</b>
+          {group.dropped > 0 && <span data-testid="so-group-dropped"> · {t('swarmOut.group.droppedCount', { count: group.dropped })}</span>}
           {chain && <> · {chain}</>}
         </span>
         {!group.you && (
@@ -286,7 +296,7 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
                   text={t('swarmOut.group.doneFolded', { count: e.n, wps: e.wps.slice(0, 3).join(sep) + (e.wps.length > 3 ? '…' : '') })} />
               ) : e.kind === 'ghost' ? (
                 <More testId="so-group-more-ghost" onClick={() => setOpen((o) => ({ ...o, ghost: true }))}
-                  text={t(waitingOnly ? 'swarmOut.group.unsentFolded' : 'swarmOut.group.unsentFoldedMixed', { count: e.n, wps: rangeOf(e.wps) })} />
+                  text={t(droppedOnly ? 'swarmOut.group.droppedFolded' : waitingOnly ? 'swarmOut.group.unsentFolded' : 'swarmOut.group.unsentFoldedMixed', { count: e.n, wps: rangeOf(e.wps) })} />
               ) : (
                 <More testId="so-group-more-run" onClick={() => setOpen((o) => ({ ...o, run: true }))}
                   text={t('swarmOut.group.moreRunning', { count: e.n })} />

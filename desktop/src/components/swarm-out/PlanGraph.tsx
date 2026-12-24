@@ -24,7 +24,7 @@ import type { TFunction } from 'i18next';
 import type { DispatchPlanPackage, DispatchPlanView, SwarmOutRun, SwarmOutStage } from '../../services/swarmOut';
 import { packageWaitsOnPerson, planDuration } from './PlanView';
 import { foldedLayers, planLayout, structureKey } from './planLayout';
-import { stageOf, stageWord } from './stage';
+import { DROPPED_GLYPH, droppedWord, isDroppedPkg, stageOf, stageWord } from './stage';
 import { TONE_VAR, type Tone } from './tone';
 
 /** the width drawn before the graph's own is measured (and where nothing measures) */
@@ -44,7 +44,7 @@ export interface NodeLook {
   /** waits on the person: the amber ring */
   you: boolean;
   /** a compact node's state when its dot alone would say it by colour (WCAG 1.4.1):
-   *  done ✓, closed –, stopped ■, not sent or upstream closed ✕, not sure ? */
+   *  done ✓, closed –, stopped ■, not sent or upstream closed ✕, dropped ⊘, not sure ? */
   glyph: string | null;
   /** the package's stage as drawn (sent ones) */
   stage: SwarmOutStage | null;
@@ -61,7 +61,9 @@ function w(t: TFunction, key: string, fallback: string, vars: Record<string, unk
 /** How a package is drawn (design §4.5, one table for every stage). Only a wait on the
  *  person is amber, besides "not sure it went out"; a package the agent handles
  *  (``needs_answer`` / ``awaiting`` it answers for) runs blue, a closed one is red since
- *  it holds up its downstream, a done one has only a green dot. */
+ *  it holds up its downstream, a done one has only a green dot. A dropped one (discarded
+ *  on purpose, or not sent behind discarded ones) has ended: grey, its reason as the
+ *  word, ⊘ when compact. */
 export function nodeLook(t: TFunction, p: DispatchPlanPackage, rows: Map<string, SwarmOutRun>, notSent?: NotSentMark): NodeLook {
   const sep = w(t, 'sessionRuns.wakeSep', ', ');
   if (p.sent) {
@@ -74,6 +76,9 @@ export function nodeLook(t: TFunction, p: DispatchPlanPackage, rows: Map<string,
       return { ...base, dot: 'attention', word: stageWord(t, stage, why), tone: 'attention', you: true };
     }
     if (stage === 'accepted') return { ...base, dot: 'ok', word: w(t, 'chat.swarmOut.plan.node.done', 'Done'), tone: null, you: false, glyph: '✓' };
+    // discarded on purpose: ended, nothing to decide (the row, read more often, still wins:
+    // a row that is not closed means the plan's view is behind it)
+    if (stage === 'closed' && isDroppedPkg(p, row)) return { ...base, dot: 'unknown', word: droppedWord(t, p, sep), tone: null, you: false, glyph: DROPPED_GLYPH };
     if (stage === 'closed') return { ...base, dot: 'error', word: stageWord(t, stage, why), tone: 'error', you: false, glyph: '–' };
     if (stage === 'stopped') return { ...base, dot: 'error', word: stageWord(t, stage, why), tone: 'error', you: false, glyph: '■' };
     if (stage === 'needs_answer') {
@@ -84,6 +89,10 @@ export function nodeLook(t: TFunction, p: DispatchPlanPackage, rows: Map<string,
     return { ...base, dot: 'busy', word: stageWord(t, 'running', why) + again, tone: null, you: false };
   }
   const base = { ghost: true, you: false, glyph: null, stage: null };
+  // never to go out: every upstream that closed was discarded on purpose. It wins over
+  // this call's "did not go out" (an old send attempt, nothing left to retry), never over
+  // "not sure it went out" (it may be running on a Hive)
+  if (p.dropped && !notSent?.maybeSent) return { ...base, dot: 'hollow', word: droppedWord(t, p, sep), tone: null, glyph: DROPPED_GLYPH };
   if (notSent) {
     return notSent.maybeSent
       ? { ...base, dot: 'hollow-attention', word: w(t, 'chat.swarmOut.plan.node.unsure', 'Not sure it went out'), tone: 'attention', glyph: '?' }

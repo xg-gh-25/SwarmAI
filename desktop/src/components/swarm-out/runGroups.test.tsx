@@ -24,7 +24,9 @@ import type { DispatchPlanPackage, DispatchPlanView, SwarmOutAction, SwarmOutRun
 import { swarmOutService } from '../../services/swarmOut';
 import i18n from '../../i18n';
 import { RunBoard } from './RunBoard';
-import { boardPieces, groupKey } from './runGroups';
+import { boardPieces, groupKey, groupLine } from './runGroups';
+import { nodeLook } from './PlanGraph';
+import { planVerdict } from './PlanView';
 import { boardParts } from './runReview';
 import { _resetSharedPolls } from './runsPoll';
 
@@ -337,5 +339,99 @@ describe('a dropped package', () => {
     const line = await within(g).findByTestId('so-group-line');
     expect(line.dataset.wp).toBe('W1');
     await waitFor(() => expect(line.textContent).toContain(`${i18n.t('swarmOut.review.closed.discarded')}: the person said stop`));
+  });
+
+  // a plan done by drops but open for another package: W1 discarded, W2 behind it never
+  // went out, W3 still runs. Nothing about W1 or W2 is for anyone to decide.
+  const W1 = pkg('W1', { state: 'closed', stage: 'closed', dispatch_id: 'x1', dropped: true, dropped_why: 'the person said stop' });
+  const W2 = pkg('W2', { after: ['W1'], layer: 1, sent: false, state: 'upstream_closed', closed_upstream: ['W1'], dispatches: 0,
+    seconds: null, dropped: true, dropped_why: 'upstream W1 dropped' });
+  const W3 = pkg('W3', { dispatch_id: 'x3' });
+  const dropRows = () => [run('x1', 'closed', { plan: 'pl_00000001', wp: 'W1', title: 'W1 · parser', why: 'discarded' }),
+    run('x3', 'running', { plan: 'pl_00000001', wp: 'W3', title: 'W3 · docs' })];
+
+  it('an upstream-dropped package that never went out is drawn ended, grey, with its reason, and asks nothing', async () => {
+    plansFn.mockResolvedValue([plan('pl_00000001', [W1, W2, W3])]);
+    board(dropRows());
+    const g = (await screen.findAllByTestId('so-group'))[0];
+    const ghost = await within(g).findByTestId('so-group-ghost');
+    expect(ghost.dataset.wp).toBe('W2');
+    expect(ghost.dataset.dropped).toBe('true');
+    expect(ghost.textContent).toContain('upstream W1 discarded');
+    expect(ghost.textContent).not.toContain('closed');
+    expect(ghost.innerHTML).not.toContain('--color-status-error');
+    // opened, it does not say it is still to go out
+    fireEvent.click(ghost);
+    const detail = within(g).getByTestId('so-group-ghost-detail');
+    expect(detail.textContent).toContain('upstream W1 discarded');
+    expect(detail.textContent).not.toContain(i18n.t('swarmOut.plan.notSent'));
+    // the progress counts what can still end, the dropped ones apart
+    expect(within(g).getByTestId('so-group-progress').textContent).toMatch(/^0\/1 done · 2 dropped/);
+    const line = within(g).getByTestId('so-group-line');
+    expect(line.dataset.dropped).toBe('true');
+    expect(line.textContent).toContain('⊘');
+    expect(line.innerHTML).not.toContain('--color-status-error');
+    // the group's line has nothing to add: no "W1 closed", no "W2's upstream closed"
+    expect(within(g).queryByTestId('so-group-line-says')).toBeNull();
+  });
+
+  it('groupLine names no dropped package; a closed one not dropped still is', () => {
+    const live = dropRows()[1];
+    const groupOf = (pk: DispatchPlanPackage[]) => boardPieces({ live: [live], recent: [dropRows()[0]], you: new Set(),
+      all: dropRows(), plans: [plan('pl_00000001', pk)] }).running[0];
+    const dropped = groupOf([W1, W2, W3]);
+    expect(dropped.kind).toBe('group');
+    expect(dropped.kind === 'group' && groupLine(dropped.group)).toEqual([]);
+    const shut = { ...W1, dropped: false, dropped_why: null };
+    const open2 = { ...W2, dropped: false, dropped_why: null };
+    const closed = groupOf([shut, open2, W3]);
+    expect(closed.kind === 'group' && groupLine(closed.group).map((p) => p.key)).toEqual(['upstreamClosed']);
+    const closedSent = groupOf([shut, W3]);
+    expect(closedSent.kind === 'group' && groupLine(closedSent.group).map((p) => p.key)).toEqual(['closed']);
+    // the plan says dropped but the row says stopped (the plan is behind it): not dropped
+    const stoppedRows = [run('x1', 'stopped', { plan: 'pl_00000001', wp: 'W1' }), live];
+    const behind = boardPieces({ live: [live], recent: [stoppedRows[0]], you: new Set(), all: stoppedRows,
+      plans: [plan('pl_00000001', [W1, W3])] }).running[0];
+    expect(behind.kind === 'group' && [groupLine(behind.group).map((p) => p.key), behind.group.dropped]).toEqual([['closed'], 0]);
+    // a later attempt after the discard that closed another way is not the discard
+    const again = [run('x9', 'closed', { plan: 'pl_00000001', wp: 'W1', why: 'expired', sent_at: at(10) }), live];
+    const later = boardPieces({ live: [live], recent: [again[0]], you: new Set(), all: again,
+      plans: [plan('pl_00000001', [W1, W3])] }).running[0];
+    expect(later.kind === 'group' && [groupLine(later.group).map((p) => p.key), later.group.dropped]).toEqual([['closed'], 0]);
+    // the plan calls W2 not sent but its row closed: it went out, the row decides
+    const went = [run('x2', 'closed', { plan: 'pl_00000001', wp: 'W2', why: 'expired' }), live];
+    const ahead = boardPieces({ live: [live], recent: [went[0]], you: new Set(), all: went,
+      plans: [plan('pl_00000001', [W1, W2, W3])] }).running[0];
+    expect(ahead.kind === 'group' && groupLine(ahead.group).map((p) => p.key)).toEqual(['closed']);
+  });
+
+  it('the plan graph draws a dropped package neutral, its reason as the word, never on the person', () => {
+    const t = i18n.t.bind(i18n);
+    const rows = new Map(dropRows().map((r) => [r.dispatch_id, r]));
+    const sent = nodeLook(t, W1, rows);
+    expect(sent).toMatchObject({ dot: 'unknown', tone: null, you: false, glyph: '⊘',
+      word: `${i18n.t('swarmOut.review.closed.discarded')}: the person said stop` });
+    const ghost = nodeLook(t, W2, rows);
+    expect(ghost).toMatchObject({ dot: 'hollow', tone: null, you: false, ghost: true, glyph: '⊘', word: 'upstream W1 discarded' });
+    // an old "did not go out" of this call does not outrank the drop; "not sure" does
+    expect(nodeLook(t, W2, rows, { wp: 'W2', maybeSent: false })).toMatchObject({ tone: null, glyph: '⊘' });
+    expect(nodeLook(t, W2, rows, { wp: 'W2', maybeSent: true })).toMatchObject({ tone: 'attention', glyph: '?' });
+    // a row that is not closed wins over a plan view that is behind it
+    const ahead = new Map([['x1', run('x1', 'running', { plan: 'pl_00000001', wp: 'W1' })]]);
+    expect(nodeLook(t, W1, ahead)).toMatchObject({ dot: 'busy' });
+    // a closed one not dropped stays red, its downstream "upstream closed"
+    expect(nodeLook(t, { ...W1, dropped: false }, rows)).toMatchObject({ dot: 'error', tone: 'error' });
+    expect(nodeLook(t, { ...W2, dropped: false }, rows)).toMatchObject({ tone: 'error', glyph: '✕' });
+    // the plan card's verdict does not call the dropped package a closed upstream
+    expect(planVerdict(plan('pl_00000001', [W1, W2, W3]), rows)).toEqual({ kind: 'sent', dropped: ['W2'] });
+    expect(i18n.t('swarmOut.plan.allSentDropped', { wps: 'W2' })).toBe('Every package left is out · W2 will not go out');
+    expect(planVerdict(plan('pl_00000001', [W1, { ...W2, dropped: false }, W3]), rows).kind).toBe('closed');
+  });
+
+  it('three dropped packages not sent fold into one line that says they were dropped', async () => {
+    const behind = ['W2', 'W4', 'W5'].map((w) => ({ ...W2, wp: w }));
+    plansFn.mockResolvedValue([plan('pl_00000001', [W1, ...behind, W3])]);
+    board(dropRows());
+    expect((await screen.findByTestId('so-group-more-ghost')).textContent).toBe('3 dropped · W2, W4, W5');
   });
 });

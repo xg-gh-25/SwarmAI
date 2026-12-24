@@ -114,6 +114,26 @@ describe('PlanView', () => {
     expect(d.textContent).toContain('it passes');
   });
 
+  it('says a dropped package will not go out, in its verdict and its detail', async () => {
+    const p = plan();
+    p.packages = [
+      { ...p.packages[1], state: 'closed', stage: 'closed', dropped: true, dropped_why: 'not needed' },
+      p.packages[2],
+      { ...p.packages[3], after: ['W2'], waits_for: [], state: 'upstream_closed', closed_upstream: ['W2'], dropped: true, dropped_why: 'upstream W2 dropped' },
+    ];
+    p.layers = [['W2', 'W6'], ['W8']];
+    const rows = [run('so_000000000002', { state: 'stopped', stage: 'closed', why: 'discarded' }), run('so_000000000006')];
+    render(<PlanView plan={p} runs={rows} onOpenRun={() => undefined} />);
+    const verdict = screen.getByTestId('so-plan-verdict');
+    expect(verdict.dataset.kind).toBe('sent');
+    expect(verdict.textContent).toBe('Every package left is out · W8 will not go out');
+    const pkgs = await screen.findAllByTestId('so-plan-pkg');
+    fireEvent.click(pkgs.find((e) => e.dataset.wp === 'W8')!);
+    const d = screen.getByTestId('so-plan-detail');
+    expect(d.textContent).toContain('upstream W2 discarded');
+    expect(d.textContent).not.toContain('Not dispatched yet');
+  });
+
   it('is the Swarm Run card’s plan too, a dispatched child keeping its dependency', async () => {
     svc.swarmRun.mockResolvedValue({ run_id: RUN, project: 'SwarmAI', title: 'Export', profile: 'full', status: 'active',
       stage: 'build', children: 2, planned: 3, children_cost_usd: null } as never);
