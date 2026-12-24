@@ -19,6 +19,10 @@ Key design decisions:
   replaces it; if it cannot be preserved it is left untouched (STEERING #20).
 - **Atomic writes**: config.json and secrets.json are written via a temp file
   + ``os.replace`` so a crash can never leave a truncated file.
+- **New models reach upgraded installs**: a model added to ``model_registry`` is
+  appended to a stored ``available_models`` once (``offer_new_registry_models``),
+  so it shows in the Settings picker after an upgrade; a model the person
+  removed is not added back.
 - **Legacy migration**: On first load, if the new path doesn't exist but the
   legacy ``~/.swarm-ai/config.json`` does, the file is moved automatically.
 - **File permissions**: The config file is created with ``0o600`` (owner
@@ -42,6 +46,7 @@ from config import get_app_data_dir, get_swarmws
 from model_registry import (
     DEFAULT_JUDGE_MODEL,
     FLAGSHIP_MODEL,
+    MODEL_NAMES,
     default_available_models,
     default_bedrock_model_map,
 )
@@ -265,6 +270,8 @@ class AppConfigManager:
             merged = {**DEFAULT_CONFIG, **data}
             self._cache = merged
             logger.info("Loaded config from %s", self._config_path)
+            if offer_new_registry_models(self._cache):
+                self._write_to_disk()
         except FileNotFoundError:
             logger.info(
                 "Config file not found at %s — creating with defaults",
@@ -542,6 +549,41 @@ class AppConfigManager:
         except Exception as mk_exc:  # noqa: BLE001 — surfacing is best-effort; data already preserved
             logger.error("Failed to write recovery marker for %s: %s", isolated, mk_exc)
         return True
+
+
+#: config.json key: every registry model this install has already been offered. Not in
+#: DEFAULT_CONFIG, so PUT /api/settings can neither write nor read it.
+OFFERED_MODELS_KEY = "offered_models"
+
+
+def offer_new_registry_models(cache: dict[str, Any]) -> bool:
+    """Add each model the registry has gained since this config last saw it to the
+    config's ``available_models``, so a model registered in a release shows in the
+    Settings picker after the upgrade, with no "refresh from Bedrock" step.
+
+    A model the registry already offered is never added again, so a model the person
+    removed from the list stays removed. A config written before this key existed has
+    been offered nothing yet: it gains every registered model it does not list.
+    New models go to the END of the list: ``available_models[0]`` and
+    ``default_model`` are never changed here (settings.py resets the default to the
+    first entry when the list changes through a PUT; a load is not a PUT).
+
+    Returns True when the cache changed and should be written.
+    """
+    stored = cache.get(OFFERED_MODELS_KEY)
+    offered = set(stored) if isinstance(stored, list) else set()
+    available = cache.get("available_models")
+    if not isinstance(available, list):
+        return False
+    new = [m for m in MODEL_NAMES if m not in offered and m not in available]
+    record = sorted(offered | set(MODEL_NAMES))
+    if not new and stored == record:
+        return False
+    if new:
+        cache["available_models"] = [*available, *new]
+        logger.info("Offered newly registered models: %s", new)
+    cache[OFFERED_MODELS_KEY] = record
+    return True
 
 
 def _describe_parse_error(exc: Exception) -> str:

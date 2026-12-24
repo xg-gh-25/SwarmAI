@@ -670,3 +670,67 @@ def test_update_refuses_a_hand_edit_that_no_longer_parses(mgr, tmp_config):
         mgr.update({"thinking_mode": "disabled"})
     assert mgr.get("aws_region") == "eu-west-1"              # cache kept, nothing reset
     assert tmp_config.read_text() == '{"aws_region": "x",}'  # the edit is left for the user
+
+
+# ---------------------------------------------------------------------------
+# A model registered in a release reaches an upgraded install's picker
+# ---------------------------------------------------------------------------
+
+
+class TestNewRegistryModelsOffered:
+    """An existing config.json keeps its own ``available_models``; a model the
+    registry gained since it was written must still show in the picker after an
+    upgrade, without the person knowing to click "refresh from Bedrock"."""
+
+    OLD = ["claude-opus-4-8", "claude-sonnet-4-6"]
+
+    def _write(self, path: Path, data: dict) -> None:
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_upgraded_config_gains_registered_models_at_the_end(self, tmp_config):
+        from model_registry import MODEL_NAMES
+        self._write(tmp_config, {"default_model": "claude-opus-4-8", "available_models": self.OLD})
+        m = AppConfigManager(config_path=tmp_config)
+        m.load()
+        avail = m.get("available_models")
+        assert avail[: len(self.OLD)] == self.OLD          # the person's order kept
+        assert set(MODEL_NAMES) <= set(avail)               # every registered model offered
+        assert m.get("default_model") == "claude-opus-4-8"  # the default is never switched
+        on_disk = json.loads(tmp_config.read_text())
+        assert on_disk["available_models"] == avail          # persisted, not only in memory
+
+    def test_a_removed_model_is_not_added_back(self, tmp_config):
+        from model_registry import MODEL_NAMES
+        self._write(tmp_config, {"available_models": self.OLD})
+        AppConfigManager(config_path=tmp_config).load()
+        data = json.loads(tmp_config.read_text())
+        dropped = next(x for x in MODEL_NAMES if x not in self.OLD)
+        data["available_models"] = [x for x in data["available_models"] if x != dropped]
+        self._write(tmp_config, data)
+        m = AppConfigManager(config_path=tmp_config)
+        m.load()
+        assert dropped not in m.get("available_models")
+
+    def test_only_models_new_since_last_load_are_added(self, tmp_config, monkeypatch):
+        import core.app_config_manager as acm
+        monkeypatch.setattr(acm, "MODEL_NAMES", ["a", "b"])
+        self._write(tmp_config, {"available_models": ["a"], acm.OFFERED_MODELS_KEY: ["a", "b"]})
+        m = AppConfigManager(config_path=tmp_config)
+        m.load()
+        assert m.get("available_models") == ["a"]            # b was offered and removed
+        monkeypatch.setattr(acm, "MODEL_NAMES", ["a", "b", "c"])
+        m2 = AppConfigManager(config_path=tmp_config)
+        m2.load()
+        assert m2.get("available_models") == ["a", "c"]      # c is new in this release
+
+    def test_unchanged_config_is_not_rewritten(self, tmp_config):
+        AppConfigManager(config_path=tmp_config).load()      # fresh install writes defaults
+        AppConfigManager(config_path=tmp_config).load()      # records what was offered
+        before = tmp_config.stat().st_mtime_ns
+        AppConfigManager(config_path=tmp_config).load()
+        assert tmp_config.stat().st_mtime_ns == before
+
+    def test_offered_record_is_not_a_writable_setting(self):
+        from routers.settings import WRITABLE_KEYS
+        import core.app_config_manager as acm
+        assert acm.OFFERED_MODELS_KEY not in WRITABLE_KEYS

@@ -57,7 +57,11 @@ import re
 #   human decision. It needs Claude Code CLI >= 2.1.280 (an older bundled CLI
 #   rejects it with a 400 "does not support this model"). Reordering changes
 #   the DEFAULT only: an existing config.json keeps its stored default_model
-#   (AppConfigManager merges stored values over DEFAULT_CONFIG).
+#   (AppConfigManager merges stored values over DEFAULT_CONFIG). A model ADDED
+#   here does reach an existing install's picker: at load, AppConfigManager
+#   appends every registered model that config has not been offered before to
+#   the end of its available_models (offer_new_registry_models); the default
+#   is not touched, and a model the person removed is not added back.
 # - claude-opus-4-8 sits second: the previous flagship and the ROLLBACK target.
 #   To roll back, move it to index 0 (and update the two lockstep literals
 #   listed below) — nothing has to be deleted. A rollback only changes the
