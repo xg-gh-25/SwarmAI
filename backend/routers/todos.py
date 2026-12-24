@@ -58,13 +58,19 @@ async def list_todos(
 
 
 @router.post("", response_model=ToDoResponse, status_code=201)
-async def create_todo(data: ToDoCreate):
+async def create_todo(data: ToDoCreate, request: Request):
     """Create a new ToDo.
 
-    Requirement 6.2: POST /api/todos to create a new ToDo.
+    Requirement 6.2: POST /api/todos to create a new ToDo. Every create passes the
+    admission checks (core/todo_admission; 400 with what is missing): the person's own
+    (the app's form, a click: ``caller_identity.speaks_for_person``) needs a priority and
+    an owner; any other caller writes as a model (the radar skill's CLI included) and also
+    gives the reasons and the work packet.
     """
+    from core import caller_identity
+    by_person = caller_identity.speaks_for_person(caller_identity.of_request(request))
     try:
-        todo = await todo_manager.create(data)
+        todo = await todo_manager.create(data, by_person=by_person)
         return todo
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
@@ -118,9 +124,29 @@ async def list_todo_history(
     return {"todos": merged[:limit], "count": len(merged)}
 
 
+class FollowupDispatched(BaseModel):
+    dispatch_id: str = Field(..., pattern=r"^so_[0-9a-f]{12}$")
+
+
+@router.post("/followups/{followup_id}/dispatched")
+async def followup_dispatched(followup_id: str, body: FollowupDispatched, request: Request):
+    """A Swarm Out dispatch carries follow-up *followup_id* (``swarm_out dispatch
+    --followup``): its chain level is recorded on the dispatch (core/todo_followups.link),
+    so work that run leaves again comes back one level higher. Any session but a restricted
+    one; ``ok: false`` with the reason for an unknown follow-up or one already dispatched
+    ``MAX_DISPATCHES`` times (each new dispatch of a follow-up is recorded)."""
+    import asyncio
+    from core import caller_identity, todo_followups
+    caller = caller_identity.of_request(request)
+    if caller.restricted:
+        raise HTTPException(status_code=403, detail="a restricted session cannot link a follow-up")
+    return await asyncio.to_thread(todo_followups.link, followup_id, body.dispatch_id)
+
+
 #: what only the person changes through PUT: closing or reopening (status), who a ToDo
-#: belongs to (source_type decides whether Swarm may close it) and what closes it
-_PERSON_FIELDS = ("status", "source_type", "done_when")
+#: belongs to (source_type decides whether Swarm may close it on a fact, owner who must act
+#: on it) and what closes it
+_PERSON_FIELDS = ("status", "source_type", "done_when", "owner")
 
 
 @router.put("/{todo_id}", response_model=ToDoResponse)
@@ -149,29 +175,47 @@ class SuggestDoneRequest(BaseModel):
     note: str = Field(..., min_length=1, max_length=2000)
     #: the fact the work waits for (core/todo_conditions): checked now and by the sweep
     done_when: Optional[dict] = None
+    #: what shows the work is done (core/todo_close_judge.parse_evidence), for the judge
+    evidence: Optional[list[str]] = Field(default=None, max_length=12)
 
 
 @router.post("/{todo_id}/suggest-done")
-async def suggest_done(todo_id: str, request: SuggestDoneRequest):
+async def suggest_done(todo_id: str, request: SuggestDoneRequest, http: Request):
     """Something other than the person (an agent, the dispatch conductor) says this ToDo's
     work is done.
 
-    Without ``done_when`` it goes to review as a suggestion (todo_manager.to_review,
-    suggested=True): never auto-confirmed, the person confirms or reopens it. A model's word
-    never closes a ToDo.
+    Without ``done_when`` it is a claim for the close judge (core/todo_close_judge.claim):
+    its ``evidence`` (commit, Swarm Out run, file, or a ToDo it duplicates) must resolve,
+    then an independent sealed session judges it against the ToDo's acceptance and the
+    deterministic shell closes it only on a ``close`` verdict whose evidence resolves
+    again; ``not_done`` and ``needs_person`` are recorded on the ToDo. Answers ``{"judging":
+    true}`` at once; ``GET /{id}/close-judge`` reads the result. 400 for evidence that is
+    missing or does not resolve, 409 for a ToDo that is closed, in review, being judged or
+    judged not done too often, 404 for none, 403 for a restricted session (one a non-owner
+    drives) or no caller. A model's word never closes a ToDo.
 
     With ``done_when`` (a completion condition, core/todo_conditions) the note is kept and
     the condition is attached and checked at once: when the fact already holds, a ToDo Swarm
     made is closed with the evidence (``closed``) and the person's own goes to their review
     (``moved``); otherwise the ToDo waits for the fact (``waiting``), which the ToDo sweep
-    checks from then on. 400 for a condition that cannot be used, or a date (a date only
-    lapses a ToDo, and is given when it is made)."""
-    from core import todo_conditions
+    checks from then on. No judge runs: a fact is no agent's word. 400 for a condition that
+    cannot be used, or a date (a date only lapses a ToDo, and is given when it is made)."""
+    from core import caller_identity, todo_close_judge, todo_conditions
+    caller = caller_identity.of_request(http)
+    if caller.restricted or caller.kind == "none":
+        # a session someone else drives (a channel's non-owner) or no caller: it cannot
+        # claim the person's ToDo done, nor attach what closes it
+        raise HTTPException(status_code=403, detail="this caller cannot report a ToDo done")
     if not await todo_manager.get(todo_id):
         raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
     if request.done_when is None:
-        moved = await todo_manager.to_review(todo_id, request.note, source="api", suggested=True)
-        return {"todo_id": todo_id, "moved": moved}
+        claimant = f"{caller.kind}:{caller.id or ''}"
+        try:
+            out = await todo_close_judge.claim(todo_id, request.evidence or [], request.note,
+                                               claimant=claimant)
+        except todo_close_judge.ClaimRefused as e:
+            raise HTTPException(status_code=e.status, detail=str(e)) from None
+        return {"todo_id": todo_id, "moved": False, **out}
     try:
         cond = todo_conditions.parse(request.done_when, new=True)
         todo_conditions.attachable(cond)
@@ -183,6 +227,59 @@ async def suggest_done(todo_id: str, request: SuggestDoneRequest):
     return {"todo_id": todo_id, "moved": result in ("closed", "suggested"),
             "closed": result == "closed", "waiting": result not in ("closed", "suggested"),
             "done_when": cond}
+
+
+@router.get("/{todo_id}/close-judge")
+async def close_judge_state(todo_id: str):
+    """The close judge's record of a ToDo (core/todo_close_judge.state_of): ``state``
+    (``judging`` while a judgment runs, ``done`` after), ``rounds`` and the ``last`` verdict;
+    with the ToDo's status, review state and ``closed_by``."""
+    from core import todo_close_judge
+    row = await db.todos.get(todo_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
+    from core.todo_conditions import loads_stored
+    return {"todo_id": todo_id, "status": row.get("status"), "review_state": row.get("review_state"),
+            "closed_by": loads_stored(row.get("closed_by")), **todo_close_judge.state_of(row)}
+
+
+class CloseOnWordsRequest(BaseModel):
+    """An agent cancels or deletes a ToDo because the person said so this turn."""
+    status: str = Field(..., pattern=r"^(cancelled|deleted)$")
+    said: str = Field(..., min_length=1, max_length=600)
+
+
+@router.post("/{todo_id}/close-on-words")
+async def close_on_words(todo_id: str, body: CloseOnWordsRequest, request: Request):
+    """Cancel or delete a ToDo on the person's own words of this turn (design §4: a delete
+    or the person's close only when their words ask for it): ``said`` must be whole
+    sentences of the latest message the person wrote in the calling session
+    (core/person_words, as ``knowledge_withdraw`` checks them). Only an agent session
+    that is not restricted may ask (403 otherwise; the person uses the app's own buttons);
+    400 for words that are not theirs; 404 for no ToDo; 409 for one already closed."""
+    from core import caller_identity, person_words
+    caller = caller_identity.of_request(request)
+    if caller.kind != "agent" or not caller.id or caller.restricted:
+        raise HTTPException(status_code=403, detail="only an agent session asks with the person's words")
+    said = body.said.strip()
+    if not person_words.long_enough(said):
+        raise HTTPException(status_code=400, detail="said needs the person's whole sentence")
+    try:
+        _event, text = person_words.persons_words(caller.id)
+    except person_words.RuleError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    from core.ingestion.withdraw_on_words import typed_text
+    if not person_words.whole_sentences(said, typed_text(text)):
+        raise HTTPException(status_code=400, detail="these words are not a whole sentence of the "
+                                                    "person's message of this turn")
+    if not await todo_manager.get(todo_id):
+        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
+    if body.status == "deleted":
+        await todo_manager.delete(todo_id)
+        return {"todo_id": todo_id, "status": "deleted"}
+    if not await todo_manager.transition_status(todo_id, "cancelled", source="person_words"):
+        raise HTTPException(status_code=409, detail="the ToDo is already cancelled or deleted")
+    return {"todo_id": todo_id, "status": "cancelled"}
 
 
 class AwaitDispatchRequest(BaseModel):
@@ -263,11 +360,15 @@ async def reopen_todo(todo_id: str, request: Request):
 
 
 @router.delete("/{todo_id}")
-async def delete_todo(todo_id: str):
+async def delete_todo(todo_id: str, request: Request):
     """Soft-delete a ToDo by setting status to 'deleted'.
 
-    Requirement 6.5: DELETE /api/todos/{id} to soft-delete a ToDo.
+    Requirement 6.5: DELETE /api/todos/{id} to soft-delete a ToDo. The person's only
+    (403 for anyone else): an agent deletes one on the person's words of this turn
+    (``/close-on-words``).
     """
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "deleting a ToDo")
     deleted = await todo_manager.delete(todo_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
@@ -301,8 +402,9 @@ async def mark_todo_cancelled(todo_id: str, request: Request):
     """Mark a ToDo as cancelled (dismissed).
 
     The person's only (the ToDo overlay's and the stale-ToDo Needs You card's button;
-    ``caller_identity.require_person``: 403 for anyone else). An agent changes a ToDo's
-    status through s_radar-todo's todo_db.py, never this route.
+    ``caller_identity.require_person``: 403 for anyone else). An agent reports work done
+    through ``/suggest-done`` (the close judge) and cancels on the person's words through
+    ``/close-on-words``, never this route.
     """
     from core import caller_identity
     caller_identity.require_person(caller_identity.of_request(request), "cancelling a ToDo")
@@ -373,8 +475,11 @@ async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
     another session). Refused, nothing written: a closed ToDo, one in review or one
     already handed to Swarm Out (409; a ToDo dispatched to a chat tab may be handed on),
     an unknown session (404), a session that did not take the message in time (503; a
-    retry is the same send, ``todo_handoff.client_id``)."""
-    from core import caller_identity, session_registry, todo_handoff
+    retry is the same send, ``todo_handoff.client_id``). A ToDo that is the last level of a
+    follow-up chain has its follow-up named in the message's system head
+    (``todo_followups.of_todo``, from this machine's record, never the packet)."""
+    import asyncio
+    from core import caller_identity, session_registry, todo_followups, todo_handoff
     if not caller_identity.speaks_for_person(caller_identity.of_request(request)):
         raise HTTPException(status_code=403, detail="only the person dispatches a ToDo")
     todo = await todo_manager.get(todo_id)
@@ -394,14 +499,19 @@ async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
         raise HTTPException(status_code=503, detail="chat is not ready yet")
     try:
         source = getattr(todo.source_type, "value", todo.source_type)
+        row = await db.todos.get(todo_id) or {}
         sent = await todo_handoff.send(router_, body.session_id, todo_id, body.packet,
                                        source_type=str(source or "unknown"),
-                                       version=str(todo.updated_at))
+                                       version=str(todo.updated_at),
+                                       followup=await asyncio.to_thread(todo_followups.of_todo, row))
     except todo_handoff.HandOffError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
     await db.todos.update(todo_id, {"dispatched_tab_label": "Swarm Out", "dispatched_at": now,
                                     "dispatched_session_id": None, "updated_at": now})
+    # a new hand-off is a new round of work: the close judge's count starts again
+    from core import todo_close_judge
+    await todo_close_judge.reset_rounds(todo_id)
     return {"todo": await todo_manager.get(todo_id), "queued": sent["queued"]}
 
 

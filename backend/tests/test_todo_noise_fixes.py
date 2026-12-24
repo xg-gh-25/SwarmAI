@@ -38,6 +38,7 @@ def _create_todo(client: TestClient, workspace_id: str, **overrides) -> dict:
         "source": overrides.pop("source", "test_source"),
         "source_type": overrides.pop("source_type", "ai_detected"),
         "priority": overrides.pop("priority", "medium"),
+        "owner": overrides.pop("owner", "person"),
         **overrides,
     }
     resp = client.post("/api/todos", json=payload)
@@ -59,7 +60,7 @@ class TestDeduplicateGate:
             "title": "Evolution proposal: s_foo (conf 24%)",
             "source": "evolution_pipeline",
             "source_type": "ai_detected",
-            "priority": "medium",
+            "priority": "medium", "owner": "person",
         })
         assert resp.status_code == 201
         todo2 = resp.json()
@@ -79,7 +80,7 @@ class TestDeduplicateGate:
             "title": "Streaming fix2",
             "source": "pipeline:run_xyz",
             "source_type": "ai_detected",
-            "priority": "medium",
+            "priority": "medium", "owner": "person",
         })
         todo2 = resp.json()
         assert todo2["id"] == todo1["id"]
@@ -93,7 +94,7 @@ class TestDeduplicateGate:
             "title": "Fix bug X",
             "source": "source_b",
             "source_type": "ai_detected",
-            "priority": "medium",
+            "priority": "medium", "owner": "person",
         })
         assert resp.status_code == 201
         todo2 = resp.json()
@@ -111,7 +112,7 @@ class TestDeduplicateGate:
             "title": "Old task",
             "source": "evolution_pipeline",
             "source_type": "ai_detected",
-            "priority": "medium",
+            "priority": "medium", "owner": "person",
         })
         assert resp.status_code == 201
         todo2 = resp.json()

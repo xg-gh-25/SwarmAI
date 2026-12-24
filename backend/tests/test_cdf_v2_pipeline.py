@@ -82,7 +82,7 @@ def test_a_project_without_a_ddd_goes_to_the_general_brain(tmp_path, words):
           "what": "The CDF pipeline landed.", "impact": "Knowledge now compounds.",
           "event_kind": "event", "evidence": ["event:one"]},
          ("TIMELINE", ".context/TIMELINE.md")),
-        ({"kind": "todo", "scope": "project:Widget",
+        ({"kind": "todo", "acceptance": "It is done.", "priority": "low", "priority_reason": "Needed later.", "left_because": "needs_person", "person_reason": "intent", "scope": "project:Widget",
           "title": "Add the fallback", "what": "The fallback is absent.",
           "next_step": "Add and validate the fallback.", "evidence": ["event:one"]},
          ("TODO", "")),
@@ -148,7 +148,7 @@ def test_event_key_duplicate_is_rejected_without_reinforcement(tmp_path: Path) -
 def test_a_todo_takes_the_project_its_source_declared_in_the_snapshot(tmp_path: Path, words) -> None:
     """S3, S4 and S6 declare the project as ``project_snapshot.project``."""
     _widget(tmp_path)
-    todo = {"kind": "todo", "scope": "project:Elsewhere",
+    todo = {"kind": "todo", "acceptance": "It is done.", "priority": "low", "priority_reason": "Needed later.", "left_because": "needs_person", "person_reason": "intent", "scope": "project:Elsewhere",
             "title": "Add the fallback", "what": "The fallback is absent.",
             "next_step": "Add and validate the fallback.", "evidence": ["event:one"]}
     queued = row(todo, source="S3")

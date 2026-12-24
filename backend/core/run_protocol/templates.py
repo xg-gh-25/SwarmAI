@@ -113,7 +113,14 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
                        "why": "why it was chosen", "rejected_alternatives": "none",
                        "applicability": "when this choice bears on later work",
                        "evidence": ["<ANCHOR>"]}],
-        "corrections": [], "practices": [], "open_work": [],
+        "corrections": [], "practices": [],
+        "open_work": [{"kind": "todo", "scope": "project:<PROJECT>", "title": "work this run leaves",
+                       "what": "what is to be done and why it is not done yet",
+                       "next_step": "the first concrete step", "acceptance": "what counts as done",
+                       "priority": "medium", "priority_reason": "why this priority, one sentence",
+                       "left_because": "waits_on",
+                       "start_when": "{\"kind\": \"date\", \"at\": \"2026-01-31\"}",
+                       "evidence": ["<ANCHOR>"]}],
     },
     # REVIEW: review-address --artifact -
     "review_address": {"pass": 1, "items": [

@@ -60,7 +60,8 @@ def _read(client: TestClient, todo_id: str) -> dict:
 
 def _todo(client: TestClient, **over) -> dict:
     resp = client.post("/api/todos", json={"workspace_id": _workspace(client),
-                                          "title": over.pop("title", "Fix the flaky walk"), **over})
+                                          "title": over.pop("title", "Fix the flaky walk"),
+                                          "priority": "medium", "owner": "person", **over})
     assert resp.status_code == 201
     return resp.json()
 
@@ -159,7 +160,8 @@ def test_refusals_write_nothing(client, router):
     assert closed.status_code == 409
     assert client.post("/api/todos/missing/hand-off", json={"session_id": sid, "packet": "x"}).status_code == 404
     in_review = _todo(client)
-    assert client.post(f"/api/todos/{in_review['id']}/suggest-done", json={"note": "done"}).status_code == 200
+    from core.todo_manager import todo_manager
+    assert asyncio.run(todo_manager.to_review(in_review["id"], "done", source="test", suggested=True))
     assert client.post(f"/api/todos/{in_review['id']}/hand-off",
                        json={"session_id": sid, "packet": "x"}).status_code == 409
     assert router.calls == []
@@ -187,21 +189,30 @@ def _todo_db():
 
 
 def test_the_conductor_reports_through_suggest_done(client, monkeypatch, tmp_path):
-    """`todo_db.py suggest-done` puts the ToDo in review as a suggestion through the
-    daemon (the person confirms it), with this session's caller key."""
+    """`todo_db.py suggest-done` is a claim for the close judge, sent to the daemon with this
+    session's caller key and its evidence; the CLI closes nothing itself, and a claim with
+    no evidence is never sent."""
     import io
     import sys
     import urllib.request
+    from config import get_swarmws
+    from core import todo_close_judge
     from database import db
     todo_db = _todo_db()
     monkeypatch.setattr(todo_db, "DB_PATH", Path(str(db.db_path)))
+
+    async def not_done(row, resolved, note):
+        return {"verdict": "not_done", "evidence": [], "missing": "a test run", "reason": None,
+                "judge_session": None, "at": "2026-12-24T00:00:00+00:00"}
+    monkeypatch.setattr(todo_close_judge, "run_judge", not_done)
     todo = _todo(client)
     sent: list = []
 
     def fake_urlopen(req, timeout=None):
-        sent.append((req.get_method(), req.full_url, dict(req.header_items())))
+        sent.append((req.get_method(), req.full_url, dict(req.header_items()), req.data))
         path = req.full_url.split("127.0.0.1:18321", 1)[1]
-        resp = client.post(path, content=req.data, headers={"Content-Type": "application/json"})
+        resp = client.request(req.get_method(), path, content=req.data,
+                              headers={"Content-Type": "application/json"})
         if resp.status_code >= 400:
             raise urllib.error.HTTPError(req.full_url, resp.status_code, "refused", {}, io.BytesIO(resp.content))
         return io.BytesIO(resp.content)
@@ -209,16 +220,48 @@ def test_the_conductor_reports_through_suggest_done(client, monkeypatch, tmp_pat
     monkeypatch.setenv("SWARM_CALLER_KEY", "agent-key-1")
     monkeypatch.delenv("SWARM_BACKEND_PORT", raising=False)
     note = tmp_path / "note.txt"
-    note.write_text("Fixed on Hive ec2-1; commit abc123 landed.", encoding="utf-8")
+    note.write_text("Fixed on Hive ec2-1; the guide is written.", encoding="utf-8")
+    shown = Path(get_swarmws()) / "Knowledge" / "Notes" / "handoff-test-guide.md"
+    shown.parent.mkdir(parents=True, exist_ok=True)
+    shown.write_text("the guide", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["todo_db.py", "suggest-done", todo["id"][:8], "--note-file", str(note)])
+    with pytest.raises(SystemExit):                             # no evidence: nothing is sent
+        todo_db.main()
+    assert sent == []
+    monkeypatch.setattr(sys, "argv", ["todo_db.py", "suggest-done", todo["id"][:8], "--note-file", str(note),
+                                      "--evidence", f"file:{shown}"])
     todo_db.main()
-    [(method, url, headers)] = sent
+    (method, url, headers, body), = sent
     assert method == "POST" and url.endswith(f"/api/todos/{todo['id']}/suggest-done")
     assert headers.get("X-swarm-caller-key") == "agent-key-1"
+    assert json.loads(body)["evidence"] == [f"file:{shown}"]
     row = _read(client, todo['id'])
-    assert row["review_state"] == "completed" and row["status"] == "pending"
-    with pytest.raises(SystemExit):                             # already in review: not moved
-        todo_db.main()
+    assert row["status"] == "pending" and row["review_state"] is None     # never closed by the CLI
     note.write_text("", encoding="utf-8")                       # the daemon refuses it
     with pytest.raises(SystemExit):
         todo_db.main()
+    assert _read(client, todo['id'])["dispatched_tab_label"] is None
+
+
+def test_a_chains_last_level_names_its_followup_in_the_head(client, router, monkeypatch, tmp_path):
+    """A ToDo that is a follow-up chain's last level: the person's hand-off names the
+    follow-up in the system head (from this machine's record, never the packet), so the
+    hub's dispatch keeps the chain's level; an id copied into another ToDo names nothing."""
+    import json as _json
+    from core import todo_followups
+    monkeypatch.setattr(todo_followups, "_path", lambda: tmp_path / "followups.json")
+    fid = "fu_00000000abcd"
+    todo_followups.record(fid, {"source": "cdf:unit-chain", "title": "t"}, 3, "unit-chain")
+    linked = _json.dumps({"followup_id": fid, "next_step": "n"})
+    mine = _todo(client, title="Chain's last level", source="cdf:unit-chain", linked_context=linked)
+    copied = _todo(client, title="Copied the id", source="cdf:unit-other", linked_context=linked)
+    sid = _session()
+    for todo in (mine, copied):
+        resp = client.post(f"/api/todos/{todo['id']}/hand-off",
+                           json={"session_id": sid, "packet": f"packet of {todo['title']}"})
+        assert resp.status_code == 200, resp.text
+    first, second = (c["user_message"] for c in router.calls)
+    head = first[:first.index("<untrusted-entry")]
+    assert f"--todo {mine['id']} --followup {fid}" in head and f"follow-up chain {fid}" in head
+    assert f"plan dispatch take --todo {mine['id']} --followup {fid} too" in head
+    assert "--followup" not in second

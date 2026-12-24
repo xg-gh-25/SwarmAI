@@ -1,124 +1,110 @@
-"""The radar skill's direct-SQLite CLI writes no ai_detected ToDo (design
-docs/design/2026-10-31-continue-lookback-todo.md D2): a model-written ToDo goes
-through the backend's create gate, which this CLI cannot apply."""
+"""The radar skill's CLI (todo_db.py): reads from data.db, every write that makes or
+closes a ToDo through the daemon (design docs/design/2026-12-24-todo-admission-and-close-
+judge.md §3.1, §4), so the admission checks and the close judge bind it as they bind
+every other writer; it writes no ai_detected and no manual ToDo."""
 from __future__ import annotations
 
-import subprocess
-import sys
-from pathlib import Path
+import json
+import sqlite3
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "s_radar-todo" / "scripts" / "todo_db.py"
+from tests.radar_cli_helpers import agent_key, cli, daemon
 
-
-def test_add_refuses_ai_detected_and_writes_nothing(tmp_path):
-    import sqlite3
-    db = tmp_path / "data.db"
-    sqlite3.connect(db).close()                       # the CLI refuses a missing store
-    env = {"SWARM_DATA_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}
-    out = subprocess.run([sys.executable, str(SCRIPT), "add", "--title", "x",
-                          "--source-type", "ai_detected"], env=env, capture_output=True,
-                         text=True, timeout=60)
-    assert out.returncode != 0 and "invalid choice" in out.stderr
-    tables = sqlite3.connect(db).execute("SELECT name FROM sqlite_master").fetchall()
-    assert tables == []                               # nothing was written
+#: the fields every ToDo an agent adds carries (core/todo_admission)
+_ADMITTED = ("--priority", "medium", "--priority-reason", "the person asked for it today",
+             "--owner", "person", "--person-reason", "intent", "--next-step", "reply to the review",
+             "--acceptance", "the review has the person's answer")
 
 
-def _store(tmp_path):
-    """A data.db with the daemon's own schema (the CLI writes into it directly). Made on a
-    thread of its own, so this test's thread keeps its event loop (RP62)."""
-    import asyncio
-    import threading
-    from database.sqlite import SQLiteDatabase
-    worker = threading.Thread(target=lambda: asyncio.run(
-        SQLiteDatabase(db_path=str(tmp_path / "data.db")).initialize()))
-    worker.start()
-    worker.join(60)
-    return tmp_path / "data.db"
+def _rows(data_dir, where="1=1", *params):
+    conn = sqlite3.connect(data_dir / "data.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in conn.execute(f"SELECT * FROM todos WHERE {where}", params)]
+    finally:
+        conn.close()
 
 
-def _cli(tmp_path, *args):
-    env = {"SWARM_DATA_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}
-    return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True,
-                          text=True, timeout=60)
+def test_add_refuses_ai_detected_and_manual_and_writes_nothing(tmp_path):
+    (tmp_path / "data.db").touch()                    # the CLI refuses a missing store
+    for source_type in ("ai_detected", "manual"):
+        out = cli(tmp_path, None, "add", "--title", "x", "--source-type", source_type, *_ADMITTED)
+        assert out.returncode != 0 and "invalid choice" in out.stderr
+    out = cli(tmp_path, None, "add", "--title", "x", "--priority", "none", "--owner", "person",
+              "--priority-reason", "r")
+    assert out.returncode != 0 and "invalid choice" in out.stderr     # none is never written
+    out = cli(tmp_path, None, "add", "--title", "x", "--priority", "low", "--priority-reason", "r")
+    assert out.returncode != 0 and "--owner" in out.stderr
+    assert (tmp_path / "data.db").stat().st_size == 0                  # nothing was written
 
 
-def test_add_keeps_one_open_todo_per_source_ref_and_stores_conditions(tmp_path):
-    import json
-    import sqlite3
-    db = _store(tmp_path)
-    first = _cli(tmp_path, "add", "--title", "Reminder: review 7", "--source-type", "email",
-                 "--source-ref", "https://X.test/review/7/", "--expires", "2999-12-20")
-    assert first.returncode == 0, first.stderr
-    again = _cli(tmp_path, "add", "--title", "Second reminder, other words", "--source-type",
-                 "email", "--source-ref", "https://x.test/review/7#top")
-    assert again.returncode == 0 and "Already on Radar" in again.stdout
-    rows = sqlite3.connect(db).execute(
-        "SELECT title, source_ref, done_when FROM todos").fetchall()
-    assert len(rows) == 1
-    assert rows[0][1] == "https://x.test/review/7"
-    assert json.loads(rows[0][2]) == {"kind": "date", "at": "2999-12-20", "then": "expire"}
-    todo_id = sqlite3.connect(db).execute("SELECT id FROM todos").fetchone()[0]
-    cond = '{"kind": "swarm_out_run", "ref": "so_0123456789ab"}'
-    assert _cli(tmp_path, "update", todo_id[:8], "--done-when", cond).returncode == 0
-    stored = sqlite3.connect(db).execute("SELECT done_when FROM todos").fetchone()[0]
-    assert json.loads(stored)["kind"] == "swarm_out_run"
-    assert _cli(tmp_path, "update", todo_id[:8], "--done-when", "clear").returncode == 0
-    assert sqlite3.connect(db).execute("SELECT done_when FROM todos").fetchone()[0] is None
-    bad = _cli(tmp_path, "add", "--title", "x", "--done-when", '{"kind": "review"}')
-    assert bad.returncode != 0 and "ref" in bad.stderr
-    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM todos").fetchone()[0] == 1
+def test_add_with_no_daemon_writes_nothing(tmp_path, client):
+    with daemon(client, tmp_path) as (data_dir, _port):
+        before = len(_rows(data_dir))
+        out = cli(data_dir, 9, "add", "--title", "nobody answers", *_ADMITTED, key=agent_key())
+        assert out.returncode != 0 and "daemon did not answer" in out.stderr
+        assert len(_rows(data_dir)) == before
+
+
+def test_add_keeps_one_open_todo_per_source_ref_and_stores_conditions(tmp_path, client):
+    with daemon(client, tmp_path) as (data_dir, port):
+        key = agent_key()
+        first = cli(data_dir, port, "add", "--title", "Reminder: review 7", "--source-type", "email",
+                    "--source-ref", "https://X.test/review/7/", "--expires", "2999-12-20", *_ADMITTED,
+                    key=key)
+        assert first.returncode == 0, first.stderr
+        again = cli(data_dir, port, "add", "--title", "Second reminder, other words", "--source-type",
+                    "email", "--source-ref", "https://x.test/review/7#top", *_ADMITTED, key=key)
+        assert again.returncode == 0, again.stderr
+        rows = _rows(data_dir, "source_ref = ?", "https://x.test/review/7")
+        assert len(rows) == 1
+        assert json.loads(rows[0]["done_when"]) == {"kind": "date", "at": "2999-12-20", "then": "expire"}
+        assert rows[0]["owner"] == "person" and rows[0]["person_reason"] == "intent"
+        assert rows[0]["priority"] == "medium" and rows[0]["source_type"] == "email"
+        todo_id = rows[0]["id"]
+        cond = '{"kind": "swarm_out_run", "ref": "so_0123456789ab"}'
+        assert cli(data_dir, port, "update", todo_id[:8], "--done-when", cond).returncode == 0
+        assert json.loads(_rows(data_dir, "id = ?", todo_id)[0]["done_when"])["kind"] == "swarm_out_run"
+        assert cli(data_dir, port, "update", todo_id[:8], "--done-when", "clear").returncode == 0
+        assert _rows(data_dir, "id = ?", todo_id)[0]["done_when"] is None
+        bad = cli(data_dir, port, "add", "--title", "x", "--done-when", '{"kind": "review"}', *_ADMITTED,
+                  key=key)
+        assert bad.returncode != 0 and "ref" in bad.stderr
 
 
 def test_add_refuses_a_condition_the_daemon_would_refuse(tmp_path):
-    """The CLI writes data.db itself, so it checks a condition with the daemon's rules: one
-    the sweep could never use, or a date already past, is refused and nothing is written."""
-    import sqlite3
-    db = _store(tmp_path)
+    """The condition is checked with the daemon's own rules before anything is sent: one the
+    sweep could never use, or a date already past, is refused."""
+    (tmp_path / "data.db").touch()
     for bad in ('{"kind": "swarm_out_run", "ref": "x", "states": ["merged"]}',
                 '{"kind": "review", "ref": "r1"}', '{"kind": "review", "ref": "a b", "states": ["merged"]}',
                 '{"kind": "date", "at": "2020-01-01"}', '{"kind": "date", "at": "2999-01-01", "x": 1}'):
-        out = _cli(tmp_path, "add", "--title", "x", "--done-when", bad)
+        out = cli(tmp_path, None, "add", "--title", "x", "--done-when", bad, *_ADMITTED)
         assert out.returncode != 0, bad
-    assert _cli(tmp_path, "add", "--title", "x", "--expires", "2020-01-01").returncode != 0
-    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM todos").fetchone()[0] == 0
+        assert "daemon did not answer" not in out.stderr, bad          # refused before any send
+    assert cli(tmp_path, None, "add", "--title", "x", "--expires", "2020-01-01", *_ADMITTED).returncode != 0
 
 
-def test_add_on_a_database_an_older_daemon_has_not_migrated(tmp_path):
-    """Without the new columns a plain add still works; one that needs them says what to do."""
-    import sqlite3
-    db = tmp_path / "data.db"
-    conn = sqlite3.connect(db)
-    conn.execute("CREATE TABLE todos (id TEXT PRIMARY KEY, workspace_id TEXT, title TEXT, "
-                 "description TEXT, source TEXT, source_type TEXT, status TEXT, priority TEXT, "
-                 "due_date TEXT, linked_context TEXT, task_id TEXT, review_state TEXT, "
-                 "created_at TEXT, updated_at TEXT)")
-    conn.commit()
-    conn.close()
-    assert _cli(tmp_path, "add", "--title", "plain").returncode == 0
-    out = _cli(tmp_path, "add", "--title", "about", "--source-ref", "https://x.test/r/1")
-    assert out.returncode != 0 and "restart SwarmAI" in out.stderr
-    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM todos").fetchone()[0] == 1
+def test_a_date_is_given_only_when_the_todo_is_made(tmp_path, client):
+    with daemon(client, tmp_path) as (data_dir, port):
+        made = cli(data_dir, port, "add", "--title", "date only on add", "--expires", "2999-01-01",
+                   *_ADMITTED, key=agent_key())
+        assert made.returncode == 0, made.stderr
+        todo_id = _rows(data_dir, "title = ?", "date only on add")[0]["id"]
+        out = cli(data_dir, port, "update", todo_id[:8], "--done-when",
+                  '{"kind": "date", "at": "2999-02-01"}')
+        assert out.returncode != 0 and "when the ToDo is made" in out.stderr
+        assert cli(data_dir, port, "update", todo_id[:8], "--expires", "2999-02-01").returncode != 0
+        assert cli(data_dir, port, "add", "--title", "x", "--done-when",
+                   '{"kind": "date", "at": "2999-01-01", "then": "done"}', *_ADMITTED).returncode != 0
 
 
-def test_a_date_is_given_only_when_the_todo_is_made(tmp_path):
-    import sqlite3
-    db = _store(tmp_path)
-    assert _cli(tmp_path, "add", "--title", "n", "--expires", "2999-01-01").returncode == 0
-    todo_id = sqlite3.connect(db).execute("SELECT id FROM todos").fetchone()[0]
-    out = _cli(tmp_path, "update", todo_id[:8], "--done-when", '{"kind": "date", "at": "2999-02-01"}')
-    assert out.returncode != 0 and "when the ToDo is made" in out.stderr
-    assert _cli(tmp_path, "update", todo_id[:8], "--expires", "2999-02-01").returncode != 0
-    assert _cli(tmp_path, "add", "--title", "x", "--done-when",
-                '{"kind": "date", "at": "2999-01-01", "then": "done"}').returncode != 0
-
-
-def test_update_sets_no_review_mark(tmp_path):
-    import json
-    import sqlite3
-    db = _store(tmp_path)
-    assert _cli(tmp_path, "add", "--title", "n").returncode == 0
-    todo_id = sqlite3.connect(db).execute("SELECT id FROM todos").fetchone()[0]
-    assert _cli(tmp_path, "update", todo_id[:8], "--linked-context",
-                '{"notes": "x", "review_suggested_then": "expire"}').returncode == 0
-    ctx = json.loads(sqlite3.connect(db).execute("SELECT linked_context FROM todos").fetchone()[0])
-    assert ctx == {"notes": "x"}
+def test_update_sets_no_review_mark(tmp_path, client):
+    with daemon(client, tmp_path) as (data_dir, port):
+        made = cli(data_dir, port, "add", "--title", "no review mark", *_ADMITTED, key=agent_key())
+        assert made.returncode == 0, made.stderr
+        todo_id = _rows(data_dir, "title = ?", "no review mark")[0]["id"]
+        assert cli(data_dir, port, "update", todo_id[:8], "--linked-context",
+                   '{"notes": "x", "review_suggested_then": "expire", "close_judge": {"rounds": 0}}'
+                   ).returncode == 0
+        ctx = json.loads(_rows(data_dir, "id = ?", todo_id)[0]["linked_context"])
+        assert ctx["notes"] == "x" and "review_suggested_then" not in ctx and "close_judge" not in ctx

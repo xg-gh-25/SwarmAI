@@ -10,6 +10,7 @@ database error is an infrastructure failure, retried with backoff.
 """
 from __future__ import annotations
 
+from tests.helpers import admitted_create
 import asyncio
 import json
 import sqlite3
@@ -201,7 +202,7 @@ def test_recover_after_intent_finds_handled_todo(cdf_env, main_loop, monkeypatch
     # what the create did before the process stopped: the ToDo exists, and was handled
     from core.todo_manager import todo_manager
     from schemas.todo import ToDoCreate, ToDoSourceType, ToDoStatus, ToDoUpdate
-    made = asyncio.run_coroutine_threadsafe(todo_manager.create(ToDoCreate(
+    made = asyncio.run_coroutine_threadsafe(todo_manager.create(admitted_create(
         workspace_id="", title="Add a recovery test for the run lane", source=f"cdf:{unit_id}",
         source_type=ToDoSourceType.AI_DETECTED)), main_loop).result(10)
     asyncio.run_coroutine_threadsafe(todo_manager.update(made.id, ToDoUpdate(
@@ -287,7 +288,7 @@ def test_bridge_timing_is_measured(cdf_env, main_loop) -> None:
     took = []
     for i in range(20):
         start = time.perf_counter()
-        bridge.run(todo_manager.create(ToDoCreate(
+        bridge.run(todo_manager.create(admitted_create(
             workspace_id="", title=f"timing {i}", source=f"cdf:timing-{i}",
             source_type=ToDoSourceType.AI_DETECTED)), timeout=30)
         took.append((time.perf_counter() - start) * 1000)

@@ -10,7 +10,10 @@ is the actions that reach outside as the person (§3.1 item 5, ``OUTWARD``): sen
 review's drafted comments (``publish_review``: the drafts stay unpublished for the person)
 and resolving comments on the change (``resolve_review``: kept for the person). Every other
 action runs: drafting a reply or a review's comments (drafts only the person sees), a ToDo,
-closing an aware item, the person's own message, tracking an item, and the proposals
+closing an aware item, the person's own message, tracking an item, the AutoToDo Bot's work
+on a ToDo (``close_todo``: a claim for the close judge; ``hand_off_todo``: into the Swarm
+Out hub; ``update_todo``: its priority, owner or start, with the reason; each only on a
+ToDo thread, ``TODO_ACTIONS``), and the proposals
 (``escalate``, ``propose_sop_change``: recorded for the person, nothing changes until they
 act).
 
@@ -21,7 +24,7 @@ the executor has no function for, an action naming a thread the Bot was not show
 or any other action on one. Nothing in its input is a model's judgment: the action name is
 checked against a fixed set and its thread against the reader's facts.
 
-Public: ``ACTIONS``, ``THREAD_ACTIONS``, ``REVIEW_ACTIONS``, ``OUTWARD``, ``PROPOSALS``,
+Public: ``ACTIONS``, ``THREAD_ACTIONS``, ``REVIEW_ACTIONS``, ``TODO_ACTIONS``, ``OUTWARD``, ``PROPOSALS``,
 ``ESCALATIONS``, ``Decision``, ``decide``, ``ALLOW``, ``HOLD``, ``REFUSE``.
 """
 from __future__ import annotations
@@ -37,13 +40,18 @@ REFUSE = "refuse"
 #: actions ``core.bots.review``)
 ACTIONS = ("draft_reply", "create_todo", "close_aware_item", "notify_self", "send_reply",
            "track_item", "close_item", "escalate", "propose_sop_change",
-           "draft_review", "publish_review", "resolve_review")
+           "draft_review", "publish_review", "resolve_review",
+           "close_todo", "hand_off_todo", "update_todo")
+#: the actions on one ToDo of the ``todos`` input (core/todo_bot_input): only on a thread
+#: that is a ToDo (``todo:<id>``), and no other thread action acts on one
+TODO_ACTIONS = frozenset({"close_todo", "hand_off_todo", "update_todo"})
+TODO_THREAD_PREFIX = "todo:"
 #: the actions of a review (design 2026-12-08-bots-review §3.4): taken by the executor on
 #: the change a review thread is, never proposed by research
 REVIEW_ACTIONS = frozenset({"draft_review", "publish_review", "resolve_review"})
 #: actions that act on one thread of the facts
 THREAD_ACTIONS = frozenset({"draft_reply", "close_aware_item", "send_reply", "track_item",
-                            *REVIEW_ACTIONS})
+                            *REVIEW_ACTIONS, *TODO_ACTIONS})
 #: the actions that reach outside as the person: left for the person (module docstring)
 OUTWARD = frozenset({"send_reply", "publish_review", "resolve_review"})
 #: the escalation kind each proposal records (``ledger`` ``escalation.asks``); an SOP
@@ -80,6 +88,10 @@ def decide(action: Any, facts: Any) -> Decision:
         if (name in REVIEW_ACTIONS) != (fact.get("work") == "review"):
             return Decision(REFUSE, "a review action acts only on a change under review, "
                                     "and nothing else acts on one")
+        if (name in TODO_ACTIONS) != thread_id.startswith(TODO_THREAD_PREFIX) \
+                and name in THREAD_ACTIONS:
+            return Decision(REFUSE, "a ToDo action acts only on a ToDo, and no other thread "
+                                    "action acts on one")
     if name in OUTWARD:
         return Decision(HOLD, _HELD[name])
     if name in PROPOSALS:

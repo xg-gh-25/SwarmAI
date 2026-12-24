@@ -8,6 +8,7 @@ while leaving other ToDos unaffected.
 
 **Validates: Requirements 4.5, 4.6**
 """
+from tests.helpers import admitted_create
 import pytest
 from hypothesis import given, strategies as st
 from datetime import datetime, timezone, timedelta
@@ -40,7 +41,8 @@ todo_title_strategy = st.text(
 ).filter(lambda x: x.strip())
 
 source_type_strategy = st.sampled_from(list(ToDoSourceType))
-priority_strategy = st.sampled_from(list(Priority))
+# a ToDo is written with a real priority (core/todo_admission: none is refused)
+priority_strategy = st.sampled_from([p for p in Priority if p is not Priority.NONE])
 
 # Statuses that are NOT pending (should not be affected by overdue check)
 non_pending_statuses = st.sampled_from([
@@ -87,7 +89,7 @@ class TestOverduePendingToDosBecomOverdue:
         ws_id = await ensure_default_workspace()
         past_due = datetime.now(timezone.utc) - timedelta(days=days_ago)
 
-        todo_data = ToDoCreate(
+        todo_data = admitted_create(
             workspace_id=ws_id,
             # every example is its own ToDo: the title dedup would otherwise hand back
             # an earlier example's (already overdue) ToDo with the same generated title
@@ -144,7 +146,7 @@ class TestFutureDueDateRemainingPending:
         ws_id = await ensure_default_workspace()
         future_due = datetime.now(timezone.utc) + timedelta(days=days_ahead)
 
-        todo_data = ToDoCreate(
+        todo_data = admitted_create(
             workspace_id=ws_id,
             # every example is its own ToDo: the title dedup would otherwise hand back
             # an earlier example's (already overdue) ToDo with the same generated title
@@ -200,7 +202,7 @@ class TestNonPendingToDosUnaffected:
         past_due = datetime.now(timezone.utc) - timedelta(days=days_ago)
 
         # Create as pending first, then update to the target status
-        todo_data = ToDoCreate(
+        todo_data = admitted_create(
             workspace_id=ws_id,
             # every example is its own ToDo: the title dedup would otherwise hand back
             # an earlier example's (already overdue) ToDo with the same generated title

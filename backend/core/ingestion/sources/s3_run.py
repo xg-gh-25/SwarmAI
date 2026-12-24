@@ -5,7 +5,8 @@
   anchors), so it is enqueued deterministically, in the landing command, with no LLM.
   It is the one door for the run's work: the after-session review (S7) of the session
   that created the run leaves the run's rows to it (``run_coverage``).
-  Its ``open_work`` todos become ToDos (the writer's TODO destination); an override
+  Its ``open_work`` todos go where their ``left_because`` sends them (the writer's TODO
+  destination, core/todo_followups: a follow-up for the Swarm Out hub, or a ToDo); an override
   stays only when the run landed code.
 - ``extract_human_answers``: the trusted pass. Only person-authored text on
   ``human_answer`` events (an optional annotation, a pipeline human-loop dependency)

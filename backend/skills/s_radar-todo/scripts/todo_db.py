@@ -1,23 +1,35 @@
-"""Direct SQLite CRUD for SwarmAI Radar ToDos.
+"""SwarmAI Radar ToDos: reads straight from data.db, every write through the daemon.
 
-Bypasses the backend API (agent sandbox can't reach dynamic port).
-Writes directly to ~/.swarm-ai/data.db — the same DB the backend reads.
+Reads (``list``, ``get``) read ~/.swarm-ai/data.db directly, the same DB the backend
+reads. Every write that makes or closes a ToDo goes through the local daemon, so the
+product's own checks apply to it as to every other writer:
+
+- ``add`` -> ``POST /api/todos``: the admission checks (core/todo_admission: a priority,
+  an owner, a start condition for Swarm's, the reasons and the work packet);
+- ``suggest-done`` -> ``POST /api/todos/{id}/suggest-done``: the close judge
+  (core/todo_close_judge), never a direct close;
+- ``status <id> cancelled`` and ``delete`` -> ``POST /api/todos/{id}/close-on-words`` with
+  the person's own words of this turn (``--said``); ``status <id> handled`` is refused
+  (claim it with ``suggest-done``). Moving an open ToDo between pending, overdue and
+  in_discussion stays a direct write: no ToDo is closed or reopened by it.
 
 Each todo is a **self-contained work packet** — when dragged into a chat tab,
 the agent gets all context needed to start executing immediately:
 - What to do (title + description)
 - Why (origin, source reference)
-- How to start (next_step, acceptance_criteria)
+- How to start (next_step, acceptance)
 - Where (files, design_docs, related_commits)
 - Dependencies and blockers
 
 Usage:
-    python3 todo_db.py add --title "Fix bug" --priority high --source-type chat
+    python3 todo_db.py add --title "Fix bug" --priority high --priority-reason "..." \
+        --owner person --person-reason intent --next-step "..." --acceptance "..."
     python3 todo_db.py list [--status pending] [--limit 10]
     python3 todo_db.py get <todo_id>           # structured work packet output
     python3 todo_db.py update <todo_id> --title "New title" --priority medium
-    python3 todo_db.py status <todo_id> <new_status>
-    python3 todo_db.py delete <todo_id>
+    python3 todo_db.py suggest-done <todo_id> --note-file <f> --evidence commit:<sha>
+    python3 todo_db.py status <todo_id> cancelled --said "<the person's words>"
+    python3 todo_db.py delete <todo_id> --said "<the person's words>"
 """
 
 from __future__ import annotations
@@ -46,12 +58,15 @@ WORKSPACE_ID = "swarmws"
 
 VALID_STATUSES = ("pending", "overdue", "in_discussion", "handled", "cancelled", "deleted")
 VALID_PRIORITIES = ("high", "medium", "low", "none")
+#: what a new ToDo may have (core/todo_admission: none is never written)
+ADD_PRIORITIES = ("high", "medium", "low")
+OWNERS = ("person", "swarm")
+PERSON_REASONS = ("intent", "irreversible", "privacy", "account")
 VALID_SOURCE_TYPES = ("manual", "email", "slack", "meeting", "integration", "chat", "ai_detected")
-# What this CLI may write. ``ai_detected`` is not one of them: a ToDo a model writes
-# after the fact from a transcript goes through the backend's create gate (injection
-# scan, credential redaction: core.todo_manager), which this direct-SQLite writer
-# cannot apply. A ToDo the agent makes in a chat, with the user there, is ``chat``.
-ADD_SOURCE_TYPES = tuple(t for t in VALID_SOURCE_TYPES if t != "ai_detected")
+# What this CLI may write. ``ai_detected`` is the backend's own (a ToDo a model writes
+# after the fact from a transcript), and ``manual`` is the person's own (the app's form):
+# a ToDo the agent makes in a chat, with the user there, is ``chat``.
+ADD_SOURCE_TYPES = tuple(t for t in VALID_SOURCE_TYPES if t not in ("ai_detected", "manual"))
 
 
 #: the statuses of open work (core/todo_manager.ACTIVE_STATUSES)
@@ -401,59 +416,85 @@ def _add_context_args(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--linked-context", metavar="JSON", help="Raw JSON (overrides structured args)")
 
 
+def _daemon(method: str, path: str, body: dict | None = None, *, timeout: float = 30) -> dict:
+    """One call to the local daemon (the port it gives every child it starts,
+    ``SWARM_BACKEND_PORT``) as this session (``SWARM_CALLER_KEY``, sent only there). Exits
+    with the daemon's answer when it refuses, or when it does not answer."""
+    import urllib.error
+    import urllib.request
+    port = os.environ.get("SWARM_BACKEND_PORT", "18321")
+    port = port if port.isdigit() else "18321"
+    key = os.environ.get("SWARM_CALLER_KEY", "").strip()
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api{path}", data=data, method=method,
+                                 headers={"Content-Type": "application/json",
+                                          **({"X-Swarm-Caller-Key": key} if key else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"refused ({e.code}): {e.read().decode('utf-8', 'replace')[:500]}")
+    except OSError as e:
+        sys.exit(f"the daemon did not answer: {type(e).__name__}")
+
+
+def _quote(value: str) -> str:
+    import urllib.parse
+    return urllib.parse.quote(value, safe="")
+
+
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
+def _made_before(created_at: object, within_s: float = 60.0) -> bool:
+    """Whether a ToDo the daemon answered a create with was made earlier (the open one for
+    the same work), not by this call: its creation time is older than *within_s*."""
+    try:
+        text = str(created_at or "")
+        made = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    except ValueError:
+        return False
+    made = made if made.tzinfo else made.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - made).total_seconds() > within_s
+
+
 def cmd_add(args: argparse.Namespace) -> None:
+    """Create a ToDo through the daemon (``POST /api/todos``), so the admission checks and
+    the dedup by source object apply (core/todo_manager.create)."""
     source_ref = _normalize_source_ref(args.source_ref)
     done_when = _done_when(args)
-    conn = _connect()
-    now = _now_iso()
-    todo_id = str(uuid.uuid4())
     linked_context = _build_linked_context(args)
-
-    extra = [name for name, value in (("source_ref", source_ref), ("done_when", done_when)) if value]
-    _require_columns(conn, *extra)
-    if source_ref:
-        # one open ToDo per source object, whatever its title, not one waiting in review
-        # (core/todo_manager.create)
-        marks = ",".join("?" for _ in OPEN_STATUSES)
-        same = conn.execute(
-            f"SELECT id, title FROM todos WHERE source_ref = ? AND status IN ({marks}) "
-            "AND review_state IS NULL ORDER BY created_at LIMIT 1",
-            (source_ref, *OPEN_STATUSES)).fetchone()
-        if same:
-            conn.close()
-            print(f'📌 Already on Radar for the same source: "{same["title"]}" [{same["id"][:8]}]')
-            print(json.dumps({"id": same["id"], "title": same["title"], "existing": True}, indent=2))
-            return
-
-    # only the columns it has values for: an add without a source or a condition works on a
-    # database an older daemon has not migrated yet
-    columns = ["id", "workspace_id", "title", "description", "source", "source_type", "status",
-               "priority", "due_date", "linked_context", "task_id", *extra, "created_at",
-               "updated_at"]
-    values = [todo_id, WORKSPACE_ID, args.title, args.description, args.source,
-              args.source_type, "pending", args.priority, args.due_date, linked_context, None,
-              *(source_ref if n == "source_ref" else done_when for n in extra), now, now]
-    conn.execute(f"INSERT INTO todos ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
-                 values)
-    conn.commit()
-    conn.close()
-
-    # Structured output for machine consumption
-    result = {
-        "id": todo_id, "title": args.title, "status": "pending",
-        "priority": args.priority, "source_type": args.source_type,
-    }
+    body: dict = {"workspace_id": WORKSPACE_ID, "title": args.title, "description": args.description,
+                  "source": args.source, "source_type": args.source_type, "priority": args.priority,
+                  "owner": args.owner, "due_date": args.due_date, "linked_context": linked_context,
+                  "source_ref": source_ref}
+    if args.priority_reason:
+        body["priority_reason"] = args.priority_reason
+    if args.person_reason:
+        body["person_reason"] = args.person_reason
+    if args.start_when:
+        try:
+            body["start_when"] = json.loads(args.start_when)
+        except json.JSONDecodeError:
+            sys.exit('--start-when is a JSON object, e.g. \'{"kind": "date", "at": "2026-12-31"}\'')
+    if done_when:
+        body["done_when"] = json.loads(done_when)
+    made = _daemon("POST", "/todos", {k: v for k, v in body.items() if v is not None})
+    result = {"id": made.get("id"), "title": made.get("title"), "status": made.get("status"),
+              "priority": made.get("priority"), "owner": made.get("owner"),
+              "source_type": made.get("source_type")}
+    if _made_before(made.get("created_at")):
+        # the daemon gave back the open ToDo for the same work (its source object or title)
+        print(f'📌 Already on Radar: "{made.get("title")}" [{str(made.get("id"))[:8]}]')
+        print(json.dumps({**result, "existing": True}, indent=2, ensure_ascii=False))
+        return
     if linked_context:
         result["linked_context"] = json.loads(linked_context)
-
     # Chat announcement — agent MUST show this line to user (never swallow it)
-    pri_icon = {"high": "🔴 high", "medium": "🟡 medium", "low": "🔵 low", "none": "⚪"}.get(args.priority, args.priority)
-    print(f'📌 Added to Radar: "{args.title}" ({pri_icon})')
-    print(json.dumps(result, indent=2))
+    pri_icon = {"high": "🔴 high", "medium": "🟡 medium", "low": "🔵 low"}.get(args.priority, args.priority)
+    print(f'📌 Added to Radar: "{args.title}" ({pri_icon}, {args.owner})')
+    print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -541,9 +582,9 @@ def cmd_update(args: argparse.Namespace) -> None:
     if new_ctx:
         existing_ctx = _parse_linked_context(row["linked_context"])
         incoming_ctx = json.loads(new_ctx)
-        # Merge: new values overwrite, lists extend. The review marks are the product's
-        # (core/todo_manager.REVIEW_MARKS): never set from here.
-        for k in ("review_suggested_by", "review_suggested_then"):
+        # Merge: new values overwrite, lists extend. The review marks and the close judge's
+        # record are the product's (core/todo_manager.REVIEW_MARKS): never set from here.
+        for k in ("review_suggested_by", "review_suggested_then", "close_judge"):
             incoming_ctx.pop(k, None)
         for k, v in incoming_ctx.items():
             if isinstance(v, list) and isinstance(existing_ctx.get(k), list):
@@ -570,14 +611,32 @@ def cmd_update(args: argparse.Namespace) -> None:
 
 
 def cmd_status(args: argparse.Namespace) -> None:
+    """Move an open ToDo between the open states (a direct write: nothing is closed or
+    reopened by it), or cancel / delete it on the person's words of this turn
+    (``close-on-words``). ``handled`` is never set here: an agent claims work done with
+    ``suggest-done``, and the close judge decides."""
+    if args.new_status == "handled":
+        sys.exit("an agent never marks a ToDo handled: claim it with `suggest-done <id> --note-file "
+                 "<f> --evidence <commit:|run:|file:|todo:...>`; the close judge closes it")
     conn = _connect()
     row = _resolve_todo(conn, args.todo_id)
     full_id = row["id"]
     old_status = row["status"]
-
+    if args.new_status in ("cancelled", "deleted"):
+        conn.close()
+        if not args.said:
+            sys.exit(f"{args.new_status} only on the person's own words of this turn: add --said "
+                     "\"<the whole sentence in which they ask for it>\"")
+        out = _daemon("POST", f"/todos/{_quote(full_id)}/close-on-words",
+                      {"status": args.new_status, "said": args.said})
+        print(f"[{full_id[:8]}] {old_status} → {out.get('status')}")
+        return
+    if old_status not in OPEN_STATUSES:
+        conn.close()
+        sys.exit(f"[{full_id[:8]}] is {old_status}: only the person reopens a closed ToDo (in the app)")
     conn.execute(
-        "UPDATE todos SET status = ?, updated_at = ? WHERE id = ?",
-        (args.new_status, _now_iso(), full_id),
+        "UPDATE todos SET status = ?, updated_at = ? WHERE id = ? AND status IN (?, ?, ?)",
+        (args.new_status, _now_iso(), full_id, *OPEN_STATUSES),
     )
     conn.commit()
     conn.close()
@@ -586,15 +645,14 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 def cmd_suggest_done(args: argparse.Namespace) -> None:
     """Report that a ToDo's work is done (``POST /api/todos/{id}/suggest-done``). Without a
-    condition the daemon puts it in the person's review: your word alone never closes it.
-    With ``--done-when`` / ``--expires`` the ToDo waits for that fact, and once it holds the
-    daemon closes a ToDo Swarm made, with the fact as its evidence (one the person wrote goes
-    to their review). Unlike the other commands this goes through the daemon, not data.db,
-    so those rules hold. The caller key is this session's ``SWARM_CALLER_KEY``, sent only to
-    the local daemon."""
-    import urllib.error
-    import urllib.parse
-    import urllib.request
+    condition it is a claim for the close judge: name the evidence (``--evidence``,
+    repeatable: ``commit:<sha>[@<repo>]``, ``run:so_<id>``, ``file:<path>``, ``todo:<id>``);
+    an independent judge checks it against the ToDo's acceptance and Swarm closes it only
+    on its ``close`` (core/todo_close_judge). ``--wait N`` waits up to N seconds for the
+    verdict. With ``--done-when`` / ``--expires`` the ToDo waits for that fact instead, and
+    once it holds the daemon closes a ToDo Swarm made, with the fact as its evidence (one
+    the person wrote goes to their review)."""
+    import time
     conn = _connect()
     full_id = _resolve_todo(conn, args.todo_id)["id"]
     conn.close()
@@ -602,54 +660,53 @@ def cmd_suggest_done(args: argparse.Namespace) -> None:
         note = Path(args.note_file).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError) as e:
         sys.exit(f"cannot read the note file: {type(e).__name__}")
-    # the daemon sets SWARM_BACKEND_PORT for every child it starts (main.py)
-    port = os.environ.get("SWARM_BACKEND_PORT", "18321")
-    port = port if port.isdigit() else "18321"
-    key = os.environ.get("SWARM_CALLER_KEY", "").strip()
-    url = f"http://127.0.0.1:{port}/api/todos/{urllib.parse.quote(full_id, safe='')}/suggest-done"
     body: dict = {"note": note}
     done_when = _done_when(args, attach=True)
     if done_when:
         body["done_when"] = json.loads(done_when)
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json",
-                                          **({"X-Swarm-Caller-Key": key} if key else {})})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            out = json.load(r)
-    except urllib.error.HTTPError as e:
-        # the daemon refuses a note that is empty or over 2000 characters (422), and a
-        # condition it cannot use (400)
-        sys.exit(f"refused ({e.code}): {e.read().decode('utf-8', 'replace')[:300]}")
-    except OSError as e:
-        sys.exit(f"the daemon did not answer: {type(e).__name__}")
+    elif not args.evidence:
+        sys.exit("name the evidence the work is done: --evidence commit:<sha>[@<repo>] | run:so_<id> | "
+                 "file:<path> | todo:<id> (repeat for more)")
+    else:
+        body["evidence"] = args.evidence
+    out = _daemon("POST", f"/todos/{_quote(full_id)}/suggest-done", body)
     if out.get("closed"):
         print(f"[{full_id[:8]}] closed: its condition already holds")
         return
     if out.get("waiting"):
         print(f"[{full_id[:8]}] waits for its condition; it closes once that holds")
         return
-    if not out.get("moved"):
-        # nothing changed: the ToDo was closed, or a person's review or edit came first
+    if not out.get("judging"):
         sys.exit(f"[{full_id[:8]}] not moved: it is already in review or closed")
-    print(f"[{full_id[:8]}] in review")
+    deadline = time.monotonic() + max(0, args.wait)
+    state: dict = {}
+    while time.monotonic() < deadline:
+        time.sleep(min(10.0, max(0.5, deadline - time.monotonic())))
+        state = _daemon("GET", f"/todos/{_quote(full_id)}/close-judge")
+        if state.get("state") != "judging":
+            break
+    if not state or state.get("state") == "judging":
+        print(f"[{full_id[:8]}] the close judge is checking it; read the verdict with "
+              f"`get {full_id[:8]}` later")
+        return
+    last = state.get("last") or {}
+    print(f"[{full_id[:8]}] close judge: {last.get('verdict')}"
+          + (f" — {last.get('missing')}" if last.get("missing") else "")
+          + (f" (status {state.get('status')})" if state.get("status") else ""))
 
 
 def cmd_delete(args: argparse.Namespace) -> None:
+    """Delete a ToDo on the person's own words of this turn (``close-on-words``)."""
+    if args.hard:
+        sys.exit("a hard delete is the person's, in the app; --said soft-deletes it")
     conn = _connect()
     row = _resolve_todo(conn, args.todo_id)
-    full_id = row["id"]
-
-    if args.hard:
-        conn.execute("DELETE FROM todos WHERE id = ?", (full_id,))
-    else:
-        conn.execute(
-            "UPDATE todos SET status = 'deleted', updated_at = ? WHERE id = ?",
-            (_now_iso(), full_id),
-        )
-    conn.commit()
     conn.close()
-    print(f"{'Deleted' if args.hard else 'Soft-deleted'} todo [{full_id[:8]}]: {row['title']}")
+    if not args.said:
+        sys.exit("a ToDo is deleted only on the person's own words of this turn: add --said "
+                 "\"<the whole sentence in which they ask for it>\"")
+    _daemon("POST", f"/todos/{_quote(row['id'])}/close-on-words", {"status": "deleted", "said": args.said})
+    print(f"Soft-deleted todo [{row['id'][:8]}]: {row['title']}")
 
 
 def main() -> None:
@@ -660,10 +717,19 @@ def main() -> None:
     p_add = sub.add_parser("add", help="Create a new todo")
     p_add.add_argument("--title", "-t", required=True, help="Todo title")
     p_add.add_argument("--description", "-d", default=None, help="Why this todo exists + background")
-    p_add.add_argument("--priority", "-p", choices=VALID_PRIORITIES, default="none", help="Priority level")
+    p_add.add_argument("--priority", "-p", choices=ADD_PRIORITIES, required=True, help="Priority level")
+    p_add.add_argument("--priority-reason", required=True, help="One sentence: why this priority")
+    p_add.add_argument("--owner", choices=OWNERS, required=True,
+                       help="person: only the person can do it (give --person-reason); swarm: Swarm's "
+                            "own work that waits for --start-when (work Swarm can do now goes to Swarm Out)")
+    p_add.add_argument("--person-reason", choices=PERSON_REASONS, default=None,
+                       help="why it is the person's: intent, irreversible, privacy, account")
+    p_add.add_argument("--start-when", default=None, metavar="JSON",
+                       help='owner swarm: what it waits for, e.g. \'{"kind": "date", "at": "2026-12-31"}\' '
+                            'or \'{"kind": "swarm_out_run", "ref": "so_0123456789ab"}\'')
     p_add.add_argument("--source", default=None, help="Source reference (e.g. Slack thread URL)")
-    p_add.add_argument("--source-type", choices=ADD_SOURCE_TYPES, default="manual",
-                       help="Source type (ai_detected is written only by the backend)")
+    p_add.add_argument("--source-type", choices=ADD_SOURCE_TYPES, default="chat",
+                       help="Source type (manual is the person's own form; ai_detected the backend's)")
     p_add.add_argument("--due-date", default=None, help="Due date (ISO format)")
     p_add.add_argument("--source-ref", default=None,
                        help="The external object it is about (a URL or <kind>:<id>): an open "
@@ -687,7 +753,7 @@ def main() -> None:
     p_update.add_argument("todo_id", help="Todo ID (or prefix)")
     p_update.add_argument("--title", "-t", default=None, help="New title")
     p_update.add_argument("--description", "-d", default=None, help="New description")
-    p_update.add_argument("--priority", "-p", choices=VALID_PRIORITIES, default=None, help="New priority")
+    p_update.add_argument("--priority", "-p", choices=ADD_PRIORITIES, default=None, help="New priority")
     p_update.add_argument("--due-date", default=None, help="New due date (ISO format, or 'clear')")
     _add_condition_args(p_update, clearable=True)
     _add_context_args(p_update)
@@ -696,18 +762,25 @@ def main() -> None:
     p_status = sub.add_parser("status", help="Change todo status")
     p_status.add_argument("todo_id", help="Todo ID (or prefix)")
     p_status.add_argument("new_status", choices=VALID_STATUSES, help="New status")
+    p_status.add_argument("--said", default=None,
+                          help="cancelled/deleted: the person's whole sentence of this turn asking for it")
 
     # --- suggest-done ---
-    p_done = sub.add_parser("suggest-done", help="Report the work done: the ToDo goes to the person's review")
+    p_done = sub.add_parser("suggest-done", help="Claim the work done: the close judge checks it")
     p_done.add_argument("todo_id", help="Todo ID (or prefix)")
     p_done.add_argument("--note-file", required=True,
                         help="what was done, where it ran, where the result is (1 to 2000 characters)")
+    p_done.add_argument("--evidence", action="append", default=[],
+                        help="commit:<sha>[@<repo>], run:so_<id>, file:<path> or todo:<id> (repeat)")
+    p_done.add_argument("--wait", type=int, default=0, help="seconds to wait for the verdict")
     _add_condition_args(p_done)
 
     # --- delete ---
     p_delete = sub.add_parser("delete", help="Delete a todo")
     p_delete.add_argument("todo_id", help="Todo ID (or prefix)")
-    p_delete.add_argument("--hard", action="store_true", help="Hard delete (remove from DB)")
+    p_delete.add_argument("--said", default=None,
+                          help="the person's whole sentence of this turn asking for the delete")
+    p_delete.add_argument("--hard", action="store_true", help="refused: a hard delete is the person's")
 
     args = parser.parse_args()
 

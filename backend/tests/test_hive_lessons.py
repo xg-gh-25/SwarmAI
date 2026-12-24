@@ -157,7 +157,7 @@ def test_a_hive_lesson_reaches_the_brains_improvement_through_the_judge(cdf_env)
 
 
 def _todo(title: str, scope: str) -> dict:
-    return {"kind": "todo", "next_step": "Look into it first.", "scope": scope, "title": title,
+    return {"kind": "todo", "acceptance": "It is done.", "priority": "low", "priority_reason": "Needed later.", "left_because": "needs_person", "person_reason": "intent", "next_step": "Look into it first.", "scope": scope, "title": title,
             "what": f"{title}: open.", "evidence": ["event:hive-local"]}
 
 

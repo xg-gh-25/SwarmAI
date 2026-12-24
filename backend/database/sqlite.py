@@ -1739,7 +1739,16 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 35 — hive_instances.request_id: the "Add" click that created a Hive, unique (2026-12-21)
 # 36 — todos.done_when, closed_by, source_ref: a ToDo's completion condition (2026-12-23)
 # 37 — hive_instances.alias: the short name the person gives a machine (2026-12-24)
-CURRENT_SCHEMA_VERSION = 37
+# 38 — todos.owner, person_reason, start_when, priority_reason: ToDo admission (2026-12-24)
+CURRENT_SCHEMA_VERSION = 38
+
+#: the ToDo admission columns (migration v38, and the legacy step for a store at version 0)
+_TODO_ADMISSION_COLS = {
+    "owner": "TEXT CHECK (owner IS NULL OR owner IN ('person','swarm'))",
+    "person_reason": "TEXT",
+    "start_when": "TEXT",
+    "priority_reason": "TEXT",
+}
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
 #: Bot's protected records (goal, acceptance, ...) through core.bots.store, the latest version per kind
@@ -2358,6 +2367,10 @@ class SQLiteDatabase(BaseDatabase):
         done_when TEXT,
         closed_by TEXT,
         source_ref TEXT,
+        owner TEXT CHECK (owner IS NULL OR owner IN ('person','swarm')),
+        person_reason TEXT,
+        start_when TEXT,
+        priority_reason TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (workspace_id) REFERENCES swarm_workspaces(id) ON DELETE CASCADE,
@@ -3828,6 +3841,29 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v37: hive_instances.alias")
 
+        if current_version < 38 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 37:
+            # Version 38: ToDo admission (design 2026-12-24-todo-admission-and-close-judge
+            # §3.1, core/todo_admission): who must act (owner), why a model-written ToDo is
+            # the person's (person_reason), when Swarm starts its own (start_when, a JSON
+            # condition) and why this priority (priority_reason). Additive only: four
+            # nullable columns, no row touched; a row without an owner is read with its
+            # effective owner (todo_admission.effective_owner).
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(todos)")).fetchall()}
+                if cols:                                   # no table: nothing to add to
+                    for col, decl in _TODO_ADMISSION_COLS.items():
+                        if col not in cols:
+                            await conn.execute(f"ALTER TABLE todos ADD COLUMN {col} {decl}")
+                await conn.execute("PRAGMA user_version = 38")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v38: todos.owner, person_reason, start_when, priority_reason")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4178,6 +4214,7 @@ class SQLiteDatabase(BaseDatabase):
             "done_when": "TEXT",
             "closed_by": "TEXT",
             "source_ref": "TEXT",
+            **_TODO_ADMISSION_COLS,
         }
         for _col, _decl in _flow_cols.items():
             if _col not in todo_column_names:

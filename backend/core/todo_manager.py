@@ -52,8 +52,9 @@ def _redact_context(linked_context: Optional[str]) -> Optional[str]:
     return json.dumps(clean(value), ensure_ascii=False)
 
 
-#: the work-packet keys only the product writes (to_review); confirm reads them
-REVIEW_MARKS = ("review_suggested_by", "review_suggested_then")
+#: the work-packet keys only the product writes (to_review; the close judge's record,
+#: core/todo_close_judge); confirm and the judge read them, so no edit sets or drops one
+REVIEW_MARKS = ("review_suggested_by", "review_suggested_then", "close_judge")
 
 
 def _keep_review_marks(incoming: Optional[str], stored: Optional[str]) -> Optional[str]:
@@ -116,7 +117,8 @@ class ToDoManager:
             raise ValueError("SwarmWS workspace config not found. Please initialize the application first.")
         return default_workspace["id"]
 
-    async def create(self, data: ToDoCreate, *, dedup_by_title: bool = True) -> ToDoResponse:
+    async def create(self, data: ToDoCreate, *, dedup_by_title: bool = True,
+                     by_person: bool = False) -> ToDoResponse:
         """Create a new ToDo.
 
         Args:
@@ -127,12 +129,22 @@ class ToDoManager:
                   assigns (a Bot's thread, core/bots/executor._create_todo) and that has
                   already looked for it: a title shared by two threads, or by a ToDo in
                   review, is then not the same work.
+            by_person: the person writes it themselves (``POST /api/todos`` with the
+                  person's caller: the app's form, a click); any other caller is a model.
+
+        Every create passes the admission checks first (core/todo_admission: a priority,
+        an owner, a start condition for Swarm's, and for a model's ToDo the reasons and
+        the work packet), whatever its source: AdmissionError (a ValueError) and nothing
+        is written. A ToDo written wakes the Bots that read ToDos (core/todo_bot_input).
 
         Returns:
             ToDoResponse: The created ToDo (or existing if deduplicated).
 
         Validates: Requirements 1.3, 4.1, 6.2
         """
+        import asyncio as _asyncio
+        from core import todo_admission
+        admitted = await _asyncio.to_thread(todo_admission.check, data, by_person=by_person)
         if data.source_type.value == "ai_detected":
             data = self.gate_ai_detected(data)
 
@@ -198,12 +210,18 @@ class ToDoManager:
             "task_id": None,
             "source_ref": source_ref,
             "done_when": done_when,
+            **admitted,
             "created_at": now,
             "updated_at": now,
         }
 
         result = await db.todos.put(todo_dict)
         logger.info(f"Created ToDo {todo_id} in workspace {workspace_id}")
+        try:
+            from core.todo_bot_input import wake_on_new
+            wake_on_new()
+        except Exception:  # noqa: BLE001 — a hint to the Bots, never the ToDo's write
+            logger.debug("ToDo %s: no Bot check started", todo_id[:8], exc_info=True)
 
         return self._dict_to_response(result)
 
@@ -546,7 +564,8 @@ class ToDoManager:
         anyone) goes back to ``pending`` with its review, dispatch, ``closed_by`` and
         ``done_when`` cleared, so the fact it was closed on does not close it again. A note in
         its work packet says so (and why Swarm had closed it). One conditional write per try
-        on the row as read. True when it was reopened."""
+        on the row as read. The close judge's record (``linked_context.close_judge``) is
+        removed in either case. True when it was reopened."""
         from core.todo_conditions import describe, loads_stored
         for _ in range(_CAS_TRIES):
             row = await db.todos.get(todo_id)
@@ -559,6 +578,8 @@ class ToDoManager:
                 ctx = {}
             ctx = ctx if isinstance(ctx, dict) else {}
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+            # the close judge's record and its count go with what it judged (design §4)
+            ctx.pop("close_judge", None)
             if status in ACTIVE_STATUSES and row.get("review_state") == "completed":
                 by = ctx.pop("review_suggested_by", None)
                 ctx.pop("review_suggested_then", None)
@@ -575,7 +596,10 @@ class ToDoManager:
                 ctx.pop("review_suggested_then", None)
                 evidence = loads_stored(row.get("closed_by"))
                 note = f"[{stamp}] Reopened by the person."
-                if evidence:
+                if evidence and evidence.get("by") == "close_judge":
+                    note += (" Swarm had closed it on the close judge's verdict; the record was "
+                             "removed.")
+                elif evidence:
                     note += (f" Swarm had closed it because {describe(evidence)}; its completion "
                              "condition was removed so the same fact does not close it again.")
                 updates = {"status": ToDoStatus.PENDING.value, "review_state": None,
@@ -665,7 +689,35 @@ class ToDoManager:
         if data.status is not None:
             updates["status"] = data.status.value
         if data.priority is not None:
+            if data.priority.value not in ("high", "medium", "low"):
+                raise ValueError("a ToDo's priority is high, medium or low (none is not written)")
             updates["priority"] = data.priority.value
+        if data.priority_reason is not None:
+            updates["priority_reason"] = " ".join(data.priority_reason.split()) or None
+        if data.owner is not None or data.person_reason is not None or data.start_when is not None:
+            from core.todo_admission import effective_owner, parse_start
+            owner = data.owner.value if data.owner is not None else effective_owner(existing)
+            if data.owner is not None:
+                updates["owner"] = owner
+            if data.person_reason is not None:
+                updates["person_reason"] = data.person_reason.value
+            if data.start_when is not None:
+                import asyncio as _asyncio
+                updates["start_when"] = json.dumps(await _asyncio.to_thread(parse_start, data.start_when),
+                                                   ensure_ascii=False, sort_keys=True)
+            # the shapes create admits: Swarm's own ToDo has a start condition and no
+            # person_reason; the person's has no start condition
+            if owner == "swarm":
+                if not (updates.get("start_when") or existing.get("start_when")):
+                    from core.todo_admission import NO_START
+                    raise ValueError(NO_START)
+                if data.person_reason is not None:
+                    raise ValueError("person_reason is for a ToDo of the person's")
+                updates["person_reason"] = None
+            elif data.start_when is not None:
+                raise ValueError("start_when is for a ToDo of Swarm's (owner=swarm)")
+            elif data.owner is not None:
+                updates["start_when"] = None
         if data.due_date is not None:
             updates["due_date"] = data.due_date.isoformat()
         if data.linked_context is not None:
@@ -892,6 +944,7 @@ class ToDoManager:
         Returns:
             ToDoResponse Pydantic model.
         """
+        from core.todo_admission import effective_owner
         return ToDoResponse(
             id=data["id"],
             workspace_id=data["workspace_id"],
@@ -918,6 +971,10 @@ class ToDoManager:
             source_ref=data.get("source_ref"),
             done_when=_stored_object(data.get("done_when")),
             closed_by=_stored_object(data.get("closed_by")),
+            owner=effective_owner(data),
+            person_reason=data.get("person_reason"),
+            start_when=_stored_object(data.get("start_when")),
+            priority_reason=data.get("priority_reason"),
             created_at=self._parse_datetime(data["created_at"]) or datetime.now(timezone.utc),
             updated_at=self._parse_datetime(data["updated_at"]) or datetime.now(timezone.utc),
         )

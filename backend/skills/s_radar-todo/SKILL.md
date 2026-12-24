@@ -10,7 +10,22 @@ tier: always
 > fullscreen Flow|History workbench). There is NO "Radar sidebar" anymore.
 
 Manage ToDo items surfaced in the left-nav ToDo card/overlay. ToDos are stored in
-SQLite (`~/.swarm-ai/data.db`) and displayed in the ToDo overlay's Flow board.
+SQLite (`~/.swarm-ai/data.db`) and displayed in the ToDo overlay's Flow board. Reads go
+straight to the database; every write that makes or closes a ToDo goes through the
+local daemon, so the same admission checks and the same close judge apply to you as to
+every other writer.
+
+**A ToDo is admitted only with** a priority (`high` / `medium` / `low`, with one sentence
+why), an owner, a next step and an acceptance:
+
+- `--owner person` only when the person alone can do or decide it, with
+  `--person-reason`: `intent` (what they want, their own words, a rule for the OS),
+  `irreversible` (an irreversible or off-machine act kept for them), `privacy` (their data
+  or privacy reaching others) or `account` (their sign-in, account or money);
+- `--owner swarm` only for Swarm's own work that waits for something, with
+  `--start-when`: a condition a machine can check that does not hold yet. Work Swarm can
+  do now is no ToDo: hand it to Swarm Out now (s_swarm-out). Work nobody would miss is
+  dropped.
 
 **Core principle:** Every todo is a **self-contained work packet**. When a user
 drags a todo into a chat tab or says "work on this todo", the agent must be able
@@ -44,7 +59,7 @@ Every todo's `linked_context` field stores a JSON object with structured context
 |-------|-----------|---------|
 | `next_step` | **YES** | Concrete first action. Not vague — an actual step the agent executes. |
 | `files` | YES for code todos | Source files to read/modify. Relative to swarmai repo root. |
-| `acceptance` | Recommended | How to know it's done. "Tests pass" is not enough — describe the behavior. |
+| `acceptance` | **YES** | How to know it's done. "Tests pass" is not enough — describe the behavior. The close judge checks a claim against it. |
 | `design_docs` | If exists | Design docs or specs. Agent reads these before starting. |
 | `commits` | If relevant | Related git commits for context (e.g. prior fix attempts). |
 | `sessions` | If relevant | Chat session IDs where this was discussed. |
@@ -60,6 +75,8 @@ Every todo's `linked_context` field stores a JSON object with structured context
 "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py add \
   --title "Implement append-message queue (Phase 1)" \
   --priority high \
+  --priority-reason "Messages typed during a stream are lost today." \
+  --owner person --person-reason intent \
   --source-type chat \
   --description "Design doc v2 approved. Queue-based append: never stops stream, input always enabled, last message wins." \
   --files backend/core/session_unit.py desktop/src/hooks/useChatStreamingLifecycle.ts desktop/src/pages/ChatPage.tsx \
@@ -84,12 +101,20 @@ Every todo's `linked_context` field stores a JSON object with structured context
 
 **Other args:**
 - `--title` / `-t` (required): Todo title
-- `--priority` / `-p`: `high` | `medium` | `low` | `none` (default: none)
+- `--priority` / `-p` (required): `high` | `medium` | `low`
+- `--priority-reason` (required): one sentence, why this priority
+- `--owner` (required): `person` (with `--person-reason`) or `swarm` (with `--start-when`)
+- `--person-reason`: `intent` | `irreversible` | `privacy` | `account`
+- `--start-when JSON`: what Swarm's own ToDo waits for before it can start, e.g.
+  `'{"kind": "date", "at": "2026-12-31"}'`, `'{"kind": "swarm_out_run", "ref": "so_<id>"}'` or a
+  kind the internal toolkit declares; an optional `"note"` names the part a machine cannot
+  check (the AutoToDo Bot judges it)
 - `--description` / `-d`: Why this todo exists + background
-- `--source-type`: `manual` | `chat` | `email` | `slack` | `meeting` | `integration`
-  (not `ai_detected`: see below)
+- `--source-type`: `chat` (default) | `email` | `slack` | `meeting` | `integration`
+  (not `manual`, the person's own form, nor `ai_detected`: see below)
 - `--source`: Source reference (e.g. "Slack #general thread", "email from X")
-- `--due-date`: ISO date string (work past it shows overdue; it never closes the ToDo)
+- `--due-date`: ISO date string (work past it shows overdue; it never closes the ToDo). A
+  deadline named in the mail or message the ToDo comes from goes here.
 - `--source-ref`: the external object the ToDo is about (a URL, or `<kind>:<id>` such as
   `review:1234`). One open ToDo per object: when one is already open for it, `add` prints
   that one and adds nothing, whatever its title. Give it for every ToDo made from a message
@@ -102,8 +127,9 @@ Every todo's `linked_context` field stores a JSON object with structured context
 A ToDo can carry one fact a machine can check. The daemon checks it about every half hour.
 When it holds, a ToDo you made (any source type but `manual`) is closed with that fact as
 its evidence, which the person sees on the ToDo and can undo with Reopen; a `manual` ToDo,
-the person's own, goes to their review instead. Only the person changes a ToDo's status,
-owner or condition through the app's API; you report work done with `suggest-done`.
+the person's own, goes to their review instead. No judge runs for a fact. Only the person
+changes a ToDo's status, owner or condition through the app's API; you claim work done
+with `suggest-done`.
 
 - `--expires 2026-12-20` (on `add` only): a notice that no longer matters after that day
   lapses then. A date is given when the ToDo is made and only lapses it: it never marks work
@@ -190,32 +216,49 @@ without duplicates; scalar fields (next_step, acceptance) overwrite.
 ### Change status
 
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py status <todo_id> handled
 "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py status <todo_id> in_discussion
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py status <todo_id> cancelled
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py status <todo_id> cancelled --said "<the person's sentence>"
 ```
 
-Valid statuses: `pending`, `overdue`, `in_discussion`, `handled`, `cancelled`, `deleted`
+Moving an open ToDo between `pending`, `overdue` and `in_discussion` is yours. `handled` is
+never set here: claim the work with `suggest-done`. `cancelled` and `deleted` only on the
+person's own words of this turn: `--said` is the whole sentence of their message in which
+they ask for it, copied exactly; the daemon checks it against their message and refuses
+anything else. A closed ToDo is reopened only by the person, in the app.
 
-### Report a ToDo's work as done
+### Claim a ToDo's work as done
 
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py suggest-done <todo_id> --note-file <file>
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py suggest-done <todo_id> --note-file <file> \
+  --evidence commit:<sha>@<repo path> --evidence file:<path> --wait 300
 ```
 
-The ToDo goes to the person's review (it shows as To Confirm; they confirm or reopen it);
-the note says what was done, where it ran and where the result is. Your word alone never
-closes it. Add `--done-when` when the work is finished by a fact that comes
-later (the Hive run it went to being accepted, a review being merged): the ToDo then waits
-for that fact and closes on it. Use it for a ToDo you worked on, such as one dispatched to
-you; `status <id> handled` is for the person's own word that it is done.
+Any agent's word that a ToDo is done is a claim for the close judge: an independent,
+sealed session that sees only the ToDo (its acceptance and next step) and your evidence,
+never this conversation. Name the evidence that shows the work is done:
+`commit:<sha>[@<repo path>]`, `run:so_<id>` (an accepted Swarm Out run), `file:<path>`, or
+`todo:<id>` for a ToDo that duplicates that open one. Evidence that does not resolve is
+refused before any judge runs. The judge answers:
+
+- `close`: Swarm closes the ToDo, with the judge's record on it (the person can Reopen it);
+- `not_done`: what is missing goes into the ToDo's notes; do it and claim again. After the
+  third `not_done` the ToDo is open work again, and a new claim waits for a new hand-off or
+  the person's Reopen;
+- `needs_person`: the ToDo goes to the person's review with the reason.
+
+`--wait N` waits up to N seconds for the verdict; without it, read it later with `get`.
+Add `--done-when` instead when the work is finished by a fact that comes later (the Hive
+run it went to being accepted, a review being merged): the ToDo then waits for that fact
+and closes on it, with no judge.
 
 ### Delete a todo
 
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py delete <todo_id>          # soft delete (status → deleted)
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py delete <todo_id> --hard    # hard delete (remove from DB)
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py delete <todo_id> --said "<the person's sentence>"
 ```
+
+Only on the person's own words of this turn, as for `cancelled`. A hard delete is the
+person's, in the app.
 
 ## Linked context
 
@@ -228,14 +271,16 @@ you; `status <id> handled` is for the person's own word that it is done.
 
 ### AI-detected todos (source_type=`ai_detected`) — not written by this skill
 
-An `ai_detected` ToDo is one a model writes without the user in the loop. The backend
-writes it through one gate (credentials redacted; refused when the injection scanner
-flags its text), which this CLI cannot apply, so `add` does not accept
+An `ai_detected` ToDo is one a model writes without the user in the loop (a run's or a
+Hive's leftover work, a Bot). The backend writes it through its own gate (credentials
+redacted; refused when the injection scanner flags its text), so `add` does not accept
 `--source-type ai_detected`. Nothing writes one after a session: the activity summary
-only sends an open ToDo the session finished to review, it never creates one (a ToDo
-written later from the transcript was mostly work still in progress or already done).
-A ToDo you create during a chat, with the user there, is a `chat` ToDo; give it
-`--description` (why, and what triggered it), `--next-step` and `--files`.
+only claims an open ToDo the session finished, for the close judge, it never creates one.
+A run's leftover work that is Swarm's own (out of the task's scope, a capability the
+machine lacked, review rounds run out) is handed to Swarm Out as a follow-up, not written
+as a ToDo. A ToDo you create during a chat, with the user there, is a `chat` ToDo; give
+it `--description` (why, and what triggered it), `--next-step`, `--acceptance` and
+`--files`.
 
 ## Proactive ToDo Detection
 
@@ -244,10 +289,18 @@ session, record work that was decided to be done later and say so in your reply.
 ToDo is written after the session. So when a session leaves real work for later, this
 is the only moment it gets recorded: decide it here, with the rules below.
 
-### The Regret Test
+### Before you create one
 
-Before creating any proactive todo, ask: **"Would the user regret NOT seeing this tomorrow?"**
-If you're not confident the answer is yes → don't create it.
+1. **Swarm can do it now** → no ToDo: hand it to Swarm Out now.
+2. **You cannot say what breaks if it is never done** → no ToDo.
+3. **An open ToDo is already about the same object** → no ToDo: update that one.
+4. **A release step or a state of the moment** (push, build, deploy, "waiting for CI") →
+   no ToDo.
+5. **A Brain entry is out of date** → no ToDo: correct the entry through CDF (an override
+   or a withdrawal).
+
+Then ask: **"Would the user regret NOT seeing this tomorrow?"** If you're not confident the
+answer is yes → don't create it.
 
 ### Announce in chat
 
@@ -279,7 +332,10 @@ If you're not confident the answer is yes → don't create it.
 ### Context Requirements for Proactive Todos
 
 Every proactive todo MUST have:
+- `--priority` and `--priority-reason`
+- `--owner` with `--person-reason` (person) or `--start-when` (swarm)
 - `--next-step` — concrete first action (not "investigate" — an actual step)
+- `--acceptance` — measurable definition of done
 - `--files` — for code-related todos, all files involved
 - `--description` — WHY this was flagged, what triggered detection
 - `--source-type chat`
@@ -288,13 +344,17 @@ Should have (when applicable):
 - `--design-docs` — if a design doc exists for this work
 - `--commits` — recent related commits
 - `--memory-refs` — any MEMORY.md COEs, lessons, or decisions that apply
-- `--acceptance` — measurable definition of done
 - `--blockers` — what's blocking, if anything
 
 ## Lifecycle
 
-Open ToDos (pending, overdue, in_discussion) are never closed on a timer; a pending or overdue one left
-untouched shows in Needs You. Handled, cancelled and deleted ToDos are appended to
+Open ToDos (pending, overdue, in_discussion) are never closed on a timer; a pending or overdue one of
+the person's left untouched shows in Needs You (one of Swarm's is Swarm's own matter). The
+AutoToDo Bot looks after the open ones every day and whenever one is written: it claims the
+ones already done for the close judge, merges duplicates, hands Swarm's own to Swarm Out
+once their start has come, and corrects a priority or owner that does not fit. A ToDo
+dragged into a chat is `in_discussion` while that chat runs, and back to `pending` when it
+ends. Handled, cancelled and deleted ToDos are appended to
 `Knowledge/Archives/todo-archive.jsonl` and removed from the DB 14 days after their last update.
 
 ## Integration Notes
@@ -303,8 +363,8 @@ untouched shows in Needs You. Handled, cancelled and deleted ToDos are appended 
 - **Workspace ID**: Always `swarmws` (single-workspace model)
 - **Frontend refresh**: the ToDo overlay polls on open/tab-switch. New todos appear
   when the user opens the ToDo card or switches tabs.
-- **No API needed**: Direct SQLite writes — avoids sandbox network restrictions.
-- **Concurrent safety**: SQLite WAL mode handles concurrent reads from backend +
-  writes from agent. Single-writer serialization is automatic.
+- **Writes through the daemon**: `add`, `suggest-done`, a cancel and a delete call the local
+  daemon (`SWARM_BACKEND_PORT`, as this session: `SWARM_CALLER_KEY`); `update` and a move
+  between open statuses write SQLite directly (WAL mode, safe with the backend's reads).
 - **Drag-to-chat**: When user drags a todo into chat, frontend sends the todo ID.
   Agent calls `get <id>` to load the full work packet, then executes.

@@ -114,10 +114,31 @@ class Offer:
         return (self.open_runs + self.in_flight, self.streaming, mem, self.name)
 
 
+#: what a task may say it needs of the machine it runs on (design
+#: docs/design/2026-12-24-todo-admission-and-close-judge.md §6: the capabilities Hive work
+#: was measured to lack), matched by placement against ``offer_capabilities``
+CAPABILITIES = ("internal_login", "review_tool", "browser", "local_data")
+#: needs no Hive meets: the work stays on this machine (core/task_spec.admit refuses it)
+LOCAL_ONLY = frozenset({"local_data"})
+
+
+def offer_capabilities(offer: "Offer") -> frozenset:
+    """The capabilities a location offers, from what its carrier declares: an SSH machine
+    that reaches the private network carries the person's internal sign-in and their review
+    tool (design 2026-12-18-ssh-hive-parity); no Hive declares a browser or this machine's
+    data."""
+    caps: set[str] = set()
+    if offer.reaches_private:
+        caps |= {"internal_login", "review_tool"}
+    return frozenset(caps)
+
+
 @dataclass(frozen=True)
 class Needs:
     """What placement must respect for one task."""
     private: tuple[str, ...] = ()               # private-network needs (task_spec); () = none
+    #: what the task needs of its machine (``CAPABILITIES``); () = nothing
+    capabilities: tuple[str, ...] = ()
     named: Optional[str] = None                 # a location named by the person or agent
     held: frozenset = frozenset()               # ids or names a Swarm Run holds at another Brain version
     brain: Optional[str] = None                 # the Brain the task goes under (what ``held`` holds)

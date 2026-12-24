@@ -862,6 +862,19 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWi
             )}
           </Section>
         )}
+        {terminal && todo.closedByJudge && (
+          <Section label={t('ui.ToDoOverlay.closedByJudgeTitle')}>
+            <p className="text-[var(--color-text)] break-words" data-testid="todo-drawer-closedbyjudge">
+              {t('ui.ToDoOverlay.closedByJudgeNote')}
+            </p>
+            <ul className="flex flex-col gap-0.5 font-mono text-meta text-[var(--color-text-muted)]">
+              {todo.closedByJudge.evidence.map((e) => <li key={e} className="break-all">{e}</li>)}
+            </ul>
+            {todo.closedByJudge.at && (
+              <p className="text-meta tabular-nums text-[var(--color-text-faint)]">{t('ui.ToDoOverlay.checkedAt', { when: fmtTs(todo.closedByJudge.at) })}</p>
+            )}
+          </Section>
+        )}
         {!terminal && todo.doneWhen && (
           <Section label={t('ui.ToDoOverlay.waitsTitle')}>
             <p className="text-[var(--color-text)] break-words" data-testid="todo-drawer-doneWhen">{waitsText(t, todo.doneWhen)}</p>
@@ -1100,7 +1113,9 @@ function TodoForm({ mode, initial, onSaved, onCancel }: {
   const { t } = useTranslation();
   const initialWp = useMemo(() => parseWorkPacket(initial?.linkedContext ?? null), [initial]);
   const [title, setTitle] = useState(initial?.title ?? '');
-  const [priority, setPriority] = useState<Priority>(initial?.priority ?? 'none');
+  // a new ToDo has no priority until the person picks one (the backend refuses none);
+  // an older ToDo saved with none keeps it until they pick one
+  const [priority, setPriority] = useState<Priority | null>(initial?.priority ?? null);
   const [description, setDescription] = useState(initial?.description ?? '');
   const [nextStep, setNextStep] = useState((initialWp?.next_step as string) ?? '');
   const [busy, setBusy] = useState(false);
@@ -1159,6 +1174,7 @@ function TodoForm({ mode, initial, onSaved, onCancel }: {
   const submit = useCallback(async () => {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) { setErr(t('ui.ToDoOverlay.errTitleRequired')); return; }
+    if (!isEdit && (!priority || priority === 'none')) { setErr(t('ui.ToDoOverlay.errPriorityRequired')); return; }
     setBusy(true); setErr(null);
     const ns = nextStep.trim();
     try {
@@ -1167,7 +1183,8 @@ function TodoForm({ mode, initial, onSaved, onCancel }: {
         const linkedContext = mergeWorkPacket(initial.linkedContext, { next_step: ns });
         await todosService.update(initial.id, {
           title: trimmedTitle,
-          priority,
+          // a priority is sent only once there is a real one (the backend refuses none)
+          ...(priority && priority !== 'none' ? { priority } : {}),
           description: description.trim(),
           linkedContext,
         });
@@ -1175,7 +1192,9 @@ function TodoForm({ mode, initial, onSaved, onCancel }: {
         const created = await todosService.create({
           workspaceId: 'swarmws',
           title: trimmedTitle,
-          priority,
+          priority: priority as Priority,
+          // the person's own ToDo: they are who acts on it (they may still let Swarm do it)
+          owner: 'person',
           sourceType: 'manual',
           description: description.trim() || undefined,
           linkedContext: ns ? JSON.stringify({ next_step: ns }) : undefined,
@@ -1224,9 +1243,9 @@ function TodoForm({ mode, initial, onSaved, onCancel }: {
             placeholder={t('ui.ToDoOverlay.titlePlaceholder')}
           />
         </Field>
-        <Field label={t('ui.ToDoOverlay.priority')}>
-          <div className="flex gap-1.5">
-            {(['high', 'medium', 'low', 'none'] as Priority[]).map((p) => {
+        <Field label={t('ui.ToDoOverlay.priorityRequired')}>
+          <div className="flex gap-1.5" data-testid="todo-form-priority">
+            {(['high', 'medium', 'low'] as Priority[]).map((p) => {
               const active = priority === p;
               const c = PRIORITY_COLOR[p];
               return (

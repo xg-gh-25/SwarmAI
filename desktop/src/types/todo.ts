@@ -62,6 +62,11 @@ export interface ToDo {
   doneWhen: ToDoCondition | null;
   /** The evidence Swarm closed it on; null when it was not closed that way. */
   closedBy: ToDoClosedBy | null;
+  /** The close judge's record when Swarm closed it on the judge's verdict
+   *  (backend core/todo_close_judge): the evidence it closed on, when. */
+  closedByJudge: ToDoJudgeClose | null;
+  /** Who must act on it (backend core/todo_admission.effective_owner). */
+  owner: ToDoOwner;
   createdAt: string;
   updatedAt: string;
 }
@@ -85,13 +90,27 @@ export interface ToDoClosedBy {
   checkedAt: string;
 }
 
+/** Who must act on a ToDo (backend schemas/todo.py ToDoOwner). */
+export type ToDoOwner = 'person' | 'swarm';
+
+/** Swarm closed it on the close judge's verdict (closed_by with by=close_judge). */
+export interface ToDoJudgeClose {
+  verdict: 'close';
+  evidence: string[];
+  judgeSession: string;
+  at: string;
+}
+
 export interface ToDoCreateRequest {
   workspaceId?: string;
   title: string;
   description?: string;
   source?: string;
   sourceType?: ToDoSourceType;
+  /** Required by the backend's admission: high, medium or low (never none). */
   priority?: Priority;
+  /** Required by the backend's admission: who must act on it. */
+  owner?: ToDoOwner;
   dueDate?: string;
   /** JSON-encoded work packet (next_step/files/design_docs/…). The manual
    *  New-ToDo form encodes `{ next_step }` here; backend ToDoCreate accepts it

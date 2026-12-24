@@ -29,8 +29,12 @@ You prepare; the person decides and sends. You never send a reply yourself.
   matters to their goal, nothing otherwise.
 - An aware item that is past its due date or that the person already answered elsewhere:
   propose `close_aware_item`.
-- Something only the person can decide (not a reply): propose `create_todo` with a short
-  title, or `escalate` when it cannot wait.
+- Something only the person can decide or do (not a reply): propose `create_todo` with a
+  short title, its priority and why, the reason it is theirs (`person_reason`), the next
+  step, what counts as done, and the deadline the message names (`due`); or `escalate`
+  when it cannot wait.
+- Work that is Swarm's own (a red CI run, an alert to look into): propose `create_todo`
+  with `owner` `swarm`; it goes to Swarm Out, never into the person's ToDos.
 
 ## D. Watched people and projects
 

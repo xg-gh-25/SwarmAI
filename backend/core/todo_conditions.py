@@ -31,7 +31,8 @@ a task of its own (``lifecycle_manager``), at most ``SWEEP_CONCURRENCY`` checks 
 the toolkit's declarations read once per sweep.
 
 A model's verdict is never a condition: a session summary, the lifecycle hook or a
-``suggest-done`` without a condition only suggests (the ToDo shows as To Confirm).
+``suggest-done`` without a condition is a claim for the close judge
+(core/todo_close_judge), never a fact.
 
 The condition, one JSON object::
 

@@ -47,7 +47,8 @@ event as ``stopped="error"`` with its text. The caller's hang guard is its own
 (``asyncio.wait_for`` around this call).
 
 Public: ``ReadScope``, ``UnattendedRun``, ``UnattendedRefused``, ``run_unattended``,
-``unattended_config``, ``create_tool_scope_gate``, ``seal``, ``is_sealed``, ``SEALED_EXCLUDE``,
+``unattended_config``, ``create_tool_scope_gate``, ``seal``, ``is_sealed``, ``is_sealed_strict``,
+``SEALED_EXCLUDE``,
 ``READ_TOOLS``.
 """
 from __future__ import annotations
@@ -169,6 +170,23 @@ def is_sealed(session_id: Optional[str]) -> bool:
         return (_sealed_dir() / session_id).exists()
     except OSError:
         return True
+
+
+def is_sealed_strict(session_id: Optional[str]) -> bool:
+    """Whether *session_id* is a sealed session, for a check that acts on it (the close
+    judge's shell): its seal is in this process or its marker file is there. A marker that
+    cannot be read is no seal here (``is_sealed`` counts it as one: the hooks are the side
+    that must not run)."""
+    if not session_id:
+        return False
+    if session_id in _SEALED:
+        return True
+    if not _SID_RE.fullmatch(session_id):
+        return False
+    try:
+        return (_sealed_dir() / session_id).is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def unattended_config(base: dict, *, scope: Optional[dict] = None,

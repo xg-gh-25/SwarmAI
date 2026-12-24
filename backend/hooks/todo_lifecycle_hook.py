@@ -5,17 +5,19 @@ docs/design/2026-10-25-landings-consumers.md D3), never from a git time window
 (another session's commit in the same hour is not this session's work):
 
 1. **Explicit binding** — the session's metadata holds a ``todo_id`` (a ToDo dragged
-   into the chat). With a recorded outcome the ToDo goes to review
-   (``review_state='completed'``, status unchanged): a session's outcome is not a
-   completion fact, so it is a suggestion the person confirms or reopens (POST
-   /api/todos/{id}/confirm, /reopen); only a completion condition that holds closes a
-   ToDo Swarm made (core/todo_conditions). Without an outcome it becomes ``in_discussion``. Only an active ToDo
-   (pending / overdue / in_discussion, not yet in review) is changed, by ONE
-   conditional write (``db.todos.update_if``), so a Confirm / Reject meanwhile wins.
-2. **Implicit file matching** — no binding: the session's changed files are matched
-   against pending ToDos' ``linked_context.files`` (``_files_overlap``, unchanged);
-   a match moves the ToDo to ``in_discussion``. The pool is SwarmWS outputs plus the
-   session's one working repo, as before, so the basename rule is not widened.
+   into the chat). When the session ends, an ``in_discussion`` ToDo returns to
+   ``pending``: the chat it was being discussed in is over (design
+   2026-12-24-todo-admission-and-close-judge §7). With a recorded outcome (a landing, a
+   file written) the session's work is a claim for the close judge
+   (core/todo_close_judge.claim), its evidence the landed commits and the written files:
+   a session's outcome is no completion fact, so an independent judge checks it against
+   the ToDo's acceptance and Swarm closes it only on its verdict. Only an active ToDo with
+   no review state is changed, each by ONE conditional write (``db.todos.update_if``), so a
+   Confirm / Reject meanwhile wins.
+
+A ToDo is ``in_discussion`` only while a session is bound to it: the implicit file
+matching that used to move an unbound pending ToDo there (a basename overlap with the
+session's changed files) is gone, since no session end could ever release it.
 
 The outcome is three records, each on the pool that owns it:
 
@@ -42,39 +44,14 @@ import json
 import logging
 import os
 from datetime import datetime
-from pathlib import Path
 
 from core.session_hooks import HookContext
-from core.todo_manager import ACTIVE_STATUSES as _ACTIVE, todo_manager
 from database import db
 
 logger = logging.getLogger(__name__)
 
-# Must match swarm_workspace_manager.DEFAULT_WORKSPACE_CONFIG["id"]
-_WORKSPACE_ID = "swarmws"
-
 _LANDINGS_MAX = 20
 _NOTE_LINES = 10
-
-
-def _files_overlap(todo_files: list[str], changed_files: list[str]) -> bool:
-    """Check if any todo file paths overlap with changed files.
-
-    Supports partial path matching — a todo file ``session_unit.py``
-    matches a changed file ``backend/core/session_unit.py``.
-    """
-    if not todo_files or not changed_files:
-        return False
-
-    for todo_file in todo_files:
-        todo_basename = Path(todo_file).name
-        for changed in changed_files:
-            # Exact match or basename match
-            if changed == todo_file or changed.endswith(f"/{todo_file}"):
-                return True
-            if Path(changed).name == todo_basename:
-                return True
-    return False
 
 
 # ── the three records (blocking; each on its own pool) ─────────────────────────
@@ -115,7 +92,7 @@ def _real(p) -> str:
 
 
 async def _outcome(session_id: str) -> dict:
-    """``{entries, landings, partial, match}``: what the session's records say it did."""
+    """``{entries, landings, partial}``: what the session's records say it did."""
     from core import executors
     parts: dict = {}
     for name, pool, fn, args in (
@@ -134,11 +111,25 @@ async def _outcome(session_id: str) -> dict:
     repo_rows = [*cards["rows"], *(f for land in landings for f in land.get("files") or [])]
     entries = {("repo", _real(f.get("gitRoot")), f.get("path")) for f in repo_rows}
     entries |= {("file", _real(o.get("absolutePath") or o.get("path"))) for o in outputs["rows"]}
-    working = _real(cards["working"])
-    match = [o["path"] for o in outputs["rows"] if o.get("path")]
-    match += [f["path"] for f in repo_rows
-              if working and f.get("path") and _real(f.get("gitRoot")) == working]
-    return {"entries": entries, "landings": landings, "partial": partial, "match": match}
+    return {"entries": entries, "landings": landings, "partial": partial}
+
+
+#: the most pieces of evidence one session's outcome gives the close judge
+_EVIDENCE_MAX = 10
+
+
+def evidence_of(out: dict) -> list[str]:
+    """The close judge's evidence in a session's outcome (``_outcome``): each landed
+    commit with its repository, then each file it wrote, at most ``_EVIDENCE_MAX``."""
+    ev: list[str] = []
+    for land in out.get("landings") or []:
+        root = land.get("gitRoot") or ""
+        for sub in land.get("subjects") or []:
+            sha = str(sub.get("sha") or "").strip()
+            if sha:
+                ev.append(f"commit:{sha}@{root}" if root else f"commit:{sha}")
+    ev += sorted(f"file:{e[1]}" for e in out.get("entries") or () if e and e[0] == "file" and e[1])
+    return list(dict.fromkeys(ev))[:_EVIDENCE_MAX]
 
 
 def _note(out: dict) -> str:
@@ -188,53 +179,18 @@ class TodoLifecycleHook:
 
         if bound_todo_id:
             await self._handle_explicit_binding(bound_todo_id, await _outcome(session_id))
-            return  # Explicit binding handled — skip implicit matching
-
-        if context.message_count < 2:
-            return  # Skip trivial sessions (no real work done)
-        await self._handle_implicit_matching((await _outcome(session_id))["match"])
 
     async def _handle_explicit_binding(self, todo_id: str, out: dict) -> None:
-        """A session bound to a ToDo: to review with an outcome, else in_discussion."""
-        if not (out["entries"] or out["landings"]):
-            if await db.todos.update_if(todo_id, {"status": "in_discussion"},
-                                        status_in=_ACTIVE, review_state_null=True):
-                logger.info("ToDo %s: -> in_discussion (source=hook_explicit)", todo_id[:8])
+        """A session bound to a ToDo ended: an in_discussion ToDo returns to pending, and
+        what the session did, when it did anything, is a claim for the close judge."""
+        if await db.todos.update_if(todo_id, {"status": "pending"}, status_in=("in_discussion",),
+                                    review_state_null=True):
+            logger.info("ToDo %s: in_discussion -> pending (its session ended)", todo_id[:8])
+        evidence = evidence_of(out)
+        if not evidence:
             return
-        # the review state and the notes in ONE write, only while the row is as read
-        await todo_manager.to_review(todo_id, _note(out), source="hook_explicit")
-
-    async def _handle_implicit_matching(self, changed_files: list[str]) -> None:
-        """Match the session's changed files against pending todos' linked files."""
-        if not changed_files:
-            return
-
-        pending_todos = await db.todos.list_by_workspace(_WORKSPACE_ID, "pending")
-
-        matched = 0
-        for todo in pending_todos:
-            linked_raw = todo.get("linked_context") or "{}"
-            if isinstance(linked_raw, str):
-                try:
-                    linked = json.loads(linked_raw)
-                except (json.JSONDecodeError, TypeError):
-                    continue
-            else:
-                linked = linked_raw
-
-            todo_files = linked.get("files", [])
-            if not todo_files:
-                continue
-
-            if _files_overlap(todo_files, changed_files):
-                transitioned = await todo_manager.transition_status(
-                    todo["id"], "in_discussion", source="hook_implicit",
-                )
-                if transitioned:
-                    matched += 1
-
-        if matched:
-            logger.info(
-                "TodoLifecycleHook: %d todos transitioned via implicit file matching",
-                matched,
-            )
+        from core import todo_close_judge
+        try:
+            await todo_close_judge.claim(todo_id, evidence, _note(out), claimant="hook_explicit")
+        except todo_close_judge.ClaimRefused as exc:
+            logger.info("ToDo %s: the session's outcome was not judged (%s)", todo_id[:8], exc)

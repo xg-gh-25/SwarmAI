@@ -20,7 +20,7 @@ def _cognition(**extra):
 
 
 def _todo(**extra):
-    return {"kind": "todo", "scope": "project:P", "title": "T",
+    return {"kind": "todo", "acceptance": "It is done.", "priority": "low", "priority_reason": "Needed later.", "left_because": "needs_person", "person_reason": "intent", "scope": "project:P", "title": "T",
             "what": "X is open.", "evidence": ["event:e1"], **extra}
 
 

@@ -1285,8 +1285,8 @@ class LifecycleManager:
         todo_conditions.sweep() — an open ToDo whose completion condition holds (a recorded
         fact: a date passed, a Swarm Out run accepted, a state the internal toolkit reads) is
         closed with its evidence when Swarm made it, and put into the person's review when
-        they made it. A model's verdict closes nothing: the work's own session only suggests
-        it done (todo_manager.to_review) and the person confirms it.
+        they made it. A model's word closes nothing: a claim that the work is done goes to
+        the close judge (core/todo_close_judge), which closes it only on checked evidence.
         """
         try:
             from core.todo_manager import todo_manager

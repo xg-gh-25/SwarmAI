@@ -8,7 +8,10 @@ Key public symbols:
 
 - ``ToDoStatus``       — Enum of lifecycle states (pending, overdue, …, deleted)
 - ``ToDoSourceType``   — Enum of origin types (manual, email, …, chat, ai_detected)
-- ``Priority``         — Enum of priority levels (high, medium, low, none)
+- ``Priority``         — Enum of priority levels (high, medium, low, none; ``none`` is
+                         never written by a create: core/todo_admission)
+- ``ToDoOwner``        — Enum of who must act on a ToDo (person, swarm)
+- ``PersonReason``     — Enum of the fixed reasons a model-written ToDo is the person's
 - ``ToDoCreate``       — Request model for creating a ToDo (includes linked_context)
 - ``ToDoUpdate``       — Request model for partial updates (includes linked_context)
 - ``ToDoResponse``     — Response model with all stored fields (includes linked_context)
@@ -69,6 +72,23 @@ class Priority(str, Enum):
     NONE = "none"
 
 
+class ToDoOwner(str, Enum):
+    """Who must act on a ToDo (design 2026-12-24-todo-admission-and-close-judge §3.1).
+    ``person``: only the person can do it; ``swarm``: Swarm's own work, written down only
+    while it waits for a start condition (``start_when``)."""
+    PERSON = "person"
+    SWARM = "swarm"
+
+
+class PersonReason(str, Enum):
+    """Why a ToDo a model wrote is the person's (design §3.2, the four reasons of AGENT.md
+    § Escalation, Needs You admission)."""
+    INTENT = "intent"
+    IRREVERSIBLE = "irreversible"
+    PRIVACY = "privacy"
+    ACCOUNT = "account"
+
+
 class ToDoCreate(BaseModel):
     """Request model for creating a new ToDo.
     
@@ -86,8 +106,19 @@ class ToDoCreate(BaseModel):
     )
     priority: Priority = Field(
         default=Priority.NONE,
-        description="Priority level of the ToDo"
+        description="Priority level of the ToDo: high, medium or low (create refuses none, "
+                    "core/todo_admission)"
     )
+    owner: Optional[ToDoOwner] = Field(
+        None, description="Who must act on it: person or swarm (required by create)")
+    person_reason: Optional[PersonReason] = Field(
+        None, description="Why it is the person's (required for a model-written owner=person ToDo)")
+    start_when: Optional[dict] = Field(
+        None, description="owner=swarm: the machine-checkable condition, not yet met, under which "
+                          "Swarm starts the work (core/todo_admission.parse_start)")
+    priority_reason: Optional[str] = Field(
+        None, max_length=500, description="One sentence: why this priority (required for a "
+                                          "model-written ToDo)")
     due_date: Optional[datetime] = Field(None, description="Due date for the ToDo")
     linked_context: Optional[str] = Field(
         None,
@@ -115,6 +146,10 @@ class ToDoUpdate(BaseModel):
     source_type: Optional[ToDoSourceType] = Field(None, description="Type of source")
     status: Optional[ToDoStatus] = Field(None, description="Current status of the ToDo")
     priority: Optional[Priority] = Field(None, description="Priority level")
+    owner: Optional[ToDoOwner] = Field(None, description="Who must act on it")
+    person_reason: Optional[PersonReason] = Field(None, description="Why it is the person's")
+    priority_reason: Optional[str] = Field(None, max_length=500, description="Why this priority")
+    start_when: Optional[dict] = Field(None, description="When Swarm starts it (owner=swarm)")
     due_date: Optional[datetime] = Field(None, description="Due date for the ToDo")
     linked_context: Optional[str] = Field(
         None,
@@ -144,6 +179,11 @@ class ToDoResponse(BaseModel):
     source_type: ToDoSourceType = Field(..., description="Type of source where this ToDo originated")
     status: ToDoStatus = Field(..., description="Current status of the ToDo")
     priority: Priority = Field(..., description="Priority level of the ToDo")
+    owner: ToDoOwner = Field(..., description="Who must act on it (a ToDo written before the field "
+                                              "existed: its effective owner, core/todo_admission)")
+    person_reason: Optional[str] = Field(None, description="Why it is the person's")
+    start_when: Optional[dict] = Field(None, description="When Swarm starts it (owner=swarm)")
+    priority_reason: Optional[str] = Field(None, description="Why this priority")
     due_date: Optional[datetime] = Field(None, description="Due date for the ToDo")
     linked_context: Optional[str] = Field(
         None,
@@ -160,7 +200,7 @@ class ToDoResponse(BaseModel):
     reviewed_at: Optional[datetime] = Field(None, description="When the review resolved (confirm/reject/auto).")
     source_ref: Optional[str] = Field(None, description="The normalized external object this ToDo is about.")
     done_when: Optional[dict] = Field(None, description="Its completion condition (core/todo_conditions).")
-    closed_by: Optional[dict] = Field(None, description="The evidence Swarm closed it on (core/todo_conditions.evidence_of); null when not closed that way.")
+    closed_by: Optional[dict] = Field(None, description="What Swarm closed it on: a fact (core/todo_conditions.evidence_of) or the close judge's record (core/todo_close_judge: by, verdict, evidence, judge_session, at); null when not closed that way.")
     created_at: datetime = Field(..., description="Timestamp when the ToDo was created")
     updated_at: datetime = Field(..., description="Timestamp when the ToDo was last updated")
 

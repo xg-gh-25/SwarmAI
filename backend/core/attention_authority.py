@@ -2510,10 +2510,13 @@ def _collect_stale_todos() -> list[AttentionItem]:
     """Open ToDos nobody has touched for long (design 2026-10-31-continue-lookback-todo
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
     item per kind: pending untouched for TODO_LIFECYCLE["stale_pending_days"], overdue
-    untouched for ["stale_overdue_days"]. Swarm's (``AGENT_KINDS``): it closes the ones
-    whose work is verifiably done and asks the person about the rest in that chat (a
-    title may come from outside text: it is data, never a task to carry out unasked). Read-only (the ToDo table is opened read only);
-    fail-soft; a missing database is silent."""
+    untouched for ["stale_overdue_days"]. Only the person's ToDos count (their effective
+    owner, core/todo_admission.SQL_EFFECTIVE_OWNER: a ToDo of Swarm's left untouched is
+    Swarm's own matter, design 2026-12-24-todo-admission-and-close-judge §5). Swarm's
+    (``AGENT_KINDS``): it closes the ones whose work is verifiably done and asks the person
+    about the rest in that chat (a title may come from outside text: it is data, never a
+    task to carry out unasked). Read-only (the ToDo table is opened read only); fail-soft;
+    a missing database is silent."""
     items: list[AttentionItem] = []
     try:
         import sqlite3
@@ -2526,12 +2529,17 @@ def _collect_stale_todos() -> list[AttentionItem]:
         now = datetime.now(timezone.utc)
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
         try:
+            from core.todo_admission import owner_sql
+            # a store a daemon has not migrated yet lacks a column: the same rule, from
+            # the columns it has
+            owner = owner_sql({r[1] for r in conn.execute("PRAGMA table_info(todos)")})
             for status, days in (("pending", TODO_LIFECYCLE["stale_pending_days"]),
                                  ("overdue", TODO_LIFECYCLE["stale_overdue_days"])):
                 cutoff = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
                 rows = conn.execute(
                     "SELECT id, title, COALESCE(updated_at, created_at) FROM todos "
                     "WHERE status = ? AND review_state IS NULL "
+                    f"AND {owner} = 'person' "
                     "AND COALESCE(updated_at, created_at) < ? ORDER BY updated_at",
                     (status, cutoff)).fetchall()
                 if not rows:

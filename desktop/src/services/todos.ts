@@ -10,6 +10,7 @@ import type {
   ToDoAttachment,
   ToDoCondition,
   ToDoClosedBy,
+  ToDoJudgeClose,
 } from '../types/todo';
 
 /** A stored JSON object column: an object, or its JSON text (an archived row keeps the
@@ -53,6 +54,17 @@ function toClosedBy(value: unknown): ToDoClosedBy | null {
   };
 }
 
+function toJudgeClose(value: unknown): ToDoJudgeClose | null {
+  const e = storedObject(value);
+  if (!e || e.by !== 'close_judge' || e.verdict !== 'close') return null;
+  return {
+    verdict: 'close',
+    evidence: Array.isArray(e.evidence) ? e.evidence.map((x) => String(x)) : [],
+    judgeSession: String(e.judge_session ?? ''),
+    at: String(e.at ?? ''),
+  };
+}
+
 /** Convert snake_case API response to camelCase frontend type. */
 export function toCamelCase(data: Record<string, unknown>): ToDo {
   return {
@@ -79,6 +91,8 @@ export function toCamelCase(data: Record<string, unknown>): ToDo {
     sourceRef: (data.source_ref as string) ?? null,
     doneWhen: toCondition(data.done_when),
     closedBy: toClosedBy(data.closed_by),
+    closedByJudge: toJudgeClose(data.closed_by),
+    owner: data.owner === 'swarm' ? 'swarm' : 'person',
     createdAt: data.created_at as string,
     updatedAt: data.updated_at as string,
   };
@@ -96,6 +110,7 @@ export function toSnakeCase(
   if ('sourceType' in data && data.sourceType !== undefined) result.source_type = data.sourceType;
   if ('status' in data && data.status !== undefined) result.status = data.status;
   if (data.priority !== undefined) result.priority = data.priority;
+  if ('owner' in data && data.owner !== undefined) result.owner = data.owner;
   if ('dueDate' in data && data.dueDate !== undefined) result.due_date = data.dueDate;
   if ('linkedContext' in data && data.linkedContext !== undefined) result.linked_context = data.linkedContext;
   return result;

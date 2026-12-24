@@ -24,6 +24,7 @@ Key public symbols:
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Annotated, Literal, TypeAlias
@@ -110,7 +111,15 @@ UNIT_RULES: dict[str, tuple[str, ...]] = {
     "event": ("needs impact or outcome", "when is an ISO date or timestamp (at least 10 characters)"),
     "todo": ('scope is "project:<the project>": the work of one Brain',
              f"title at most {TODO_TITLE_MAX} characters",
-             "next_step is the first concrete step"),
+             "next_step is the first concrete step; acceptance says what counts as done",
+             "priority is high, medium or low, with priority_reason: one sentence on why",
+             "left_because says why it was left: scope (the task did not allow it), capability "
+             "(this machine lacked what it needs), review_cap (the review rounds ran out), "
+             "waits_on (it waits for an event) or needs_person (only the person can decide or do it)",
+             'left_because=waits_on needs start_when: the condition as JSON text, '
+             '{"kind": "date", "at": "YYYY-MM-DD"} or {"kind": "swarm_out_run", "ref": "so_<id>"}',
+             "left_because=needs_person needs person_reason: intent, irreversible, privacy or account",
+             "a correction of a Brain entry is never a todo: it is a cognition unit's overrides"),
     "reference": ("source_url, when given, is https with a host and no credentials",
                   "reference_kind=link needs source_url"),
 }
@@ -248,11 +257,21 @@ class EventUnit(_Unit):
         return self
 
 
+#: why a todo unit's work was left (design 2026-12-24-todo-admission-and-close-judge §6):
+#: it decides where the work goes (core/todo_followups.route)
+LeftBecause = Literal["scope", "capability", "review_cap", "waits_on", "needs_person"]
+
+
 class TodoUnit(_Unit):
     """Work the producing agent, at the end of its work and in its context, decided to
     leave for later (design 2026-11-30-cdf-gaps-out-of-ddd §2.1): one piece of work of
-    one Brain, written as an ``ai_detected`` ToDo (writer, store TODO). Never a release
-    step and never a state of the moment. Never reinforced."""
+    one Brain. Never a release step and never a state of the moment. Never reinforced.
+
+    Where it goes is decided by ``left_because`` (design 2026-12-24-todo-admission-and-
+    close-judge §6, core/todo_followups): ``scope`` / ``capability`` / ``review_cap`` work
+    is handed to the Swarm Out hub as a follow-up task (no ToDo; the third level of a chain
+    becomes a ToDo of Swarm's); ``waits_on`` becomes a ToDo of Swarm's with its
+    ``start_when``; ``needs_person`` a ToDo of the person's with its ``person_reason``."""
 
     kind: Literal["todo"] = "todo"
     scope: Scope
@@ -261,6 +280,15 @@ class TodoUnit(_Unit):
     what: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
     # the first concrete step (a ToDo's linked_context carries one, schemas.todo)
     next_step: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
+    # what counts as done: what the close judge checks a claim against
+    acceptance: str = Field(min_length=1, max_length=TODO_TEXT_MAX)
+    left_because: LeftBecause
+    priority: Literal["high", "medium", "low"]
+    priority_reason: str = Field(min_length=1, max_length=500)
+    # left_because=waits_on: the start condition as JSON text (a flat field: the
+    # structured-output schema carries no nested objects)
+    start_when: str | None = Field(default=None, max_length=1000)
+    person_reason: Literal["intent", "irreversible", "privacy", "account"] | None = None
     why: str | None = Field(default=None, max_length=TODO_TEXT_MAX)
     # the open CDF ToDo this is the same work as (a run's report, from open_todos)
     same: str | None = Field(default=None, pattern=TODO_ID)
@@ -269,6 +297,18 @@ class TodoUnit(_Unit):
     def _project(self):
         if not str(self.scope or "").startswith("project:"):
             raise ValueError('a todo is the work of one Brain: scope "project:<name>"')
+        if self.left_because == "waits_on":
+            try:
+                start = json.loads(self.start_when or "")
+            except ValueError:
+                start = None
+            if not isinstance(start, dict) or not start.get("kind"):
+                raise ValueError("left_because=waits_on needs start_when: the condition as JSON "
+                                 'text, e.g. {"kind": "date", "at": "2026-12-31"}')
+        elif self.start_when is not None:
+            raise ValueError("start_when is only for left_because=waits_on")
+        if self.left_because == "needs_person" and self.person_reason is None:
+            raise ValueError("left_because=needs_person needs person_reason")
         return self
 
 
@@ -308,7 +348,7 @@ SOURCE_UNIT = TypeAdapter(SourceUnit)
 SEMANTIC_FIELDS: dict[str, tuple[str, ...]] = {
     "cognition": ("title", "what", "how", "why", "applicability", "rejected_alternatives"),
     "event": ("title", "what", "impact", "outcome"),
-    "todo": ("title", "what", "why", "next_step"),
+    "todo": ("title", "what", "why", "next_step", "acceptance", "priority_reason"),
     "reference": ("title", "summary", "body", "source_url"),
 }
 
@@ -360,7 +400,8 @@ EVENT_RULE = ("An event is recorded only when a session a month later, looking b
               "says where the work sits (on local main, pushed, under review, in progress, "
               "waiting for a build) is a status, so state what changed instead, or record "
               "no event. A title states what changed, never a commit subject (fix(x): ...). "
-              "Open work is a ToDo, written by the session's own activity summary.\n")
+              "Work left for later is a todo unit (its own kind), never an event: no ToDo is "
+              "written from an event.\n")
 # A conventional-commit subject: a commit type (``fix: …``, ``test(conftest): …``,
 # ``release: …``) or any lowercase word with a scope (``brain(x): …``), then ``:``. The
 # shape of a commit line, which git already records; an event titled so is a commit

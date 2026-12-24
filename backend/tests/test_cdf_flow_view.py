@@ -69,7 +69,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
           {**lesson, "title": "Same one", "same": "aa11 | Compaction thresholds"}, IMPROVEMENT)
     _seed(conn, 4, "S2", "rejected", "already_exists", {**lesson, "title": "Known one"}, IMPROVEMENT)
     _seed(conn, 5, "S6", "rejected", "project_outside_brain",
-          {"kind": "todo", "title": "Gap", "what": "x", "next_step": "y",
+          {"kind": "todo", "acceptance": "It is done.", "priority": "low", "priority_reason": "Needed later.", "left_because": "needs_person", "person_reason": "intent", "title": "Gap", "what": "x", "next_step": "y",
            "scope": "project:Acme IVT Tenets"}, None, source_ref=f"hive:run?token={_SECRET}")
     _seed(conn, 6, "S2", "rejected", "speculative", {**lesson, "title": "Old judge"}, IMPROVEMENT)
     _seed(conn, 7, "S2", "written", "new",

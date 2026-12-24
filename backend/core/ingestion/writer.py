@@ -1240,7 +1240,14 @@ def _execute_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
 
 
 # ── the TODO destination (design 2026-11-30-cdf-gaps-out-of-ddd §2.3) ─────────────────
-# A todo unit becomes one ai_detected ToDo through todo_manager.create, run on the
+# Where a todo unit's work goes is decided first, by its ``left_because``
+# (core/todo_followups.route, design 2026-12-24-todo-admission-and-close-judge §6): Swarm's
+# own work a run could not do (scope / capability / review_cap) is handed to the Swarm Out
+# hub as a follow-up task and no ToDo is written (``done`` records ``followup:<id>``), until
+# the chain's last level, which is a ToDo of Swarm's starting the next day; waits_on is a
+# ToDo of Swarm's with the unit's start condition, needs_person one of the person's. A unit
+# without left_because (written before the field) is rejected (``todo_refused``).
+# A ToDo is one ai_detected ToDo through todo_manager.create, run on the
 # daemon's main loop (core.ingestion.main_loop). Its plan is an ingestion_unit journal row
 # whose target is TODO_TARGET (no file) and whose tree_manifest carries the ToDo it is
 # for: ``planned`` is the intent; ``done`` records ``todo:<id>`` in anchors_present.
@@ -1279,15 +1286,19 @@ def _todo_spec(decision: UnitDecision | Mapping[str, Any], unit_row: Mapping[str
     else:
         origin = ("run_id", ref)
         said = f"run {ref}" if source == "S3" else f"{source} {ref}".strip()
-    what, why, step = (str(group.get(k) or "").strip() for k in ("what", "why", "next_step"))
+    what, why, step, acceptance = (str(group.get(k) or "").strip()
+                                   for k in ("what", "why", "next_step", "acceptance"))
     description = "\n\n".join(part for part in (
         what, f"Why: {why}" if why else "", f"Next step: {step}",
         f"From {said}, Brain {project}.") if part)
     linked = {"type": "cdf", "unit_id": unit_id, "project": project, origin[0]: origin[1],
-              "next_step": step, "detection_reason": f"CDF todo unit from {said}"}
+              "next_step": step, "acceptance": acceptance,
+              "detection_reason": f"CDF todo unit from {said}"}
     spec = {"source": f"cdf:{unit_id}", "title": str(group.get("title") or "").strip(),
             "description": description, "linked_context": linked, "project": project,
-            "same": group.get("same")}
+            "same": group.get("same"), "acceptance": acceptance, origin[0]: origin[1],
+            **{k: group.get(k) for k in ("left_because", "priority", "priority_reason",
+                                         "start_when", "person_reason")}}
     spec["hash"] = _hash(json.dumps(spec, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     return spec
 
@@ -1326,12 +1337,15 @@ def _same_todo(spec: Mapping[str, Any]) -> str | None:
     return next((t["id"] for t in open_todos if title and normalize_title(t["title"]) == title), None)
 
 
-def _finish_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], todo_id: str) -> str:
+def _finish_todo(conn: sqlite3.Connection, plan: Mapping[str, Any], todo_id: str, *,
+                 anchor: str = "todo") -> str:
+    """The plan done on the ToDo it made (``anchor`` ``todo``), or on the follow-up it
+    handed to the Swarm Out hub (``followup``: *todo_id* is the follow-up's id)."""
     epoch = int(plan.get("owner_epoch") or 0)
-    manifest = {"todo": {**(_todo_of(plan) or {}), "todo_id": todo_id}}
+    manifest = {"todo": {**(_todo_of(plan) or {}), f"{anchor}_id": todo_id}}
     conn.execute("UPDATE ingestion_writes SET step='done',anchors_present=?,tree_manifest=?,"
                  "intended_bytes=NULL,updated_at=? WHERE op_id=? AND step='planned' AND owner_epoch=?",
-                 (json.dumps([f"todo:{todo_id}"]), json.dumps(manifest, ensure_ascii=False),
+                 (json.dumps([f"{anchor}:{todo_id}"]), json.dumps(manifest, ensure_ascii=False),
                   _iso(), plan["op_id"], epoch))
     conn.execute("UPDATE ingestion_units SET state='written',updated_at=? WHERE unit_id=? "
                  "AND state='writing' AND owner_epoch=?", (_iso(), plan["unit_id"], epoch))
@@ -1395,24 +1409,51 @@ def _todo_lock(project: str) -> threading.Lock:
         return _TODO_LOCKS.setdefault(project, threading.Lock())
 
 
+def _send_followup(spec: Mapping[str, Any], level: int, unit_id: str) -> str:
+    """Hand the follow-up to the Swarm Out hub on the daemon's main loop; its id."""
+    from core import todo_followups
+    from .main_loop import run
+    return str(run(todo_followups.send(spec, level, unit_id), timeout=TODO_CREATE_TIMEOUT_S))
+
+
 def _make_todo(conn: sqlite3.Connection, plan: dict[str, Any], spec: Mapping[str, Any]) -> str:
-    """Finish on the ToDo already made from this unit, refuse the same work as an open one
-    or what the gate refuses, else create it."""
+    """Finish on the ToDo already made from this unit; route the unit by its left_because
+    (core/todo_followups.route): a follow-up for the Swarm Out hub, or a ToDo; refuse the
+    same work as an open one or what admission or the gate refuses, else create it."""
     from pydantic import ValidationError
+    from core import todo_admission, todo_followups
     from core.cdf_todos import find_by_source_sync
     from core.todo_manager import ToDoManager
     from schemas.todo import ToDoCreate, ToDoSourceType
     made = find_by_source_sync(str(spec["source"]))
     if made is not None:
         return _finish_todo(conn, plan, str(made["id"]))
+    where = todo_followups.route(spec)
+    if where["to"] == "refuse":
+        logger.info("CDF todo %s refused: %s", plan["unit_id"], where["why"])
+        return _refuse_todo(conn, plan, "todo_refused")
+    if where["to"] == "followup":
+        return _finish_todo(conn, plan, _send_followup(spec, where["level"], str(plan["unit_id"])),
+                            anchor="followup")
     same = _same_todo(spec)
     if same is not None:
         return _refuse_todo(conn, plan, "already_exists", same_todo=same)
+    linked = dict(spec["linked_context"])
+    if where.get("level"):
+        # the chain's last level: the ToDo is a follow-up of its own, so its later hand-off
+        # (``--followup``) keeps the level (core/todo_followups.record)
+        fid = todo_followups.followup_id(str(plan["unit_id"]))
+        todo_followups.record(fid, spec, where["level"], str(plan["unit_id"]))
+        linked.update(followup_level=where["level"], followup_id=fid)
     try:
         data = ToDoManager.gate_ai_detected(ToDoCreate(
             workspace_id="", title=spec["title"], description=spec["description"],
             source=spec["source"], source_type=ToDoSourceType.AI_DETECTED,
-            linked_context=json.dumps(spec["linked_context"], ensure_ascii=False)))
+            priority=spec.get("priority") or "none", priority_reason=spec.get("priority_reason"),
+            owner=where["owner"], start_when=where.get("start_when"),
+            person_reason=where.get("person_reason"),
+            linked_context=json.dumps(linked, ensure_ascii=False)))
+        todo_admission.check(data, by_person=False)
     except (ValidationError, ValueError) as exc:
         logger.info("CDF todo %s refused: %s", plan["unit_id"], exc)
         return _refuse_todo(conn, plan, "todo_refused")

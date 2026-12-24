@@ -51,7 +51,7 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from core.bots.actions import ACTIONS, REVIEW_ACTIONS
+from core.bots.actions import ACTIONS, REVIEW_ACTIONS, TODO_ACTIONS, TODO_THREAD_PREFIX
 from core.bots.inputs import BotThread, PersonalFact
 
 logger = logging.getLogger(__name__)
@@ -79,9 +79,21 @@ RESEARCH_PREAMBLE = (
 
 _ACTION_HELP = {
     "draft_reply": "prepare a reply to the thread in the app, from your notes (args: none)",
-    "create_todo": "add a ToDo for the person (args: title; optional about: the URL or id "
-                   "of the object it is about, e.g. the review or ticket a reminder names; "
-                   "optional expires YYYY-MM-DD when it no longer matters after that day)",
+    "create_todo": "add a ToDo for the person, only for what they alone must decide or do (args: "
+                   "title; priority high|medium|low; priority_reason, one sentence; person_reason "
+                   "intent|irreversible|privacy|account; next_step; acceptance, what counts as done; "
+                   "optional due YYYY-MM-DD when the message names a deadline; optional about: the URL "
+                   "or id of the object it is about, e.g. the review or ticket a reminder names; "
+                   "optional expires YYYY-MM-DD when it no longer matters after that day). Work Swarm "
+                   "can do itself (a red CI, an alert to look into): owner swarm, and it goes to "
+                   "Swarm Out instead of a ToDo",
+    "close_todo": "the ToDo's work is already done: claim it for the close judge (args: evidence, a "
+                  "list of commit:<sha>[@<repo>], run:so_<id>, file:<path> or todo:<id> for a duplicate "
+                  "of that open ToDo; note: what shows it is done)",
+    "hand_off_todo": "a ToDo of Swarm's whose start has come: hand it to Swarm Out to carry out "
+                     "(args: why, one sentence); at most 5 a wake",
+    "update_todo": "correct a ToDo's priority, owner or start (args: reason, one sentence; any of "
+                   "priority, owner person|swarm, person_reason, start_when {kind, at|ref, states?, note?})",
     "close_aware_item": "mark the thread's item done in the app (args: none)",
     "notify_self": "tell the person in a direct message: who, what, due, the action (args: none)",
     "send_reply": "send the prepared reply (only the person sends: it is prepared for them)",
@@ -285,7 +297,10 @@ def build_message(*, bot_name: str, goal: str, keeps: str, sop: str, group: Grou
     bot_text = json.dumps({"name": bot_name, "keeps": keeps}, ensure_ascii=False)
     fence = ExternalFence.for_texts([facts_json, unit_text, personal_text, open_text, bot_text])
     # the review actions are the executor's own, on a change under review (core.bots.review)
-    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS if a not in REVIEW_ACTIONS)
+    # the ToDo actions act on a ToDo thread only (the todos input): shown only when there is one
+    todos = any(t.id.startswith(TODO_THREAD_PREFIX) for t in group.threads)
+    actions = "\n".join(f"- {a}: {_ACTION_HELP[a]}" for a in ACTIONS
+                        if a not in REVIEW_ACTIONS and (todos or a not in TODO_ACTIONS))
     parts = [
         fence.preamble(),
         "The Bot, as its definition names it:\n" + fence.wrap(bot_text),

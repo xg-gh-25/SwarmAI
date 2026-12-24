@@ -365,7 +365,8 @@ def _next_step(engine, *, previous_stage: str | None = None,
                             "(Event plus optional architecture Cognition), decisions "
                             "(decision), corrections (correction or pitfall), practices "
                             "(guideline or process), and open_work (todo: work this run "
-                            "leaves for later, at most two); every row is a contracts_v2 "
+                            "leaves for later, at most two, each with left_because, priority, "
+                            "priority_reason and acceptance); every row is a contracts_v2 "
                             "unit with run evidence, and any section may be empty"))
         elif lifecycle.deliver_route(state) == "finish":
             # nothing lands: research (no code) or the not-landed path (two-ends §5)

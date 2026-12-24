@@ -278,7 +278,7 @@ def test_the_cli_sends_the_named_repositories(monkeypatch):
     import scripts.swarm_out as cli
     seen = []
     monkeypatch.setenv("SWARM_APP_SESSION_ID", "s-abc123")
-    monkeypatch.setattr(cli, "_call", lambda m, p, b=None, timeout=120: seen.append((m, p, b)) or 0)
+    monkeypatch.setattr(cli, "_call", lambda m, p, b=None, timeout=120, **_: seen.append((m, p, b)) or 0)
     monkeypatch.setattr(cli, "_json", lambda *a, **k: {"plans": []})
     base = ["--brain", "Big", "--task", "x", "--acceptance", "done", "--execution", "native",
             "--returns", "commits"]

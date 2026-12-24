@@ -395,9 +395,13 @@ def _left_work(allowed: tuple[str, ...]) -> str:
         return ("Work left for later is not recorded here: the session's activity row says "
                 "where it stopped.")
     return ("Work you said in the record that you leave for later is a todo: one piece of "
-            "work of one project, what is to be done and why it is not done yet, its first concrete step, citing "
+            "work of one project, what is to be done and why it is not done yet, its first concrete step, "
+            "what counts as done (acceptance), its priority with one sentence why, and why it was "
+            "left (left_because: scope, capability, review_cap, waits_on with its start_when, or "
+            "needs_person with its person_reason), citing "
             "the item of what you said where you left it for later. Never a release step "
-            "(push, build, restart, deploy), never work you only inferred was unfinished.")
+            "(push, build, restart, deploy), never work you only inferred was unfinished, never "
+            "a correction of a Brain entry (that is a cognition unit's overrides).")
 
 
 def build_prompt(allowed: tuple[str, ...], sig: dict[str, Any], index: str, record: str,

@@ -21,6 +21,9 @@ def todo(**over: Any) -> dict[str, Any]:
     unit = {"kind": "todo", "scope": "project:P", "title": "Add a recovery test for the run lane",
             "what": "The run lane's recovery path has no test that forces it to run.",
             "next_step": "Write a test that stops the lane after its claim and runs recover.",
+            "acceptance": "A test forces the recovery path and passes.",
+            "priority": "medium", "priority_reason": "An untested recovery path can lose a run.",
+            "left_because": "needs_person", "person_reason": "intent",
             "evidence": ["run_event:e1"]}
     unit.update(over)
     return unit
@@ -43,7 +46,8 @@ def test_contract_has_todo_and_no_gap() -> None:
     assert unit.kind == "todo" and unit.next_step.startswith("Write a test")
     assert not hasattr(c, "GapUnit") and not hasattr(c, "GapKind")
     assert "gap" not in c.UNIT_RULES and "gap" not in c.SEMANTIC_FIELDS
-    assert c.SEMANTIC_FIELDS["todo"] == ("title", "what", "why", "next_step")
+    assert c.SEMANTIC_FIELDS["todo"] == ("title", "what", "why", "next_step", "acceptance",
+                                         "priority_reason")
     with pytest.raises(ValueError):
         c.SOURCE_UNIT.validate_python({"kind": "gap", "gap_kind": "risk", "scope": "project:P",
                                        "title": "t", "what": "w", "proposed_next": "n",

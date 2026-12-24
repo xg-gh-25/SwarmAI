@@ -16,6 +16,7 @@ SQLite database in tmp_path (``todo_db``).
 """
 from __future__ import annotations
 
+from tests.helpers import admitted_create
 import asyncio
 import json
 from datetime import date, datetime, timedelta
@@ -66,6 +67,27 @@ def _rows(ws, day):
 ANSWER = {"title": "Parser fix", "summary_sentence": "Fixed the parser crash; tests green.",
           "deliverables": ["parser skips blank lines"], "key_outputs": [], "validation_status": "",
           "todos": [], "coe_signal": "", "coe_topic": ""}
+
+
+@pytest.fixture
+def claims(monkeypatch):
+    """The close judge's claims a summary's ``done`` makes (core/todo_close_judge.claim),
+    recorded instead of judged; the session's records hold one landed commit."""
+    import hooks.todo_lifecycle_hook as lifecycle
+    from core import todo_close_judge
+    made: list = []
+
+    async def outcome(session_id):
+        return {"entries": {("repo", "/r/p", "a.py")}, "partial": False,
+                "landings": [{"gitRoot": "/r/p", "dest": "main", "branch": "b",
+                              "subjects": [{"sha": "abc1234", "subject": "fix: it"}]}]}
+
+    async def claim(todo_id, evidence, note, *, claimant, wait=False):
+        made.append({"todo_id": todo_id, "evidence": list(evidence), "claimant": claimant, "note": note})
+        return {"judging": True}
+    monkeypatch.setattr(lifecycle, "_outcome", outcome)
+    monkeypatch.setattr(todo_close_judge, "claim", claim)
+    return made
 
 
 @pytest.fixture
@@ -267,21 +289,42 @@ def test_every_open_todo_is_shown_and_a_closed_one_is_not(tmp_path, todo_db):
     assert "t-hand" not in prompt and "t-poison" not in prompt
 
 
-def test_done_sends_an_open_todo_to_review_never_to_handled(tmp_path, todo_db):
+def test_done_is_a_claim_for_the_close_judge_never_a_close(tmp_path, todo_db, claims):
+    """A summary's ``done`` is a claim for the close judge with the session's own evidence
+    (design 2026-12-24-todo-admission-and-close-judge §7): the summary closes nothing and
+    sends nothing to review itself."""
     _put_todo(todo_db, "t-done", "Write the migration")
-    _put_todo(todo_db, "t-rejected", "Already rejected", review="rejected")
     now = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=9)
     _run(tmp_path, [_msg("user", "finish the migration", now), _msg("assistant", "Done.", now)],
-         answer=dict(ANSWER, todos=[{"action": "done", "todo_id": "t-done"},
-                                    {"action": "done", "todo_id": "t-rejected"}]))
+         answer=dict(ANSWER, todos=[{"action": "done", "todo_id": "t-done"}]))
+    (made,) = claims
+    assert made["todo_id"] == "t-done" and made["claimant"] == "daily_activity"
+    assert made["evidence"] == ["commit:abc1234@/r/p"] and "sess-day-0001" in made["note"]
     done = asyncio.run(todo_db.todos.get("t-done"))
-    assert done["review_state"] == "completed" and done["status"] == "pending"
-    assert "sess-day-0001" in json.loads(done["linked_context"])["notes"]
-    rejected = asyncio.run(todo_db.todos.get("t-rejected"))
-    assert rejected["review_state"] == "rejected"          # a person's decision wins
+    assert done["review_state"] is None and done["status"] == "pending"
 
 
-def test_every_part_is_shown_the_open_todos_and_its_done_is_applied(tmp_path, todo_db, monkeypatch):
+def test_done_with_no_session_record_claims_nothing(tmp_path, todo_db, monkeypatch):
+    import hooks.todo_lifecycle_hook as lifecycle
+    from core import todo_close_judge
+    called: list = []
+
+    async def outcome(session_id):
+        return {"entries": set(), "landings": [], "partial": False}
+
+    async def claim(*a, **k):
+        called.append(a)
+    monkeypatch.setattr(lifecycle, "_outcome", outcome)
+    monkeypatch.setattr(todo_close_judge, "claim", claim)
+    _put_todo(todo_db, "t-said", "Said to be done")
+    now = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=9)
+    _run(tmp_path, [_msg("user", "x", now), _msg("assistant", "Done.", now)],
+         answer=dict(ANSWER, todos=[{"action": "done", "todo_id": "t-said"}]))
+    assert called == []
+    assert asyncio.run(todo_db.todos.get("t-said"))["review_state"] is None
+
+
+def test_every_part_is_shown_the_open_todos_and_its_done_is_applied(tmp_path, todo_db, monkeypatch, claims):
     import core.summarization as sm
     monkeypatch.setattr(sm, "_CHUNK_TOKENS", 60)        # two messages per part
     _put_todo(todo_db, "t-open", "OPEN-WORK")
@@ -304,7 +347,7 @@ def test_every_part_is_shown_the_open_todos_and_its_done_is_applied(tmp_path, to
     assert len(prompts) == 2
     assert all("OPEN-WORK" in p.split("## Open ToDos")[1] for p in prompts)
     assert [t["title"] for t in _todos(todo_db)] == ["OPEN-WORK"]
-    assert asyncio.run(todo_db.todos.get("t-open"))["review_state"] == "completed"
+    assert {c["todo_id"] for c in claims} == {"t-open"}
 
 
 def test_a_short_session_with_a_model_summary_is_kept(tmp_path):
@@ -362,7 +405,8 @@ def test_commit_subjects_from_real_command_forms(command, expect):
     assert H._subjects_in(command) == expect
 
 
-def test_actions_are_applied_before_the_row_so_a_failed_write_loses_none(tmp_path, todo_db, monkeypatch):
+def test_actions_are_applied_before_the_row_so_a_failed_write_loses_none(tmp_path, todo_db, monkeypatch,
+                                                                        claims):
     now = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=9)
     msgs = [_msg("user", "x", now), _msg("assistant", "y", now)]
     _put_todo(todo_db, "t-ship", "Ship the parser fix")
@@ -378,9 +422,9 @@ def test_actions_are_applied_before_the_row_so_a_failed_write_loses_none(tmp_pat
     monkeypatch.setattr(H, "write_daily_activity", flaky)
     with pytest.raises(OSError):
         _run(tmp_path, msgs, answer=answer)
-    assert asyncio.run(todo_db.todos.get("t-ship"))["review_state"] == "completed"
+    assert [c["todo_id"] for c in claims] == ["t-ship"]        # claimed before the row
     _run(tmp_path, msgs, answer=answer)                    # the retry repeats it harmlessly
-    assert asyncio.run(todo_db.todos.get("t-ship"))["review_state"] == "completed"
+    assert {c["todo_id"] for c in claims} == {"t-ship"}
     assert [t["title"] for t in _todos(todo_db)] == ["Ship the parser fix"]
 
 
@@ -392,7 +436,7 @@ def test_the_one_gate_for_a_model_written_todo(tmp_path, todo_db, monkeypatch):
     from schemas.todo import ToDoCreate, ToDoSourceType
 
     def make(title, description=""):
-        return asyncio.run(todo_manager.create(ToDoCreate(
+        return asyncio.run(todo_manager.create(admitted_create(
             workspace_id="", title=title, description=description,
             source_type=ToDoSourceType.AI_DETECTED)))
     with pytest.raises(ValueError):

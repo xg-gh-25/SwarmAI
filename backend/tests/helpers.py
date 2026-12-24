@@ -227,3 +227,24 @@ async def seed_todo(workspace_id: str, title: str = "Test ToDo", **kwargs) -> st
         "updated_at": now,
     })
     return todo_id
+
+
+def admitted_create(**fields):
+    """A ``ToDoCreate`` that passes the ToDo admission (core/todo_admission) as a model's
+    ToDo would: a priority and its reason, an owner (the person, with a person_reason),
+    a next step and an acceptance in the work packet. *fields* override any of them; a
+    ``linked_context`` given keeps its own keys and gains the two it lacks."""
+    import json as _json
+    from schemas.todo import ToDoCreate
+    ctx = {}
+    if fields.get("linked_context"):
+        try:
+            ctx = _json.loads(fields["linked_context"])
+        except (TypeError, ValueError):
+            ctx = {}
+    ctx = ctx if isinstance(ctx, dict) else {}
+    ctx.setdefault("next_step", "do the next step")
+    ctx.setdefault("acceptance", "the work is done")
+    base = {"workspace_id": "swarmws", "priority": "medium", "priority_reason": "a test ToDo",
+            "owner": "person", "person_reason": "intent"}
+    return ToDoCreate(**{**base, **fields, "linked_context": _json.dumps(ctx)})

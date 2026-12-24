@@ -16,8 +16,13 @@ def _ctx(bot_id="inbox-bot", name="Inbox Bot"):
     return SimpleNamespace(bot_id=bot_id, definition=SimpleNamespace(name=name))
 
 
-def _action(title, thread="ib-37c02a7ae21d4371"):
-    return {"action": "create_todo", "thread": thread, "args": {"title": title}}
+#: what a Bot gives every ToDo it makes for the person (core/todo_admission)
+ADMITTED = {"priority": "medium", "priority_reason": "the thread waits on the person",
+            "person_reason": "intent", "next_step": "read the thread", "acceptance": "the person answered"}
+
+
+def _action(title, thread="ib-37c02a7ae21d4371", **args):
+    return {"action": "create_todo", "thread": thread, "args": {**ADMITTED, "title": title, **ADMITTED, **args}}
 
 
 async def _todos():
@@ -249,10 +254,10 @@ async def test_about_names_the_object_across_threads_and_expires_lapses():
     from core.bots.executor import _create_todo
     await ensure_default_workspace()
     a = {"action": "create_todo", "thread": "mail-1",
-         "args": {"title": "Review waiting: change 12", "about": "https://code.example.test/r/12/",
+         "args": {**ADMITTED, "title": "Review waiting: change 12", "about": "https://code.example.test/r/12/",
                   "expires": "2999-12-20"}}
     b = {"action": "create_todo", "thread": "mail-2",
-         "args": {"title": "Reminder (2nd): please review", "about": "HTTPS://code.example.test/r/12"}}
+         "args": {**ADMITTED, "title": "Reminder (2nd): please review", "about": "HTTPS://code.example.test/r/12"}}
     first = await _create_todo(_ctx(), a)
     second = await _create_todo(_ctx(), b)
     rows = _open(await _todos())
@@ -261,12 +266,12 @@ async def test_about_names_the_object_across_threads_and_expires_lapses():
     assert rows[0]["source_ref"] == "https://code.example.test/r/12"
     assert rows[0]["done_when"] == {"kind": "date", "at": "2999-12-20", "then": "expire"}
     other = await _create_todo(_ctx(), {"action": "create_todo", "thread": "mail-3",
-                                        "args": {"title": "Review waiting: change 13",
+                                        "args": {**ADMITTED, "title": "Review waiting: change 13",
                                                  "about": "https://code.example.test/r/13"}})
     assert _id(other) != _id(first)
     # an expiry already past (a hostile or stale message) gives no condition
     past = await _create_todo(_ctx(), {"action": "create_todo", "thread": "mail-4",
-                                       "args": {"title": "Old notice", "about": "ticket:77",
+                                       "args": {**ADMITTED, "title": "Old notice", "about": "ticket:77",
                                                 "expires": "2020-01-01"}})
     row = next(r for r in await _todos() if r["id"] == _id(past))
     assert row["done_when"] is None

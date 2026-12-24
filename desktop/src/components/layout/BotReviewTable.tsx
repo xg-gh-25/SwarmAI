@@ -257,6 +257,9 @@ function MergedRow({ botId, it, act, busy, made, t }: {
       workspaceId: 'swarmws',
       title: t('ui.BotReviewTable.todoTitle', { change: row.change, title: f.title || row.title || '' }).slice(0, 500),
       sourceType: 'integration',
+      // a blocking comment the person chose to keep as their own ToDo
+      priority: 'high',
+      owner: 'person',
       description: lines.join('\n'),
       linkedContext: JSON.stringify({ next_step: t('ui.BotReviewTable.todoNext'), change: row.change, url: row.url,
         file: f.file || undefined, line: f.line ?? undefined }),

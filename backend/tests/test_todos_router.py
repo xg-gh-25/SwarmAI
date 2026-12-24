@@ -39,6 +39,7 @@ def sample_todo(workspace_id: str) -> dict:
         "source": "github",
         "source_type": "integration",
         "priority": "high",
+        "owner": "person",
     }
 
 
@@ -47,11 +48,21 @@ def _create_todo(client: TestClient, workspace_id: str, **overrides) -> dict:
     payload = {
         "workspace_id": workspace_id,
         "title": overrides.pop("title", "Test ToDo"),
+        "priority": overrides.pop("priority", "medium"),
+        "owner": overrides.pop("owner", "person"),
         **overrides,
     }
     resp = client.post("/api/todos", json=payload)
     assert resp.status_code == 201
     return resp.json()
+
+
+def _to_review(todo_id: str, note: str = "done") -> None:
+    """Put a ToDo in the person's review (what a close judge's needs_person, or a met
+    condition on the person's own ToDo, does): the state Confirm and Reopen act on."""
+    import asyncio
+    from core.todo_manager import todo_manager
+    assert asyncio.run(todo_manager.to_review(todo_id, note, source="test", suggested=True))
 
 
 def _read(client: TestClient, todo_id: str) -> dict:
@@ -83,23 +94,29 @@ class TestCreateTodo:
         assert "updated_at" in data
 
     def test_create_todo_minimal(self, client: TestClient, workspace_id: str):
-        """Only workspace_id and title are required."""
+        """The person's own ToDo needs a title, a priority and an owner (core/todo_admission);
+        without a priority or an owner nothing is written."""
+        for missing in ({}, {"priority": "high"}, {"owner": "person"},
+                        {"priority": "none", "owner": "person"}):
+            resp = client.post("/api/todos", json={"workspace_id": workspace_id,
+                                                   "title": "Minimal todo", **missing})
+            assert resp.status_code == 400, missing
         resp = client.post("/api/todos", json={
             "workspace_id": workspace_id,
-            "title": "Minimal todo",
+            "title": "Minimal todo", "priority": "low", "owner": "person",
         })
         assert resp.status_code == 201
         data = resp.json()
         assert data["title"] == "Minimal todo"
         assert data["source_type"] == "manual"
-        assert data["priority"] == "none"
+        assert data["priority"] == "low" and data["owner"] == "person"
         assert data["status"] == "pending"
         assert data["description"] is None
 
     def test_create_todo_with_due_date(self, client: TestClient, workspace_id: str):
         resp = client.post("/api/todos", json={
             "workspace_id": workspace_id,
-            "title": "Due soon",
+            "title": "Due soon", "priority": "low", "owner": "person",
             "due_date": "2099-12-31T23:59:59Z",
         })
         assert resp.status_code == 201
@@ -356,25 +373,21 @@ class TestFlowClosureEndpoints:
         assert relabel.status_code == 200
         assert key not in _read(client, todo['id'])["linked_context"]
 
-    def test_a_review_note_has_its_credentials_redacted(self, client: TestClient, workspace_id: str):
-        """A note saying the work is done (often a model's) is kept in linked_context: no
-        credential it quotes is stored."""
+    def test_a_claim_names_evidence_that_resolves(self, client: TestClient, workspace_id: str):
+        """An agent saying a ToDo is done without a done_when fact is a claim for the close
+        judge (core/todo_close_judge): no evidence, or evidence that does not resolve, is
+        refused before any judge runs, and the ToDo is left exactly as it was."""
         todo = _create_todo(client, workspace_id, title="Ship the guide")
-        key = "AKIA" + "ABCDEFGHIJKLMNOP"
-        resp = client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": f"pushed with {key}"})
-        assert resp.status_code == 200 and resp.json()["moved"] is True
-        assert key not in _read(client, todo['id'])["linked_context"]
-
-    def test_suggest_done_is_a_review_only_a_person_closes(self, client: TestClient, workspace_id: str):
-        """An automated writer says a ToDo is done: it goes to review as a suggestion,
-        marked so the 7-day auto-confirm skips it; the status stays open."""
-        import json as _json
-        todo = _create_todo(client, workspace_id, title="Ship the guide")
-        resp = client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "commit abc shows it"})
-        assert resp.status_code == 200 and resp.json()["moved"] is True
-        after = _read(client, todo['id'])
-        assert after["status"] == "pending" and after["review_state"] == "completed"
-        assert _json.loads(after["linked_context"])["review_suggested_by"] == "api"
+        before = _read(client, todo["id"])
+        for body in ({"note": "done"}, {"note": "done", "evidence": []},
+                     {"note": "done", "evidence": ["commit:0000000000000000000000000000000000000000@/nope"]},
+                     {"note": "done", "evidence": ["run:so_0123456789ab"]},
+                     {"note": "done", "evidence": ["a sentence, not evidence"]}):
+            resp = client.post(f"/api/todos/{todo['id']}/suggest-done", json=body)
+            assert resp.status_code == 400, body
+        after = _read(client, todo["id"])
+        assert after["status"] == "pending" and after["review_state"] is None
+        assert after["linked_context"] == before["linked_context"]
         assert client.post("/api/todos/nope/suggest-done", json={"note": "x"}).status_code == 404
 
 # ---------------------------------------------------------------------------
@@ -589,7 +602,7 @@ class TestConfirmReopenAndConditions:
     def test_confirm_and_reopen_are_person_only(self, client: TestClient, workspace_id: str):
         from core import caller_identity
         todo = _create_todo(client, workspace_id, title="Agent wants to close")
-        client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "done"})
+        _to_review(todo["id"])
         agent = {caller_identity.HEADER: caller_identity.agent_key("some-agent-session")}
         for action in ("confirm", "reopen"):
             assert client.post(f"/api/todos/{todo['id']}/{action}", headers=agent).status_code == 403
@@ -599,7 +612,7 @@ class TestConfirmReopenAndConditions:
     def test_confirm_closes_a_todo_in_review(self, client: TestClient, workspace_id: str):
         todo = _create_todo(client, workspace_id, title="Confirm me")
         assert client.post(f"/api/todos/{todo['id']}/confirm").status_code == 409   # not in review
-        client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "done"})
+        _to_review(todo["id"])
         resp = client.post(f"/api/todos/{todo['id']}/confirm")
         assert resp.status_code == 200
         row = _read(client, todo["id"])
@@ -609,7 +622,7 @@ class TestConfirmReopenAndConditions:
     def test_reopen_returns_a_suggestion_to_open_work(self, client: TestClient, workspace_id: str):
         import json as _json
         todo = _create_todo(client, workspace_id, title="Not really done")
-        client.post(f"/api/todos/{todo['id']}/suggest-done", json={"note": "done"})
+        _to_review(todo["id"])
         resp = client.post(f"/api/todos/{todo['id']}/reopen")
         assert resp.status_code == 200
         row = _read(client, todo["id"])

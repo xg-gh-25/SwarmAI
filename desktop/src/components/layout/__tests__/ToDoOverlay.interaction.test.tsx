@@ -58,7 +58,7 @@ function mkTodo(over: Partial<ToDo> = {}): ToDo {
     taskId: null, reviewState: null, reviewKind: null,
     dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
     completedAt: null, reviewedAt: null,
-    sourceRef: null, doneWhen: null, closedBy: null,
+    sourceRef: null, doneWhen: null, closedBy: null, closedByJudge: null, owner: 'person',
     createdAt: RECENT, updatedAt: RECENT,
     ...over,
   };
@@ -94,6 +94,7 @@ describe('ToDoOverlay (flat table)', () => {
     fireEvent.click(screen.getByTestId('todo-new-btn'));
     fireEvent.change(await screen.findByTestId('todo-form-title'), { target: { value: 'My task' } });
     fireEvent.change(screen.getByTestId('todo-form-nextstep'), { target: { value: 'Read X first' } });
+    fireEvent.click(screen.getByTestId('todo-form-pri-medium'));
     fireEvent.click(screen.getByTestId('todo-form-submit'));
 
     await waitFor(() => expect(todosService.create).toHaveBeenCalledTimes(1));

@@ -296,7 +296,8 @@ def test_only_the_person_cancels_a_todo(client):
     finally:
         conn.close()
     b = client.post("/api/todos", json={"workspace_id": "swarmws", "title": "Old thing B",
-                                        "source": "needs-you-test-b", "source_type": "manual"}).json()
+                                        "source": "needs-you-test-b", "source_type": "manual",
+                                        "priority": "low", "owner": "person"}).json()
     agent = {caller_identity.HEADER: caller_identity.agent_key("sess-needs-you")}
     def status_of(todo_id):
         # (there is no single-ToDo GET route: the list carries each ToDo's status)

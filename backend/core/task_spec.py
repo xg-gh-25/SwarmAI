@@ -206,7 +206,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
           execution: Optional[str] = None, why: str = "", placement: str = "hive", *,
           returns: Optional[str] = None, needs_private: str = "",
           base: Optional[list[str]] = None, parent_run: Optional[str] = None,
-          repos: Optional[list[str]] = None) -> dict[str, Any]:
+          repos: Optional[list[str]] = None, needs: Optional[list[str]] = None) -> dict[str, Any]:
     """The Task Spec; raises SpecError when a choice does not fit (the mode against the
     definition, the execution against the product's profiles). ``base``: where the task
     starts instead of each checkout's HEAD, ``["<ref>"]`` for a Brain with one repository
@@ -214,7 +214,10 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
     Swarm Run this task is a child of (its commits are material for that run, never
     landed here, so a base off this machine's branch is fine for it). ``repos``: the
     names of the repositories the task needs, each one the Brain binds (None: every one
-    it binds); a base names one of them."""
+    it binds); a base names one of them. ``needs``: what the task needs of the machine it
+    runs on (``parse_needs``: a capability of ``carriers.base.CAPABILITIES``, or
+    ``repo:<name>``, a repository it must change, which must be one it carries)."""
+    wanted, wanted_repos = parse_needs(needs)
     try:
         d = brain_dir(workspace, brain)
     except PinError as e:
@@ -277,6 +280,9 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         # dispatch-center design); [] when nothing does
         "private": private_needs(d, mid, view, task or "", acceptance or "", needs_private, carried)
         + in_place_needs,
+        # what the task needs of its machine (placement leaves out one that lacks any:
+        # core/carriers/placement), and the repositories it must change
+        "needs": wanted, "needs_repos": wanted_repos,
         "execution_why": " ".join((why or "").split())[:MAX_WHY_CHARS],
         "task": (task or "").strip(), "acceptance": " ".join((acceptance or "").split()),
         # what comes back is decided by ``returns``; a bundle is the one delivery there is
@@ -497,9 +503,51 @@ def _line(v: Any) -> str:
 
 # ── ③ admission ──────────────────────────────────────────────────────────────
 
+def parse_needs(needs: Optional[list[str]]) -> tuple[list[str], list[str]]:
+    """(capabilities, repositories) of a task's ``needs``, or SpecError for one that is
+    neither a capability (``carriers.base.CAPABILITIES``) nor ``repo:<name>``."""
+    from core.carriers.base import CAPABILITIES
+    caps: list[str] = []
+    repos: list[str] = []
+    for raw in needs or []:
+        item = str(raw or "").strip()
+        if item.startswith("repo:") and len(item) > len("repo:"):
+            repos.append(item[len("repo:"):])
+        elif item in CAPABILITIES:
+            caps.append(item)
+        elif item:
+            raise SpecError(f"not a need: {item[:40]!r} (one of {', '.join(CAPABILITIES)}, or "
+                            "repo:<name>)")
+    return sorted(set(caps)), sorted(set(repos))
+
+
+def needs_check(spec: dict[str, Any], private_reach: bool) -> dict[str, Any]:
+    """What ``spec`` shows about the task's needs before it is sent: ``{"needs", "unmet"}``,
+    the capabilities no machine here offers now (an internal sign-in or review tool only
+    on a running SSH machine that reaches the private network, ``private_reach``; a
+    browser or this machine's data on none). A need unmet is refused at placement (no
+    machine is chosen), never left for the Hive to find out."""
+    unmet = []
+    for need in spec.get("needs") or ():
+        if need in ("internal_login", "review_tool") and private_reach:
+            continue
+        unmet.append(need)
+    return {"needs": list(spec.get("needs") or ()), "repos": list(spec.get("needs_repos") or ()),
+            "unmet": unmet}
+
+
 def admit(spec: dict[str, Any]) -> list[str]:
     """Why this spec cannot be dispatched (empty: it can). Deterministic."""
     out: list[str] = []
+    from core.carriers.base import LOCAL_ONLY
+    for need in sorted(set(spec.get("needs") or ()) & LOCAL_ONLY):
+        out.append(f"the task needs {need.replace('_', ' ')}, which no Hive has: keep it on this "
+                   "machine (a local background agent)")
+    carried_names = {r["name"] for r in spec.get("repos") or ()}
+    for name in spec.get("needs_repos") or ():
+        if name not in carried_names:
+            out.append(f"the task must change {name}, which it does not carry: name it in --repos "
+                       f"(it carries: {', '.join(sorted(carried_names)) or 'none'})")
     # in the design's order (§7 ③): the definition, the Hive rules, the remotes, the acceptance
     if spec["problems"]:
         out.append(f"the Project Agent has problems: {'; '.join(spec['problems'][:3])}")

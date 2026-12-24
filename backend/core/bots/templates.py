@@ -23,8 +23,11 @@ works to its default goal, its definition's ``keeps`` line (``research.goal_line
 whose protected store holds a record (its acceptance, or an older version's
 ``policy.json``) is the person's: deleting its folder does not bring the template back.
 
-Public: ``INBOX_BOT``, ``template_dir``, ``definition_bytes``,
-``seed_inbox_bot``.
+The AutoToDo Bot (``seed_autotodo_bot``, design 2026-12-24-todo-admission-and-close-judge
+§5) is seeded the same way, at startup on the backend that runs the person's Bots.
+
+Public: ``INBOX_BOT``, ``AUTOTODO_BOT``, ``template_dir``, ``definition_bytes``,
+``seed_inbox_bot``, ``seed_autotodo_bot``.
 """
 from __future__ import annotations
 
@@ -40,6 +43,7 @@ from core.bots.definition import BOTS_DIR, DEFINITION_FILE, SOP_FILE
 logger = logging.getLogger(__name__)
 
 INBOX_BOT = "inbox"
+AUTOTODO_BOT = "autotodo"
 _FILES = (DEFINITION_FILE, SOP_FILE)
 
 
@@ -77,28 +81,56 @@ def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional
     Returns ``created`` or None when nothing was done. Blocking (file writes, one
     read-only query); raises OSError on a write that fails half-way and ValueError for a
     shipped template it cannot read, before anything is made (the caller logs both)."""
-    from core.bots import store
     ws = Path(workspace)
-    root = ws / BOTS_DIR
-    folder = root / INBOX_BOT
-    if root.is_symlink() or folder.is_symlink() or folder.exists():
+    if not _may_seed(ws, INBOX_BOT):
         return None
-    if store.has_records(INBOX_BOT):
-        return None     # the person's Bot: its folder was removed on purpose
     source = template_dir(INBOX_BOT)
     if calendar is None:
         from core.inbox.sources.calendar import has_outlook_source
         calendar = has_outlook_source()
     files = {name: (source / name).read_bytes() for name in _FILES}
     files[DEFINITION_FILE] = definition_bytes(source, calendar)
+    return _seed(ws, INBOX_BOT, files, "the Inbox Bot")
+
+
+def seed_autotodo_bot(workspace: Path) -> Optional[str]:
+    """Create the AutoToDo Bot from its template (design
+    docs/design/2026-12-24-todo-admission-and-close-judge.md §5), as ``seed_inbox_bot``
+    does: only when ``Bots/autotodo`` does not exist and its protected store holds no
+    record, the shipped SOP accepted with the definition's inputs. Called at startup on
+    the backend that runs the Bots for the person (``main``), once the ``todos`` input is
+    installed (core/todo_bot_input). Returns ``created`` or None."""
+    ws = Path(workspace)
+    if not _may_seed(ws, AUTOTODO_BOT):
+        return None
+    source = template_dir(AUTOTODO_BOT)
+    files = {name: (source / name).read_bytes() for name in _FILES}
+    return _seed(ws, AUTOTODO_BOT, files, "the AutoToDo Bot")
+
+
+def _may_seed(ws: Path, bot_id: str) -> bool:
+    from core.bots import store
+    root = ws / BOTS_DIR
+    folder = root / bot_id
+    if root.is_symlink() or folder.is_symlink() or folder.exists():
+        return False
+    return not store.has_records(bot_id)   # a record: the person's Bot, removed on purpose
+
+
+def _seed(ws: Path, bot_id: str, files: dict[str, bytes], what: str) -> Optional[str]:
+    """Write *files* into ``Bots/<bot_id>`` and accept the SOP while it is the shipped
+    text, with the inputs of the definition written (module docstring)."""
+    from core.bots import store
+    root = ws / BOTS_DIR
+    folder = root / bot_id
     # the inputs to accept: those of the bytes written here, parsed before anything is made
     # (never a re-read of bot.yaml a session could swap meanwhile)
     try:
         written = yaml.safe_load(files[DEFINITION_FILE].decode("utf-8"))
     except (UnicodeError, yaml.YAMLError) as exc:
-        raise ValueError(f"the Inbox Bot template's {DEFINITION_FILE} cannot be read") from exc
+        raise ValueError(f"the {what} template's {DEFINITION_FILE} cannot be read") from exc
     if not isinstance(written, dict) or not isinstance(written.get("inputs"), list):
-        raise ValueError(f"the Inbox Bot template's {DEFINITION_FILE} has no inputs list")
+        raise ValueError(f"the {what} template's {DEFINITION_FILE} has no inputs list")
     seeded_inputs = [str(k) for k in written["inputs"]]
     root.mkdir(exist_ok=True)
     try:
@@ -118,7 +150,7 @@ def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional
         if not sop.is_symlink() and sop.read_bytes() == files[SOP_FILE]:
             # accept keeps only those of the seeded inputs bot.yaml still lists; last: the
             # acceptance makes the Bot the person's (seeding never runs again)
-            store.accept(ws, INBOX_BOT, inputs=seeded_inputs)
+            store.accept(ws, bot_id, inputs=seeded_inputs)
     except BaseException:
         # nothing half-made stays: the folder this call made goes, so the next seed tries again
         for p in made:
@@ -126,7 +158,7 @@ def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional
         try:
             folder.rmdir()
         except OSError:
-            logger.warning("bots: the half-made Inbox Bot folder could not be removed")
+            logger.warning("bots: the half-made %s folder could not be removed", what)
         raise
-    logger.info("bots: the Inbox Bot was created from its template")
+    logger.info("bots: %s was created from its template", what)
     return "created"

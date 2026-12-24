@@ -197,7 +197,7 @@ def test_a_document_unit_stays_in_its_project_and_leaves_no_todo(cdf_env, tmp_pa
         (q / name).write_bytes((cdf_env["ddd"] / name).read_bytes())
     before = {p.name: p.read_bytes() for p in q.iterdir()}
     doc = _doc(cdf_env)
-    todo = {"kind": "todo", "scope": "project:P", "title": "Follow the HLD", "what": "Open work.",
+    todo = {"kind": "todo", "acceptance": "It is done.", "priority": "low", "priority_reason": "Needed later.", "left_because": "needs_person", "person_reason": "intent", "scope": "project:P", "title": "Follow the HLD", "what": "Open work.",
             "next_step": "Read it first.", "evidence": ["event:x"]}
     rc, out = _cli(tmp_path, capsys, "P", [str(doc)], [
         {"source": str(doc), "unit": _unit("About Q", scope="project:Q")},

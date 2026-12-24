@@ -8,9 +8,10 @@ docs/design/2026-10-31-daily-activity-useful.md.
 It creates no ToDo (design docs/design/2026-10-31-continue-lookback-todo.md D2 r4: a
 ToDo is written by the person, or by the agent in the session, which says so in its
 reply). The summary is shown every open ToDo and names the ones the session finished;
-``apply_todo_actions`` sends each to review as a suggestion through the guarded write
-(``todo_manager.to_review``): a model's verdict closes nothing, the person confirms it
-(only a completion condition that holds closes a ToDo Swarm made: core/todo_conditions). A row holds no follow-up list.
+``apply_todo_actions`` makes each a claim for the close judge (core/todo_close_judge),
+its evidence the session's own records: the summary's word closes nothing, the judge's
+verdict on that evidence does (design 2026-12-24-todo-admission-and-close-judge §7). A
+row holds no follow-up list.
 
 Key public symbols:
 
@@ -18,7 +19,7 @@ Key public symbols:
 - ``summarize_session_day``       — One session-day's summary.
 - ``messages_on_day``             — The messages of one local day.
 - ``open_todos_shown``            — The open ToDos a summary is shown.
-- ``apply_todo_actions``          — Send the ToDos a summary says are finished to review.
+- ``apply_todo_actions``          — Claim the ToDos a summary says are finished, for the close judge.
 """
 
 from __future__ import annotations
@@ -463,27 +464,40 @@ async def open_todos_shown() -> list[dict[str, str]]:
 async def apply_todo_actions(actions: list[dict[str, str]], *, session_id: str, day: date,
                              session_title: str) -> dict:
     """Apply a summary's ToDo actions (already checked by ``_valid_todos`` against the
-    ToDos it was shown): each ``done`` goes to review through ``todo_manager.to_review``
-    as a suggestion (only an active ToDo with no review state moves; no auto-confirm; the
-    person confirms it). Any other action is ignored: the summary creates no ToDo (design
-    2026-10-31-continue-lookback-todo D2 r4). One failing action does not stop the
-    others. Returns ``{"to_review"}`` (ids)."""
-    from core.todo_manager import todo_manager
-    done: dict = {"to_review": []}
+    ToDos it was shown): each ``done`` is a claim for the close judge
+    (core/todo_close_judge.claim, design 2026-12-24-todo-admission-and-close-judge §7),
+    its evidence what the session's own records say it did (its landed commits and written
+    files, ``todo_lifecycle_hook.evidence_of``): a summary's word never closes a ToDo, and
+    one with no such record is not claimed. Any other action is ignored: the summary
+    creates no ToDo (design 2026-10-31-continue-lookback-todo D2 r4). One failing action
+    does not stop the others. Returns ``{"judging"}`` (ids)."""
+    from core import todo_close_judge
+    from hooks.todo_lifecycle_hook import _outcome, evidence_of
+    done: dict = {"judging": []}
     where = f"session {session_id}, {day.isoformat()}"
-    for action in actions or []:
-        if action.get("action") != "done":
-            continue
+    wanted = [a for a in actions or [] if a.get("action") == "done"]
+    if not wanted:
+        return done
+    try:
+        evidence = evidence_of(await _outcome(session_id))
+    except Exception:  # noqa: BLE001 — no record read: nothing to claim on
+        logger.warning("ToDo actions from %s: the session's records unreadable", where, exc_info=True)
+        return done
+    if not evidence:
+        logger.info("ToDo actions from %s: the session recorded nothing done; none claimed", where)
+        return done
+    for action in wanted:
         try:
             note = (f"[{datetime.now().strftime('%Y-%m-%d %H:%M')}] Reported finished in "
-                    f"{where} ({session_title}) by its activity summary; confirm or reject.")
-            if await todo_manager.to_review(action["todo_id"], note, source="daily_activity",
-                                            suggested=True):
-                done["to_review"].append(action["todo_id"])
+                    f"{where} ({session_title}) by its activity summary.")
+            await todo_close_judge.claim(action["todo_id"], evidence, note, claimant="daily_activity")
+            done["judging"].append(action["todo_id"])
+        except todo_close_judge.ClaimRefused as exc:
+            logger.info("ToDo %s from %s not claimed: %s", action["todo_id"][:8], where, exc)
         except Exception:  # noqa: BLE001 — one action never stops the row or the others
             logger.warning("ToDo action from %s failed", where, exc_info=True)
-    if done["to_review"]:
-        logger.info("ToDos from %s: %d to review", where, len(done["to_review"]))
+    if done["judging"]:
+        logger.info("ToDos from %s: %d claimed for the close judge", where, len(done["judging"]))
     return done
 
 

@@ -7,6 +7,7 @@ specifying a workspace_id, it gets assigned the SwarmWS default workspace ID.
 
 **Validates: Requirements 1.3, 1.4**
 """
+from tests.helpers import admitted_create
 import pytest
 from hypothesis import given, strategies as st
 
@@ -34,7 +35,8 @@ todo_description_strategy = st.one_of(
 )
 
 source_type_strategy = st.sampled_from(list(ToDoSourceType))
-priority_strategy = st.sampled_from(list(Priority))
+# a ToDo is written with a real priority (core/todo_admission: none is refused)
+priority_strategy = st.sampled_from([p for p in Priority if p is not Priority.NONE])
 
 
 class TestToDoDefaultWorkspaceAssignment:
@@ -68,7 +70,7 @@ class TestToDoDefaultWorkspaceAssignment:
         default_ws_id = await ensure_default_workspace()
 
         # Create ToDo with empty workspace_id (triggers default assignment)
-        todo_data = ToDoCreate(
+        todo_data = admitted_create(
             workspace_id="",  # Empty string triggers default
             title=title,
             source_type=source_type,

@@ -6,6 +6,7 @@ external object is one open ToDo whatever its title.
 """
 from __future__ import annotations
 
+from tests.helpers import admitted_create
 import json
 import os
 import stat
@@ -362,19 +363,19 @@ async def test_close_on_fact_never_closes_a_manual_todo(tdb):
 async def test_create_dedups_by_source_ref(tdb):
     from core.todo_manager import todo_manager
     from schemas.todo import ToDoCreate
-    first = await todo_manager.create(ToDoCreate(
+    first = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Reminder: review waiting", source_type="email",
         source_ref="https://Code.Example.TEST/r/12/"))
-    again = await todo_manager.create(ToDoCreate(
+    again = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Second reminder, worded anew", source_type="slack",
         source_ref="https://code.example.test/r/12#c9"))
     assert again.id == first.id and first.source_ref == "https://code.example.test/r/12"
-    other = await todo_manager.create(ToDoCreate(
+    other = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Reminder: review waiting", source_type="email",
         source_ref="https://code.example.test/r/13"))
     assert other.id != first.id                     # same title, another object
     await tdb.todos.update(first.id, {"status": "handled"})
-    after_close = await todo_manager.create(ToDoCreate(
+    after_close = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Third reminder", source_type="email",
         source_ref="https://code.example.test/r/12"))
     assert after_close.id not in (first.id, other.id)  # only closed ones carried it
@@ -383,12 +384,12 @@ async def test_create_dedups_by_source_ref(tdb):
 async def test_create_stores_a_checked_condition_and_refuses_a_bad_one(tdb):
     from core.todo_manager import todo_manager
     from schemas.todo import ToDoCreate
-    made = await todo_manager.create(ToDoCreate(
+    made = await todo_manager.create(admitted_create(
         workspace_id="swarmws", title="Register before the 20th", source_type="chat",
         done_when={"kind": "date", "at": "2999-12-20"}))
     assert made.done_when == {"kind": "date", "at": "2999-12-20", "then": "expire"}
     with pytest.raises(ValueError):
-        await todo_manager.create(ToDoCreate(workspace_id="swarmws", title="x", source_type="chat",
+        await todo_manager.create(admitted_create(workspace_id="swarmws", title="x", source_type="chat",
                                              done_when={"kind": "review", "ref": "r"}))
 
 
@@ -448,7 +449,7 @@ async def test_source_ref_dedup_skips_a_todo_waiting_in_review(tdb):
     from core.todo_manager import todo_manager
     from schemas.todo import ToDoCreate
     await _put(tdb, "rev", source_type="email", review="completed", source_ref="https://x.test/r/9")
-    made = await todo_manager.create(ToDoCreate(workspace_id="swarmws", title="Again", source_type="email",
+    made = await todo_manager.create(admitted_create(workspace_id="swarmws", title="Again", source_type="email",
                                                 source_ref="https://x.test/r/9"))
     assert made.id != "rev"
 

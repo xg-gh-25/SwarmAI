@@ -49,6 +49,8 @@ class DispatchBody(BaseModel):
     why: Optional[str] = Field(default=None, max_length=600)
     # the agent's reason the task needs a private network (it adds a refusal, §2.2)
     needs_private: Optional[str] = Field(default=None, max_length=600)
+    # what the task needs of its machine (core/task_spec.parse_needs)
+    needs: Optional[list[str]] = Field(default=None, max_length=8)
     # what comes back: answer / document / commits (core/task_spec.RETURNS)
     returns: Optional[str] = Field(default=None, max_length=20)
     acceptance: Optional[str] = Field(default=None, max_length=4000)
@@ -127,6 +129,7 @@ class SpecBody(BaseModel):
     why: Optional[str] = Field(default=None, max_length=600)
     returns: Optional[str] = Field(default=None, max_length=20)
     needs_private: Optional[str] = Field(default=None, max_length=600)
+    needs: Optional[list[str]] = Field(default=None, max_length=8)
     base: Optional[list[str]] = Field(default=None, max_length=8)
     repos: Optional[list[str]] = Field(default=None, max_length=task_repos.MAX_REPOS)
     # a Swarm Run child's spec: its base may be off this machine's branch (its commits
@@ -217,7 +220,7 @@ def _dispatch_args(body: DispatchBody, request: Request) -> dict[str, Any]:
             "why": body.why or "", "returns": body.returns, "needs_private": body.needs_private or "",
             "dispatched_from": _session_of(request, body.session), "base": body.base, "repos": body.repos,
             "parent_run": body.parent_run, "wp": body.wp, "again": bool(body.again), "plan": body.plan,
-            "dispatched_by": _dispatched_by(request),
+            "dispatched_by": _dispatched_by(request), "needs": body.needs,
             **({"source_ref": body.source_ref} if body.source_ref else {})}
 
 
@@ -424,7 +427,8 @@ async def spec(body: SpecBody) -> dict[str, Any]:
         s = await asyncio.to_thread(task_spec.build, get_swarmws(), body.brain, body.task,
                                     body.acceptance, body.mode, body.execution, body.why or "", "hive",
                                     returns=body.returns, needs_private=body.needs_private or "",
-                                    base=body.base, parent_run=body.parent_run, repos=body.repos)
+                                    base=body.base, parent_run=body.parent_run, repos=body.repos,
+                                    needs=body.needs)
     except task_spec.SpecError as e:
         raise HTTPException(status_code=400, detail=str(e))
     try:
@@ -435,9 +439,10 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     # machine, design 2026-11-24-swarm-out-ssh-machine §4.4): a task with private needs is
     # placed there, and refused at dispatch only when none can take it
     from core.carriers import ssh as ssh_carrier
+    reach = await ssh_carrier.private_reach()
     return {"spec": {k: v for k, v in s.items() if k != "task"},
             "refusals": task_spec.admit(s), "segment": task_spec.segment(s),
-            "private_reach": await ssh_carrier.private_reach(),
+            "private_reach": reach, "needs_check": task_spec.needs_check(s, reach),
             # a dispatch of the same outside object still open: this one would be refused
             **({"source_ref": ref, "open_dispatch": await swarm_out.source_ref_open(ref)} if ref else {})}
 
