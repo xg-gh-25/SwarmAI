@@ -38,8 +38,10 @@ export const CHIP_COLOR: Record<ChipKind, string> = {
  *  card, the counts and a chat tab's runs mark give too. */
 export function dispatchTrack(r: SwarmOutRun): DispatchTrack {
   const t = stationOf(r);
-  if (t.kind === 'done') return t;
   const you = waitsOnPerson(r);
+  // an ended run waits on the person only while its records go soon unsettled: its card is
+  // amber, so its chip says so too
+  if (t.kind === 'done') return you ? { at: t.at, kind: 'you' } : t;
   if (t.kind === 'you' && !you) {
     const stage = stageOf(r);
     // the agent's (judge), stopped with nothing to give here (stop), or come back /

@@ -171,8 +171,11 @@ export function sections(runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number):
     if (waitsOnPerson(r)) you.push(r);
     // the dispatching session answers for it and works it through the funnel
     else if ((typeof r.needs_person === 'boolean' && !DONE_STAGES.includes(stage)) || stage === 'running') running.push(r);
-    // an older dispatch whose session was never named may still run: kept in view
-    else if (now - ms(waitingSince(r, asks)) < DAY_MS || (!r.stage && r.session_unknown)) done.push(r);
+    // an older dispatch whose session was never named may still run, and a run neither
+    // settled nor stopped is not done whatever its age: kept in view (the board lists both
+    // as live, boardParts)
+    else if (now - ms(waitingSince(r, asks)) < DAY_MS || (!r.stage && r.session_unknown)
+      || (!DONE_STAGES.includes(stage) && stage !== 'stopped')) done.push(r);
   }
   const since = (r: SwarmOutRun) => ms(waitingSince(r, asks));
   const rank = (r: SwarmOutRun) => { const i = YOU_ORDER.indexOf(stageOf(r)); return i < 0 ? YOU_ORDER.length : i; };
