@@ -10,8 +10,8 @@ backend builds from the dispatch log (core/swarm_out_card).
 
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <f> [--brain <B>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>] [--repos A,B] [--base <repo>=<ref>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--plan <pl_…> | --new] [--todo <todo id>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--source-ref <kind:id>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--source-ref <kind:id>] [--plan <pl_…> | --new] [--todo <todo id>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}> [--plan <pl_…> | --new] [--todo <todo id>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
@@ -77,6 +77,16 @@ every package is accepted, so a ToDo is never closed while its plan can take ano
 wave. A ToDo that is gone, closed, in review, or carries a condition no dispatch
 attached is left as it is; the dispatch still succeeds, and its output's ``todo`` says
 what was attached or why nothing was.
+
+``--source-ref <ref>`` on ``spec`` and ``dispatch`` (``"source_ref"`` in a dispatch-many
+item or a plan package): the outside object the task works on, a URL or ``<kind>:<id>``
+(core/source_ref). The daemon keeps one open dispatch per value: a second one while the
+first is neither accepted nor closed is refused, naming it (``duplicate_of``; in a batch
+only that item, the others go out), and ``spec`` says so before (``open_dispatch``). Another
+package of the same plan is not refused for it (the next wave of one piece of work about
+the same object); the same package again (``plan dispatch --again``, which sends the
+package's own value) is, while its run is open. ``dispatch --todo <id>`` and each new
+``dispatch-many --todo <id>`` item without one use ``todo:<id>``.
 
 Every task goes under a Brain's Project Agent (``General`` = the Runner Agent, for a
 task that belongs to no Brain); its repositories are every one the Brain binds, or the
@@ -215,6 +225,9 @@ def _http_error(e: urllib.error.HTTPError) -> dict:
     if isinstance(detail, dict) and detail.get("refused") is True:
         # refused at intake (core/swarm_out.SwarmOutRefused): nothing was sent
         out.update(detail=str(detail.get("message") or ""), refused=True, private=detail.get("private") is True)
+    elif isinstance(detail, dict) and isinstance(detail.get("duplicate_of"), str):
+        # the same outside object is open as another dispatch (core/swarm_out.SwarmOutDuplicate)
+        out.update(detail=str(detail.get("message") or ""), duplicate_of=detail["duplicate_of"])
     fields = body.get("fields") if isinstance(body, dict) else None
     if isinstance(fields, list):
         clean = [{"field": str(f.get("field") or "")[:200], "error": str(f.get("error") or "")[:300]}
@@ -230,7 +243,7 @@ def _http_error(e: urllib.error.HTTPError) -> dict:
 #: (core/dispatch_plan.SESSION_KEYS); a ``revision`` from an earlier ``spec`` is not
 #: needed (each package's spec is run here) and is left out
 _MANY_KEYS = ("wp", "title", "brief", "brain", "acceptance", "mode", "execution", "why", "returns",
-              "needs_private", "hive", "after", "repos")
+              "needs_private", "hive", "after", "repos", "source_ref")
 
 
 def _repo_list(text: str) -> list[str]:
@@ -423,6 +436,10 @@ def _dispatch_many(args) -> int:
     if bad is not None:
         return _refused(f"{bad['detail']}; the whole plan was refused and nothing was sent",
                         index=bad["index"], results=[])
+    if args.todo:
+        # each new package carries the ToDo's work: one open dispatch of it outside this plan
+        for c in packages:
+            c.setdefault("source_ref", f"todo:{args.todo}")
     try:
         checked = dispatch_plan.validate({"packages": kept + packages}, session=True)
     except dispatch_plan.PlanError as e:
@@ -509,7 +526,8 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
            "returns": body["returns"],
            **{k: v for k, v in (("brief", args.brief), ("why", body.get("why")), ("mode", body.get("mode")),
                                 ("needs_private", body.get("needs_private")), ("hive", args.hive),
-                                ("base", body.get("base")), ("repos", body.get("repos"))) if v}}
+                                ("base", body.get("base")), ("repos", body.get("repos")),
+                                ("source_ref", body.get("source_ref"))) if v}}
     while pkg["wp"] in {c["wp"] for c in kept}:
         pkg["wp"] = f"W{int(pkg['wp'][1:]) + 1}"
     try:
@@ -846,6 +864,18 @@ def _plan_id(v: str) -> str:
     return v
 
 
+def _source_ref(v: str) -> str:
+    """A ``--source-ref`` value as the daemon keeps it (core/source_ref.clean)."""
+    from core import source_ref
+    try:
+        got = source_ref.clean(v)
+    except source_ref.SourceRefError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+    if got is None:
+        raise argparse.ArgumentTypeError("source_ref is empty")
+    return got
+
+
 def _todo_flag(p: argparse.ArgumentParser) -> None:
     """``--todo``: the ToDo whose work this dispatch carries (``_await_todo``)."""
     p.add_argument("--todo", type=_todo_id, default=None,
@@ -891,6 +921,10 @@ def _parser() -> argparse.ArgumentParser:
                        help="the repositories the task needs, by their bindings.yaml names: A,B (left out: "
                             "every one the Brain binds; a name it does not bind is refused, naming the bound "
                             "ones). A task about one package of a Brain with many repositories names that one")
+        d.add_argument("--source-ref", type=_source_ref, default=None,
+                       help="the outside object the task works on (a ticket, an issue, a review, a ToDo): "
+                            "<kind>:<id> (a URL only for one with no id), at most 200 characters. One open dispatch per value: a second one "
+                            "is refused, naming the open run (with --todo and none: todo:<id>)")
         if name == "dispatch":
             d.add_argument("--revision", required=True, help="the revision `spec` showed")
             _plan_flags(d, "the plan this task adds a package to (its id, pl_…): the next wave of its piece "
@@ -1479,6 +1513,11 @@ def main(argv: list[str] | None = None) -> int:
                 "returns": args.returns, "needs_private": args.needs_private,
                 **({"base": args.base} if args.base else {}),
                 **({"repos": args.repos} if args.repos is not None else {})}
+        # the work a ToDo dispatch carries is that ToDo: one open dispatch of it (the next
+        # wave of a plan about it joins that plan: core/swarm_out._same_work)
+        ref = args.source_ref or (f"todo:{args.todo}" if getattr(args, "todo", None) else None)
+        if ref:
+            body["source_ref"] = ref
         if args.cmd == "spec":
             return _call("POST", "/spec", body)
         # a dispatch may sync the Brain, send this machine's commits, wait for the Hive

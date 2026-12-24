@@ -108,6 +108,16 @@ class SwarmOutRefused(SwarmOutError):
         self.private = private
 
 
+class SwarmOutDuplicate(SwarmOutError):
+    """The task names an outside object (``source_ref``) another dispatch still open works
+    on: nothing was asked of a Hive and nothing was sent. ``dispatch_id``: that dispatch's
+    (``duplicate_of`` in a batch's result); the router answers 409."""
+
+    def __init__(self, message: str, dispatch_id: str):
+        super().__init__(message)
+        self.dispatch_id = dispatch_id
+
+
 def _record_refusal(brain: str, title: str, reasons: list[str], private: bool,
                     placement: Optional[dict[str, Any]] = None) -> None:
     """One refusal (its own file: a dispatch-log row without a session means "may have
@@ -967,7 +977,10 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
         row["rounds"] = [_first_round(deadline.opened, inst, session_id).to_row()]
         line = json.dumps(row, ensure_ascii=False) + "\n"
         deadline.recorded = True              # a cancel while it is written leaves it written
-        await asyncio.to_thread(_append, line)
+        if row.get("source_ref"):
+            _ROWS_COMING.add(row["dispatch_id"])     # the write drops its claim (_release_source_ref)
+        # shielded: a cancel (the request went away) never stops the row of a started session
+        await asyncio.shield(asyncio.ensure_future(asyncio.to_thread(_append, line)))
         deadline.row_written()
         logger.info("swarm_out: dispatched %s to %s (session %s)", row["dispatch_id"], inst["name"], session_id)
         return row
@@ -1019,6 +1032,145 @@ def _record_maybe_sent(extra: Optional[dict], inst: dict[str, Any], title: str, 
 
 
 _APPEND_LOCK = threading.Lock()
+#: the ``source_ref`` of each dispatch between its claim (``_claim_source_ref``) and its row
+#: (or its end with none): value -> [{dispatch_id, title, dispatched_from, plan, wp}]. More
+#: than one only for packages of one plan (``_same_work``). Read and written under
+#: _APPEND_LOCK only, so a claim and a row being written never pass each other. In memory:
+#: the daemon is the log's only writer, and a restart ends every dispatch going out
+_SOURCE_CLAIMS: dict[str, list[dict[str, Any]]] = {}
+#: the dispatches with a ``source_ref`` whose row ``dispatch`` is writing: that write
+#: drops the claim, never the dispatch's own end (``_release_source_ref``), which can come
+#: first when the request was cancelled
+_ROWS_COMING: set[str] = set()
+
+
+def _same_work(held: dict[str, Any], plan: Optional[str], wp: Optional[str]) -> bool:
+    """*held* (an open row or a claim) is another package of the plan the new dispatch is
+    one of: one piece of work, whose next wave about the same object joins it while the
+    earlier one is open. A dispatch of the same package again (``--again``) is not."""
+    return bool(plan) and held.get("plan") == plan and held.get("wp") != wp
+
+
+def _open_with_ref(ref: str, rows: list[dict[str, Any]], plan: Optional[str] = None,
+                   wp: Optional[str] = None) -> Optional[dict[str, Any]]:
+    """The newest of *rows* whose ``source_ref`` is *ref* and that is still open: neither
+    accepted nor closed (swarm_out_settle.closed_state, the rule every command on a run
+    follows), and not another package of plan *plan* (``_same_work``). One whose record
+    cannot be read is not known closed, so it counts."""
+    from core import swarm_out_settle
+    for r in reversed(rows):
+        if r.get("source_ref") != ref or _same_work(r, plan, wp):
+            continue
+        did = str(r.get("dispatch_id") or "")
+        try:
+            if swarm_out_settle.closed_state(swarm_out_settle.load(did), did) is not None:
+                continue
+        except Exception as e:  # noqa: BLE001 — unreadable: not known closed
+            logger.warning("swarm_out: settle record of %s unreadable (%s); counted as open",
+                           did, type(e).__name__)
+        return r
+    return None
+
+
+def _claim_source_ref(ref: str, dispatch_id: str, title: str, session: Optional[str],
+                      plan: Optional[str] = None, wp: Optional[str] = None) -> Optional[dict[str, Any]]:
+    """Hold *ref* for dispatch *dispatch_id* (package *wp* of plan *plan*, when it is one)
+    until its row is written, or return what holds it: the open row of the log that names
+    it (``_open_with_ref``), or the claim of a dispatch of it going out now (``in_flight``);
+    another package of the same plan holds it for nobody of that plan (``_same_work``).
+    The claim is taken under _APPEND_LOCK, the lock every row is written under, so two
+    dispatches of one value cannot both pass; the log is read after it, outside the lock (a
+    row write never waits for a whole log read). That read sees every row of *ref* that
+    counts: a row is written only by a dispatch that held a claim, and its claim goes only
+    once the row is in the file."""
+    with _APPEND_LOCK:
+        claims = _SOURCE_CLAIMS.setdefault(ref, [])
+        held = next((c for c in claims if not _same_work(c, plan, wp)), None)
+        if held is None:
+            claims.append({"dispatch_id": dispatch_id, "title": title, "dispatched_from": session,
+                           "plan": plan, "wp": wp})
+    row = _open_with_ref(ref, _read_log(), plan, wp)
+    if held is not None:
+        # another dispatch going out now: named by the open run it would be refused for,
+        # when there is one, rather than by an id that may never go out
+        return row if row is not None else {**held, "in_flight": True}
+    if row is not None:
+        with _APPEND_LOCK:
+            _drop_claim_locked(ref, dispatch_id)
+        return row
+    return None
+
+
+def _holder_of(ref: str) -> Optional[dict[str, Any]]:
+    """What holds *ref* now for a dispatch of no plan (``_claim_source_ref``'s answer),
+    claiming nothing."""
+    with _APPEND_LOCK:
+        held = next(iter(_SOURCE_CLAIMS.get(ref) or []), None)
+    row = _open_with_ref(ref, _read_log())
+    if row is not None:
+        return row
+    return {**held, "in_flight": True} if held is not None else None
+
+
+async def source_ref_open(ref: str) -> Optional[dict[str, Any]]:
+    """``{dispatch_id, detail}`` of the dispatch a new one of *ref* (cleaned) would be
+    refused for now, None when it would go out: what ``/spec`` shows before a dispatch
+    (one of no plan: a package of a plan that holds it may still go out)."""
+    held = await asyncio.to_thread(_holder_of, ref)
+    if held is None:
+        return None
+    e = await _duplicate(ref, held)
+    return {"dispatch_id": e.dispatch_id, "detail": str(e)}
+
+
+def _drop_claim_locked(ref: Any, dispatch_id: Any) -> None:
+    """Drop *dispatch_id*'s claim of *ref* (the caller holds _APPEND_LOCK)."""
+    if not isinstance(ref, str) or ref not in _SOURCE_CLAIMS:
+        return
+    left = [c for c in _SOURCE_CLAIMS[ref] if c.get("dispatch_id") != dispatch_id]
+    if left:
+        _SOURCE_CLAIMS[ref] = left
+    else:
+        del _SOURCE_CLAIMS[ref]
+
+
+def _release_source_ref(ref: str, dispatch_id: str) -> None:
+    """The dispatch that claimed *ref* has ended: its claim goes, unless its row is being
+    written (``_ROWS_COMING``: that write drops it once the row is in the log)."""
+    with _APPEND_LOCK:
+        if dispatch_id not in _ROWS_COMING:
+            _drop_claim_locked(ref, dispatch_id)
+
+
+async def _duplicate(ref: str, held: dict[str, Any]) -> SwarmOutDuplicate:
+    """The refusal of a dispatch whose ``source_ref`` *held* holds (``_claim_source_ref``):
+    the open run's id, title, the session that answers for it and its machine by the name
+    shown (its alias when it has one), and what to do: a package of a session plan says
+    so, since another wave of that piece of work goes into that plan (``_same_work``)."""
+    did = str(held.get("dispatch_id") or "")
+    title = str(held.get("title") or "")
+    plan = held.get("plan") if isinstance(held.get("plan"), str) and held.get("plan") else None
+    wave = (f" It is {held.get('wp')} of plan {plan}: another wave of that piece of work goes into that "
+            f"plan (--plan {plan}, by the session that answers for it).") if plan else ""
+    if held.get("in_flight"):
+        who = held.get("dispatched_from")
+        return SwarmOutDuplicate(
+            f"the same work ({ref}) is being dispatched now as {did} (\"{title}\", by "
+            + (f"session {who}" if who else "no session") + "); follow it, or discard it first if this one "
+            "should replace it." + wave + " Nothing was sent", did)
+    from core import swarm_run
+    row = dict(held)
+    await _with_aliases([row])
+    try:
+        owner = await asyncio.to_thread(swarm_run.owner_of, row)
+    except Exception as e:  # noqa: BLE001 — named without it
+        logger.warning("swarm_out: owner of %s unreadable (%s)", did, type(e).__name__)
+        owner = row.get("dispatched_from")
+    where = str(row.get("hive_alias") or row.get("hive") or "an unknown machine")
+    return SwarmOutDuplicate(
+        f"the same work ({ref}) is still open as {did} (\"{title}\", answered for by "
+        + (f"session {owner}" if owner else "no session") + f", on {where}); follow it, or discard it "
+        "first if this one should replace it." + wave + " Nothing was sent", did)
 
 
 def _append(line: str) -> None:
@@ -1027,12 +1179,20 @@ def _append(line: str) -> None:
     every Bash result of that session can draw its card from the row (core/
     swarm_out_dispatch_index); an index failure never fails the dispatch. One writer at a
     time (``_APPEND_LOCK``): the dispatches of a batch write their rows from worker
-    threads at once, and a long row is not one write."""
-    with _APPEND_LOCK, open(_log_path(), "a", encoding="utf-8") as f:
-        f.write(line)
+    threads at once, and a long row is not one write. A row with a ``source_ref`` drops
+    its dispatch's claim of it once written (or failed to be: then nothing holds it)."""
+    row = json.loads(line)
+    with _APPEND_LOCK:
+        try:
+            with open(_log_path(), "a", encoding="utf-8") as f:
+                f.write(line)
+        finally:
+            if row.get("source_ref"):
+                _ROWS_COMING.discard(row.get("dispatch_id"))
+                _drop_claim_locked(row.get("source_ref"), row.get("dispatch_id"))
     try:
         from core import swarm_out_dispatch_index
-        swarm_out_dispatch_index.record(json.loads(line))
+        swarm_out_dispatch_index.record(row)
     except Exception as e:  # noqa: BLE001 — the row is written; only its card may be missing
         logger.warning("swarm_out: dispatch row not indexed for its card (%s)", type(e).__name__)
 
@@ -1327,7 +1487,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                         repos: Optional[list[str]] = None,
                         wp: Optional[str] = None, again: bool = False,
                         deadline_s: Optional[float] = None, plan: Optional[str] = None,
-                        dispatched_by: str) -> dict[str, Any]:
+                        dispatched_by: str, source_ref: Optional[str] = None) -> dict[str, Any]:
     """Dispatch under *brain*'s Project Agent (design 2026-10-28-project-agent-flow §7):
     the host builds the Task Spec from the definition (``core.task_spec``), refuses it
     when the definition is not the revision ``/spec`` returned (``seen_revision``) or admission fails (naming the rule), syncs the Brain when the
@@ -1351,9 +1511,11 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
     ``deadline_s``: what is left of a batch's deadline (``dispatch_batch``), instead of a
     whole DISPATCH_DEADLINE_S. *dispatched_by* (required): who dispatched it, for the first
     line of its decision record: ``person`` / ``agent`` from the route's caller, ``product``
-    for SwarmAI's own code (a Bot's delegated research)."""
-    from core import swarm_run
-    from core.project_registry import get_swarmws
+    for SwarmAI's own code (a Bot's delegated research). *source_ref*: the outside object
+    the task works on (core/source_ref; kept on the row): refused (SwarmOutDuplicate,
+    nothing sent) while another dispatch of the same value is open or going out
+    (``_claim_source_ref``); none: no such check."""
+    from core import source_ref as source_ref_mod
     if dispatched_by not in ("person", "agent", "product"):
         raise SwarmOutError("who dispatched the task is unknown")
     if wp and not parent_run and not plan:
@@ -1361,6 +1523,47 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                             "a task of neither is dispatched without wp")
     if plan and parent_run:
         raise SwarmOutError("a dispatch belongs to one plan: a session plan (plan) or a Swarm Run (parent_run)")
+    try:
+        ref = source_ref_mod.clean(source_ref)
+    except source_ref_mod.SourceRefError as e:
+        raise SwarmOutError(f"{e}; nothing was sent") from None
+    if ref is None:
+        return await _dispatch_spec_checked(hive_ref, title, brain, task, acceptance, mode, execution, origin,
+                                            seen_revision=seen_revision, brief=brief, why=why, returns=returns,
+                                            needs_private=needs_private, dispatched_from=dispatched_from,
+                                            base=base, parent_run=parent_run, repos=repos, wp=wp, again=again,
+                                            deadline_s=deadline_s, plan=plan, dispatched_by=dispatched_by)
+    # one open dispatch per outside object: held from here until its row is written (or
+    # nothing was), under the dispatch log's own lock, so two sessions cannot both pass
+    dispatch_id = new_dispatch_id()
+    held = await asyncio.to_thread(_claim_source_ref, ref, dispatch_id, title, _session_or_none(dispatched_from),
+                                   plan, wp)
+    if held is not None:
+        raise await _duplicate(ref, held)
+    try:
+        return await _dispatch_spec_checked(hive_ref, title, brain, task, acceptance, mode, execution, origin,
+                                            seen_revision=seen_revision, brief=brief, why=why, returns=returns,
+                                            needs_private=needs_private, dispatched_from=dispatched_from,
+                                            base=base, parent_run=parent_run, repos=repos, wp=wp, again=again,
+                                            deadline_s=deadline_s, plan=plan, dispatched_by=dispatched_by,
+                                            ids={"dispatch_id": dispatch_id, "source_ref": ref})
+    finally:
+        _release_source_ref(ref, dispatch_id)
+
+
+async def _dispatch_spec_checked(hive_ref: Optional[str], title: str, brain: str, task: str, acceptance: str,
+                                 mode: Optional[str], execution: Optional[str], origin: str, *,
+                                 seen_revision: str, brief: str, why: str, returns: Optional[str],
+                                 needs_private: str, dispatched_from: Optional[str], base: Optional[list[str]],
+                                 parent_run: Optional[str], repos: Optional[list[str]], wp: Optional[str],
+                                 again: bool, deadline_s: Optional[float], plan: Optional[str],
+                                 dispatched_by: str, ids: Optional[dict[str, str]] = None) -> dict[str, Any]:
+    """``dispatch_spec`` once its arguments and its ``source_ref`` passed. *ids*: the
+    dispatch's id and its ``source_ref`` when it has one (none: as before, an id chosen
+    later)."""
+    from core import swarm_run
+    from core.project_registry import get_swarmws
+    ids = ids or {}
     # a machine named by the alias the person gave it is dispatched to by its name, from every
     # caller (the CLI's --hive, a dispatch-many item, a plan package)
     hive_ref = await _named_hive(hive_ref)
@@ -1369,7 +1572,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                                        seen_revision=seen_revision, brief=brief, why=why, returns=returns,
                                        needs_private=needs_private, dispatched_from=dispatched_from, base=base,
                                        repos=repos, wp=wp or "", again=again, deadline_s=deadline_s,
-                                       dispatched_by=dispatched_by)
+                                       dispatched_by=dispatched_by, **ids)
     deadline = _Deadline(DISPATCH_DEADLINE_S if deadline_s is None else deadline_s)
     ws = get_swarmws()
     lead = None
@@ -1387,7 +1590,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
                                     dispatched_from=dispatched_from, base=base, repos=repos, wp=wp,
-                                    dispatched_by=dispatched_by)
+                                    dispatched_by=dispatched_by, **ids)
     finally:
         if lead is not None:
             swarm_run.release(lead.run_id, wp or "")
@@ -1420,7 +1623,9 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
                             seen_revision: str, brief: str, why: str, returns: Optional[str],
                             needs_private: str, dispatched_from: Optional[str], base: Optional[list[str]],
                             wp: str, again: bool, deadline_s: Optional[float],
-                            dispatched_by: str, repos: Optional[list[str]] = None) -> dict[str, Any]:
+                            dispatched_by: str, repos: Optional[list[str]] = None,
+                            dispatch_id: Optional[str] = None,
+                            source_ref: Optional[str] = None) -> dict[str, Any]:
     """``dispatch_spec`` for package *wp* of session plan *plan*: checked, counted and
     marked going out by core/swarm_out_plans before anything is asked of a Hive, the row
     naming the plan and the package. A dispatch that may have reached a Hive writes a row
@@ -1432,7 +1637,8 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
     from core.project_registry import get_swarmws
     fields = {"brain": brain, "task": task, "acceptance": acceptance, "execution": execution,
               "returns": returns, "mode": mode, "base": base, "needs_private": needs_private,
-              "repos": repos}
+              "repos": repos, "source_ref": source_ref}
+    ids = {k: v for k, v in (("dispatch_id", dispatch_id), ("source_ref", source_ref)) if v}
     try:
         await asyncio.to_thread(swarm_out_plans.check_dispatch, plan, wp, _session_or_none(dispatched_from),
                                 fields, again=again, log=_read_log)
@@ -1445,7 +1651,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
                                     dispatched_from=dispatched_from, base=base, repos=repos, wp=wp, plan=plan,
-                                    dispatched_by=dispatched_by)
+                                    dispatched_by=dispatched_by, **ids)
     except SwarmOutMaybeSent:
         raise                                    # it may run: its row holds the mark
     except BaseException:
@@ -1462,7 +1668,10 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
                          why: str, returns: Optional[str], needs_private: str,
                          dispatched_from: Optional[str], base: Optional[list[str]],
                          wp: Optional[str], plan: Optional[str] = None,
-                         dispatched_by: str, repos: Optional[list[str]] = None) -> dict[str, Any]:
+                         dispatched_by: str, repos: Optional[list[str]] = None,
+                         dispatch_id: Optional[str] = None, source_ref: Optional[str] = None) -> dict[str, Any]:
+    """*dispatch_id*: the id ``dispatch_spec`` chose for a dispatch with a *source_ref*
+    (its claim is under it); none: one chosen here."""
     from core import brain_sync_host, task_spec
     try:
         spec = await asyncio.to_thread(task_spec.build, ws, brain, task, acceptance, mode, execution, why,
@@ -1512,7 +1721,7 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
     # tried only when it was unavailable before anything was written to it
     # the dispatch's id first: a pipeline task's run is named after it, so the project
     # section can name the run the Hive creates with the session (run-spec §4.2)
-    dispatch_id = new_dispatch_id()
+    dispatch_id = dispatch_id or new_dispatch_id()
     with _Placed() as mark:
         deadline.placed = mark
         placement = await _place(needs, deadline)
@@ -1537,7 +1746,7 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
         deadline.opened = handle
         return await _dispatch_spec_on(deadline, ws, lead, handle, placement, spec, frozen,
                                        brain, title, origin, brief, dispatched_from, wp, dispatch_id, plan=plan,
-                                       dispatched_by=dispatched_by)
+                                       dispatched_by=dispatched_by, source_ref=source_ref)
 
 
 #: what one carrier's offers may take (design docs/design/2026-11-24-swarm-out-ssh-machine.md
@@ -1647,7 +1856,8 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
                             spec: dict[str, Any], frozen: Optional[dict[str, Any]],
                             brain: str, title: str, origin: str, brief: str,
                             dispatched_from: Optional[str], wp: Optional[str], dispatch_id: str,
-                            plan: Optional[str] = None, *, dispatched_by: str) -> dict[str, Any]:
+                            plan: Optional[str] = None, *, dispatched_by: str,
+                            source_ref: Optional[str] = None) -> dict[str, Any]:
     """The rest of ``_dispatch_spec`` once the round is opened on its location (started
     when it was stopped, checked able to take the task): sync the Brain, ship the
     repositories, dispatch, every step through the round's connection (its carrier's
@@ -1661,7 +1871,7 @@ async def _dispatch_spec_on(deadline: "_Deadline", ws: Path, lead: Any, handle: 
     try:
         row, inst, synced, agent = await _dispatch_round(deadline, ws, lead, handle, placement, spec, frozen,
                                                          brain, title, origin, brief, dispatched_from, wp,
-                                                         dispatch_id, car, plan=plan)
+                                                         dispatch_id, car, plan=plan, source_ref=source_ref)
     except BaseException:
         if getattr(car, "run_scoped", False) and not deadline.recorded:
             await _release_failed_round(car, handle, dispatch_id)
@@ -1816,7 +2026,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                           spec: dict[str, Any], frozen: Optional[dict[str, Any]],
                           brain: str, title: str, origin: str, brief: str,
                           dispatched_from: Optional[str], wp: Optional[str], dispatch_id: str,
-                          car: Any, plan: Optional[str] = None
+                          car: Any, plan: Optional[str] = None, source_ref: Optional[str] = None
                           ) -> tuple[dict[str, Any], dict[str, Any], str, dict[str, Any]]:
     """``_dispatch_spec_on``'s steps up to the row: (row, the round's connection, what the
     Brain sync did, the Project Agent sent)."""
@@ -1919,6 +2129,8 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                                    if lead else {}),
                                 # a session plan's package (core/swarm_out_plans)
                                 **({"plan": plan, "wp": wp} if plan and not lead else {}),
+                                # the outside object it works on (one open dispatch each)
+                                **({"source_ref": source_ref} if source_ref else {}),
                                 "repo_notes": [{"name": r["name"], "url": r["url"], "dirty": r.get("dirty") or 0,
                                                 **({"base": r["base"]} if r.get("base") else {})}
                                                for r in spec["repos"]],

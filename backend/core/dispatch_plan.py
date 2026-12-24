@@ -47,14 +47,17 @@ from typing import Any, Callable, Iterable, Optional
 PLAN_KEYS = ("wp", "title", "brief", "task", "acceptance", "execution", "why", "returns", "mode",
              "base", "repos", "after")
 #: a session plan's package: the Brain it goes under too, the Hive it asks for (none: the
-#: dispatch layer places it) and why it needs a private network (core/task_spec)
-SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private")
+#: dispatch layer places it), why it needs a private network (core/task_spec) and the
+#: outside object it works on (``source_ref``, core/source_ref: one open dispatch each)
+SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private", "source_ref")
 #: what a package that went out keeps when the plan is written again: the work it was
 #: given (a renamed or rewritten package would be a new one under an old count). A
 #: session package's ``needs_private`` is part of its work (it decides where the task may
-#: run); its ``hive`` is not: ``--again`` may send it to another one
+#: run); its ``hive`` is not: ``--again`` may send it to another one. Nor is its
+#: ``source_ref``: the outside object is what the work is about, and ``--again`` sends it
+#: with the same one
 SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base", "repos")
-SESSION_SENT_KEYS = SENT_KEYS + ("brain", "needs_private")
+SESSION_SENT_KEYS = SENT_KEYS + ("brain", "needs_private", "source_ref")
 MAX_TASK_CHARS = 20000
 MAX_TITLE_CHARS = 120
 WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
@@ -147,7 +150,16 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
         for key in ("brief", "why", "mode") if session else ():
             if c.get(key) is not None and not isinstance(c[key], str):
                 raise PlanError(f"{wp}: {key} is a text", i)
-        out.append({k: c[k] for k in keys if k in c})
+        kept = {k: c[k] for k in keys if k in c}
+        if session and "source_ref" in kept:
+            from core import source_ref
+            try:
+                ref = source_ref.clean(kept.pop("source_ref"))
+            except source_ref.SourceRefError as e:
+                raise PlanError(f"{wp}: {e}", i) from None
+            if ref is not None:
+                kept["source_ref"] = ref                # kept as a dispatch keeps it: trimmed
+        out.append(kept)
     ids = {c["wp"] for c in out}
     for i, c in enumerate(out):
         if c["wp"] in (c.get("after") or []):
@@ -609,7 +621,8 @@ def _body(item: dict[str, Any], brain: str, note: str) -> dict[str, Any]:
             "mode": item.get("mode"), "execution": item["execution"], "why": item.get("why") or "",
             "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {}),
             **({"repos": item["repos"]} if item.get("repos") else {}),
-            **({"needs_private": item["needs_private"]} if item.get("needs_private") else {})}
+            **({"needs_private": item["needs_private"]} if item.get("needs_private") else {}),
+            **({"source_ref": item["source_ref"]} if item.get("source_ref") else {})}
 
 
 def spec_all(http: Callable[..., dict], items: list[dict[str, Any]], *, brain_of: Callable[[dict], str],
@@ -651,7 +664,8 @@ def send_specced(http: Callable[..., dict], items: list[dict[str, Any]], specced
     …}`` for a session plan's package), its ``wp``, its Hive when it names one, and
     ``again`` for a new attempt (*again_of*: the dispatch it follows). Returns each
     package's result in *items*' order: ``{wp, ok, dispatch_id, hive[, again_of, frozen]}``,
-    or ``{wp, ok: False, detail[, refused, maybe_sent, fields]}``. A batch call with no
+    or ``{wp, ok: False, detail[, refused, maybe_sent, fields, duplicate_of]}`` (``duplicate_of``:
+    the open dispatch of the same ``source_ref`` it was refused for; the others still go out). A batch call with no
     answer (``maybe_sent`` from *http*) may have sent any of them: each says so."""
     results: list[Optional[dict[str, Any]]] = [None] * len(items)
     send: list[tuple[int, dict[str, Any]]] = []
@@ -684,7 +698,7 @@ def send_specced(http: Callable[..., dict], items: list[dict[str, Any]], specced
                           **({"frozen": r["frozen"]} if isinstance(r.get("frozen"), dict) else {})}
         else:
             results[i] = {"wp": wp, "ok": False, "detail": r.get("detail"),
-                          **{k: r[k] for k in ("refused", "maybe_sent", "fields") if r.get(k)}}
+                          **{k: r[k] for k in ("refused", "maybe_sent", "fields", "duplicate_of") if r.get(k)}}
     return [r for r in results if r is not None]
 
 

@@ -1533,6 +1533,7 @@
       "handled": "由 Swarm Run 处理",
       "card": {
         "sentAs": "派发说明",
+        "sourceRef": "对应对象 {{ref}}",
         "doneWhen": "完成标准",
         "checks": "机器检查",
         "checksNote": "只看带回了什么，不是结论",

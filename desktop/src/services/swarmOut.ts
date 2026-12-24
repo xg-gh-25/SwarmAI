@@ -34,6 +34,9 @@ export interface SwarmOutRun {
    *  (backend swarm_out: whitespace collapsed, at most MAX_BRIEF_CHARS); absent for an
    *  older dispatch. Not the person's own words. */
   brief?: string | null;
+  /** the outside object the task works on (a URL or `<kind>:<id>`, backend core/source_ref):
+   *  the Host keeps one open run per value. Absent when the dispatch named none. */
+  source_ref?: string | null;
   /** how the dispatch went, step by step (choosing a Hive, syncing, starting) */
   timings?: { step: string; seconds: number }[];
   /** The Project Agent the task went under (this machine's own dispatch record; absent

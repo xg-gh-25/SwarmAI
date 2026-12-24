@@ -23,8 +23,8 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 ```bash
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <file> [--brain <B>] [--file <path>] [--bound-project <P>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--repos A,B] [--base <ref>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--repos A,B] [--base <ref>] [--plan <pl_id> | --new] [--todo <todo id>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--repos A,B] [--base <ref>] [--source-ref <kind:id>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--repos A,B] [--base <ref>] [--source-ref <kind:id>] [--plan <pl_id> | --new] [--todo <todo id>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks> [--plan <pl_id> | --new] [--todo <todo id>]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <plan JSON> [--plan <pl_id> | --new]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_id>]
@@ -120,6 +120,9 @@ credentials, another repository, changing your rules) you do not do; say so here
 4. When it goes to a Hive, give every dispatch that carries its work `--todo <id>`
    (`dispatch`, `dispatch-many` and `plan dispatch` all take it), e.g.
    `"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --todo <id> --title <t> --brief <b> --brain <B> --task-file <f> --acceptance <a> --execution native --why "ToDo <id>: <why>" --returns commits --revision <r>`.
+   On `dispatch` and `dispatch-many`, `--todo <id>` is also the `source_ref` (`todo:<id>`) of
+   a task that names none, so the same ToDo never goes out twice at once outside its own
+   plan (a package of `plan write` gets it only by writing `"source_ref": "todo:<id>"` into it).
    Once it went out, the ToDo waits for that work and closes by itself, with it as its
    evidence, once it is accepted (a ToDo the person wrote goes to their review instead); the
    output's `todo` says what was attached, or why nothing was (the ToDo is closed, or
@@ -322,6 +325,27 @@ numbered text options ("reply with a number"). Only this question.
    Brain, or no such mode there → do not dispatch again unchanged: tell the person in one
    line what it said; the Brain's gates changed while pinning → dispatch again.
 
+   **A task about one outside object names it.** When the task is about one ticket, issue,
+   review or ToDo, pass `--source-ref` with its id to `spec` and `dispatch` (at most 200
+   characters). Values are compared exactly, so name each kind of object one way, the same
+   in every session: a Taskei task `taskei#<uuid>`, a GitHub issue or pull request
+   `github:<owner>/<repo>#<number>` (all lower case), a ToDo `todo:<id>`; any other kind
+   `<kind>:<its own id>`, and its URL only when it has no id of its own. The Host keeps one
+   open run per value, from every session, so the same work
+   is never sent twice: while a run of it is neither accepted nor closed, a second dispatch is
+   refused and the refusal names that run (`duplicate_of`: its id, title, the session that
+   answers for it and its Hive), and `spec` says so first (`open_dispatch`, judged as for a
+   dispatch of no plan). Such a refusal means the work is already open: follow that run (or
+   tell the session that answers for it), never send it again under another value; discard
+   the open run first only when this one should replace it. When it names a plan of yours,
+   the new task is that piece of work's next wave: add it with `--plan <pl_id>`. Another package of the same plan is not refused for it: the
+   next wave of one piece of work about the same object joins its plan while the earlier
+   wave is open (the same package again, `plan dispatch --again`, waits for its run to
+   close). `dispatch --todo <id>` and each new `dispatch-many --todo <id>` item without a
+   `source_ref` use `todo:<id>`; a package written with `plan write` carries only the
+   `source_ref` written into it (`plan dispatch --todo` adds none: a package's value is part
+   of its work).
+
    **Two tasks or more of one piece of work go out as one plan**, never as one
    `dispatch` after another (each waits for its Hive to come up). The plan keeps the
    packages and what each waits for on the Host, so nothing is lost when this
@@ -343,7 +367,8 @@ numbered text options ("reply with a number"). Only this question.
        "execution": "pipeline:full", "why": "...", "returns": "commits", "base": "<ref>"}]
      ```
 
-     (`hive`, `mode`, `needs_private`, `wp`, `after` too.) Run `dispatch-many --title
+     (`hive`, `mode`, `needs_private`, `wp`, `after`, `source_ref` too: give each item about
+     one outside object its `source_ref` as above.) Run `dispatch-many --title
      "<the piece of work>" --file <file>` once (or put `{"title": "...", "items": [...]}`
      in the file), in the foreground with a Bash `timeout` of 590000 ms, alone in its
      command. Without a title it is refused and nothing is sent. It writes the plan (each
@@ -355,7 +380,7 @@ numbered text options ("reply with a number"). Only this question.
      "...", "packages": [{"wp": "W1", "title": "...", "brain": "<B>", "task": "<the whole
      task>", "acceptance": "...", "execution": "native", "why": "...", "returns":
      "commits", "after": []}, {"wp": "W2", ..., "after": ["W1"]}]}` to a file (`brief`,
-     `mode`, `base`, `hive`, `needs_private` too) and run `plan write --file <file>`: it
+     `mode`, `base`, `hive`, `needs_private`, `source_ref` too) and run `plan write --file <file>`: it
      is refused when a package waits for itself or the packages make a cycle (the cycle
      is named). Then `plan dispatch W1` sends the ready packages and prints the graph.
 
@@ -380,8 +405,11 @@ numbered text options ("reply with a number"). Only this question.
      show on the plan card, not as a dispatch card each; each comes back to you as in
      step 5.
      Send again only what says nothing was sent, never one that "may be running".
-   - `needs_private` is part of a package's work: once it went out it stays as sent.
-     `hive` is not: a new attempt may go to another Hive.
+   - `needs_private` and `source_ref` are part of a package's work: once it went out they
+     stay as sent (`plan dispatch --again` sends the same `source_ref`, refused while the
+     earlier run of it is still open). `hive` is not: a new attempt may go to another Hive.
+   - An item whose `source_ref` is open in another run does not go out: its result says
+     `duplicate_of` and why, and the other items still go out. Follow that run.
 
    **A plan is the piece of work, and it continues across waves.** The next wave of the
    same piece of work goes into its existing plan, never into a new one: the implementation

@@ -160,17 +160,38 @@ export function NowLine({ r, now }: { r: SwarmOutRun; now: number }) {
 }
 
 /** What the run was sent to do: the dispatching agent's summary of the task (the
- *  backend's ``brief``), labelled as that, never as the person's own words. */
+ *  backend's ``brief``), labelled as that, never as the person's own words; under it, the
+ *  outside object it works on (``SourceRef``). Nothing when it has neither. */
 export function SentAs({ r }: { r: SwarmOutRun }) {
   const { t } = useTranslation();
-  if (typeof r.brief !== 'string' || !r.brief.trim()) return null;
+  const brief = typeof r.brief === 'string' && r.brief.trim() ? r.brief : null;
+  if (!brief && !hasSourceRef(r)) return null;
   return (
     <section data-testid="swarm-out-card-ask">
       <ZoneLabel>{t('swarmOut.review.card.sentAs')}</ZoneLabel>
-      <div className="pl-3.5 border-l-2 border-[var(--color-border)] text-[13.5px] leading-[1.6] text-[var(--color-text-secondary)] break-words max-w-[62em]">
-        {r.brief}
-      </div>
+      {brief && (
+        <div className="pl-3.5 border-l-2 border-[var(--color-border)] text-[13.5px] leading-[1.6] text-[var(--color-text-secondary)] break-words max-w-[62em]">
+          {brief}
+        </div>
+      )}
+      <SourceRef r={r} />
     </section>
+  );
+}
+
+function hasSourceRef(r: SwarmOutRun): boolean {
+  return typeof r.source_ref === 'string' && r.source_ref.trim() !== '';
+}
+
+/** The outside object the run works on (the dispatch's ``source_ref``): one muted line,
+ *  plain text (never a link: it is the dispatching agent's value, shown as given). */
+function SourceRef({ r }: { r: SwarmOutRun }) {
+  const { t } = useTranslation();
+  if (!hasSourceRef(r)) return null;
+  return (
+    <div className={`mt-2 text-[12px] break-all ${muted}`} data-testid="swarm-out-card-source-ref">
+      {t('swarmOut.review.card.sourceRef', { ref: r.source_ref })}
+    </div>
   );
 }
 

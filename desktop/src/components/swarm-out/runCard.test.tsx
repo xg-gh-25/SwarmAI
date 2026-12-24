@@ -89,6 +89,23 @@ describe('the rules', () => {
 });
 
 describe('a running card', () => {
+  it('names the outside object the run works on in one muted line, and nothing without one', () => {
+    const { unmount } = card(running({ source_ref: 'github:owner/repo#123' }));
+    const line = screen.getByTestId('swarm-out-card-source-ref');
+    expect(line.textContent).toBe('Works on github:owner/repo#123');
+    expect(line.className).toContain('text-[var(--color-text-muted)]');
+    expect(line.querySelector('a')).toBeNull();                       // shown as given, never a link
+    expect(screen.getByTestId('swarm-out-card-ask').contains(line)).toBe(true);
+    unmount();
+    card(running());
+    expect(screen.queryByTestId('swarm-out-card-source-ref')).toBeNull();
+  });
+
+  it('shows the outside object even when the dispatch had no brief', () => {
+    card(running({ brief: null, source_ref: 'todo:abc123' }));
+    expect(screen.getByTestId('swarm-out-card-source-ref').textContent).toBe('Works on todo:abc123');
+  });
+
   it('a running card leads with the track, the now line, the ask and the criteria', () => {
     card(running());
     const hero = screen.getByTestId('swarm-out-card-track');

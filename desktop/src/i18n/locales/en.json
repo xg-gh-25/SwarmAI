@@ -1533,6 +1533,7 @@
       "handled": "Handled by the Swarm Run",
       "card": {
         "sentAs": "Sent as",
+        "sourceRef": "Works on {{ref}}",
         "doneWhen": "Done when",
         "checks": "Machine checks",
         "checksNote": "what came back, never a verdict",

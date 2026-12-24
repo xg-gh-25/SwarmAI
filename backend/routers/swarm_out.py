@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from core import caller_identity, job_message, swarm_out, task_repos
+from core import source_ref as source_ref_mod
 from core.caller_policy import ops_guard
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,9 @@ class DispatchBody(BaseModel):
     plan: Optional[str] = Field(default=None, max_length=40)
     # a new attempt at a work package that went out (core/dispatch_plan.reserve)
     again: Optional[bool] = None
+    # the outside object the task works on (core/source_ref: a URL or <kind>:<id>, at most
+    # 200 characters once trimmed, checked there): one open dispatch per value
+    source_ref: Optional[str] = Field(default=None, max_length=source_ref_mod.MAX_CHARS * 2)
 
 
 class ActorBody(BaseModel):
@@ -129,6 +133,8 @@ class SpecBody(BaseModel):
     # are its lead run's material, never landed here: core/task_spec.build). Only
     # admission reads it; /dispatch checks the run and the session
     parent_run: Optional[str] = Field(default=None, max_length=40)
+    # the outside object the task works on: the answer says whether a dispatch of it is open
+    source_ref: Optional[str] = Field(default=None, max_length=source_ref_mod.MAX_CHARS * 2)
 
 
 class AnswerBody(BaseModel):
@@ -149,6 +155,9 @@ async def _call(coro) -> Any:
     except swarm_out.SwarmOutMaybeSent as e:
         # the task may be running on the Hive: not a plain refusal (core/swarm_out_card)
         raise HTTPException(status_code=504, detail=str(e))
+    except swarm_out.SwarmOutDuplicate as e:
+        # the same outside object is open as another dispatch: nothing was sent
+        raise HTTPException(status_code=409, detail={"message": str(e), "duplicate_of": e.dispatch_id})
     except swarm_out.SwarmOutError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
@@ -176,11 +185,14 @@ class BatchBody(BaseModel):
 def _item_error(e: BaseException) -> dict[str, Any]:
     """One batch item's failure, as /dispatch would answer it (``_call``): its status and
     detail, a refusal at intake with ``refused`` and ``private``, a dispatch the Hive may
-    have taken with ``maybe_sent``; anything else a generic 500 with no internal detail."""
+    have taken with ``maybe_sent``, one whose ``source_ref`` is open as another dispatch
+    with ``duplicate_of`` (409); anything else a generic 500 with no internal detail."""
     if isinstance(e, swarm_out.SwarmOutRefused):
         return {"status": 422, "detail": str(e), "refused": True, "private": e.private}
     if isinstance(e, swarm_out.SwarmOutMaybeSent):
         return {"status": 504, "detail": str(e), "maybe_sent": True}
+    if isinstance(e, swarm_out.SwarmOutDuplicate):
+        return {"status": 409, "detail": str(e), "duplicate_of": e.dispatch_id}
     if isinstance(e, swarm_out.SwarmOutError):
         return {"status": 400, "detail": str(e)}
     if isinstance(e, HTTPException):
@@ -205,7 +217,8 @@ def _dispatch_args(body: DispatchBody, request: Request) -> dict[str, Any]:
             "why": body.why or "", "returns": body.returns, "needs_private": body.needs_private or "",
             "dispatched_from": _session_of(request, body.session), "base": body.base, "repos": body.repos,
             "parent_run": body.parent_run, "wp": body.wp, "again": bool(body.again), "plan": body.plan,
-            "dispatched_by": _dispatched_by(request)}
+            "dispatched_by": _dispatched_by(request),
+            **({"source_ref": body.source_ref} if body.source_ref else {})}
 
 
 @router.post("/dispatch/batch")
@@ -414,13 +427,19 @@ async def spec(body: SpecBody) -> dict[str, Any]:
                                     base=body.base, parent_run=body.parent_run, repos=body.repos)
     except task_spec.SpecError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    try:
+        ref = source_ref_mod.clean(body.source_ref)
+    except source_ref_mod.SourceRefError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     # whether a machine that reaches a private network is set up and running (an SSH
     # machine, design 2026-11-24-swarm-out-ssh-machine §4.4): a task with private needs is
     # placed there, and refused at dispatch only when none can take it
     from core.carriers import ssh as ssh_carrier
     return {"spec": {k: v for k, v in s.items() if k != "task"},
             "refusals": task_spec.admit(s), "segment": task_spec.segment(s),
-            "private_reach": await ssh_carrier.private_reach()}
+            "private_reach": await ssh_carrier.private_reach(),
+            # a dispatch of the same outside object still open: this one would be refused
+            **({"source_ref": ref, "open_dispatch": await swarm_out.source_ref_open(ref)} if ref else {})}
 
 
 @router.get("/hives")

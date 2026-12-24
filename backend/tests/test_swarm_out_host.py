@@ -384,8 +384,9 @@ def test_hives_lists_names_and_status_without_addresses_or_credentials(monkeypat
     # reason it takes no task (tests/test_ssh_machine_health.py); open_runs / capacity / load:
     # how full it is (a store without instance_type knows no size: no capacity,
     # tests/test_carriers_capacity.py); pids is what a running Hive's process table says, None
-    # until it reported one (tests/test_hive_pids.py)
-    none = {"capacity": None, "load": None, "pids": None}
+    # until it reported one (tests/test_hive_pids.py); alias is the short name the person gave
+    # the machine, None in a store without that column (tests/test_hive_alias.py)
+    none = {"capacity": None, "load": None, "pids": None, "alias": None}
 
     def runs(n):
         return {"load_runs": n}
