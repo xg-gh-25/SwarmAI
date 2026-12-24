@@ -66,6 +66,9 @@ class HookContext:
     #: the SDK session id of the session's CLI conversation, so the after-session
     #: review can resume a fork of it (2026-10-29-cdf-session-review.md §16)
     sdk_session_id: str | None = None
+    #: one of the sessions the startup scan queued together: the hooks about the whole
+    #: workspace run once for all of them, after the last (``BackgroundHookExecutor``)
+    backlog: bool = False
 
 
 @runtime_checkable
@@ -80,6 +83,9 @@ class SessionLifecycleHook(Protocol):
     - A ``name`` property returning a human-readable identifier (used in
       log messages).
     - An ``async execute(context)`` method containing the hook logic.
+
+    A hook whose work is about the whole workspace, not about the session it is given,
+    says so with a class attribute ``workspace_wide = True``.
     """
 
     @property
@@ -199,6 +205,12 @@ class BackgroundHookExecutor:
       hook executions overlap across sessions.
     - Each item is fully error-isolated — a failing hook does not
       affect the chat experience or other hooks.
+    - A chain that ran to its end is recorded on its session with how far it covered it
+      (``db.record_hooks``), so the startup scan does not queue it again. A chain cut by
+      a shutdown or a crash is not recorded; a hook that failed or timed out inside a
+      finished chain does not change that.
+    - The sessions of a startup backlog (``HookContext.backlog``) each run their own
+      hooks; the ``workspace_wide`` ones run once, after the last of them.
     - ``drain()`` is only called once during shutdown, with a bounded
       timeout.  Hooks that don't finish are cancelled — they are
       designed to be idempotent and will retry next session/startup.
@@ -215,6 +227,8 @@ class BackgroundHookExecutor:
         self._started = False
         # Per-hook status tracking: {hook_name: {last_run, last_status, total_runs, total_errors}}
         self._hook_stats: dict[str, dict] = {}
+        # backlog sessions queued and not run yet
+        self._backlog_left = 0
 
     def start(self) -> None:
         """Start the background worker that processes the hook queue.
@@ -349,6 +363,8 @@ class BackgroundHookExecutor:
                 already extracted by the idle trigger).
         """
         self._ensure_started()
+        if context.backlog:
+            self._backlog_left += 1
         item = _HookWorkItem(context=context, skip_hooks=skip_hooks)
         self._queue.put_nowait(item)
 
@@ -374,10 +390,8 @@ class BackgroundHookExecutor:
         """Signal the worker to stop and wait for pending hooks.
 
         Called once during shutdown.  Returns ``(completed, cancelled)``
-        counts.  Most hooks are idempotent and will naturally retry on
-        next session close (auto-commit, distillation, evolution).
-        DailyActivity extraction is NOT idempotent — a cancelled
-        extraction means that session's summary is permanently lost.
+        counts.  A chain cut here, or still queued, is not recorded on its
+        session (``db.record_hooks``): the next startup scan queues it again.
         """
         # Send sentinel to tell worker to exit after current queue
         self._queue.put_nowait(None)
@@ -458,15 +472,50 @@ class BackgroundHookExecutor:
             self._queue.task_done()
 
     async def _process_item(self, item: _HookWorkItem) -> None:
-        """Execute a single work item (a full hook chain)."""
-        await self._run_all_safe(item.context, item.skip_hooks)
+        """Execute a single work item: a full hook chain, or a backlog session's own
+        hooks, then the workspace-wide ones when it was the backlog's last."""
+        context, skip = item.context, set(item.skip_hooks or ())
+        if not context.backlog:
+            await self._run_session(context, skip)
+            return
+        self._backlog_left -= 1
+        wide = {h.name for h in self._hook_manager._hooks if getattr(h, "workspace_wide", False)}
+        finished = await self._run_session(context, skip | wide)
+        if finished and wide and self._backlog_left == 0:
+            await self._run_all_safe(
+                context, skip | {h.name for h in self._hook_manager._hooks if h.name not in wide})
+
+    async def _run_session(self, context: HookContext, skip: set[str]) -> bool:
+        """The session's chain, recorded when it ran to its end. Returns whether it did.
+
+        How far it covers is read before the first hook: a message written while the
+        hooks run may have been missed by one of them."""
+        rev = None if context.deleting else await self._last_message_rev(context.session_id)
+        finished = await self._run_all_safe(context, skip)
+        if finished and rev is not None:
+            try:
+                from database import db
+                await db.record_hooks(context.session_id, rev)
+            except Exception as exc:  # noqa: BLE001 — not recorded: run once more after a restart
+                logger.warning("Hook chain of session %s not recorded: %s", context.session_id, exc)
+        return finished
+
+    @staticmethod
+    async def _last_message_rev(session_id: str) -> int | None:
+        try:
+            from database import db
+            return await db.last_message_rev(session_id)
+        except Exception as exc:  # noqa: BLE001 — unknown: the chain runs and is not recorded
+            logger.warning("Last message of session %s unreadable: %s", session_id, exc)
+            return None
 
     async def _run_all_safe(
         self,
         context: HookContext,
-        skip_hooks: list[str] | None = None,
-    ) -> None:
-        """Run hooks sequentially with full error isolation.
+        skip_hooks: set[str] | None = None,
+    ) -> bool:
+        """Run hooks sequentially with full error isolation. Returns False when the chain
+        was cancelled, True when it ran to its end.
 
         Adds duration tracking and explicit CancelledError handling
         for observability during shutdown drain.  Since Python 3.9,
@@ -474,7 +523,7 @@ class BackgroundHookExecutor:
         Exception`` does NOT catch it, so cancellation already works
         correctly.  The explicit handler adds logging only.
         """
-        skip_set = set(skip_hooks) if skip_hooks else set()
+        skip_set = skip_hooks or set()
         t0 = time.monotonic()
         completed = 0
         try:
@@ -524,7 +573,7 @@ class BackgroundHookExecutor:
                 elapsed,
                 completed,
             )
-            return
+            return False
         elapsed = time.monotonic() - t0
         logger.info(
             "All hooks completed for session %s in %.1fs (%d hooks)",
@@ -532,6 +581,7 @@ class BackgroundHookExecutor:
             elapsed,
             completed,
         )
+        return True
 
 
 def register_default_hooks(manager: "SessionLifecycleHookManager", *, git_lock: Any,

@@ -127,6 +127,19 @@ async def test_an_unbound_session_moves_no_todo():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("metadata", ["{}", {}, None, "", "not json", '{"task_repos": []}', {"todo_id": None}])
+async def test_a_session_with_no_bound_todo_computes_no_outcome(metadata):
+    """Its outcome (turn cards, outputs, landings: seconds of git) has no reader."""
+    import hooks.todo_lifecycle_hook as mod
+    read = AsyncMock(return_value={"entries": set(), "landings": [], "partial": False})
+    with patch.object(mod, "_outcome", new=read):
+        await _run(_make_context(), {**_session(), "metadata": metadata})
+        read.assert_not_called()
+        await _run(_make_context(), _session("todo-abc"))      # bound: it is read
+        read.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_a_refused_claim_is_logged_not_raised():
     from core import todo_close_judge
     from contextlib import ExitStack

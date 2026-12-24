@@ -92,6 +92,7 @@ class ContextHealthHook:
     """
 
     name = "context_health"
+    workspace_wide = True
 
     # Git timeout matches auto_commit_hook
     _GIT_TIMEOUT = 10
@@ -179,9 +180,9 @@ class ContextHealthHook:
         # Governed corpus lifecycle and proposal mutations are retired in CDF stage B.
 
         # Knowledge Library + Transcript FTS5 indexing runs OUTSIDE
-        # the git-rev gate.  These stores have their own delta-sync via
-        # content_hash — unchanged files are skipped cheaply (~50ms for
-        # 160 hash lookups).  Many Knowledge/ files are written by hooks
+        # the git-rev gate.  These stores have their own delta-sync: a file
+        # whose stat is unchanged is not read, a read one is compared by
+        # content_hash.  Many Knowledge/ files are written by hooks
         # and jobs WITHOUT git commits (DailyActivity, JobResults, Signals),
         # so the git gate was blocking them from ever being indexed.
         # Bug: previously inside git-rev gate, only 1/160 files indexed.
@@ -615,7 +616,7 @@ class ContextHealthHook:
 
         Scans Knowledge/ for new/changed .md files, chunks them, and
         delta-syncs into knowledge_chunks + knowledge_fts (FTS5 keyword index).
-        Typical: 1-3 file changes, <5s. First full index: ~100s.
+        Typical: 1-3 file changes; an unchanged file is not read.
 
         ``deadline`` (time.monotonic) bounds the per-file embed loop so a large
         changeset can't overrun the 30s executor timeout — remaining files

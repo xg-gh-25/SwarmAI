@@ -191,6 +191,15 @@ def test_a_worker_injects_no_daily_activity(as_role, tmp_path):
     assert "EARLIER DISPATCH MARKER" not in full_text()
 
 
+def _scanner(fired: list):
+    """A LifecycleManager that only scans: no unit runs here, *fired* gets what it queues."""
+    from core.lifecycle_manager import LifecycleManager
+    mgr = LifecycleManager.__new__(LifecycleManager)
+    mgr._hook_executor, mgr._router = object(), SimpleNamespace(get_unit=lambda sid: None)
+    mgr.enqueue_hooks = lambda ctx: fired.append(ctx.session_id)
+    return mgr
+
+
 def test_the_worker_startup_replay_skips_sessions_with_a_job(as_role, tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     from core import lifecycle_manager as lm
@@ -207,8 +216,7 @@ def test_the_worker_startup_replay_skips_sessions_with_a_job(as_role, tmp_path, 
         count_by_session=lambda sid: _async(5))))
     monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: [])
     fired: list[str] = []
-    mgr = SimpleNamespace(_hook_executor=object(),
-                          enqueue_hooks=lambda ctx: fired.append(ctx.session_id))
+    mgr = _scanner(fired)
     as_role("hive")
     asyncio.run(lm.LifecycleManager._scan_unprocessed_sessions(mgr))
     assert fired == ["sess_new_22"]
@@ -372,7 +380,7 @@ def test_the_startup_replay_queues_every_session_that_missed_its_hooks(as_role, 
         count_by_session=lambda sid: _async(5))))
     monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: [])
     fired: list[str] = []
-    mgr = SimpleNamespace(_hook_executor=object(), enqueue_hooks=lambda ctx: fired.append(ctx.session_id))
+    mgr = _scanner(fired)
     as_role(None)
     asyncio.run(lm.LifecycleManager._scan_unprocessed_sessions(mgr))
     assert len(fired) == 12

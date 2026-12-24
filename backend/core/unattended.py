@@ -134,7 +134,8 @@ class UnattendedRun:
 _SEALED: set[str] = set()
 _SID_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,159}")
 #: a marker older than this is removed when a new one is written (the startup scan looks
-#: back 24 hours; a session is never extracted later than that)
+#: back 24 hours for a session with no hook record, and a sealed one never gets a record:
+#: ``LifecycleManager._owe_hooks`` leaves it out and its hooks never run)
 SEAL_KEEP_S = 30 * 24 * 3600
 # Reads each running scoped session's gate let through, by run token.
 _READS: dict[str, list[dict]] = {}

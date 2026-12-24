@@ -79,6 +79,7 @@ class WorkspaceAutoCommitHook:
     """
 
     name = "workspace_auto_commit"
+    workspace_wide = True
 
     # Timeout for individual git subprocess calls (seconds).
     # Must be short — a hanging git command should fail fast,

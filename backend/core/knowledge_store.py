@@ -13,7 +13,9 @@ Public symbols:
 
 - ``KnowledgeStore``          — SQLite store for chunks + FTS5 (keyword index)
 - ``chunk_markdown``          — Split markdown by heading into chunks
-- ``sync_knowledge_index``    — Top-level: scan dir, chunk, delta-sync
+- ``sync_knowledge_index``    — Top-level: scan dir, chunk, delta-sync; a file whose
+                                stat is what it was when it was last indexed in full
+                                (``knowledge_files``) is not read again
 - ``index_text_items``        — delta-sync (path, text) pairs under one key prefix
                                 (library mounts, a bound repo's docs)
 
@@ -30,6 +32,7 @@ every other search excludes them.
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -87,6 +90,26 @@ _ARCHIVE_ENTRY_RE = re.compile(r"(?m)^(?=- \[|- \d{4}-\d{2}-\d{2}:|\[[a-z]+\])")
 
 
 # ── Chunking ──────────────────────────────────────────────────────────
+
+# What the chunks of an unchanged file depend on besides the file: raise it with any
+# change to what ``_cdf_chunks_for_file`` returns for the same text (``chunk_markdown``,
+# ``is_cdf_multi_unit``, ``core.ingestion.units``), or files already indexed keep the old
+# chunks. ``test_the_chunking_version_names_what_the_chunker_does`` fails when it is
+# forgotten.
+CHUNKING_VERSION = 1
+
+# A file changed less than this (ns) before it was read is read again next time even with
+# an equal stat: a file system with coarse timestamps (FAT: 2 s) can keep them across a
+# second change (git's "racily clean" entries).
+_RACY_NS = 2_000_000_000
+
+
+def _file_stamp(st: os.stat_result) -> str:
+    """What a file's stat must still be for its indexed chunks to stand. ctime too: a
+    same-size rewrite whose mtime was put back (``cp -p``, ``rsync -t``) keeps the other
+    three. Text: an inode can exceed SQLite's signed 64-bit integer."""
+    return f"{st.st_ino}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}"
+
 
 # A section whose body has fewer word characters than this is a bare heading
 # (a "## Section" immediately followed by its "### Subsection", an empty
@@ -214,6 +237,10 @@ class KnowledgeStore:
     Tables:
     - knowledge_chunks: structured chunk data with content_hash for delta sync
     - knowledge_fts: FTS5 virtual table for keyword search
+    - knowledge_files: per Knowledge/ file, the stat it had when its chunks were last
+      written in full (``mark_file_indexed``), so an unchanged file is not read again.
+      Triggers on knowledge_chunks drop a file's row with any change of its chunks, so
+      no writer can leave it naming chunks that are not there.
     """
 
     def __init__(self, conn: sqlite3.Connection):
@@ -256,6 +283,21 @@ class KnowledgeStore:
                     f"ALTER TABLE knowledge_chunks ADD COLUMN {_seg_col} TEXT")
             except sqlite3.OperationalError:
                 pass  # already present
+
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS knowledge_files (
+                source_file TEXT PRIMARY KEY,
+                stamp TEXT NOT NULL,
+                chunks INTEGER NOT NULL,
+                chunking INTEGER NOT NULL
+            )
+        """)
+        for _event, _row in (("INSERT", "NEW"), ("DELETE", "OLD"),
+                             ("UPDATE OF source_file, chunk_index, content, content_hash", "OLD")):
+            self._conn.execute(
+                f"CREATE TRIGGER IF NOT EXISTS knowledge_files_{_event.split()[0].lower()} "
+                f"AFTER {_event} ON knowledge_chunks BEGIN "
+                f"DELETE FROM knowledge_files WHERE source_file = {_row}.source_file; END")
 
         # FTS5 for keyword search — content-sync'd with knowledge_chunks
         # Using external content table pattern for FTS5
@@ -360,6 +402,7 @@ class KnowledgeStore:
                 return
             self._conn.execute(
                 "INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
+            self._forget_files()
             self._conn.execute(
                 "INSERT OR IGNORE INTO knowledge_chunks_index_state(marker) VALUES(?)",
                 ("cjk_seg_v1",))
@@ -411,6 +454,41 @@ class KnowledgeStore:
         self._populate_seg_columns()
         self._conn.execute(
             "INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
+        self._forget_files()
+
+    def _forget_files(self) -> None:
+        """Every file is read again at the next sync: the index was rebuilt. In the
+        caller's transaction."""
+        self._conn.execute("DELETE FROM knowledge_files")
+
+    def indexed_file_stamps(self) -> dict[str, tuple[str, int]]:
+        """``{source_file: (stamp, chunks)}`` of the files indexed in full by the current
+        chunker (``CHUNKING_VERSION``)."""
+        return {row[0]: (row[1], int(row[2])) for row in self._conn.execute(
+            "SELECT source_file, stamp, chunks FROM knowledge_files WHERE chunking = ?",
+            (CHUNKING_VERSION,))}
+
+    def mark_file_indexed(self, source_file: str, stamp: str, chunks: int) -> None:
+        """Record that *source_file*'s chunks are all in the store as of *stamp*. No
+        commit: it belongs to the transaction that wrote them, after the last of them
+        (a chunk write drops it)."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO knowledge_files(source_file, stamp, chunks, chunking) "
+            "VALUES (?, ?, ?, ?)", (source_file, stamp, chunks, CHUNKING_VERSION))
+
+    def forget_files_except(self, current: set[str]) -> None:
+        """Drop the record of every file not in *current* (deleted, renamed). The chunk
+        rows' own removal drops it too; this one also reaches a file that had none."""
+        gone = [(row[0],) for row in self._conn.execute(
+            "SELECT source_file FROM knowledge_files") if row[0] not in current]
+        if gone:
+            self._conn.executemany("DELETE FROM knowledge_files WHERE source_file = ?", gone)
+            self._conn.commit()
+
+    def chunk_counts(self) -> dict[str, int]:
+        """``{source_file: chunks stored}`` for every file in the index."""
+        return {row[0]: int(row[1]) for row in self._conn.execute(
+            "SELECT source_file, COUNT(*) FROM knowledge_chunks GROUP BY source_file")}
 
     def upsert_chunk(
         self,
@@ -633,10 +711,12 @@ class KnowledgeStore:
              always works because the source data is external.
         MUST be called from the maintenance layer (context_health_hook), not the
         recall read path — it takes a write lock + re-tokenizes every chunk.
+        Every file is read again at the next sync (``_forget_files``).
         See run_1d198980.
         """
         try:
             self._conn.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
+            self._forget_files()
             self._conn.commit()
             return
         except sqlite3.DatabaseError as exc:
@@ -662,6 +742,7 @@ class KnowledgeStore:
                 )
             """)
             self._conn.execute("INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
+            self._forget_files()
             self._conn.commit()
         except Exception:
             self._conn.rollback()
@@ -867,6 +948,26 @@ def index_text_items(store: "KnowledgeStore", key_prefix: str, items) -> dict:
 # ── Top-level sync ────────────────────────────────────────────────────
 
 
+def _write_file_chunks(store: "KnowledgeStore", source_file: str,
+                       chunks: list[dict]) -> tuple[int, int, int]:
+    """Make *source_file*'s rows exactly *chunks*, writing only what differs by content
+    hash. ``(added, skipped, removed)``. In the caller's transaction: no commit."""
+    existing = store.get_existing_hashes(source_file)
+    keep: set[int] = set()
+    added = skipped = 0
+    for chunk in chunks:
+        index = int(chunk["chunk_index"])
+        keep.add(index)
+        if existing.get(index) == chunk["content_hash"]:
+            skipped += 1
+            continue
+        store.upsert_chunk(source_file=source_file, chunk_index=index,
+                           heading=chunk.get("heading"), content=chunk["content"],
+                           content_hash=chunk["content_hash"], commit=False)
+        added += 1
+    return added, skipped, store.remove_stale_chunks(source_file, keep, commit=False)
+
+
 def sync_knowledge_index(
     store: "KnowledgeStore",
     knowledge_dir: Path,
@@ -876,6 +977,11 @@ def sync_knowledge_index(
 
     Recall is pure FTS5+BM25 (the vector leg was removed 2026-08-14), so this
     is keyword-index-only — no embedding step.
+
+    A file is read only when its stat (``_file_stamp``) is not the one recorded when its
+    chunks were last written in full, or when fewer or more chunks than recorded are
+    there; what is read is compared by content hash, chunk by chunk. A file's chunks and
+    that record are one transaction.
 
     Args:
         store: KnowledgeStore instance (tables must be ensured).
@@ -889,7 +995,8 @@ def sync_knowledge_index(
             ``deferred`` stat reports how many files were skipped this way.
 
     Returns:
-        Stats dict: files_scanned, chunks_added, chunks_skipped,
+        Stats dict: files_scanned (looked at, read or not), chunks_added,
+        chunks_skipped (unchanged, those of an unread file included),
         chunks_removed, files_removed, deferred.
     """
     stats = {
@@ -968,11 +1075,13 @@ def sync_knowledge_index(
     # delete_mount (their own delta-sync + unmount cleanup); this Knowledge/ sync must
     # NOT touch them. The same holds for a project's repo documents under 'bind:'
     # (brain_bootstrap.doc_index). Scope the prune to Knowledge/ keys.
-    indexed_files = {f for f in store.get_indexed_files()
-                     if not f.startswith(FOREIGN_KEY_PREFIXES)}
+    stored = store.chunk_counts()
+    indexed_files = {f for f in stored if not f.startswith(FOREIGN_KEY_PREFIXES)}
     for old_file in indexed_files - set(current_files.keys()):
         store.remove_file_entries(old_file)
         stats["files_removed"] += 1
+    store.forget_files_except(set(current_files))
+    indexed = store.indexed_file_stamps()
 
     # Process each file
     for rel_path, full_path in current_files.items():
@@ -986,6 +1095,17 @@ def sync_knowledge_index(
 
         stats["files_scanned"] += 1
 
+        # Both before the read: a change during it leaves a stat that is not this one.
+        before = time.time_ns()
+        try:
+            st = full_path.stat()
+        except OSError:
+            continue
+        stamp = _file_stamp(st)
+        if indexed.get(rel_path) == (stamp, stored.get(rel_path, 0)):
+            stats["chunks_skipped"] += stored.get(rel_path, 0)
+            continue
+
         try:
             content = full_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -995,29 +1115,21 @@ def sync_knowledge_index(
             chunks = _cdf_chunks_for_file(full_path, rel_path, content)
         except ValueError:          # parse_units refused the file: index it by heading
             chunks = chunk_markdown(content, rel_path)
-        existing_hashes = store.get_existing_hashes(rel_path)
-
-        new_indexes: set[int] = set()
-        for chunk in chunks:
-            idx = chunk["chunk_index"]
-            new_indexes.add(idx)
-
-            # Delta check
-            if existing_hashes.get(idx) == chunk["content_hash"]:
-                stats["chunks_skipped"] += 1
-                continue
-
-            store.upsert_chunk(
-                source_file=rel_path,
-                chunk_index=idx,
-                heading=chunk.get("heading"),
-                content=chunk["content"],
-                content_hash=chunk["content_hash"],
-            )
-            stats["chunks_added"] += 1
-
-        # Remove chunks that no longer exist in this file
-        removed = store.remove_stale_chunks(rel_path, new_indexes)
+        settled = max(st.st_mtime_ns, st.st_ctime_ns) < before - _RACY_NS
+        try:
+            # The write lock before the hashes are read: a writer that read an older text
+            # (``sync_knowledge_file``) could else commit it between them and the record,
+            # which would then call that text current for good.
+            store._conn.execute("BEGIN IMMEDIATE")
+            added, skipped, removed = _write_file_chunks(store, rel_path, chunks)
+            if settled:
+                store.mark_file_indexed(rel_path, stamp, len(chunks))
+            store._conn.commit()
+        except BaseException:
+            store._conn.rollback()
+            raise
+        stats["chunks_added"] += added
+        stats["chunks_skipped"] += skipped
         stats["chunks_removed"] += removed
 
     return stats
@@ -1075,22 +1187,7 @@ def sync_knowledge_file(path: Path | str) -> dict[str, int]:
         store.ensure_tables()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            existing = store.get_existing_hashes(source_file)
-            kept: set[int] = set()
-            added = skipped = 0
-            for chunk in chunks:
-                index = int(chunk["chunk_index"])
-                kept.add(index)
-                if existing.get(index) == chunk["content_hash"]:
-                    skipped += 1
-                    continue
-                store.upsert_chunk(
-                    source_file=source_file, chunk_index=index,
-                    heading=chunk.get("heading"), content=chunk["content"],
-                    content_hash=chunk["content_hash"], commit=False,
-                )
-                added += 1
-            removed = store.remove_stale_chunks(source_file, kept, commit=False)
+            added, skipped, removed = _write_file_chunks(store, source_file, chunks)
             conn.commit()
         except BaseException:
             conn.rollback()

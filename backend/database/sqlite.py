@@ -4650,6 +4650,60 @@ class SQLiteDatabase(BaseDatabase):
                 tuple(row_ids))
             return {r[0]: int(r[1]) for r in await cursor.fetchall()}
 
+    # ── Post-session hooks: how far they covered a session ────────────
+    # ``sessions.metadata.hooks_rev``: the rev of the session's last message when a hook
+    # chain that ran to its end began (``record_hooks``), so everything up to it was
+    # there for the hooks to read. A row's rev moves when it is written again, so a
+    # message the turn was still writing then does not count as covered.
+    # ``HOOKS_OWED``: the hooks were asked for and no chain has finished yet. In the
+    # metadata, changed in place by json_set: a writer that puts back an older copy of
+    # the metadata can only make the hooks run once more.
+    HOOKS_OWED = -1
+    _HOOKS_REV_SQL = "CASE WHEN json_valid(s.metadata) THEN json_extract(s.metadata, '$.hooks_rev') END"
+    _LAST_MESSAGE_REV_SQL = (
+        "COALESCE((SELECT r.rev FROM transcript_revs r JOIN messages m ON m.id = r.row_id "
+        "WHERE r.session_id = s.id AND r.kind = 'message' "
+        f"AND {SQLiteMessagesTable._PENDING_EXCLUDE_SQL.replace('sent', 'm.sent')} "
+        "ORDER BY r.rev DESC LIMIT 1), 0)")
+
+    async def last_message_rev(self, session_id: str) -> "int | None":
+        """The highest rev of the session's sent messages (0: none written since v15);
+        None when there is no such session."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            row = await (await conn.execute(
+                f"SELECT {self._LAST_MESSAGE_REV_SQL} FROM sessions s WHERE s.id = ?",
+                (session_id,))).fetchone()
+        return None if row is None else int(row[0])
+
+    async def record_hooks(self, session_id: str, rev: int) -> None:
+        """The session's hook chain ended, having covered its messages up to *rev*."""
+        await self._set_hooks_rev([(rev, session_id)])
+
+    async def owe_hooks(self, session_ids: "list[str]") -> None:
+        """The hooks of these sessions were asked for: kept until a chain finishes, for a
+        session no chain ever finished (one with a record keeps it)."""
+        await self._set_hooks_rev([(self.HOOKS_OWED, sid) for sid in session_ids],
+                                  f" AND ({self._HOOKS_REV_SQL}) IS NULL")
+
+    async def _set_hooks_rev(self, rows: "list[tuple[int, str]]", only: str = "") -> None:
+        if not rows:
+            return
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            await conn.executemany(
+                "UPDATE sessions AS s SET metadata = json_set(COALESCE(NULLIF(s.metadata, ''), '{}'), "
+                "'$.hooks_rev', ?) WHERE s.id = ? "
+                f"AND json_valid(COALESCE(NULLIF(s.metadata, ''), '{{}}')){only}", rows)
+            await conn.commit()
+
+    async def hooks_covered(self) -> "dict[str, bool]":
+        """``{session id: whether the recorded chain covered its last message}`` for every
+        session with a record (one whose hooks were only asked for: False)."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            rows = await (await conn.execute(
+                f"SELECT s.id, {self._HOOKS_REV_SQL} AS done, {self._LAST_MESSAGE_REV_SQL} "
+                f"FROM sessions s WHERE done IS NOT NULL")).fetchall()
+        return {r[0]: isinstance(r[1], int) and r[1] >= r[2] for r in rows}
+
     # ── Inbox (schema v20, core/inbox/store.py) ───────────────────────
     # Thin typed access; the domain rules (what a state change means, which source a row
     # opens) live in core/inbox/store.py. Every UPDATE names its columns from a fixed set.

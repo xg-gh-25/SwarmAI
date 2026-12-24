@@ -41,6 +41,7 @@ from core.resource_monitor import ResourceMonitor
 from core.process_compat import find_pids_by_cmdline, is_windows, kill_pid
 
 if TYPE_CHECKING:
+    from datetime import date
     from .session_router import SessionRouter
     from .session_hooks import BackgroundHookExecutor, HookContext
 
@@ -244,9 +245,25 @@ class LifecycleManager:
         unit._hooks_enqueued = True
         ctx = await self._build_hook_context(unit)
         if ctx:
+            await self._owe_hooks([unit.session_id])
             self.enqueue_hooks(ctx)
         else:
             unit._hooks_enqueued = False
+
+    @staticmethod
+    async def _owe_hooks(session_ids: list) -> None:
+        """Note, before they are queued, that these sessions' hooks are due: one whose
+        first chain is cut (a shutdown, a crash) is queued by the next startup scan
+        however long the backend was down. A session that never gets hooks (prewarmed,
+        sealed) is not noted. A failed write is logged: the 24-hour window still holds."""
+        from .session_router import PREWARM_SESSION_PREFIX
+        from .unattended import is_sealed
+        try:
+            from database import db
+            await db.owe_hooks([sid for sid in session_ids if sid
+                                and not sid.startswith(PREWARM_SESSION_PREFIX) and not is_sealed(sid)])
+        except Exception as exc:  # noqa: BLE001 — the hooks are queued anyway
+            logger.warning("Due hooks of %d session(s) not noted: %s", len(session_ids), exc)
 
     # ── Background loop ───────────────────────────────────────────
 
@@ -965,6 +982,7 @@ class LifecycleManager:
             unit._hooks_enqueued = True
             ctx = await self._build_hook_context(unit)
             if ctx:
+                await self._owe_hooks([unit.session_id])
                 self.enqueue_hooks(ctx)
             else:
                 unit._hooks_enqueued = False
@@ -1545,12 +1563,25 @@ class LifecycleManager:
     # ── Startup unprocessed session scan (Gap 4 fix) ──────────────
 
     async def _scan_unprocessed_sessions(self) -> None:
-        """One-shot startup: find recent sessions that never had hooks fired.
+        """One-shot startup: queue the sessions whose hooks missed messages.
 
-        After a crash, sessions from the previous instance may have messages
-        in DB but never got their DailyActivity extraction / auto-commit.
-        Check the last 24h of sessions and fire hooks for any with messages
-        but no DailyActivity file entry.
+        A hook chain that ran to its end is recorded on its session with how far it
+        covered it (``db.hooks_covered``, written by ``BackgroundHookExecutor``):
+
+        - covered up to its last message: skipped, whatever its hooks wrote (a session
+          DailyActivity rightly left out as noise has no summary to look for);
+        - a record that does not reach the last message (a later turn, a chain cut before
+          its end, hooks asked for and never run): queued, however old it is;
+        - no record (from before the record existed, or a crash before its first hooks):
+          queued when it was used in the last 24 hours and neither day file of that
+          window holds its summary.
+
+        A session that already runs in this backend is left to its own quiet period.
+        The sessions are queued together as one backlog (``HookContext.backlog``): the
+        hooks about the whole workspace run once, after the last.
+
+        A worker Hive keeps no DailyActivity: there, a session whose S2/S7 job exists
+        already had its (only) hook (core/app_role).
 
         Non-fatal — failures are logged and skipped.
         """
@@ -1558,87 +1589,107 @@ class LifecycleManager:
             return
         try:
             from datetime import datetime, timedelta
-            from pathlib import Path
+            from .app_role import is_worker
+            from .session_hooks import HookContext
+            from .session_inputs import session_input_ids
             from .session_manager import session_manager
             from database import db
-            from config import get_swarmws
 
-            cutoff = (datetime.now() - timedelta(hours=24)).isoformat()
-            # every session; the 24-hour cutoff below bounds the scan
+            now = datetime.now()
+            since = now - timedelta(hours=24)
+            cutoff = since.isoformat()
+            # every session: a record that is behind has no age limit
             sessions = await session_manager.list_sessions()
             if not sessions:
                 return
 
-            # Check today's DailyActivity file for already-processed session IDs
-            today_str = datetime.now().strftime("%Y-%m-%d")
-            ws_path = get_swarmws()
-            da_path = ws_path / "Knowledge" / "DailyActivity" / f"{today_str}.md"
-            # OFF-LOOP (run_a1f4c2d8): exists + read in one hop. A DailyActivity file
-            # grows all day, so this is not a trivially small read.
-            def _read_da() -> str:
-                if not da_path.exists():
-                    return ""
-                return da_path.read_text(encoding="utf-8")
+            worker = is_worker()
+            covered: dict[str, bool] = {}
+            summaries = ""
+            if not worker:
+                try:
+                    covered = await db.hooks_covered()
+                except Exception as exc:  # noqa: BLE001 — queue once too often, never too little
+                    logger.warning("Hook records unreadable, the startup scan uses the "
+                                   "day files only: %s", exc)
+                summaries = await asyncio.to_thread(self._day_files, since.date(), now.date())
 
-            da_content = ""
-            try:
-                da_content = await asyncio.to_thread(_read_da)
-            except Exception as exc:
-                logger.debug("DailyActivity read failed: %s", exc)
-
-            fired = 0
-            # Every session of the window that missed its hooks is queued: a cap of 5
-            # (3 of 34 startups reached it) left the rest unsummarized for good, since a
-            # session past the 24-hour window is never scanned again. The queue holds one
-            # item per session and the worker runs them in the background, one by one.
+            # Every session that missed its hooks is queued, without a cap: one of 5
+            # (3 of 34 startups reached it) left the rest unsummarized for good. The worker
+            # runs them in the background, one by one.
+            backlog: list[HookContext] = []
             for session in sessions:
                 created = getattr(session, "created_at", "") or ""
-                if created < cutoff:
-                    continue  # Too old
-
                 sid = getattr(session, "id", None) or getattr(session, "session_id", None)
                 if not sid:
                     continue
-
-                # Skip only if today's DailyActivity already holds this session's
-                # SUMMARY. Its checkpoint / crash-recovery block carries the full id
-                # too, and that session still needs its post-session hooks. A worker
-                # Hive keeps no DailyActivity: there, a session whose S2/S7 job exists
-                # already had its (only) hook (core/app_role).
-                from core.app_role import is_worker
-                if is_worker():
+                if worker:
                     from core.ingestion import s2_jobs
-                    if await asyncio.to_thread(s2_jobs.known, sid):
+                    if created < cutoff or await asyncio.to_thread(s2_jobs.known, sid):
                         continue
                 else:
-                    from core.daily_activity_writer import has_session_summary
-                    if has_session_summary(da_content, sid):
+                    done = covered.get(sid)
+                    if done or self._runs_here(sid):
                         continue
+                    if done is None:
+                        from core.daily_activity_writer import has_session_summary
+                        used = max(created, getattr(session, "last_accessed", "") or "")
+                        # its checkpoint block carries the full id too: only a SUMMARY counts
+                        if used < cutoff or has_session_summary(summaries, sid):
+                            continue
 
                 msg_count = await db.messages.count_by_session(sid)
                 if msg_count < 2:
                     continue  # No real conversation
 
-                from .session_hooks import HookContext
-                from .session_inputs import session_input_ids
-                ctx = HookContext(
+                backlog.append(HookContext(
                     session_id=sid,
                     agent_id=getattr(session, "agent_id", "default") or "default",
                     message_count=msg_count,
                     session_start_time=created,
                     session_title=getattr(session, "title", "Unknown") or "Unknown",
                     input_event_ids=session_input_ids(sid),
-                )
-                self.enqueue_hooks(ctx)
-                fired += 1
+                    backlog=True,
+                ))
 
-            if fired:
+            if not worker:
+                await self._owe_hooks([ctx.session_id for ctx in backlog])
+            # no await between them: the executor must see the whole backlog before it
+            # ends the first, or the workspace-wide hooks would run more than once
+            for ctx in backlog:
+                self.enqueue_hooks(ctx)
+
+            if backlog:
                 logger.info(
                     "Startup scan: enqueued hooks for %d unprocessed session(s)",
-                    fired,
+                    len(backlog),
                 )
         except Exception as exc:
             logger.warning("Startup unprocessed session scan failed (non-fatal): %s", exc)
+
+    def _runs_here(self, session_id: str) -> bool:
+        """Whether the session has a turn of this backend, open or ended: its hooks fire
+        after its own quiet period (``_fire_idle_hooks``)."""
+        unit = self._router.get_unit(session_id)
+        return getattr(unit, "_ran_turn", False) is True or self._busy(session_id)
+
+    @staticmethod
+    def _day_files(first: "date", last: "date") -> str:
+        """The DailyActivity files of the days *first* to *last*, joined. Blocking: a day
+        file grows all day. One that cannot be read counts as holding no summary."""
+        from datetime import timedelta
+        from config import get_swarmws
+        folder = get_swarmws() / "Knowledge" / "DailyActivity"
+        texts = []
+        for n in range((last - first).days + 1):
+            try:
+                texts.append((folder / f"{(first + timedelta(days=n)).isoformat()}.md")
+                             .read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except (OSError, UnicodeDecodeError) as exc:
+                logger.debug("DailyActivity read failed: %s", exc)
+        return "\n".join(texts)
 
     # ── Startup orphan reaper ─────────────────────────────────────
 

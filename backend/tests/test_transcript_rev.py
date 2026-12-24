@@ -76,7 +76,7 @@ async def test_rev_triggers_leave_search_alone():
 @pytest.mark.asyncio
 async def test_v14_database_migrates_to_v15(tmp_path):
     import aiosqlite
-    from database.sqlite import SQLiteDatabase
+    from database.sqlite import CURRENT_SCHEMA_VERSION, SQLiteDatabase
     path = str(tmp_path / "m.db")
     d = SQLiteDatabase(path)
     await d.initialize()
@@ -90,7 +90,7 @@ async def test_v14_database_migrates_to_v15(tmp_path):
         await conn.commit()
         await d._run_versioned_migrations(conn, 14)
         await d._run_versioned_migrations(conn, 14)
-        assert (await (await conn.execute("PRAGMA user_version")).fetchone())[0] == 17
+        assert (await (await conn.execute("PRAGMA user_version")).fetchone())[0] == CURRENT_SCHEMA_VERSION
         names = {r[0] for r in await (await conn.execute(
             "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE '%rev%'")).fetchall()}
     assert len(names) == 6
