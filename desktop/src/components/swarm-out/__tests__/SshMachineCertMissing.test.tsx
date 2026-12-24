@@ -6,7 +6,7 @@
  *
  * Questions: (1) is the row amber (attention, not error: it still takes work) with its own word,
  * and does it say right away what fixes it (the machine's renew command) with the button that
- * runs it; does opening it say why (the file, never the SSH agent); (2) is its header place amber
+ * runs it; does its opened drawer say why (the file, never the SSH agent); (2) is its header place amber
  * with the same word; (3) does a certificate ending in under three hours show the time left,
  * and one ending later nothing?
  */
@@ -53,7 +53,7 @@ beforeEach(() => {
 const row = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => r.textContent?.includes(name))!;
 
 describe('an SSH machine without a certificate file', () => {
-  it('is amber with its own word, names the fix with its button, and says why when opened', async () => {
+  it('is amber with its own word, names the fix with its button, and says why in its drawer', async () => {
     render(<SshMachinesSection onError={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));
     expect(row('no-cert-box').dataset.tone).toBe('attention');
@@ -63,7 +63,7 @@ describe('an SSH machine without a certificate file', () => {
     expect(note).toContain('mwinit -o');
     expect(within(row('no-cert-box')).getByTestId('so-ssh-renew-go').getAttribute('title'))
       .toBe("ssh -t dev-dsk.example.com 'mwinit -o'");
-    fireEvent.click(within(row('no-cert-box')).getByRole('button', { name: 'no-cert-box' }));
+    fireEvent.click(within(row('no-cert-box')).getByTestId('so-ssh-toggle'));
     const detail = within(row('no-cert-box')).getByTestId('so-ssh-blocked').textContent ?? '';
     expect(detail).toContain('never the SSH agent');
     expect(detail).toContain('other tasks still go there');

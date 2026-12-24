@@ -9,9 +9,9 @@
  *    there: nothing opens the App's Settings.
  * 3. the settings view: the account with its Account ID and Region, the Elastic Workers
  *    switch (and the account choice with several accounts: saved at once on standby, shown
- *    again, fixed once it runs), each Hive with login info and delete (a broken one open by
- *    itself, with its reason and retry; so is one whose EC2 instance was deleted outside
- *    SwarmAI, with rebuild and delete), "add one" naming the cost before anything is
+ *    again, fixed once it runs), each Hive with login info and delete (a broken one says its
+ *    reason in its attention strip, with retry; so does one whose EC2 instance was deleted
+ *    outside SwarmAI, with rebuild and delete), "add one" naming the cost before anything is
  *    created and creating exactly one per click, what blocks building one; no row or
  *    button says the account has fewer Hives than wanted (there is no wanted count).
  * 4. no Hive nav card and no hive overlay remain.
@@ -134,9 +134,9 @@ describe('Swarm Out as the only place for Hives', () => {
     const on = (e: Event) => seen.push((e as CustomEvent).detail);
     window.addEventListener('swarm:open-settings', on);
     render(<SwarmOutSettings />);
-    expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent('4444 5555 6666');
+    expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent(/^444455556666$/);          // as AWS writes it
     expect(screen.getByTestId('so-account-region')).toHaveTextContent('us-east-1');
-    expect(screen.getByTestId('so-set-elastic')).toHaveTextContent('swarmOut.board.elastic');
+    expect(screen.getByTestId('so-set-elastic')).toHaveTextContent('swarmOut.page.elasticSection');
     expect(screen.getByTestId('so-set-hives')).toHaveTextContent('swarmOut.board.ec2');
     // changing the account opens the sign-in flow here, not the App's Settings
     fireEvent.click(screen.getByTestId('so-account-change'));
@@ -165,7 +165,8 @@ describe('Swarm Out as the only place for Hives', () => {
     fireEvent.click(screen.getByTestId('so-hive-add-go'));
     await waitFor(() => expect(mocks.addHive).toHaveBeenCalledWith(expect.any(String)));
     expect(mocks.setFleet).not.toHaveBeenCalled();
-    // the idle stop time is the person's setting (defaults open with Edit)
+    // the idle stop time is the person's setting (the defaults open in the add-machine flow)
+    fireEvent.click(screen.getByTestId('so-machine-add'));
     fireEvent.click(screen.getByTestId('so-defaults-edit'));
     fireEvent.change(screen.getByTestId('so-idle'), { target: { value: '60' } });
     await waitFor(() => expect(mocks.updateCfg).toHaveBeenCalledWith({ hiveIdleStopMinutes: 60 }));
@@ -216,7 +217,7 @@ describe('Swarm Out as the only place for Hives', () => {
     mocks.retry.mockResolvedValue(undefined);
     render(<SwarmOutSettings />);
     const row = await screen.findByTestId('so-hive-row');
-    // open by itself: why it is broken is the first thing to read
+    // its attention strip, without opening the drawer: why it is broken is the first thing to read
     expect(within(row).getByTestId('so-hive-error')).toHaveTextContent('Failed to become healthy after start');
     fireEvent.click(within(row).getByTestId('so-hive-retry'));
     expect(mocks.retry).not.toHaveBeenCalled();
@@ -240,7 +241,10 @@ describe('Swarm Out as the only place for Hives', () => {
     fireEvent.click(within(row).getByTestId('so-hive-retry'));
     fireEvent.click(await within(row).findByTestId('so-hive-retry-go'));
     await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('h2', false));   // no instance left: rebuilt
-    fireEvent.click(within(row).getByTestId('so-hive-delete'));
+    // delete from the strip opens the drawer on its confirmation
+    expect(within(row).queryByTestId('so-hive-detail')).toBeNull();
+    fireEvent.click(within(row).getByTestId('so-hive-fail-delete'));
+    expect(within(row).getByTestId('so-hive-delete-confirm')).toHaveTextContent('gone');
     fireEvent.click(await within(row).findByTestId('so-hive-delete-go'));
     await waitFor(() => expect(mocks.del).toHaveBeenCalledWith('h2'));
   });

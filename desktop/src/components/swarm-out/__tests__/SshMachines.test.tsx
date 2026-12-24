@@ -6,7 +6,7 @@
  * (running, certificate expired with a renew line that names no command, unreachable with
  * ssh's error, an install error with its retry); (2) does adding one ask for the host only and
  * send only it, after saying that tasks there run as the person (the AWS profile and the
- * directories are found on the machine); (3) does an opened machine show the profile and the
+ * directories are found on the machine); (3) does an opened drawer show the identity and the
  * directories it uses, and do its private-network and general-tasks switches and delete reach
  * the backend; (4) can an expired certificate be renewed from here: the button types
  * `ssh -t <host> <renew command>` into the terminal (a shell on the machine when it has no renew
@@ -76,23 +76,24 @@ describe('SSH machines section', () => {
     const renew = within(row('expired-box')).getByTestId('so-ssh-renew').textContent ?? '';
     expect(renew).toMatch(/SSH/);
     expect(renew).not.toMatch(/mwinit/);
-    // unreachable: ssh's own error, when opened
+    // unreachable: ssh's own error, in its strip
     expect(row('gone-box').dataset.tone).toBe('error');
-    fireEvent.click(within(row('gone-box')).getByRole('button', { name: 'gone-box' }));
+    expect(within(row('gone-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     expect(within(row('gone-box')).getByTestId('so-ssh-tunnel').textContent).toContain('Permission denied');
     // an install error: its reason and a retry
-    fireEvent.click(within(row('broken-box')).getByRole('button', { name: 'broken-box' }));
+    expect(within(row('broken-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     expect(within(row('broken-box')).getByTestId('so-ssh-error').textContent).toContain('image:');
     fireEvent.click(within(row('broken-box')).getByTestId('so-ssh-retry'));
     await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('m4'));
 
     // what the machine uses, found on it; its switches and delete reach the backend
-    fireEvent.click(within(row('ok-box')).getByRole('button', { name: 'ok-box' }));
+    fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-toggle'));
     // its own AWS identity: the certificate's end, renewed by itself; a machine installed on a
     // profile of the person's says it moves at its next update; one not installed, at install
     expect(within(row('ok-box')).getByTestId('so-ssh-aws-identity').textContent).toMatch(/renews by itself/);
+    fireEvent.click(within(row('broken-box')).getByTestId('so-ssh-toggle'));
     expect(within(row('broken-box')).getByTestId('so-ssh-aws-identity').textContent).toMatch(/set up at install/);
-    fireEvent.click(within(row('old-box')).getByRole('button', { name: 'old-box' }));
+    fireEvent.click(within(row('old-box')).getByTestId('so-ssh-toggle'));
     expect(within(row('old-box')).getByTestId('so-ssh-aws-identity').textContent).toMatch(/next update/);
     expect(within(row('ok-box')).getByTestId('so-ssh-mounts').textContent).toContain('/apollo:ro');
     expect(within(row('ok-box')).getByTestId('so-ssh-mounts').textContent).toContain('/workplace');

@@ -2,9 +2,9 @@
  * An SSH machine that cannot keep a task (backend core/carriers/ssh health_reason: its disk
  * nearly full, or its Hive restarting in a loop) says so on its row, the way an expired
  * certificate does: in the settings list (../SwarmOutSettings SshMachinesSection, with what to do
- * when opened) and on its place in the Swarm Out header (../FleetPills).
+ * in its attention strip) and on its place in the Swarm Out header (../FleetPills).
  *
- * Questions: (1) is each such machine red with its own word, does opening it say how much
+ * Questions: (1) is each such machine red with its own word, does its strip say how much
  * disk is free (and that an update clears the Hive's build cache) or how often the Hive
  * restarted, and does its Update now button start the machine's update; (2) is the reason said before "unreachable", which it explains; (3) is a machine
  * with nothing wrong still green, and is its place in the header red with the same word?
@@ -55,7 +55,7 @@ beforeEach(() => {
 const row = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => r.textContent?.includes(name))!;
 
 describe('an SSH machine that cannot keep a task', () => {
-  it('says why on its row, and what to do when opened', async () => {
+  it('says why on its card, and what to do in its strip', async () => {
     render(<SshMachinesSection onError={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));
     expect(row('ok-box').dataset.tone).toBe('ok');
@@ -63,7 +63,7 @@ describe('an SSH machine that cannot keep a task', () => {
     expect(row('full-box').dataset.tone).toBe('error');
     expect(row('full-box').textContent).toContain('disk nearly full');
     expect(row('full-box').textContent).not.toContain('Unreachable');
-    fireEvent.click(within(row('full-box')).getByRole('button', { name: 'full-box' }));
+    expect(within(row('full-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     const full = within(row('full-box')).getByTestId('so-ssh-blocked').textContent ?? '';
     expect(full).toContain('Only 0 GB free');
     expect(full).toContain("clears the Hive's build cache");
@@ -73,7 +73,7 @@ describe('an SSH machine that cannot keep a task', () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('m2'));
     expect(row('loop-box').dataset.tone).toBe('error');
     expect(row('loop-box').textContent).toContain('Hive keeps restarting');
-    fireEvent.click(within(row('loop-box')).getByRole('button', { name: 'loop-box' }));
+    expect(within(row('loop-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     expect(within(row('loop-box')).getByTestId('so-ssh-blocked').textContent).toContain('5 restarts');
   });
 
@@ -110,7 +110,7 @@ describe('an SSH machine whose sign-in for private work lapsed', () => {
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(1));
     expect(row('signin-box').dataset.tone).toBe('attention');
     expect(row('signin-box').textContent).toContain(i18n.t('swarmOut.ssh.signinExpired'));
-    fireEvent.click(within(row('signin-box')).getByRole('button', { name: 'signin-box' }));
+    expect(within(row('signin-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     const note = within(row('signin-box')).getByTestId('so-ssh-blocked').textContent ?? '';
     expect(note).toContain('other tasks still go there');
     expect(note).toContain('Sign in again on the machine');

@@ -3,9 +3,9 @@
  * machine's row and of the fleet's row for an EC2 Hive), and a Hive heading for PID exhaustion
  * (`blocked: 'pid_exhaustion'`) marked on its row and on its place in the Swarm Out header.
  *
- * Questions: (1) does an opened row say its processes, zombies and PIDs in use of the limit;
+ * Questions: (1) does an opened drawer say its processes, zombies and PIDs in use of the limit;
  * (2) is a degraded SSH machine red with its own word, with no Update button (Swarm restarts it)
- * and, opened, the numbers and what Swarm does, or that Swarm does not restart it again once its
+ * and, in its attention strip, the numbers and what Swarm does, or that Swarm does not restart it again once its
  * count is spent, when it does again; (3) is a degraded EC2 Hive red with the same word and its numbers; (4) is its
  * header place red with that word; (5) does the line read in Chinese too?
  */
@@ -80,7 +80,7 @@ describe("a Hive's process table on its row", () => {
     render(<SshMachinesSection onError={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));
     expect(sshRow('ok-box').dataset.tone).toBe('ok');
-    fireEvent.click(within(sshRow('ok-box')).getByRole('button', { name: 'ok-box' }));
+    fireEvent.click(within(sshRow('ok-box')).getByTestId('so-ssh-toggle'));
     expect(within(sshRow('ok-box')).getByTestId('so-hive-pids-line').textContent)
       .toBe('450 processes · 2 zombies · 900 of 32,768 PIDs in use');
     expect(within(sshRow('ok-box')).queryByTestId('so-hive-pids-degraded')).toBeNull();
@@ -88,13 +88,13 @@ describe("a Hive's process table on its row", () => {
     expect(sshRow('leak-box').dataset.tone).toBe('error');
     expect(sshRow('leak-box').textContent).toContain('running out of PIDs');
     expect(within(sshRow('leak-box')).queryByTestId('so-ssh-update')).toBeNull();
-    fireEvent.click(within(sshRow('leak-box')).getByRole('button', { name: 'leak-box' }));
+    expect(within(sshRow('leak-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     const why = within(sshRow('leak-box')).getByTestId('so-hive-pids-degraded').textContent ?? '';
     expect(why).toContain('12,568 now, +1,900 an hour');
     expect(why).toContain('restarts it as soon as it holds no task');
     expect(within(sshRow('leak-box')).queryByTestId('so-ssh-blocked')).toBeNull();
 
-    fireEvent.click(within(sshRow('spent-box')).getByRole('button', { name: 'spent-box' }));
+    expect(within(sshRow('spent-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     expect(within(sshRow('spent-box')).getByTestId('so-hive-pids-degraded').textContent)
       .toContain('restarted it 2 times in the last day and restarts it again from ');
   });
@@ -115,9 +115,12 @@ describe("a Hive's process table on its row", () => {
     const row = await screen.findByTestId('so-hive-row');
     expect(row.dataset.tone).toBe('error');
     expect(within(row).getByTestId('so-hive-state').textContent).toBe('running out of PIDs');
-    // a red row opens by itself: why it takes no task is what to read
+    // why it takes no task is its attention strip, shown without opening the drawer
+    expect(within(row).getByTestId('so-attention')).toBeInTheDocument();
     expect(within(row).getByTestId('so-hive-pids-degraded').textContent)
       .toContain('13,400 of 32,768 PIDs in use, gone in about 2.5 h at this rate');
+    expect(within(row).queryByTestId('so-hive-pids-line')).toBeNull();          // the numbers: in the drawer
+    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
     expect(within(row).getByTestId('so-hive-pids-line').textContent).toContain('12,568 zombies');
   });
 

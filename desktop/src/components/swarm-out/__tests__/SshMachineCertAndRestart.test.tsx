@@ -5,8 +5,8 @@
  * certificate ends within a few hours (CERT_SOON_S), and a machine whose stopped Hive the Host is
  * starting again (status ``restarting``).
  *
- * Questions: (1) is a machine with an unreadable certificate red with its own word, does opening
- * it say what is wrong and that it is renewed on the machine, and does it offer no Update (an
+ * Questions: (1) is a machine with an unreadable certificate red with its own word, does its
+ * strip say what is wrong and that it is renewed on the machine, and does it offer no Update (an
  * update does not renew a certificate); (2) does a certificate ending within the hour turn the
  * row amber with the time and the renew command, while one ending later says nothing; (3) is a
  * restarting machine a change under way, in its own word, and its header place red when its
@@ -62,7 +62,7 @@ describe("an SSH machine's certificate and restart", () => {
     expect(row('bad-cert-box').dataset.tone).toBe('error');
     expect(row('bad-cert-box').textContent).toContain(i18n.t('swarmOut.ssh.certUnreadable'));
     expect(within(row('bad-cert-box')).queryByTestId('so-ssh-update')).toBeNull();
-    fireEvent.click(within(row('bad-cert-box')).getByRole('button', { name: 'bad-cert-box' }));
+    expect(within(row('bad-cert-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
     const detail = within(row('bad-cert-box')).getByTestId('so-ssh-blocked').textContent ?? '';
     expect(detail).toContain('empty or damaged');
     expect(detail).toContain('Renew it on the machine');

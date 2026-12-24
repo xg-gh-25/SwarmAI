@@ -133,3 +133,33 @@ describe('HiveBrains', () => {
     expect((await screen.findByTestId('hive-brains-summary')).textContent).toContain('1 of 1');
   });
 });
+
+describe('HiveBrains summary (a machine card footer in Swarm Out settings)', () => {
+  const renderSummary = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <HiveBrains instanceId="i1" summary />
+      </QueryClientProvider>,
+    );
+
+  it('one line: how many are in place, an amber sync only when some need it, details on demand', async () => {
+    brainStatus.mockResolvedValueOnce(status([
+      row({ brain: 'SwarmAI', isDefault: true }),
+      row({ brain: 'Lib', synced: false, hiveDigest: 'b'.repeat(64), dispatchable: false, reasons: ['out of date'] }),
+      row({ brain: 'Docs', synced: false, hiveDigest: 'b'.repeat(64), dispatchable: false, reasons: ['out of date'] }),
+    ])).mockResolvedValue(status([row({ brain: 'SwarmAI', isDefault: true }), row({ brain: 'Lib' }), row({ brain: 'Docs' })]));
+    renderSummary();
+    const line = await screen.findByTestId('hive-brains-summary');
+    expect(line.textContent).toBe('Brains 1/3 ready');
+    const sync = screen.getByTestId('hive-brains-sync-all');
+    expect(sync.textContent).toBe('Sync 2');
+    expect(screen.queryByTestId('hive-brains-rows')).toBeNull();
+    fireEvent.click(screen.getByTestId('hive-brains-toggle'));
+    expect(screen.getByTestId('hive-brains-rows')).toBeInTheDocument();
+    fireEvent.click(sync);
+    await waitFor(() => expect(syncBrain).toHaveBeenCalledWith('i1', 'Lib'));
+    await waitFor(() => expect(syncBrain).toHaveBeenCalledWith('i1', 'Docs'));
+    await waitFor(() => expect(screen.getByTestId('hive-brains-summary').textContent).toBe('Brains 3/3 ready'));
+    expect(screen.queryByTestId('hive-brains-sync-all')).toBeNull();
+  });
+});

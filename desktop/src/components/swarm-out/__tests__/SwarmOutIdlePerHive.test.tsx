@@ -3,14 +3,14 @@
  * services/hive setIdleStop, ./idlePolicy).
  *
  * Questions answered:
- * 1. does a collapsed row say its policy in a few words next to its status (Always on,
- *    Stops after 2 h idle, Stops after 30 min idle), in English and in Chinese?
- * 2. does an opened row whose machine the Host stops when idle offer "Stop when idle for"
+ * 1. does a card's facts line say its policy in a few words (Always on, Stops after 2 h idle,
+ *    Stops after 30 min idle), in English and in Chinese?
+ * 2. does an opened drawer whose machine the Host stops when idle offer "Stop when idle for"
  *    with Always on first, then the default selector's minute choices, then
  *    "Default (N minutes)", and does each choice write 0, the minutes or null for that Hive?
  * 3. does a row the Host never stops (idleStopSettable false) offer no selector?
- * 4. does the default selector say it is the default for new Hives and Hives without their
- *    own setting, and still write hiveIdleStopMinutes?
+ * 4. does the default selector (in the add-machine flow) say it is the default for new Hives
+ *    and Hives without their own setting, and still write hiveIdleStopMinutes?
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -80,13 +80,13 @@ beforeEach(async () => {
 afterAll(async () => { await i18n.changeLanguage('en'); });
 
 describe('each Resident Hive has its own idle stop', () => {
-  it('a collapsed row says its policy next to its status', async () => {
+  it('a card says its policy in its facts line', async () => {
     render(<SwarmOutSettings />);
     const policy = async (name: string) => within(await rowOf(name)).getByTestId('so-hive-idle-policy').textContent;
-    expect(await policy('remote-demo')).toBe('· Always on');
-    expect(await policy('remote-explorer')).toBe('· Stops after 2 h idle');
-    expect(await policy('quick')).toBe('· Stops after 30 min idle');
-    expect(await policy('desk')).toBe('· Always on');
+    expect(await policy('remote-demo')).toBe('Always on');
+    expect(await policy('remote-explorer')).toBe('Stops after 2 h idle');
+    expect(await policy('quick')).toBe('Stops after 30 min idle');
+    expect(await policy('desk')).toBe('Always on');
   });
 
   it('the selector offers always on, the minutes and the default, and writes the Hive\'s own value', async () => {
@@ -133,7 +133,8 @@ describe('each Resident Hive has its own idle stop', () => {
 
   it('the default selector says it is the default and still writes the app setting', async () => {
     render(<SwarmOutSettings />);
-    const rules = await screen.findByTestId('so-set-rules');
+    fireEvent.click(await screen.findByTestId('so-machine-add'));
+    const rules = screen.getByTestId('so-add-ec2');
     fireEvent.click(within(rules).getByTestId('so-defaults-edit'));
     expect(rules).toHaveTextContent('Default: stop when idle for');
     expect(rules).toHaveTextContent('for new Hives and Hives without their own setting');
@@ -155,8 +156,9 @@ describe('each Resident Hive has its own idle stop', () => {
     const sel = within(row).getByTestId('so-hive-idle') as HTMLSelectElement;
     expect(sel.options[0].textContent).toBe('常开');
     expect(sel.options[sel.options.length - 1].textContent).toBe('默认（闲置 2 小时后停）');
-    fireEvent.click(within(await screen.findByTestId('so-set-rules')).getByTestId('so-defaults-edit'));
-    expect(screen.getByTestId('so-set-rules')).toHaveTextContent('默认：闲置多久自动停');
+    fireEvent.click(screen.getByTestId('so-machine-add'));
+    fireEvent.click(within(screen.getByTestId('so-add-ec2')).getByTestId('so-defaults-edit'));
+    expect(screen.getByTestId('so-add-ec2')).toHaveTextContent('默认：闲置多久自动停');
   });
 
   it('the policy words for every kind of value', () => {

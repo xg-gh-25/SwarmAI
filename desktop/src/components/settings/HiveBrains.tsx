@@ -17,6 +17,12 @@
  * The first time this session shows a Hive whose SwarmAI or General Brain is missing
  * or out of date, it syncs those two (design: "synced by default") and reloads.
  *
+ * `summary`: the one-line form of a machine card's footer in Swarm Out settings ("Brains
+ * 10/11 ready": those that can be sent here or go with the first task that uses them; an
+ * amber "Sync N" only when some need it; "Details"). The same data, sync
+ * and rows; it renders as display:contents, so the line sits at the footer's right and the
+ * opened rows take the footer's full width.
+ *
  * @exports HiveBrains, resetHiveBrainsAutoSync
  */
 import { useEffect, useState, type ReactNode } from 'react';
@@ -55,8 +61,9 @@ const TONE = {
   muted: 'text-[var(--color-text-muted)]',
 };
 
-/** `bare`: the caller already labels this line "Brains" (the Swarm Out settings' field grid). */
-export function HiveBrains({ instanceId, bare = false }: { instanceId: string; bare?: boolean }) {
+/** `bare`: the caller already labels this line "Brains". `summary`: the machine card footer's
+ *  one line (see the header). */
+export function HiveBrains({ instanceId, bare = false, summary: oneLine = false }: { instanceId: string; bare?: boolean; summary?: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const key = ['hive', 'brains', instanceId];
@@ -112,7 +119,11 @@ export function HiveBrains({ instanceId, bare = false }: { instanceId: string; b
   } else {
     const ready = data.brains.filter((b) => b.dispatchable || sentWithTask(b)).length;
     stale = data.brains.filter(needsSync);
-    summary = (
+    summary = oneLine ? (
+      <span data-testid="hive-brains-summary" title={t('ui.HiveBrains.readyCount', { ready, total: data.brains.length })}>
+        {t('ui.HiveBrains.summaryLine', { ready, total: data.brains.length })}
+      </span>
+    ) : (
       <span data-testid="hive-brains-summary">
         <span className="text-[var(--color-text)] font-medium">
           {t('ui.HiveBrains.readyCount', { ready, total: data.brains.length })}
@@ -124,41 +135,34 @@ export function HiveBrains({ instanceId, bare = false }: { instanceId: string; b
     );
   }
 
-  return (
-    <div className={bare ? 'text-small' : 'mt-2 text-xs'} data-testid="hive-brains">
-      <div className="flex flex-wrap items-center gap-2">
-        {!bare && <span className="text-[var(--color-text-muted)]">{t('ui.HiveBrains.brainsLabel')}</span>}
-        {summary}
-        <span className="flex-1" />
-        {busy === '*' && <span className="text-[var(--color-text-muted)]">{t('ui.HiveBrains.syncingDefaults')}</span>}
-        {stale.length > 0 && (
-          <button
-            className="btn-sm btn-soft disabled:opacity-50"
-            disabled={busy !== null}
-            onClick={() => void sync(stale.map((b) => b.brain), 'all')}
-            data-testid="hive-brains-sync-all"
-          >
-            {busy === 'all'
-              ? t('ui.HiveBrains.syncing')
-              : stale.length === 1
-                ? t('ui.HiveBrains.syncOne', { brain: stale[0].brain })
-                : t('ui.HiveBrains.syncMany', { count: stale.length })}
-          </button>
-        )}
-        {data?.supported && data.brains.length > 0 && (
-          <button
-            className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-            data-testid="hive-brains-toggle"
-          >
-            {open ? t('ui.HiveBrains.hide') : t('ui.HiveBrains.details')}
-          </button>
-        )}
-      </div>
-      {error && <p className="mt-1 text-red-400" data-testid="hive-brains-sync-error">{error}</p>}
-      {open && data?.supported && (
-        <ul className="mt-2 space-y-1.5 pl-1" data-testid="hive-brains-rows">
+  const syncAll = stale.length > 0 && (
+    <button
+      className={oneLine ? 'font-semibold hover:underline disabled:opacity-50' : 'btn-sm btn-soft disabled:opacity-50'}
+      style={oneLine ? { color: 'var(--color-status-warning)' } : undefined}
+      disabled={busy !== null}
+      onClick={() => void sync(stale.map((b) => b.brain), 'all')}
+      data-testid="hive-brains-sync-all"
+    >
+      {busy === 'all'
+        ? t('ui.HiveBrains.syncing')
+        : stale.length === 1 && !oneLine
+          ? t('ui.HiveBrains.syncOne', { brain: stale[0].brain })
+          : t('ui.HiveBrains.syncMany', { count: stale.length })}
+    </button>
+  );
+  const toggle = data?.supported && data.brains.length > 0 && (
+    <button
+      className={oneLine ? 'hover:text-[var(--color-text)] hover:underline' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'}
+      onClick={() => setOpen((o) => !o)}
+      aria-expanded={open}
+      data-testid="hive-brains-toggle"
+    >
+      {open ? t('ui.HiveBrains.hide') : t('ui.HiveBrains.details')}
+    </button>
+  );
+  const errorLine = error && <p className={oneLine ? 'm-0 basis-full text-right text-[var(--color-status-error)]' : 'mt-1 text-red-400'} data-testid="hive-brains-sync-error">{error}</p>;
+  const rows = open && data?.supported && (
+        <ul className={oneLine ? 'basis-full m-0 mt-1 space-y-1.5 pl-1 list-none' : 'mt-2 space-y-1.5 pl-1'} data-testid="hive-brains-rows">
           {data.brains.map((b) => {
             const v = verdict(b, t);
             const notes = [
@@ -195,7 +199,39 @@ export function HiveBrains({ instanceId, bare = false }: { instanceId: string; b
             );
           })}
         </ul>
-      )}
+  );
+
+  if (oneLine) {
+    // display:contents: the line is a flex item of the card's footer (at its right), the rows
+    // and an error take the footer's full width under it
+    return (
+      <div className="contents" data-testid="hive-brains" data-mode="summary">
+        <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 min-w-0 text-[var(--color-text-muted)]">
+          {/* the counted line names the Brains itself; checking, an error or an old Hive say
+              what they are about with the label */}
+          {!(data?.supported && !q.isError && !q.isPending) && <span>{t('ui.HiveBrains.brainsLabel')}</span>}
+          {summary}
+          {busy === '*' && <span>· {t('ui.HiveBrains.syncingDefaults')}</span>}
+          {syncAll}
+          {toggle}
+        </span>
+        {errorLine}
+        {rows}
+      </div>
+    );
+  }
+  return (
+    <div className={bare ? 'text-small' : 'mt-2 text-xs'} data-testid="hive-brains">
+      <div className="flex flex-wrap items-center gap-2">
+        {!bare && <span className="text-[var(--color-text-muted)]">{t('ui.HiveBrains.brainsLabel')}</span>}
+        {summary}
+        <span className="flex-1" />
+        {busy === '*' && <span className="text-[var(--color-text-muted)]">{t('ui.HiveBrains.syncingDefaults')}</span>}
+        {syncAll}
+        {toggle}
+      </div>
+      {errorLine}
+      {rows}
     </div>
   );
 }

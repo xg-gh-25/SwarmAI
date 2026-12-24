@@ -7,9 +7,9 @@
  * account view has not answered, is the button that adds an EC2 Hive disabled, and once a
  * request failed, does its section say it could not be read (never Loading for good) without
  * locking that button; (3) does a reopened tab show the data read last time at once, before
- * any request answers again, including a default the person just changed; (4) is the tab as wide
- * as the panel like the other views, and on a narrow panel does each row put its label above its
- * value instead of keeping a fixed label column?
+ * any request answers again, including a default the person just changed (in the add-machine
+ * flow); (4) is the tab as wide as the panel like the other views, and on a narrow panel does each
+ * drawer row put its label above its value instead of keeping a fixed label column?
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
@@ -74,7 +74,7 @@ describe('the Settings tab shows what it has at once', () => {
     expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('Loading');
     expect(screen.getByTestId('so-elastic-state')).not.toHaveTextContent('Off');
     // the answer on top claims nothing while a part it counts is still unread
-    expect(screen.getByTestId('so-verdict').dataset.state).toBe('checking');
+    expect(screen.queryByTestId('so-verdict')).toBeNull();
     expect((screen.getByTestId('so-elastic-switch') as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -101,9 +101,11 @@ describe('the Settings tab shows what it has at once', () => {
     mocks.elastic.mockRejectedValue(new Error('500'));
     render(<SwarmOutSettings />);
     await waitFor(() => expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('Could not read its status'));
-    await waitFor(() => expect(screen.getByTestId('so-verdict').dataset.state).not.toBe('checking'));
-    // the resident Hive is running: work can run without Elastic Workers
-    expect(screen.getByTestId('so-verdict').dataset.state).toBe('can');
+    await screen.findAllByTestId('so-hive-row');
+    await new Promise((r) => setTimeout(r, 20));
+    // the resident Hive can be started by a task: work can run without Elastic Workers, so the
+    // answer on top neither waits nor says it could not read
+    expect(screen.queryByTestId('so-verdict')).toBeNull();
   });
 
   it('a reopened tab shows its last data at once', async () => {
@@ -123,6 +125,8 @@ describe('the Settings tab shows what it has at once', () => {
   it('a default changed on the tab is what a reopened tab shows', async () => {
     mocks.cfg.mockResolvedValue({ hiveIdleStopMinutes: 120 });
     const first = render(<SwarmOutSettings />);
+    // the defaults for a new machine live in the add-machine flow
+    fireEvent.click(await screen.findByTestId('so-machine-add'));
     fireEvent.click(await screen.findByTestId('so-defaults-edit'));
     const sel = await screen.findByTestId('so-idle') as HTMLSelectElement;
     await waitFor(() => expect(sel.value).toBe('120'));
@@ -131,13 +135,14 @@ describe('the Settings tab shows what it has at once', () => {
     await waitFor(() => expect(sel.value).toBe('30'));
     first.unmount();
     render(<SwarmOutSettings />);
+    fireEvent.click(screen.getByTestId('so-machine-add'));
     expect(screen.getByTestId('so-defaults-line')).toHaveTextContent('Stops after 30 min idle');
     fireEvent.click(screen.getByTestId('so-defaults-edit'));
     expect((screen.getByTestId('so-idle') as HTMLSelectElement).value).toBe('30');
   });
 
   it('fills the panel, and on a narrow panel each row stacks its label above its value', async () => {
-    // an opened machine's fields: label beside value when wide, above it when narrow
+    // an opened drawer's rows: label beside value when wide, above it when narrow
     const field = async () => {
       fireEvent.click(within((await screen.findAllByTestId('so-hive-row'))[0]).getByTestId('so-hive-toggle'));
       return screen.getByTestId('so-hive-login');
@@ -146,12 +151,12 @@ describe('the Settings tab shows what it has at once', () => {
     const wide = await field();
     expect(screen.getByTestId('swarm-out-settings').className).not.toMatch(/max-w-/);
     expect(wide.dataset.compact).toBeUndefined();
-    expect(wide.firstElementChild!.className).toMatch(/w-\[130px\]/);
+    expect(wide.firstElementChild!.className).toMatch(/w-\[96px\]/);
     unmount();
     render(<SwarmOutSettings compact />);
     const narrow = await field();
     expect(narrow.dataset.compact).toBe('true');
     expect(narrow.className).toMatch(/flex-col/);
-    expect(narrow.firstElementChild!.className).not.toMatch(/w-\[130px\]/);
+    expect(narrow.firstElementChild!.className).not.toMatch(/w-\[96px\]/);
   });
 });
