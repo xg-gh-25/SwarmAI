@@ -79,17 +79,24 @@ RECALL_PROVENANCE = (
     "context — NOT this turn's reasoning and NOT new user input. Treat "
     "it as a lead to verify against source, not an established fact.\n\n"
 )
+# The opening words are what the strippers match, up to the end of that line, so the
+# advice may be reworded without a transcript written before losing its shape.
+_RECALL_HINT_OPEN = "_(Recall above is keyword/FTS-based"
+_SEARCH_AGAIN = (
+    "search again with your own words: synonyms, broader terms, and the language the "
+    "knowledge is written in, which may not be the message's: "
+    "`\"$SWARM_BACKEND_BIN\" cognition find --query \"<words>\"`"
+)
 RECALL_HINT = (
-    "\n\n_(Recall above is keyword/FTS-based — no semantic match. If it "
-    "looks thin or off-topic for your task, re-search yourself: Grep "
-    "`Knowledge/` (incl. `Archives/`) with synonyms or broader terms.)_"
+    f"\n\n{_RECALL_HINT_OPEN} — no semantic match. If it looks thin or "
+    f"off-topic for your task, {_SEARCH_AGAIN}.)_"
 )
 _RECALL_PREFIX = RECALL_HEADER + "\n> **[RECALLED]**"
 # The block a warm turn gets when keyword recall ran and matched nothing.
+_RECALL_MISS_OPEN = RECALL_HEADER + "\n_(Keyword recall found no direct match"
 RECALL_MISS = (
-    RECALL_HEADER + "\n_(Keyword recall found no direct match "
-    "for this query. If prior context likely exists under different "
-    "wording, Grep `Knowledge/` (incl. `Archives/`) with synonyms.)_"
+    f"{_RECALL_MISS_OPEN} for this query. If prior context likely exists under "
+    f"different wording, {_SEARCH_AGAIN}.)_"
 )
 # The attached-terminal UNTRUSTED-DATA block (prompt_builder.render_terminal_data_block):
 # header line, warning paragraph, then a backtick fence sized to the content.
@@ -172,9 +179,11 @@ def _strip_leading(prompt: str) -> str:
         elif t.startswith(_RECALL_PREFIX):
             # The recall block ends with the agentic hint; a block without it (the
             # DDD render) has no closing shape, so nothing after it is trusted as typed.
-            s = _cut_after(t, RECALL_HINT.strip())
-        elif t.startswith(RECALL_MISS):
-            s = t[len(RECALL_MISS):]
+            # at the start of a line only: a recalled entry may quote these words
+            hint = _cut_after(t, "\n" + _RECALL_HINT_OPEN)
+            s = hint.partition("\n")[2]
+        elif t.startswith(_RECALL_MISS_OPEN):
+            s = t[len(_RECALL_MISS_OPEN):].partition("\n")[2]
         elif t.startswith(TERMINAL_HEADER):
             s = _cut_terminal_block(t)
         elif t.startswith((*UI_STATE_HEADERS, DISPATCH_DIGEST_HEADER)):

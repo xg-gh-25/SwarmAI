@@ -184,7 +184,7 @@ def _reference_recall_ddd(query, project, max_sections):
     return hits, "keyword"
 
 
-def _reference_best_entry(hit, base, docs_text, keywords):
+def _reference_best_entry(hit, base, docs_text, keywords, accept=None):
     from core import addressing
     from core.ddd_paths import ddd_path
     doc, sec = str(hit.get("doc") or ""), str(hit.get("section") or "")
@@ -197,10 +197,12 @@ def _reference_best_entry(hit, base, docs_text, keywords):
     if not units:
         return hit
     raw = memory_index._bm25_scores(keywords, {str(i): u.text for i, u in enumerate(units)})
-    best = max(raw.items(), key=lambda kv: kv[1], default=None)
-    if best is None:
+    if not raw:
         return hit
-    return {**hit, "content": units[int(best[0])].text}
+    for i, _score in sorted(raw.items(), key=lambda kv: kv[1], reverse=True):
+        if accept is None or accept(units[int(i)].text):
+            return {**hit, "content": units[int(i)].text}
+    return None
 
 
 def _inject(project=P, message="pipeline worktree landing review"):

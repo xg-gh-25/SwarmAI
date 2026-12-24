@@ -1792,12 +1792,14 @@ def _format_ttft_line(
     )
 
 
-def _best_entry_of_section(hit: dict, base, docs_text: dict, keywords: str) -> dict:
+def _best_entry_of_section(hit: dict, base, docs_text: dict, keywords: str,
+                           accept: Optional[Callable[[str], bool]] = None) -> Optional[dict]:
     """A section-level hit (no ``content``) as its best-matching unit for *keywords*,
     so the chat pointer names an entry and its line, not a section heading (knowledge
     addressing §2.6: SwarmAI's TECH.md "Architecture" is ~100K characters). The units
     are split exactly as ``core.addressing`` splits them, so the line and the id agree
     with ``cognition get``. Unchanged when the doc is not known or nothing matches.
+    With *accept*, the best unit it takes; None when units match and it takes none.
 
     The units, their ids and their index come from the doc's prepared corpus
     (``core.ddd_corpus``, built once per version of the file); the section's units are
@@ -1814,10 +1816,13 @@ def _best_entry_of_section(hit: dict, base, docs_text: dict, keywords: str) -> d
         if not ranges:
             return hit
         scored = ddd_corpus.bm25(keywords, [(corpus.unit_index, lo, hi) for lo, hi in ranges])
-        best = max(scored, key=lambda t: t[2], default=None)   # only scores > 0
-        if best is None:
+        if not scored:                                         # only scores > 0
             return hit
-        return {**hit, "content": corpus.units[best[1]].text}
+        if accept is None:
+            return {**hit, "content": corpus.units[max(scored, key=lambda t: t[2])[1]].text}
+        ranked = (corpus.units[t[1]].text for t in sorted(scored, key=lambda t: t[2], reverse=True))
+        content = next((text for text in ranked if accept(text)), None)
+        return None if content is None else {**hit, "content": content}
     except Exception:  # noqa: BLE001 -- a pointer at the heading is still a pointer
         logger.debug("chat DDD: best entry of %s § %s not found", doc, sec, exc_info=True)
         return hit
@@ -1915,26 +1920,42 @@ def _inject_ddd_for_active_project(
     keywords = _extract_query_keywords(user_message)
     _ddd_t0 = time.perf_counter()
     ddd_hits: list = []
-    base, docs_text = None, {}      # read below when there are keywords; the no-hit pointer uses base
+    base, docs_text = _load_ddd_docs_text(project)
+    # set when the message and the Brain are in different languages; also for an opener
+    # with no keywords, because this leg runs once per session
+    from . import knowledge_language
+    gap = knowledge_language.mismatch(user_message, docs_text)
+    note = knowledge_language.search_note(project, gap) if gap else ""
     if keywords:
         result = recall_all(keywords, project=project, domains=("ddd",))
         raw_hits = result.buckets.get("ddd", []) if hasattr(result, "buckets") else []
-        base, docs_text = _load_ddd_docs_text(project)
         sections = _parse_docs_sections(docs_text) if docs_text else {}
         terms = query_terms(keywords)
         need = _required(terms)
+
+        def relevant(sec: str, text: str) -> bool:
+            text = f"{sec}\n{text}"
+            return _coverage(text, terms) >= need and not (
+                gap and knowledge_language.accidental(gap, text, terms, need))
         for h in raw_hits:
             doc, sec = str(h.get("doc") or ""), str(h.get("section") or "")
             text = str(h.get("content") or "") or str((sections.get(doc) or {}).get(sec) or "")
-            if not text and base is not None and sec == "(whole file)":
+            if not text and base is not None and sec.startswith("("):   # a file, not a section
                 try:
                     from core import ddd_corpus     # the knowledge leg just read it
                     text = ddd_corpus.read_text(base, base / doc)
                 except OSError:
                     text = ""
-            if _coverage(f"{sec}\n{text}", terms) >= need:
-                ddd_hits.append(h if h.get("content") else
-                                _best_entry_of_section(h, base, docs_text, keywords))
+            if h.get("content") or sec.startswith("("):
+                hit = h if relevant(sec, text) else None
+            elif _coverage(f"{sec}\n{text}", terms) >= need:
+                # the section holds the words (it can run to 100K); the entry shown must too
+                hit = _best_entry_of_section(h, base, docs_text, keywords,
+                                             accept=lambda t, sec=sec: relevant(sec, t))
+            else:
+                hit = None
+            if hit is not None:
+                ddd_hits.append(hit)
     _ddd_ms = (time.perf_counter() - _ddd_t0) * 1000.0
     # Recall metrics (run_40091f5c): the ddd leg is a REAL per-prompt daemon recall
     # on its OWN path (excluded from the session_prompt sample) — measure it too, or
@@ -1943,14 +1964,16 @@ def _inject_ddd_for_active_project(
     try:
         from core.recall_metrics import record_recall_metric
         record_recall_metric("session_ddd", ("ddd",), _ddd_ms,
-                             hit_count=len(ddd_hits))
+                             hit_count=len(ddd_hits),
+                             degraded_reason="language_mismatch" if note else None)
     except Exception:  # noqa: BLE001
         logger.debug("_inject_ddd_for_active_project: suppressed exception on a fail-safe path", exc_info=True)
         pass
     if not ddd_hits:
-        if signal == "signal2_bound_repo":
+        if signal == "signal2_bound_repo" and not note:
             # repo_guidance already told the agent this repo's DDD documents when
-            # it touched the repo; a second pointer adds nothing.
+            # it touched the repo; a second pointer adds nothing. It does not say
+            # which language to search them in, so the language note still goes out.
             _record_ddd_inject("pointer_from_repo_guidance")
             return
         # The project is known (the user is in it) but no section is about this
@@ -1965,7 +1988,7 @@ def _inject_ddd_for_active_project(
             f"(detected via {signal}). Its DDD is at `{root}` (layout: SWARMAI.md, My "
             f"Workspace); before a project-specific decision, look it up: "
             f"`\"$SWARM_BACKEND_BIN\" cognition find --project {project} --query \"<words>\"`.\n")
-            + _ddd_repo_lines(base))
+            + note + _ddd_repo_lines(base))
         _record_ddd_inject("injected_pointer_only")
         logger.info("DDD detected project=%s (%s): no section matched the message "
                     "-- injected the project pointer only", project, signal)
@@ -1981,8 +2004,8 @@ def _inject_ddd_for_active_project(
         f"\n\n## Project DDD — [DDD:{project}]\n"
         f"> **[DDD:{project}]** Retrieved from this project's DDD docs "
         f"(detected via {signal}). Read the ones that bear on this before acting "
-        f"(at that line, or `\"$SWARM_BACKEND_BIN\" cognition get --project {project} <path:line>`).\n\n"
-        + "\n".join(lines)
+        f"(at that line, or `\"$SWARM_BACKEND_BIN\" cognition get --project {project} <path:line>`).\n"
+        + note + "\n" + "\n".join(lines)
         + _ddd_repo_lines(base)
     )
     deliver(block)
