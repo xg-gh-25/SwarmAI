@@ -28,10 +28,29 @@ guards. The result goes to ``ship_ledger.record_ci``:
   (``ship_ledger.landings_in_range``) become ``red``; ``infra`` → they become ``infra``.
   A red record is opened (below) and each failed run's log is saved with
   ``ci_reader.failed_log`` into ``<ship state dir>/ci-logs/<repo key>/<red sha>/``;
-- ``wait`` → nothing, but the time the sha was first seen waiting is kept (its age).
+- ``wait`` → nothing, but the time the sha was first seen waiting is kept (its age); a run
+  red only because a job got no runner is read as passed or ``wait`` (below).
 
 A reader that raises, or answers ``wait`` with problems, leaves the sha pending; ``watch``
 never raises into the pass.
+
+**A job no runner picked up is not a code red** (``_read``, every read of CI here goes
+through it). GitHub sometimes finds no hosted runner for a job (macOS arm64): it is
+cancelled with no step run and fails its run. A failed required run whose only failing jobs
+never started on any attempt (``JOB_FAILED`` with zero steps, the rule
+.github/scripts/rerun-unstarted-jobs.sh reruns by) is taken as passed when each of those
+jobs passed, having run, in another completed run on the same sha that is the same job
+(``_stands_in``: a run of the same workflow file, or exactly ``<caller> / <name>`` where
+``<caller>`` is the one job that calls this workflow file as a reusable workflow, read from
+the workflow file at that commit; a job that only shares a name or a suffix never) or in
+an earlier
+attempt of its own run; otherwise the sha waits for a runner (pending, ``no_runner``, shown
+by ``status``; release-rerun.yml while its bounded reruns last, else a newer tip, moves it
+on: ``waits_for_origin`` lets a pass fetch one) and wakes nobody; SHIP reruns nothing. A job that ran
+and failed (a step ran: failure, timed_out, cancelled) keeps its run red, whatever the
+others did; jobs that cannot be listed leave the run as the reader said. An open red whose
+re-read turns out to be such a runner gap closes (``closed.by`` ``no_runner``, ``_unred``)
+and its sha waits again.
 
 **How a red closes.** A red on *sha* closes when CI on *sha* itself turns green, or when a
 green or a red on a newer sha that contains it is concluded (``closed.by`` ``green`` /
@@ -100,8 +119,8 @@ with the red line's rules.
 Public: ``watch``, ``load_record``, ``record_path``, ``open_reds``, ``open_facts``,
 ``fingerprint``, ``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``,
 ``waits_for_origin``, ``takes``,
-``reverted``, ``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``, ``MAX_FIX_ROUNDS``,
-``FACT_KINDS``.
+``reverted``, ``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``,
+``MAX_FIX_ROUNDS``, ``FACT_KINDS``, ``JOB_FAILED``.
 """
 from __future__ import annotations
 
@@ -302,8 +321,10 @@ def waits_for_origin(repo: "str | Path", branch: str, led: Optional[dict] = None
         led = ship_ledger.load(real) if led is None else led
         left = {lg["new"] for lg in led.get("landings") or ()
                 if lg.get("branch") == branch and lg.get("on_remote") and lg.get("state") == "pushed"}
+        # a sha whose jobs wait for a runner may never get one (release-rerun's reruns
+        # are bounded): a newer tip decides it, so it does not stand for its landings
         waiting = [s for s, p in rec["pending"].items()
-                   if isinstance(p, dict) and p.get("branch") == branch]
+                   if isinstance(p, dict) and p.get("branch") == branch and not p.get("no_runner")]
         waiting += [s for s, c in (led.get("ci") or {}).items()
                     if isinstance(c, dict) and c.get("state") == "wait" and s not in rec["pending"]]
         for sha in waiting:
@@ -346,7 +367,7 @@ def _watch(repo: Path, branch: str) -> dict:
         for sha, _p in todo:
             read += 1
             try:
-                res = ci_reader.read(repo, sha, settings)
+                res, gaps = _read(repo, sha, settings)
             except Exception as e:  # noqa: BLE001 — the sha stays pending; next pass asks again
                 logger.warning("ship_ci: reading CI of %s in %s failed (%s)", sha[:12], repo.name,
                                type(e).__name__)
@@ -355,7 +376,7 @@ def _watch(repo: Path, branch: str) -> dict:
             if res.state not in _LEDGER_STATE:
                 _note_wait(repo, branch, sha, [], [f"the CI reader answered {str(res.state)[:20]!r}"])
             elif res.state == "wait":
-                _note_wait(repo, branch, sha, _runs(res, settings), list(res.problems))
+                _note_wait(repo, branch, sha, _runs(res, settings), list(res.problems), gaps)
             else:
                 _conclude(repo, branch, sha, res, settings)
     # the open reds no pending read covers: CI on their sha may have turned green outside
@@ -398,6 +419,270 @@ def _reader_settings(repo: Path, branch: str):
     return settings if settings.ci == GITHUB_ACTIONS else None
 
 
+# ── a job no runner picked up (not a code red) ──────────────────────────────
+
+#: a job's conclusions that fail its run. One that never started (no step ran: GitHub found
+#: no runner and cancelled it) is not a code result. The same rule as
+#: .github/scripts/rerun-unstarted-jobs.sh, which reruns such a run's jobs (release-rerun.yml,
+#: a bounded number of times): SHIP waits for a runner on exactly the jobs that rerun
+#: would rerun, never on one it leaves for a person (tests/test_ship_ci.py holds the two to
+#: the same conclusions). Once its reruns are spent, only a newer tip decides the sha; SHIP
+#: reruns nothing itself
+JOB_FAILED = ("failure", "cancelled", "timed_out")
+#: a job's conclusions that fail nothing
+_JOB_FINE = ("success", "skipped", "neutral")
+#: other runs on the sha whose jobs are read for one a job passed in, and jobs a pending
+#: sha names as waiting for a runner
+MAX_DONOR_RUNS = 10
+MAX_GAPS = 10
+#: a job name as ``status`` may show it (CI text: any other shape is not shown)
+_SAFE_JOB = re.compile(r"[A-Za-z0-9 ._()/,:+\[\]-]{1,120}")
+
+
+def _ran(job: "ci_reader.CiJob") -> bool:
+    return (job.status or "").lower() == "completed" and job.steps > 0
+
+
+def _job_states(jobs: list) -> "dict[str, str]":
+    """Each job name of one run (every attempt in *jobs*) -> its state:
+
+    - ``failed``: the newest attempt that ran it (a step ran) did not pass; a rerun that
+      never got a runner does not hide it. Also a conclusion SHIP does not take for a
+      runner gap (never guessed one);
+    - ``passed``: its newest attempt is fine (success, skipped, neutral);
+    - ``covered``: its newest attempt never started (``JOB_FAILED``, no step), and an
+      earlier attempt ran it and passed;
+    - ``unstarted``: no attempt ever ran it, and its newest failed with no step run."""
+    by_name: "dict[str, list]" = {}
+    for j in jobs:
+        by_name.setdefault(j.name, []).append(j)
+    out = {}
+    for name, rows in by_name.items():
+        ran = [j for j in rows if _ran(j)]
+        top_ran = max((j.attempt for j in ran), default=None)
+        ran_ok = all((j.conclusion or "").lower() in _JOB_FINE for j in ran if j.attempt == top_ran)
+        top = max(j.attempt for j in rows)
+        last = [j for j in rows if j.attempt == top]
+        if ran and not ran_ok:
+            out[name] = "failed"
+        elif all((j.conclusion or "").lower() in _JOB_FINE for j in last):
+            out[name] = "passed"
+        elif all((j.status or "").lower() == "completed" and j.steps == 0
+                 and (j.conclusion or "").lower() in JOB_FAILED for j in last):
+            out[name] = "covered" if ran else "unstarted"
+        else:
+            out[name] = "failed"
+    return out
+
+
+#: a workflow file as a run names it and ``_caller`` reads it at the commit
+_WORKFLOW_FILE = re.compile(r"\.github/workflows/[A-Za-z0-9._-]{1,100}\.ya?ml")
+
+
+def _caller(repo: Path, sha: str, caller: str, callee: str) -> Optional[str]:
+    """The name GitHub prefixes the called jobs with (``<name> / <job>``) when workflow file
+    *caller*, as committed at *sha*, has exactly one job that calls workflow file *callee*
+    of the same repository (``uses: ./<callee>``): that job's ``name``, else its id. None
+    when no job or more than one calls it (two calls' jobs could not be told apart),
+    another job of the file is shown, or may be shown (a computed name), under the same
+    name or one starting ``<name> / ``,
+    the call runs a matrix or has a computed name (its prefix carries values), or the file
+    cannot be read. The file is the repository's own content at the commit CI ran on."""
+    if not (_WORKFLOW_FILE.fullmatch(caller) and _WORKFLOW_FILE.fullmatch(callee)) \
+            or ".." in caller or ".." in callee:
+        return None
+    try:
+        rc, text = ship_ledger._git(repo, "show", f"{sha}:{caller}", ok=(0, 128))
+    except ship_ledger.LedgerError:
+        return None
+    if rc != 0:
+        return None
+    import yaml
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    if not isinstance(jobs, dict):
+        return None
+    hits = [(jid, j) for jid, j in jobs.items() if isinstance(j, dict)
+            and isinstance(j.get("uses"), str) and j["uses"].strip() == f"./{callee}"]
+    if len(hits) != 1:
+        return None
+    jid, job = hits[0]
+    name = job.get("name", jid)
+    if not isinstance(jid, str) or not isinstance(name, str) or not name.strip() \
+            or "${{" in name or job.get("strategy") is not None:
+        return None
+    # another job shown under the same name (or one named "<name> / ...") would make
+    # "<name> / <job>" mean two jobs; a computed name is known only up to its first
+    # expression, so it clashes when that literal start could still grow into either
+    for oid, other in jobs.items():
+        shown = other.get("name", oid) if isinstance(other, dict) else oid
+        if oid == jid:
+            continue
+        if not isinstance(shown, str):
+            return None
+        start = shown.split("${{", 1)[0] if "${{" in shown else None
+        if shown == name or shown.startswith(f"{name} / ") or (start is not None and (
+                f"{name} / ".startswith(start) or start.startswith(f"{name} / "))):
+            return None
+    return name
+
+
+def _stands_in(job: str, flow: "ci_reader.CiWorkflow", donor: str,
+               dflow: "ci_reader.CiWorkflow", caller) -> bool:
+    """Whether the job *donor* of a run of *dflow* is the job *job* of a run of *flow*: the
+    same name in a run of the same workflow file, or exactly ``<caller> / <name>`` where
+    ``<caller>`` is the one job of one workflow file that calls the other file
+    (*caller*\ (caller file, called file) gives its name, ``_caller``). A job that only
+    shares a name, or a suffix (another call's ``lint / test``, a job named ``smoke /
+    test``), is never one."""
+    if dflow.path == flow.path:
+        return donor == job
+    name = caller(dflow.path, flow.path)
+    if name is not None and donor == f"{name} / {job}":
+        return True
+    name = caller(flow.path, dflow.path)
+    return name is not None and job == f"{name} / {donor}"
+
+
+def _passed_names(jobs: list) -> "set[str]":
+    """The job names of a run that ran and passed (its newest attempt that ran them): a
+    skipped job proves nothing."""
+    return {n for n, st in _job_states(jobs).items() if st in ("passed", "covered")
+            and any(j.name == n and _ran(j) for j in jobs)}
+
+
+def _read(repo: Path, sha: str, settings) -> "tuple[ci_reader.CiResult, list]":
+    """``ci_reader.read`` of *sha*, with each failed required run whose only failures are
+    jobs no runner picked up taken for what it is: not a code red. Such a run counts as
+    passed when every one of those jobs ran and passed in an earlier attempt of this run,
+    or in another completed run on the same sha that is the same job (``_stands_in``: a
+    run of the same workflow file, or exactly ``<caller> / <name>`` of the one job that
+    calls this workflow file, or that this one's calls, as a reusable workflow); else it is
+    still running, waiting for a runner.
+    Returns (the result, the jobs still waiting for a runner as ``{job, run, workflow}``,
+    empty unless the state is ``wait``). Concluded again over those runs, the result is
+    passed or waiting; when it is still red or infra (another required run ran and
+    failed), the reader's own result is returned unchanged, so the red's failed runs (and
+    what ``rerun`` reruns) stay as they are. A run with any job that ran and failed, or
+    whose jobs cannot be listed, is left as the reader said. GitHub Actions only: the
+    command reader has no jobs."""
+    res = ci_reader.read(repo, sha, settings)
+    if res.state not in ("red", "infra") or getattr(settings, "ci", None) != GITHUB_ACTIONS:
+        return res, []
+    required = set(res.required)
+    cache: "dict[tuple, Any]" = {}
+
+    def ask(kind: str, run_id: Any):
+        """``run_jobs`` / ``run_workflow`` of *run_id*, once per read; None when unknown."""
+        if not isinstance(run_id, int) or isinstance(run_id, bool):
+            return None
+        if (kind, run_id) not in cache:
+            try:
+                cache[(kind, run_id)] = (ci_reader.run_jobs if kind == "jobs"
+                                         else ci_reader.run_workflow)(repo, run_id)
+            except (ci_reader.CiReadError, ValueError) as e:
+                logger.info("ship_ci: the %s of run %s in %s are unknown (%s)", kind, run_id,
+                            repo.name, str(e)[:160] if isinstance(e, ci_reader.CiReadError)
+                            else type(e).__name__)
+                cache[(kind, run_id)] = None
+        return cache[(kind, run_id)]
+
+    names: "dict[tuple, Optional[str]]" = {}
+
+    def caller(caller_file: str, callee_file: str) -> Optional[str]:
+        if (caller_file, callee_file) not in names:
+            names[(caller_file, callee_file)] = _caller(repo, sha, caller_file, callee_file)
+        return names[(caller_file, callee_file)]
+
+    others = [r for r in res.runs if (r.status or "").lower() == "completed"]
+    runs, gaps, changed = [], [], False
+    for run in res.runs:
+        if run.workflow not in required or not _failed(run):
+            runs.append(run)
+            continue
+        listed = ask("jobs", run.id)
+        states = _job_states(listed) if listed else {}
+        unstarted = [n for n, st in states.items() if st == "unstarted"]
+        if not any(st in ("unstarted", "covered") for st in states.values()) \
+                or any(st == "failed" for st in states.values()):
+            runs.append(run)              # it ran and failed (or nothing shows why): red
+            continue
+        waiting = list(unstarted)
+        flow = ask("flow", run.id) if waiting else None
+        # every other completed run on the sha, whatever its order: one that is the same
+        # job may stand in for one that never started
+        for other in others[:MAX_DONOR_RUNS + 1] if flow is not None else ():
+            if not waiting:
+                break
+            if other.id == run.id:
+                continue
+            dflow = ask("flow", other.id)
+            passed = _passed_names(ask("jobs", other.id) or []) if dflow is not None else set()
+            waiting = [n for n in waiting
+                       if not any(_stands_in(n, flow, d, dflow, caller) for d in passed)]
+        changed = True
+        if waiting:
+            gaps += [{"job": n if _SAFE_JOB.fullmatch(n) else None, "run": run.id,
+                      "workflow": run.workflow} for n in waiting]
+            runs.append(dataclasses.replace(run, status="in_progress", conclusion=""))
+        else:
+            runs.append(dataclasses.replace(run, status="completed", conclusion="success"))
+    if not changed:
+        return res, []
+    state = ci_reader.conclude(runs, list(res.required))
+    if state in ("red", "infra"):
+        return res, []                    # another run ran and failed: the reader's red
+    problems = [f"job {g['job'] or '(unnamed)'} of run {g['run']} ({g['workflow']}) got no runner: "
+                "it waits for one (release-rerun reruns it while its reruns last, or a newer "
+                "tip decides)" for g in gaps[:5]] if state == "wait" else []
+    return dataclasses.replace(res, state=state, runs=runs, problems=problems), \
+        (gaps[:MAX_GAPS] if state == "wait" else [])
+
+
+def _unred(repo: Path, branch: str, sha: str, res: "ci_reader.CiResult", settings,
+           gaps: list) -> None:
+    """The open red on *sha* was red only because jobs never got a runner (``_read``): the
+    reds it had closed as newer open again, its landings no other open red holds go back to
+    ``pushed``, the ledger's CI on *sha* waits (ship_engine's floor 5 no longer holds the
+    line on it), then the red closes (``closed.by`` ``no_runner``) and *sha* waits again
+    (pending, ``no_runner``), so nobody is woken about it. The ledger is written before the
+    red closes: a stop in between leaves the red open, and its next re-read does the rest
+    (a landing already ``pushed`` is left alone)."""
+    rec = load_record(repo)
+    x = rec["reds"].get(sha)
+    if x is None or x.get("closed"):
+        return
+    reopen = [s for s, y in rec["reds"].items() if s != sha and y.get("branch") == branch
+              and (y.get("closed") or {}).get("by") == "newer"
+              and (y.get("closed") or {}).get("sha") == sha]
+    held = {lg.get("id") for s, y in rec["reds"].items()
+            if s != sha and y.get("branch") == branch and (not y.get("closed") or s in reopen)
+            for lg in y.get("landings") or ()}
+    back = [lg.get("id") for lg in x.get("landings") or () if lg.get("id") not in held]
+    runs = _runs(res, settings)
+    led = {lg.get("id"): lg for lg in ship_ledger.load(repo).get("landings") or ()}
+    for lid in back:
+        if (led.get(lid) or {}).get("state") in ("red", "infra"):
+            ship_ledger.set_state(repo, lid, "pushed", f"CI on {sha[:12]}: a job got no runner, "
+                                  "not a code red")
+    ship_ledger.record_ci(repo, sha, runs, "wait", branch=branch)
+    now = _now()
+    with _update(repo) as r:
+        y = r["reds"].get(sha)
+        if y is None or y.get("closed"):
+            return
+        y["closed"] = {"by": "no_runner", "sha": sha, "at": now}
+        for s in reopen:
+            if s in r["reds"]:
+                r["reds"][s]["closed"] = None
+        r["pending"][sha] = {"branch": branch, "since": now, "problems": [], "reads": 1,
+                             "read_at": now}
+    _note_wait(repo, branch, sha, runs, list(res.problems), gaps)
+
+
 def _reread(repo: Path, branch: str, sha: str, settings) -> None:
     """Read CI on the open red *sha* again (module doc, "How a red closes"). A green is
     concluded (the red closes, its landings ship). A red or infra whose required runs have
@@ -411,13 +696,18 @@ def _reread(repo: Path, branch: str, sha: str, settings) -> None:
     if not red or red.get("closed"):
         return
     try:
-        res = ci_reader.read(repo, sha, settings)
+        res, gaps = _read(repo, sha, settings)
     except Exception as e:  # noqa: BLE001 — the red stays as it is; read again later
         logger.warning("ship_ci: reading CI of the red %s in %s again failed (%s)", sha[:12],
                        repo.name, type(e).__name__)
-        res = None
+        res, gaps = None, []
     if res is not None and res.state == "success":
         _conclude(repo, branch, sha, res, settings)
+        return
+    if res is not None and res.state == "wait" and gaps:
+        # it was red only because a job never got a runner (a red recorded before the watch
+        # told the two apart): not a code red, so it wakes nobody; the sha waits again
+        _unred(repo, branch, sha, res, settings, gaps)
         return
     required = set(res.required) if res is not None else set()
     if res is not None and res.state in ("red", "infra") and not (
@@ -456,13 +746,19 @@ def _runs(res: "ci_reader.CiResult", settings) -> list:
     return out
 
 
-def _note_wait(repo: Path, branch: str, sha: str, runs: list, problems: list) -> None:
+def _note_wait(repo: Path, branch: str, sha: str, runs: list, problems: list,
+               gaps: Optional[list] = None) -> None:
     """A pending sha that is still waiting: its first-seen time stays, its problems are
-    the last read's; the ledger shows it as waiting from the first read on."""
+    the last read's (and ``no_runner``, the jobs that wait for a runner, ``_read``); the
+    ledger shows it as waiting from the first read on."""
     first = False
     with _update(repo) as r:
         p = r["pending"].setdefault(sha, {"branch": branch, "since": _now(), "problems": [], "reads": 0})
         p["problems"] = [str(x)[:200] for x in problems][:5]
+        if gaps:
+            p["no_runner"] = list(gaps)[:MAX_GAPS]
+        else:
+            p.pop("no_runner", None)
         p["reads"] = int(p.get("reads") or 0) + 1
         p["read_at"] = _now()
         first = p["reads"] == 1
@@ -975,7 +1271,7 @@ def _green_now(repo: Path, branch: str, sha: str) -> Optional[dict]:
     if settings is None:
         return None
     try:
-        res = ci_reader.read(repo, sha, settings)
+        res, _gaps = _read(repo, sha, settings)
     except Exception as e:  # noqa: BLE001 — not known to be green: the rerun's error stands
         logger.warning("ship_ci: reading CI of the red %s in %s failed (%s)", sha[:12], repo.name,
                        type(e).__name__)
@@ -1068,7 +1364,8 @@ def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) 
     except the ones that left the branch with their change not on origin, counted as
     ``left_branch`` only, plus ``shipped``), its open reds with their range, owners,
     steward, saved logs and what the caller and each owner may still do, and the pushed
-    shas waiting on CI."""
+    shas waiting on CI (``waiting``: ``runner`` when jobs wait for a runner, named in
+    ``no_runner``, else ``ci``)."""
     from core.app_session_id import session_key as _sk
     live = live_sessions() or {}
     now = _now()
@@ -1124,7 +1421,9 @@ def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) 
                          "reruns": red.get("reruns") or [], "fixes": red.get("fixes") or [],
                          "reverts": red.get("reverts") or [], "at": red.get("at")})
         pending = [{"sha": s, "since": p.get("since"), "age_s": max(0, now - int(p.get("since") or now)),
-                    "problems": p.get("problems") or []}
+                    "problems": p.get("problems") or [],
+                    "waiting": "runner" if p.get("no_runner") else "ci",
+                    "no_runner": p.get("no_runner") or []}
                    for s, p in rec["pending"].items() if p.get("branch") == branch]
         repos.append({"repo": str(path), "branch": branch, "key": rec["key"],
                       "remote": ship_ledger._remote_tip(path, branch), "counts": counts,

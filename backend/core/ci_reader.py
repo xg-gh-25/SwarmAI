@@ -44,10 +44,19 @@ log); a gh error carries gh's own first stderr line. A sha that is not 40 or 64 
 a caller error (ValueError), so it can never match by prefix or reach gh or a command as a
 flag.
 
+``run_workflow`` says which workflow file one run ran (``gh api .../runs/<id>``: ``path``),
+so core/ship_ci can read that file at the commit and know a job of one run is the same job
+as one of another.
+``run_jobs`` lists one run's jobs, of every attempt (``gh api .../runs/<id>/jobs
+?filter=all``): name, attempt, status, conclusion and how many steps ran. It only asks, and
+raises CiReadError when the answer is not the whole list in the expected shape (core/ship_ci
+tells a job no runner picked up from one that ran and failed with it, so a partial list
+must never pass for a whole one).
+
 Synchronous; async callers wrap it in ``asyncio.to_thread``.
 
-Public: ``read``, ``conclude``, ``failed_log``, ``CiRun``, ``CiResult``, ``CiReadError``,
-``STATES``.
+Public: ``read``, ``conclude``, ``run_jobs``, ``run_workflow``, ``failed_log``, ``CiRun``,
+``CiJob``, ``CiWorkflow``, ``CiResult``, ``CiReadError``, ``STATES``.
 """
 from __future__ import annotations
 
@@ -95,7 +104,8 @@ _COMMAND_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "TM
 
 
 class CiReadError(RuntimeError):
-    """``failed_log`` could not save the log (gh failed, timed out, or no GitHub origin)."""
+    """``failed_log`` could not save the log, or ``run_jobs`` could not list the jobs (gh
+    failed, timed out, answered something else, or no GitHub origin)."""
 
 
 @dataclass(frozen=True)
@@ -110,6 +120,25 @@ class CiRun:
     def as_dict(self) -> dict:
         return {"id": self.id, "workflow": self.workflow, "conclusion": self.conclusion,
                 "status": self.status, "url": self.url}
+
+
+@dataclass(frozen=True)
+class CiJob:
+    """One job of one attempt of a run, as GitHub lists it. ``steps``: how many steps the
+    job has (0: it never started, no runner picked it up). ``name`` is CI text (the
+    workflow file's job name): compared, never shown unchecked."""
+    name: str
+    attempt: int
+    status: str
+    conclusion: str          # "" while the job is not completed
+    steps: int
+
+
+@dataclass(frozen=True)
+class CiWorkflow:
+    """The workflow file one run ran (``path``, from the repository root, as GitHub names
+    it: a dynamic run's is not a file)."""
+    path: str
 
 
 @dataclass(frozen=True)
@@ -377,6 +406,88 @@ def _read_command(repo, sha: str, command: str) -> CiResult:
     status, conclusion = _COMMAND_STATE[m.group(1)]
     runs = [CiRun(None, command, conclusion, status, m.group(2) or "")]
     return CiResult(conclude(runs, required), runs, required, [])
+
+
+# ── a run's jobs ───────────────────────────────────────────────────────────────────
+
+#: the most jobs one run's listing may hold: one page of GitHub's jobs API
+MAX_JOBS = 100
+
+
+def _api(repo: Union[str, Path], route: str) -> "tuple[bytes, str]":
+    """``gh api`` of *route* (after ``repos/<owner>/<name>/``) on *repo*'s origin: (its
+    stdout, ``<owner>/<name>``). Raises CiReadError when gh cannot answer."""
+    slug, problem = _gh_repo(repo)
+    if slug is None:
+        raise CiReadError(problem)
+    parts = slug.split("/")
+    host, owner_name = (parts[0], "/".join(parts[1:])) if len(parts) == 3 else ("github.com", slug)
+    if not _gh_knows(host):
+        raise CiReadError(f"the origin's host {host} is not a GitHub host gh is logged in to")
+    args = ["api", *(["--hostname", host] if host != "github.com" else []),
+            f"repos/{owner_name}/{route}"]
+    try:
+        p = _gh(args, timeout=GH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise CiReadError(f"gh api timed out after {GH_TIMEOUT_S}s") from None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CiReadError(f"gh could not run ({type(exc).__name__})") from None
+    if p.returncode != 0:
+        raise CiReadError(f"gh api exited {p.returncode}: {_first_line(p.stderr)}")
+    return p.stdout or b"", owner_name
+
+
+def run_workflow(repo: Union[str, Path], run_id) -> CiWorkflow:
+    """Which workflow file run *run_id* ran (``CiWorkflow``). Raises CiReadError when gh
+    cannot answer or the answer is not the expected JSON; ValueError for a run id that is
+    not a positive integer."""
+    raw, _owner_name = _api(repo, f"actions/runs/{_run_id(run_id)}")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        data = None
+    path = data.get("path") if isinstance(data, dict) else None
+    if not isinstance(path, str) or not path:
+        raise CiReadError("gh api did not answer with the expected run JSON")
+    return CiWorkflow(path.split("@", 1)[0])
+
+
+def run_jobs(repo: Union[str, Path], run_id) -> list:
+    """Every job of every attempt of run *run_id* in *repo*'s origin (``CiJob``). Raises
+    CiReadError when gh cannot answer, the answer is not the expected JSON, or it is not
+    the whole list (more jobs than one page holds); ValueError for a run id that is not a
+    positive integer."""
+    raw, _owner_name = _api(repo, f"actions/runs/{_run_id(run_id)}/jobs?filter=all&per_page={MAX_JOBS}")
+    jobs = _parse_jobs(raw)
+    if jobs is None:
+        raise CiReadError("gh api did not answer with the expected jobs JSON")
+    return jobs
+
+
+def _parse_jobs(raw: bytes) -> Optional[list]:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    items, total = data.get("jobs"), data.get("total_count")
+    if not isinstance(items, list) or not isinstance(total, int) or isinstance(total, bool) \
+            or total != len(items):
+        return None                  # not the whole list: never decide on part of it
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        name, status, steps = item.get("name"), item.get("status"), item.get("steps")
+        attempt = item.get("run_attempt", 1)
+        conclusion = item.get("conclusion") or ""
+        if (not isinstance(name, str) or not isinstance(status, str)
+                or not isinstance(conclusion, str) or not isinstance(steps, list)
+                or not isinstance(attempt, int) or isinstance(attempt, bool)):
+            return None
+        out.append(CiJob(name, attempt, status, conclusion, len(steps)))
+    return out
 
 
 # ── the failed jobs' log ────────────────────────────────────────────────────────────

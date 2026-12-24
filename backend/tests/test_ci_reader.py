@@ -500,3 +500,77 @@ def test_ship_settings_unreadable_rev_falls_back_with_a_problem(tmp_path):
 def test_a_ship_table_does_not_change_the_landing_settings(tmp_path):
     repo = _repo(tmp_path, '[landing]\nauthor = "swarm"\n[ship]\nci_workflows = ["CI"]\n')
     assert rpc.load_at(str(repo), "HEAD").author == "swarm"
+
+
+# ── a run's jobs (core/ship_ci tells a job no runner picked up from a failure) ──────
+
+def _jobs_answer(*jobs, total=None):
+    return {"total_count": len(jobs) if total is None else total, "jobs": list(jobs)}
+
+
+def _gh_job(name, conclusion="success", steps=3, attempt=1, status="completed"):
+    return {"name": name, "conclusion": conclusion, "status": status, "run_attempt": attempt,
+            "steps": [{"number": i} for i in range(steps)], "runner_name": "r" if steps else None}
+
+
+def test_run_jobs_lists_every_attempt_with_its_steps(monkeypatch, repo):
+    fake = FakeGh(_jobs_answer(_gh_job("backend-macos", "cancelled", steps=0),
+                               _gh_job("backend-macos", "success", steps=8, attempt=2)))
+    monkeypatch.setattr(ci_reader, "_gh", fake)
+    jobs = ci_reader.run_jobs(repo, 51349071535)
+    assert jobs == [ci_reader.CiJob("backend-macos", 1, "completed", "cancelled", 0),
+                    ci_reader.CiJob("backend-macos", 2, "completed", "success", 8)]
+    (call,) = fake.calls
+    assert call["args"] == ["api", "repos/acme/widgets/actions/runs/51349071535/jobs"
+                                   "?filter=all&per_page=100"]
+
+
+def test_run_jobs_asks_an_enterprise_host_by_name(monkeypatch, tmp_path):
+    _gh_logged_in(monkeypatch, tmp_path, "github.com", "ghe.example.com")
+    repo = _repo(tmp_path, origin="https://ghe.example.com/team/svc.git")
+    fake = FakeGh(_jobs_answer(_gh_job("CI")))
+    monkeypatch.setattr(ci_reader, "_gh", fake)
+    ci_reader.run_jobs(repo, 5)
+    assert fake.calls[0]["args"][:3] == ["api", "--hostname", "ghe.example.com"]
+    assert fake.calls[0]["args"][3].startswith("repos/team/svc/actions/runs/5/jobs")
+
+
+@pytest.mark.parametrize("out", [
+    _jobs_answer(_gh_job("a"), _gh_job("b"), total=150),        # more than one page: partial
+    {"jobs": [_gh_job("a")]},                                    # no total
+    _jobs_answer({"name": "a", "status": "completed", "conclusion": "success"}),   # no steps
+    [_gh_job("a")],
+    "not json",
+])
+def test_run_jobs_never_answers_part_or_garbage(monkeypatch, repo, out):
+    monkeypatch.setattr(ci_reader, "_gh", FakeGh(out))
+    with pytest.raises(ci_reader.CiReadError):
+        ci_reader.run_jobs(repo, 7)
+
+
+def test_run_jobs_gh_failure_is_a_ci_read_error(monkeypatch, repo):
+    monkeypatch.setattr(ci_reader, "_gh", FakeGh([], returncode=1, stderr=b"HTTP 404"))
+    with pytest.raises(ci_reader.CiReadError, match="HTTP 404"):
+        ci_reader.run_jobs(repo, 7)
+    monkeypatch.setattr(ci_reader, "_gh", FakeGh(raise_=subprocess.TimeoutExpired("gh", 1)))
+    with pytest.raises(ci_reader.CiReadError, match="timed out"):
+        ci_reader.run_jobs(repo, 7)
+
+
+
+def test_run_workflow_names_the_file_the_run_ran(monkeypatch, repo):
+    fake = FakeGh({"path": ".github/workflows/release.yml", "referenced_workflows": [
+        {"path": "acme/widgets/.github/workflows/ci.yml@" + SHA, "sha": SHA, "ref": "refs/heads/main"}]})
+    monkeypatch.setattr(ci_reader, "_gh", fake)
+    assert ci_reader.run_workflow(repo, 51465728661) == ci_reader.CiWorkflow(".github/workflows/release.yml")
+    assert fake.calls[0]["args"] == ["api", "repos/acme/widgets/actions/runs/51465728661"]
+    monkeypatch.setattr(ci_reader, "_gh", FakeGh({"path": ".github/workflows/ci.yml@refs/heads/main"}))
+    assert ci_reader.run_workflow(repo, 7).path == ".github/workflows/ci.yml"
+
+
+@pytest.mark.parametrize("out", [{"referenced_workflows": []}, {"path": ""}, {"path": 3},
+                                 [{"path": "x"}], "not json"])
+def test_run_workflow_refuses_another_shape(monkeypatch, repo, out):
+    monkeypatch.setattr(ci_reader, "_gh", FakeGh(out))
+    with pytest.raises(ci_reader.CiReadError):
+        ci_reader.run_workflow(repo, 7)

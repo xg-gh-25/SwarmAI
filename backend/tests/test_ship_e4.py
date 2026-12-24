@@ -957,7 +957,9 @@ def test_a_landing_off_the_branch_is_no_fact_no_item_and_not_waiting(repo):
     def seen():
         facts = {f["landing"] for f in ship_ci.open_facts() if f["kind"] == "scan"}
         items = {it.id for it in aa._collect_ship_holds()}
-        waiting = {r["new"] for r in ship_engine.status(repo)["unshipped"]}
+        # status still shows a landing that left the branch, as left_branch (its work may
+        # be lost), never as waiting (ship_ledger.unshipped)
+        waiting = {r["new"] for r in ship_engine.status(repo)["unshipped"] if not r["left_branch"]}
         return facts, items, waiting
 
     facts, items, waiting = seen()                    # on the branch: each is reported
@@ -967,4 +969,6 @@ def test_a_landing_off_the_branch_is_no_fact_no_item_and_not_waiting(repo):
 
     _g(repo, "reset", "-q", "--keep", base)           # both commits leave the branch
     assert seen() == (set(), set(), set())
+    assert {r["new"] for r in ship_engine.status(repo)["unshipped"] if r["left_branch"]} \
+        == {scanned, asked}
     assert {lg["new"] for lg in ship_ledger.load(repo)["landings"]} >= {scanned, asked}

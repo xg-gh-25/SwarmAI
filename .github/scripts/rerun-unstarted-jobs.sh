@@ -18,6 +18,9 @@
 # missing for one 15-minute wait is often still missing right after it, and a rerun queued at
 # once only spends the next attempt on the same gap. The check that the run is not superseded
 # comes after the wait, so a commit pushed meanwhile still wins.
+#
+# SwarmAI's ship loop (backend/core/ship_ci.py, JOB_FAILED) tells such a job from a code red
+# by this same rule, so it waits for a runner only on jobs this script would rerun: change both.
 set -euo pipefail
 
 run="$1"
