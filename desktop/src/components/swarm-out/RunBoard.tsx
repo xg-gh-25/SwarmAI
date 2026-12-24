@@ -29,13 +29,16 @@
  *  - Nothing running (and no loose question): the Swarm Out panel shows the idle hero
  *    (./IdleHero) in place of the Running section; the folded "never sent" line stays
  *    under it. A chat tab's Canvas keeps its verdict and its empty line.
- * A running card has four rows, one fact each: its breathing dot, title (up to two lines)
- * and "since HH:MM · 1 h 41 min" (StartAndTime); its Brain · mode · where it runs
- * (RunMeta, alias-aware); the five-station track, thin, labels only, the current station
- * in the run's colour; and one sentence of what happens now (./runNow: on the Hive and its
- * stage with the live tool line, or what the agent does with what came back and for how
- * long), which replaces the "agent holds it" pill, the line under the station, the wait in
- * the time and the end line. A card that waits on the person ends with its question or its
+ * A running card says what the task is at a glance, one fact per row: its breathing dot
+ * and its whole title (no clamp, no tracker id, no package chip outside a group of two
+ * packages or more); the run's ``brief`` under it, muted, up to two lines (none when it
+ * has none); one meta line, **Brain** · where it runs (the shown name, alias-aware, the
+ * carrier word only when the name does not say it) · how long so far, its start on hover
+ * (CardMeta; the mode and the profile are on the big card); the five-station track, thin,
+ * labels only, the current station in the run's colour; and one sentence of what happens
+ * now (./runNow: on the Hive and its stage with the live tool line, or what the agent does
+ * with what came back and for how long). No end line, and no pill for the agent. The stop
+ * and open-session buttons show on hover. A card that waits on the person ends with its question or its
  * decide strip instead. Every title is shown without a tracker id (./title); the full
  * title is its hover title. A click opens the run's big card (RunOverlay), where every
  * command is.
@@ -160,23 +163,52 @@ export function RunMeta({ r, fleet }: { r: SwarmOutRun; fleet: SwarmOutFleet | n
   );
 }
 
+/** A running card's one meta line: **Brain** · where it runs · how long it has gone.
+ *  Where: the shown name only (alias-aware, the raw name on hover), with the carrier word
+ *  muted after it unless the name already says it ("Elastic Workers", an alias "EC2");
+ *  how long: "1 h 41 min so far" since it was sent, its start time on hover (none when the
+ *  send time is unreadable). The mode, the profile, the start and the whole brief are on
+ *  the big card. */
+function CardMeta({ r, fleet, now }: { r: SwarmOutRun; fleet: SwarmOutFleet | null; now: number }) {
+  const { t } = useTranslation();
+  const f = agentFacts(r);
+  const w = runWhere(r, fleet);
+  const carrier = t(carrierLabelKey(w.carrier));
+  // the name says it as a word of its own ("EC2", "CloudDesk SSH"), not inside one ("sec2-box")
+  const says = w.carrier === 'agentcore'
+    || new RegExp(`(^|[^\\p{L}\\p{N}])${carrier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu').test(w.name);
+  const t0 = Date.parse(r.sent_at);
+  const dur = Number.isNaN(t0) ? null : elapsedText(Math.max(0, Math.floor((now - t0) / 60000)));
+  // a dot to the eye, a comma to a screen reader
+  const sep = <span className={dim}><span aria-hidden>·</span><span className="sr-only">, </span></span>;
+  return (
+    <div className={`flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-small ${muted} min-w-0`} data-testid="so-card-meta">
+      <b className={`font-semibold min-w-0 truncate ${f.none ? muted : 'text-[var(--color-text)]'}`} title={f.title} data-testid="so-brain">{f.brain}</b>
+      {sep}
+      <span className="min-w-0 truncate" data-testid="so-where" data-carrier={w.carrier}>
+        <span className="text-[var(--color-text-secondary)]" title={w.raw} data-testid="so-where-name">{w.name}</span>
+        {!says && <span className={dim} data-testid="so-where-carrier"> {carrier}</span>}
+      </span>
+      {dur != null && (
+        <>
+          {sep}
+          <span className="whitespace-nowrap tabular-nums" data-testid="so-when"
+            title={t('swarmOut.board.time.since', { at: clock(r.sent_at, now) || '—', dur })}>
+            {t('swarmOut.board.time.elapsed', { dur })}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** "11/23 14:02 · Worked 18 min · waiting on agent 2 h": when it started and its minutes,
- *  each named for what it measures (where.runTime). ``since`` (a running card): "since
- *  14:02 · 1 h 41 min", its start and how long it has gone since; what it waits on is the
- *  card's sentence (./runNow). */
-export function StartAndTime({ r, now, asks = [], stacked = false, since = false }: {
-  r: SwarmOutRun; now: number; asks?: SwarmOutAsk[]; stacked?: boolean; since?: boolean;
+ *  each named for what it measures (where.runTime). A running card says its time in its
+ *  meta line instead (CardMeta). */
+export function StartAndTime({ r, now, asks = [], stacked = false }: {
+  r: SwarmOutRun; now: number; asks?: SwarmOutAsk[]; stacked?: boolean;
 }) {
   const { t } = useTranslation();
-  if (since) {
-    const t0 = Date.parse(r.sent_at);
-    const min = Number.isNaN(t0) ? null : Math.max(0, Math.floor((now - t0) / 60000));
-    return (
-      <span className={`text-small whitespace-nowrap tabular-nums ${muted}`} data-testid="so-when">
-        {t('swarmOut.board.time.since', { at: clock(r.sent_at, now) || '—', dur: elapsedText(min) })}
-      </span>
-    );
-  }
   const rt = runTime(r, now, asks);
   const strong = 'font-semibold text-[var(--color-text-secondary)]';
   const sep = <span className={dim}> · </span>;
@@ -311,6 +343,7 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
   const own = you ? asksOf(r, asks) : [];
   const dot = you ? TONE_VAR.attention : kind === 'judge' ? 'var(--line-judge)' : kind === 'stop' ? TONE_VAR.error : TONE_VAR.busy;
   const title = shownTitle(r.title, head?.wp);
+  const brief = typeof r.brief === 'string' ? r.brief.trim() : '';
   return (
     // a click anywhere opens the big card; the title is the keyboard's way in (the card
     // holds buttons of its own, so it is not itself a button)
@@ -318,13 +351,11 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
       className={`so-card so-card--click relative overflow-hidden rounded-xl border bg-[var(--color-card)] px-4 py-3.5 cursor-pointer min-w-0 ${you ? 'so-card--you' : ''} ${fresh ? 'so-enter' : ''}`}
       style={{ borderColor: you ? 'color-mix(in srgb, var(--color-status-warning) 55%, var(--color-border))' : 'var(--color-border)' }}
       data-testid="so-run-card" data-id={r.dispatch_id} data-kind={kind}>
-      {/* wraps: in a narrow dashboard the start time goes under the title instead of
-          squeezing it to nothing */}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-        <span aria-hidden className="so-live w-2 h-2 rounded-full flex-none" style={{ background: dot }} />
-        {/* up to two lines: one line beside the start time cut most titles to a few
-            characters in a narrow dashboard */}
-        <button type="button" className="flex-1 basis-[12rem] min-w-0 line-clamp-2 break-words text-left text-heading font-semibold hover:underline" title={r.title}
+      <div className="flex items-start gap-x-2.5 min-w-0">
+        {/* the dot sits on the first line of the title (20 px line, 8 px dot) */}
+        <span aria-hidden className="so-live w-2 h-2 mt-1.5 rounded-full flex-none" style={{ background: dot }} />
+        {/* the whole title, over as many lines as it needs: what the task is, at a glance */}
+        <button type="button" className="flex-1 min-w-0 break-words text-left text-heading font-semibold hover:underline" title={r.title}
           aria-haspopup="dialog" data-testid="so-run-title" onClick={(e) => { e.stopPropagation(); onOpen(); }}>
           {head?.chip ? <><WpChip wp={head.wp} /> {title}<AfterAndMark after={head.after} early={head.early} closedLater={head.closedLater} /></> : title}</button>
         {you && <span className="so-pop text-small font-semibold px-2 py-0.5 rounded-full text-white whitespace-nowrap"
@@ -332,10 +363,13 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
         {!you && kind !== 'judge' && follows && r.needs_person === false && <span className="text-small font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
           data-testid="so-follow-pill"
           style={{ color: AGENT_COLOR, background: `color-mix(in srgb, ${AGENT_COLOR} 13%, transparent)` }}>{t('sessionRuns.follows')}</span>}
-        <span className="ml-auto min-w-0 max-w-full"><StartAndTime r={r} now={now} since /></span>
       </div>
-      <div className="mt-1.5 flex items-center gap-2 min-w-0">
-        <div className="flex-1 min-w-0"><RunMeta r={r} fleet={fleet} /></div>
+      {/* what the task is, in the dispatching agent's one or two sentences */}
+      {brief && (
+        <p className={`m-0 mt-1 pl-[18px] text-body ${muted} line-clamp-2 break-words`} title={brief} data-testid="so-card-brief">{brief}</p>
+      )}
+      <div className="mt-1.5 pl-[18px] flex items-center gap-2 min-w-0">
+        <div className="flex-1 min-w-0"><CardMeta r={r} fleet={fleet} now={now} /></div>
         {/* in the flow of this row, never over the answer below; a run that waits on the
             person is answered, not stopped, from here */}
         <div className="so-hover flex items-center gap-1.5 flex-none" data-testid="so-card-actions">

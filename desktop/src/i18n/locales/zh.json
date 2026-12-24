@@ -1820,7 +1820,8 @@
         "rounds_other": "{{count}} 轮",
         "waitAgent": "等 agent {{dur}}",
         "waitYou": "等你 {{dur}}",
-        "since": "{{at}} 起 · 已 {{dur}}"
+        "since": "{{at}} 起 · 已 {{dur}}",
+        "elapsed": "已 {{dur}}"
       },
       "now": {
         "onHive": "在 Hive 上",
@@ -2036,6 +2037,7 @@
       "allSent": "所有包都已派出",
       "allSentDropped": "其余包都已派出 · {{wps}} 不会再派",
       "allDone": "{{count}} 个包全部完成",
+      "allEnded": "{{count}} 个包都已结束（{{dropped}} 个丢弃）",
       "early": "先于 {{wps}} 完成派出",
       "closedLater": "派出后 {{wps}} 被丢弃",
       "task": "任务",

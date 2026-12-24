@@ -2001,6 +2001,8 @@ body {
 .so-card--you::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--color-status-warning); }
 .so-card .so-hover { opacity: 0; transition: opacity .15s ease; }
 .so-card:hover .so-hover, .so-card:focus-within .so-hover { opacity: 1; }
+/* a touch screen cannot hover: the card's buttons are shown, never tappable unseen */
+@media (hover: none) { .so-card .so-hover { opacity: 1; } }
 .so-flow { position: relative; overflow: hidden; }
 .so-flow::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--so-c) 0 40%, transparent 40%); opacity: .7; }
 .so-enter { animation: so-enter .32s cubic-bezier(.2, .8, .2, 1) both; }

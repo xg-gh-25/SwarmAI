@@ -140,7 +140,7 @@ describe('the run view', () => {
       .toEqual(['今天', '昨天']);
   });
 
-  it('every card says Brain · Project Agent, EC2 or AgentCore with the place, and its start with its duration', async () => {
+  it('every card says its Brain, where it runs and how long it has gone, its start on hover', async () => {
     vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: [
       run('p', 'running', { project_agent: { brain: 'SwarmAI', mode: 'code-change', revision: 'r', profile: null, delivery: 'bundle', acceptance: 'x' },
         sent_at: new Date(2026, 9, 28, 11, 42).toISOString() }),
@@ -148,11 +148,14 @@ describe('the run view', () => {
     ], asks: [], errors: [] });
     render(<SwarmOutDashboard now={NOW} />);
     const [p, q] = await screen.findAllByTestId('so-run-card');
-    expect(within(p).getByTestId('so-brain').textContent).toBe('SwarmAI · code-change');
+    // the mode and profile are on the big card; the card says Brain · where · how long
+    expect(within(p).getByTestId('so-brain').textContent).toBe('SwarmAI');
+    expect(p.textContent).not.toContain('code-change');
     expect(within(p).getByTestId('so-where').getAttribute('data-carrier')).toBe('ec2');
-    expect(within(p).getByTestId('so-where').textContent).toBe('EC2explorer');
-    expect(within(p).getByTestId('so-when').textContent).toBe('11:42 起 · 已 18 min');   // a running card's start and time so far
-    expect(within(q).getByTestId('so-where').textContent).toBe('AgentCoreElastic Workers');
+    expect(within(p).getByTestId('so-where').textContent).toBe('explorer EC2');
+    expect(within(p).getByTestId('so-when').textContent).toBe('已 18 min');
+    expect(within(p).getByTestId('so-when').getAttribute('title')).toBe('11:42 起 · 已 18 min');   // its start, on hover
+    expect(within(q).getByTestId('so-where').textContent).toBe('Elastic Workers');
   });
 
   it('the header says what each place reports, on hover', async () => {

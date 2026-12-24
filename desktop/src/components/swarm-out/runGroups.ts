@@ -48,12 +48,12 @@
  *   the verdict and ``counts`` all count the pieces under Running, so none can disagree.
  * - The walk (J / K on the big card) is the live runs in the order the board shows them.
  *
- * @exports groupKey, stripWp, shownTitle, boardPieces, doneDays, doneOutcome, groupLine, compareWp, endOf, and their types
+ * @exports groupKey, stripWp, shownTitle, boardPieces, doneDays, doneOutcome, groupLine, isDroppedItem, compareWp, endOf, and their types
  */
 import type { DispatchPlanAttempt, DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { RECENT_MS, waitingSince } from './runReview';
 import { outcomeOf } from './historyStats';
-import { isDroppedPkg } from './stage';
+import { isDiscarded, isDroppedPkg } from './stage';
 import { displayTitle } from './title';
 
 /** The group a run belongs to (``plan:<id>`` / ``run:<id>``), or null for a loose run. */
@@ -351,10 +351,13 @@ function donePlan(g: RunGroup, rows: SwarmOutRun[], doc: DispatchPlanView): Done
 }
 
 /** A rail entry that has ended on purpose (stage.isDroppedPkg): a closed line, or a
- *  package not sent. */
+ *  package not sent. A line with no plan package (a group whose plan document is gone)
+ *  has only its row to say it: discarded. The one test the rail's words, its count and
+ *  the group line read. */
 export function isDroppedItem(x: GroupItem): boolean {
   if (x.kind === 'ghost') return isDroppedPkg(x.pkg);
-  return x.kind === 'line' && x.mark === 'off' && isDroppedPkg(x.pkg, x.run);
+  if (x.kind !== 'line' || x.mark !== 'off') return false;
+  return x.pkg ? isDroppedPkg(x.pkg, x.run) : !!x.run && isDiscarded(x.run);
 }
 
 /** The pieces of a group's one line: only what its rail does not show (a package closed,
@@ -385,6 +388,7 @@ export function groupLine(g: RunGroup, sep = ', '): { key: 'closed' | 'ready' | 
   }
   return out;
 }
+
 
 /** A piece of Recently done is accepted (its result was taken: something of it accepted)
  *  or discarded (nothing taken: closed, reverted, expired, its Hive gone, or stopped). */

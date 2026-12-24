@@ -12,7 +12,8 @@
  *  - one line that stands out (``planVerdict``): a package that waits on the person, in
  *    the amber of runReview.waitsOnPerson (only the person's waits count; a wait on the
  *    agent or the Hive never turns it amber), else the next step ("Ready to dispatch: W7",
- *    "Next: W8 waits for W6"), else that every package is done;
+ *    "Next: W8 waits for W6"; a package behind discarded ones is ended, never the next
+ *    step), else that every package is done, or ended with how many were discarded;
  *  - the plan's DAG (PlanGraph, design docs/design/2026-11-30-plan-dag-in-chat.md §4.4):
  *    each package a node in its layer's row, each ``after`` an edge, so a child's
  *    dependencies stay on the Swarm Run card after it is dispatched. "Sent before its
@@ -84,7 +85,8 @@ export function packageWaitsOnPerson(p: DispatchPlanPackage, rows: Map<string, S
 
 export type PlanVerdict =
   | { kind: 'you'; wps: string[] }
-  | { kind: 'done' }
+  /** every package accepted or dropped; ``dropped``: how many were discarded */
+  | { kind: 'done'; dropped: number }
   | { kind: 'ready'; wps: string[] }
   | { kind: 'next'; wp: string; wps: string[] }
   | { kind: 'closed'; wp: string; wps: string[] }
@@ -95,7 +97,7 @@ export type PlanVerdict =
 export function planVerdict(plan: DispatchPlanView, rows: Map<string, SwarmOutRun>): PlanVerdict {
   const you = plan.packages.filter((p) => packageWaitsOnPerson(p, rows)).map((p) => p.wp);
   if (you.length) return { kind: 'you', wps: you };
-  if (plan.done) return { kind: 'done' };
+  if (plan.done) return { kind: 'done', dropped: plan.packages.filter((p) => p.dropped).length };
   if (plan.ready.length) return { kind: 'ready', wps: plan.ready };
   const waiting = plan.packages.find((p) => p.state === 'waiting');
   if (waiting) return { kind: 'next', wp: waiting.wp, wps: waiting.waits_for ?? [] };
@@ -120,7 +122,8 @@ export function PlanView({ plan, runs, onOpenRun, title }: {
   const by = new Map(plan.packages.map((p) => [p.wp, p]));
   const v = planVerdict(plan, rows);
   const verdict = v.kind === 'you' ? t('swarmOut.plan.waitsYou', { wp: v.wps.join(', ') })
-    : v.kind === 'done' ? t('swarmOut.plan.allDone', { count: plan.packages.length })
+    : v.kind === 'done' ? (v.dropped ? t('swarmOut.plan.allEnded', { count: plan.packages.length, dropped: v.dropped })
+      : t('swarmOut.plan.allDone', { count: plan.packages.length }))
       : v.kind === 'ready' ? t('swarmOut.plan.ready', { wps: v.wps.join(', ') })
         : v.kind === 'next' ? t('swarmOut.plan.next', { wp: v.wp, wps: v.wps.join(', ') })
           : v.kind === 'closed' ? t('swarmOut.plan.closedNext', { wp: v.wp, wps: v.wps.join(', ') })

@@ -157,7 +157,8 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
   const sep = tf(t, 'sessionRuns.wakeSep', ', ');
   const verdict = !plan || !v ? null
     : v.kind === 'you' ? t('swarmOut.plan.waitsYou', { wp: v.wps.join(sep) })
-      : v.kind === 'done' ? t('swarmOut.plan.allDone', { count: plan.packages.length })
+      : v.kind === 'done' ? (v.dropped ? t('swarmOut.plan.allEnded', { count: plan.packages.length, dropped: v.dropped })
+        : t('swarmOut.plan.allDone', { count: plan.packages.length }))
         : v.kind === 'ready' ? t('swarmOut.plan.ready', { wps: v.wps.join(sep) })
           : v.kind === 'next' ? t('swarmOut.plan.next', { wp: v.wp, wps: v.wps.join(sep) })
             : v.kind === 'closed' ? t('swarmOut.plan.closedNext', { wp: v.wp, wps: v.wps.join(sep) })

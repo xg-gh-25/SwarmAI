@@ -92,6 +92,7 @@ export function isDiscarded(r: SwarmOutRun): boolean {
   return stageOf(r) === 'closed' && r.why === 'discarded';
 }
 
+
 /** "Ended: completed" for a run whose end is recorded, else null. Null for a discarded
  *  run too: how its session ended says nothing once it was thrown away (its stage word,
  *  "Discarded", says what happened), and "completed" under "Discarded" reads as a

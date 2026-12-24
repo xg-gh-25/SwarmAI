@@ -27,9 +27,16 @@
  *    has a run for every chip; does the header's list close on Escape?
  *  - (review round 2) does a stopped run's package, still "sent" in its plan, keep the
  *    plan out of the folded line after its window; are two live attempts both shown?
+ *  - (the person's correction: the card says what the task is, at a glance) does a running
+ *    card show its whole title with no clamp, its brief once under it, and one meta line
+ *    Brain · where · elapsed, with no mode, no profile, no carrier chip a name already
+ *    says, no package chip outside a group and no end line?
+ *  - (dropped packages) is a package its agent discarded, and one behind it, drawn muted
+ *    as discarded with its reason on the rail, in the plan's graph and in the group line,
+ *    never red and never "for the agent to handle"?
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DispatchPlanPackage, DispatchPlanView, SwarmOutFleet, SwarmOutFleetHive, SwarmOutRun, SwarmOutRuns } from '../../services/swarmOut';
 import { swarmOutService } from '../../services/swarmOut';
 import i18n from '../../i18n';
@@ -37,11 +44,13 @@ import zh from '../../i18n/locales/zh.json';
 import en from '../../i18n/locales/en.json';
 import { RunBoard } from './RunBoard';
 import { FleetPills } from './FleetPills';
-import { boardPieces, doneDays } from './runGroups';
+import { boardPieces, doneDays, groupLine, type RunGroup } from './runGroups';
+import { planVerdict } from './PlanView';
 import { boardParts } from './runReview';
 import { _resetSharedPolls } from './runsPoll';
 import { displayTitle } from './title';
 import { nowSentence } from './runNow';
+import { PlanGraph } from './PlanGraph';
 
 vi.mock('../../services/swarmOut', () => {
   const never = () => new Promise(() => {});
@@ -255,7 +264,8 @@ describe('the running card', () => {
     expect(card.textContent).not.toMatch(/Agent on it|agent on it|waiting on agent|Not settled yet|Ended: completed/);
     expect(within(card).queryAllByTestId('so-station-sub')).toHaveLength(0);
     expect(card.outerHTML).not.toMatch(/status-warning/);
-    expect(within(card).getByTestId('so-when').textContent).toMatch(/^since \d\d:\d\d · 1 h 40 min$/);
+    expect(within(card).getByTestId('so-when').textContent).toBe('1 h 40 min so far');
+    expect(within(card).getByTestId('so-when').getAttribute('title')).toMatch(/^since \d\d:\d\d · 1 h 40 min$/);
   });
 
   it('a running one names its stage and its tool line', () => {
@@ -469,5 +479,152 @@ describe('review round 1: the header list and the hero', () => {
     const hero = screen.getByTestId('so-idle-hero');
     expect(within(hero).getByTestId('so-idle-last').textContent).toMatch(/^\d\d:\d\d$/);
     expect(hero.textContent).toContain('Yesterday · last done');
+  });
+});
+
+describe('the running card says what the task is, at a glance', () => {
+  const long = 'Swarm Out run view: the running card shows the whole title of a task even when it is long enough to need three lines in a narrow panel';
+  const brief = 'Rebuild the running card so the person sees what the task is at a glance.';
+
+  it('shows the whole title with no clamp, the brief once, and Brain · where · elapsed only', () => {
+    const r = run('g1', 'running', { title: `taskei#${UUID} W1 · ${long}`, plan: 'pl_00000009', wp: 'W1', brief, sent_at: at(100),
+      hive: 'dev-dsk-a', rounds: [{ carrier: 'ssh' }] as never });
+    render(<RunBoard scope="session" sessionId="S1" source={source([r])} now={NOW} fleet={FLEET} />);
+    const card = screen.getByTestId('so-run-card');
+    const title = within(card).getByTestId('so-run-title');
+    expect(title.textContent).toBe(long);
+    expect(title.className).not.toMatch(/line-clamp|truncate/);
+    expect(within(card).queryByTestId('so-wp')).toBeNull();              // a one-package plan: no package chip
+    const shown = within(card).getAllByTestId('so-card-brief');
+    expect(shown).toHaveLength(1);
+    expect(shown[0].textContent).toBe(brief);
+    expect(card.textContent?.split(brief)).toHaveLength(2);              // said once
+    expect(within(card).getByTestId('so-brain').textContent).toBe('SwarmAI');
+    expect(within(card).getByTestId('so-where').textContent).toBe('CloudDesk-1 SSH');
+    expect(within(card).getByTestId('so-where-name').getAttribute('title')).toBe('dev-dsk-a');
+    const when = within(card).getByTestId('so-when');
+    expect(when.textContent).toBe('1 h 40 min so far');
+    expect(when.getAttribute('title')).toMatch(/^since \d\d:\d\d · 1 h 40 min$/);
+    expect(card.textContent).not.toMatch(/code-change|full|Ended/);
+    expect(within(card).queryAllByTestId('so-station-sub')).toHaveLength(0);
+  });
+
+  it('names Elastic Workers once, with no carrier chip, and shows no brief line when there is none', () => {
+    const r = run('g2', 'running', { hive: 'elastic', rounds: [{ carrier: 'agentcore' }] as never, brief: null });
+    render(<RunBoard scope="session" sessionId="S1" source={source([r])} now={NOW} fleet={FLEET} />);
+    const card = screen.getByTestId('so-run-card');
+    expect(within(card).getByTestId('so-where').textContent).toBe('Elastic Workers');
+    expect(within(card).queryByTestId('so-where-carrier')).toBeNull();
+    expect(within(card).queryByTestId('so-card-brief')).toBeNull();
+  });
+
+  it('an EC2 alias that already says EC2 gets no second carrier word', () => {
+    render(<RunBoard scope="session" sessionId="S1" source={source([run('g3', 'running', { hive: 'hive-11d9' })])} now={NOW} fleet={FLEET} />);
+    expect(within(screen.getByTestId('so-run-card')).getByTestId('so-where').textContent).toBe('EC2');
+  });
+});
+
+describe('a dropped package is discarded, not failed', () => {
+  const dropPlan = () => plan('pl_0000000d', [
+    pkg('W1', { dispatch_id: 'w1', state: 'sent' }),
+    pkg('W2', { dispatch_id: 'w2', state: 'closed', stage: 'closed', dropped: true, dropped_why: 'the person said stop', layer: 0 }),
+    pkg('W3', { sent: false, state: 'upstream_closed', dispatches: 0, seconds: null, after: ['W2'], layer: 1,
+      closed_upstream: ['W2'], dropped: true, dropped_why: 'upstream W2 dropped' }),
+  ]);
+  const rows = () => [run('w1', 'running', { plan: 'pl_0000000d', wp: 'W1', title: 'W1 · parser' }),
+    ended('w2', 'closed', 10, { plan: 'pl_0000000d', wp: 'W2', title: 'W2 · docs', why: 'discarded' })];
+
+  it('the rail draws W2 and W3 muted with their reasons, and the group line does not hand them to the agent', async () => {
+    plansFn.mockResolvedValue([dropPlan()]);
+    render(<RunBoard source={source(rows())} now={NOW} fleet={FLEET} />);
+    const g = await screen.findByTestId('so-group');
+    await waitFor(() => expect(within(g).getByTestId('so-group-ghost').dataset.wp).toBe('W3'));
+    const line = within(g).getByTestId('so-group-line');
+    expect(line.dataset.wp).toBe('W2');
+    expect(line.textContent).toContain('Discarded: the person said stop');
+    const ghost = within(g).getByTestId('so-group-ghost');
+    expect(ghost.textContent).toContain('upstream W2 discarded');
+    expect(ghost.dataset.dropped).toBe('true');
+    for (const el of [line, ghost]) expect(el.outerHTML).not.toMatch(/status-error/);   // the live card's stop button is red, not these
+    expect(within(g).queryByTestId('so-group-line-says')?.textContent ?? '').not.toMatch(/for the agent to handle|upstream/);
+  });
+
+  it('the plan graph draws both muted, as discarded with their reasons', () => {
+    render(<PlanGraph plan={dropPlan()} runs={rows()} onPick={() => undefined} width={640} />);
+    const words = screen.getAllByTestId('so-pg-word');
+    const by = new Map(screen.getAllByTestId('so-plan-pkg').map((n, i) => [n.dataset.wp, words[i]]));
+    expect(by.get('W2')!.textContent).toBe('Discarded: the person said stop');
+    expect(by.get('W3')!.textContent).toBe('upstream W2 discarded');
+    for (const wp of ['W2', 'W3']) expect(by.get(wp)!.dataset.tone).toBe('muted');
+    expect(screen.getByTestId('so-plan-graph').outerHTML).not.toMatch(/status-error/);
+  });
+});
+
+describe('review: a dropped package is told apart the same way everywhere', () => {
+  const groupOf = (rows: SwarmOutRun[], plans: DispatchPlanView[] | null): RunGroup => {
+    const g = pieces(rows, plans).running.find((x) => x.kind === 'group');
+    if (!g || g.kind !== 'group') throw new Error('no group');
+    return g.group;
+  };
+  const live = () => run('w1', 'running', { plan: 'pl_0000000e', wp: 'W1', title: 'W1 · parser' });
+
+  it('a dropped package with nothing behind it is not "for the agent to handle"', () => {
+    const g = groupOf([live(), ended('w2', 'closed', 10, { plan: 'pl_0000000e', wp: 'W2', why: 'discarded' })],
+      [plan('pl_0000000e', [pkg('W1', { dispatch_id: 'w1' }), pkg('W2', { dispatch_id: 'w2', state: 'closed', dropped: true, dropped_why: 'not needed' })])]);
+    expect(groupLine(g).map((x) => x.key)).toEqual([]);
+  });
+
+  it('the row wins over a plan that has not caught up: a newer attempt that expired is closed, for the agent', async () => {
+    const rows = [live(), ended('w2', 'closed', 50, { plan: 'pl_0000000e', wp: 'W2', why: 'discarded' }),
+      ended('w2b', 'closed', 10, { plan: 'pl_0000000e', wp: 'W2', why: 'expired', sent_at: at(30) })];
+    const plans = [plan('pl_0000000e', [pkg('W1', { dispatch_id: 'w1' }), pkg('W2', { dispatch_id: 'w2', state: 'closed', dropped: true, dropped_why: 'not needed' })])];
+    expect(groupLine(groupOf(rows, plans))).toEqual([{ key: 'closed', values: { wp: 'W2' } }]);
+    plansFn.mockResolvedValue(plans);
+    render(<RunBoard source={source(rows)} now={NOW} fleet={FLEET} />);
+    const g = await screen.findByTestId('so-group');
+    await waitFor(() => expect(within(g).getByTestId('so-group-line').textContent).toContain('Expired'));
+    expect(within(g).getByTestId('so-group-line').textContent).not.toContain('not needed');
+  });
+
+  it('a discarded run in a group with no plan document is not "for the agent to handle" either', () => {
+    const g = groupOf([live(), ended('w2', 'closed', 10, { plan: 'pl_0000000e', wp: 'W2', why: 'discarded' })], null);
+    expect(groupLine(g).map((x) => x.key)).toEqual([]);
+  });
+
+  it('the plan headline does not lead with a dropped package, and a done plan says how many were discarded', () => {
+    const rows = new Map([['w1', live()]]);
+    const open = plan('pl_0000000e', [pkg('W1', { dispatch_id: 'w1' }),
+      pkg('W2', { dispatch_id: 'w2', state: 'closed', dropped: true, dropped_why: 'x' }),
+      pkg('W3', { sent: false, state: 'upstream_closed', dispatches: 0, seconds: null, closed_upstream: ['W2'], dropped: true, dropped_why: 'upstream W2 dropped' })]);
+    expect(planVerdict(open, rows).kind).toBe('sent');
+    const done = plan('pl_0000000f', [pkg('W1', { state: 'done' }), pkg('W2', { state: 'closed', dropped: true })], { done: true });
+    expect(planVerdict(done, new Map())).toEqual({ kind: 'done', dropped: 1 });
+    expect(i18n.t('swarmOut.plan.allEnded', { count: 2, dropped: 1 })).toBe('All 2 packages ended (1 discarded)');
+  });
+
+  it('a long reason is cut on its line, whole on hover, never pushing the title out', async () => {
+    const why = 'the person decided this package is not needed after all because the parser already covers it in full';
+    plansFn.mockResolvedValue([plan('pl_0000000e', [pkg('W1', { dispatch_id: 'w1' }),
+      pkg('W2', { dispatch_id: 'w2', state: 'closed', dropped: true, dropped_why: why }),
+      pkg('W3', { sent: false, state: 'upstream_closed', dispatches: 0, seconds: null, after: ['W2'], layer: 1, closed_upstream: ['W2'], dropped: true })])]);
+    render(<RunBoard source={source([live(), ended('w2', 'closed', 10, { plan: 'pl_0000000e', wp: 'W2', why: 'discarded' })])} now={NOW} fleet={FLEET} />);
+    const g = await screen.findByTestId('so-group');
+    await waitFor(() => expect(within(g).getByTestId('so-group-ghost')).toBeTruthy());
+    for (const el of [within(g).getByTestId('so-group-line'), within(g).getByTestId('so-group-ghost')]) {
+      const right = el.querySelector('[data-testid="so-group-right"]')!;
+      expect(right.className).toContain('truncate');
+      expect(right.getAttribute('title')).toBe(right.textContent);
+    }
+  });
+});
+
+describe('review: the running card\'s meta line', () => {
+  it('keeps the carrier word when the name only has it inside a word, reads with separators, and says no time it does not know', () => {
+    const fleet: SwarmOutFleet = { running: 1, hives: [fh('sec2-box')] };
+    render(<RunBoard scope="session" sessionId="S1" source={source([run('m1', 'running', { hive: 'sec2-box', sent_at: 'not a time' })])} now={NOW} fleet={fleet} />);
+    const card = screen.getByTestId('so-run-card');
+    expect(within(card).getByTestId('so-where').textContent).toBe('sec2-box EC2');
+    expect(within(card).queryByTestId('so-when')).toBeNull();
+    expect(within(card).getByTestId('so-card-meta').textContent).toBe('SwarmAI·, sec2-box EC2');   // a dot to the eye, a comma read aloud
   });
 });

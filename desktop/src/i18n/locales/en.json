@@ -1820,7 +1820,8 @@
         "rounds_other": "{{count}} rounds",
         "waitAgent": "waiting on agent {{dur}}",
         "waitYou": "waiting on you {{dur}}",
-        "since": "since {{at}} · {{dur}}"
+        "since": "since {{at}} · {{dur}}",
+        "elapsed": "{{dur}} so far"
       },
       "now": {
         "onHive": "On the Hive",
@@ -2036,6 +2037,7 @@
       "allSent": "Every package is out",
       "allSentDropped": "Every package left is out · {{wps}} will not go out",
       "allDone": "All {{count}} packages done",
+      "allEnded": "All {{count}} packages ended ({{dropped}} discarded)",
       "early": "sent before {{wps}} was done",
       "closedLater": "{{wps}} discarded after it was sent",
       "task": "Task",

@@ -12,7 +12,9 @@
  *  - Only a plan of two packages or more is a group: a one-package plan is its run's card
  *    (runGroups.boardPieces). Every title is shown without a tracker id (./title).
  *  - One line under it, only what the rail does not show (runGroups.groupLine); none
- *    when there is nothing to add.
+ *    when there is nothing to add. A package its agent discarded on purpose (``dropped``),
+ *    and one not sent behind it, is never in it: the rail draws it muted as discarded
+ *    with its reason (stage.droppedWord), never red.
  *  - The rail (a list in dependency order, the run waiting on the person first): a live
  *    package is today's RunningCard (the caller draws it: ``renderCard``), a done or
  *    closed one a line that opens its big card, one not sent a dashed placeholder that
@@ -119,7 +121,7 @@ export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' 
         return sec != null ? t('swarmOut.group.used', { min: minutesText(Math.max(0, Math.round(sec / 60))) }) : null;
       })(), ago(x.pkg?.done_at ?? r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
     : x.mark === 'off'
-      ? [dropped ? droppedWord(t, x.pkg!, t('sessionRuns.wakeSep'))
+      ? [dropped && x.pkg ? droppedWord(t, x.pkg, t('sessionRuns.wakeSep'))
           : r ? stageLabel(stageOf(r), r.why) : t('swarmOut.plan.state.closed'),
         ago(r?.settle?.settled?.at ?? r?.result?.ended_at, now)].filter(Boolean).join(' · ')
       : t('swarmOut.group.sentNoRow');
@@ -135,7 +137,8 @@ export function Line({ x, now, onOpen }: { x: Extract<GroupItem, { kind: 'line' 
       <WpChip wp={x.wp} />
       <span className="truncate text-[var(--color-text-secondary)]" title={x.title}>{displayTitle(x.title)}</span>
       <AfterAndMark after={x.pkg?.after} early={x.pkg?.early} closedLater={x.pkg?.closed_later} />
-      <span className={`ml-auto pl-2 whitespace-nowrap tabular-nums ${dim}`}>{right}</span>
+      {/* a reason is the agent's own text: cut here, whole on hover */}
+      <span className={`ml-auto pl-2 min-w-0 max-w-[60%] truncate tabular-nums ${dim}`} title={right} data-testid="so-group-right">{right}</span>
     </div>
   );
 }
@@ -192,7 +195,8 @@ function Ghost({ x }: { x: Extract<GroupItem, { kind: 'ghost' }> }) {
         <WpChip wp={x.wp} />
         <span className={`truncate ${muted}`} title={x.title}>{displayTitle(x.title)}</span>
         <AfterAndMark after={p.after} />
-        <span className="ml-auto pl-2 whitespace-nowrap" style={bad ? { color: TONE_VAR.error } : undefined}>{right}</span>
+        <span className="ml-auto pl-2 min-w-0 max-w-[60%] truncate" style={bad ? { color: TONE_VAR.error } : undefined} title={right}
+          data-testid="so-group-right">{right}</span>
       </div>
       {open && (
         <div className={`mt-1.5 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-small whitespace-pre-wrap break-words ${muted}`}
