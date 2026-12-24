@@ -635,7 +635,8 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                     {t('swarmOut.page.connectInTerminal')} ↗</button>
                 )}
               </>}>
-                <span data-testid="so-ssh-command"><span style={{ color: AGENT_COLOR }}>ssh</span>{command.slice(3)}</span>
+                {/* renewCommand(host, null) is `ssh <host>`: its first word takes the agent colour */}
+                <span data-testid="so-ssh-command"><span style={{ color: AGENT_COLOR }}>{command.slice(0, 3)}</span>{command.slice(3)}</span>
               </CommandBar>
             )}
             facts={<Facts testId="so-ssh-facts">{[
