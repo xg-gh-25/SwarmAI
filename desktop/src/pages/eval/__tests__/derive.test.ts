@@ -37,9 +37,9 @@ describe('derive', () => {
   });
 
   it('turns an online failure rate into the share done right, and reads metrics', () => {
-    const on = { trend: [{ week: '2026-W43', rates: { O2_SILENT_TOOLS: 0.25 }, metrics: { turns: 9, turn_p50_s: 120, cost_p50_usd: 1.5 } },
+    const on = { trend: [{ week: '2026-W43', rates: { O1_LANGUAGE: 0.25 }, metrics: { turns: 9, turn_p50_s: 120, cost_p50_usd: 1.5 } },
                          { week: '2026-W44', rates: {}, metrics: { turns: 0, turn_p50_s: null, cost_p50_usd: null } }] } as unknown as OnlineScoring;
-    expect(onlineSeries(on, 'O2_SILENT_TOOLS')).toEqual({ '2026-W43': 0.75 });
+    expect(onlineSeries(on, 'O1_LANGUAGE')).toEqual({ '2026-W43': 0.75 });
     expect(metricSeries(on, 'turn_p50_s')).toEqual({ '2026-W43': 120 });
     expect(lastTwo({ a: 1, c: 3 }, ['a', 'b', 'c'])).toEqual([1, 3]);
   });

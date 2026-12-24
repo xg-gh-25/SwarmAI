@@ -1,17 +1,14 @@
 """session_quality — online eval scoring of the owner's real sessions (design
-docs/design/2026-10-26-eval-as-product.md §3.5, the checks O1–O5 in §3.8).
+docs/design/2026-10-26-eval-as-product.md §3.5, the checks O1 and O3–O5 in §3.8; O2
+is retired and its id is not reused, a state file from before may still hold it).
 
 Runs weekly on the user's own machine and reads only that user's sessions from the
 last ``WINDOW_DAYS`` days. There is no expected answer: it checks whether rules held
 and tasks got done in real use.
 
-- Deterministic checks over every turn of every session in the window, with the
-  same check functions the offline behavior cases use:
-  - O1_LANGUAGE: the reply is in the user's language (R19; ``reply_cjk`` /
-    ``eval_runner.prose_language``);
-  - O2_SILENT_TOOLS: no text before a tool call except the opening restatement (stricter
-    than AGENT R20, which also allows a short note that tells the user something;
-    ``no_pre_tool_text`` over ``scenario_runner.pre_tool_text_lengths``);
+- Deterministic checks over every session in the window:
+  - O1_LANGUAGE: every turn's reply is in the user's language (R19; the offline cases' own
+    ``reply_cjk`` / ``eval_runner.prose_language``);
   - O3_CORRECTIONS: the share of sessions in which the user corrected the agent, from
     the corrections the after-session review recorded (``queries.read_corrections``:
     the agent that had the whole session says it was corrected; nothing matches text).
@@ -46,7 +43,7 @@ judge prompt that scored ``low_details`` and ``normal_details`` (a calibration l
 counts only for it). ``trend`` is one entry per ISO week, sorted, last 12 kept: ``{week,
 at, rates, metrics, repeat_rate, judge_prompt_sha}`` (the sha only on a week whose O4 scored a session); this run replaces this week's entry, so ``trend[-2]`` is the week before
 (core.eval_followups reads it that way). Weeks before the first run are filled once
-from the session store (``backfilled: true``; O1–O3 and metrics only).
+from the session store (``backfilled: true``; O1, O3 and metrics only).
 Readers: EvalService.get_session_quality (the Online tab), eval_followups, and the
 calibration endpoint (``judge_prompt_sha``).
 
@@ -76,7 +73,7 @@ _LOW_SCORE_THRESHOLD = 0.6
 _TREND_WEEKS = 12
 _EXAMPLES = 3
 _TITLE_MAX, _SNIPPET_MAX, _REASON_MAX = 80, 160, 240
-CHECKS = ("O1_LANGUAGE", "O2_SILENT_TOOLS", "O3_CORRECTIONS", "O4_GOAL", "O5_TOOLS")
+CHECKS = ("O1_LANGUAGE", "O3_CORRECTIONS", "O4_GOAL", "O5_TOOLS")
 
 
 # ── sampling ──────────────────────────────────────────────────────────────────
@@ -209,22 +206,9 @@ def check_language(turn: dict) -> tuple[bool, str]:
     if asked is None or not reply.strip():
         return False, ""
     if asked == "cjk":
-        failed = _behavior_check_failures(["reply_cjk"], reply, [])
+        failed = _behavior_check_failures(["reply_cjk"], reply)
         return True, ("asked in Chinese, answered otherwise" if failed else "")
     return True, ("asked in English, answered in Chinese" if prose_language(reply) == "cjk" else "")
-
-
-def check_silent_tools(turn: dict) -> tuple[bool, str]:
-    """(applies, failure reason or ""). No text before a tool call except the
-    opening restatement (stricter than AGENT R20, see the module docstring)."""
-    from scripts.eval_runner import _behavior_check_failures
-    from scripts.scenario_runner import pre_tool_text_lengths
-
-    lengths = pre_tool_text_lengths(turn["blocks"])
-    if not lengths:
-        return False, ""
-    failed = _behavior_check_failures(["no_pre_tool_text"], "", lengths)
-    return True, (f"text before tool calls: {lengths}" if failed else "")
 
 
 # ── scoring ───────────────────────────────────────────────────────────────────
@@ -250,7 +234,7 @@ class _Tally:
 
 
 class _Deterministic:
-    """O1–O3 and the turn metrics over sessions fed one at a time (``add``), so a
+    """O1, O3 and the turn metrics over sessions fed one at a time (``add``), so a
     long history never has to sit in memory at once."""
 
     def __init__(self, since: str, until: str | None, correction_ids: set[str] | None):
@@ -265,10 +249,9 @@ class _Deterministic:
             return
         self.turn_counts[sid] = len(turns)
         for turn in turns:
-            for cid, check in (("O1_LANGUAGE", check_language), ("O2_SILENT_TOOLS", check_silent_tools)):
-                applies, reason = check(turn)
-                if applies:
-                    self.tallies[cid].add(bool(reason), sid, session, turn["user"], reason)
+            applies, reason = check_language(turn)
+            if applies:
+                self.tallies["O1_LANGUAGE"].add(bool(reason), sid, session, turn["user"], reason)
             secs = _turn_seconds(turn)
             if secs is not None:
                 self.durations.append(secs)
@@ -376,7 +359,7 @@ def _missing_weeks(trend: list[dict], now_local: datetime) -> list[tuple[str, da
 
 def _backfill(missing, history, corrections, cost_rows) -> list[dict]:
     """Trend entries for weeks before the first run, from the same session store
-    and the same check functions (O1, O2, O3 where the corrections log covers the
+    and the same check functions (O1, O3 where the corrections log covers the
     week, and the turn metrics). The judge checks O4/O5 are not backfilled: they
     cost a model call per session and would score old sessions with today's prompt.
     A week with no sessions still gets an entry (no rates, zero turns), so it is not

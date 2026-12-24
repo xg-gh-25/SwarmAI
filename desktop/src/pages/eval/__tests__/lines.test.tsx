@@ -36,6 +36,15 @@ describe('Live sessions', () => {
     expect((await screen.findByTestId('online-repeats')).textContent).toBe(' 3 repeated an earlier mistake.');
   });
 
+  it('shows the language check, and not a retired one an older result still holds', async () => {
+    routes['GET /eval/session-quality'] = { ...online(true),
+      checks: { O1_LANGUAGE: { checked: 40, failed: 2, rate: 0.05, examples: [] }, O2_SILENT_TOOLS: { checked: 40, failed: 20, rate: 0.5, examples: [] } } };
+    const { container } = show(<OnlineTab />);
+    expect((await screen.findByTestId('online-O1_LANGUAGE')).textContent).toContain('95%');
+    expect(screen.queryByTestId('online-O2_SILENT_TOOLS')).toBeNull();
+    expect(container.textContent).not.toMatch(/O2_|tool call/);
+  });
+
   it('posts a label for a low-scored session, opened in place, and opens the session', async () => {
     routes['GET /eval/session-quality'] = online(true);
     routes['POST /eval/calibration'] = { status: 'ok' };

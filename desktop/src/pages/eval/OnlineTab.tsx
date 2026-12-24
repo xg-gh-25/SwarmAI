@@ -1,7 +1,7 @@
 /**
  * Live sessions — the owner's real sessions of the last week (backend
  * jobs/handlers/session_quality). It leads with the one number a person feels (how
- * many sessions they had to correct), then the two code checks on every turn, the
+ * many sessions they had to correct), then the code check on every turn, the
  * judge's sample in one sentence (its random layer said apart, and "not calibrated"
  * until the owner's labels check it both ways), the sessions it scored low and the
  * random ones it scored normal: one line each, opened in place for the full reason, a
@@ -69,8 +69,8 @@ export function OnlineTab() {
       {on.sampler_error && <div className="text-small text-[var(--color-status-error)] mt-3">{t('The last run could not read the sessions: ', '上次没能读到会话：')}{on.sampler_error}</div>}
 
       <Zone title={t('Checked on every turn', '每一轮都查')} sub={t('by code', '代码检查')}>
-        <div className="grid grid-cols-2 gap-8 border-t border-[var(--color-border)] pt-4">
-          {['O1_LANGUAGE', 'O2_SILENT_TOOLS'].filter((id) => on.checks?.[id]).map((id) => <Meter key={id} id={id} check={on.checks?.[id]} />)}
+        <div className="border-t border-[var(--color-border)] pt-4">
+          {on.checks?.O1_LANGUAGE && <Meter id="O1_LANGUAGE" check={on.checks.O1_LANGUAGE} />}
         </div>
       </Zone>
 

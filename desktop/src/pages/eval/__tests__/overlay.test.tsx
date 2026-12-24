@@ -82,8 +82,10 @@ describe('Eval overlay', () => {
 
 describe('Guide', () => {
   it('teaches in twelve sections, and the flywheel steps open their tabs', () => {
-    const { go } = show(<GuideTab />);
+    const { go, container } = show(<GuideTab />);
     expect(screen.getAllByTestId(/^guide-g-/)).toHaveLength(12);
+    expect(container.textContent).toContain('offline tool trajectory');
+    expect(container.textContent).not.toContain('before tool calls');   // that check is retired
     fireEvent.click(screen.getByTestId('wheel-3'));
     expect(go).toHaveBeenCalledWith('cases', 'history');
     fireEvent.click(screen.getByTestId('wheel-1'));   // Build has no tab

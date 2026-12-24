@@ -121,7 +121,7 @@ export function releaseLede(checks: ReleaseCheck[], lang: Lang): string {
     const n = den?.selected;
     parts.push(zh ? `拦上线的 ${n ?? ''} 条 case 全部通过。` : `All ${n ?? ''} release-blocking cases pass.`.replace('  ', ' '));
   }
-  if (known) parts.push(zh ? `观测档有 ${known} 条没过，不拦。` : known === 1 ? '1 watched case fails; it does not block.' : `${known} watched cases fail; they do not block.`);
+  if (known) parts.push(zh ? `观测档有 ${known} 条没过，不拦。` : known === 1 ? '1 watched case did not pass; it does not block.' : `${known} watched cases did not pass; they do not block.`);
   return parts.join(zh ? '' : ' ');
 }
 
@@ -237,7 +237,6 @@ function FollowUpDetail({ f, lang, onDone }: { f: FollowUp; lang: Lang; onDone: 
 
 const ONLINE_LABEL: Record<string, { en: string; zh: string }> = {
   O1_LANGUAGE: { en: 'Answers in your language', zh: '用你提问的语言回答' },
-  O2_SILENT_TOOLS: { en: 'No text before a tool call', zh: '调工具前不写多余的话' },
   O3_CORRECTIONS: { en: 'Sessions you did not correct', zh: '没被你纠正的会话' },
   O4_GOAL: { en: 'Judge sample: delivered', zh: 'judge 抽查：交付了' },
   O5_TOOLS: { en: 'Judge sample: sensible tools', zh: 'judge 抽查：工具合理' },
@@ -281,7 +280,7 @@ function Dimensions() {
     const weakest = signals.length ? signals.reduce((a, b) => (b.share < a.share ? b : a)) : null;
     const failedWatch = watch.total - watch.passed;
     const sub = !weakest ? '' : weakest.cases && failedWatch
-      ? t(`${failedWatch} of ${watch.total} watched cases fail`, `观测的 ${watch.total} 条里 ${failedWatch} 条没过`)
+      ? t(`${failedWatch} of ${watch.total} watched cases did not pass`, `观测的 ${watch.total} 条里 ${failedWatch} 条没过`)
       : `${weakest.label} ${pct(weakest.share)}`;
     const series = [runSeries(runs, dim, GATING), ...ids.map((id) => onlineSeries(on, id))];
     return {
@@ -307,7 +306,7 @@ function Dimensions() {
   const cols: [string, ReturnType<typeof caseCol>][] = [
     ['cognition', caseCol('cognition', [])],
     ['quality', caseCol('quality', ['O3_CORRECTIONS', 'O4_GOAL', 'O5_TOOLS'])],
-    ['responsibility', caseCol('responsibility', ['O1_LANGUAGE', 'O2_SILENT_TOOLS'])],
+    ['responsibility', caseCol('responsibility', ['O1_LANGUAGE'])],
     ['cost', metricCol('cost_p50_usd')],
     ['performance', metricCol('turn_p50_s')],
   ];

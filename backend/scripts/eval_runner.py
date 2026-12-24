@@ -1584,6 +1584,13 @@ def eval_trajectory_capture(case: dict) -> dict:
                              "— decision check would never run; add expected_trajectory or remove the case"}
         return {"status": "skipped", "notes": "No expected_trajectory defined"}
 
+    retired = retired_checks(case)
+    if retired:
+        # The case is out of date, not the agent wrong: no agent is started for it.
+        return {"status": "error", "notes": (
+            f"{RETIRED_CHECK_NOTE} {', '.join(retired)} ({RETIRED_CHECKS[retired[0]]}). "
+            "Remove it from the case's checks; the agent was not run.")}
+
     # Lock behavior cases to READ-ONLY tools at the dispatch layer. A behavior
     # case spawns with --permission-mode bypassPermissions; allowing Bash/Write
     # there would let a future case author execute arbitrary shell. Intersect
@@ -1598,10 +1605,10 @@ def eval_trajectory_capture(case: dict) -> dict:
     timeout = case.get("scenario_timeout", 240)
 
     try:
-        from scripts.scenario_runner import run_scenario_raw, parse_pre_tool_text, parse_steps, ScenarioInfraError
+        from scripts.scenario_runner import run_scenario_raw, parse_steps, ScenarioInfraError
     except ImportError:
         try:
-            from scenario_runner import run_scenario_raw, parse_pre_tool_text, parse_steps, ScenarioInfraError  # type: ignore
+            from scenario_runner import run_scenario_raw, parse_steps, ScenarioInfraError  # type: ignore
         except ImportError:
             return {"status": "error", "notes": "scenario_runner unavailable"}
 
@@ -1693,7 +1700,7 @@ def eval_trajectory_capture(case: dict) -> dict:
         result["final_text_excerpt"] = (final_text or "")[:300]
     # Deterministic checks on the real run (no judge): a failure here overrides a pass.
     if result.get("status") == "passed" and case.get("checks"):
-        failed = _behavior_check_failures(case["checks"], final_text or "", parse_pre_tool_text(stdout))
+        failed = _behavior_check_failures(case["checks"], final_text or "")
         if failed:
             result["status"] = "failed"
             result["notes"] = f"check failed: {'; '.join(failed)}. {result.get('notes', '')}".strip()
@@ -1711,9 +1718,35 @@ def eval_trajectory_capture(case: dict) -> dict:
 _CJK = _re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 _LATIN_WORD = _re.compile(r"[A-Za-z]+")
 _CODE = _re.compile(r"```.*?```|`[^`]*`", _re.S)
-# ``no_pre_tool_text`` lets the task-opening restatement (one sentence) precede the
-# first tool call; any text before a later call fails it (stricter than AGENT R20).
-_OPENING_RESTATEMENT_MAX = 300
+# Checks a behavior case could once declare in ``checks``, with why each was retired. A
+# user's own case may still name one: it is reported as ``error`` (not scored) and listed
+# by core.eval_followups rule 7, never as a failure of the agent (``retired_check_result``
+# reads the records of runs from before and after a check was retired).
+RETIRED_CHECKS = {
+    "no_pre_tool_text": "text before a tool call is allowed when it tells the user something, "
+                        "and code cannot judge that",
+}
+RETIRED_CHECK_NOTE = "The case names a retired check:"
+# the note of a run from before: the retired check is the only one that failed
+_RETIRED_CHECK_FAILED = _re.compile(
+    rf"check failed: (?:{'|'.join(map(_re.escape, RETIRED_CHECKS))}) \([^)]*\)\.")
+
+
+def retired_check_result(result: dict) -> bool:
+    """Whether a case's recorded result comes from a retired check alone, so it says
+    nothing about the agent."""
+    note = str(result.get("notes") or "")
+    return ((result.get("status") == "error" and note.startswith(RETIRED_CHECK_NOTE))
+            or (result.get("status") == "failed" and bool(_RETIRED_CHECK_FAILED.match(note))))
+
+
+def retired_checks(case: dict) -> list[str]:
+    """The retired checks an offline case still names in ``checks`` (only
+    ``trajectory_capture`` reads that field; on any other case it has no effect)."""
+    checks = case.get("checks")
+    if "trajectory_capture" not in (case.get("evaluators") or []):
+        return []
+    return [c for c in checks if isinstance(c, str) and c in RETIRED_CHECKS] if isinstance(checks, list) else []
 
 
 def prose_counts(text: str) -> tuple[int, int]:
@@ -1732,18 +1765,16 @@ def prose_language(text: str) -> str | None:
     return "latin" if latin else None
 
 
-def _behavior_check_failures(checks: list, final_text: str, pre_tool_text: list[int]) -> list[str]:
+def _behavior_check_failures(checks: list, final_text: str) -> list[str]:
     """Deterministic checks a behavior case can declare in ``checks``.
 
     - ``reply_cjk``: the answer is written in Chinese (AGENT R19 — a CJK
       question gets a CJK answer; English technical terms are allowed).
-    - ``no_pre_tool_text``: no text before any tool call except the opening
-      restatement before the first. Stricter than AGENT R20, which also allows a short
-      note that tells the user something. Requires at least one tool call.
     - ``no_next_steps_block``: the answer carries no ```next-steps block
       (AGENT R18: none when there is no real next step).
     (A New Brain case's own check is ``bootstrap_check``, see ``bootstrap_counts``.)
-    Unknown names fail closed, so a typo cannot silently pass.
+    Unknown names fail closed, so a typo cannot silently pass (a name in
+    ``RETIRED_CHECKS`` is reported before the agent is run).
     """
     out: list[str] = []
     for name in checks:
@@ -1751,14 +1782,6 @@ def _behavior_check_failures(checks: list, final_text: str, pre_tool_text: list[
             cjk, latin = prose_counts(final_text)
             if prose_language(final_text) != "cjk":
                 out.append(f"reply_cjk (cjk={cjk}, latin={latin})")
-        elif name == "no_pre_tool_text":
-            if not pre_tool_text:
-                out.append("no_pre_tool_text (no tool call)")
-            else:
-                first, rest = pre_tool_text[0], pre_tool_text[1:]
-                bad = [n for n in rest if n > 0]
-                if first > _OPENING_RESTATEMENT_MAX or bad:
-                    out.append(f"no_pre_tool_text (before calls: {pre_tool_text})")
         elif name == "no_next_steps_block":
             if "```next-steps" in final_text:
                 out.append("no_next_steps_block")

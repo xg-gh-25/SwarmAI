@@ -25,17 +25,18 @@ Rules (numbered as in the design):
   5. a line is overdue: quick check > 2 days, full run > 15 days, online > 8 days
   6. a case failed in each of its last 4 comparable full runs (the case itself may
      be broken)
-  7. the golden set is over its limits, a product case has no purpose, or a private
-     case is hidden by a product case with the same id
+  7. the golden set is over its limits, a product case has no purpose, a case names a
+     retired check, or a private case is hidden by a product case with the same id
   8. (evolution) an online check is kept in fewer than 90% of turns or sessions, or
      the user corrected the agent in any session this week; a check already listed
      by rule 4 as worse than last week is not listed twice
 
 Inputs: the run records (EvalHistory), the daily canary state (the per-session
 quick check, which writes no run record) and the online-scoring state. From the
-online state only these fields are read, each bounded: a check id of the form
-``O<n>_NAME``, its ``rate``, up to 3 example sessions' ``title`` (80 chars) or
-``session_id``, the low sessions' ``title`` / ``session_id``, the type name of a
+online state only these fields are read, each bounded: a check id that is in
+``ONLINE_CHECK_NAMES`` (an older state may hold a retired one: it is left out), its
+``rate``, up to 3 example sessions' ``title`` (80 chars) or ``session_id``, the low
+sessions' ``title`` / ``session_id``, the type name of a
 ``sampler_error``, and ``trend[-2].rates``: the writer appends this week's entry to
 ``trend`` before it writes the file, so ``trend[-2]`` is the week before. Snippets
 and judge reasons never leave the state file through here. With
@@ -49,7 +50,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
 QUICK_TRIGGERS = frozenset({"canary", "session_canary", "deploy"})
-_ONLINE_CHECK_ID = re.compile(r"^O[1-9]_[A-Z_]{1,30}$")
 _TITLE_MAX = 80
 _SEVERITY = {"high": 0, "medium": 1, "low": 2}
 _QUICK_MAX_AGE = timedelta(days=2)
@@ -93,26 +93,18 @@ def _label(case: Mapping[str, Any] | None, cid: str, lang: str) -> str:
 
 EVAL, EVOLUTION = "eval", "evolution"
 _STANDING_RATE = 0.10  # rule 8: a check that fails in at least this share is a signal
-# Plain names of the online checks (jobs/handlers/session_quality.CHECKS).
+# Plain names of the online checks (jobs/handlers/session_quality.CHECKS). Only these ids
+# are read from a stored state, here and in EvalService.get_session_quality.
 ONLINE_CHECK_NAMES = {
     "O1_LANGUAGE": ("Answers in the language you asked in", "用你提问的语言回答"),
-    "O2_SILENT_TOOLS": ("No extra text before a tool call", "调工具前不写多余的话"),
     "O3_CORRECTIONS": ("Sessions you did not have to correct", "没被你纠正过的会话"),
     "O4_GOAL": ("Delivered what you asked (judge)", "交付了你要的东西（judge）"),
     "O5_TOOLS": ("Chose reasonable tools (judge)", "工具选得合理（judge）"),
 }
-# (action en, zh) of a check that fails on more than its rule forbids: a failure is not yet
-# a broken rule. AGENT R20 allows a short note before a call when it tells the user something.
-_STRICTER_THAN_RULE = {
-    "O2_SILENT_TOOLS": ("This check is stricter than the rule, which allows a short note that tells you "
-                        "something: look at the examples before changing anything.",
-                        "这项检查比规则更严：规则允许写一两句对你有用的说明。先看例子，再决定要不要改。"),
-}
 
 
 def _check_name(cid: str, lang: str) -> str:
-    names = ONLINE_CHECK_NAMES.get(cid)
-    return names[0 if lang == "en" else 1] if names else cid
+    return ONLINE_CHECK_NAMES[cid][0 if lang == "en" else 1]
 
 
 def _item(severity, rule, what_en, what_zh, why, action_en, action_zh, case_ids=(), kind=EVAL,
@@ -201,9 +193,12 @@ def _bvt_failures(latest: Mapping[str, Any] | None, by_id) -> list[dict]:
 def _not_measured(runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]:
     if not runs:
         return []
+    from scripts.eval_runner import retired_check_result
+
     latest = _statuses(runs[0])
     out = []
-    errors = [cid for cid, r in latest.items() if r.get("status") == "error"]
+    # a case that names a retired check is listed by rule 7, with what to change
+    errors = [cid for cid, r in latest.items() if r.get("status") == "error" and not retired_check_result(r)]
     if errors:
         out.append(_item(
             "medium", 2, f"{_cases_en(len(errors))} {_were(len(errors))} not measured (not scored)",
@@ -234,15 +229,27 @@ def _not_measured(runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]:
 
 
 def _offline_regressions(full_runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]:
+    from scripts.eval_runner import retired_check_result
+
     if not full_runs:
         return []
     now = _statuses(full_runs[0])
-    before = _statuses(full_runs[1]) if len(full_runs) > 1 else {}
+    earlier = [_statuses(r) for r in full_runs[1:]]
+
+    def before(cid: str) -> Mapping[str, Any] | None:
+        """The case's result in the previous full run; one that only a retired check
+        failed says nothing, so the run before that is read instead."""
+        for run in earlier:
+            r = run.get(cid)
+            if r is None or not retired_check_result(r):
+                return r
+        return None
     failing = [cid for cid, r in now.items()
-               if r.get("eval_method") in ("behavior", "llm") and r.get("status") == "failed"]
+               if r.get("eval_method") in ("behavior", "llm") and r.get("status") == "failed"
+               and not retired_check_result(r)]
     # Failing in both runs is not news (rule 6 lists a case that keeps failing).
-    flipped = [c for c in failing if (before.get(c) or {}).get("status") == "passed"]
-    new = [c for c in failing if c not in before]
+    flipped = [c for c in failing if (before(c) or {}).get("status") == "passed"]
+    new = [c for c in failing if before(c) is None]
     out = []
 
     def names(ids, lang, sep):
@@ -309,7 +316,7 @@ def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list
     checks = state.get("checks") if isinstance(state.get("checks"), Mapping) else {}
     worse = set()
     for cid, check in sorted(checks.items()):
-        if not isinstance(check, Mapping) or not _ONLINE_CHECK_ID.match(str(cid)):
+        if not isinstance(check, Mapping) or cid not in ONLINE_CHECK_NAMES:
             continue
         rate, last = check.get("rate"), previous.get(cid)
         if not isinstance(rate, (int, float)) or not isinstance(last, (int, float)) or rate <= last:
@@ -320,9 +327,8 @@ def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list
         out.append(_item("medium", 4, f"{_check_name(cid, 'en')} fails more often: {last:.0%} → {rate:.0%}",
                          f"「{_check_name(cid, 'zh')}」失败变多：{last:.0%} → {rate:.0%}",
                          "; ".join(s for s in sessions if s),
-                         *(_STRICTER_THAN_RULE.get(cid) or (
-                             "Open the example sessions and see which rule was not kept.",
-                             "打开例子里的会话，看哪条规则没守住。")), kind=EVOLUTION))
+                         "Open the example sessions and see which rule was not kept.",
+                         "打开例子里的会话，看哪条规则没守住。", kind=EVOLUTION))
     out += _standing(checks, worse, include_session_text)
     rep = state.get("repeat_corrections") if isinstance(state.get("repeat_corrections"), Mapping) else {}
     repeats, total = rep.get("repeats"), rep.get("corrections")
@@ -346,7 +352,7 @@ def _standing(checks: Mapping[str, Any], worse: set, include_session_text: bool)
     week. Corrections are the user's own words, so any one counts."""
     out = []
     for cid, check in sorted(checks.items()):
-        if cid in worse or not isinstance(check, Mapping) or not _ONLINE_CHECK_ID.match(str(cid)):
+        if cid in worse or not isinstance(check, Mapping) or cid not in ONLINE_CHECK_NAMES:
             continue
         rate, failed, checked = check.get("rate"), check.get("failed"), check.get("checked")
         if not isinstance(rate, (int, float)) or not isinstance(failed, int) or not isinstance(checked, int):
@@ -360,13 +366,11 @@ def _standing(checks: Mapping[str, Any], worse: set, include_session_text: bool)
                                  "Each correction is where you said it was wrong: decide whether it needs a rule or a case.",
                                  "每次纠正都是你说过“不对”的地方：决定要改规则，还是加一条 case。",
                                  kind=EVOLUTION))
-        elif cid in ("O1_LANGUAGE", "O2_SILENT_TOOLS") and rate >= _STANDING_RATE:
-            action = _STRICTER_THAN_RULE.get(cid) or (
-                "The rule exists but is not a habit yet: look at the examples.",
-                "规则有了，但还没变成习惯：看看例子。")
+        elif cid == "O1_LANGUAGE" and rate >= _STANDING_RATE:
             out.append(_item("low", 8, f"“{_check_name(cid, 'en')}” is kept in {1 - rate:.0%} ({checked - failed}/{checked})",
                              f"「{_check_name(cid, 'zh')}」只有 {1 - rate:.0%} 做到（{checked - failed}/{checked}）",
-                             sessions, *action, kind=EVOLUTION))
+                             sessions, "The rule exists but is not a habit yet: look at the examples.",
+                             "规则有了，但还没变成习惯：看看例子。", kind=EVOLUTION))
     return out
 
 
@@ -387,11 +391,14 @@ def _overdue(runs, full_runs, state, now: datetime) -> list[dict]:
 
 
 def _always_failing(full_runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]:
+    from scripts.eval_runner import retired_check_result
+
     if len(full_runs) < _BROKEN_RUNS:
         return []
     window = [_statuses(r) for r in full_runs[:_BROKEN_RUNS]]
     ids = [cid for cid in window[0]
-           if all((w.get(cid) or {}).get("status") == "failed" for w in window)]
+           if all((w.get(cid) or {}).get("status") == "failed" and not retired_check_result(w[cid])
+                  for w in window)]
     if not ids:
         return []
     return [_item("medium", 6, f"{_cases_en(len(ids))} failed in each of the last {_BROKEN_RUNS} full runs",
@@ -402,6 +409,7 @@ def _always_failing(full_runs: Sequence[Mapping[str, Any]], by_id) -> list[dict]
 
 def _golden_set(cases: Sequence[Mapping[str, Any]], shadowed: Iterable[str]) -> list[dict]:
     from core.golden_set_store import PRODUCT_CAP, TOTAL_CAP, is_product_case
+    from scripts.eval_runner import retired_checks
 
     out = []
     live = [c for c in cases if c.get("tier") != "archived"]
@@ -417,6 +425,16 @@ def _golden_set(cases: Sequence[Mapping[str, Any]], shadowed: Iterable[str]) -> 
         out.append(_item("low", 7, f"{_cases_en(len(unexplained), 'product case')} {_have(len(unexplained))} no purpose",
                          f"{len(unexplained)} 条产品 case 没写目的", "",
                          "This should not ship; report it.", "这不该发布出去，请反馈。", unexplained))
+    outdated = {c["id"]: retired_checks(c) for c in live if c.get("tier") != "draft" and retired_checks(c)}
+    if outdated:
+        n = len(outdated)
+        out.append(_item("medium", 7, f"{_cases_en(n)} name{'s' if n == 1 else ''} a retired check",
+                         f"{n} 条 case 还在用已退役的检查",
+                         ", ".join(sorted({name for names in outdated.values() for name in names})),
+                         "Remove it from the case's checks; until then the agent is not run for it. "
+                         "The agent did nothing wrong.",
+                         "把它从 case 的 checks 里删掉；删掉之前不会为它运行 agent。不是 agent 的问题。",
+                         outdated))
     hidden = list(shadowed or [])
     if hidden:
         out.append(_item("low", 7, f"{len(hidden)} of your cases {'is' if len(hidden) == 1 else 'are'} hidden by a product case with the same id",

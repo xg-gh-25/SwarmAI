@@ -141,7 +141,7 @@ async def get_golden_set(category: Optional[str] = Query(default=None)):
 
 @router.get("/session-quality")
 async def get_session_quality():
-    """The Online tab: the last online-scoring run (checks O1–O5 over the owner's
+    """The Online tab: the last online-scoring run (checks O1, O3–O5 over the owner's
     sessions from the last 7 days, low-scoring sessions, weekly trend)."""
     svc = get_eval_service()
     return svc.get_session_quality()

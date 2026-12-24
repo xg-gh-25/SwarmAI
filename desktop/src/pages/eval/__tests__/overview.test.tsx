@@ -68,11 +68,11 @@ describe('Overview', () => {
     expect(screen.getByTestId('release-check-redline').getAttribute('data-passed')).toBe('true');
   });
 
-  it('says why it is releasable in one sentence, naming the watched cases that fail', async () => {
+  it('says why it is releasable in one sentence, naming the watched cases that did not pass', async () => {
     routes['GET /eval/health'] = health({ verdict: 'release', reason: 'x', checks: checks({
       record: { known_issues: [{ id: 'W1' }, { id: 'W2' }] } }) });
     show(<OverviewTab />);
-    expect((await screen.findByTestId('overview-lede')).textContent).toBe('All 36 release-blocking cases pass. 2 watched cases fail; they do not block.');
+    expect((await screen.findByTestId('overview-lede')).textContent).toBe('All 36 release-blocking cases pass. 2 watched cases did not pass; they do not block.');
   });
 
   it('lists eval problems and behaviour signals as two groups; a row opens its evidence, handed to Swarm from there', async () => {
@@ -80,7 +80,7 @@ describe('Overview', () => {
       title: 'Recall finds memory', affected_by: [], evaluators: [], last_result: null }] };
     routes['GET /eval/health'] = health({ verdict: 'release', reason: 'x', checks: checks() }, {
       follow_ups: [{ kind: 'eval', severity: 'high', rule: 1, what: { en: 'Case X has no teeth' }, why: '[decision-judge conf=0.9] raw', action: { en: 'Check the case' }, case_ids: ['X'] }],
-      evolution: [{ kind: 'evolution', severity: 'medium', rule: 4, what: { en: 'Silent tool calls rising' }, why: 'w', action: { en: 'a' }, case_ids: [] }],
+      evolution: [{ kind: 'evolution', severity: 'medium', rule: 4, what: { en: 'Wrong-language answers rising' }, why: 'w', action: { en: 'a' }, case_ids: [] }],
     });
     const { actions, go } = show(<OverviewTab />);
     const needs = await screen.findAllByTestId('needs-item');
@@ -134,11 +134,13 @@ describe('Overview', () => {
     routes['GET /eval/session-quality'] = { trend: [], low_details: [], sessions_checked: 33, checks: {
       O1_LANGUAGE: { checked: 512, failed: 43, rate: 0.084, examples: [] },
       O2_SILENT_TOOLS: { checked: 463, failed: 189, rate: 0.408, examples: [] } } };
-    show(<OverviewTab />);
+    const { container } = show(<OverviewTab />);
     expect((await screen.findByTestId('dimension-cognition-head')).textContent).toBe('21/21');
-    expect(screen.getByTestId('dimension-cognition-sub').textContent).toBe('2 of 5 watched cases fail');
+    expect(screen.getByTestId('dimension-cognition-sub').textContent).toBe('2 of 5 watched cases did not pass');
     expect(screen.getByTestId('dimension-responsibility-head').textContent).toBe('13/13');
-    await waitFor(() => expect(screen.getByTestId('dimension-responsibility-sub').textContent).toBe('No text before a tool call 59%'));
+    await waitFor(() => expect(screen.getByTestId('dimension-responsibility-sub').textContent).toBe('Answers in your language 92%'));
+    // a result stored before O2 was retired still holds it: it is not shown
+    expect(container.textContent).not.toMatch(/tool call|59%/);
     expect(screen.getByTestId('dimension-cost-head').textContent).toBe('no data yet');
   });
 

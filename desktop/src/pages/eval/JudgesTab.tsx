@@ -30,7 +30,7 @@ export function JudgesTab() {
       t(`every judge fixes model and prompt; temperature ${temps}`, `每个 judge 都固定了模型和 prompt；temperature ${temps}`),
       fixedTemp ? 'ok' : 'gap', fixedTemp ? t('done', '做到') : t('temperature not 0', '温度不是 0')],
     [t('What code can check never goes to a judge', '能用代码判的绝不交给 judge'),
-      t('offline cases check the trajectory first, the judge only after; online O1–O3 are code checks', '离线考题先做轨迹检查，过了才调 judge；线上 O1–O3 全是代码检查'), 'ok', t('done', '做到')],
+      t('offline cases check the trajectory first, the judge only after; online O1 and O3 are code checks', '离线考题先做轨迹检查，过了才调 judge；线上 O1、O3 全是代码检查'), 'ok', t('done', '做到')],
     [t('Uncalibrated scores stay in the watch tier', '未校准的分只进观测档，不做放行依据'),
       t('judged offline answers and the online sample are all watch', 'judge 判的离线回答和线上抽查都在观测档'), J.gating_judged === 0 ? 'ok' : 'gap', J.gating_judged === 0 ? t('done', '做到') : t('not yet', '没做到')],
     [t('Subjective items are not scored', '主观项默认不打分'), t('tone and style get no number', '语气风格不给数字'), 'ok', t('done', '做到')],

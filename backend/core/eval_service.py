@@ -502,7 +502,10 @@ class EvalService:
         read from its state file and projected field by field (session-derived text
         is the owner's, shown on the owner's machine, but only these fields and each
         bounded). No file yet → ``last_run: None``; a sampler fault → ``sampler_error``
-        (shown as "did not run", never as zero)."""
+        (shown as "did not run", never as zero). A check id that is not a current one (a
+        state written before a check was retired) is left out."""
+        from core.eval_followups import ONLINE_CHECK_NAMES
+
         data = self._context_state(".session-quality-state.json") or {}
 
         def _example(e) -> dict:
@@ -515,11 +518,11 @@ class EvalService:
 
         checks = {}
         for cid, c in (data.get("checks") or {}).items():
-            if not isinstance(c, dict):
+            if not isinstance(c, dict) or cid not in ONLINE_CHECK_NAMES:
                 continue
-            checks[str(cid)[:40]] = {"checked": c.get("checked"), "failed": c.get("failed"),
-                                     "rate": c.get("rate"),
-                                     "examples": [_example(e) for e in (c.get("examples") or [])[:3]]}
+            checks[cid] = {"checked": c.get("checked"), "failed": c.get("failed"),
+                           "rate": c.get("rate"),
+                           "examples": [_example(e) for e in (c.get("examples") or [])[:3]]}
         sampler_error = data.get("sampler_error")
         summaries: dict[str, bool] = {}
 
@@ -554,8 +557,8 @@ class EvalService:
             # cover the window
             "repeat_corrections": self._project_repeats(data.get("repeat_corrections")),
             "trend": [{"week": str(t.get("week") or "")[:10], "at": t.get("at"),
-                       "rates": {str(k)[:40]: v for k, v in (t.get("rates") or {}).items()
-                                 if isinstance(v, (int, float))},
+                       "rates": {k: v for k, v in (t.get("rates") or {}).items()
+                                 if k in ONLINE_CHECK_NAMES and isinstance(v, (int, float))},
                        "metrics": self._project_metrics(t.get("metrics")),
                        "repeat_rate": t.get("repeat_rate") if isinstance(t.get("repeat_rate"), (int, float)) else None,
                        "backfilled": bool(t.get("backfilled")),

@@ -223,49 +223,6 @@ def parse_steps(stdout: str) -> list[dict]:
     return steps
 
 
-def parse_pre_tool_text(stdout: str) -> list[int]:
-    """Length of the assistant text emitted before each tool_use, in order.
-
-    Text is counted from the previous tool_use (or the start) up to the next
-    tool_use, across stream events. Used by the ``no_pre_tool_text`` check
-    (no text before a call except the one restatement sentence that opens a task;
-    stricter than AGENT R20).
-    """
-    blocks: list = []
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        message = event.get("message") if isinstance(event, dict) else None
-        if not isinstance(message, dict) or message.get("role") not in (None, "assistant"):
-            continue
-        content = message.get("content")
-        if isinstance(content, list):
-            blocks.extend(content)
-    return pre_tool_text_lengths(blocks)
-
-
-def pre_tool_text_lengths(blocks) -> list[int]:
-    """Length of the text before each tool_use in a sequence of assistant content
-    blocks, in order (``no_pre_tool_text``). Shared by the offline run (stream-json
-    events) and the online scoring of real sessions (stored message blocks)."""
-    lengths: list[int] = []
-    pending = 0
-    for block in blocks:
-        if not isinstance(block, dict):
-            continue
-        if block.get("type") == "text" and isinstance(block.get("text"), str):
-            pending += len(block["text"].strip())
-        elif block.get("type") == "tool_use":
-            lengths.append(pending)
-            pending = 0
-    return lengths
-
-
 _SWARMAI_PROMPT_CACHE: dict[str, str] = {}
 
 

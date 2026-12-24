@@ -161,7 +161,7 @@ SYSTEM_JOBS: list[Job] = [
     ),
 
     # --- Online eval scoring (jobs/handlers/session_quality.py) ---
-    # Weekly: checks the owner's sessions from the last 7 days (O1–O3 over every
+    # Weekly: checks the owner's sessions from the last 7 days (O1, O3 over every
     # session, the judge on at most 10) and writes the state the Online tab and the
     # follow-ups read. Friday, end of week (no weekend clock jobs: test_job_schedules
     # test_no_clock_job_runs_on_weekend; weekend runs go unmonitored).

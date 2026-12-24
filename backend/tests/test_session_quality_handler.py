@@ -107,10 +107,11 @@ def test_deterministic_checks_cover_every_session_and_name_examples(tmp_path):
     sessions = {"a": _good(), "b": _english_answer_to_chinese(), "c": _chatty_tools()}
     corrections = [{"type": "user_correction", "session_id": "c", "ts": NOW.timestamp()}]
     result, _, _ = _run(tmp_path, sessions, corrections=corrections)
-    o1, o2, o3 = (result["checks"][k] for k in ("O1_LANGUAGE", "O2_SILENT_TOOLS", "O3_CORRECTIONS"))
+    # O2 is retired: text before a tool call ("c") is not scored, and the other ids stay
+    assert list(result["checks"]) == ["O1_LANGUAGE", "O3_CORRECTIONS", "O4_GOAL", "O5_TOOLS"]
+    o1, o3 = result["checks"]["O1_LANGUAGE"], result["checks"]["O3_CORRECTIONS"]
     assert (o1["checked"], o1["failed"]) == (3, 1) and o1["examples"][0]["title"] == "Wrong language"
     assert o1["examples"][0]["snippet"] == "这个函数是做什么的？"
-    assert (o2["checked"], o2["failed"]) == (2, 1) and o2["examples"][0]["session_id"] == "c"
     assert (o3["checked"], o3["failed"], o3["rate"]) == (3, 1, 0.333)
 
 
@@ -183,6 +184,36 @@ def test_the_state_file_is_written_and_the_dashboard_reads_the_same_numbers(tmp_
     assert shown["checks"]["O1_LANGUAGE"]["examples"][0]["title"] == "Wrong language"
     assert shown["repeat_corrections"] == {"corrections": 1, "repeats": 1, "rate": 1.0}
     assert shown["trend"][-1]["repeat_rate"] == 1.0
+
+
+def test_a_stored_state_with_the_retired_check_loads_without_it(tmp_path, monkeypatch):
+    """A state written before O2 was retired: it is not shown, makes no follow-up, and the
+    next run keeps its older weeks."""
+    from core.eval_followups import ONLINE_CHECK_NAMES
+    from core.eval_service import EvalService
+    from tests._eval_golden_fixture import install_golden_fixture
+
+    assert tuple(ONLINE_CHECK_NAMES) == sq.CHECKS
+    o2 = {"checked": 200, "failed": 100, "rate": 0.5, "examples": [{"session_id": "s", "title": "Chatty"}]}
+    o1 = {"checked": 200, "failed": 4, "rate": 0.02, "examples": []}
+    stored = {"last_run": NOW.isoformat(), "window_days": 7, "sessions_checked": 3,
+              "checks": {"O1_LANGUAGE": o1, "O2_SILENT_TOOLS": o2}, "low_details": [],
+              "trend": [{"week": "2026-W42", "rates": {"O1_LANGUAGE": 0.02, "O2_SILENT_TOOLS": 0.2}},
+                        {"week": "2026-W43", "rates": {"O1_LANGUAGE": 0.02, "O2_SILENT_TOOLS": 0.5}}]}
+    spath = tmp_path / ".context" / ".session-quality-state.json"
+    spath.parent.mkdir()
+    spath.write_text(json.dumps(stored))
+    (tmp_path / "Eval" / "EvalHistory").mkdir(parents=True)
+    install_golden_fixture(monkeypatch, tmp_path, {"version": 2, "cases": []})
+    service = EvalService(workspace_root=tmp_path)
+    shown = service.get_session_quality()
+    assert shown["checks"] == {"O1_LANGUAGE": o1} and shown["sessions_checked"] == 3
+    assert [t["rates"] for t in shown["trend"]] == [{"O1_LANGUAGE": 0.02}] * 2
+    assert not [i for i in service.get_follow_ups() if i["rule"] in (4, 8)]
+    result, _, _ = _run(tmp_path, {"a": _good()}, state=stored)
+    assert "O2_SILENT_TOOLS" not in result["checks"]
+    assert [t["week"] for t in result["trend"]] == ["2026-W42", "2026-W43", "2026-W44"]
+    assert "O2_SILENT_TOOLS" not in result["trend"][-1]["rates"]
 
 
 def test_a_sampler_error_and_an_empty_week_are_different(tmp_path):

@@ -100,7 +100,7 @@ export function GuideTab() {
             <td className="py-2 pr-3">{t('offline answers judged; online: delivered or not', '离线考题的回答判定；线上：交付了没有')}</td>
             <td className="py-2 text-[var(--color-text-dim)]">{t('tone · not scored', '语气风格 · 拒绝打分')}</td></tr>
           <tr className="border-t border-[var(--color-border)]"><th className="text-left font-normal py-2 pr-3 text-[var(--color-text-muted)]">{t('Glass box · the process', '玻璃盒 · 整个过程')}</th>
-            <td className="py-2 pr-3">{t('offline tool trajectory; online: no text before tool calls', '离线考题的工具轨迹；线上：调工具前不写字')}</td>
+            <td className="py-2 pr-3">{t('offline tool trajectory', '离线考题的工具轨迹')}</td>
             <td className="py-2 pr-3">{t('online: tools chosen sensibly', '线上：工具选得对不对')}</td><td className="py-2 text-[var(--color-text-dim)]">—</td></tr>
           <tr className="border-t border-[var(--color-border)]"><th className="text-left font-normal py-2 pr-3 text-[var(--color-text-muted)]">{t('White box · one step', '白盒 · 单个步骤')}</th>
             <td className="py-2 pr-3">{t('quick checks: each probes one behaviour of one subsystem', '快速检查：每条探一个子系统的一个行为')}</td>

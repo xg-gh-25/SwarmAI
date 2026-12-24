@@ -245,7 +245,7 @@ def run_eval_scheduled(
 
     behavior_note = ""
     if behavior_failed:
-        behavior_note = (f"⚠️ behavior (non-deterministic) {len(behavior_failed)} failed — "
+        behavior_note = (f"⚠️ behavior (non-deterministic) {len(behavior_failed)} did not pass — "
                          f"verify before alarm: {', '.join(behavior_failed[:5])}")
 
     fingerprint = "|".join(reasons)  # "" when clean — behavior_note excluded by design
