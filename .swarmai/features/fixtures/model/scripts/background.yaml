@@ -1,0 +1,8 @@
+# A background command that keeps running after the turn ends (a log watcher: one of the
+# long-lived services the app lets run in the background), then the answer.
+steps:
+  - text: "You want the log watched while we go on."
+    tool_use:
+      name: Bash
+      input: {command: "tail -f /dev/null", description: "Watch the server log", run_in_background: true}
+  - text: "The log is being watched."

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SessionTab } from './SessionTab';
 import type { OpenTab } from '../types';
+import type { TaskState } from '../taskState';
+import type { TabTaskState } from '../useTaskStates';
 
 const CSS = readFileSync(join(__dirname, '..', '..', '..', 'index.css'), 'utf8');
 
@@ -74,82 +76,38 @@ describe('SessionTab active-state styling', () => {
   });
 });
 
-describe('SessionTab — background agents after the turn ended', () => {
+describe('SessionTab: its task state', () => {
   const tab: OpenTab = { id: 'tab-bg', title: 'Work', agentId: 'agent-1', isNew: false, sessionId: 'sess-bg' };
-  const renderTab = (status?: 'streaming' | 'idle') =>
-    render(<SessionTab tab={tab} index={0} isActive={false} onSelect={vi.fn()} onClose={vi.fn()} status={status} />);
+  const items = [{ type: 'agent' as const, id: 'a', title: 'Review the parser' }, { type: 'command' as const, id: 'b', title: 'Build' },
+    { type: 'run' as const, id: 'r', title: 'Port' }];
+  const task = (state: TaskState): TabTaskState => ({ tabId: 'tab-bg', sessionId: 'sess-bg', title: 'Work', state, enteredAt: 1, runs: null });
+  const renderTab = (state: TaskState | null, over: { status?: 'complete_unread' | 'error'; variant?: 'swarm-out' | 'hive' } = {}) =>
+    render(<SessionTab tab={tab} index={0} isActive={false} onSelect={vi.fn()} onClose={vi.fn()} task={state ? task(state) : undefined} {...over} />)
+      .container.querySelector<HTMLElement>('[data-task-mark]');
 
-  it('idle with running background agents: a working ring, their count and what each does', async () => {
-    const { backgroundAgentsStore } = await import('../../../stores/backgroundAgentsStore');
-    backgroundAgentsStore.apply('sess-bg', [
-      { toolUseId: 'a', status: 'running', description: 'Review the parser' },
-      { toolUseId: 'b', status: 'running', description: 'Search the docs' },
-      { toolUseId: 'c', status: 'completed', description: 'Done one' },
-    ]);
-    try {
-      renderTab('idle');
-      const el = screen.getByTestId('tab-background-agents');
-      expect(el.textContent).toBe('2');
-      expect(el.getAttribute('title')).toContain('Review the parser');
-      expect(el.getAttribute('title')).not.toContain('Done one');
-    } finally {
-      backgroundAgentsStore.apply('sess-bg', []);
+  it('work that goes on: a working ring with what runs on this machine, on every kind of tab', () => {
+    for (const variant of [undefined, 'swarm-out', 'hive'] as const) {
+      const el = renderTab({ kind: 'background', items }, { variant });
+      expect(el?.dataset.taskMark).toBe('background');
+      expect(el?.textContent).toBe('2');            // the Hive run is counted by the runs mark
+      expect(el?.getAttribute('title')).toContain('Review the parser');
     }
   });
 
-  it('while the turn streams the streaming dot says it; none running shows nothing', async () => {
-    const { backgroundAgentsStore } = await import('../../../stores/backgroundAgentsStore');
-    backgroundAgentsStore.apply('sess-bg', [{ toolUseId: 'a', status: 'running', description: 'x' }]);
-    try {
-      const view = renderTab('streaming');
-      expect(view.queryByTestId('tab-background-agents')).toBeNull();
-      view.unmount();
-      backgroundAgentsStore.apply('sess-bg', [{ toolUseId: 'a', status: 'completed', description: 'x' }]);
-      renderTab('idle');
-      expect(screen.queryByTestId('tab-background-agents')).toBeNull();
-    } finally {
-      backgroundAgentsStore.apply('sess-bg', []);
-    }
+  it('only Hive runs go on: the ring still shows, without a number', () => {
+    const el = renderTab({ kind: 'background', items: [items[2]] });
+    expect(el?.dataset.taskMark).toBe('background');
+    expect(el?.textContent).toBe('');
   });
-});
 
-describe('SessionTab — background agents wording', () => {
-  it('one agent reads in the singular', async () => {
-    const i18n = (await import('../../../i18n')).default;
-    const { backgroundAgentsStore } = await import('../../../stores/backgroundAgentsStore');
-    await i18n.changeLanguage('en');
-    backgroundAgentsStore.apply('sess-one', [{ toolUseId: 'a', status: 'running', description: 'x' }]);
-    try {
-      render(<SessionTab tab={{ id: 't-one', title: 'W', agentId: 'a', isNew: false, sessionId: 'sess-one' }}
-        index={0} isActive={false} onSelect={vi.fn()} onClose={vi.fn()} status="idle" />);
-      expect(screen.getByTestId('tab-background-agents').getAttribute('aria-label')).toBe('1 background agent running');
-    } finally {
-      backgroundAgentsStore.apply('sess-one', []);
-    }
+  it('the unread mark stays, next to the state', () => {
+    const el = renderTab({ kind: 'background', items }, { status: 'complete_unread' });
+    expect(screen.getByLabelText('Unread messages')).toBeTruthy();
+    expect(el).not.toBeNull();
   });
-});
 
-describe('SessionTab — background agents never cross tabs', () => {
-  it('each tab shows only its own session\'s agents; a tab with no session shows none', async () => {
-    const { backgroundAgentsStore } = await import('../../../stores/backgroundAgentsStore');
-    backgroundAgentsStore.apply('sess-A', [{ toolUseId: 'a', status: 'running', description: 'A work' }]);
-    backgroundAgentsStore.apply('sess-B', []);
-    try {
-      const mk = (id: string, sessionId?: string) => (
-        <SessionTab key={id} tab={{ id, title: id, agentId: 'a', isNew: false, sessionId }}
-          index={0} isActive={false} onSelect={vi.fn()} onClose={vi.fn()} status="idle" />);
-      const view = render(<div>{mk('tA', 'sess-A')}{mk('tB', 'sess-B')}{mk('tN')}</div>);
-      const marks = view.getAllByTestId('tab-background-agents');
-      expect(marks).toHaveLength(1);
-      expect(marks[0].parentElement?.textContent).toContain('tA');
-      // B starts one: A keeps its own count, B gets its own
-      const { act, waitFor } = await import('@testing-library/react');
-      act(() => backgroundAgentsStore.apply('sess-B', [{ toolUseId: 'b', status: 'running', description: 'B work' },
-                                                       { toolUseId: 'c', status: 'running', description: 'B more' }]));
-      await waitFor(() => expect(view.getAllByTestId('tab-background-agents').map((m) => m.textContent)).toEqual(['1', '2']));
-    } finally {
-      backgroundAgentsStore.apply('sess-A', []);
-      backgroundAgentsStore.apply('sess-B', []);
-    }
+  it('only the task state speaks: a tab status alone draws no mark', () => {
+    expect(renderTab(null, { status: 'error' })).toBeNull();
+    expect(renderTab({ kind: 'finished' }, { status: 'error' })).toBeNull();
   });
 });

@@ -43,6 +43,9 @@ export interface TabNoticeInput {
   severity: TabNoticeSeverity;
   message: string;
   action?: TabNoticeAction;
+  /** The task state this notice already tells the person about: the line above the input
+   *  (pages/chat/components/TaskStateLine) then does not say it again. */
+  says?: 'waits_for_you' | 'stopped_early';
   /** Remove the notice after this many ms (only if it was not replaced since). */
   autoDismissMs?: number;
 }

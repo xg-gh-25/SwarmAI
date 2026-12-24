@@ -730,10 +730,14 @@ async def test_a_task_that_never_ends_stops_counting_past_its_cap(monkeypatch, c
     await _settle(c)
     clock.t += csr.BG_SILENT_TASK_CAP_S - 60
     assert r.background_tasks == {started["task_id"]}
+    assert r.background_task_rows() == [{      # as a tab names it: the CLI's own description
+        "id": started["task_id"], "tool_use_id": started["tool_use_id"],
+        "title": started["description"], "kind": "local_bash"}]
     clock.t += 120
     with caplog.at_level("WARNING", logger="core.cli_stream_reader"):
         assert r.background_tasks == frozenset()
         assert r.background_tasks == frozenset()
+    assert r.background_task_rows() == []     # the same count: past its cap it is not named either
     assert sum("bg_task_stale" in rec.message for rec in caplog.records) == 1
     assert started["task_id"] in caplog.text and "local_bash" in caplog.text
     notified = r.notif_count

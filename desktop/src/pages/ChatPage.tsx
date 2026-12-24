@@ -50,11 +50,13 @@ import { useContextUsageRefresh } from '../hooks/contextUsage';
 import { useVoiceConversation } from '../hooks/useVoiceConversation';
 import { ChatHeader, ChatInput, TabView, AlertsPill } from './chat/components';
 import { TabNoticeBar } from './chat/components/TabNoticeBar';
+import { TaskStateLine } from './chat/components/TaskStateLine';
+import { useTaskStates } from './chat/useTaskStates';
 import { resetTabToNewSession as resetTabById } from './chat/resetTab';
 import { tabNoticeStore, type NoticeTarget } from '../stores/tabNoticeStore';
 import { terminalLocation } from '../stores/terminalLocation';
 import { ATTACH_TERMINAL_EVENT } from '../stores/TerminalStore';
-import { sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground, type TurnControlDeps } from './chat/turnControls';
+import { sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground, withComposerText, type TurnControlDeps } from './chat/turnControls';
 // HistoryOverlay retired (M3): migrated to OverlayHost registry (overlaySurfaces.tsx).
 // parseWorkPacket still used by ChatPage's dispatch (linked_context → work packet);
 // ToDoOverlay itself retired (M4): migrated to the OverlayHost registry.
@@ -2706,12 +2708,11 @@ export default function ChatPage() {
 
   // Handle Continue — sends "continue" as user message when model stopped prematurely.
   // Matches Claude Code terminal /continue behavior.
-  // Sets both ref AND state to avoid stale ref if handleSendMessage returns early.
+  // It is a send of its own: the text and files the person has in the composer for their
+  // next message are neither sent nor touched.
   const handleContinue = useCallback(() => {
-    inputValueRef.current = 'continue';
-    setInputValue('continue');
-    handleSendMessage();
-  }, [handleSendMessage, setInputValue]);
+    void sendMessage(withComposerText(turnDepsRef.current!, 'continue'));
+  }, []);
 
   // Handle inline permission decision — called from InlinePermissionRequest component
   // via ContentBlockRenderer → AssistantMessageView → MessageBubble prop chain.
@@ -2847,6 +2848,11 @@ export default function ChatPage() {
     return () => { if (raf) cancelAnimationFrame(raf); };
   }, []);
 
+  // Every open tab's task state: the header's marks and the line above the input.
+  const taskStates = useTaskStates(openTabs.map((tab) => tab.id), (id) => tabMapRef.current.get(id));
+  const inputReadOnly = isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId;
+  const inputDisabled = health.status === 'disconnected' || isLimited('/chat') || isWaitingForBusy || isRefreshing;
+
   // Render
   return (
     <ChatDropZone addFiles={addFiles} addWorkspaceFiles={addWorkspaceFiles}>
@@ -2858,6 +2864,7 @@ export default function ChatPage() {
         onTabClose={handleTabClose}
         onNewSession={handleNewSession}
         tabStatuses={tabStatuses}
+        taskStates={taskStates}
         isNewTabDisabled={normalTabs(openTabs).length >= normalChatMax(maxTabsInfo.chatMax)}
         outputCount={canvas.outputCount}
         lastSeenOutputCount={canvas.lastSeenOutputCount}
@@ -3026,7 +3033,6 @@ export default function ChatPage() {
                     onCancelQueued={handleCancelQueued}
                     onRetrySend={handleRetrySend}
                     onContinue={handleContinue}
-                    onStopBackground={stableStopBackground}
                     onRetryQueueTimeout={handleRetryQueueTimeout}
                   />
                   </RemoteContentContext.Provider>
@@ -3048,8 +3054,14 @@ export default function ChatPage() {
                 </div>
               )}
 
+              {/* Is the work finished? Not where nothing can be sent (a read-only Hive tab) */}
+              {!inputReadOnly && (
+                <TaskStateLine task={activeTabId ? taskStates[activeTabId] : undefined} canSend={!inputDisabled}
+                  onContinue={handleContinue} onStopBackground={stableStopBackground} />
+              )}
+
               {/* Input Area — an accepted Swarm Out run's Hive session is read-only */}
-              {isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId ? (
+              {inputReadOnly ? (
                 <div className="chat-column py-3 text-[12.5px] text-[var(--color-text-muted)] text-center border-t border-[var(--color-border)]"
                   data-testid="hive-tab-read-only">{t('swarmOut.hiveTab.readOnly')}</div>
               ) : <ChatInput
@@ -3077,7 +3089,7 @@ export default function ChatPage() {
                 contextPct={contextWarning?.pct ?? null}
                 contextLevel={contextWarning?.level ?? null}
                 promptMetadata={promptMetadata}
-                disabled={health.status === 'disconnected' || isLimited('/chat') || isWaitingForBusy || isRefreshing}
+                disabled={inputDisabled}
                 activeTabIdRef={activeTabIdRef}
                 inputValueMapRef={inputValueMapRef}
                 onInputValueChange={(tabId: string, value: string) => {

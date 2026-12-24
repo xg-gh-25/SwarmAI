@@ -210,13 +210,43 @@
     },
     "tabStatus": {
       "streaming": "Streaming",
-      "waitingInput": "Waiting for input",
-      "permissionNeeded": "Permission needed",
-      "error": "Error",
-      "newContent": "New content",
-      "unread": "Unread messages",
-      "background_one": "{{count}} background agent running",
-      "background_other": "{{count}} background agents running"
+      "unread": "Unread messages"
+    },
+    "taskState": {
+      "finished": "Finished",
+      "waits": "Waiting for you",
+      "approve": "approve {{tool}}",
+      "approval": "your approval",
+      "answer": "your answer",
+      "run": "a Hive run",
+      "waitsNetwork": "Paused: continues by itself when the model can be reached",
+      "waitsSignIn": "Paused: continues by itself once the model sign-in works",
+      "background_one": "Turn ended, {{count}} still running",
+      "background_other": "Turn ended, {{count}} still running",
+      "stopped": "Stopped before finishing: {{why}}",
+      "continue": "Continue",
+      "stopAgents": "Stop agents",
+      "colon": ": ",
+      "sep": ", ",
+      "why": {
+        "you": "you stopped it",
+        "error": "an error ended it",
+        "crashed": "SwarmAI had an internal error",
+        "turn_limit": "it reached the step limit",
+        "restarted": "SwarmAI restarted",
+        "interrupted": "it was interrupted"
+      },
+      "error": {
+        "signIn": "the sign-in expired",
+        "noAccount": "no account is connected",
+        "rateLimit": "the model is limiting requests",
+        "unavailable": "the AI service was unavailable",
+        "timeout": "the AI took too long to answer",
+        "unreachable": "the model can't be reached from this network",
+        "noSignIn": "no working sign-in for the model was found",
+        "slots": "too many chats were running",
+        "tooLong": "the conversation got too long"
+      }
     },
     "alerts": {
       "label": "Needs You",

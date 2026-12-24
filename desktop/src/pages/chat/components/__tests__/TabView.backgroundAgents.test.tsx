@@ -2,11 +2,11 @@
  * TabView background agents line (stores/backgroundAgentsStore).
  *
  * What is tested (real TabView, MessageBubble mocked): while the daemon reports a
- * background agent running for the tab's session, one line says how many — also when
- * no turn streams; it goes when they end; another session's agents do not show; a
- * click brings the first running agent's row into view; with no turn running it has a
- * Stop for those agents (onStopBackground), none while a turn streams; and the bee
- * keeps flying while they run with no turn streaming (the tab never looks finished);
+ * background agent running for the tab's session and a turn streams, one line says how
+ * many (once the turn ended, the task state above the input says so: TaskStateLine); it
+ * goes when they end; another session's agents do not show; a click brings the first
+ * running agent's row into view; a click on that line above the input brings an open
+ * prompt or an agent's row into view and keeps it there; and the bee keeps flying while they run with no turn streaming (the tab never looks finished);
  * while one runs the last answer is told to hold its ending (waitingOnAgents).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -16,7 +16,7 @@ import { backgroundAgentsStore } from '../../../../stores/backgroundAgentsStore'
 import { afterActivation } from './scrollTestUtils';
 import type { Message } from '../../../../types';
 
-import { FOCUS_AGENT_EVENT } from '../../agentFocus';
+import { FOCUS_AGENT_EVENT, focusPrompt } from '../../agentFocus';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, d?: unknown, o?: { count?: number }) =>
@@ -25,7 +25,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('../MessageBubble', () => ({
   MessageBubble: ({ message, waitingOnAgents }: { message: Message; waitingOnAgents?: boolean }) => (
     <div data-testid={`bubble-${message.id}`} data-waiting={String(!!waitingOnAgents)}>
-      <div data-agent-id="ag1">agent row</div></div>),
+      <div data-agent-id="ag1">agent row</div><div data-prompt-id="q1">question</div></div>),
 }));
 vi.mock('../WelcomeScreen', () => ({ WelcomeScreen: () => <div data-testid="welcome" /> }));
 vi.mock('../../../../components/chat', () => ({ ChatErrorMessage: () => <div /> }));
@@ -58,8 +58,8 @@ describe('TabView — background agents line', () => {
     cleanup(); messageStoreRegistry.clear(); backgroundAgentsStore.reset();
   });
 
-  it('shows while one runs (no turn streaming), goes when it ends; click scrolls to its row', async () => {
-    const { queryByTestId } = render(<TabView {...props} />);
+  it('shows while one runs and a turn streams, goes when either ends; click scrolls to its row', async () => {
+    const { queryByTestId, rerender } = render(<TabView {...props} isStreaming />);
     await afterActivation();
     expect(queryByTestId('background-agents-line')).toBeNull();
     act(() => { backgroundAgentsStore.apply('s1', [{ toolUseId: 'ag1', description: 'Measure', status: 'running' }]); });
@@ -67,6 +67,9 @@ describe('TabView — background agents line', () => {
     expect(line.textContent).toContain('1 background agent running');
     fireEvent.click(line.querySelector('button')!);
     expect(focused).toEqual(['ag1']);
+    rerender(<TabView {...props} />);
+    expect(queryByTestId('background-agents-line')).toBeNull();
+    rerender(<TabView {...props} isStreaming />);
     act(() => { backgroundAgentsStore.apply('s1', [{ toolUseId: 'ag1', status: 'completed' }]); });
     expect(queryByTestId('background-agents-line')).toBeNull();
   });
@@ -107,22 +110,25 @@ describe('TabView — background agents line', () => {
   });
 
   it('another session’s agents do not show', async () => {
-    const { queryByTestId } = render(<TabView {...props} />);
+    const { queryByTestId } = render(<TabView {...props} isStreaming />);
     await afterActivation();
     act(() => { backgroundAgentsStore.apply('s2', [{ toolUseId: 'x', status: 'running' }]); });
     expect(queryByTestId('background-agents-line')).toBeNull();
   });
 
-  it('with no turn running the line has a Stop for its agents; while a turn streams it does not', async () => {
-    const onStop = vi.fn();
-    const { queryByTestId, rerender } = render(<TabView {...props} onStopBackground={onStop} />);
+  it('an open prompt named above the input is brought into view, in its own session\'s tab only', async () => {
+    messageStoreRegistry.getOrCreate('A').replace([{ id: 'p1', role: 'assistant', timestamp: '', content: [{ type: 'text', text: 'x' }] }] as Message[]);
+    const { container } = render(<TabView {...props} />);
     await afterActivation();
-    act(() => { backgroundAgentsStore.apply('s1', [{ toolUseId: 'ag1', description: 'Measure', status: 'running' }]); });
-    fireEvent.click(queryByTestId('background-agents-stop')!);
-    expect(onStop).toHaveBeenCalledWith('A');
-    expect(focused).toEqual([]); // Stop is its own button, it does not scroll
-    rerender(<TabView {...props} onStopBackground={onStop} isStreaming />);
-    expect(queryByTestId('background-agents-stop')).toBeNull();
+    const card = container.querySelector<HTMLElement>('[data-prompt-id="q1"]')!;
+    const seen = vi.fn();
+    card.scrollIntoView = seen;
+    act(() => focusPrompt('q1', 'another'));
+    expect(seen).not.toHaveBeenCalled();
+    act(() => focusPrompt('q1', 's1'));
+    expect(seen).toHaveBeenCalledTimes(1);
+    act(() => focusPrompt('gone', 's1'));      // no such card: the newest message
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('the bee flies while background agents run and no turn streams; it goes when they end', async () => {

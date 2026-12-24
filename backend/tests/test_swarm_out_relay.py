@@ -362,6 +362,50 @@ def test_an_event_during_a_state_read_wins_over_its_result(env, monkeypatch):
     asyncio.run(go())
 
 
+def test_the_background_work_goes_with_the_activity_it_was_read_with(env):
+    """A turn's end that says work goes on reaches the poll's entry; an older Hive's end,
+    which says nothing about it, leaves nothing (never the answer of the turn before)."""
+    async def go():
+        env.sessions[SID] = {**STATE, "background_work": False, "background_tasks": []}
+        m = swarm_out_relay.manager()
+        await m.acquire(SID, "w1", INST)
+        await until(lambda: env.feeds)
+        env.push(hello())
+        rows = [{"id": "t1", "tool_use_id": None, "title": "npm run build", "kind": "local_bash"}]
+        env.push({"type": "session_activity", "sessionId": SID, "turnId": "", "eventSeq": 5, "activity": "idle",
+                  "activity_seq": 5000, "background_work": True, "background_tasks": rows})
+        await until(lambda: m.state_entry(SID)["activity_seq"] == 5000)
+        assert m.state_entry(SID)["background_work"] is True and m.state_entry(SID)["background_tasks"] == rows
+        env.push({"type": "session_activity", "sessionId": SID, "turnId": "", "eventSeq": 6, "activity": "idle",
+                  "activity_seq": 5001})
+        await until(lambda: m.state_entry(SID)["activity_seq"] == 5001)
+        assert "background_work" not in m.state_entry(SID) and "background_tasks" not in m.state_entry(SID)
+        await m.release(SID, "w1")
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("left", [
+    {"background_work": True, "background_tasks": [{"id": "t", "tool_use_id": None, "title": "x", "kind": "local_bash"}]},
+    {"background_work": False, "background_agents": [{"toolUseId": "a", "description": "x", "status": "running"}]},
+])
+def test_an_idle_session_gone_from_its_hive_leaves_no_background_work(env, left):
+    """The Hive restarts while an idle session's work goes on: the session is no longer
+    listed, so nothing of it runs, and the tab is told."""
+    async def go():
+        env.sessions[SID] = {**STATE, "streaming": False, "state": "idle", "activity": "idle", **left}
+        m = swarm_out_relay.manager()
+        await m.acquire(SID, "w1", INST)
+        env.sessions.pop(SID)
+        await until(lambda: m.state_entry(SID).get("background_agents") == [])
+        entry = m.state_entry(SID)
+        assert entry["background_work"] is False and entry["background_tasks"] == []
+        said = [e for e in published() if e["type"] == "session_activity"][-1]
+        assert said["background_work"] is False and said["background_tasks"] == []
+        assert [e["agents"] for e in published() if e["type"] == "background_agents"][-1:] == [[]]
+        await m.release(SID, "w1")
+    asyncio.run(go())
+
+
 def test_a_slow_state_read_does_not_hold_other_sessions(env, monkeypatch):
     async def go():
         gate = asyncio.Event()

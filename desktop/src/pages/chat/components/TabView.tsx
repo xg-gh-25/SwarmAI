@@ -56,7 +56,7 @@ import { CompactNotice } from './CompactNotice';
 import { attachCompactions, reuseCompactions } from '../compaction';
 import { TurnPhaseLine } from './TurnPhaseLine';
 import { tf } from '../tf';
-import { focusAgent } from '../agentFocus';
+import { FOCUS_AGENT_EVENT, FOCUS_PROMPT_EVENT, focusAgent, type FocusAgentDetail, type FocusPromptDetail } from '../agentFocus';
 import { StreamingBee } from './StreamingBee';
 import { steerChain } from '../steerChain';
 
@@ -229,8 +229,6 @@ export interface TabViewProps {
   /** Re-send a user message the backend never accepted (by its id). */
   onRetrySend?: (tabId: string, messageId: string) => void;
   onContinue: () => void;
-  /** Stop this tab's background agents while no turn runs (POST /chat/stop). */
-  onStopBackground?: (tabId: string) => void;
   onRetryQueueTimeout: () => void;
   /** Opens the Hive card (the Swarm Out tab's welcome offers it when no Hive runs). */
 }
@@ -282,7 +280,6 @@ function TabViewImpl({
   onCancelQueued,
   onRetrySend,
   onContinue,
-  onStopBackground,
   onRetryQueueTimeout,
 }: TabViewProps) {
   const { t } = useTranslation();
@@ -496,6 +493,34 @@ function TabViewImpl({
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [isActive, markUserIntent]);
+
+  // The line above the input (TaskStateLine) names a background agent or an open prompt;
+  // a click there brings it into view. It is the person's scroll, although no pointer
+  // touched the transcript: FOLLOW would otherwise pin the bottom again.
+  useEffect(() => {
+    if (!isActive) return undefined;
+    const mine = (e: Event) => {
+      const sid = (e as CustomEvent<FocusAgentDetail | FocusPromptDetail>).detail?.sessionId;
+      return !sid || !sessionId || sid === sessionId;
+    };
+    const onAgent = (e: Event) => { if (mine(e)) markUserIntent(); };   // its message scrolls to the row
+    const onPrompt = (e: Event) => {
+      if (!mine(e)) return;
+      const id = (e as CustomEvent<FocusPromptDetail>).detail.promptId;
+      const card = [...(containerRef.current?.querySelectorAll<HTMLElement>('[data-prompt-id]') ?? [])]
+        .find((c) => c.dataset.promptId === id);
+      if (!card) { follow(); return; }
+      markUserIntent();
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      card.focus({ preventScroll: true });   // the next Tab goes into the card
+    };
+    window.addEventListener(FOCUS_AGENT_EVENT, onAgent);
+    window.addEventListener(FOCUS_PROMPT_EVENT, onPrompt);
+    return () => {
+      window.removeEventListener(FOCUS_AGENT_EVENT, onAgent);
+      window.removeEventListener(FOCUS_PROMPT_EVENT, onPrompt);
+    };
+  }, [isActive, sessionId, markUserIntent, follow]);
 
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
@@ -891,9 +916,9 @@ function TabViewImpl({
         </div>
       )}
       {/* Background agents still running for this session (stores/backgroundAgentsStore):
-          one quiet line, the tab is free for the next message meanwhile. A click
-          brings the first one's Agent row into view. */}
-      {bgRunning.length > 0 && !(isStreaming && lastAssistantIdx >= 0 && awayFromBottom) && (
+          one quiet line while a turn streams (once it ended, the task state above the
+          input says so, with their Stop). A click brings the first one's Agent row into view. */}
+      {isStreaming && bgRunning.length > 0 && !(lastAssistantIdx >= 0 && awayFromBottom) && (
         <div data-testid="background-agents-line" className="sticky bottom-0 z-10 flex justify-center py-1">
           <button
             type="button"
@@ -903,19 +928,6 @@ function TabViewImpl({
           >
             ↗ {tf(t, 'chat.turn.backgroundAgentsRunning', bgRunning.length === 1 ? '{{count}} background agent running' : '{{count}} background agents running', { count: bgRunning.length })}
           </button>
-          {/* No turn runs, so the composer has no Stop: this one stops them (the
-              turn's own Stop covers them while a turn streams). */}
-          {!isStreaming && onStopBackground && (
-            <button
-              type="button"
-              data-testid="background-agents-stop"
-              onClick={() => onStopBackground(tabId)}
-              title={tf(t, 'chat.turn.stopBackgroundAgentsTitle', 'Stop the background agents (the conversation continues on your next message)')}
-              className="ml-1.5 btn-sm !rounded-full font-normal text-[var(--color-text-muted)] bg-[var(--color-bg-primary)]/95 border border-[var(--color-border-subtle)] hover:text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
-            >
-              ■ {tf(t, 'chat.turn.stopBackgroundAgents', 'Stop')}
-            </button>
-          )}
         </div>
       )}
       {/* "↓ Back to latest" pill — shown ONLY while streaming AND the user has

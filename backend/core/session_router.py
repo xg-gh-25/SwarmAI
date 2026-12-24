@@ -3338,6 +3338,8 @@ class SessionRouter:
         if kind == "injected":
             self.enqueue_injected(session_id)
         elif kind == "idle":
+            from . import session_state
+            session_state.refresh_work(session_id, self._units.get(session_id))
             self.enqueue_drain(session_id)
         elif kind == "background_agent":
             self._publish_background_agents(session_id)

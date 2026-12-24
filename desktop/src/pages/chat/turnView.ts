@@ -244,7 +244,7 @@ export interface TurnView {
 
 const INTERRUPT_TYPES = new Set(['ask_user_question', 'cmd_permission_request', 'escalation']);
 /** The text block ChatPage appends to the live message when the user presses Stop. */
-const STOP_MARKER_RE = /^\s*---\s*\n\s*\*Stopped\*\s*$/;
+export const STOP_MARKER_RE = /^\s*---\s*\n\s*\*Stopped\*\s*$/;
 
 /** An interrupt the user has not answered yet (so the call before it has not run). */
 export function isUnanswered(b: InterruptBlock): boolean {

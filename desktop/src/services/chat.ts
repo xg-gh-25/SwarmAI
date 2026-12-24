@@ -40,6 +40,11 @@ interface RawStreamingStateEntry {
   model_wait?: unknown;
   /** core/background_agents.py snapshot (camelCase keys already) */
   background_agents?: unknown[];
+  /** core/session_state work_snapshot: work going on with no turn open, and its tasks */
+  background_work?: boolean;
+  background_tasks?: unknown[];
+  /** a relayed Hive session only: whether its Hive answers now */
+  relay_connected?: boolean;
 }
 import type { PendingPermission } from '../types';
 import api from './api';
@@ -61,6 +66,7 @@ export function toPendingPermission(raw: NonNullable<RawStreamingStateEntry['pen
 }
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { modelWaitStore, toModelWait, type ModelWait } from '../stores/modelWaitStore';
+import { sessionWorkStore, toSessionWork, type SessionWork } from '../stores/sessionWorkStore';
 import { notifyContextUsageStale, type ContextUsageSnapshot } from '../hooks/contextUsage';
 import { getApiBaseUrl } from './tauri';
 import { isRemote, remotePath, remoteWrite, REMOTE_WRITE_HEADERS } from './remoteSession';
@@ -691,20 +697,31 @@ export const chatService = {
   // frontend mirror consumes; the prior narrow type silently dropped them.
   // snake_case → camelCase conversion stays in this services layer (convention).
   async getStreamingState(): Promise<Record<string, StreamingStateEntry>> {
-    const response = await api.get<{ sessions: Record<string, RawStreamingStateEntry> }>(
-      '/chat/sessions/streaming-state',
-    );
+    const sentAt = Date.now();
+    let response: { data: { sessions: Record<string, RawStreamingStateEntry> } };
+    try {
+      response = await api.get<{ sessions: Record<string, RawStreamingStateEntry> }>(
+        '/chat/sessions/streaming-state',
+      );
+    } catch (err) {
+      sessionWorkStore.fail(sentAt);
+      throw err;
+    }
     const out: Record<string, StreamingStateEntry> = {};
     // The daemon's background agents ride every read (stores/backgroundAgentsStore).
     const bg: Record<string, unknown> = {};
     const waits: Record<string, ModelWait | null> = {};   // stores/modelWaitStore
+    // So does what each session still does (stores/sessionWorkStore).
+    const work: Record<string, SessionWork> = {};
     for (const [sid, raw] of Object.entries(response.data.sessions ?? {})) {
       bg[sid] = raw.background_agents ?? [];
       out[sid] = toStreamingStateEntry(raw);
       waits[sid] = out[sid].modelWait ?? null;
+      work[sid] = toSessionWork(raw, out[sid], sentAt);
     }
-    backgroundAgentsStore.applySnapshot(bg);
+    backgroundAgentsStore.applySnapshot(bg, sentAt);
     modelWaitStore.applySnapshot(waits);
+    sessionWorkStore.applySnapshot(work, sentAt);
     return out;
   },
 

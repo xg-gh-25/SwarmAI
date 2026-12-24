@@ -1278,6 +1278,12 @@ class SessionUnit:
         r = getattr(self, "_stream_reader", None)
         return r.background_tasks if r is not None else frozenset()
 
+    def background_task_rows(self) -> list[dict]:
+        """The tasks of ``background_task_ids`` as a tab names them
+        (``CliStreamReader.background_task_rows``; empty: no reader)."""
+        r = getattr(self, "_stream_reader", None)
+        return r.background_task_rows() if r is not None else []
+
     def _queued_injected(self) -> bool:
         """True while a CLI-initiated turn waits for the sink. Drops streams the
         reader transferred to a user claim (the notification race): that turn is

@@ -67,21 +67,21 @@ describe('backgroundAgentsStore', () => {
   });
 });
 
-describe('useRunningAgentDescriptions', () => {
-  it('a progress update keeps the same list; a start or end gives a new one', async () => {
-    const { renderHook, act } = await import('@testing-library/react');
-    const { backgroundAgentsStore, useRunningAgentDescriptions } = await import('../backgroundAgentsStore');
-    backgroundAgentsStore.apply('hook-s', [{ toolUseId: 'a', status: 'running', description: 'Review', toolUses: 1 }]);
-    try {
-      const { result } = renderHook(() => useRunningAgentDescriptions('hook-s'));
-      const first = result.current;
-      expect(first).toEqual(['Review']);
-      act(() => backgroundAgentsStore.apply('hook-s', [{ toolUseId: 'a', status: 'running', description: 'Review', toolUses: 9 }]));
-      expect(result.current).toBe(first);
-      act(() => backgroundAgentsStore.apply('hook-s', [{ toolUseId: 'a', status: 'completed', description: 'Review' }]));
-      expect(result.current).toEqual([]);
-    } finally {
-      backgroundAgentsStore.apply('hook-s', []);
-    }
+describe('the order of reads and pushes', () => {
+  it('an older read never brings an ended agent back', async () => {
+    const { createBackgroundAgentsStore } = await import('../backgroundAgentsStore');
+    const store = createBackgroundAgentsStore();
+    const a = (status: string) => [{ toolUseId: 'a', status, description: 'x' }];
+    const status = () => store.get('s')[0]?.status;
+    const now = Date.now();
+    store.applySnapshot({ s: a('running') }, now - 100);
+    store.apply('s', a('completed'));
+    store.applySnapshot({ s: a('running') }, now - 50);       // sent before the push
+    expect(status()).toBe('completed');
+    store.applySnapshot({ s: a('completed') }, now + 1000);
+    store.applySnapshot({ s: a('running') }, now + 500);      // sent before the read applied
+    expect(status()).toBe('completed');
+    store.applySnapshot({}, now + 2000);
+    expect(status()).toBeUndefined();
   });
 });

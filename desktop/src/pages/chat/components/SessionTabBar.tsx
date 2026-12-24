@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { OpenTab } from '../types';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
 import { SessionTab } from './SessionTab';
-import { useSessionRunsMarks } from '../../../components/swarm-out/sessionRuns';
+import type { TabTaskState } from '../useTaskStates';
 import { openCanvasRuns } from '../../../utils/canvasRuns';
 
 interface SessionTabBarProps {
@@ -12,6 +12,8 @@ interface SessionTabBarProps {
   onTabSelect: (tabId: string) => void;
   onTabClose: (tabId: string) => void;
   tabStatuses?: Record<string, TabStatus>;
+  /** Each tab's task state and runs mark (useTaskStates), by tab id. */
+  taskStates?: Record<string, TabTaskState>;
   maxTitleLength?: number;
   /** New-session "+" — rendered at the TAIL of the tab strip. Omit to hide it. */
   onNewTab?: () => void;
@@ -24,8 +26,7 @@ interface SessionTabBarProps {
  * Renders SessionTab components with smooth scrolling and custom scrollbar styling.
  * Supports keyboard navigation with arrow keys following WAI-ARIA tabs pattern.
  * Each tab whose session dispatched runs still unsettled gets its runs mark
- * (sessionRuns.useSessionRunsMarks: one read of Swarm Out's shared runs poll for every
- * tab); a click on it selects the tab and opens its Canvas on Runs.
+ * (part of its task state, useTaskStates); a click on it selects the tab and opens its Canvas on Runs.
  *
  * Validates: Requirements 1.2
  */
@@ -35,13 +36,13 @@ export function SessionTabBar({
   onTabSelect,
   onTabClose,
   tabStatuses,
+  taskStates,
   maxTitleLength = 25,
   onNewTab,
   isNewTabDisabled,
 }: SessionTabBarProps) {
   const { t } = useTranslation();
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const marks = useSessionRunsMarks(tabs.map((tab) => tab.sessionId));
 
   const setTabRef = useCallback((tabId: string, element: HTMLDivElement | null) => {
     if (element) {
@@ -133,7 +134,7 @@ export function SessionTabBar({
             maxTitleLength={maxTitleLength}
             onKeyDown={(e) => handleKeyDown(e, tab.id)}
             ref={(el) => setTabRef(tab.id, el)}
-            runsMark={tab.sessionId ? marks[tab.sessionId] ?? null : null}
+            task={taskStates?.[tab.id]}
             onOpenRuns={tab.sessionId ? () => openCanvasRuns({ tabId: tab.id, sessionId: tab.sessionId as string }) : undefined}
           />
         ))}

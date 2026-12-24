@@ -16,12 +16,14 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-export function ActFrame({ icon, title, meta, children, footer, testId }: {
+export function ActFrame({ icon, title, meta, children, footer, testId, promptId }: {
   icon: string; title: ReactNode; meta?: ReactNode; children: ReactNode; footer?: ReactNode; testId?: string;
+  /** the open question or approval it shows: pages/chat/agentFocus.focusPrompt finds it by this */
+  promptId?: string;
 }) {
   return (
-    <section data-testid={testId} data-act-frame=""
-      className="my-2 w-full min-w-0 overflow-hidden rounded-[10px] border border-[var(--color-border)] border-l-[3px] border-l-primary bg-[var(--color-card)]">
+    <section data-testid={testId} data-act-frame="" data-prompt-id={promptId} tabIndex={promptId ? -1 : undefined}
+      className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 my-2 w-full min-w-0 overflow-hidden rounded-[10px] border border-[var(--color-border)] border-l-[3px] border-l-primary bg-[var(--color-card)]">
       <header data-testid="act-title" className="flex items-center gap-2 px-3 py-2 border-b border-[var(--color-border)] text-[12.5px] text-[var(--color-text-secondary)]">
         <span aria-hidden="true" className="material-symbols-outlined icon-sm text-[var(--color-text-muted)]">{icon}</span>
         <span className="font-semibold text-[var(--color-text)]">{title}</span>

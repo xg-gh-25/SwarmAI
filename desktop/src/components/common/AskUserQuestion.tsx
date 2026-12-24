@@ -125,7 +125,7 @@ export default function AskUserQuestion({
 
   const meta = questions.length === 1 ? questions[0].header : undefined;
   return (
-    <ActFrame testId="ask-question" icon="help" title={t('chat.ask.title', 'Swarm needs your decision')} meta={meta}
+    <ActFrame testId="ask-question" promptId={toolUseId} icon="help" title={t('chat.ask.title', 'Swarm needs your decision')} meta={meta}
       footer={(
         <button type="button" onClick={handleSubmit} disabled={disabled || !isComplete} className="btn-sm btn-primary">
           {questions.length > 1 ? t('chat.ask.submitMany', 'Submit Answers') : t('chat.ask.submit', 'Submit Answer')}

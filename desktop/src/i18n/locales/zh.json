@@ -210,13 +210,43 @@
     },
     "tabStatus": {
       "streaming": "正在运行",
-      "waitingInput": "等你回答",
-      "permissionNeeded": "等你批准",
-      "error": "出错",
-      "newContent": "有新内容",
-      "unread": "有未读消息",
-      "background_one": "{{count}} 个后台 agent 在运行",
-      "background_other": "{{count}} 个后台 agent 在运行"
+      "unread": "有未读消息"
+    },
+    "taskState": {
+      "finished": "已完成",
+      "waits": "等你处理",
+      "approve": "批准 {{tool}}",
+      "approval": "你的批准",
+      "answer": "你的回答",
+      "run": "一个 Hive run",
+      "waitsNetwork": "已暂停：能连上模型后会自动继续",
+      "waitsSignIn": "已暂停：模型登录可用后会自动继续",
+      "background_one": "本轮已结束，还有 {{count}} 项在运行",
+      "background_other": "本轮已结束，还有 {{count}} 项在运行",
+      "stopped": "没做完就停了：{{why}}",
+      "continue": "继续",
+      "stopAgents": "停止 agent",
+      "colon": "：",
+      "sep": "、",
+      "why": {
+        "you": "你停止了它",
+        "error": "出错了",
+        "crashed": "SwarmAI 内部出错",
+        "turn_limit": "达到步数上限",
+        "restarted": "SwarmAI 重启了",
+        "interrupted": "被中断了"
+      },
+      "error": {
+        "signIn": "登录已过期",
+        "noAccount": "还没有连接账号",
+        "rateLimit": "模型正在限流",
+        "unavailable": "AI 服务当时不可用",
+        "timeout": "AI 太久没有回应",
+        "unreachable": "当前网络连不上模型",
+        "noSignIn": "没有可用的模型登录凭证",
+        "slots": "同时运行的对话太多",
+        "tooLong": "对话太长了"
+      }
     },
     "alerts": {
       "label": "待你处理",

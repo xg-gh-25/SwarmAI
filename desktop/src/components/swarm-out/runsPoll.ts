@@ -32,7 +32,7 @@
  * No i18n and nothing about how a run is worded: a chat message (DispatchCard) and a
  * tab label load this module without the panel's locale-bound modules.
  *
- * Exports: useSharedRuns, useRunsSelector, useSharedFleet, usePlanView, reloadPlan, sharedPoll,
+ * Exports: useSharedRuns, useRunsSelector, subscribeRuns, readRuns, useSharedFleet, usePlanView, reloadPlan, sharedPoll,
  * planStillMoving, reloadRuns, reloadFleet, answersFor, sessionScope, POLL_MS,
  * PLANS_POLL_MS, FRESH_MS, _resetSharedPolls.
  */
@@ -51,6 +51,8 @@ export interface Shared<T> {
   data: T | null;
   /** the last poll failed (``data`` is the answer before it) */
   failed: boolean;
+  /** when ``data`` was asked for (local time): it says nothing of what began later */
+  askedAt?: number;
 }
 
 export interface Store<T> {
@@ -105,9 +107,10 @@ export function sharedPoll<T>(fetch: () => Promise<T>, intervalMs: number = POLL
     const mine = ++seq;   // an older answer arriving late never overwrites a newer one
     inflight = true;
     lastAt = Date.now();
+    const askedAt = lastAt;
     fetch().then((d) => {
       if (mine !== seq) return;
-      state = { data: d, failed: false };
+      state = { data: d, failed: false, askedAt };
       misses = 0;
       pace();
       emit();
@@ -169,6 +172,11 @@ export function useRunsSelector<T extends string | number | boolean | null>(
 export function useSharedFleet(enabled = true): Shared<SwarmOutFleet> {
   return useSyncExternalStore(enabled ? fleetStore.subscribe : noSubscribe, fleetStore.get);
 }
+
+/** The shared runs poll for a reader that subscribes to several stores at once
+ *  (pages/chat/useTaskStates). */
+export const subscribeRuns = runsStore.subscribe;
+export const readRuns = runsStore.get;
 
 /** Ask the shared runs poll again now (after a command on a run). */
 export function reloadRuns(): void {

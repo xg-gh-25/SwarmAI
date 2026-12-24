@@ -63,6 +63,7 @@ import { chatService } from '../services/chat';
 import { sessionEvents } from '../services/sessionEvents';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { modelWaitStore } from '../stores/modelWaitStore';
+import { sessionWorkStore, toSessionWork } from '../stores/sessionWorkStore';
 import {
   createTabTurnState, onPostSend, routePostEvent, routeSubEvent, onPostComplete, onPostLost,
   onSubDisconnected, syncTurnStateSession,
@@ -1163,6 +1164,7 @@ export function useChatStreamingLifecycle(
                 tabNoticeStore.post(tabState, mirrorSid, {
                   id: noticeId,
                   severity: 'info',
+                  says: 'waits_for_you',
                   message: i18next.t('ui.useChatStreamingLifecycle.askingQuestion'),
                 });
                 tabState._pendingQuestionToastId = noticeId;
@@ -1222,6 +1224,7 @@ export function useChatStreamingLifecycle(
                 tabNoticeStore.post(tabState, mirrorSid, {
                   id: noticeId,
                   severity: 'info',
+                  says: 'waits_for_you',
                   message: i18next.t('ui.useChatStreamingLifecycle.waitingApproval', { tool: perm.toolName }),
                 });
                 tabState._pendingPermissionNoticeId = noticeId;
@@ -1259,7 +1262,7 @@ export function useChatStreamingLifecycle(
               });
               if (queuedText) {
                 tabNoticeStore.post(tabState, mirrorSid, {
-                  id: QUEUED_BEHIND_APPROVAL_NOTICE, severity: 'info', message: queuedText,
+                  id: QUEUED_BEHIND_APPROVAL_NOTICE, severity: 'info', says: 'waits_for_you', message: queuedText,
                 });
                 tabState._queuedBehindApprovalNotice = true;
               } else if (tabState._queuedBehindApprovalNotice) {
@@ -2439,6 +2442,7 @@ export function useChatStreamingLifecycle(
           tabNoticeStore.post(rexTab, rexTab.sessionId, {
             id: RECOVERY_EXHAUSTED_NOTICE_ID,
             severity: 'warning',
+            says: 'stopped_early',
             message: msg,
             // The bar re-checks tab + session at click time, then hands us the
             // notice's own tabId (never the active tab).
@@ -4484,6 +4488,7 @@ export function useChatStreamingLifecycle(
           for (const [tabId, tab] of tabMapRef.current.entries()) {
             if (tab.sessionId === sid) applyActivity(tabId, a.activity as SessionActivity, a.activity_seq);
           }
+          sessionWorkStore.apply(sid, toSessionWork(a));
         }
         return;
       }
@@ -4491,6 +4496,7 @@ export function useChatStreamingLifecycle(
         const raw = (ev as { state?: unknown }).state;
         if (raw && typeof raw === 'object') {
           const entry = chatService.toStreamingStateEntry(raw as never);
+          sessionWorkStore.apply(sid, toSessionWork(raw, entry));
           const seq = (ev as { eventSeq?: unknown }).eventSeq;
           modelWaitStore.apply(sid, entry.modelWait ?? null);
           for (const [tabId, tab] of tabMapRef.current.entries()) {

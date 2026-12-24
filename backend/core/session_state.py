@@ -8,8 +8,8 @@ pushes it on the session's event hub as a ``session_state`` envelope (outside
 any turn) whenever the unit changes state — so a tab learns a change when it
 happens, not at its next poll.
 
-Public: ``session_state_entry``, ``bg_snapshot``, ``publish``, ``snapshot``, ``forget``,
-``ACTIVITIES``, ``derive_activity``, ``refresh_activity``.
+Public: ``session_state_entry``, ``bg_snapshot``, ``work_snapshot``, ``publish``, ``snapshot``, ``forget``,
+``ACTIVITIES``, ``derive_activity``, ``refresh_activity``, ``refresh_work``.
 """
 from __future__ import annotations
 
@@ -47,7 +47,9 @@ def derive_activity(session_id: str, unit) -> str:
 def refresh_activity(session_id: str, unit, *, publish: bool = True) -> "tuple[str, int]":
     """Derive the activity; when it changed, record it with a new seq and (publish)
     push a small ``session_activity`` envelope (outside any turn: no DB read, the
-    full ``session_state`` snapshot goes out at state boundaries). Returns the
+    full ``session_state`` snapshot goes out at state boundaries). It carries
+    ``work_snapshot``: the news that a turn ended says in the same breath whether work of
+    the session goes on, so a tab never has to call it finished on an older answer. Returns the
     current (activity, seq). Never raises."""
     from core import session_events
     hub = session_events.hub()
@@ -55,11 +57,51 @@ def refresh_activity(session_id: str, unit, *, publish: bool = True) -> "tuple[s
         activity = derive_activity(session_id, unit)
         seq = hub.set_activity(session_id, activity)
         if seq is not None and publish and not session_id.startswith("prewarm-"):
-            hub.publish(session_id, {"type": "session_activity", "activity": activity,
-                                     "activity_seq": seq}, turn_id="")
+            _push_activity(session_id, activity, seq, work_snapshot(unit))
     except Exception as exc:  # noqa: BLE001 — a display fact must never break a turn
         logger.warning("session_state.activity_refresh_failed session=%s: %s", session_id, exc)
     return hub.activity_of(session_id)
+
+
+def _push_activity(session_id: str, activity: str, seq: int, work: dict) -> None:
+    from core import session_events
+    _LAST_WORK[session_id] = work
+    session_events.hub().publish(session_id, {"type": "session_activity", "activity": activity,
+                                              "activity_seq": seq, **work}, turn_id="")
+
+
+def refresh_work(session_id: str, unit) -> None:
+    """The CLI reports idle: when that ends background work the last push still named (a task
+    that finished within the turn holds the session until this report), say so now, with the
+    same activity and seq. Nothing is pushed otherwise. Never raises."""
+    from core import session_events
+    try:
+        last, work = _LAST_WORK.get(session_id), work_snapshot(unit)
+        if last is not None and last != work:
+            activity, seq = session_events.hub().activity_of(session_id)
+            _push_activity(session_id, activity, seq, work)
+    except Exception as exc:  # noqa: BLE001 — a display fact must never break the reader
+        logger.warning("session_state.work_refresh_failed session=%s: %s", session_id, exc)
+
+
+def work_snapshot(unit) -> dict:
+    """Whether work of the session goes on with no turn open, and what it is:
+
+    - ``background_work``: a sub-agent, a background command, or a turn the CLI started
+      and has not delivered yet (``SessionUnit.has_background_work``). A Swarm Out Host
+      reads a session that is idle but has this as still running, not finished.
+    - ``background_tasks``: the CLI tasks among it, by title (a turn about to start has
+      none, so the list may be empty while ``background_work`` is true).
+
+    Synchronous, no I/O; no unit: nothing runs."""
+    rows = getattr(unit, "background_task_rows", None)
+    try:
+        tasks = rows() if callable(rows) else []
+    except Exception as exc:  # noqa: BLE001 — a display aid
+        logger.debug("session_state.background_tasks_failed: %s", exc)
+        tasks = []
+    return {"background_work": getattr(unit, "has_background_work", False) is True,
+            "background_tasks": tasks if isinstance(tasks, list) else []}
 
 
 def bg_snapshot(unit) -> list:
@@ -155,10 +197,9 @@ async def session_state_entry(unit, router=None) -> dict:
         # Background agents (core/background_agents.py) of this daemon run: the
         # live status is also pushed as `background_agents` envelopes on /events.
         "background_agents": bg_snapshot(unit),
-        # whether the session still has background work (a sub-agent, a background
-        # command, or a turn the CLI started and has not delivered yet): a Swarm Out Host
-        # reads a session that is idle but has this as still running, not finished
-        "background_work": getattr(unit, "has_background_work", False) is True,
+        # background work still going, and its tasks by title (also on every
+        # `session_activity` push)
+        **work_snapshot(unit),
         # when the session last published an event that shows its work moving (epoch
         # seconds, this backend's clock; None: none since it started): a Swarm Out Host
         # reads a running session whose time stops moving as one to look at
@@ -213,6 +254,8 @@ def _steer_snapshot(unit) -> dict:
 
 
 
+#: per session, the background work its last ``session_activity`` push said
+_LAST_WORK: dict[str, dict] = {}
 #: per session, the number of the newest push started; an older one that finishes
 #: later is dropped, so the last state published is the newest read
 _LATEST: dict[str, int] = {}
@@ -272,5 +315,6 @@ async def snapshot(router, session_id: str):
 
 
 def forget(session_id: str) -> None:
-    """Drop a released session's push counter (LifecycleManager release)."""
+    """Drop a released session's push counter and last work (LifecycleManager release)."""
     _LATEST.pop(session_id, None)
+    _LAST_WORK.pop(session_id, None)

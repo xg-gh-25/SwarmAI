@@ -36,6 +36,9 @@ LIVE_KEYS = {
     # a Swarm Out Host reads these of a Hive session: background work still going, and
     # when the session last published an event (core/session_events ``last_event_at``)
     "background_work", "last_event_at",
+    # the background work by title (core/session_state ``work_snapshot``): a tab says what
+    # still runs after its turn ended
+    "background_tasks",
 }
 
 REMOVED_MEMBERS = (

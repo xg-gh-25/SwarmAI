@@ -133,6 +133,8 @@ class _BgTask:
     task_type: Optional[str]
     tool_use_id: Optional[str]
     last_at: float  # awake_time() of its last sign of life
+    #: what the CLI says it does (``task_started``'s description): its title on screen
+    description: str = ""
     stale: bool = False  # past its cap (logged once)
 
     @property
@@ -371,6 +373,13 @@ class CliStreamReader:
                     "longer holds the session from TTL / RSS reclaim",
                     self._session_id, tid, t.task_type, silent, t.cap)
         return frozenset(live)
+
+    def background_task_rows(self) -> list[dict]:
+        """The tasks ``background_tasks`` counts, oldest first, as a tab names them:
+        ``{"id", "tool_use_id", "title", "kind"}``."""
+        live = self.background_tasks
+        return [{"id": tid, "tool_use_id": t.tool_use_id, "title": t.description[:200], "kind": t.task_type}
+                for tid, t in list(self._bg.items()) if tid in live]
 
     def _bg_untool(self, task_id: Optional[str]) -> None:
         """Drop *task_id*'s tool_use_id mapping, only if it still points at it."""
@@ -668,7 +677,8 @@ class CliStreamReader:
                 if tid:
                     tool = data.get("tool_use_id")
                     self._bg_untool(tid)  # a repeated task_started replaces its record
-                    self._bg[tid] = _BgTask(data.get("task_type"), tool, awake_time())
+                    self._bg[tid] = _BgTask(data.get("task_type"), tool, awake_time(),
+                                            str(data.get("description") or ""))
                     if tool:
                         self._bg_tool[tool] = tid
             elif sub == "task_notification" or (

@@ -90,13 +90,27 @@ async def read_state(inst: dict[str, Any], sid: str) -> Optional[dict[str, Any]]
     return entry if isinstance(entry, dict) else None
 
 
+def _shows_work(entry: dict[str, Any]) -> bool:
+    """The entry says something of the session still goes on: a turn, or work without one."""
+    return (entry.get("activity") != "idle" or bool(entry.get("streaming"))
+            or bool(entry.get("background_work"))
+            or any(isinstance(a, dict) and a.get("status") == "running"
+                   for a in entry.get("background_agents") or []))
+
+
+#: what a session's state says about work that goes on with no turn open
+#: (core/session_state ``work_snapshot``)
+_WORK_KEYS = ("background_work", "background_tasks")
+
+
 def _idle(prev: Optional[dict[str, Any]]) -> dict[str, Any]:
     """The entry of a session the Hive no longer lists: idle, with an activity seq past
     the last one (the tab keeps the newest seq)."""
     prev = dict(prev or {})
     seq = prev.get("activity_seq") if isinstance(prev.get("activity_seq"), int) else 0
     prev.update({"streaming": False, "state": "idle", "activity": "idle",
-                 "activity_seq": seq + 1, "pending_question": None, "pending_count": 0})
+                 "activity_seq": seq + 1, "pending_question": None, "pending_count": 0,
+                 "background_work": False, "background_tasks": [], "background_agents": []})
     return prev
 
 
@@ -212,8 +226,11 @@ class RelayManager:
             relay.entry = dict(ev["state"])
             relay.version += 1
         elif ev.get("type") == "session_activity":
-            relay.entry = {**relay.entry, "activity": ev.get("activity"),
-                           "activity_seq": ev.get("activity_seq")}
+            # the background work goes with the activity it was read with: an older
+            # Hive's event has none, and the entry then says nothing about it
+            work = {k: ev[k] for k in _WORK_KEYS if k in ev}
+            relay.entry = {**{k: v for k, v in relay.entry.items() if k not in _WORK_KEYS},
+                           "activity": ev.get("activity"), "activity_seq": ev.get("activity_seq"), **work}
             relay.version += 1
 
     def _handle(self, relay: _Relay, gen: int, ev: Any) -> None:
@@ -289,12 +306,17 @@ class RelayManager:
             return   # a read started after this one was applied: it is newer
         relay.refresh_applied = ticket
         if entry is None:
-            if relay.entry.get("activity") != "idle" or relay.entry.get("streaming"):
-                relay.entry = _idle(relay.entry)
-                self._publish(relay, gen, {"type": "session_activity", "activity": "idle",
-                                           "activity_seq": relay.entry["activity_seq"]})
+            if _shows_work(relay.entry):
+                self._publish_idle(relay, gen)
         else:
             relay.entry = dict(entry)
+
+    def _publish_idle(self, relay: _Relay, gen: int) -> None:
+        """The session is gone from its Hive: nothing of it runs, and the tab is told so."""
+        relay.entry = _idle(relay.entry)
+        self._publish(relay, gen, {"type": "session_activity",
+                                   **{k: relay.entry[k] for k in ("activity", "activity_seq", *_WORK_KEYS)}})
+        self._publish(relay, gen, {"type": "background_agents", "agents": []})
 
     async def _run(self, relay: _Relay, gen: int) -> None:
         poller = asyncio.get_running_loop().create_task(self._poll_state(relay, gen))
@@ -312,11 +334,8 @@ class RelayManager:
                     # shown idle and not tried again
                     logger.info("swarm_out_relay: %s round out of reach (%s)", relay.sid[:8], type(exc).__name__)
                     relay.connected = False
-                    if self._current(relay, gen) and (relay.entry.get("activity") != "idle"
-                                                      or relay.entry.get("streaming")):
-                        relay.entry = _idle(relay.entry)
-                        self._publish(relay, gen, {"type": "session_activity", "activity": "idle",
-                                                   "activity_seq": relay.entry["activity_seq"]})
+                    if self._current(relay, gen) and _shows_work(relay.entry):
+                        self._publish_idle(relay, gen)
                     return
                 except (LineTooLong, RemoteError, httpx.HTTPError, ValueError) as exc:
                     logger.info("swarm_out_relay: %s upstream closed (%s)", relay.sid[:8], type(exc).__name__)

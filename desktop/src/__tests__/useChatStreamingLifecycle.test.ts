@@ -65,6 +65,7 @@ import { tabNoticeStore } from '../stores/tabNoticeStore';
 import { MAX_TABS_HARD_CEILING } from '../hooks/useUnifiedTabState';
 // UnifiedTab type removed — not directly referenced in tests
 import type { TabStatus } from '../hooks/useUnifiedTabState';
+import type { TaskState } from '../pages/chat/taskState';
 import type {
   PersistedPendingState,
 } from '../hooks/useChatStreamingLifecycle';
@@ -3116,105 +3117,32 @@ describe('Fix 8: Tab status indicators', () => {
 
 
 // ---------------------------------------------------------------------------
-// Fix 8: TabStatusIndicator component tests
+// TabStatusIndicator: the mark of each task state (its words: TaskStateLine.test.tsx)
 // ---------------------------------------------------------------------------
 
 describe('TabStatusIndicator component', () => {
   /** Helper to render TabStatusIndicator without JSX (this is a .ts file). */
-  function renderIndicator(status: TabStatus) {
-    return render(React.createElement(TabStatusIndicator, { status }));
-  }
+  const mark = (state: TaskState) =>
+    render(React.createElement(TabStatusIndicator, { state })).container.querySelector<HTMLElement>('[data-task-mark]');
+  const wait = (type: 'question' | 'permission' | 'run'): TaskState => ({ kind: 'waits_for_you', what: { type, id: 'x', title: 'X' } });
 
-  describe('renders correct indicator for each status', () => {
-    it('renders pulsing primary dot for streaming', () => {
-      const { container } = renderIndicator('streaming');
-      const indicator = container.querySelector('span');
-      expect(indicator).not.toBeNull();
-      expect(indicator!.className).toContain('bg-[var(--color-primary)]');
-      expect(indicator!.className).toContain('animate-pulse');
-      expect(indicator!.className).toContain('rounded-full');
-    });
-
-    it('renders warning-tone "?" for waiting_input', () => {
-      const { container } = renderIndicator('waiting_input');
-      const indicator = container.querySelector('span');
-      expect(indicator).not.toBeNull();
-      expect(indicator!.textContent).toBe('?');
-      expect(indicator!.className).toContain('var(--color-status-warning)');
-      expect(indicator!.className).toContain('font-semibold');
-    });
-
-    it('renders the warning-tone Material Symbols "warning" icon for permission_needed', () => {
-      const { container } = renderIndicator('permission_needed');
-      const indicator = container.querySelector('span');
-      expect(indicator).not.toBeNull();
-      expect(indicator!.textContent!.trim()).toBe('warning');
-      expect(indicator!.className).toContain('material-symbols-outlined');
-      expect(indicator!.className).toContain('icon-xs');
-      expect(indicator!.className).toContain('var(--color-status-warning)');
-    });
-
-    it('renders error-tone "!" for error', () => {
-      const { container } = renderIndicator('error');
-      const indicator = container.querySelector('span');
-      expect(indicator).not.toBeNull();
-      expect(indicator!.textContent).toBe('!');
-      expect(indicator!.className).toContain('var(--color-status-error)');
-      expect(indicator!.className).toContain('font-semibold');
-    });
-
-    it('renders static success dot for complete_unread', () => {
-      const { container } = renderIndicator('complete_unread');
-      const indicator = container.querySelector('span');
-      expect(indicator).not.toBeNull();
-      expect(indicator!.className).toContain('bg-[var(--color-status-success)]');
-      expect(indicator!.className).toContain('rounded-full');
-      // Should NOT have animate-pulse (static dot)
-      expect(indicator!.className).not.toContain('animate-pulse');
-    });
-
-    it('renders null for idle', () => {
-      const { container } = renderIndicator('idle');
-      expect(container.querySelector('span')).toBeNull();
-      expect(container.innerHTML).toBe('');
-    });
+  it.each<[string, TaskState, string, string]>([
+    ['running: a pulsing accent dot', { kind: 'running' }, '', 'bg-[var(--color-primary)]'],
+    ['a question: an amber ?', wait('question'), '?', 'var(--color-status-warning)'],
+    ['an approval: the amber warning icon', wait('permission'), 'warning', 'var(--color-status-warning)'],
+    ['background: the running colour', { kind: 'background', items: [{ type: 'agent', id: 'a', title: 'A' }] }, '1', 'var(--color-status-running)'],
+    ['an error: a red !', { kind: 'stopped_early', why: 'error', offerContinue: true }, '!', 'var(--color-status-error)'],
+    ['the person\'s own Stop: no alarm', { kind: 'stopped_early', why: 'you', offerContinue: true }, 'stop', 'var(--color-text-muted)'],
+  ])('%s, labelled', (_name, state, body, colour) => {
+    const el = mark(state);
+    expect(el?.textContent).toBe(body);
+    expect(el?.className).toContain(colour);
+    expect(el?.getAttribute('role')).toBe('img');
+    expect(el?.getAttribute('aria-label')).toBeTruthy();
   });
 
-  describe('accessibility: aria-label and role attributes', () => {
-    it('streaming has aria-label "Streaming" and role="img"', () => {
-      const { container } = renderIndicator('streaming');
-      const el = container.querySelector('[aria-label="Streaming"]');
-      expect(el).not.toBeNull();
-      expect(el!.getAttribute('role')).toBe('img');
-    });
-
-    it('waiting_input has aria-label "Waiting for input" and role="img"', () => {
-      const { container } = renderIndicator('waiting_input');
-      const el = container.querySelector('[aria-label="Waiting for input"]');
-      expect(el).not.toBeNull();
-      expect(el!.getAttribute('role')).toBe('img');
-    });
-
-    it('permission_needed has aria-label "Permission needed" and role="img"', () => {
-      const { container } = renderIndicator('permission_needed');
-      const el = container.querySelector('[aria-label="Permission needed"]');
-      expect(el).not.toBeNull();
-      expect(el!.getAttribute('role')).toBe('img');
-    });
-
-    it('error has aria-label "Error" and role="img"', () => {
-      const { container } = renderIndicator('error');
-      const el = container.querySelector('[aria-label="Error"]');
-      expect(el).not.toBeNull();
-      expect(el!.getAttribute('role')).toBe('img');
-    });
-
-    it('complete_unread has aria-label "New content" and role="img"', () => {
-      const { container } = renderIndicator('complete_unread');
-      const el = container.querySelector('[aria-label="New content"]');
-      expect(el).not.toBeNull();
-      expect(el!.getAttribute('role')).toBe('img');
-    });
+  it('no mark for a finished turn, no state, or a wait the runs mark shows', () => {
+    expect([mark({ kind: 'finished' }), mark({ kind: 'none' }), mark(wait('run'))]).toEqual([null, null, null]);
   });
 
   // ── Mid-stream disconnect timeout: symmetric handoff (run_27485b25) ────────

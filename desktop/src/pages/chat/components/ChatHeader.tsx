@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import type { OpenTab } from '../types';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
+import type { TabTaskState } from '../useTaskStates';
 import { SessionTabBar } from './SessionTabBar';
 import { SessionTab } from './SessionTab';
 import { hiveTabOf, isSwarmOutTab, normalTabs } from '../swarmOut';
@@ -18,6 +19,8 @@ interface ChatHeaderProps {
 
   // Fix 8: Tab status indicators
   tabStatuses?: Record<string, TabStatus>;
+  /** Each open tab's task state (useTaskStates), by tab id. */
+  taskStates?: Record<string, TabTaskState>;
 
   // Dynamic tab scaling — disabled "+" button when at limit
   /** True when open tab count >= dynamic max tabs (disables the "+" button). */
@@ -55,12 +58,12 @@ const TONE = {
 } as const;
 
 /** The pinned Swarm Out tab with the Hives' activity (polled only while it exists). */
-function SwarmOutPinnedTab({ tab, isActive, onSelect, status }: {
-  tab: OpenTab; isActive: boolean; onSelect: (id: string) => void; status?: TabStatus;
+function SwarmOutPinnedTab({ tab, isActive, onSelect, status, task }: {
+  tab: OpenTab; isActive: boolean; onSelect: (id: string) => void; status?: TabStatus; task?: TabTaskState;
 }) {
   const activity = useSwarmOutActivity();
   return (
-    <SessionTab tab={tab} isActive={isActive} onSelect={onSelect} onClose={() => {}} status={status} variant="swarm-out" activity={activity} />
+    <SessionTab tab={tab} isActive={isActive} onSelect={onSelect} onClose={() => {}} status={status} task={task} variant="swarm-out" activity={activity} />
   );
 }
 
@@ -92,6 +95,7 @@ export function ChatHeader({
   onTabClose,
   onNewSession,
   tabStatuses,
+  taskStates,
   isNewTabDisabled,
   outputCount = 0,
   lastSeenOutputCount = 0,
@@ -123,6 +127,7 @@ export function ChatHeader({
         onTabSelect={onTabSelect}
         onTabClose={onTabClose}
         tabStatuses={tabStatuses}
+        taskStates={taskStates}
         onNewTab={onNewSession}
         isNewTabDisabled={isNewTabDisabled}
       />
@@ -143,6 +148,7 @@ export function ChatHeader({
               isActive={swarmOutTab.id === activeTabId}
               onSelect={onTabSelect}
               status={tabStatuses?.[swarmOutTab.id]}
+              task={taskStates?.[swarmOutTab.id]}
             />
             {/* the Hive tab branches off Swarm Out: a dashed line from it, so the two
                 read as parent and child, not as two tabs side by side */}
@@ -157,6 +163,7 @@ export function ChatHeader({
                 onSelect={onTabSelect}
                 onClose={onTabClose}
                 status={tabStatuses?.[hiveTab.id]}
+                task={taskStates?.[hiveTab.id]}
                 variant="hive"
               />
             )}

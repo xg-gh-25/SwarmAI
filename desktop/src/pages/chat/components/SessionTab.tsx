@@ -5,11 +5,10 @@ import type { OpenTab } from '../types';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
 import { TabStatusIndicator } from './TabStatusIndicator';
 import { TabNoticeDot } from './TabNoticeBar';
-import { useRunningAgentDescriptions } from '../../../stores/backgroundAgentsStore';
 import { useTranslation } from 'react-i18next';
 import { tf } from '../tf';
 import type { SwarmOutActivity } from '../../../components/swarm-out/useSwarmOutActivity';
-import type { RunsMark } from '../../../components/swarm-out/sessionRuns';
+import type { TabTaskState } from '../useTaskStates';
 
 /** the agent's colour (Swarm Out's "agent holds it" pill) */
 const AGENT = 'var(--line-judge)';
@@ -20,7 +19,11 @@ interface SessionTabProps {
   isActive: boolean;
   onSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
+  /** Read for the unread mark only; everything else the tab says about its work is ``task``. */
   status?: TabStatus;
+  /** The tab's task state (useTaskStates), the same answer the line above the input shows.
+   *  Absent: not known. */
+  task?: TabTaskState;
   maxTitleLength?: number;
   onKeyDown?: (e: React.KeyboardEvent) => void;
   /** 'swarm-out': the pinned Swarm Out tab (pages/chat/swarmOut.ts) — its own colour
@@ -32,11 +35,9 @@ interface SessionTabProps {
    *  person (amber, takes precedence) or else how many runs are running; the hive icon
    *  breathes while any run is running. Null / absent = not known yet: nothing shown. */
   activity?: SwarmOutActivity | null;
-  /** A chat tab only: the runs its session dispatched (SessionTabBar, from Swarm Out's
-   *  shared poll). While any is unsettled, a hexagon chip after the title with their
-   *  number, in the agent's colour, amber when one waits on the person; a click on it
-   *  selects the tab and opens its Canvas on Runs (onOpenRuns). Null / absent: none. */
-  runsMark?: RunsMark | null;
+  /** A chat tab only. While a run its session dispatched is unsettled (``task.runs``), a
+   *  hexagon chip after the title with their number, in the agent's colour, amber when one
+   *  waits on the person; a click on it selects the tab and opens its Canvas on Runs. */
   onOpenRuns?: () => void;
 }
 
@@ -68,11 +69,11 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
     onSelect,
     onClose,
     status,
+    task,
     maxTitleLength = 25,
     onKeyDown,
     variant,
     activity,
-    runsMark,
     onOpenRuns,
   },
   ref
@@ -81,11 +82,7 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
   const hive = variant === 'hive';
   const { t } = useTranslation();
   const displayTitle = truncateTitle(tab.title, maxTitleLength);
-  // the turn may be over while background agents of this session still work: the tab
-  // says so too (the Swarm Out tabs show their own work)
-  const bgAgents = useRunningAgentDescriptions(pinned || hive ? undefined : tab.sessionId);
-  const turnShown = status === 'streaming' || status === 'waiting_input'
-    || status === 'permission_needed' || status === 'error';
+  const runsMark = task?.runs;
   const isUnread = !isActive && status === 'complete_unread';
   // Show shortcut hint for first 9 tabs (Cmd/Ctrl+1 through Cmd/Ctrl+9)
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -154,21 +151,9 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
         {pinned ? 'hive' : hive ? 'cloud' : 'chat_bubble'}
       </span>
 
-      {/* Tab status indicator (streaming, error, etc.) — skip for unread since we show dot */}
-      {status && status !== 'complete_unread' && <TabStatusIndicator status={status} />}
-
-      {/* Background agents still running after the turn ended: a hollow working ring and
-          their count; the tab is free for the next message. Hover lists what each does. */}
-      {!turnShown && bgAgents.length > 0 && (
-        <span data-testid="tab-background-agents" className="inline-flex items-center gap-1 flex-shrink-0 text-[var(--color-primary)]"
-          role="img"
-          aria-label={tf(t, 'chat.tabStatus.background', '{{count}} background agents running', { count: bgAgents.length })}
-          title={[tf(t, 'chat.tabStatus.background', '{{count}} background agents running', { count: bgAgents.length }),
-                  ...bgAgents.filter(Boolean).map((d) => `· ${d}`)].join('\n')}>
-          <span className="w-2 h-2 rounded-full border-2 border-[var(--color-primary)] animate-pulse" />
-          <span className="text-[10.5px] leading-none tabular-nums">{bgAgents.length}</span>
-        </span>
-      )}
+      {/* Where its work is: running, waiting for the person, going on after the turn,
+          stopped early (nothing when finished) */}
+      {task && <TabStatusIndicator state={task.state} />}
 
       {/* Background tab with an in-tab warning/error notice */}
       <TabNoticeDot tabId={tab.id} sessionId={tab.sessionId} isActive={isActive} />
@@ -179,8 +164,8 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
         {displayTitle}
       </span>
 
-      {/* The runs this tab's session dispatched, still unsettled (not the background
-          agents' ring before the title: those run on this machine). */}
+      {/* The runs this tab's session dispatched, still unsettled (the ring before
+          the title counts what runs on this machine). */}
       {!pinned && !hive && runsMark && runsMark.live > 0 && (
         <button
           type="button"

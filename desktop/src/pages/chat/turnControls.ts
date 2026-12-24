@@ -218,6 +218,12 @@ export function remoteSendRefusal(attachments: UnifiedAttachment[]): string | nu
   return null;
 }
 
+/** The same dependencies for a send whose text is given, not typed: the composer is neither
+ *  read, cleared nor given anything back. */
+export function withComposerText(d: TurnControlDeps, text: string): TurnControlDeps {
+  return { ...d, composer: { text: () => text, attachments: () => [], clear: () => {}, clearText: () => {}, restore: () => {} } };
+}
+
 /** The composer's Send. */
 export async function sendMessage(d: TurnControlDeps): Promise<void> {
   const messageText = d.composer.text();

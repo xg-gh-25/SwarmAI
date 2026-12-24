@@ -10,7 +10,8 @@
  * exactly when one of them waits on the person (runReview.waitsOnPerson), the answer the
  * Swarm Out board and the pinned badge give for the same runs.
  *
- * Exports: RunsMark, runsMarkOf, useSessionRunsMarks, useSessionRunsMark.
+ * Exports: RunsMark, runsMarkOf, minuteNow, useSessionRunsMark. The tab label's mark comes with the
+ * tab's task state (pages/chat/useTaskStates), counted here too.
  */
 import { useMemo } from 'react';
 import type { SwarmOutRuns } from '../../services/swarmOut';
@@ -35,7 +36,7 @@ export function runsMarkOf(d: SwarmOutRuns | null, sessionId: string | null | un
 }
 
 /** The time a mark is counted at: the minute, so two reads of one answer agree. */
-const minute = () => Math.floor(Date.now() / 60_000) * 60_000;
+export const minuteNow = () => Math.floor(Date.now() / 60_000) * 60_000;
 
 const key = (m: RunsMark | null) => (m ? `${m.runs}.${m.live}.${m.waits ? 1 : 0}` : '');
 const parse = (k: string): RunsMark | null => {
@@ -44,25 +45,10 @@ const parse = (k: string): RunsMark | null => {
   return { runs: Number(runs), live: Number(live), waits: waits === '1' };
 };
 
-/** The marks of several sessions (the tab bar: one subscription for every tab). */
-export function useSessionRunsMarks(sessionIds: (string | null | undefined)[]): Record<string, RunsMark> {
-  const ids = sessionIds.filter((s): s is string => !!s);
-  const joined = useRunsSelector((d) => ids.map((s) => `${s}=${key(runsMarkOf(d, s, minute()))}`).join('|'), ids.length > 0);
-  return useMemo(() => {
-    const out: Record<string, RunsMark> = {};
-    for (const part of joined ? joined.split('|') : []) {
-      const i = part.lastIndexOf('=');
-      const m = parse(part.slice(i + 1));
-      if (m) out[part.slice(0, i)] = m;
-    }
-    return out;
-  }, [joined]);
-}
-
 /** One session's mark (the Canvas: its Runs tab), null when it answers for no listed
  *  run, undefined while the shared poll has no answer yet. */
 export function useSessionRunsMark(sessionId: string | null | undefined): RunsMark | null | undefined {
-  const k = useRunsSelector((d) => (d ? key(runsMarkOf(d, sessionId, minute())) : NOT_YET), !!sessionId);
+  const k = useRunsSelector((d) => (d ? key(runsMarkOf(d, sessionId, minuteNow())) : NOT_YET), !!sessionId);
   return useMemo(() => (k === NOT_YET ? undefined : parse(k)), [k]);
 }
 

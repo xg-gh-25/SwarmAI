@@ -1,0 +1,73 @@
+import { test, expect, type Page } from '@playwright/test';
+import { freshTab, newTabButton, openRestored, tabList, view } from './chat-helpers';
+
+// Is the asked work finished? One line above the input says so, and the tab carries the
+// same sentence: finished, still running after the turn, stopped. Each stays through a
+// reload.
+const line = (page: Page) => page.getByTestId('task-state-line');
+const words = (page: Page) => line(page).getByRole('status');
+const top = async (page: Page) => (await page.getByTestId('chat-input').boundingBox())!.y;
+
+test('the line above the input and the tab say whether the work is finished', { tag: '@start:chat' }, async ({ page }) => {
+  test.setTimeout(180_000);
+  const shown = view(page);
+  const { input, tabs } = await freshTab(page);
+  const mine = (title: string) => tabs.filter({ hasText: title }).last();
+  const mark = (title: string) => mine(title).locator('[data-task-mark]');
+
+  // an empty chat claims nothing
+  await expect(words(page)).toHaveText('');
+  const empty = await top(page);
+
+  // finished: said on the line, no mark on the tab; it stays
+  await input.fill('state done [fm:hello]');
+  await input.press('Enter');
+  await expect(shown('turn-answer').last()).toContainText('Hello from the scripted model.', { timeout: 60_000 });
+  await expect(words(page)).toHaveText('Finished', { timeout: 15_000 });
+  await expect(line(page)).toBeInViewport({ ratio: 1 });
+  await expect(mark('state done')).toHaveCount(0);
+  expect(await top(page)).toBe(empty);                    // the line never moves the input
+
+  // stopped by the person: said on both, with one Continue; what was being typed survives it
+  await input.fill('stream slowly [fm:slow]');
+  await input.press('Enter');
+  await expect(mark('state done')).toHaveAttribute('data-task-mark', 'running');
+  await expect(words(page)).toHaveText('');
+  await expect(shown('turn-answer').last()).toContainText('word word', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Stop generation (Esc)' }).click();
+  const stopped = 'Stopped before finishing: you stopped it';
+  await expect(words(page)).toHaveText(stopped, { timeout: 30_000 });
+  await expect(mark('state done')).toHaveAttribute('aria-label', stopped);
+  await openRestored(page);                               // the record says the same as live
+  await expect(words(page)).toHaveText(stopped, { timeout: 30_000 });
+  await expect(mark('state done')).toHaveAttribute('aria-label', stopped);
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(1);
+  await input.fill('a draft');
+  // the app sends "continue"; the scripted model needs a marker of its own, or it takes one
+  // from an earlier walk's conversation the app recalls
+  await page.route('**/api/chat/stream', (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.message).toBe('continue');
+    return route.continue({ postData: JSON.stringify({ ...body, message: 'continue [fm:hello]' }) });
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(shown('turn-answer').last()).toContainText('Hello from the scripted model.', { timeout: 60_000 });
+  await expect(words(page)).toHaveText('Finished', { timeout: 15_000 });
+  await expect(input).toHaveValue('a draft');
+  await input.fill('');
+
+  // a command still runs after the turn: never finished, and its tab does not look idle
+  await newTabButton(page).click();
+  await input.fill('state goes on [fm:background]');
+  await input.press('Enter');
+  await expect(page.getByTestId('chat-panel')).toContainText('The log is being watched.', { timeout: 60_000 });
+  const goesOn = 'Turn ended, 1 still running: Watch the server log';
+  await expect(words(page)).toHaveText(goesOn, { timeout: 15_000 });
+  await expect(mark('state goes on')).toHaveAttribute('aria-label', goesOn);
+  await mine('state done').click();
+  await expect(words(page)).toHaveText('Finished');
+  await expect(mark('state goes on')).toHaveAttribute('aria-label', goesOn);   // seen from another tab
+  await openRestored(page);
+  await tabList(page).filter({ hasText: 'state goes on' }).last().click();
+  await expect(words(page)).toHaveText(goesOn, { timeout: 30_000 });
+});

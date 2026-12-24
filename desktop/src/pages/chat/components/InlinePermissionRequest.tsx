@@ -170,7 +170,7 @@ export function InlinePermissionRequest({
 
   // Waiting: the one frame (ActCard), the timeout in the header, Deny / Approve right
   return (
-    <ActFrame testId="permission-request" icon="shield" title={tf(t, 'chat.permission.title', 'Swarm needs your approval')}
+    <ActFrame testId="permission-request" promptId={requestId} icon="shield" title={tf(t, 'chat.permission.title', 'Swarm needs your approval')}
       meta={showCountdown
         ? formatRemaining(remainingSec)
         : `${tf(t, 'chat.permission.timesOutIn', 'Times out in')} ${formatRemaining(remainingSec)}`}
