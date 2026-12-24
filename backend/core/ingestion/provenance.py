@@ -206,9 +206,11 @@ def _lookup_anchor(conn: sqlite3.Connection, anchor: str, *, session_id: str | N
             ).fetchall()
             rows = [candidate for candidate in candidates
                     if str(candidate["locator"]).endswith(f":{sha}")]
-            if len(rows) != 1:
-                return None
-            row = rows[0]
+            if len({str(candidate["locator"]) for candidate in rows}) != 1:
+                return None         # none, or the same commit in two repositories
+            # one commit registered again with another record (S4 bounds a record that an
+            # earlier scan registered whole): the newest is what was read last
+            row = max(rows, key=lambda r: (str(r["created_at"]), str(r["root_id"])))
     elif anchor.startswith("unit:"):
         row = conn.execute(
             "SELECT * FROM evidence_roots WHERE root_kind='corpus_unit' AND locator=? "

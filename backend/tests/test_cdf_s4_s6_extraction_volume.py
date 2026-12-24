@@ -295,7 +295,8 @@ def test_the_run_report_reads_the_same_standard(tmp_path, monkeypatch):
 
 def test_every_uncovered_commit_reaches_the_extractor_whole(tmp_path, quiet):
     """R2.4: volume falls because extraction asks for less, never because something
-    cuts: every commit no door covers is read in full, however large."""
+    cuts: every commit no door covers is read in full, up to the most one extraction
+    reads (a larger one: test_ddd_refresh_oversized_and_failures)."""
     calls, _attempts = quiet
     repo = _repo(tmp_path / "r")
     shas = [_head(_commit(repo, f"f{n}.py", str(n), f"the person's change {n}"))

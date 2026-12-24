@@ -275,6 +275,15 @@ def execute_job(
                 summary=ddd_result.get("summary", "DDD refresh completed"),
                 duration_seconds=duration,
             )
+            if result.status == "failed":
+                # the repositories that failed and why, in the job history as a crash is
+                # (state.json and the alert keep only the start of it)
+                try:
+                    result.output_path = str(_write_job_result(
+                        job, result.summary, start, tokens=0, duration=duration, status="failed"))
+                except OSError:
+                    logger.warning("Failed to persist the ddd-refresh failure (non-blocking)",
+                                   exc_info=True)
 
         elif job.type == "brain_mistake_audit":
             from .handlers.brain_mistake_audit import run_brain_mistake_audit

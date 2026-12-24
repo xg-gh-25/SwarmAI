@@ -73,7 +73,8 @@ def _git(repo: Path, *args: str, stdin: str | None = None) -> str | None:
     """stdout of one git call in *repo*, or None when it fails or times out."""
     try:
         done = subprocess.run(["git", *args], cwd=repo, input=stdin, capture_output=True,  # lifetime: a short local git command; starts no long-lived children
-                              text=True, timeout=GIT_TIMEOUT_S, env=_ENV, check=False)
+                              text=True, encoding="utf-8", errors="replace",  # a subject may not be UTF-8
+                              timeout=GIT_TIMEOUT_S, env=_ENV, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.info("commit_coverage: git %s failed in %s (%s)", args[0], repo,
                     type(exc).__name__)

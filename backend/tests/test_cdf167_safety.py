@@ -286,6 +286,25 @@ def test_non_run_commit_anchor_resolves_by_repository_locator(
     assert resolved.cited_external is True
 
 
+def test_a_commit_registered_again_with_another_record_resolves_to_the_newest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S4 bounds a record an earlier scan registered whole (and failed on): a unit citing
+    the commit still resolves; the same sha in two repositories stays ambiguous."""
+    monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
+    from core.ingestion.api_v2 import register_root, resolve_evidence
+
+    sha = "b" * 40
+    register_root("commit", f"repo:/workspace/demo:{sha}", "the whole record", "external")
+    bounded = register_root("commit", f"repo:/workspace/demo:{sha}", "bounded", "external")
+    resolved = resolve_evidence([f"commit:{sha}"], session_id=None, run_id=None)
+    assert resolved.unresolved == () and resolved.root_ids == (bounded,)
+
+    register_root("commit", f"repo:/workspace/other:{sha}", "bounded", "external")
+    resolved = resolve_evidence([f"commit:{sha}"], session_id=None, run_id=None)
+    assert resolved.unresolved == (f"commit:{sha}",)
+
+
 def test_apply_sync_records_completed_directory_move(
     safety_corpus: dict[str, Path],
 ) -> None:

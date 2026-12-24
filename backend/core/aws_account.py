@@ -1140,6 +1140,22 @@ def client_error_message(exc: BaseException) -> str | None:
     return str(((exc.response or {}).get("Error") or {}).get("Message") or "")
 
 
+#: words of a ``ValidationException`` that is about the model id, not about the request
+_NO_SUCH_MODEL = ("model identifier is invalid", "with on-demand throughput isn")
+
+
+def model_refused(exc: BaseException) -> bool:
+    """Whether *exc* itself is Bedrock's answer that this account may not call the model,
+    whatever it is asked: not allowed or not enabled, no such model here (its use case not
+    submitted included), a model id that is none. It does not follow ``__cause__``: the
+    caller walks a chain."""
+    message = client_error_message(exc)
+    if message is None:
+        return False
+    return (_err(exc)[0] in _DENIED | {"ResourceNotFoundException"}
+            or any(words in message.lower() for words in _NO_SUCH_MODEL))
+
+
 def service_model(service: str):
     """This SDK's model of ``service`` (no credentials, no call). Raises botocore's
     ``UnknownServiceError`` when the SDK does not know the service."""
