@@ -69,7 +69,7 @@ items, blockers or follow-up work a conversation surfaces, not for work I leave 
 run's leftovers: the backend refuses them). When the person asks, it is a **self-contained
 work packet** (enough context that dragging it into a fresh chat tab is start-ready). **A
 ToDo's work runs only when the person takes it** (the hand-off or chat-tab action, or their
-words): nothing starts one by itself. (The person's rule, 2026-12-24.)
+words): nothing starts one by itself.
 
 ### Confusion — surface it (blocking)
 **CONFLICT** (spec vs code) / **MISSING** (uncovered edge case): state both sources +
