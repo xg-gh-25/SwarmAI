@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -101,9 +102,10 @@ class SessionRecall:
         """Search messages using FTS5 and return grouped results.
 
         1. FTS5 search for matching rowids
-        2. Join with messages table for session_id, created_at, content, role
-        3. Group by session_id, count matches per session
-        4. Take top max_sessions by match count
+        2. Join with messages table for session_id only: most matched rows
+           belong to sessions that are not chosen
+        3. Group by session_id
+        4. Take top max_sessions by best match (then by match count)
         5. For each session: load the text messages around each match
 
         ``exclude_session_id``: the session asking. Its own first message is
@@ -137,6 +139,11 @@ class SessionRecall:
             if not safe_query:
                 return RecallResult(query=query, sessions=[], total_matches=0)
 
+            # One snapshot for the match query and the reads around each match: a
+            # row re-stamped in between (session_pending.restamp_steer) would
+            # otherwise be missed or shown twice. Ends with the connection.
+            conn.execute("BEGIN")
+
             # Step 1-2: FTS5 search joined with messages.
             # Root-1 SSOT Phase 2: the FTS insert trigger indexes ALL message
             # rows including unsent pending ones (sent=0). This raw JOIN bypasses
@@ -149,9 +156,10 @@ class SessionRecall:
             # in combination with the rank-primary _session_relevance below — the
             # surfaced session is the one owning the best-BM25 message, which a
             # top-N-by-rank LIMIT is guaranteed to keep.
+            # No created_at here: it is stored after content, so reading it walks
+            # through all of a large row's content too.
             rows = conn.execute("""
-                SELECT m.rowid as msg_rowid, m.session_id, m.role, m.content,
-                       m.created_at, fts.rank as fts_rank
+                SELECT m.rowid as msg_rowid, m.session_id, fts.rank as fts_rank
                 FROM messages_fts fts
                 JOIN messages m ON m.rowid = fts.rowid
                 WHERE messages_fts MATCH ?
@@ -172,9 +180,6 @@ class SessionRecall:
                 sid = row["session_id"]
                 session_matches.setdefault(sid, []).append({
                     "rowid": row["msg_rowid"],
-                    "role": row["role"],
-                    "content": row["content"],
-                    "created_at": row["created_at"],
                     "rank": row["fts_rank"],
                 })
 
@@ -222,14 +227,16 @@ class SessionRecall:
             # Step 5: Load context window around each match
             results: list[SessionMatch] = []
             for session_id, matches in top_sessions:
+                rowids = [m["rowid"] for m in matches]
+                created = {r["rowid"]: r["created_at"] for r in conn.execute(
+                    "SELECT rowid, created_at FROM messages WHERE rowid IN "
+                    f"({','.join('?' * len(rowids))})", rowids)}
                 # Get the date from the first match
-                match_date = matches[0]["created_at"][:10] if matches[0]["created_at"] else ""
+                match_date = created[rowids[0]][:10]
 
-                # Collect rowids of matches for context window
-                match_rowids = [m["rowid"] for m in matches]
-
-                # Load context: ±10 messages around each match rowid
-                key_messages = self._load_context_window(conn, session_id, match_rowids)
+                # Load context: the text messages around each match
+                key_messages = self._load_context_window(
+                    conn, session_id, [(created[rid], rid) for rid in rowids])
 
                 results.append(SessionMatch(
                     session_id=session_id,
@@ -258,7 +265,7 @@ class SessionRecall:
         """FTS-search message CONTENT and return a de-duplicated SESSION list.
 
         This is the History-overlay backend (``GET /api/search/sessions``). Unlike
-        ``search()`` — which is tuned for recall injection (top-3 sessions, ±10
+        ``search()`` — which is tuned for recall injection (top-3 sessions,
         context windows) — this returns a flat list of session *display rows*
         (id/agent_id/title/created_at/last_accessed) suitable for the History UI.
 
@@ -351,64 +358,102 @@ class SessionRecall:
         finally:
             conn.close()
 
+    @staticmethod
+    def _walk(conn: sqlite3.Connection, session_id: str, key: tuple[str, int],
+              back: bool) -> Iterator[sqlite3.Row]:
+        """Yield a session's sent rows outward from *key*, a (created_at, rowid).
+
+        Backward starts at *key* itself, forward right after it. Rows come off
+        idx_messages_session_created one at a time as the caller asks for them,
+        so a caller that stops early has read only what it took. The rows that
+        share *key*'s timestamp are a seek of their own: SQLite cannot seek on
+        ``(created_at, rowid) > (?, ?)`` past the first column, and would step
+        through all of them.
+
+        Root-1 SSOT Phase 2: unsent pending rows (sent=0) must never surface in
+        recall (P3). Treat NULL as sent (pre-v6 rows).
+        """
+        cmp, order = ("<", "DESC") if back else (">", "ASC")
+        same = f"created_at = ? AND rowid {cmp}{'=' if back else ''} ?"
+        for where, args in ((same, key), (f"created_at {cmp} ?", key[:1])):
+            yield from conn.execute(f"""
+                SELECT rowid, role, content, created_at
+                FROM messages
+                WHERE session_id = ? AND {where}
+                  AND (sent IS NULL OR sent != 0)
+                ORDER BY created_at {order}, rowid {order}
+            """, (session_id, *args))
+
     def _load_context_window(
         self,
         conn: sqlite3.Connection,
         session_id: str,
-        match_rowids: list[int],
+        match_keys: list[tuple[str, int]],
         window: int = 3,
     ) -> list[dict]:
         """Load the matched messages and ±window TEXT messages around each.
 
-        ``content`` is returned as readable text (text blocks + tool summaries,
-        core/message_search_text.py), not the stored JSON, and rows with no
-        text (a lone tool_result, thinking) are skipped: they are most rows of
-        an agent session and carry nothing a reader can use. The window counts
-        text rows, so it spans real conversation turns.
+        *match_keys* are the matches' ``(created_at, rowid)``, which is also the
+        order of a session's messages. ``content`` is returned as readable text
+        (text blocks + tool summaries, core/message_search_text.py), not the
+        stored JSON, and rows with no text (a lone tool_result, thinking) are
+        skipped: they are most rows of an agent session and carry nothing a
+        reader can use. The window counts text rows, so it spans real
+        conversation turns.
+
+        Reads outward from each match until its window is full, not the whole
+        session (a long one is thousands of rows and megabytes of JSON). There is
+        no cap on the rows without text in between: one would change the result.
+        The matches are taken in order and a row that one match's window already
+        read is not read again.
         """
         from core.message_search_text import message_search_text
-        if not match_rowids:
-            return []
 
-        # Get all messages for this session ordered by created_at.
-        # Root-1 SSOT Phase 2: exclude unsent pending rows (sent=0) from the
-        # context window too — they must never surface in recall (P3). Treat
-        # NULL as sent (pre-v6 rows).
-        all_msgs = conn.execute("""
-            SELECT rowid, role, content, created_at
-            FROM messages
-            WHERE session_id = ?
-              AND (sent IS NULL OR sent != 0)
-            ORDER BY created_at
-        """, (session_id,)).fetchall()
+        kept: list[dict] = []           # the result: text rows, in session order
+        position: dict[int, int] = {}   # rowid -> index in kept
+        read_to: tuple[str, int] | None = None  # last row the walks have covered
 
-        texts = [message_search_text(row["content"]).strip() for row in all_msgs]
-        keep = [i for i, t in enumerate(texts) if t]
-        all_msgs = [all_msgs[i] for i in keep]
-        texts = [texts[i] for i in keep]
-        # Build index map: rowid -> position
-        rowid_to_pos = {row["rowid"]: i for i, row in enumerate(all_msgs)}
+        def _keep(row: sqlite3.Row, text: str) -> None:
+            position[row["rowid"]] = len(kept)
+            kept.append({"role": row["role"], "content": text,
+                         "created_at": row["created_at"]})
 
-        # Collect positions that should be included
-        include_positions: set[int] = set()
-        for rid in match_rowids:
-            pos = rowid_to_pos.get(rid)
-            if pos is not None:
-                start = max(0, pos - window)
-                end = min(len(all_msgs), pos + window + 1)
-                include_positions.update(range(start, end))
+        for key in sorted(match_keys):
+            if read_to is None or key > read_to:
+                # Back from the match to its window's start, or to the rows an
+                # earlier match already covered: those continue the window.
+                before: list[tuple[sqlite3.Row, str]] = []
+                for row in self._walk(conn, session_id, key, back=True):
+                    if read_to is not None and (row["created_at"], row["rowid"]) <= read_to:
+                        break
+                    text = message_search_text(row["content"]).strip()
+                    if not before and (row["rowid"] != key[1] or not text):
+                        break  # the match is gone or has no text: nothing to show
+                    if text:
+                        before.append((row, text))
+                        if len(before) > window:
+                            break
+                if not before:
+                    continue
+                for row, text in reversed(before):
+                    _keep(row, text)
+                read_to = key
 
-        # Build result in order
-        result: list[dict] = []
-        for i in sorted(include_positions):
-            row = all_msgs[i]
-            result.append({
-                "role": row["role"],
-                "content": texts[i],
-                "created_at": row["created_at"],
-            })
-        return result
-
+            pos = position.get(key[1])
+            if pos is None:
+                continue  # already read, and it has no text
+            missing = pos + window + 1 - len(kept)
+            if missing <= 0:
+                continue
+            for row in self._walk(conn, session_id, read_to, back=False):
+                read_to = (row["created_at"], row["rowid"])
+                text = message_search_text(row["content"]).strip()
+                if text:
+                    _keep(row, text)
+                    missing -= 1
+                    if not missing:
+                        break
+        return kept
 
     def recall_about_hits(self, topic: str, max_sessions: int = 3, budget_chars: int = 3000,
                           exclude_session_id: str | None = None,
