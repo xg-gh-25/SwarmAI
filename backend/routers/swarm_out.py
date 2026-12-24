@@ -15,7 +15,7 @@ import logging
 import os
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
 from core import caller_identity, job_message, swarm_out, task_repos
@@ -1059,9 +1059,12 @@ async def swarm_run_stop(run_id: str, body: ActorBody, request: Request) -> dict
 
 
 @router.get("/runs")
-async def runs() -> dict[str, Any]:
+async def runs() -> Response:
+    """Every dispatched run with its state, and the open questions (core/swarm_out
+    ``list_runs``), without what no reader of this route uses (core/swarm_out_answer). The
+    bytes are the snapshot's, encoded once off the event loop (``runs_body``)."""
     _require_desktop()
-    return await _call(swarm_out.list_runs(swarm_out.SNAPSHOT_FRESH_S))
+    return Response(await _call(swarm_out.runs_body()), media_type="application/json")
 
 
 class AskPersonBody(BaseModel):

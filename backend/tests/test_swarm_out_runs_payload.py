@@ -1,0 +1,395 @@
+"""GET /api/swarm-out/runs over a long log (core/swarm_out ``runs_body``,
+core/swarm_out_answer, core/record_cache).
+
+Questions:
+1. does the answer for a log of 709 runs shaped like the measured one stay under 5 MB,
+   without the parts no reader of the route uses and with every other field as the snapshot
+   has it, while the in-process snapshot keeps the whole row?
+2. is one snapshot encoded once, off the event loop, for polls one after another and at the
+   same time, and again after a command, a correction being sent and a renamed machine?
+3. is a settled run's record not parsed again while its file is unchanged, seen as soon as
+   it changes, and is a run that can still change read from disk each time?
+4. does an encoding that failed leave nothing behind, and does the kept-record store stay
+   within its bound?
+A re-send from the whole row after a poll: tests/test_elastic_dispatch_e2e.py.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import threading
+from pathlib import Path
+
+import pytest
+
+from core import hive_bundle, hive_return, record_cache, swarm_out, swarm_out_answer
+from core import swarm_out_results, swarm_out_settle
+from tests import _swarm_out_log as log
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def host(tmp_path, monkeypatch):
+    """A Host with one stopped Hive and the session that answers for every run."""
+    state, db = tmp_path / "state", tmp_path / "data.db"
+    state.mkdir()
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE hive_instances (id TEXT, name TEXT, status TEXT, alias TEXT)")
+        c.execute("INSERT INTO hive_instances VALUES (?, 'worker-1', 'stopped', NULL)", (log.HIVE,))
+    monkeypatch.setattr(swarm_out, "_state_dir", lambda: state)
+    monkeypatch.setattr(swarm_out, "_db_path", lambda: str(db))
+    monkeypatch.setattr(swarm_out_results, "_start_check", lambda r: False)
+    monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    fresh = dict(at=None, data=None, task=None, task_gen=0, gen=0, body=None)
+    monkeypatch.setattr(swarm_out, "_SNAPSHOT", fresh)
+    monkeypatch.setattr(swarm_out, "_SENDING", {})
+    record_cache.clear()
+    yield state
+    record_cache.clear()
+
+
+def _get():
+    """The route's answer, as a client reads it."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers.swarm_out import router
+    app = FastAPI()
+    app.include_router(router, prefix="/api/swarm-out")
+    r = TestClient(app).get("/api/swarm-out/runs")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/json"
+    return r
+
+
+@pytest.fixture
+def encodings(monkeypatch):
+    """The threads each encoding ran in."""
+    real, ran = swarm_out_answer.encode, []
+
+    def encode(data, as_of):
+        ran.append(threading.current_thread())
+        return real(data, as_of)
+    monkeypatch.setattr(swarm_out_answer, "encode", encode)
+    return ran
+
+
+# ── 1. what the answer carries ──
+
+def test_a_long_log_answers_small_and_the_snapshot_keeps_the_whole_row(host):
+    log.generate(host, 709)
+    r = _get()
+    assert len(r.content) < 5_000_000
+    sent, kept = r.json(), swarm_out.snapshot()
+    assert len(sent["runs"]) == len(kept["runs"]) == 709
+    whole = json.loads(json.dumps(kept))
+    assert len(json.dumps(whole)) > 20_000_000                    # the shape that was measured
+    for row in whole["runs"]:
+        assert row["round_task"] and row["work_checks"]           # what a new round is sent
+        assert len(row["project_agent"].pop("policies")) == 20 and row["project_agent"].pop("validations")
+        del row["round_task"], row["work_checks"]
+    assert sent == whole                                          # nothing else is left out or changed
+    states = {x["stage"] for x in sent["runs"]}
+    assert "accepted" in states and len(states) > 1               # settled runs and open ones
+
+
+def test_nothing_in_the_desktop_reads_a_field_left_out():
+    """The desktop reads the answer through ``SwarmOutRun`` and ``SwarmOutAgent``
+    (services/swarmOut.ts): a field left out of the answer is in neither type, so a reader
+    of one does not compile."""
+    ts = (REPO / "desktop" / "src" / "services" / "swarmOut.ts").read_text(encoding="utf-8")
+
+    def fields(name: str) -> set[str]:
+        body = re.search(rf"export interface {name} \{{(.*?)\n\}}", ts, re.S).group(1)
+        return set(re.findall(r"^  (\w+)\??:", body, re.M))
+    assert "brief" in fields("SwarmOutRun") and "acceptance" in fields("SwarmOutAgent")
+    assert not fields("SwarmOutRun") & set(swarm_out_answer.ROW_LEFT_OUT)
+    assert not fields("SwarmOutAgent") & set(swarm_out_answer.AGENT_LEFT_OUT)
+
+
+def test_a_row_of_an_older_dispatch_and_an_empty_answer():
+    body = swarm_out_answer.encode({"runs": [{"dispatch_id": "so_1", "title": "é"}], "asks": []}, [{}])
+    assert body == '{"runs":[{"dispatch_id":"so_1","title":"é"}],"asks":[]}'.encode()
+    assert swarm_out_answer.encode({"runs": []}, []) == b'{"runs":[]}'
+
+
+def test_a_number_that_is_not_one_is_null_and_not_a_failed_poll():
+    """As the route answered it before it wrote its own bytes."""
+    data = {"runs": [{"dispatch_id": "so_1", "cost": float("nan"), "x": [float("inf"), 1.5]}], "asks": []}
+    assert json.loads(swarm_out_answer.encode(data, [{}])) == {
+        "runs": [{"dispatch_id": "so_1", "cost": None, "x": [None, 1.5]}], "asks": []}
+
+
+# ── 2. encoded once per snapshot, off the event loop ──
+
+def test_polls_of_one_snapshot_encode_once_off_the_event_loop(host, encodings):
+    log.generate(host, 8)
+
+    async def go():
+        first = await swarm_out.runs_body()
+        later = await asyncio.gather(*(swarm_out.runs_body() for _ in range(3)))
+        assert all(b is first for b in later)
+        assert len(encodings) == 1 and encodings[0] is not threading.current_thread()
+        # another snapshot of the same runs has bytes of its own
+        await swarm_out.refresh_runs()
+        both = await asyncio.gather(swarm_out.runs_body(), swarm_out.runs_body())
+        assert both[0] is both[1] and both[0] is not first and len(encodings) == 2
+    asyncio.run(go())
+
+
+def test_after_a_command_the_next_poll_shows_the_change(host, encodings):
+    log.generate(host, 8)
+    newest = log.did(7)
+
+    async def go():
+        before = json.loads(await swarm_out.runs_body())["runs"][0]
+        assert before["dispatch_id"] == newest and before["stage"] != "closed"
+        swarm_out_settle.discard(newest, "not needed")
+        swarm_out.invalidate_snapshot()
+        after = json.loads(await swarm_out.runs_body())["runs"][0]
+        assert (after["stage"], after["why"]) == ("closed", "discarded") and len(encodings) == 2
+    asyncio.run(go())
+
+
+def test_an_answer_from_before_a_command_leaves_no_bytes_for_the_next_one(host, monkeypatch):
+    """A poll whose computation a command overtook gets its own, older answer, maybe after the
+    newer one was kept: its bytes are not the next poll's."""
+    answers = [{"runs": [{"dispatch_id": "so_1", "stage": "running"}]},
+               {"runs": [{"dispatch_id": "so_1", "stage": "closed"}]}]
+
+    async def listed(max_age_s=0, _left=iter(answers)):
+        return next(_left)
+    monkeypatch.setattr(swarm_out, "list_runs", listed)
+
+    async def go():
+        return [json.loads(await swarm_out.runs_body())["runs"][0]["stage"] for _ in range(2)]
+    assert asyncio.run(go()) == ["running", "closed"]
+
+
+def test_a_correction_being_sent_and_a_new_alias_show_within_one_snapshot(host, encodings, tmp_path):
+    log.generate(host, 3)
+
+    async def row():
+        return json.loads(await swarm_out.runs_body())["runs"][0]
+
+    async def go():
+        got = await row()
+        assert "sending" not in got and got["hive_alias"] is None
+        p = swarm_out._sending_begin(log.did(2))
+        assert (await row())["sending"]["now"] is None
+        p["now"] = "sending the correction"
+        assert (await row())["sending"]["now"] == "sending the correction"
+        assert (await row())["sending"]["now"] and len(encodings) == 3       # the same one twice
+        swarm_out._sending_end(log.did(2), p, None)
+        with sqlite3.connect(tmp_path / "data.db") as c:
+            c.execute("UPDATE hive_instances SET alias = 'Bench'")
+        got = await row()
+        assert "sending" not in got and got["hive_alias"] == "Bench"
+    asyncio.run(go())
+
+
+def test_a_poll_that_goes_away_does_not_end_the_shared_encoding(host, monkeypatch):
+    log.generate(host, 3)
+    go_on, real = threading.Event(), swarm_out_answer.encode
+    monkeypatch.setattr(swarm_out_answer, "encode", lambda d, a: (go_on.wait(10), real(d, a))[1])
+
+    async def go():
+        await swarm_out.refresh_runs()
+        gone, stays = (asyncio.ensure_future(swarm_out.runs_body()) for _ in range(2))
+        while swarm_out._SNAPSHOT["body"] is None:
+            await asyncio.sleep(0.005)
+        gone.cancel()
+        await asyncio.sleep(0.01)
+        go_on.set()
+        assert len(json.loads(await stays)["runs"]) == 3 and gone.cancelled()
+    asyncio.run(go())
+
+
+def test_an_encoding_that_failed_is_tried_again(host, monkeypatch):
+    log.generate(host, 3)
+    real, calls = swarm_out_answer.encode, []
+
+    def once(data, as_of):
+        calls.append(1)
+        if len(calls) == 1:
+            raise MemoryError
+        return real(data, as_of)
+    monkeypatch.setattr(swarm_out_answer, "encode", once)
+
+    async def go():
+        with pytest.raises(MemoryError):
+            await swarm_out.runs_body()
+        await asyncio.sleep(0)
+        assert len(json.loads(await swarm_out.runs_body())["runs"]) == 3
+    asyncio.run(go())
+
+
+# ── 3. a settled run's records ──
+
+@pytest.fixture
+def parsed(monkeypatch):
+    """(kind, dispatch id) of every record parsed from disk."""
+    seen: list[tuple[str, str]] = []
+    for kind, mod in (("settle", swarm_out_settle), ("result", swarm_out_results), ("return", hive_return)):
+        def load(did, *a, _real=mod.load, _kind=kind):
+            seen.append((_kind, did))
+            return _real(did, *a)
+        monkeypatch.setattr(mod, "load", load)
+    return seen
+
+
+def _rows() -> dict[str, dict]:
+    return {r["dispatch_id"]: r for r in asyncio.run(swarm_out._compute_runs())["runs"]}
+
+
+def test_a_settled_runs_records_are_parsed_once_and_an_open_ones_every_time(host, parsed):
+    log.generate(host, 12)
+    settled, still_open = {log.did(i) for i in range(12 - log.OPEN)}, {log.did(i) for i in range(12 - log.OPEN, 12)}
+    key = hive_bundle.key(log.log_row(11)["repos"][0]["dir"])       # an open one whose commits landed
+    log.write(host / "returns" / log.did(11) / f"{key}.json", log.return_state(11))
+    judging = log.settle_record(11, False)
+    judging["commands"].pop()                                    # not judged yet, so not settled
+    log.write(host / "settle" / f"{log.did(11)}.json", judging)
+    first = _rows()
+    assert {k for k, d in parsed if d in settled} == {"settle", "result", "return"}
+    parsed.clear()
+    second = _rows()
+    assert not [x for x in parsed if x[1] in settled]
+    assert {(k, d) for k, d in parsed} >= {(k, d) for k in ("settle", "result") for d in still_open}
+    assert second == first                                       # and says the same
+    # nothing of a run that can still change is held at all
+    assert record_cache._KEPT and not [p for p in record_cache._KEPT if any(d in p for d in still_open)]
+
+
+@pytest.mark.parametrize("kind", ["settle", "result", "return"])
+def test_a_changed_record_of_a_settled_run_is_seen(host, kind):
+    log.generate(host, 12)
+    i = 0
+    before = _rows()[log.did(i)]
+    if kind == "settle":
+        rec = log.settle_record(i, True)
+        rec["settled"].update(outcome="reverted", verdict="reverted")
+        log.write(host / "settle" / f"{log.did(i)}.json", rec)
+        assert before["stage"] == "accepted" and _rows()[log.did(i)]["why"] == "reverted"
+    elif kind == "result":
+        rec = log.result_record(i)
+        rec["result"]["turns"] = 9                               # the same size: only the file is new
+        log.write(host / "results" / f"{log.did(i)}.json", rec)
+        assert before["result"]["turns"] == 3 and _rows()[log.did(i)]["result"]["turns"] == 9
+    else:
+        rec = {**log.return_state(i), "landed": "c" * 40}
+        key = hive_bundle.key(log.log_row(i)["repos"][0]["dir"])
+        log.write(host / "returns" / log.did(i) / f"{key}.json", rec)
+
+        def land(row):
+            return next(g["ref"] for g in row["funnel"]["gates"] if g["key"] == "land")
+        assert land(before) == log.return_state(i)["landed"] and land(_rows()[log.did(i)]) == "c" * 40
+
+
+@pytest.mark.parametrize("folder", ["settle", "results", "returns", "records"])
+def test_a_read_that_failed_once_is_not_kept(host, monkeypatch, folder):
+    """A settled run's file that could not be read for a moment is read at the next refresh,
+    never kept as a file that says nothing."""
+    log.generate(host, 6)
+    did = log.did(0)
+    if folder == "records":                                      # a run that returned a file
+        rec = log.settle_record(0, True)
+        rec["settled"]["code"] = "none"
+        log.write(host / "settle" / f"{did}.json", rec)
+        lines = [json.loads(x) for x in (host / "dispatches.jsonl").read_text().splitlines()]
+        lines[0]["project_agent"]["returns"] = "document"
+        (host / "dispatches.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        log.write(host / "records" / did / "placed.json", {"1": {"path": "Outputs/a.md", "local": "Knowledge/a.md"}})
+    want = _rows()[did]
+    assert want["result"] and any(g["key"] == "land" and g["ref"] for g in want["funnel"]["gates"])
+    record_cache.clear()
+    real, down = Path.read_text, [True]
+
+    def read_text(self, *a, **kw):
+        if down[0] and folder in self.parts and did in str(self):
+            raise OSError(24, "Too many open files")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    # looked at while it cannot be read (no refresh: that one would settle the run again)
+    if folder == "settle":
+        assert swarm_out_settle.look(did) == {}
+    elif folder == "results":
+        assert swarm_out_results._kept_for_list(did) is None
+    else:
+        assert not any(g["key"] == "land" and g["ref"] for g in _rows()[did]["funnel"]["gates"])
+    down[0] = False
+    assert _rows()[did] == want
+
+
+def test_a_run_that_settles_shows_it_at_once(host):
+    log.generate(host, 6)
+    did = log.did(5)
+    assert _rows()[did]["settle"]["settled"] is None
+    log.write(host / "settle" / f"{did}.json", log.settle_record(5, True))
+    assert _rows()[did]["settle"]["settled"]["outcome"] == "passed"
+
+
+def test_the_kept_result_leaves_the_records_own_readers_the_whole_record(host):
+    """What the list keeps has no reply; ``load`` (the run's card, a new round) has it."""
+    log.generate(host, 6)
+    _rows()
+    kept = swarm_out_results._kept_for_list(log.did(0))
+    assert "report" not in kept["result"] and kept["result"]["report_chars"] == 7250
+    assert swarm_out_results.load(log.did(0)) == log.result_record(0)
+
+
+def test_the_refresh_that_settles_a_run_says_what_the_next_one_says(host):
+    """Settling adds the run's first decision entry to an old record that has none: the row
+    is made from the record with it."""
+    log.generate(host, 6)
+    did = log.did(5)
+    log.write(host / "settle" / f"{did}.json", {"abandoned_at": "2026-12-01T00:00:00Z"})
+    first = _rows()[did]
+    assert first["settle"]["settled"]["outcome"] == "abandoned"
+    assert _rows()[did]["person_decisions"] == first["person_decisions"]
+
+
+# ── 4. the store's bound ──
+
+def test_the_store_stays_within_its_bound_and_still_serves_a_repeated_scan(tmp_path, monkeypatch):
+    record_cache.clear()
+    monkeypatch.setattr(record_cache, "MAX_BYTES", 1000)
+    files = [tmp_path / f"{k}.json" for k in range(20)]
+    for f in files:
+        f.write_text("x" * 100)
+    loads: list[Path] = []
+
+    def scan():
+        loads.clear()
+        for f in files:
+            assert record_cache.read(f, lambda f=f: loads.append(f) or f.name, lambda _v: True) == f.name
+    scan()
+    assert record_cache._held <= 1000 and len(record_cache._KEPT) == 10
+    scan()
+    assert 0 < len(loads) <= 11                                  # not every one of them again
+    files[0].unlink()
+    record_cache.read(files[0], lambda: None, lambda _v: True)   # gone: not served, not held
+    assert str(files[0]) not in record_cache._KEPT
+    big = tmp_path / "big.json"
+    big.write_text("x" * 2000)
+    record_cache.read(big, lambda: 1, lambda _v: True)
+    assert str(big) not in record_cache._KEPT and record_cache._held <= 1000
+    record_cache.clear()
+
+
+def test_a_file_replaced_while_it_was_read_is_read_again(tmp_path):
+    record_cache.clear()
+    p = tmp_path / "r.json"
+    p.write_text("old")
+
+    def load():
+        text = p.read_text()
+        new = tmp_path / "n"
+        new.write_text("new")
+        os.replace(new, p)
+        return text
+    assert record_cache.read(p, load, lambda _v: True) == "old"
+    assert record_cache.read(p, p.read_text, lambda _v: True) == "new"
+    record_cache.clear()

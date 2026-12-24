@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -96,10 +96,12 @@ def _new_format(rec: dict) -> bool:
 
 # ── what the host sees ───────────────────────────────────────────────────────
 
-def _landed(dispatch_id: str) -> list[dict]:
+def _landed(dispatch_id: str, settled: bool = False) -> list[dict]:
     """Each repository's landing on this host: the commit, the tip it took, the
-    protected paths it changed (core/hive_return's state files)."""
-    from core import hive_return, swarm_out
+    protected paths it changed (core/hive_return's state files). *settled*: the run is
+    settled, so what each file says is kept while it is unchanged (core/record_cache):
+    only to look at."""
+    from core import record_cache, swarm_out
     out = []
     try:
         d = swarm_out._state_dir() / "returns" / dispatch_id
@@ -107,23 +109,32 @@ def _landed(dispatch_id: str) -> list[dict]:
     except OSError:
         return out
     for f in files:
-        try:
-            st = hive_return.load(dispatch_id, f.stem) or {}
-        except hive_return.ReturnError:
-            continue
-        if st.get("status") == "landed" and st.get("landed"):
-            land = {"url": st.get("url"), "commit": st.get("landed"), "tip": st.get("landed_tip"),
-                    "protected": list(st.get("protected_files") or [])[:20]}
-            on = st.get("already_on")
-            if isinstance(on, dict) and isinstance(on.get("reason"), str):
-                land["reason"] = on["reason"]      # landed with no commit: the tip was on the branch
-                undo = hive_return.undo_of(st)            # the rule verify_revert applies
-                if undo is None and isinstance(on.get("undo_from"), str):
-                    land["undo_from"] = on["undo_from"]   # a revert undoes undo_from..tip
-                elif undo is not None:
-                    land["undo"] = undo                   # nothing to undo, or no one range to check
+        land = record_cache.read(f, lambda f=f: _landing_of(dispatch_id, f.stem), lambda _l: settled)
+        if land is not None:
             out.append(land)
     return out
+
+
+def _landing_of(dispatch_id: str, key: str) -> Optional[dict]:
+    """The landing one of the run's hive_return state files records, or None."""
+    from core import hive_return
+    try:
+        st = hive_return.load(dispatch_id, key) or {}
+    except hive_return.ReturnError:
+        return None
+    if st.get("status") != "landed" or not st.get("landed"):
+        return None
+    land = {"url": st.get("url"), "commit": st.get("landed"), "tip": st.get("landed_tip"),
+            "protected": list(st.get("protected_files") or [])[:20]}
+    on = st.get("already_on")
+    if isinstance(on, dict) and isinstance(on.get("reason"), str):
+        land["reason"] = on["reason"]      # landed with no commit: the tip was on the branch
+        undo = hive_return.undo_of(st)            # the rule verify_revert applies
+        if undo is None and isinstance(on.get("undo_from"), str):
+            land["undo_from"] = on["undo_from"]   # a revert undoes undo_from..tip
+        elif undo is not None:
+            land["undo"] = undo                   # nothing to undo, or no one range to check
+    return land
 
 
 def observed(dispatch_id: str) -> dict[str, Any]:
@@ -289,12 +300,16 @@ def funnel(row: dict, rec: dict, d: dict) -> dict[str, Any]:
         # was reached, nothing is reviewed, landed or judged (core/swarm_out_settle
         # ``nothing_to_land``), whether it is still open or settled (discarded, expired)
         return {"gates": [], "current": None, "ask": ask(rec), "reruns": _reruns(es)}
-    landed_facts = _landed(row["dispatch_id"]) if commits else []
+    settled = isinstance(rec.get("settled"), dict)
+    landed_facts = _landed(row["dispatch_id"], settled) if commits else []
     placed = []
     if not commits:
         try:
-            from core import hive_files
-            placed = [p.get("local") for p in hive_files.placed(row["dispatch_id"])
+            from core import hive_files, hive_records, record_cache
+            did = row["dispatch_id"]
+            placed = [p.get("local") for p in
+                      record_cache.read(hive_records.local_dir(did) / hive_files.PLACED,
+                                        lambda: hive_files.placed(did), lambda _p: settled)
                       if isinstance(p, dict) and p.get("local")]
         except Exception as exc:  # noqa: BLE001 — the line shows without the placed file
             logger.warning("swarm_out_record: placed files of %s unreadable (%s)",
@@ -519,15 +534,17 @@ def owner_alive(row: dict) -> bool:
     return attention_authority.session_confirmed(owner)
 
 
-def needs_person(row: dict, asks: list[dict]) -> Optional[bool]:
+def needs_person(row: dict, asks: list[dict],
+                 alive: Optional[Callable[[dict], bool]] = None) -> Optional[bool]:
     """Whether the person has something to do on the run: None for a run no live session
     answers for (the older rules apply); else only an open ask, or a wait on its Hive
     that is the person's (not the agent's class, or escalated). A Swarm Run's child never
     falls back to the older rules: everything about its execution is its lead run's or,
     once that run has ended or cannot be read, the Conductor's (core/swarm_run_conductor);
-    only a wait that is the person's (their data, the world outside) is the person's."""
+    only a wait that is the person's (their data, the world outside) is the person's.
+    *alive*: ``owner_alive`` as a caller that asks it of many rows remembers it."""
     from core import swarm_run
-    if not swarm_run.is_child(row) and not owner_alive(row):
+    if not swarm_run.is_child(row) and not (alive or owner_alive)(row):
         return None
     a = (row.get("funnel") or {}).get("ask")
     if isinstance(a, dict) and a.get("state") == "open":

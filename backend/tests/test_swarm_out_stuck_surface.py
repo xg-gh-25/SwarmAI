@@ -10,7 +10,7 @@ def test_a_run_that_did_not_move_after_its_wakes_waits_on_the_person_on_its_card
     stuck = {"dispatch_id": "d1", "project_agent": {}}
     fine = {"dispatch_id": "d2", "project_agent": {}}
     plain = {"dispatch_id": "d3"}                       # not a Project Agent row: untouched
-    monkeypatch.setattr(swarm_out_record, "needs_person", lambda r, asks: False)
+    monkeypatch.setattr(swarm_out_record, "needs_person", lambda r, asks, *a: False)
     monkeypatch.setattr(swarm_out_wake, "exhausted",
                         lambda data: [(r, {}) for r in data["runs"] if r["dispatch_id"] in ("d1", "d3")])
     swarm_out.stamp_needs_person([stuck, fine, plain], [])

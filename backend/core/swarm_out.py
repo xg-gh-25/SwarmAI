@@ -3092,8 +3092,9 @@ def _release_done(task: "asyncio.Task") -> None:
 #: person's commands (invalidate_snapshot): a computation stores its answer only when no
 #: command came while it ran, so a refresh that read the records before a command never
 #: passes for one made after it. ``task`` is the computation running, ``task_gen`` the
-#: generation it started at.
-_SNAPSHOT: dict[str, Any] = {"at": None, "data": None, "task": None, "task_gen": 0, "gen": 0}
+#: generation it started at. ``body`` is the last answer as GET /runs sends it, with the
+#: answer it was encoded from (runs_body): it is never sent for another one.
+_SNAPSHOT: dict[str, Any] = {"at": None, "data": None, "task": None, "task_gen": 0, "gen": 0, "body": None}
 SNAPSHOT_FRESH_S = 20
 REFRESH_EVERY_S = 60
 
@@ -3119,7 +3120,7 @@ def _computed(task: "asyncio.Task", gen: int) -> None:
         logger.warning("swarm_out: computing the runs failed (%s)", type(task.exception()).__name__)
         return
     if gen == _SNAPSHOT["gen"]:
-        _SNAPSHOT.update(at=time.monotonic(), data=task.result())
+        _SNAPSHOT.update(at=time.monotonic(), data=task.result(), body=None)
 
 
 async def refresh_runs() -> dict[str, Any]:
@@ -3260,7 +3261,7 @@ def _lost_rows(rows: list[dict[str, Any]], status_of: dict[str, Optional[str]],
         if r.get("session_id") or status_of.get(r.get("hive_id")) != "running":
             continue
         try:
-            rec = swarm_out_settle.load(r["dispatch_id"])
+            rec = swarm_out_settle.look(r["dispatch_id"])
         except (swarm_out_settle.SettleError, KeyError):
             rec = {}
         if rec.get("settled") or rec.get("abandoned_at"):
@@ -3391,6 +3392,31 @@ async def list_runs(max_age_s: float = 0) -> dict[str, Any]:
     return data
 
 
+async def runs_body() -> bytes:
+    """The runs answer (``list_runs``) as GET /runs sends it: JSON without what no reader of
+    the route uses (core/swarm_out_answer), encoded once per snapshot, in a thread, and the
+    same bytes for every poll until the snapshot changes. The two fields ``list_runs`` puts
+    on the rows as of the answer, a correction being sent and the machine's alias, are part
+    of what the bytes are kept for: when one changes, the snapshot is encoded again."""
+    from core import swarm_out_answer
+    data = await list_runs(SNAPSHOT_FRESH_S)
+    as_of = [{k: r[k] for k in ("hive_alias", "sending") if k in r} if isinstance(r, dict) else {}
+             for r in data.get("runs") or []]
+    kept = _SNAPSHOT.get("body")
+    if kept is None or kept["of"] is not data or kept["as_of"] != as_of:
+        task = asyncio.ensure_future(asyncio.to_thread(swarm_out_answer.encode, data, as_of))
+        kept = _SNAPSHOT["body"] = {"of": data, "as_of": as_of, "task": task}
+        task.add_done_callback(lambda t, k=kept: _encoded(t, k))
+    # shielded: polls share the one encoding, and one that goes away does not end it
+    return await asyncio.shield(kept["task"])
+
+
+def _encoded(task: "asyncio.Task", kept: dict[str, Any]) -> None:
+    """An encoding ended: one that failed is not kept, so the next poll tries again."""
+    if (task.cancelled() or task.exception() is not None) and _SNAPSHOT.get("body") is kept:
+        _SNAPSHOT["body"] = None
+
+
 async def _with_aliases(rows: list) -> None:
     """Each run's ``hive_alias``: the short name the person gave the machine it runs or ran
     on (core/hive_alias), by its ``hive_id``; None when it has none or the store cannot be
@@ -3423,10 +3449,18 @@ def stamp_needs_person(rows: list, asks: list) -> None:
     (core/swarm_out_wake.exhausted): it waits on the person here, on its own surface, and
     Needs You does not repeat it (AGENT.md § Escalation, Needs You admission). Blocking
     (file reads)."""
-    from core import swarm_out_record, swarm_out_wake
+    from core import swarm_out_record, swarm_out_wake, swarm_run
+    known: dict[Any, bool] = {}
+
+    def alive(r: dict[str, Any]) -> bool:
+        # a few sessions answer for all the runs: each is looked up once per refresh
+        owner = swarm_run.owner_of(r)
+        if owner not in known:
+            known[owner] = swarm_out_record.owner_alive(r)
+        return known[owner]
     for r in rows:
         if isinstance(r, dict) and isinstance(r.get("project_agent"), dict):
-            r["needs_person"] = swarm_out_record.needs_person(r, asks)
+            r["needs_person"] = swarm_out_record.needs_person(r, asks, alive)
     for r, _e in swarm_out_wake.exhausted({"runs": rows, "asks": asks}):
         if isinstance(r.get("project_agent"), dict):
             r["needs_person"], r["stuck"] = True, True
@@ -4062,10 +4096,10 @@ def _later_rounds(dispatch_id: str) -> list[dict[str, Any]]:
     record, the dispatch log being written once)."""
     from core import swarm_out_settle
     try:
-        got = swarm_out_settle.load(dispatch_id).get("rounds")
+        got = swarm_out_settle.look(dispatch_id).get("rounds")
     except swarm_out_settle.SettleError:
         return []
-    return [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+    return [dict(r) for r in got if isinstance(r, dict)] if isinstance(got, list) else []
 
 
 def _with_owners(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

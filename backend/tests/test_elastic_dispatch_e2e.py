@@ -477,6 +477,26 @@ def test_a_correction_after_the_session_ended_opens_round_two(world):
     _no_credential(json.dumps(swarm_out_settle.load(did)), ac.run_credential(did, 2))
 
 
+def test_a_new_round_is_sent_from_the_whole_row_after_a_poll_that_left_parts_out(world, monkeypatch):
+    """GET /runs leaves out what a new round is sent (core/swarm_out_answer); the snapshot
+    keeps it, and a correction after a poll still carries the task, its checks and the
+    Brain's record."""
+    from core import swarm_out_answer, swarm_out_results
+    monkeypatch.setattr(swarm_out_results, "_start_check", lambda r: None)
+    monkeypatch.setattr(so, "_SNAPSHOT", dict(at=None, data=None, task=None, task_gen=0, gen=0, body=None))
+    did = _dispatch(world)["dispatch_id"]
+    [sent] = json.loads(asyncio.run(so.runs_body()))["runs"]
+    [kept] = so.snapshot()["runs"]
+    assert not set(swarm_out_answer.ROW_LEFT_OUT) & set(sent) and "policies" not in sent["project_agent"]
+    assert "fix the signer" in kept["round_task"] and kept["work_checks"] and "policies" in kept["project_agent"]
+    _close_round(world, ac.session_id_for(did, 1), "chat-round-1")
+    assert asyncio.run(so.rerun(did, "an empty key too"))["round"] == 2
+    [(_r, msg)] = [m for m in world.messages if m[0] == 2]
+    assert "fix the signer" in msg["message"] and msg["project_agent"]["brain"] == "Lib"
+    [(_r, work)] = [o for o in world.orders if o[0] == 2]
+    assert work["checks"]
+
+
 def test_a_new_rounds_workspace_paragraph_says_what_the_run_returns(world):
     """Round 2's workspace paragraph is written from the run's ``returns`` too: a writable
     repository of a run that returns an answer (one delivered from where the work is,

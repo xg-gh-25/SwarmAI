@@ -369,6 +369,9 @@ export interface SwarmOutRepoFact {
 /** detail: /result only (null in /runs) */
 export interface SwarmOutAuditRow { dim: string; verdict: string | null; detail: string | null }
 
+/** GET /runs leaves out the parts of the record only the Hive needs (backend
+ *  core/swarm_out_answer: the policies' text, the checks' commands): to read one here,
+ *  take it off that list first. A check's id and how it went are in ``result.checks``. */
 export interface SwarmOutAgent {
   brain: string;
   mode: string;
@@ -380,7 +383,6 @@ export interface SwarmOutAgent {
   /** what comes back: an answer, a document, or commits (absent before run-spec r4) */
   returns?: 'answer' | 'document' | 'commits';
   gates?: string[];
-  validations?: { id: string; command: string }[];
   /** how the dispatching agent chose to run it, and why (absent before execution choice) */
   execution?: 'native' | 'pipeline' | string;
   execution_why?: string;

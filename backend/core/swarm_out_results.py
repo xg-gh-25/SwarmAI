@@ -1674,13 +1674,37 @@ def _status(row: dict, hive_status: Optional[str], kept: Optional[dict]) -> str:
     return "pending"
 
 
+def _without_text(rec: Optional[dict]) -> Optional[dict]:
+    """A record without what ``public`` never passes on and that makes up most of it: the
+    reply and each repository's file and commit lists (their counts stay)."""
+    res = (rec or {}).get("result")
+    if not isinstance(res, dict):
+        return rec
+    res = {k: v for k, v in res.items() if k != "report"}
+    work = res.get("work")
+    if isinstance(work, dict) and isinstance(work.get("repos"), list):
+        res["work"] = {**work, "repos": [{k: v for k, v in r.items() if k not in ("files", "commits")}
+                                         if isinstance(r, dict) else r for r in work["repos"]]}
+    return {**(rec or {}), "result": res}
+
+
+def _kept_for_list(dispatch_id: str) -> Optional[dict]:
+    """The run's record as the list needs it: a settled run's is kept while its file is
+    unchanged (core/record_cache; shared, never change it), any other's read from disk."""
+    from core import record_cache, swarm_out_settle
+    p = _path(dispatch_id)
+    if p is None or not swarm_out_settle.is_settled(swarm_out_settle.look(dispatch_id)):
+        return load(dispatch_id)
+    return record_cache.read(p, lambda: _without_text(load(dispatch_id)), lambda rec: rec is not None)
+
+
 def _read_kept(ids: list[str]) -> dict[str, Optional[dict]]:
-    out = {i: load(i) for i in ids}
-    for rec in out.values():
+    out = {i: _kept_for_list(i) for i in ids}
+    for i, rec in out.items():
         les = (rec or {}).get("lessons")
         if isinstance(les, dict) and les.get("candidates"):
             from core import hive_lessons
-            rec["lesson_states"] = hive_lessons.states(les["candidates"])
+            out[i] = {**(rec or {}), "lesson_states": hive_lessons.states(les["candidates"])}
     return out
 
 

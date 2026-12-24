@@ -130,6 +130,18 @@ def load(dispatch_id: str) -> dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
+def look(dispatch_id: str) -> dict[str, Any]:
+    """``load`` to look at only: a settled run's record is kept while its file is unchanged
+    (core/record_cache), so every refresh does not parse it again. Shared: never change it;
+    a change goes through ``_update``, which reads the file."""
+    from core import record_cache
+    return record_cache.read(_path(dispatch_id), lambda: load(dispatch_id), is_settled)
+
+
+def is_settled(rec: dict) -> bool:
+    return isinstance(rec.get("settled"), dict)
+
+
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
@@ -1353,16 +1365,17 @@ def _settle_now(r: dict, d: dict) -> Optional[dict]:
     return out.get("s")
 
 
-def _show_settled(r: dict, s: dict) -> None:
+def _show_settled(r: dict, s: dict, rec: Optional[dict] = None) -> None:
     """A settled row's stage and commands: an accepted run's session opens read-only; a
-    closed one's does not open (§3.4), and its ``why`` says how it ended."""
+    closed one's does not open (§3.4), and its ``why`` says how it ended. *rec*: its
+    record when the caller has it as it is now, else it is read."""
     stage = _OUTCOME_STAGE.get(s.get("outcome"), "accepted")
     alive = bool(r.get("session_id")) and r.get("state_reason") != "hive_gone"
     r["stage"], r["actions"], r["why"] = stage, _actions(stage, alive, None), _OUTCOME_WHY.get(s.get("outcome"))
     r["cleanup_soon"] = False
     r["settle"] = {"code": s.get("code"), "why_not": [], "settled": s}
     from core import swarm_out_record
-    rec = load(r["dispatch_id"])
+    rec = look(r["dispatch_id"]) if rec is None else rec
     r["funnel"] = swarm_out_record.funnel(r, rec, {"stage": stage, "verdict": s.get("verdict"),
                                                    "code": s.get("code"), "files_done": True,
                                                    "result_final": True})
@@ -1384,7 +1397,7 @@ def annotate(rows: list[dict], can_tell: bool = True) -> list[dict]:
     for r in rows:
         if not isinstance(r.get("project_agent"), dict) or not r.get("dispatch_id"):
             continue
-        rec = load(r["dispatch_id"])
+        rec = look(r["dispatch_id"])
         s = rec.get("settled")
         if not isinstance(s, dict):
             kept = swarm_out_results.load(r["dispatch_id"]) or {}
@@ -1409,10 +1422,11 @@ def annotate(rows: list[dict], can_tell: bool = True) -> list[dict]:
                 or load(r["dispatch_id"]).get("settled")
             if not isinstance(s, dict):
                 continue
+            rec = None                             # settling wrote it
         else:
             # settled: nothing runs any more; an older record may still take its end
             r["end"] = _note_end(r, rec, None)
-        _show_settled(r, s)
+        _show_settled(r, s, rec)
         if can_tell and _retry_due(r, s) and _claim(r["dispatch_id"]):
             tell.append(r)
     return tell
