@@ -309,9 +309,9 @@ def waits_for_origin(repo: "str | Path", branch: str, led: Optional[dict] = None
     own run was superseded or cancelled, so only a newer tip's result ships it). A waiting
     sha (pending, or ``wait`` in the ledger's CI records, which a pending sha the record
     pruned or lost keeps) needs no fetch: its own CI is what decides. *led*: the ledger,
-    when the caller has it. Blocking (file reads, one rev-list per waiting sha); never
-    raises: when the record or git cannot be read it answers True (the caller fetches, as
-    it always did)."""
+    when the caller has it. Blocking (file reads, and per waiting sha what
+    ``ship_ledger._contained`` still has to ask); never raises: when the record or git
+    cannot be read it answers True (the caller fetches, as it always did)."""
     real = Path(os.path.realpath(str(repo)))
     try:
         rec = load_record(real)

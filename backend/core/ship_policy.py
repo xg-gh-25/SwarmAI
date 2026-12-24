@@ -666,54 +666,14 @@ DELIVERY_METHODS = ("push", "command")
 CLEAR_DELIVERY = "default"
 
 
-#: (checkout, its .git/config's inode, mtime and size) -> its origin URL: a grant read asks
-#: for it several times per repository (ship_grant, grant_source, delivery, ...), and git is
-#: asked again only once the config file changed
-_ORIGINS: "dict[tuple, str]" = {}
-_ORIGINS_MAX = 256
-#: where git says a value came from when it is the checkout's own config file
-_OWN_CONFIG = "file:.git/config"
-
-
 def _origin_url(repo: "str | Path") -> Optional[str]:
-    """*repo*'s ``origin`` URL, or None (no origin, git cannot answer). Kept per checkout
-    while its ``.git/config`` is unchanged, and only when git says the URL is written in that
-    file itself, which then holds no include and has no ``config.worktree`` beside it: a URL
-    from anywhere else (an included file, another config level) is asked again every time,
-    as is a linked worktree's (its ``.git`` is a file)."""
+    """*repo*'s ``origin`` URL (core/ship_ledger ``origin_url``, which keeps it), or None (no
+    origin, or git cannot answer)."""
     from core import ship_ledger
-    real = ship_ledger._real(repo)
-    cfg = real / ".git" / "config"
     try:
-        st = cfg.stat()
-        key: Optional[tuple] = (str(real), st.st_ino, st.st_mtime_ns, st.st_size)
-    except OSError:
-        key = None
-    if key is not None and key in _ORIGINS:
-        return _ORIGINS[key]
-    try:
-        rc, out = ship_ledger._git(real, "config", "--show-origin", "--get", "remote.origin.url",
-                                   ok=(0, 1))
+        return ship_ledger.origin_url(repo)
     except ship_ledger.LedgerError:
         return None
-    where, _, url = out.strip().partition("\t") if rc == 0 else ("", "", "")
-    value = url.strip() or None
-    if key is not None and value is not None and where == _OWN_CONFIG and _plain(cfg):
-        if len(_ORIGINS) >= _ORIGINS_MAX:
-            _ORIGINS.clear()
-        _ORIGINS[key] = value
-    return value
-
-
-def _plain(cfg: Path) -> bool:
-    """Whether the config file *cfg* pulls in no other file (no ``[include`` /
-    ``[includeIf`` section, no ``config.worktree`` beside it): then its own state is all
-    that can change the origin it holds."""
-    try:
-        text = cfg.read_text(encoding="utf-8", errors="replace").lower()
-    except OSError:
-        return False
-    return "[include" not in text.replace(" ", "") and not (cfg.parent / "config.worktree").exists()
 
 
 def _toolkit_profile(repo: "str | Path") -> "tuple[Optional[object], Optional[str]]":

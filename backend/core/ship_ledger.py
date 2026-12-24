@@ -100,7 +100,7 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``,
   ``on_branch(repo, branch, landings)`` (those the local branch still holds),
   ``unshipped(repo, branch, landings)`` (those not shipped yet, each with ``left_branch``)
-- ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
+- ``repo_key(repo)``, ``origin_url(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
   ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
   ``HOLD_BY``, ``RETIRED_HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
 """
@@ -115,6 +115,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Optional, TypedDict
@@ -222,6 +223,14 @@ def _real(repo: "str | Path") -> Path:
     return Path(os.path.realpath(str(repo)))
 
 
+def _own_git_dir(repo: Path) -> Optional[Path]:
+    """*repo*'s ``.git`` when it is a directory holding everything of the repository itself
+    (what ``rev-parse --git-path`` names is then inside it); None for a linked worktree or a
+    submodule (a file), a bare repository, or one that takes its data from another."""
+    git = repo / ".git"
+    return git if git.is_dir() and not (git / "commondir").exists() else None
+
+
 def _exists(repo: Path, sha: str) -> bool:
     return _git(repo, "cat-file", "-e", f"{sha}^{{commit}}", ok=(0, 1, 128))[0] == 0
 
@@ -236,8 +245,12 @@ def _entries(repo: Path, branch: str) -> "list[tuple[str, str, int, str]]":
     ref = f"refs/heads/{branch}"
     if _git(repo, "reflog", "exists", ref, ok=(0, 1))[0] != 0:
         return []
-    raw = _git(repo, "rev-parse", "--git-path", f"logs/{ref}")[1].strip()
-    path = Path(raw) if os.path.isabs(raw) else repo / raw
+    own = _own_git_dir(repo)
+    if own is not None:
+        path = own / "logs" / ref
+    else:
+        raw = _git(repo, "rev-parse", "--git-path", f"logs/{ref}")[1].strip()
+        path = Path(raw) if os.path.isabs(raw) else repo / raw
     if path.is_file():
         out = []
         for line in path.read_text("utf-8", "replace").splitlines():
@@ -397,15 +410,64 @@ def state_dir() -> Path:
     return d
 
 
+#: (checkout, its .git/config's inode, mtime and size) -> its origin URL: one pass and one
+#: attention read ask for it dozens of times per repository, and git is asked again only
+#: once the config file changed
+_ORIGINS: "dict[tuple, str]" = {}
+_ORIGINS_MAX = 256
+#: where git says a value came from when it is the checkout's own config file
+_OWN_CONFIG = "file:.git/config"
+
+
+def origin_url(repo: "str | Path") -> Optional[str]:
+    """*repo*'s ``origin`` URL, None when it has none; LedgerError when git cannot answer
+    (never read as "no origin": a key made from that loses the repository's holds, reds and
+    grant). Kept per checkout while its ``.git/config`` is unchanged, and only when git says
+    the URL is written in that file itself, which then holds no include and has no
+    ``config.worktree`` beside it: a URL from anywhere else (an included file, another config
+    level) is asked again every time, as is a linked worktree's (its ``.git`` is a file) and
+    "no origin" (another config level can add one)."""
+    real = _real(repo)
+    cfg = real / ".git" / "config"
+    key: Optional[tuple] = None
+    try:
+        st = cfg.stat()
+        # looked for on every read: it can appear with .git/config unchanged
+        if not (cfg.parent / "config.worktree").exists():
+            key = (str(real), st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        pass
+    kept = _ORIGINS.get(key) if key is not None else None
+    if kept is not None:
+        return kept
+    rc, out = _git(real, "config", "--show-origin", "--get", "remote.origin.url", ok=(0, 1))
+    where, _, url = out.strip().partition("\t") if rc == 0 else ("", "", "")
+    value = url.strip() or None
+    if key is not None and value is not None and where == _OWN_CONFIG and _no_include(cfg):
+        if len(_ORIGINS) >= _ORIGINS_MAX:
+            _ORIGINS.clear()
+        _ORIGINS[key] = value
+    return value
+
+
+def _no_include(cfg: Path) -> bool:
+    """Whether the config file *cfg* pulls in no other file (no ``[include`` /
+    ``[includeIf`` section): then its own state is all that can change the origin it holds."""
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace").lower()
+    except OSError:
+        return False
+    return "[include" not in text.replace(" ", "")
+
+
 def repo_key(repo: "str | Path") -> str:
     """The file name of *repo*'s ledger: its ``origin`` URL normalized as Hive repos are
     (core/task_repos: host lowercased, ``.git``, the port, the ssh user and the https /
     ``git@`` / ``ssh://`` spelling dropped) as a slug plus 8 hex of it; with no usable
-    origin, ``local-<dir>-<8 hex of its real path>`` (``_local_key``)."""
+    origin, ``local-<dir>-<8 hex of its real path>`` (``_local_key``). LedgerError when git
+    cannot say what the origin is (``origin_url``)."""
     real = _real(repo)
-    rc, url = _git(real, "config", "--get", "remote.origin.url", ok=(0, 1))
-    key = url_key(url) if rc == 0 else None
-    return key or _local_key(real)
+    return url_key(origin_url(real)) or _local_key(real)
 
 
 def url_key(url: Optional[str]) -> Optional[str]:
@@ -663,26 +725,125 @@ def _set(lg: dict, state: str, why: Optional[str]) -> None:
     lg.setdefault("history", []).append({"at": _now(), "state": state, "why": why})
 
 
+#: (checkout, tip) -> [the pack stamp *tip* was last seen under, {candidate: contained}]
+#: (``_contained``), the least recently used tips dropped above ``_ANSWERS_MAX`` tips and
+#: answers together
+_ANSWERS: "OrderedDict[tuple[str, str], list]" = OrderedDict()
+_ANSWERS_MAX = 100_000
+_ANSWERS_COUNT = [0]
+_ANSWERS_LOCK = threading.Lock()
+#: what in the daemon's environment points git at another history than the repository's own
+_HISTORY_ENV = ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+#: files of a repository that make git read a commit's parents as others than it names
+#: (a shallow boundary, a graft), or that hide from ``_history`` whether something does or
+#: whether a commit is still there (refs in a reftable, objects of another repository)
+_HISTORY_FILES = ("shallow", "info/grafts", "reftable", "objects/info/alternates")
+#: checkout -> (its packed-refs file's state, whether that file holds a replace ref)
+_PACKED_REPLACE: "dict[str, tuple[tuple, bool]]" = {}
+
+
+def _history(repo: Path) -> "Optional[tuple]":
+    """The state of *repo*'s pack directory when each commit there has, for good, the
+    parents it names, so what a commit contains never changes; None when that can change
+    (a shallow clone, a graft, a replace ref) or cannot be told from its files."""
+    git = _own_git_dir(repo)
+    if git is None or any(k in os.environ for k in _HISTORY_ENV):
+        return None
+    try:
+        if any(os.path.lexists(git / f) for f in _HISTORY_FILES):
+            return None
+        if (git / "refs" / "replace").is_dir() and os.listdir(git / "refs" / "replace"):
+            return None
+        packed = git / "packed-refs"
+        try:
+            st = packed.stat()
+            state = (st.st_ino, st.st_mtime_ns, st.st_size)
+            kept = _PACKED_REPLACE.get(str(repo))
+            if kept is None or kept[0] != state:
+                kept = _PACKED_REPLACE[str(repo)] = (state, b" refs/replace/" in packed.read_bytes())
+            if kept[1]:
+                return None
+        except FileNotFoundError:
+            pass
+        st = (git / "objects" / "pack").stat()
+        return st.st_dev, st.st_ino, st.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _is_loose(repo: Path, sha: str) -> bool:
+    return (repo / ".git" / "objects" / sha[:2] / sha[2:]).is_file()
+
+
+def _keep_answers(repo: Path, tip: str, packs: tuple, answers: "dict[str, bool]") -> None:
+    """Keep *answers* about *tip*, which git just read. A tip held as a loose object is
+    looked for there next time; a packed one is there while no pack came or went."""
+    stamp = None if _is_loose(repo, tip) else packs
+    with _ANSWERS_LOCK:
+        entry = _ANSWERS.get((str(repo), tip))
+        if entry is None:
+            entry = _ANSWERS[str(repo), tip] = [stamp, {}]
+            _ANSWERS_COUNT[0] += 1
+        before = len(entry[1])
+        entry[0] = stamp
+        entry[1].update(answers)
+        _ANSWERS.move_to_end((str(repo), tip))
+        _ANSWERS_COUNT[0] += len(entry[1]) - before
+        while _ANSWERS_COUNT[0] > _ANSWERS_MAX:
+            _ANSWERS_COUNT[0] -= 1 + len(_ANSWERS.popitem(last=False)[1][1])
+
+
 def _contained(repo: Path, news: Iterable[str], tip: str) -> "set[str]":
     """The shas among *news* that *tip* contains (one rev-list: what the candidates
     reach that tip does not; a candidate not listed is in tip's history). A gone candidate
-    is not contained; LedgerError when git cannot answer for the rest."""
+    is not contained; LedgerError when git cannot answer for the rest.
+
+    For two commits the repository has, the answer never changes, so it is kept
+    (``_ANSWERS``) and git is asked only about the others. Never kept or used: an answer
+    about a commit that is not there (a fetch can bring it), and any answer while
+    ``_history`` says a commit's parents can change. *tip* itself must still be there (a
+    prune can take it), which its object file or the unchanged pack directory shows without
+    git; what it contains then is too."""
+    repo = _real(repo)
     cands = sorted({n for n in news if _SHA.fullmatch(n)})
-    if not cands or not _SHA.fullmatch(tip) or not _exists(repo, tip):
+    if not cands or not _SHA.fullmatch(tip):
         return set()
+    packs = _history(repo)
+    known: "dict[str, bool]" = {}
+    there = False
+    if packs is not None:
+        with _ANSWERS_LOCK:
+            entry = _ANSWERS.get((str(repo), tip))
+            if entry is not None:
+                _ANSWERS.move_to_end((str(repo), tip))
+                known = {c: entry[1][c] for c in cands if c in entry[1]}
+                there = entry[0] == packs
+        there = entry is not None and (there or _is_loose(repo, tip))
+    if not there and not _exists(repo, tip):
+        return set()
+    ask = [c for c in cands if c not in known]
+    fresh = _ask_contained(repo, ask, tip) if ask else {}
+    if packs is not None and (fresh or not there) and _history(repo) == packs:
+        _keep_answers(repo, tip, packs, fresh)
+    return {c for c, held in {**known, **fresh}.items() if held}
+
+
+def _ask_contained(repo: Path, cands: "list[str]", tip: str) -> "dict[str, bool]":
+    """git's answer for each of *cands* this repository has (``_contained``)."""
     rc, out = _git(repo, "rev-list", "--stdin", ok=(0, 128),
                    input_text="\n".join([*cands, f"^{tip}"]) + "\n")
     if rc != 0:      # a candidate is gone: ask again without the gone ones
         gone = _missing(repo, cands)
         cands = [c for c in cands if c not in gone]
         if not cands:
-            return set()
+            return {}
         rc, out = _git(repo, "rev-list", "--stdin", ok=(0, 128),
                        input_text="\n".join([*cands, f"^{tip}"]) + "\n")
         if rc != 0:      # not a gone commit: git cannot answer, so nothing is decided
             raise LedgerError(f"git rev-list failed in {repo.name}")
     outside = set(out.split())
-    return {c for c in cands if c not in outside}
+    return {c: c not in outside for c in cands}
 
 
 def _missing(repo: Path, shas: Iterable[str]) -> "set[str]":
@@ -703,8 +864,7 @@ def on_branch(repo: "str | Path", branch: str, landings: Iterable[dict]) -> "lis
     rebase) stays in the ledger, as the reflog does, but nothing waits on it: it is never
     shipped (floor 4), shown as waiting, woken about or asked of the person (``unshipped``
     shows it as ``left_branch``). None of them when the branch is unreadable. Blocking (a
-    rev-parse and a rev-list; an existence batch and a second rev-list when a candidate is
-    gone)."""
+    rev-parse, and what ``_contained`` still has to ask)."""
     real = _real(repo)
     rows = list(landings)
     rc, out = _git(real, "rev-parse", "--verify", "--quiet",
@@ -726,7 +886,7 @@ def unshipped(repo: "str | Path", branch: str, landings: Iterable[dict]) -> "lis
     branch and ``refresh`` did not find its change on origin (``_reconcile_left`` closes the
     ones whose change reached it), so ``left_branch`` is True and its work may be lost. It is
     never pushed, woken about or asked of the person (``on_branch``), only shown. Blocking
-    (``on_branch``: a rev-parse and a rev-list)."""
+    (``on_branch``)."""
     rows = [lg for lg in landings if lg.get("branch") == branch and lg.get("state") != "shipped"]
     off = [lg for lg in rows if not lg.get("on_remote")]
     held = {lg.get("new") for lg in on_branch(repo, branch, off)} if off else set()
@@ -975,8 +1135,9 @@ def _reconcile_left(real: Path, branch: str, origin: Optional[str]) -> Optional[
     ``_settled`` is not decided again; at most ``LEFT_MAX_PER_PASS`` are decided a pass,
     never-decided ones first, then newest first (the rest wait for the next pass, shown as
     ``left_branch`` meanwhile). Git
-    runs outside the lock (one rev-parse, one existence batch, one rev-list, the patch-id
-    pass and at most one merge-tree per landing decided); under the lock nothing is written
+    runs outside the lock (one rev-parse, what ``_contained`` still has to ask, and for the
+    landings to decide one existence batch, the patch-id pass and at most one merge-tree
+    each); under the lock nothing is written
     when the local branch moved since, and a landing whose hold changed since is left for
     the next pass. It writes only the ledger: never a ref, the index or the working tree
     (merge-tree writes objects only). The ledger written, or None when nothing changed; a
@@ -993,9 +1154,7 @@ def _reconcile_left(real: Path, branch: str, origin: Optional[str]) -> Optional[
         local = local.strip()
         if rc != 0 or not _SHA.fullmatch(local):
             return None          # an unreadable branch decides nothing
-        gone = _missing(real, [s for lg in rows
-                               for s in (lg.get("onto") or "", lg["new"], *(lg.get("shas") or ()))])
-        held = _contained(real, [lg["new"] for lg in rows if lg["new"] not in gone], local)
+        held = _contained(real, [lg["new"] for lg in rows], local)
         back = {lg["id"] for lg in rows if lg["new"] in held
                 and (lg.get("left_branch") or lg.get("reached"))}
         # never decided first, then newest first: by time, then by reflog order (the ledger
@@ -1005,6 +1164,8 @@ def _reconcile_left(real: Path, branch: str, origin: Optional[str]) -> Optional[
              if lg["new"] not in held and not _settled(lg, origin, now)),
             key=lambda il: ("left_checked" not in il[1], int(il[1].get("at") or 0), il[0]),
             reverse=True)][:LEFT_MAX_PER_PASS]
+        gone = _missing(real, [s for lg in todo
+                               for s in (lg.get("onto") or "", lg["new"], *(lg.get("shas") or ()))])
         decided = _decide_left(real, todo, origin, gone) if todo else {}
     except LedgerError as e:
         logger.warning("ship_ledger: the landings that left %s of %s are undecided (%s)",
