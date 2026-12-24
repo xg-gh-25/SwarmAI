@@ -400,6 +400,37 @@ CONTEXT_TOO_LARGE_TEXT = (
 MEDIA_SHED_MARKER = "Context overflow media shed restart"
 
 
+#: The model could not be reached (core/ingestion/unreachable, the classifier CDF uses),
+#: by its kind: the code of the turn's error. The desktop words each code in the UI
+#: language; the text here is for every other reader (a channel, a Hive's Host). A turn
+#: of the person's with one of these codes waits and continues (core/model_wait).
+MODEL_BLOCKED_CODES = {
+    "region": "MODEL_REGION_BLOCKED",
+    "connection": "MODEL_UNREACHABLE",
+    "credentials": "MODEL_CREDENTIALS_MISSING",
+}
+_MODEL_BLOCKED_TEXT = {
+    "region": ("The model refuses requests from this network's current location.",
+               "Check your VPN or proxy. Your conversation is saved."),
+    "connection": ("The model service cannot be reached from this computer.",
+                   "Check your network, VPN or proxy. Your conversation is saved."),
+}
+
+
+def model_blocked_text(kind: str) -> "tuple[str, str]":
+    """What a turn that could not reach the model says (message, suggested action)."""
+    return _MODEL_BLOCKED_TEXT.get(kind) or _sign_in_error_text()
+
+
+def model_blocked_kind(raw_error: object) -> str:
+    """Why the model could not be reached (``MODEL_BLOCKED_CODES``), when *raw_error* is
+    the CLI's own error result saying so; ``""`` for any other error."""
+    if not isinstance(raw_error, str):
+        return ""
+    from core.ingestion.unreachable import cli_unreachable
+    return cli_unreachable(raw_error)
+
+
 def is_context_overflow(raw_error: object) -> bool:
     """True when ``raw_error`` is the model service refusing an oversized request."""
     return isinstance(raw_error, str) and bool(_CONTEXT_OVERFLOW_RE.search(raw_error))
@@ -413,6 +444,9 @@ def _sanitize_sdk_error(raw_error: str) -> tuple[str, Optional[str]]:
     """
     if is_context_overflow(raw_error):
         return CONTEXT_TOO_LARGE_TEXT
+    blocked = model_blocked_kind(raw_error)
+    if blocked:
+        return model_blocked_text(blocked)
     for pattern, friendly, action in _SDK_ERROR_PATTERNS:
         if re.search(pattern, raw_error, re.IGNORECASE):
             if friendly == _SIGN_IN:
@@ -424,12 +458,16 @@ def _sanitize_sdk_error(raw_error: str) -> tuple[str, Optional[str]]:
 
 def sdk_error_code(raw_error: str, default: str = "SDK_ERROR") -> str:
     """The error code for a raw SDK error: ``CONTEXT_TOO_LARGE`` first when the request
-    was too large for the model service (the card then offers no Continue),
+    was too large for the model service (the card then offers no Continue), one of
+    ``MODEL_BLOCKED_CODES`` when the model could not be reached,
     ``CREDENTIALS_EXPIRED`` when it is a sign-in failure (the chat card then offers
     "Fix the sign-in"), else *default*. The same
     pattern order as :func:`_sanitize_sdk_error`, so code and text always agree."""
     if is_context_overflow(raw_error):
         return CONTEXT_TOO_LARGE_CODE
+    blocked = model_blocked_kind(raw_error)
+    if blocked:
+        return MODEL_BLOCKED_CODES[blocked]
     for pattern, friendly, _action in _SDK_ERROR_PATTERNS:
         if re.search(pattern, raw_error or "", re.IGNORECASE):
             return "CREDENTIALS_EXPIRED" if friendly == _SIGN_IN else default

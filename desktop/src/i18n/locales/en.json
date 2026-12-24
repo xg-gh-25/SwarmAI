@@ -75,6 +75,23 @@
     }
   },
   "chat": {
+    "modelBlocked": {
+      "regionTitle": "The model refuses requests from this network's current location",
+      "regionCheck": "Check your VPN or proxy.",
+      "connectionTitle": "The model service can't be reached from this computer",
+      "connectionCheck": "Check your network connection, VPN or proxy.",
+      "credentialsTitle": "No working sign-in for the model was found",
+      "credentialsCheck": "Sign in, and the conversation can go on.",
+      "waiting": "Your conversation is saved. It continues by itself when the model can be reached again.",
+      "saved": "Your conversation is saved.",
+      "tryNow": "Try now",
+      "checking": "Checking…",
+      "stopWaiting": "Stop waiting",
+      "stillBlocked": "Still can't be reached.",
+      "actionFailed": "That didn't work. Try again.",
+      "details": "Details",
+      "resumed": "The model couldn't be reached here. The reply went on when it could."
+    },
     "title": "Chat",
     "welcome": {
       "needsYou": "Needs you",

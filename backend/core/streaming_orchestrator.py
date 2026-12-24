@@ -2909,6 +2909,7 @@ class StreamingOrchestrator:
                         _is_retriable_error,
                         _sanitize_sdk_error,
                         _build_error_event,
+                        model_blocked_kind,
                         sdk_error_code,
                     )
 
@@ -3029,6 +3030,9 @@ class StreamingOrchestrator:
                     # surfaced, never silently dropped.
                     yield _build_error_event(
                         code=sdk_error_code(error_text), message=friendly,
+                        # what the CLI said, for the card's disclosure: the message
+                        # replaces it when the model could not be reached
+                        detail=error_text[:300] if model_blocked_kind(error_text) else None,
                         suggested_action=suggested, terminal=True,
                     )
                     # Clear stale sub-agent progress (matches

@@ -882,6 +882,9 @@ class SessionUnit:
         # stream reader (core/restatement_gate). Set and cleared by the router
         # around send(), so a retry inside the send keeps it.
         self._turn_person_key: Optional[str] = None
+        # set at a turn's admission (session_router): a core/model_wait.TurnWait when a
+        # turn that cannot reach the model waits and continues, else None
+        self._model_wait: Any = None
 
         # ── Per-session system-prompt cache (run_1dc710db) ──────────────
         # The system prompt built at this unit's FIRST spawn, reused on later turns

@@ -3,7 +3,7 @@
 Design: docs/design/2026-11-20-feature-map-fake-model.md. The app reaches it through its own
 code path: the backend in Bedrock API-key mode with a fake key, and
 ``ANTHROPIC_BEDROCK_BASE_URL`` / ``AWS_ENDPOINT_URL_BEDROCK_RUNTIME`` pointing here. It binds
-127.0.0.1 only, never forwards anything, and keeps no state between requests.
+127.0.0.1 only, never forwards anything, and keeps one switch between requests (below).
 
 Routes:
 - ``POST /model/<id>/invoke-with-response-stream``: a scripted reply as an AWS event stream
@@ -11,6 +11,10 @@ Routes:
 - ``POST /model/<id>/invoke``: a short fixed reply (the CLI's model probes, Settings verify).
 - ``POST /model/<id>/converse``: a short fixed reply in Converse shape (the backend's own calls).
 - ``GET /ping``.
+- ``POST /fm/refuse`` / ``POST /fm/allow``: the switch. While it is on, every model route
+  answers as Bedrock does to a network it refuses for its region (400), the backend's own
+  calls included. A script step with ``refuse_after: true`` turns it on once its reply is
+  sent, so the turn's next request is the one refused.
 
 Which reply: a request that carries ``tools`` (the CLI's main loop) and a user message with a
 marker ``[fm:<name>]`` gets step N of ``<scripts>/<name>.yaml``, N = the number of assistant
@@ -47,6 +51,8 @@ from typing import Any, Iterator
 import yaml
 
 DEFAULT_TEXT = "OK."
+REGION_REFUSAL = ("Access to Anthropic models is not allowed from unsupported countries, regions, "
+                  "or territories")
 MARKER = re.compile(r"\[fm:([a-z0-9][a-z0-9_-]{0,63})\]")
 
 
@@ -208,6 +214,7 @@ class Handler(BaseHTTPRequestHandler):
     scripts: Path = Path(".")
     log_path: Path | None = None
     _lock = threading.Lock()
+    refusing = threading.Event()
 
     def _log(self, **row: Any) -> None:
         if self.log_path is None:
@@ -238,12 +245,20 @@ class Handler(BaseHTTPRequestHandler):
             doc = json.loads(raw) if raw else {}
         except ValueError:
             doc = {}
+        if self.path in ("/fm/refuse", "/fm/allow"):
+            (self.refusing.set if self.path == "/fm/refuse" else self.refusing.clear)()
+            self._json(200, {"refusing": self.refusing.is_set()})
+            return
         m = re.match(r"^/model/([^/]+)/(invoke-with-response-stream|invoke|converse)$", self.path)
         if not m:
             self._log(status=404, bytes=len(raw))
             self._json(404, {"message": f"the stand-in has no route {self.path}"})
             return
         model, action = m.group(1), m.group(2)
+        if self.refusing.is_set():
+            self._log(status=400, model=model, chosen="refused", bytes=len(raw))
+            self._json(400, {"message": REGION_REFUSAL}, {"x-amzn-ErrorType": "ValidationException"})
+            return
         if action == "converse":
             self._log(status=200, model=model, chosen="converse", bytes=len(raw))
             self._json(200, {"output": {"message": {"role": "assistant",
@@ -269,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
                        {"x-amzn-ErrorType": str(err.get("type") or "ValidationException")})
             return
         self._log(status=200, model=model, chosen=chosen, bytes=len(raw))
+        if step.get("refuse_after"):
+            self.refusing.set()              # before the reply: its follow-up may be quick
         self.send_response(200)
         self.send_header("content-type", "application/vnd.amazon.eventstream")
         self.send_header("x-amzn-bedrock-content-type", "application/json")

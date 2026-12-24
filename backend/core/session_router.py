@@ -3989,6 +3989,7 @@ class SessionRouter:
         started = False
         outcome = OutcomeRecorder()   # how the turn ended: written at its end
         outcome_written = False
+        produced = False              # the model wrote something (core/model_wait)
 
         def unit_of(s):
             return getattr(self, "_units", {}).get(s)
@@ -4026,6 +4027,9 @@ class SessionRouter:
                         yield publish({"type": "turn_start", "source": source})
                     outcome.note(ev, getattr(unit_of(sid), "pid", None)
                                  if ev.get("type") == "result" else None)
+                    produced = produced or (ev.get("type") == "assistant" and any(
+                        isinstance(b, dict) and b.get("type") in ("text", "thinking", "tool_use")
+                        for b in ev.get("content") or []))
                     yield publish(ev)
                 if started:
                     # the turn ran to its end: the outcome goes out like any block of
@@ -4033,6 +4037,11 @@ class SessionRouter:
                     block = await self._write_turn_outcome(writer, sid, outcome)
                     outcome_written = True   # after the write: a cancel inside it retries below
                     if block is not None:
+                        # a turn of the person's that could not reach the model waits from
+                        # here (before its card is shown, so the card shows the wait)
+                        from . import model_wait
+                        await model_wait.waits().turn_ended(
+                            self, sid, unit_of(sid), block, source=source, produced=produced)
                         yield publish({"type": "assistant", "content": [block], "model": None})
             except Exception as exc:
                 # an unexpected exception: the SSE wrapper builds its error frame
@@ -4041,7 +4050,11 @@ class SessionRouter:
                 raise
             finally:
                 try:
-                    if started and not outcome_written:
+                    # a continuation cut off before the model wrote anything (a Stop, a
+                    # delete, the backend stopping) changed nothing: the card of the turn
+                    # it continued stays the last word (core/model_wait)
+                    untouched = source == "resume" and not produced and outcome.ended() == "none"
+                    if started and not outcome_written and not untouched:
                         # an exception or a close: nothing can be yielded any more, so
                         # the block reaches subscribed tabs through the hub only (the
                         # writer writes one outcome per turn, so a retry never doubles)
@@ -4206,8 +4219,13 @@ class SessionRouter:
         work_id: Optional[str] = None,
         steer: bool = True,
         _drained_person_key: Optional[str] = None,
+        resume_wait: Any = None,
     ) -> AsyncIterator[dict]:
         """Entry point for chat requests: one turn, published to the session hub.
+
+        ``resume_wait`` (core/model_wait): the wait this turn continues. ``user_message``
+        is then the continuation prompt: no user row is written, nothing is recalled for
+        it, and the turn runs only when it takes the wait, once it holds a slot.
 
         ``_drained_person_key`` (internal, the drain worker): the id of a queued row
         the person wrote, when the drained set has one (``_first_person_row``); the
@@ -4249,7 +4267,8 @@ class SessionRouter:
         after send() admitted the turn. See ``_published_turn`` for what is
         published; ``_run_conversation_impl`` does the turn.
         """
-        source = "drain" if _drained_pending else ("channel" if channel_context else "chat")
+        source = ("resume" if resume_wait is not None else "drain" if _drained_pending
+                  else "channel" if channel_context else "chat")
         if input_origin == "person" and session_id:
             # the person wrote: their computer-use Stop is lifted (a system turn never lifts it)
             from . import computer_use
@@ -4268,13 +4287,18 @@ class SessionRouter:
             input_origin=input_origin, writer=writer,
             opener=opener, project_agent=project_agent,
             row_metadata=row_metadata, work_id=work_id, steer=steer,
-            _drained_person_key=_drained_person_key,
+            _drained_person_key=_drained_person_key, resume_wait=resume_wait,
         )
+        if resume_wait is not None:
+            from . import model_wait
+            agen = model_wait.continuation_events(agen, resume_wait)
         async with aclosing(self._published_turn(
             agen, session_id=session_id,
             turn_client_id=f"{client_id}-asst" if client_id else None,
             source=source,
-            start_on_session_start=True,
+            # a continuation answers no request: it is the turn from its first event (after
+            # it took its wait), so a failure before the CLI's own start has its outcome
+            start_on_session_start=resume_wait is None,
             writer=writer,
             opener=opener,
             project_agent=project_agent,
@@ -4551,6 +4575,7 @@ class SessionRouter:
         work_id: Optional[str] = None,
         steer: bool = True,
         _drained_person_key: Optional[str] = None,
+        resume_wait: Any = None,
     ) -> AsyncIterator[dict]:
         """One chat turn (called through ``run_conversation``).
 
@@ -4608,7 +4633,7 @@ class SessionRouter:
         # A drained turn delivers rows that exist already; it reserves nothing.
         from . import send_requests
         reserved_send: Optional[str] = None
-        if (content or user_message) and client_id and not _drained_pending:
+        if (content or user_message) and client_id and not _drained_pending and resume_wait is None:
             reservation = await send_requests.reserve(client_id, session_id)
             if not reservation.taken:
                 yield await send_requests.receipt(reservation.record or {})
@@ -4616,6 +4641,14 @@ class SessionRouter:
             reserved_send = client_id
 
         unit = self.get_or_create_unit(session_id, agent_id)
+
+        # The person wrote: a turn of theirs that waits for the model is not continued by
+        # itself any more, this message goes on from it (core/model_wait). A message of
+        # the system leaves the wait as it is.
+        from . import model_wait
+        persons_turn = not channel_context and (input_origin == "person" or bool(_drained_person_key))
+        if persons_turn:
+            await model_wait.waits().end(session_id, "message")
 
         # Tag channel sessions so slot isolation works correctly.
         # channel_context is only set by ChannelGateway, never by chat tabs.
@@ -4653,7 +4686,11 @@ class SessionRouter:
         # pending message (Root-1 SSOT Phase 2 L2) instead of deleting it — the
         # drain worker then delivers it when the session next reaches IDLE.
         persisted_msg_id: Optional[str] = None
-        if user_content and not _drained_pending:
+        if resume_wait is not None:
+            # nothing to store or queue; a session that is busy now keeps its wait
+            if opener is not None and not opener.open(session_id, unit):
+                return
+        elif user_content and not _drained_pending:
             title = (user_message or "Chat")[:50]
             row_written = False
             try:
@@ -4801,6 +4838,17 @@ class SessionRouter:
         _ttft_slot_t = time.perf_counter()
         slot_result = await self._acquire_slot(unit)
         _ttft_slot_ms = (time.perf_counter() - _ttft_slot_t) * 1000.0  # incl. queue wait
+        if resume_wait is not None and (
+                slot_result == "timeout" or not await model_wait.waits().take(resume_wait)):
+            return   # no slot: it waits on; not taken: the person wrote or stopped meanwhile
+        # a drain says nothing about tools: its continuation keeps the last turn's
+        before = unit._model_wait if _drained_pending else None
+        tools = before if isinstance(before, model_wait.TurnWait) else model_wait.TurnWait()
+        unit._model_wait = model_wait.TurnWait(
+            enable_skills=enable_skills or tools.enable_skills,
+            enable_mcp=enable_mcp or tools.enable_mcp,
+            fruitless=resume_wait.attempts if resume_wait is not None else 0,
+        ) if persons_turn or resume_wait is not None else None
         if slot_result == "timeout":
             error_event = _build_error_event(
                 code="QUEUE_TIMEOUT",
@@ -5065,7 +5113,8 @@ class SessionRouter:
         query_content = await _convert_attachment_blocks(query_content, session_id)
 
         # ── Resolve user text once (used by recall injection + shadow) ──
-        _user_text = user_message or (
+        # A continuation's prompt is not a topic: nothing is recalled for it.
+        _user_text = "" if resume_wait is not None else user_message or (
             query_content if isinstance(query_content, str) else ""
         )
 
@@ -5686,6 +5735,9 @@ class SessionRouter:
         persisted BEFORE the stop is awaited, so a message sent meanwhile is stored
         after it (the receipt never lands on the next turn). The turn's changes and
         products so far are computed while the stop runs."""
+        # a turn that waits for the model is not continued after a Stop, whatever runs now
+        from . import model_wait
+        await model_wait.waits().stop(session_id, "stop")
         unit = self.get_unit(session_id)
         if unit is None:
             return {"success": False, "message": f"Session {session_id} not found"}

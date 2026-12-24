@@ -277,6 +277,16 @@ features:
       - backend/core/run_protocol/
       - backend/skills/
     spec: specs/chat-model-error-b3qz.spec.ts
+  - id: chat-model-blocked-v8kd
+    title: A turn the model refuses for its network waits and goes on by itself, once
+    reach: Send a message; the model refuses requests from this network in the middle of the reply, then accepts them again
+    expect: A card says the model refuses requests from this network, to check VPN or proxy, and that the conversation goes on by itself, with Try now and Stop waiting; the raw error is only under Details; once the model accepts requests the same reply goes on, without running its command again and without a message of the user's; after Stop waiting nothing goes on
+    target: app
+    owns:
+      - backend/core/model_wait.py
+      - desktop/src/components/chat/ModelBlockedCard.tsx
+      - desktop/src/stores/modelWaitStore.ts
+    spec: specs/chat-model-blocked-v8kd.spec.ts
   - id: chat-thinking-t5wq
     title: A reply that thinks first shows its thought and the chat goes on
     reach: Send a message the model thinks about before it answers

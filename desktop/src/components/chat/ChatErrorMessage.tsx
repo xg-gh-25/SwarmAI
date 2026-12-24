@@ -16,6 +16,8 @@
  *                             (the pre-flight's expiry, or a sign-in error mid-turn)
  * - `ACCOUNT_NOT_CONNECTED` — nothing was ever connected: said as it is (not as an
  *                             expiry), with a button to the account page
+ * - the model could not be reached (`MODEL_REGION_BLOCKED`, `MODEL_UNREACHABLE`,
+ *   `MODEL_CREDENTIALS_MISSING`) — ModelBlockedCard: worded here, waits, Try now
  * - any other code (an interrupted turn, a timeout, a failed call) — a Continue button
  *   when `onContinue` is given (the last message only): the turn stopped early, so
  *   this is where asking it to go on belongs. A card with its own action above
@@ -31,6 +33,8 @@ import { useTranslation } from 'react-i18next';
 import { useHealth } from '../../contexts/HealthContext';
 import { fixSignIn, openSettings } from '../common/settingsEvents';
 import { ASSISTANT_NAME } from '../../pages/chat/assistantName';
+import { ModelBlockedCard } from './ModelBlockedCard';
+import { isModelBlocked } from '../../stores/modelWaitStore';
 
 export interface ChatErrorMessageProps {
   error: {
@@ -47,6 +51,12 @@ export interface ChatErrorMessageProps {
   /** A card rebuilt from a reloaded turn's record: the failure is over, so mounting it
    *  starts nothing (no health check for SERVICE_UNAVAILABLE). */
   reloaded?: boolean;
+  /** Which turn failed, for the card of a model that could not be reached: its session
+   *  and its outcome's `at` (backend core/model_wait). */
+  sessionId?: string;
+  outcomeAt?: string;
+  /** That card offers nothing to press (a read-only history, a reply already going on). */
+  inert?: boolean;
 }
 
 /** Codes whose card already carries the one action that fixes it: no Continue. */
@@ -57,7 +67,7 @@ const OWN_ACTION_CODES = new Set([
   'CONTEXT_TOO_LARGE',
 ]);
 
-export function ChatErrorMessage({ error, onRetry, onContinue, reloaded }: ChatErrorMessageProps) {
+export function ChatErrorMessage({ error, onRetry, onContinue, reloaded, sessionId, outcomeAt, inert }: ChatErrorMessageProps) {
   const { t } = useTranslation();
   const { triggerHealthCheck } = useHealth();
 
@@ -67,6 +77,21 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded }: ChatE
       triggerHealthCheck();
     }
   }, [error.code, triggerHealthCheck, reloaded]);
+
+  const continueButton = onContinue && !(error.code && OWN_ACTION_CODES.has(error.code)) && (
+    <button type="button" onClick={onContinue} data-testid="continue-button"
+      aria-label={t('chat.message.continueAria', 'Continue response')}
+      className="btn-md btn-secondary transition-colors"
+      title={t('chat.message.continueTitle', { name: ASSISTANT_NAME, defaultValue: 'Continue — ask {{name}} to continue its response' })}>
+      <span className="material-symbols-outlined icon-sm">play_arrow</span>
+      {t('chat.message.continue', 'Continue')}
+    </button>
+  );
+
+  if (isModelBlocked(error.code)) {
+    return <ModelBlockedCard code={error.code} detail={error.detail} sessionId={sessionId} outcomeAt={outcomeAt}
+      inert={inert} continueButton={continueButton} />;
+  }
 
   return (
     <div
@@ -164,15 +189,7 @@ export function ChatErrorMessage({ error, onRetry, onContinue, reloaded }: ChatE
           {t('ui.ChatErrorMessage.retryWhenSlotOpens')}
         </button>
       )}
-      {onContinue && !(error.code && OWN_ACTION_CODES.has(error.code)) && (
-        <button type="button" onClick={onContinue} data-testid="continue-button"
-          aria-label={t('chat.message.continueAria', 'Continue response')}
-          className="mt-3 btn-md btn-secondary transition-colors"
-          title={t('chat.message.continueTitle', { name: ASSISTANT_NAME, defaultValue: 'Continue — ask {{name}} to continue its response' })}>
-          <span className="material-symbols-outlined icon-sm">play_arrow</span>
-          {t('chat.message.continue', 'Continue')}
-        </button>
-      )}
+      {continueButton && <div className="mt-3">{continueButton}</div>}
     </div>
   );
 }

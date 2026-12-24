@@ -991,7 +991,11 @@ export function TurnZoneList({ zones, ctx, hasOpenQuestionIn }: {
           }
           case 'phase': el = <PhaseGroup zone={z} ctx={ctx} />; break;
           case 'text':
-            el = (
+            el = z.resumed ? (
+              <p data-testid="turn-resumed" className={`${TEXT_COL} text-small text-[var(--color-text-muted)]`} {...ANCHOR_PROPS}>
+                {t('chat.modelBlocked.resumed')}
+              </p>
+            ) : (
               <div
                 data-testid={z.result ? 'turn-result' : z.role === 'restatement' ? 'turn-restatement' : z.role === 'note' ? 'turn-note' : 'turn-answer'}
                 className={z.result ? `turn-result ${TEXT_COL}` : TEXT_COL}

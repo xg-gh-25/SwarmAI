@@ -91,6 +91,7 @@ import type {
   TextContent,
   SubAgentProgress,
 } from '../../types';
+import { isModelBlocked } from '../../stores/modelWaitStore';
 
 /** Whether a `turn_changes` block has anything to show: in-place rows, a landing,
  *  or a notice about landings that could not be read (an empty block is dropped). */
@@ -153,7 +154,10 @@ export type TurnUnit =
    *  `blocks`: it states a Gate BLOCK (the run goes back a stage). */
   | { kind: 'landmark'; text: string; index: number; textOrdinal: number; blocks?: boolean }
   /** Text the model wrote between tool calls — shown in the stream, in order. */
-  | { kind: 'note'; text: string; index: number; textOrdinal: number }
+  | { kind: 'note'; text: string; index: number; textOrdinal: number;
+    /** no text of the model's: here a turn could not reach the model, and the reply went
+     *  on after it (backend core/model_wait). Worded where it is drawn. */
+    resumed?: true }
   | { kind: 'stage'; block: PipelineStageContent; index: number }
   /** A direct run's completed stage: not a pipeline turn, so no stage groups — the
    *  stage's summary and documents stand in the stream where it completed. */
@@ -189,7 +193,9 @@ export interface TurnView {
   /** The message's last turn ended in an error and only its persisted `turn_outcome`
    *  says so (a reloaded turn: the live error line and its card are gone). Shown as the
    *  same error card as live, not as a unit. */
-  failure?: { code?: string; message: string; suggestedAction?: string };
+  failure?: { code?: string; message: string; suggestedAction?: string;
+    /** the raw API error, and when the turn ended: a model that could not be reached */
+    detail?: string; at?: string };
   /** While streaming a pipeline turn: the stage now running — the `next` of the
    *  latest stage row, or the plan's first stage before any row has arrived. */
   liveStage?: LiveStage;
@@ -578,7 +584,9 @@ export function deriveTurnView(
       if (failed && !content.slice(turnFrom, index).some((b) => b.type === 'text'
           && !(b as TextContent)._liveError && (b.text || '').includes(failed))) {
         seg = null;
-        units.push({ kind: 'outcome', text: `⚠️ ${failed}`, index, textOrdinal: texts });
+        units.push(isModelBlocked(block.code)
+          ? { kind: 'note', text: '', index, textOrdinal: texts, resumed: true }
+          : { kind: 'outcome', text: `⚠️ ${failed}`, index, textOrdinal: texts });
         texts += 1;
         failedOutcome = { unit: units[units.length - 1], block };
       }
@@ -683,7 +691,13 @@ export function deriveTurnView(
       message: (b.message || '').trim(),
       ...(b.code ? { code: b.code } : {}),
       ...(b.suggested_action ? { suggestedAction: b.suggested_action } : {}),
+      ...(isModelBlocked(b.code) ? { ...(b.detail ? { detail: b.detail } : {}), ...(b.at ? { at: b.at } : {}) } : {}),
     };
+  }
+  // "the reply went on here" needs a reply after it: a try that was refused again has none
+  const isResumed = (u: TurnUnit | undefined) => !!u && u.kind === 'note' && !!u.resumed;
+  for (let i = units.length - 1; i >= 0; i -= 1) {
+    if (isResumed(units[i]) && (i === units.length - 1 || isResumed(units[i + 1]))) units.splice(i, 1);
   }
 
   if (!isStreaming && lastToolIdx >= 0 && !laterBlock[lastToolIdx]) {

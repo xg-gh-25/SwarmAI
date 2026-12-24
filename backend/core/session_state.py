@@ -169,7 +169,16 @@ async def session_state_entry(unit, router=None) -> dict:
         # without a steer keeps the snapshot it always had
         **_steer_snapshot(unit),
         **_queued_reason(unit, router, pending),
+        # its last turn could not reach the model and goes on by itself when it can
+        # (core/model_wait): only while it waits
+        **_model_wait(unit.session_id),
     }
+
+
+def _model_wait(session_id: str) -> dict:
+    from core import model_wait
+    entry = model_wait.waits().entry(session_id)
+    return {"model_wait": entry} if entry else {}
 
 
 def _queued_reason(unit, router, pending: list) -> dict:

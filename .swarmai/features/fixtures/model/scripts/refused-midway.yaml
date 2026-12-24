@@ -1,0 +1,7 @@
+steps:
+  - text: "I will print the marker."
+    tool_use: {name: Bash, input: {command: "echo feature-map-marker", description: "Print a marker"}}
+    refuse_after: true
+  - text: "It went on: {last_tool_result}"
+  # the CLI may send its own error line as an assistant turn before the continuation
+  - text: "It went on: {last_tool_result}"

@@ -329,6 +329,23 @@ describe('session turn wiring', () => {
     expect(testTabMap.get('h1')!.isStreaming).toBe(false);
   });
 
+  it('a turn that goes on once the model is reachable (source resume) renders into the bubble that failed', () => {
+    renderHook(() => useChatStreamingLifecycle(createMockDeps()));
+    act(() => { initTestTab('h9'); });
+    messageStoreRegistry.getOrCreate('h9').appendMany([
+      makeMessage({ id: 'u-9', role: 'user', content: [{ type: 'text', text: 'go' }] }),
+      makeMessage({ id: 'a-9', role: 'assistant', content: [{ type: 'text', text: 'half of it' }] }),
+    ]);
+    testTabMap.get('h9')!.sessionId = 'S';
+    act(() => { fake.emit(env('W', 1, { type: 'turn_start', source: 'resume', turnClientId: 'resume-w-asst' })); });
+    act(() => { fake.emit(env('W', 2, text('the rest'))); });
+    act(() => { fake.emit(env('W', 3, { type: 'result' })); });
+    act(() => { fake.emit(env('W', 4, { type: 'turn_end' })); });
+    const messages = messageStoreRegistry.get('h9')!.messages;
+    expect(messages.map((m) => m.id)).toEqual(['u-9', 'a-9']);
+    expect(JSON.stringify(messages[1].content)).toMatch(/half of it.*the rest/);
+  });
+
   it('a CLI-initiated turn after a user message, and a user turn, each get their own bubble', () => {
     renderHook(() => useChatStreamingLifecycle(createMockDeps()));
     act(() => { initTestTab('h2'); });

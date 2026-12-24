@@ -128,6 +128,10 @@ class OutcomeRecorder:
         }
         if repos is not None:
             block["repos"] = repos
+        from .session_utils import MODEL_BLOCKED_CODES
+        if block["code"] in MODEL_BLOCKED_CODES.values():
+            # the message is worded for the person: the raw error stays readable
+            block["detail"] = _clip((e or {}).get("detail"), 300)
         return block
 
 

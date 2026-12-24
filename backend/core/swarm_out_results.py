@@ -1312,6 +1312,8 @@ ERROR_CODES = frozenset({
     # a failed turn's outcome (core/turn_outcome) carries the error's code, else its
     # result's subtype
     "CONTEXT_TOO_LARGE", "sdk_error",
+    # the model could not be reached (core/session_utils.MODEL_BLOCKED_CODES)
+    "MODEL_REGION_BLOCKED", "MODEL_UNREACHABLE", "MODEL_CREDENTIALS_MISSING",
 })
 _LANDINGS = ("landed", "not_landed", "no_code", "human_override")
 

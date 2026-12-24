@@ -1709,7 +1709,23 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 36 — todos.done_when, closed_by, source_ref: a ToDo's completion condition (2026-12-23)
 # 37 — hive_instances.alias: the short name the person gives a machine (2026-12-24)
 # 38 — todos.owner, person_reason, start_when, priority_reason: ToDo admission (2026-12-24)
-CURRENT_SCHEMA_VERSION = 38
+# 39 — model_waits: chat turns waiting for a model that could not be reached (2026-12-24)
+CURRENT_SCHEMA_VERSION = 39
+
+#: core/model_wait: one row per session whose turn waits (migration v39)
+_MODEL_WAITS_DDL = """
+    CREATE TABLE IF NOT EXISTS model_waits (
+        session_id TEXT PRIMARY KEY,
+        wait_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        outcome_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        not_before REAL NOT NULL DEFAULT 0,
+        enable_skills INTEGER NOT NULL DEFAULT 0,
+        enable_mcp INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    )
+"""
 
 #: the ToDo admission columns (migration v38, and the legacy step for a store at version 0)
 _TODO_ADMISSION_COLS = {
@@ -3833,6 +3849,21 @@ class SQLiteDatabase(BaseDatabase):
                 raise
             logger.info("Migration v38: todos.owner, person_reason, start_when, priority_reason")
 
+        if current_version < 39 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 38:
+            # Version 39: model_waits (core/model_wait): a chat turn that failed because the
+            # model could not be reached waits here, across a restart, until its one
+            # continuation deletes the row. Additive only: a new, empty table.
+            await conn.execute("BEGIN")
+            try:
+                await conn.execute(_MODEL_WAITS_DDL)
+                await conn.execute("PRAGMA user_version = 39")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v39: model_waits table")
+
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.
 
@@ -4601,6 +4632,36 @@ class SQLiteDatabase(BaseDatabase):
                 "WHERE client_id = ?",
                 (*(fields[c] for c in cols), now, client_id),
             )
+            await conn.commit()
+            return cursor.rowcount == 1
+
+    # ── Model waits (schema v39, core/model_wait.py) ──────────────────
+    MODEL_WAIT_COLS = ("session_id", "wait_id", "kind", "outcome_at", "attempts",
+                       "not_before", "enable_skills", "enable_mcp", "created_at")
+
+    async def put_model_wait(self, row: dict) -> None:
+        """The session's wait: one per session, a newer one replaces it."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            await conn.execute(
+                f"INSERT OR REPLACE INTO model_waits ({', '.join(self.MODEL_WAIT_COLS)}) "
+                f"VALUES ({', '.join('?' for _ in self.MODEL_WAIT_COLS)})",
+                tuple(row[c] for c in self.MODEL_WAIT_COLS))
+            await conn.commit()
+
+    async def list_model_waits(self) -> list[dict]:
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            cursor = await conn.execute(
+                f"SELECT {', '.join(self.MODEL_WAIT_COLS)} FROM model_waits ORDER BY created_at")
+            rows = await cursor.fetchall()
+        return [dict(zip(self.MODEL_WAIT_COLS, r)) for r in rows]
+
+    async def delete_model_wait(self, session_id: str, wait_id: Optional[str] = None) -> bool:
+        """Delete the session's wait (only *wait_id* when given). True when this call
+        deleted it: of a continuation, a message and a Stop, exactly one gets it."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                "DELETE FROM model_waits WHERE session_id = ? AND (? IS NULL OR wait_id = ?)",
+                (session_id, wait_id, wait_id))
             await conn.commit()
             return cursor.rowcount == 1
 

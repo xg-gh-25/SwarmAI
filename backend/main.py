@@ -1893,6 +1893,12 @@ async def lifespan(app: FastAPI):
         heartbeat.start_heartbeat()
         _loop_tick_task = asyncio.create_task(heartbeat.loop_tick_loop())
 
+    # Chat turns that wait for a model that could not be reached (core/model_wait): the
+    # ones a restart left go on waiting. Owner only: one backend continues them.
+    if _bjson_written:
+        from core import model_wait
+        await model_wait.waits().start(session_registry.session_router)
+
     # The model-access warmer (core/model_access_warmer): after a restart while the
     # person was active it warms the CLI's model cache before the first chat spawn,
     # from a template built from the configuration. Owner only (its state file is per
@@ -2035,8 +2041,9 @@ async def lifespan(app: FastAPI):
         # no model-access warm-up may start a CLI while the sessions are torn down
         if _warmer_start_task is not None and not _warmer_start_task.done():
             _warmer_start_task.cancel()
-        from core import model_access_warmer
+        from core import model_access_warmer, model_wait
         model_access_warmer.stop()
+        model_wait.waits().close()
         await session_registry.disconnect_all()
         logger.info("All sessions disconnected")
         # every child group this backend started and nothing else ended (core/process_group)

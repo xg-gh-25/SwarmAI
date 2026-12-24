@@ -75,6 +75,23 @@
     }
   },
   "chat": {
+    "modelBlocked": {
+      "regionTitle": "模型拒绝了来自当前网络位置的请求",
+      "regionCheck": "请检查 VPN 或代理。",
+      "connectionTitle": "这台电脑连不上模型服务",
+      "connectionCheck": "请检查网络、VPN 或代理。",
+      "credentialsTitle": "没有找到可用的模型登录凭证",
+      "credentialsCheck": "登录后，对话就能继续。",
+      "waiting": "对话已保存，能连上模型后会自动继续。",
+      "saved": "对话已保存。",
+      "tryNow": "立即重试",
+      "checking": "正在检查…",
+      "stopWaiting": "不再等待",
+      "stillBlocked": "仍然连不上。",
+      "actionFailed": "操作没有成功，请再试一次。",
+      "details": "详细信息",
+      "resumed": "这里曾连不上模型，恢复后回复继续。"
+    },
     "title": "对话",
     "welcome": {
       "needsYou": "需要你",

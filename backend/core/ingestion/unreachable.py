@@ -2,10 +2,12 @@
 
 One judgment, read by every CDF lane that calls a model: the session review
 (``s2_jobs`` / ``worker.S2JobExecutor``, ``s7_review._relations``, health check C2) and
-the month-summary lane (``summary_lane.SummaryLane``). Such a failure (credentials not
+the month-summary lane (``summary_lane.SummaryLane``), and by chat
+(``session_utils.sdk_error_code``, ``core.model_wait``). Such a failure (credentials not
 loaded, an endpoint not resolved or refusing the connection, a call refused for the
 region it comes from) says nothing about the work: a lane postpones it instead of
-counting it. Any other error is a failure of the work itself.
+counting it, a chat turn waits and continues. Any other error is a failure of the work
+itself.
 
 ``model_unreachable`` reads the two shapes a failure reaches a lane in:
 
@@ -19,6 +21,11 @@ counting it. Any other error is a failure of the work itself.
   region block, or a link whose text is the CLI's error result above. The SDK shapes are
   read through ``core.aws_account``: this module imports no AWS SDK itself
   (``tests/test_aws_account_integrity.py``).
+
+``cli_unreachable`` reads the CLI's error result bare, as a chat turn gets it (the
+``result`` text of an ``is_error`` result, never a reply's text), and names its kind
+(``KINDS``); it is the same expression, without the review's prefix.
+``unreachable_kind`` names the kind of an SDK exception (a probe of the model).
 
 ``account_blocked`` names, of the text forms, the two only the person can end (no
 credentials, the region block): the session review's outage of that kind reaches the
@@ -42,18 +49,27 @@ import re
 # "reply missing: ...") can never match, so a quoted error never postpones a job.
 # The two forms only the person can end are named groups (``account_blocked``): no
 # credentials, and the region block. A network failure (ENOTFOUND, a refused
-# connection) passes by itself or is the network's, not the person's account.
-_CLI_UNREACHABLE_RE = re.compile(
-    r"(?:\w+: )?review failed: [^:\s]*: API Error:\s*"
+# connection, or the local thinking gateway that could not reach Bedrock for the CLI:
+# core/bedrock_thinking_gateway "upstream unreachable") passes by itself or is the
+# network's, not the person's account.
+_CLI_ERROR = (
+    r"API Error:\s*"
     r"(?:(?P<credentials>Could not load (?:AWS )?credentials)|Can['’]t reach the API server"
+    r"|(?:\d{3} )?bedrock thinking gateway: upstream unreachable"
     r"|[^\n]{0,300}?\b(?:ENOTFOUND|ECONNREFUSED)\b"
-    r"|(?P<region>(?:\d{3} )?Access to Anthropic models is not allowed from unsupported countries))",
-    re.IGNORECASE)
+    r"|(?P<region>(?:\d{3} )?Access to Anthropic models is not allowed from unsupported countries))")
+_CLI_UNREACHABLE_RE = re.compile(
+    r"(?:\w+: )?review failed: [^:\s]*: " + _CLI_ERROR, re.IGNORECASE)
+_BARE_CLI_UNREACHABLE_RE = re.compile(r"\s*" + _CLI_ERROR, re.IGNORECASE)
+
+#: why the model could not be reached: the call was refused for the country or region it
+#: comes from, no credentials could be loaded, or nothing answered
+KINDS = ("region", "credentials", "connection")
 
 # The region block as the Bedrock API states it in a ClientError's message (Converse
 # raises it as a ValidationException): the message comes from the service, not from a
 # model reply, so it is matched anywhere in that message.
-_REGION_BLOCK = "access to anthropic models is not allowed from unsupported countries"
+REGION_BLOCK = "access to anthropic models is not allowed from unsupported countries"
 
 
 def model_unreachable(error: "str | BaseException | None") -> bool:
@@ -91,9 +107,41 @@ def _exception_unreachable(exc: BaseException) -> bool:
             isinstance(exc, OSError) and exc.errno == errno.ECONNREFUSED):
         return True
     message = client_error_message(exc)
-    if message is not None and _REGION_BLOCK in message.lower():
+    if message is not None and REGION_BLOCK in message.lower():
         return True
     return _CLI_UNREACHABLE_RE.match(str(exc)) is not None
+
+
+def _kind(match: "re.Match[str] | None") -> str:
+    if match is None:
+        return ""
+    return "credentials" if match.group("credentials") else "region" if match.group("region") else "connection"
+
+
+def cli_unreachable(error: "str | None") -> str:
+    """The kind (``KINDS``) of the CLI's own error result *error*, given bare ("API
+    Error: ..."), or ``""`` when it says anything else. Only for text that is an error
+    result: a reply that quotes such an error must never be passed here."""
+    return _kind(_BARE_CLI_UNREACHABLE_RE.match(error)) if isinstance(error, str) else ""
+
+
+def unreachable_kind(error: BaseException) -> str:
+    """The kind (``KINDS``) of an SDK exception ``model_unreachable`` calls unreachable,
+    or ``""`` for any other: what a probe of the model failed with (core/model_wait)."""
+    if not model_unreachable(error):
+        return ""
+    from core.aws_account import client_error_message
+    from .llm import failure_reason
+    if failure_reason(error):
+        return "credentials"
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if REGION_BLOCK in (client_error_message(current) or "").lower():
+            return "region"
+        current = current.__cause__ or current.__context__
+    return "connection"
 
 
 def account_blocked(error: "str | None") -> str:
@@ -104,7 +152,5 @@ def account_blocked(error: "str | None") -> str:
     any other error, a network failure (ENOTFOUND, a refused connection) included."""
     if not error or not isinstance(error, str):
         return ""
-    match = _CLI_UNREACHABLE_RE.match(error)
-    if match is None:
-        return ""
-    return "credentials" if match.group("credentials") else "region" if match.group("region") else ""
+    kind = _kind(_CLI_UNREACHABLE_RE.match(error))
+    return "" if kind == "connection" else kind

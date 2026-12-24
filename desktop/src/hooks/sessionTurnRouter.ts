@@ -96,7 +96,7 @@ export interface TabTurnState {
 export type TurnOrigin = 'post' | 'sub';
 
 /** turn_start.source — mirrors the backend's session_events.TURN_SOURCES */
-export type TurnSource = 'chat' | 'drain' | 'channel' | 'injected' | 'answer' | 'permission';
+export type TurnSource = 'chat' | 'drain' | 'channel' | 'injected' | 'answer' | 'permission' | 'resume';
 
 export type TurnAction =
   /** render with the handler of the turn's origin (the POST's or the subscription's) */

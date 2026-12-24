@@ -81,7 +81,9 @@ export interface StageZone {
 
 export type Zone =
   | { kind: 'thinking'; id: string; thoughts: ThoughtUnit[]; live: boolean }
-  | { kind: 'text'; id: string; text: string; role: 'restatement' | 'note' | 'answer'; result: boolean }
+  | { kind: 'text'; id: string; text: string; role: 'restatement' | 'note' | 'answer'; result: boolean;
+    /** turnView's `resumed` note: a line of the app's, drawn in the UI language */
+    resumed?: true }
   | { kind: 'phase'; id: string; members: PhaseMember[]; live: boolean; held?: boolean }
   | { kind: 'needs'; id: string; block: InterruptBlock }
   /** Files written and remote actions done by the calls just before it (§3.1). */
@@ -185,6 +187,11 @@ function layOut(units: TurnUnit[], hasCalls: boolean, resultOrdinal: number | nu
     if (u.kind === 'stageResult') {
       close();
       out.push({ kind: 'stageResult', id: `sr-${u.block.stage}-${u.index}`, block: u.block });
+      continue;
+    }
+    if (u.kind === 'note' && u.resumed) {
+      close();
+      out.push({ kind: 'text', id: `tx-${u.textOrdinal}`, text: '', role: 'note', result: false, resumed: true });
       continue;
     }
     // note / landmark / outcome. Text written after a call stays in the open phase.

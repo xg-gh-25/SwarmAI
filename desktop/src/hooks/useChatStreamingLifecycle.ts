@@ -62,6 +62,7 @@ import { errorFieldsFromEvent, liveErrorText } from './errorFields';
 import { chatService } from '../services/chat';
 import { sessionEvents } from '../services/sessionEvents';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
+import { modelWaitStore } from '../stores/modelWaitStore';
 import {
   createTabTurnState, onPostSend, routePostEvent, routeSubEvent, onPostComplete, onPostLost,
   onSubDisconnected, syncTurnStateSession,
@@ -4318,7 +4319,9 @@ export function useChatStreamingLifecycle(
     // question / permission — renders INTO the bubble before it (ChatPage gives a
     // continuation's POST that same bubble). An empty bubble of this turn from an
     // earlier start (a replay) goes first.
-    const hosts = source === 'injected' || continuation;
+    // `resume`: a turn that could not reach the model goes on by itself (backend
+    // core/model_wait), in the bubble that failed.
+    const hosts = source === 'injected' || source === 'resume' || continuation;
     // A steer segment the tab shows is not removed here: the replay re-sends its
     // user_steered, which reuses it, emptied (applySteerRead, §8). Removing by a
     // list of segment keys removed the host itself once a reconcile had given it a
@@ -4489,6 +4492,7 @@ export function useChatStreamingLifecycle(
         if (raw && typeof raw === 'object') {
           const entry = chatService.toStreamingStateEntry(raw as never);
           const seq = (ev as { eventSeq?: unknown }).eventSeq;
+          modelWaitStore.apply(sid, entry.modelWait ?? null);
           for (const [tabId, tab] of tabMapRef.current.entries()) {
             if (tab.sessionId !== sid) continue;
             if (entry.activity) applyActivity(tabId, entry.activity, entry.activitySeq);

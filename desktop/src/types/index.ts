@@ -515,6 +515,9 @@ export interface TurnOutcomeContent {
   /** What the person can do about the error (the live card's 💡 line); outcomes
    *  persisted before it was saved have none. */
   suggested_action?: string | null;
+  /** The raw API error, only when the model could not be reached (the message is then
+   *  worded for the person): behind the card's Details. */
+  detail?: string | null;
   exception?: string | null;
   duration_ms?: number | null;
   num_turns?: number | null;
@@ -1179,6 +1182,9 @@ export interface PendingPermission {
 }
 
 export interface StreamingStateEntry {
+  /** The session's last turn could not reach the model and goes on by itself when it can
+   *  (backend core/model_wait, stores/modelWaitStore); absent when it does not wait. */
+  modelWait?: { kind: string; outcomeAt: string } | null;
   /** True iff backend state === 'streaming'. */
   streaming: boolean;
   /** Raw backend state value: 'cold' | 'idle' | 'streaming' | 'waiting_input'. */

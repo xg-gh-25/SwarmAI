@@ -36,6 +36,8 @@ interface RawStreamingStateEntry {
   steering?: { client_id: string; preview?: string }[];
   segments?: string[];
   queued_reason?: string;
+  /** core/model_wait: only while the session waits */
+  model_wait?: unknown;
   /** core/background_agents.py snapshot (camelCase keys already) */
   background_agents?: unknown[];
 }
@@ -58,6 +60,7 @@ export function toPendingPermission(raw: NonNullable<RawStreamingStateEntry['pen
   };
 }
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
+import { modelWaitStore, toModelWait, type ModelWait } from '../stores/modelWaitStore';
 import { notifyContextUsageStale, type ContextUsageSnapshot } from '../hooks/contextUsage';
 import { getApiBaseUrl } from './tauri';
 import { isRemote, remotePath, remoteWrite, REMOTE_WRITE_HEADERS } from './remoteSession';
@@ -608,6 +611,7 @@ function toStreamingStateEntry(raw: RawStreamingStateEntry): StreamingStateEntry
     ...(raw.queued_reason === 'question' || raw.queued_reason === 'permission' || raw.queued_reason === 'busy'
       ? { queuedReason: raw.queued_reason }
       : {}),
+    ...(raw.model_wait ? { modelWait: toModelWait(raw.model_wait) } : {}),
   };
 }
 
@@ -693,12 +697,26 @@ export const chatService = {
     const out: Record<string, StreamingStateEntry> = {};
     // The daemon's background agents ride every read (stores/backgroundAgentsStore).
     const bg: Record<string, unknown> = {};
+    const waits: Record<string, ModelWait | null> = {};   // stores/modelWaitStore
     for (const [sid, raw] of Object.entries(response.data.sessions ?? {})) {
       bg[sid] = raw.background_agents ?? [];
       out[sid] = toStreamingStateEntry(raw);
+      waits[sid] = out[sid].modelWait ?? null;
     }
     backgroundAgentsStore.applySnapshot(bg);
+    modelWaitStore.applySnapshot(waits);
     return out;
+  },
+
+  /** Try now (backend core/model_wait): is the model reachable? Every waiting turn
+   *  continues when it is. `reachable` is null when the session does not wait. */
+  async tryModelWait(sessionId: string): Promise<{ waiting: boolean; reachable: boolean | null }> {
+    return (await api.post(`/chat/sessions/${encodeURIComponent(sessionId)}/model-wait/try`, {}, { timeout: 90_000 })).data;
+  },
+
+  /** Stop waiting: the session's failed turn is not continued by itself. */
+  async stopModelWait(sessionId: string): Promise<void> {
+    await api.delete(`/chat/sessions/${encodeURIComponent(sessionId)}/model-wait`);
   },
 
   /** Cancel a queued message (docs/design/chat-turn-liveness.md S3): 'cancelled',

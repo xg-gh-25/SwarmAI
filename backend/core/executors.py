@@ -116,6 +116,9 @@ _POOL_SPECS: dict[str, int] = {
                       # uncancellable once its timeout fires): alone, so it can
                       # neither hold a 'subprocess' worker nor queue another hook.
     "llm": 2,         # Bedrock inference — very slow, low concurrency by design
+    "model_probe": 1, # core/model_wait: the one-token call that asks whether the model can
+                      # be reached. Apart from 'llm', whose minutes-long calls would hold
+                      # the person's "Try now".
     "spawn": 2,       # LATENCY-SENSITIVE cold-spawn READERS ONLY (run_e76b3ea5):
                       # credential STS preflight (blocks _ensure_spawned → TTFT) +
                       # resume git status/diff. Isolated from 'subprocess' so a

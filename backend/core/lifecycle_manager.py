@@ -1267,6 +1267,7 @@ class LifecycleManager:
         Prevents unbounded growth of the _units dict from sessions that
         were evicted or killed and never returned to.
         """
+        from . import model_wait
         now = awake_time()
         stale_ids = [
             u.session_id for u in self._router.list_units()
@@ -1275,6 +1276,8 @@ class LifecycleManager:
             # a COLD unit a turn was just admitted on (claimed, cold-starting) is
             # not stale: purging it would let a second unit be made for the session
             and not self._busy(u.session_id)
+            # one that waits for the model (core/model_wait) shows it from its unit
+            and not model_wait.waits().waiting(u.session_id)
         ]
         for sid in stale_ids:
             self._release_session_state(sid)

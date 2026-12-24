@@ -1675,6 +1675,22 @@ async def cancel_pending_message(session_id: str, client_id: str):
     return {"status": "cancelled", "clientId": client_id}
 
 
+@router.post("/sessions/{session_id}/model-wait/try")
+async def try_model_wait(session_id: str):
+    """Try now (core/model_wait): ask at once whether the model can be reached; when it
+    can, every waiting turn continues. ``{waiting, reachable}``: ``reachable`` is null
+    when the session does not wait."""
+    from core import model_wait
+    return await model_wait.waits().try_now(session_id)
+
+
+@router.delete("/sessions/{session_id}/model-wait")
+async def stop_model_wait(session_id: str):
+    """Stop waiting (core/model_wait): the session's failed turn is not continued."""
+    from core import model_wait
+    return {"stopped": await model_wait.waits().stop(session_id, "stop waiting")}
+
+
 @router.delete("/sessions/{session_id}", status_code=204)
 async def delete_session(session_id: str):
     """Delete a chat session and all its messages.
@@ -1728,6 +1744,8 @@ async def delete_session(session_id: str):
     except Exception as exc:
         logger.warning("Hook fire failed for delete_session %s: %s", session_id, exc)
     await _pipeline_session_signal("lost", session_id)
+    from core import model_wait
+    await model_wait.waits().stop(session_id, "deleted")
 
     # 2. Clean up SessionUnit subprocess
     unit = _get_router().get_unit(session_id)

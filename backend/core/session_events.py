@@ -102,7 +102,7 @@ NOT_PROGRESS_TYPES = frozenset({
 })
 
 #: turn_start.source values (mirrored by desktop hooks/sessionTurnRouter TurnSource)
-TURN_SOURCES = ("chat", "drain", "channel", "injected", "answer", "permission")
+TURN_SOURCES = ("chat", "drain", "channel", "injected", "answer", "permission", "resume")
 
 #: async (session_id) -> state dict | None, registered by the SessionRouter
 _state_provider = None

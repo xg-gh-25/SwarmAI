@@ -554,6 +554,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
             code: errorCode,
             message: view.failure!.message,
             suggestedAction: view.failure!.suggestedAction,
+            detail: view.failure!.detail,
             // live, the outcome arrives right after the error event: what only the
             // event carried (its detail, a rate limit's wait) stays on the card
             ...(message.errorCode && message.errorCode === errorCode ? {
@@ -563,6 +564,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
           }}
           onRetry={errorCode === 'QUEUE_TIMEOUT' ? onRetryError : undefined}
           reloaded={!message.isError}
+          sessionId={sessionId}
+          outcomeAt={message.isError ? undefined : view.failure?.at}
+          inert={!!readOnly || !!isStreaming}
           onContinue={isLastAssistant ? onContinue : undefined}
         />
       </div>,
