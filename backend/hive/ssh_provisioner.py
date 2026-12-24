@@ -1549,9 +1549,12 @@ async def add(ssh_host: str, name: Optional[str] = None, mounts: Optional[tuple]
            "carrier_config": json.dumps(cfg), "auth_user": "admin", "created_at": now, "updated_at": now}
     async with accounts.fleet_lock, aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
-        cur = await conn.execute("SELECT 1 FROM hive_instances WHERE name = ?", (name,))
-        if await cur.fetchone():
-            raise FileExistsError(f"a Hive named {name} already exists")
+        from core import hive_alias
+        # its name is never another machine's name or alias (regardless of case): --hive
+        # would then mean two machines
+        taken = hive_alias.name_taken(name, await hive_alias.rows_of(conn))
+        if taken:
+            raise FileExistsError(taken)
         cols = ", ".join(row)
         await conn.execute(f"INSERT INTO hive_instances ({cols}) VALUES ({', '.join('?' for _ in row)})",
                            tuple(row.values()))

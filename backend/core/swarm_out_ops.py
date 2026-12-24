@@ -195,6 +195,9 @@ _STATIC: "tuple[Op, ...]" = (
     # or stops nothing; the owner agent sets it too, through idle-stop (the person asks
     # their agent to keep a Hive on)
     _op("hive.idle_stop", "PUT", f"{_HV}/instances/{{instance_id}}/idle-stop", _PO, "change"),
+    # the short name the person gives a machine (core/hive_alias): a label, reversible and
+    # local, never the key; the owner agent sets it too when the person asks, through alias
+    _op("hive.alias", "PUT", f"{_HV}/instances/{{instance_id}}/alias", _PO, "change"),
     # restarting a running Hive nothing uses (none of this Host's open runs, no session
     # streaming: the route checks both) is the owner agent's too, through restart-hive
     _op("hive.restart", "POST", f"{_HV}/instances/{{instance_id}}/restart", _PO, "change"),

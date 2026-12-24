@@ -405,13 +405,16 @@ async def hives() -> dict[str, Any]:
     capacity (each run is a microVM of its own): all three None."""
     import aiosqlite
 
+    from core import hive_alias
     from core.carriers import capacity
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute("PRAGMA table_info(hive_instances)")
-        itype = "instance_type" if "instance_type" in {r[1] for r in await cur.fetchall()} else "NULL"
+        cols = {r[1] for r in await cur.fetchall()}
+        itype = "instance_type" if "instance_type" in cols else "NULL"
         cur = await conn.execute(
-            f"SELECT id, name, status, region, carrier, error_message, {itype} FROM hive_instances ORDER BY name")
+            f"SELECT id, name, status, region, carrier, error_message, {itype}, "
+            f"{hive_alias.column(cols)} FROM hive_instances ORDER BY name")
         # the id is the row's key, not a secret: an agent updates a Hive by it (hive.update);
         # error_message is what an EC2 Hive's card shows (why its last update or start did not go
         # through: update-hive reports it); another carrier's can name its machine's address
@@ -422,8 +425,10 @@ async def hives() -> dict[str, Any]:
     rows = []
     for r in found:
         kind = r[4] or "ec2"
-        row: dict[str, Any] = {"id": r[0], "name": r[1], "status": r[2], "region": r[3], "carrier": kind,
-                               "error_message": r[5] if kind == "ec2" else None}
+        # ``alias``: the short name the person gave it (core/hive_alias), None when none: the
+        # agent names the machine by it when it tells the person about it
+        row: dict[str, Any] = {"id": r[0], "name": r[1], "alias": r[7], "status": r[2], "region": r[3],
+                               "carrier": kind, "error_message": r[5] if kind == "ec2" else None}
         row["load_runs"] = row["capacity"] = row["load"] = None
         if kind in of:
             # as placement counts them: the dispatches to it in progress too
@@ -1356,6 +1361,9 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                             "a task of neither is dispatched without wp")
     if plan and parent_run:
         raise SwarmOutError("a dispatch belongs to one plan: a session plan (plan) or a Swarm Run (parent_run)")
+    # a machine named by the alias the person gave it is dispatched to by its name, from every
+    # caller (the CLI's --hive, a dispatch-many item, a plan package)
+    hive_ref = await _named_hive(hive_ref)
     if plan:
         return await _dispatch_planned(plan, hive_ref, title, brain, task, acceptance, mode, execution, origin,
                                        seen_revision=seen_revision, brief=brief, why=why, returns=returns,
@@ -1383,6 +1391,28 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
     finally:
         if lead is not None:
             swarm_run.release(lead.run_id, wp or "")
+
+
+async def _named_hive(hive_ref: Optional[str]) -> Optional[str]:
+    """*hive_ref* as dispatch names a machine: an id or a name as given; an alias
+    (core/hive_alias.resolve, regardless of case) as the name of the machine that has it;
+    anything else as given (placement then refuses it, naming it)."""
+    if not hive_ref or not Path(_db_path()).exists():
+        return hive_ref
+    import aiosqlite
+
+    from core import hive_alias
+    try:
+        async with aiosqlite.connect(_db_path()) as conn:
+            await conn.execute("PRAGMA busy_timeout = 3000")
+            rows = await hive_alias.rows_of(conn)
+    except (OSError, aiosqlite.Error) as e:          # the name as given: placement decides
+        logger.info("swarm_out: machine aliases not read (%s)", type(e).__name__)
+        return hive_ref
+    if any(hive_ref in (str(r["id"]), r["name"]) for r in rows):
+        return hive_ref
+    got = hive_alias.resolve(hive_ref, rows)
+    return str(got["name"]) if got is not None else hive_ref
 
 
 async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brain: str, task: str,
@@ -3135,7 +3165,35 @@ async def list_runs(max_age_s: float = 0) -> dict[str, Any]:
         data = await refresh_runs()
     # a correction being sent (``sending_of``): as of this answer, never the snapshot's
     _with_sending((data or {}).get("runs") or [])
+    # the alias of the machine each run ran on, as of this answer too: a renamed machine
+    # shows its new name at once
+    await _with_aliases((data or {}).get("runs") or [])
     return data
+
+
+async def _with_aliases(rows: list) -> None:
+    """Each run's ``hive_alias``: the short name the person gave the machine it runs or ran
+    on (core/hive_alias), by its ``hive_id``; None when it has none or the store cannot be
+    read (the run is then named by its ``hive``)."""
+    import aiosqlite
+    aliases: dict[str, Any] = {}
+    if not rows or not Path(_db_path()).exists():
+        for r in rows:
+            if isinstance(r, dict):
+                r["hive_alias"] = None
+        return
+    try:
+        async with aiosqlite.connect(_db_path()) as conn:
+            await conn.execute("PRAGMA busy_timeout = 3000")
+            cols = {r[1] for r in await (await conn.execute("PRAGMA table_info(hive_instances)")).fetchall()}
+            if "alias" in cols:
+                cur = await conn.execute("SELECT id, alias FROM hive_instances WHERE alias IS NOT NULL")
+                aliases = {str(r[0]): r[1] for r in await cur.fetchall()}
+    except (OSError, aiosqlite.Error) as e:
+        logger.info("swarm_out: machine aliases not read (%s)", type(e).__name__)
+    for r in rows:
+        if isinstance(r, dict):
+            r["hive_alias"] = aliases.get(str(r.get("hive_id") or ""))
 
 
 def stamp_needs_person(rows: list, asks: list) -> None:
@@ -3902,7 +3960,11 @@ async def refresh_result(dispatch_id: str) -> dict[str, Any]:
             "result_error": rec.get("fetch_error"), "result_checked_at": rec.get("checked_at")}
 
 
-FLEET_KEYS = ("name", "status", "version", "region", "instance_type",
+FLEET_KEYS = ("name",
+              # the short name the person gave the machine (core/hive_alias), None when none:
+              # the panel shows it in place of the name, the name on hover
+              "alias",
+              "status", "version", "region", "instance_type",
               "reachable", "streaming", "saturated", "memory_percent", "capable", "open_runs",
               # the execution surface: "ec2" (a Hive), "agentcore" (Elastic Workers) or
               # "ssh" (a machine of the person's own), named on each row of the Swarm Out panel
@@ -3955,12 +4017,14 @@ async def fleet() -> dict[str, Any]:
     address or a credential. Running Hives are probed concurrently."""
     import aiosqlite
 
-    from core import build_identity
+    from core import build_identity, hive_alias
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
+        cols = {r[1] for r in await (await conn.execute("PRAGMA table_info(hive_instances)")).fetchall()}
         cur = await conn.execute(
-            "SELECT id, name, status, version, region, instance_type, carrier FROM hive_instances ORDER BY name")
-        found = [dict(zip(("id", "name", "status", "version", "region", "instance_type", "carrier"), r))
+            "SELECT id, name, status, version, region, instance_type, carrier, "
+            f"{hive_alias.column(cols)} FROM hive_instances ORDER BY name")
+        found = [dict(zip(("id", "name", "status", "version", "region", "instance_type", "carrier", "alias"), r))
                  for r in await cur.fetchall()]
     running = [h for h in found if h["status"] == "running"]
     # each running Hive is probed through its location, by the carrier whose locations
@@ -3975,7 +4039,7 @@ async def fleet() -> dict[str, Any]:
     host_build = await asyncio.to_thread(build_identity.current_id)
     out = []
     for h in found:
-        row = {k: h.get(k) for k in ("name", "status", "version", "region", "instance_type")}
+        row = {k: h.get(k) for k in ("name", "alias", "status", "version", "region", "instance_type")}
         # an Elastic Workers row keeps its image tag (<version>-b<build>): shown as the version
         row["version"] = build_identity.display_version(row["version"])
         row["carrier"] = h.get("carrier") or "ec2"

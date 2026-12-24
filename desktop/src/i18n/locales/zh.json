@@ -874,6 +874,12 @@
       "list": "、",
       "clause": "，"
     },
+    "alias": {
+      "edit": "给 {{name}} 起名",
+      "label": "{{name}} 的简称",
+      "placeholder": "一个简短的名字，比如 开发机 A",
+      "hint": "回车保存，Esc 取消；留空则恢复显示 {{name}}"
+    },
     "loading": "正在读…",
     "runsUnreadable": "读不到派发记录，稍后自动重试",
     "view": {

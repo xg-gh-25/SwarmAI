@@ -184,7 +184,7 @@ function Groups({ runs, fleet, dimKey, setDim, selected, onSelect, grown, compac
             className={`w-full text-left grid ${cols} gap-x-3 items-center px-2 -mx-2 py-2 rounded-md text-body transition-colors ${on ? '' : 'hover:bg-[var(--color-hover)]'}`}
             style={on ? { background: 'color-mix(in srgb, var(--color-primary) 10%, transparent)' } : undefined}
             data-testid="history-group" data-group={g.key}>
-            <span className="truncate font-semibold" title={g.key}>{g.key}</span>
+            <span className="truncate font-semibold" title={g.title}>{g.key}</span>
             <span className="text-right tabular-nums">{g.sum.n}</span>
             <span className="flex h-1.5 rounded-sm overflow-hidden bg-[var(--color-hover)]">
               {SPLIT.map((k) => <span key={k} className="so-width block h-full" style={{ width: grown && g.sum.n ? `${(g.sum.by[k] / g.sum.n) * 100}%` : '0%', background: OUT_COLOR[k] }} />)}

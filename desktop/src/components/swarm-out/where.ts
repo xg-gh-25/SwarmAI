@@ -2,6 +2,9 @@
  * Where a dispatched run ran, and its time facts, as every Swarm Out row writes them
  * (design: Knowledge/Mockups/2026-11-23-swarm-out-dashboard-redesign-v6.html).
  *
+ *  - ``machineName``: the one display rule for a machine's name (the person's alias when it
+ *    has one, else its name; Elastic Workers keeps its fixed label), with ``machineRawName``
+ *    the raw name to show on hover in the alias's place.
  *  - ``runWhere``: the execution surface (a Hive on EC2, Elastic Workers on AgentCore
  *    Runtime, or an SSH machine of the person's own) and the name shown next to it. The run's own last round says it; a dispatch
  *    from before rounds were recorded falls back to its Hive's carrier in the fleet, then
@@ -37,12 +40,55 @@ export const carrierLabelKey = (c: Carrier | null | undefined): string =>
 const ELASTIC_LOCATION = 'elastic';
 export const ELASTIC_NAME = 'Elastic Workers';
 
-export function runWhere(r: SwarmOutRun, fleet: SwarmOutFleet | null | undefined): { carrier: Carrier; name: string } {
+/** A machine as the name helpers read it: its name, the alias the person gave it (backend
+ *  core/hive_alias; null or absent when none) and its carrier. */
+export interface Named {
+  name: string;
+  alias?: string | null;
+  carrier?: Carrier | null;
+}
+
+/** The one display rule for a machine's name: Elastic Workers keeps its fixed label, any other
+ *  machine shows the person's alias when it has one, else its name. */
+export function machineName(m: Named): string {
+  if (m.carrier === 'agentcore') return ELASTIC_NAME;
+  const alias = m.alias?.trim();
+  return alias ? alias : m.name;
+}
+
+/** The raw name to put on hover where the alias is shown in its place; undefined when the
+ *  shown name is the raw name (or Elastic Workers' label). */
+export function machineRawName(m: Named): string | undefined {
+  if (m.carrier === 'agentcore') return undefined;
+  return machineName(m) !== m.name ? m.name : undefined;
+}
+
+/** "Dev A (dev-dsk-…)": the alias with the raw name, for a confirmation of something that
+ *  cannot be undone (delete, a retry that deletes), where a look-alike or swapped alias must
+ *  not decide which machine it is; the plain name when it has no alias. */
+export function machineNameWithRaw(m: Named): string {
+  const raw = machineRawName(m);
+  return raw ? `${machineName(m)} (${raw})` : machineName(m);
+}
+
+/** A machine named only by its name (a wait's ``hive``): its shown name and raw name as the
+ *  fleet lists it; the name itself when the fleet does not list it. */
+export function namedInFleet(name: string, fleet: SwarmOutFleet | null | undefined): { name: string; raw?: string } {
+  const h = fleet?.hives.find((x) => x.name === name);
+  if (!h) return { name };
+  return { name: machineName(h), raw: machineRawName(h) };
+}
+
+export function runWhere(r: SwarmOutRun, fleet: SwarmOutFleet | null | undefined): { carrier: Carrier; name: string; raw?: string } {
   const rounds = r.rounds ?? [];
   const last = rounds.length ? rounds[rounds.length - 1]?.carrier : null;
-  const inFleet = fleet?.hives.find((h) => h.name === r.hive)?.carrier ?? null;
+  const row = fleet?.hives.find((h) => h.name === r.hive);
+  const inFleet = row?.carrier ?? null;
   const carrier: Carrier = last ?? inFleet ?? (r.hive === ELASTIC_LOCATION ? 'agentcore' : 'ec2');
-  return { carrier, name: carrier === 'agentcore' ? ELASTIC_NAME : r.hive };
+  // the fleet's alias is the newest (it is read every few seconds); the run's own
+  // (``hive_alias``) where the fleet does not list the machine, or comes from an older backend
+  const m: Named = { name: r.hive, carrier, alias: row && row.alias !== undefined ? row.alias : r.hive_alias };
+  return { carrier, name: machineName(m), raw: machineRawName(m) };
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

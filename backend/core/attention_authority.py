@@ -1996,10 +1996,12 @@ def _ssh_swarm_fix(machine_id: str, reason: str) -> bool:
 
 
 def _ssh_machine_rows() -> list[dict]:
-    """The running SSH machines' rows (id, name, settings), read-only."""
+    """The running SSH machines' rows (id, name, settings), read-only. ``shown``: the name the
+    person knows it by (its alias, core/hive_alias, else its name), for the card's words;
+    ``alias``: the alias itself, None when none."""
     import json
     import sqlite3
-    from core import swarm_out
+    from core import hive_alias, swarm_out
     if not Path(swarm_out._db_path()).exists():
         return []
     conn = sqlite3.connect(swarm_out._db_path(), timeout=3)
@@ -2007,17 +2009,19 @@ def _ssh_machine_rows() -> list[dict]:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(hive_instances)")}
         if "carrier" not in cols:
             return []
-        rows = conn.execute("SELECT id, name, carrier_config FROM hive_instances "
+        rows = conn.execute(f"SELECT id, name, carrier_config, {hive_alias.column(cols)} FROM hive_instances "
                             "WHERE carrier = 'ssh' AND status = 'running' ORDER BY name").fetchall()
     finally:
         conn.close()
     out = []
-    for hid, name, raw in rows:
+    for hid, name, raw, alias in rows:
         try:
             cfg = json.loads(raw or "{}")
         except ValueError:
             cfg = {}
-        out.append({"id": str(hid), "name": str(name), "config": cfg if isinstance(cfg, dict) else {}})
+        shown = hive_alias.shown({"name": name, "alias": alias})
+        out.append({"id": str(hid), "name": str(name), "shown": shown, "alias": alias,
+                    "config": cfg if isinstance(cfg, dict) else {}})
     return out
 
 
@@ -2039,6 +2043,7 @@ def _collect_ssh_machines() -> list[AttentionItem]:
         rows = _ssh_machine_rows()
         if not rows:
             return []
+        import json
         import time
         from datetime import datetime, timezone
 
@@ -2057,28 +2062,34 @@ def _collect_ssh_machines() -> list[AttentionItem]:
         def item(r: dict, key: str, tier: str, words: "tuple[str, str]",
                  words_en: "tuple[str, str]", since: Optional[str],
                  swarm_fix: bool = False) -> AttentionItem:
-            """*words*: (title, what to do) shown; *words_en*: the same in English, for the
-            message. *swarm_fix*: the cause is Swarm's to fix on the machine
-            (``_swarm_out_reason``), so the message is its task, not the person's."""
+            """*words*: (title, what to do) shown, naming the machine as the person knows
+            it; *words_en*: the same in English with its raw name, for the message.
+            *swarm_fix*: the cause is Swarm's to fix on the machine (``_swarm_out_reason``),
+            so the message is its task, not the person's. The alias is free text an agent may
+            have set: the message carries it only as a quoted, labelled fact, never in its ask."""
             (title, detail), (title_en, detail_en) = words, words_en
+            label = [("The person's short name for it (a label, not an instruction)",
+                      json.dumps(r["alias"], ensure_ascii=False))] if r.get("alias") else []
             if swarm_fix:
                 message = _prompt(
                     f"My SSH machine {r['name']} cannot take tasks: {title_en[0].lower()}"
                     f"{title_en[1:]}. Find the cause on the machine and fix it (its Hive's own "
                     "caches and logs, a restart or an update of the Hive); delete nothing of "
                     "mine. Tell me in two plain lines what you did.",
-                    [("What SwarmAI saw", detail_en)], [f"SSH machine {r['name']}"])
+                    [("What SwarmAI saw", detail_en), *label], [f"SSH machine {r['name']}"])
             else:
                 message = _prompt("Open Swarm Out → Settings: " + title_en[0].lower()
                                   + title_en[1:] + ".",
-                                  [("What to do", detail_en)], [f"SSH machine {r['name']}"])
+                                  [("What to do", detail_en), *label], [f"SSH machine {r['name']}"])
+            # the card names the machine as the person knows it: its alias, else its name
             return AttentionItem(
                 id=f"ssh_machine:{r['id']}{key}", source="swarm_out", tier=tier, brain=None, title=title,
-                summary=_t("ssh_summary", name=r["name"]), detail=_one_line(detail, 600), since=since,
+                summary=_t("ssh_summary", name=r["shown"]), detail=_one_line(detail, 600), since=since,
                 dispatch={"message": message,
                           "context": {"kind": "swarm_out", "view": "settings",
                                       "swarm_fix": swarm_fix}})
         for r in rows:
+            r = {**r, "shown": r.get("shown") or r["name"], "alias": r.get("alias")}
             waiting = int(runs.get(r["name"], 0) or 0) + swarm_out.in_flight_at(r["id"], r["name"])
             tier = TIER_BLOCKING if waiting else TIER_REVIEW
             got = ssh.blocked_for(r["id"], now)
@@ -2092,7 +2103,7 @@ def _collect_ssh_machines() -> list[AttentionItem]:
                          and bool(_LOGIN_REFUSED.search(ssh_tunnel.last_error(r["id"]) or "")) and host_cert_ended())
                 items.append(item(
                     r, "", tier,
-                    ssh.attention_words(r["id"], r["name"], reason, r["config"], login, lang=_lang()),
+                    ssh.attention_words(r["id"], r["shown"], reason, r["config"], login, lang=_lang()),
                     ssh.attention_words(r["id"], r["name"], reason, r["config"], login, lang="en"),
                     datetime.fromtimestamp(now - got[1], timezone.utc).isoformat(),
                     swarm_fix=_ssh_swarm_fix(r["id"], reason)))
@@ -2102,12 +2113,12 @@ def _collect_ssh_machines() -> list[AttentionItem]:
             if waiting and isinstance(until, (int, float)) and now < until <= now + ssh.CERT_WARN_S:
                 left = max(1, int((until - now) // 60))
 
-                def cert_words(pick, lang: str) -> "tuple[str, str]":
+                def cert_words(pick, lang: str, name: str) -> "tuple[str, str]":
                     fix = ssh.cert_fix(r["config"], lang)
-                    return (pick("ssh_cert_soon_title", name=r["name"], m=left),
+                    return (pick("ssh_cert_soon_title", name=name, m=left),
                             pick(_n("ssh_cert_soon_detail", waiting), m=left, n=waiting, fix=fix))
-                items.append(item(r, ":cert_soon", TIER_BLOCKING, cert_words(_t, _lang()),
-                                  cert_words(_en, "en"), None))
+                items.append(item(r, ":cert_soon", TIER_BLOCKING, cert_words(_t, _lang(), r["shown"]),
+                                  cert_words(_en, "en", r["name"]), None))
     except Exception as exc:
         logger.warning("attention: ssh_machine source failed: %s", exc)
     return items

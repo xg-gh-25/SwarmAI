@@ -58,7 +58,7 @@ import { EndLine } from './runCard';
 import { TONE_VAR } from './tone';
 import { CHIP_COLOR, DISPATCH_STATIONS, dispatchTrack, type ChipKind } from './track';
 import { waitingUnasked } from './useSwarmOutActivity';
-import { carrierLabelKey, minutesText, runTime, runWhere, stamp, waitText } from './where';
+import { carrierLabelKey, minutesText, namedInFleet, runTime, runWhere, stamp, waitText } from './where';
 import { outcomeOf, personSteps } from './historyStats';
 import { usePlans } from './PlanView';
 import { boardPieces, stripWp, type BoardPieces } from './runGroups';
@@ -122,7 +122,7 @@ export function WhereTag({ r, fleet }: { r: SwarmOutRun; fleet: SwarmOutFleet | 
           : { color: 'var(--color-text-secondary)', background: 'var(--color-bg-chrome)', boxShadow: 'inset 0 0 0 1px var(--color-border)' }}>
         {t(carrierLabelKey(w.carrier))}
       </span>
-      <span className="truncate text-[var(--color-text-secondary)]">{w.name}</span>
+      <span className="truncate text-[var(--color-text-secondary)]" title={w.raw} data-testid="so-where-name">{w.name}</span>
     </span>
   );
 }
@@ -468,7 +468,7 @@ export function RunBoard({ hidden = false, fleet = null, now, compact = false, s
           <div className="flex flex-col gap-2 mb-2.5" data-testid="so-loose">
             {loose.map((a) => (
               <SwarmOutWaitCard key={`${a.hive_id}/${a.request_id}`} wait={a} onAnswered={reload}
-                source={<>{a.hive} · <span data-testid="swarm-out-ask-source">{a.dispatch_title
+                source={<><span title={namedInFleet(a.hive, fleet).raw}>{namedInFleet(a.hive, fleet).name}</span> · <span data-testid="swarm-out-ask-source">{a.dispatch_title
                   ?? (a.possible_dispatch_title ? t('swarmOut.ask.maybe', { title: a.possible_dispatch_title }) : t('swarmOut.ask.otherSession'))}</span>{a.asked_at ? ` · ${when(a.asked_at)}` : ''}</>} />
             ))}
           </div>

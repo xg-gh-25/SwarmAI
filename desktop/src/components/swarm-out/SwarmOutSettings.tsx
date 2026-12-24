@@ -50,7 +50,7 @@ import { AccountCard, AddAccountDialog, DeployHiveDialog, HiveAccess, HiveRotate
 import { IDLE_MINUTES, idlePolicyLabel } from './idlePolicy';
 import { hiveStatusLabel } from './live';
 import { TONE_VAR, type Tone } from './tone';
-import { groupedId } from './where';
+import { groupedId, machineName, machineNameWithRaw, machineRawName } from './where';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
@@ -120,10 +120,64 @@ const Dot = ({ tone }: { tone: Tone }) => (
   <span aria-hidden className="inline-block w-2 h-2 rounded-full flex-none" style={{ background: TONE_VAR[tone] }} />
 );
 
+/** A machine's name in its row, editable in place: the person's alias (or the raw name when
+ *  it has none) with a small edit control; the raw name stays under it in muted text while an
+ *  alias is shown. Click the control, type, Enter saves (empty clears), Esc cancels; what the
+ *  route refuses (too long, a control character, a name another machine has) shows inline. */
+export function AliasName({ machine, onSave }: {
+  machine: { name: string; alias?: string | null };
+  onSave: (alias: string | null) => Promise<unknown>;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState<string | null>(null);   // null: not editing
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const shown = machineName(machine);
+  const raw = machineRawName(machine);
+  const stop = (ev: React.SyntheticEvent) => ev.stopPropagation();   // the row toggles on a click
+  const cancel = () => { setText(null); setError(null); };
+  const save = async () => {
+    if (text == null || saving) return;
+    setSaving(true); setError(null);
+    try { await onSave(text.trim() ? text.trim() : null); setText(null); } catch (e) { setError(problemOf(e).message); }
+    finally { setSaving(false); }
+  };
+  if (text != null) {
+    return (
+      <div className="flex flex-col gap-1 min-w-0" onClick={stop}>
+        <input autoFocus value={text} disabled={saving} maxLength={64} data-testid="so-alias-input"
+          aria-label={t('swarmOut.alias.label', { name: machine.name })} placeholder={t('swarmOut.alias.placeholder')}
+          className="w-full max-w-[260px] border border-[var(--color-border)] rounded-md px-2 py-0.5 bg-[var(--color-card)] text-body"
+          onChange={(ev) => setText(ev.target.value)}
+          onKeyDown={(ev) => {
+            ev.stopPropagation();
+            if (ev.key === 'Enter') { ev.preventDefault(); void save(); }
+            if (ev.key === 'Escape') { ev.preventDefault(); cancel(); }
+          }} />
+        <span className={`text-meta ${error ? '' : muted}`} style={error ? { color: TONE_VAR.error } : undefined}
+          data-testid={error ? 'so-alias-error' : 'so-alias-hint'}>{error ?? t('swarmOut.alias.hint', { name: machine.name })}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col min-w-0">
+      <span className="flex items-center gap-1 min-w-0">
+        <span className="text-body font-semibold truncate" title={raw} data-testid="so-machine-name">{shown}</span>
+        <button type="button" onClick={(ev) => { stop(ev); setError(null); setText(machine.alias ?? ''); }}
+          aria-label={t('swarmOut.alias.edit', { name: machine.name })} title={t('swarmOut.alias.edit', { name: machine.name })}
+          className={`flex-none px-1 rounded text-meta ${dim} hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]`}
+          data-testid="so-alias-edit">✎</button>
+      </span>
+      {raw && <span className={`text-meta ${muted} truncate`} data-testid="so-machine-raw">{raw}</span>}
+    </div>
+  );
+}
+
 /** A machine's closed row: its state dot, name and kind, its state, one action when it
- *  needs one, and the chevron that opens it (named after the machine for screen readers). */
-function MachineHead({ open, onToggle, tone, name, kind, state, extra, action, toggleTestId, stateTestId }: {
-  open: boolean; onToggle: () => void; tone: Tone; name: string; kind: string; state: string;
+ *  needs one, and the chevron that opens it (named after the machine for screen readers).
+ *  ``title``: the name block shown in place of the plain name (the alias editor). */
+function MachineHead({ open, onToggle, tone, name, title, kind, state, extra, action, toggleTestId, stateTestId }: {
+  open: boolean; onToggle: () => void; tone: Tone; name: string; title?: React.ReactNode; kind: string; state: string;
   extra?: React.ReactNode; action?: React.ReactNode; toggleTestId?: string; stateTestId: string;
 }) {
   const compact = useContext(Compact);
@@ -140,7 +194,7 @@ function MachineHead({ open, onToggle, tone, name, kind, state, extra, action, t
       <Dot tone={tone} />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-body font-semibold truncate">{name}</span><Kind>{kind}</Kind>
+          {title ?? <span className="text-body font-semibold truncate">{name}</span>}<Kind>{kind}</Kind>
         </div>
         {compact && stateLine}
       </div>
@@ -391,7 +445,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
       void copyToClipboard(command).then((ok) => { if (ok) { setCopiedId(m.id); window.setTimeout(() => setCopiedId(null), 1500); } });
       return;
     }
-    runInTerminal(command, m.name);
+    runInTerminal(command, machineName(m));
     setRenewing((r) => ({ ...r, [m.id]: Date.now() }));
   };
 
@@ -427,7 +481,8 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
         const missing = m.status === 'running' && m.blocked === 'cert_missing' && !expired;
         return (
           <div key={m.id} className="border-t border-[var(--color-border)]" data-testid="so-ssh-row" data-tone={st.tone}>
-            <MachineHead open={isOpen} onToggle={() => toggle(m.id)} tone={st.tone} name={m.name} kind={t('swarmOut.board.ssh')}
+            <MachineHead open={isOpen} onToggle={() => toggle(m.id)} tone={st.tone} name={machineName(m)} kind={t('swarmOut.board.ssh')}
+              title={<AliasName machine={m} onSave={async (alias) => { await hiveService.setAlias(m.id, alias); await load(); }} />}
               state={st.word} stateTestId="so-ssh-state"
               action={m.status === 'error' ? (
                 <button type="button" className="btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)] disabled:opacity-50" disabled={busy}
@@ -620,7 +675,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                       onClick={() => setConfirm(m.id)}>{t('swarmOut.page.removeSsh')}</button>
                     {confirm === m.id && (
                       <span className="inline-flex flex-wrap items-center gap-3" data-testid="so-ssh-delete-confirm">
-                        <span className="text-[var(--color-text-secondary)]">{t('swarmOut.ssh.deleteNote', { name: m.name })}</span>
+                        <span className="text-[var(--color-text-secondary)]">{t('swarmOut.ssh.deleteNote', { name: machineNameWithRaw(m) })}</span>
                         <button type="button" className="btn-sm btn-danger disabled:opacity-50" disabled={busy} data-testid="so-ssh-delete-go"
                           onClick={() => void act(() => hiveService.removeSsh(m.id))}>{t('swarmOut.settings.delete')}</button>
                         <button type="button" className={link} onClick={() => setConfirm(null)}>{t('swarmOut.setup.cancel')}</button>
@@ -987,7 +1042,11 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
               const url = hiveUrl(h);
               return (
                 <div key={h.id} className="border-t border-[var(--color-border)]" data-testid="so-hive-row" data-tone={st.tone}>
-                  <MachineHead open={isOpen} onToggle={() => toggle(h.id, isOpen)} tone={st.tone} name={h.name} kind={t('swarmOut.board.ec2')}
+                  <MachineHead open={isOpen} onToggle={() => toggle(h.id, isOpen)} tone={st.tone} name={machineName(h)} kind={t('swarmOut.board.ec2')}
+                    title={<AliasName machine={h} onSave={async (alias) => {
+                      await hiveService.setAlias(h.id, alias);
+                      const list = await hiveService.listInstances(); last.instances = list; setInstances(list);
+                    }} />}
                     state={word} stateTestId="so-hive-state" toggleTestId="so-hive-toggle"
                     extra={policy ? <span className={`${dim} ml-1`} data-testid="so-hive-idle-policy">· {policy}</span> : undefined}
                     action={broken ? (
@@ -1060,7 +1119,7 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
                                 onClick={() => setConfirm({ id: h.id, what: 'delete' })}>{t('swarmOut.page.deleteHive')}</button>
                               {confirm?.id === h.id && confirm.what === 'delete' && (
                                 <span className="inline-flex flex-wrap items-center gap-3" data-testid="so-hive-delete-confirm">
-                                  <span className="text-[var(--color-text-secondary)]">{t('swarmOut.settings.deleteNote', { name: h.name })}</span>
+                                  <span className="text-[var(--color-text-secondary)]">{t('swarmOut.settings.deleteNote', { name: machineNameWithRaw(h) })}</span>
                                   <button type="button" className="btn-sm btn-danger disabled:opacity-50" disabled={busy} data-testid="so-hive-delete-go"
                                     onClick={() => void act(() => hiveService.deleteInstance(h.id))}>{t('swarmOut.settings.delete')}</button>
                                   <button type="button" className={link} onClick={() => setConfirm(null)}>{t('swarmOut.setup.cancel')}</button>

@@ -24,6 +24,7 @@ import { hiveService, HiveAccount, HiveInstance, VerifyResult, type HiveAccess a
 import { copyToClipboard } from '../../utils/clipboard';
 import { isApiError } from '../../services/api';
 import { useDialogLayer } from '../../hooks/useLayer';
+import { machineNameWithRaw } from '../swarm-out/where';
 
 /** Extract the most useful message from an API error. */
 export function friendlyError(e: unknown): string {
@@ -44,10 +45,12 @@ export const INSTANCE_SIZES = [
  *  person's data: Retry deletes it (after saving its disks as snapshots), so say so and
  *  point to Start. Without an instance it only cleans up a failed deploy. */
 export function retryPrompt(inst: HiveInstance): string {
+  // the Hive as the person calls it with its raw name: Retry may delete it
+  const name = machineNameWithRaw({ name: inst.name, alias: inst.alias });
   if (inst.ec2InstanceId) {
-    return i18n.t('ui.hiveComponents.retryDeletes', { name: inst.name });
+    return i18n.t('ui.hiveComponents.retryDeletes', { name });
   }
-  return i18n.t('ui.hiveComponents.retryCleans', { name: inst.name });
+  return i18n.t('ui.hiveComponents.retryCleans', { name });
 }
 
 // ── Who can sign in (Hive access) ─────────────────────────────────

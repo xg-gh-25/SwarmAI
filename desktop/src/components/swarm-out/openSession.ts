@@ -11,6 +11,7 @@
 import { createContext, useContext } from 'react';
 import { isRemoteId } from '../../services/remoteSession';
 import type { SwarmOutRun } from '../../services/swarmOut';
+import { runWhere } from './where';
 
 /** ``readOnly``: the run is accepted: its session can be read, nothing sent to it
  *  (the Host proxy refuses writes; the Hive tab shows a line instead of the input). */
@@ -34,7 +35,7 @@ export function useOpenRun(r: SwarmOutRun): (() => void) | null {
   const action = r.actions ? r.actions.find((a) => a.key === 'open_session') : { key: 'open_session', variant: undefined };
   if (!action) return null;
   const readOnly = action.variant === 'read_only';
-  return () => open(sid, `${r.title} · ${r.hive}`, readOnly);
+  return () => open(sid, `${r.title} · ${runWhere(r, null).name}`, readOnly);
 }
 
 /** A Hive run card's opener inside an overlay: close the overlay, then open the run's

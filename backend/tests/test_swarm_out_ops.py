@@ -123,11 +123,11 @@ def test_only_restart_widens_the_agents_hive_rights():
     # beyond reads, the owner agent's Hive rights are exactly these: restart, start, and
     # keeping a Hive up to date (an EC2 Hive's update, an SSH machine's update to this
     # Host's build, the elastic Hive's image update), revoking a login key and replacing
-    # the origin secret (neither grants anyone access)
+    # the origin secret (neither grants anyone access), and a machine's alias (a label only)
     hive_agent = {op.name for op in swarm_out_ops.ops()
                   if op.name.startswith("hive.") and OWNER in op.callers and op.weight != "read"}
     assert hive_agent == {"hive.restart", "hive.start", "hive.update", "hive.ssh.update", "hive.elastic.update",
-                          "hive.elastic.standby_round", "hive.idle_stop",
+                          "hive.elastic.standby_round", "hive.idle_stop", "hive.alias",
                           "hive.access.revoke", "hive.origin_secret.rotate"}, hive_agent
     # who may log in: the agent may revoke a key (it only takes access away); making a key,
     # listing (same path as making one) and rotating the Host's stay the person's
@@ -279,6 +279,7 @@ _CLI_ARGS = {
     "start-hive": ["--hive", "h1"],
     "restart-hive": ["--hive", "h1"],
     "idle-stop": ["--hive", "h1", "--minutes", "always"],
+    "alias": ["--hive", "h1", "--alias", "Dev A"],
     "accept": ["so_0123456789ab", "--why", "w", "--ended-at", "2026-10-31T00:00:00Z"],
     "stop": ["so_0123456789ab", "--why", "w"],
     "return-prepare": ["so_0123456789ab", "--why", "w", "--url", "https://x/y.git"],

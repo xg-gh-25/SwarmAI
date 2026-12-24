@@ -526,3 +526,16 @@ def test_install_update_and_removal_forget_the_machines_last_health_look(world):
     asyncio.run(sp.remove(mid))
     assert ssh.last_health(mid) is None and ssh.last_health("placeholder") is not None
     ssh._HEALTH.pop("placeholder", None)
+
+
+def test_a_machine_is_never_added_under_another_machines_alias(world):
+    """A new SSH machine's name is never another machine's alias (regardless of case): --hive
+    would then mean two machines (core/hive_alias.name_taken). Nothing is written."""
+    import sqlite3
+    with sqlite3.connect(world["db"]) as c:
+        c.execute("ALTER TABLE hive_instances ADD COLUMN alias TEXT")
+    store.add(world["db"], "e1", "hive-one", alias="Other-Box")
+    with pytest.raises(FileExistsError, match="alias"):
+        asyncio.run(sp.add("other-box.example.com", name="other-box"))
+    with sqlite3.connect(world["db"]) as c:
+        assert c.execute("SELECT COUNT(*) FROM hive_instances WHERE name = 'other-box'").fetchone()[0] == 0

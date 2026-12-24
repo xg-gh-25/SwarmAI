@@ -50,8 +50,14 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out start-hive --hive <name>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<short name>" | --clear
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out elastic-standby
 ```
+
+A machine may have an alias, the short name the person gave it (`"alias"` on each machine in
+`hives`, `"hive_alias"` on each run in `runs`); `--hive` takes it as well as the name. When
+telling the person about a machine, call it by its alias (its name only when it has none). When
+the person asks to name or rename a machine, set it with `alias` (`--clear` removes it).
 
 The commands on a run are refused when they are not yours: a run another session
 dispatched, a command the panel does not offer on it now, a third re-send, a discard

@@ -143,10 +143,21 @@ export function groupKey(r: SwarmOutRun, dim: GroupDim, fleet: SwarmOutFleet | n
   if (dim === 'brain') return f.brain;
   if (dim === 'agent') return f.none ? f.agent : `${f.brain} · ${f.agent}`;
   const w = runWhere(r, fleet);
-  return `${w.carrier === 'agentcore' ? 'AgentCore' : w.carrier === 'ssh' ? 'SSH' : 'EC2'} · ${w.name}`;
+  return `${carrierWord(w.carrier)} · ${w.name}`;
 }
 
-export interface Group { key: string; sum: Summary }
+const carrierWord = (c: string): string => (c === 'agentcore' ? 'AgentCore' : c === 'ssh' ? 'SSH' : 'EC2');
+
+/** A group's hover text: along "where", the machine's raw name when its alias is shown;
+ *  else the key itself. */
+export function groupTitle(r: SwarmOutRun, dim: GroupDim, fleet: SwarmOutFleet | null | undefined): string {
+  const key = groupKey(r, dim, fleet);
+  if (dim !== 'where') return key;
+  const w = runWhere(r, fleet);
+  return w.raw ? `${key} (${carrierWord(w.carrier)} · ${w.raw})` : key;
+}
+
+export interface Group { key: string; title: string; sum: Summary }
 
 /** The runs split along one dimension, the biggest group first. */
 export function groups(runs: SwarmOutRun[], dim: GroupDim, fleet: SwarmOutFleet | null | undefined): Group[] {
@@ -155,7 +166,7 @@ export function groups(runs: SwarmOutRun[], dim: GroupDim, fleet: SwarmOutFleet 
     const k = groupKey(r, dim, fleet);
     by.set(k, [...(by.get(k) ?? []), r]);
   }
-  return [...by].map(([key, rs]) => ({ key, sum: summarize(rs) }))
+  return [...by].map(([key, rs]) => ({ key, title: groupTitle(rs[0], dim, fleet), sum: summarize(rs) }))
     .sort((a, b) => b.sum.n - a.sum.n || a.key.localeCompare(b.key));
 }
 

@@ -116,10 +116,12 @@ async def _counted_in_swarmai(conn) -> int:
 
 
 async def _free_name(conn) -> str:
+    """A new Hive's name no machine has as its name or alias (core/hive_alias.name_taken)."""
+    from core import hive_alias
+    rows = await hive_alias.rows_of(conn)
     for _ in range(20):
         name = f"hive-{secrets.token_hex(2)}"
-        cur = await conn.execute("SELECT 1 FROM hive_instances WHERE name = ?", (name,))
-        if not await cur.fetchone():
+        if hive_alias.name_taken(name, rows) is None:
             return name
     raise RuntimeError("could not find a free Hive name")
 

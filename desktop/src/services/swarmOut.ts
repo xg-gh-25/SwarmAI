@@ -10,6 +10,9 @@ export interface SwarmOutRun {
   dispatch_id: string;
   hive_id: string;
   hive: string;
+  /** the alias of the machine it runs or ran on (backend core/hive_alias), as of this answer;
+   *  null when it has none */
+  hive_alias?: string | null;
   /** null when the Hive never named the session (the dispatch timed out) */
   session_id: string | null;
   title: string;
@@ -645,6 +648,9 @@ export interface HivePids {
 
 export interface SwarmOutHive {
   name: string;
+  /** the short name the person gave the machine (backend core/hive_alias), shown in place of
+   *  its name (components/swarm-out/where machineName); null when it has none */
+  alias?: string | null;
   status: string;
   region: string | null;
 }

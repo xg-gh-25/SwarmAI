@@ -71,6 +71,8 @@ export interface HiveInstance {
   idleStopEffective?: number;
   /** whether it has an idle stop to set: only machines the Host stops when idle (EC2) */
   idleStopSettable?: boolean;
+  /** the short name the person gave it (backend core/hive_alias); null when it has none */
+  alias?: string | null;
 }
 
 /** One browser key of a Hive. `legacy` is the old shared password (user admin), kept so
@@ -237,6 +239,14 @@ export const hiveService = {
     await api.put(`/hive/instances/${id}/idle-stop`, { minutes });
   },
 
+  /** Give a machine (an EC2 Hive or an SSH machine) the short name the person calls it, or
+   *  clear it with null or ''; the route refuses a text over 24 characters, a control
+   *  character or one another machine already has (its message says which). */
+  async setAlias(id: string, alias: string | null): Promise<string | null> {
+    const { data } = await api.put(`/hive/instances/${id}/alias`, { alias });
+    return typeof data?.alias === 'string' ? data.alias : null;
+  },
+
   async stopInstance(id: string): Promise<void> {
     await api.post(`/hive/instances/${id}/stop`);
   },
@@ -320,6 +330,8 @@ export const hiveService = {
 export interface SshMachine {
   id: string;
   name: string;
+  /** the short name the person gave it (backend core/hive_alias); null when it has none */
+  alias?: string | null;
   status: string;
   version: string | null;
   /** the machine's description from its install ("x86_64 · 4 vCPU · 15 GB") */

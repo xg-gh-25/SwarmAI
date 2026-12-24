@@ -27,6 +27,7 @@ import type { SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { brainLabel, interventionsOf, tokenTotal } from '../swarm-out/live';
 import { DONE_STAGES, stageOf, waitingSince as hiveWaitingSince, waitsOnPerson } from '../swarm-out/runReview';
 import { dispatchTrack, type ChipKind } from '../swarm-out/track';
+import { runWhere } from '../swarm-out/where';
 
 export type Where = 'local' | 'hive';
 export type RowStage = 'needs_answer' | 'awaiting' | 'stopped' | 'running' | 'done';
@@ -41,6 +42,7 @@ export interface PipelineRow {
   key: string;
   runId: string | null;
   where: Where;
+  /** where a Hive run ran, as the person calls the machine (swarm-out/where runWhere); null locally */
   hive: string | null;
   title: string;
   brain: string;
@@ -138,7 +140,8 @@ export function fromHive(r: SwarmOutRun, asks: SwarmOutAsk[] = []): PipelineRow 
   const start = ms(r.sent_at), end = ms(ended);
   const human = res?.work.human;
   return {
-    key: r.dispatch_id, runId, where: 'hive', hive: r.hive, title: r.title, brain: brainLabel(r),
+    // the machine as the person calls it (its alias, else its name: swarm-out/where)
+    key: r.dispatch_id, runId, where: 'hive', hive: runWhere(r, null).name, title: r.title, brain: brainLabel(r),
     agentMode: r.project_agent?.mode ?? res?.project_agent?.mode ?? null, profile: res?.pipeline?.profile ?? r.project_agent?.profile ?? '', stage, task, outcome,
     createdAt: r.sent_at, endedAt: s === 'running' ? null : ended, since: hiveWaitingSince(r, asks) ?? r.sent_at,
     durationMin: Number.isNaN(start) || Number.isNaN(end) || s === 'running' ? null : Math.round((end - start) / 60000),

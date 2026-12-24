@@ -1737,7 +1737,9 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 33 — hive_instances.claim_boot: the boot id of the process that claimed a row (2026-12-18)
 # 34 — messages.claim_owner + hive_instances.claim_owner: who holds a claim (core/owner_id) (2026-12-18)
 # 35 — hive_instances.request_id: the "Add" click that created a Hive, unique (2026-12-21)
-CURRENT_SCHEMA_VERSION = 36
+# 36 — todos.done_when, closed_by, source_ref: a ToDo's completion condition (2026-12-23)
+# 37 — hive_instances.alias: the short name the person gives a machine (2026-12-24)
+CURRENT_SCHEMA_VERSION = 37
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
 #: Bot's protected records (goal, acceptance, ...) through core.bots.store, the latest version per kind
@@ -3806,6 +3808,25 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v36: todos.done_when, closed_by, source_ref")
+
+        if current_version < 37 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 36:
+            # Version 37: hive_instances.alias, the short name the person gives one of their
+            # machines (core/hive_alias), shown wherever the machine is named; ``name`` stays
+            # the key. Additive only: one nullable column, no row touched; NULL is a machine
+            # without one.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(hive_instances)")).fetchall()}
+                if cols and "alias" not in cols:           # no table: nothing to add to
+                    await conn.execute("ALTER TABLE hive_instances ADD COLUMN alias TEXT")
+                await conn.execute("PRAGMA user_version = 37")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v37: hive_instances.alias")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

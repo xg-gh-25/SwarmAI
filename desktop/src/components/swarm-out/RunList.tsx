@@ -25,6 +25,7 @@ import { RunOverlay } from './RunOverlay';
 import { actionOf, ago, autonomyWord, brainChips, clock, DONE_STAGES, endedAt, funnelWord, sections, stageLabel, stageOf, taskTag, waitingSince } from './runReview';
 import { runTone, TONE_VAR, type Tone } from './tone';
 import { CHIP_COLOR as KIND_COLOR, DISPATCH_STATIONS, dispatchTrack } from './track';
+import { runWhere } from './where';
 
 const muted = 'text-[var(--color-text-muted)]';
 const RUNNING_SHOWN = 5;
@@ -126,7 +127,7 @@ function Row({ r, asks, now, onOpen, onReload, compact }: { r: SwarmOutRun; asks
   const funnel = funnelWord(r);
   const ended = endedAt(r);
   const facts = agentFacts(r);
-  const meta = [facts.brain, facts.none ? null : facts.agent, r.hive,
+  const meta = [facts.brain, facts.none ? null : facts.agent, runWhere(r, null).name,
     // a closed run's why is its stage's own name (stageLabel), not said twice
     r.why && stage !== 'closed' ? t(`swarmOut.review.why.${r.why}`, { defaultValue: r.why }) : null]
     .filter(Boolean).join(' · ');

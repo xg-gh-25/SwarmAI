@@ -298,6 +298,18 @@ class HiveIdleStopResponse(BaseModel):
     idle_stop_settable: bool
 
 
+class HiveAlias(BaseModel):
+    """The short name the person gives a machine (core/hive_alias): null or empty clears it."""
+    model_config = ConfigDict(extra="forbid")
+    alias: Optional[str] = Field(default=None, max_length=200)   # the rules: hive_alias.check
+
+
+class HiveAliasResponse(BaseModel):
+    id: str
+    name: str
+    alias: Optional[str] = None
+
+
 class HiveRetryRequest(BaseModel):
     # Optional target version: when provided, retry redeploys THIS version
     # instead of the instance's stale recorded one. None -> keep recorded.
@@ -348,6 +360,8 @@ class HiveInstanceResponse(BaseModel):
     idle_stop_minutes: Optional[int] = None
     idle_stop_effective: float = 0.0
     idle_stop_settable: bool = False
+    # the short name the person gave it (core/hive_alias), None when it has none
+    alias: Optional[str] = None
 
 
 class VerifyResult(BaseModel):
@@ -643,6 +657,11 @@ async def create_instance(body: HiveInstanceCreate):
         cursor = await c.execute("SELECT id FROM hive_instances WHERE name = ?", (body.name,))
         if await cursor.fetchone():
             raise HTTPException(status_code=409, detail=f"Hive '{body.name}' already exists")
+        from core import hive_alias
+        # never another machine's alias either: --hive would then mean two machines
+        taken = hive_alias.name_taken(body.name, await hive_alias.rows_of(c))
+        if taken:
+            raise HTTPException(status_code=409, detail=taken)
         n = await hive_accounts.counted(c)
         if n + 1 > hive_accounts.MAX_HIVES:
             raise HTTPException(status_code=409, detail=hive_accounts.over_limit_message(n))
@@ -698,6 +717,40 @@ async def set_idle_stop(instance_id: str, body: HiveIdleStop):
     return HiveIdleStopResponse(id=instance_id, idle_stop_minutes=got["idle_stop_minutes"],
                                 idle_stop_effective=got["idle_stop_effective"],
                                 idle_stop_settable=got["idle_stop_settable"])
+
+
+ELASTIC_NO_ALIAS = "Elastic Workers keeps its own name: only an EC2 Hive or an SSH machine takes an alias."
+
+
+@router.put("/instances/{instance_id}/alias", response_model=HiveAliasResponse)
+async def set_alias(instance_id: str, body: HiveAlias):
+    """Give one machine (an EC2 Hive or an SSH machine) the short name the person calls it
+    (core/hive_alias): ``{"alias": "Dev A"}`` sets it, ``{"alias": null}`` or ``""`` clears it.
+    Refused: 422 for a text the rules refuse (over 24 characters, a control character or a
+    line break), 409 when another machine has it as its alias or its name (regardless of case)
+    and for Elastic Workers, 404 for an unknown id. Only the label changes: ``name`` stays the
+    machine's key for dispatch, runs and its AWS resources."""
+    _require_desktop()
+    from core import hive_alias
+    # under the fleet lock: two writes cannot both pass the uniqueness check
+    async with hive_accounts.fleet_lock, _conn() as c:
+        cursor = await c.execute("SELECT * FROM hive_instances WHERE id = ?", (instance_id,))
+        found = await cursor.fetchone()
+        if not found:
+            raise HTTPException(status_code=404, detail="Instance not found")
+        row = dict(found)
+        if _is_elastic(row):
+            raise HTTPException(status_code=409, detail=ELASTIC_NO_ALIAS)
+        cursor = await c.execute("SELECT id, name, alias FROM hive_instances")
+        others = [dict(r) for r in await cursor.fetchall()]
+        try:
+            alias = hive_alias.check(body.alias, instance_id, others)
+        except hive_alias.AliasError as exc:
+            raise HTTPException(status_code=409 if exc.conflict else 422, detail=str(exc)) from None
+        await c.execute("UPDATE hive_instances SET alias = ? WHERE id = ?", (alias, instance_id))
+        await c.commit()
+    # the runs answer reads each machine's alias as it answers (core/swarm_out.list_runs)
+    return HiveAliasResponse(id=instance_id, name=row["name"], alias=alias)
 
 
 @router.post("/instances/{instance_id}/stop")
@@ -1434,8 +1487,8 @@ async def ssh_machines():
             cfg = json.loads(r.get("carrier_config") or "{}")
         except ValueError:
             cfg = {}
-        item = {k: r.get(k) for k in ("id", "name", "status", "version", "instance_type", "error_message",
-                                      "updated_at")}
+        item = {k: r.get(k) for k in ("id", "name", "alias", "status", "version", "instance_type",
+                                      "error_message", "updated_at")}
         item["config"] = {k: cfg.get(k) for k in _SSH_SHOWN}
         item.update(reachable=None, cert_valid_until=None, tunnel_error="", blocked=None, blocked_detail="",
                     free_gb=None, restarts=None, pids=None)

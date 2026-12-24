@@ -68,6 +68,7 @@ import { DIMENSIONS, DIMENSION_ROLE } from './shapes';
 import { DispatchHero, DoneWhen, EndLine, NowLine, SentAs, ZoneLabel } from './runCard';
 import { railState, visibleTabs, type CardTab } from './runCardRules';
 import { TONE_VAR } from './tone';
+import { runWhere } from './where';
 import { modKeyLabel } from '../../utils/platform';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -777,7 +778,9 @@ function Attempts({ attempts, runs, now }: { attempts: DispatchPlanAttempt[]; ru
         {shown.map(({ a, n }, k) => {
           const r = rows.get(a.dispatch_id);
           const stage = (r ? stageOf(r) : a.stage) as SwarmOutStage | null;
-          const what = [stage ? stageLabel(stage, r?.why) : null, a.hive].filter(Boolean).join(' · ');
+          // the machine as the person calls it (its alias): the attempt's own run says it
+          const what = [stage ? stageLabel(stage, r?.why) : null, r && r.hive === a.hive ? runWhere(r, null).name : a.hive]
+            .filter(Boolean).join(' · ');
           const when = a.ended ? t('swarmOut.review.attempts.span', { from: clock(a.sent_at, now), to: clock(a.ended, now) })
             : t('swarmOut.review.attempts.sent', { at: clock(a.sent_at, now) });
           return (
@@ -984,7 +987,9 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   const repoLine = repo ? `${repo.name ?? baseName(repo.url ?? '')}${repo.ref ? ` @ ${repo.ref}` : ''}${repo.sha ? ` ${repo.sha.slice(0, 7)}` : ''}` : null;
   const stageNow = stageOf(r);
   const doneAgo = res?.ended_at ? (now - Date.parse(res.ended_at) < 60_000 ? t('swarmOut.review.doneJustNow') : t('swarmOut.review.doneAgo', { ago: ago(res.ended_at, now) })) : null;
-  const meta = [facts.brain, facts.agent, r.hive, stageNow === 'running' ? repoLine : null, doneAgo,
+  // where it ran, by the machine's alias when it has one (its raw name on hover)
+  const where = runWhere(r, null);
+  const meta = [facts.brain, facts.agent, where.name, stageNow === 'running' ? repoLine : null, doneAgo,
     res ? t('swarmOut.review.turns', { count: res.turns }) : null,
     res?.cost_usd != null ? `$${res.cost_usd.toFixed(1)}` : null].filter(Boolean).join(' · ');
   const pillTone = r.state_reason === 'answer_sent' ? TONE_VAR.busy : STAGE_TONE[stageNow];
@@ -1010,7 +1015,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
                 {stageLabel(stageNow, r.why)}
               </span>
             </div>
-            <div className={`mt-1 text-[12.5px] truncate ${muted}`}>
+            <div className={`mt-1 text-[12.5px] truncate ${muted}`} title={where.raw} data-testid="swarm-out-review-meta">
               {meta}
               {word && <> · <button type="button" className="underline-offset-2 hover:underline" style={{ color: word.kind === 'full' || word.state === 'PASS' ? TONE_VAR.ok : TONE_VAR.attention }}
                 onClick={() => setTab('autonomy')} data-testid="swarm-out-review-autonomy-word">{word.text}</button></>}

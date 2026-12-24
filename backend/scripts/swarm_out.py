@@ -42,6 +42,8 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out update-hive --hive <name> [--version <v>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out start-hive --hive <name>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<text>" | --clear
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out job-message --job <name> --text-file <f|->
 
 ``job-message`` is a scheduled script job's command, not an agent's: it hands the job's
@@ -97,6 +99,13 @@ Hive denies at once, without a wait, whatever would be the person's to approve (
 command reaching outside the Hive, an off-machine call, a reserved action), so the agent
 answers every wait it sees. A wait of the person's class comes only from an older Hive
 (``who: person``); the person answers it in the Swarm Out panel or Needs You.
+
+A machine may carry an ``alias``, the short name the person gave it (core/hive_alias):
+``hives`` and ``runs`` print it next to the name (``"alias"`` on each machine,
+``"hive_alias"`` on each run), and ``--hive`` on dispatch, start-hive, restart-hive,
+update-hive, idle-stop and alias takes it in place of the name (regardless of case; an exact
+name wins). When telling the person about a machine, call it by its alias. ``alias`` sets or
+(``--clear``) clears it: a label only, the name stays the machine's key.
 
 Prints the daemon's JSON reply; exits 1 when the daemon refuses. A dispatch that may
 have reached the Hive without an answer prints ``"maybe_sent": true``.
@@ -819,7 +828,7 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("spec", "dispatch"):
         d = sub.add_parser(name)
         if name == "dispatch":
-            d.add_argument("--hive", help="a Hive by name; left out, the daemon picks one")
+            d.add_argument("--hive", help="a Hive by name or alias; left out, the daemon picks one")
             d.add_argument("--title", required=True)
             d.add_argument("--brief", default="", help="one or two sentences of what the task is")
         _task_args(d, brain_required=True)
@@ -904,7 +913,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "
                    "(turn it on, update or repair it); refused when the person turned it off")
     u = sub.add_parser("update-hive", help="update a Hive to a release (default: this Host's own version; an SSH machine: this Host's build only)")
-    u.add_argument("--hive", required=True, help="the Hive's name")
+    u.add_argument("--hive", required=True, help="the Hive's name or alias")
     u.add_argument("--version", help="a release version, e.g. 2.3.0 (default: the version this Host runs, "
                                      "which is what makes the Hive take this Host's runs)")
     w = sub.add_parser("watch", help="wait until one of the runs changes (at most 9 minutes)")
@@ -930,16 +939,22 @@ def _parser() -> argparse.ArgumentParser:
     es.add_argument("request_id", type=_request_id)
     es.add_argument("--why", required=True, help="one sentence the person reads: why they decide it")
     s = sub.add_parser("start-hive", help="start a stopped Hive (when none runs)")
-    s.add_argument("--hive", required=True, help="the Hive's name")
+    s.add_argument("--hive", required=True, help="the Hive's name or alias")
     rs = sub.add_parser("restart-hive", help="stop and start a running Hive that holds none of "
                                              "this Host's open runs and has no session streaming")
-    rs.add_argument("--hive", required=True, help="the Hive's name")
+    rs.add_argument("--hive", required=True, help="the Hive's name or alias")
     ist = sub.add_parser("idle-stop", help="set one EC2 Hive's own idle stop: always on, "
                                            "N idle minutes, or the default")
-    ist.add_argument("--hive", required=True, help="the Hive's name")
+    ist.add_argument("--hive", required=True, help="the Hive's name or alias")
     ist.add_argument("--minutes", required=True, type=_idle_minutes,
                      help="'always' (never stopped when idle), 'default' (the Swarm Out "
                           "settings default), or 30-480")
+    al = sub.add_parser("alias", help="give a machine the short name the person calls it (shown in "
+                                      "place of its name), or clear it")
+    al.add_argument("--hive", required=True, help="the machine's name or its current alias")
+    which = al.add_mutually_exclusive_group(required=True)
+    which.add_argument("--alias", help="1-24 characters, any language; unique among the machines")
+    which.add_argument("--clear", action="store_true", help="remove the alias: the name is shown again")
     rd = sub.add_parser("read", help="one run's whole result with the Hive's reply, framed as data")
     rd.add_argument("dispatch_id", type=_dispatch_id)
     dg = sub.add_parser("diagnose", help="why the run's Hive session stopped: OOM kills, service stops, "
@@ -1086,15 +1101,37 @@ RESTART_EVERY_S = 15
 
 
 def _hive_id(name: str) -> "str | None":
+    """The id of the machine *name* names: its name, or its alias (core/hive_alias.resolve)."""
+    from core import hive_alias
     hives = (_fetch("/hives") or {}).get("hives")
     if not isinstance(hives, list):
         print(json.dumps({"ok": False, "detail": "the SwarmAI daemon is not reachable"}))
         return None
-    ids = [h.get("id") for h in hives if isinstance(h, dict) and h.get("name") == name]
-    if len(ids) != 1 or not isinstance(ids[0], str):
+    row = hive_alias.resolve(name, hives)
+    if row is None or not isinstance(row.get("id"), str):
         print(json.dumps({"ok": False, "detail": f"no Hive named {name!r}"}))
         return None
-    return ids[0]
+    return row["id"]
+
+
+def _hive_name(value: "str | None") -> "str | None":
+    """The name of the machine *value* names (its name or its alias), so ``--hive`` takes an
+    alias everywhere; *value* itself when no machine has it (each command then refuses it as
+    before) or the Host cannot be read."""
+    if not value:
+        return value
+    from core import hive_alias
+    hives = (_fetch("/hives") or {}).get("hives")
+    row = hive_alias.resolve(value, hives) if isinstance(hives, list) else None
+    return str(row["name"]) if row is not None and row.get("name") else value
+
+
+def _alias(args) -> int:
+    """Set or clear one machine's alias (routers/hive set_alias): a label only."""
+    hid = _hive_id(args.hive)
+    if hid is None:
+        return 1
+    return _call("PUT", f"/instances/{hid}/alias", {"alias": None if args.clear else args.alias}, api="hive")
 
 
 def _status_of(name: str) -> "str | None":
@@ -1333,6 +1370,11 @@ def main(argv: list[str] | None = None) -> int:
                                         "session_bound_project": args.bound_project})
     if args.cmd in _RUN_COMMANDS:
         return _run_command(args)
+    if args.cmd == "alias":
+        return _alias(args)
+    if getattr(args, "hive", None):
+        # an alias names the machine as well as its name: every command below works by name
+        args.hive = _hive_name(args.hive)
     if args.cmd == "update-hive":
         return _update_hive(args)
     if args.cmd == "start-hive":

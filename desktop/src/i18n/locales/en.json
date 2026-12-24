@@ -874,6 +874,12 @@
       "list": ", ",
       "clause": ", "
     },
+    "alias": {
+      "edit": "Rename {{name}}",
+      "label": "Short name for {{name}}",
+      "placeholder": "A short name, e.g. Dev A",
+      "hint": "Enter saves, Esc cancels; leave it empty to show {{name}} again"
+    },
     "loading": "Loading…",
     "runsUnreadable": "Can't read the dispatch log, retrying shortly",
     "view": {
