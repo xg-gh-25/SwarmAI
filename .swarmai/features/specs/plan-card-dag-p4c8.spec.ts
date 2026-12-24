@@ -55,7 +55,8 @@ test('a dispatch-many of two packages is one plan card in the chat, its nodes op
   const { input } = await freshTab(page);
   await input.fill('plan card walk [fm:plan-card]');
   await input.press('Enter');
-  await expect(view(page)('turn-answer').last()).toContainText('Both packages went out as one plan', { timeout: 60_000 });
+  // the reply comes after the scripted Bash call, so it is the turn's RESULT zone (TurnZones)
+  await expect(view(page)('turn-result').last()).toContainText('Both packages went out as one plan', { timeout: 60_000 });
   const sessions = await (await request.get(`${process.env.VITE_API_URL}/api/chat/sessions?limit=20`)).json();
   sid = (sessions as { id: string; title?: string }[]).find((s) => (s.title ?? '').includes('plan card walk'))?.id
     ?? (sessions as { id: string }[])[0].id;

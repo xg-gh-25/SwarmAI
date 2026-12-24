@@ -77,6 +77,19 @@ def _result(output):
 SYSTEM = {"role": "system", "content": "reminder"}
 
 
+
+def test_a_tool_step_with_text_says_it_before_the_call_in_the_same_turn():
+    """A real model writes a sentence before its first tool call (the app refuses a person
+    turn's first call with none, core/restatement_gate): a script step carries both."""
+    ev = [e for e, _ in fake.reply_events("m", {"text": "I will print it.", "chunk": 50,
+                                                 "tool_use": {"name": "Bash", "input": {"command": "echo x"}}}, "")]
+    starts = [e["content_block"]["type"] for e in ev if e["type"] == "content_block_start"]
+    assert starts == ["text", "tool_use"]
+    said = "".join(e["delta"]["text"] for e in ev if e["type"] == "content_block_delta" and e["delta"]["type"] == "text_delta")
+    assert said == "I will print it."
+    assert [e["index"] for e in ev if e["type"] == "content_block_start"] == [0, 1]
+    assert next(e for e in ev if e["type"] == "message_delta")["delta"]["stop_reason"] == "tool_use"
+
 @pytest.mark.parametrize("doc,expected", [
     # no marker: default
     ({"tools": TOOLS, "messages": [_user("hi")]}, (None, 0, "")),

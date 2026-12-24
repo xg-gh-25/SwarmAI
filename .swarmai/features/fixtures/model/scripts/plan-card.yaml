@@ -4,7 +4,9 @@
 # dispatch log rows where the daemon keeps them (this sandbox's data folder) and prints
 # what the CLI prints. The backend then draws the plan card from those records.
 steps:
-  - tool_use:
+  # the text before the call: the app refuses a person turn's first tool call with none (core/restatement_gate)
+  - text: "I will send the two tasks out as one plan."
+    tool_use:
       name: Bash
       input:
         description: Dispatch two tasks as one plan

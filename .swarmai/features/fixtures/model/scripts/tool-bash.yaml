@@ -1,3 +1,5 @@
 steps:
-  - tool_use: {name: Bash, input: {command: "echo feature-map-marker", description: "Print a marker"}}
+  # the text before the call: the app refuses a person turn's first tool call with none (core/restatement_gate)
+  - text: "I will print the marker."
+    tool_use: {name: Bash, input: {command: "echo feature-map-marker", description: "Print a marker"}}
   - text: "The command printed: {last_tool_result}"

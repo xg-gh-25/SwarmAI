@@ -22,7 +22,9 @@ and for every other request, the default reply ends the turn, so a script can ne
 Script steps (each may set ``chunk``, characters per delta, and ``delay_ms`` between deltas):
 ``text`` (``{last_tool_result}`` is replaced by the latest tool output; ``repeat`` repeats
 it), ``thinking`` (a thinking block before the step's ``text``), ``tool_use``
-(``{name, input}``), ``error`` (``{status, type, message}``: an HTTP error before the stream).
+(``{name, input}``; the step's ``text``, when it has one, comes before the call in the same
+turn, as a real model's restatement does), ``error`` (``{status, type, message}``: an HTTP
+error before the stream).
 
 Usage: python server.py --port N --scripts DIR [--log FILE]
 """
@@ -100,6 +102,16 @@ def reply_events(model: str, step: dict, tool_output: str) -> Iterator[tuple[dic
     if "tool_use" in step:
         tool = step["tool_use"] or {}
         stop = "tool_use"
+        if step.get("text"):
+            # the text a real model writes before its call (the restatement the app asks for
+            # before a person turn's first tool call: core/restatement_gate)
+            yield ({"type": "content_block_start", "index": index,
+                    "content_block": {"type": "text", "text": ""}}, 0)
+            for piece in _pieces(str(step["text"]).replace("{last_tool_result}", tool_output), chunk):
+                yield ({"type": "content_block_delta", "index": index,
+                        "delta": {"type": "text_delta", "text": piece}}, delay)
+            yield ({"type": "content_block_stop", "index": index}, 0)
+            index += 1
         yield ({"type": "content_block_start", "index": index, "content_block": {
             "type": "tool_use", "id": _new_id("toolu"), "name": str(tool.get("name")), "input": {}}}, 0)
         for piece in _pieces(json.dumps(tool.get("input") or {}), max(chunk, 10)):
