@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ContentBlock } from '../../types';
 import {
-  deriveTurnView, stepLabel, extractNextSteps, isSelfContainedNextStep,
+  deriveTurnView, stepLabel, extractNextSteps, extractLeft, copyTextOf, cutLine, isSelfContainedNextStep,
   isLandmarkText, isGateBlock, toolCall,
 } from './turnView';
 import type { ToolUseContent } from '../../types';
@@ -334,6 +334,102 @@ describe('extractNextSteps — trailing ```next-steps block (AC6)', () => {
   });
 });
 
+describe('extractLeft: the ```left block that ends an answer', () => {
+  const LEFT = '```left\n- Push the branch: waits for you\n2. The nightly run: waits for CI\n```';
+  const NEXT = '```next-steps\nPush the parser branch\n```';
+  const both = (text: string, streaming = false) => {
+    const n = extractNextSteps(text, streaming);
+    return { steps: n.steps, ...extractLeft(n.text, streaming) };
+  };
+  const LINES = ['Push the branch: waits for you', 'The nightly run: waits for CI'];
+
+  it('alone at the end, and directly before the next steps', () => {
+    expect(both(`Done.\n\n${LEFT}\n`)).toEqual({ text: 'Done.', left: LINES, steps: [] });
+    expect(both(`Done.\n\n${LEFT}\n\n${NEXT}\n`)).toEqual({ text: 'Done.', left: LINES, steps: ['Push the parser branch'] });
+  });
+
+  it('no block, an empty block: nothing left', () => {
+    expect(both(`Done.\n${NEXT}`)).toEqual({ text: 'Done.', left: [], steps: ['Push the parser branch'] });
+    expect(both('Done.\n```left\n\n```')).toEqual({ text: 'Done.', left: [], steps: [] });
+  });
+
+  it('never closed at the end of a finished reply: still taken', () => {
+    expect(both('Done.\n```left\nPush it')).toMatchObject({ text: 'Done.', left: ['Push it'] });
+  });
+
+  it.each([
+    ['text after it', `a\n${LEFT}\nand more`],
+    ['quoted in a longer code block', `Write this:\n\`\`\`\`markdown\n${LEFT}\n\`\`\`\``],
+    ['quoted in a markdown block of the same fence', `Write this:\n\`\`\`markdown\n${LEFT}`],
+    ['quoted in a tilde block', `Write this:\n~~~\n${LEFT}\n~~~`],
+    ['in a quote', `Write this:\n> \`\`\`left\n> x\n> \`\`\``],
+    ['named in a sentence', 'End with a ```left block'],
+  ])('ordinary markdown: %s', (_n, text) => {
+    expect(extractLeft(text, false)).toEqual({ text, left: [] });
+    expect(extractLeft(text, true).text).toBe(text);
+  });
+
+  it('ordinary markdown: a block of another name that starts with it', () => {
+    const text = 'a\n```leftover\nx\n```';
+    expect(extractLeft(text, false)).toEqual({ text, left: [] });
+    expect(extractLeft(`${text}\n`, true).text).toBe(`${text}\n`);
+  });
+
+  it('a next-steps block quoted in another code block is ordinary markdown too', () => {
+    const text = `Write this:\n\`\`\`markdown\n${NEXT}`;
+    expect(extractNextSteps(text, false)).toEqual({ text, steps: [] });
+  });
+
+  it('a code block that closed before it does not hide it; a line that names the fence does not either', () => {
+    expect(both(`\`\`\`py\nx = 1\n\`\`\`\n${LEFT}`).left).toEqual(LINES);
+    expect(both('a\n```left\nDocument the ```left block: waits for you\n```').left).toEqual(['Document the ```left block: waits for you']);
+  });
+
+  it.each([
+    ['a bullet', '- ```bash\n  npm i\n  ```'], ['a numbered item', '1. ```bash\n   npm i\n   ```'],
+    ['under an item', '1. Install\n   ```bash\n   npm i\n   ```'], ['a nested bullet', '- a\n  - ```bash\n    npm i\n    ```'],
+    ['an item whose block never closed', '- ```bash\n  npm i\n\nThen this.'],
+    ['a bullet, its block not indented', '- ```bash\nnpm i\n```'], ['closed one deeper than opened', '1. a\n   ```bash\n   x\n    ```'],
+    ['closed one shallower than opened', '10. a\n    ```bash\n    x\n   ```'], ['never closed', '```bash\nnpm i\n\nThen this.'],
+    ['nested with one fence length', '```markdown\n# X\n```bash\nnpm i\n```\n```\n\nThen this.'],
+    ['a longer one in a bullet', '- ````markdown\n  ```bash\n  x\n  ```\n  ````'],
+  ])('a code block before it, balanced or not, does not hide the ending: %s', (_n, code) => {
+    expect(extractNextSteps(`${code}\n\n${NEXT}`, false)).toEqual({ text: code, steps: ['Push the parser branch'] });
+    expect(both(`${code}\n\n${LEFT}\n\n${NEXT}`)).toEqual({ text: code, left: LINES, steps: ['Push the parser branch'] });
+    expect(both(`${code}\n\n${LEFT.slice(0, 20)}`, true).text).toBe(code);
+  });
+
+  it('a list of what is left never closed before the next steps: both are still taken', () => {
+    expect(both(`Done.\n\`\`\`left\nPush it\n\n${NEXT}`)).toEqual({ text: 'Done.', left: ['Push it'], steps: ['Push the parser branch'] });
+  });
+
+  it('while streaming, no prefix of the ending ever shows a piece of either block', () => {
+    const answer = 'The parser is ported.';
+    const whole = `${answer}\n\n${LEFT}\n\n${NEXT}\n`;
+    for (let n = answer.length; n <= whole.length; n += 1) {
+      const r = both(whole.slice(0, n), true);
+      expect([whole.slice(0, n), r.text.trimEnd(), r.left, r.steps]).toEqual([whole.slice(0, n), answer, [], []]);
+    }
+  });
+
+  it.each(['````', '~~~', '```markdown', '```md'])('while streaming, a block quoted in %s shows as it arrives', (opener) => {
+    const quote = `Write this:\n${opener}\n${LEFT}`;
+    for (let n = quote.indexOf(LEFT); n <= quote.length; n += 1) expect(both(quote.slice(0, n), true).text).toBe(quote.slice(0, n));
+  });
+
+  it('every line whole, with nothing invisible in it; what is shown is cut', () => {
+    const long = 'x'.repeat(300);
+    const r = both(`a\n\`\`\`left\r\nPush\u202E it\u200B\u0007\r\n${long}\nc\nd\ne\nf\ng\n\`\`\``);
+    expect(r.left).toEqual(['Push it', long, 'c', 'd', 'e', 'f', 'g']);
+    expect(cutLine(long)).toBe(`${'x'.repeat(119)}…`);
+    expect(cutLine('Push it')).toBe('Push it');
+  });
+
+  it('a short or pointing line is kept: it is no action to send', () => {
+    expect(both('a\n```left\nItem 4\n修复这个问题\n```').left).toEqual(['Item 4', '修复这个问题']);
+  });
+});
+
 describe('isLandmarkText', () => {
   it.each([
     ['## ✦ ① EVALUATE\n→ GO', true],
@@ -350,6 +446,58 @@ describe('deriveTurnView — next steps + copy text', () => {
     expect(o.kind === 'outcome' && o.text).toBe('All good.');
     expect(view.nextSteps).toEqual(['ship it']);
     expect(view.copyText).toBe('All good.');
+  });
+
+  it('lifts what is left off the final outcome, with or without next steps, the same live and stored', () => {
+    const end = '\n\n```left\nPush it: waits for you\n```';
+    for (const t of [`All good.${end}`, `All good.${end}\n\n\`\`\`next-steps\nship it\n\`\`\``]) {
+      const live = deriveTurnView([tu('a', 'Running: ls'), tr('a'), tx(t)], false);
+      const stored = deriveTurnView([tu('a', 'Running: ls'), tx(t), { type: 'turn_outcome', ended: 'completed' } as ContentBlock], false);
+      for (const view of [live, stored]) {
+        expect([view.copyText, view.left]).toEqual(['All good.', ['Push it: waits for you']]);
+      }
+    }
+    expect(deriveTurnView([tx(`All good.${end}`)], true)).toMatchObject({ copyText: 'All good.', left: [] });
+    expect(deriveTurnView([tx(`a${end}`), tx('final')], false).left).toEqual([]);
+  });
+
+  describe('several turns in one bubble (a background agent finished, and the AI answered it)', () => {
+    const END = { type: 'turn_outcome', ended: 'completed' } as ContentBlock;
+    const first = tx('Ported.\n\n```left\nPush it: waits for you\n```\n\n```next-steps\nPush the parser\n```');
+    const texts = (c: ContentBlock[], streaming = false) => deriveTurnView(c, streaming).units
+      .flatMap((u) => ('textOrdinal' in u ? [[u.kind, u.text, 'left' in u ? u.left : undefined]] : []));
+
+    it('the earlier answer keeps its list and never shows a raw block; only the last answer counts', () => {
+      const view = deriveTurnView([first, END, tx('The agent is back.'), END], false);
+      expect(texts([first, END, tx('The agent is back.'), END])).toEqual([
+        ['outcome', 'Ported.', ['Push it: waits for you']], ['outcome', 'The agent is back.', undefined]]);
+      expect([view.left, view.nextSteps]).toEqual([[], []]);
+      expect(copyTextOf(view.units, (l) => `LEFT ${l.join()}`)).toBe('Ported.\n\nLEFT Push it: waits for you\n\nThe agent is back.');
+    });
+
+    it('the same once the later turn calls a tool, which makes the earlier answer a note', () => {
+      expect(texts([first, END, tu('a', 'Running: ls'), tr('a'), tx('ok'), END])[0]).toEqual(['note', 'Ported.', ['Push it: waits for you']]);
+    });
+
+    it('the next steps of an answer a later turn went on from are not offered', () => {
+      expect(deriveTurnView([first, END], false).nextSteps).toEqual(['Push the parser']);
+      expect(deriveTurnView([first, END, tu('a', 'Running: ls'), tr('a'), END], false).nextSteps).toEqual([]);
+    });
+
+    it('the list stays while the later turn starts, and its own ending is held back', () => {
+      expect(texts([first, END], true)).toEqual([['outcome', 'Ported.', ['Push it: waits for you']]]);
+      expect(texts([first, END, tx('Back.\n```left\nMer')], true)[1]).toEqual(['outcome', 'Back.', undefined]);
+    });
+  });
+
+  it('what is left in one text block and the next steps in the one after it: both lifted', () => {
+    const view = deriveTurnView([tx('Done.\n\n```left\nPush it\n```'), tx('```next-steps\nPush the parser\n```')], false);
+    expect(view).toMatchObject({ copyText: 'Done.', left: ['Push it'], nextSteps: ['Push the parser'] });
+  });
+
+  it('an answer that is only the list, or only next steps', () => {
+    expect(deriveTurnView([tx('```left\nPush it\n```')], false)).toMatchObject({ units: [{ kind: 'outcome', text: '' }], left: ['Push it'] });
+    expect(deriveTurnView([tx('```next-steps\nPush it\n```')], false)).toMatchObject({ units: [], nextSteps: ['Push it'] });
   });
 
   it('copy text is the outcome only — process notes are not copied', () => {

@@ -4,8 +4,8 @@
  * out. No React and no Tauri: ./useStateNotifications wires it to the page.
  *
  * Told: a change into `waits_for_you` or `waits_network`; into `stopped_early` unless the
- * person stopped it; into `finished` when the work since the person's last message took
- * LONG_WORK_MS or more. Never `background` or `running`.
+ * person stopped it; into `finished` or `left` when the work since the person's last message
+ * took LONG_WORK_MS or more. Never `background` or `running`.
  *
  * Not a change:
  * - the first state seen of a tab, and the first after the backend was away (`liveSince`);
@@ -71,7 +71,7 @@ function worthTelling(state: TaskState, asked: number | undefined, now: number):
   switch (state.kind) {
     case 'waits_for_you': case 'waits_network': return true;
     case 'stopped_early': return state.why !== 'you';
-    case 'finished': return asked !== undefined && now - asked >= LONG_WORK_MS;
+    case 'finished': case 'left': return asked !== undefined && now - asked >= LONG_WORK_MS;
     default: return false;
   }
 }
@@ -177,7 +177,9 @@ function plain(text: string, max: number): string {
 export function noticeText(t: TFunction, notices: readonly Notice[]): { title: string; body: string } {
   if (notices.length === 1) {
     const [{ title, state }] = notices;
-    return { title: plain(title, TITLE_MAX) || 'SwarmAI', body: plain(taskStateText(t, state), BODY_MAX) };
+    // what is left is the answer's own words: only how many
+    const words = state.kind === 'left' ? taskStateLead(t, state) : taskStateText(t, state);
+    return { title: plain(title, TITLE_MAX) || 'SwarmAI', body: plain(words, BODY_MAX) };
   }
   const waitsFirst = [...notices].sort((a, b) =>
     Number(b.state.kind === 'waits_for_you') - Number(a.state.kind === 'waits_for_you'));

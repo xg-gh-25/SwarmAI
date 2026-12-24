@@ -2,8 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { freshTab, newTabButton, openRestored, tabList, view } from './chat-helpers';
 
 // Is the asked work finished? One line above the input says so, and the tab carries the
-// same sentence: finished, still running after the turn, stopped. Each stays through a
-// reload.
+// same sentence: finished, something left, still running after the turn, stopped. Each
+// stays through a reload.
 const line = (page: Page) => page.getByTestId('task-state-line');
 const words = (page: Page) => line(page).getByRole('status');
 const top = async (page: Page) => (await page.getByTestId('chat-input').boundingBox())!.y;
@@ -27,6 +27,21 @@ test('the line above the input and the tab say whether the work is finished', { 
   await expect(line(page)).toBeInViewport({ ratio: 1 });
   await expect(mark('state done')).toHaveCount(0);
   expect(await top(page)).toBe(empty);                    // the line never moves the input
+
+  // the answer lists what is left: a list in the answer, never its raw block, and not finished
+  await input.fill('state leaves some [fm:left]');
+  await input.press('Enter');
+  const left = 'Turn ended, 2 things left: Push the parser branch: waits for you';
+  await expect(words(page)).toHaveText(left, { timeout: 60_000 });
+  await expect(mark('state done')).toHaveAttribute('aria-label', left);
+  await expect(shown('left-list').getByRole('listitem')).toHaveText(['Push the parser branch: waits for you',
+    'The nightly run on the new parser: waits for CI']);
+  await expect(page.getByTestId('chat-panel')).not.toContainText('```');
+  expect(await top(page)).toBe(empty);
+  await openRestored(page);                               // the stored answer says the same as live
+  await expect(words(page)).toHaveText(left, { timeout: 30_000 });
+  await expect(mark('state done')).toHaveAttribute('aria-label', left);
+  await expect(shown('left-list').getByRole('listitem')).toHaveCount(2);
 
   // stopped by the person: said on both, with one Continue; what was being typed survives it
   await input.fill('stream slowly [fm:slow]');

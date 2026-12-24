@@ -4,9 +4,11 @@
  * (components/TaskStateLine) and the tab header (components/SessionTab) both show its
  * answer, so they cannot disagree. Read for every open tab by useTaskStates.
  *
- * Facts only, never the model's words: the session's activity, its open prompt, its
+ * Facts only: the session's activity, its open prompt, its
  * background work, the Hive runs it answers for, and how its last turn was recorded to end
- * (`turn_outcome`, `turn_stop`: backend core/turn_outcome, core/turn_stop).
+ * (`turn_outcome`, `turn_stop`: backend core/turn_outcome, core/turn_stop). The model's
+ * words count for one thing: a completed answer that says something is left (its ```left
+ * block) is not finished. They can only take `finished` away, never claim it.
  *
  * First match wins:
  *  1. running        a turn is in progress, or a message is queued behind nothing. A queue
@@ -17,8 +19,9 @@
  *                    can (backend core/model_wait, stores/modelWaitStore).
  *  4. background     the turn ended, but agents, commands or Hive runs of the session go on.
  *  5. stopped_early  the last turn did not finish, or the person stopped it.
- *  6. finished       the last turn completed and nothing above holds.
- *  none              no turn yet, or a fact is not known. `finished` needs every source to
+ *  6. left           the last turn completed, and its answer lists what is not done.
+ *  7. finished       the last turn completed and nothing above holds.
+ *  none              no turn yet, or a fact is not known. `left` and `finished` need every source to
  *                    have answered about now; a source that fails or lags gives none.
  *
  * @exports TaskState, TaskFacts, LastTurn, StopWhy, TaskItem, SourceState, deriveTaskState,
@@ -47,6 +50,9 @@ export interface LastTurn {
   /** the transcript shows the error card for it, which offers what can be done (Continue,
    *  sign in, retry): nothing else offers the same */
   card: boolean;
+  /** a completed turn's answer: what the person asked for that is not done, one line each
+   *  (absent: it lists nothing) */
+  left?: string[];
 }
 
 /** `known`: the source answered about the present. `loading`: it has not answered yet, or
@@ -73,6 +79,8 @@ export type TaskState =
   | { kind: 'waits_network'; why: 'credentials' | 'network' }
   | { kind: 'background'; items: TaskItem[] }
   | { kind: 'stopped_early'; why: StopWhy; code?: string; offerContinue: boolean }
+  /** ``items``: every line, never empty */
+  | { kind: 'left'; items: string[] }
   | { kind: 'finished' };
 
 export function deriveTaskState(f: TaskFacts): TaskState {
@@ -93,7 +101,8 @@ export function deriveTaskState(f: TaskFacts): TaskState {
     const { end, code, card } = f.lastTurn;
     return { kind: 'stopped_early', why: end, ...(code ? { code } : {}), offerContinue: !card };
   }
-  return sources.every((s) => s === 'known') ? { kind: 'finished' } : { kind: 'none' };
+  if (!sources.every((s) => s === 'known')) return { kind: 'none' };
+  return f.lastTurn.left?.length ? { kind: 'left', items: f.lastTurn.left } : { kind: 'finished' };
 }
 
 const WHY = new Map<string, LastTurn['end']>([
@@ -136,7 +145,20 @@ export function readLastTurn(messages: readonly Message[]): LastTurn | null {
   // before its turn started)
   if (last.isError) return { end: 'error', code: last.errorCode, at: end?.at, card: true };
   if (end?.end === 'error' || end?.end === 'restarted') return { ...end, card: !!deriveTurnView(last.content, false).failure };
+  if (end?.end === 'completed') {
+    const left = leftOf(replies);
+    if (left.length) return { ...end, left };
+  }
   return end;
+}
+
+/** What the answer on screen lists as not done: the one projection of the last reply that
+ *  wrote anything (a turn's record can come in a message of its own). */
+function leftOf(replies: readonly Message[]): string[] {
+  for (let i = replies.length - 1; i >= 0; i -= 1) {
+    if (replies[i].content.some((b) => TURN_WORK.has(b.type))) return deriveTurnView(replies[i].content, false).left;
+  }
+  return [];
 }
 
 const isStopMarker = (b: ContentBlock) => b.type === 'text' && STOP_MARKER_RE.test(b.text || '');

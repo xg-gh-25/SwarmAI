@@ -228,6 +228,8 @@
       "background_one": "Turn ended, {{count}} still running",
       "background_other": "Turn ended, {{count}} still running",
       "stopped": "Stopped before finishing: {{why}}",
+      "left_one": "Turn ended, {{count}} thing left",
+      "left_other": "Turn ended, {{count}} things left",
       "continue": "Continue",
       "stopAgents": "Stop agents",
       "colon": ": ",
@@ -405,6 +407,11 @@
         "notWritten": "not written by this run",
         "report": "Full report"
       }
+    },
+    "left": {
+      "title": "Not done yet",
+      "more_one": "{{count}} more",
+      "more_other": "{{count}} more"
     },
     "nextSteps": {
       "label": "Next steps",

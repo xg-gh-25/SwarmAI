@@ -51,6 +51,8 @@ describe('the header and the line say one thing', () => {
     ['a turn waiting for a sign-in', { kind: 'waits_network', why: 'credentials' }, 'Paused: continues by itself once the model sign-in works'],
     ['a model not reached, no longer waited for', { kind: 'stopped_early', why: 'error', code: 'MODEL_REGION_BLOCKED', offerContinue: false },
       "Stopped before finishing: the model can't be reached from this network"],
+    ['one thing left', { kind: 'left', items: ['Push the branch: waits for you'] }, 'Turn ended, 1 thing left: Push the branch: waits for you'],
+    ['more left', { kind: 'left', items: ['Push the branch', 'The nightly run'] }, 'Turn ended, 2 things left: Push the branch'],
     ['a restart', { kind: 'stopped_early', why: 'restarted', offerContinue: true }, 'Stopped before finishing: SwarmAI restarted'],
     ['a Stop', { kind: 'stopped_early', why: 'you', offerContinue: true }, 'Stopped before finishing: you stopped it'],
     ['a known error', { kind: 'stopped_early', why: 'error', code: 'AGENT_TIMEOUT', offerContinue: true },
@@ -67,6 +69,19 @@ describe('the header and the line say one thing', () => {
     both(task({ kind: 'finished' }));
     expect(words()).toBe('Finished');
     expect(mark()).toBeNull();
+  });
+
+  it('something left: muted, no check mark, nothing to click, the whole line on hover', () => {
+    both(task({ kind: 'left', items: ['Push the branch', 'The nightly run'] }));
+    expect(line().firstElementChild?.className).toContain('--color-text-muted');
+    expect(line().textContent).not.toContain('check');
+    expect(within(line()).queryAllByRole('button')).toEqual([]);
+    expect(within(line()).getByTitle('Push the branch')).toBeTruthy();
+    cleanup();
+    const long = `Push ${'x'.repeat(300)}`;      // said short, whole on hover
+    both(task({ kind: 'left', items: [long] }));
+    expect(within(line()).getByTitle(long).textContent).toHaveLength(120);
+    expect(mark()!.getAttribute('aria-label')!.length).toBeLessThan(160);
   });
 
   it('running and none: the line keeps its height and says nothing', () => {
@@ -91,6 +106,9 @@ describe('the header and the line say one thing', () => {
     await i18n.changeLanguage('zh');
     both(task({ kind: 'background', items: [AGENT, CMD] }));
     expect(words()).toBe('本轮已结束，还有 2 项在运行：Review the parser、Build the app');
+    cleanup();
+    both(task({ kind: 'left', items: ['推送分支：等你'] }));
+    expect(words()).toBe('本轮已结束，还有 1 项没做完：推送分支：等你');
   });
 
   it('amber only for a wait; the fixed running colour for work that goes on, never the accent', () => {

@@ -42,6 +42,7 @@ import { ContentBlockRenderer } from './ContentBlockRenderer';
 import { ChatErrorMessage } from '../../../components/chat';
 import { AssumptionsDisclosure, isVerificationAttentionItem, OutputCard, ProductList, remoteProducts, RunLine } from './TurnCards';
 import { DispatchCard } from './DispatchCard';
+import { LeftList, leftText } from './LeftList';
 import { NextSteps } from './NextSteps';
 import { ErrorBoundary } from '../../../components/common/ErrorBoundary';
 // loaded only when a turn has a Swarm Run: it brings the Swarm Out panel (RunList, its
@@ -54,7 +55,7 @@ const PlanCard = lazy(() => import('./PlanCard').then((m) => ({ default: m.PlanC
 const RefRunCard = lazy(() => import('./RefRunCard').then((m) => ({ default: m.RefRunCard })));
 import { TurnZoneList, ZONE_GAP } from './TurnZones';
 import type { ZoneContext } from './TurnZones';
-import { deriveTurnView, extractNextSteps, hasTurnChanges } from '../turnView';
+import { copyTextOf, deriveTurnView, hasTurnChanges } from '../turnView';
 import type { TurnView } from '../turnView';
 import { hasOpenQuestion, phaseSegments, stripView, turnZones } from '../turnZones';
 import type { PhaseMember, Zone } from '../turnZones';
@@ -316,7 +317,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 
   // The ONE display projection of this turn (pages/chat/turnView.ts): ordered
   // units (process segments / landmarks / outcome / interrupts), the single
-  // done rule, the lifted next-steps block and what Copy copies.
+  // done rule, the lifted left / next-steps blocks and what Copy copies.
   const view = useMemo(
     () => deriveTurnView(turnContent, !!isStreaming, message.subAgentProgress),
     [turnContent, isStreaming, message.subAgentProgress],
@@ -333,12 +334,11 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
       .join('\n'),
     [turnContent],
   );
-  /** Copy copies the answer (outcome text) — not process notes, not next-steps;
-   *  a turn with no answer falls back to all of its text (still without a
-   *  trailing next-steps block). */
+  /** Copy copies the answer (outcome text, then what it leaves undone) — not process notes, not next-steps;
+   *  a turn with no answer text falls back to all of its text. */
   const extractMessageText = useCallback(
-    (): string => view.copyText || extractNextSteps(allText, false).text,
-    [view, allText],
+    (): string => copyTextOf(view.units, (left) => leftText(t, left), !view.copyText),
+    [view, t],
   );
 
   const handleCopy = useCallback(() => {
@@ -453,6 +453,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   // the text still being written: the message's last block, by the ordinal the zones key it by
   const growingUnit = view.units.find((u) => 'textOrdinal' in u && u.index === turnContent.length - 1);
   const growingKey = growingUnit && 'textOrdinal' in growingUnit ? `tx-${growingUnit.textOrdinal}-b` : null;
+  // what an answer leaves undone is part of it: right under its text wherever that is
+  // drawn, on earlier answers too, whatever still runs
+  const leftOf = new Map<string, string[]>(view.units.flatMap((u) => ('left' in u && u.left ? [[`tx-${u.textOrdinal}-b`, u.left] as const] : [])));
   const ctx: ZoneContext = {
     scope: memoryScope,
     isStreaming: !!isStreaming,
@@ -462,7 +465,15 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
     choice: (id) => processChoice.get(id),
     choose: chooseProcess,
     focusedAgentId,
-    renderText: (text, key) => <div className="text-[14px]">{renderBlock({ type: 'text', text }, key, !!isStreaming && key === growingKey)}</div>,
+    renderText: (text, key) => {
+      const left = leftOf.get(key);
+      return (
+        <div className="text-[14px]">
+          {(text || !left) && renderBlock({ type: 'text', text }, key, !!isStreaming && key === growingKey)}
+          {left && <div className={text ? 'mt-4' : ''}><LeftList items={left} /></div>}
+        </div>
+      );
+    },
     renderNeeds,
     renderProducts: (z) => <ProductList blocks={z.blocks} />,
     renderDispatch: (z) => (z.block.type === 'swarm_run'

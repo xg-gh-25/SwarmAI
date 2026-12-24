@@ -61,6 +61,9 @@ export function TabStatusIndicator({ state, decorative }: TabStatusIndicatorProp
       return glyph('material-symbols-outlined icon-xs text-[var(--color-text-muted)]', 'cloud_off');
     case 'background':
       return ring(state.items);
+    case 'left':
+      // part of the work is done: no alarm, but never the bare tab of a finished turn
+      return glyph('material-symbols-outlined icon-xs text-[var(--color-text-muted)]', 'incomplete_circle');
     case 'stopped_early':
       // the person's own Stop is no alarm
       return state.why === 'you'

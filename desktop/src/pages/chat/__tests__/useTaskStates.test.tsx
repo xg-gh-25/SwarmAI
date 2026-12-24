@@ -157,6 +157,15 @@ describe('the hook', () => {
       enteredAt: Date.parse(ENDED) });
   });
 
+  it('3. an answer that lists what is left, found on load: left since its turn ended', async () => {
+    messageStoreRegistry.getOrCreate('A').replace(reply({ type: 'text', text: 'ok\n```left\nPush it: waits for you\n```' },
+      { type: 'turn_outcome', ended: 'completed', at: ENDED }));
+    const h = use();
+    await flush();
+    act(() => sessionWorkStore.applySnapshot({ s1: work() }, Date.now()));
+    expect(h.result.current.A).toMatchObject({ state: { kind: 'left', items: ['Push it: waits for you'] }, enteredAt: Date.parse(ENDED) });
+  });
+
   it('2. a turn that ends asks for the runs once and is not called finished on the answer before', async () => {
     act(() => sessionWorkStore.applySnapshot({ s1: work() }, Date.now()));
     const h = use();

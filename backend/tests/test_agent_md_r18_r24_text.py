@@ -109,6 +109,12 @@ def test_r18_says_what_is_left():
     assert r18.index("**Every option is") < r18.index(R18_LEFT)
 
 
+def test_r18_names_the_left_fence_the_desktop_parser_reads():
+    parser = (BACKEND.parent / "desktop/src/pages/chat/turnView.ts").read_text(encoding="utf-8")
+    fence = re.search(r"LEFT_FENCE = '(```[\w-]+)'", parser).group(1)
+    assert f"in a {fence} fenced block" in _paragraph(_agent(), "**R18.")
+
+
 def test_r1_ends_with_the_conductor_paragraph():
     r1 = _r1_block(_agent())
     assert r1.endswith(R1_CONDUCTOR + " (SOUL P5+P10)")

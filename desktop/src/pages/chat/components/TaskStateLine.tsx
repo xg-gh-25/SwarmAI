@@ -6,7 +6,8 @@
  *   never move when it changes.
  * - A name goes to its thing by the way that exists: a question or an approval to its card,
  *   an agent to its row, a Hive run to the tab's Canvas Runs. A background command has no
- *   place of its own: plain text.
+ *   place of its own: plain text. So is the first thing left of the asked work: the
+ *   answer right above lists them all (LeftList).
  * - Continue only when nothing on screen offers it already (the error card does).
  * - Silent where one of the tab's notices (TabNoticeBar) says the same (``says``), and
  *   while a turn runs (the transcript shows it live).
@@ -20,6 +21,7 @@ import { openCanvasRuns } from '../../../utils/canvasRuns';
 import { focusAgent, focusPrompt } from '../agentFocus';
 import type { TaskItem } from '../taskState';
 import { named, taskStateLead, waitTitle } from '../taskStateText';
+import { cutLine } from '../turnView';
 import type { TabTaskState } from '../useTaskStates';
 import { tf } from '../tf';
 import { RUNNING_TEXT, TabStatusIndicator, WARNING_TEXT } from './TabStatusIndicator';
@@ -84,6 +86,8 @@ export function TaskStateLine({ task, canSend, onContinue, onStopBackground }: T
       ));
       if (shown.length === 0) names = null;
       action = stopAgents(state.items);
+    } else if (state.kind === 'left') {
+      names = <span className="min-w-0 truncate" title={state.items[0]}>{cutLine(state.items[0])}</span>;
     } else if (state.kind === 'stopped_early' && state.offerContinue && canSend) {
       action = (
         <button type="button" className={ACTION} data-testid="task-state-continue" onClick={onContinue}>

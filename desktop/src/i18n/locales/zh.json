@@ -228,6 +228,8 @@
       "background_one": "本轮已结束，还有 {{count}} 项在运行",
       "background_other": "本轮已结束，还有 {{count}} 项在运行",
       "stopped": "没做完就停了：{{why}}",
+      "left_one": "本轮已结束，还有 {{count}} 项没做完",
+      "left_other": "本轮已结束，还有 {{count}} 项没做完",
       "continue": "继续",
       "stopAgents": "停止 agent",
       "colon": "：",
@@ -405,6 +407,11 @@
         "notWritten": "这次运行没有写",
         "report": "完整报告"
       }
+    },
+    "left": {
+      "title": "还没做完",
+      "more_one": "另有 {{count}} 项",
+      "more_other": "另有 {{count}} 项"
     },
     "nextSteps": {
       "label": "下一步",

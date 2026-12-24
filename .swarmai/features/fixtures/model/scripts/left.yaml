@@ -1,0 +1,3 @@
+# An answer that ends work with something still open: the ```left list, then next steps.
+steps:
+  - text: "The parser is ported.\n\n```left\nPush the parser branch: waits for you\nThe nightly run on the new parser: waits for CI\n```\n\n```next-steps\nPush the parser branch\n```\n"

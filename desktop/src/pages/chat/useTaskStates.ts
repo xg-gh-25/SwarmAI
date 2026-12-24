@@ -242,7 +242,7 @@ export function useTaskStates(tabIds: string[], getTab: (tabId: string) => TaskT
       // `none` in between (a source that failed or lagged) does not end a state: the same one
       // after it began when it began
       if (state.kind !== 'none' && key !== seen.key) {
-        const found = seen.key === '' && (state.kind === 'finished' || state.kind === 'stopped_early' || state.kind === 'background');
+        const found = seen.key === '' && (state.kind === 'finished' || state.kind === 'left' || state.kind === 'stopped_early' || state.kind === 'background');
         const ended = found ? Date.parse(facts.lastTurn?.at ?? '') : NaN;
         seen.since = Number.isNaN(ended) ? now : ended;
         seen.key = key;

@@ -2,13 +2,15 @@
  * The task state of a chat (pages/chat/taskState): is the asked work finished?
  *
  * Questions: which state each set of facts gives, and which wins when several hold; that
- * "finished" needs every source to have answered; how a transcript says its last turn
+ * "finished" needs every source to have answered; that an answer listing something left is
+ * not finished, and that the list never overrides a fact; how a transcript says its last turn
  * ended, a Stop recorded as an error included.
  */
 import { describe, it, expect } from 'vitest';
 import type { ContentBlock, Message } from '../../../types';
 import { deriveTaskState, readLastTurn, type LastTurn, type TaskFacts, type TaskItem } from '../taskState';
 
+const LEFT = ['Push the branch: waits for you', 'The nightly run: waits for CI'];
 const DONE: LastTurn = { end: 'completed', at: '2026-12-01T10:00:00Z', card: false };
 const RUN: TaskItem = { type: 'run', id: 'so_1', title: 'Port the parser' };
 const AGENT: TaskItem = { type: 'agent', id: 'toolu_a', title: 'Review the parser' };
@@ -43,9 +45,27 @@ describe('deriveTaskState: one state per set of facts, first match wins', () => 
       { kind: 'stopped_early', why: 'error', offerContinue: false }],
     ['the person stopped it', { lastTurn: { end: 'you', card: false } }, { kind: 'stopped_early', why: 'you', offerContinue: true }],
     ['the turn completed', {}, { kind: 'finished' }],
+    ['the turn completed and lists what is left', { lastTurn: { ...DONE, left: LEFT } }, { kind: 'left', items: LEFT }],
+    ['the turn completed with an empty list', { lastTurn: { ...DONE, left: [] } }, { kind: 'finished' }],
     ['no turn yet', { lastTurn: null }, { kind: 'none' }],
   ])('%s', (_name, over, want) => {
     expect(deriveTaskState(facts(over))).toEqual(want);
+  });
+
+  it.each<[string, Partial<TaskFacts>]>([
+    ['running', { running: true }],
+    ['running', { queued: true }],
+    ['waits_for_you', { prompt: QUESTION }],
+    ['waits_for_you', { runs: { source: 'known', live: [RUN], waiting: RUN } }],
+    ['waits_network', { modelWait: 'network' }],
+    ['background', { work: { source: 'known', items: [AGENT] } }],
+    ['background', { runs: { source: 'known', live: [RUN], waiting: null } }],
+    ['stopped_early', { lastTurn: { end: 'error', card: false, left: LEFT } }],
+    ['stopped_early', { lastTurn: { end: 'you', card: false, left: LEFT } }],
+    ['none', { work: { source: 'loading', items: [] } }],
+    ['none', { runs: { source: 'failed', live: [], waiting: null } }],
+  ])('a list of what is left never overrides a fact: %s', (want, over) => {
+    expect(deriveTaskState(facts({ lastTurn: { ...DONE, left: LEFT }, ...over })).kind).toBe(want);
   });
 
   it.each([
@@ -102,6 +122,23 @@ describe('readLastTurn: how the transcript says the last turn ended', () => {
     ['an empty chat', [], null],
   ])('%s', (_name, messages, want) => {
     expect(readLastTurn(messages)?.end ?? null).toBe(want);
+  });
+
+  const L = '\n\n```left\nPush the branch: waits for you\n```';
+  it.each<[string, Message[], string[] | undefined]>([
+    ['at the end', [ask, msg('assistant', [text(`Ported.${L}`), outcome('completed')])], ['Push the branch: waits for you']],
+    ['before the next steps', [ask, msg('assistant', [text(`Ported.${L}\n\n\`\`\`next-steps\nPush\n\`\`\``), outcome('completed')])],
+      ['Push the branch: waits for you']],
+    ['the record in a message of its own', [ask, msg('assistant', [text(`Ported.${L}`)]), msg('assistant', [outcome('completed')])],
+      ['Push the branch: waits for you']],
+    ['none', [ask, msg('assistant', [text('Ported.'), outcome('completed')])], undefined],
+    ['only in an earlier turn of the reply', [ask, msg('assistant', [text(`Ported.${L}`), outcome('completed'), text('Pushed.'), outcome('completed')])], undefined],
+    ['only in the reply before', [ask, msg('assistant', [text(`Ported.${L}`), outcome('completed')]), msg('user', [text('push')]),
+      msg('assistant', [text('Pushed.'), outcome('completed')])], undefined],
+    ['in the middle of the answer', [ask, msg('assistant', [text(`Ported.${L}\nAnd more.`), outcome('completed')])], undefined],
+    ['in a turn that failed', [ask, msg('assistant', [text(`Ported.${L}`), outcome('error', { message: 'boom' })])], undefined],
+  ])('what the last answer lists as left: %s', (_name, messages, want) => {
+    expect(readLastTurn(messages)?.left).toEqual(want);
   });
 
   it('knows whether the error card is shown: live, from the record, and not for a bare outcome', () => {

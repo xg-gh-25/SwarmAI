@@ -21,6 +21,7 @@ import type { TaskState } from '../taskState';
 const RUNNING: TaskState = { kind: 'running' };
 const NONE: TaskState = { kind: 'none' };
 const FINISHED: TaskState = { kind: 'finished' };
+const LEFT: TaskState = { kind: 'left', items: ['Push the secret branch', 'Run it'] };
 const BACKGROUND: TaskState = { kind: 'background', items: [{ type: 'agent', id: 'a', title: 'Review' }] };
 const NETWORK: TaskState = { kind: 'waits_network', why: 'network' };
 const stopped = (why: 'you' | 'error' | 'crashed' | 'turn_limit' | 'restarted' | 'interrupted'): TaskState =>
@@ -55,6 +56,7 @@ describe('1. the changes that are told', () => {
   it.each<[string, TaskState]>([
     ['waits for the person', asks('q1')], ['cannot reach the model', NETWORK], ['ended by an error', stopped('error')],
     ['restarted', stopped('restarted')], ['finished, 2 minutes after the last message', FINISHED],
+    ['ended with something left, 2 minutes after the last message', LEFT],
   ])('%s', async (_, state) => {
     await say(tab(RUNNING));
     await say(tab(state));
@@ -70,6 +72,7 @@ describe('1. the changes that are told', () => {
     ['its work goes on in the background', BACKGROUND, {}],
     ['finished just under 2 minutes after the last message', FINISHED, { asked: { key: 'm1', at: START - LONG_WORK_MS + 1 } }],
     ['finished with no message of the person', FINISHED, { asked: null }],
+    ['something left just under 2 minutes after the last message', LEFT, { asked: { key: 'm1', at: START - LONG_WORK_MS + 1 } }],
   ])('not: %s', async (_, state, over) => {
     await say(tab(RUNNING, over));
     await say(tab(state, over));
@@ -225,6 +228,7 @@ describe('5. the words', () => {
 
   it('one chat: its title, and what happened', () => {
     expect(one(FINISHED)).toEqual({ title: 'Work', body: 'Finished' });
+    expect(one(LEFT).body).toMatch(/^Turn ended, \S+ things? left$/);   // never what it is
     expect(one(asks('q1')).body).toBe('Waiting for you: Which way?');
     expect(one({ kind: 'waits_for_you', what: { type: 'permission', id: 'p', title: 'Bash' } }).body).toBe('Waiting for you: approve Bash');
     expect(one(stopped('error')).body).toBe('Stopped before finishing: an error ended it');

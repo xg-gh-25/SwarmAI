@@ -62,7 +62,7 @@
  * and ignored by everything else here, so a sub-agent's 40 reads never look
  * like the main agent's steps.
  *
- * @exports deriveTurnView, hasTurnChanges, toolCall, stepLabel, displayCommand, extractNextSteps,
+ * @exports deriveTurnView, hasTurnChanges, toolCall, stepLabel, displayCommand, extractNextSteps, extractLeft, cutLine, copyTextOf,
  *          isLandmarkText, isGateStage, isGateBlock, isUnanswered, stripStageHeading,
  *          and the TurnView / TurnUnit / ProcessUnit / ThoughtUnit / Step / ToolStep /
  *          ToolStatus / StepLabel / StepVerb / ToolCallView / NextStepsResult types
@@ -152,12 +152,12 @@ export type TurnUnit =
    *  (which drops tool_result and thinking blocks), and one text block keeps it while
    *  it turns from outcome into note or landmark — a stable key.
    *  `blocks`: it states a Gate BLOCK (the run goes back a stage). */
-  | { kind: 'landmark'; text: string; index: number; textOrdinal: number; blocks?: boolean }
+  | { kind: 'landmark'; text: string; index: number; textOrdinal: number; blocks?: boolean; left?: string[] }
   /** Text the model wrote between tool calls — shown in the stream, in order. */
   | { kind: 'note'; text: string; index: number; textOrdinal: number;
     /** no text of the model's: here a turn could not reach the model, and the reply went
      *  on after it (backend core/model_wait). Worded where it is drawn. */
-    resumed?: true }
+    resumed?: true; left?: string[] }
   | { kind: 'stage'; block: PipelineStageContent; index: number }
   /** A direct run's completed stage: not a pipeline turn, so no stage groups — the
    *  stage's summary and documents stand in the stream where it completed. */
@@ -165,7 +165,9 @@ export type TurnUnit =
   /** A thinking passage. `ordinal` = its place among the turn's thoughts (a stable
    *  key); `live` = it is still streaming. */
   | ThoughtUnit
-  | { kind: 'outcome'; text: string; index: number; textOrdinal: number }
+  /** ``left``, on any text a turn ended with (a later turn in the same bubble makes the
+   *  answer before it a note): the lines of its ```left block, drawn under the text. */
+  | { kind: 'outcome'; text: string; index: number; textOrdinal: number; left?: string[] }
   | { kind: 'interrupt'; block: InterruptBlock; index: number }
   /** What consecutive calls produced (`turn_product` blocks of top-level calls, in
    *  order; design 2026-10-26-session-products.md §3.1): a first-level element that
@@ -216,7 +218,11 @@ export interface TurnView {
   changes?: TurnChangesContent;
   /** Action lines lifted from a trailing ```next-steps block of the final outcome. */
   nextSteps: string[];
-  /** What Copy copies: the outcome text (no process notes, no next-steps block). */
+  /** What the person asked for that is not done: ``left`` of the last answer, when it is
+   *  the last thing in the bubble (a later turn that wrote and called nothing leaves it so). */
+  left: string[];
+  /** The outcome text (no process notes, no next steps, no ``left`` lists: Copy adds
+   *  those in the UI language, `copyTextOf`). */
   copyText: string;
   /** The content starts with a tool RESULT: the tail of a compacted / resumed turn.
    *  Nothing in it is how the ask was read, so it has no lead text. */
@@ -461,6 +467,31 @@ export function deriveTurnView(
   let failedOutcome: { unit: TurnUnit; block: TurnOutcomeContent } | undefined;
   /** The latest turn end a restart of SwarmAI caused. */
   let cutOutcome: TurnOutcomeContent | undefined;
+  let nextSteps: string[] = [];
+  /** How many units there were when ``nextSteps`` was read: anything after makes them stale. */
+  let stepsAt = -1;
+  // The blocks a turn's answer ends with, lifted off its last text. One bubble can hold
+  // several turns (a background agent finished and the CLI answered it): each turn's own
+  // ending is lifted, so an earlier answer never falls back to its raw blocks.
+  const liftEnding = (streaming: boolean) => {
+    const lastText = () => {
+      const u = units[units.length - 1];
+      return u && (u.kind === 'outcome' || u.kind === 'note' || u.kind === 'landmark') && u.index >= turnFrom ? u : undefined;
+    };
+    let u = lastText();
+    if (!u) return;
+    const n = extractNextSteps(u.text, streaming);
+    // a text of next steps alone: what is left stands at the end of the text before it
+    if (n.text.trim()) u.text = n.text;
+    else { units.pop(); u = lastText(); }
+    if (u) {
+      const l = extractLeft(u.text, streaming);
+      if (l.text.trim() || l.left.length) { u.text = l.text; if (l.left.length) u.left = l.left; }
+      else units.pop();
+    }
+    nextSteps = n.steps;
+    stepsAt = units.length;
+  };
   // One tool step (and its sub-agent children) into the open process segment. `stand`:
   // a stand-in Agent step for sub-agent calls whose Agent was called in an earlier turn
   // (a background agent still running): running while the turn streams, else done.
@@ -577,6 +608,7 @@ export function deriveTurnView(
     }
     if (block.type === 'turn_stop') return; // stopReceipt, read above
     if (block.type === 'turn_outcome') {
+      liftEnding(false);
       // A turn that ended in an error says so once, where it ended (one message can
       // hold several turns), from this outcome: live (its live error line is then not
       // shown, `supersededLive`) and after a reload alike. The message's last turn gets
@@ -684,6 +716,9 @@ export function deriveTurnView(
     }
     if (block.type === 'tool_use') { pushToolStep(block, index); return; }
   });
+  // a turn whose end is not recorded (still streaming, or older than the record)
+  if (units[units.length - 1]?.kind === 'outcome') liftEnding(isStreaming);
+  if (stepsAt !== units.length) nextSteps = [];
 
   // The message's last turn failed and only its outcome says so: the error card, not
   // a line (an outcome before the end of the content is an earlier turn's: its line).
@@ -770,23 +805,21 @@ export function deriveTurnView(
     }
   }
 
-  let nextSteps: string[] = [];
   const final = units[units.length - 1];
-  if (final && final.kind === 'outcome') {
-    const r = extractNextSteps(final.text, isStreaming);
-    nextSteps = r.steps;
-    if (r.text.trim()) final.text = r.text;
-    else units.pop();
-  }
-  const copyText = units
-    .filter((u): u is Extract<TurnUnit, { kind: 'outcome' }> => u.kind === 'outcome')
-    .map((u) => u.text)
-    .join('\n\n');
-  return { units, nextSteps, copyText, run, attention, summary, deliverables, deliverablesOmitted, products, changes, liveStage, midWork, pipelineStart,
+  const left = (final?.kind === 'outcome' && final.left) || [];
+  const copyText = copyTextOf(units, () => '');
+  return { units, nextSteps, left, copyText, run, attention, summary, deliverables, deliverablesOmitted, products, changes, liveStage, midWork, pipelineStart,
     ...(failure ? { failure } : {}),
     // a receipt for background agents only (no turn ran) does not stop this turn
     stoppedMarker: stoppedMarker || (!!stopReceipt && stopReceipt.turn !== false),
     ...(stopReceipt ? { stopReceipt } : {}), notice, backgroundFinished };
+}
+
+/** The answer as Copy takes it: each outcome text, then what it leaves undone as ``list``
+ *  words it. No next steps, and no process notes unless ``notes``. */
+export function copyTextOf(units: TurnUnit[], list: (left: string[]) => string, notes = false): string {
+  return units.flatMap((u) => (u.kind === 'outcome' || (notes && (u.kind === 'note' || u.kind === 'landmark'))
+    ? [u.text, u.left ? list(u.left) : ''] : [])).filter(Boolean).join('\n\n');
 }
 
 // ── Step labels ─────────────────────────────────────────────────────────────
@@ -1177,8 +1210,13 @@ function computeStepLabel(block: ToolUseContent): StepLabel {
 // one action per line. It is lifted out of the rendered answer and shown as
 // clickable chips. While streaming, any trailing fragment that could still
 // become that fence is hidden so the raw block never flashes.
+//
+// A reply that ends work with something still open says so in a ```left block directly
+// before the next steps, or alone at the end: one line per thing not done. It is lifted
+// the same way, and shown as a list of the answer (LeftList) and in the task state.
 
 const NEXT_FENCE = '```next-steps';
+const LEFT_FENCE = '```left';
 const MAX_NEXT_STEPS = 3;
 /** A chip must show exactly what one click sends — so lines are short... */
 const MAX_STEP_CHARS = 120;
@@ -1232,38 +1270,75 @@ export interface NextStepsResult {
   steps: string[];
 }
 
-function parseStepLines(body: string): string[] {
-  return body
-    .split('\n')
-    .map((l) => l.replace(INVISIBLE_RE, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim())
-    .filter((l) => l.length > 0 && l !== '```' && isSelfContainedNextStep(l))
-    .slice(0, MAX_NEXT_STEPS)
-    .map((l) => (l.length > MAX_STEP_CHARS ? `${l.slice(0, MAX_STEP_CHARS - 1)}…` : l));
+/** The lines of a block, as shown: no list bullet, nothing invisible, no empty line. */
+const blockLines = (body: string): string[] => body
+  .split('\n')
+  .map((l) => l.replace(INVISIBLE_RE, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim())
+  .filter((l) => l.length > 0 && l !== '```');
+
+/** A line of a block cut to what a chip or a one-line label holds. */
+export const cutLine = (l: string): string => (l.length > MAX_STEP_CHARS ? `${l.slice(0, MAX_STEP_CHARS - 1)}…` : l);
+
+/** A code fence line, also on a list item's line or indented under one. */
+const FENCE_RE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(`{3,}|~{3,})([^\n]*)$/;
+
+/** Does ``text`` end inside a code block that quotes markdown: one fenced with more than
+ *  three backticks or with tildes (how a fence is quoted), or marked as markdown? Any other
+ *  block left open is a slip (an unclosed or unbalanced ``` earlier in the answer), and
+ *  never costs the answer its own ending. */
+function endsInsideQuote(text: string): boolean {
+  let open = '';
+  let quotes = false;
+  for (const line of text.split('\n')) {
+    const m = FENCE_RE.exec(line);
+    if (!m) continue;
+    const marks = m[1];
+    const info = m[2].trim();
+    if (!open) {
+      if (marks[0] === '`' && info.includes('`')) continue;   // inline code, not a fence
+      open = marks;
+      quotes = marks.length > 3 || marks[0] === '~' || /^(?:markdown|md)\b/i.test(info);
+    } else if (marks[0] === open[0] && marks.length >= open.length && !info) open = '';
+  }
+  return open !== '' && quotes;
+}
+
+/** Split the ``fence`` block that ENDS a text off it: the text before it and the block's
+ *  body ('' when there is none, or while streaming). A block anywhere else, or quoted
+ *  inside another code block, is ordinary text. While streaming, a last line that could
+ *  still become the fence is held back. */
+function takeTrailingBlock(text: string, fence: string, isStreaming: boolean): { text: string; body: string } {
+  const start = `\n${text}`.lastIndexOf(`\n${fence}`);
+  const after = start >= 0 ? text.slice(start + fence.length) : '';
+  if (start >= 0 && /^(?:\s|$)/.test(after) && !endsInsideQuote(text.slice(0, start))) {
+    const close = after.indexOf('\n```');
+    if (close < 0 || after.slice(close + 4).trim() === '') {
+      const body = close >= 0 ? after.slice(0, close) : after;
+      return { text: text.slice(0, start).replace(/\s+$/, ''), body: isStreaming ? '' : body };
+    }
+  }
+  if (isStreaming) {
+    const line = text.lastIndexOf('\n') + 1;
+    const last = text.slice(line);
+    if (last.startsWith('`') && fence.startsWith(last) && !endsInsideQuote(text.slice(0, line))) {
+      return { text: text.slice(0, line).replace(/\s+$/, ''), body: '' };
+    }
+  }
+  return { text, body: '' };
 }
 
 /** Split a trailing ```next-steps block off an answer. Pure. */
 export function extractNextSteps(text: string, isStreaming: boolean): NextStepsResult {
-  const start = text.lastIndexOf(NEXT_FENCE);
-  if (start >= 0 && (start === 0 || text[start - 1] === '\n')) {
-    const after = text.slice(start + NEXT_FENCE.length);
-    const close = after.indexOf('\n```');
-    const tail = close >= 0 ? after.slice(close + 4) : '';
-    if (close < 0 || tail.trim() === '') {
-      const before = text.slice(0, start).replace(/\s+$/, '');
-      if (isStreaming) return { text: before, steps: [] };
-      const body = close >= 0 ? after.slice(0, close) : after;
-      return { text: before, steps: parseStepLines(body) };
-    }
-    return { text, steps: [] };
-  }
-  if (isStreaming) {
-    const nl = text.lastIndexOf('\n');
-    const lastLine = text.slice(nl + 1);
-    if (lastLine.startsWith('`') && NEXT_FENCE.startsWith(lastLine)) {
-      return { text: text.slice(0, nl + 1).replace(/\s+$/, ''), steps: [] };
-    }
-  }
-  return { text, steps: [] };
+  const r = takeTrailingBlock(text, NEXT_FENCE, isStreaming);
+  return { text: r.text, steps: blockLines(r.body).filter(isSelfContainedNextStep).slice(0, MAX_NEXT_STEPS).map(cutLine) };
+}
+
+/** Split a trailing ```left block (what the person asked for that is not done) off an
+ *  answer whose next steps are already split off. Every line, whole: how many are shown is
+ *  the list's business (LeftList), and Copy takes all. Pure. */
+export function extractLeft(text: string, isStreaming: boolean): { text: string; left: string[] } {
+  const r = takeTrailingBlock(text, LEFT_FENCE, isStreaming);
+  return { text: r.text, left: blockLines(r.body) };
 }
 
 /** A gate row's stage name: gate0 / gate1 / gate2. */

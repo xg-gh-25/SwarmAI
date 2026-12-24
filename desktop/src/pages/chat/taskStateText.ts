@@ -6,6 +6,7 @@
  */
 import type { TFunction } from 'i18next';
 import type { TaskItem, TaskState } from './taskState';
+import { cutLine } from './turnView';
 import { tf } from './tf';
 
 /** An error's cause in plain words, by the error card's codes; any other is "an error". */
@@ -41,6 +42,7 @@ export function taskStateLead(t: TFunction, s: TaskState): string {
     case 'background':
       return tf(t, 'chat.taskState.background', 'Turn ended, {{count}} still running', { count: s.items.length });
     case 'stopped_early': return tf(t, 'chat.taskState.stopped', 'Stopped before finishing: {{why}}', { why: why(t, s) });
+    case 'left': return tf(t, 'chat.taskState.left', 'Turn ended, {{count}} things left', { count: s.items.length });
     case 'finished': return tf(t, 'chat.taskState.finished', 'Finished');
     default: return '';
   }
@@ -62,6 +64,7 @@ export const named = (items: TaskItem[]): TaskItem[] => items.filter((i) => i.ti
 /** The whole state in one sentence (a label, a hover). */
 export function taskStateText(t: TFunction, s: TaskState): string {
   const lead = taskStateLead(t, s);
-  const rest = s.kind === 'waits_for_you' ? [waitTitle(t, s)] : s.kind === 'background' ? named(s.items).map((i) => i.title) : [];
+  const rest = s.kind === 'waits_for_you' ? [waitTitle(t, s)]
+    : s.kind === 'background' ? named(s.items).map((i) => i.title) : s.kind === 'left' ? s.items.slice(0, 1).map(cutLine) : [];
   return rest.length ? `${lead}${tf(t, 'chat.taskState.colon', ': ')}${rest.join(tf(t, 'chat.taskState.sep', ', '))}` : lead;
 }

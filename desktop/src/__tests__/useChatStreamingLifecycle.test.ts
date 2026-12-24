@@ -3131,6 +3131,7 @@ describe('TabStatusIndicator component', () => {
     ['a question: an amber ?', wait('question'), '?', 'var(--color-status-warning)'],
     ['an approval: the amber warning icon', wait('permission'), 'warning', 'var(--color-status-warning)'],
     ['background: the running colour', { kind: 'background', items: [{ type: 'agent', id: 'a', title: 'A' }] }, '1', 'var(--color-status-running)'],
+    ['something left: quiet, but not the bare tab of a finished turn', { kind: 'left', items: ['Push it'] }, 'incomplete_circle', 'var(--color-text-muted)'],
     ['an error: a red !', { kind: 'stopped_early', why: 'error', offerContinue: true }, '!', 'var(--color-status-error)'],
     ['the person\'s own Stop: no alarm', { kind: 'stopped_early', why: 'you', offerContinue: true }, 'stop', 'var(--color-text-muted)'],
   ])('%s, labelled', (_name, state, body, colour) => {

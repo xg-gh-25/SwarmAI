@@ -27,6 +27,7 @@ const STREAM = [
   'pages/chat/components/EscalationBlock.tsx',
   'pages/chat/components/InlinePermissionRequest.tsx',
   'pages/chat/components/ItemRows.tsx',
+  'pages/chat/components/LeftList.tsx',
   'pages/chat/components/MessageBubble.tsx',
   'pages/chat/components/NextSteps.tsx',
   'pages/chat/components/StageDocs.tsx',
