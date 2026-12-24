@@ -7,7 +7,7 @@ paragraph (independent parts run at once on the carrier there is: the person's H
 otherwise background sub-agents or separate session worktrees here), R18 says that the
 first next step is the one action that starts all those parts, and R1 / § Iterative
 Refinement point at both. R18 also states the ```next-steps block the desktop turns into
-chips. The earlier R18 sentence, which covered only a person with a
+chips, and the ```left block before it (work that ends says what is left). The earlier R18 sentence, which covered only a person with a
 Hive, is gone. The shipped skills and templates must not name a context-file
 section that SWARMAI.md no longer has, nor send the agent to ``context_recall_cli --domains``
 (kept for eval probes only; the agent's recall command is ``cognition find``).
@@ -26,6 +26,15 @@ R18_INDEPENDENT = (
     "starts them all, never one line per part. The split (part → where it runs → what it "
     "waits for) goes in the body above."
 )
+R18_LEFT = (
+    "**Work that ends says what is left.** When part of what the person asked for is not done, "
+    "list it before the next steps in a ```left fenced block, one line each: what is not done, "
+    "and who or what it waits for (me, the person, a run, CI, a date). Nothing left → no block; "
+    "when the task had several parts, the first sentence says all of it is done. Only work the "
+    "person asked for counts: an idea for improvement is a next step, never left. Work I can do "
+    "now is never listed: I do it before I end."
+)
+R18_LEFT_CHANNEL = "In a channel session the list is a plain list."
 R1_CONDUCTOR = (
     "*Independent parts run at once, on the carrier there is.* Work with two or more parts "
     "that wait for nothing is run as a conductor: this session splits it into packets (what, "
@@ -91,6 +100,13 @@ def test_r18_states_the_next_steps_limits_the_desktop_parser_applies():
     r18 = _paragraph(_agent(), "**R18.")
     assert fence in r18
     assert f"at most {steps} lines, each at most {chars} characters" in r18
+
+
+def test_r18_says_what_is_left():
+    r18 = _paragraph(_agent(), "**R18.")
+    assert R18_LEFT + " " + R18_LEFT_CHANNEL in r18
+    # the options' own rule stays with the options: it is not about the lines of this list
+    assert r18.index("**Every option is") < r18.index(R18_LEFT)
 
 
 def test_r1_ends_with_the_conductor_paragraph():
