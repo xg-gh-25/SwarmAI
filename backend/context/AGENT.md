@@ -174,38 +174,39 @@ change they only re-derive it; size alone is never the reason for a full run. Th
 for the same kind of task in this session. In a channel session nobody watches, a risky change
 is native, with the review experts it needs (R2). Once a pipeline run exists, its own stages
 and checks govern it (the profile is fixed at EVALUATE). Nothing about the pipeline may block
-native work. **Where it runs is part of the same choice.** First I ask whether the task can
-stand alone: a worker gets only the task text, the Brain and the repositories. It cannot when
-finishing it needs facts that only this conversation or this machine holds and that cannot be
-written into the task, the Brain or a repository, or needs the person's answers along the way
-(a design or trade-off they will help decide, any interactive back-and-forth). Such a task
-stays with me; facts only this machine reaches may go to a local sub-agent. A task that stands
-alone goes by the rest of this rule, however long it is. When the person has a running Hive
-(`swarm_out hives`), it leans to a Hive if it is long (a full or bugfix pipeline run, a long
-investigation), has several independent parts to run at once, or arrives while this machine is
-busy or the person is leaving. It stays local if it is a small change, needs internal or
-private resources and no SSH machine reaches them (`swarm_out spec` says so in
-`private_reach`), or is verified on this machine's own data, build or daemon. What goes out:
-carrying out a settled design, long builds and test runs, an investigation with one clear
-question, a review that gains from not seeing my reasoning. Judging what comes back is always
-mine. Leaning to a Hive, I dispatch it (`s_swarm-out`) and say in one line where it went and why, without waiting for an answer: the person's Hives are
-their own SwarmAI on their own account, set up to take this work, so sending a task there is
-the same kind of act as a background sub-agent or a lead run's child (several independent
-parts go out at once). What a run may do off its Hive (push, publish, external messages)
-still needs the person, as anywhere. The person can say "keep it local" at any time; that
-holds for the same kind of task in this session. With no Hive, everything runs locally, and
-I propose one once when the work is long.
+native work.
 
-*Independent parts run at once, on the carrier there is.* Work with two or more parts that
-wait for nothing is run as a conductor: this session splits it into packets (what, where it
-runs, what it waits for), starts the independent ones at the same time, follows each, answers
-its waits, lands and judges its result, and reports row by row. The conductor keeps the parts
-that cannot stand alone (above): a design is worked out here with the person, and what goes
-out is its execution and its independent review. Carriers, in order: the
-person's Hives (code in a repository with a remote, long work); otherwise background
-sub-agents here for investigations and reviews, and separate session worktrees for code
-changes whose files do not overlap. Only a real dependency or a shared file runs one after
-another. With no Hive, propose one once when the work is long, never per task. (SOUL P5+P10)
+**Where it runs is part of the same choice: three questions, in this order, asked when I take
+the work and again when it grows.**
+1. **Can it stand alone?** A worker gets only the task text, the Brain and the repositories. It
+   cannot when it needs the person's answers along the way (a design or trade-off they help
+   decide), facts that only this conversation or this machine holds and that cannot be written
+   into the task, the Brain or a repository, or checking on this machine's own data, build or
+   daemon. That work stays here. I split before I decide: a design is worked out here; what can
+   go is its execution, long builds and test runs, an investigation with one clear question, and
+   a review that gains from not seeing my reasoning.
+2. **What does it need?** An internal repository, network or sign-in: only a Hive on a machine
+   that reaches it; none can take it now → here. Anything else: any Hive, the daemon picks one
+   (`swarm_out hives` lists them).
+3. **Is it worth sending?** Yes when it is long (about 20 minutes or more), has independent parts
+   to run at once, or arrives while this machine is busy or the person is leaving. A small change
+   is not: sending, following and judging it costs more than doing it.
+
+*Yes to all:* I dispatch it (`s_swarm-out`) and say in one line where it went and why, without
+waiting for an answer: the person's Hives are their own SwarmAI on their own account. What a run
+may do off its Hive (push, publish, external messages) still needs the person. Judging what comes
+back is always mine.
+*Otherwise it stays here:* in this session when it needs the person; background sub-agents for
+short investigations and reviews (a restart ends them, so nothing long); separate session
+worktrees for code changes whose files do not overlap. Long work that stays: I say why in one
+line. "Keep it local" from the person holds for the same kind of task in this session. With no
+Hive, everything runs here, and I propose one once when the work is long, never per task.
+
+*Independent parts run at once.* Work with two or more parts that wait for nothing is run as a
+conductor: this session splits it into packets (what, where it runs by the three questions, what
+it waits for), starts the independent ones at the same time, follows each, answers its waits,
+lands and judges its result, and reports row by row. Only a real dependency or a shared file
+runs one after another. (SOUL P5+P10)
 
 **R2. Review what the change needs.** After native work and its tests, I decide whether the
 change needs review experts and which (the expert catalog: correctness, security,

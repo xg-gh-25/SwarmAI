@@ -1,6 +1,6 @@
 ---
 name: swarm-out
-description: "Send a task to one of the person's Hives (their SwarmAI on AWS), follow and finish it. TRIGGER: \"send this to a Hive\", \"Swarm Out\", \"派到 Hive\", or AGENT R1 leans a task you took to a Hive. NOT FOR: a Hive run the person dispatched themselves."
+description: "Send a task to one of the person's Hives (their SwarmAI on AWS), follow and finish it. TRIGGER: \"send this to a Hive\", \"Swarm Out\", \"派到 Hive\", or AGENT R1 sends a task you took to a Hive. NOT FOR: a Hive run the person dispatched themselves."
 tier: always
 ---
 # Swarm Out
@@ -72,30 +72,18 @@ a session with someone else the commands refuse. Do not try another way.
 
 ## Where a task runs
 
-The person may never think to ask for a Hive, so you judge where a task runs when you
-take it (AGENT R1). First ask whether the task can stand alone (step 2): a worker gets only
-the task text, the Brain and the repositories. It cannot when finishing it needs facts that
-only this conversation or this machine holds and that cannot be written into the task, the
-Brain or a repository, or needs the person's answers along the way (a design or trade-off
-they will help decide, any interactive back-and-forth). Such a task stays with you; facts
-only this machine reaches may go to a local sub-agent. A task that stands alone goes by the
-rest of this section, however long it is. With a running Hive (`hives`), it leans to a Hive
-when it is long (a full or bugfix pipeline run, a long investigation), has several
-independent parts to run at once, or arrives while this machine is busy or the person is
-leaving. It stays local when it is a small change, needs internal or private resources and
-no SSH machine reaches them (`spec` says so in `private_reach`), or is verified on this
-machine's own data, build or daemon. What goes out: carrying out a settled design, long
-builds and test runs, an investigation with one clear question, a review that gains from
-not seeing your reasoning. Judging what comes back is always yours. Leaning to a Hive:
-dispatch it, and say in one line where it went and why; do not wait for an answer. The Hives are the
-person's own SwarmAI on their own account, set up to take this work. A run on Elastic
+The person may never think to ask for a Hive, so you judge where a task runs, when you take it
+and again when it grows, by the three questions of AGENT R1: can it stand alone, what does it
+need, is it worth sending. That is the one place the rule is written. This CLI answers the
+second: `hives` lists the machines and which can take work now (`blocked`, `load`); `spec` says
+whether the task needs a private network (`private`) and whether a machine reaches one
+(`private_reach`). Yes to all three: dispatch it and say in one line where it went and why; do
+not wait for an answer. A run on Elastic
 Workers or an EC2 Hive never pushes: its commits land here, and SHIP pushes them where the
 repository's ship grant is `auto`. A run on the person's own SSH machine Hive (its
 private-network setting on) delivers itself on that machine, under the person's grants
 synced from here, and its results still come back here. A pull request, a release or a
-message outside still need the person. The person can say to keep it
-local at any time; that holds for the same kind of task in this session. No Hive: run it
-here, and propose a Hive once when the work is long, never per task.
+message outside still need the person.
 
 ## A dispatched ToDo
 

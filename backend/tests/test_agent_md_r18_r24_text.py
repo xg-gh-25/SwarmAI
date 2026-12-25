@@ -3,8 +3,7 @@
 R24 once said "CDF's score and decay decide what is injected", which contradicted R22/R23,
 SELF.md's Memory management flow and the MEMORY.md footer: MEMORY is injected whole and an
 entry leaves only by a declared override or a withdrawal. R1 ends with the conductor
-paragraph (independent parts run at once on the carrier there is: the person's Hives,
-otherwise background sub-agents or separate session worktrees here), R18 says that the
+paragraph (independent parts run at once, each where R1's three questions put it), R18 says that the
 first next step is the one action that starts all those parts, and R1 / § Iterative
 Refinement point at both. R18 also states the ```next-steps block the desktop turns into
 chips, and the ```left block before it (work that ends says what is left), and that a qualifier the
@@ -43,17 +42,11 @@ R18_MINE = (
 )
 R18_LEFT_CHANNEL = "In a channel session the list is a plain list."
 R1_CONDUCTOR = (
-    "*Independent parts run at once, on the carrier there is.* Work with two or more parts "
-    "that wait for nothing is run as a conductor: this session splits it into packets (what, "
-    "where it runs, what it waits for), starts the independent ones at the same time, follows "
-    "each, answers its waits, lands and judges its result, and reports row by row. The "
-    "conductor keeps the parts that cannot stand alone (above): a design is worked out here "
-    "with the person, and what goes out is its execution and its independent review. Carriers, "
-    "in order: the person's Hives (code in a repository with a remote, long work); otherwise "
-    "background sub-agents here for investigations and reviews, and separate session "
-    "worktrees for code changes whose files do not overlap. Only a real dependency or a "
-    "shared file runs one after another. With no Hive, propose one once when the work is "
-    "long, never per task."
+    "*Independent parts run at once.* Work with two or more parts that wait for nothing is run "
+    "as a conductor: this session splits it into packets (what, where it runs by the three "
+    "questions, what it waits for), starts the independent ones at the same time, follows each, "
+    "answers its waits, lands and judges its result, and reports row by row. Only a real "
+    "dependency or a shared file runs one after another."
 )
 
 
@@ -142,8 +135,8 @@ def test_replaced_hive_only_dispatch_line_is_gone():
 def test_r1_and_iterative_refinement_point_at_r1_and_r18():
     text = _agent()
     r1 = _r1_block(text)
-    assert "(several independent parts go out at once)" in r1
-    assert "With no Hive, everything runs locally, and I propose one once when the work is long" in r1
+    assert "has independent parts to run at once" in r1
+    assert "With no Hive, everything runs here, and I propose one once when the work is long" in r1
     section = _flat(text[text.index("### Iterative Refinement"):text.index("### Escalation")])
     assert "on the carrier there is, R1" in section
     assert "the parts that stand alone, on the carrier there is" in section
