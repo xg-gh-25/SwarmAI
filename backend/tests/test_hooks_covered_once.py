@@ -230,6 +230,20 @@ async def test_a_sealed_session_is_neither_queued_nor_noted(workspace, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_the_scan_reports_only_the_sessions_it_queued(workspace, monkeypatch, caplog):
+    """Sealed sessions get no hooks: counted, the line said 95 queued when none was."""
+    monkeypatch.setattr("core.unattended.is_sealed", lambda sid: sid.startswith("sealed"))
+    await _session("sealed-1")
+    await _session("sealed-2")
+    with caplog.at_level("INFO", logger="core.lifecycle_manager"):
+        assert await _scan() == []
+        assert "enqueued hooks" not in caplog.text
+        await _session("chat")
+        assert await _scan() == ["chat"]
+    assert "enqueued hooks for 1 unprocessed" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_unreadable_records_fall_back_to_the_day_files(workspace, monkeypatch):
     from database import db
 

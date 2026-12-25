@@ -1609,6 +1609,7 @@ class LifecycleManager:
             from .session_hooks import HookContext
             from .session_inputs import session_input_ids
             from .session_manager import session_manager
+            from .unattended import is_sealed
             from database import db
 
             now = datetime.now()
@@ -1653,6 +1654,9 @@ class LifecycleManager:
                         # its checkpoint block carries the full id too: only a SUMMARY counts
                         if used < cutoff or has_session_summary(summaries, sid):
                             continue
+
+                if is_sealed(sid):
+                    continue  # never gets hooks (enqueue_hooks): not part of the backlog
 
                 msg_count = await db.messages.count_by_session(sid)
                 if msg_count < 2:
