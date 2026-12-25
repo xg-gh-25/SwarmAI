@@ -71,6 +71,26 @@ def test_the_health_script_says_disks_and_container(tmp_path):
     assert not sp.restart_loop(got)
 
 
+@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("df") is None, reason="needs bash and df")
+def test_the_deaths_of_a_version_taken_back_are_not_the_hives(tmp_path):
+    """An update's new container died again and again under the Hive's name and was taken back:
+    the container that runs now, asked by its id, died once (the swap's own stop)."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "docker").write_text(
+        "#!/usr/bin/env bash\n"
+        "case \"$*\" in *'{{.Id}}'*) echo 0ldc0nta1ner;; "
+        "inspect*) echo 'running false 0 2026-12-14T02:30:01.123456789Z';; "
+        "events*container=0ldc0nta1ner*) printf 'x\\n';; "
+        "events*) printf 'x\\nx\\nx\\nx\\n';; esac\n")
+    (bin_ / "docker").chmod(0o755)
+    env = {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
+    out = subprocess.run(["bash", "-c", sp.HEALTH_SH, "bash", str(sp.LOOP_WINDOW_S)], env=env, capture_output=True,
+                         timeout=30, text=True)
+    got = sp.parse_health(out.stdout)
+    assert got["deaths"] == 1 and not sp.restart_loop(got)
+
+
 def test_low_disk_and_restart_loop():
     assert sp.parse_health("home_free_gb=3\ndocker_free_gb=60\nnow=1000\ncontainer=running false 0 1970-01-01T00:15:00Z\n") \
         == {"home_free_gb": 3, "docker_free_gb": 60, "state": "running", "restarting": False, "restarts": 0,

@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from core import owner_id, process_group
 from core import session_registry
 from core import hive_boot  # imported first: its STARTED_AT is this process's start
 from utils.bundle_paths import get_resource_file
+from utils.file_lock import store_lock
+from database.sqlite import MIGRATION_LOCK_WAIT_S
 from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, chat_threads_router, workspace_router, settings_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
 from routers.ingestion import router as ingestion_router
 from routers.aws_account import router as aws_account_router
@@ -620,6 +623,23 @@ def _purge_corrupt_db(db_path: Path, reason: str) -> "Path | None":
     return isolate_store(db_path)
 
 
+def _has_content(db_path: Path) -> bool:
+    try:
+        return db_path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def _file_identity(db_path: Path) -> "tuple[int, int] | None":
+    """Which file is at *db_path* (device and inode; None: none), to tell a store another
+    backend put there from the one this backend found corrupt."""
+    try:
+        st = db_path.stat()
+        return st.st_dev, st.st_ino
+    except FileNotFoundError:
+        return None
+
+
 def _reseed_from_seed(user_db_path: Path) -> bool:
     """Atomically copy seed.db → user_db_path and set WAL pragmas.
 
@@ -685,6 +705,7 @@ async def _init_db_bounded(skip_schema: bool, timeout: float = 45.0) -> None:
     the run_2d3417d9 HIGH). So the OperationalError re-raise clause MUST precede
     the DatabaseError recovery clause.
     """
+    opened = _file_identity(get_app_data_dir() / "data.db")
     try:
         await asyncio.wait_for(initialize_database(skip_schema=skip_schema), timeout=timeout)
     except asyncio.TimeoutError:
@@ -727,36 +748,46 @@ async def _init_db_bounded(skip_schema: bool, timeout: float = 45.0) -> None:
             "+ re-seeding fresh + marking for user recovery, retry once",
             type(e).__name__, e,
         )
-        # PRESERVE the corrupt store (rename, never delete).
-        isolated = _purge_corrupt_db(
-            user_db_path, "Malformed database (migration raised, prevents crash-loop)"
-        )
-        # NON-SILENT — write the recovery marker IMMEDIATELY after isolate, BEFORE
-        # the reseed (adversarial MED, run_a456640f): if there is NO seed to recover
-        # from, the reseed fails and we re-raise into a bounded restart — but the
-        # user's data has ALREADY been renamed away, so the marker MUST already be on
-        # disk or the isolated location is silently lost (data preserved but the user
-        # never told where). Writing it here guarantees the recover-vs-discard
-        # decision is recorded on EVERY path, seed-or-no-seed. Best-effort — a marker
-        # failure must never block boot; the corrupt store is preserved regardless.
-        try:
-            write_recovery_marker(
-                get_app_data_dir(),
-                isolated_path=(isolated or "<already-absent>"),
-                reason=f"Corrupt data.db isolated at boot ({type(e).__name__}: {e}). "
-                       f"Your prior data is preserved in the isolated file — decide "
-                       f"recover vs discard. (A fresh store may have been seeded so the "
-                       f"app could start; if boot is looping, no seed was available.)",
-            )
-        except Exception as _mk_exc:  # noqa: BLE001 — surfacing is best-effort, never blocks boot
-            logger.error("Failed to write DB recovery marker (non-blocking): %s", _mk_exc)
-        # Now re-seed a FRESH store beside the isolated copy so the daemon stays
-        # reachable (option B, not a hard-down).
-        if not _reseed_from_seed(user_db_path):
-            # No seed to recover from — re-raise (bounded restart). The marker above
-            # already recorded the isolated location, so recovery is surfaceable even
-            # though this boot can't come up.
-            raise
+        # One backend at a time, and only the file this one found corrupt: when another backend
+        # starting on the same store isolated it and seeded a fresh one first, that fresh store
+        # is opened, never isolated.
+        with store_lock(user_db_path, MIGRATION_LOCK_WAIT_S):
+            now = _file_identity(user_db_path)
+            if now is not None and now != opened:
+                logger.warning("Another backend already replaced the corrupt data.db; opening its store")
+            else:
+                # (gone: another backend isolated and recorded it, and could not seed a store)
+                if now == opened:
+                    # PRESERVE the corrupt store (rename, never delete).
+                    isolated = _purge_corrupt_db(
+                        user_db_path, "Malformed database (migration raised, prevents crash-loop)"
+                    )
+                    # NON-SILENT — write the recovery marker IMMEDIATELY after isolate, BEFORE
+                    # the reseed (adversarial MED, run_a456640f): if there is NO seed to recover
+                    # from, the reseed fails and we re-raise into a bounded restart — but the
+                    # user's data has ALREADY been renamed away, so the marker MUST already be on
+                    # disk or the isolated location is silently lost (data preserved but the user
+                    # never told where). Writing it here guarantees the recover-vs-discard
+                    # decision is recorded on EVERY path, seed-or-no-seed. Best-effort — a marker
+                    # failure must never block boot; the corrupt store is preserved regardless.
+                    try:
+                        write_recovery_marker(
+                            get_app_data_dir(),
+                            isolated_path=(isolated or "<already-absent>"),
+                            reason=f"Corrupt data.db isolated at boot ({type(e).__name__}: {e}). "
+                                   f"Your prior data is preserved in the isolated file — decide "
+                                   f"recover vs discard. (A fresh store may have been seeded so the "
+                                   f"app could start; if boot is looping, no seed was available.)",
+                        )
+                    except Exception as _mk_exc:  # noqa: BLE001 — surfacing is best-effort, never blocks boot
+                        logger.error("Failed to write DB recovery marker (non-blocking): %s", _mk_exc)
+                # Now re-seed a FRESH store beside the isolated copy so the daemon stays
+                # reachable (option B, not a hard-down).
+                if not _reseed_from_seed(user_db_path):
+                    # No seed to recover from — re-raise (bounded restart). The marker above
+                    # already recorded the isolated location, so recovery is surfaceable even
+                    # though this boot can't come up.
+                    raise
         # Reset the DB INSTANCE's init flag so the retry actually re-runs
         # migrations on the FRESH db. SQLiteDatabase.initialize() short-circuits
         # on `if self._initialized: return` (sqlite.py:1738), and the failed
@@ -814,18 +845,23 @@ def _ensure_database_initialized() -> bool:
     user_db_path.parent.mkdir(parents=True, exist_ok=True)
 
     # --- Returning user: preserve existing data.db, skip init pipeline ---
-    if user_db_path.exists():
-        if user_db_path.stat().st_size == 0:
+    if _has_content(user_db_path):
+        logger.info(f"Using existing user database at {user_db_path}")
+        return True
+
+    # --- First launch: atomic seed copy, by one backend at a time. The store is looked at
+    # again under its lock: a second backend starting now would otherwise copy the seed over
+    # the store the first one already writes to.
+    with store_lock(user_db_path, MIGRATION_LOCK_WAIT_S):
+        if _has_content(user_db_path):
+            logger.info("Using the user database another backend just made at %s", user_db_path)
+            return True
+        if user_db_path.exists():
             # 0-byte = an interrupted create. Purge + fall through to re-seed.
             # (Malformed-but-nonzero is handled by the migration catch in
             # _init_db_bounded, not by an expensive pre-scan here.)
             _purge_corrupt_db(user_db_path, "Empty database")
-        else:
-            logger.info(f"Using existing user database at {user_db_path}")
-            return True
-
-    # --- First launch (or post-purge): atomic seed copy ---
-    return _reseed_from_seed(user_db_path)
+        return _reseed_from_seed(user_db_path)
 
 
 async def _deferred_refresh_defaults(label: str) -> None:
@@ -1039,13 +1075,13 @@ def _prewarm_recall_body() -> None:
 
 
 
-async def _end_child_groups() -> None:
+async def _end_child_groups(grace: float = process_group.GRACE_S) -> None:
     """The teardown's step for the child groups this backend started (core/process_group):
     end every one still registered, then remove the ledger. When ending them failed the ledger
     is kept: it is the record the next start sweeps them from. A failure is logged and the
     teardown goes on (backend.json is removed after this)."""
     try:
-        left = await asyncio.to_thread(process_group.end_all)
+        left = await asyncio.to_thread(process_group.end_all, grace)
         if left:
             logger.info("Ended %d child process group(s) at shutdown", left)
     except Exception as exc:  # noqa: BLE001 — the rest of the teardown still runs
@@ -2081,12 +2117,73 @@ async def lifespan(app: FastAPI):
         _register_teardown(None)   # the next lifespan in this process registers its own
 
 
+# A start that fails ends the process, with uvicorn's own code for it (desktop_main returns
+# the same). uvicorn leaves its loop at once, but the interpreter's exit then waits for every
+# non-daemon thread the start had made, and the teardown that ends them is registered only
+# once the start is complete: data.db's connection workers (database/sqlite _ConnectionPool)
+# kept a Hive's container "Up" with nothing listening, so its restart policy never ran. They
+# are ended here. What can still hold the exit after that is work in flight on an executor
+# thread (a git or AWS call, a large import), so the exit is also bounded.
+STARTUP_FAILURE = 3
+_FAILED_START_CLEANUP_S = 3.0   # the pools and the child groups, together
+_FAILED_START_EXIT_S = 5.0      # then: the logs flushed and the process ended
+_FAILED_START_KILL_S = 8.0      # then: ended without the flush (a flush that blocks)
+
+
+def _bound_failed_start_exit() -> None:
+    """End this process within _FAILED_START_KILL_S unless it has ended by itself."""
+    def flush_and_exit() -> None:
+        time.sleep(_FAILED_START_EXIT_S)
+        held = [t.name for t in threading.enumerate() if not t.daemon and t is not threading.main_thread()]
+        logger.error("Startup failed and the process did not end by itself (threads: %s); ending it",
+                     ", ".join(held) or "none")
+        _exit_process(STARTUP_FAILURE)
+
+    def exit_now() -> None:
+        time.sleep(_FAILED_START_KILL_S)
+        os._exit(STARTUP_FAILURE)
+
+    for fn in (flush_and_exit, exit_now):
+        threading.Thread(target=fn, name=f"failed-start-{fn.__name__}", daemon=True).start()
+
+
+async def _end_failed_start() -> None:
+    """What a start that failed had begun and that would outlive it or hold its exit."""
+    # Only in a process a launcher started: each sets SWARMAI_MODE (the CLI sweep above asks
+    # the same). A test's or a script's process goes on after a lifespan that failed in it.
+    if os.environ.get("SWARMAI_MODE"):
+        _bound_failed_start_exit()
+
+    async def release() -> None:
+        from database.sqlite import close_all_pools
+        # at once: a pool that waits for a statement in flight must not leave the children
+        await asyncio.gather(close_all_pools(), _end_child_groups(grace=1.0))
+    try:
+        await asyncio.wait_for(release(), timeout=_FAILED_START_CLEANUP_S)
+    except Exception:  # noqa: BLE001 — the startup's own error is the one to raise
+        logger.warning("Cleaning up after the failed start did not finish", exc_info=True)
+
+
+@asynccontextmanager
+async def _app_lifespan(app: FastAPI):
+    """``lifespan``, and the end of what a start that fails leaves (``_end_failed_start``)."""
+    started = False
+    try:
+        async with lifespan(app):
+            started = True
+            yield
+    except BaseException:
+        if not started:
+            await _end_failed_start()
+        raise
+
+
 # Create FastAPI application
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="AI Agent Platform API - Manage agents, skills, and MCP servers",
-    lifespan=lifespan,
+    lifespan=_app_lifespan,
 )
 
 # The App's browser origins: ONE list for CORS (who may read an answer) and for the

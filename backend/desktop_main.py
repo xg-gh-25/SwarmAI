@@ -572,6 +572,9 @@ def write_startup_log(message: str):
     """Write a startup log message before main logging is initialized."""
     try:
         log_file = get_log_dir() / "startup.log"
+        # a daemon that cannot start is started again for as long as it takes: two files at most
+        if log_file.exists() and log_file.stat().st_size > 1_000_000:
+            log_file.replace(log_file.with_name("startup.log.1"))
         timestamp = datetime.now().isoformat()
         with open(log_file, "a", encoding="utf-8") as f:
             f.write(f"[{timestamp}] {message}\n")
@@ -615,7 +618,14 @@ def run_daemon(argv: "list[str]") -> int:
             reload=False,     # Disable reload in bundled app
             workers=1,        # Single worker for bundled app
         )
-        asyncio.run(uvicorn.Server(config).serve())
+        server = uvicorn.Server(config)
+        asyncio.run(server.serve())
+        if not server.started:
+            # serve() returns, without raising, when the app's startup failed: launchd and
+            # the desktop app must see a failure (uvicorn's own command exits with this code)
+            from main import STARTUP_FAILURE
+            write_startup_log("Application startup failed (see the backend log)")
+            return STARTUP_FAILURE
         write_startup_log("Server stopped normally")
     except Exception as e:
         write_startup_log(f"Server error: {type(e).__name__}: {e}\n{traceback.format_exc()}")

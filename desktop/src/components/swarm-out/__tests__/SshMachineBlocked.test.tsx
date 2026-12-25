@@ -100,6 +100,35 @@ describe('an SSH machine that cannot keep a task', () => {
   });
 });
 
+describe('an SSH machine whose Hive is silent after a failed update', () => {
+  it('says why in its strip, with the update again; one whose connection is down does not', async () => {
+    const why = 'update to v2.7.1 failed: ...; update the machine again (Swarm Out settings) to go on';
+    mocks.list.mockResolvedValue([
+      { ...base, id: 'm5', name: 'back-box', status: 'running', reachable: false, error_message: why },
+      { ...base, id: 'm6', name: 'off-box', status: 'running', reachable: false, error_message: why, tunnel_error: 'timed out' },
+    ]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(2));
+    expect(within(row('off-box')).queryByTestId('so-ssh-update')).toBeNull();
+    expect(within(row('back-box')).queryByTestId('so-ssh-detail')).toBeNull();   // its strip, with the drawer closed
+    expect(within(row('back-box')).getByTestId('so-ssh-update-failed').textContent).toBe(why);
+    fireEvent.click(within(row('back-box')).getByTestId('so-ssh-update'));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('m5'));
+  });
+
+  it('one that restarts in a loop because of it says why in the loop strip', async () => {
+    const why = 'update to v2.7.1 failed: ...; update the machine again (Swarm Out settings) to go on';
+    mocks.list.mockResolvedValue([{ ...base, id: 'm7', name: 'loop-box', status: 'running', reachable: false,
+      blocked: 'crash_loop', restarts: 9, error_message: why }]);
+    render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(1));
+    expect(within(row('loop-box')).queryByTestId('so-ssh-detail')).toBeNull();
+    expect(within(row('loop-box')).getByTestId('so-ssh-update-failed').textContent).toBe(why);
+    fireEvent.click(within(row('loop-box')).getByTestId('so-ssh-update'));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('m7'));
+  });
+});
+
 describe('an SSH machine whose sign-in for private work lapsed', () => {
   // its sign-in check failed (backend core/carriers/ssh signin_reason): it keeps only private and
   // named tasks away, so it is attention, not error, and the note says general tasks still go there

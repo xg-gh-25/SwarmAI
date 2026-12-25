@@ -484,7 +484,7 @@ def test_migration_rolls_back(world):  # noqa: F811
     asyncio.run(sp.update(hid, "2.5.6"))
     status, error, version, _ = store.status_of(world["db"], hid)
     assert (status, version) == ("running", VERSION) and "identity check" in error and "started again" in error
-    assert m.steps()[-2:] == ["identity check", "rollback"] and "update profile" not in m.steps()
+    assert m.steps()[-3:] == ["identity check", "rollback", "store check"] and "update profile" not in m.steps()
     # the old container still has what it used: its profile and the trust in it
     trust = world["aws"].trust["SwarmAI-Hive-old-box"]
     assert {"AWS": ADMIN} in _principals(trust)

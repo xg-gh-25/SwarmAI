@@ -752,6 +752,8 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
               {blocked && (
                 // a lapsed sign-in still lets general tasks in: attention, not error
                 <Strip tone={PRIVATE_ONLY.includes(blocked) ? 'attention' : 'error'} testId="so-ssh-blocked-strip">
+                  {/* a loop after a failed update: the version put back may be unable to run */}
+                  {blocked === 'crash_loop' && m.error_message && <StripRow textTestId="so-ssh-update-failed" text={m.error_message} />}
                   <StripRow textTestId="so-ssh-blocked"
                     text={blocked === 'disk_full' ? t('swarmOut.ssh.diskFullDetail', { free: m.free_gb ?? 0 })
                       : blocked === 'cert_unreadable' ? t('swarmOut.ssh.certUnreadableDetail')
@@ -776,6 +778,14 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                 <Strip tone="error" testId="so-ssh-unreachable">
                   <StripRow textTestId="so-ssh-tunnel"
                     text={m.tunnel_error ? t('swarmOut.page.sshUnreachableWhy', { why: m.tunnel_error }) : t('swarmOut.page.sshUnreachable')} />
+                  {/* its Hive is silent, not its connection, after an update that failed: the
+                      version put back may be unable to run, so why, and the update again */}
+                  {!m.tunnel_error && m.error_message && (
+                    <StripRow textTestId="so-ssh-update-failed" text={m.error_message}>
+                      <button type="button" className={primaryBtn} disabled={busy} data-testid="so-ssh-update"
+                        onClick={() => void act(() => hiveService.updateSsh(m.id))}>{t('swarmOut.ssh.updateNow')}</button>
+                    </StripRow>
+                  )}
                 </Strip>
               )}
             </>}

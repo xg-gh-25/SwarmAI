@@ -176,6 +176,7 @@ skills/s_pollinate/scripts/render_style_thumbnails.py:main  # exempt: style thum
 skills/s_project-manager/scripts/verify_ddd_complete.py:record_setup_state  # exempt: .artifacts/setup.json
 templates/ddd-skills/s_ddd-persist/scripts/locked_write.py:locked_read_modify_write  # exempt: runs only on hosts without SwarmAI; refuses when SWARM_BACKEND_BIN is set (CDF writes DDD docs there)
 utils/file_lock.py:md_lock  # exempt: the .lock sidecar
+utils/file_lock.py:store_lock  # exempt: the .migration-lock sidecar of a SQLite store
 scripts/probe_ddd.py:_bootstrap_holds  # exempt: eval probe fixture in a temp workspace
 scripts/eval_runner.py:write_gate_manifest  # exempt: eval gate input-hash manifest
 scripts/eval_runner.py:product_tree_hash  # exempt: a private temporary git index copy; no governed file

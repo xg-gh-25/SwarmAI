@@ -61,6 +61,7 @@ class Machine:
         self.certs: list[str] = []
         self.whoami = None
         self.hive = ""
+        self.store = "ok\n"
 
     async def run(self, host, remote, data=None, timeout=60, step="", tries=3):
         self.calls.append((step, remote, data or b""))
@@ -85,6 +86,8 @@ class Machine:
         if step == "identity check":
             who = self.whoami or f"arn:aws:sts::123456789012:assumed-role/SwarmAI-Hive-{self.hive}/s"
             return json.dumps(who) + "\n"
+        if step == "store check":
+            return self.store
         return "ok\n"
 
     def steps(self) -> list[str]:
@@ -250,7 +253,8 @@ def test_update_rolls_back_on_failed_health(world, monkeypatch):
     asyncio.run(sp.update(mid, "2.5.6"))
     status, error, version, _ = store.status_of(world["db"], mid)
     assert status == "running" and version == VERSION and "started again" in error
-    assert m.steps()[-4:] == ["preflight", "image", "update", "rollback"]
+    assert m.steps()[-5:] == ["preflight", "image", "update", "rollback", "store check"]
+    assert "cannot open" not in error, "the old version can open its store: nothing more to say"
     # the image of the new version carries the helper's version in its tag
     assert f"2.5.6-h{sp.ssh_identity.HELPER_VERSION}" in [c for c in m.calls if c[0] == "image"][-1][1]
     # the swap got the environment from the Host, on stdin
@@ -291,6 +295,85 @@ def test_update_rolls_back_on_failed_health(world, monkeypatch):
         return first, second
     first, second = asyncio.run(follow_twice())
     assert first == ["dev-dsk-alice-1a-0123abcd"] and second == [] and started == [(mid, "2.5.7")]
+
+
+def _fail_update(world, m: Machine, why: str = "") -> tuple:
+    mid = _install(world, m)
+    asyncio.run(sp.claim_update(mid))
+
+    async def health(mid, timeout=0, version=None):
+        raise sp.SshInstallError(why or "start: the Hive did not answer /health within 120s")
+    world["monkeypatch"].setattr(sp, "_health", health)
+    asyncio.run(sp.update(mid, "2.5.6"))
+    return store.status_of(world["db"], mid)
+
+
+@pytest.mark.parametrize("why", ["", "start: " + "x" * 900], ids=["short", "long"])
+def test_a_rollback_onto_a_store_too_new_says_to_update_again(world, why):
+    """The version put back cannot open what the new one migrated: the error says so, and that
+    updating again is the way on, however long the failure's own text is. The machine stays
+    'running', the state an update can be claimed from."""
+    m = Machine()
+    m.store = "a warning of docker's\nstore=13\nopens=12\n"
+    status, error, version, _ = _fail_update(world, m, why)
+    assert (status, version) == ("running", VERSION)
+    assert error.startswith("update to v2.5.6 failed: start: ") and len(error) <= 500
+    assert "cannot open the store v2.5.6 already migrated (schema 13, it opens up to 12)" in error
+    assert error.endswith("update the machine again (Swarm Out settings) to go on")
+
+
+@pytest.mark.parametrize("store_says", ["store=12\nopens=12\n", "ok\n"], ids=["current", "no-store"])
+def test_a_rollback_onto_a_store_it_can_open_says_what_it_said(world, store_says):
+    m = Machine()
+    m.store = store_says
+    status, error, _, _ = _fail_update(world, m)
+    assert status == "running" and error.endswith("; the previous version was started again")
+
+
+def test_a_rollback_whose_store_was_not_read_says_so(world):
+    status, error, _, _ = _fail_update(world, Machine(fail="store check"))
+    assert status == "running" and "previous version was started again" in error
+    assert "if this Hive does not answer, update the machine again in Swarm Out settings" in error
+
+
+def test_the_store_check_asks_the_version_put_back(tmp_path):
+    """STORE_SH, run by a real bash with a docker that runs the image's Python here: the store's
+    version, and the newest one that image's own code opens. No store: nothing."""
+    import sqlite3
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from core.ingestion.api_v2 import SCHEMA_V2_VERSION
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    data = home / ".swarmai-hive" / "data"
+    bin_dir.mkdir()
+    data.mkdir(parents=True)
+    (bin_dir / "docker").write_text(
+        '#!/bin/bash\nif [ "$1" = inspect ]; then echo sha256:0ld; exit 0; fi\nshift\n'
+        'while [ $# -gt 0 ]; do case "$1" in -e) export "$2"; shift 2;; -u|-v|--network) shift 2;;\n'
+        '  --rm) shift;; *) break;; esac; done\n'
+        '[ "$1" = sha256:0ld ] || exit 7\nshift 2\nexec "$HOST_PYTHON" "$@"\n')
+    (bin_dir / "docker").chmod(0o755)
+    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", HOME=str(home), HOST_PYTHON=sys.executable)
+
+    def check() -> dict:
+        out = subprocess.run(["bash", "-c", sp.STORE_SH], env=env, capture_output=True, text=True, timeout=60,
+                             cwd=Path(sp.__file__).resolve().parents[1])
+        assert out.returncode == 0, out.stderr
+        return sp._parse_kv(out.stdout)
+    assert check() == {}
+    conn = sqlite3.connect(data / "ingestion.db")
+    conn.execute("PRAGMA user_version=77")
+    conn.close()
+    assert check() == {"store": "77", "opens": str(SCHEMA_V2_VERSION)}
+
+
+def test_a_start_that_exits_is_started_again_until_the_rollback():
+    """A failed start's exit (tests/test_failed_start_exits.py) is docker's to repeat while the
+    Host waits for /health; the rollback removes the container, restarting or not."""
+    assert "docker run -d --name swarmai-hive --restart unless-stopped " in sp.SWAP_SH
+    assert "docker rm -f swarmai-hive " in sp.ROLLBACK_SH.split("docker rename")[0]
 
 
 def test_remove_keeps_data(world):

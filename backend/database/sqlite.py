@@ -14,7 +14,7 @@ from typing import Any, Optional, TypeVar, Generic, ClassVar
 from uuid import uuid4
 
 from config import get_app_data_dir
-from utils.file_lock import flock_exclusive, flock_unlock
+from utils.file_lock import store_lock
 from database.base import BaseTable, BaseDatabase
 
 logger = logging.getLogger(__name__)
@@ -1731,6 +1731,11 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 39 — model_waits: chat turns waiting for a model that could not be reached (2026-12-24)
 CURRENT_SCHEMA_VERSION = 39
 
+#: how long an opener waits for another one that creates or migrates the store. The wait holds
+#: the event loop, so main._init_db_bounded's own limit (the same 45 s) cannot end it: a holder
+#: that hangs fails this start, and the supervisor starts it again.
+MIGRATION_LOCK_WAIT_S = 45.0
+
 #: core/model_wait: one row per session whose turn waits (migration v39)
 _MODEL_WAITS_DDL = """
     CREATE TABLE IF NOT EXISTS model_waits (
@@ -2558,18 +2563,12 @@ class SQLiteDatabase(BaseDatabase):
             # Even seed-sourced / returning-user databases need migrations:
             # new tables (skill_metrics, messages_fts) added after the seed was
             # built must be created.  Migrations are all idempotent (IF NOT EXISTS).
-            lock_path = Path(str(self.db_path) + ".migration-lock")
-            lock_fd = open(lock_path, "w")
-            try:
-                flock_exclusive(lock_fd)
+            with store_lock(self.db_path, MIGRATION_LOCK_WAIT_S):
                 async with aiosqlite.connect(str(self.db_path)) as conn:
                     await conn.execute("PRAGMA journal_mode=WAL")
                     await conn.execute("PRAGMA busy_timeout=5000")
                     _WALConnection._wal_initialized.add(str(self.db_path))
                     await self._run_migrations(conn)
-            finally:
-                flock_unlock(lock_fd)
-                lock_fd.close()
             self._initialized = True
             return
 
@@ -2577,10 +2576,7 @@ class SQLiteDatabase(BaseDatabase):
         t0 = time.monotonic()
         logger.info("DB init: opening connection to %s", self.db_path)
 
-        lock_path = Path(str(self.db_path) + ".migration-lock")
-        lock_fd = open(lock_path, "w")
-        try:
-            flock_exclusive(lock_fd)
+        with store_lock(self.db_path, MIGRATION_LOCK_WAIT_S):
             async with aiosqlite.connect(str(self.db_path)) as conn:
                 t1 = time.monotonic()
                 logger.info("DB init: connection opened in %.2fs, executing schema...", t1 - t0)
@@ -2603,9 +2599,6 @@ class SQLiteDatabase(BaseDatabase):
                 await self._run_migrations(conn)
                 t3 = time.monotonic()
                 logger.info("DB init: migrations completed in %.2fs (total: %.2fs)", t3 - t2, t3 - t0)
-        finally:
-            flock_unlock(lock_fd)
-            lock_fd.close()
 
         self._initialized = True
 

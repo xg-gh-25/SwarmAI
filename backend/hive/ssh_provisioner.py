@@ -70,8 +70,12 @@ and after each install and update; nothing else of the person's (their images, c
 volumes, their own build cache) is touched.
 
 ``update`` (D7): the preflight, the new version's image (step 2), the old container stopped and
-the new one started, ``/health`` and the new container's identity awaited; when the new one does
-not come up, the old one is started again; once it is kept, the old container, every other
+the new one started, ``/health`` and the new container's identity awaited (a start that fails
+exits, and ``--restart unless-stopped`` starts it again within that wait: a fault that passes
+costs one more start, one that does not ends in the rollback); when the new one does
+not come up, the old one is started again, and when the new one had already migrated the CDF
+store past what the old one can open (STORE_SH), the machine's error says that updating again
+is the way on: nothing here restores or deletes a store; once it is kept, the old container, every other
 image of the Hive and the build cache go (COMMIT_SH). A machine installed before its own identity (on a profile of the
 person's) moves to it in its update, and back with the old container when that fails. Its
 claim, like the restart's, records this boot (hive/claims): one a stopped SwarmAI left is
@@ -826,6 +830,24 @@ if docker inspect swarmai-hive-old >/dev/null 2>&1; then
 fi
 '''
 
+# After a rollback, read-only: the version the CDF store on the machine is at, and the newest one
+# the version now back can open, asked of that version's own code in its own image (its
+# container may be restarting because it cannot open the store).
+STORE_SH = r'''
+set -eu
+db="$HOME/.swarmai-hive/data/ingestion.db"
+[ -f "$db" ] || exit 0
+img="$(docker inspect -f '{{.Image}}' swarmai-hive)"
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$HOME:$HOME" -e HOME="$HOME" -e STORE="$db" \
+  "$img" /opt/swarmai/backend/.venv/bin/python -c '
+import os, pathlib, sqlite3
+from core.ingestion.api_v2 import SCHEMA_V2_VERSION
+conn = sqlite3.connect(pathlib.Path(os.environ["STORE"]).as_uri() + "?mode=ro", uri=True)
+print("store=%d" % conn.execute("PRAGMA user_version").fetchone()[0])
+print("opens=%d" % SCHEMA_V2_VERSION)
+'
+'''
+
 # The new container kept: the old one and every other image of the Hive go, then the build cache
 # (the BuildKit records of an image built before the classic builder are only free once that
 # image is gone).
@@ -908,8 +930,10 @@ fi
 now="$(date -u +%s)"; echo "now=$now"
 echo "container=$(docker inspect -f '{{.State.Status}} {{.State.Restarting}} {{.RestartCount}} {{.State.StartedAt}}' swarmai-hive 2>/dev/null || echo missing)"
 # how often the Hive's container died in the last LOOP_WINDOW_S (docker's own event log, kept
-# since the daemon started): what a loop is, where RestartCount counts the container's whole life
-if deaths="$(docker events --since "$(( now - $1 ))" --until "$now" --filter container=swarmai-hive \
+# since the daemon started): what a loop is, where RestartCount counts the container's whole life.
+# This container's, by its id: a new version an update tried and took back died under the same name
+id="$(docker inspect -f '{{.Id}}' swarmai-hive 2>/dev/null || true)"
+if [ -n "$id" ] && deaths="$(docker events --since "$(( now - $1 ))" --until "$now" --filter "container=$id" \
     --filter event=die --format x 2>/dev/null)"; then
   echo "deaths=$(printf '%s' "$deaths" | grep -c x)"
 fi
@@ -1670,6 +1694,31 @@ async def retry(machine_id: str) -> None:
     _keep(_guarded(machine_id, _install(machine_id)), f"ssh-retry-{machine_id[:8]}")
 
 
+def _failed_update(version: str, why: str, then: str) -> str:
+    """The machine's error after a failed update, at most 500 characters: *why* is what is
+    shortened, never *then* (what became of the machine, and what to do)."""
+    head = f"update to v{version} failed: "
+    return head + why[:max(0, 500 - len(head) - len(then))] + then
+
+
+async def _rolled_back(host: str, version: str) -> str:
+    """What a rollback left, for the machine's error: the previous version runs again, or it was
+    started again and cannot open the CDF store *version* migrated before it failed, so the
+    Hive stays silent until the machine is updated again."""
+    try:
+        got = _parse_kv(await _run(host, _bash(STORE_SH), timeout=60, step="store check"))
+        at, opens = int(got.get("store") or 0), int(got.get("opens") or 0)
+    except Exception as e:  # noqa: BLE001 — a note for the person; the rollback itself is done
+        logger.warning("ssh_provisioner: the store on %s was not read after the rollback (%s)", host, e)
+        return ("; the previous version was started again (whether it can open the store was not found "
+                "out: if this Hive does not answer, update the machine again in Swarm Out settings)")
+    if at <= opens:
+        return "; the previous version was started again"
+    return (f"; the previous version was started again but cannot open the store v{version} already "
+            f"migrated (schema {at}, it opens up to {opens}), so this Hive does not answer. Nothing is "
+            "lost: update the machine again (Swarm Out settings) to go on")
+
+
 async def update(machine_id: str, version: str) -> bool:
     """A claimed ('updating') machine to *version*: new image, container swapped, ``/health``
     at that version and the new container's identity the Hive's role; the old container
@@ -1757,7 +1806,7 @@ async def update(machine_id: str, version: str) -> bool:
         want = await asyncio.to_thread(build_identity.current_id)
         return not (want and host_artifacts.building("package", version, want))
     except Exception as e:  # noqa: BLE001 — restore what ran before, say why
-        why = str(e)[:400]
+        why, then = str(e), ""
         # before the swap the old container never stopped: the machine still runs it; once the
         # new one is kept (committed) there is no old one, and the new one runs
         still_runs = not swapped or committed
@@ -1765,15 +1814,15 @@ async def update(machine_id: str, version: str) -> bool:
             try:
                 row = await _row(machine_id)
                 await _run(config(row)["ssh_host"], _bash(ROLLBACK_SH), timeout=120, step="rollback")
-                why += "; the previous version was started again"
                 still_runs = True
+                then = await _rolled_back(config(row)["ssh_host"], version)
             except Exception as e2:  # noqa: BLE001
-                why += f"; restoring the previous version failed too ({str(e2)[:120]})"
-        logger.warning("ssh_provisioner: update of %s failed (%s)", machine_id, why)
+                then = f"; restoring the previous version failed too ({str(e2)[:120]})"
+        logger.warning("ssh_provisioner: update of %s failed (%s%s)", machine_id, why, then)
         try:
             kept = {"version": version} if committed else {}    # the new container is the one running
             await _set(machine_id, status="running" if still_runs else "error",
-                       error_message=f"update to v{version} failed: {why}"[:500], **kept)
+                       error_message=_failed_update(version, why, then), **kept)
         except Exception:  # noqa: BLE001
             pass
         from hive.provisioner import BuildPackageMissing

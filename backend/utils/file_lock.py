@@ -36,7 +36,10 @@ For non-blocking (try-lock) semantics::
 """
 from __future__ import annotations
 
+import errno
 import platform
+import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -100,6 +103,44 @@ def flock_unlock(fd) -> None:
             pass
     else:
         fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+#: what a try for a held lock says: flock (EAGAIN), msvcrt.locking (EACCES, EDEADLK)
+_HELD = (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK)
+
+
+@contextmanager
+def store_lock(db_path: "Path | str", timeout_s: "float | None" = None):
+    """One creator, migrator or recoverer of a SQLite store at a time, across the threads and
+    processes that open it (``<db>.migration-lock`` next to it).
+
+    Take it before deciding, then read the file's existence and version again inside: whoever
+    waited finds the store current. An open that finds the store current needs no lock. Not
+    re-entrant: a second ``store_lock`` of the same store inside the first waits for itself.
+    The kernel drops the lock with its holder, so a dead process never blocks the next one.
+
+    Waits as long as the holder works (a large store's backup takes a while), or *timeout_s*
+    seconds: then ``sqlite3.OperationalError`` "database is locked", what an opener already
+    handles for a busy store. Tried again and again rather than waited for in the kernel, so
+    the bound holds, and Windows, whose blocking call gives up after ten seconds, is the same.
+    """
+    end = None if timeout_s is None else time.monotonic() + timeout_s
+    with open(str(db_path) + ".migration-lock", "w") as fd:
+        while True:
+            try:
+                flock_exclusive_nb(fd)
+                break
+            except OSError as exc:
+                if exc.errno not in _HELD:
+                    raise
+            if end is not None and time.monotonic() >= end:
+                raise sqlite3.OperationalError(
+                    f"database is locked: another opener is creating or migrating {db_path}")
+            time.sleep(0.02)
+        try:
+            yield
+        finally:
+            flock_unlock(fd)
 
 
 @contextmanager

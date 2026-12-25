@@ -1,18 +1,24 @@
 """SQLite storage for the Cognitive Distillation Flow.
 
 - ``ingestion_db_path`` resolves the per-user store.
-- ``connect_rw`` creates and validates the WAL database.
+- ``connect_rw`` opens the WAL database. A current store is opened without a lock; creating,
+  migrating or isolating one happens under ``utils.file_lock.store_lock``, one opener at a
+  time, and is decided again under it.
 - ``connect_ro`` opens an existing database without creating it.
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from config import get_app_data_dir
+from utils.file_lock import store_lock
 
 from .api import DB_FILENAME, PRAGMAS, SCHEMA_DDL, SCHEMA_VERSION
 from .api_v2 import SCHEMA_V2_DDL, SCHEMA_V2_VERSION, UNIT_BASIS_DDL
@@ -177,7 +183,8 @@ class MigrationBackupFailed(OSError):
 def _backup_before_migration(conn: sqlite3.Connection, path: Path, version: int) -> Path:
     """Copy the store before a migration that rebuilds a table (AGENT § Safety: a
     destructive step in shipped code first takes a backup and checks it opens and is
-    complete). Returns the backup path; raises ``MigrationBackupFailed`` otherwise."""
+    complete). Returns the backup path; raises ``MigrationBackupFailed`` otherwise, with
+    nothing left of its own copy (a full disk would keep one more at each start)."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     dest = path.with_name(f"{path.name}.pre-v{SCHEMA_V2_VERSION}-from-v{version}-{stamp}.bak")
     try:
@@ -197,28 +204,37 @@ def _backup_before_migration(conn: sqlite3.Connection, path: Path, version: int)
         finally:
             check.close()
     except sqlite3.Error as exc:
+        _remove_backup(dest)
         raise MigrationBackupFailed(f"backup before migration failed: {exc}") from exc
     if not ok:
+        _remove_backup(dest)
         raise MigrationBackupFailed(f"backup before migration incomplete: {dest}")
     return dest
 
 
-def _drop_older_migration_backups(path: Path, keep: Path) -> int:
+def _remove_backup(backup: Path) -> bool:
+    """One backup file and its sidecars; whether it is gone. What cannot be removed is logged."""
+    for f in (backup, backup.with_name(backup.name + "-wal"), backup.with_name(backup.name + "-shm")):
+        try:
+            f.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("ingestion store: migration backup %s not removed: %s", f, exc)
+    return not backup.exists()
+
+
+def _drop_older_migration_backups(path: Path, keep: Path, step: str = "v*-from-v*") -> int:
     """After a migration succeeded on a checked backup *keep*, remove the backups earlier
     migrations left next to the store (with their ``-wal``/``-shm`` files). The newest
     backup is always a complete copy taken later than any of them, so each migration
-    leaves one backup instead of one more. Returns the number removed; a file that cannot
-    be removed stays and is logged, it never fails the open."""
+    leaves one backup instead of one more. With *step* (``v12-from-v11``), before the
+    migration runs: only the copies earlier failed tries of this same step made of the same
+    store, so a start that fails again and again keeps one. Returns the number removed; a file that cannot
+    be removed stays and is logged, it never fails the open. Only under the store's lock:
+    none of them is then a backup another opener is still writing or checking."""
     removed = 0
-    for old in path.parent.glob(f"{path.name}.pre-v*-from-v*-*.bak"):
-        if old == keep:
-            continue
-        for f in (old, old.with_name(old.name + "-wal"), old.with_name(old.name + "-shm")):
-            try:
-                f.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("ingestion store: older migration backup %s not removed: %s", f, exc)
-        removed += not old.exists()
+    for old in path.parent.glob(f"{path.name}.pre-{step}-*.bak"):
+        if old != keep:
+            removed += _remove_backup(old)
     return removed
 
 
@@ -362,14 +378,109 @@ def _assert_pragmas(conn: sqlite3.Connection) -> None:
             raise sqlite3.DatabaseError(f"PRAGMA {name} expected {value!r}, got {actual!r}")
 
 
+def _unsupported(version: int) -> sqlite3.DatabaseError:
+    text = f"unsupported ingestion schema {version}"
+    if version > SCHEMA_V2_VERSION:
+        text += (f": this version of SwarmAI knows up to {SCHEMA_V2_VERSION}, a newer one migrated "
+                 "this store; update SwarmAI to open it")
+    return sqlite3.DatabaseError(text)
+
+
+#: held by this process's openers from their look at the file to their first read of it, and
+#: while the file is moved away or connected to under the store's lock (``_connect_here``)
+_OPENING = threading.Lock()
+
+
+def _file_id(path: Path) -> "tuple[int, int] | None":
+    """Which file is at *path* (device and inode); None: none, or an empty one."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (st.st_dev, st.st_ino) if st.st_size else None
+
+
+def _connect_here(path: Path, mode: str, busy_timeout_ms: int):
+    """The file at *path* connected and read once: (connection, its user_version, or the
+    sqlite3.Error the read met); None when there is no store, or the file was moved away
+    meanwhile. Never creates one.
+
+    One step, because SQLite opens the file at connect but its -wal and -shm by name at the
+    first read. When a corrupt store is isolated and made again between the two, the connection
+    holds the old file with the new store's -wal and would checkpoint one into the other; so
+    the file at *path* must still be the one opened, whatever the read said. Closing such a
+    connection also drops every lock this process has on the new store (POSIX locks are the
+    process's), so within a process nobody moves the file or connects to a new one meanwhile."""
+    with _OPENING:
+        opened = _file_id(path)
+        if opened is None:
+            return None
+        conn = None
+        try:
+            conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode={mode}", uri=True,
+                                   timeout=busy_timeout_ms / 1000, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
+            found = _pragma_value(conn, "user_version")
+        except sqlite3.Error as exc:
+            found = exc
+        except BaseException:
+            if conn is not None:
+                conn.close()
+            raise
+        if _file_id(path) != opened or getattr(found, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
+            if conn is not None:
+                conn.close()
+            return None
+        return conn, found
+
+
+def _open_current(path: Path, busy_timeout_ms: int) -> sqlite3.Connection | None:
+    """The store when it is there and current, opened without the lock; None when it has to be
+    created, migrated or isolated (or another opener is doing that now), which the caller
+    decides under the lock, where a file that really cannot be opened raises. A store of a
+    newer version, a busy one and any other fault raise as they are."""
+    here = _connect_here(path, "rw", busy_timeout_ms)
+    if here is None:
+        return None
+    conn, found = here
+    try:
+        if isinstance(found, sqlite3.Error):
+            raise found
+        if found == SCHEMA_V2_VERSION:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            _assert_pragmas(conn)
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
+        if found > SCHEMA_V2_VERSION:
+            raise _unsupported(found)
+    except BaseException as exc:
+        if conn is not None:
+            conn.close()
+        if _is_corruption(exc):
+            return None
+        raise
+    conn.close()
+    return None
+
+
+def _is_unmade(conn: sqlite3.Connection) -> bool:
+    """A store whose creator died between the first PRAGMA and the schema's COMMIT: a file with
+    a header, no version and no table."""
+    return (_pragma_value(conn, "user_version") == 0
+            and conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0)
+
+
 def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Open the store, creating or migrating it first when needed. Only under the store's lock."""
     existed = path.exists()
-    conn = sqlite3.connect(path, timeout=busy_timeout_ms / 1000, isolation_level=None)
+    with _OPENING:
+        conn = sqlite3.connect(path, timeout=busy_timeout_ms / 1000, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
-        if not existed or path.stat().st_size == 0:
+        if not existed or path.stat().st_size == 0 or _is_unmade(conn):
             for name, value in PRAGMAS:
                 conn.execute(f"PRAGMA {name}={value}")
                 _assert_one_pragma(conn, name)
@@ -403,6 +514,7 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
             steps[4] = steps[5] = steps[3]
             if version in steps and SCHEMA_V2_VERSION == 12:
                 backup = _backup_before_migration(conn, path, int(version))
+                _drop_older_migration_backups(path, backup, f"v{SCHEMA_V2_VERSION}-from-v{version}")
                 conn.executescript(
                     f"BEGIN IMMEDIATE;\n{steps[version]}\n"
                     f"PRAGMA user_version={SCHEMA_V2_VERSION};\nCOMMIT;"
@@ -410,12 +522,19 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
                 _drop_older_migration_backups(path, backup)
                 if int(version) < 11:
                     # v11 released the settled plans' bytes: give the pages back to the
-                    # file system (auto_vacuum is INCREMENTAL; the rows run the vacuum)
-                    conn.execute("PRAGMA incremental_vacuum").fetchall()
+                    # file system (auto_vacuum is INCREMENTAL). executescript runs a statement to
+                    # its end; execute() stops at the first step, one page, where the PRAGMA
+                    # returns no row (SQLite 3.55)
+                    try:
+                        conn.executescript("PRAGMA incremental_vacuum;")
+                    except sqlite3.OperationalError as exc:
+                        # the store is migrated and open to others, one of them writing: the
+                        # daily cleanup (worker.cleanup_expired) gives the pages back
+                        logger.warning("ingestion store: space not given back yet: %s", exc)
         _assert_pragmas(conn)
         version = _pragma_value(conn, "user_version")
         if version != SCHEMA_V2_VERSION:
-            raise sqlite3.DatabaseError(f"unsupported ingestion schema {version}")
+            raise _unsupported(version)
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
     except BaseException:
@@ -444,44 +563,76 @@ def _is_corruption(exc: BaseException) -> bool:
     return is_corruption_error(exc)
 
 
+def _rename(src: Path, dest: Path, wait_s: float = 2.0) -> None:
+    """Rename; on Windows, which refuses it while a file is open, wait a moment for the other
+    openers that have just found the store corrupt to close it."""
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            src.rename(dest)
+            return
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+        time.sleep(0.05)
+
+
 def _isolate_corrupt(path: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     isolated = path.with_name(f"{path.name}.corrupt-{stamp}")
-    path.rename(isolated)
+    _rename(path, isolated)
     for suffix in ("-wal", "-shm"):
         sidecar = Path(str(path) + suffix)
         if sidecar.exists():
-            sidecar.rename(Path(str(isolated) + suffix))
+            _rename(sidecar, Path(str(isolated) + suffix))
     return isolated
 
 
-def connect_rw(*, busy_timeout_ms: int = 5000) -> sqlite3.Connection:
-    """Open the writable CDF store, creating or recovering it when needed."""
+#: connect_rw's own busy timeout
+BUSY_TIMEOUT_MS = 5000
+
+
+def connect_rw(*, busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> sqlite3.Connection:
+    """Open the writable CDF store, creating or recovering it when needed. While another opener
+    does that, waits for it; a caller that asked for a shorter busy timeout than the default
+    is on a budget and waits that long, then gets the "database is locked" of a busy store."""
     path = ingestion_db_path()
-    try:
-        return _create(path, busy_timeout_ms)
-    except sqlite3.DatabaseError as exc:
-        if not path.exists() or not _is_corruption(exc):
-            raise
-        isolated = _isolate_corrupt(path)
-        conn = _create(path, busy_timeout_ms)
-        now = datetime.now(timezone.utc).isoformat()
-        detail = json.dumps({"isolated_path": str(isolated), "reason": str(exc)}, ensure_ascii=False)
-        conn.execute(
-            "INSERT INTO ingestion_events(at, kind, detail) VALUES (?, 'restored_orphan', ?)",
-            (now, detail),
-        )
+    conn = _open_current(path, busy_timeout_ms)
+    if conn is not None:
         return conn
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with store_lock(path, None if busy_timeout_ms >= BUSY_TIMEOUT_MS else busy_timeout_ms / 1000):
+        try:
+            return _create(path, busy_timeout_ms)
+        except sqlite3.DatabaseError as exc:
+            # judged on the store as it is under the lock: one another opener isolated and
+            # made again a moment ago opened above, and is never isolated a second time
+            if not path.exists() or not _is_corruption(exc):
+                raise
+            with _OPENING:
+                isolated = _isolate_corrupt(path)
+            conn = _create(path, busy_timeout_ms)
+            now = datetime.now(timezone.utc).isoformat()
+            detail = json.dumps({"isolated_path": str(isolated), "reason": str(exc)}, ensure_ascii=False)
+            conn.execute(
+                "INSERT INTO ingestion_events(at, kind, detail) VALUES (?, 'restored_orphan', ?)",
+                (now, detail),
+            )
+            return conn
 
 
 def connect_ro() -> sqlite3.Connection:
     """Open the existing CDF store read-only; never create a database file."""
     path = ingestion_db_path()
-    if not path.is_file():
+    here = _connect_here(path, "ro", BUSY_TIMEOUT_MS)
+    if here is None:
+        # one more look when another opener has just put a new store there
+        here = _connect_here(path, "ro", BUSY_TIMEOUT_MS)
+    if here is None:
         raise FileNotFoundError(path)
-    uri = f"file:{path.resolve().as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, isolation_level=None)
-    conn.row_factory = sqlite3.Row
+    conn, found = here
+    if conn is None:
+        raise found
     conn.execute("PRAGMA query_only=ON")
     if _pragma_value(conn, "query_only") != 1:
         conn.close()

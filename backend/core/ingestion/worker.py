@@ -677,7 +677,8 @@ def cleanup_expired(
     if vacuum:
         pages = int(conn.execute("PRAGMA freelist_count").fetchone()[0])
         while pages > 0:
-            conn.execute(f"PRAGMA incremental_vacuum({min(1000, pages)})")
+            # executescript: execute() stops at the first page (store._create says why)
+            conn.executescript(f"PRAGMA incremental_vacuum({min(1000, pages)});")
             updated = int(conn.execute("PRAGMA freelist_count").fetchone()[0])
             if updated >= pages:
                 break
