@@ -14,8 +14,8 @@ runs and session worktrees that are gone are removed through the toolkit's provi
 disk is one way it fails), the providers that declare ``reclaim`` free their build tools'
 disk up to ``RECLAIM_TARGET_GB`` (core/build_workspace.start_reclaim; design
 docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.1), on a worker of
-its own: the sweep does not wait for it (a reclaim may take RECLAIM_TIMEOUT_S, and the
-scheduler runs its jobs one after another); a failure is logged only.
+its own: the sweep does not wait for it (a reclaim may take RECLAIM_TIMEOUT_S, and this is a
+short job: the scheduler runs those one after another); a failure is logged only.
 
 Public: ``run_worktree_sweep() -> dict`` (status success | error, plus counts).
 """

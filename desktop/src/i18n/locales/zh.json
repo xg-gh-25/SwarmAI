@@ -4357,6 +4357,7 @@
       "tokens": "{{n}} token",
       "noRunHistory": "没有运行历史。",
       "runNowFailed": "这次运行没有成功。可以在聊天里让 Swarm 查一下原因。",
+      "runNowAlreadyRunning": "这个任务正在运行，没有再启动一次。",
       "runNow": "立即运行",
       "pause": "暂停",
       "resume": "恢复",

@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -988,8 +989,9 @@ async def _run_inprocess_scheduler() -> None:
         t0 = time.monotonic()
         try:
             logger.debug("In-process scheduler: running cycle")
-            # run_scheduler is synchronous and long-running (agent tasks up
-            # to 480s). Uses dedicated _job_executor to avoid blocking default
+            # run_scheduler is synchronous: it returns when the short jobs that were due
+            # ended; a long one goes on on the scheduler's own worker, so the next cycle is
+            # not held by it. Uses dedicated _job_executor to avoid blocking the default
             # thread pool (which health endpoint's aiosqlite needs).
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(_job_executor, _run_scheduler_safe)
@@ -1073,6 +1075,38 @@ def _prewarm_recall_body() -> None:
     except Exception:
         logger.debug("recall pre-warm failed (non-critical)", exc_info=True)
 
+
+
+def _tell_jobs(what: str) -> None:
+    """Call jobs/executor's ``stop_jobs`` / ``accept_jobs``, when the job system is loaded: a
+    Run now may be running without the scheduler loop."""
+    fn = getattr(sys.modules.get("jobs.executor"), what, None)
+    if fn is not None:
+        fn()
+
+
+def _stop_jobs_on_sigterm():
+    """Also stop the jobs when SIGTERM arrives, before the server's own handler: on a Hive
+    systemd sends it to the jobs' child processes at the same moment, and the teardown only
+    starts once the open connections are done, so a job it killed would have been recorded as
+    failed by then. Returns what puts the previous handler back. Does nothing off the main
+    thread or where no handler is set (then the signal ends the process at once)."""
+    try:
+        previous = signal.getsignal(signal.SIGTERM)
+        if not callable(previous):
+            return lambda: None
+
+        def on_sigterm(signum: int, frame) -> None:
+            _tell_jobs("stop_jobs")
+            previous(signum, frame)
+        signal.signal(signal.SIGTERM, on_sigterm)
+    except ValueError:
+        return lambda: None
+
+    def put_back() -> None:
+        if signal.getsignal(signal.SIGTERM) is on_sigterm:
+            signal.signal(signal.SIGTERM, previous)
+    return put_back
 
 
 async def _end_child_groups(grace: float = process_group.GRACE_S) -> None:
@@ -1982,6 +2016,9 @@ async def lifespan(app: FastAPI):
     async def _lifespan_teardown() -> None:
         global _startup_complete
         _startup_complete = False
+        # first: a job whose pools, sessions or child processes a later step takes away
+        # fails, and must leave no record; and no job starts any more
+        _tell_jobs("stop_jobs")
         logger.info("Shutting down...")
         if not _caller_flush_task.done():
             _caller_flush_task.cancel()
@@ -2109,12 +2146,15 @@ async def lifespan(app: FastAPI):
 
 
     _register_teardown(_lifespan_teardown)
+    _put_back_sigterm = _stop_jobs_on_sigterm()
     yield
     # Shutdown
     try:
         await _run_teardown_once()
     finally:
         _register_teardown(None)   # the next lifespan in this process registers its own
+        _put_back_sigterm()
+        _tell_jobs("accept_jobs")
 
 
 # A start that fails ends the process, with uvicorn's own code for it (desktop_main returns

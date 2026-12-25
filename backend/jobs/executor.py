@@ -50,6 +50,7 @@ from .model_resolve import resolve_job_model as _resolve_job_model  # noqa: F401
 from .cli_result import cli_api_error, cli_too_old_message, parse_cli_version
 
 from core import process_group
+from utils.file_lock import flock_exclusive, flock_unlock
 
 
 # ── Module-level PATH fix ────────────────────────────────────────────
@@ -195,6 +196,74 @@ def _monitor_result_status(
     return "failed"
 
 
+#: the backend is shutting down: no run starts (``stop_jobs`` .. ``accept_jobs``)
+_stopping = False
+#: how many times that happened. A run that started before the last one and failed after it
+#: was broken off by the shutdown; a run planned before it does not start later either.
+_shutdowns = 0
+
+
+def stop_jobs() -> None:
+    """The backend shuts down: no job starts from now on, and a run that fails from now on was
+    broken off. The shutdown ends the job's child processes, so the run comes back as failed
+    though the job is not: it leaves no record, alert or notification and is due again after
+    the restart. A run that completes all the same counts. Takes no lock: main.py calls it
+    from a signal handler too."""
+    global _stopping, _shutdowns
+    _stopping = True        # first: execute_job reads them in the opposite order
+    _shutdowns += 1
+
+
+def accept_jobs() -> None:
+    """The shutdown is over and the process lives on (tests run several backends in one):
+    runs planned from now on may start."""
+    global _stopping
+    _stopping = False
+
+
+def shutdown_count() -> int:
+    return _shutdowns
+
+
+def not_started(job_id: str) -> JobResult:
+    """The result of a run the shutdown came before."""
+    return JobResult(job_id=job_id, status="skipped", broken_off=True,
+                     summary="Not started: the backend is shutting down")
+
+
+def _broken_off(result: JobResult, shutdowns: int) -> bool:
+    """Whether the shutdown broke off this run, which started at ``shutdowns``."""
+    return shutdowns != _shutdowns and result.status not in ("success", "skipped")
+
+
+def _left_alone(result: JobResult) -> JobResult:
+    result.broken_off = True
+    logger.warning(f"Job '{result.job_id}' was broken off by the shutdown ({result.status}): "
+                   "not recorded, due again at the next start")
+    return result
+
+
+@contextlib.contextmanager
+def file_lock(lock_file: Path):
+    """An exclusive lock across threads and processes, for a file next to ``lock_file``. On a
+    file system without locks the caller goes on without one: what it writes matters more."""
+    with contextlib.ExitStack() as held:
+        try:
+            lock_file.parent.mkdir(parents=True, exist_ok=True)
+            lock = held.enter_context(open(lock_file, "w"))
+            flock_exclusive(lock)
+            held.callback(flock_unlock, lock)
+        except OSError as e:
+            logger.warning(f"Going on without the lock {lock_file.name}: {e}")
+        yield
+
+
+def _history_lock():
+    """The lock of the run history: jobs that run at the same time (a long one beside the
+    short ones, a Run now, the CLI) append to it, and maintenance trims it."""
+    return file_lock(JOB_RESULTS_JSONL.with_suffix(".lock"))
+
+
 def execute_job(
     job: Job,
     state: SchedulerState,
@@ -205,12 +274,19 @@ def execute_job(
 
     Args:
         job: Job definition from jobs.yaml
-        state: Mutable scheduler state
+        state: The state read when the run started; the job's record in it is updated,
+            and the scheduler writes that record (scheduler._record_end)
         known_job_ids: All valid job IDs (for maintenance orphan cleanup)
 
     Returns:
-        JobResult — always returns, never raises
+        JobResult — always returns, never raises. ``broken_off``: the backend shut down
+        before or under the run, and ``state`` was left alone (``stop_jobs``)
     """
+    # the count, then the flag: a shutdown before the first line is seen by the second, one
+    # after it by the count at the end
+    shutdowns = _shutdowns
+    if _stopping:
+        return not_started(job.id)
     logger.info(f"Executing job '{job.id}' (type: {job.type})")
     start = datetime.now(timezone.utc)
 
@@ -275,7 +351,7 @@ def execute_job(
                 summary=ddd_result.get("summary", "DDD refresh completed"),
                 duration_seconds=duration,
             )
-            if result.status == "failed":
+            if result.status == "failed" and not _broken_off(result, shutdowns):
                 # the repositories that failed and why, in the job history as a crash is
                 # (state.json and the alert keep only the start of it)
                 try:
@@ -479,6 +555,8 @@ def execute_job(
                 duration_seconds=0,
             )
 
+        if _broken_off(result, shutdowns):
+            return _left_alone(result)
         _update_job_state(state, job.id, result)
 
         # Post-job notification (if configured via config.notify)
@@ -503,6 +581,8 @@ def execute_job(
             duration_seconds=duration,
             error=str(e),
         )
+        if _broken_off(result, shutdowns):
+            return _left_alone(result)
         _update_job_state(state, job.id, result)
 
         # Persist failure to JSONL + markdown so it appears in briefing
@@ -1114,7 +1194,9 @@ def _handle_maintenance(
     start = datetime.now(timezone.utc)
     actions = []
 
-    # Prune orphaned job state (jobs removed from yaml but state lingers)
+    # Prune orphaned job state (jobs removed from yaml but state lingers). ``state`` is this
+    # run's own copy: the scheduler drops the same records on disk when the run ends
+    # (scheduler._record_end).
     if known_job_ids:
         orphaned = [jid for jid in state.jobs if jid not in known_job_ids]
         for jid in orphaned:
@@ -1138,10 +1220,13 @@ def _handle_maintenance(
 
     # Trim JSONL file (cap at 500 entries)
     if JOB_RESULTS_JSONL.exists():
-        lines = JOB_RESULTS_JSONL.read_text().strip().split("\n")
-        if len(lines) > 500:
-            JOB_RESULTS_JSONL.write_text("\n".join(lines[-500:]) + "\n")
-            actions.append(f"Trimmed job results JSONL: {len(lines)} → 500")
+        with _history_lock():
+            lines = JOB_RESULTS_JSONL.read_text().strip().split("\n")
+            if len(lines) > 500:
+                kept = JOB_RESULTS_JSONL.with_suffix(".tmp")
+                kept.write_text("\n".join(lines[-500:]) + "\n")
+                os.replace(kept, JOB_RESULTS_JSONL)
+                actions.append(f"Trimmed job results JSONL: {len(lines)} → 500")
 
     # NOTE: ddd_refresh is a standalone system job with its own schedule, extracted
     # from maintenance for independent monitoring, scheduling and failure isolation.
@@ -1950,7 +2035,7 @@ duration: {duration:.1f}s
         "tokens_used": tokens,
         "duration_seconds": duration,
     }
-    with open(JOB_RESULTS_JSONL, "a") as f:
+    with _history_lock(), open(JOB_RESULTS_JSONL, "a") as f:
         f.write(json.dumps(jsonl_entry) + "\n")
 
     return md_path
@@ -1993,6 +2078,8 @@ def _update_job_state(state: SchedulerState, job_id: str, result: JobResult) -> 
 
     js = state.jobs[job_id]
     js.last_run = result.timestamp
+    if result.status != "skipped":
+        js.last_executed = result.timestamp
     js.last_status = result.status
     js.total_runs += 1
     js.total_tokens += result.tokens_used or 0
@@ -2105,7 +2192,7 @@ def _write_failure_streak_alert(
 
     try:
         JOB_RESULTS_JSONL.parent.mkdir(parents=True, exist_ok=True)
-        with open(JOB_RESULTS_JSONL, "a", encoding="utf-8") as f:
+        with _history_lock(), open(JOB_RESULTS_JSONL, "a", encoding="utf-8") as f:
             f.write(json.dumps(alert_entry, ensure_ascii=False) + "\n")
         logger.warning(
             f"Job '{job_id}' consecutive failure streak: {streak}. "

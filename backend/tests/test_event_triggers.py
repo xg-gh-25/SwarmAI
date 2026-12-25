@@ -3,9 +3,11 @@
 Validates:
 - AC1: Job with on:git_commit schedule executes on next scheduler tick
 - AC2: emit_event_atomic creates pending event in state
-- AC3: Event dedup — same event twice, job runs once
 - AC4: Code_intel reindex handler works
 - AC6: Existing cron/after:X unchanged (regression-free)
+
+What a run does to the queue (an event answered once, one appended meanwhile kept) is
+tested with the real scheduler in test_job_runs_concurrent.py.
 """
 
 import uuid
@@ -103,46 +105,6 @@ class TestEmitEvent:
         assert ids[0] != ids[1]
 
 
-# ── AC3: Event dedup — same event emitted twice, job runs once ──────
-
-
-class TestEventDedup:
-    """After a job processes its event trigger, pending events are consumed
-    so the job doesn't re-run on the next tick."""
-
-    def test_pending_events_consumed_after_job_executes(self):
-        """After scheduler processes event-triggered jobs, pending events
-        for those event types are cleared from state."""
-        from jobs.scheduler import consume_events_for_job
-
-        state = SchedulerState()
-        state.pending_events.append({
-            "event_id": "evt-1",
-            "event_name": "git_commit",
-            "emitted_at": datetime.now(timezone.utc).isoformat(),
-            "data": {},
-        })
-        state.pending_events.append({
-            "event_id": "evt-2",
-            "event_name": "git_commit",
-            "emitted_at": datetime.now(timezone.utc).isoformat(),
-            "data": {},
-        })
-        # Another event type should survive
-        state.pending_events.append({
-            "event_id": "evt-3",
-            "event_name": "file_change",
-            "emitted_at": datetime.now(timezone.utc).isoformat(),
-            "data": {},
-        })
-
-        # Consume git_commit events (job ran)
-        consume_events_for_job(state, "on:git_commit")
-
-        assert len(state.pending_events) == 1
-        assert state.pending_events[0]["event_name"] == "file_change"
-
-
 # ── AC6: Existing cron/after:X unchanged (regression-free) ──────────
 
 
@@ -193,79 +155,18 @@ class TestRegressionExistingSchedules:
         assert is_job_due(job, state) is False
 
 
-# ── AC7: save_state_reconciled closes the hook-vs-scheduler lost-update race ──
+# ── AC7: the queue stays bounded ────────────────────────────────────
 
 
-class TestSaveStateReconciled:
-    """The scheduler loads state, runs jobs for minutes, then saves. Hooks may
-    append events to disk during that window. save_state_reconciled must
-    preserve those events while dropping only the ones the scheduler consumed.
-    """
-
-    @pytest.fixture
-    def isolated_state(self, tmp_path, monkeypatch):
-        """Point STATE_FILE at a temp file so tests don't touch real state."""
-        import jobs.scheduler as sched
-        state_file = tmp_path / "state.json"
-        monkeypatch.setattr(sched, "STATE_FILE", state_file)
-        return sched, state_file
-
-    def test_hook_event_during_run_survives_reconciled_save(self, isolated_state):
-        """An event a hook appends mid-run is preserved by the scheduler's save."""
-        sched, _ = isolated_state
-
-        # 1. Scheduler loads state with one pending event (will be consumed).
-        sched.save_state(SchedulerState(pending_events=[{
-            "event_id": "consumed-1", "event_name": "git_commit",
-            "emitted_at": datetime.now(timezone.utc).isoformat(), "data": {},
-        }]))
-        scheduler_state = sched.load_state()
-
-        # 2. Scheduler runs jobs (simulated). Meanwhile a HOOK emits a new
-        #    event straight to disk via emit_event_atomic.
-        sched.emit_event_atomic("code_intel_full_reindex", data={"project": "X"})
-
-        # 3. Scheduler finishes: consumes the event it processed, saves.
-        sched.save_state_reconciled(scheduler_state, consumed_event_ids={"consumed-1"})
-
-        # 4. Disk must contain ONLY the hook event — consumed one dropped,
-        #    hook event preserved (NOT clobbered by scheduler's stale memory).
-        disk = sched.load_state()
-        names = [e["event_name"] for e in disk.pending_events]
-        assert "git_commit" not in names, "consumed event should be dropped"
-        assert "code_intel_full_reindex" in names, (
-            "hook event emitted during run was clobbered — race NOT closed"
-        )
-
-    def test_reconciled_save_preserves_job_status_fields(self, isolated_state):
-        """Scheduler-owned fields (job statuses) are written authoritatively."""
-        from jobs.models import JobState
-        sched, _ = isolated_state
-
-        sched.save_state(SchedulerState())
-        scheduler_state = sched.load_state()
-        scheduler_state.jobs["weekly-maintenance"] = JobState(
-            last_run=datetime.now(timezone.utc), last_status="success", total_runs=5,
-        )
-        sched.save_state_reconciled(scheduler_state, consumed_event_ids=set())
-
-        disk = sched.load_state()
-        assert disk.jobs["weekly-maintenance"].last_status == "success"
-        assert disk.jobs["weekly-maintenance"].total_runs == 5
-
-    def test_reconciled_save_caps_pending_events(self, isolated_state):
-        """Reconciled pending_events are capped to bound growth."""
-        sched, _ = isolated_state
-        # Seed disk with more than the cap.
-        over = sched._MAX_PENDING_EVENTS + 20
-        sched.save_state(SchedulerState(pending_events=[{
-            "event_id": f"e{i}", "event_name": "x",
-            "emitted_at": datetime.now(timezone.utc).isoformat(), "data": {},
-        } for i in range(over)]))
-
-        sched.save_state_reconciled(sched.load_state(), consumed_event_ids=set())
-        disk = sched.load_state()
-        assert len(disk.pending_events) <= sched._MAX_PENDING_EVENTS
+def test_pending_events_are_capped(tmp_path, monkeypatch):
+    """However many events nobody answers, the queue stays at its cap, newest kept."""
+    import jobs.scheduler as sched
+    monkeypatch.setattr(sched, "STATE_FILE", tmp_path / "state.json")
+    for i in range(sched._MAX_PENDING_EVENTS + 20):
+        sched.emit_event_atomic("x", {"n": i})
+    pending = sched.load_state().pending_events
+    assert len(pending) <= sched._MAX_PENDING_EVENTS
+    assert pending[-1]["data"]["n"] == sched._MAX_PENDING_EVENTS + 19
 
 
 class TestFailedEventJobWaitsForItsNextEvent:

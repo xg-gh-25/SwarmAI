@@ -438,7 +438,8 @@ _UNIT_THROUGH = frozenset({*_UNIT_DONE, "expired_unprocessed"})
 
 def _job_ran_well(job_id: str) -> bool:
     """The job's last run succeeded. Its record was made after a failed run, so this is
-    a good run since. A state file that cannot be read loads empty: not shown fixed."""
+    a good run since. A state file that cannot be read raises, and the caller takes that for
+    not shown fixed."""
     from jobs.scheduler import load_state
     js = load_state().jobs.get(job_id) if job_id else None
     return js is not None and js.last_status in ("success", "partial") \

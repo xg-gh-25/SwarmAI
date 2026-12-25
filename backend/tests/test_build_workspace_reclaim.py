@@ -150,7 +150,7 @@ def test_a_failed_reclaim_is_only_logged_and_the_sweep_goes_on(toolkit, tmp_path
 
 
 def test_the_sweep_does_not_wait_for_a_long_reclaim(toolkit, tmp_path, monkeypatch):
-    """The scheduler runs its jobs one after another: a reclaim may take RECLAIM_TIMEOUT_S,
+    """The scheduler runs its short jobs one after another: a reclaim may take RECLAIM_TIMEOUT_S,
     so it runs on its own worker and the sweep returns at once."""
     import time
     from jobs.handlers import worktree_sweep

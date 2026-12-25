@@ -2,8 +2,10 @@
 
 Manage scheduled background jobs in the Swarm Job System. System jobs are
 defined in product code (`backend/jobs/system_jobs.py`). User jobs live in
-`SwarmWS/Services/swarm-jobs/user-jobs.yaml`. The scheduler runs hourly inside
-the backend.
+`SwarmWS/Services/swarm-jobs/user-jobs.yaml`. The scheduler looks for due jobs every
+minute inside the backend. Short jobs run one after another; long ones (every
+`agent_task`, and a `script` whose `safety.timeout_seconds` is over 300) run beside them,
+one at a time, so two long jobs due together run in turn.
 
 ## Tool — REST API (preferred)
 
@@ -15,7 +17,7 @@ credential itself (a write without one is refused): exit 0 on success, 1 with
 # List all jobs with status
 "$SWARM_BACKEND_BIN" api GET /api/jobs/ | "$SWARM_BACKEND_BIN" py -m json.tool
 
-# Force-run a specific job
+# Force-run a specific job (HTTP 409: it is already running, no second run was started)
 "$SWARM_BACKEND_BIN" api POST /api/jobs/run --json '{"job_id":"weekly-maintenance"}'
 
 # Scheduler status overview
@@ -154,7 +156,9 @@ Examples for a user at UTC+8:
 - Watched feeds (RSS, Hacker News, GitHub releases/trending, ...) are not jobs: the Inbox pulls them
   (its feed settings, or `feeds:` in `Services/swarm-jobs/config.yaml`)
 - The time limit (`safety.timeout_seconds`) only catches a hang: it defaults to two hours.
-  Leave it unset unless the job really must end sooner
+  Leave it unset unless the job really must end sooner. A `script` that takes more than a
+  few minutes is the exception: give it the limit it needs (over 300), so it does not hold
+  the short jobs
 
 ## Error Handling
 

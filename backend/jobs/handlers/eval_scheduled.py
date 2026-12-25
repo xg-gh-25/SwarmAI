@@ -68,7 +68,7 @@ def _should_run_biweekly(last_run, now, interval_days: int = _BIWEEKLY_INTERVAL_
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
         # The stamp is when the run STARTED, which can be well after the cron fire
-        # (serial scheduler). A day of slack lets the fire two weeks later run even
+        # (one long job runs at a time). A day of slack lets the fire two weeks later run even
         # when it lands before the stamp is a full 14 days old; without it the run
         # slips to three weeks. A day is far below the weekly cron spacing, so a
         # fire one week later still skips.

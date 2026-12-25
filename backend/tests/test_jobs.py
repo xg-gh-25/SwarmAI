@@ -408,7 +408,7 @@ class TestScheduler:
         monkeypatch.setattr(sch, "load_config", lambda: {})
         monkeypatch.setattr(sch, "load_jobs", lambda: [job])
         monkeypatch.setattr(sch, "load_state", lambda: state)
-        monkeypatch.setattr(sch, "save_state_reconciled", lambda *a, **k: None)
+        monkeypatch.setattr(sch, "save_state", lambda state: None)
         monkeypatch.setattr(sch, "execute_job", lambda j, *a, **k: ran.append(j.id) or JobResult(
             job_id=j.id, status="failed", summary="boom"))
         sch.run_scheduler()

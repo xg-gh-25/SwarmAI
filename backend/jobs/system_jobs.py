@@ -6,6 +6,11 @@ and cannot be deleted by users. User jobs live in user-jobs.yaml.
 
 Schedule format: standard 5-field cron (minute hour dom month dow).
 Dependency format: "after:<job-id>" — runs after dependency completes (success or failure).
+
+``long_running=True`` goes to a job whose handler makes model calls in a row or fetches
+repositories, so it may take many minutes to hours: the scheduler gives it a worker of its own.
+Every other job here normally ends within a few minutes (file and git upkeep, probes, a script with
+its own short limit, a session that is only started) and runs on the tick, one after another.
 """
 
 from __future__ import annotations
@@ -81,12 +86,13 @@ SYSTEM_JOBS: list[Job] = [
         name="Scheduled Full Eval + Drift Alert (every 2 weeks, incl behavior)",
         type="eval_scheduled",
         schedule="30 10 * * 1",         # Monday UTC 10:30 = ICT 18:30 — LAST Monday slot on purpose: this
-                                        # runs ~96min in-process and blocks the serial scheduler loop, so it
-                                        # must trail every other weekday job (nothing time-sensitive queues
-                                        # behind it). 14-day gate in handler → real run only biweekly.
+                                        # runs ~96min in-process on the one worker of the long jobs, so
+                                        # it trails the other long jobs of the day.
+                                        # 14-day gate in handler → real run only biweekly.
         enabled=True,
         category="system",
         config={},
+        long_running=True,
     ),
 
     # --- Pipeline-run worktree sweep (docs/design/pipeline-run-worktree.md §8.3) ---
@@ -98,7 +104,7 @@ SYSTEM_JOBS: list[Job] = [
         id="worktree-sweep",
         name="Pipeline worktree sweep",
         type="worktree_sweep",
-        schedule="*/30 * * * *",       # interval probe (the scheduler loop runs hourly)
+        schedule="*/30 * * * *",       # interval probe
         enabled=True,
         category="system",
         config={},
@@ -139,7 +145,7 @@ SYSTEM_JOBS: list[Job] = [
         id="library-freshness",
         name="Library Mount Freshness — re-index mounts whose files changed",
         type="library_freshness",
-        schedule="*/30 * * * *",        # interval (the scheduler loop runs hourly)
+        schedule="*/30 * * * *",        # interval
         enabled=True,
         category="system",
         config={},
@@ -173,6 +179,7 @@ SYSTEM_JOBS: list[Job] = [
         enabled=True,
         category="system",
         config={},
+        long_running=True,
     ),
 
     # --- CDF health (core/ingestion/health.py; design 2026-10-31-cdf-health) ---
@@ -186,6 +193,7 @@ SYSTEM_JOBS: list[Job] = [
         enabled=True,
         category="system",
         config={},
+        long_running=True,
     ),
 
     # --- Brain setup resume: a New Brain whose setup session ended is continued as one
@@ -209,6 +217,7 @@ SYSTEM_JOBS: list[Job] = [
         enabled=True,
         category="system",
         config={},
+        long_running=True,
     ),
 
     # --- Brain Mistake Audit (monthly; design 2026-10-30-brain-driven §2.8) ---
@@ -223,6 +232,7 @@ SYSTEM_JOBS: list[Job] = [
         enabled=True,
         category="system",
         config={},
+        long_running=True,
     ),
 
     # (The SwarmAI Monthly Report job was removed: an MBR of SwarmAI's own subsystems
@@ -260,17 +270,16 @@ SYSTEM_JOBS: list[Job] = [
         safety=JobSafety(timeout_seconds=300),
     ),
 
-    # --- Code Intelligence refresh (hourly) ---
+    # --- Code Intelligence refresh (every 30 minutes) ---
     # Every owned graph is brought to its repo's HEAD (core.code_intel.build.ensure_fresh):
     # an unmoved repo costs one `git rev-parse`; up to 100 changed files are updated in
     # this process; more start a detached rebuild child. Runs as a job, never in the
-    # daemon (design 2026-10-29-code-intel-unification §0.2). The scheduler loop runs
-    # hourly, so this is at most once an hour.
+    # daemon (design 2026-10-29-code-intel-unification §0.2).
     Job(
         id="code-intel-reindex",
         name="Code Intelligence Refresh",
         type="script",
-        schedule="*/30 * * * *",       # interval (the scheduler loop runs hourly)
+        schedule="*/30 * * * *",       # interval
         enabled=True,
         category="system",
         config={

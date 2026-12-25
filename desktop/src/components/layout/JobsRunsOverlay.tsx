@@ -41,7 +41,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError } from './OverlayState';
-import { classifyLoadError } from '../../services/api';
+import { classifyLoadError, isApiError } from '../../services/api';
 import { jobsService, type JobRosterRow, type JobsOverview, type JobRunsResult } from '../../services/jobs';
 import { parseSchedule, rawSchedule, scheduleText } from '../../utils/cronWords';
 import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
@@ -134,15 +134,16 @@ export function JobsRunsContent({ onDispatch, close }: JobsRunsContentProps) {
     if (landed) requestAnimationFrame(() => requestAnimationFrame(() => close()));
   }, [onDispatch, close]);
 
-  // Returns true on success, false on failure — the drawer surfaces the error
-  // (F3: a silent catch left the user with no feedback on a failed run-now).
-  const handleRunNow = useCallback(async (job: JobRosterRow): Promise<boolean> => {
+  // How the run went — the drawer says so when it did not work (F3: a silent catch left
+  // the user with no feedback on a failed run-now). A 409 is no failure: the job runs
+  // already, and the backend started no second run.
+  const handleRunNow = useCallback(async (job: JobRosterRow): Promise<RunNowOutcome> => {
     try {
       await jobsService.runJob(job.id);
       void refreshJobs();  // reflect the new last-run/status
-      return true;
-    } catch {
-      return false;
+      return 'ok';
+    } catch (e) {
+      return isApiError(e) && e.statusCode === 409 ? 'alreadyRunning' : 'error';
     }
   }, [refreshJobs]);
 
@@ -341,18 +342,20 @@ function StatusBadge({ status }: { status: string }) {
 
 // ── Detail drawer ───────────────────────────────────────────────────
 
+type RunNowOutcome = 'ok' | 'alreadyRunning' | 'error';
+
 function JobDetailDrawer({ job, when, onClose, onRunNow, onDispatch }: {
   job: JobRosterRow;
   /** Its schedule in words. */
   when: string;
   onClose: () => void;
-  onRunNow: (j: JobRosterRow) => Promise<boolean>;
+  onRunNow: (j: JobRosterRow) => Promise<RunNowOutcome>;
   onDispatch: (prompt: string) => void;
 }) {
   const { t } = useTranslation();
   const [runs, setRuns] = useState<JobRunsResult | null>(null);
   const [loadingRuns, setLoadingRuns] = useState(true);
-  const [runState, setRunState] = useState<'idle' | 'running' | 'error'>('idle');
+  const [runState, setRunState] = useState<'idle' | 'running' | 'alreadyRunning' | 'error'>('idle');
 
   useEffect(() => {
     let alive = true;
@@ -425,6 +428,11 @@ function JobDetailDrawer({ job, when, onClose, onRunNow, onDispatch }: {
       </div>
 
       {/* Action row */}
+      {runState === 'alreadyRunning' && (
+        <div className="px-4 pt-2 text-meta text-[var(--color-text-muted)] shrink-0" data-testid="job-run-already-running">
+          {t('ui.JobsRunsOverlay.runNowAlreadyRunning')}
+        </div>
+      )}
       {runState === 'error' && (
         <div className="px-4 pt-2 text-meta text-[var(--color-status-error)] shrink-0" data-testid="job-run-error">
           {t('ui.JobsRunsOverlay.runNowFailed')}
@@ -434,8 +442,8 @@ function JobDetailDrawer({ job, when, onClose, onRunNow, onDispatch }: {
         <DrawerBtn icon="play_arrow" action="run-now" label={t('ui.JobsRunsOverlay.runNow')} primary disabled={!job.enabled || runState === 'running'}
           onClick={async () => {
             setRunState('running');
-            const ok = await onRunNow(job);
-            setRunState(ok ? 'idle' : 'error');
+            const outcome = await onRunNow(job);
+            setRunState(outcome === 'ok' ? 'idle' : outcome);
           }} />
         {!isSystem && (
           <>

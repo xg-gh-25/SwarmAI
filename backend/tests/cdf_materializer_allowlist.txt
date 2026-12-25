@@ -142,6 +142,7 @@ jobs/executor.py:_purge_terminal_todos  # exempt: todo archive and todo dirs
 jobs/executor.py:_send_slack_dm  # exempt: temp MCP config file
 jobs/executor.py:_write_failure_streak_alert  # exempt: job results JSONL
 jobs/executor.py:_write_job_result  # exempt: Knowledge/JobResults (unmanaged log folder)
+jobs/executor.py:file_lock  # exempt: opens a .lock file (the job state's, the job results JSONL's)
 jobs/executor.py:execute_job  # exempt: via run_worktree_sweep: pipeline worktrees
 jobs/handlers/brain_mistake_audit.py:run_brain_mistake_audit  # exempt: writes only its report under Knowledge/JobResults/ (not a governed store)
 main.py:_deferred_refresh_defaults  # exempt: via mcp_migration: MCP config

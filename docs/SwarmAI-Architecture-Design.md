@@ -332,7 +332,7 @@ Profiles: full and bugfix run all eight stages; trivial skips THINK; direct runs
 
 ### 7.2 Job System
 
-Background automation runs inside the backend service (the daemon on macOS, or a Hive) — independently of chat sessions. The scheduler loop checks due jobs every hour, routes them to type-specific handlers via the executor, and persists state across restarts. The service manager runs managed side services declared in `Services/*/service.json` and restarts them if they crash.
+Background automation runs inside the backend service (the daemon on macOS, or a Hive) — independently of chat sessions. The scheduler loop checks due jobs every minute (short jobs run one after another, long ones on a worker of their own), routes them to type-specific handlers via the executor, and persists state across restarts. The service manager runs managed side services declared in `Services/*/service.json` and restarts them if they crash.
 
 ![Figure 9: Job System](../assets/job-system.svg)
 *Figure 9: Job System — scheduler, executor routing, and side services*

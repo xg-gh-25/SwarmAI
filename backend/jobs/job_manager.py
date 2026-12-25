@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,10 +42,17 @@ def _load_yaml(path: Path) -> dict:
         return yaml.safe_load(f) or {}
 
 
-def _save_yaml(path: Path, data: dict) -> None:
-    """Write YAML with readable formatting."""
-    with open(path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+def save_yaml(path: Path, data: dict) -> None:
+    """Write YAML with readable formatting, atomically: the scheduler reads the jobs file at
+    every tick and at every job's end, and half a file would read as jobs deleted."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with open(fd, "w", encoding="utf-8") as f:
+            yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _load_state() -> dict:
@@ -67,7 +76,7 @@ def _get_user_jobs() -> list[dict]:
 
 def _save_user_jobs(jobs: list[dict]) -> None:
     """Write user jobs back to file."""
-    _save_yaml(USER_JOBS_FILE, {"jobs": jobs})
+    save_yaml(USER_JOBS_FILE, {"jobs": jobs})
 
 
 def _validate_cron(expr: str) -> tuple[bool, str]:
@@ -181,12 +190,14 @@ def cmd_create(job_json: str) -> None:
         "config": spec.get("config", {}),
     }
 
-    # Add safety config for agent_task jobs
-    if job_type == "agent_task":
-        safety = spec.get("safety", {})
-        job_def["safety"] = {"allowed_tools": safety.get("allowed_tools", [])}
-        if "timeout_seconds" in safety:   # unset: JobSafety's default (a hang guard)
-            job_def["safety"]["timeout_seconds"] = safety["timeout_seconds"]
+    # The time limit of any job (unset: JobSafety's default, a hang guard; a script's also
+    # says whether it is long, scheduler._user_job_is_long); the tools of an agent_task
+    safety = spec.get("safety") or {}
+    kept = {"allowed_tools": safety.get("allowed_tools", [])} if job_type == "agent_task" else {}
+    if "timeout_seconds" in safety:
+        kept["timeout_seconds"] = safety["timeout_seconds"]
+    if kept:
+        job_def["safety"] = kept
 
     # Add prompt to config for agent_task
     if job_type == "agent_task" and "prompt" in spec:

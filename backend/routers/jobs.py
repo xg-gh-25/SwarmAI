@@ -87,17 +87,13 @@ async def list_jobs():
 
 @router.post("/run", response_model=RunJobResponse)
 async def run_job(req: RunJobRequest):
-    """Force-run a specific job immediately."""
+    """Force-run a specific job immediately. 409 when it is already running: no second run."""
     try:
         from jobs.scheduler import (
-            load_jobs, load_state, save_state_reconciled,
+            JobAlreadyRunning, load_jobs, run_job as run_job_now, shutdown_count,
         )
-        from jobs.executor import execute_job
 
-        jobs = load_jobs()
-        state = load_state()
-
-        job = next((j for j in jobs if j.id == req.job_id), None)
+        job = next((j for j in load_jobs() if j.id == req.job_id), None)
         if not job:
             raise HTTPException(status_code=404, detail=f"Job '{req.job_id}' not found")
         if not job.enabled:
@@ -110,18 +106,15 @@ async def run_job(req: RunJobRequest):
                 summary=f"Would execute: {job.id} ({job.type})",
             )
 
-        all_job_ids = {j.id for j in jobs}
-
-        def _run_and_save():
-            r = execute_job(job, state, all_job_ids)
-            # Reconciled save preserves events hooks emitted during the run.
-            save_state_reconciled(state)
-            return r
-
         # A job runs LLM calls / scripts for seconds to minutes: a worker thread,
         # never the event loop (on the loop, Run now froze /health for the whole job),
         # and not a 'nav' thread every overlay read waits on.
-        result = await executors.run_nav_action(_run_and_save)
+        try:
+            result = await executors.run_nav_action(run_job_now, job.id, shutdown_count())
+        except JobAlreadyRunning:
+            raise HTTPException(status_code=409, detail=f"Job '{req.job_id}' is already running")
+        if result is None:   # deleted or disabled since it was looked up above
+            raise HTTPException(status_code=404, detail=f"Job '{req.job_id}' not found")
 
         return RunJobResponse(
             job_id=result.job_id,

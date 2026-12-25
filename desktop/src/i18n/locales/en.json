@@ -4357,6 +4357,7 @@
       "tokens": "{{n}} tok",
       "noRunHistory": "No run history.",
       "runNowFailed": "This run did not work. Ask Swarm in chat to find out why.",
+      "runNowAlreadyRunning": "This job is already running. No second run was started.",
       "runNow": "Run now",
       "pause": "Pause",
       "resume": "Resume",

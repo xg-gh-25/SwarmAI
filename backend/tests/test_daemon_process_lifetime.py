@@ -25,6 +25,9 @@ def test_the_daemon_ends_its_groups_at_shutdown_and_sweeps_a_dead_owners_at_star
     assert "_end_child_groups()" in down
     assert down.index("disconnect_all()") < down.index("_end_child_groups()")
     assert down.index("_end_child_groups()") < down.index("remove_backend_json(")
+    # the job system hears of the shutdown before any step takes something away from a
+    # running job: that job then leaves no record (jobs/executor.stop_jobs)
+    assert down.index('_tell_jobs("stop_jobs")') < down.index("await ")
 
 
 def test_a_failing_end_of_the_groups_does_not_stop_the_teardown(monkeypatch):

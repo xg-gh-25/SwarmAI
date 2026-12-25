@@ -15,6 +15,7 @@ import type React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { JobsRunsContent } from '../JobsRunsOverlay';
+import { ApiError } from '../../../services/api';
 import { jobsService, type JobRosterRow, type JobsOverview, type JobRunsResult } from '../../../services/jobs';
 import { QueryClient as __QC, QueryClientProvider as __QCP } from '@tanstack/react-query';
 import { render as __render } from '@testing-library/react';
@@ -314,6 +315,18 @@ describe('JobsRunsOverlay interactions', () => {
     await screen.findByTestId('job-detail-drawer');
     fireEvent.click(screen.getByTestId('job-action-run-now'));
     expect(await screen.findByTestId('job-run-error')).toBeTruthy();
+  });
+
+  it('run-now of a job that is already running (409) says so, not that it failed', async () => {
+    fn(jobsService.runJob).mockRejectedValue(new ApiError(
+      { code: 'CONFLICT', message: "Job 'x' is already running" }, 409));
+    renderQ(<JobsRunsContent onDispatch={() => true} close={() => {}} />);
+    openOverlay();
+    fireEvent.click((await screen.findAllByTestId('job-card'))[0]);
+    await screen.findByTestId('job-detail-drawer');
+    fireEvent.click(screen.getByTestId('job-action-run-now'));
+    expect(await screen.findByTestId('job-run-already-running')).toBeTruthy();
+    expect(screen.queryByTestId('job-run-error')).toBeNull();
   });
 
   describe('schedules in words', () => {

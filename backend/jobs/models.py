@@ -169,6 +169,11 @@ class Job(BaseModel):
     created: datetime | None = None
     config: dict[str, Any] = {}
     safety: JobSafety = Field(default_factory=JobSafety)
+    # May run for many minutes to hours. The scheduler runs such a job on a worker of its
+    # own, one at a time, so it never holds the short jobs, which run one after another on
+    # the tick. Declared where the job is defined: system_jobs.py for a system job; a user's
+    # job gets it from its type and its own time limit (scheduler._user_job_is_long).
+    long_running: bool = False
 
 
 class JobResult(BaseModel):
@@ -181,6 +186,7 @@ class JobResult(BaseModel):
     tokens_used: int = 0
     duration_seconds: float = 0.0
     error: str | None = None
+    broken_off: bool = False   # the backend shut down before or under the run: it does not count
 
 
 # ── State Models ──────────────────────────────────────────────────────
@@ -188,6 +194,10 @@ class JobResult(BaseModel):
 class JobState(BaseModel):
     """Runtime state for a single job."""
     last_run: datetime | None = None
+    last_executed: datetime | None = None  # the last run that was not skipped: what an after:<this job> job answers
+    # an after:<job> job: {that job: its last_executed when this one last started}, None when
+    # it had not run yet; empty in a record written before this field
+    after_run: dict[str, datetime | None] = {}
     last_status: str = "never"
     last_error: str | None = None      # error/summary of most recent failure (🔔 diagnostics); cleared on success
     consecutive_failures: int = 0
@@ -204,5 +214,5 @@ class SchedulerState(BaseModel):
     """Full scheduler runtime state, persisted to state.json. Job spend is the usage
     ledger's (core/usage_report.month_spend), not a field here."""
     jobs: dict[str, JobState] = {}
-    pending_events: list[dict[str, Any]] = []  # event queue for on:<event> jobs
+    pending_events: list[dict[str, Any]] = []  # event queue for on:<event> jobs; done_by: the jobs that answered it
     last_scheduler_run: datetime | None = None

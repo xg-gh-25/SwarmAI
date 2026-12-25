@@ -280,7 +280,6 @@ async def await_dispatch(todo_id: str, body: AwaitDispatchRequest, request: Requ
     ToDo's own state (gone, closed, in review, or with a condition no dispatch attached:
     ``attached: false`` and the reason), since the dispatch has gone out either way; 400
     when neither or both are named, 404 for a run or plan this machine does not know."""
-    import asyncio
     from core import caller_identity, swarm_out, swarm_out_plans, swarm_run
     if (body.dispatch_id is None) == (body.plan is None):
         raise HTTPException(status_code=400, detail="name the dispatch_id or the plan, one of them")
@@ -293,17 +292,17 @@ async def await_dispatch(todo_id: str, body: AwaitDispatchRequest, request: Requ
         raise HTTPException(status_code=403, detail="only the session that dispatched the work names it")
     if body.dispatch_id is not None:
         did = body.dispatch_id
-        row = await asyncio.to_thread(
+        row = await executors.run_nav(
             lambda: next((r for r in swarm_out._read_log() if r.get("dispatch_id") == did), None))
         if row is None:
             raise HTTPException(status_code=404, detail=f"no Swarm Out run {did} on this machine")
-        owner = await asyncio.to_thread(swarm_run.owner_of, row)
+        owner = await executors.run_nav(swarm_run.owner_of, row)
         member = did
     else:
-        doc = await asyncio.to_thread(swarm_out_plans.load, body.plan)
+        doc = await executors.run_nav(swarm_out_plans.load, body.plan)
         if doc is None:
             raise HTTPException(status_code=404, detail=f"no Swarm Out plan {body.plan} on this machine")
-        owner = await asyncio.to_thread(swarm_out_plans.owner, doc)
+        owner = await executors.run_nav(swarm_out_plans.owner, doc)
         member = str(body.plan)
     if session is not None and owner != session:
         raise HTTPException(status_code=403, detail=f"{member} is not this session's: only the session "

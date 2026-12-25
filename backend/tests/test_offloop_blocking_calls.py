@@ -18,23 +18,22 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_run_job_executes_off_event_loop(monkeypatch):
-    import jobs.executor as ex
     import jobs.scheduler as sch
+    from jobs.models import Job, JobResult, SchedulerState
     from routers.jobs import RunJobRequest, run_job
 
-    job = SimpleNamespace(id="j1", enabled=True, type="script")
-    for name, val in {"load_jobs": [job], "load_state": {}}.items():
+    job = Job(id="j1", name="j1", type="script", schedule="0 0 1 1 *")
+    for name, val in {"load_jobs": [job], "load_state": SchedulerState()}.items():
         monkeypatch.setattr(sch, name, lambda *a, _v=val, **k: _v)
-    monkeypatch.setattr(sch, "save_state_reconciled", lambda *a, **k: None)
+    monkeypatch.setattr(sch, "save_state", lambda state: None)
 
     seen: list[int] = []
 
     def _execute(*a, **k):
         seen.append(threading.get_ident())
-        return SimpleNamespace(job_id="j1", status="success", summary="ok",
-                               duration_seconds=0.0)
+        return JobResult(job_id="j1", status="success", summary="ok")
 
-    monkeypatch.setattr(ex, "execute_job", _execute)
+    monkeypatch.setattr(sch, "execute_job", _execute)
     loop_thread = threading.get_ident()
     resp = await run_job(RunJobRequest(job_id="j1"))
     assert resp.status == "success"

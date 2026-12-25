@@ -4,6 +4,27 @@ Swarm Job Scheduler — Core Engine
 Product-level scheduler that evaluates and executes due jobs.
 Runs in-process in the backend (main.py's scheduler loop), or from the CLI below.
 
+How a tick runs (``run_scheduler``): the short jobs that are due run one after another on
+the tick's thread. A job declared ``long_running`` (jobs/models.py ``Job``) is handed to a
+worker of its own, one long job at a time, and the tick does not wait for it, so the jobs
+due every few minutes keep running beside it.
+
+What holds for every path that runs a job (a tick, Run now, ``--run-now`` in a process of
+its own; all go through ``_run``):
+
+- a job's record is written as soon as that job ended, and the write replaces only that
+  record (``_record_end``): nothing saves a whole snapshot of the state;
+- one job never runs twice at once in this process: a tick skips a job that is running or
+  waiting for the long worker, Run now refuses it (``JobAlreadyRunning``). A due job is
+  checked again when its turn comes, so one that ran meanwhile does not run again;
+- an ``after:`` job runs once for a run of its parent (a slow one for the newest run), and an
+  ``on:`` job once for an event, by what its record and the event say it answered, never by
+  which ended first;
+- a job the backend's shutdown broke off leaves no record and is due again
+  (executor.stop_jobs);
+- a record that could not be written is kept in memory, counts there, and is written with
+  the next one or at the next tick (``_unsaved``).
+
 Usage (standalone CLI — backwards compatible):
     python -m backend.jobs.scheduler               # Normal run
     python -m backend.jobs.scheduler --dry-run     # Show what would run
@@ -16,15 +37,25 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import shutil
 import sys
-from contextlib import contextmanager
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import yaml
 
-from .models import Feed, FeedType, Job, JobSafety, SchedulerState
-from .executor import FILE_WRITE_TOOLS, execute_job, _FAILURE_ALERT_THRESHOLD
+from core.run_lock import atomic_write_json
+
+from .models import Feed, FeedType, Job, JobResult, JobSafety, JobState, SchedulerState
+from .executor import (
+    FILE_WRITE_TOOLS, execute_job, file_lock, not_started, shutdown_count,
+    _FAILURE_ALERT_THRESHOLD,
+)
 from .cron_utils import is_cron_due
+from .job_manager import save_yaml
 from .paths import (
     STATE_FILE, CONFIG_FILE, USER_JOBS_FILE,
 )
@@ -99,6 +130,22 @@ def _warn_retired_config_keys(job_id: str, config: dict, safety: "dict | None" =
 WORKER_SYSTEM_JOBS = frozenset({"worktree-sweep", "records-sweep"})
 
 
+#: a user's script whose own declared time limit is longer than this (seconds) is long: the
+#: tick may be held no longer than the shortest interval jobs are scheduled at, */5
+SHORT_SCRIPT_S = 300
+
+
+def _user_job_is_long(job_type: str, safety: JobSafety, declared: "dict | None") -> bool:
+    """Whether a user's job runs on the long worker (``Job.long_running``). An agent task
+    always: it is a model session, bounded only by its own time limit (two hours when the
+    jobs file sets none). A script when the jobs file gives it a limit over SHORT_SCRIPT_S,
+    which says it may take that long; a script without one is short, as most are."""
+    if job_type == "agent_task":
+        return True
+    return (job_type == "script" and "timeout_seconds" in (declared or {})
+            and safety.timeout_seconds > SHORT_SCRIPT_S)
+
+
 def load_jobs() -> list[Job]:
     """Load system jobs (from code) + user jobs (from user-jobs.yaml).
 
@@ -143,6 +190,7 @@ def load_jobs() -> list[Job]:
                     category=jd.get("category", "user"),
                     config=jd.get("config", {}),
                     safety=safety,
+                    long_running=_user_job_is_long(jd["type"], safety, jd.get("safety")),
                 ))
                 seen_ids.add(job_id)
             except Exception as e:
@@ -168,96 +216,138 @@ def _warn_missing_dependencies(jobs: list[Job]) -> None:
 
 
 def load_state() -> SchedulerState:
-    """Load persistent state from JSON, or create fresh."""
-    if STATE_FILE.exists():
-        try:
-            data = json.loads(STATE_FILE.read_text())
-            return SchedulerState.model_validate(data)
-        except Exception as e:
-            logger.warning(f"Corrupt state file, starting fresh: {e}")
-    return SchedulerState()
+    """Load persistent state from JSON, or create fresh.
+
+    A file that is there but cannot be read (OSError) raises: taken for a fresh state it
+    would make every job due, and a writer would save that over every record. One that holds
+    no valid state reads as fresh."""
+    try:
+        return _parse_state()
+    except ValueError as e:   # not JSON, not text, not this shape
+        logger.warning(f"Corrupt state file, starting fresh: {e}")
+        return SchedulerState()
+
+
+def _parse_state() -> SchedulerState:
+    try:
+        return SchedulerState.model_validate(json.loads(STATE_FILE.read_text()))
+    except FileNotFoundError:
+        return SchedulerState()
+
+
+def _load_to_change() -> SchedulerState:
+    """``load_state`` for a writer, inside the lock: a corrupt file is about to be replaced,
+    so a copy of it is kept."""
+    try:
+        return _parse_state()
+    except ValueError as e:
+        kept = STATE_FILE.with_name(f"{STATE_FILE.name}.corrupt-{int(STATE_FILE.stat().st_mtime)}")
+        logger.warning(f"Corrupt state file, starting fresh (kept as {kept.name}): {e}")
+        shutil.copy2(STATE_FILE, kept)
+        return SchedulerState()
 
 
 def save_state(state: SchedulerState) -> None:
-    """Persist state to JSON.
+    """Write the whole state, atomically: a reader (a tick, the Jobs page) never sees half a
+    file, which would read as a fresh state with every job due.
 
-    NOTE: This is a raw write with no cross-process locking. Callers that
-    may race with hooks emitting events (the scheduler's main loop) MUST use
-    ``save_state_reconciled`` instead, which preserves hook-appended events.
-    Direct ``save_state`` is safe only for callers that don't touch
-    ``pending_events`` concurrently with hooks (CLI --run-now, tests).
-    """
-    STATE_FILE.write_text(state.model_dump_json(indent=2))
+    It takes no lock: a caller that changes what is on disk reads, changes and saves inside
+    ``_state_lock`` (``_update_state`` does all of it)."""
+    atomic_write_json(STATE_FILE, state.model_dump(mode="json"))
 
 
-@contextmanager
 def _state_lock():
-    """Acquire the cross-process exclusive lock guarding state.json.
-
-    Both ``emit_event_atomic`` (hooks) and ``save_state_reconciled``
-    (scheduler) take this lock so their read-modify-write cycles on
-    ``pending_events`` are serialized across processes. The lock file is
-    ``state.lock`` alongside ``state.json``.
-
-    Blocking acquire — hold time is tiny (a load+write of small JSON), and
-    the only contenders are the scheduler's final save and event-emitting
-    hooks, so contention is rare and brief.
-    """
-    import fcntl
-
-    lock_file = STATE_FILE.with_suffix(".lock")
-    lock_file.parent.mkdir(parents=True, exist_ok=True)
-    lf = open(lock_file, "w")  # noqa: SIM115
-    try:
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-        yield
-    finally:
-        try:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        lf.close()
+    """The exclusive lock on state.json, across threads and processes. Every writer reads the
+    state again inside it: ``_update_state`` (a job's end), ``emit_event_atomic`` (hooks) and
+    core/brain_teardown (a deleted Brain's jobs). A holder only reads and writes small files."""
+    return file_lock(STATE_FILE.with_suffix(".lock"))
 
 
-def save_state_reconciled(
-    state: SchedulerState, consumed_event_ids: set[str] | None = None
-) -> None:
-    """Persist scheduler state while preserving concurrently-appended events.
+#: the changes to the state that could not be written yet (a full disk, a failed read), in
+#: order. Appended to at the end, taken from the front under the state lock.
+_unsaved: "list[Callable[[SchedulerState], None]]" = []
 
-    Closes the lost-update race between the scheduler process (which holds
-    state in memory across a multi-minute job run) and event-emitting hooks
-    (``emit_event_atomic``) that append to ``pending_events`` on disk during
-    that run.
 
-    Under the shared state lock:
-    1. Re-read the on-disk ``pending_events`` (authoritative — includes any
-       events hooks appended during the run).
-    2. Drop only the events this scheduler run actually consumed
-       (``consumed_event_ids``).
-    3. Write the scheduler's in-memory ``state`` (job statuses, spend, etc.)
-       but with the reconciled ``pending_events``.
-
-    This keeps scheduler-owned fields authoritative while never discarding a
-    hook-emitted event that arrived mid-run.
-    """
-    consumed = consumed_event_ids or set()
+def _update_state(change: "Callable[[SchedulerState], None] | None" = None) -> None:
+    """Read the state from disk, apply what is unsaved and ``change`` to it, and write it
+    back, under the lock. On a failure ``change`` is kept in ``_unsaved``."""
     try:
         with _state_lock():
-            disk = load_state()
-            reconciled = [
-                e for e in disk.pending_events
-                if e.get("event_id") not in consumed
-            ]
-            # Cap to bound growth (newest kept), matching emit_event_atomic.
-            if len(reconciled) > _MAX_PENDING_EVENTS:
-                reconciled = reconciled[-_MAX_PENDING_EVENTS:]
-            state.pending_events = reconciled
+            pending = list(_unsaved)
+            state = _load_to_change()
+            for one in [*pending, *([change] if change else [])]:
+                one(state)
             save_state(state)
-    except Exception as e:
-        # Never let a state-save failure crash the scheduler — fall back to a
-        # raw write so job-status updates aren't lost (events may be, rarely).
-        logger.warning(f"save_state_reconciled failed, falling back to raw save: {e}")
-        save_state(state)
+            del _unsaved[:len(pending)]
+    except Exception as e:  # noqa: BLE001 — a run is over whatever happens to its record
+        if change:
+            _unsaved.append(change)
+        logger.error(f"Job state not saved ({len(_unsaved)} change(s) kept in memory, tried "
+                     f"again at the next tick): {type(e).__name__}: {e}")
+
+
+def _state_now() -> SchedulerState:
+    """The state on disk with what is not written yet: what a due check reads."""
+    pending = list(_unsaved)    # before the file: one written in between is then in both
+    state = load_state()
+    for change in pending:
+        change(state)
+    return state
+
+
+def _is_deleted(job_id: str) -> bool:
+    """Whether the job's definition is gone: neither loaded nor in the jobs file. A file that
+    is unreadable or empty proves nothing (an editor may be writing it), so a record is then
+    kept rather than lost; no file at all means there are no user jobs."""
+    if any(j.id == job_id for j in load_jobs()):
+        return False
+    try:
+        data = yaml.safe_load(USER_JOBS_FILE.read_text())
+        return job_id not in {jd.get("id") for jd in data["jobs"]}
+    except FileNotFoundError:
+        return True
+    except Exception:  # noqa: BLE001 — see above
+        return False
+
+
+def _record_end(job: Job, ran: SchedulerState, result: JobResult, *, seen: "JobState | None",
+                event_ids: "set[str]", jobs: list[Job], pruned: "set[str]") -> None:
+    """Write what one job's run changed, and nothing else: its own record, the events it
+    answered, the orphaned records maintenance dropped. ``ran`` is the state the run worked
+    on, read when it started; every other record is taken from disk as it is now. ``seen``:
+    the job's own record then. Another process may have run the job since (this write may
+    come late, from ``_unsaved``): a record of a later run stays.
+
+    ``event_ids``: the events that triggered the run. The run consumes them whatever it
+    returned (a failed event job runs again at its next event, not on every tick), except on
+    an auth failure, which keeps them, so the job stays due. ``done_by`` in an event names
+    the jobs that answered it; it goes once no enabled one of ``jobs`` still has to.
+
+    A job deleted while it ran gets no record back (core/brain_teardown drops the records of
+    a deleted Brain's jobs), and maintenance drops no record of a job that exists by now."""
+    consumed = event_ids if result.status != "auth_failed" else set()
+    # a copy: a change that waits in _unsaved must not follow what a later run does to it
+    record = ran.jobs[job.id].model_copy(deep=True) if job.id in ran.jobs else None
+
+    def change(disk: SchedulerState) -> None:
+        for job_id in pruned:
+            if _is_deleted(job_id):
+                disk.jobs.pop(job_id, None)
+        now = disk.jobs.get(job.id)
+        later = (now is not None and now != seen and now.last_run and record and record.last_run
+                 and now.last_run > record.last_run)
+        if record and not later and not _is_deleted(job.id):
+            disk.jobs[job.id] = record.model_copy(deep=True)
+        for event in disk.pending_events:
+            if event.get("event_id") in consumed:
+                event["done_by"] = sorted({*event.get("done_by", ()), job.id})
+        disk.pending_events = [
+            e for e in disk.pending_events
+            if not e.get("done_by") or any(
+                j.enabled and j.schedule == f"on:{e.get('event_name')}" and j.id not in e["done_by"]
+                for j in jobs)
+        ]
+    _update_state(change)
 
 
 def emit_event_atomic(event_name: str, data: dict | None = None) -> str:
@@ -267,10 +357,8 @@ def emit_event_atomic(event_name: str, data: dict | None = None) -> str:
     targeted load→append→save cycle under the shared state lock, so hooks and
     external callers that don't own the full scheduler state can emit safely.
 
-    This prevents the race condition where a hook loads stale state (with
-    old job statuses) and saves it back, overwriting the scheduler's
-    successful job updates — and, paired with ``save_state_reconciled``,
-    ensures the scheduler's final save never drops a hook-emitted event.
+    It never writes back a job's record as it was before: the state is read inside the lock
+    (``_record_end`` does the same, so neither drops what the other wrote).
     """
     import uuid
 
@@ -285,7 +373,7 @@ def emit_event_atomic(event_name: str, data: dict | None = None) -> str:
     try:
         with _state_lock():
             # Load current state, append event, save — all under lock
-            state = load_state()
+            state = _load_to_change()
             if len(state.pending_events) >= _MAX_PENDING_EVENTS:
                 state.pending_events = state.pending_events[-(_MAX_PENDING_EVENTS // 2):]
             state.pending_events.append(event_entry)
@@ -301,19 +389,24 @@ def emit_event_atomic(event_name: str, data: dict | None = None) -> str:
 _MAX_PENDING_EVENTS = 50  # Cap to prevent unbounded queue growth
 
 
-def consume_events_for_job(state: SchedulerState, schedule: str) -> None:
-    """Remove pending events that match a job's on:<event> schedule.
+def _open_events(job: Job, state: SchedulerState) -> list[dict]:
+    """The pending events an ``on:<event>`` job has not answered yet (none for another job)."""
+    if not job.schedule.startswith("on:"):
+        return []
+    return [e for e in state.pending_events
+            if e.get("event_name") == job.schedule[3:] and job.id not in e.get("done_by", ())]
 
-    Called after the job executes successfully. Removes all pending
-    events for that event type so the job doesn't re-fire next tick.
-    """
-    if not schedule.startswith("on:"):
-        return
-    event_name = schedule[3:]
-    state.pending_events = [
-        e for e in state.pending_events
-        if e.get("event_name") != event_name
-    ]
+
+def _parent_run(job: Job, state: SchedulerState) -> "datetime | None":
+    """When the parent of an ``after:<job>`` job last ran, skips not counted: the run the job
+    answers. None for another job, or a parent that never ran."""
+    if not job.schedule.startswith("after:"):
+        return None
+    dep = state.jobs.get(job.schedule[6:])
+    if dep is None:
+        return None
+    # a record written before last_executed existed: its last run, unless that was a skip
+    return dep.last_executed or (dep.last_run if dep.last_status != "skipped" else None)
 
 
 #: How long an auth-failed job waits before its fast retry. The scheduler looks for due jobs every
@@ -339,14 +432,14 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
     - "after:<job-id>": dependency-based, runs after parent completes
     - "on:<event_name>": event-driven, runs when matching event is pending
 
-    For dependency-based scheduling (after:X), runs once per dependency
-    execution — regardless of whether the dependency succeeded or failed.
-    The dependent job is responsible for handling missing/partial data.
-    The time-based gate (my_last_run >= dep_last_run) prevents re-running.
+    For dependency-based scheduling (after:X), runs once per run of the dependency,
+    whether it succeeded or failed; a skipped one (a gate declined the run) triggers
+    nothing. The dependent job is responsible for handling missing/partial data. Which
+    run it answered last is in its record (``after_run``): the two may overlap, so
+    comparing when each of them ran cannot tell. A dependent slower than its parent
+    answers the parent's newest run.
 
     A failing job is not held back: it runs again at its next scheduled time.
-    Skipped dependencies (a gate declined the run) don't update last_run,
-    so the dependent job correctly stays dormant until the dep actually executes.
     """
     if not job.enabled:
         return False
@@ -375,24 +468,20 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
 
     # Handle event-driven scheduling (on:<event_name>)
     if job.schedule.startswith("on:"):
-        event_name = job.schedule[3:]
-        return any(
-            e.get("event_name") == event_name
-            for e in state.pending_events
-        )
+        return bool(_open_events(job, state))
 
     # Handle dependency-based scheduling (after:job-id)
     if job.schedule.startswith("after:"):
-        dep_id = job.schedule[6:]
-        dep_state = state.jobs.get(dep_id)
-        if not dep_state or not dep_state.last_run:
+        parent_run = _parent_run(job, state)
+        if parent_run is None:
             return False
-        my_state = state.jobs.get(job.id)
-        if my_state and my_state.last_run and my_state.last_run >= dep_state.last_run:
-            return False  # Already ran after last dependency execution
-        # Run after any execution (success, failed, partial).
-        # "skipped" jobs don't update last_run, so they won't trigger this.
-        return dep_state.last_status != "skipped"
+        mine = state.jobs.get(job.id)
+        if mine is None:
+            return True
+        # a record that says nothing about this parent (written before after_run existed, or
+        # the schedule named another job then): its last run stands for the run it answered
+        answered = mine.after_run.get(job.schedule[6:], mine.last_run)
+        return answered is None or answered < parent_run
 
     # Cron-based scheduling
     job_state = state.jobs.get(job.id)
@@ -406,14 +495,106 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
         return False
 
 
-def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
-    """Main scheduler loop — evaluate and execute due jobs."""
+# ── Running jobs ──────────────────────────────────────────────────────
+
+class JobAlreadyRunning(Exception):
+    """The job runs in this process right now; no second run was started."""
+
+
+#: guards the two sets below
+_runs_lock = threading.Lock()
+#: the jobs running now, whichever path started them
+_running: set[str] = set()
+#: the long jobs handed to the worker that have not ended yet (waiting or running)
+_queued: set[str] = set()
+
+#: runs the ``long_running`` jobs a tick found due, one at a time, in the order they came
+_long_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job-long")
+
+
+def _run(job_id: str, shutdowns: int, *, only_if_due: bool = False) -> "JobResult | None":
+    """Run one job and record its end; the one way every path runs a job. The definition and
+    the state are read when the run starts, not when it was planned: a job that waited may
+    have run, or been paused, edited or deleted since. None when there was nothing to run.
+    ``shutdowns``: ``shutdown_count()`` when the run was planned; after a shutdown since then
+    nothing starts (a result with ``broken_off``)."""
+    with _runs_lock:
+        if job_id in _running:
+            raise JobAlreadyRunning(job_id)
+        if shutdowns != shutdown_count():
+            return not_started(job_id)
+        _running.add(job_id)
+    try:
+        # the state first: maintenance drops the records whose job is not among ``jobs``, and
+        # a job created in between must be in both or in neither
+        state = _state_now()
+        jobs = load_jobs()
+        job = next((j for j in jobs if j.id == job_id), None)
+        if job is None or not job.enabled or (only_if_due and not is_job_due(job, state)):
+            return None
+        # Run now does not consume events: the tick still answers them
+        event_ids = {e["event_id"] for e in _open_events(job, state)
+                     if only_if_due and e.get("event_id")}
+        parent_run = _parent_run(job, state)
+        records = set(state.jobs)
+        seen = state.jobs[job_id].model_copy(deep=True) if job_id in records else None
+        result = execute_job(job, state, {j.id for j in jobs})
+        if result.broken_off:
+            return result
+        if job.schedule.startswith("after:") and job_id in state.jobs:
+            state.jobs[job_id].after_run = {job.schedule[6:]: parent_run}
+        _record_end(job, state, result, seen=seen, event_ids=event_ids, jobs=jobs,
+                    pruned=records - set(state.jobs))
+        logger.info(f"  {job_id}: {result.status} — {result.summary}")
+        return result
+    finally:
+        with _runs_lock:
+            _running.discard(job_id)
+
+
+def run_job(job_id: str, shutdowns: "int | None" = None) -> "JobResult | None":
+    """Run a job now, whatever its schedule says (Run now, ``--run-now``), on the caller's
+    thread. None when there is no enabled job of that id; ``JobAlreadyRunning`` when it is
+    running. A long job waiting for the worker runs here, and the worker then finds it no
+    longer due. ``shutdowns``: see ``_run``, for a caller whose thread may start late."""
+    return _run(job_id, shutdown_count() if shutdowns is None else shutdowns)
+
+
+def _run_long(job_id: str, shutdowns: int) -> None:
+    """The long worker's body: one job, if it is still due when its turn comes."""
+    try:
+        _run(job_id, shutdowns, only_if_due=True)
+    except JobAlreadyRunning:
+        logger.info(f"Job '{job_id}' is already running (Run now): not started again")
+    except Exception:  # noqa: BLE001 — nobody reads the worker's future
+        logger.exception(f"Job '{job_id}' could not be run")
+    finally:
+        with _runs_lock:
+            _queued.discard(job_id)
+
+
+def _hand_to_long_worker(job_id: str, shutdowns: int) -> None:
+    with _runs_lock:
+        if job_id in _queued or shutdowns != shutdown_count():
+            return
+        _queued.add(job_id)
+    try:
+        _long_worker.submit(_run_long, job_id, shutdowns)
+    except RuntimeError as e:   # the interpreter is exiting
+        logger.warning(f"Job '{job_id}' not started: {e}")
+        with _runs_lock:
+            _queued.discard(job_id)
+
+
+def run_scheduler(dry_run: bool = False, force_job: str | None = None,
+                  one_shot: bool = False) -> None:
+    """One tick: find the jobs that are due and run them. Returns when the short ones ended;
+    the long ones go on on their worker. ``one_shot`` (the CLI): no tick follows, so the long
+    ones run here too, in order, and what comes after them still runs."""
+    shutdowns = shutdown_count()
     jobs = load_jobs()
-    state = load_state()
 
     logger.debug(f"Scheduler starting: {len(jobs)} jobs")
-
-    all_job_ids = {j.id for j in jobs}
 
     if force_job:
         # Force-run a specific job
@@ -425,116 +606,87 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
             logger.error(f"Job '{force_job}' is disabled")
             sys.exit(1)
         logger.info(f"Force-running job: {job.id}")
-        if not dry_run:
-            result = execute_job(job, state, all_job_ids)
-            logger.info(f"Result: {result.status} — {result.summary}")
-            # Reconciled save preserves any events hooks emitted during the
-            # forced run (this path doesn't consume events).
-            save_state_reconciled(state)
-            # Print JSON result for --run-now callers
-            print(json.dumps(result.model_dump(), default=str))
-        else:
+        if dry_run:
             logger.info(f"[DRY RUN] Would execute: {job.id} ({job.type})")
+            return
+        try:
+            result = run_job(job.id)
+        except JobAlreadyRunning:
+            logger.error(f"Job '{force_job}' is already running")
+            sys.exit(1)
+        if result is None:
+            logger.error(f"Job '{force_job}' was deleted or disabled")
+            sys.exit(1)
+        # Print JSON result for --run-now callers
+        print(json.dumps(result.model_dump(), default=str))
         return
 
-    # Separate jobs into three categories by schedule type.
-    # Execution order: time-based → dependency-based → event-triggered.
-    # This ensures: (1) cron jobs update state for after:X deps,
-    # (2) after:X jobs fire in same cycle as parent,
-    # (3) event-triggered jobs consume pending events last.
-    time_based_jobs: list[Job] = []
-    dep_based_jobs: list[Job] = []
-    event_based_jobs: list[Job] = []
-    for job in jobs:
-        if job.schedule.startswith("after:"):
-            dep_based_jobs.append(job)
-        elif job.schedule.startswith("on:"):
-            event_based_jobs.append(job)
-        else:
-            time_based_jobs.append(job)
-
-    # Phase 1: Evaluate and execute time-based jobs
-    due_jobs: list[Job] = []
-    for job in time_based_jobs:
-        if is_job_due(job, state):
-            due_jobs.append(job)
-
-    if due_jobs:
-        logger.info(f"{len(due_jobs)} time-based jobs due: {[j.id for j in due_jobs]}")
+    dep_based_jobs = [j for j in jobs if j.schedule.startswith("after:")]
+    event_based_jobs = [j for j in jobs if j.schedule.startswith("on:")]
+    time_based_jobs = [j for j in jobs if not j.schedule.startswith(("after:", "on:"))]
 
     if dry_run:
-        for job in due_jobs:
-            logger.info(f"[DRY RUN] Would execute: {job.id} ({job.type})")
-        # Still check deps for dry-run visibility
-        for job in dep_based_jobs:
-            if is_job_due(job, state):
-                logger.info(f"[DRY RUN] Would execute (dep): {job.id} ({job.type})")
-        # Check event-triggered jobs for dry-run visibility
-        for job in event_based_jobs:
-            if is_job_due(job, state):
-                logger.info(f"[DRY RUN] Would execute (event): {job.id} ({job.type})")
+        state = load_state()
+        for label, group in (("", time_based_jobs), (" (dep)", dep_based_jobs),
+                             (" (event)", event_based_jobs)):
+            for job in group:
+                if is_job_due(job, state):
+                    logger.info(f"[DRY RUN] Would execute{label}: {job.id} ({job.type})")
         return
 
-    results = []
-    for job in due_jobs:
-        result = execute_job(job, state, all_job_ids)
-        results.append(result)
-        logger.info(f"  {job.id}: {result.status} — {result.summary}")
+    if _unsaved:
+        _update_state()
+    results: list[JobResult] = []
 
-    # Phase 2: Re-evaluate dependency-based jobs against updated state.
-    # This ensures an after:<job> job fires in the SAME cycle that its
-    # dependency ran — not deferred to the next tick.
-    due_deps: list[Job] = []
-    for job in dep_based_jobs:
-        if is_job_due(job, state):
-            due_deps.append(job)
+    def run_due(kind: str, group: list[Job]) -> None:
+        with _runs_lock:
+            busy = _running | _queued   # before the state: a job that ended in between shows
+        state = _state_now()            # there with its record
+        due: list[Job] = []
+        looked_at = set(busy)
 
-    if due_deps:
-        logger.info(f"{len(due_deps)} dependency jobs now due: {[j.id for j in due_deps]}")
-        for job in due_deps:
-            result = execute_job(job, state, all_job_ids)
-            results.append(result)
-            logger.info(f"  {job.id}: {result.status} — {result.summary}")
-
-    # Phase 3: Evaluate and execute event-triggered (on:<event>) jobs.
-    # These consume pending events from state.pending_events.
-    # Track the exact event IDs consumed so the final reconciled save drops
-    # only these — preserving any events hooks appended during this run.
-    consumed_event_ids: set[str] = set()
-    if event_based_jobs and state.pending_events:
-        due_events: list[Job] = []
-        for job in event_based_jobs:
-            if is_job_due(job, state):
-                due_events.append(job)
-
-        if due_events:
-            logger.info(f"{len(due_events)} event jobs triggered: {[j.id for j in due_events]}")
-            for job in due_events:
-                result = execute_job(job, state, all_job_ids)
+        def add(job: Job) -> None:
+            """A due job, after its dependents that still have to answer its last run: once it
+            runs again, that run is gone."""
+            if job.id in looked_at or not is_job_due(job, state):
+                return
+            looked_at.add(job.id)
+            for dependent in dep_based_jobs:
+                if dependent.schedule[6:] == job.id:
+                    add(dependent)
+            due.append(job)
+        for job in group:
+            add(job)
+        if due:
+            logger.info(f"{len(due)} {kind} jobs due: {[j.id for j in due]}")
+        for job in due:
+            if job.long_running and not one_shot:
+                _hand_to_long_worker(job.id, shutdowns)
+                continue
+            began = time.monotonic()
+            try:
+                result = _run(job.id, shutdowns, only_if_due=True)
+            except JobAlreadyRunning:
+                logger.info(f"Job '{job.id}' is already running (Run now): not started again")
+                continue
+            if result is not None and not result.broken_off:
                 results.append(result)
-                logger.info(f"  {job.id}: {result.status} — {result.summary}")
-                # The run consumes its events whatever it returned: a failed event
-                # job runs again at its next event, not on every tick. Only
-                # an auth failure keeps them, for the bounded fast retry above.
-                if result.status != "auth_failed":
-                    # Record IDs being consumed BEFORE removing them, so the
-                    # reconciled save drops exactly these from disk.
-                    event_name = job.schedule[3:] if job.schedule.startswith("on:") else None
-                    if event_name:
-                        consumed_event_ids.update(
-                            e.get("event_id")
-                            for e in state.pending_events
-                            if e.get("event_name") == event_name and e.get("event_id")
-                        )
-                    consume_events_for_job(state, job.schedule)
+            held = time.monotonic() - began
+            if held > SHORT_SCRIPT_S and not one_shot:
+                logger.warning(
+                    f"Job '{job.id}' held the other short jobs for {held:.0f}s. A script that "
+                    f"takes this long belongs on the long worker: give it a "
+                    f"safety.timeout_seconds over {SHORT_SCRIPT_S}")
+
+    # The time-based jobs, then the dependents of those that just ended (or that ended since
+    # the last tick: on the long worker, by Run now, just before a restart), then the events.
+    run_due("time-based", time_based_jobs)
+    run_due("dependency", dep_based_jobs)
+    run_due("event", event_based_jobs)
 
     if not results:
-        logger.debug("No jobs due")
+        logger.debug("No short jobs due")
         return
-
-    # Reconciled save: re-read disk under lock, drop only the events we
-    # consumed, preserve hook-appended events that arrived during this run.
-    save_state_reconciled(state, consumed_event_ids)
 
     # Summary
     ok = sum(1 for r in results if r.status in ("success", "skipped"))
@@ -627,8 +779,7 @@ def toggle_job(job_id: str, enabled: bool) -> None:
         for jd in data.get("jobs", []):
             if jd.get("id") == job_id:
                 jd["enabled"] = enabled
-                with open(path, "w") as f:
-                    yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+                save_yaml(path, data)
                 print(f"Job '{job_id}' {action}d in {path.name}")
                 return
 
@@ -707,7 +858,7 @@ def main():
     elif args.validate:
         validate_config()
     else:
-        run_scheduler(dry_run=args.dry_run, force_job=args.run_now)
+        run_scheduler(dry_run=args.dry_run, force_job=args.run_now, one_shot=True)
 
 
 if __name__ == "__main__":

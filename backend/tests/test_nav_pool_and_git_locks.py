@@ -108,7 +108,7 @@ def test_minute_long_nav_actions_are_off_the_nav_pool():
     threads and every overlay read (the Workspace tree) queued behind them (W1)."""
     jobs = (ROUTERS / "jobs.py").read_text()
     hive = (ROUTERS / "hive.py").read_text()
-    assert "run_nav_action(_run_and_save)" in jobs and "run_nav(_run_and_save)" not in jobs
+    assert "run_nav_action(run_job_now, job.id, " in jobs and "run_nav(run_job_now" not in jobs
     assert "run_nav_action(_run_checks)" in hive and "run_nav(_run_checks)" not in hive
 
 
