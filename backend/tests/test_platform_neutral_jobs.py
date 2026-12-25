@@ -207,7 +207,29 @@ def test_a_shell_that_cannot_answer_hands_over_to_the_next(posix, monkeypatch):
     assert os.environ["PATH"] == "/login/bin:/keep/bin"
 
 
+def test_jobs_and_reviews_run_the_cli_chat_runs(monkeypatch, tmp_path):
+    """The SDK's bundled CLI, whatever version the person has on PATH: theirs may be older
+    than the model a session ran on, and every review of that session was refused."""
+    from claude_agent_sdk import ClaudeAgentOptions
+    from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
+
+    from core.ingestion.sources import s7_review
+    theirs = tmp_path / "claude"
+    theirs.write_text("")
+    monkeypatch.setattr(executor.shutil, "which", lambda name: str(theirs))
+    chat = SubprocessCLITransport(prompt="", options=ClaudeAgentOptions())._find_cli()
+    if chat == str(theirs):
+        pytest.skip("this platform's SDK package bundles no CLI")
+    assert executor._resolve_claude_cli() == chat
+    monkeypatch.setattr(executor, "_get_aws_credentials", lambda: {})
+    monkeypatch.setattr(executor, "_aws_settings", lambda: None)
+    assert s7_review.review_options(None, str(tmp_path), {}, model="m").cli_path == chat
+    monkeypatch.setattr(executor, "_bundled_claude_cli", lambda: None)
+    assert executor._resolve_claude_cli() == str(theirs)
+
+
 def test_resolve_claude_cli_uses_login_shell(posix, monkeypatch, tmp_path):
+    monkeypatch.setattr(executor, "_bundled_claude_cli", lambda: None)
     cli = tmp_path / "claude"
     cli.write_text("")
     monkeypatch.setattr(executor.shutil, "which", lambda name: None)

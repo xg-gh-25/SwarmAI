@@ -704,13 +704,30 @@ def _get_aws_credentials() -> dict[str, str]:
         return {}
 
 
-def _resolve_claude_cli() -> str | None:
-    """Find the claude CLI binary, checking login shell PATH.
+def _bundled_claude_cli() -> str | None:
+    """The CLI claude-agent-sdk ships, which chat runs (the SDK's own first choice); None
+    on a platform whose SDK package carries none."""
+    try:
+        import claude_agent_sdk
+    except ImportError:
+        return None
+    cli = Path(claude_agent_sdk.__file__).parent / "_bundled" / (
+        "claude.exe" if platform.system() == "Windows" else "claude")
+    return str(cli) if cli.is_file() else None
 
-    GUI apps (Tauri) don't inherit shell PATH, so shutil.which() may
-    miss binaries installed via npm/mise/nvm.  Fall back to asking the
-    person's own login shell (none on Windows).
+
+def _resolve_claude_cli() -> str | None:
+    """The claude CLI a job or a session review runs: the bundled one, as chat, so it knows
+    every model the registry offers (``model_registry.MIN_CLI_VERSION`` is tested against
+    it). The person's own install is any version, or absent: with one older than the
+    session's model, every review of those sessions was refused.
+
+    Only without a bundled one: the person's, on PATH or, since GUI apps (Tauri) don't
+    inherit the shell's, as their login shell finds it (none on Windows).
     """
+    bundled = _bundled_claude_cli()
+    if bundled:
+        return bundled
     path = shutil.which("claude")
     if path:
         return path
