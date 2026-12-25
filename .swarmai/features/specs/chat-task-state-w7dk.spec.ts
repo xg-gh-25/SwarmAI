@@ -31,16 +31,16 @@ test('the line above the input and the tab say whether the work is finished', { 
   // the answer lists what is left: a list in the answer, never its raw block, and not finished
   await input.fill('state leaves some [fm:left]');
   await input.press('Enter');
-  const left = 'Turn ended, 2 things left: Push the parser branch: waits for you';
+  const left = '2 still open';
   await expect(words(page)).toHaveText(left, { timeout: 60_000 });
-  await expect(mark('state done')).toHaveAttribute('aria-label', left);
-  await expect(shown('left-list').getByRole('listitem')).toHaveText(['Push the parser branch: waits for you',
-    'The nightly run on the new parser: waits for CI']);
+  await expect(mark('state done')).toHaveAttribute('aria-label', `${left}: Push the parser branch`);
+  await expect(shown('left-list').getByRole('listitem')).toHaveText(['Push the parser branch waits for you',
+    'The nightly run on the new parser waits for CI']);
   await expect(page.getByTestId('chat-panel')).not.toContainText('```');
   expect(await top(page)).toBe(empty);
   await openRestored(page);                               // the stored answer says the same as live
   await expect(words(page)).toHaveText(left, { timeout: 30_000 });
-  await expect(mark('state done')).toHaveAttribute('aria-label', left);
+  await expect(mark('state done')).toHaveAttribute('aria-label', `${left}: Push the parser branch`);
   await expect(shown('left-list').getByRole('listitem')).toHaveCount(2);
 
   // stopped by the person: said on both, with one Continue; what was being typed survives it

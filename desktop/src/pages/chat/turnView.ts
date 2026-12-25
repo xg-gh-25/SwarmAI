@@ -62,7 +62,7 @@
  * and ignored by everything else here, so a sub-agent's 40 reads never look
  * like the main agent's steps.
  *
- * @exports deriveTurnView, hasTurnChanges, toolCall, stepLabel, displayCommand, extractNextSteps, extractLeft, cutLine, copyTextOf,
+ * @exports deriveTurnView, hasTurnChanges, toolCall, stepLabel, displayCommand, extractNextSteps, extractLeft, splitLeft, cutLine, copyTextOf,
  *          isLandmarkText, isGateStage, isGateBlock, isUnanswered, stripStageHeading,
  *          and the TurnView / TurnUnit / ProcessUnit / ThoughtUnit / Step / ToolStep /
  *          ToolStatus / StepLabel / StepVerb / ToolCallView / NextStepsResult types
@@ -1331,6 +1331,13 @@ function takeTrailingBlock(text: string, fence: string, isStreaming: boolean): {
 export function extractNextSteps(text: string, isStreaming: boolean): NextStepsResult {
   const r = takeTrailingBlock(text, NEXT_FENCE, isStreaming);
   return { text: r.text, steps: blockLines(r.body).filter(isSelfContainedNextStep).slice(0, MAX_NEXT_STEPS).map(cutLine) };
+}
+
+/** A ```left line as what is not done and who or what it waits for, which stands after its
+ *  last colon (AGENT.md R18). A line without one is all "what". Pure. */
+export function splitLeft(line: string): { what: string; waits?: string } {
+  const m = /^(.*\S)\s*(?:：\s*|:\s+)(\S.*)$/.exec(line);
+  return m ? { what: m[1], waits: m[2] } : { what: line };
 }
 
 /** Split a trailing ```left block (what the person asked for that is not done) off an

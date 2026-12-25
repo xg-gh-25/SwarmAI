@@ -34,13 +34,26 @@ afterEach(async () => { cleanup(); await i18n.changeLanguage('en'); });
 describe('what an answer leaves undone', () => {
   it('a titled plain-text list in place of the block, nothing to click', () => {
     const { container } = show(`Ported.\n\n${ENDING}\n\n\`\`\`next-steps\nPush the parser\n\`\`\``);
-    const list = screen.getByRole('group', { name: 'Not done yet' });
-    expect(lines().map((l) => l.textContent)).toEqual(['Push the **branch**: waits for you', 'The nightly run: waits for CI']);
+    const list = screen.getByRole('group', { name: 'Still open' });
+    expect(lines().map((l) => l.textContent)).toEqual(['Push the **branch** waits for you', 'The nightly run waits for CI']);
+    // what waits is said quieter than what is not done
+    expect(within(list).getByText('waits for CI').className).toContain('--color-text-muted');
     expect(within(list).queryAllByRole('button')).toEqual([]);
     expect(within(list).queryAllByRole('link')).toEqual([]);
     expect(container.textContent).not.toContain('```');
     expect(container.querySelector('pre')).toBeNull();
     expect(list.compareDocumentPosition(screen.getByTestId('next-steps')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('at the turn\'s end: after what was done, before the next steps', () => {
+    const file = { path: 'a.py', absolutePath: '/r/a.py', repo: 'r', status: 'modified', added: 1, deleted: 0, binary: false, diffable: true, gitRoot: '/r', start: 'a', end: 'b' };
+    show([{ type: 'text', text: `Ported.\n\n${ENDING}\n\n\`\`\`next-steps\nPush the parser\n\`\`\`` },
+      { type: 'turn_changes', files: [file] }, { type: 'turn_outcome', ended: 'completed' }]);
+    const order = ['output-card', 'left-list', 'next-steps'].map((id) => screen.getByTestId(id));
+    for (let i = 1; i < order.length; i += 1) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getAllByTestId('left-list')).toHaveLength(1);
   });
 
   it('stays on an earlier answer, and while background agents still run', () => {
@@ -58,7 +71,7 @@ describe('what an answer leaves undone', () => {
     expect(container.textContent).not.toContain('```');
     expect(container.querySelector('pre')).toBeNull();
     fireEvent.click(screen.getByTitle('Copy message'));
-    expect(copied).toHaveBeenCalledWith('Ported.\n\nNot done yet\n- Push the **branch**: waits for you\n- The nightly run: waits for CI\n\nThe agent is back.');
+    expect(copied).toHaveBeenCalledWith('Ported.\n\nStill open\n- Push the **branch**: waits for you\n- The nightly run: waits for CI\n\nThe agent is back.');
   });
 
   it('held back while the answer streams', () => {
@@ -71,7 +84,8 @@ describe('what an answer leaves undone', () => {
     const long = `Port ${'x'.repeat(200)}`;
     show(`Ported.\n\`\`\`left\n${long}\nb\nc\nd\ne\nf\ng\n\`\`\``);
     expect(lines().map((l) => l.classList.contains('sr-only'))).toEqual([false, false, false, false, false, true, true]);
-    expect(within(lines()[0]).getByTitle(long).className).toContain('line-clamp-2');
+    expect(lines()[0].title).toBe(long);
+    expect(lines()[0].querySelector('.line-clamp-3')?.textContent).toBe(long);
     expect(screen.getByTestId('left-more').textContent).toBe('2 more');
     expect(screen.getByTestId('left-more').title).toBe('f\ng');
     cleanup();
@@ -83,27 +97,27 @@ describe('what an answer leaves undone', () => {
     const long = `Port ${'x'.repeat(200)}`;
     show(`Ported.\n\n\`\`\`left\n${long}\nb\nc\nd\ne\nf\n\`\`\`\n\n\`\`\`next-steps\nPush the parser\n\`\`\``);
     fireEvent.click(screen.getByTitle('Copy message'));
-    expect(copied).toHaveBeenCalledWith(`Ported.\n\nNot done yet\n- ${long}\n- b\n- c\n- d\n- e\n- f`);
+    expect(copied).toHaveBeenCalledWith(`Ported.\n\nStill open\n- ${long}\n- b\n- c\n- d\n- e\n- f`);
     cleanup();
     show(ENDING);                    // an answer that is only the list
     expect(lines()).toHaveLength(2);
     fireEvent.click(screen.getByTitle('Copy message'));
-    expect(copied).toHaveBeenLastCalledWith('Not done yet\n- Push the **branch**: waits for you\n- The nightly run: waits for CI');
+    expect(copied).toHaveBeenLastCalledWith('Still open\n- Push the **branch**: waits for you\n- The nightly run: waits for CI');
     cleanup();
     show([{ type: 'text', text: 'Ported the parser.' }, { type: 'tool_use', id: 'a', name: 'Bash', summary: 'Running: ls' }, { type: 'text', text: '```left\nPush it\n```' }]);
     fireEvent.click(screen.getByTitle('Copy message'));
-    expect(copied).toHaveBeenLastCalledWith('Ported the parser.\n\nNot done yet\n- Push it');
+    expect(copied).toHaveBeenLastCalledWith('Ported the parser.\n\nStill open\n- Push it');
     cleanup();                       // no answer after the last call: all of the text, still no raw block
     const end = { type: 'turn_outcome', ended: 'completed' };
     show([{ type: 'text', text: 'Ported.\n```left\nPush it\n```\n```next-steps\nPush the parser\n```' }, end, { type: 'text', text: 'Checking.' },
       { type: 'tool_use', id: 'a', name: 'Bash', summary: 'Running: ls' }, end]);
     fireEvent.click(screen.getByTitle('Copy message'));
-    expect(copied).toHaveBeenLastCalledWith('Ported.\n\nNot done yet\n- Push it\n\nChecking.');
+    expect(copied).toHaveBeenLastCalledWith('Ported.\n\nStill open\n- Push it\n\nChecking.');
   });
 
   it('in Chinese', async () => {
     await i18n.changeLanguage('zh');
     show('做完了解析器。\n\n```left\n推送分支：等你\n```');
-    expect(screen.getByRole('group', { name: '还没做完' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: '待跟进' })).toBeTruthy();
   });
 });

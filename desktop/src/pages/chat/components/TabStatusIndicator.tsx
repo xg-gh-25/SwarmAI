@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import type { TaskItem, TaskState } from '../taskState';
 import { taskStateText } from '../taskStateText';
 import { tf } from '../tf';
+import { LeftMark } from './LeftList';
 
 interface TabStatusIndicatorProps {
   state: TaskState;
@@ -63,7 +64,7 @@ export function TabStatusIndicator({ state, decorative }: TabStatusIndicatorProp
       return ring(state.items);
     case 'left':
       // part of the work is done: no alarm, but never the bare tab of a finished turn
-      return glyph('material-symbols-outlined icon-xs text-[var(--color-text-muted)]', 'incomplete_circle');
+      return glyph('inline-flex text-[var(--color-text-muted)]', <LeftMark />);
     case 'stopped_early':
       // the person's own Stop is no alarm
       return state.why === 'you'

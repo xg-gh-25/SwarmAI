@@ -453,9 +453,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   // the text still being written: the message's last block, by the ordinal the zones key it by
   const growingUnit = view.units.find((u) => 'textOrdinal' in u && u.index === turnContent.length - 1);
   const growingKey = growingUnit && 'textOrdinal' in growingUnit ? `tx-${growingUnit.textOrdinal}-b` : null;
-  // what an answer leaves undone is part of it: right under its text wherever that is
-  // drawn, on earlier answers too, whatever still runs
-  const leftOf = new Map<string, string[]>(view.units.flatMap((u) => ('left' in u && u.left ? [[`tx-${u.textOrdinal}-b`, u.left] as const] : [])));
+  // what an answer leaves open: the last answer's stands at the turn's end, after what was
+  // done (below); an earlier one's right under its text, whatever still runs
+  const leftOf = new Map<string, string[]>(view.units.flatMap((u) => ('left' in u && u.left && u.left !== view.left ? [[`tx-${u.textOrdinal}-b`, u.left] as const] : [])));
   const ctx: ZoneContext = {
     scope: memoryScope,
     isStreaming: !!isStreaming,
@@ -469,8 +469,8 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
       const left = leftOf.get(key);
       return (
         <div className="text-[14px]">
-          {(text || !left) && renderBlock({ type: 'text', text }, key, !!isStreaming && key === growingKey)}
-          {left && <div className={text ? 'mt-4' : ''}><LeftList items={left} /></div>}
+          {(text || (!left && !view.left.length)) && renderBlock({ type: 'text', text }, key, !!isStreaming && key === growingKey)}
+          {left && <div className={text ? ZONE_GAP : ''}><LeftList items={left} /></div>}
         </div>
       );
     },
@@ -539,6 +539,10 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
           remote={remote} omitted={view.deliverablesOmitted} sessionId={sessionId} />
       </div>,
     );
+  }
+  // conclusion, what was done, what is still open, next steps: one reading order
+  if (view.left.length > 0) {
+    contentBlocks.push(<div key="left" className={zones.length ? ZONE_GAP : ''}><LeftList items={view.left} /></div>);
   }
   if (ending && attention && hasVerificationAttention) {
     contentBlocks.push(

@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ContentBlock } from '../../types';
 import {
-  deriveTurnView, stepLabel, extractNextSteps, extractLeft, copyTextOf, cutLine, isSelfContainedNextStep,
+  deriveTurnView, stepLabel, extractNextSteps, extractLeft, splitLeft, copyTextOf, cutLine, isSelfContainedNextStep,
   isLandmarkText, isGateBlock, toolCall,
 } from './turnView';
 import type { ToolUseContent } from '../../types';
@@ -331,6 +331,19 @@ describe('extractNextSteps — trailing ```next-steps block (AC6)', () => {
 
   it('a normal code fence while streaming is not hidden once it diverges', () => {
     expect(extractNextSteps('see\n```python', true).text).toBe('see\n```python');
+  });
+});
+
+describe('splitLeft: what is not done, and what it waits for', () => {
+  it.each<[string, string, string?]>([
+    ['Push the branch: waits for you', 'Push the branch', 'waits for you'],
+    ['推送分支：等你', '推送分支', '等你'],
+    ['Step 2: port the parser: waits for CI', 'Step 2: port the parser', 'waits for CI'],
+    ['Update the guide', 'Update the guide'],
+    ['Open https://a.test/x at 09:30', 'Open https://a.test/x at 09:30'],   // a colon inside a word is none
+    ['Push it:', 'Push it:'], ['：等你', '：等你'],                              // one side empty: said whole
+  ])('%s', (line, what, waits) => {
+    expect(splitLeft(line)).toEqual(waits ? { what, waits } : { what });
   });
 });
 

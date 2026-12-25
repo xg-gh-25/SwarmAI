@@ -268,7 +268,7 @@ features:
   - id: chat-task-state-w7dk
     title: The line above the input and the tab say whether the asked work is finished
     reach: Send a message and let it end; get an answer that lists what is not done; stop one; ask for something that keeps running in the background
-    expect: Above the input, "Finished", "Turn ended, 2 things left" with the first of them (the answer shows the list, titled "Not done yet"), "Stopped before finishing" with one Continue, or "Turn ended, 1 still running" with what runs; the tab's mark says the same; the input never moves; all of it is the same after a reload
+    expect: Above the input, "Finished", "2 still open" (the answer lists them under "Still open", after the files and commits, each with what it waits for), "Stopped before finishing" with one Continue, or "Turn ended, 1 still running" with what runs; the tab's mark says the same; the input never moves; all of it is the same after a reload
     target: app
     owns:
       - desktop/src/pages/chat/components/LeftList.tsx

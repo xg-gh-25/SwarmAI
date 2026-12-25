@@ -228,7 +228,7 @@ describe('5. the words', () => {
 
   it('one chat: its title, and what happened', () => {
     expect(one(FINISHED)).toEqual({ title: 'Work', body: 'Finished' });
-    expect(one(LEFT).body).toMatch(/^Turn ended, \S+ things? left$/);   // never what it is
+    expect(one(LEFT).body).toMatch(/^\S+ still open$/);   // never what it is
     expect(one(asks('q1')).body).toBe('Waiting for you: Which way?');
     expect(one({ kind: 'waits_for_you', what: { type: 'permission', id: 'p', title: 'Bash' } }).body).toBe('Waiting for you: approve Bash');
     expect(one(stopped('error')).body).toBe('Stopped before finishing: an error ended it');

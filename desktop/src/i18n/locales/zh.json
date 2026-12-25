@@ -228,8 +228,8 @@
       "background_one": "本轮已结束，还有 {{count}} 项在运行",
       "background_other": "本轮已结束，还有 {{count}} 项在运行",
       "stopped": "没做完就停了：{{why}}",
-      "left_one": "本轮已结束，还有 {{count}} 项没做完",
-      "left_other": "本轮已结束，还有 {{count}} 项没做完",
+      "left_one": "{{count}} 项待跟进",
+      "left_other": "{{count}} 项待跟进",
       "continue": "继续",
       "stopAgents": "停止 agent",
       "colon": "：",
@@ -409,7 +409,7 @@
       }
     },
     "left": {
-      "title": "还没做完",
+      "title": "待跟进",
       "more_one": "另有 {{count}} 项",
       "more_other": "另有 {{count}} 项"
     },
