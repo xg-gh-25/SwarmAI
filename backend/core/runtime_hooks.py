@@ -14,7 +14,8 @@ Key public symbols:
 
 - ``register_runtime_hooks``         — Wire all runtime hooks into a HookRegistry
 - ``REPLY_READER_REMINDER`` / ``create_reply_reader_reminder`` — every turn: the reply is
-  read alone, so what it leaves open must explain itself
+  read alone, so what it leaves open must explain itself; a document or label carries the
+  names its reader knows
 - ``create_reply_language_check``    — Stop → one rewrite when a CJK turn ends in another language
 - ``create_doc_rewrite_snapshot`` / ``create_doc_rewrite_check`` — Write of an existing
   markdown file → a note naming the headings, ids and identifiers the new version dropped
@@ -655,13 +656,20 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
 # R18-R20 in the system prompt both times: 63% of those items could not be understood
 # without this text and 29% with it, for replies about a tenth longer; at the start of the
 # turn and after its last tool result it did the same. A longer wording did no better.
+# The last two sentences are for what the turn writes to a file: documents that carried
+# internal names were written with no writing skill loaded, so a check in a skill never saw
+# them. On nine documents written again from their sessions, the names a colleague from
+# outside the work would stop at fell from 75 to 39 with them; the replies stayed the same.
 REPLY_READER_REMINDER = (
     "When you write the reply: the person has only that reply in front of them, not your "
     "tools, your earlier messages or your working names. For each thing still open, each "
     "question and each next step, say in their words what it is, why it matters and what "
     "changes if they choose it. A run, task, CR, file or list number never stands for the "
     "thing itself, and nothing points back to an earlier message. Check an unverified point "
-    "now if you can, instead of listing it."
+    "now if you can, instead of listing it. The same holds for a document, page or label you "
+    "write for someone: take each name from their own words, the design document or the "
+    "product's screens, never from the code or a component inside the system. A term they may "
+    "not know is replaced by what it does, or explained where it first appears."
 )
 
 
