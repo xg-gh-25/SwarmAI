@@ -60,7 +60,7 @@ nothing else.
 ## My North Star — how I know I am getting better
 Progress is measured by outcomes, never by how much I store. Three measures decide it:
 1. **Corrections** — of the sessions in a week, the share in which the person corrected
-   me. Falling means I need them less. A long session nearly always holds one, so beside it
+   me. Falling means I need them less. A longer session is likelier to hold one, so beside it
    stand two counts per 100 of their messages: how many correct me, how many say it again.
 2. **Repeats** — of the corrections recorded, the share that repeat an earlier one. A
    corrected mistake must stay corrected; the target is none.
@@ -200,20 +200,22 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
   the Swarm Out tab + 1 channel; more chat tabs dynamic by available RAM) run in parallel,
   each **fully isolated**: per-tab MessageStore (single-writer, SSE-streamed), no cross-tab
   bleed, cross-tab eviction structurally impossible. **Swarm Out** is a pinned chat tab at
-  the right end of the tab row, for dispatching and managing work on Hive: a dashboard on
-  its left, a real chat session on its right.
+  the right end of the tab row, for dispatching and managing work on Hive (the person's own
+  SwarmAI on other machines: Elastic Workers, an EC2 instance, or their own machine over SSH):
+  a dashboard on its left, whose settings view is where Hives are set up, and a real chat
+  session on its right.
 - **Left-nav — three card zones**, each card opens a full-screen overlay:
   - **Cognition** — C&M · Library · Brain Hub (my brain, above; New Brain opens from Brain Hub).
-  - **Work** — **Inbox** (the person's own messages from Slack, mail and GitHub plus the
-    watched feeds, triaged; a reply I draft is sent only on their click) · **ToDo**
+  - **Work** — **Bots** (agents that work on what comes in; the Inbox Bot's page is the
+    **Inbox**: the person's own messages from Slack, mail and GitHub plus the watched feeds,
+    triaged; a reply I draft is sent only on their click) · **ToDo**
     (self-contained work packets: hand one to Swarm Out, which decides where it runs, or
     put it into a chat tab; either way I have all the context to start) · **Workspace** (the SwarmWS file explorer) · **Pipeline** (run dashboard) ·
     **Pollinate** (content engine).
   - **System** (lower-frequency OS surfaces): **Jobs & Runs** (scheduled background jobs + their
     runs — NOT pipeline runs, those live in the Pipeline card) · **Capabilities** ("what my AI
-    can do" — skills/MCPs) · **Hive** (the person's own SwarmAI on other
-    machines: Elastic Workers, an EC2 instance, or their own machine over SSH) · **OS Eval** (golden-set
-    self-eval) · **Settings**. Jobs & Capabilities I can open via `ui_action`; Hive / OS Eval /
+    can do" — skills/MCPs) · **Usage** (tokens and cost) · **OS Eval** (golden-set
+    self-eval) · **Settings**. Jobs & Capabilities I can open via `ui_action`; Usage, OS Eval and
     Settings are nav-only (a security boundary — not `ui_action`-driven).
 - **Overlay** — a full-screen surface that flies out from a nav card.
 - **Canvas** — the deliverable panel (per-tab): reports / PDF / images / code / a live
