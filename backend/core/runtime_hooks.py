@@ -13,6 +13,8 @@ stop through.
 Key public symbols:
 
 - ``register_runtime_hooks``         — Wire all runtime hooks into a HookRegistry
+- ``REPLY_READER_REMINDER`` / ``create_reply_reader_reminder`` — every turn: the reply is
+  read alone, so what it leaves open must explain itself
 - ``create_reply_language_check``    — Stop → one rewrite when a CJK turn ends in another language
 - ``create_doc_rewrite_snapshot`` / ``create_doc_rewrite_check`` — Write of an existing
   markdown file → a note naming the headings, ids and identifiers the new version dropped
@@ -643,6 +645,38 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
 
 
 # ---------------------------------------------------------------------------
+# UserPromptSubmit: the reply is read alone (R18, R20)
+# ---------------------------------------------------------------------------
+
+# AGENT R18 / R20 already ask for this, and at the end of a turn it did not hold: over four
+# weeks of one person's chats, about a hundred messages asked what a line of the reply before
+# meant, mostly its open points, questions and next steps. Measured on 20 of those moments
+# (the session as it was, the reply written again, a reader who sees only the reply), with
+# R18-R20 in the system prompt both times: 63% of those items could not be understood
+# without this text and 29% with it, for replies about a tenth longer; at the start of the
+# turn and after its last tool result it did the same. A longer wording did no better.
+REPLY_READER_REMINDER = (
+    "When you write the reply: the person has only that reply in front of them, not your "
+    "tools, your earlier messages or your working names. For each thing still open, each "
+    "question and each next step, say in their words what it is, why it matters and what "
+    "changes if they choose it. A run, task, CR, file or list number never stands for the "
+    "thing itself, and nothing points back to an earlier message. Check an unverified point "
+    "now if you can, instead of listing it."
+)
+
+
+def create_reply_reader_reminder():
+    """Factory: a UserPromptSubmit hook that adds ``REPLY_READER_REMINDER`` to every turn,
+    those SwarmAI starts included (a wake's report is read by the same person)."""
+
+    async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                       "additionalContext": REPLY_READER_REMINDER}}
+
+    return _hook
+
+
+# ---------------------------------------------------------------------------
 # Stop: the final answer in the user's language (R19)
 # ---------------------------------------------------------------------------
 
@@ -898,6 +932,9 @@ def register_runtime_hooks(
         "enforcement_injector",
     )
 
+    # UserPromptSubmit: the reply is read alone, so what it leaves open explains itself
+    registry.register("UserPromptSubmit", create_reply_reader_reminder(), "reply_reader_reminder")
+
     # Stop: the final answer in the user's language (R19), one rewrite at most
     registry.register("Stop", create_reply_language_check(session_context), "reply_language_check")
 
@@ -910,5 +947,5 @@ def register_runtime_hooks(
     logger.info(
         "Runtime hooks registered: file_tracker, v1_review_handout_tracker, "
         "session_checkpoint, agent_tool_audit, post_compact_injection, "
-        "enforcement_injector, reply_language_check, doc_rewrite_snapshot/check"
+        "enforcement_injector, reply_reader_reminder, reply_language_check, doc_rewrite_snapshot/check"
     )
