@@ -385,20 +385,23 @@ def test_hives_lists_names_and_status_without_addresses_or_credentials(monkeypat
     # how full it is (a store without instance_type knows no size: no capacity,
     # tests/test_carriers_capacity.py); pids is what a running Hive's process table says, None
     # until it reported one (tests/test_hive_pids.py); alias is the short name the person gave
-    # the machine, None in a store without that column (tests/test_hive_alias.py)
+    # the machine, None in a store without that column (tests/test_hive_alias.py); private is
+    # whether its own settings say it reaches the private network (these rows have none), and open_runs beside the rows
+    # counts this Host's runs executing now (tests/test_placement.py)
     none = {"capacity": None, "load": None, "pids": None, "alias": None}
 
     def runs(n):
         return {"load_runs": n}
     assert out == {"hives": [{"id": "h2", "name": "alpha", "status": "stopped", "region": "us-west-2",
                               "carrier": "ec2", "error_message": "Update to v2.6.0 failed", "blocked": None,
-                              **runs(0), **none},
+                              "private": False, **runs(0), **none},
                              {"id": INST["id"], "name": "worker-1", "status": "running",
                               "region": "us-east-1", "carrier": "ec2", "error_message": None, "blocked": None,
-                              **runs(1), **none},
+                              "private": False, **runs(1), **none},
                              {"id": "h3", "name": "zeta", "status": "error", "region": "us-east-1",
-                              "carrier": "ssh", "error_message": None, "blocked": None, **runs(0), **none}],
-                   "running": 1, "elastic_standby": {"on": True, "at": None, "did": None}}
+                              "carrier": "ssh", "error_message": None, "blocked": None, "private": False,
+                              **runs(0), **none}],
+                   "running": 1, "open_runs": 1, "elastic_standby": {"on": True, "at": None, "did": None}}
     text = json.dumps(out)
     assert "s3cret-pass" not in text and "cloudfront" not in text and "dev-dsk-alice" not in text
 

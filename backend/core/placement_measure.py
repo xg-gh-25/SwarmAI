@@ -1,0 +1,109 @@
+"""placement_measure — was it decided where the long turns of this machine run?
+
+A row of the record (core/placement_record) marks each turn the person started that grew long or
+fanned out while a Hive had room. Each is one of:
+
+- **sent out**: the dispatch log has a run of that session between the reminder and the turn's
+  end. It wins over a recorded ``stay``.
+- **stayed**: the agent recorded why (``swarm_out stay``).
+- **not decided**: neither.
+
+A turn with no end recorded yet is left out for a day; after that it ended at the session's next
+row about another turn, or a day after the reminder, whichever came first (the daemon stopped
+before it could write the end). No target and no verdict: staying is often right.
+
+Files only. Read by core/north_star.
+
+Public: ``report``, ``headline``, ``detail``.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timedelta
+from typing import Any, Optional
+
+from core import placement_record
+from core.placement_record import when
+
+DAYS = 7
+WEEKS = 4
+_OPEN_FOR = timedelta(hours=24)
+_OUTCOMES = ("sent_out", "stayed", "not_decided")
+
+
+def _end(row: dict[str, Any], mine: list[dict[str, Any]], now: datetime) -> Optional[datetime]:
+    """When the turn *row* reminded ended, from its session's rows (*mine*); None while it may
+    still run."""
+    at = when(row["at"])
+    for r in mine:
+        if r.get("event") == "ended" and r.get("turn") == row.get("turn"):
+            return when(r["at"])
+    if now - at < _OPEN_FOR:
+        return None
+    later = [t for r in mine if r.get("turn") != row.get("turn") and (t := when(r["at"])) >= at]
+    return min([at + _OPEN_FOR, *later])
+
+
+def _turns(now: datetime) -> list[tuple[datetime, str, Optional[str]]]:
+    """(reminded at, outcome, the reason it stayed) of every reminded turn that ended."""
+    by_session: dict[Any, list[dict[str, Any]]] = {}
+    for r in placement_record.rows():
+        by_session.setdefault(r.get("session"), []).append(r)
+    reminded = [r for mine in by_session.values() for r in mine if r.get("event") == "reminded"]
+    if not reminded:
+        return []
+    from core.swarm_out import _read_log
+    sent: dict[Any, list[datetime]] = {}
+    for d in _read_log():
+        if d.get("dispatched_from") and (t := when(d.get("sent_at"))) is not None:
+            sent.setdefault(d["dispatched_from"], []).append(t)
+    out: list[tuple[datetime, str, Optional[str]]] = []
+    for r in reminded:
+        mine = by_session[r.get("session")]
+        at, end = when(r["at"]), _end(r, mine, now)
+        if end is None:
+            continue
+        why = [s.get("why") for s in mine if s.get("event") == "stayed" and s.get("turn") == r.get("turn")]
+        if any(at <= t <= end for t in sent.get(r.get("session"), ())):
+            out.append((at, "sent_out", None))
+        elif why:
+            out.append((at, "stayed", str(why[-1])))
+        else:
+            out.append((at, "not_decided", None))
+    return out
+
+
+def _counts(turns: list) -> dict[str, int]:
+    got = Counter(outcome for _at, outcome, _why in turns)
+    return {"turns": len(turns), **{k: got[k] for k in _OUTCOMES}}
+
+
+def report(now: datetime) -> Optional[dict[str, Any]]:
+    """The last DAYS days, the last WEEKS ISO weeks and the reasons for staying in those weeks;
+    None when no such turn is in them."""
+    from core.ingestion.cognition_level import weeks
+    turns, spans = _turns(now), weeks(now, WEEKS)
+    by_week = [{"week": label, **_counts([t for t in turns if start <= t[0] < end])}
+               for label, start, end in spans]
+    if not any(w["turns"] for w in by_week):
+        return None
+    reasons = Counter(why for at, _outcome, why in turns if why and at >= spans[0][1])
+    return {"days": DAYS, **_counts([t for t in turns if t[0] >= now - timedelta(days=DAYS)]),
+            "weeks": by_week, "reasons": dict(reasons.most_common())}
+
+
+def headline(r: dict[str, Any]) -> str:
+    n = r["turns"]
+    return (f"Where work ran ({r['days']} days): {n} {'turn' if n == 1 else 'turns'} grew long or fanned out "
+            f"while a Hive had room: {r['sent_out']} sent work out, {r['stayed']} stayed with a reason, "
+            f"{r['not_decided']} not decided.")
+
+
+def detail(r: dict[str, Any]) -> list[str]:
+    out = ["Where work ran (turns that grew long or fanned out while a Hive had room):"]
+    out += [f"  {w['week']}: {w['turns']}; {w['sent_out']} sent work out, {w['stayed']} stayed with a reason, "
+            f"{w['not_decided']} not decided" for w in r["weeks"]]
+    if r["reasons"]:
+        out.append(f"  why work stayed ({len(r['weeks'])} weeks): "
+                   + ", ".join(f"{k} {v}" for k, v in r["reasons"].items()))
+    return out

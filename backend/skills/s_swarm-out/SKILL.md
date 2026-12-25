@@ -52,6 +52,7 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<short name>" | --clear
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out elastic-standby
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--note "<text>"]   # when a [Placement] reminder came and work stays here: record why
 ```
 
 A machine may have an alias, the short name the person gave it (`"alias"` on each machine in

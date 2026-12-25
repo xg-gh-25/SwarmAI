@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import calendar
+import contextlib
 import contextvars
 import json
 import logging
@@ -296,6 +297,29 @@ START_TIMEOUT_S = 270
 _IN_FLIGHT: dict[str, int] = {}
 
 
+#: chat sessions whose dispatch request is being answered now (``sending``): session -> how many
+_SENDING: dict[str, int] = {}
+
+
+@contextlib.contextmanager
+def sending(session: Optional[str]):
+    """Marks *session* as dispatching while its request (one dispatch or a batch) is answered:
+    its rows are in the dispatch log only once each Hive took its task (core/placement_nudge)."""
+    if session:
+        _SENDING[session] = _SENDING.get(session, 0) + 1
+    try:
+        yield
+    finally:
+        if session:
+            left = _SENDING.pop(session) - 1
+            if left:
+                _SENDING[session] = left
+
+
+def is_sending(session: Optional[str]) -> bool:
+    return bool(session) and session in _SENDING
+
+
 def dispatch_in_flight(hive_id: str, name: Optional[str] = None) -> bool:
     """Whether a dispatch to this Hive (by its id, or its name while that is the key) is
     in progress here."""
@@ -412,19 +436,24 @@ async def hives() -> dict[str, Any]:
     ``open_runs`` that update-hive and restart-hive decide on), ``capacity`` (the runs it
     carries at once, core/carriers/capacity; None: no limit or its size is not known) and
     ``load`` (``load_runs/capacity``, None without a capacity). Elastic Workers have no
-    capacity (each run is a microVM of its own): all three None."""
+    capacity (each run is a microVM of its own): all three None. ``private``: the machine's own
+    settings say it reaches the private network (an SSH machine's ``reaches_private``), whatever
+    blocks it now. Beside the rows, ``open_runs``: this Host's runs executing now, on any of
+    them."""
     import aiosqlite
 
-    from core import hive_alias
+    from core import hive_alias, hive_pids
     from core.carriers import capacity
+    from core.carriers import ssh as ssh_carrier
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute("PRAGMA table_info(hive_instances)")
         cols = {r[1] for r in await cur.fetchall()}
         itype = "instance_type" if "instance_type" in cols else "NULL"
+        config = "carrier_config" if "carrier_config" in cols else "NULL"
         cur = await conn.execute(
             f"SELECT id, name, status, region, carrier, error_message, {itype}, "
-            f"{hive_alias.column(cols)} FROM hive_instances ORDER BY name")
+            f"{hive_alias.column(cols)}, {config} FROM hive_instances ORDER BY name")
         # the id is the row's key, not a secret: an agent updates a Hive by it (hive.update);
         # error_message is what an EC2 Hive's card shows (why its last update or start did not go
         # through: update-hive reports it); another carrier's can name its machine's address
@@ -432,13 +461,20 @@ async def hives() -> dict[str, Any]:
         found = await cur.fetchall()
     open_runs = await asyncio.to_thread(open_runs_by_hive, False, True) or {}
     of = {"ec2": capacity.of_ec2, "ssh": capacity.of_ssh}
+
+    def private(raw: Any) -> bool:
+        try:
+            return ssh_carrier.config({"carrier_config": raw})["reaches_private"]
+        except ValueError:                      # settings nobody can read: not known to reach it
+            return False
     rows = []
     for r in found:
         kind = r[4] or "ec2"
         # ``alias``: the short name the person gave it (core/hive_alias), None when none: the
         # agent names the machine by it when it tells the person about it
         row: dict[str, Any] = {"id": r[0], "name": r[1], "alias": r[7], "status": r[2], "region": r[3],
-                               "carrier": kind, "error_message": r[5] if kind == "ec2" else None}
+                               "carrier": kind, "error_message": r[5] if kind == "ec2" else None,
+                               "private": kind == "ssh" and private(r[8])}
         row["load_runs"] = row["capacity"] = row["load"] = None
         if kind in of:
             # as placement counts them: the dispatches to it in progress too
@@ -450,15 +486,13 @@ async def hives() -> dict[str, Any]:
     # probe and health look, never the stored status alone: one that stopped answering stays
     # 'running' in its row; ``signin_expired`` and ``cert_missing`` keep only private and named
     # tasks away), None
-    # otherwise or when not known yet; the dispatch hint (run_protocol
-    # cli_commands._running_hives) leaves such a machine out
+    # otherwise or when not known yet; core/placement_state.can_take (the Hive line, the
+    # reminder, the dispatch hint) leaves such a machine out
     # an EC2 Hive's, when its process table is heading for PID exhaustion (core/hive_pids, which
     # an SSH machine's machine_reason includes). ``pids``: what that table says now, for a running
     # Hive that reported one within core/hive_pids STALE_S: processes, zombies, the PID limit
     # (pid_max, the cgroup's pids_max), PIDs in use, their measured growth and whether it is
     # degraded; None otherwise (not running, an older Hive, Elastic Workers)
-    from core import hive_pids
-    from core.carriers import ssh as ssh_carrier
     for r in rows:
         running = r["status"] == "running"
         r["blocked"] = (ssh_carrier.machine_reason(r["id"]) if r["carrier"] == "ssh"
@@ -469,7 +503,7 @@ async def hives() -> dict[str, Any]:
     from hive import agentcore_provisioner as elastic
     standby = {"on": elastic.standby_on(), **elastic.LAST_STANDBY}
     return {"hives": rows, "running": sum(1 for r in rows if r["status"] == "running"),
-            "elastic_standby": standby}
+            "open_runs": sum(open_runs.values()), "elastic_standby": standby}
 
 
 async def _hive_statuses() -> dict[str, str]:
@@ -3164,9 +3198,23 @@ _WAKE: Optional[asyncio.Task] = None
 _SHIP: Optional[asyncio.Task] = None
 
 
+#: hang-guard on one read of which machines have room (local reads: well under a second)
+FACTS_TIMEOUT_S = 30
+
+
+async def _channel_sessions() -> list[str]:
+    """The sessions the channel conversations use now (the ``channel_sessions`` table)."""
+    import aiosqlite
+    async with aiosqlite.connect(_db_path()) as conn:
+        await conn.execute("PRAGMA busy_timeout = 3000")
+        return [str(r[0]) for r in await (await conn.execute(
+            "SELECT DISTINCT session_id FROM channel_sessions")).fetchall()]
+
+
 async def run_refresh_loop() -> None:
     """Refresh the runs every REFRESH_EVERY_S while this Host has dispatched anything,
-    and, each pass, the bound repos' ship ledgers (core/ship_ledger). Never raises."""
+    and, each pass, which machines have room (core/placement_state) and the bound repos' ship
+    ledgers (core/ship_ledger). Never raises."""
     while True:
         try:
             if await asyncio.to_thread(lambda: _log_path().exists()):
@@ -3198,6 +3246,18 @@ async def run_refresh_loop() -> None:
             raise
         except Exception as e:  # noqa: BLE001 — tried again next round
             logger.warning("swarm_out: closing ended Swarm Runs' children failed (%s)", type(e).__name__)
+        # which machines have room, for what a session is told (core/placement_state): also
+        # for a person who has a Hive and never dispatched. Last and bounded: it is a hint, and
+        # nothing above waits for it
+        try:
+            from core import placement_state
+            answer, channels = await asyncio.wait_for(
+                asyncio.gather(hives(), _channel_sessions()), FACTS_TIMEOUT_S)
+            placement_state.note(answer, channels)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — the last facts stand until they are too old
+            logger.warning("swarm_out: reading which Hives have room failed (%s)", type(e).__name__)
         await asyncio.sleep(REFRESH_EVERY_S)
 
 

@@ -813,6 +813,19 @@ async def build_hooks(
             "parallel_nudge",
         )
 
+    # ── PreToolUse + PostToolUse: where a long turn's work runs (all tools) ──
+    # Inject-only, never a deny (core/placement_nudge). Admission: (1) universal: any person
+    # with a Hive, whatever they work on; one without gets nothing; (2) right layer: a turn
+    # grows long while its tools run, and only a tool result reaches the agent there; (3) fail-safe:
+    # {} on any error, no call refused. The start count is registered after restatement_gate and
+    # external_approval_gate in the no-matcher chain, so a refused sub-agent call is not counted.
+    from core.app_role import is_worker
+    if session_context is not None and not agent_config.get("unattended") and not is_worker():
+        from core.placement_nudge import create_placement_nudge_hooks
+        count_start, placement_reminder = create_placement_nudge_hooks(session_context)
+        registry.register("PreToolUse", count_start, "placement_start_count")
+        registry.register("PostToolUse", placement_reminder, "placement_nudge")
+
     # ── PostToolUse/PostToolUseFailure: repeat-run reminder (Bash) ──
     # Inject-only, never a deny: when a slow command runs again and its earlier run sent
     # its output through a filter (tail/head/grep), say so and how to keep the whole

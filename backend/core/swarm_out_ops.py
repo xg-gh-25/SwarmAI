@@ -113,6 +113,9 @@ _STATIC: "tuple[Op, ...]" = (
     # a plan nothing went out of, removed by the command that just wrote it
     # (``dispatch-many --new`` / ``dispatch --new`` whose every send was refused)
     _op("plan.forget", "POST", f"{_SO}/plans/{{plan_id}}/forget", (OWNER,), "change"),
+    # why the work of the caller's turn stays on this machine (core/placement_nudge
+    # .record_stay): a line in this machine's own record, nothing else changes
+    _op("placement.stay", "POST", f"{_SO}/stay", (OWNER,), "change"),
     # ── the Swarm Out session the backend sends to (core/swarm_hub) ──
     # the session it started while the tab had none, and the tab's adoption of it
     _op("hub.view", "GET", f"{_SO}/hub", _P, "read"),

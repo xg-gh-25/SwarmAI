@@ -375,6 +375,10 @@ def ddd_inject_true_failure_total(snapshot: "dict[str, int] | None" = None) -> i
     snap = get_ddd_inject_snapshot() if snapshot is None else snapshot
     return sum(n for r, n in snap.items() if _is_ddd_true_failure(r))
 
+from .injected_blocks import (  # noqa: E402
+    HIVE_NO_ROOM_OPEN, HIVE_ROOM_OPEN, strip_injected_blocks,
+)
+
 # Keyword extraction lives in recall_filter (one copy for chat and pipeline recall,
 # run-knowledge §2); the names are kept here for existing callers and tests.
 from .recall_filter import (  # noqa: E402,F401
@@ -421,6 +425,82 @@ def _dispatch_digest(session: Optional[str]) -> Optional[str]:
     except Exception:  # noqa: BLE001 — a digest that fails is not shown; the turn goes on
         logger.warning("session_router: dispatched-runs digest failed", exc_info=True)
         return None
+
+
+#: the verdict of ``_placement_audience`` on the send's agent config (read by prompt_builder)
+TELL_HIVES_KEY = "_tell_hives"
+
+
+def _placement_audience(unit: Any, channel_context: Optional[dict], agent_config: Optional[dict]) -> bool:
+    """Whether this send may tell its session the person's Hives and what their other tabs are
+    on: a desktop tab, or a message of the owner's own DM (``_channel_recall_allowed``), never a
+    worker or a session nobody watches. The one judgment for the Hive line, the tabs' topics
+    (prompt_builder) and the mid-turn reminder (core/placement_nudge).
+
+    What is told stays in the session's transcript, so a message that names no channel (a wake,
+    a drained message, the person typing in the app) is judged by its session: one a channel
+    conversation uses is told nothing, since its next reply may go to other people. That is
+    known from memory (``_has_channel_context``, core/placement_state ``is_channels``; not known
+    yet: nothing is told)."""
+    from . import placement_state
+    from .app_role import is_worker
+    if is_worker() or (agent_config or {}).get("unattended"):
+        return False
+    if channel_context:
+        return _channel_recall_allowed(channel_context)
+    return not unit._has_channel_context and not placement_state.is_channels(unit.session_id)
+
+
+def _decide_hive_block(unit: Any, allowed: bool, first_query: bool) -> Optional[str]:
+    """The line on which of the person's Hives have room, for THIS turn's query, or None. The one
+    writer and reader of ``unit._last_hive_room`` (the set this subprocess last read).
+
+    Said when the set of machines with room (each with its ``private``) is not the one last
+    said, never for a changed load; once when none has room any more; again on the first query of
+    a new subprocess and after a compaction (``forget_hive_room``: a machine named before is
+    taken back there too). Nothing while the facts are unknown or old, and nothing for a person
+    without a Hive. Memory only (core/placement_state)."""
+    from . import placement_state
+    if first_query:
+        unit.forget_hive_room()
+    facts = placement_state.current() if allowed else None
+    if facts is None:
+        return None
+    room = frozenset((m.name, m.private) for m in facts.machines)
+    if room == (unit._last_hive_room or frozenset()):
+        return None
+    unit._last_hive_room = room
+    at = time.strftime("%H:%M", time.localtime(facts.at))
+    if not room:
+        return f"{HIVE_NO_ROOM_OPEN}{at})."
+    out = f" {facts.open_runs} {'run' if facts.open_runs == 1 else 'runs'} out." if facts.open_runs else ""
+    return (f"{HIVE_ROOM_OPEN}{at}): {placement_state.words(facts.machines)}.{out} "
+            "Where a task runs: AGENT R1.")
+
+
+#: the longest topic of a tab shown whole in another tab's ``## Active Sessions``
+TOPIC_CHARS = 80
+
+
+def _topic_of(user_message: Optional[str], content: Optional[list]) -> Optional[str]:
+    """The first line of what the person typed, for their other tabs: whole up to TOPIC_CHARS,
+    else cut at a word with ``…``; injected blocks and control characters removed, credentials
+    masked. None when they typed no text."""
+    import unicodedata
+
+    from .credential_patterns import redact_credentials
+    text = "\n".join(str(b.get("text") or "") for b in content or []
+                     if isinstance(b, dict) and b.get("type") == "text") or user_message or ""
+    first = next((ln for ln in strip_injected_blocks(text).splitlines() if ln.strip()), "")
+    # a pasted line can be long: only its start is ever shown
+    line = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in redact_credentials(first[:2000]))
+    line = " ".join(line.split())
+    if not line:
+        return None
+    if len(line) <= TOPIC_CHARS:
+        return line
+    cut = line[:TOPIC_CHARS + 1].rpartition(" ")[0] or line[:TOPIC_CHARS]
+    return cut + "…"
 
 
 def _decide_ui_block(unit: Any, editor_context: Optional[dict], first_query: bool) -> Optional[str]:
@@ -4048,6 +4128,7 @@ class SessionRouter:
         turn_id = opener.turn_id if opener is not None else uuid4().hex[:12]
         sid = session_id
         started = False
+        turn_of_unit: Optional[str] = None   # the unit's own ``_turn_id`` for it
         outcome = OutcomeRecorder()   # how the turn ended: written at its end
         outcome_written = False
         produced = False              # the model wrote something (core/model_wait)
@@ -4087,6 +4168,7 @@ class SessionRouter:
                             yield ev
                             continue
                         started = True
+                        turn_of_unit = (getattr(unit_of(sid), "_hook_session_context", None) or {}).get("_turn_id")
                         writer.begin(sid)
                         writer.outcome = outcome
                         yield publish({"type": "turn_start", "source": source})
@@ -4148,6 +4230,11 @@ class SessionRouter:
                         # comes back to the front (core/computer_use; scheduled, never raises)
                         from . import computer_use
                         computer_use.on_turn_end(sid)
+                        # a turn that waits for an answer goes on after it: not its end
+                        unit = unit_of(sid)
+                        if getattr(unit, "state", None) != SessionState.WAITING_INPUT:
+                            from . import placement_nudge
+                            placement_nudge.turn_ended(getattr(unit, "_hook_session_context", None), turn_of_unit)
                     if opener is not None and opener.opened and opener.session_id not in ended:
                         # claimed, never started (queued, rejected, cancelled)
                         hub.release_claim(opener.session_id, turn_id)
@@ -4739,6 +4826,8 @@ class SessionRouter:
         persons_turn = not channel_context and (input_origin == "person" or bool(_drained_person_key))
         if persons_turn:
             await model_wait.waits().end(session_id, "message")
+        if persons_turn and input_origin == "person":
+            unit._person_topic = _topic_of(user_message, content)     # for their other tabs
 
         # Tag channel sessions so slot isolation works correctly.
         # channel_context is only set by ChannelGateway, never by chat tabs.
@@ -5128,6 +5217,9 @@ class SessionRouter:
         # its words say the language to reply in only when typed (runtime_hooks)
         unit._hook_session_context["_turn_typed"] = (
             persons_turn or bool(channel_context) or input_origin not in ("system", "host"))
+        from .placement_nudge import AUDIENCE_KEY
+        _tell_hives = _placement_audience(unit, channel_context, agent_config)
+        unit._hook_session_context[AUDIENCE_KEY] = agent_config[TELL_HIVES_KEY] = _tell_hives
         await _resolve_task_env(unit._hook_session_context, session_id, work_id)
 
         # PER-SESSION SYSTEM-PROMPT CACHE (run_1dc710db): a chat-tab session's
@@ -5310,7 +5402,7 @@ class SessionRouter:
         )
         # The prefixes below go in front of the person's words of this turn through
         # one helper (_with_turn_prefixes), innermost first: the dynamic block, resume,
-        # the dispatched-runs digest, the terminal block. A cold-spawn coalesce further
+        # the Hive line, the dispatched-runs digest, the terminal block. A cold-spawn coalesce further
         # down merges queued messages into the unprefixed body and applies the same
         # helper again, so the queued messages follow every prefix (the session
         # context among them) instead of landing in front of it.
@@ -5348,12 +5440,17 @@ class SessionRouter:
         # terminal block, which stays outermost.
         # file reads and one write: off the event loop
         _dispatch_block = await asyncio.to_thread(_dispatch_digest, session_id)
+        # which Hives have room, when that changed: the query channel for the same reason
+        _hive_room_before = unit._last_hive_room
+        _hive_block = _decide_hive_block(unit, _tell_hives, first_query=_first_query)
+        _hive_room_said = unit._last_hive_room
 
         def _with_turn_prefixes(body: Any) -> Any:
             """*body* (the person's words of this turn) with this turn's prefixes."""
             content = _prepend_block_to_query(body, _dyn_block)
             content = _prepend_resume_to_query(content, _resume_block,
                                                should_prefix=_prefix_resume)
+            content = _prepend_block_to_query(content, _hive_block)
             content = _prepend_block_to_query(content, _dispatch_block)
             return _prepend_terminal_to_query(content, terminal_context)
 
@@ -5382,6 +5479,8 @@ class SessionRouter:
             _prefix_parts.append(_term)
         if _dispatch_block:
             _prefix_parts.append(_dispatch_block)
+        if _hive_block:
+            _prefix_parts.append(_hive_block)
         if _dyn_block:
             _prefix_parts.append(_dyn_block)
         if _should_prefix_resume(is_cold_resume, needs_channel_resume):
@@ -5738,6 +5837,8 @@ class SessionRouter:
                     "yielding SESSION_BUSY error to frontend",
                     session_id,
                 )
+                if unit._last_hive_room is _hive_room_said:     # else a compaction forgot it since
+                    unit._last_hive_room = _hive_room_before    # the CLI did not get this query's line
                 # Root-1 SSOT Phase 2 (L2): the message is NO LONGER deleted.
                 # The row persisted before slot acquisition (persisted_msg_id) is
                 # converted to a pending message (sent=0) owned by the server-side

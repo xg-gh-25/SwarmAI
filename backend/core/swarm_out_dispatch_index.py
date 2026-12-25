@@ -24,6 +24,8 @@ gets two cards, also when two parallel calls' windows both hold its row.
 - ``record(row)`` — index a row just appended (one without ``dispatched_from`` is not)
 - ``has(session_id)`` — whether the session sent anything since the daemon started: one
   dict lookup, no lock, no I/O (the streaming path's skip)
+- ``sent_since(session_id, since)`` — whether the session sent a run at or after that time
+  (core/placement_nudge)
 - ``claim(session_id, since, until, title=None, plan=None)`` — the rows of the session
   sent within ``[since - SKEW_S, until]`` that nothing claimed yet, claimed now, after
   whatever an earlier draw left undrawn: ``(dispatch_ids, runs, plans)`` in sent order,
@@ -99,6 +101,13 @@ def record(row: dict) -> None:
 def has(session_id: Optional[str]) -> bool:
     """Whether *session_id* sent any dispatch this daemon recorded."""
     return bool(session_id) and session_id in _BY_SESSION
+
+
+def sent_since(session_id: Optional[str], since: float) -> bool:
+    """Whether *session_id* sent a run at or after *since* (epoch seconds; ``sent_at`` is cut to
+    the second, so *since* is too). Memory only."""
+    with _LOCK:
+        return any(r.sent_at >= int(since) for r in _BY_SESSION.get(session_id or "", ()))
 
 
 def claim(session_id: Optional[str], since: float, until: float, title: Optional[str] = None,

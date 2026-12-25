@@ -114,6 +114,11 @@ class TurnTextLedger:
 
     # ── hook side ─────────────────────────────────────────────────────
 
+    def peek(self, tool_use_id: Any) -> Optional[ToolSeen]:
+        """The record of *tool_use_id* when the reader has seen it, else None. Never waits
+        (core/placement_nudge reads it after the tool ran)."""
+        return self._seen.get(tool_use_id)
+
     async def seen(self, tool_use_id: str, wait: Optional[float] = None) -> Optional[ToolSeen]:
         """The record of *tool_use_id*, waiting up to *wait* s for the reader to get
         to it; None if it never does."""

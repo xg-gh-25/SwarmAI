@@ -44,6 +44,7 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<text>" | --clear
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--note <text>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out job-message --job <name> --text-file <f|->
 
 ``job-message`` is a scheduled script job's command, not an agent's: it hands the job's
@@ -998,6 +999,12 @@ def _parser() -> argparse.ArgumentParser:
                         "session, whose agent dispatches it (needs no session id)")
     jm.add_argument("--job", required=True, help="the job's name, shown in the message")
     jm.add_argument("--text-file", required=True, help="the work as text (- reads stdin)")
+    from core import placement_record
+    st = sub.add_parser("stay", help="record why this turn's work stays on this machine")
+    st.add_argument("--why", required=True, choices=placement_record.WHY,
+                    help="person: it needs the person along the way; local: this machine's data, build or "
+                         "daemon; private: internal access no machine has now; small; finishing; other")
+    st.add_argument("--note", help=f"at most {placement_record.NOTE_MAX} characters")
     sub.add_parser("runs")
     sub.add_parser("hives")
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "
@@ -1566,6 +1573,8 @@ def main(argv: list[str] | None = None) -> int:
                                            "brief": args.brief, "revision": args.revision,
                                            "session": session},
                      timeout=DISPATCH_TIMEOUT_S, reply=sent, timed_out_todo=lost)
+    if args.cmd == "stay":
+        return _call("POST", "/stay", {"session": _session(), "why": args.why, "note": args.note})
     if args.cmd == "job-message":
         return _job_message(args)
     if args.cmd == "hives":

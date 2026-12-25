@@ -1,6 +1,7 @@
 """Swarm's north star at hand (core.north_star, SWARMAI.md § My North Star): one
 snapshot, computed from the cognition level, the CDF health and Needs You, written to a
-file; the prompt reads its three-line headline from the file only."""
+file; the prompt reads its headline from the file only. (The line on where long turns' work ran:
+tests/test_placement_measure.py.)"""
 from __future__ import annotations
 
 import json

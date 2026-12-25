@@ -73,6 +73,7 @@ _SOURCE_NOISE_PATTERNS = re.compile(
     r"(?:"
     r"^#*\s*Current UI State\b"                                  # injected UI-State block
     r"|^#*\s*Your dispatched runs \(changed since your last turn\)"  # dispatch digest
+    r"|^(?:Hives with|No Hive has) room (?:now )?\(as of "         # which Hives have room
     r"|what you are currently showing the user in the app"
     r"|request-time snapshot"
     r"|^\s*>\s*(?:Configure project|Task\s*:)"                    # gradle/brazil build log

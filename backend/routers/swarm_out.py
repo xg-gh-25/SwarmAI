@@ -18,7 +18,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from core import caller_identity, job_message, swarm_out, task_repos
+from core import caller_identity, job_message, placement_nudge, placement_record, swarm_out, task_repos
 from core import source_ref as source_ref_mod
 from core.caller_policy import ops_guard
 
@@ -173,7 +173,9 @@ async def _call(coro) -> Any:
 @router.post("/dispatch")
 async def dispatch(body: DispatchBody, request: Request) -> dict[str, Any]:
     _require_desktop()
-    return await _call(swarm_out.dispatch_spec(**_dispatch_args(body, request)))
+    args = _dispatch_args(body, request)
+    with swarm_out.sending(args["dispatched_from"]):
+        return await _call(swarm_out.dispatch_spec(**args))
 
 
 class BatchBody(BaseModel):
@@ -247,7 +249,8 @@ async def dispatch_batch(body: BatchBody, request: Request) -> dict[str, Any]:
                           "detail": "; ".join(f"{f['field']}: {f['error']}" for f in fields)[:600]}
         except HTTPException as e:
             results[i] = {"index": i, "ok": False, **_item_error(e)}
-    got = await swarm_out.dispatch_batch([kw for _i, kw in calls]) if calls else []
+    with swarm_out.sending(calls[0][1]["dispatched_from"] if calls else None):
+        got = await swarm_out.dispatch_batch([kw for _i, kw in calls]) if calls else []
     for (i, _kw), g in zip(calls, got):
         results[i] = {"index": i, "ok": False, **_item_error(g)} if isinstance(g, BaseException) \
             else {"index": i, "ok": True, **g}
@@ -861,6 +864,23 @@ async def watch(body: WatchBody, request: Request) -> dict[str, Any]:
                swarm_out_follow.WATCH_MAX_S)
     return await _call(swarm_out_follow.watch(body.ids, body.since, _session_of(request, body.session),
                                               wait))
+
+
+class StayBody(BaseModel):
+    """Why the work of the calling session's turn stays on this machine (core/placement_record)."""
+    session: Optional[str] = Field(default=None, max_length=80)
+    why: Literal[placement_record.WHY]
+    note: Optional[str] = Field(default=None, max_length=placement_record.NOTE_MAX)
+
+
+@router.post("/stay")
+async def stay(body: StayBody, request: Request) -> dict[str, Any]:
+    """Record why this turn's work stays here (core/placement_nudge.record_stay). Asks nothing
+    and changes nothing else."""
+    _require_desktop()
+    if not await placement_nudge.record_stay(_session_of(request, body.session), body.why, body.note):
+        raise HTTPException(status_code=409, detail="this session has no turn running here; nothing was recorded")
+    return {"ok": True, "why": body.why}
 
 
 class PlanBody(BaseModel):

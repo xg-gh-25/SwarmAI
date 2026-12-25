@@ -5,7 +5,8 @@ The measures of whether Swarm is getting better — the cognition level
 it (``core.ingestion.health.overview``) and what waits on the person
 (``core.attention_authority.collect``) — are computed here into one snapshot:
 
-- ``headline``: three short lines, injected into every desktop prompt (the prompt reads
+- ``headline``: three short lines, and a fourth on where long turns' work ran when the week
+  has such a turn (``core.placement_measure``), injected into every desktop prompt (the prompt reads
   the file only; it never reads a database: SwarmAI TECH, system-prompt purity). The CDF
   line ends with the sizes of MEMORY and EVOLUTION, injected whole with no budget, so the
   agent sees a rise and consolidates by declaration (``_every_turn_sizes``);
@@ -290,8 +291,8 @@ def _needs_you(attention: dict) -> tuple[str, list[str], None]:
 
 
 def _with_sizes(part: tuple[str, list[str], dict], now: datetime) -> tuple[str, list[str], dict]:
-    """The CDF part with the every-turn file sizes on its line (the headline stays three
-    lines); an unreadable size record leaves the line as it was."""
+    """The CDF part with the every-turn file sizes on its line (no headline line of their
+    own); an unreadable size record leaves the line as it was."""
     line, detail, measures = part
     try:
         sizes, numbers, spans = _every_turn_sizes(now)
@@ -329,6 +330,16 @@ def compute(now: datetime | None = None) -> dict:
         detail += more + [""]
         if name != "needs_you":
             measures[name] = measure
+    try:
+        from core import placement_measure
+        placed = placement_measure.report(now)
+        if placed is not None:      # nothing at all for a person without a Hive
+            if placed["turns"]:
+                lines.append(placement_measure.headline(placed))
+            detail += placement_measure.detail(placed) + [""]
+            measures["placement"] = placed
+    except Exception:  # noqa: BLE001 -- where work ran is an extra, never fatal
+        logger.warning("north star: where work ran unreadable", exc_info=True)
     try:
         detail += _class_lines(now)
     except Exception:  # noqa: BLE001 -- the class view is detail only, never fatal

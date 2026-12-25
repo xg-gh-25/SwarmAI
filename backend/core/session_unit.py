@@ -571,6 +571,11 @@ async def _close_spawned(spawned: Optional["_SpawnedClient"], session_id: str, w
                 session_id, getattr(spawned.wrapper, "pid", None), why)
 
 
+#: ``SessionUnit._last_hive_room`` once forgotten: equal to no set of machines, so the next query
+#: says what holds then
+HIVE_ROOM_FORGOTTEN = frozenset({None})
+
+
 class SessionUnit:
     """One tab's complete subprocess lifecycle.
 
@@ -733,6 +738,12 @@ class SessionUnit:
         # (canvas-proprioception §10). Written/read only by session_router
         # _decide_ui_block; cleared on a cold turn and on compact_boundary.
         self._last_ui_block: Optional[str] = None
+        # The Hives with room this subprocess was last told of, as (name, private) pairs; None:
+        # nothing yet. Written/read by session_router _decide_hive_block (forget_hive_room).
+        self._last_hive_room: Optional[frozenset] = None
+        # What the person's newest message in this tab is about (its first line), for their
+        # other tabs' "## Active Sessions" (session_router _topic_of). Memory only.
+        self._person_topic: Optional[str] = None
         # TSCC system-prompt metadata AWAITING DELIVERY. The router stashes the
         # freshly-built metadata here; _spawn() publishes it to
         # session_registry.system_prompt_metadata at the moment the prompt is
@@ -1575,7 +1586,14 @@ class SessionUnit:
         ctx = getattr(self, "_hook_session_context", None)
         if isinstance(ctx, dict):
             import uuid
+            from core import placement_nudge
+            placement_nudge.turn_ended(ctx)     # one stopped while it waited for an answer
             ctx["_turn_id"] = uuid.uuid4().hex
+            # when this turn began, for placement_nudge: on the clock that stops while the
+            # machine sleeps, and on the wall clock the dispatch log uses. Not
+            # _streaming_start_time, which starts again after an answered question.
+            ctx["_turn_started_at"] = awake_time()
+            ctx["_turn_started_wall"] = time.time()
             ctx["_turn_sw"] = False     # set by run_owner_gate: this turn ran a landing command
         # Clear last turn's spawn timing at the new-turn admission point
         # (same lifecycle as the per-turn fields around it). A warm turn never
@@ -3703,6 +3721,19 @@ class SessionUnit:
         except Exception:  # noqa: BLE001 — telemetry never breaks the stream
             logger.debug("first_call_cache record failed", exc_info=True)
 
+    def forget_hive_room(self) -> None:
+        """What the session was told of the Hives with room may be gone (a compaction) or stand
+        uncorrected in a resumed transcript (a new subprocess): when it named one, the next query
+        says what holds now, none too."""
+        self._last_hive_room = HIVE_ROOM_FORGOTTEN if self._last_hive_room else None
+
+    def forget_told(self) -> None:
+        """A compaction may have summarized away the UI state and the Hive line the model last
+        saw: the next warm turn sends them again (canvas-proprioception §10). Both ways a
+        boundary is read call this: the turn's stream and ``compact``."""
+        self._last_ui_block = None
+        self.forget_hive_room()
+
     def _record_compact_boundary(self, metadata: Optional[dict]) -> dict:
         """Record the CLI's post-compaction size; return the SSE event.
 
@@ -5285,6 +5316,7 @@ class SessionUnit:
                             _md = _data.get("compact_metadata") if isinstance(_data, dict) else None
                             _boundary_md = _md if isinstance(_md, dict) else {}
                 if _boundary_md is not None:
+                    self.forget_told()
                     self._record_compact_boundary(_boundary_md)
                     _recorded = True
                     # Same record as the streamed path (core/compact_summary.py):

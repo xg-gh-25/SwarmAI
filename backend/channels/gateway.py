@@ -60,7 +60,7 @@ from channels.message_queue import (
 )
 from channels.egress_redactor import redact_text
 from channels.response_formatter import HumanResponseFormatter
-from core import session_registry
+from core import placement_state, session_registry
 from core import swarm_out_card as _swarm_out_card
 from core.send_requests import channel_client_id
 from core.session_manager import session_manager
@@ -2272,6 +2272,7 @@ class ChannelGateway:
                     new_sid = event.get("sessionId")
                     if new_sid and new_sid != session_id:
                         session_id = new_sid
+                        placement_state.note_channel(session_id)
                         try:
                             await db.channel_sessions.update(
                                 channel_session_id,
@@ -2688,6 +2689,7 @@ class ChannelGateway:
                 # between delete and create that could hit UNIQUE constraint
                 # violations if the delete fails.
                 new_session_id = str(uuid4())
+                placement_state.note_channel(new_session_id)
                 title = f"Channel: {sender_display_name or external_sender_id}"
                 await session_manager.store_session(
                     session_id=new_session_id,
@@ -2744,6 +2746,7 @@ class ChannelGateway:
         user_key = external_sender_id
 
         session_id = str(uuid4())
+        placement_state.note_channel(session_id)
         title = f"Channel: {sender_display_name or external_sender_id}"
         await session_manager.store_session(
             session_id=session_id,

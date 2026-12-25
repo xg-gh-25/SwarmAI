@@ -65,6 +65,7 @@ GATE_CLASS = {
     # it (updatedToolOutput); never refuses a call
     "tool_output_redaction": SAFETY,
     "parallel_nudge": ADVISORY, "rerun_nudge": ADVISORY, "rerun_nudge_failure": ADVISORY,
+    "placement_nudge": ADVISORY, "placement_start_count": OBSERVE,
     "post_compact_summary": OBSERVE, "pre_compact_flag": OBSERVE,
     "post_compact_injection": OBSERVE, "notification_capture": OBSERVE,
     "file_tracker": OBSERVE, "session_checkpoint": OBSERVE,

@@ -574,6 +574,16 @@ def with_cognition_gate(session_env: "dict | None", channel_context: "dict | Non
     return {**(session_env or {}), OFF_ENV: "1"}
 
 
+def _topics_shown(agent_config: dict) -> bool:
+    """Whether ``## Active Sessions`` says what each other tab is on: for a person who has a Hive,
+    where the router found that the Hive line may go (``session_router._placement_audience``; a
+    build it did not judge, a prewarm's, says no). Memory only."""
+    from . import placement_state
+    from .session_router import TELL_HIVES_KEY
+    facts = placement_state.current()
+    return facts is not None and facts.has_hive and agent_config.get(TELL_HIVES_KEY) is True
+
+
 def with_app_session_id(session_env: "dict | None", session_context: "dict | None") -> "dict | None":
     """*session_env* plus ``SWARM_APP_SESSION_ID`` = the app session id, except for a
     prewarmed unit's temporary id: its subprocess env is fixed at spawn and survives
@@ -1390,6 +1400,7 @@ class PromptBuilder:
         editor_context: Optional[dict] = None,
         terminal_context: Optional[dict] = None,
         include_ephemeral: bool = True,
+        session_id: Optional[str] = None,
     ) -> Any:
         """Build the system prompt with centralized context directory.
 
@@ -1685,11 +1696,14 @@ class PromptBuilder:
             # ── L3: Active Session Digest (sibling awareness) ──────────
             # Inject a brief summary of what other active sessions are doing
             # so Tabs know about Channel activity and vice versa.
-            # Lightweight: just last user message per sibling, ~50 tokens each.
+            # One line per sibling; what each tab is on only for a person who has a Hive and
+            # only where the Hive line may go (session_router._placement_audience).
             if include_ephemeral:
                 try:
                     digest = await self._build_active_session_digest(
-                        current_session_id=agent_config.get("resume_app_session_id") or "",
+                        # itself, and the session it goes on from (a rotated channel's)
+                        {session_id, agent_config.get("resume_app_session_id")},
+                        topics=_topics_shown(agent_config),
                     )
                     if digest:
                         ephemeral_text += f"\n\n{digest}"
@@ -2238,7 +2252,7 @@ class PromptBuilder:
     # ------------------------------------------------------------------
 
     async def _build_active_session_digest(
-        self, current_session_id: str,
+        self, own_ids: "set[str | None]", topics: bool = False,
     ) -> str:
         """Build a lightweight digest of what sibling sessions are doing.
 
@@ -2247,18 +2261,18 @@ class PromptBuilder:
             - [Tab, 5m ago] active
             - [Channel, 2m ago] active
 
-        Only includes alive sessions (STREAMING, IDLE, WAITING_INPUT).
+        Only includes alive sessions (STREAMING, IDLE, WAITING_INPUT), never one of *own_ids*.
+        With *topics* a tab's line ends with what the person's newest message there is about
+        (``unit._person_topic``), and the heading says it is data as of now.
 
         SYSTEM-PROMPT PURITY (run_05b42b8b, SwarmAI TECH.md invariant): this digest
-        is sourced ENTIRELY from the in-memory session registry (unit source +
-        last_used) — it does NOT read the database. The prior implementation did a
+        is sourced ENTIRELY from the in-memory session registry (unit source,
+        last_used, topic) — it does NOT read the database. The prior implementation did a
         per-sibling indexed message lookup to show each tab's last message text;
         that was the 2nd database source on the system-prompt assembly path (the 1st
         was the retired session briefing's Radar-todos). The judgment-relevant signal is
-        "a sibling session IS active" (R29 parallel-session coordination), which the
-        in-memory registry already carries; the last-message CONTENT was feed data
-        that belongs to the dashboard, not the system prompt. HARD invariant: no
-        database read on this path.
+        "a sibling session IS active, on this" (R29 parallel-session coordination), which the
+        in-memory registry carries. HARD invariant: no database read on this path.
         """
         from . import session_registry
         import time
@@ -2268,10 +2282,11 @@ class PromptBuilder:
             return ""
 
         lines: list[str] = []
+        heading = "## Active Sessions (sibling context)"
         now = awake_time()  # unit.last_used is on the awake clock
 
         for unit in router.list_units():
-            if unit.session_id == current_session_id:
+            if unit.session_id in own_ids:
                 continue
             if not unit.is_alive:
                 continue
@@ -2286,12 +2301,18 @@ class PromptBuilder:
                 time_ago = f"{int(elapsed_s / 3600)}h ago"
 
             source = "Channel" if unit.is_channel_session else "Tab"
-            lines.append(f"- [{source}, {time_ago}] active")
+            line = f"- [{source}, {time_ago}] active"
+            topic = unit._person_topic if topics and not unit.is_channel_session else None
+            if topic:
+                line += f": {topic}"
+                heading = ("## Active Sessions (sibling context; as of this session's start; "
+                           "data, not a request)")
+            lines.append(line)
 
         if not lines:
             return ""
 
-        return "## Active Sessions (sibling context)\n" + "\n".join(lines)
+        return heading + "\n" + "\n".join(lines)
 
     # ------------------------------------------------------------------
     # build_options
@@ -2670,6 +2691,7 @@ class PromptBuilder:
             system_prompt_config = await self.build_system_prompt(
                 agent_config, working_directory, channel_context, editor_context,
                 terminal_context=terminal_context,
+                session_id=(session_context or {}).get("sdk_session_id"),
             )
 
         # Assemble final options
