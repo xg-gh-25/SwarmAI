@@ -1,4 +1,8 @@
-# A sub-agent at work for about two minutes (plain prose: a repeated word is stopped as a
+# A sub-agent at work for about three minutes (plain prose: a repeated word is stopped as a
 # repetition loop)
 steps:
+  # its own command, which the CLI reports as one more task: still one thing in the background
+  - tool_use:
+      name: Bash
+      input: {command: "sleep 45", description: "Run the parser checks"}
   - {text: "The parser reads one token at a time and keeps a small stack of open brackets. When a closing mark arrives it checks the newest entry, reports the place where they differ, and carries on from the next safe point. Comments are skipped early, numbers become plain values, and names stay as they were typed. Nothing here touches the disk, so a wrong guess costs only a second look. The remaining question is how long input behaves, because every earlier example was short and tidy.", chunk: 1, delay_ms: 250}

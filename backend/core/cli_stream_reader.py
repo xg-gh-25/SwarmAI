@@ -92,7 +92,7 @@ from core.awake_clock import awake_time  # liveness durations exclude sleep
 from collections import OrderedDict
 from typing import Any, Callable, Optional
 
-from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, UserMessage
+from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, ToolUseBlock, UserMessage
 
 from core.background_agents import normalize_status  # the one terminal-status list
 
@@ -136,6 +136,7 @@ class _BgTask:
     #: what the CLI says it does (``task_started``'s description): its title on screen
     description: str = ""
     stale: bool = False  # past its cap (logged once)
+    agent: Optional[str] = None  # the outermost Agent call whose sub-agent made it
     started_at: int = field(default_factory=lambda: int(time.time() * 1000))  # epoch ms
 
     @property
@@ -144,6 +145,8 @@ class _BgTask:
 
 
 _ABANDONED = "turn abandoned: "
+#: sub-agents' calls remembered, newest kept (a task starts right after its call)
+CALL_AGENT_MAX = 2000
 _NOT_CONSUMED = _ABANDONED + "message not consumed: "
 
 
@@ -291,6 +294,8 @@ class CliStreamReader:
         self._idle = True  # nothing has run yet
         self._bg: dict[str, _BgTask] = {}  # task_id -> started, not ended
         self._bg_tool: dict[str, str] = {}  # its Agent call's tool_use_id -> task_id
+        # a sub-agent's call (tool_use_id) -> the outermost Agent call it works under
+        self._call_agent: "OrderedDict[str, str]" = OrderedDict()
         self._bg_frames = 0  # background sub-agent frames seen with no turn open
         self.error: Optional[BaseException] = None
 
@@ -376,12 +381,15 @@ class CliStreamReader:
         return frozenset(live)
 
     def background_task_rows(self) -> list[dict]:
-        """The tasks ``background_tasks`` counts, oldest first, as a tab names them:
+        """The tasks ``background_tasks`` counts, oldest first, as a tab names them; what
+        a running agent does itself is that agent's work, not one more (a command it left
+        running is named once the agent ended):
         ``{"id", "tool_use_id", "title", "kind", "started_at"}`` (epoch ms)."""
         live = self.background_tasks
         return [{"id": tid, "tool_use_id": t.tool_use_id, "title": t.description[:200], "kind": t.task_type,
                  "started_at": t.started_at}
-                for tid, t in list(self._bg.items()) if tid in live]
+                for tid, t in list(self._bg.items())
+                if tid in live and not (t.agent and self._bg_tool.get(t.agent) in live)]
 
     @property
     def background_seen_at(self) -> Optional[float]:
@@ -638,8 +646,19 @@ class CliStreamReader:
                     logger.exception("cli_stream_reader.ledger_failed session_id=%s",
                                      self._session_id)
 
+    def _note_agent_calls(self, parent: str, msg: Any) -> None:
+        """Remember whose calls these are: the CLI reports a sub-agent's own command as a
+        task of its own (``task_started``) and does not say who runs it."""
+        for b in msg.content if isinstance(msg.content, list) else ():
+            if isinstance(b, ToolUseBlock):
+                self._call_agent[b.id] = self._call_agent.get(parent, parent)
+        while len(self._call_agent) > CALL_AGENT_MAX:
+            self._call_agent.popitem(last=False)
+
     def _dispatch(self, msg: Any) -> None:
         parent = getattr(msg, "parent_tool_use_id", None)
+        if parent and isinstance(msg, AssistantMessage):
+            self._note_agent_calls(parent, msg)
         if parent and self._bg_tool:
             # its sub-agent is working. shortcut: a foreground Agent nested inside a
             # background agent streams under the nested call's id, which is not
@@ -687,7 +706,8 @@ class CliStreamReader:
                     tool = data.get("tool_use_id")
                     self._bg_untool(tid)  # a repeated task_started replaces its record
                     self._bg[tid] = _BgTask(data.get("task_type"), tool, awake_time(),
-                                            str(data.get("description") or ""))
+                                            str(data.get("description") or ""),
+                                            agent=self._call_agent.get(tool) if tool else None)
                     if tool:
                         self._bg_tool[tool] = tid
             elif sub == "task_notification" or (

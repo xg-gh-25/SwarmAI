@@ -20,7 +20,9 @@ test('a background agent stays in sight and is stopped alone', { tag: '@start:ch
   await expect(line).toContainText('Review the parser');
   await expect(line.getByTestId('background-time')).toHaveText(/^\d+ s$/);
   await page.getByTestId('background-toggle').click();
-  await expect(page.getByTestId('background-row')).toHaveCount(1);
+  await expect(page.getByTestId('background-row')).toContainText('Bash', { timeout: 20_000 });
+  await expect(page.getByTestId('background-row')).toHaveCount(1);   // what it runs itself is not one more
+  await expect(status).toHaveText('1 in background');
   expect(await top()).toBe(empty);                         // the list moves nothing
   await page.keyboard.press('Escape');                     // closes the list, not the reply
   await expect(page.getByTestId('background-list')).toHaveCount(0);
@@ -30,6 +32,7 @@ test('a background agent stays in sight and is stopped alone', { tag: '@start:ch
   await expect(shown('streaming-bee')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Stop generation (Esc)' })).toHaveCount(0, { timeout: 60_000 });
   await expect(status).toHaveText('1 in background');
+  await expect(page.getByRole('tab', { selected: true }).locator('[data-task-mark]').first()).toHaveAttribute('aria-label', '1 in background: Review the parser');
   await openRestored(page);
   await expect(status).toHaveText('1 in background', { timeout: 30_000 });
   await expect(line).toContainText('Review the parser');

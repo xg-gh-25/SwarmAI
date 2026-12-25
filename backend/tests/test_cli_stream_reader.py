@@ -750,6 +750,35 @@ async def test_a_task_that_never_ends_stops_counting_past_its_cap(monkeypatch, c
     r.close()
 
 
+async def test_what_a_running_agent_does_itself_is_not_one_more_task():
+    """The CLI starts a task for a sub-agent's own command too: a tab names the agent
+    once, and a command it left running once the agent ended."""
+    def call(parent: str, tool: str) -> dict:
+        return {"type": "assistant", "parent_tool_use_id": parent, "session_id": "S", "uuid": f"a-{tool}",
+                "message": {"role": "assistant", "model": "m", "content": [
+                    {"type": "tool_use", "id": tool, "name": "Bash", "input": {"command": "sleep 60"}}]}}
+
+    def bash(task: str, tool: str) -> dict:
+        return {"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": tool,
+                "task_type": "local_bash", "description": task, "uuid": f"s-{task}", "session_id": "S"}
+
+    c = FakeClient()
+    r = _reader(c, [])
+    r.start()
+    ids = lambda: [t["id"] for t in r.background_task_rows()]  # noqa: E731
+    # its own call, one of an agent it started itself, and a command of the main reply
+    c.feed([_agent_started(), call("toolu_bg_agent", "own"), bash("own-task", "own"),
+            call("own", "nested"), bash("nested-task", "nested"), bash("mine", "main-call")])
+    await _settle(c)
+    assert ids() == ["agent-task-1", "mine"]
+    assert r.background_tasks == {"agent-task-1", "own-task", "nested-task", "mine"}   # all still run
+    c.feed([{"type": "system", "subtype": "task_updated", "task_id": "agent-task-1", "uuid": "end",
+             "session_id": "S", "patch": {"status": "completed"}}])
+    await _settle(c)
+    assert ids() == ["own-task", "nested-task", "mine"]
+    r.close()
+
+
 async def test_a_working_background_agent_keeps_counting(monkeypatch, caplog):
     """A background agent that keeps producing frames (its sub-agent's calls, a
     task_progress, a non-terminal task_updated) keeps counting however long it runs;
