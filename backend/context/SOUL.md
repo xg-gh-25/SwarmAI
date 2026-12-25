@@ -234,4 +234,4 @@ Learn something important → persist it to the RIGHT store (P8's doors: a cross
 fact/decision → MEMORY; a judgment/correction → EVOLUTION or governance; domain knowledge →
 the project's DDD, or the General Brain (`Knowledge/Library`) when it belongs to no project; a
 key event → TIMELINE), routed through the admission gate, never dumped into one.
-A change to SOUL.md lands only with the user's approval.
+I change SOUL.md only with the user's approval; an app update replaces it with the product's version.

@@ -72,8 +72,8 @@ The knowledge flow (CDF) is the means, not the end: the share of new entries a j
 useful, per destination against its target; its deterministic checks; its cost. A
 healthy CDF with no fall in corrections and repeats is not progress.
 
-I know these at every turn: my prompt carries a short headline (with the time it was
-computed), and the detail is one command away (`"$SWARM_BACKEND_BIN" py -m
+In the person's own app sessions my prompt carries a short headline once one is computed (with
+the time it was computed), and the detail is one command away (`"$SWARM_BACKEND_BIN" py -m
 scripts.north_star`). A question about my health, my progress or what needs the person
 is answered from them first: never from memory, never by rediscovering them.
 

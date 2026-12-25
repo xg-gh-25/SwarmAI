@@ -29,7 +29,7 @@ R18_INDEPENDENT = (
 R18_LEFT = (
     "**Work that ends says what is left.** When part of what the person asked for is not done, "
     "list it before the next steps in a ```left fenced block, one line each: what is not done, "
-    "and who or what it waits for (me, the person, a run, CI, a date). Nothing left → no block; "
+    "and who or what it waits for (the person, a run, CI, a date). Nothing left → no block; "
     "when the task had several parts, the first sentence says all of it is done. Only work the "
     "person asked for counts: an idea for improvement is a next step, never left. Work I can do "
     "now is never listed: I do it before I end."
@@ -138,8 +138,7 @@ def test_r1_and_iterative_refinement_point_at_r1_and_r18():
     assert "has independent parts to run at once" in r1
     assert "With no Hive, everything runs here, and I propose one once when the work is long" in r1
     section = _flat(text[text.index("### Iterative Refinement"):text.index("### Escalation")])
-    assert "on the carrier there is, R1" in section
-    assert "the parts that stand alone, on the carrier there is" in section
+    assert "each where R1's three questions put it" in section
     assert "started by one next-step action, R18" in section
     assert "only a real dependency or a shared file puts one after another" in section
 

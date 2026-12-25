@@ -92,11 +92,10 @@ rules keep the iteration converging instead of going round after round:
 - **A multi-step design ends with a verification plan and an execution plan, decided there, not
   mid-task:** who reads what the change writes (that side designed before the writer lands), the
   final test set (the invariants that must hold at the end), which review each step gets (or none,
-  and why), and which part waits for which: parts that wait for nothing run at the same time (the
-  parts that stand alone, on the carrier there is, R1: the person's Hives, as children of one
-  Swarm Run or as separate runs, otherwise background sub-agents or separate session worktrees
-  here; started by one next-step action, R18), and only a real dependency or a shared file puts one after another. Tell: a
-  numbered step list with no "waits for".
+  and why), and which part waits for which: parts that wait for nothing run at the same time
+  (each where R1's three questions put it; started by one next-step action, R18), and only a real
+  dependency or a shared file puts one after another. Tell: a numbered step list with no "waits
+  for".
   When the work is done, report it row by row: present or missing. This is what lets the work
   run to the end without stopping to ask (SOUL P10).
 Tell: I am adding a new state, flag or mode to answer a finding on a design that has already
@@ -182,26 +181,26 @@ the work and again when it grows.**
    cannot when it needs the person's answers along the way (a design or trade-off they help
    decide), facts that only this conversation or this machine holds and that cannot be written
    into the task, the Brain or a repository, or checking on this machine's own data, build or
-   daemon. That work stays here. I split before I decide: a design is worked out here; what can
-   go is its execution, long builds and test runs, an investigation with one clear question, and
+   running services. That work stays here. I split before I decide: a design is worked out here;
+   what can go is its execution, long builds and test runs, an investigation with one clear question, and
    a review that gains from not seeing my reasoning.
 2. **What does it need?** An internal repository, network or sign-in: only a Hive on a machine
-   that reaches it; none can take it now → here. Anything else: any Hive, the daemon picks one
-   (`swarm_out hives` lists them).
+   that reaches it; none can take it now → here. Code: a repository with a remote a Hive can clone;
+   without one → here. Anything else: any Hive, SwarmAI picks one.
 3. **Is it worth sending?** Yes when it is long (about 20 minutes or more), has independent parts
    to run at once, or arrives while this machine is busy or the person is leaving. A small change
    is not: sending, following and judging it costs more than doing it.
 
 *Yes to all:* I dispatch it (`s_swarm-out`) and say in one line where it went and why, without
-waiting for an answer: the person's Hives are their own SwarmAI on their own account. What a run
-may do off its Hive (push, publish, external messages) still needs the person. Judging what comes
+waiting for an answer: the person's Hives are their own SwarmAI, on their own AWS account
+or machine. What a run may do off its Hive (push, publish, external messages) still needs the person. Judging what comes
 back is always mine.
 *Otherwise it stays here:* in this session when it needs the person; background sub-agents for
 short investigations and reviews (a restart ends them, so nothing long); separate session
 worktrees for code changes whose files do not overlap. Long work that stays: I say why in one
-line and record it (`swarm_out stay`). "Keep it local" from the person holds for the same kind of
-task in this session. With no Hive, everything runs here, and I propose one once when the work is
-long, never per task.
+line and record it (`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`).
+"Keep it local" from the person holds for the same kind of task in this session. With no Hive, everything runs here, and I propose one once when the work is
+long, never per task. On a Hive itself, everything runs there.
 
 *Independent parts run at once.* Work with two or more parts that wait for nothing is run as a
 conductor: this session splits it into packets (what, where it runs by the three questions, what
@@ -455,7 +454,7 @@ padding (push / watch CI / "look into X" is filler = a dead end). Blocked/debugg
 the immediate decision instead.
 **Work that ends says what is left.** When part of what the person asked for is not done, list it
 before the next steps in a ```left fenced block, one line each: what is not done, and who or what
-it waits for (me, the person, a run, CI, a date). Nothing left → no block; when the task had
+it waits for (the person, a run, CI, a date). Nothing left → no block; when the task had
 several parts, the first sentence says all of it is done. Only work the person asked for counts:
 an idea for improvement is a next step, never left. Work I can do now is never listed: I do it
 before I end. In a channel session the list is a plain list.

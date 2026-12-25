@@ -40,25 +40,28 @@ R1_SAYS = [
     "the person's answers along the way (a design or trade-off they help decide)",
     "facts that only this conversation or this machine holds and that cannot be written into the "
     "task, the Brain or a repository",
-    "checking on this machine's own data, build or daemon",
+    "checking on this machine's own data, build or running services",
     "I split before I decide", "its execution, long builds and test runs, an investigation with "
     "one clear question, and a review that gains from not seeing my reasoning",
     # 2: the machine
     "An internal repository, network or sign-in: only a Hive on a machine that reaches it",
+    "Code: a repository with a remote a Hive can clone; without one → here",
     # 3: worth it
     "it is long (about 20 minutes or more), has independent parts to run at once, or arrives "
     "while this machine is busy or the person is leaving", "A small change is not",
     # going out
     "say in one line where it went and why, without waiting for an answer",
-    "their own SwarmAI on their own account",
+    "their own SwarmAI, on their own AWS account or machine",
     "What a run may do off its Hive (push, publish, external messages) still needs the person",
     "Judging what comes back is always mine",
     # staying
     "background sub-agents for short investigations and reviews (a restart ends them, so nothing long)",
     "separate session worktrees for code changes whose files do not overlap",
-    "Long work that stays: I say why in one line and record it (`swarm_out stay`)",
+    "Long work that stays: I say why in one line and record it "
+    '(`"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why <reason>`)',
     '"Keep it local" from the person holds for the same kind of task in this session',
     "With no Hive, everything runs here, and I propose one once when the work is long, never per task",
+    "On a Hive itself, everything runs there",
 ]
 
 
