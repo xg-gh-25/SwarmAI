@@ -140,3 +140,5 @@ test_unattended_core.py  # a Bot's research session reads only its Brains (no cr
 test_ai_ready_helpers.py  # s_repo-to-ddd helper: git gotchas, repo info, AGENTS.md render, import graph, multi-package run, verification scoring (throwaway git repos in tmp_path)
 test_verify_ddd_complete.py  # s_project-manager completeness gate: asset-aware checks on synthetic DDDs in tmp_path
 test_knowledge_language.py  # recall when the message and the Brain are in different languages: noise dropped, search note given (synthetic Brain in tmp_path)
+test_reply_language_of_the_person.py  # a turn SwarmAI starts, or a message that shows no language, is answered in the language the person last wrote in (chat store in tmp_path)
+test_message_rate.py  # corrections and repeats per 100 of the person's messages: labels, retries, rates and their interval (stores in tmp_path, stub judge)

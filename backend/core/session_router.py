@@ -5120,6 +5120,10 @@ class SessionRouter:
             unit._hook_session_context = {"sdk_session_id": session_id}
         else:
             unit._hook_session_context["sdk_session_id"] = session_id
+        # whether somebody typed this turn's message, or SwarmAI or a Host's agent sent it:
+        # its words say the language to reply in only when typed (runtime_hooks)
+        unit._hook_session_context["_turn_typed"] = (
+            persons_turn or bool(channel_context) or input_origin not in ("system", "host"))
         await _resolve_task_env(unit._hook_session_context, session_id, work_id)
 
         # PER-SESSION SYSTEM-PROMPT CACHE (run_1dc710db): a chat-tab session's

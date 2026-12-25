@@ -19,6 +19,10 @@ It measures outcomes, never how much is stored:
   alone must not read as a change in Swarm. "better" or "worse" only when
   the interval excludes zero, otherwise no visible change within ±the interval. The prompt
   headline (``core.north_star``) and the tab both read this one result.
+- **per message** (``core.ingestion.message_rate``): of every 100 messages the person
+  wrote, how many correct the agent, and how many of those say something again. A long
+  conversation nearly always holds one correction, so the share above cannot tell better
+  from worse among long ones; these can.
 - **repeats**: of the corrections the review recorded in a week (each (session, title)
   once, ``queries.corrections``), how many it declared a repeat of an earlier one of
   another session (only the review knows the earlier corrections). By the review's
@@ -500,7 +504,7 @@ def series(data: sqlite3.Connection | None, conn: sqlite3.Connection, correction
     ``LENGTH_BANDS``); and from the review's record, the person's corrections
     (``persons_corrections``), repeats and the session-weeks it knows corrected
     (``record_corrected``) or clean (``record_clean``), which check the judge; ``verdicts``
-    is what was counted, per session. A stored verdict of a session the person never wrote
+    is what was counted, per session, and ``by`` the sessions themselves. A stored verdict of a session the person never wrote
     in is left out; so is one made on other text than the person's messages now, once the
     judge has given up on those (it will not be judged again)."""
     spans = weeks(now)
@@ -548,7 +552,7 @@ def series(data: sqlite3.Connection | None, conn: sqlite3.Connection, correction
                     "corrections": len(recs), "repeats": repeats,
                     "repeat_rate": round(repeats / len(recs), 4) if len(recs) >= MIN_SESSIONS else None,
                     "record_corrected": sorted(recorded & set(sessions)), "record_clean": sorted(clean),
-                    "verdicts": {sid: verdicts[(sid, label)] for sid in judged}})
+                    "by": sorted(sessions), "verdicts": {sid: verdicts[(sid, label)] for sid in judged}})
     return out
 
 
@@ -653,7 +657,7 @@ def trend(points: list[dict]) -> dict | None:
 
 
 def level(now: datetime | None = None, *, workspace: Path | None = None) -> dict:
-    from . import health
+    from . import health, message_rate
     now = now or datetime.now(timezone.utc)
     if workspace is None:
         from config import get_swarmws
@@ -665,6 +669,9 @@ def level(now: datetime | None = None, *, workspace: Path | None = None) -> dict
             points = series(data, conn, corrections, covered_from, now, clean_reviews(ing))
             start = weeks(now)[0][1]
             tr = trend(points)
+            labelled = message_rate.counts(conn)
+            per_week = [{sid: labelled[(sid, p["week"])] for sid in p["by"] if (sid, p["week"]) in labelled}
+                        for p in points]
             marks = _marks(conn, start)
             agree = agreement(points)
         used = health.outcome(ing, now)
@@ -678,8 +685,9 @@ def level(now: datetime | None = None, *, workspace: Path | None = None) -> dict
     latest = rated[-1] if rated else None
     earlier = rated[0] if len(rated) > 1 else None
     for p in points:                      # the ids checked the judge; the tab needs the counts
-        del p["lengths"], p["verdicts"]   # the trend and the agreement read them
+        del p["lengths"], p["verdicts"], p["by"]   # the trends and the agreement read them
         p["record_corrected"], p["record_clean"] = len(p["record_corrected"]), len(p["record_clean"])
     return {"weeks": points, "marks": marks, "covered_from": covered_from.isoformat() if covered_from else None,
-            "latest": latest, "earliest": earlier, "trend": tr, "audit": audit(workspace),
+            "latest": latest, "earliest": earlier, "trend": tr, "messages": message_rate.rates(per_week),
+            "audit": audit(workspace),
             "used": used, "agreement": agree}

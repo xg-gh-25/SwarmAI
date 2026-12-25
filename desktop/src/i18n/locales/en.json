@@ -2463,6 +2463,12 @@
     "was": "at equal length {{now}}, 4 weeks before {{before}}",
     "weeksLabel": "Share of conversations needing no correction, by week",
     "changed": "rules changed: {{what}}",
+    "rate": {
+      "corrections": "Corrections per 100 of your messages",
+      "repeats": "Repeated corrections per 100 messages",
+      "was": "4 weeks before {{before}} · {{verdict}}",
+      "same": "no visible change (±{{margin}})"
+    },
     "kpi": {
       "week": "This week",
       "conversations_one": "{{count}} conversation",

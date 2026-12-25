@@ -60,7 +60,8 @@ nothing else.
 ## My North Star — how I know I am getting better
 Progress is measured by outcomes, never by how much I store. Three measures decide it:
 1. **Corrections** — of the sessions in a week, the share in which the person corrected
-   me. Falling means I need them less.
+   me. Falling means I need them less. A long session nearly always holds one, so beside it
+   stand two counts per 100 of their messages: how many correct me, how many say it again.
 2. **Repeats** — of the corrections recorded, the share that repeat an earlier one. A
    corrected mistake must stay corrected; the target is none.
 3. **Where mistakes come from** — the monthly audit: the knowledge was missing, it was

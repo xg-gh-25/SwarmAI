@@ -1,9 +1,9 @@
 ---
 title: "Swarm's cognition level: is it needing the person less"
 created: 2026-10-31
-updated: 2026-12-24
+updated: 2026-12-25
 project: SwarmAI
-status: "implemented (r4: only what the person wrote, compared at equal session length)"
+status: "implemented (r5: beside the share, corrections and repeats per 100 messages)"
 ---
 
 # Swarm's cognition level
@@ -25,6 +25,12 @@ own prompts as user rows: over 700 of the 842 sessions were Bot and automatic ru
 corrected. With the same verdicts, the sessions the person wrote in gave 35 of 96, then 59
 of 108. (b) A session is corrected or not as a whole, so a longer one is likelier to be, and
 the two windows' sessions differed in length. § 2 and § 3 describe what is counted now.
+
+r5 (2026-12-25): the share of conversations stopped telling better from worse. In 2026-W45
+to W48 and in W51 and W52 every conversation of ten or more messages held a correction, before and
+after alike, so the share followed how many long conversations a week had. Labelling the
+person's messages one by one showed what the share hid: corrections per 100 messages about
+the same (25.4, then 27.5), having to say it again up from 2.0 to 5.3. § 4.1 adds both.
 
 ## 1. What it answers
 
@@ -133,6 +139,30 @@ verdict is deleted: one of a session the person never wrote in is
 left out when read. A failed call leaves the session-week
 for the next pass, up to 3 attempts on the same messages. Marks are a plain log (a change back is a mark too). Cost on this instance: 143 session-weeks,
 about 8 minutes, a few dollars, once.
+
+### 4.1 Per 100 messages (r5)
+
+`core/ingestion/message_rate.py`. The same pass labels every message the person wrote, 40 a
+call with the newest earlier ones of that session and week as context: does it correct the agent,
+and does it say something the person had to say before (counted only on a correction). Kept
+per session-week in `message_marks` with the positions, so a label can be looked up; labelled
+again only when the messages change, given up after 3 failed attempts on the same ones. An
+answer without exactly one label per message is a failure: half the labels would read as
+fewer corrections.
+
+The two rates pool the same four weeks against the four before. Messages of one session are
+alike, so the 95% interval treats sessions as clusters, a session of several weeks once per
+window (the variance of a ratio estimator; none at all still has the width 3 / n); on this instance's data it gave the same intervals as resampling the sessions. Shown in the
+headline, in `scripts.north_star` and as two numbers in the tab; "worse" only outside the
+interval. The session share stays as it was, judged by its own instrument.
+
+The judge names what was wrong with each correction (`FAULTS`, not kept): asked only yes or no
+it called plain requests corrections and missed "in Chinese!".
+
+Limits. A hand check of 22 labels of the first wording found about 7 in 10 right, so read the
+change, not the level; a bare link with "merge failed" is mostly read as a status note. The kind of work moves the rates too (defining a metric is corrected far more often
+than running a deploy). A click on a suggested next step counts as a message (about one in
+five, before and after).
 
 ## 5. Not in this change
 

@@ -20,11 +20,13 @@ Key public symbols:
 """
 
 import asyncio
+import contextlib
 import datetime
 import json
 import logging
 import os
 import re
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
@@ -431,9 +433,9 @@ def _strip_injected_prefix(prompt: str) -> str:
     """The user's own text for LANGUAGE classification (core.injected_blocks).
 
     Same stripping as every other prompt reader. A prompt that is all system blocks
-    (a background-task notification, a resume-only turn) yields ``""``, and the
-    classifier then stays silent: the turn has no user text, so it has no user
-    language, and reading the system text instead flipped R19 to English.
+    (a background-task notification, a resume-only turn) yields ``""``: the turn has no
+    user text, and reading the system text instead flipped R19 to English. The person's
+    earlier messages say its language then (``_turn_language``).
     """
     from core.injected_blocks import strip_injected_blocks
     return strip_injected_blocks(prompt)
@@ -505,18 +507,74 @@ def _classify_message_language(prompt: str) -> Optional[str]:
     return None  # Han with some Hangul: no script decides it
 
 
-# One reminder per classified language. CJK languages are named in that language;
-# Latin-script text gets "the same language as the user's message" because the
-# script does not tell English from Spanish, French and the rest.
+# What is not prose in a message or an answer: code blocks, inline code, URLs and paths (an
+# answer in Chinese that names many files and commands stays Chinese once they are removed;
+# measured 2026-11-09 on 1474 Chinese turns, every answer this flagged was English). A path
+# starts after a non-word character and holds ASCII path characters only: \w would take
+# CJK, so a slash inside Chinese prose (读/写) would remove the Chinese after it. A URL is
+# ASCII only for the same reason: Chinese is written right after one, without a space.
+_NOT_PROSE_RE = re.compile(
+    r"```.*?```|`[^`\n]*`|https?://[!-~]+|(?<!\w)(?:~|/)[A-Za-z0-9_./-]+", re.S)
+
+# One reminder per language the person writes in, read on this message or, when it shows
+# none, on their last one that did (``_turn_language``): the words fit both. CJK languages
+# are named in that language; Latin-script text gets "the same language as the user's
+# messages" because the script does not tell English from Spanish, French and the rest.
 _LANGUAGE_REMINDERS = {
-    "zh": "⚠️ 用户这条消息是中文 → 本轮必须用中文回复(R19:匹配用户输入语言)。",
-    "ja": "⚠️ ユーザーのメッセージは日本語です → このターンは日本語で返答してください(R19)。",
-    "ko": "⚠️ 사용자의 메시지는 한국어입니다 → 이번 턴은 한국어로 답변해 주세요(R19).",
+    "zh": "⚠️ 用户用的是中文 → 本轮必须用中文回复(R19:匹配用户的语言)。",
+    "ja": "⚠️ ユーザーは日本語で書いています → このターンは日本語で返答してください(R19)。",
+    "ko": "⚠️ 사용자는 한국어로 쓰고 있습니다 → 이번 턴은 한국어로 답변해 주세요(R19).",
     "latin": (
-        "⚠️ Reply in the same language as the user's message this turn "
-        "(R19: match the user's input language)."
+        "⚠️ Reply in the same language as the user's messages "
+        "(R19: match the user's language)."
     ),
 }
+
+
+#: Latin words from which a message says its writer's language; "continue" or "merge failed"
+#: in a Chinese conversation are command words, not a switch to English. The price: a real
+#: switch made in three words or fewer is answered in the conversation's language.
+_LATIN_WORDS_THAT_DECIDE = 4
+
+
+def _prose_language(text: str) -> tuple[Optional[str], bool]:
+    """(``text``'s language without its code, URLs and paths, whether that says which
+    language its writer uses): a link's English words are not the language of a short
+    Chinese message around it, and a few Latin words alone decide nothing."""
+    prose = _NOT_PROSE_RE.sub(" ", _strip_injected_prefix(text))
+    lang = _classify_message_language(prose)
+    return lang, bool(lang) and (lang != "latin"
+                                 or len(_LATIN_WORD_RE.findall(prose)) >= _LATIN_WORDS_THAT_DECIDE)
+
+
+def _turn_language(prompt: str, session_id: str, typed: bool = True) -> Optional[str]:
+    """The language the person writes in, for this turn (R19).
+
+    This message's own, when somebody typed it (*typed*: the router's word for the turn;
+    a prompt a button sent is known by its opening) and it shows one. A turn SwarmAI starts
+    (a Swarm Out wake, a job's result, a background notification) or a message too short to
+    tell ("ok", "continue", a bare link) says nothing about it: then that of the person's newest message
+    in the session that does. A session the person never wrote in keeps the language of the
+    text it was sent. Reads the chat store only when this message does not decide; a store
+    that cannot be read leaves the message's own answer. Blocking: run it off the loop."""
+    from core import person_rows
+    own, decides = _prose_language(prompt)
+    text = _strip_injected_prefix(prompt)
+    if decides and typed and not person_rows.is_product_prompt(text):
+        return own
+    if not session_id:
+        return own
+    try:
+        from core.session_inputs import _db_path
+        path = _db_path()
+        if not path.is_file():
+            return own
+        with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)) as conn:
+            said = person_rows.last_said(conn, session_id)
+    except sqlite3.Error as exc:
+        logger.warning("reply language: the person's messages could not be read (%s)", exc)
+        return own
+    return next((lang for lang, decides in map(_prose_language, said) if decides), own)
 
 
 def create_enforcement_injector(session_context: Optional[dict] = None):
@@ -525,10 +583,11 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
     rules OFF decaying static prose and INTO the reading path just before I
     generate (O003 + P7). One signal:
 
-    - **A — symmetric language (R19).** Detect THIS message's language and remind
-      me to reply in the SAME language. Input-derived — a Chinese, Japanese or
-      Korean message injects a reminder in that language; a Latin-script message
-      injects "reply in the same language as the user's message". NEVER hardcoded
+    - **A — symmetric language (R19).** Detect the language the person writes in
+      (this message's, or their last one's when this one is SwarmAI's own or shows
+      none: ``_turn_language``) and remind me to reply in it. A Chinese, Japanese or
+      Korean one injects a reminder in that language; a Latin-script one injects
+      "reply in the same language as the user's messages". NEVER hardcoded
       to one language (hardcoding rebuilds the exact bug that motivated the hook:
       R19 is *match the input language*, not "reply in Chinese").
     (Signal B, "adversarial review is still mandatory in direct mode", was removed:
@@ -536,7 +595,7 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
     design 2026-10-24-swarmai-usable-by-anyone §3.4 / P6.)
 
     It also records the classification in ``session_context["_turn_user_language"]``
-    (None when the message is unclassified), which the Stop check of the same turn
+    (None when nothing shows one), which the Stop check of the same turn
     reads (``create_reply_language_check``).
 
     Observe-only + fail-safe: any internal error returns ``{}`` so the hook chain
@@ -553,15 +612,13 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
             if not prompt:
                 return {}
 
-            # The signal judges the USER's message, not the system-injected UI-state
-            # prefix the session router prepends — strip it once, use for both.
-            user_text = _strip_injected_prefix(prompt)
-
             parts: list[str] = []
 
-            # Signal A — symmetric language reminder (classifier re-strips defensively,
-            # but pass the already-stripped text so the two signals agree on the input).
-            lang = _classify_message_language(user_text)
+            # Signal A — symmetric language reminder, in the person's language.
+            sid = "" if (session_context or {}).get("_unbound") else str(
+                (session_context or {}).get("sdk_session_id") or "")
+            lang = await asyncio.to_thread(
+                _turn_language, prompt, sid, (session_context or {}).get("_turn_typed", True))
             if session_context is not None:
                 session_context["_turn_user_language"] = lang
             reminder = _LANGUAGE_REMINDERS.get(lang) if lang else None
@@ -589,20 +646,13 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
 # Stop: the final answer in the user's language (R19)
 # ---------------------------------------------------------------------------
 
-# What is not prose in an answer: code blocks, inline code, URLs and paths (an answer in
-# Chinese that names many files and commands stays Chinese once they are removed;
-# measured 2026-11-09 on 1474 Chinese turns, every answer this flagged was English). A path
-# starts after a non-word character and holds ASCII path characters only: \w would take
-# CJK, so a slash inside Chinese prose (读/写) would remove the Chinese after it.
-_ANSWER_NOT_PROSE_RE = re.compile(
-    r"```.*?```|`[^`\n]*`|https?://\S+|(?<!\w)(?:~|/)[A-Za-z0-9_./-]+", re.S)
 # The rewrite request, in the user's language.
 _REWRITE_REASONS = {
-    "zh": "最终回复不是中文，而用户这条消息是中文（R19）。请用中文重写最终回答；"
+    "zh": "最终回复不是中文，而用户用的是中文（R19）。请用中文重写最终回答；"
           "如果用户明确要求用别的语言，保持原样即可。",
-    "ja": "最終回答が日本語ではありませんが、ユーザーのメッセージは日本語です（R19）。"
+    "ja": "最終回答が日本語ではありませんが、ユーザーは日本語で書いています（R19）。"
           "最終回答を日本語で書き直してください。ユーザーが別の言語を明示的に求めた場合はそのままで構いません。",
-    "ko": "최종 답변이 한국어가 아니지만 사용자의 메시지는 한국어입니다(R19). 최종 답변을 한국어로 "
+    "ko": "최종 답변이 한국어가 아니지만 사용자는 한국어로 쓰고 있습니다(R19). 최종 답변을 한국어로 "
           "다시 작성하세요. 사용자가 다른 언어를 명시적으로 요청했다면 그대로 두세요.",
 }
 
@@ -631,7 +681,7 @@ def create_reply_language_check(session_context: Optional[dict] = None):
             text = _extract_field(input_data, "last_assistant_message", "")
             if not isinstance(text, str) or not text.strip() or text.lstrip().startswith("API Error"):
                 return {}
-            if _classify_message_language(_ANSWER_NOT_PROSE_RE.sub(" ", text)) != "latin":
+            if _classify_message_language(_NOT_PROSE_RE.sub(" ", text)) != "latin":
                 return {}
             return {"decision": "block", "reason": reason}
         except Exception:

@@ -10,6 +10,9 @@
  *   only then, worded as the prompt words it (levelLine);
  * - one bar per week (the last four in colour, a dashed line before them); a dot under a
  *   week whose rules changed, its labels in the bar's tooltip;
+ * - two rates per 100 of the person's messages, against the four weeks before: how many
+ *   correct Swarm, and how many of those say something again (amber only when the backend
+ *   says worse); a long conversation nearly always holds one correction, these still move;
  * - three numbers: this week, this week's corrections that repeat an earlier one (amber
  *   when any does: the target is none), knowledge used within the window;
  * - where mistakes come from (the monthly audit) as one split bar.
@@ -22,7 +25,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ingestionService, type CognitionLevelData, type LevelWeek } from '../../services/ingestion';
-import { comparedLine, levelLine } from './cognitionLevelText';
+import { comparedLine, levelLine, rateLine } from './cognitionLevelText';
 import { Big, CARD, Compare, DIM, Kpis, MUTED, ZoneLabel, useGrown } from './needYouParts';
 
 const pct = (v: number) => Math.round(v * 100);
@@ -147,6 +150,13 @@ export function CognitionLevel() {
               )} />
             <Weeks weeks={weeks} marks={data.marks} recent={Math.min(trend?.weeks ?? 4, weeks.length)} />
           </>
+        )}
+        {data.messages?.corrections.now != null && (
+          <Kpis testid="level-rates" items={(['corrections', 'repeats'] as const).map((key) => {
+            const rate = data.messages![key];
+            return { key, label: t(`cogLevel.rate.${key}`), warn: rate.direction === 'worse',
+              value: <>{rate.now}<small className={`ml-1.5 text-small font-medium ${MUTED}`}>{rateLine(t, rate)}</small></> };
+          })} />
         )}
         <Kpis testid="level-kpis" items={[
           { key: 'week', label: t('cogLevel.kpi.week'),

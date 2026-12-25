@@ -65,6 +65,22 @@ def _points(x: float | None) -> str:
     return "n/a" if x is None else f"{round(x * 100):+d}"
 
 
+def _message_rates(rates: dict | None) -> tuple[str, list[str]]:
+    """The two rates per 100 of the person's messages (``message_rate.rates``) as a part of
+    the headline and as detail lines; ("", []) while there are none."""
+    parts, detail = [], []
+    for key, words in (("corrections", "corrected me"), ("repeats", "had to say it again")):
+        r = (rates or {}).get(key) or {}
+        if r.get("now") is None:
+            continue
+        verdict = r["direction"] if r["direction"] != "same" else f"no visible change (±{r['margin']})"
+        parts.append(f"{r['now']} {words} ({r['before']} before: {verdict})")
+        detail.append(f"  per 100 of your messages, {words}: {r['now']} vs {r['before']} in the {rates['weeks']} weeks "
+                      f"before ({rates['messages']} vs {rates['before_messages']} messages), difference "
+                      f"{r['difference']:+}, 95% interval {r['low']:+} to {r['high']:+}: {verdict}")
+    return ("; of every 100 of your messages " + ", ".join(parts) if parts else ""), detail
+
+
 def _length(band: dict) -> str:
     """A length band's label: "1", "2-3", "16+"."""
     if band["to"] is None:
@@ -119,7 +135,8 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
             f"{k} {_pct(v / total)}" for k, v in top)
     else:
         sources = ""
-    line = f"{head}; {repeats}{sources}."
+    per_message, message_detail = _message_rates(level.get("messages"))
+    line = f"{head}{per_message}; {repeats}{sources}."
     for w in weeks:
         known = (f"; {w.get('repeats', 0)} of {w['corrections']} corrections in a known class"
                  if w.get("corrections") else "")
@@ -135,6 +152,7 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
         detail.append("  by your messages in the session (corrected of judged, now vs before): " + "; ".join(
             f"{_length(b)}: {b['now']['corrected']} of {b['now']['judged']} vs "
             f"{b['before']['corrected']} of {b['before']['judged']}" for b in tr["by_length"]))
+    detail += message_detail
     detail.append(f"  {repeats}")
     if latest.get("corrections"):
         detail.append(f"  latest week {latest.get('week')}: new corrections in a known class "
@@ -160,7 +178,7 @@ def _cognition(level: dict) -> tuple[str, list[str], dict | None]:
         "margin": (tr or {}).get("margin"), "low": (tr or {}).get("low"), "high": (tr or {}).get("high"),
         "direction": (tr or {}).get("direction") if now.get("rate") is not None else None,
         "known_class_rate": share["rate"], "known_class_corrections": share["corrections"],
-        "known_class_weeks": share["weeks"],
+        "known_class_weeks": share["weeks"], "messages": level.get("messages"),
     }
     return line, detail, measures
 

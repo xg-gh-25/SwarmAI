@@ -236,9 +236,16 @@ export interface LevelTrend {
   low: number | null; high: number | null; margin: number | null;
   direction: 'better' | 'worse' | 'same' | null; minJudged: number;
 }
+/** A count per 100 of the person's messages, the last four weeks against the four before
+ *  (backend message_rate.rates); all null with too few labelled conversations. */
+export interface MessageRate {
+  now: number | null; before: number | null; difference: number | null; low: number | null; high: number | null;
+  margin: number | null; direction: 'better' | 'worse' | 'same' | null;
+}
 export interface CognitionLevelData {
   weeks: LevelWeek[];
   trend: LevelTrend | null;
+  messages: { weeks: number; messages: number; beforeMessages: number; corrections: MessageRate; repeats: MessageRate } | null;
   marks: Array<{ at: string; kind: string; label: string }>;
   coveredFrom: string | null;
   latest: LevelWeek | null;

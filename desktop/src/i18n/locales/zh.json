@@ -2463,6 +2463,12 @@
     "was": "同等对话长度下 {{now}}，前 4 周 {{before}}",
     "weeksLabel": "每周不用你纠正的对话比例",
     "changed": "规则改了：{{what}}",
+    "rate": {
+      "corrections": "你每发 100 条消息，有几条在纠正",
+      "repeats": "你每发 100 条消息，有几条在重复说过的话",
+      "was": "前 4 周 {{before}} · {{verdict}}",
+      "same": "看不出变化（±{{margin}}）"
+    },
     "kpi": {
       "week": "这周",
       "conversations_one": "{{count}} 个对话",

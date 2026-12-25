@@ -29,10 +29,11 @@ Brain Hub's "Create" and "Add knowledge" and Needs You's "send now" put text bui
 form or an item into the chat box and send it, and nothing on the row tells it from typed
 text, so it counts. Words the person adds to a prompt that is known do not count.
 
-Public: ``UserRow``, ``read``, ``ledger_origins``, ``without_person``, ``is_click_prompt``,
+Public: ``UserRow``, ``read``, ``last_said``, ``ledger_origins``, ``without_person``, ``is_click_prompt``,
 ``is_product_prompt``. Read-only; a store that
 cannot be read raises ``sqlite3.Error``, so no caller mistakes "unknown" for "none".
-Readers: ``core.run_interventions``, ``core.ingestion.cognition_level``.
+Readers: ``core.run_interventions``, ``core.ingestion.cognition_level``, and the reply-language
+hook (``core.runtime_hooks``).
 """
 from __future__ import annotations
 
@@ -187,6 +188,13 @@ def read(conn: sqlite3.Connection, where: str, params: Sequence[Any]) -> list[Us
         text, person, by_person = _decide(content, origins.get((str(sid), str(mid))), metadata)
         out.append(UserRow(str(mid), str(sid), str(at), text, person, by_person))
     return out
+
+
+def last_said(conn: sqlite3.Connection, session_id: str, rows: int = 100) -> list[str]:
+    """What the person wrote among the last *rows* user rows of a session, newest first."""
+    found = read(conn, "id IN (SELECT id FROM messages WHERE role='user' AND session_id=? "
+                       "ORDER BY created_at DESC LIMIT ?)", (session_id, rows))
+    return [r.person for r in reversed(found) if r.person]
 
 
 def _ledger_floor(first: str) -> str:

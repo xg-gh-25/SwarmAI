@@ -171,6 +171,25 @@ async def test_blocked_then_reachable_continues_once(world):
 
 
 @LOOP
+async def test_the_hooks_are_told_whether_somebody_typed_the_turn(world):
+    """A continuation speaks for SwarmAI, so its English does not set the reply's language
+    (runtime_hooks._turn_language); the next message of the person's does again."""
+    sid = _sid()
+    seen = []
+
+    async def note():
+        seen.append(world.router.get_unit(sid)._hook_session_context["_turn_typed"])
+    world.before_reply = note
+    await world.say(sid, "有什么新消息")
+    world.reachable = True
+    assert await _until(lambda: len(seen) == 2 and not world.waits._running)
+    await world.say(sid, "再看一下")
+    await world.say(sid, "a Host agent's message", input_origin="host")
+    await world.say(sid, "from a channel", input_origin="channel")
+    assert seen == [True, False, True, False, True]
+
+
+@LOOP
 async def test_waiting_sessions_share_one_probe_and_the_loop_ends(world):
     sids = [_sid() for _ in range(3)]
     for sid in sids:

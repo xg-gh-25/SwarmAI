@@ -6,10 +6,10 @@
  * verdicts the prompt headline uses (core/north_star.trend_verdict; both held to
  * backend/tests/fixtures/north_star_trend_wording.json).
  *
- * Key exports: `levelLine`, `comparedLine`, `trendVerdict`, `WINDOW`.
+ * Key exports: `levelLine`, `comparedLine`, `rateLine`, `trendVerdict`, `WINDOW`.
  */
 import type { TFunction } from 'i18next';
-import type { LevelTrend } from '../../services/ingestion';
+import type { LevelTrend, MessageRate } from '../../services/ingestion';
 
 export const WINDOW = 4;
 
@@ -29,6 +29,13 @@ const notCorrected = (rate: number) => `${Math.round((1 - rate) * 100)}%`;
 export function comparedLine(t: TFunction, trend: LevelTrend | null | undefined): string | null {
   if (trend?.now.evenRate == null || trend.before.evenRate == null) return null;
   return t('cogLevel.was', { now: notCorrected(trend.now.evenRate), before: notCorrected(trend.before.evenRate) });
+}
+
+/** Beside a rate per 100 messages: the rate of the four weeks before and the verdict. */
+export function rateLine(t: TFunction, rate: MessageRate): string {
+  const verdict = rate.direction === 'same' ? t('cogLevel.rate.same', { margin: rate.margin ?? '' })
+    : t(`cogLevel.verdict.${rate.direction ?? 'tooFew'}`);
+  return t('cogLevel.rate.was', { before: rate.before ?? '—', verdict });
 }
 
 /** The headline: the backend's trend, as shares not corrected (the tab's measure). */

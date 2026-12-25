@@ -191,8 +191,9 @@ def connect_health() -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(_SCHEMA)
-    from .cognition_level import ensure_schema
-    ensure_schema(conn)
+    from . import cognition_level, message_rate
+    cognition_level.ensure_schema(conn)
+    message_rate.ensure_schema(conn)
     return conn
 
 
@@ -1203,6 +1204,12 @@ def _pass(conn: sqlite3.Connection, workspace: Path, call: Call, model_id: str, 
             health_items.refresh(conn, checks, val, now=now)
         except Exception:  # noqa: BLE001 -- the items are a side output; the pass goes on
             logger.warning("CDF health: cdf_health items not refreshed", exc_info=True)
+        try:
+            # last of the judges: its first pass labels every shown week, and nothing above waits
+            from . import message_rate
+            message_rate.judge_messages(conn, data, call=call, model_id=model_id, now=now, renew=renew)
+        except sqlite3.Error:
+            logger.warning("CDF health: messages not labelled", exc_info=True)
         try:
             from core import north_star        # the prompt's headline follows the pass
             north_star.refresh()

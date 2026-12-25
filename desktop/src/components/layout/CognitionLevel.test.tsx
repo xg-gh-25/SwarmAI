@@ -64,6 +64,7 @@ const DATA: CognitionLevelData = {
   weeks: [W('W40', null, 0), ...eight(0.4, 0.6).slice(0, 7),
     W('W18', 0.6, 10, { corrections: 12, repeats: 2, repeatRate: 0.17 })],
   trend: trendOf(0.45, 0.6, 'better'),
+  messages: null,
   marks: [], coveredFrom: null, latest: null, earliest: null,
   audit: { month: '2026-10', baseline: false, total: 10,
     outcomes: { 事先没有: 6, 有但没送到: 3, 送到仍犯: 1, 'DDD 内容过时': 0 }, previous: null },
@@ -137,6 +138,30 @@ describe('cognition level', () => {
     const missing = within(screen.getByTestId('level-chain')).getByTestId('level-stage-missing');
     expect(missing).toHaveTextContent('6');
     expect(screen.getByTestId('level-chain')).toHaveTextContent('mostly “not known beforehand”, 60%');
+  });
+
+  it('two rates per 100 messages against the 4 weeks before; amber only when the backend says worse', async () => {
+    const rate = { difference: 0, low: 0, high: 0 };
+    cognitionLevel.mockResolvedValue({ ...DATA, messages: { weeks: 4, messages: 2744, beforeMessages: 1782,
+      corrections: { ...rate, now: 29.1, before: 25.4, margin: 5.3, direction: 'same' },
+      repeats: { ...rate, now: 4.7, before: 2, margin: 1.1, direction: 'worse' } } });
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    const rates = await screen.findByTestId('level-rates');
+    const color = (el: HTMLElement) => el.querySelector('div:last-child')?.getAttribute('style') ?? '';
+    const corrections = within(rates).getByTestId('level-rates-corrections');
+    expect(corrections).toHaveTextContent('29.14 weeks before 25.4 · no visible change (±5.3)');
+    expect(color(corrections)).not.toContain('--color-status-warning');
+    const repeats = within(rates).getByTestId('level-rates-repeats');
+    expect(repeats).toHaveTextContent('4.74 weeks before 2 · worse');
+    expect(color(repeats)).toContain('--color-status-warning');
+  });
+
+  it('shows no rate while there are too few labelled conversations', async () => {
+    const none = { now: null, before: null, difference: null, low: null, high: null, margin: null, direction: null };
+    cognitionLevel.mockResolvedValue({ ...DATA, messages: { weeks: 4, messages: 3, beforeMessages: 0, corrections: none, repeats: none } });
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    await screen.findByTestId('level-kpis');
+    expect(screen.queryByTestId('level-rates')).toBeNull();
   });
 
   it('says when the first audit runs when there is none', async () => {

@@ -217,6 +217,26 @@ class LevelTrend(Strict):
     min_judged: int
 
 
+class MessageRate(Strict):
+    """A count per 100 of the person's messages, the last weeks against those before
+    (message_rate.rates); None with too few labelled sessions."""
+    now: float | None
+    before: float | None
+    difference: float | None
+    low: float | None
+    high: float | None
+    margin: float | None
+    direction: Literal["better", "worse", "same"] | None
+
+
+class MessageRates(Strict):
+    weeks: int
+    messages: int
+    before_messages: int
+    corrections: MessageRate
+    repeats: MessageRate
+
+
 class LevelMark(Strict):
     at: str
     kind: str
@@ -245,6 +265,7 @@ class CognitionLevel(Strict):
     latest: LevelWeek | None
     earliest: LevelWeek | None
     trend: LevelTrend | None
+    messages: MessageRates | None
     audit: Audit | None
     used: Used
     agreement: LevelAgreement
