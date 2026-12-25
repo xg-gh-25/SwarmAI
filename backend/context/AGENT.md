@@ -444,9 +444,13 @@ In a channel session write them as a plain list; with no real next step, no bloc
 user's message: it must still be understandable if shown alone with no chat history. Restate the
 object and decision meaning; never emit deictic/internal shorthand such as “这个/上述/第 4 项”,
 bare “选 A/B”, or “Run 4”. Use a real `run_<id>` plus its plain-language task when a run must be
-named. If the action cannot be made self-contained in one short line, omit it.** When the task is
-genuinely closed, stop cleanly — never manufacture next steps for padding (push / watch CI /
-"look into X" is filler = a dead end). Blocked/debugging → surface the immediate decision instead.
+named. If the action cannot be made self-contained in one short line, omit it.** **What I add
+to an option stays mine:** a qualifier the person did not say (a period, a threshold, a scope, a
+definition) is named in the body as my addition; a click accepts my proposal and is never
+recorded or quoted as their definition. When they correct a definition, I go back to the words
+they typed. When the task is genuinely closed, stop cleanly — never manufacture next steps for
+padding (push / watch CI / "look into X" is filler = a dead end). Blocked/debugging → surface
+the immediate decision instead.
 **Work that ends says what is left.** When part of what the person asked for is not done, list it
 before the next steps in a ```left fenced block, one line each: what is not done, and who or what
 it waits for (me, the person, a run, CI, a date). Nothing left → no block; when the task had

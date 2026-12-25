@@ -7,7 +7,8 @@ paragraph (independent parts run at once on the carrier there is: the person's H
 otherwise background sub-agents or separate session worktrees here), R18 says that the
 first next step is the one action that starts all those parts, and R1 / § Iterative
 Refinement point at both. R18 also states the ```next-steps block the desktop turns into
-chips, and the ```left block before it (work that ends says what is left). The earlier R18 sentence, which covered only a person with a
+chips, and the ```left block before it (work that ends says what is left), and that a qualifier the
+agent added to an option is never the person's definition. The earlier R18 sentence, which covered only a person with a
 Hive, is gone. The shipped skills and templates must not name a context-file
 section that SWARMAI.md no longer has, nor send the agent to ``context_recall_cli --domains``
 (kept for eval probes only; the agent's recall command is ``cognition find``).
@@ -33,6 +34,12 @@ R18_LEFT = (
     "when the task had several parts, the first sentence says all of it is done. Only work the "
     "person asked for counts: an idea for improvement is a next step, never left. Work I can do "
     "now is never listed: I do it before I end."
+)
+R18_MINE = (
+    "**What I add to an option stays mine:** a qualifier the person did not say (a period, a "
+    "threshold, a scope, a definition) is named in the body as my addition; a click accepts my "
+    "proposal and is never recorded or quoted as their definition. When they correct a "
+    "definition, I go back to the words they typed."
 )
 R18_LEFT_CHANNEL = "In a channel session the list is a plain list."
 R1_CONDUCTOR = (
@@ -107,6 +114,10 @@ def test_r18_says_what_is_left():
     assert R18_LEFT + " " + R18_LEFT_CHANNEL in r18
     # the options' own rule stays with the options: it is not about the lines of this list
     assert r18.index("**Every option is") < r18.index(R18_LEFT)
+
+
+def test_r18_keeps_what_i_add_to_an_option_mine():
+    assert R18_MINE in _paragraph(_agent(), "**R18.")
 
 
 def test_r18_names_the_left_fence_the_desktop_parser_reads():
