@@ -418,10 +418,29 @@ async def route(body: RouteBody) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _decisions(brain: str, about: list[str]) -> list[list[dict[str, str]]]:
+    """For each task (what it is *about*: its title and acceptance), the Brain's recorded
+    decisions closest to it, shown beside the task before it is sent
+    (``addressing.decisions_about``). Never a reason to refuse one: a Brain that cannot be
+    searched shows none."""
+    from core import addressing
+    try:
+        return [[{"id": u.id, "at": f"{u.path}:{u.line}", "text": u.text} for u in found]
+                for found in addressing.decisions_about(brain, about)]
+    except Exception:  # noqa: BLE001 -- a help to the reader; the dispatch goes on without it
+        logger.warning("swarm out: the decisions of %s were not searched", brain, exc_info=True)
+        return [[] for _ in about]
+
+
+def _first_line(text: str) -> str:
+    return next((ln.strip("# \t") for ln in (text or "").splitlines() if ln.strip("# \t")), "")
+
+
 @router.post("/spec")
 async def spec(body: SpecBody) -> dict[str, Any]:
     """The Task Spec the dispatch would send, its admission and the project section:
-    what the confirmation shows. Nothing is sent."""
+    what the confirmation shows. Nothing is sent. ``decisions``: what the Brain already
+    decided about this (``_decisions``)."""
     _require_desktop()
     import asyncio
     from core import task_spec
@@ -443,9 +462,11 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     # placed there, and refused at dispatch only when none can take it
     from core.carriers import ssh as ssh_carrier
     reach = await ssh_carrier.private_reach()
+    decided = await asyncio.to_thread(_decisions, body.brain, [f"{_first_line(body.task)}\n{body.acceptance}"])
     return {"spec": {k: v for k, v in s.items() if k != "task"},
             "refusals": task_spec.admit(s), "segment": task_spec.segment(s),
             "private_reach": reach, "needs_check": task_spec.needs_check(s, reach),
+            "decisions": decided[0],
             # a dispatch of the same outside object still open: this one would be refused
             **({"source_ref": ref, "open_dispatch": await swarm_out.source_ref_open(ref)} if ref else {})}
 
@@ -904,7 +925,8 @@ class PlanBody(BaseModel):
 async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
     """Check and keep a session plan; the answer is the plan as ``GET /plans`` shows it,
     with its text DAG. Refused (400) with the rule it breaks: a self-dependency or a cycle
-    names its packages; a package that went out keeps its work."""
+    names its packages; a package that went out keeps its work. ``decisions``: for each
+    package not sent yet, what its Brain already decided about it (``_decisions``)."""
     _require_desktop()
     import asyncio
     from core import swarm_out_plans
@@ -914,9 +936,17 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
     def write() -> dict[str, Any]:
         person = swarm_out._person_of(session) if body.plan is None else None
         doc = swarm_out_plans.write(session, raw, body.plan, person=person, expect=body.expect_rev)
-        return swarm_out_plans.view(doc, swarm_out._read_log(), swarm_out.snapshot())
+        log = swarm_out._read_log()
+        sent = swarm_out_plans.sent_packages(doc["plan"], log)
+        unsent = [p for p in doc["packages"] if p["wp"] not in sent]
+        decided: dict[str, Any] = {}
+        for brain in {p["brain"] for p in unsent}:
+            of_brain = [p for p in unsent if p["brain"] == brain]
+            found = _decisions(brain, [f"{p['title']}\n{p.get('acceptance') or ''}" for p in of_brain])
+            decided.update({p["wp"]: d for p, d in zip(of_brain, found) if d})
+        return {"plan": swarm_out_plans.view(doc, log, swarm_out.snapshot()), "decisions": decided}
     try:
-        return {"ok": True, "plan": await asyncio.to_thread(write)}
+        return {"ok": True, **await asyncio.to_thread(write)}
     except swarm_out_plans.PlanRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
 

@@ -461,6 +461,29 @@ def find(project: str, query: str, *, doc: Optional[str] = None, top: int = FIND
     return Found(shown, omitted, table.skipped)
 
 
+#: how many recorded decisions a dispatch is shown beside its task
+DECISIONS_TOP = 6
+
+
+def decisions_about(project: str, queries: list[str], *, top: int = DECISIONS_TOP) -> list[list[Unit]]:
+    """For each of *queries*, the *top* decisions in force of *project*'s DDD closest to it,
+    whole: its ``[decision]`` entries and what its Non-Goals sections hold (the DDD is read
+    once). A thing left out on purpose looks like a gap from the outside; the decision that
+    left it out is what tells them apart, so whoever is about to start work on it is shown
+    these first."""
+    from core import memory_index
+    pool = [u for u in ddd_units(project).units if u.store == "doc"
+            and (u.text.lstrip().startswith("- [decision]")
+                 or re.search(r"non[- ]?goal", u.section or "", re.IGNORECASE))]
+    texts = {str(i): u.text for i, u in enumerate(pool)}
+    out: list[list[Unit]] = []
+    for query in queries:
+        raw = memory_index._bm25_scores(query, texts) if (query or "").strip() and texts else {}
+        ranked = sorted(((s, int(k)) for k, s in raw.items() if s > 0), key=lambda sk: (-sk[0], sk[1]))
+        out.append([pool[i] for _s, i in ranked[:top]])
+    return out
+
+
 _LOC_RE = re.compile(r"^(?P<path>.+):(?P<line>\d+)$")
 _STORE_RANK = {"doc": 0, "corpus": 1, "data-contract": 2, "archive": 3}
 

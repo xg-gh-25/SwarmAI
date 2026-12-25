@@ -122,6 +122,30 @@ def test_only_the_owner_rewrites_a_plan_and_the_routes_answer_with_the_picture(h
     assert asyncio.run(routes.plans(session=OTHER))["plans"] == []
 
 
+def test_a_written_plan_names_the_decisions_close_to_each_package_not_sent_yet(host, monkeypatch, capsys):
+    from routers import swarm_out as routes
+    from scripts import swarm_out as cli
+    ws, log = host
+    monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    monkeypatch.setattr(swarm_out, "_person_of", lambda sid: "")
+    b = _brain(ws)
+    (b / "2-understanding" / "PROJECT.md").write_text(
+        "# PROJECT\n\n## Decisions\n\n- [decision] **No parser of our own** — the library's parser is used.\n"
+        "- [decision] **Docs stay in English** — one language.\n")
+    out = asyncio.run(routes.plan_write(routes.PlanBody(session=SID, **_plan()), _as(SID)))
+    title = {wp: [d["text"].split("**")[1] for d in found] for wp, found in out["decisions"].items()}
+    assert title == {"W1": ["No parser of our own"], "W2": ["Docs stay in English"]}
+    cli._print_decisions(out["decisions"])
+    shown = capsys.readouterr().out
+    assert f"W1\n  {out['decisions']['W1'][0]['id']} | No parser of our own\n" in shown
+    # a package that went out is no longer asked about
+    pid = out["plan"]["plan"]
+    log.append({"plan": pid, "wp": "W1", "dispatch_id": "so_000000000001"})
+    out = asyncio.run(routes.plan_write(routes.PlanBody(session=SID, plan=pid, **_plan()), _as(SID)))
+    assert set(out["decisions"]) == {"W2"}
+
+
 # ── P4 ──────────────────────────────────────────────────────────────────────
 
 def test_p4_a_sent_packages_work_stays_as_sent(host):

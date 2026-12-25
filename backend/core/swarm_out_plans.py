@@ -143,7 +143,7 @@ def _rows_of(plan_id: str, log: Iterable[dict]) -> list[dict]:
     return [r for r in log if isinstance(r, dict) and r.get("plan") == plan_id]
 
 
-def _sent(plan_id: str, log: Iterable[dict]) -> set[str]:
+def sent_packages(plan_id: str, log: Iterable[dict]) -> set[str]:
     """Packages that went out or are going out: the sent mark and the log's rows."""
     return _read_sent(plan_id) | {str(r.get("wp")) for r in _rows_of(plan_id, log) if r.get("wp")}
 
@@ -204,7 +204,7 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
                                   "run the command again; nothing was written")
             old = {c["wp"]: c for c in doc.get("packages") or [] if isinstance(c, dict) and c.get("wp")}
             new = {c["wp"]: c for c in packages}
-            for wp in sorted(_sent(plan_id, log()) & set(old)):
+            for wp in sorted(sent_packages(plan_id, log()) & set(old)):
                 changed = dispatch_plan.frozen_changes(old[wp], new.get(wp), dispatch_plan.SESSION_SENT_KEYS)
                 if changed == ["*"]:
                     raise PlanRefused(f"{wp} went out already: it stays in the plan")
@@ -323,7 +323,7 @@ def forget_unsent(session: Optional[str], plan_id: str, *, log: Callable[[], lis
                               "removes it")
         if _rev(doc) != 1 or doc.get("finished_at"):
             raise PlanRefused(f"{plan_id} was written more than once: it is kept")
-        if dispatch_plan.in_flight(plan_id) or _sent(plan_id, log()):
+        if dispatch_plan.in_flight(plan_id) or sent_packages(plan_id, log()):
             raise PlanRefused(f"a package of {plan_id} went out, or may have: it is kept")
         # each step leaves a whole plan until the last: its sent mark removed (it holds no
         # package, checked above, so a plan kept without it is the same plan), the plan

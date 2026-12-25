@@ -307,3 +307,23 @@ def test_get_never_reads_a_file_outside_the_project(ws, tmp_path, monkeypatch):
     seen.clear()
     assert a.get("P", f"{outside}:1") is None
     assert all("secret.md" not in s for s in seen)
+
+
+def test_a_decision_that_left_something_out_is_found_for_the_task_that_would_add_it(ws):
+    """The moment before a dispatch: the decisions in force closest to each task, and only
+    those (no pitfall, no archived decision, no other unit), the DDD read once."""
+    _tmp, root = ws
+    (root / "2-understanding" / "PROJECT.md").write_text(
+        "# PROJECT\n\n## Decisions\n\n"
+        "- [decision] **A container Hive does not replay walks, by design** — no memory limit there.\n"
+        "- [decision] **Wallabies hop** — nothing else.\n"
+        "- [pitfall] **Container Hive walks** — a container Hive replay of walks is slow.\n", encoding="utf-8")
+    (root / "2-understanding" / "PRODUCT.md").write_text(
+        "# PRODUCT\n\n## Non-Goals\n\n- A mobile numbat app.\n\n## Vision\n\n- A numbat app store.\n",
+        encoding="utf-8")
+    walks, app, none, blank = a.decisions_about(
+        "P", ["Let the container Hive replay walks too", "build the numbat app", "archived echidna", ""])
+    assert [u.text.split("**")[1] for u in walks] == ["A container Hive does not replay walks, by design"]
+    assert walks[0].path.endswith("2-understanding/PROJECT.md") and walks[0].line == 5
+    assert [u.text for u in app] == ["- A mobile numbat app."]
+    assert none == [] and blank == []

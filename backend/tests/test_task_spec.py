@@ -694,6 +694,33 @@ def test_the_route_endpoint_passes_the_deterministic_signals(ws, monkeypatch):
     assert r.json()["brain"] == "Other" and r.json()["signal"] == "signal2_bound_repo"
 
 
+def test_the_spec_shows_what_the_brain_already_decided_and_goes_on_without_it(ws, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers.swarm_out import router
+    from tests.caller_helpers import with_caller
+    monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
+    b = _brain(ws)
+    entry = "- [decision] **Tokens are never signed offline, on purpose** — the key stays online."
+    (b / "2-understanding" / "PROJECT.md").write_text(f"# PROJECT\n\n## Decisions\n\n{entry}\n")
+    app = FastAPI()
+    app.include_router(router, prefix="/api/swarm-out")
+    with_caller(app)
+    body = {"brain": "Lib", "task": "\n# Sign tokens offline too\nDetails.", "acceptance": "it works",
+            "execution": "native", "returns": "commits"}
+    out = TestClient(app).post("/api/swarm-out/spec", json=body).json()
+    assert [d["text"] for d in out["decisions"]] == [entry]
+    assert out["decisions"][0]["at"].endswith("2-understanding/PROJECT.md:5")
+    from core import addressing
+
+    def broken(*_a, **_k):
+        raise OSError("the DDD cannot be read")
+    monkeypatch.setattr(addressing, "decisions_about", broken)
+    again = TestClient(app).post("/api/swarm-out/spec", json=body)
+    assert again.status_code == 200 and again.json()["decisions"] == []
+
+
 def test_nothing_waits_for_a_confirmation(ws):
     """The Brain Hub's word and the dispatch agree: a valid definition is ready and
     goes, however it was written or changed (design 2026-11-01-project-agent-simple)."""

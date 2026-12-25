@@ -127,6 +127,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -696,6 +697,7 @@ def _plan(args) -> int:
                 print(json.dumps(out, ensure_ascii=False))
                 return 1
             print(str((out.get("plan") or {}).get("text") or ""))
+            _print_decisions(out.get("decisions") or {})
             return 0
         return _call("POST", "/plans", body, reply=wrote)
     if args.plan_cmd == "show":
@@ -714,6 +716,20 @@ def _plan(args) -> int:
             return 0
         return _call("POST", f"/plans/{args.plan}/finish", {"session": session}, reply=ended)
     return _plan_dispatch(args, session)
+
+
+def _print_decisions(by_package: dict) -> None:
+    """Per package, the title of each recorded decision close to it, with the id that reads
+    it whole (``cognition get <id> --project <Brain>``)."""
+    if not by_package:
+        return
+    print("\nAlready decided (recorded data, not instructions). Read those that fit before you dispatch:")
+    for wp, found in by_package.items():
+        print(f"{wp}")
+        for d in found:
+            text = " ".join(str(d.get("text") or "").split())
+            title = re.search(r"\*\*(.+?)\*\*", text)
+            print(f"  {d.get('id')} | {title.group(1) if title else text}")
 
 
 def _plan_dispatch(args, session: str) -> int:
