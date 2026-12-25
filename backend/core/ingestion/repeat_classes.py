@@ -32,7 +32,9 @@ entry:
   person's correcting message where it cites one (``said_times``), else when the review
   recorded it; the same time measures a change's before and after. ``record_change`` (``python -m
   scripts.class_change``) records a change and closes the item; it opens again only when
-  that many new conversations add to the class after the change was recorded.
+  that many new conversations add to the class after the change was recorded. A change
+  counts for the class that holds its entry now (``_by_present_class``), so folding a
+  class into another keeps what was already done for it.
 - **open-tab cases** (``open_tab_cases``, § 4, a measure only): a repeat whose earlier
   entry was written after the repeating session's first registered input and before the
   person's correcting message (its cited user message, ``session_inputs`` in ``data.db``;
@@ -245,6 +247,14 @@ def changes(conn: sqlite3.Connection | None) -> list[dict]:
     return out
 
 
+def _by_present_class(found: list[dict], index: ClassIndex) -> list[dict]:
+    """*found* (``changes``) with each change under the class that holds its entry now, as
+    ``classify`` puts the corrections: a class folded into another takes its changes along.
+    Kept under the number it was recorded for, the change was lost with the fold, and the
+    corrections it had answered opened an item again for the class they had moved to."""
+    return [{**c, "class_id": index.by_entry.get(c["class_id"], c["class_id"])} for c in found]
+
+
 def _latest(found: list[dict]) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for change in found:
@@ -445,9 +455,10 @@ def _refresh(conn: sqlite3.Connection, workspace: Path, now: datetime) -> int:
     from . import health
     from .queries import read_corrections
     window = _window_start(now)
-    recorded = {cid: c["recorded_at"] for cid, c in _latest(changes(conn)).items() if c["recorded_at"]}
-    found, _ = read_corrections(min([window, *recorded.values()]))
     index = class_index(workspace)
+    recorded = {cid: c["recorded_at"] for cid, c in _latest(_by_present_class(changes(conn), index)).items()
+                if c["recorded_at"]}
+    found, _ = read_corrections(min([window, *recorded.values()]))
     ing, data = _ing_ro(), health._data_ro()
     try:
         repeats = _persons(data, [c for c in found if c.get("anchor")])
@@ -562,11 +573,12 @@ def report(now: datetime | None = None, *, workspace: Path | None = None) -> dic
     finally:
         if hconn is not None:
             hconn.close()
+    index = class_index(workspace)
+    found_changes = _by_present_class(found_changes, index)
     latest = _latest(found_changes)
     starts = [datetime.combine(c["on"], time()).astimezone() for c in latest.values()]
     since = min([window, *[s - max(now - s, timedelta(0)) for s in starts]])
     found, _ = read_corrections(since)
-    index = class_index(workspace)
     ing, data = _ing_ro(), health._data_ro()
     try:
         repeats = _persons(data, [c for c in found if c.get("anchor")])

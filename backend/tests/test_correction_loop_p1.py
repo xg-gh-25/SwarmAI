@@ -309,6 +309,27 @@ def test_item_waits_for_three_new_conversations_after_a_change(env, capsys):
     assert len(aa._collect_repeat_classes()) == 1       # the third reopens it
 
 
+def test_a_folded_class_keeps_the_change_made_for_it(env):
+    """A class changed, then folded into another: the corrections its change answered open
+    no item for the class that holds it now, and the detail shows the change there."""
+    from core.ingestion import repeat_classes as rc
+    conn, ws, app = env["conn"], env["ws"], env["app"]
+    evolution(ws, CLASS_C10)                            # it holds C003 and C004
+    changed_at = NOW - timedelta(days=2)
+    with _health(app) as h:
+        rc.record_change(h, "C004", changed_at.date(), "abc123", "a check item", now=changed_at)
+    for i in range(3):
+        unit(conn, f"r{i}", session=f"s{i}", title="x", repeats=_anchor("base10.unit"), at=NOW - timedelta(days=3))
+    with _health(app) as h:
+        assert rc.refresh_items(h, workspace=ws, now=NOW) == 0
+    (changed,) = rc.report(NOW, workspace=ws)["changed"]
+    assert (changed["class_id"], changed["ref"], changed["changes"]) == ("C010", "abc123", 1)
+    for i in range(3, 6):
+        unit(conn, f"r{i}", session=f"s{i}", title="x", repeats=_anchor("fold4.unit"), at=NOW - timedelta(days=1))
+    with _health(app) as h:
+        assert rc.refresh_items(h, workspace=ws, now=NOW) == 1      # three after it do
+
+
 def test_changed_class_shows_before_and_after(env):
     """The north star detail shows a changed class's new conversations in the days since its
     change and in as many days before (``governance_miner.before_after``)."""
