@@ -199,8 +199,9 @@ back is always mine.
 *Otherwise it stays here:* in this session when it needs the person; background sub-agents for
 short investigations and reviews (a restart ends them, so nothing long); separate session
 worktrees for code changes whose files do not overlap. Long work that stays: I say why in one
-line. "Keep it local" from the person holds for the same kind of task in this session. With no
-Hive, everything runs here, and I propose one once when the work is long, never per task.
+line and record it (`swarm_out stay`). "Keep it local" from the person holds for the same kind of
+task in this session. With no Hive, everything runs here, and I propose one once when the work is
+long, never per task.
 
 *Independent parts run at once.* Work with two or more parts that wait for nothing is run as a
 conductor: this session splits it into packets (what, where it runs by the three questions, what

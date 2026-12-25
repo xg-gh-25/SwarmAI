@@ -1,7 +1,9 @@
 """placement_measure — was it decided where the long turns of this machine run?
 
 A row of the record (core/placement_record) marks each turn the person started that grew long or
-fanned out while a Hive had room. Each is one of:
+fanned out while a Hive had room and had not said where its work runs by then, so it was reminded
+(core/placement_nudge). A turn that dispatched, or recorded why it stays, before that is not among
+them: the lines say so. Each is one of:
 
 - **sent out**: the dispatch log has a run of that session between the reminder and the turn's
   end. It wins over a recorded ``stay``.
@@ -94,13 +96,13 @@ def report(now: datetime) -> Optional[dict[str, Any]]:
 
 def headline(r: dict[str, Any]) -> str:
     n = r["turns"]
-    return (f"Where work ran ({r['days']} days): {n} {'turn' if n == 1 else 'turns'} grew long or fanned out "
-            f"while a Hive had room: {r['sent_out']} sent work out, {r['stayed']} stayed with a reason, "
-            f"{r['not_decided']} not decided.")
+    return (f"Where work ran ({r['days']} days): {n} {'turn was' if n == 1 else 'turns were'} reminded (long or "
+            f"fanned out, a Hive had room, nothing decided yet): {r['sent_out']} then sent work out, "
+            f"{r['stayed']} stayed with a reason, {r['not_decided']} not decided.")
 
 
 def detail(r: dict[str, Any]) -> list[str]:
-    out = ["Where work ran (turns that grew long or fanned out while a Hive had room):"]
+    out = ["Where work ran (turns reminded: long or fanned out, a Hive had room, nothing decided yet):"]
     out += [f"  {w['week']}: {w['turns']}; {w['sent_out']} sent work out, {w['stayed']} stayed with a reason, "
             f"{w['not_decided']} not decided" for w in r["weeks"]]
     if r["reasons"]:

@@ -56,7 +56,7 @@ R1_SAYS = [
     # staying
     "background sub-agents for short investigations and reviews (a restart ends them, so nothing long)",
     "separate session worktrees for code changes whose files do not overlap",
-    "Long work that stays: I say why in one line",
+    "Long work that stays: I say why in one line and record it (`swarm_out stay`)",
     '"Keep it local" from the person holds for the same kind of task in this session',
     "With no Hive, everything runs here, and I propose one once when the work is long, never per task",
 ]

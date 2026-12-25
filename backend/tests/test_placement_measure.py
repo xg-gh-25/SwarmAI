@@ -105,7 +105,8 @@ def test_the_north_star_has_a_fourth_line_when_the_week_has_such_a_turn(parts, l
     _row("stayed", "b", "b1", 90, why="local")
     snap = N.compute(NOW)
     assert snap["headline"][3:] == [
-        "Where work ran (7 days): 2 turns grew long or fanned out while a Hive had room: 1 sent work out, "
+        "Where work ran (7 days): 2 turns were reminded (long or fanned out, a Hive had room, "
+        "nothing decided yet): 1 then sent work out, "
         "1 stayed with a reason, 0 not decided."]
     assert snap["measures"]["placement"]["sent_out"] == 1
     text = "\n".join(snap["detail"])
