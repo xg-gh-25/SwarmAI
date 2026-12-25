@@ -1,0 +1,8 @@
+# A background agent that goes on while the reply is still being written (about ten
+# seconds), and after it.
+steps:
+  - text: "You want it reviewed while I go on."
+    tool_use:
+      name: Agent
+      input: {description: "Review the parser", prompt: "Review it. [fm:worker]", subagent_type: "general-purpose", run_in_background: true}
+  - {text: "The parser reads one token at a time and keeps a small stack of open brackets. When a closing mark arrives it checks the newest entry, reports the place where they differ, and carries on from the next safe point. Comments are skipped early, numbers become plain values, and names stay as they were typed. Nothing here touches the disk, so a wrong guess costs only a second look. The remaining question is how long input behaves, because every earlier example was short and tidy.", chunk: 3, delay_ms: 70}

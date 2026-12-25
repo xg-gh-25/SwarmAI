@@ -24,6 +24,10 @@ export interface WorkTask {
   id: string;
   toolUseId: string | null;
   title: string;
+  /** the CLI's task type (`local_agent`, `local_bash`, …) */
+  kind?: string;
+  /** when it began (epoch ms) */
+  startedAt?: number;
 }
 
 export interface SessionWork {
@@ -65,10 +69,12 @@ export interface RawSessionWork {
 function toTasks(raw: unknown): WorkTask[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((r) => {
-    const t = r as { id?: unknown; tool_use_id?: unknown; title?: unknown } | null;
+    const t = r as { id?: unknown; tool_use_id?: unknown; title?: unknown; kind?: unknown; started_at?: unknown } | null;
     return t && typeof t.id === 'string'
       ? [{ id: t.id, toolUseId: typeof t.tool_use_id === 'string' ? t.tool_use_id : null,
-          title: typeof t.title === 'string' ? t.title.replace(/\s+/g, ' ').trim() : '' }]
+          title: typeof t.title === 'string' ? t.title.replace(/\s+/g, ' ').trim() : '',
+          ...(typeof t.kind === 'string' ? { kind: t.kind } : {}),
+          ...(typeof t.started_at === 'number' ? { startedAt: t.started_at } : {}) }]
       : [];
   });
 }

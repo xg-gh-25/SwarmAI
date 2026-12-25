@@ -81,6 +81,7 @@ describe('finished phase: merged by kind', () => {
     const order = [...detail.querySelectorAll('[data-testid="strip-tool"], [data-testid="thought"]')]
       .map((e) => (e.getAttribute('data-testid') === 'thought' ? 'T' : e.textContent));
     expect(order).toEqual(['Read', 'T', 'Grep', 'T', 'Bash']);
+    fireEvent.click(within(detail).getAllByTestId('thought-toggle')[0]);
     expect(detail.textContent).toMatch(/PLAN-THOUGHT/);
   });
 });

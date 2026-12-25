@@ -57,6 +57,11 @@ function outOfOrder(el: Element, blocks: ContentBlock[]): string {
   return '';
 }
 
+/** A thought says only how long it took: open every one on screen, as a reader who wants
+ *  its words does (a choice kept for the rest of the turn). */
+const openThoughts = (el: Element) => el.querySelectorAll('[data-testid="thinking-toggle"][aria-expanded="false"],[data-testid="thought-toggle"][aria-expanded="false"]')
+  .forEach((b) => act(() => { (b as HTMLElement).click(); }));
+
 /** Stream `blocks` one per frame; after every frame check the order, also once the
  *  frame's items have settled and folded; then the reconcile and the folded history. */
 function checkStream(blocks: ContentBlock[], settleEvery = 3): string[] {
@@ -66,6 +71,7 @@ function checkStream(blocks: ContentBlock[], settleEvery = 3): string[] {
   for (let n = 1; n <= blocks.length; n += 1) {
     const part = blocks.slice(0, n);
     rerender(view(part, true));
+    openThoughts(container);
     const a = outOfOrder(container, part);
     if (a) bad.push(`frame ${n}: ${a}`);
     // the step arriving now is on screen (it is what the reader follows)

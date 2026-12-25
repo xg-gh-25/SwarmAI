@@ -1223,7 +1223,8 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
         run = await asyncio.wait_for(unattended.run_unattended(
             message, preamble=REVIEW_PREAMBLE, tools=unattended.READ_TOOLS,
             read_scope=unattended.ReadScope(roots=tuple(roots), workspace=str(ctx.workspace)),
-            sealed=True), timeout=REVIEW_TIMEOUT_S)
+            sealed=True, title=f"{ctx.definition.name}: {thread.title or thread.id}"),
+            timeout=REVIEW_TIMEOUT_S)
     except asyncio.TimeoutError:
         raise ReviewFailed("the review did not finish in 30 minutes") from None
     except (unattended.UnattendedRefused, LookupError) as exc:

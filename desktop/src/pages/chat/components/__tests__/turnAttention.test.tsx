@@ -93,26 +93,16 @@ describe('every zone carries its tier', () => {
 });
 
 describe('process-tier pilot', () => {
-  it('a thought being written inside a phase shows its first line; open it for all', () => {
-    render(view([tx('go'), bash('a', 'cat a.ts'), tr('a'), th('FIRST-LINE\nSECOND-LINE')], true));
+  it('a thought never shows its words unasked, while written or first in the turn', () => {
+    const { unmount } = render(view([tx('go'), bash('a', 'cat a.ts'), tr('a'), th('FIRST-LINE\nSECOND-LINE')], true));
     const thought = screen.getByTestId('thought');
     expect(thought.getAttribute('data-folded')).toBe('true');
-    expect(thought.textContent).toContain('FIRST-LINE');
-    expect(thought.textContent).not.toContain('SECOND-LINE');
+    expect(thought.textContent).not.toContain('LINE');
     fireEvent.click(within(thought).getByTestId('thought-toggle'));
     expect(screen.getByTestId('thought-text').textContent).toContain('SECOND-LINE');
-  });
-
-  it('two thoughts in a row while written: the row shows the newest one', () => {
-    render(view([tx('go'), bash('a', 'cat a.ts'), tr('a'), th('OLD-THOUGHT\nmore'), th('NEW-THOUGHT\nmore')], true));
-    const thought = screen.getByTestId('thought');
-    expect(thought.textContent).toContain('NEW-THOUGHT');
-    expect(thought.textContent).not.toContain('OLD-THOUGHT');
-  });
-
-  it('the first THINKING passage stays in full while written', () => {
-    render(view([th('ONLY-LINE\nMORE-LINE')], true));
-    expect(screen.getByTestId('zone-thinking').textContent).toContain('MORE-LINE');
+    unmount();
+    render(view([th('ONLY-LINE')], true));
+    expect(screen.getByTestId('zone-thinking').textContent).not.toContain('ONLY-LINE');
   });
 
   it('a strip with detail shows a chevron; one without keeps an empty slot', () => {

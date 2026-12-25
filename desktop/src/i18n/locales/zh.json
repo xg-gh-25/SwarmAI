@@ -225,13 +225,13 @@
       "run": "一个 Hive run",
       "waitsNetwork": "已暂停：能连上模型后会自动继续",
       "waitsSignIn": "已暂停：模型登录可用后会自动继续",
-      "background_one": "本轮已结束，还有 {{count}} 项在运行",
-      "background_other": "本轮已结束，还有 {{count}} 项在运行",
+      "background_one": "{{count}} 个在后台",
+      "background_other": "{{count}} 个在后台",
       "stopped": "没做完就停了：{{why}}",
       "left_one": "{{count}} 项待跟进",
       "left_other": "{{count}} 项待跟进",
       "continue": "继续",
-      "stopAgents": "停止 agent",
+      "stopAgents": "停止全部 agent",
       "colon": "：",
       "sep": "、",
       "why": {
@@ -279,9 +279,6 @@
       },
       "summary": {},
       "backToLatest": "↓ 回到最新",
-      "backgroundAgentsRunning_one": "{{count}} 个后台 agent 在跑",
-      "backgroundAgentsRunning_other": "{{count}} 个后台 agent 在跑",
-      "stopBackgroundAgents": "停止",
       "stopBackgroundAgentsTitle": "停止后台 agent（你发下一条消息时对话继续）",
       "bgFinished": "已完成",
       "bgFailed": "失败",
@@ -351,7 +348,6 @@
         "thought": "思考",
         "thoughtCount_one": "{{count}} 段思考",
         "thoughtCount_other": "{{count}} 段思考",
-        "thoughts": "思考",
         "tools_one": "{{count}} 个工具",
         "tools_other": "{{count}} 个工具",
         "worked": "工作过程",
@@ -377,7 +373,9 @@
         "stopMayHaveWritten": "可能已写入",
         "stopNotRunWhy": "没有执行（它在等你批准）",
         "stopContinueHint": "点\"继续\"会从这里接着做：agent 会被告知停掉了什么，并先检查已经做过的，再往下做。",
-        "stopAgentButton": "停止这个 agent"
+        "stopAgentButton": "停止这个 agent",
+        "thinkingFor": "思考中 {{time}}",
+        "thoughtFor": "思考了 {{time}}"
       },
       "bgAgentLabel": "Agent",
       "viewOriginalAgent": "查看原 Agent",
@@ -592,6 +590,22 @@
           "aria": "{{wp}} {{title}}，{{state}}"
         }
       }
+    },
+    "duration": {
+      "s": "{{s}} 秒",
+      "ms": "{{m}} 分 {{s}} 秒",
+      "hm": "{{h}} 小时 {{m}} 分"
+    },
+    "background": {
+      "title": "在后台运行的",
+      "command": "命令",
+      "run": "Hive 任务",
+      "show": "定位",
+      "open": "打开",
+      "stop": "停止",
+      "stopNamed": "停止 {{name}}",
+      "stopping": "正在停止…",
+      "stopFailed": "没停掉，再试一次"
     }
   },
   "tasks": {
@@ -3983,7 +3997,9 @@
       "noMatchingConversations": "没有匹配的对话",
       "resultCount_one": "{{count}} 条结果",
       "resultCount_other": "{{count}} 条结果",
-      "noMatchingSessions": "没有匹配的会话"
+      "noMatchingSessions": "没有匹配的会话",
+      "mine": "我的对话 {{count}}",
+      "unattended": "Bot 与自动运行 {{count}}"
     },
     "OfficeRenderer": {
       "truncatedRows": "仅显示前 {{shown}} 行（共 {{total}} 行）。打开文件查看其余内容。",

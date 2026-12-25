@@ -56,7 +56,7 @@ import { CompactNotice } from './CompactNotice';
 import { attachCompactions, reuseCompactions } from '../compaction';
 import { TurnPhaseLine } from './TurnPhaseLine';
 import { tf } from '../tf';
-import { FOCUS_AGENT_EVENT, FOCUS_PROMPT_EVENT, focusAgent, type FocusAgentDetail, type FocusPromptDetail } from '../agentFocus';
+import { FOCUS_AGENT_EVENT, FOCUS_PROMPT_EVENT, type FocusAgentDetail, type FocusPromptDetail } from '../agentFocus';
 import { StreamingBee } from './StreamingBee';
 import { steerChain } from '../steerChain';
 
@@ -913,21 +913,6 @@ function TabViewImpl({
               {t('chat.stopWaiting', 'Stop waiting')}
             </button>
           )}
-        </div>
-      )}
-      {/* Background agents still running for this session (stores/backgroundAgentsStore):
-          one quiet line while a turn streams (once it ended, the task state above the
-          input says so, with their Stop). A click brings the first one's Agent row into view. */}
-      {isStreaming && bgRunning.length > 0 && !(lastAssistantIdx >= 0 && awayFromBottom) && (
-        <div data-testid="background-agents-line" className="sticky bottom-0 z-10 flex justify-center py-1">
-          <button
-            type="button"
-            onClick={() => focusAgent(bgRunning[0].toolUseId, sessionId)}
-            title={bgRunning.map((a) => a.description).filter(Boolean).join('\n')}
-            className="btn-sm !rounded-full font-normal text-[var(--color-text-muted)] bg-[var(--color-bg-primary)]/95 border border-[var(--color-border-subtle)] hover:text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
-          >
-            ↗ {tf(t, 'chat.turn.backgroundAgentsRunning', bgRunning.length === 1 ? '{{count}} background agent running' : '{{count}} background agents running', { count: bgRunning.length })}
-          </button>
         </div>
       )}
       {/* "↓ Back to latest" pill — shown ONLY while streaming AND the user has

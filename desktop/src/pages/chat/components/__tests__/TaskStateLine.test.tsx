@@ -4,12 +4,16 @@
  * Questions: does each state say its words on the line and carry the same sentence on the
  * tab; is Continue on screen exactly once for a failed turn; does a name go to its thing;
  * is the line silent (its height kept) where a notice says the same or nothing is known;
+ * is what runs in the background said in every state, a running turn included, and can one
+ * be found and stopped alone from its list, which moves nothing and which Escape closes;
  * are the colours the ones the states have.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import i18n from '../../../../i18n';
 import type { ContentBlock, Message } from '../../../../types';
+import { chatService } from '../../../../services/chat';
+import { backgroundAgentsStore } from '../../../../stores/backgroundAgentsStore';
 import { tabNoticeStore } from '../../../../stores/tabNoticeStore';
 import { OPEN_CANVAS_RUNS_EVENT } from '../../../../utils/canvasRuns';
 import { FOCUS_AGENT_EVENT, FOCUS_PROMPT_EVENT } from '../../agentFocus';
@@ -22,11 +26,12 @@ vi.mock('../../../../contexts/HealthContext', () => ({ useHealth: () => ({ healt
 import { ChatErrorMessage } from '../../../../components/chat/ChatErrorMessage';
 
 const task = (state: TaskState, over: Partial<TabTaskState> = {}): TabTaskState =>
-  ({ tabId: 'A', sessionId: 's1', title: 'Work', state, enteredAt: 1, runs: null, ...over });
-const both = (t: TabTaskState | undefined, over: { canSend?: boolean; onContinue?: () => void; onStop?: (id: string) => void } = {}) => render(
+  ({ tabId: 'A', sessionId: 's1', title: 'Work', state, enteredAt: 1, runs: null,
+    background: state.kind === 'background' ? state.items : [], ...over });
+const both = (t: TabTaskState | undefined, over: { canSend?: boolean; onContinue?: () => void; onStop?: (id: string) => Promise<boolean> } = {}) => render(
   <>
     <SessionTab tab={{ id: 'A', title: 'Work', agentId: 'a', isNew: false, sessionId: 's1' }} isActive onSelect={vi.fn()} onClose={vi.fn()} task={t} />
-    <TaskStateLine task={t} canSend={over.canSend ?? true} onContinue={over.onContinue ?? vi.fn()} onStopBackground={over.onStop ?? vi.fn()} />
+    <TaskStateLine task={t} canSend={over.canSend ?? true} onContinue={over.onContinue ?? vi.fn()} onStopBackground={over.onStop ?? vi.fn(async () => true)} />
   </>);
 const line = () => screen.getByTestId('task-state-line');
 const words = () => within(line()).getByRole('status').textContent;
@@ -45,8 +50,8 @@ describe('the header and the line say one thing', () => {
     ['a question', { kind: 'waits_for_you', what: { type: 'question', id: 'q', title: 'Which way?' } }, 'Waiting for you: Which way?'],
     ['an approval', { kind: 'waits_for_you', what: { type: 'permission', id: 'p', title: 'Bash' } }, 'Waiting for you: approve Bash'],
     ['an unnamed question', { kind: 'waits_for_you', what: { type: 'question', id: null, title: '' } }, 'Waiting for you: your answer'],
-    ['work that goes on', { kind: 'background', items: [AGENT, CMD, RUN] }, 'Turn ended, 3 still running: Review the parser, Build the app'],
-    ['work with no name', { kind: 'background', items: [{ ...CMD, title: '' }] }, 'Turn ended, 1 still running'],
+    ['work that goes on', { kind: 'background', items: [AGENT, CMD, RUN] }, '3 in background: Review the parser, Build the app'],
+    ['work with no name', { kind: 'background', items: [{ ...CMD, title: '' }] }, '1 in background'],
     ['a turn waiting for the network', { kind: 'waits_network', why: 'network' }, 'Paused: continues by itself when the model can be reached'],
     ['a turn waiting for a sign-in', { kind: 'waits_network', why: 'credentials' }, 'Paused: continues by itself once the model sign-in works'],
     ['a model not reached, no longer waited for', { kind: 'stopped_early', why: 'error', code: 'MODEL_REGION_BLOCKED', offerContinue: false },
@@ -58,7 +63,8 @@ describe('the header and the line say one thing', () => {
     ['another error', { kind: 'stopped_early', why: 'error', code: 'constructor', offerContinue: true }, 'Stopped before finishing: an error ended it'],
   ])('%s', (_n, state, want) => {
     both(task(state));
-    expect(words()).toBe(want);
+    // the background part names its things after the count (see below)
+    expect(words()).toBe(state.kind === 'background' ? want.split(':')[0] : want);
     expect(mark()?.getAttribute('aria-label')).toBe(want);
     expect(mark()?.getAttribute('data-task-mark')).toBe(line().dataset.state);
   });
@@ -104,7 +110,8 @@ describe('the header and the line say one thing', () => {
   it('in Chinese', async () => {
     await i18n.changeLanguage('zh');
     both(task({ kind: 'background', items: [AGENT, CMD] }));
-    expect(words()).toBe('本轮已结束，还有 2 项在运行：Review the parser、Build the app');
+    expect(words()).toBe('2 个在后台');
+    expect(mark()?.getAttribute('aria-label')).toBe('2 个在后台：Review the parser、Build the app');
     cleanup();
     both(task({ kind: 'left', items: ['推送分支：等你'] }));
     expect(words()).toBe('1 项待跟进');
@@ -117,7 +124,7 @@ describe('the header and the line say one thing', () => {
     expect(cls()).toContain('--color-status-warning');
     unmount();
     const bg = both(task({ kind: 'background', items: [AGENT] }));
-    expect(cls()).toContain('--color-status-running');
+    expect(screen.getByTestId('background-work').className).toContain('--color-status-running');
     expect(line().innerHTML + mark()!.outerHTML).not.toContain('--color-primary');
     bg.unmount();
     both(task({ kind: 'finished' }));
@@ -134,7 +141,7 @@ describe('what the line offers', () => {
     '%s with its card on screen: the line adds no second button', (_n, code, inCard) => {
       const m = failed({ type: 'turn_outcome', ended: 'error', message: 'It broke', code });
       render(<><ChatErrorMessage error={{ message: 'It broke', code }} onContinue={vi.fn()} reloaded />
-        <TaskStateLine task={task(deriveTaskState(facts(m)))} canSend onContinue={vi.fn()} onStopBackground={vi.fn()} /></>);
+        <TaskStateLine task={task(deriveTaskState(facts(m)))} canSend onContinue={vi.fn()} onStopBackground={vi.fn(async () => true)} /></>);
       expect(line().dataset.state).toBe('stopped_early');
       expect(screen.queryAllByRole('button', { name: /continue/i })).toHaveLength(inCard);
     });
@@ -176,30 +183,6 @@ describe('what the line offers', () => {
     ]);
   });
 
-  it('Stop only while an agent runs', () => {
-    const onStop = vi.fn();
-    const { unmount } = both(task({ kind: 'background', items: [CMD, AGENT] }), { onStop });
-    fireEvent.click(screen.getByTestId('background-agents-stop'));
-    expect(onStop).toHaveBeenCalledWith('A');
-    unmount();
-    both(task({ kind: 'background', items: [CMD, RUN] }));
-    expect(screen.queryByTestId('background-agents-stop')).toBeNull();
-  });
-
-  it('a run waits while an agent runs here: its Stop and its ring stay, and Stop names the agents', () => {
-    const onStop = vi.fn();
-    both(task({ kind: 'waits_for_you', what: RUN, also: [AGENT] }, { runs: { runs: 1, live: 1, waits: true } }), { onStop });
-    expect(screen.getByTestId('background-agents-stop').textContent).toBe('Stop agents');
-    fireEvent.click(screen.getByTestId('background-agents-stop'));
-    expect(onStop).toHaveBeenCalledWith('A');
-    expect(mark()?.textContent).toBe('1');
-  });
-
-  it('Stop next to a Hive run names the agents: it does not stop the run', () => {
-    both(task({ kind: 'background', items: [AGENT, RUN] }));
-    expect(screen.getByTestId('background-agents-stop').textContent).toBe('Stop agents');
-  });
-
   it('silent while a notice of the tab says the same, back once it is gone', () => {
     both(task({ kind: 'waits_for_you', what: { type: 'question', id: 'q', title: 'Which?' } }));
     act(() => { tabNoticeStore.post({ id: 'A', sessionId: 's1' }, 's1', { id: 'other', severity: 'info', message: 'x' }); });
@@ -208,5 +191,92 @@ describe('what the line offers', () => {
     expect(words()).toBe('');
     act(() => { tabNoticeStore.dismiss('A', 'ask'); });
     expect(words()).toContain('Which?');
+  });
+});
+
+describe('what goes on in the background', () => {
+  const MIN = 60_000;
+  const agent = { ...AGENT, startedAt: 0 };
+  const shown = () => line().textContent!.replace('expand_less', '').replace('expand_more', '');
+  beforeEach(() => { vi.useFakeTimers({ now: 3 * MIN + 12_000 }); backgroundAgentsStore.reset(); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it('is said while a turn runs, in the same words as after it, and its time goes on', () => {
+    const { unmount } = both(task({ kind: 'running' }, { background: [agent, CMD] }));
+    const during = shown();
+    expect(during).toBe('2 in background·Review the parser3 min 12 s·Build the app');
+    expect(line().dataset.state).toBe('background');
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(screen.getByTestId('background-time').textContent).toBe('3 min 15 s');
+    unmount();
+    vi.setSystemTime(3 * MIN + 12_000);
+    both(task({ kind: 'background', items: [agent, CMD] }));
+    expect(shown()).toBe(during);
+  });
+
+  it('next to a question or a finished-looking state: the state first, then how many', () => {
+    both(task({ kind: 'waits_for_you', what: { type: 'question', id: 'q', title: 'Which way?' } }, { background: [agent] }));
+    expect(shown()).toBe('?Waiting for you: Which way?·1 in background');
+  });
+
+  it('the list opens on a click, over the transcript, and Escape or a press outside closes it', () => {
+    both(task({ kind: 'running' }, { background: [agent, CMD, RUN] }));
+    const height = line().firstElementChild!.className;
+    expect(screen.queryByTestId('background-list')).toBeNull();
+    fireEvent.click(screen.getByTestId('background-count'));
+    expect(screen.getAllByTestId('background-row')).toHaveLength(3);
+    expect(screen.getByTestId('background-list').className).toContain('absolute');
+    expect(line().firstElementChild!.className).toBe(height);
+    const stopTurn = vi.fn();
+    window.addEventListener('keydown', stopTurn);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    window.removeEventListener('keydown', stopTurn);
+    expect(screen.queryByTestId('background-list')).toBeNull();
+    expect(stopTurn).not.toHaveBeenCalled();                 // it closed the list, not the reply
+    fireEvent.click(screen.getByTestId('background-toggle'));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId('background-list')).toBeNull();
+  });
+
+  it('one is stopped alone, by its task id, while the turn runs; a refused stop says so and can be tried again', async () => {
+    backgroundAgentsStore.apply('s1', [{ toolUseId: 'toolu_a', description: 'Review', status: 'running', lastTool: 'Read', taskId: 'task-a' }]);
+    const stop = vi.spyOn(chatService, 'stopTask').mockResolvedValueOnce({ status: 'refused' }).mockResolvedValue({ status: 'stopped' });
+    const onStop = vi.fn(async () => true);
+    both(task({ kind: 'running' }, { background: [agent, CMD, RUN] }), { onStop });
+    fireEvent.click(screen.getByTestId('background-count'));
+    const [first, second, third] = screen.getAllByTestId('background-row');
+    expect(first.textContent).toContain('Read');
+    await act(async () => { fireEvent.click(within(first).getByTestId('background-stop')); });
+    expect(within(first).getByTestId('background-stop').textContent).toBe('Not stopped, try again');
+    await act(async () => { fireEvent.click(within(first).getByTestId('background-stop')); });
+    expect(within(first).getByTestId('background-stop').textContent).toBe('Stopping…');
+    await act(async () => { fireEvent.click(within(second).getByTestId('background-stop')); });
+    expect(stop.mock.calls).toEqual([['s1', 'task-a'], ['s1', 'task-a'], ['s1', 't1']]);
+    expect(within(third).queryByTestId('background-stop')).toBeNull();      // a Hive run is stopped from its card
+    expect(onStop).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('background-agents-stop')).toBeNull();
+  });
+
+  it('with no turn, several agents can be stopped at once; one with no known id goes with them, and says when it did not take', async () => {
+    const onStop = vi.fn(async () => false);
+    const two = [agent, { ...AGENT, id: 'toolu_b', title: 'Second' }];
+    both(task({ kind: 'background', items: two }), { onStop });
+    fireEvent.click(screen.getByTestId('background-count'));
+    fireEvent.click(screen.getByTestId('background-agents-stop'));
+    await act(async () => { fireEvent.click(screen.getAllByTestId('background-stop')[0]); });
+    expect(screen.getAllByTestId('background-stop')[0].textContent).toBe('Not stopped, try again');
+    expect(onStop.mock.calls).toEqual([['A'], ['A']]);
+  });
+
+  it('Show goes to its row and closes the list', () => {
+    const got: unknown[] = [];
+    const on = (e: Event) => got.push((e as CustomEvent).detail);
+    window.addEventListener(FOCUS_AGENT_EVENT, on);
+    both(task({ kind: 'running' }, { background: [agent] }));
+    fireEvent.click(screen.getByTestId('background-count'));
+    fireEvent.click(screen.getByTestId('background-show'));
+    window.removeEventListener(FOCUS_AGENT_EVENT, on);
+    expect(got).toEqual([{ toolUseId: 'toolu_a', sessionId: 's1' }]);
+    expect(screen.queryByTestId('background-list')).toBeNull();
   });
 });

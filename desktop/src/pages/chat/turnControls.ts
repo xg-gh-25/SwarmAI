@@ -537,15 +537,19 @@ export function decidePermission(d: TurnControlDeps, requestId: string, decision
 }
 
 /** Stop a tab's background agents while no turn runs: the same POST /chat/stop.
- *  One at a time per tab (design 2026-10-24-bg-agent-stop-livereload D3). */
-export function stopBackground(d: TurnControlDeps, tabId: string): void {
+ *  True when it took. One at a time per tab (design 2026-10-24-bg-agent-stop-livereload D3). */
+export async function stopBackground(d: TurnControlDeps, tabId: string): Promise<boolean> {
   const tab = d.tabs().get(tabId);
   const sid = tab?.sessionId;
-  if (!tab || !sid || tab._stopInFlight) return;
+  if (!tab || !sid || tab._stopInFlight) return false;
   tab._stopInFlight = true;
-  d.chat.stopSession(sid).catch((err) => {
+  try {
+    await d.chat.stopSession(sid);
+    return true;
+  } catch (err) {
     console.warn('[stopBackground] Backend stop failed (best effort):', err);
-  }).finally(() => { tab._stopInFlight = false; });
+    return false;
+  } finally { tab._stopInFlight = false; }
 }
 
 // confirmed: never the block a later delta or confirmation of the stopped turn merges into

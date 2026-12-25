@@ -4,8 +4,8 @@
  *
  * What is tested (real AssistantMessageView + turnView + turnZones; only leaf
  * contexts and the chat service mocked):
- * - AC1 the first thoughts are the THINKING receipt: full text while streaming, kept
- *   first after the turn as `THOUGHTS · N`, folded FOLD_DELAY_MS later
+ * - AC1 the first thoughts are one line that says how long they took, live and after the
+ *   turn; their words only on a click
  * - AC2 THOUGHTS → restatement → WORKED → RESULT: a note between calls stays inside
  *   its group where it was written (it never splits one); a thought between calls is
  *   one `✻ Thought` row in the strip column
@@ -77,28 +77,34 @@ const firstLevel = (root: HTMLElement) => [...root.querySelectorAll(FIRST)]
   .map((el) => el.getAttribute('data-testid'));
 
 describe('AC1 — the first thoughts are the receipt', () => {
-  it('streaming: THINKING with the full text, nothing else yet', () => {
+  it('streaming: one line that says it thinks and for how long, never its words; a click opens them', () => {
+    vi.useFakeTimers();
     const { container } = render(view([th('reading the ask\nsecond line')], true));
     const z = screen.getByTestId('zone-thinking');
-    expect(z.textContent).toContain('Thinking');
-    expect(z.textContent).toContain('second line');
+    expect(z.textContent).toMatch(/Thinking$/);
+    act(() => { vi.advanceTimersByTime(12_000); });
+    expect(z.textContent).toMatch(/Thinking 12 s$/);
     expect(firstLevel(container)).toEqual(['zone-thinking']);
     expect(screen.queryByTestId('zone-phase')).toBeNull();
+    fireEvent.click(within(z).getByTestId('thinking-toggle'));
+    expect(z.textContent).toContain('second line');
   });
 
-  it('after the turn: THOUGHTS · N stays first, folded FOLD_DELAY_MS later; adjacent thinking blocks are one thought', () => {
-    vi.useFakeTimers();
-    const blocks = [th('first'), th('second'), tx('I read it as X.'), bash('a', 'ls'), tr('a'), tx('Done.')];
-    const r = render(view(blocks, true));
-    r.rerender(view(blocks, false));
-    act(() => { vi.advanceTimersByTime(FOLD_DELAY_MS + 50); });
+  it('after the turn: it stays first and says how long it took; adjacent thinking blocks are one thought, their times added up', () => {
+    const timed = (text: string, durationMs: number) => ({ ...th(text), durationMs }) as ContentBlock;
+    const r = render(view([timed('first', 50_000), timed('second', 25_000), tx('I read it as X.'), bash('a', 'ls'), tr('a'), tx('Done.')], false));
     const z = screen.getByTestId('zone-thinking');
-    expect(within(z).getByTestId('thinking-toggle').textContent).toMatch(/Thoughts.*1/);
+    expect(within(z).getByTestId('thinking-toggle').textContent).toContain('Thought for 1 min 15 s');
     expect(within(z).queryByText(/second/)).toBeNull();
     expect(firstLevel(r.container)[0]).toBe('zone-thinking');
     fireEvent.click(within(z).getByTestId('thinking-toggle'));
     const [only] = within(screen.getByTestId('zone-thinking')).getAllByTestId('thought');
     expect(only.textContent).toBe('first\n\nsecond');
+  });
+
+  it('a thought stored before its length was says no time', () => {
+    render(view([th('first'), tx('Done.')], false));
+    expect(screen.getByTestId('thinking-toggle').textContent).toMatch(/Thought$/);
   });
 });
 
@@ -125,31 +131,28 @@ describe('AC2 — notes stay in their group', () => {
     fireEvent.click(within(first).getByTestId('group-toggle'));
     const phase = screen.getAllByTestId('zone-phase')[0];
     fireEvent.click(within(within(phase).getByTestId('tool-strip')).getAllByRole('button')[0]);
+    fireEvent.click(within(phase).getByTestId('thought-toggle'));
     expect(within(phase).getByText(/so the store writes/)).toBeTruthy();
   });
 
-  it('a thought is one ✻ Thought row in the strips’ column; the one being written shows its first line, not all of it', () => {
+  it('a thought is one ✻ Thought row in the strips’ column that says how long it took, never its words', () => {
     vi.useFakeTimers();
     const head = [tx('go'), bash('a', 'cat a.ts'), tr('a'), th('first line\nsecond line')];
     const r = render(view(head, true));
-    // being written: process prose, one line (attention tiers §6; was: open in full)
     expect(screen.getByTestId('thought').getAttribute('data-folded')).toBe('true');
-    expect(screen.getByTestId('thought').textContent).not.toContain('second line');
+    expect(screen.getByTestId('thought').textContent).toBe('✻ Thinking');
+    act(() => { vi.advanceTimersByTime(7_000); });
     // the next call starts, then settles: the row does not change
     const blocks = [...head, bash('b', 'make'), tr('b')];
     r.rerender(view(blocks, true));
     act(() => { vi.advanceTimersByTime(FOLD_DELAY_MS + 50); });
     r.rerender(view(blocks, true));
     const thought = screen.getByTestId('thought');
-    expect(thought.textContent).toContain('✻ Thought');
-    expect(thought.textContent).toContain('first line');
-    expect(thought.textContent).not.toContain('second line');
+    expect(thought.textContent).toBe('✻ Thought for 7 s');
     // the same column as the strips around it: no gap breaks the strips apart
     expect(within(thought.parentElement!).getAllByTestId('tool-strip')).toHaveLength(2);
     fireEvent.click(within(thought).getByTestId('thought-toggle'));
-    expect(screen.getByTestId('thought-text').textContent).toContain('second line');
-    // open, the first line is shown once (in the text), not again in the row
-    expect(screen.getByTestId('thought').textContent!.split('first line')).toHaveLength(2);
+    expect(screen.getByTestId('thought-text').textContent).toBe('first line\nsecond line');
   });
 });
 

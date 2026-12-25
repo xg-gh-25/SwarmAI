@@ -4,7 +4,9 @@
  * Opens on `swarm:show-history` (via useExclusiveOverlay → single-overlay mux +
  * back-to-chat). Two panes inside the fullscreen Modal:
  *   • LEFT  — the searchable session list (HistoryView; content-FTS search box,
- *             empty query → time-grouped fallback).
+ *             empty query → time-grouped fallback). The person's own chats by
+ *             default; what SwarmAI started by itself (Bots, automatic runs) is
+ *             behind a switch above it.
  *   • RIGHT — a READ-ONLY preview of the selected session's messages.
  *
  * Clicking a list row PREVIEWS the session in-place — it does NOT occupy a chat
@@ -23,6 +25,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { overlayQuery } from './overlayQueries';
+import { Segmented } from '../overlay';
 import { HistoryView } from '../../pages/chat/components/RightSidebar/HistoryView';
 import { MessageBubble } from '../../pages/chat/components/MessageBubble';
 import type { ChatSession, Message } from '../../types';
@@ -62,7 +65,10 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
   // Self-fetch, same query keys ChatPage uses → shares the cache, stays reactive.
   const { data: sessions = [] } = useQuery({ ...overlayQuery.historySessions(agentId), enabled: !!agentId });
   const { data: agents = [] } = useQuery(overlayQuery.agents());
-  const groupedSessions = useMemo(() => groupSessionsByTime(sessions), [sessions]);
+  // Which list: the person's own chats, or the sessions SwarmAI started by itself.
+  const [scope, setScope] = useState<'mine' | 'unattended'>('mine');
+  const inScope = (s: ChatSession) => !!s.unattended === (scope === 'unattended');
+  const groupedSessions = useMemo(() => groupSessionsByTime(sessions.filter((s) => !!s.unattended === (scope === 'unattended'))), [sessions, scope]);
 
   const [searchText, setSearchText] = useState('');
   const [searchResults, setSearchResults] = useState<ChatSession[] | null>(null);
@@ -135,7 +141,7 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
   // pane so it doesn't show stale content with a dead Resume button.
   useEffect(() => {
     if (!previewSession) return;
-    const inGrouped = groupedSessions.some((g) => g.sessions.some((s) => s.id === previewSession.id));
+    const inGrouped = sessions.some((s) => s.id === previewSession.id);
     const inResults = searchResults?.some((s) => s.id === previewSession.id) ?? false;
     // When a search is active, existence is authoritative from results; else from the grouped list.
     const stillExists = searchResults != null ? inResults : inGrouped;
@@ -144,7 +150,11 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
       setPreviewMessages([]);
       previewSeq.current++;
     }
-  }, [groupedSessions, searchResults, previewSession]);
+  }, [sessions, searchResults, previewSession]);
+
+  // the switch counts what is listed: the matches of a search, else every session
+  const counted = searchResults ?? sessions;
+  const unattended = counted.filter((s) => s.unattended).length;
 
   const handleResume = () => {
     if (!previewSession) return;
@@ -156,6 +166,14 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
       <div className="flex-1 min-h-0 flex" data-testid="history-overlay">
         {/* LEFT — session list */}
         <div className="w-80 shrink-0 border-r border-[var(--color-border)] flex flex-col min-h-0">
+          {(scope === 'unattended' || unattended > 0 || sessions.some((s) => s.unattended)) && (
+            <div className="px-3 pt-3">
+              <Segmented value={scope} onChange={setScope} options={[
+                { key: 'mine', testid: 'history-mine', label: t('ui.HistoryView.mine', { count: counted.length - unattended }) },
+                { key: 'unattended', testid: 'history-unattended', label: t('ui.HistoryView.unattended', { count: unattended }) },
+              ]} />
+            </div>
+          )}
           <HistoryView
             groupedSessions={groupedSessions}
             agents={agents}
@@ -165,7 +183,7 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
             hideHeader
             searchText={searchText}
             onSearchTextChange={setSearchText}
-            searchResults={searchResults}
+            searchResults={searchResults && searchResults.filter(inScope)}
             isSearching={isSearching}
             onPreview={setPreviewSession}
             selectedSessionId={previewSession?.id}

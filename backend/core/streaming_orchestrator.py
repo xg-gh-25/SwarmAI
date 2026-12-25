@@ -86,6 +86,15 @@ def _is_blank_api_result(
     )
 
 
+def _thought_ms(since: Optional[float], message: Any) -> dict:
+    """``{"durationMs": n}``: how long the thought ending now took to write, from its
+    block's start on the stream (stored with it, so a reload shows the same time). Empty
+    for a sub-agent's thought or one whose start was not streamed."""
+    if since is None or getattr(message, "parent_tool_use_id", None):
+        return {}
+    return {"durationMs": max(0, int((awake_time() - since) * 1000))}
+
+
 def _is_injected_turn(unit: Any) -> bool:
     """True when the unit's current turn is CLI-initiated (the reader's
     ``injected`` stream, run by the session's sink), not a message we sent."""
@@ -1160,7 +1169,8 @@ class StreamingOrchestrator:
         """Keep the unit's stop_task allowlist (``_live_task_ids``) in step with the
         sub-agent's lifecycle: a running status adds its task id, a terminal one
         removes it. Only tasks tied to a step of this turn reach here (a task with no
-        parent emits no event), so a background task is never stoppable from the chat."""
+        parent emits no event); a background one is stopped by its own registry
+        (``SessionUnit.stop_task``)."""
         task_id, status = event.get("taskId"), event.get("status")
         if not task_id:
             return
@@ -1574,6 +1584,7 @@ class StreamingOrchestrator:
         # the clean+resume restart; if the turn ends first, the transcript is
         # flagged for cleaning before the next send() reuses it.
         _glitch_pending = False
+        _thinking_since: Optional[float] = None  # when the thought being written began
 
         # ── Output degeneration + no-progress watch (core.output_degeneration) ──
         # One detector per streamed content block, keyed by (parent_tool_use_id,
@@ -2117,6 +2128,7 @@ class StreamingOrchestrator:
                     if _dkey[0] is not None:
                         continue  # sub-agent block boundaries: nothing to show
                     if block.get("type") == "thinking":
+                        _thinking_since = awake_time()
                         yield {"type": "thinking_start", "index": event_data.get("index", 0),
                                "block": f"{_stream_run}.{_stream_msg}:{event_data.get('index', 0)}"}
                     elif block.get("type") == "text":
@@ -2172,6 +2184,10 @@ class StreamingOrchestrator:
                                     _subagent_last.pop(_blk.tool_use_id, None), _tr["is_error"])
                                 _launched = _background_agents.pop(_blk.tool_use_id, None) or str(
                                     _tr.get("content") or "").lstrip().startswith("Async agent launched")
+                                if _launched and _tr["is_error"]:
+                                    reg = getattr(self._parent, "background_agents", None)
+                                    if reg is not None:
+                                        reg.launch_failed(_blk.tool_use_id)
                                 if _launched and not _tr["is_error"]:
                                     # launched, still running: its outcome arrives later
                                     if _tool_parent.get(_blk.tool_use_id) is None:
@@ -2423,7 +2439,10 @@ class StreamingOrchestrator:
                                 # from these blocks -- resume uses the SDK's
                                 # own transcript. Stored, it was ~4x the size
                                 # of the thinking text and read by nobody.
+                                **_thought_ms(_thinking_since, message),
                             })
+                            if not getattr(message, "parent_tool_use_id", None):
+                                _thinking_since = None
                         else:
                             # The model DID respond (it produced a thinking block,
                             # just with redacted/empty content). Mark content as

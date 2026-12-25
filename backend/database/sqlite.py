@@ -10,7 +10,7 @@ import shutil
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional, TypeVar, Generic, ClassVar
+from typing import Any, Optional, Sequence, TypeVar, Generic, ClassVar
 from uuid import uuid4
 
 from config import get_app_data_dir
@@ -4738,6 +4738,28 @@ class SQLiteDatabase(BaseDatabase):
         "WHERE r.session_id = s.id AND r.kind = 'message' "
         f"AND {SQLiteMessagesTable._PENDING_EXCLUDE_SQL.replace('sent', 'm.sent')} "
         "ORDER BY r.rev DESC LIMIT 1), 0)")
+
+    async def session_first_messages(self, session_ids: "Sequence[str] | None" = None) -> list[tuple]:
+        """``(id, stored title, metadata.unattended, first words)`` of these sessions (None:
+        all). First words: the text of the first message sent in it that is not marked as
+        SwarmAI's own (``metadata.origin``: a wake, a restart, the Host), None without one."""
+        only, args = "", ()
+        if session_ids is not None:
+            if not session_ids:
+                return []
+            only, args = f" WHERE s.id IN ({','.join('?' * len(session_ids))})", tuple(session_ids)
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            rows = await (await conn.execute(
+                "SELECT s.id, s.title, CASE WHEN json_valid(s.metadata) THEN "
+                "json_extract(s.metadata, '$.unattended') END, "
+                "(SELECT substr(CASE WHEN json_valid(m.content) THEN (SELECT json_extract(j.value, '$.text') "
+                "FROM json_each(m.content) j WHERE j.type = 'object' AND json_extract(j.value, '$.type') = 'text' "
+                "LIMIT 1) ELSE m.content END, 1, 400) FROM messages m "
+                "WHERE m.session_id = s.id AND m.role = 'user' AND m.sent = 1 "
+                "AND (m.metadata IS NULL OR NOT json_valid(m.metadata) "
+                "OR json_extract(m.metadata, '$.origin') IS NULL) "
+                f"ORDER BY m.created_at, m.rowid LIMIT 1) FROM sessions s{only}", args)).fetchall()
+        return [tuple(r) for r in rows]
 
     async def last_message_rev(self, session_id: str) -> "int | None":
         """The highest rev of the session's sent messages (0: none written since v15);

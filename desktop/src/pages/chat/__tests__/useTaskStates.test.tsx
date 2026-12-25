@@ -84,6 +84,23 @@ describe('1. the facts of one tab', () => {
       { type: 'command', id: 't3', title: 'Build the app' }]);
   });
 
+  it('with a turn open: what it still waits on itself is not background; what returned or began earlier is', () => {
+    const task = (id: string, tool: string | null, kind = 'local_bash') => ({ id, tool_use_id: tool, title: id, kind, started_at: 7 });
+    const messages = reply({ type: 'tool_use', id: 'open', name: 'Bash', input: {} },
+      { type: 'tool_use', id: 'returned', name: 'Bash', input: {} }, { type: 'tool_result', toolUseId: 'returned' });
+    const items = (activity: string) => taskFactsOf(tabOf({ activity: activity as never }), src({ messages,
+      ...held(work({ activity, background_work: true, background_tasks: [task('own', 'open'), task('watch', 'returned'),
+        task('older', 'not-here'), task('helper', 'x', 'local_agent')] })),
+      agents: [{ toolUseId: 'bg', description: 'Review', status: 'running', startedAt: 3 }] })).work.items;
+    expect(items('streaming')).toEqual([{ type: 'agent', id: 'bg', title: 'Review', startedAt: 3 },
+      { type: 'command', id: 'watch', title: 'watch', startedAt: 7 }, { type: 'command', id: 'older', title: 'older', startedAt: 7 }]);
+    expect(items('idle')).toHaveLength(5);
+    // the window just loaded: the reply that runs is not on screen, so neither is its call
+    messages.pop();
+    expect(items('streaming')).toEqual([{ type: 'agent', id: 'bg', title: 'Review', startedAt: 3 }]);
+    expect(taskFactsOf(tabOf({ activity: 'streaming' as never }), src(held(work({ activity: 'streaming', background_work: true })))).work.items).toEqual([]);
+  });
+
   it('work with nothing to name (a turn about to start) still counts', () => {
     expect(taskFactsOf(tabOf(), src(held(work({ background_work: true })))).work.items).toEqual([{ type: 'command', id: '', title: '' }]);
   });

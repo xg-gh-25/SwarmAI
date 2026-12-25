@@ -432,7 +432,8 @@ async def run_judge(row: dict, resolved: list[dict], note: str) -> dict:
         run = await asyncio.wait_for(unattended.run_unattended(
             judge_message(row, resolved, note), preamble=PREAMBLE, tools=unattended.READ_TOOLS,
             read_scope=unattended.ReadScope(roots=(ws,), workspace=ws),
-            scope={"kind": "todo_close_judge", "todo": str(row.get("id"))}, sealed=True),
+            scope={"kind": "todo_close_judge", "todo": str(row.get("id"))}, sealed=True,
+            title=f"ToDo: {row.get('title') or row.get('id')}"),
             JUDGE_TIMEOUT_S)
     except asyncio.TimeoutError:
         record["missing"] = f"the judge did not answer within {int(JUDGE_TIMEOUT_S)} s"

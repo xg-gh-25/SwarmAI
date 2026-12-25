@@ -37,9 +37,19 @@ def test_launch_then_finish_reports_running_then_completed():
     r.launch("ag1", "Measure REFLECT")
     r.task_started("t1", "ag1")
     r.task_finished("t1", "completed", summary=" done ", usage={"duration_ms": 252000, "tool_uses": 47})
-    assert [e["status"] for e in seen] == ["running", "completed"]
+    # launched, then named by its task (it can be stopped from here), then done
+    assert [e["status"] for e in seen] == ["running", "running", "completed"]
     assert seen[-1]["durationMs"] == 252000 and seen[-1]["toolUses"] == 47 and seen[-1]["summary"] == "done"
     assert r.running() == []
+
+
+def test_a_launch_that_failed_does_not_run_forever():
+    r, seen = _reg()
+    r.launch("ag1", "Review")
+    r.launch_failed("ag1")
+    r.launch_failed("never-launched")
+    assert r.running() == [] and seen[-1]["status"] == "failed"
+    assert r.take_unannounced() == []       # the model was told by the call's own result
 
 
 def test_killed_is_stopped_and_non_terminal_is_ignored():
@@ -50,7 +60,7 @@ def test_killed_is_stopped_and_non_terminal_is_ignored():
     r.launch("ag1")
     r.task_started("t1", "ag1")
     r.task_finished("t1", "running")
-    assert [e["status"] for e in seen] == ["running"]
+    assert {e["status"] for e in seen} == {"running"}
     r.task_finished("t1", "killed")
     assert seen[-1]["status"] == "stopped"
 

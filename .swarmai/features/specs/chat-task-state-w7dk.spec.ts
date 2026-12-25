@@ -76,13 +76,20 @@ test('the line above the input and the tab say whether the work is finished', { 
   await input.fill('state goes on [fm:background]');
   await input.press('Enter');
   await expect(page.getByTestId('chat-panel')).toContainText('The log is being watched.', { timeout: 60_000 });
-  const goesOn = 'Turn ended, 1 still running: Watch the server log';
-  await expect(words(page)).toHaveText(goesOn, { timeout: 15_000 });
+  const goesOn = '1 in background: Watch the server log';
+  await expect(words(page)).toHaveText('1 in background', { timeout: 15_000 });
+  await expect(line(page)).toContainText('Watch the server log');
   await expect(mark('state goes on')).toHaveAttribute('aria-label', goesOn);
   await mine('state done').click();
   await expect(words(page)).toHaveText('Finished');
   await expect(mark('state goes on')).toHaveAttribute('aria-label', goesOn);   // seen from another tab
   await openRestored(page);
   await tabList(page).filter({ hasText: 'state goes on' }).last().click();
-  await expect(words(page)).toHaveText(goesOn, { timeout: 30_000 });
+  await expect(words(page)).toHaveText('1 in background', { timeout: 30_000 });
+
+  // it is stopped from the list above the line, and only then is the work finished
+  await page.getByTestId('background-toggle').click();
+  await page.getByRole('button', { name: 'Stop Watch the server log' }).click();
+  await expect(words(page)).toHaveText('Finished', { timeout: 60_000 });
+  await expect(page.getByTestId('background-list')).toHaveCount(0);
 });

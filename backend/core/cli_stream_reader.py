@@ -87,7 +87,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from core.awake_clock import awake_time  # liveness durations exclude sleep
 from collections import OrderedDict
 from typing import Any, Callable, Optional
@@ -136,6 +136,7 @@ class _BgTask:
     #: what the CLI says it does (``task_started``'s description): its title on screen
     description: str = ""
     stale: bool = False  # past its cap (logged once)
+    started_at: int = field(default_factory=lambda: int(time.time() * 1000))  # epoch ms
 
     @property
     def cap(self) -> float:
@@ -376,9 +377,10 @@ class CliStreamReader:
 
     def background_task_rows(self) -> list[dict]:
         """The tasks ``background_tasks`` counts, oldest first, as a tab names them:
-        ``{"id", "tool_use_id", "title", "kind"}``."""
+        ``{"id", "tool_use_id", "title", "kind", "started_at"}`` (epoch ms)."""
         live = self.background_tasks
-        return [{"id": tid, "tool_use_id": t.tool_use_id, "title": t.description[:200], "kind": t.task_type}
+        return [{"id": tid, "tool_use_id": t.tool_use_id, "title": t.description[:200], "kind": t.task_type,
+                 "started_at": t.started_at}
                 for tid, t in list(self._bg.items()) if tid in live]
 
     @property

@@ -3,8 +3,8 @@
  * spec v6 lays them out (Knowledge/Designs/2026-10-19-chat-turn-display-spec.md).
  *
  * Four kinds of group, and three textures inside them:
- * - `THINKING` / `THOUGHTS · N` (ThinkingGroup): the thoughts before anything was
- *   written or called, in full; open while the turn streams, folded after it, header kept.
+ * - `Thinking 12 s` / `Thought for 30 s` (ThinkingGroup): the thoughts before anything was
+ *   written or called; folded, live or not: the original opens on a click.
  * - `WORKING` / `WORKED · N steps · N commands · time` (PhaseGroup): one per phase;
  *   open while live, folded FOLD_DELAY_MS after; the header toggles it.
  * - a pipeline stage (StageGroup): `✓ BUILD · stats · time`, the running one
@@ -12,8 +12,8 @@
  *   verdict row (GateRow) with its earlier rounds' verdicts.
  * - `RESULT`: the label over the turn's answer text (a text zone with `result`); not
  *   foldable.
- * Inside a group, in stream order: thoughts (one row in the strip column, `✻ Thought`,
- * the first line, open for all of it), light strips (one call each; settled calls of one
+ * Inside a group, in stream order: thoughts (one row in the strip column,
+ * `✻ Thought for 12 s`, open for the original), light strips (one call each; settled calls of one
  * kind merge as `Explored` / `Ran` / `Edited`, carrying the finished thoughts between
  * them, one tool with no thought as `Read ×N`) and Agents panels (one per batch of sub-agents that ran at the
  * same time). The text the agent wrote between calls stands where it was written and
@@ -38,6 +38,8 @@ import { usePendingToolElapsed } from '../../../hooks/usePendingToolElapsed';
 import { chatService } from '../../../services/chat';
 import { ANCHOR_PROPS } from '../scrollFocus';
 import { tf } from '../tf';
+import { durationText } from '../durationText';
+import { useNow } from '../../../hooks/useNow';
 import { ASSISTANT_NAME } from '../assistantName';
 import type { ThoughtUnit, ToolStep } from '../turnView';
 import { STOP_TURN_EVENT, agentBatches, mergeColumn, mergeStrips, phaseSegments, stripLabel, stripView, zoneStats } from '../turnZones';
@@ -235,8 +237,9 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-function GroupHeader({ testid, open, onToggle, mark, label, meta, labelClass }: {
-  testid: string; open: boolean; onToggle: () => void; mark?: ReactNode; label: string; meta: string[]; labelClass?: string;
+/** ``plain``: a sentence, not a heading in capitals. */
+function GroupHeader({ testid, open, onToggle, mark, label, meta, labelClass, plain }: {
+  testid: string; open: boolean; onToggle: () => void; mark?: ReactNode; label: ReactNode; meta: string[]; labelClass?: string; plain?: boolean;
 }) {
   return (
     <button
@@ -247,7 +250,7 @@ function GroupHeader({ testid, open, onToggle, mark, label, meta, labelClass }: 
       className="-ml-1 flex items-center gap-1.5 min-w-0 max-w-full px-1 py-0.5 rounded-md text-left text-[12.5px] text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
     >
       {mark ?? <Chevron open={open} />}
-      <span className={`${TAG} ${labelClass ?? 'text-[var(--color-text-secondary)]'}`}>{label}</span>
+      <span className={plain ? 'tabular-nums' : `${TAG} ${labelClass ?? 'text-[var(--color-text-secondary)]'}`}>{label}</span>
       {meta.length > 0 && <span data-testid="group-meta" className="truncate min-w-0 tabular-nums text-[var(--color-text-dim)]">· {meta.join(' · ')}</span>}
     </button>
   );
@@ -271,19 +274,24 @@ const DETAIL_INSET = 'mt-0.5 mb-1 ml-2 pl-3 border-l border-[var(--color-border)
 
 const THOUGHT_TEXT = 'text-[12.5px] italic leading-relaxed text-[var(--color-text-muted)] whitespace-pre-wrap break-words';
 
-/** A thought inside a phase: one row in the strip column, `✻ Thought`, its first line
- *  and how long it ran; the row opens to all of it. Open, the row drops the preview:
- *  the full text below starts with that same line, shown once. The thought being
- *  written shows its first line too (the first line only grows, so the row never jumps):
- *  process prose does not take the reader's attention (attention tiers §6). The first
- *  THINKING passage of a turn is a ThinkingGroup, shown in full while written. */
-function PhaseThought({ unit, scope, open, onToggle }: { unit: ThoughtUnit; scope: string; open: boolean; onToggle: (o: boolean) => void }) {
+/** "Thinking 12 s" while it is written, "Thought for 30 s" after; no time where none is
+ *  known (a thought stored before its length was). The words of a thought are never shown
+ *  unasked: how long is the default, a click opens the original. */
+function ThoughtWords({ live, seconds, since }: { live: boolean; seconds?: number; since?: number }) {
   const { t } = useTranslation();
-  // The row's line: the first line of its newest paragraph (two thinking blocks in a row
-  // are one passage, joined by a blank line), so while written the step arriving now is
-  // on screen; the same rule once finished, so the row does not change when it ends.
-  const first = (unit.text.trim().split(/\n\s*\n/).pop() ?? '').trim().split('\n')[0];
-  const seconds = callSeconds(`${scope}:th-${unit.ordinal}`, unit.live);
+  const now = useNow(live);
+  const s = live ? (since === undefined ? 0 : Math.round((now - since) / 1000)) : seconds ?? 0;
+  const time = s >= 1 ? durationText(t, s) : '';
+  return <>{live
+    ? time ? tf(t, 'chat.turn.zone.thinkingFor', 'Thinking {{time}}', { time }) : tf(t, 'chat.turn.zone.thinking', 'Thinking')
+    : time ? tf(t, 'chat.turn.zone.thoughtFor', 'Thought for {{time}}', { time }) : tf(t, 'chat.turn.zone.thought', 'Thought')}</>;
+}
+
+/** A thought inside a phase: one row in the strip column, that it is one and how long it
+ *  took; the row opens to all of it. */
+function PhaseThought({ unit, scope, open, onToggle }: { unit: ThoughtUnit; scope: string; open: boolean; onToggle: (o: boolean) => void }) {
+  const id = `${scope}:th-${unit.ordinal}`;
+  const seen = callSeconds(id, unit.live);
   return (
     <div data-testid="thought" data-live={unit.live ? 'true' : 'false'} data-folded={open ? 'false' : 'true'} {...ANCHOR_PROPS}>
       <button
@@ -291,13 +299,9 @@ function PhaseThought({ unit, scope, open, onToggle }: { unit: ThoughtUnit; scop
         data-testid="thought-toggle"
         aria-expanded={open}
         onClick={() => onToggle(!open)}
-        className="w-full flex items-center gap-3 min-w-0 pl-2 pr-3 py-[3px] rounded-[6px] text-left hover:bg-[var(--color-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
+        className="w-full flex items-center min-w-0 pl-2 pr-3 py-[3px] rounded-[6px] text-left text-[12.5px] tabular-nums text-[var(--color-text-dim)] hover:bg-[var(--color-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
       >
-        <span className="w-[10ch] shrink-0 truncate font-mono text-[12px] text-[var(--color-text-dim)]">✻ {tf(t, 'chat.turn.zone.thought', 'Thought')}</span>
-        <span className="truncate min-w-0 text-[12.5px] italic text-[var(--color-text-muted)]">{open ? '' : first}</span>
-        <span className="ml-auto w-[7ch] shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--color-text-muted)]">
-          {seconds !== undefined && seconds >= MIN_SECONDS ? fmt(seconds) : ''}
-        </span>
+        <span className="truncate">✻ <ThoughtWords live={unit.live} seconds={unit.ms !== undefined ? unit.ms / 1000 : seen} since={calls.get(id)?.start} /></span>
       </button>
       {open && <div data-testid="thought-text" className={`${THOUGHT_TEXT} ${DETAIL_INSET}`}>{unit.text}</div>}
     </div>
@@ -307,13 +311,12 @@ function PhaseThought({ unit, scope, open, onToggle }: { unit: ThoughtUnit; scop
 export function ThinkingGroup({ zone, scope, open, onToggle }: {
   zone: Extract<Zone, { kind: 'thinking' }>; scope: string; open: boolean; onToggle: (o: boolean) => void;
 }) {
-  const { t } = useTranslation();
-  const seconds = useSpanSeconds(scope, zone.id, zone.live);
-  const label = zone.live ? tf(t, 'chat.turn.zone.thinking', 'Thinking') : tf(t, 'chat.turn.zone.thoughts', 'Thoughts');
-  const meta = zone.live ? [] : [String(zone.thoughts.length), ...(seconds !== undefined && seconds >= MIN_SECONDS ? [fmt(seconds)] : [])];
+  const seen = useSpanSeconds(scope, zone.id, zone.live);
+  const stored = zone.thoughts.reduce<number | undefined>((sum, th) => (th.ms === undefined ? sum : (sum ?? 0) + th.ms), undefined);
   return (
     <div data-testid="zone-thinking" {...ANCHOR_PROPS}>
-      <GroupHeader testid="thinking-toggle" open={open} onToggle={() => onToggle(!open)} label={label} meta={meta} />
+      <GroupHeader testid="thinking-toggle" open={open} onToggle={() => onToggle(!open)} meta={[]} plain
+        label={<ThoughtWords live={zone.live} seconds={stored !== undefined ? stored / 1000 : seen} since={spans.get(scope)?.get(zone.id)?.start} />} />
       {open && (
         <div className={`${INNER_GAP} ${GROUP_BODY} space-y-2`}>
           {zone.thoughts.map((th) => <div key={`th-${th.ordinal}`} data-testid="thought" className={THOUGHT_TEXT}>{th.text}</div>)}
@@ -996,7 +999,6 @@ export function TurnZoneList({ zones, ctx, hasOpenQuestionIn }: {
   zones: Zone[]; ctx: ZoneContext; hasOpenQuestionIn: (z: StageZone) => boolean;
 }) {
   const { t } = useTranslation();
-  const turnOpen = ctx.isStreaming || ctx.settling;
   return (
     <>
       {zones.map((z, i) => {
@@ -1007,7 +1009,7 @@ export function TurnZoneList({ zones, ctx, hasOpenQuestionIn }: {
         switch (z.kind) {
           case 'thinking': {
             const c = ctx.choice(z.id);
-            el = <ThinkingGroup zone={z} scope={ctx.scope} open={c ?? turnOpen} onToggle={(o) => ctx.choose(z.id, o)} />;
+            el = <ThinkingGroup zone={z} scope={ctx.scope} open={c ?? false} onToggle={(o) => ctx.choose(z.id, o)} />;
             break;
           }
           case 'phase': el = <PhaseGroup zone={z} ctx={ctx} />; break;

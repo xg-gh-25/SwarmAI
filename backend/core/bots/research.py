@@ -213,6 +213,13 @@ def _query(thread: BotThread) -> str:
     return " ".join(f"{thread.title} {latest}".split())[:QUERY_CHARS]
 
 
+def _session_title(bot_name: str, group: Group) -> str:
+    """What History calls the session: the Bot and what it looks into."""
+    first = group.threads[0].title or group.threads[0].id if group.threads else ""
+    more = f" +{len(group.threads) - 1}" if len(group.threads) > 1 else ""
+    return f"{bot_name}: {first}{more}"
+
+
 def recall(brains: tuple[str, ...], threads: list[BotThread]) -> tuple[list[dict], list[dict]]:
     """(units, cognition calls) for these threads: one ``find_store`` per Brain per
     thread. Each unit ``{brain, unit, path, line, text}``. Blocking."""
@@ -401,7 +408,7 @@ async def run_research(*, bot_id: str, bot_name: str, keeps: str, goal: str, sop
         run = await asyncio.wait_for(
             run_unattended(message, preamble=RESEARCH_PREAMBLE, tools=READ_TOOLS,
                            read_scope=ReadScope(roots=tuple(roots), workspace=str(workspace)),
-                           sealed=True),
+                           sealed=True, title=_session_title(bot_name, group)),
             timeout=RESEARCH_TIMEOUT_S)
     except asyncio.TimeoutError:
         raise ResearchFailed("the research did not finish in 30 minutes", context) from None

@@ -256,6 +256,9 @@ class ChatSessionResponse(BaseModel):
     created_at: str
     last_accessed_at: str
     work_dir: str | None = None
+    # SwarmAI started it by itself, with nobody watching (a Bot's review, an automatic
+    # run): History lists these apart from the person's own chats
+    unattended: bool = False
 
 
 class ChatMessageResponse(BaseModel):

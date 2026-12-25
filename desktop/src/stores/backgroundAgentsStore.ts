@@ -34,6 +34,8 @@ export interface BackgroundAgent {
   /** while it runs: its newest tool and when it last did anything (ms) */
   lastTool?: string;
   lastActivityAt?: number;
+  /** while it runs: the CLI task id that stops it alone (absent until the CLI named it) */
+  taskId?: string;
 }
 
 interface State { bySession: Map<string, BackgroundAgent[]>; loaded: boolean }
@@ -55,6 +57,7 @@ function toAgent(raw: unknown): BackgroundAgent | null {
     summary: typeof r.summary === 'string' ? r.summary : undefined,
     lastTool: typeof r.lastTool === 'string' ? r.lastTool : undefined,
     lastActivityAt: num(r.lastActivityAt),
+    taskId: typeof r.taskId === 'string' ? r.taskId : undefined,
   };
 }
 

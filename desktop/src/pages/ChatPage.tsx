@@ -2746,7 +2746,7 @@ export default function ChatPage() {
   // Stop a tab's background agents while no turn runs (TabView's background line):
   // the same POST /chat/stop. Its receipt is persisted and reaches every tab on
   // the transcript feed (hooks/transcriptFeed), this one too.
-  const handleStopBackgroundRef = useRef((_tabId: string) => {});
+  const handleStopBackgroundRef = useRef(async (_tabId: string) => false);
   handleStopBackgroundRef.current = (tabId: string) => stopBackground(turnDepsRef.current!, tabId);
   const stableStopBackground = useCallback((tabId: string) => handleStopBackgroundRef.current(tabId), []);
 

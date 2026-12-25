@@ -225,13 +225,13 @@
       "run": "a Hive run",
       "waitsNetwork": "Paused: continues by itself when the model can be reached",
       "waitsSignIn": "Paused: continues by itself once the model sign-in works",
-      "background_one": "Turn ended, {{count}} still running",
-      "background_other": "Turn ended, {{count}} still running",
+      "background_one": "{{count}} in background",
+      "background_other": "{{count}} in background",
       "stopped": "Stopped before finishing: {{why}}",
       "left_one": "{{count}} still open",
       "left_other": "{{count}} still open",
       "continue": "Continue",
-      "stopAgents": "Stop agents",
+      "stopAgents": "Stop all agents",
       "colon": ": ",
       "sep": ", ",
       "why": {
@@ -279,9 +279,6 @@
       },
       "summary": {},
       "backToLatest": "↓ Back to latest",
-      "backgroundAgentsRunning_one": "{{count}} background agent running",
-      "backgroundAgentsRunning_other": "{{count}} background agents running",
-      "stopBackgroundAgents": "Stop",
       "stopBackgroundAgentsTitle": "Stop the background agents (the conversation continues on your next message)",
       "bgFinished": "finished",
       "bgFailed": "failed",
@@ -351,7 +348,6 @@
         "thought": "Thought",
         "thoughtCount_one": "{{count}} thought",
         "thoughtCount_other": "{{count}} thoughts",
-        "thoughts": "Thoughts",
         "tools_one": "{{count}} tool",
         "tools_other": "{{count}} tools",
         "worked": "Worked",
@@ -377,7 +373,9 @@
         "stopMayHaveWritten": "may have written",
         "stopNotRunWhy": "not run (it was waiting for your approval)",
         "stopContinueHint": "Continue picks up from here: the agent is told what was stopped and checks what it already did before going on.",
-        "stopAgentButton": "Stop this agent"
+        "stopAgentButton": "Stop this agent",
+        "thinkingFor": "Thinking {{time}}",
+        "thoughtFor": "Thought for {{time}}"
       },
       "bgAgentLabel": "Agent",
       "viewOriginalAgent": "View original agent",
@@ -592,6 +590,22 @@
           "aria": "{{wp}} {{title}}, {{state}}"
         }
       }
+    },
+    "duration": {
+      "s": "{{s}} s",
+      "ms": "{{m}} min {{s}} s",
+      "hm": "{{h}} h {{m}} min"
+    },
+    "background": {
+      "title": "In the background",
+      "command": "command",
+      "run": "Hive run",
+      "show": "Show",
+      "open": "Open",
+      "stop": "Stop",
+      "stopNamed": "Stop {{name}}",
+      "stopping": "Stopping…",
+      "stopFailed": "Not stopped, try again"
     }
   },
   "tasks": {
@@ -3983,7 +3997,9 @@
       "noMatchingConversations": "No matching conversations",
       "resultCount_one": "{{count}} result",
       "resultCount_other": "{{count}} results",
-      "noMatchingSessions": "No matching sessions"
+      "noMatchingSessions": "No matching sessions",
+      "mine": "Chats {{count}}",
+      "unattended": "Bots and automatic {{count}}"
     },
     "OfficeRenderer": {
       "truncatedRows": "Showing the first {{shown}} of {{total}} rows. Open the file for the rest.",

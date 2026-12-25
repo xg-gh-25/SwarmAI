@@ -24,8 +24,11 @@
  *  none              no turn yet, or a fact is not known. `left` and `finished` need every source to
  *                    have answered about now; a source that fails or lags gives none.
  *
+ * What goes on in the background is a second fact, said in every state (``backgroundItems``):
+ * a state that wins over it (a turn runs, a question waits) must not hide it.
+ *
  * @exports TaskState, TaskFacts, LastTurn, StopWhy, TaskItem, SourceState, deriveTaskState,
- *   readLastTurn, notSent
+ *   backgroundItems, readLastTurn, notSent
  */
 import type { ContentBlock, Message, TextContent, TurnOutcomeContent } from '../../types';
 import { isUnsentUser } from '../../hooks/streaming-guards';
@@ -36,6 +39,8 @@ export interface TaskItem {
   type: 'agent' | 'command' | 'run';
   id: string;
   title: string;
+  /** when it began (epoch ms), where that is known */
+  startedAt?: number;
 }
 
 /** Why the last turn did not finish. */
@@ -103,6 +108,13 @@ export function deriveTaskState(f: TaskFacts): TaskState {
   }
   if (!sources.every((s) => s === 'known')) return { kind: 'none' };
   return f.lastTurn.left?.length ? { kind: 'left', items: f.lastTurn.left } : { kind: 'finished' };
+}
+
+/** What goes on in the background, whatever the state is: agents, commands and Hive runs.
+ *  A run the state itself waits on is not repeated. */
+export function backgroundItems(f: TaskFacts, s: TaskState): TaskItem[] {
+  const waited = s.kind === 'waits_for_you' && s.what.type === 'run' ? s.what.id : null;
+  return [...f.work.items, ...f.runs.live.filter((r) => r.id !== waited)];
 }
 
 const WHY = new Map<string, LastTurn['end']>([

@@ -988,7 +988,7 @@ async def run_session(item: Any, on_session=None) -> tuple[str, str]:
     message = str((item.dispatch or {}).get("message") or item.title)
     try:
         run = await run_unattended(message, preamble=PREAMBLE, scope=unattended_scope(item),
-                                   on_session=on_session)
+                                   on_session=on_session, title=str(item.title or ""))
     except LookupError:
         return FAILED, "The default agent could not be loaded."
     except UnattendedRefused:

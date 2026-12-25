@@ -268,17 +268,41 @@ features:
   - id: chat-task-state-w7dk
     title: The line above the input and the tab say whether the asked work is finished
     reach: Send a message and let it end; get an answer that lists what is not done; stop one; ask for something that keeps running in the background
-    expect: Above the input, "Finished", "2 still open" (the answer lists them under "Still open", after the files and commits, each with what it waits for), "Stopped before finishing" with one Continue, or "Turn ended, 1 still running" with what runs; the tab's mark says the same; the input never moves; all of it is the same after a reload
+    expect: Above the input, "Finished", "2 still open" (the answer lists them under "Still open", after the files and commits, each with what it waits for), "Stopped before finishing" with one Continue, or "1 in background" with what runs, which is stopped alone from the list the line opens; the tab's mark says the same; the input never moves; all of it is the same after a reload
     target: app
     owns:
       - desktop/src/pages/chat/components/LeftList.tsx
       - desktop/src/pages/chat/components/TaskStateLine.tsx
+      - desktop/src/pages/chat/components/BackgroundWork.tsx
       - desktop/src/pages/chat/components/TabStatusIndicator.tsx
       - desktop/src/pages/chat/taskState.ts
       - desktop/src/pages/chat/taskStateText.ts
       - desktop/src/pages/chat/useTaskStates.ts
       - desktop/src/stores/sessionWorkStore.ts
     spec: specs/chat-task-state-w7dk.spec.ts
+  - id: chat-background-agent-q6hn
+    title: A background agent stays in sight above the input and is stopped alone
+    reach: Ask for something that starts a background agent; let the reply go on and end; open the list above the input; stop the agent
+    expect: From the agent's start to its end the line above the input says "1 in background", its name and how long it has run, while the reply is written, after it, and after a reload; the list opens over the chat and moves nothing; Escape closes the list and not the reply; Stop ends that agent alone and the line says "Finished"; the chat goes on
+    target: app
+    owns:
+      - backend/core/background_agents.py
+      - desktop/src/pages/chat/components/BackgroundWork.tsx
+      - desktop/src/pages/chat/components/TaskStateLine.tsx
+      - desktop/src/pages/chat/useTaskStates.ts
+      - desktop/src/stores/backgroundAgentsStore.ts
+      - desktop/src/stores/sessionWorkStore.ts
+    spec: specs/chat-background-agent-q6hn.spec.ts
+  - id: chat-history-title-v5dk
+    title: A chat keeps the name of its first message in History
+    reach: Send two messages in one chat, open History, search for words of the second
+    expect: The chat is listed under the first message, never the second; the search finds it under the same name; sessions SwarmAI started by itself (Bots, automatic runs) are behind a switch of their own
+    target: app
+    owns:
+      - backend/core/session_manager.py
+      - desktop/src/components/layout/HistoryOverlay.tsx
+      - desktop/src/pages/chat/components/RightSidebar/HistoryView.tsx
+    spec: specs/chat-history-title-v5dk.spec.ts
   - id: chat-model-error-b3qz
     title: A request the model refuses shows one error and the chat goes on
     reach: Send a message the model refuses
@@ -304,7 +328,7 @@ features:
   - id: chat-thinking-t5wq
     title: A reply that thinks first shows its thought and the chat goes on
     reach: Send a message the model thinks about before it answers
-    expect: The thought is shown with the answer; the next message, which sends the thought back, gets its answer
+    expect: Above the answer one line says that it thought and for how long, never the words; a click opens the thought; the next message, which sends the thought back, gets its answer
     target: app
     owns:
       - backend/context/

@@ -9,7 +9,7 @@
  *   (all-busy → false → stays open).
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
 
 // jsdom lacks ResizeObserver; MessageBubble → UserMessageView uses it.
 class ResizeObserverStub {
@@ -86,6 +86,40 @@ describe('HistoryOverlay (方案 B — read-only browser)', () => {
     expect(await screen.findByText('Kubernetes chat')).toBeInTheDocument();
     // preview pane starts empty
     expect(screen.getByText(/select a conversation to preview/i)).toBeInTheDocument();
+  });
+
+  it('what SwarmAI started by itself is apart, behind a switch that counts; a search splits the same way', async () => {
+    const bot = { ...mkSession('b1', '[Bot review] of a change'), unattended: true };
+    listSessions.mockResolvedValue([...SESSIONS, bot]);
+    searchSessions.mockResolvedValue([SESSIONS[0], bot, { ...bot, id: 'b2', title: '[Bot review] again' }]);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <HistoryContent agentId="a1" onResume={vi.fn()} onDeleteSession={vi.fn()} close={vi.fn()} />
+      </QueryClientProvider>);
+    expect(await screen.findByText('Kubernetes chat')).toBeInTheDocument();
+    expect(screen.queryByText(/Bot review/)).toBeNull();
+    expect(screen.getByTestId('history-mine').textContent).toBe('Chats 2');
+    fireEvent.click(screen.getByTestId('history-unattended'));
+    expect(screen.getByText('[Bot review] of a change')).toBeInTheDocument();
+    expect(screen.queryByText('Kubernetes chat')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'parser' } });
+    expect(await screen.findByText('[Bot review] again')).toBeInTheDocument();
+    expect(screen.getByTestId('history-unattended').textContent).toBe('Bots and automatic 2');
+    expect(screen.queryByText('Kubernetes chat')).toBeNull();
+    fireEvent.click(screen.getByTestId('history-mine'));
+    expect(screen.getByText('Kubernetes chat')).toBeInTheDocument();
+  });
+
+  it('the switch stays while it is on, also once its last session is gone', async () => {
+    listSessions.mockResolvedValue([...SESSIONS, { ...mkSession('b1', '[Bot review] x'), unattended: true }]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><HistoryContent agentId="a1" onResume={vi.fn()} onDeleteSession={vi.fn()} close={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByTestId('history-unattended'));
+    listSessions.mockResolvedValue(SESSIONS);
+    await act(async () => { await qc.invalidateQueries(); });
+    await waitFor(() => expect(screen.queryByText('[Bot review] x')).toBeNull());
+    fireEvent.click(screen.getByTestId('history-mine'));
+    expect(screen.getByText('Kubernetes chat')).toBeInTheDocument();
   });
 
   it('clicking a row PREVIEWS in-place — does NOT resume or close', async () => {

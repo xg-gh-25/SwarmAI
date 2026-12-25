@@ -4783,10 +4783,14 @@ class SessionRouter:
         elif user_content and not _drained_pending:
             title = (user_message or "Chat")[:50]
             if input_origin == "system" and (row_metadata or {}).get("origin") == "restart":
-                title = "New Chat"      # store_session: no new title, the chat keeps its own
+                title = "New Chat"      # never the name of a chat that has none
+            if agent_config and agent_config.get("session_title"):      # core/unattended
+                title = agent_config["session_title"]
             row_written = False
             try:
-                await session_manager.store_session(session_id, agent_id, title)
+                await session_manager.store_session(
+                    session_id, agent_id, title,
+                    unattended=bool((agent_config or {}).get("unattended")))
                 if project_agent is not None:
                     # recorded before the slot wait: a send that is queued (and then
                     # delivered by the drain, which carries no pin) is still pinned

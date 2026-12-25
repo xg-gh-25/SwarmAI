@@ -41,19 +41,22 @@ async def search_sessions(
     underlying SessionRecall.search_session_list (which JOINs sessions).
     """
     from database import db
+    from core.session_manager import session_openings
     from core.session_recall import SessionRecall
 
     recall = SessionRecall(db_path=db.db_path)
     rows = recall.search_session_list(query, limit=limit, workspace_id=workspace_id)
+    openings = await session_openings([r["id"] for r in rows])
     # Map DB column `last_accessed` → response field `last_accessed_at`
     # (same mapping list_sessions does — do NOT `**row`).
     return [
         ChatSessionResponse(
             id=r["id"],
             agent_id=r["agent_id"] or "",
-            title=r["title"] or "",
+            title=openings[r["id"]].title if r["id"] in openings else r["title"] or "",
             created_at=r["created_at"] or "",
             last_accessed_at=r["last_accessed"] or "",
+            unattended=r["id"] in openings and openings[r["id"]].unattended,
         )
         for r in rows
     ]

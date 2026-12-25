@@ -4522,12 +4522,14 @@ class SessionUnit:
     # ── Interactive methods (task 3.3) ─────────────────────────────
 
     async def stop_task(self, task_id: str) -> dict:
-        """Stop ONE sub-agent of the running turn; the turn itself goes on.
+        """Stop ONE task: a sub-agent of the running turn, or a background agent or
+        command, which runs on whether or not a turn does. Everything else goes on.
 
-        Allowlisted: the SDK is called only while the turn is active (STREAMING /
-        WAITING_INPUT) and only for an id in ``_live_task_ids`` — a task this session
-        reported running in its current turn. Any other id (unknown, finished, from an
-        earlier turn) is refused without touching the SDK. Never sets the user-stop
+        Allowlisted: the SDK is called only for a task this session reported running
+        now: an id in ``_live_task_ids`` while the turn is active (STREAMING /
+        WAITING_INPUT), or one the CLI still runs (``background_agents`` /
+        ``background_task_ids``: the background ones, and a running call of the turn
+        itself) at any time. Any other id (unknown, finished) is refused without touching the SDK. Never sets the user-stop
         flag or the stop event: self-heal eligibility and the stream are unchanged.
         The SDK then reports the task's end (``TaskUpdatedMessage`` killed →
         ``subagent_progress`` stopped), which the chat shows on the agent's row.
@@ -4535,17 +4537,18 @@ class SessionUnit:
         Returns ``{"stopped": bool, "reason": str}``; the reason is generic (no SDK
         error text reaches the client).
         """
-        if self.state not in (SessionState.STREAMING, SessionState.WAITING_INPUT):
-            return {"stopped": False, "reason": "the turn is not running"}
         client = self._client
-        if client is None or task_id not in self._live_task_ids:
-            return {"stopped": False, "reason": "no such running agent in this turn"}
+        in_turn = (self.state in (SessionState.STREAMING, SessionState.WAITING_INPUT)
+                   and task_id in self._live_task_ids)
+        if client is None or not (in_turn or task_id in self.background_agents.running_task_ids()
+                                  or task_id in self.background_task_ids):
+            return {"stopped": False, "reason": "no such running agent or command"}
         try:
             await asyncio.wait_for(client.stop_task(task_id), timeout=STOP_TASK_TIMEOUT_S)
         except Exception as exc:  # noqa: BLE001 — timeout or SDK error: report, keep the turn
             logger.warning("stop_task failed session_id=%s task=%s: %s",
                            self.session_id, task_id, type(exc).__name__)
-            return {"stopped": False, "reason": "the agent could not be stopped"}
+            return {"stopped": False, "reason": "it could not be stopped"}
         logger.info("stop_task session_id=%s task=%s", self.session_id, task_id)
         return {"stopped": True, "reason": ""}
 

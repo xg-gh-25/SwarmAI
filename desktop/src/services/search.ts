@@ -15,6 +15,7 @@ export const searchService = {
   async searchSessions(query: string): Promise<ChatSession[]> {
     const params = new URLSearchParams();
     params.append('query', query);
+    params.append('limit', '100');   // History splits them: the person's own chats, and the rest
 
     const response = await api.get(`/search/sessions?${params.toString()}`);
     return (response.data as Record<string, unknown>[]).map(toSessionCamelCase);

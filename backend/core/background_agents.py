@@ -16,7 +16,8 @@ or ``lost`` (the CLI process went away first: its result will never come), or
   without a turn open. A task that finishes before its launch was recorded (the reader
   runs ahead of the orchestrator) is kept and applied at launch.
 - ``lose_all()``: the CLI process is gone; ``user_stop(on)`` frames a user Stop.
-- ``task_id_of(tool_use_id)``: the task (agent) id of any Agent call a frame named.
+- ``task_id_of(tool_use_id)``: the task (agent) id of any Agent call a frame named; a
+  running entry of ``snapshot()`` carries it as ``taskId`` (what stops that one agent).
 - Every change calls ``on_change(entry)``; ``take_unannounced()`` returns the agents
   that finished since the last CLI turn took them (recent ones only).
 
@@ -90,6 +91,9 @@ class BackgroundAgents:
             self._task_tool[task_id] = tool_use_id
             while len(self._task_tool) > 4 * MAX_AGENTS:
                 self._task_tool.pop(next(iter(self._task_tool)))
+            entry = self._agents.get(tool_use_id)
+            if entry is not None and entry["status"] == "running":
+                self._changed(entry)    # launched before its task was named: it can be stopped now
 
     def task_finished(self, task_id: str, status: Any, *, tool_use_id: Optional[str] = None,
                       summary: Any = None, usage: Any = None) -> None:
@@ -110,6 +114,14 @@ class BackgroundAgents:
             return
         if entry["status"] == "running":
             self._finish(entry, **info)
+
+    def launch_failed(self, tool_use_id: str) -> None:
+        """The call that launches it returned an error: it never ran, and no task frame
+        will ever end it. The model has the error already, so nothing is announced."""
+        entry = self._agents.get(tool_use_id)
+        if entry is not None and entry["status"] == "running":
+            self._finish(entry, "failed")
+            self._unannounced.remove(tool_use_id)
 
     def is_running(self, tool_use_id: Optional[str]) -> bool:
         """A registered background agent that still runs (a dict lookup)."""
@@ -155,7 +167,14 @@ class BackgroundAgents:
     # ── output ────────────────────────────────────────────────────────
 
     def snapshot(self) -> list[dict]:
-        return [dict(e) for e in self._agents.values()]
+        """Every agent, the running ones with their ``taskId`` once a frame named it."""
+        task_of = {tool: task for task, tool in self._task_tool.items()}
+        return [{**e, "taskId": task_of[t]} if e["status"] == "running" and t in task_of else dict(e)
+                for t, e in self._agents.items()]
+
+    def running_task_ids(self) -> frozenset:
+        """The task ids of the agents that run now (``SessionUnit.stop_task``)."""
+        return frozenset(task for task, tool in self._task_tool.items() if self.is_running(tool))
 
     def task_id_of(self, tool_use_id: str) -> Optional[str]:
         """The SDK task id (the agent id) a stream frame gave this Agent call, any

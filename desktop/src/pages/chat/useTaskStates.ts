@@ -35,7 +35,7 @@ import { minuteNow, runsMarkOf, type RunsMark } from '../../components/swarm-out
 import { displayTitle } from '../../components/swarm-out/title';
 import { isHiveTab } from './swarmOut';
 import {
-  deriveTaskState, readLastTurn, type LastTurn, type SourceState, type TaskFacts, type TaskItem, type TaskState,
+  backgroundItems, deriveTaskState, readLastTurn, type LastTurn, type SourceState, type TaskFacts, type TaskItem, type TaskState,
 } from './taskState';
 
 export interface TabTaskState {
@@ -43,6 +43,8 @@ export interface TabTaskState {
   sessionId?: string;
   title: string;
   state: TaskState;
+  /** what goes on in the background, in every state (./taskState ``backgroundItems``) */
+  background: TaskItem[];
   /** when the state began (ms); null while there is none */
   enteredAt: number | null;
   /** the session's Hive runs, for the tab's runs mark: counted from the same answer */
@@ -74,6 +76,24 @@ export interface TaskSources {
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+const at = (startedAt?: number) => (startedAt === undefined ? {} : { startedAt });
+
+/** A call of the turn in progress that has not returned. Read from the end: it is recent. */
+function isOpenCall(messages: readonly Message[], toolUseId: string | null): boolean {
+  if (!toolUseId) return false;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    for (const b of messages[i].content) {
+      if (b.type === 'tool_result' && b.toolUseId === toolUseId) return false;
+      if (b.type === 'tool_use' && b.id === toolUseId) {
+        return !messages.slice(i).some((m) => m.content.some((x) => x.type === 'tool_result' && x.toolUseId === toolUseId));
+      }
+    }
+  }
+  // not on screen: an earlier turn's, unless the running turn's own reply is not there yet
+  // (the window just loaded, and only the message it answers is)
+  return messages[messages.length - 1]?.role !== 'assistant';
+}
+
 /** The facts of one tab. Pure. */
 export function taskFactsOf(tab: TaskTab, src: TaskSources): TaskFacts {
   const sid = tab.sessionId;
@@ -102,14 +122,18 @@ export function taskFactsOf(tab: TaskTab, src: TaskSources): TaskFacts {
   }
 
   const agents: TaskItem[] = src.agents.filter((a) => a.status === 'running')
-    .map((a) => ({ type: 'agent', id: a.toolUseId, title: oneLine(a.description) }));
+    .map((a) => ({ type: 'agent', id: a.toolUseId, title: oneLine(a.description), ...at(a.startedAt) }));
   const known = new Set(src.agents.map((a) => a.toolUseId));   // an ended agent's task is not one still running
+  // The CLI counts a turn's own running calls among its tasks: with a turn open, only a call
+  // that already returned (it went on in the background) or an earlier turn's is background.
+  const inTurn = activity !== 'idle' || !!tab.localSending;
   const commands: TaskItem[] = !current || !held.work ? [] : held.tasks
     .filter((x) => !x.toolUseId || !known.has(x.toolUseId))
-    .map((x) => ({ type: 'command', id: x.id, title: x.title }));
+    .filter((x) => !inTurn || (x.kind !== 'local_agent' && !isOpenCall(src.messages, x.toolUseId)))
+    .map((x) => ({ type: 'command', id: x.id, title: x.title, ...at(x.startedAt) }));
   const items = [...agents, ...commands];
   // work with no task to name: a turn the AI process is about to start by itself
-  if (items.length === 0 && current && held.work) items.push({ type: 'command', id: '', title: '' });
+  if (items.length === 0 && current && held.work && !inTurn) items.push({ type: 'command', id: '', title: '' });
 
   const workSource = !sid ? 'known' : workSourceOf(tab, held, current, src);
 
@@ -247,7 +271,7 @@ export function useTaskStates(tabIds: string[], getTab: (tabId: string) => TaskT
         seen.since = Number.isNaN(ended) ? now : ended;
         seen.key = key;
       }
-      out[id] = { tabId: id, sessionId: sid, title: tab.title, state, enteredAt: state.kind === 'none' ? null : seen.since,
+      out[id] = { tabId: id, sessionId: sid, title: tab.title, state, background: backgroundItems(facts, state), enteredAt: state.kind === 'none' ? null : seen.since,
         runs: runsMarkOf(runs.data, sid, minuteNow()) };
     }
     // a turn's end renders even when no state changed: the effect below asks for what it needs

@@ -183,9 +183,9 @@ async def test_judge_is_sealed_and_reopen_clears_record(tdb, monkeypatch):
     seen: dict = {}
 
     async def fake_run(message, *, preamble, tools=None, read_scope=None, scope=None, sealed=False,
-                       on_session=None, agent_id="default"):
+                       on_session=None, agent_id="default", title=""):
         seen.update(message=message, preamble=preamble, tools=tools, read_scope=read_scope,
-                    scope=scope, sealed=sealed)
+                    scope=scope, sealed=sealed, title=title)
         unattended.seal("judge-session-j1")
         return unattended.UnattendedRun(
             text=f"It is there.\nVERDICT\n{json.dumps({'verdict': 'close', 'evidence': [f'file:{path}']})}",
@@ -194,6 +194,7 @@ async def test_judge_is_sealed_and_reopen_clears_record(tdb, monkeypatch):
     out = await cj.claim("j1", [f"file:{path}"], "working session note", claimant="agent:s1", wait=True)
     assert out["outcome"] == "closed"
     assert seen["sealed"] is True and tuple(seen["tools"]) == unattended.READ_TOOLS
+    assert seen["title"] == "ToDo: Publish the guide"             # what History calls it
     assert seen["scope"] == {"kind": "todo_close_judge", "todo": "j1"}
     assert "Publish the guide" in seen["message"] and "the guide exists" in seen["message"]
     assert f"file:{path}" in seen["message"] and "working session note" in seen["message"]

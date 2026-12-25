@@ -40,7 +40,7 @@ export function taskStateLead(t: TFunction, s: TaskState): string {
       ? tf(t, 'chat.taskState.waitsSignIn', 'Paused: continues by itself once the model sign-in works')
       : tf(t, 'chat.taskState.waitsNetwork', 'Paused: continues by itself when the model can be reached');
     case 'background':
-      return tf(t, 'chat.taskState.background', 'Turn ended, {{count}} still running', { count: s.items.length });
+      return tf(t, 'chat.taskState.background', '{{count}} in background', { count: s.items.length });
     case 'stopped_early': return tf(t, 'chat.taskState.stopped', 'Stopped before finishing: {{why}}', { why: why(t, s) });
     case 'left': return tf(t, 'chat.taskState.left', '{{count}} still open', { count: s.items.length });
     case 'finished': return tf(t, 'chat.taskState.finished', 'Finished');

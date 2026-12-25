@@ -1,9 +1,17 @@
-"""Session management for chat conversations."""
+"""Session management for chat conversations.
+
+A session is named once, by its first message, and keeps that name: a later message never
+renames it. ``session_openings`` is what History shows: the first words the person sent
+(read from the messages, so a session stored before this rule is named right too) and
+whether SwarmAI started the session by itself.
+
+@exports SessionInfo, SessionManager, session_manager, Opening, session_openings
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Sequence
 
 from database import db
 
@@ -46,6 +54,34 @@ class SessionInfo:
         )
 
 
+#: a title that says nothing: the next message names the session
+UNNAMED = frozenset({"", "New Chat", "Chat"})
+TITLE_MAX = 80
+#: how the first message of a session SwarmAI started by itself began before the session
+#: row recorded it (``store_session(unattended=True)``)
+_UNATTENDED_STARTS = ("[Bot research", "[Bot review]", "[Automatic run]",
+                      "You are the close judge of a ToDo.")
+
+
+@dataclass(frozen=True)
+class Opening:
+    title: str
+    unattended: bool
+
+
+async def session_openings(session_ids: Optional[Sequence[str]] = None) -> dict[str, Opening]:
+    """``{session id: Opening}`` of these sessions (None: all of them)."""
+    out = {}
+    for sid, stored, marked, first in await db.session_first_messages(session_ids):
+        words = " ".join((first or "").split())
+        # one recorded as SwarmAI's own was named by what started it; its first message is
+        # a fixed instruction, the same for all of them
+        title = stored if marked and stored not in UNNAMED else words[:TITLE_MAX]
+        out[sid] = Opening(title=title or stored or "New Chat",
+                           unattended=bool(marked) or words.startswith(_UNATTENDED_STARTS))
+    return out
+
+
 class SessionManager:
     """Manages conversation sessions with database persistence."""
 
@@ -60,8 +96,11 @@ class SessionManager:
         title: str = "New Chat",
         user_id: Optional[str] = None,
         work_dir: Optional[str] = None,
+        unattended: bool = False,
     ) -> SessionInfo:
-        """Store session information in database."""
+        """Store session information in database. An existing session keeps its title
+        (one that has none yet takes *title*). *unattended*: SwarmAI starts this session by
+        itself (core/unattended); recorded when it is created."""
         now = datetime.now().isoformat()
 
         # Check if session exists
@@ -69,7 +108,7 @@ class SessionManager:
         if existing:
             # Update last_accessed
             updates = {"last_accessed": now}
-            if title and title != "New Chat":
+            if (existing.get("title") or "") in UNNAMED and title not in UNNAMED:
                 updates["title"] = title
             # Update work_dir if provided (don't overwrite with None)
             if work_dir is not None:
@@ -87,6 +126,7 @@ class SessionManager:
                 "work_dir": work_dir,
                 "created_at": now,
                 "last_accessed": now,
+                **({"metadata": {"unattended": True}} if unattended else {}),
             }
             await db.sessions.put(session_data)
             session_info = SessionInfo.from_dict(session_data)

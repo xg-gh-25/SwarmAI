@@ -91,6 +91,8 @@ export interface ChatSession {
   createdAt: string;
   lastAccessedAt: string;
   workDir?: string;
+  /** SwarmAI started it by itself (a Bot's review, an automatic run), nobody watching */
+  unattended?: boolean;
 }
 
 export interface ChatMessage {
@@ -203,6 +205,8 @@ export interface AskUserQuestionContent {
 export interface ThinkingContent {
   type: 'thinking';
   thinking: string;
+  /** how long it took to write (backend core/streaming_orchestrator; absent on older ones) */
+  durationMs?: number;
   /** Marks this block as authoritative (from an assistant event), not provisional (from streaming delta). */
   _confirmed?: boolean;
   /** A provisional block's streamed block key (StreamEvent.block). */

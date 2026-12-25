@@ -185,6 +185,8 @@ export interface ThoughtUnit {
   index: number;
   ordinal: number;
   live: boolean;
+  /** how long it took to write, its blocks added up; absent where none says */
+  ms?: number;
 }
 
 /** The pipeline stage now running. */
@@ -708,9 +710,11 @@ export function deriveTurnView(
       const prev = units[units.length - 1];
       if (prev?.kind === 'thought') {
         prev.text = `${prev.text.trimEnd()}\n\n${text.trimStart()}`;
+        if (block.durationMs !== undefined) prev.ms = (prev.ms ?? 0) + block.durationMs;
         return;
       }
-      units.push({ kind: 'thought', text, index, ordinal: thoughts, live: false });
+      units.push({ kind: 'thought', text, index, ordinal: thoughts, live: false,
+        ...(block.durationMs !== undefined ? { ms: block.durationMs } : {}) });
       thoughts += 1;
       return;
     }

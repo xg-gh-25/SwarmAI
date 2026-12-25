@@ -165,6 +165,26 @@ async def test_stop_task_sdk_error_or_hang_is_a_generic_refusal():
     assert out["stopped"] is False
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [SessionState.IDLE, SessionState.STREAMING])
+async def test_a_background_agent_or_command_stops_with_or_without_a_turn(state):
+    unit = _unit(state)
+    unit._client = _client()
+    unit.background_agents.launch("tu-bg", "Review")
+    unit.background_agents.task_started("a1", "tu-bg")
+    unit.background_agents.task_started("fg", "tu-foreground")      # never launched in the background
+    unit._stream_reader = MagicMock(background_tasks=frozenset({"b1"}))
+    assert unit.background_agents.snapshot()[0]["taskId"] == "a1"
+    assert (await unit.stop_task("a1"))["stopped"] is True
+    assert (await unit.stop_task("b1"))["stopped"] is True
+    assert (await unit.stop_task("fg"))["stopped"] is False
+    unit.background_agents.task_finished("a1", "killed")
+    assert (await unit.stop_task("a1"))["stopped"] is False         # it ended
+    assert "taskId" not in unit.background_agents.snapshot()[0]
+    assert [c.args[0] for c in unit._client.stop_task.await_args_list] == ["a1", "b1"]
+    assert unit.state == state
+
+
 def test_registry_cleared_at_teardown_and_interrupt_and_send():
     unit = _unit()
     unit._live_task_ids = {"t1"}

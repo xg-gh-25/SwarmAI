@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -730,7 +731,9 @@ async def test_a_task_that_never_ends_stops_counting_past_its_cap(monkeypatch, c
     await _settle(c)
     clock.t += csr.BG_SILENT_TASK_CAP_S - 60
     assert r.background_tasks == {started["task_id"]}
-    assert r.background_task_rows() == [{      # as a tab names it: the CLI's own description
+    [row] = r.background_task_rows()
+    assert abs(row.pop("started_at") - time.time() * 1000) < 60_000
+    assert [row] == [{      # as a tab names it: the CLI's own description
         "id": started["task_id"], "tool_use_id": started["tool_use_id"],
         "title": started["description"], "kind": "local_bash"}]
     clock.t += 120

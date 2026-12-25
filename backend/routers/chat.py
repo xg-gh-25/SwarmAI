@@ -32,7 +32,7 @@ from core.agent_defaults import agent_exists
 from core.session_utils import _build_error_event
 from core.permission_manager import permission_manager as _pm
 from core.chat_thread_manager import chat_thread_manager
-from core.session_manager import session_manager
+from core.session_manager import session_manager, session_openings
 from core import surface_injection
 from core import session_events
 from core.task_repos import MAX_REPOS as _MAX_TASK_REPOS
@@ -966,14 +966,17 @@ async def list_sessions(
         limit = min(limit, 100)
 
     sessions = await session_manager.list_sessions(agent_id=agent_id, limit=limit)
+    # a page of them, or all: few ids are looked up by id, the whole list in one read
+    openings = await session_openings([s.session_id for s in sessions] if limit else None)
     return [
         ChatSessionResponse(
             id=s.session_id,
             agent_id=s.agent_id,
-            title=s.title,
+            title=openings[s.session_id].title if s.session_id in openings else s.title,
             created_at=s.created_at,
             last_accessed_at=s.last_accessed,
             work_dir=s.work_dir,
+            unattended=s.session_id in openings and openings[s.session_id].unattended,
         )
         for s in sessions
     ]
@@ -1227,13 +1230,15 @@ async def get_session(session_id: str):
             detail=f"Session with ID '{session_id}' does not exist",
             suggested_action="Please check the session ID and try again"
         )
+    opening = (await session_openings([session_id])).get(session_id)
     return ChatSessionResponse(
         id=session.session_id,
         agent_id=session.agent_id,
-        title=session.title,
+        title=opening.title if opening else session.title,
         created_at=session.created_at,
         last_accessed_at=session.last_accessed,
         work_dir=session.work_dir,
+        unattended=bool(opening and opening.unattended),
     )
 
 
@@ -1534,11 +1539,12 @@ async def stop_task(
     session_id: str,
     task_id: str = Path(..., pattern=r"^[A-Za-z0-9_-]{1,128}$"),
 ):
-    """Stop ONE sub-agent of the session's running turn; the turn goes on.
+    """Stop ONE sub-agent of the session's running turn, or one background agent or
+    command of the session (with or without a turn running); everything else goes on.
 
-    The id must be a task this session reported running in its current turn
-    (SessionUnit.stop_task allowlist); anything else is refused without reaching
-    the SDK. The Agents panel's per-agent ✕ calls this; "Stop all" is /stop/{id}.
+    The id must be a task this session reported running (SessionUnit.stop_task
+    allowlist); anything else is refused without reaching the SDK. The Agents panel's
+    per-agent ✕ and the background list above the input call this; "Stop all" is /stop/{id}.
     """
     logger.info("Received stop-task request session=%s task=%s", session_id, task_id)
     return await _get_router().stop_task(session_id, task_id)

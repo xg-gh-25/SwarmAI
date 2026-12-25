@@ -1,3 +1,5 @@
 steps:
   - thinking: 'First read what is asked, then answer in one line.'
     text: 'Here is the answer after thinking.'
+    chunk: 4          # slow enough that the thought takes seconds, which the chat says
+    delay_ms: 200

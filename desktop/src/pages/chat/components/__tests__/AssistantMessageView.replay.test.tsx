@@ -45,18 +45,25 @@ const marks = (el: Element) => new Set(el.textContent?.match(MARK) ?? []);
 const TRACKED = ['zone-thinking', 'zone-phase', 'zone-stage', 'zone-gate', 'pipeline-start', 'thought', 'tool-strip', 'turn-note', 'turn-restatement']
   .map((id) => `[data-testid="${id}"]`).join(',');
 
+/** A thought says only how long it took: open every one on screen, as a reader who wants
+ *  its words does (a choice kept for the rest of the turn). */
+const openThoughts = (el: Element) => el.querySelectorAll('[data-testid="thinking-toggle"][aria-expanded="false"],[data-testid="thought-toggle"][aria-expanded="false"]')
+  .forEach((b) => act(() => { (b as HTMLElement).click(); }));
+
 interface Replay { violations: string[]; lineOrders: string[][]; final: Set<string>; container: HTMLElement; rerender: (ui: React.ReactElement) => void }
 
 /** Stream `blocks` one per frame, clock frozen; collect every vanish / remount. */
-function replay(blocks: ContentBlock[]): Replay {
+function replay(blocks: ContentBlock[], readThoughts = true): Replay {
   vi.useFakeTimers();
   const violations: string[] = [];
   const lineOrders: string[][] = [];
   const { container, rerender } = render(view(blocks.slice(0, 1), true));
+  if (readThoughts) openThoughts(container);
   let seen = marks(container);
   let tracked = [...container.querySelectorAll(TRACKED)].map((el) => ({ el, m: marks(el) }));
   for (let n = 2; n <= blocks.length; n += 1) {
     rerender(view(blocks.slice(0, n), true));
+    if (readThoughts) openThoughts(container);
     const now = marks(container);
     for (const m of seen) if (!now.has(m)) violations.push(`frame ${n}: ${m} vanished`);
     for (const { el, m } of tracked) {
@@ -115,7 +122,7 @@ describe('turn replay — a plain turn', () => {
   it('streaming: nothing vanishes and nothing remounts', () => {
     const r = replay(plain());
     expect(r.violations.join(' ; ')).toBe('');
-    // tokT0 (the thought before the restatement) is the THINKING receipt: shown in full
+    // tokT0 (the thought before the restatement) keeps its place first; its words once opened
     for (const m of ['tokT0', 'tokRESTATE', 'tokT1', 'tokR1', 'tokS1', 'tokM1', 'tokN1', 'tokT2', 'tokANS']) expect(r.final.has(m)).toBe(true);
   });
 
@@ -161,7 +168,7 @@ describe('turn replay — the stored copy, a tab switch, a reconnect', () => {
 
     it(`${name}: a tab switch (a fresh mount of the stored copy) shows the same first level as the settled turn`, () => {
       const blocks = turn();
-      const r = replay(blocks);
+      const r = replay(blocks, false);      // what a reader opened is theirs, not the turn's
       r.rerender(view(stored(blocks), false));
       act(() => { vi.advanceTimersByTime(FOLD_DELAY_MS + 50); });
       const settled = firstLevel(r.container);

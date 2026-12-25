@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { ContentBlock, Message } from '../../../types';
-import { deriveTaskState, readLastTurn, type LastTurn, type TaskFacts, type TaskItem } from '../taskState';
+import { backgroundItems, deriveTaskState, readLastTurn, type LastTurn, type TaskFacts, type TaskItem } from '../taskState';
 
 const LEFT = ['Push the branch: waits for you', 'The nightly run: waits for CI'];
 const DONE: LastTurn = { end: 'completed', at: '2026-12-01T10:00:00Z', card: false };
@@ -19,6 +19,15 @@ const facts = (over: Partial<TaskFacts> = {}): TaskFacts => ({
   work: { source: 'known', items: [] }, runs: { source: 'known', live: [], waiting: null }, modelWait: null, ...over,
 });
 const QUESTION = { type: 'question' as const, id: 'q1', title: 'Which way?' };
+
+it('what goes on in the background is said in every state; a run the state waits on is not repeated', () => {
+  const of = (over: Partial<TaskFacts>) => { const f = facts(over); return backgroundItems(f, deriveTaskState(f)); };
+  const live = { work: { source: 'known' as const, items: [AGENT] }, runs: { source: 'known' as const, live: [RUN], waiting: null } };
+  expect(of({ ...live, running: true })).toEqual([AGENT, RUN]);
+  expect(of({ ...live, prompt: QUESTION })).toEqual([AGENT, RUN]);
+  expect(of({ ...live, runs: { ...live.runs, waiting: RUN } })).toEqual([AGENT]);
+  expect(of({})).toEqual([]);
+});
 
 describe('deriveTaskState: one state per set of facts, first match wins', () => {
   const everything: Partial<TaskFacts> = {

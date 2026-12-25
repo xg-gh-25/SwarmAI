@@ -248,6 +248,18 @@ async def test_a_background_agent_result_is_kept_as_background_not_completed():
     assert {e["status"] for e in reg.values()} == {"running"}
 
 
+@pytest.mark.asyncio
+async def test_a_background_launch_that_errors_is_not_left_running():
+    """A refused launch gets no task frame, ever: only its error result ends it."""
+    await _run([
+        SystemMessage(subtype="init", data={"session_id": "s"}),
+        AssistantMessage(content=[ToolUseBlock(id=AGENT_ID, name="Agent",
+                                               input={"description": "x", "run_in_background": True})], model="m"),
+        UserMessage(content=[ToolResultBlock(tool_use_id=AGENT_ID, content="unknown agent type", is_error=True)]),
+    ])
+    assert [e["status"] for e in _LAST_UNIT[0].background_agents.snapshot()] == ["failed"]
+
+
 def test_subagent_final_resolves_a_still_running_status_from_the_result():
     fin = StreamingOrchestrator._subagent_final
     assert fin({"status": "running", "toolUses": 2}, False) == {"toolUses": 2, "status": "completed"}
@@ -309,3 +321,14 @@ async def test_streamed_blocks_carry_a_key_that_names_message_and_index():
     ])
     second = [e.get("block") for e in again if e["type"] == "text_start"]
     assert len(second) == 1 and second[0].endswith(".1:0") and second[0] != f"{run}.1:0"
+
+
+def test_a_thought_carries_how_long_it_took_and_a_sub_agents_never_does():
+    from types import SimpleNamespace
+
+    from core.awake_clock import awake_time
+    from core.streaming_orchestrator import _thought_ms
+    main, sub = SimpleNamespace(parent_tool_use_id=None), SimpleNamespace(parent_tool_use_id="tu")
+    assert 2000 <= _thought_ms(awake_time() - 2, main)["durationMs"] < 5000
+    assert _thought_ms(awake_time() - 2, sub) == {}
+    assert _thought_ms(None, main) == {}        # its start was not streamed

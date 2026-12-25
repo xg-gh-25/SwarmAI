@@ -314,9 +314,10 @@ async def run_unattended(message: str, *, preamble: str,
                          read_scope: Optional[ReadScope] = None,
                          scope: Optional[dict] = None, sealed: bool = False,
                          on_session: Optional[Callable[[Optional[str]], None]] = None,
-                         agent_id: str = "default") -> UnattendedRun:
+                         agent_id: str = "default", title: str = "") -> UnattendedRun:
     """Run one unattended session on *preamble* + *message* to its end (module
-    docstring). Raises ``UnattendedRefused`` outside the backend process, and
+    docstring). *title*: what History calls it (what it is about; the preamble is the
+    same for every one). Raises ``UnattendedRefused`` outside the backend process, and
     ``LookupError`` when the agent's config cannot be loaded."""
     from core import session_registry
     from core.agent_defaults import build_agent_config
@@ -333,6 +334,7 @@ async def run_unattended(message: str, *, preamble: str,
         _READS[token] = []
     config = unattended_config(base, scope=scope, tools=tools, read_scope=read_scope,
                                sealed=sealed, run_token=token)
+    config["session_title"] = " ".join(title.split())[:80]
     out = UnattendedRun()
     texts: list[str] = []
     deltas: list[str] = []
