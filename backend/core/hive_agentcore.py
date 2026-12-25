@@ -18,8 +18,10 @@ What the mode changes, and where:
   entries, on one export thread of their own (never the caller's, never a shared pool), to
   ``bridge/<sid>/records/<file>`` and their manifest lines to
   ``bridge/<sid>/records/manifest/<seq:06d>.json`` (``record_key``, ``manifest_key``),
-  both with ``IfNoneMatch="*"``. One session's record is exported: the first one that
-  appends (a microVM runs one dispatched session). Where the export stopped is a cursor
+  both with ``IfNoneMatch="*"``. One session's record is exported: the dispatched one,
+  named when the work order is bound to it (``pin``), before any tool of the task runs, so
+  a session the task itself creates here (a test that reaches the live data directory) is
+  never taken for it; with nothing pinned, the first one that appends. Where the export stopped is a cursor
   kept on disk (``_export_path``), so a write that failed, or one lost to a backend
   restart, is simply the next one ``sync_pass`` tries; until then it counts as busy.
 - ``bridge/<sid>/heartbeat.json`` (``{"at", "every"[, "last_event_at"]}``), rewritten by
@@ -294,7 +296,7 @@ def _record_sessions(workspace: Path) -> list[str]:
 def _cursor(workspace: Path, session_id: Optional[str] = None,
             save: bool = False) -> tuple[Optional[str], int, list[dict]]:
     """(the exported session, how far it is exported, its manifest entries). The session is
-    the one the cursor names, else the one ``session_id`` names (the first that seals),
+    the one the cursor names (``pin``), else the one ``session_id`` names (the first that seals),
     else the only session with a record (a cursor lost in a crash). A cursor that does not
     read, or names a seq beyond the manifest, starts again from 0: a write already done is
     refused by ``IfNoneMatch`` and counts as done, so nothing is skipped or doubled."""
@@ -319,6 +321,18 @@ def _cursor(workspace: Path, session_id: Optional[str] = None,
     if type(done) is not int or not 0 <= done <= last:
         done = 0
     return pinned, done, entries
+
+
+def pin(session_id: str) -> None:
+    """*session_id* is the dispatched session (routers/chat, once the work order is bound
+    to it): the one whose record is exported, whatever other session seals first. A cursor
+    already there is kept: what it exported is write-once. No-op outside the mode."""
+    from core import hive_records
+    if identity() is None or not hive_records.SESSION_RE.fullmatch(session_id):
+        return
+    with _export_lock:
+        if not _load_cursor().get("session"):
+            _save_cursor({"session": session_id, "exported": 0})
 
 
 def _entry_file(workspace: Path, session_id: str, seq: int):

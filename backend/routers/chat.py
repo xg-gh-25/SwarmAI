@@ -611,12 +611,18 @@ async def chat_stream(request: Request):
                 if captured_session_id is None:
                     captured_session_id = msg.get("sessionId") or msg.get("session_id")
                     if captured_session_id is not None and work_id:
-                        from core import hive_workspace
+                        from core import hive_agentcore, hive_workspace
                         from core.project_registry import get_swarmws
                         if not await asyncio.to_thread(hive_workspace.bind, get_swarmws(), work_id,
                                                        captured_session_id):
                             logger.error("hive work: %s could not be bound to session %s",
                                          work_id, captured_session_id)
+                        else:
+                            try:
+                                await asyncio.to_thread(hive_agentcore.pin, captured_session_id)
+                            except OSError as exc:
+                                logger.error("hive work: the export of %s is not pinned (%s)",
+                                             captured_session_id, exc)
                     if captured_session_id is not None and task_repos:
                         await _record_task_repos(captured_session_id, task_repos)
                     # A NEW session's id first arrives here — register now so the

@@ -304,6 +304,32 @@ def test_appended_entry_is_exported_once_in_order(ac):
     assert hive_records.KINDS == ("bundle", "turn", "lessons", "closed", "file")
 
 
+def test_a_session_the_task_creates_never_replaces_the_dispatched_one(ac):
+    """A test the task ran wrote a session into the live data directory, and it sealed and
+    closed first: its empty record went to the Host as the round's result, and the round
+    counted as ended while the dispatched session was still working."""
+    from core import hive_records
+    stray = "p-83bd5757-821e-461e-bf91-049238c8f00f"
+    ac.mod.pin(HIVE_SID)
+    hive_records.append(ac.ws, stray, "turn", data=b'{"rows": []}')
+    hive_records.append(ac.ws, stray, "closed")
+    assert ac.mod.flush()
+    assert ac.s3.objects == {} and not ac.mod._record_closed(ac.ws)
+    ac.mod.pin(stray)                                   # a later order never moves it either
+    e = hive_records.append(ac.ws, HIVE_SID, "turn", data=b'{"rows": ["a"]}')
+    assert ac.mod.flush()
+    assert ac.s3.objects[f"bridge/{AC_SID}/records/{e['file']}"] == b'{"rows": ["a"]}'
+    assert sum("/manifest/" in k for k in ac.s3.objects) == 1
+
+
+def test_pin_keeps_an_export_already_begun_and_a_name_that_is_none(ac, monkeypatch):
+    ac.mod.pin("../x")
+    assert ac.mod._load_cursor() == {}
+    ac.mod._save_cursor({"session": HIVE_SID, "exported": 2})
+    ac.mod.pin("sess_other_session_9")
+    assert ac.mod._load_cursor() == {"session": HIVE_SID, "exported": 2}
+
+
 def test_no_export_outside_the_mode(tmp_path, monkeypatch):
     from core import hive_agentcore, hive_records
     monkeypatch.setenv("SWARMAI_MODE", "hive")

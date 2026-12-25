@@ -262,14 +262,16 @@ def test_a_failed_setup_again_keeps_the_earlier_environment(world, order, tmp_pa
 @pytest.mark.asyncio
 async def test_a_chat_request_for_a_work_order_starts_its_task_session(async_client, world, monkeypatch):  # noqa: F811
     from routers import chat as chat_router
-    from core import project_registry
+    from core import hive_agentcore, project_registry
     monkeypatch.setattr(project_registry, "get_swarmws", lambda: world["ws"])
-    ran = []
+    ran, pinned, seen_by_the_turn = [], [], []
+    monkeypatch.setattr(hive_agentcore, "pin", pinned.append)
 
     class _Router:
         async def run_conversation(self, **kw):
             ran.append(kw)
             yield {"type": "session_start", "sessionId": SID}
+            seen_by_the_turn.append(list(pinned))
             yield {"type": "result", "sessionId": SID}
     monkeypatch.setattr(chat_router, "_get_router", lambda: _Router())
     hw.prepare(world["ws"], W1, [_repo(_ship(world))], {"setup": [], "validations": []})
@@ -278,6 +280,9 @@ async def test_a_chat_request_for_a_work_order_starts_its_task_session(async_cli
     r = await async_client.post("/api/chat/stream", json={"agent_id": "default", "message": "hi"})
     assert r.status_code == 200
     assert [kw.get("work_id") for kw in ran] == [W1, None]
+    # an Elastic microVM exports this session's record (core/hive_agentcore), named before
+    # the turn goes on to its first tool; a chat with no work order names nothing
+    assert seen_by_the_turn == [[SID], [SID]]
 
 
 def test_setup_never_sets_the_sessions_own_variables(world, order, tmp_path):
