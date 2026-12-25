@@ -265,6 +265,32 @@ describe('AC2b — a note carries the work after it; earlier ones fold', () => {
     act(() => { backgroundAgentsStore.apply('s1', []); });
   });
 
+  it('the turn ended, the agent started under a text of its own with newer work after it: still shown; folded by hand, the header says it runs', () => {
+    vi.useFakeTimers();
+    const running = { toolUseId: 'g1', description: 'blind review A', status: 'running' as const };
+    act(() => { backgroundAgentsStore.apply('s1', [running]); });
+    const launched = { type: 'tool_result', toolUseId: 'g1', content: 'Async agent launched', isError: false, truncated: false,
+      subagent: { status: 'background' } } as ContentBlock;
+    const turn = [tx('go'), bash('a', 'cat lead.ts'), tr('a'), tx('A blind review:'), agent('g1', 'blind review A'), launched,
+      tx('Meanwhile, the tests:'), bash('n', 'make check'), tr('n'), tx('The tests pass. The review still runs.')];
+    const shown = () => screen.queryAllByText(/blind review A/).length > 0;
+    const settle = () => { act(() => { vi.advanceTimersByTime(5 * FOLD_DELAY_MS); }); r.rerender(view(turn, false)); };
+    const r = render(view(turn, true));
+    r.rerender(view(turn, false));
+    settle();
+    expect(shown()).toBe(true);
+    const worked = () => screen.getAllByTestId('group-toggle')[0];
+    expect(worked().textContent).not.toContain('in background');   // said by the row in view
+    act(() => { worked().click(); });
+    settle();
+    expect(shown()).toBe(false);
+    expect(worked().textContent).toContain('↗ 1 in background');
+    act(() => { backgroundAgentsStore.apply('s1', [{ ...running, status: 'completed' }]); });
+    settle();
+    expect(worked().textContent).not.toContain('in background');
+    act(() => { backgroundAgentsStore.apply('s1', []); });
+  });
+
   it('while the user reads (scrolled up), nothing new folds', () => {
     vi.useFakeTimers();
     const reading = (n: number) => <ReadingContext.Provider value>{view(blocks.slice(0, n), true)}</ReadingContext.Provider>;

@@ -211,6 +211,16 @@ function useHoldsRunningAgent(ids: string[], sessionId?: string): boolean {
   return useLinger(useHasRunningAgent(sessionId, ids));
 }
 
+/** What a folded group's header says of the background Agents still running in it (the
+ *  person folded it): their work is never out of sight. Nothing when none runs. */
+function useFoldedAgents(ids: string[], open: boolean, sessionId?: string): string[] {
+  const { t } = useTranslation();
+  const { agents } = useBackgroundAgents(sessionId);
+  if (open) return [];
+  const count = agents.filter((a) => a.status === 'running' && ids.includes(a.toolUseId)).length;
+  return count > 0 ? [`↗ ${tf(t, 'chat.turn.zone.backgroundCount', '{{count}} in background', { count })}`] : [];
+}
+
 // ── Group header ────────────────────────────────────────────────────────────────
 
 const TAG = 'text-[11px] font-semibold uppercase tracking-[0.08em]';
@@ -782,11 +792,8 @@ export function PhaseBody({ members, live, ctx }: { members: PhaseMember[]; live
   // A segment folds FOLD_DELAY_MS after a LATER segment started work (a call, not just
   // its text), never on the spot, and only while the user follows the bottom: while
   // they read, nothing new folds. So the latest work stays open until newer work shows.
-  // A segment holding a background Agent the daemon still runs stays open too: its
-  // launch ack returns at once, so the stream alone would call it finished.
-  const { agents: bgAgents } = useBackgroundAgents(ctx.sessionId);
-  const bgRunning = new Set(bgAgents.filter((a) => a.status === 'running').map((a) => a.toolUseId));
-  const segSteps = (sg: (typeof segments)[number]) => sg.members.flatMap((m) => (m.kind === 'process' ? m.steps : []));
+  // One holding a background Agent the daemon still runs stays open whatever this says,
+  // also once the phase is over and everything here is settled (PhaseSegment).
   // Work is a call OR a thought: a segment whose only work is the thought being
   // written is the step working now. The newest segment never counts as done, even
   // before its work arrives — else it settled empty and its first thought appeared
@@ -797,8 +804,7 @@ export function PhaseBody({ members, live, ctx }: { members: PhaseMember[]; live
   const newest = segments.length ? `seg-tx-${segments[segments.length - 1].note.textOrdinal}` : null;
   const segSettled = useSettled(segments.map((sg) => {
     const id = `seg-tx-${sg.note.textOrdinal}`;
-    const holdsRunningAgent = segSteps(sg).some((s) => bgRunning.has(s.block.id));
-    return { id, done: id !== latest && id !== newest && !holdsRunningAgent };
+    return { id, done: id !== latest && id !== newest };
   }), active, reading);
 
   const renderItems = (items: BodyItem[]) => {
@@ -833,16 +839,28 @@ export function PhaseBody({ members, live, ctx }: { members: PhaseMember[]; live
       {lead.length > 0 && <div className="space-y-2">{renderItems(bodyItems(lead, settled, batchOf))}</div>}
       {segments.map((seg) => {
         const key = `seg-tx-${seg.note.textOrdinal}`;
-        const hasWork = seg.members.length > 0;
-        const open = hasWork && (ctx.choice(key) ?? !segSettled(key));
         return (
-          <div key={key} data-testid="phase-segment" className="space-y-2">
-            <PhaseNote text={seg.note.text} renderKey={`tx-${seg.note.textOrdinal}-b`} hasWork={hasWork} open={open}
-              onToggle={(o) => ctx.choose(key, o)} ctx={ctx} />
-            {open && <div className="space-y-2">{renderItems(bodyItems(seg.members, settled, batchOf))}</div>}
-          </div>
+          <PhaseSegment key={key} id={key} note={seg.note} members={seg.members} settled={segSettled(key)} ctx={ctx}
+            body={() => renderItems(bodyItems(seg.members, settled, batchOf))} />
         );
       })}
+    </div>
+  );
+}
+
+/** One text of a phase and the work after it, under a ▸. Open until it settles, and as long
+ *  as a background Agent started in it runs; the user's own toggle wins. */
+function PhaseSegment({ id, note, members, settled, body, ctx }: {
+  id: string; note: { text: string; textOrdinal: number }; members: PhaseMember[]; settled: boolean; body: () => ReactNode; ctx: ZoneContext;
+}) {
+  const holdsAgent = useHoldsRunningAgent(callIds(members), ctx.sessionId);
+  const hasWork = members.length > 0;
+  const open = hasWork && (ctx.choice(id) ?? (holdsAgent || !settled));
+  return (
+    <div data-testid="phase-segment" className="space-y-2">
+      <PhaseNote text={note.text} renderKey={`tx-${note.textOrdinal}-b`} hasWork={hasWork} open={open}
+        onToggle={(o) => ctx.choose(id, o)} ctx={ctx} />
+      {open && <div className="space-y-2">{body()}</div>}
     </div>
   );
 }
@@ -862,6 +880,7 @@ export function PhaseGroup({ zone, ctx }: { zone: Extract<Zone, { kind: 'phase' 
   const meta = stats.steps === 0 && stats.thoughts > 0
     ? [tf(t, 'chat.turn.zone.thoughtCount', stats.thoughts === 1 ? '{{count}} thought' : '{{count}} thoughts', { count: stats.thoughts })]
     : statsMeta(t, stats, zone.live ? undefined : seconds);
+  const folded = useFoldedAgents(callIds(zone.members), open, ctx.sessionId);
   return (
     <div data-testid="zone-phase" data-live={zone.live ? 'true' : 'false'} {...ANCHOR_PROPS}>
       <GroupHeader
@@ -870,7 +889,7 @@ export function PhaseGroup({ zone, ctx }: { zone: Extract<Zone, { kind: 'phase' 
         onToggle={() => ctx.choose(zone.id, !open)}
         label={zone.live ? tf(t, 'chat.turn.zone.working', 'Working') : tf(t, 'chat.turn.zone.worked', 'Worked')}
         labelClass={zone.live ? 'text-[var(--color-text)]' : undefined}
-        meta={meta}
+        meta={[...meta, ...folded]}
       />
       {open && <div className={`${INNER_GAP} ${GROUP_BODY}`}><PhaseBody members={zone.members} live={zone.live} ctx={ctx} /></div>}
     </div>
@@ -905,8 +924,10 @@ export function StageGroup({ zone, ctx, mustOpen }: { zone: StageZone; ctx: Zone
   const holdsAgent = useHoldsRunningAgent(callIds(zone.body), ctx.sessionId);
   const open = mustOpen || (choice ?? (zone.live || !!zone.held || (turnOpen && lingering) || zone.stoppedHere || holdsAgent));
   const seconds = zone.status !== 'running' ? sinceIso(zone.startedAt, zone.endedAt) : undefined;
+  const folded = useFoldedAgents(callIds(zone.body), open, ctx.sessionId);
   const meta = [
     ...statsMeta(t, zoneStats(zone.body), seconds),
+    ...folded,
     ...(zone.rounds > 1 ? [tf(t, 'chat.turn.zone.round', 'round {{n}}', { n: zone.rounds })] : []),
     ...(zone.live && zone.next ? [`${tf(t, 'chat.turn.zone.next', 'next:')} ${stageName(zone.next)}`] : []),
   ];
