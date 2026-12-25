@@ -20,7 +20,7 @@ def test_job_delegates_complete_rows_to_s4(tmp_path, monkeypatch):
     monkeypatch.setattr(ddd_refresh, "SWARMWS", tmp_path)
     monkeypatch.setattr(ddd_refresh, "governed_repo_roots", lambda p: [repo])
     rows = [{"sha": "abc", "record": "complete commit and patch"}]
-    monkeypatch.setattr(ddd_refresh, "_new_commits", lambda p, seen: (rows, "h"))
+    monkeypatch.setattr(ddd_refresh, "_new_commits", lambda p, seen, tips=None: (rows, None))
     monkeypatch.setattr(ddd_refresh, "_state_path", lambda: tmp_path / "state.json")
     calls = []
     monkeypatch.setattr(ddd_refresh, "extract_commits", lambda *a, **k:

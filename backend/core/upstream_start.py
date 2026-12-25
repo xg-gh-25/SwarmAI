@@ -17,7 +17,10 @@ about a main checkout, decided from git alone, and never moves it unless the wor
 - ``fetch(repo, up)``: one bounded ``git fetch`` of the upstream branch
   (``FETCH_TIMEOUT_S``, a guard against a hang, its process group killed then), with no
   prompt: ``GIT_TERMINAL_PROMPT=0``, ssh in ``BatchMode=yes``, hooks off. False on any
-  failure.
+  failure. ``fetch_error`` is the same fetch and returns why it failed (None when it did
+  not), and ``answer_error`` why the remote does not answer, asking it only for the branch's
+  tip; both without any credential a remote's URL holds (``without_credentials``).
+  jobs/handlers/ddd_refresh uses them.
 - ``start_point(repo)``: where new work on the checkout starts: the upstream tip after a
   fetch when the checkout may follow it (``follow_refusal`` None) and has no commit of its
   own, else HEAD (also when the fetch fails, and always on a Hive). ``{"sha", "from":
@@ -46,11 +49,13 @@ person's own git config (their credential helper, their ssh command), as their o
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Optional
 
 from core import process_group
+from core.credential_patterns import redact_credentials
 
 #: a guard against a fetch that hangs (a network that never answers); slow is normal, so
 #: a fetch that runs out of it only means the work starts from HEAD
@@ -72,23 +77,29 @@ def _env(extra: Optional[dict] = None) -> dict:
     return e
 
 
-def _git(repo: "str | Path", *args: str, timeout: float = LOCAL_TIMEOUT_S,
-         env: Optional[dict] = None) -> "tuple[int, str]":
-    """(exit code, stdout) of a list-form git in *repo* with hooks off; (-1, "") when it
-    could not run or did not end within *timeout*. It runs in its own process group
+def _run(repo: "str | Path", *args: str, timeout: float = LOCAL_TIMEOUT_S,
+         env: Optional[dict] = None) -> "tuple[int, str, str]":
+    """(exit code, stdout, stderr) of a list-form git in *repo* with hooks off; (-1, "",
+    why) when it could not run or did not end within *timeout*. It runs in its own process group
     (core/process_group): the timeout, an exception here and the daemon's shutdown end it
     with the ssh or remote helper a fetch starts."""
     try:
         done = process_group.run(["git", "-C", str(repo), "-c", "core.hooksPath=" + os.devnull,
                                   "-c", "core.fsmonitor=false", *args],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, env=_env(env),
-                                 timeout=timeout, grace=0)
-    except OSError:
-        return -1, ""
+                                 stderr=subprocess.PIPE, text=True, errors="replace",
+                                 env=_env(env), timeout=timeout, grace=0)
+    except OSError as exc:
+        return -1, "", f"git could not run: {exc}"
     except subprocess.TimeoutExpired:
-        return -1, ""
-    return done.returncode, (done.stdout or "").strip()
+        return -1, "", f"no answer within {timeout:.0f} s"
+    return done.returncode, (done.stdout or "").strip(), (done.stderr or "").strip()
+
+
+def _git(repo: "str | Path", *args: str, timeout: float = LOCAL_TIMEOUT_S,
+         env: Optional[dict] = None) -> "tuple[int, str]":
+    """(exit code, stdout) of ``_run``."""
+    return _run(repo, *args, timeout=timeout, env=env)[:2]
 
 
 def _ok(repo: "str | Path", *args: str) -> bool:
@@ -184,15 +195,57 @@ def _ssh_command(repo: "str | Path") -> str:
     return f"{base} -o BatchMode=yes"
 
 
-def fetch(repo: "str | Path", up: dict, timeout: float = FETCH_TIMEOUT_S) -> bool:
+#: how git says that the remote answered and has no such branch (any more)
+NO_SUCH_BRANCH = "couldn't find remote ref"
+#: what git adds to every failure of a remote, whatever the cause
+_GENERIC = ("fatal: Could not read from remote repository.", "and the repository exists.",
+            "Please make sure you have the correct access rights")
+_USERINFO = re.compile(r"://[^\s'\"]*@")
+
+
+def without_credentials(text: str) -> str:
+    """*text* a git command printed, with no credential of a remote's URL: all that stands
+    before the host goes, for a token is often the user name with no password."""
+    return redact_credentials(_USERINFO.sub("://", text), command_output=True)
+
+
+def _remote_error(repo: "str | Path", *args: str, timeout: float, env: Optional[dict]) -> Optional[str]:
+    """Why a git command that talks to a remote failed, else None; never a prompt for a
+    password or a host key. The end of what git and ssh said: a banner comes before it."""
+    rc, _out, err = _run(repo, *args, timeout=timeout,
+                         env={"GIT_SSH_COMMAND": _ssh_command(repo), **(env or {})})
+    if rc == 0:
+        return None
+    said = " ".join(line.strip() for line in without_credentials(err).splitlines()
+                    if line.strip() and line.strip() not in _GENERIC)
+    return said[-300:] or f"git {args[0]} failed ({rc})"
+
+
+def fetch_error(repo: "str | Path", up: dict, timeout: float = FETCH_TIMEOUT_S,
+                env: Optional[dict] = None) -> Optional[str]:
     """One bounded fetch of the upstream branch *up* (``upstream``) into its remote-
-    tracking ref (module doc); False when it failed or ran out of *timeout*."""
+    tracking ref (module doc): why it failed or ran out of *timeout*, else None. *env* is
+    added to git's environment. No other ref moves: the empty ``--refmap`` keeps out the
+    remote's configured refspecs, which in a mirror clone write local branches."""
     rb = up["branch"]
     spec = f"+refs/heads/{rb}:{up['ref']}" if up["ref"].startswith("refs/remotes/") else rb
-    rc, _out = _git(repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-                    "--end-of-options", up["remote"], spec, timeout=timeout,
-                    env={"GIT_SSH_COMMAND": _ssh_command(repo)})
-    return rc == 0
+    return _remote_error(repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                         "--no-write-fetch-head", "--refmap=", "--end-of-options", up["remote"], spec,
+                         timeout=timeout, env=env)
+
+
+def fetch(repo: "str | Path", up: dict, timeout: float = FETCH_TIMEOUT_S) -> bool:
+    """Whether ``fetch_error`` fetched the upstream branch *up*."""
+    return fetch_error(repo, up, timeout) is None
+
+
+def answer_error(repo: "str | Path", up: dict, timeout: float,
+                 env: Optional[dict] = None) -> Optional[str]:
+    """Why the remote of *up* does not answer within *timeout*, else None: it is asked only
+    for the tip of the branch, so a host that is up and lets the person in answers at once,
+    however much there is to fetch."""
+    return _remote_error(repo, "ls-remote", "--quiet", "--end-of-options", up["remote"],
+                         f"refs/heads/{up['branch']}", timeout=timeout, env=env)
 
 
 def start_point(repo: "str | Path", do_fetch: bool = True) -> dict:
