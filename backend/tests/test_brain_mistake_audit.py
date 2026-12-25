@@ -161,6 +161,41 @@ def test_an_expired_sign_in_is_an_auth_failure_the_scheduler_retries(cdf_env):
     assert res["status"] == "auth_failed" and res["output_path"] is None
 
 
+def test_one_unusable_reply_leaves_its_mistake_unjudged_and_the_report_is_written(cdf_env):
+    """One reply cut at the limit cost the whole month's report, twice after two hours of
+    calls, and "max_tokens" in its text read as an expired sign-in: the person was asked to
+    sign in while the sign-in worked."""
+    from core.ingestion.api import connect_rw
+    from jobs.bedrock import StructuredOutputError
+    from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    connect_rw().close()
+    ws = _setup(cdf_env)
+    cut = StructuredOutputError("truncated", "", "reply reached max_tokens=4000")
+
+    def one_cut(prompt, schema):
+        if prompt.startswith("Needed knowledge: needed for CF-2\n"):
+            raise cut
+        return _ask(prompt, schema)
+    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=one_cut, now=NOW)
+    assert res["status"] == "success"
+    data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
+    assert data["unjudged"] == 1 and "CF-2" not in {r["id"] for r in data["rows"]}
+    assert {"CF-1", "CF-3"} <= {r["id"] for r in data["rows"]}
+
+
+def test_no_usable_reply_at_all_fails_the_audit_and_is_no_sign_in_failure(cdf_env):
+    from core.ingestion.api import connect_rw
+    from jobs.bedrock import StructuredOutputError
+    from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    connect_rw().close()
+    ws = _setup(cdf_env)
+
+    def cut(prompt, schema):
+        raise StructuredOutputError("truncated", "", "reply reached max_tokens=4000")
+    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=cut, now=NOW)
+    assert res["status"] == "failed" and res["output_path"] is None
+
+
 def test_a_model_answer_without_an_item_is_still_unjudged(cdf_env):
     """The model answered but left a mistake out: that one is unjudged, the report is written."""
     from core.ingestion.api import connect_rw
