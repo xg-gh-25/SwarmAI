@@ -629,6 +629,10 @@ def connect_ro() -> sqlite3.Connection:
         # one more look when another opener has just put a new store there
         here = _connect_here(path, "ro", BUSY_TIMEOUT_MS)
     if here is None:
+        if _file_id(path) is not None:
+            # there and not to be opened (permissions, no file handle left): "no store" is an
+            # answer to its readers, and untrusted_fence would then fence nothing
+            raise sqlite3.OperationalError(f"unable to open database file: {path}")
         raise FileNotFoundError(path)
     conn, found = here
     if conn is None:

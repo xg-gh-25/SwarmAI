@@ -391,6 +391,26 @@ def test_a_reader_of_a_store_moved_away_reads_the_new_one_or_none(data, monkeypa
         store.connect_ro()
 
 
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="needs a file this user may not open")
+def test_a_store_that_cannot_be_opened_is_not_reported_as_missing(data):
+    """Its readers take "no store" for an answer: the external-content fence would fence nothing."""
+    from core.ingestion.untrusted_fence import external_ids
+    store.connect_rw().close()
+    path = data / store.DB_FILENAME
+    path.chmod(0)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+            store.connect_ro()
+        assert external_ids(["cand-1.u1"]) is None
+    finally:
+        path.chmod(0o600)
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        store.connect_ro()
+    assert external_ids(["cand-1.u1"]) == frozenset()
+
+
 def test_a_store_moved_away_at_the_connect_is_decided_again_under_the_lock(data, monkeypatch):
     """The file goes between the look at it and the connect, and is back before the error is
     judged: the opener gets the new store, not "unable to open database file"."""
