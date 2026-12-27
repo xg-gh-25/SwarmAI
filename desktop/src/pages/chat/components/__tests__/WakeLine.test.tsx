@@ -97,6 +97,15 @@ describe('a wake row', () => {
     expect(zh.sessionRuns.wakeJob).toContain('{{names}}');
   });
 
+  it('one still in the queue is the same line and says that it waits', () => {
+    const row = user('[Needs You] …', { origin: 'wake', wake: { kind: 'needs_you', dispatches: [{ id: '', title: 'A', stage: null }] } });
+    const { unmount } = render(<MessageBubble message={{ ...row, isQueued: true }} />);
+    expect(screen.getByTestId('wake-line').textContent).toContain('「A」· waits for this turn to end');
+    unmount();
+    render(<MessageBubble message={row} />);
+    expect(screen.getByTestId('wake-line').textContent).not.toContain('waits');
+  });
+
   it('a wake because a running run had no new events says so', () => {
     render(<MessageBubble message={user(MARKER, { origin: 'wake',
       wake: { kind: 'run_quiet', dispatches: [{ id: 'so_1', title: 'A', stage: 'running' }] } })} />);

@@ -1259,6 +1259,9 @@ export interface PendingQueueEntry {
   preview: string;
   createdAt: string;
   claimed: boolean;
+  /** SwarmAI sent it by itself: its row's mark (``origin``, ``wake``…), so it is shown as a
+   *  system line while it waits, never as a message the person typed */
+  system?: Record<string, unknown>;
 }
 
 // ============== Health Monitor Types ==============

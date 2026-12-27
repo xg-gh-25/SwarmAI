@@ -325,8 +325,8 @@ def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list
         worse.add(cid)
         sessions = [_session_label(e) for e in (check.get("examples") or [])[:3]] \
             if include_session_text else []
-        out.append(_item("medium", 4, f"{_check_name(cid, 'en')} fails more often: {last:.0%} → {rate:.0%}",
-                         f"「{_check_name(cid, 'zh')}」失败变多：{last:.0%} → {rate:.0%}",
+        out.append(_item("medium", 4, f"{_check_name(cid, 'en')}: down from {1 - last:.0%} to {1 - rate:.0%}",
+                         f"「{_check_name(cid, 'zh')}」从 {1 - last:.0%} 降到 {1 - rate:.0%}",
                          "; ".join(s for s in sessions if s),
                          "Open the example sessions and see which rule was not kept.",
                          "打开例子里的会话，看哪条规则没守住。", kind=EVOLUTION))

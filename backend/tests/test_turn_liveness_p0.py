@@ -372,6 +372,23 @@ async def test_t8_a_queued_message_is_listed_and_cancellable_until_claimed():
     assert await session_pending.cancel_unclaimed(sid, "local-t8b") == "claimed"
 
 
+@pytest.mark.asyncio
+async def test_a_queued_message_of_swarmais_own_carries_its_mark():
+    """The chat shows it as a system line while it waits; the person's own carries none."""
+    from core import session_pending, swarm_hub
+    from core.session_router import user_row_metadata
+    from database import get_database
+    sid, mark = "s-own", swarm_hub.system_row("needs_you", "A check fails")
+    own = await session_pending.persist_pending(sid, user_message="[Needs You] x", content=None,
+                                                agent_id="default", client_id="needs-you-1")
+    await session_pending.persist_pending(sid, user_message="mine", content=None,
+                                          agent_id="default", client_id="local-1")
+    await get_database().messages.update(own.id, {"metadata": user_row_metadata("needs-you-1", "system", mark)})
+    first, second = await session_pending.list_pending(sid)
+    assert first["system"] == mark and first["client_id"] == "needs-you-1"
+    assert "system" not in second
+
+
 # ── T9 (#7, fixed in 9570fb9ce — regression) ─────────────────────────────────
 
 @pytest.mark.asyncio

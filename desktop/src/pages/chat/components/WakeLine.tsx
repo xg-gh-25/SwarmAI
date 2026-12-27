@@ -29,8 +29,10 @@ import { tf } from '../tf';
 /** the agent's colour (Swarm Out's "agent holds it" pill) */
 const AGENT = 'var(--line-judge)';
 
-/** One line of the system's in the chat; what the agent read is on hover. */
+/** One line of the system's in the chat; what the agent read is on hover. One still in the
+ *  session's queue says that it waits. */
 function SystemLine({ message, text, testId, kind }: { message: Message; text: string; testId: string; kind?: string }) {
+  const { t } = useTranslation();
   const rule = { background: `color-mix(in srgb, ${AGENT} 45%, transparent)` };
   return (
     <div className="flex items-center gap-3 py-2 px-4 select-none" role="note" data-testid={testId}
@@ -40,6 +42,7 @@ function SystemLine({ message, text, testId, kind }: { message: Message; text: s
         style={{ color: AGENT }}>
         <span aria-hidden="true">⬡</span>
         <span className="truncate">{text}</span>
+        {message.isQueued && <span className="shrink-0 text-[var(--color-text-muted)]">· {tf(t, 'sessionRuns.wakeQueued', 'waits for this turn to end')}</span>}
       </span>
       <div className="flex-1 h-px" style={rule} />
     </div>

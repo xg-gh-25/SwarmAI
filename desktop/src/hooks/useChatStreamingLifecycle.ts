@@ -1635,7 +1635,7 @@ export function useChatStreamingLifecycle(
       if (p.claimed || !p.clientId || shown.has(p.clientId) || shown.has(p.id)) continue;
       shown.add(p.clientId);
       store.append({ id: p.clientId, role: 'user', content: [{ type: 'text', text: p.preview || '[Attachments]' }],
-        timestamp: p.createdAt || new Date().toISOString(), metadata: { client_id: p.clientId }, isQueued: true });
+        timestamp: p.createdAt || new Date().toISOString(), metadata: { ...p.system, client_id: p.clientId }, isQueued: true });
     }
     // a steer the store does not show (another tab's, after a reload): its bubble
     // from the preview, provisional until the feed brings the row (§8)

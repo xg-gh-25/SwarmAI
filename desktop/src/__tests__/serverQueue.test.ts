@@ -193,6 +193,15 @@ describe('the server queue is the tab queue', () => {
     expect(queuedIds(store)).toEqual(['local-r']);
   });
 
+  it("a queued message SwarmAI sent by itself keeps its row's mark, so it is no message of the person's", () => {
+    const { store } = setup();
+    const system = { origin: 'wake', wake: { kind: 'needs_you', dispatches: [{ id: '', title: 'T', stage: null }] } };
+    act(() => { fake.emit(statePush(5, [{ ...pend('needs-you-1'), system }, pend('local-z')])); });
+    expect(queuedIds(store)).toEqual(['needs-you-1', 'local-z']);
+    expect(store.messages[0].metadata).toEqual({ ...system, client_id: 'needs-you-1' });
+    expect(store.messages[1].metadata).toEqual({ client_id: 'local-z' });
+  });
+
   it('maps `pending` from the wire', () => {
     const e = chatService.toStreamingStateEntry({ streaming: false, state: 'idle',
       pending: [pend('local-z', true)] } as never);

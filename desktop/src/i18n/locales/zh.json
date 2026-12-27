@@ -6549,6 +6549,7 @@
     "wakeSilent": "{{names}}：所在 Hive 没有回应 · Swarm 去查原因",
     "wakeJob": "定时任务{{names}}交来工作 · Swarm 接手",
     "wakeNeedsYou": "Swarm 在处理 Needs You 里自己的事：{{names}}",
+    "wakeQueued": "等这一轮结束",
     "wakeQuiet": "{{names}}：长时间没有新事件 · Swarm 去查原因",
     "wakeNone": "本 session 派出的 run 需要 Swarm · Swarm 接手",
     "wakeSep": "、",

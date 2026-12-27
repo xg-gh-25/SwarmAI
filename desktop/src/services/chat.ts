@@ -31,7 +31,7 @@ interface RawStreamingStateEntry {
   /** docs/design/chat-turn-liveness.md S1 */
   activity?: string;
   activity_seq?: number;
-  pending?: { id: string; client_id: string | null; pending_seq: number; preview: string;
+  pending?: { id: string; client_id: string | null; pending_seq: number; preview: string; system?: Record<string, unknown>;
     created_at: string; claimed: boolean }[];
   steering?: { client_id: string; preview?: string }[];
   segments?: string[];
@@ -609,6 +609,7 @@ function toStreamingStateEntry(raw: RawStreamingStateEntry): StreamingStateEntry
           pending: raw.pending.map((p) => ({
           id: p.id, clientId: p.client_id ?? null, pendingSeq: p.pending_seq,
           preview: p.preview ?? '', createdAt: p.created_at, claimed: !!p.claimed,
+          ...(p.system ? { system: p.system } : {}),
         })) }
       : {}),
     ...(Array.isArray(raw.steering)

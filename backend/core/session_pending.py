@@ -648,8 +648,11 @@ _PREVIEW_SQL = (
 async def list_pending(session_id: str) -> list[dict]:
     """The session's queued (sent=0) messages, FIFO, as the queue list shows them:
     ``client_id``, ``id``, ``pending_seq``, ``preview``, ``created_at``, ``claimed``
-    (a drain has taken it: it is being delivered and can no longer be cancelled).
+    (a drain has taken it: it is being delivered and can no longer be cancelled), and
+    ``system`` for a message SwarmAI sent by itself: the mark on its row (``origin``,
+    ``wake``, ...), so the chat shows it as a system line while it waits too.
     One pooled read; ``pending_count`` is its length (docs/design/chat-turn-liveness.md S3)."""
+    from core.session_router import SYSTEM_ROW_KEYS, SYSTEM_ROW_ORIGINS   # it imports this module
     db_path = _get_db_path()
     async with _pooled(db_path, readonly=True) as conn:
         cursor = await conn.execute(
@@ -665,10 +668,13 @@ async def list_pending(session_id: str) -> list[dict]:
             meta = json.loads(metadata_json) if metadata_json else {}
         except (json.JSONDecodeError, TypeError):
             meta = {}
+        meta = meta if isinstance(meta, dict) else {}
         out.append({
-            "id": msg_id, "client_id": (meta or {}).get("client_id"), "pending_seq": seq,
+            "id": msg_id, "client_id": meta.get("client_id"), "pending_seq": seq,
             "preview": preview or "", "created_at": created_at,
             "claimed": claimed_at is not None,
+            **({"system": {k: meta[k] for k in SYSTEM_ROW_KEYS if k in meta}}
+               if meta.get("origin") in SYSTEM_ROW_ORIGINS else {}),
         })
     return out
 

@@ -288,6 +288,12 @@ def test_rule8_standing_online_signals():
                                {"week": "2026-W43", "rates": {}}])
     items = build_follow_ups(_clean_history(), CASES, worse, NOW)
     assert [i["rule"] for i in items] == [4]
+    # a check's name says what should hold, so its line says how often it still does
+    more = dict(corrected, checks={"O3_CORRECTIONS": {"rate": 0.76, "checked": 29, "failed": 22}},
+                trend=[{"week": "2026-W42", "rates": {"O3_CORRECTIONS": 0.71}}, {"week": "2026-W43", "rates": {}}])
+    [line] = build_follow_ups(_clean_history(), CASES, more, NOW)
+    assert line["what"] == {"en": "Sessions you did not have to correct: down from 29% to 24%",
+                            "zh": "「没被你纠正过的会话」从 29% 降到 24%"}
     # a retired check in an older state: neither worse than last week nor a standing signal
     old = state(O2_SILENT_TOOLS={"rate": 0.5, "checked": 200, "failed": 100})
     old["trend"] = [{"week": "2026-W42", "rates": {"O2_SILENT_TOOLS": 0.2}}, {"week": "2026-W43", "rates": {}}]
