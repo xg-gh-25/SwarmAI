@@ -87,6 +87,7 @@ class ItemOut(BaseModel):
     state: Literal["open", "replied", "done", "dismissed", "snoozed"]
     source_id: str
     source_kind: str             # slack | mail | github | feed:<type>: picks the channel colour
+    bot: str = "inbox"           # whose it is: inbox | github | signals (core.inbox.owners)
     channel_label: str           # "Slack", "邮件", "GitHub", "信息流": the channel pill text
     author: str
     author_id: str = ""          # the sender's id in the source (an address, a user id); "" for a notice
@@ -228,6 +229,7 @@ class SourceLatency(BaseModel):
 class SourceOut(BaseModel):
     id: str
     kind: str
+    bot: str = "inbox"           # whose it is: inbox | github | signals (core.inbox.owners)
     channel_label: str
     backend: str                 # "mcp:slack-mcp", "slack-web", "imap", "gh", "feed"
     identity: str = ""           # "@xg", an address, a login

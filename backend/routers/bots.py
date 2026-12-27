@@ -327,10 +327,11 @@ def _list(checking: frozenset = frozenset(), reply_threads: Optional[list] = Non
 
 
 async def _reply_threads() -> Optional[list]:
-    """The Inbox's threads waiting on the person's reply, or None when they cannot be read."""
+    """The Inbox Bot's threads waiting on the person's reply, or None when they cannot be read."""
+    from core.inbox.owners import INBOX
     from database import db
     try:
-        return await db.inbox_reply_threads()
+        return await db.inbox_reply_threads(INBOX)
     except Exception as exc:  # noqa: BLE001 — unreadable: the Inbox Bot's count is unknown
         logger.info("bots: the Inbox's reply threads cannot be read (%s)", type(exc).__name__)
         return None
@@ -339,7 +340,7 @@ async def _reply_threads() -> Optional[list]:
 #: the input kinds in the order the page offers them (as the Sources page lists them)
 _INPUT_ORDER = ("inbox", "calendar")
 #: why an input whose source is not connected cannot be added
-_NOT_READY = {"inbox": "the Inbox needs a conversation source (Slack, mail or GitHub) connected",
+_NOT_READY = {"inbox": "the Inbox needs a work channel (Slack or mail) connected",
               "calendar": "the calendar needs an Outlook mail source in the Inbox"}
 
 
@@ -348,11 +349,12 @@ async def _ready_kinds() -> frozenset:
     makes: ``inbox`` when a conversation source is connected (``connect.seed_if_connected``),
     ``calendar`` when an Outlook mail source is (``calendar.has_outlook_source``)."""
     from core.inbox.models import SourceCategory
+    from core.inbox.owners import INBOX, owner_of
     from core.inbox.sources.calendar import has_outlook_source
     from database import db
     ready = set()
     try:
-        rows = await db.inbox_list_sources()
+        rows = [r for r in await db.inbox_list_sources() if owner_of(r.get("kind")) == INBOX]
     except Exception as exc:  # noqa: BLE001 — unreadable: nothing is offered now
         logger.info("bots: the Inbox sources cannot be read (%s)", type(exc).__name__)
         rows = []
@@ -576,6 +578,16 @@ async def list_bots_route() -> list[dict]:
     # the Inbox's reply threads: once for the list, only when there is an Inbox Bot
     replies = await _reply_threads() if INBOX_BOT in bots else []
     return await _nav(_list, checking, replies)
+
+
+@router.get("/roster")
+async def bots_roster() -> dict:
+    """What the Bots page lists (``core.bots.roster``): ``{"bots": [...]}``, the person's
+    Bots (their cards, ``kind: bot``) and then the channel Bots, each with its ``group``."""
+    from core.bots import roster
+    mine = [{**card, "kind": "bot", "group": roster.WORK, "waiting": card.get("attention_count"),
+             "fresh": 0} for card in await list_bots_route()]
+    return {"bots": [*mine, *await roster.channel_bots()]}
 
 
 @router.get("/attention-count")

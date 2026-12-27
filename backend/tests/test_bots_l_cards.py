@@ -158,7 +158,7 @@ def test_list_route_one_read_each(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "_records", counting)
     replies: list[int] = []
 
-    async def reply_threads():
+    async def reply_threads(owner):
         replies.append(1)
         return [("slack-1", "D1:1"), ("slack-1", "D2:2")]
     monkeypatch.setattr(db, "inbox_reply_threads", reply_threads, raising=False)
@@ -185,7 +185,7 @@ def test_list_route_one_read_each(tmp_path, monkeypatch):
     assert c.post(f"/api/bots/{inbox}/resume").json()["attention_count"] == 3
 
     # the Inbox cannot be read: the Inbox Bot's count is unknown, the list still answers
-    async def broken():
+    async def broken(owner):
         raise RuntimeError("db locked")
     monkeypatch.setattr(db, "inbox_reply_threads", broken, raising=False)
     cards_ = {card["id"]: card for card in c.get("/api/bots").json()}
@@ -204,7 +204,7 @@ def test_a_list_of_many_bots_parses_no_unchanged_ledger(tmp_path, monkeypatch):
         for i in range(30):
             ledger.append_record(bot, "wake", wake=f"w{i}", outcome="quiet", measures={"m": i})
 
-    async def none():
+    async def none(owner):
         return []
     monkeypatch.setattr(db, "inbox_reply_threads", none, raising=False)
     app = FastAPI()

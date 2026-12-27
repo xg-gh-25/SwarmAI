@@ -101,6 +101,7 @@ from typing import Any, Optional
 
 from core.bots.inputs import BotMessage, BotThread, DigestItem, Participant, PersonalFact
 from core.inbox import drafting, store
+from core.inbox.owners import INBOX, owner_of
 from core.inbox.sources.common import operation_budget
 
 logger = logging.getLogger(__name__)
@@ -184,7 +185,7 @@ class InboxAdapter:
     async def connect(self) -> None:
         """One read of the Inbox's store (module docstring); raises when it cannot be read."""
         from database import db
-        await db.inbox_items_seen_after(store.ts(store.now()), "", 1)
+        await db.inbox_items_seen_after(store.ts(store.now()), "", 1, owner=INBOX)
 
     @staticmethod
     def _position(cursor: Any) -> tuple[str, str]:
@@ -198,12 +199,12 @@ class InboxAdapter:
         """How many items are past the Bot's cursor (module docstring)."""
         from database import db
         after_at, after_id = self._position(cursor)
-        return len(await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS))
+        return len(await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS, owner=INBOX))
 
     async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
         from database import db
         after_at, after_id = self._position(cursor)
-        rows = await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS)
+        rows = await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS, owner=INBOX)
         keys: list[tuple[str, str]] = []
         last: Optional[dict] = None
         for r in rows:
@@ -326,6 +327,8 @@ class InboxAdapter:
                 facts = json.loads(row["facts"] or "{}")
             except ValueError:
                 facts = {}
+            if owner_of(facts.get("source_kind") or "") != INBOX:
+                continue            # another Bot's source (core.inbox.owners)
             if facts.get("origin") == "auto":
                 continue            # the Bot's own automatic reply: not the person's
             key = (row["source_id"], row["thread_key"])
@@ -392,7 +395,7 @@ class InboxAdapter:
         from database import db
         seen: set[tuple[str, str]] = set()
         ranked = []
-        for r in await db.inbox_open_waiting_items():
+        for r in await db.inbox_open_waiting_items(owner=INBOX):
             key = (r["source_id"], r["thread_key"])
             meta = _meta(r)
             if key in seen or (r["lane"] == "aware" and not meta.get("needs_action")):

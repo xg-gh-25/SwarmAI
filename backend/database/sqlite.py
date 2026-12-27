@@ -4944,20 +4944,31 @@ class SQLiteDatabase(BaseDatabase):
             (source_id, external_id), self.INBOX_ITEM_COLS)
         return rows[0] if rows else None
 
-    async def inbox_list_items(self, lane: str, state: str = "open", limit: int = 200) -> list[dict]:
+    @staticmethod
+    def _inbox_owned(owner: Optional[str], column: str = "source_kind") -> tuple[str, list]:
+        """`` AND <the rows of owner>`` and its parameters (core.inbox.owners), or nothing."""
+        if owner is None:
+            return "", []
+        from core.inbox.owners import where
+        condition, params = where(owner, column)
+        return f" AND {condition}", params
+
+    async def inbox_list_items(self, lane: str, state: str = "open", limit: int = 200,
+                               owner: Optional[str] = None) -> list[dict]:
         """One row per thread of a lane and state: the thread's newest item, with
         ``thread_count`` = that thread's items in the lane and state. Newest first.
         PROPOSED items are one row each (a producer may propose twice in one thread, and
-        each draft is its own decision)."""
+        each draft is its own decision). ``owner``: only that Bot's (core.inbox.owners)."""
+        owned, params = self._inbox_owned(owner)
         cols = ", ".join(self.INBOX_ITEM_COLS)
         group = "id" if lane == "proposed" else "source_id, thread_key"
         return await self._inbox_fetch(
             f"SELECT {cols}, thread_count FROM (SELECT {cols}, "
             f"ROW_NUMBER() OVER (PARTITION BY {group} ORDER BY received_at DESC, id DESC) AS rn, "
             f"COUNT(*) OVER (PARTITION BY {group}) AS thread_count "
-            "FROM inbox_items WHERE lane = ? AND state = ?) WHERE rn = 1 "
+            f"FROM inbox_items WHERE lane = ? AND state = ?{owned}) WHERE rn = 1 "
             "ORDER BY received_at DESC, id DESC LIMIT ?",
-            (lane, state, limit), (*self.INBOX_ITEM_COLS, "thread_count"))
+            (lane, state, *params, limit), (*self.INBOX_ITEM_COLS, "thread_count"))
 
     async def inbox_thread_keys(self) -> list[dict]:
         """Every item's id, thread_key and thread_ref (``store.rekey_threads``)."""
@@ -5017,11 +5028,13 @@ class SQLiteDatabase(BaseDatabase):
             "WHERE i.origin = 'pull' AND i.created_at >= ? AND i.received_at >= s.created_at",
             (since,), ("source_id", "stored_s", "draft_s"))
 
-    async def inbox_items_since(self, lane: str, since: str, limit: int = 200) -> list[dict]:
+    async def inbox_items_since(self, lane: str, since: str, limit: int = 200,
+                                owner: Optional[str] = None) -> list[dict]:
+        owned, params = self._inbox_owned(owner)
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE lane = ? "
-            "AND received_at >= ? ORDER BY received_at DESC, id ASC LIMIT ?",
-            (lane, since, limit), self.INBOX_ITEM_COLS)
+            f"AND received_at >= ?{owned} ORDER BY received_at DESC, id ASC LIMIT ?",
+            (lane, since, *params, limit), self.INBOX_ITEM_COLS)
 
     async def inbox_untriaged_items(self, source_id: str, limit: int = 200) -> list[dict]:
         """Pulled items of a source that no triage answer has covered yet (a rejected or
@@ -5124,29 +5137,31 @@ class SQLiteDatabase(BaseDatabase):
             await conn.commit()
             return cursor.rowcount
 
-    async def inbox_item_counts(self, skipped_since: str) -> dict[str, int]:
+    async def inbox_item_counts(self, skipped_since: str, owner: Optional[str] = None) -> dict[str, int]:
         """Threads with an open item per lane (the rows ``inbox_list_items`` returns), and
-        SKIP items received since ``skipped_since``."""
+        SKIP items received since ``skipped_since``; ``owner``: only that Bot's."""
+        owned, params = self._inbox_owned(owner)
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             rows = await (await conn.execute(
                 "SELECT lane, COUNT(*) FROM (SELECT DISTINCT lane, "
                 "CASE WHEN lane = 'proposed' THEN id ELSE source_id || char(31) || thread_key END "
-                "FROM inbox_items WHERE state = 'open') GROUP BY lane")).fetchall()
+                f"FROM inbox_items WHERE state = 'open'{owned}) GROUP BY lane", params)).fetchall()
             skipped = await (await conn.execute(
-                "SELECT COUNT(*) FROM inbox_items WHERE lane = 'skip' AND received_at >= ?",
-                (skipped_since,))).fetchone()
+                f"SELECT COUNT(*) FROM inbox_items WHERE lane = 'skip' AND received_at >= ?{owned}",
+                (skipped_since, *params))).fetchone()
         out = {lane: int(n) for lane, n in rows}
         out["skipped"] = int(skipped[0])
         return out
 
-    async def inbox_reply_threads(self) -> list[tuple[str, str]]:
+    async def inbox_reply_threads(self, owner: Optional[str] = None) -> list[tuple[str, str]]:
         """``(source_id, thread_key)`` of each thread with an open item waiting on the
         person's reply: the threads ``inbox_item_counts`` counts for the reply lane (the
-        Bots list's attention count, core/bots/cards)."""
+        Bots list's attention count, core/bots/cards). ``owner``: only that Bot's."""
+        owned, params = self._inbox_owned(owner)
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             rows = await (await conn.execute(
                 "SELECT DISTINCT source_id, thread_key FROM inbox_items "
-                "WHERE state = 'open' AND lane = 'reply'")).fetchall()
+                f"WHERE state = 'open' AND lane = 'reply'{owned}", params)).fetchall()
         return [(str(s), str(k)) for s, k in rows]
 
     async def inbox_later_item(self, source_id: str, thread_key: str, after: str) -> Optional[str]:
@@ -5254,7 +5269,8 @@ class SQLiteDatabase(BaseDatabase):
 
     async def inbox_sends(self, statuses: tuple[str, ...], *, source_id: Optional[str] = None,
                           origin: Optional[str] = None, since: Optional[str] = None,
-                          open_items_only: bool = False, limit: int = 200) -> list[dict]:
+                          open_items_only: bool = False, limit: int = 200,
+                          owner: Optional[str] = None) -> list[dict]:
         """Sends in ``statuses``, newest first. ``origin``: 'click' (the person's own:
         ``click`` and a Bot DM's ``slack_button``) or 'auto' (every auto:<producer>). ``open_items_only``: only sends whose item is still open or
         snoozed (a failed send the item was answered after no longer needs the person)."""
@@ -5274,19 +5290,27 @@ class SQLiteDatabase(BaseDatabase):
         if since is not None:
             where.append("created_at >= ?")
             params.append(since)
+        if owner is not None:
+            owned, more = self._inbox_owned(owner, "kind")
+            where.append(f"source_id IN (SELECT id FROM inbox_sources WHERE 1{owned})")
+            params.extend(more)
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_SEND_COLS)} FROM inbox_sends WHERE {' AND '.join(where)} "
             "ORDER BY created_at DESC, id ASC LIMIT ?", (*params, limit), self.INBOX_SEND_COLS)
 
-    async def inbox_send_counts(self, since: str) -> dict[str, int]:
+    async def inbox_send_counts(self, since: str, owner: Optional[str] = None) -> dict[str, int]:
+        owned, params = self._inbox_owned(owner, "kind")
+        if owned:
+            owned = f" AND source_id IN (SELECT id FROM inbox_sources WHERE 1{owned})"
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             need = await (await conn.execute(
                 "SELECT COUNT(*) FROM inbox_sends WHERE status IN ('failed', 'unknown') "
-                "AND item_id IN (SELECT id FROM inbox_items WHERE state IN ('open', 'snoozed'))"
-            )).fetchone()
+                f"AND item_id IN (SELECT id FROM inbox_items WHERE state IN ('open', 'snoozed')){owned}",
+                params)).fetchone()
             sent = await (await conn.execute(
                 "SELECT COUNT(*), SUM(CASE WHEN origin LIKE 'auto%' THEN 1 ELSE 0 END) "
-                "FROM inbox_sends WHERE status = 'sent' AND created_at >= ?", (since,))).fetchone()
+                f"FROM inbox_sends WHERE status = 'sent' AND created_at >= ?{owned}",
+                (since, *params))).fetchone()
         return {"need_you": int(need[0]), "sent": int(sent[0] or 0), "auto": int(sent[1] or 0)}
 
     # Send buttons on a Bot's Slack DM (v27, core/inbox/slack_button.py)
@@ -5427,17 +5451,19 @@ class SQLiteDatabase(BaseDatabase):
             "AND f.action = 'ignored') ORDER BY i.received_at, i.id LIMIT ?",
             (received_before, limit), self.INBOX_ITEM_COLS)
 
-    async def inbox_items_seen_after(self, seen_at: str, item_id: str, limit: int = 200) -> list[dict]:
+    async def inbox_items_seen_after(self, seen_at: str, item_id: str, limit: int = 200,
+                                     owner: Optional[str] = None) -> list[dict]:
         """Pulled items of a conversation lane (reply, aware) whose ``seen_at`` (stored,
         or last triaged when later: a later triage can raise an item to REPLY) is after the
         position ``(seen_at, item_id)``, in that order, each with its ``seen_at``: what a
-        Bot on the Inbox has not seen."""
+        Bot on the Inbox has not seen. ``owner``: only that Bot's."""
+        owned, params = self._inbox_owned(owner)
         seen = "MAX(created_at, COALESCE(triaged_at, created_at))"
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)}, {seen} AS seen_at FROM inbox_items "
             f"WHERE origin = 'pull' AND lane IN ('reply', 'aware') "
-            f"AND ({seen} > ? OR ({seen} = ? AND id > ?)) ORDER BY seen_at, id LIMIT ?",
-            (seen_at, seen_at, item_id, limit), (*self.INBOX_ITEM_COLS, "seen_at"))
+            f"AND ({seen} > ? OR ({seen} = ? AND id > ?)){owned} ORDER BY seen_at, id LIMIT ?",
+            (seen_at, seen_at, item_id, *params, limit), (*self.INBOX_ITEM_COLS, "seen_at"))
 
     async def inbox_thread_rows(self, source_id: str, thread_key: str, limit: int = 20) -> list[dict]:
         """The newest ``limit`` items of a thread, any lane or state, oldest first."""
@@ -5447,13 +5473,14 @@ class SQLiteDatabase(BaseDatabase):
             (source_id, thread_key, limit), self.INBOX_ITEM_COLS)
         return list(reversed(rows))
 
-    async def inbox_open_waiting_items(self, limit: int = 500) -> list[dict]:
+    async def inbox_open_waiting_items(self, limit: int = 500, owner: Optional[str] = None) -> list[dict]:
         """Open items that wait on the person: the reply lane and the aware lane (the
-        caller keeps the aware ones that need an action)."""
+        caller keeps the aware ones that need an action). ``owner``: only that Bot's."""
+        owned, params = self._inbox_owned(owner)
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE state = 'open' "
-            "AND lane IN ('reply', 'aware') ORDER BY received_at DESC, id DESC LIMIT ?",
-            (limit,), self.INBOX_ITEM_COLS)
+            f"AND lane IN ('reply', 'aware'){owned} ORDER BY received_at DESC, id DESC LIMIT ?",
+            (*params, limit), self.INBOX_ITEM_COLS)
 
     async def inbox_sent_with_drafts(self, since: str) -> list[dict]:
         """Sends that went out since ``since`` with the draft they were made from: the

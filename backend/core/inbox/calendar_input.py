@@ -47,6 +47,7 @@ from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable, Optional
 
 from core.bots.inputs import BotThread, DigestItem, Participant, PersonalFact
+from core.inbox.owners import INBOX
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ class CalendarAdapter:
         items."""
         from database import db
         authors, keys = set(), set()
-        for r in await db.inbox_open_waiting_items():
+        for r in await db.inbox_open_waiting_items(owner=INBOX):
             if r["lane"] != "reply":
                 continue
             if r.get("author_id"):

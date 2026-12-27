@@ -292,10 +292,10 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
     await fx.add_source("s2")
     for sid in ("s1", "s2"):
         row = store.message_to_item_row(sid, fx.msg("same", thread=5), L.TREND, None)
-        row["received_at"] = store.ts(store.now())
+        row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
         await db.inbox_insert_items([row])
     row = store.message_to_item_row("s1", fx.msg("only", thread=6), L.TREND, None)
-    row["received_at"] = store.ts(store.now())
+    row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
     await db.inbox_insert_items([row])
     calls = []
 
@@ -324,7 +324,7 @@ async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):
     from core.inbox.models import Lane as L
     from database import db
     row = store.message_to_item_row("s1", fx.msg("t", thread=9), L.TREND, None)
-    row["received_at"] = store.ts(store.now())
+    row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
     await db.inbox_insert_items([row])
     started = asyncio.Event()
 
@@ -348,7 +348,7 @@ async def test_a_summary_that_never_answers_is_bounded(env, monkeypatch):
     from core.inbox.models import Lane as L
     from database import db
     row = store.message_to_item_row("s1", fx.msg("t", thread=9), L.TREND, None)
-    row["received_at"] = store.ts(store.now())
+    row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
     await db.inbox_insert_items([row])
 
     async def hang(items, profile):

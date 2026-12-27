@@ -45,7 +45,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, time as dtime, timedelta
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -94,6 +94,10 @@ _SOURCE_ERRORS = {400: {"model": SourceRefusalBody}, 403: _NOT_THE_PERSON,
                   422: {"model": SourceRefusalBody}}
 
 
+#: whose items, sends or counts a read asks for (core.inbox.owners); absent: every source's
+BotName = Literal["inbox", "github", "signals"]
+
+
 def _the_person(request: Request, what: str) -> None:
     """Design §8 step 0: only the person may send, record a draft as shown, or change a
     source (``caller_identity.require_person``: 403 for any other caller)."""
@@ -123,15 +127,16 @@ async def _item(item_id: str) -> dict:
 # ── counts and items ─────────────────────────────────────────────────────────
 
 @router.get("/counts", response_model=InboxCounts)
-async def get_counts() -> InboxCounts:
-    return InboxCounts(**await store.counts())
+async def get_counts(bot: Optional[BotName] = None) -> InboxCounts:
+    return InboxCounts(**await store.counts(bot))
 
 
 @router.get("/items", response_model=list[ItemOut])
-async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Query(...)) -> list[ItemOut]:
+async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Query(...),
+                     bot: Optional[BotName] = None) -> list[ItemOut]:
     from database import db
     await store.settle_items()   # snoozed items due again woken, old items swept
-    return [ItemOut(**store.item_out(r)) for r in await db.inbox_list_items(lane)]
+    return [ItemOut(**store.item_out(r)) for r in await db.inbox_list_items(lane, owner=bot)]
 
 
 @router.get("/items/{item_id}/target", response_model=TargetOut)
@@ -352,15 +357,16 @@ async def items_action(body: ItemsActionRequest) -> ItemsActionOut:
 # ── sends ────────────────────────────────────────────────────────────────────
 
 @router.get("/sends", response_model=SendsOut)
-async def list_sends(filter: Literal["all", "mine", "auto"] = "all") -> SendsOut:
+async def list_sends(filter: Literal["all", "mine", "auto"] = "all",
+                     bot: Optional[BotName] = None) -> SendsOut:
     from database import db
     origin = {"all": None, "mine": "click", "auto": "auto"}[filter]
     need = await db.inbox_sends((SendStatus.FAILED.value, SendStatus.UNKNOWN.value), origin=origin,
-                                open_items_only=True)
+                                open_items_only=True, owner=bot)
     sent = await db.inbox_sends((SendStatus.SENT.value,), origin=origin,
-                                since=store.ts(store.now() - timedelta(days=30)))
+                                since=store.ts(store.now() - timedelta(days=30)), owner=bot)
     sources = {s["id"]: s for s in await db.inbox_list_sources()}
-    counts = await db.inbox_send_counts(store.ts(store.now() - timedelta(days=7)))
+    counts = await db.inbox_send_counts(store.ts(store.now() - timedelta(days=7)), bot)
 
     async def out(rows: list[dict]) -> list[SendOut]:
         return [SendOut(**await store.send_out(r, source=sources.get(r["source_id"], {})))

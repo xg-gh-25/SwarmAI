@@ -96,6 +96,7 @@ from core.inbox.models import (
     ThreadRef,
 )
 from core.inbox.mojibake import undo_latin1
+from core.inbox.owners import INBOX, owner_of
 from core.inbox.sources import base as sources_base
 
 logger = logging.getLogger(__name__)
@@ -438,6 +439,7 @@ def item_out(row: dict) -> dict:
     return {
         "id": row["id"], "lane": row["lane"], "state": row["state"],
         "source_id": row["source_id"], "source_kind": row["source_kind"],
+        "bot": owner_of(row["source_kind"]),
         "channel_label": channel_label(row["source_kind"]), "author": row["author"],
         "author_id": row.get("author_id") or "",
         "author_role": str(meta.get("author_role") or ""), "where": _where(row, meta),
@@ -617,7 +619,8 @@ def source_out(row: dict, *, feeds: Optional[int] = None,
         detail = " · ".join(parts)
     read_only = row["health"] == SourceHealth.READ_ONLY.value
     return {
-        "id": row["id"], "kind": row["kind"], "channel_label": channel_label(row["kind"]),
+        "id": row["id"], "kind": row["kind"], "bot": owner_of(row["kind"]),
+        "channel_label": channel_label(row["kind"]),
         "backend": row["backend"], "identity": identity, "interval_s": int(row["interval_s"]),
         "health": row["health"], "fix": "" if read_only else (row["fix"] or ""),
         "last_pull_at": row["last_pull_at"],
@@ -663,14 +666,14 @@ async def latency_by_source(days: int = LATENCY_DAYS) -> dict[str, dict]:
 
 
 async def latency_overall(days: int = LATENCY_DAYS) -> dict:
-    """``latency_by_source``'s figures pooled over every conversation source (Slack, mail,
-    GitHub; feeds are not waited on): p90 seconds from arrival to stored and to the first
+    """``latency_by_source``'s figures pooled over the Inbox Bot's sources (Slack, mail:
+    ``core.inbox.owners``): p90 seconds from arrival to stored and to the first
     draft, and how many items each is over. The Inbox Bot's measures (design
     2026-11-27-bots §8.5); once a Bot drafts ahead, the second is when a draft was ready."""
     from database import db
     samples = await db.inbox_latency_samples(ts(now() - timedelta(days=days)))
     conversation = {r["id"] for r in await db.inbox_list_sources()
-                    if r["category"] == SourceCategory.CONVERSATION.value}
+                    if r["category"] == SourceCategory.CONVERSATION.value and owner_of(r["kind"]) == INBOX}
     stored = [max(0.0, float(r["stored_s"])) for r in samples
               if r["source_id"] in conversation and r["stored_s"] is not None]
     drafted = [max(0.0, float(r["draft_s"])) for r in samples
@@ -720,15 +723,16 @@ async def purge_send(send_id: str) -> None:
     await db.inbox_delete_send(send_id)
 
 
-async def counts() -> dict:
-    """``schemas.inbox.InboxCounts`` fields. Snoozed items due again are woken and old
-    items swept first (``settle_items``)."""
+async def counts(owner: Optional[str] = None) -> dict:
+    """``schemas.inbox.InboxCounts`` fields; *owner*: only that Bot's sources
+    (``core.inbox.owners``). Snoozed items due again are woken and old items swept first
+    (``settle_items``)."""
     from database import db
     current = now()
     await settle_items(current)
-    items = await db.inbox_item_counts(ts(current - timedelta(hours=24)))
-    sends = await db.inbox_send_counts(ts(current - timedelta(days=7)))
-    sources = await db.inbox_list_sources()
+    items = await db.inbox_item_counts(ts(current - timedelta(hours=24)), owner)
+    sends = await db.inbox_send_counts(ts(current - timedelta(days=7)), owner)
+    sources = [s for s in await db.inbox_list_sources() if owner in (None, owner_of(s["kind"]))]
     pulls = [s["last_pull_at"] for s in sources if s["last_pull_at"]]
     return {
         "reply": items.get(Lane.REPLY.value, 0), "proposed": items.get(Lane.PROPOSED.value, 0),

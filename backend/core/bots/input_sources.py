@@ -3,7 +3,7 @@ docs/design/2026-12-01-bots-entry.md §3): the Bots page's Inputs view.
 
 Two layers kept apart: an **input kind** is what a Bot reads (``inputs.INPUT_KINDS``:
 ``inbox``, ``calendar``, ``code_review``); a **source** is what the person connected (an ``inbox_sources``
-row: Slack, mail, GitHub, a feed). Every source feeds the ``inbox`` input; the person's
+row: Slack, mail, GitHub, a feed). The Inbox Bot's sources (``core.inbox.owners``) feed the ``inbox`` input; the person's
 Outlook mail source (``calendar.outlook_mail_row``, the one the calendar is read through)
 also feeds ``calendar``. A Bot uses a kind exactly when a wake reads it: its definition
 names it AND its acceptance lists it (``inputs.accepted_inputs``, the protected record);
@@ -28,6 +28,7 @@ def input_map(rows: Iterable[dict], in_use: dict[str, Iterable[str]]) -> dict:
     *rows* and, per Bot, the inputs a wake reads (*in_use*: bot id -> kinds; the router
     gives the definition's inputs that the acceptance lists, as ``runner.wake`` reads)."""
     from core.bots.inputs import INPUT_KINDS, adapter_for
+    from core.inbox.owners import INBOX, owner_of
     from core.inbox.sources.calendar import outlook_mail_row
     rows = list(rows)
     used = {bot: set(kinds) for bot, kinds in in_use.items()}
@@ -39,7 +40,7 @@ def input_map(rows: Iterable[dict], in_use: dict[str, Iterable[str]]) -> dict:
     outlook = outlook_mail_row(rows)
     sources = []
     for row in rows:
-        serves = ["inbox"] + (["calendar"] if outlook is not None and row.get("id") == outlook.get("id") else [])
+        serves = (["inbox"] if owner_of(row.get("kind") or "") == INBOX else []) + (["calendar"] if outlook is not None and row.get("id") == outlook.get("id") else [])
         sources.append({"id": str(row.get("id")), "serves": serves,
                         "bots": sorted({b for k in serves for b in kinds[k]})})
     return {"kinds": kinds, "sources": sources}

@@ -1,7 +1,7 @@
 """Bots the product ships as templates (design docs/design/2026-11-27-bots.md §8, B3).
 
-The Inbox Bot is every user's once they connect an Inbox conversation source (Slack,
-mail, GitHub): ``seed_inbox_bot`` is called after such a source is connected
+The Inbox Bot is every user's once they connect a work channel (Slack, mail:
+``core.inbox.owners``): ``seed_inbox_bot`` is called after such a source is connected
 (``core.inbox.connect.add``) and at startup on the backend that runs the Inbox
 (``main``), and does this only when ``Bots/inbox`` does not exist and the Bot's protected
 store holds none of its records (``store.has_records``):

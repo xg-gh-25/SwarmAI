@@ -79,7 +79,8 @@ days (``feedback.sweep_ignored``), then dismisses the open items older than
 no owner feedback, the person did nothing).
 
 The first pull after 07:00 local each day also writes the trend summary
-(``trends.summarize`` over the last 24 h of TREND items).
+(``trends.summarize`` over the last 24 h of the feeds' TREND items: the External Signals
+Bot's daily pick, ``core.inbox.owners``).
 
 Triage, drafting and the trend summary are async contract functions (``core/inbox/
 {triage,trends}.py``); their model calls run off the event loop inside them. The runner's
@@ -100,6 +101,7 @@ from typing import Optional
 from core.inbox import health as source_health
 from core.inbox import feedback, send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
+from core.inbox.owners import INBOX, SIGNALS, owner_of
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import RateLimited, operation_budget
 
@@ -537,12 +539,13 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     # the Bots' open loops (core.inbox.open_loops; design 2026-11-27-bots §8.2 C): the
     # person's own messages with their text, in memory only, the others' without it
     handed = 0
-    if category is SourceCategory.CONVERSATION and (own or kept):
+    for_inbox = owner_of(row["kind"]) == INBOX      # the Inbox Bot reads its own sources only
+    if category is SourceCategory.CONVERSATION and for_inbox and (own or kept):
         from core.inbox.open_loops import hand_off
         handed = await hand_off(sid, me, own, [m for m, _l, _f in kept])
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
     new_items = sum(1 for _i, ins in stored.values() if ins)
-    if new_items or closed or triaged or handed:
+    if for_inbox and (new_items or closed or triaged or handed):
         # new items, items the person answered, or items a triage answer moved (an item a
         # failed triage left behind is triaged at a later pull): the Bots on the Inbox are
         # checked now (core.bots.triggers.check_now), a hint only. What wakes a Bot is what
@@ -680,7 +683,7 @@ async def maybe_summarize_trends() -> bool:
     if latest and latest["day"] == day:
         return False
     rows = await db.inbox_items_since(Lane.TREND.value,
-                                      store.ts(store.now() - timedelta(hours=24)))
+                                      store.ts(store.now() - timedelta(hours=24)), owner=SIGNALS)
     if not rows:
         return False
     try:

@@ -53,6 +53,7 @@ from uuid import uuid4
 
 from core.inbox import runner, store
 from core.inbox.models import Identity, SourceCategory, SourceHealth
+from core.inbox.owners import INBOX, owner_of
 from core.inbox.sources import base as sources_base
 
 logger = logging.getLogger(__name__)
@@ -380,25 +381,28 @@ async def add(kind: str, backend: str, options: Any, secrets: dict[str, str]) ->
             logger.debug("inbox: source close failed", exc_info=True)
     logger.info("inbox: source %s added (%s, %s)", source_id, kind, backend)
     runner.wake()
-    await seed_inbox_bot()
+    if owner_of(kind) == INBOX:
+        await seed_inbox_bot()
     return await db.inbox_get_source(source_id) or row
 
 
 async def seed_if_connected() -> None:
-    """At startup: when a conversation source is connected, the Inbox Bot exists
-    (``seed_inbox_bot``; a person who connected before Bots shipped gets it too)."""
+    """At startup: when a work channel is connected (a conversation source of the Inbox
+    Bot's, ``core.inbox.owners``), the Inbox Bot exists (``seed_inbox_bot``; a person who
+    connected before Bots shipped gets it too)."""
     from database import db
     try:
         rows = await db.inbox_list_sources()
     except Exception as exc:  # noqa: BLE001 — tried again at the next start
         logger.warning("inbox: sources unreadable for the Inbox Bot (%s)", type(exc).__name__)
         return
-    if any(r["category"] == SourceCategory.CONVERSATION.value for r in rows):
+    if any(r["category"] == SourceCategory.CONVERSATION.value and owner_of(r["kind"]) == INBOX
+           for r in rows):
         await seed_inbox_bot()
 
 
 async def seed_inbox_bot() -> None:
-    """A conversation source is connected: every user gets the Inbox Bot from its product
+    """A work channel is connected: every user gets the Inbox Bot from its product
     template (``core.bots.templates.seed_inbox_bot``; it starts once the person writes its
     goal). Never fails the connect."""
     try:
