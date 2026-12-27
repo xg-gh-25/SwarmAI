@@ -13,6 +13,7 @@
  * Service + heavy children are mocked at the boundary (ddd.ts, agents, the file
  * preview modal) — the components under test are our own code, exercised directly.
  */
+import { PAGE_HOME_EVENT } from './pageBar';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { BrainSummary, BrainDetail } from '../../services/ddd';
@@ -334,12 +335,12 @@ describe('BrainHub — Gallery (AC3)', () => {
     expect(screen.queryByTestId('brainhub-brain')).toBeNull();
   });
 
-  it('show-brain-hub with NO target on an open Brain goes back to the Hub home (the host title click)', async () => {
+  it.each([['show-brain-hub with NO target', 'swarm:show-brain-hub'], ['the page\'s name', PAGE_HOME_EVENT]])('%s on an open Brain goes back to the gallery', async (_what, event) => {
     render(<BrainHub defaultView="brain" />);
     await waitFor(() => expect(screen.getByTestId('dddcard-SwarmAI')).toBeTruthy());
     fireEvent.click(screen.getByTestId('dddcard-SwarmAI'));
     await waitFor(() => expect(screen.getByTestId('brainhub-brain')).toBeTruthy());
-    act(() => { window.dispatchEvent(new CustomEvent('swarm:show-brain-hub')); });
+    act(() => { window.dispatchEvent(new CustomEvent(event)); });
     await waitFor(() => expect(screen.queryByTestId('brainhub-brain')).toBeNull());
     expect(screen.getByTestId('dddcard-SwarmAI')).toBeTruthy();
   });

@@ -1,14 +1,12 @@
-/* eslint-disable react-refresh/only-export-components */
 import { forwardRef } from 'react';
-import clsx from 'clsx';
 import type { OpenTab } from '../types';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
-import { TabStatusIndicator } from './TabStatusIndicator';
+import { DoneMark, TabStatusIndicator } from './TabStatusIndicator';
 import { TabNoticeDot } from './TabNoticeBar';
 import { useTranslation } from 'react-i18next';
 import { tf } from '../tf';
-import type { SwarmOutActivity } from '../../../components/swarm-out/useSwarmOutActivity';
 import type { TabTaskState } from '../useTaskStates';
+import { useShortTitle } from '../shortTitle';
 
 /** the agent's colour (Swarm Out's "agent holds it" pill) */
 const AGENT = 'var(--line-judge)';
@@ -24,80 +22,56 @@ interface SessionTabProps {
   /** The tab's task state (useTaskStates), the same answer the line above the input shows.
    *  Absent: not known. */
   task?: TabTaskState;
-  maxTitleLength?: number;
   onKeyDown?: (e: React.KeyboardEvent) => void;
-  /** 'swarm-out': the pinned Swarm Out tab (pages/chat/swarmOut.ts) — its own colour
-   *  and icon, no close button, no shortcut hint. 'hive': the Hive tab after it, a child
-   *  of Swarm Out (index.css .session-tab--hive: dashed, in Swarm Out's colour) — the
-   *  cloud icon, a close button, no shortcut hint, and "from Swarm Out" on its hover. */
-  variant?: 'swarm-out' | 'hive';
-  /** Swarm Out only: work on the Hives. A badge says how many questions wait for the
-   *  person (amber, takes precedence) or else how many runs are running; the hive icon
-   *  breathes while any run is running. Null / absent = not known yet: nothing shown. */
-  activity?: SwarmOutActivity | null;
+  /** 'hive': a run's Hive session, shown in the Swarm Out bar (ChatHeader): the cloud icon,
+   *  no shortcut hint, and "from Swarm Out" on its hover. */
+  variant?: 'hive';
   /** A chat tab only. While a run its session dispatched is unsettled (``task.runs``), a
-   *  hexagon chip after the title with their number, in the agent's colour, amber when one
+   *  hexagon chip before the title (whose end the close button covers on hover) with their number, in the agent's colour, amber when one
    *  waits on the person; a click on it selects the tab and opens its Canvas on Runs. */
   onOpenRuns?: () => void;
 }
 
-/**
- * Truncates a title to the specified max length, adding "..." if truncated.
- * @param title - The title to truncate
- * @param maxLength - Maximum length before truncation (default 25)
- * @returns Truncated title with "..." suffix if needed
- */
-export function truncateTitle(title: string, maxLength: number = 25): string {
-  if (title.length <= maxLength) {
-    return title;
+/** One sign per tab, the strongest first: its task state, else "finished, not read yet". */
+type Sign = 'ask' | 'working' | 'done' | 'other' | null;
+function signOf(task: TabTaskState | undefined, unread: boolean): Sign {
+  switch (task?.state.kind) {
+    case 'waits_for_you': return 'ask';
+    case 'running': return 'working';
+    case 'waits_network': case 'background': case 'stopped_early': case 'left': return 'other';
+    default: return unread ? 'done' : null;
   }
-  return title.slice(0, maxLength) + '...';
 }
 
 /**
- * Individual session tab component for the tab bar.
- * Displays a chat icon, truncated title, close button, unread dot, and shortcut hint.
- * Supports keyboard navigation via onKeyDown prop.
+ * One chat in the tab strip (index.css .chat-tab).
  *
- * Validates: Requirements 1.3, 1.4, 1.5, 1.6
+ * The current chat is the only tab with a box: a bordered, brighter pill with its close
+ * button. The others are text, with a sign before the title that says how the chat is
+ * without opening it (TabStatusIndicator, DoneMark); one that waits on the person is
+ * tinted amber as well. It shows the chat's short title once there is one (shortTitle),
+ * its first words on hover. The title takes the width it needs up to the tab's maximum and is
+ * cut by the layout, never here, so the hover and a screen reader have all of it.
+ *
+ * `data-working` / `data-marked` are read by the light strand (SwarmFlow).
  */
 export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function SessionTab(
-  {
-    tab,
-    index,
-    isActive,
-    onSelect,
-    onClose,
-    status,
-    task,
-    maxTitleLength = 25,
-    onKeyDown,
-    variant,
-    activity,
-    onOpenRuns,
-  },
+  { tab, index, isActive, onSelect, onClose, status, task, onKeyDown, variant, onOpenRuns },
   ref
 ) {
-  const pinned = variant === 'swarm-out';
   const hive = variant === 'hive';
   const { t } = useTranslation();
-  const displayTitle = truncateTitle(tab.title, maxTitleLength);
   const runsMark = task?.runs;
-  const isUnread = !isActive && status === 'complete_unread';
+  const unread = !isActive && status === 'complete_unread';
+  const sign = signOf(task, unread);
+  // a run's Hive session is named by the run, already short
+  const shortTitle = useShortTitle(hive ? undefined : tab.sessionId, sign === 'working');
   // Show shortcut hint for first 9 tabs (Cmd/Ctrl+1 through Cmd/Ctrl+9)
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-  const shortcutLabel = !pinned && !hive && index != null && index < 9 ? `${isMac ? '\u2318' : 'Ctrl+'}${index + 1}` : null;
+  const shortcut = !hive && index != null && index < 9 ? `${isMac ? '\u2318' : 'Ctrl+'}${index + 1}` : null;
+  const name = hive ? tf(t, 'chat.swarmOut.hiveTabFrom', 'From Swarm Out · {{title}}', { title: tab.title }) : tab.title;
 
-  const handleClick = () => {
-    if (!isActive) {
-      onSelect(tab.id);
-    }
-  };
-
-  const handleClose = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent tab selection when clicking close
-    onClose(tab.id);
-  };
+  const select = () => { if (!isActive) onSelect(tab.id); };
 
   return (
     <div
@@ -105,73 +79,34 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
       role="tab"
       aria-selected={isActive}
       tabIndex={0}
-      onClick={handleClick}
+      onClick={select}
       onKeyDown={(e) => {
-        // Handle Enter/Space for selection
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          handleClick();
-          return;
-        }
-        // Delegate arrow key navigation to parent
-        onKeyDown?.(e);
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); return; }
+        onKeyDown?.(e);   // the arrows move along the strip (SessionTabBar)
       }}
-      className={clsx(
-        // Piano keys (2026-10-24, index.css .session-tab): inactive tabs are keys lit
-        // from above (top light, 3px edge, drop shadow; hover lifts 1px, press sinks
-        // 2px). The active tab takes the chat body's colour, keeps the 2px accent rule
-        // on top, and joins the chat below through a 5px foot + two reverse corners
-        // drawn by pseudo-elements. Every state keeps the same 30px box and 1px
-        // border, so selecting a tab never shifts the strip (GUI12).
-        'session-tab group/tab flex items-center gap-1.5 h-[30px] px-2.5 cursor-pointer border',
-        'min-w-0 max-w-[220px] flex-shrink-0',
-        pinned && 'session-tab--swarm-out',
-        hive && 'session-tab--hive',
-        isActive
-          ? 'session-tab--active text-[var(--color-text)] font-medium'
-          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-      )}
+      className={`chat-tab group/tab${hive ? ' chat-tab--hive' : ''}`}
+      data-sign={sign ?? undefined}
+      data-unread={unread || undefined}
+      data-working={sign === 'working' || undefined}
+      data-marked={sign ? true : undefined}
+      title={shortcut ? `${name}  ${shortcut}` : name}
     >
-      {/* Unread dot — 6px accent pulsing dot with a soft glow. Uses the product
-          accent var so it matches the theme (not a hardcoded blue). */}
-      {isUnread && (
-        <span
-          className="w-1.5 h-1.5 rounded-full flex-shrink-0 animate-pulse bg-[var(--color-primary)]"
-          style={{ boxShadow: '0 0 5px color-mix(in srgb, var(--color-primary) 55%, transparent)' }}
-          role="img"
-          aria-label={tf(t, 'chat.tabStatus.unread', 'Unread messages')}
-        />
-      )}
-
-      {/* Chat icon */}
-      <span
-        className={clsx('material-symbols-outlined icon-xs flex-shrink-0', pinned && activity?.running ? 'swarm-out-icon--busy' : null)}
-        data-testid={pinned ? 'swarm-out-icon' : hive ? 'hive-tab-icon' : undefined}
-      >
-        {pinned ? 'hive' : hive ? 'cloud' : 'chat_bubble'}
-      </span>
-
+      {hive && <span className="material-symbols-outlined icon-xs flex-shrink-0" data-testid="hive-tab-icon" aria-hidden>cloud</span>}
       {/* Where its work is: running, waiting for the person, going on after the turn,
-          stopped early (nothing when finished) */}
+          stopped early (nothing when finished and read) */}
       {task && <TabStatusIndicator state={task.state} />}
-
+      {sign === 'done' && <DoneMark />}
       {/* Background tab with an in-tab warning/error notice */}
       <TabNoticeDot tabId={tab.id} sessionId={tab.sessionId} isActive={isActive} />
 
-      {/* Truncated title */}
-      <span className="truncate text-[12.5px]"
-        title={hive ? tf(t, 'chat.swarmOut.hiveTabFrom', 'From Swarm Out · {{title}}', { title: tab.title }) : tab.title}>
-        {displayTitle}
-      </span>
-
       {/* The runs this tab's session dispatched, still unsettled (the ring before
           the title counts what runs on this machine). */}
-      {!pinned && !hive && runsMark && runsMark.live > 0 && (
+      {!hive && runsMark && runsMark.live > 0 && (
         <button
           type="button"
           data-testid="tab-runs-mark"
           data-waits={runsMark.waits || undefined}
-          className="inline-flex items-center gap-0.5 flex-shrink-0 px-1.5 rounded-full text-[10.5px] leading-[16px] font-semibold tabular-nums"
+          className="inline-flex items-center gap-0.5 flex-shrink-0 px-1.5 rounded-full text-meta font-semibold tabular-nums"
           style={runsMark.waits
             ? { background: 'var(--color-status-warning)', color: 'var(--color-bg)' }
             : { color: AGENT, background: `color-mix(in srgb, ${AGENT} 14%, transparent)` }}
@@ -190,39 +125,18 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
         </button>
       )}
 
-      {pinned && activity && (activity.waiting > 0 || activity.running > 0) && (
-        <span
-          className={clsx('swarm-out-badge', activity.waiting > 0 && 'swarm-out-badge--ask')}
-          data-testid="swarm-out-badge"
-        >
-          {activity.waiting > 0
-            ? tf(t, 'chat.swarmOut.waiting', '{{n}} 等你', { n: activity.waiting })
-            : tf(t, 'chat.swarmOut.running', '{{n}} 在跑', { n: activity.running })}
-        </span>
-      )}
+      <span className="chat-tab-title">{shortTitle ?? tab.title}</span>
 
-      {/* Shortcut hint — shown on hover, 9px mono font, dim color */}
-      {shortcutLabel && (
-        <span className="text-[11px] font-mono text-[var(--color-text-dim)] opacity-0 group-hover/tab:opacity-100 transition-opacity flex-shrink-0 ml-auto">
-          {shortcutLabel}
-        </span>
-      )}
-
-      {/* Close button — hidden by default, fades in on tab hover (also visible
-          when the tab is active so the current tab is always closable). */}
-      {!pinned && <button
-        onClick={handleClose}
+      {/* Always shown on the current tab; on the others it comes over the title's end on
+          hover, so a tab does not change size under the pointer. */}
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onClose(tab.id); }}
         aria-label={t('ui.SessionTab.close', { title: tab.title })}
-        className={clsx(
-          'w-[18px] h-[18px] inline-flex items-center justify-center rounded transition-all duration-150 flex-shrink-0',
-          isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover/tab:opacity-100',
-          'hover:bg-[var(--color-hover)]',
-          'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-        )}
+        className="chat-tab-close"
       >
-        <span className="material-symbols-outlined icon-xs">close</span>
-      </button>}
+        <span className="material-symbols-outlined icon-xs" aria-hidden>close</span>
+      </button>
     </div>
   );
-}
-);
+});

@@ -1248,6 +1248,15 @@ async def get_session(session_id: str):
     )
 
 
+@router.post("/sessions/{session_id}/short-title")
+async def make_short_title(session_id: str) -> dict:
+    """The few words the chat's tab shows, as ``{"title": str | null}``: made once from the
+    first message, then kept with the session (core/session_titles)."""
+    from core.session_titles import short_title
+
+    return {"title": await short_title(session_id)}
+
+
 def _turn_key(msg: dict) -> Optional[str]:
     """The turn a row belongs to: its client_id without the ``-asst`` suffix
     (a continuation and a Stop receipt carry their turn's), or None (old rows)."""

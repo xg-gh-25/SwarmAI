@@ -1,15 +1,24 @@
-import clsx from 'clsx';
+import type { CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenTab } from '../types';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
 import type { TabTaskState } from '../useTaskStates';
 import { SessionTabBar } from './SessionTabBar';
 import { SessionTab } from './SessionTab';
-import { hiveTabOf, isSwarmOutTab, normalTabs } from '../swarmOut';
-import { useSwarmOutActivity } from '../../../components/swarm-out/useSwarmOutActivity';
+import { TabStatusIndicator } from './TabStatusIndicator';
+import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalTabs } from '../swarmOut';
+import { swarmOutBar } from '../../../components/swarm-out/barSlot';
+import { goChats } from '../../../stores/mainPlaceStore';
+import { closeOpenOverlays } from '../../../components/layout/useExclusiveOverlay';
+import { PLACES, type PlaceId } from '../../../components/layout/navTable';
+import { pageBar } from '../../../components/layout/pageBar';
 import { useHealth } from '../../../contexts/HealthContext';
 
 interface ChatHeaderProps {
+  /** The place whose page is open over the chats, if one is: its bar takes this row. */
+  page?: PlaceId | null;
+  /** The page's name was clicked: back to the first view of that place. */
+  onPageHome?: () => void;
   // Tab management
   openTabs: OpenTab[];
   activeTabId: string | null;
@@ -57,38 +66,48 @@ const TONE = {
   },
 } as const;
 
-/** The pinned Swarm Out tab with the Hives' activity (polled only while it exists). */
-function SwarmOutPinnedTab({ tab, isActive, onSelect, status, task }: {
-  tab: OpenTab; isActive: boolean; onSelect: (id: string) => void; status?: TabStatus; task?: TabTaskState;
-}) {
-  const activity = useSwarmOutActivity();
+/** The bar's way back, with how the person's chats are doing: how many work, how many wait. */
+function BackToChats({ tabs, taskStates }: { tabs: OpenTab[]; taskStates?: Record<string, TabTaskState> }) {
+  const { t } = useTranslation();
+  const kinds = tabs.map((tab) => taskStates?.[tab.id]?.state.kind);
+  const working = kinds.filter((k) => k === 'running').length;
+  const waiting = kinds.filter((k) => k === 'waits_for_you').length;
   return (
-    <SessionTab tab={tab} isActive={isActive} onSelect={onSelect} onClose={() => {}} status={status} task={task} variant="swarm-out" activity={activity} />
+    <button type="button" className="swarm-out-back" onClick={() => { closeOpenOverlays(); goChats(); }} title={t('ui.ChatHeader.backToChats')} data-testid="back-to-chats">
+      <span className="material-symbols-outlined icon-sm" aria-hidden>arrow_back</span>
+      {t('ui.ChatHeader.chats')}
+      {working > 0 && (
+        <span className="inline-flex items-center gap-1 tabular-nums" aria-label={t('ui.ChatHeader.chatsWorking', { count: working })} data-testid="back-working">
+          <span className="state-spin" aria-hidden />{working}
+        </span>
+      )}
+      {waiting > 0 && (
+        <span className="inline-flex items-center gap-1 tabular-nums" aria-label={t('ui.ChatHeader.chatsWaiting', { count: waiting })} data-testid="back-waiting">
+          <span className="state-disc state-disc--ask" aria-hidden>?</span>{waiting}
+        </span>
+      )}
+    </button>
   );
 }
 
 /**
- * Chat Header Component - spans full width with session tabs and action buttons.
+ * ChatHeader — the row above the content, one of three:
  *
- * Layout:
- * ┌─────────────────────────────────────────────────────────────────────┐
- * │ [Tab1][Tab2][Tab3]...[+]←scroll→ │ [Swarm Out]        [health warn] │
- * │ ◄ SessionTabBar ("+" at tail) ►  ◄ pinned ►   ◄─ right cluster ──► │
- * └──────────────────────────────────────────────────────────────────────┘
+ * - **The chats** (`chat-tab-bar`): the person's own tabs and "+" (SessionTabBar).
+ * - **Swarm Out** (`swarm-out-bar`), while its tab or a Hive session opened from it is
+ *   shown: its own colour instead of the tabs, so it never reads as one more chat. It holds
+ *   the way back to the chats, the dashboard's views and where tasks can run (the dashboard
+ *   fills `swarmOutBar`), and the open Hive session, which is Swarm Out's child: while it is
+ *   the one shown, the way back leads to Swarm Out.
+ * - **An open page** (`page-bar`): the same bar in the place's own colour, with its name;
+ *   the page fills the rest (`pageBar`: its tabs, its views; OverlayHost).
  *
- * The new-session "+" lives at the TAIL of the tab strip (inside SessionTabBar).
- * The strip only takes the width its tabs need (it shrinks and scrolls when they
- * overflow), so the pinned Swarm Out tab (pages/chat/swarmOut.ts) follows the "+"
- * after a gap and a divider, outside the scrolling strip, which holds the user's
- * own chat tabs only. The right cluster holds the health warning (shown when not
- * connected) and the outputs pill.
- * The Alerts "Needs You" pill was MOVED to the left-sidebar top slot
- * (run_2bdc68ad) — a global attention signal belongs on the fixed-width left
- * chrome, not on the Canvas-shifting tab row; ChatPage portals it there.
- *
- * Validates: Requirements 1.1, 1.2, 1.3, 1.4, 2.1
+ * The right end of all three holds the outputs pill and the health warning (shown when not
+ * connected). The rows have one height, so moving between them shifts nothing.
  */
 export function ChatHeader({
+  page = null,
+  onPageHome,
   openTabs,
   activeTabId,
   onTabSelect,
@@ -108,67 +127,62 @@ export function ChatHeader({
   // lastSeenOutputCount caught up to outputCount → pill hides; it reappears only when a
   // NEW output pushes outputCount above what was last seen. (Was `outputCount > 0`, which
   // nagged for the whole session.)
-  const showOutputsPill = outputCount > lastSeenOutputCount && !canvasOpen;
-  // The strip holds the user's own chat tabs; the pinned Swarm Out tab follows the
-  // strip's "+" behind a divider (pages/chat/swarmOut.ts).
-  const userTabs = normalTabs(openTabs);
-  const swarmOutTab = openTabs.find((tab) => isSwarmOutTab(tab.id));
-  // The Hive tab (a dispatched run's session) sits right after Swarm Out, in its group,
-  // behind a branch line that marks it as opened from Swarm Out.
+  const showOutputsPill = !page && outputCount > lastSeenOutputCount && !canvasOpen;
+  const chats = normalTabs(openTabs);
   const hiveTab = hiveTabOf(openTabs);
+  const inHive = isHiveTab(activeTabId);
+  const onSwarmOut = isSwarmOutTab(activeTabId) || inHive;
+  const swarmOutTask = taskStates?.[SWARM_OUT_TAB_ID];
+  const hive = hiveTab && (
+    <div role="tablist" aria-label={t('ui.ChatHeader.hiveSession')} className="min-w-0">
+      <SessionTab tab={hiveTab} isActive={inHive} onSelect={onTabSelect} onClose={onTabClose}
+        status={tabStatuses?.[hiveTab.id]} task={taskStates?.[hiveTab.id]} variant="hive" />
+    </div>
+  );
 
   return (
-    <div className="h-10 px-4 flex items-center flex-shrink-0 gap-4 relative z-10 bg-[var(--color-bg-chrome)] shadow-[inset_0_-1px_0_var(--color-border)]">
-      {/* Left Section: Session Tab Bar (the "+" new-session button lives at the
-          tail of the strip, inside SessionTabBar). */}
-      <SessionTabBar
-        tabs={userTabs}
-        activeTabId={activeTabId}
-        onTabSelect={onTabSelect}
-        onTabClose={onTabClose}
-        tabStatuses={tabStatuses}
-        taskStates={taskStates}
-        onNewTab={onNewSession}
-        isNewTabDisabled={isNewTabDisabled}
-      />
-
-      {/* Pinned Swarm Out tab: right after the strip's "+", set apart by a gap and a
-          divider so it reads as its own place, not one more chat tab. Outside the
-          scrolling strip, so it never scrolls away. */}
-      {swarmOutTab && (
-        <div className="flex items-center gap-3 flex-shrink-0 self-stretch">
-          <span
-            aria-hidden="true"
-            className="self-center w-px h-5 bg-[var(--color-text-muted)] opacity-40"
-            data-testid="swarm-out-divider"
-          />
-          <div role="tablist" aria-label={t('ui.ChatHeader.swarmOut')} className="flex items-center self-stretch">
-            <SwarmOutPinnedTab
-              tab={swarmOutTab}
-              isActive={swarmOutTab.id === activeTabId}
-              onSelect={onTabSelect}
-              status={tabStatuses?.[swarmOutTab.id]}
-              task={taskStates?.[swarmOutTab.id]}
-            />
-            {/* the Hive tab branches off Swarm Out: a dashed line from it, so the two
-                read as parent and child, not as two tabs side by side */}
-            {hiveTab && (
-              <span aria-hidden="true" data-testid="hive-tab-branch"
-                className={clsx('swarm-out-branch', hiveTab.id === activeTabId && 'swarm-out-branch--active')} />
-            )}
-            {hiveTab && (
-              <SessionTab
-                tab={hiveTab}
-                isActive={hiveTab.id === activeTabId}
-                onSelect={onTabSelect}
-                onClose={onTabClose}
-                status={tabStatuses?.[hiveTab.id]}
-                task={taskStates?.[hiveTab.id]}
-                variant="hive"
-              />
-            )}
-          </div>
-        </div>
+    <div className={page || onSwarmOut ? 'app-bar swarm-out-bar' : 'app-bar'} data-testid={page ? 'page-bar' : onSwarmOut ? 'swarm-out-bar' : 'chat-bar'}
+      style={{ '--bar-tint': PLACES[page ?? 'swarm-out'].tint } as CSSProperties}
+      data-strand={page || onSwarmOut ? 'bar' : undefined}>
+      {page ? (
+        <>
+          <BackToChats tabs={chats} taskStates={taskStates} />
+          <h1 className="swarm-out-title" data-testid="page-title">
+            <button type="button" onClick={onPageHome} title={t(PLACES[page].labelKey)} data-testid="page-home">
+              <span className="material-symbols-outlined icon-md" aria-hidden>{PLACES[page].glyph}</span><span className="bar-name">{t(PLACES[page].labelKey)}</span>
+            </button>
+          </h1>
+          <div ref={pageBar.ref} className="flex flex-1 min-w-0 items-center gap-3" />
+        </>
+      ) : !onSwarmOut ? (
+        <SessionTabBar
+          tabs={chats}
+          activeTabId={activeTabId}
+          onTabSelect={onTabSelect}
+          onTabClose={onTabClose}
+          tabStatuses={tabStatuses}
+          taskStates={taskStates}
+          onNewTab={onNewSession}
+          isNewTabDisabled={isNewTabDisabled}
+        />
+      ) : inHive ? (
+        <>
+          <button type="button" className="swarm-out-back" onClick={() => onTabSelect(SWARM_OUT_TAB_ID)}
+            title={t('ui.ChatHeader.backToSwarmOut')} data-testid="back-to-swarm-out">
+            <span className="material-symbols-outlined icon-sm" aria-hidden>arrow_back</span>{t(PLACES['swarm-out'].labelKey)}
+          </button>
+          {hive}
+        </>
+      ) : (
+        <>
+          <BackToChats tabs={chats} taskStates={taskStates} />
+          <h1 className="swarm-out-title">
+            <span className="material-symbols-outlined icon-md" aria-hidden>{PLACES['swarm-out'].glyph}</span><span className="bar-name">{t(PLACES['swarm-out'].labelKey)}</span>
+            {swarmOutTask && <TabStatusIndicator state={swarmOutTask.state} />}
+          </h1>
+          <div ref={swarmOutBar.ref} className="flex flex-1 min-w-0 items-center gap-3" />
+          {hive}
+        </>
       )}
 
       {/* Right Section: Outputs pill + Health Warning (pushed to the far right) */}

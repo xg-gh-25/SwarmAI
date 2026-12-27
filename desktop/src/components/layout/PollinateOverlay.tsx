@@ -34,7 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { classifyLoadError } from '../../services/api';
 import { assetThumbUrl, type PollinateEval, type PollinateProgress, type PollinateWork } from '../../services/pollinate';
-import { Tabs } from '../overlay';
+import { SurfaceTabs } from '../overlay';
 import { OverlayError } from './OverlayState';
 import { PollinateWorkCard, sizeText } from './PollinateWorkCard';
 
@@ -436,8 +436,8 @@ export function PollinateContent({ onDispatch, close, onContinue }: PollinateCon
   return (
     <div ref={setBox} className="flex-1 min-h-0 flex flex-col relative" data-testid="pollinate-overlay">
       {has && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-[var(--color-border)]">
-          <Tabs value={tab} onChange={setTab} testid="pollinate-tabs" items={[
+        <div className="flex flex-wrap items-center gap-3 px-4 py-2">
+          <SurfaceTabs value={tab} onChange={setTab} testid="pollinate-tabs" label={t('ui.navTable.pollinate')} items={[
             { key: 'works', label: t('ui.PollinateOverlay.tabWorks'), testid: 'pollinate-tab-works' },
             { key: 'eval', label: t('ui.PollinateOverlay.tabEval'), testid: 'pollinate-tab-eval' },
           ]} />

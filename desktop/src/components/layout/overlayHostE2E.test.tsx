@@ -19,6 +19,7 @@ import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import { render, screen, act, cleanup, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OverlayProvider } from '../../contexts/OverlayContext';
+import { LayoutProvider } from '../../contexts/LayoutContext';
 import { ExplorerProvider } from '../../contexts/ExplorerContext';
 import { OverlayHost } from './OverlayHost';
 import './overlaySurfaces'; // side-effect: register the REAL surfaces
@@ -41,7 +42,6 @@ vi.mock('../../services/todos', () => ({
 vi.mock('../../services/jobs', () => ({
   jobsService: {
     fetchRoster: vi.fn().mockResolvedValue([]),
-    fetchOverview: vi.fn().mockResolvedValue(null),
   },
 }));
 vi.mock('../../services/pipelines', () => ({
@@ -90,7 +90,7 @@ function renderHost() {
   return render(
     <QueryClientProvider client={qc}>
       <ExplorerProvider>
-        <OverlayProvider><OverlayHost /></OverlayProvider>
+        <LayoutProvider><OverlayProvider><OverlayHost /></OverlayProvider></LayoutProvider>
       </ExplorerProvider>
     </QueryClientProvider>,
   );
@@ -111,8 +111,7 @@ afterEach(cleanup);
 // registered render fn produces. This is the ACT contract, id-by-id.
 const SURFACES: Array<{ event: string; testid: string; label: string }> = [
   { event: 'swarm:show-todo', testid: 'todo-overlay', label: 'ToDo' },
-  { event: 'swarm:show-jobs', testid: 'jobs-overlay', label: 'Jobs & Runs' },
-  { event: 'swarm:show-pipeline', testid: 'pipeline-overlay', label: 'Pipeline' },
+  { event: 'swarm:show-jobs', testid: 'bots-overlay', label: 'Bots, on its jobs' },
   { event: 'swarm:show-pollinate', testid: 'pollinate-overlay', label: 'Pollinate' },
   { event: 'swarm:show-swarmws', testid: 'swarmws-overlay', label: 'SwarmWS' },
   { event: 'swarm:show-brain-hub', testid: 'brain-hub-overlay', label: 'Brain Hub' },
@@ -128,14 +127,14 @@ describe('OverlayHost E2E — swarm:show-<id> OPENS the mapped real surface (age
     it(`${s.event} → opens ${s.label}`, async () => {
       renderHost();
       // nothing open initially
-      expect(screen.queryByTestId('overlay-host-scrim')).toBeNull();
+      expect(screen.queryByTestId('page-stage')).toBeNull();
       // fire the exact event the agent ui_action / nav card dispatches
       await act(async () => {
         window.dispatchEvent(new CustomEvent(s.event));
         await Promise.resolve();
       });
-      // the host mounted the mapped surface (scrim up + this surface's content)
-      expect(screen.getByTestId('overlay-host-scrim')).toBeInTheDocument();
+      // the host mounted the mapped surface (its page + this surface's content)
+      expect(screen.getByTestId('page-stage')).toBeInTheDocument();
       expect(await screen.findByTestId(s.testid)).toBeInTheDocument();
     });
   }
@@ -147,19 +146,17 @@ describe('OverlayHost E2E — swarm:show-<id> OPENS the mapped real surface (age
     await act(async () => { window.dispatchEvent(new CustomEvent('swarm:show-jobs')); await Promise.resolve(); });
     // ToDo gone, Jobs shown — exactly one surface open
     expect(screen.queryByTestId('todo-overlay')).toBeNull();
-    expect(await screen.findByTestId('jobs-overlay')).toBeInTheDocument();
+    expect(await screen.findByTestId('bots-overlay')).toBeInTheDocument();
   });
 
   it('back-to-chat closes the open surface', async () => {
     renderHost();
     await act(async () => { window.dispatchEvent(new CustomEvent('swarm:show-context')); await Promise.resolve(); });
-    expect(screen.getByTestId('overlay-host-scrim')).toBeInTheDocument();
+    expect(screen.getByTestId('page-stage')).toBeInTheDocument();
     await act(async () => {
       window.dispatchEvent(new CustomEvent('swarm:back-to-chat'));
       await Promise.resolve();
     });
-    // the host unmounts after its 300 ms exit backstop: wait for that (bounded), not a
-    // fixed 350 ms, which a timer late by 50 ms under full-suite load missed (2026-10-24)
-    await waitFor(() => expect(screen.queryByTestId('overlay-host-scrim')).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByTestId('page-stage')).toBeNull());
   });
 });

@@ -5,7 +5,7 @@ export const view = (page: Page) => (id: string) => page.getByTestId(id).filter(
 
 export const tabList = (page: Page) => page.getByRole('tablist', { name: 'Session tabs' }).getByRole('tab');
 
-/** Open the app and wait until its saved tabs are back: the page starts with a temporary
+/** Open the app on the person's chats and wait until its saved tabs are back: the page starts with a temporary
  *  tab and replaces it when the saved tabs load, so counting before that counts the wrong
  *  tabs (and a tab opened then is dropped). */
 export async function openRestored(page: Page) {
@@ -14,6 +14,11 @@ export async function openRestored(page: Page) {
   await page.goto('/');
   await restored;
   await expect(page.getByTestId('chat-input')).toBeVisible();
+  // it opens where it was left: from Swarm Out there is no tab strip, only the way back
+  const back = page.getByTestId('back-to-chats');
+  await expect(back.or(page.getByTestId('session-tab-bar'))).toBeVisible();
+  if (await back.isVisible()) await back.click();
+  await expect(page.getByTestId('session-tab-bar')).toBeVisible();
 }
 
 /** The "+" that opens a tab. At the tab limit it is renamed ("System resources are
@@ -31,7 +36,7 @@ export const newTabButton = (page: Page) =>
 export async function soleTab(page: Page) {
   const tabs = tabList(page);
   const close = /^Close /;
-  const own = tabs.filter({ has: page.getByRole('button', { name: close }) });   // Swarm Out has no Close
+  const own = tabs.filter({ has: page.getByRole('button', { name: close }) });
   for (let n = await own.count(); n > 1; n--) {
     await own.first().getByRole('button', { name: close }).click();
     await expect(own).toHaveCount(n - 1);

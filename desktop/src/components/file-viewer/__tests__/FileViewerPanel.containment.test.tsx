@@ -9,12 +9,10 @@
  * with Canvas line count.
  *
  * This asserts the containment is present AND on the correct node: the INNER content
- * column (which holds the Canvas outputs navbar + FileViewer), NOT the outer panel box
- * (which holds the overhanging `.canvas-spout` — containment there would clip it).
+ * column (which holds the Canvas outputs navbar + FileViewer).
  *
  * Mutation check: remove `style={{ contain: 'layout' }}` from the content column →
- * `content column has contain:layout` RED. Move it to the outer box → `outer panel box
- * does NOT set contain (spout must not be clipped)` RED.
+ * `content column has contain:layout` RED.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
@@ -62,15 +60,5 @@ describe('FileViewerPanel Canvas-content-column containment', () => {
     // clip to the column instead of the viewport. Paint isolation for the 6th-recurrence
     // lag is scoped to HtmlRenderer's root instead (no fixed descendants there).
     expect(contentColumn.style.contain).not.toContain('paint');
-  });
-
-  it('the outer panel box (holding the spout) does NOT set contain (spout must overhang, not be clipped)', () => {
-    render(<FileViewerPanel {...baseProps} />);
-    const outer = screen.getByTestId('file-viewer-panel') as HTMLElement;
-    // The spout is a direct child of the outer box.
-    expect(outer.querySelector('[data-testid="canvas-spout"]')).toBeTruthy();
-    // Outer box must NOT be layout/paint/size-contained — that would establish a
-    // containing block that clips the left:-10px overhanging spout.
-    expect(outer.style.contain).toBeFalsy();
   });
 });

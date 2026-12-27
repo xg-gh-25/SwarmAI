@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
@@ -122,7 +123,10 @@ export default function Modal({
 
   if (!isRendering) return null;
 
-  return (
+  // On <body>: a dialog belongs to the window, not to the part of the app that asked. The
+  // chats behind an open page are hidden (index.css .app-row[data-page]), and their dialogs
+  // must still show.
+  return createPortal(
     // pt-11: the macOS title bar overlays the top 28px of the window (TitleBarStyle::Overlay,
     // src-tauri/src/lib.rs); the card starts 16px below it, and its height is capped at
     // 100% of the scrim's own box, not at a share of 100vh, so the whole card stays in view.
@@ -173,6 +177,7 @@ export default function Modal({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -96,7 +96,7 @@ export function ChatDropZone({ children, addFiles, addWorkspaceFiles }: ChatDrop
 
   return (
     <div
-      className="relative flex-1 flex flex-col overflow-hidden"
+      className="relative flex-1 flex flex-col min-h-0"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}

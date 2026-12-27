@@ -8,13 +8,17 @@
  * - `Stat`          a metric: uppercase label, display number, optional hint line
  * - `SectionLabel`  a block heading: meta, 600, uppercase, muted
  * - `Tabs`          underline tabs, optional count per tab
- * - `Segmented`     a filter: the selected option on a light primary tint
+ * - `ViewSwitch`    a few views of one thing in a bar (a page's tabs, a surface's views)
+ * - `SurfaceTabs`   a surface's own views, drawn in the page's bar (its slot), or as a
+ *                   `Tabs` row in place where there is no page around it
+ * - `Segmented`     a filter: the selected option raised, in the text colour
  * - `StatusBadge`   dot + text in one of five tones
  * - `Hint`          one line of muted explanatory text, no box
  * - `TableHead`     a table header row cell style (`tableHeadClass`)
  * - `ROW_1` / `ROW_2` the two row heights (36 / 48 px)
  */
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import { createContext, useContext, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 
 export const ROW_1 = 'min-h-[36px]';
@@ -55,8 +59,8 @@ export interface TabItem<K extends string> {
   id?: string;
 }
 
-/** The overlay tab bar: a segmented track; the selected tab in the brand colour, the
- *  others lit on hover, so it reads as a set of switchable views. Arrow keys, Home and
+/** The overlay tab bar: a segmented track; the selected tab is a fill, the others lit on
+ *  hover, so it reads as a set of switchable views. Arrow keys, Home and
  *  End move the choice; only the selected tab is in the Tab order. ``controls`` names
  *  the panel the tabs switch (aria-controls). */
 export function Tabs<K extends string>({ items, value, onChange, label, testid, controls }: {
@@ -78,7 +82,7 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
     // flex-wrap: in an overlay too narrow for every tab the row wraps, so no tab is cut
     // off behind a scroll the person cannot see
     <div role="tablist" aria-label={label} data-testid={testid}
-      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg p-[3px]"
+      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl p-[3px]"
       style={{ background: TINT('--color-text', 6) }}>
       {items.map((t) => {
         const on = t.key === value;
@@ -87,12 +91,11 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
             aria-controls={controls} tabIndex={on ? 0 : -1}
             onClick={() => onChange(t.key)} onKeyDown={onKey}
             className={clsx(
-              'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-body transition-colors',
+              'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[13px] px-3 text-body transition-colors',
               'focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-primary)]',
-              on ? 'font-semibold text-[var(--color-primary)]'
+              on ? 'font-semibold text-[var(--color-text)]'
                  : 'text-[var(--color-text-muted)] hover:bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)] hover:text-[var(--color-text)]')}
-            style={on ? { background: TINT('--color-primary', 16),
-                          boxShadow: `inset 0 0 0 1px ${TINT('--color-primary', 40)}` } : undefined}>
+            style={on ? { background: TINT('--color-text', 13) } : undefined}>
             {t.icon && <span className="material-symbols-outlined icon-xs" aria-hidden>{t.icon}</span>}
             {t.label}
             {t.hint && <span className="text-meta font-normal text-[var(--color-text-faint)]">{t.hint}</span>}
@@ -112,6 +115,76 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
   );
 }
 
+/** The place at the right end of the page's bar (OverlayHost) for the shown surface's own
+ *  controls; null where there is no page around it (a surface rendered on its own). */
+export const HeaderSlotContext = createContext<HTMLElement | null>(null);
+
+/** A few views of one thing, in a bar: one track, the shown view a fill (`.view-switch`). */
+export function ViewSwitch<K extends string>({ items, value, onChange, label, testid, controls }: {
+  items: TabItem<K>[]; value: K; onChange: (k: K) => void; label?: string; testid?: string; controls?: string;
+}) {
+  // the arrows move along the switch, Enter or Space chooses: choosing a page moves the
+  // focus into it, so a choice made by an arrow would end the walk along the switch
+  const move = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const all = [...(e.currentTarget.parentElement?.children ?? [])] as HTMLElement[];
+    const i = all.indexOf(e.currentTarget);
+    const to = e.key === 'ArrowRight' ? (i + 1) % all.length : e.key === 'ArrowLeft' ? (i - 1 + all.length) % all.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    all[to].focus();
+  };
+  return (
+    <div role="tablist" aria-label={label} data-testid={testid} className="view-switch">
+      {items.map((i) => (
+        <button key={i.key} type="button" role="tab" id={i.id} aria-selected={i.key === value} aria-controls={controls}
+          tabIndex={i.key === value ? 0 : -1} onKeyDown={move} data-testid={i.testid} onClick={() => onChange(i.key)}>
+          {i.label}
+          {i.count != null && (
+            <span data-testid={i.testid ? `${i.testid}-count` : undefined}
+              className="ml-1.5 rounded-full px-1.5 text-meta font-semibold tabular-nums"
+              style={i.tone === 'alert' ? { background: 'var(--color-waits)', color: 'var(--color-waits-ink)' } : { background: TINT('--color-text', 10) }}>
+              {i.count}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A surface's own views, at the right end of the page's bar: a small switch, and a "?" for
+ * the one that explains how it works (`help`), which goes back to the first view when
+ * pressed again. `inline` wraps the plain `Tabs` row used where there is no page around.
+ */
+export function SurfaceTabs<K extends string>({ help, inline, ...tabs }: {
+  items: TabItem<K>[]; value: K; onChange: (k: K) => void; label?: string; testid?: string;
+  controls?: string; help?: K; inline?: (row: ReactNode) => ReactNode;
+}) {
+  const slot = useContext(HeaderSlotContext);
+  if (!slot) {
+    const row = <Tabs {...tabs} />;
+    return <>{inline ? inline(row) : row}</>;
+  }
+  const { items, value, onChange } = tabs;
+  const views = items.filter((i) => i.key !== help);
+  const guide = items.find((i) => i.key === help);
+  return createPortal(
+    <>
+      {views.length > 1 && <ViewSwitch {...tabs} items={views} />}
+      {guide && (
+        <button type="button" className="icon-btn-lg rounded-full text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)] aria-pressed:text-[var(--color-text)] aria-pressed:bg-[var(--color-hover)]"
+          aria-pressed={value === guide.key} title={guide.label} aria-label={guide.label} data-testid={guide.testid}
+          onClick={() => onChange(value === guide.key ? views[0].key : guide.key)}>
+          <span className="material-symbols-outlined icon-md" aria-hidden>help</span>
+        </button>
+      )}
+    </>,
+    slot,
+  );
+}
+
 export interface SegmentOption<K extends string> { key: K; label: string; testid?: string }
 
 export function Segmented<K extends string>({ options, value, onChange, label }: {
@@ -126,9 +199,8 @@ export function Segmented<K extends string>({ options, value, onChange, label }:
           return (
             <button key={o.key} type="button" role="radio" aria-checked={on} data-testid={o.testid}
               onClick={() => onChange(o.key)}
-              style={on ? { background: TINT('--color-primary', 15) } : undefined}
               className={clsx('h-6 px-2.5 rounded text-small transition-colors',
-                on ? 'text-[var(--color-primary)] font-semibold' : 'text-[var(--color-text-muted)]')}>
+                on ? 'bg-[var(--color-hover)] text-[var(--color-text)] font-semibold' : 'text-[var(--color-text-muted)]')}>
               {o.label}
             </button>
           );

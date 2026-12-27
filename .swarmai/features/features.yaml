@@ -2,7 +2,7 @@
 # them (the app shell, chat page, i18n, services, packages, most of backend/core). Two
 # groups own code no walk exercises past start-up: api-health-q56c owns backend parts
 # that only load at start-up (Inbox, Hive and Swarm Out, eval, job handlers, CLI
-# scripts), and no-account-banner-6atk, the walk that loads the UI, owns the overlays no
+# scripts), and no-account-banner-6atk, the walk that loads the UI, owns the pages no
 # walk opens (each a lazy chunk; the Bots page and the Inbox in it are the bots-* walks').
 # The chat walks co-own the turn path's gates, recall
 # and prompt sources (run_protocol, ingestion, feature_map, skills, context).
@@ -23,9 +23,9 @@ features:
       - desktop/src/pages/SettingsPage.tsx
     spec: specs/first-run-setup-q8rx.spec.ts
   - id: pipeline-view-vmna
-    title: Open the Pipeline view from the left nav
-    reach: Click Pipeline in the left nav
-    expect: The Pipeline panel opens inside the window and Close dismisses it
+    title: Pipelines open as a view of Swarm Out
+    reach: Click Swarm Out in the left nav, then Pipelines in its bar
+    expect: The pipelines show inside the window and Chats leads back to the chat
     target: app
     owns:
       - backend/core/feature_map/
@@ -39,9 +39,9 @@ features:
       - desktop/src/components/layout/pipelineRows.ts
     spec: specs/pipeline-view-vmna.spec.ts
   - id: todo-view-55s5
-    title: Open ToDo from the left nav
-    reach: Click ToDo in the left nav
-    expect: The ToDo panel opens inside the window and Close dismisses it
+    title: ToDo opens beside the decisions in Needs You
+    reach: Click Needs You in the left nav, then ToDo in its bar
+    expect: The ToDos show inside the window and Chats leads back to the chat
     target: app
     owns:
       - backend/routers/todos.py
@@ -50,21 +50,21 @@ features:
       - desktop/src/components/layout/todoWorkPacket.ts
     spec: specs/todo-view-55s5.spec.ts
   - id: jobs-view-k98s
-    title: Open Jobs & Runs from the left nav
-    reach: Click Jobs & Runs in the left nav
-    expect: The Jobs & Runs panel opens inside the window and Close dismisses it
+    title: Scheduled jobs open inside Bots
+    reach: Click Bots in the left nav, then Built in under On a schedule
+    expect: The jobs show inside the window and Chats leads back to the chat
     target: app
     owns:
       - backend/jobs/handlers/
       - backend/routers/autonomous_jobs.py
       - backend/routers/jobs.py
-      - desktop/src/components/layout/JobsRunsOverlay.tsx
+      - desktop/src/components/layout/JobsPane.tsx
       - desktop/src/utils/cronWords.ts
     spec: specs/jobs-view-k98s.spec.ts
   - id: settings-view-ze9a
     title: Open Settings and close it with Escape
     reach: Click Settings in the left nav
-    expect: Settings opens inside the window with its sections; Escape closes it
+    expect: Settings opens inside the window with its pages listed at the left; Escape closes it
     target: app
     owns:
       - backend/hive/
@@ -74,8 +74,8 @@ features:
       - desktop/src/pages/SettingsPage.tsx
     spec: specs/settings-view-ze9a.spec.ts
   - id: brain-hub-bvcc
-    title: Brain Hub shows the two built-in Brains
-    reach: Click Brain Hub in the left nav
+    title: Brain shows the two built-in Brains
+    reach: Click Brain in the left nav
     expect: The SwarmAI Brain and the General Brain are shown, with New Brain
     target: app
     owns:
@@ -95,7 +95,7 @@ features:
     spec: specs/brain-hub-bvcc.spec.ts
   - id: capabilities-view-6qa4
     title: Capabilities lists the built-in apps
-    reach: Click Capabilities in the left nav
+    reach: Click Settings in the left nav, then Capabilities
     expect: The Apps view lists app cards, with Skills, Experts and Connections views to switch to
     target: app
     owns:
@@ -130,6 +130,9 @@ features:
       - backend/routers/settings.py
       - desktop/src/components/common/CredentialBanner.tsx
       - desktop/src/components/layout/ArtifactsOverlay.tsx
+      - desktop/src/components/layout/BrainLearning.tsx
+      - desktop/src/components/layout/OutputPreview.tsx
+      - desktop/src/components/layout/outcomes.ts
       - desktop/src/components/layout/CMBrainOverlay.tsx
       - desktop/src/components/layout/needYouParts.tsx
       - desktop/src/components/layout/CdfFlowDetails.tsx
@@ -294,12 +297,13 @@ features:
       - desktop/src/stores/sessionWorkStore.ts
     spec: specs/chat-background-agent-q6hn.spec.ts
   - id: chat-history-title-v5dk
-    title: A chat keeps the name of its first message in History
-    reach: Send two messages in one chat, open History, search for words of the second
-    expect: The chat is listed under the first message, never the second; the search finds it under the same name; sessions SwarmAI started by itself (Bots, automatic runs) are behind a switch of their own
+    title: A chat keeps the name of its first message in All Chats, and is deleted there
+    reach: Send two messages in one chat, open All Chats, search for words of the second, delete the chat
+    expect: The chat is listed under the first message, never the second; the search finds it under the same name; deleting it asks first, over the page; sessions SwarmAI started by itself (Bots, automatic runs) are behind a switch of their own
     target: app
     owns:
       - backend/core/session_manager.py
+      - backend/core/session_titles.py
       - desktop/src/components/layout/HistoryOverlay.tsx
       - desktop/src/pages/chat/components/RightSidebar/HistoryView.tsx
     spec: specs/chat-history-title-v5dk.spec.ts
@@ -457,8 +461,8 @@ features:
   # owns nothing: always replayed, since any UI change can push a panel's content past
   # its edge (a flex item's default min width, a nowrap row, a fixed-width column)
   - id: overlays-fit-window-wmag
-    title: Every overlay and the Swarm Out tab keep their content inside the panel
-    reach: Open each left-nav overlay and each of its tabs, and each Swarm Out view, with long real-shaped data
-    expect: No content runs past the panel's edge or is cut off where no scroll reaches it, in both viewports
+    title: Every page and Swarm Out keep their content inside the page
+    reach: Open each page of the left nav and each of its views, and each Swarm Out view, with long real-shaped data
+    expect: No content runs past the page's edge or is cut off where no scroll reaches it, in both viewports
     target: app
     spec: specs/overlays-fit-window-wmag.spec.ts

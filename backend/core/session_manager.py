@@ -67,6 +67,8 @@ _UNATTENDED_STARTS = ("[Bot research", "[Bot review]", "[Automatic run]",
 class Opening:
     title: str
     unattended: bool
+    #: the first words the person said, longer than the title; "" when there are none
+    said: str = ""
 
 
 async def session_openings(session_ids: Optional[Sequence[str]] = None) -> dict[str, Opening]:
@@ -78,7 +80,8 @@ async def session_openings(session_ids: Optional[Sequence[str]] = None) -> dict[
         # a fixed instruction, the same for all of them
         title = stored if marked and stored not in UNNAMED else words[:TITLE_MAX]
         out[sid] = Opening(title=title or stored or "New Chat",
-                           unattended=bool(marked) or words.startswith(_UNATTENDED_STARTS))
+                           unattended=bool(marked) or words.startswith(_UNATTENDED_STARTS),
+                           said=words)
     return out
 
 

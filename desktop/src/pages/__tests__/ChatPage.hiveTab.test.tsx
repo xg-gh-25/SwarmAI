@@ -93,8 +93,8 @@ const relayCalls = (method: string, sid: string) => calls.filter((c) => c.method
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 50)); });
 
 async function openSwarmOut() {
-  await waitFor(() => expect(screen.getByTestId('swarm-out-icon')).toBeTruthy(), { timeout: 5000 });
-  fireEvent.click(screen.getByTestId('swarm-out-icon'));
+  await waitFor(() => expect(screen.getByTestId('nav-swarm-out')).toBeTruthy(), { timeout: 5000 });
+  fireEvent.click(screen.getByTestId('nav-swarm-out'));
   // the run board shows both runs: a running one as a card, a settled one counted under
   // "Recently done" (an accepted one folded into its day's line, opened by openRun)
   await waitFor(() => expect(screen.queryAllByTestId('so-run-card').length + Number(screen.queryByTestId('so-recent-count')?.textContent ?? 0)).toBe(2), { timeout: 5000 });
@@ -140,7 +140,7 @@ describe('ChatPage — the Hive tab', () => {
     await openSwarmOut();
     await openRun('First run');
     await settle();
-    fireEvent.click(screen.getByTestId('swarm-out-icon'));
+    fireEvent.click(screen.getByTestId('nav-swarm-out'));
     await openRun('Second run');
     await settle();
     expect(hiveTabs()).toHaveLength(1);
@@ -149,7 +149,7 @@ describe('ChatPage — the Hive tab', () => {
     expect(relayCalls('post', 'S2')).toHaveLength(1);
     expect(isRemote('S2')).toBe(true);
     expect(isRemote('S1')).toBe(false);
-    fireEvent.click(screen.getByTestId('swarm-out-icon'));
+    fireEvent.click(screen.getByTestId('nav-swarm-out'));
     await openRun('Second run');
     await settle();
     expect(relayCalls('post', 'S2')).toHaveLength(1);
@@ -163,7 +163,7 @@ describe('ChatPage — the Hive tab', () => {
     await settle();
     const box = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'half a thought' } });
-    fireEvent.click(screen.getByTestId('swarm-out-icon'));
+    fireEvent.click(screen.getByTestId('nav-swarm-out'));
     await settle();
     await openRun('Second run');
     await settle();
@@ -223,7 +223,7 @@ describe('ChatPage — the Hive tab', () => {
     await settle();
     expect(hiveTabs()).toHaveLength(1);
     expect(screen.getByTestId('hive-tab-read-only')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('swarm-out-icon'));
+    fireEvent.click(screen.getByTestId('nav-swarm-out'));
     await openRun('First run');
     await settle();
     expect(screen.queryByTestId('hive-tab-read-only')).toBeNull();      // an open run takes messages
@@ -231,7 +231,7 @@ describe('ChatPage — the Hive tab', () => {
 
   it('a link to Swarm Out settings (from Settings or Usage) switches to the Swarm Out tab on its settings view', async () => {
     mount();
-    await waitFor(() => expect(screen.getByTestId('swarm-out-icon')).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('nav-swarm-out')).toBeTruthy(), { timeout: 5000 });
     expect(screen.queryByTestId('swarm-out-settings')).toBeNull();
     await act(async () => { openSwarmOutSettings(); });
     await settle();

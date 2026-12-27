@@ -26,6 +26,11 @@ const SRC = join(__dirname, '..');
 
 export const FILES = [
   'components/layout/ThreeColumnLayout.tsx',
+  'components/layout/LeftNav.tsx',
+  'components/layout/SwarmFlow.tsx',
+  'components/layout/SettingsRail.tsx',
+  'components/layout/BrainLearning.tsx',
+  'components/layout/OutputPreview.tsx',
   'components/layout/OverlayHost.tsx',
   'components/layout/overlayShell.tsx',
   'components/layout/OverlayState.tsx',
@@ -60,7 +65,7 @@ export const FILES = [
   'components/inbox/SentLane.tsx',
   'components/inbox/ChannelSettings.tsx',
   'components/inbox/FeedEditor.tsx',
-  'components/layout/JobsRunsOverlay.tsx',
+  'components/layout/JobsPane.tsx',
   'components/layout/CapabilitiesOverlay.tsx',
   'pages/eval/EvalOverlay.tsx',
   'pages/eval/OverviewTab.tsx',
@@ -97,6 +102,7 @@ export const FILES = [
   'pages/chat/components/ChatStarter.tsx',
   'pages/chat/components/ChatHeader.tsx',
   'pages/chat/components/SessionTabBar.tsx',
+  'pages/chat/components/AlertsPill.tsx',
   'pages/chat/components/TabStatusIndicator.tsx',
 ];
 

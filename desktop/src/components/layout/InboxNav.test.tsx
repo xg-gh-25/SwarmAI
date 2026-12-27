@@ -1,22 +1,15 @@
 /**
- * The Inbox in the Left Nav and the overlay registry: since 2026-12-01 it is the Inbox Bot's
- * Work tab inside Bots (design docs/design/2026-12-01-bots-entry.md §5).
+ * Where the Inbox and the pipelines show in the left nav, and their badges.
  *
- * Invariants:
- *   - one card, Bots, is the first card of the Work zone, directly before ToDo; there is
- *     no Inbox card (and no Community card);
- *   - its badge is what waits on the person across Bots: the sum of each Bot's
- *     attention_count (GET /bots), the Inbox Bot's holding the Inbox's replies; `reply`
- *     from GET /inbox/counts only when no Inbox Bot count holds them; shown only when > 0,
- *     absent when nothing could be read;
- *   - the Pipelines card's badge is this machine's runs waiting on the person (GET
- *     /pipelines/analytics), shown only when > 0;
- *   - 'inbox' is no overlay of its own; 'bots' is a registered Work-zone overlay of width
- *     xl that agents cannot open (not in ALL_SHOW_EVENTS);
- *   - the four channel colour tokens exist once for light and once for dark;
- *   - the CDF diagram's queue stage no longer says INBOX.
+ * - The Inbox is the Inbox Bot's Work tab inside Bots: no nav key and no surface of its own.
+ * - The Bots badge is what waits on the person across Bots: the sum of each Bot's
+ *   attention_count, the Inbox Bot's holding the Inbox's replies; `reply` from GET
+ *   /inbox/counts only when no Inbox Bot count holds them; only when > 0.
+ * - This machine's pipeline runs waiting on the person count on the Swarm Out key.
+ * - The four channel colour tokens exist once for light and once for dark, and the CDF
+ *   diagram's queue stage does not say INBOX.
  *
- * Drives the real LeftSidebar; only the HTTP boundary and the pty are mocked.
+ * Drives the real LeftNav; only the HTTP boundary and the pty are mocked.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
@@ -27,8 +20,8 @@ import { LayoutProvider } from '../../contexts/LayoutContext';
 import { OverlayProvider } from '../../contexts/OverlayContext';
 import { TerminalProvider } from '../../contexts/TerminalContext';
 import { ToastProvider } from '../../contexts/ToastContext';
-import { LeftSidebar } from './ThreeColumnLayout';
-import { NAV } from './navTable';
+import { LeftNav } from './LeftNav';
+import { placeOf, PLACES } from './navTable';
 import { OVERLAY_IDS } from './overlayIds';
 import { registeredOverlayIds } from './overlayRegistry';
 import { ALL_SHOW_EVENTS } from './useExclusiveOverlay';
@@ -51,6 +44,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     // the nav reads the count route, never the list (which probes each Bot's machine)
     : url === '/bots' ? Promise.reject(new Error('the nav must not read the Bots list'))
     : url === '/bots/attention-count' ? botsAnswer().then((r) => ({ data: { bots: (r as { data: unknown }).data } }))
+    : url === '/swarm-out/runs' ? { data: { runs: [], asks: [], errors: [] } }
     : url === '/pipelines/analytics' ? analyticsAnswer() : { data: [] }));
   const other = vi.fn(async () => ({ data: {} }));
   return { ...actual, default: { get, post: other, put: other, delete: other,
@@ -62,7 +56,7 @@ function renderSidebar() {
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider><LayoutProvider><OverlayProvider><TerminalProvider>
-        <LeftSidebar />
+        <LeftNav />
       </TerminalProvider></OverlayProvider></LayoutProvider></ToastProvider>
     </QueryClientProvider>,
   );
@@ -75,16 +69,11 @@ afterEach(() => {
   analyticsAnswer = async () => ({ data: {} });
 });
 
-describe('Inbox nav card', () => {
-  it('Bots is the first Work card, before ToDo, and there is no Inbox card', () => {
+describe('Bots nav key', () => {
+  it('Bots is a nav key; the Inbox is not (it is the Inbox Bot’s Work tab)', () => {
     renderSidebar();
-    const nav = screen.getByTestId('nav-icons');
-    const ids = Array.from(nav.querySelectorAll('button[data-testid^="nav-"]')).map((b) => b.getAttribute('data-testid'));
-    const firstWork = ids.findIndex((id) => NAV[(id ?? '').replace(/^nav-/, '') as keyof typeof NAV]?.zone === 'work');
-    expect(ids[firstWork]).toBe('nav-bots');
-    expect(ids[firstWork + 1]).toBe('nav-todo');
-    expect(ids).not.toContain('nav-community');  // the Inbox replaced the Community page
-    expect(ids).not.toContain('nav-inbox');      // the Inbox is the Inbox Bot's Work tab
+    expect(screen.queryByTestId('nav-community')).toBeNull();
+    expect(screen.queryByTestId('nav-inbox')).toBeNull();
     expect(screen.getByTestId('nav-bots')).toHaveTextContent('Bots');
   });
 
@@ -122,13 +111,13 @@ describe('Inbox nav card', () => {
 });
 
 describe('Inbox overlay registration', () => {
-  it('is no overlay of its own; Bots is a Work-zone overlay of width xl that agents cannot open', async () => {
+  it('is no surface of its own; Bots is a place that agents cannot open', async () => {
     await import('./overlaySurfaces');
     expect(OVERLAY_IDS).not.toContain('inbox');
     expect(registeredOverlayIds()).not.toContain('inbox');
     expect(registeredOverlayIds()).toContain('bots');
-    expect((NAV as Record<string, unknown>).inbox).toBeUndefined();
-    expect(NAV.bots).toMatchObject({ zone: 'work', navLabelKey: 'ui.navTable.bots', width: 'xl' });
+    expect(placeOf('inbox')).toBeNull();
+    expect(PLACES.bots.home).toBe('bots');
     expect(ALL_SHOW_EVENTS).not.toContain('swarm:show-inbox');
     expect(ALL_SHOW_EVENTS).not.toContain('swarm:show-bots');
   });
@@ -160,7 +149,7 @@ describe('Inbox design tokens and naming', () => {
   });
 });
 
-describe('Pipelines nav card', () => {
+describe('Swarm Out nav key', () => {
   const run = (o: Record<string, unknown>) => ({ id: 'r', requirement: 'Req', status: 'completed', profile: 'full',
     created_at: '2026-10-31T10:00:00Z', updated_at: '2026-10-31T10:20:00Z', needs_you: false, audit: [], ...o });
 
@@ -171,7 +160,7 @@ describe('Pipelines nav card', () => {
       run({ id: 'drop', status: 'abandoned', needs_you: true }),     // Swarm's to carry: not counted
       run({ id: 'done' })] }] } });
     renderSidebar();
-    await waitFor(() => expect(screen.getByTestId('nav-pipeline-badge')).toHaveTextContent('2'));
+    await waitFor(() => expect(screen.getByTestId('nav-swarm-out-badge')).toHaveTextContent('2'));
   });
 
   it('shows no badge when no run waits on the person', async () => {
@@ -180,6 +169,6 @@ describe('Pipelines nav card', () => {
     renderSidebar();
     await waitFor(() => expect(asked).toBe(true));
     await new Promise((r) => setTimeout(r, 0));
-    expect(screen.queryByTestId('nav-pipeline-badge')).toBeNull();
+    expect(screen.queryByTestId('nav-swarm-out-badge')).toBeNull();
   });
 });

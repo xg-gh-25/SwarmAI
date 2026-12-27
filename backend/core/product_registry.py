@@ -83,7 +83,7 @@ _STORE_VERSION = 1
 # re-backfill ADDS/refreshes via register_batch AND runs _purge_excluded, which drops
 # stored rows a NEW exclusion rule now rejects — so a version bump both re-adds with the
 # new logic AND removes now-excluded noise (register_batch alone never removes).
-_BACKFILL_VERSION = 4  # run_cb127db1: bumped so the re-backfill re-runs once and RESTORES the Pipeline REPORT rows a prior _purge_excluded wrongly deleted (fix routes purge through derive_role, single door)
+_BACKFILL_VERSION = 5  # 5: the purge drops the atomic-write temp files (`.!<pid>!name`) recorded before _is_garbage knew them
 
 # Run 2 AC4: bounded store. Registering past this cap evicts the OLDEST entries by
 # last_touched inside the same flock-guarded _upsert (never a parallel writer, P8).
@@ -238,6 +238,9 @@ def _is_garbage(rel_path: str) -> bool:
     (trailing tilde) are ALL caught — not just a naive final-suffix match.
     """
     norm = rel_path.replace("\\", "/")
+    # An atomic write's temp file (macOS: `.!<pid>!<name>`), seen before it is renamed.
+    if norm.rsplit("/", 1)[-1].startswith(".!"):
+        return True
     # Trailing-tilde editor backup (draft.html~).
     if norm.endswith("~"):
         return True

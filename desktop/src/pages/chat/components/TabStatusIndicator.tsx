@@ -6,6 +6,7 @@
  * mark next to it is amber then).
  *
  * - ``TabStatusIndicator`` — the mark
+ * - ``DoneMark`` — a turn that finished while the person was elsewhere, not read yet
  *
  * Accessibility: it is labelled with the state's sentence, unless ``decorative`` (the line
  * says the words itself).
@@ -22,10 +23,8 @@ interface TabStatusIndicatorProps {
   decorative?: boolean;
 }
 
-/** Glyph colour: the status colour mixed 60/40 with --color-text, so the 12px glyph
- *  is >= 4.5:1 on the tab in both themes (the plain warning colour is 2.8:1 on the
- *  light chrome). Dots use the plain theme colour. Theme variables only (index.css). */
-const ERROR_TEXT = 'text-[color-mix(in_srgb,var(--color-status-error)_60%,var(--color-text))]';
+/** Text in the warning colour: mixed 60/40 with --color-text so it is >= 4.5:1 on the tab
+ *  in both themes (the plain colour is 2.8:1 on the light chrome). */
 export const WARNING_TEXT = 'text-[color-mix(in_srgb,var(--color-status-warning)_60%,var(--color-text))]';
 /** work that goes on: the fixed running colour, never the accent the person picks */
 export const RUNNING_TEXT = 'text-[color-mix(in_srgb,var(--color-status-running)_80%,var(--color-text))]';
@@ -49,15 +48,16 @@ export function TabStatusIndicator({ state, decorative }: TabStatusIndicatorProp
       </>
     ));
   };
+  // One shape per state, so they are told apart without their colour: a turning ring (a
+  // turn runs), a still ring (work goes on), a disc with its sign (it needs the person,
+  // or it stopped). The discs are index.css .state-disc.
   switch (state.kind) {
     case 'running':
-      return glyph('w-2 h-2 rounded-full bg-[var(--color-primary)] animate-pulse inline-block', null);
+      return glyph('state-spin', null);
     case 'waits_for_you':
       // the runs mark is the amber sign; what goes on here meanwhile keeps its ring
       if (state.what.type === 'run' && !decorative) return state.also ? ring(state.also) : null;
-      return state.what.type === 'permission'
-        ? glyph(`material-symbols-outlined icon-xs ${WARNING_TEXT}`, 'warning')
-        : glyph(`${WARNING_TEXT} text-small font-semibold`, '?');
+      return glyph('state-disc state-disc--ask', '?');
     case 'waits_network':
       return glyph('material-symbols-outlined icon-xs text-[var(--color-text-muted)]', 'cloud_off');
     case 'background':
@@ -69,8 +69,22 @@ export function TabStatusIndicator({ state, decorative }: TabStatusIndicatorProp
       // the person's own Stop is no alarm
       return state.why === 'you'
         ? glyph('material-symbols-outlined icon-xs text-[var(--color-text-muted)]', 'stop')
-        : glyph(`${ERROR_TEXT} text-small font-semibold`, '!');
+        : glyph('state-disc state-disc--stop', '!');
     default:
       return null;
   }
+}
+
+/** The turn finished and the person has not looked yet. It turns no more: done is a check,
+ *  not one more pulsing dot beside the working ones. */
+export function DoneMark() {
+  const { t } = useTranslation();
+  return (
+    <span className="state-disc state-disc--done leading-none flex-shrink-0" role="img" data-task-mark="done"
+      aria-label={tf(t, 'chat.tabStatus.unread', 'Unread messages')} title={tf(t, 'chat.tabStatus.unread', 'Unread messages')}>
+      <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M2.5 6.3 5 8.7 9.5 3.6" />
+      </svg>
+    </span>
+  );
 }

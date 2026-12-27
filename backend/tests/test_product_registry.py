@@ -619,6 +619,7 @@ class TestRun3GarbageFilter:
         [
             "Knowledge/Library/deck.html.bak-1788437117",  # trailing epoch-bak
             "Knowledge/Library/deck.bak.html",             # double-ext: .bak mid-name
+            "Knowledge/Library/.!74121!deck.html",         # an atomic write seen before its rename
             "Knowledge/Library/deck.html.broken-hostclose",
             "Knowledge/Library/notes.md.tmp",
             "Knowledge/Library/data.corrupt-20260930",

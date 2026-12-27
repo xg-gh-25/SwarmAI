@@ -1,18 +1,21 @@
 import { describe, it, expect, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { swarmOutService, type SwarmOutRun, type SwarmOutRuns } from '../../../services/swarmOut';
+import { render, screen } from '@testing-library/react';
 import { ChatHeader } from './ChatHeader';
 import { HealthContext, type HealthContextValue } from '../../../contexts/HealthContext';
 import type { OpenTab } from '../types';
+import type { TaskState } from '../taskState';
+import type { TabTaskState } from '../useTaskStates';
+import { PLACES } from '../../../components/layout/navTable';
+import { BACK_TO_CHAT_EVENT } from '../../../components/layout/useExclusiveOverlay';
+import { GO_CHATS_EVENT } from '../../../stores/mainPlaceStore';
+
+// asks the backend; its own test is ../shortTitle.test.tsx
+vi.mock('../shortTitle', () => ({ useShortTitle: () => null }));
 
 // ChatHeader uses useTranslation (tail "+" labels, health warnings, the outputs pill's
 // plural). react-i18next is not mocked: the app's i18n (test-setup) renders the real
 // English text, plurals and interpolation included.
 
-// The pinned Swarm Out tab polls the Hives' activity; by default there is none.
-vi.mock('../../../services/swarmOut', () => ({
-  swarmOutService: { runs: vi.fn(async () => ({ runs: [], asks: [], errors: [] })) },
-}));
 
 /**
  * ChatHeader — the 🔔 Alerts "Needs You" pill was RELOCATED to the left-sidebar
@@ -132,128 +135,82 @@ describe('ChatHeader — pill respects lastSeenOutputCount (run_9dd59523, no nag
   });
 });
 
-describe('ChatHeader — pinned Swarm Out tab', () => {
-  function renderWithSwarmOut(activeTabId: string, onTabSelect = vi.fn()) {
-    const tabs: OpenTab[] = [
-      { id: 'tab-0', title: 'One', agentId: 'a1', isNew: false },
-      { id: 'swarm-out', title: 'Swarm Out', agentId: 'a1', isNew: true },
-      { id: 'tab-1', title: 'Two', agentId: 'a1', isNew: false },
-    ];
+describe('ChatHeader — Swarm Out and an open page take the row, in their own colour', () => {
+  const HIVE = 'hive-session:9db44de7-b39e-4a35-b739-85b656a04264';
+  const tabs: OpenTab[] = [
+    { id: 'tab-0', title: 'One', agentId: 'a1', isNew: false, sessionId: 's0' },
+    { id: 'swarm-out', title: 'Swarm Out', agentId: 'a1', isNew: true },
+    { id: 'tab-1', title: 'Two', agentId: 'a1', isNew: false, sessionId: 's1' },
+  ];
+  const hiveTab: OpenTab = { id: HIVE, title: 'E2E run · demo', agentId: 'a1', isNew: false };
+  function show(activeTabId: string, over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
+    const onTabSelect = vi.fn();
     render(
       <HealthContext.Provider value={makeHealth('connected')}>
-        <ChatHeader
-          openTabs={tabs}
-          activeTabId={activeTabId}
-          onTabSelect={onTabSelect}
-          onTabClose={vi.fn()}
-          onNewSession={vi.fn()}
-          outputCount={1}
-        />
+        <ChatHeader openTabs={tabs} activeTabId={activeTabId} onTabSelect={onTabSelect}
+          onTabClose={vi.fn()} onNewSession={vi.fn()} outputCount={1} {...over} />
       </HealthContext.Provider>,
     );
     return onTabSelect;
   }
+  const heard = (event: string, act: () => void) => {
+    const on = vi.fn();
+    window.addEventListener(event, on);
+    act();
+    window.removeEventListener(event, on);
+    return on.mock.calls.length;
+  };
 
-  it('keeps Swarm Out out of the strip: the strip holds the user tabs only', () => {
-    renderWithSwarmOut('tab-0');
+  it('the strip holds the person\'s own chats, never Swarm Out', () => {
+    show('tab-0');
     const strip = screen.getByRole('tablist', { name: 'Session tabs' });
     expect(strip.textContent).toContain('One');
     expect(strip.textContent).toContain('Two');
     expect(strip.textContent).not.toContain('Swarm Out');
+    expect(screen.getByTestId('chat-bar')).toBeInTheDocument();
   });
 
-  it('renders Swarm Out apart from the strip, with no close button', () => {
-    renderWithSwarmOut('tab-0');
-    const pinned = screen.getByRole('tablist', { name: 'Swarm Out' });
-    expect(pinned.textContent).toContain('Swarm Out');
-    expect(screen.queryByLabelText('Close Swarm Out')).toBeNull();
+  it('on Swarm Out the bar replaces the strip, with the way back to the chats', () => {
+    show('swarm-out');
+    expect(screen.queryByRole('tablist', { name: 'Session tabs' })).toBeNull();
+    const bar = screen.getByTestId('swarm-out-bar');
+    expect(bar.querySelector('h1')!.textContent).toContain('Swarm Out');
+    expect(heard(GO_CHATS_EVENT, () => screen.getByTestId('back-to-chats').click())).toBe(1);
   });
 
-  it('places Swarm Out right after the "+", behind a divider, before the right cluster', () => {
-    renderWithSwarmOut('tab-0');
-    const plus = screen.getByLabelText('New Session');
-    const divider = screen.getByTestId('swarm-out-divider');
-    const pinned = screen.getByRole('tablist', { name: 'Swarm Out' });
-    const follows = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(plus, divider)).toBe(true);
-    expect(follows(divider, pinned)).toBe(true);
-    // The right cluster (outputs pill / health) comes after it, not before.
-    expect(follows(pinned, screen.getByTestId('chat-header-outputs-pill'))).toBe(true);
-    // Not inside the scrolling strip, so it never scrolls away.
-    expect(plus.closest('.session-tab-bar')!.contains(pinned)).toBe(false);
+  it('the way back says how many chats work and how many wait on the person', () => {
+    const state = (tabId: string, s: TaskState): TabTaskState => ({ tabId, sessionId: tabId, title: tabId, state: s, enteredAt: 1, runs: null });
+    show('swarm-out', { taskStates: {
+      'tab-0': state('tab-0', { kind: 'running' } as TaskState),
+      'tab-1': state('tab-1', { kind: 'waits_for_you', what: { type: 'question' } } as unknown as TaskState) } });
+    expect(screen.getByTestId('back-working').textContent).toBe('1');
+    expect(screen.getByTestId('back-waiting').textContent).toContain('1');
   });
 
-  it('the Hive tab branches off Swarm Out: a branch line between them, its own icon and hover', () => {
-    const tabs: OpenTab[] = [
-      { id: 'tab-0', title: 'One', agentId: 'a1', isNew: false },
-      { id: 'swarm-out', title: 'Swarm Out', agentId: 'a1', isNew: true },
-      { id: 'hive-session:9db44de7-b39e-4a35-b739-85b656a04264', title: 'E2E run · demo', agentId: 'a1', isNew: false },
-    ];
-    render(
-      <HealthContext.Provider value={makeHealth('connected')}>
-        <ChatHeader openTabs={tabs} activeTabId="tab-0" onTabSelect={vi.fn()} onTabClose={vi.fn()} onNewSession={vi.fn()} />
-      </HealthContext.Provider>,
-    );
-    const group = screen.getByRole('tablist', { name: 'Swarm Out' });
-    const [swarmOut, hive] = [...group.querySelectorAll('[role="tab"]')];
-    const branch = screen.getByTestId('hive-tab-branch');
-    const follows = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(swarmOut, branch) && follows(branch, hive)).toBe(true);
-    expect(hive.className).toContain('session-tab--hive');
+  it('a Hive session is Swarm Out\'s child: its tab is in that bar, beside the way back to Swarm Out', () => {
+    const onTabSelect = show(HIVE, { openTabs: [...tabs, hiveTab] });
+    expect(screen.queryByRole('tablist', { name: 'Session tabs' })).toBeNull();
     expect(screen.getByTestId('hive-tab-icon').textContent).toBe('cloud');
-    expect(screen.getByTestId('swarm-out-icon').textContent).toBe('hive');
-    expect(hive.querySelector('[title]')!.getAttribute('title')).toContain('Swarm Out');
-  });
-
-  it('selecting it goes through onTabSelect like any tab', () => {
-    const onTabSelect = renderWithSwarmOut('tab-0');
-    screen.getByRole('tablist', { name: 'Swarm Out' }).querySelector('[role="tab"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(screen.getByRole('tab').getAttribute('title')).toContain('Swarm Out');
+    screen.getByTestId('back-to-swarm-out').click();
     expect(onTabSelect).toHaveBeenCalledWith('swarm-out');
   });
-});
 
-describe('ChatHeader — Swarm Out tab shows the Hives\' activity', () => {
-  // Questions: does the tab say how many questions wait for you (amber, before the
-  // running count) or else how many runs are running; does a run whose Hive could not be
-  // asked (state unknown) or that waits on you not count as running; does the icon
-  // breathe only while something runs; does an idle Hive show nothing.
-  const run = (sid: string, state: SwarmOutRun['state']) => ({
-    dispatch_id: sid, hive_id: 'h1', hive: 'w', session_id: sid, title: sid, origin: 'swarm-out', sent_at: '', state,
-    state_reason: state === 'unknown' ? 'hive_silent' : 'idle',
-  });
-  const ask = (sid: string) => ({ kind: 'approval' as const, hive: 'w', hive_id: 'h1', session_id: sid, request_id: 'r', asked_at: '' });
-  async function renderWith(data: SwarmOutRuns) {
-    vi.mocked(swarmOutService.runs).mockResolvedValue(data);
-    render(
-      <HealthContext.Provider value={makeHealth('connected')}>
-        <ChatHeader
-          openTabs={[{ id: 'tab-0', title: 'One', agentId: 'a1', isNew: false }, { id: 'swarm-out', title: 'Swarm Out', agentId: 'a1', isNew: true }]}
-          activeTabId="tab-0" onTabSelect={vi.fn()} onTabClose={vi.fn()} onNewSession={vi.fn()}
-        />
-      </HealthContext.Provider>,
-    );
-    await waitFor(() => expect(swarmOutService.runs).toHaveBeenCalled());
-    await act(async () => { await Promise.resolve(); });   // let the answer land
-  }
-
-  it('runs running: a quiet count and a breathing icon', async () => {
-    await renderWith({ runs: [run('a', 'running'), run('b', 'running'), run('c', 'unknown'), run('d', 'stopped')], asks: [], errors: [] });
-    await waitFor(() => expect(screen.getByTestId('swarm-out-badge').textContent).toBe('2 running'));
-    expect(screen.getByTestId('swarm-out-badge').className).not.toContain('swarm-out-badge--ask');
-    expect(screen.getByTestId('swarm-out-icon').className).toContain('swarm-out-icon--busy');
+  it('an open page puts its name in the bar; the name goes to the first view of the place', () => {
+    const onPageHome = vi.fn();
+    show('tab-0', { page: 'brain', onPageHome });
+    const bar = screen.getByTestId('page-bar');
+    expect(bar.style.getPropertyValue('--bar-tint')).toBe(PLACES.brain.tint);
+    expect(screen.getByTestId('page-title').textContent).toContain('Brain');
+    expect(screen.queryByRole('tablist', { name: 'Session tabs' })).toBeNull();
+    expect(screen.queryByTestId('chat-header-outputs-pill')).toBeNull();   // the chat's own, not the page's
+    screen.getByTestId('page-home').click();
+    expect(onPageHome).toHaveBeenCalledTimes(1);
   });
 
-  it('a question waiting: the amber count wins, and a waiting run is not running', async () => {
-    await renderWith({ runs: [run('a', 'running'), run('b', 'waiting')], asks: [ask('b')], errors: [] });
-    await waitFor(() => expect(screen.getByTestId('swarm-out-badge').textContent).toBe('1 waiting for you'));
-    expect(screen.getByTestId('swarm-out-badge').className).toContain('swarm-out-badge--ask');
-    expect(screen.getByTestId('swarm-out-icon').className).toContain('swarm-out-icon--busy');
-  });
-
-  it('nothing running or waiting: no badge, a still icon', async () => {
-    await renderWith({ runs: [run('a', 'stopped'), run('b', 'unknown')], asks: [], errors: [] });
-    await waitFor(() => expect(swarmOutService.runs).toHaveBeenCalled());
-    expect(screen.queryByTestId('swarm-out-badge')).toBeNull();
-    expect(screen.getByTestId('swarm-out-icon').className).not.toContain('swarm-out-icon--busy');
+  it('the way back from a page closes the page and shows the chats', () => {
+    show('tab-0', { page: 'needs-you' });
+    expect(heard(BACK_TO_CHAT_EVENT, () => screen.getByTestId('back-to-chats').click())).toBe(1);
+    expect(heard(GO_CHATS_EVENT, () => screen.getByTestId('back-to-chats').click())).toBe(1);
   });
 });

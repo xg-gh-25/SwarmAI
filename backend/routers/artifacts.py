@@ -180,6 +180,23 @@ class StarRequest(BaseModel):
     starred: bool
 
 
+@router.get("/artifacts/session")
+async def get_output_session(
+    key: str = Query(..., min_length=3, max_length=300,
+                     description="The output's file or folder name, or its Swarm Out run id"),
+) -> dict:
+    """The chat session that made an output, as ``{"session_id": id | null}``.
+
+    The product registry records files, not who wrote them (many are written by a script a
+    session ran). The session that made an output names it over and over, so it is the one
+    whose messages name it most; ``core.session_recall.session_naming`` holds the rule.
+    """
+    from core.session_recall import session_naming
+    from database import db
+
+    return {"session_id": await executors.run_in("io", lambda: session_naming(db.db_path, key))}
+
+
 @router.put("/artifacts/products/star")
 async def set_product_starred(
     body: StarRequest,

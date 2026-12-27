@@ -78,19 +78,6 @@ export interface JobRosterRow extends JobStatus {
   totalRuns: number;
 }
 
-/** Overview stats from GET /api/jobs/status → scheduled_jobs. All real, no fabrication. */
-export interface JobsOverview {
-  total: number;
-  enabled: number;
-  healthy: number;
-  failing: number;
-  neverRun: number;
-  /** this month's job spend from the usage ledger; null when it could not be read */
-  monthlySpendUsd: number | null;
-  /** some of the month's job spend has no price: the figure is a lower bound */
-  monthlySpendPartial: boolean;
-}
-
 /** One historical run of a job (from GET /api/jobs/{id}/runs recent[]). */
 export interface JobRun {
   date: string;
@@ -126,21 +113,6 @@ export const jobsService = {
     const response = await api.get<Record<string, unknown>[]>('/jobs/');
     const rows = Array.isArray(response.data) ? response.data : [];
     return rows.map(jobToRosterRow);
-  },
-
-  /** Overview stats strip. Reads GET /api/jobs/status → scheduled_jobs. */
-  async fetchOverview(): Promise<JobsOverview> {
-    const response = await api.get<Record<string, unknown>>('/jobs/status');
-    const sj = (response.data?.scheduled_jobs as Record<string, unknown>) ?? {};
-    return {
-      total: (sj.total as number) ?? 0,
-      enabled: (sj.enabled as number) ?? 0,
-      healthy: (sj.healthy as number) ?? 0,
-      failing: (sj.failing as number) ?? 0,
-      neverRun: (sj.never_run as number) ?? 0,
-      monthlySpendUsd: typeof sj.monthly_spend_usd === 'number' ? sj.monthly_spend_usd : null,
-      monthlySpendPartial: sj.monthly_spend_partial === true,
-    };
   },
 
   /** Force-run a job now (POST /api/jobs/run). Returns the run status/summary. */

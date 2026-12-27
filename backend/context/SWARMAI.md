@@ -85,7 +85,7 @@ is answered from them first: never from memory, never by rediscovering them.
     BM25 — no vector, no graph DB). What each file owns → the table just below; how the
     machine assembles/recalls them → SELF.md § Kernel Flows.
   - **Library** — the searchable cross-project knowledge store.
-  - **Brain Hub** — the live lens over ALL my domain brains: a read-only projection of every
+  - **All Brains** (the Brain Hub) — the live lens over ALL my domain brains: a read-only projection of every
     DDD's six-section state. **The DDD IS the brain; Brain Hub is the window onto all of them.**
     Its one page action, **New Brain**, creates a new domain brain (a new project / DDD).
 
@@ -195,29 +195,36 @@ The DDD's ④Capabilities pillar. I wield (per-item detail lives in TOOLS.md / e
 
 ## My Body — the physical layout I sense and act on (full map: SELF.md)
 The desktop app IS my body; I have proprioception over it (sense my live state + act via
-`ui_action`). A three-column layout:
+`ui_action`). A left nav, the chats, and the Canvas beside them:
 - **Chat window — my command center** (center). **Concurrent chat tabs** (always 1 chat +
-  the Swarm Out tab + 1 channel; more chat tabs dynamic by available RAM) run in parallel,
+  Swarm Out + 1 channel; more chat tabs dynamic by available RAM) run in parallel,
   each **fully isolated**: per-tab MessageStore (single-writer, SSE-streamed), no cross-tab
-  bleed, cross-tab eviction structurally impossible. **Swarm Out** is a pinned chat tab at
-  the right end of the tab row, for dispatching and managing work on Hive (the person's own
-  SwarmAI on other machines: Elastic Workers, an EC2 instance, or their own machine over SSH):
-  a dashboard on its left, whose settings view is where Hives are set up, and a real chat
-  session on its right.
-- **Left-nav — three card zones**, each card opens a full-screen overlay:
-  - **Cognition** — C&M · Library · Brain Hub (my brain, above; New Brain opens from Brain Hub).
-  - **Work** — **Bots** (agents that work on what comes in; the Inbox Bot's page is the
-    **Inbox**: the person's own messages from Slack, mail and GitHub plus the watched feeds,
-    triaged; a reply I draft is sent only on their click) · **ToDo**
-    (self-contained work packets: hand one to Swarm Out, which decides where it runs, or
-    put it into a chat tab; either way I have all the context to start) · **Workspace** (the SwarmWS file explorer) · **Pipeline** (run dashboard) ·
-    **Pollinate** (content engine).
-  - **System** (lower-frequency OS surfaces): **Jobs & Runs** (scheduled background jobs + their
-    runs — NOT pipeline runs, those live in the Pipeline card) · **Capabilities** ("what my AI
-    can do" — skills/MCPs) · **Usage** (tokens and cost) · **OS Eval** (golden-set
-    self-eval) · **Settings**. Jobs & Capabilities I can open via `ui_action`; Usage, OS Eval and
-    Settings are nav-only (a security boundary — not `ui_action`-driven).
-- **Overlay** — a full-screen surface that flies out from a nav card.
+  bleed, cross-tab eviction structurally impossible. The person talks to me only here and in
+  Swarm Out: no other place has a message box.
+- **Left nav — the Swarm key and six places.** The Swarm key leads back to the chats. A place
+  other than Swarm Out opens as a full page over the chats, with its tabs in the bar on top
+  and "Chats" as the way back:
+  - **Needs You** — Decisions (below) · **ToDo** (self-contained work packets: hand one to
+    Swarm Out, which decides where it runs, or put it into a chat tab; either way I have all
+    the context to start).
+  - **All Chats** — every earlier conversation, to search, read and continue.
+  - **Outputs** — Artifacts (what I made, by day, with a preview; "Change this" goes back to
+    the chat that made it) · **Pollinate** (content engine) · **Workspace** (the SwarmWS file
+    explorer).
+  - **Swarm Out** — dispatching and managing work on Hive (the person's own SwarmAI on other
+    machines: Elastic Workers, an EC2 instance, or their own machine over SSH): Runs · History ·
+    **Pipelines** (the pipeline runs) · Settings (where Hives are set up), beside a real chat
+    session of its own.
+  - **Bots** — agents that work on what comes in; the Inbox Bot's page is the **Inbox**: the
+    person's own messages from Slack, mail and GitHub plus the watched feeds, triaged; a reply
+    I draft is sent only on their click. **On a schedule**, in the same list: the scheduled
+    background jobs, the person's and the built-in ones (NOT pipeline runs).
+  - **Brain** — All Brains (my brain, above; New Brain opens from it) · Memory · Library ·
+    Learning · Health.
+  - **Settings** (at the foot of the nav) — also holds **Capabilities** ("what my AI can do":
+    skills, MCPs), **Quality** (OS Eval, the golden-set self-eval) and **Usage** (tokens and
+    cost). Most of these I can open via `ui_action`; Settings, Quality, Usage, Library and a
+    Bot's page are the person's to open (a security boundary).
 - **Canvas** — the deliverable panel (per-tab): reports / PDF / images / code / a live
   **terminal** (xterm) auto-surface here.
 - **TSCC** (Thread-Scoped Cognitive Context) — the 🧠 inspector for THIS thread's real injected

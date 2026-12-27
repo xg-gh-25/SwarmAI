@@ -55,6 +55,7 @@ vi.mock('../../services/inbox', async (importOriginal) => {
 });
 
 import { BotsContent } from './BotsOverlay';
+import { PAGE_HOME_EVENT } from './pageBar';
 
 const PAGE = pageFixture as unknown as BotDetail;
 const INBOX_BOT: BotDetail = { ...PAGE, id: 'inbox', name: 'Inbox Bot', summary: { ...PAGE.summary, open_escalations: [] },
@@ -222,6 +223,18 @@ describe('a half-written reply is kept (fix 4)', () => {
     await screen.findByTestId('bot-page-mail-bot');
     fireEvent.click(screen.getByTestId('bots-item-inbox'));
     fireEvent.click(await screen.findByTestId('bots-page-reply'));
+    expect((screen.getByTestId('inbox-draft') as HTMLTextAreaElement).value).toBe('Half of my answer');
+  });
+
+  it('the page\'s name leads back to the Inbox and keeps it', async () => {
+    serve(INBOX_BOT, OTHER);
+    renderBots();
+    fireEvent.click(await screen.findByTestId('bots-page-reply'));
+    fireEvent.change(await screen.findByTestId('inbox-draft'), { target: { value: 'Half of my answer' } });
+    fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
+    await screen.findByTestId('bot-page-mail-bot');
+    fireEvent(window, new CustomEvent(PAGE_HOME_EVENT));
+    await waitFor(() => expect(screen.queryByTestId('bot-page-mail-bot')).toBeNull());
     expect((screen.getByTestId('inbox-draft') as HTMLTextAreaElement).value).toBe('Half of my answer');
   });
 });

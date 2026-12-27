@@ -10,7 +10,7 @@
  *     surface registered with an id NOT in this tuple is a COMPILE ERROR — the
  *     registry is bound to this tuple by the type system, not by convention.
  *   • `overlayIds.test.ts` asserts set-equality BOTH directions
- *     (registeredOverlayIds() === OVERLAY_IDS) so a tuple entry with no registration
+ *     (registeredOverlayIds() + ROUTED_IDS === OVERLAY_IDS) so a tuple entry with no registration
  *     (or vice-versa) fails a test. Between the type binding and that test, this
  *     tuple cannot silently drift from the actual registered surfaces.
  *
@@ -34,6 +34,8 @@ export const OVERLAY_IDS = [
   'context',
   'library',
   'new-brain',
+  'learning',
+  'health',
   // WORK region
   'bots',
   'history',
@@ -49,6 +51,11 @@ export const OVERLAY_IDS = [
   'settings',
   'eval',
 ] as const;
+
+/** Ids that open somewhere else than the OverlayHost: `pipeline` is the Pipelines view of
+ *  the Swarm Out tab (OverlayContext.openOverlay sends it there). They stay ids, so every
+ *  link, event and agent command that opens them keeps working; no surface registers them. */
+export const ROUTED_IDS = ['pipeline'] as const satisfies readonly (typeof OVERLAY_IDS)[number][];
 
 /** The id of a registered fullscreen surface — a closed union, so a typo
  *  (`openOverlay('histroy')`) is a COMPILE ERROR, not a silent null-render. */

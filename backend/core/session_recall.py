@@ -14,9 +14,11 @@ Key public symbols:
 - ``SessionRecall``  — Search + recall engine.
 - ``SessionMatch``   — Per-session match result.
 - ``RecallResult``   — Overall search result.
+- ``session_naming`` — The session whose messages name one output most.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import sqlite3
@@ -24,7 +26,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.cjk_index import expand_cjk_query
+from core.cjk_index import expand_cjk, expand_cjk_query
 
 logger = logging.getLogger(__name__)
 
@@ -516,3 +518,42 @@ class SessionRecall:
                         "matched": "\n".join(m.get("content", "") for m in ranked)})
 
         return out
+
+
+# A session that merely talks about an output names it once or twice; the one that made it
+# names it in the request, in its commands and in its report.
+_NAMED_AT_LEAST = 3
+_NAMING_ROW_LIMIT = 2000
+
+
+def session_naming(db_path: Path, name: str) -> str | None:
+    """The session whose delivered messages name *name* most (the later one on a tie), or
+    None when no session names it at least ``_NAMED_AT_LEAST`` times.
+
+    *name* is matched as one phrase (a file or folder name, a run id), never as separate
+    words. Read-only; any error is None: the caller then starts a new chat.
+    """
+    phrase = expand_cjk(name).replace('"', " ").strip()
+    if not phrase:
+        return None
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
+            conn.execute("PRAGMA busy_timeout=5000")
+            row = conn.execute(
+                """
+                SELECT m.session_id, COUNT(*) AS n
+                FROM (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?
+                      ORDER BY rowid DESC LIMIT ?) AS hit
+                JOIN messages m ON m.rowid = hit.rowid
+                JOIN sessions s ON s.id = m.session_id
+                WHERE m.sent IS NULL OR m.sent != 0
+                GROUP BY m.session_id
+                ORDER BY n DESC, MAX(m.rowid) DESC
+                LIMIT 1
+                """,
+                (f'"{phrase}"', _NAMING_ROW_LIMIT),
+            ).fetchone()
+    except sqlite3.Error as exc:
+        logger.warning("session_naming failed: %s", exc)
+        return None
+    return row[0] if row and row[1] >= _NAMED_AT_LEAST else None

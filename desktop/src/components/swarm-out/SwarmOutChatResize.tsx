@@ -61,7 +61,6 @@ export function chatColumnStyle(width: number): CSSProperties {
     flex: `0 1 ${width}px`,
     minWidth: SWARM_OUT_CHAT.MIN_WIDTH,
     maxWidth: `calc(100% - ${SWARM_OUT_CHAT.DASHBOARD_MIN}px)`,
-    borderLeft: '1px solid var(--color-border)',
     position: 'relative',
   };
 }

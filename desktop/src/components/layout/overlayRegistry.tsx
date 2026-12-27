@@ -2,13 +2,11 @@
  * overlayRegistry — the single declarative source of truth for every fullscreen
  * surface (OverlayHost subsystem, design 2026-08-04). Each surface is a DATA entry,
  * not a bespoke mounted component: id + chrome params + a `render(ctx)` that returns
- * the CONTENT only. The OverlayHost provides the shell (scrim, panel, spout, header,
- * Esc, scroll-lock, geometry); the registry provides "what's inside + where it spouts
- * from".
+ * the CONTENT only. The OverlayHost provides the page around it (its bar, tabs, Esc,
+ * focus); the registry provides what is inside.
  *
- * This kills D1 (one host, not 11 split mounts) + D2 (one `activeOverlay` enum, not a
- * window-event bus + singletons + activeModal) + D4 (spout source is `sourceCardId`
- * DATA, re-derived at open time — no mutable navSource singleton to remember to clear).
+ * One host, not one mount per surface, and one `activeOverlay` value, not a window-event
+ * bus with singletons.
  *
  * All surfaces are registered (M5 complete). `OverlayId` is the closed union defined
  * in the `overlayIds` SSOT — `registerOverlay`'s `spec.id: OverlayId` type-binds every
@@ -97,14 +95,10 @@ export function getOverlayCtxBridge(): OverlayCtxBridge {
 }
 
 export interface OverlaySpec {
-  /** Stable id — the value stored in `activeOverlay`. Its chrome (title, subtitle,
-   *  mode badge, width, zone tint) and the nav item the spout points at
-   *  (`[data-nav-id=<id>]`) come from navTable.NAV — one definition the nav reads too. */
+  /** Stable id — the value stored in `activeOverlay`. Its place, name and colour come
+   *  from navTable — one definition the nav reads too. */
   id: OverlayId;
-  /** Height mode: false (default) = fill the chat-area height (definite height for
-   *  full-height flex children); true = shrink-to-content, clamped. */
-  autoHeight?: boolean;
-  /** The CONTENT only — the host wraps it in scrim + panel + header chrome. */
+  /** The CONTENT only — the host puts the page around it. */
   render: (ctx: OverlayRenderCtx) => ReactNode;
 }
 

@@ -30,12 +30,12 @@ never every button). Each entry:
 ```yaml
 schema: 1
 features:
-  - id: pipeline-overlay-k3f9        # slug + 4 random characters, assigned once, never renamed
-    title: Open the Pipeline view from the left nav
-    reach: Click Pipeline in the left nav       # how a user gets there, in words
-    expect: The Pipeline overlay opens with its mode badge
+  - id: settings-view-k3f9        # slug + 4 random characters, assigned once, never renamed
+    title: Settings opens from the left nav
+    reach: Click Settings in the left nav       # how a user gets there, in words
+    expect: The settings open inside the window
     target: web
-    spec: specs/pipeline-overlay-k3f9.spec.ts
+    spec: specs/settings-view-k3f9.spec.ts
   - id: api-health-7q2m
     title: The API answers health checks
     target: api
@@ -79,7 +79,7 @@ target. Two optional declarations narrow that; both need `schema: 2` in `feature
 # targets/web.yaml
 ignore: ["desktop/**/__tests__/**", "desktop/**/*.test.ts"]   # globs, repo-relative
 # features.yaml
-  - id: pipeline-overlay-k3f9
+  - id: settings-view-k3f9
     owns: [desktop/src/pages/pipeline/]     # repo-relative prefixes
 ```
 
@@ -130,10 +130,10 @@ import { test, expect } from '@playwright/test';
 
 test('from home', { tag: '@start:home' }, async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-pipeline').click();
-  const badge = page.getByTestId('overlay-host-mode-badge');
-  await expect(badge).toBeVisible();
-  await expect(badge).toBeInViewport({ ratio: 1 });
+  await page.getByTestId('nav-settings').click();
+  const settings = page.getByRole('region', { name: 'Settings' });
+  await expect(settings).toBeVisible();
+  await expect(settings).toBeInViewport({ ratio: 1 });
 });
 ```
 

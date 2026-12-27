@@ -19,7 +19,7 @@
  * makes test 2 RED.
  */
 import { describe, it, expect } from 'vitest';
-import { OVERLAY_IDS } from './overlayIds';
+import { OVERLAY_IDS, ROUTED_IDS } from './overlayIds';
 import { registeredOverlayIds } from './overlayRegistry';
 import { ALL_SHOW_EVENTS } from './useExclusiveOverlay';
 import './overlaySurfaces'; // side-effect: register the REAL surfaces with the registry
@@ -31,9 +31,11 @@ describe('overlayIds SSOT invariants', () => {
     const registered = registeredOverlayIds();
     // Set-equality both ways: no tuple id is unregistered, no registered id is
     // missing from the tuple. This is what makes the tuple the SSOT, not a copy.
-    expect(new Set(registered)).toEqual(new Set(OVERLAY_IDS));
+    // An id that opens in another place (ROUTED_IDS) has no surface of its own.
+    const own = OVERLAY_IDS.filter((id) => !(ROUTED_IDS as readonly string[]).includes(id));
+    expect(new Set(registered)).toEqual(new Set(own));
     // And no accidental duplicate registration / tuple entry.
-    expect(registered.length).toBe(OVERLAY_IDS.length);
+    expect(registered.length).toBe(own.length);
     expect(new Set(OVERLAY_IDS).size).toBe(OVERLAY_IDS.length);
   });
 

@@ -1,13 +1,13 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 
-// Every left-nav overlay, each of its tabs, and the Swarm Out tab keep their content
-// inside the panel: nothing runs past its edge and nothing is cut off where no scroll
+// Every page of the left nav, each of its views, and Swarm Out keep their content
+// inside the page: nothing runs past its edge and nothing is cut off where no scroll
 // can reach it. Replayed in both viewports (regular 1440x900, compact 1024x640), and
 // each walk then widens the window to 1720x1080 and checks again.
 //
 // The surfaces that broke this before get long data, because short data hides it: a
 // reply whose text holds a long unbroken path and long Chinese text (the Inbox lane once
-// grew past the overlay and cut off its actions and Send), fifteen ToDos with long titles
+// grew past the page and cut off its actions and Send), fifteen ToDos with long titles
 // (the hover actions once took a 460 px column and pushed the table past the edge), and
 // twenty repositories with long names (the Workspace tabs were squeezed to three letters).
 
@@ -154,71 +154,82 @@ async function settle(page: Page) {
     });
     mo.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   }), undefined, { timeout: 2_500 }).catch(() => undefined);
-  await expect(page.getByTestId('overlay-loading')).toHaveCount(0);
+  await expect(page.getByTestId('page-loading')).toHaveCount(0);
 }
 
 async function expectFits(page: Page, root: ReturnType<Page['locator']>, where: string) {
-  await expect.poll(async () => root.evaluate(misfits), { message: `${where}: content must stay inside the panel`, timeout: 10_000 })
+  await expect.poll(async () => root.evaluate(misfits), { message: `${where}: content must stay inside the page`, timeout: 10_000 })
     .toEqual([]);
 }
 
 /** The wide window of the second pass (the person's own display was 1580 px wide). */
 const WIDE = { width: 1720, height: 1080 };
 
-const NAVS: Array<[string, string]> = [
-  ['context', 'C&M'], ['library', 'Library'], ['brain-hub', 'Brain Hub'], ['bots', 'Bots'], ['todo', 'ToDo'],
-  ['pipeline', 'Pipeline'], ['pollinate', 'Pollinate'], ['swarmws', 'Workspace'], ['jobs', 'Jobs & Runs'],
-  ['capabilities', 'Capabilities'], ['usage', 'Usage'], ['eval', 'OS Eval'], ['settings', 'Settings'],
+/** How a person reaches each page: the nav entry, then a tab of its bar or a page of the
+ *  Settings list. `at` names it in a failure. */
+const PAGES: Array<{ at: string; nav: string; then?: string }> = [
+  { at: 'Needs You', nav: 'alerts-pill' }, { at: 'ToDo', nav: 'alerts-pill', then: 'page-tab-todo' },
+  { at: 'All Chats', nav: 'nav-chats' },
+  { at: 'Artifacts', nav: 'nav-outputs' }, { at: 'Pollinate', nav: 'nav-outputs', then: 'page-tab-pollinate' },
+  { at: 'Workspace', nav: 'nav-outputs', then: 'page-tab-swarmws' },
+  { at: 'Bots', nav: 'nav-bots' },
+  { at: 'All Brains', nav: 'nav-brain' }, { at: 'Memory', nav: 'nav-brain', then: 'page-tab-context' },
+  { at: 'Library', nav: 'nav-brain', then: 'page-tab-library' }, { at: 'Learning', nav: 'nav-brain', then: 'page-tab-learning' },
+  { at: 'Health', nav: 'nav-brain', then: 'page-tab-health' },
+  ...['general', 'human-settings', 'channels', 'ai-models', 'aws-account', 'capabilities', 'eval', 'usage', 'backup', 'system', 'about']
+    .map((id) => ({ at: `Settings, ${id}`, nav: 'nav-settings', then: `settings-page-${id}` })),
 ];
 
-for (const [nav, label] of NAVS) {
-  test(`${label}: every tab keeps its content inside the panel`, { tag: '@start:home' }, async ({ page }) => {
-    test.setTimeout(180_000);   // every tab, twice (this viewport and a wide one)
+for (const { at: label, nav, then } of PAGES) {
+  test(`${label}: every view keeps its content inside the page`, { tag: '@start:home' }, async ({ page }) => {
+    test.setTimeout(180_000);   // every view, twice (this viewport and a wide one)
     await stubLongData(page);
     await page.goto('/');
-    await page.getByTestId(`nav-${nav}`).click();
-    const panel = page.getByRole('dialog').first();
+    await page.getByTestId(nav).click();
+    if (then) await page.getByTestId(then).click();
+    const panel = page.getByTestId('page-stage');
+    const bar = page.getByTestId('page-bar');
     await expect(panel).toBeVisible();
     await expect(panel).toBeInViewport({ ratio: 1 });
     await settle(page);
-    if (nav === 'bots') await page.getByTestId('inbox-item').first().click();
+    if (nav === 'nav-bots') await page.getByTestId('inbox-item').first().click();
     // this viewport, then a wide window: some layouts change with width (the Inbox shows
     // the list and the message side by side only from 720 px of its own width)
     for (const wide of [false, true]) {
       if (wide) { await page.setViewportSize(WIDE); await settle(page); }
       const at = wide ? `${label} (wide)` : label;
-      if (nav === 'todo') {
-        // back to the open ToDos (the tab loop ends on Cancelled, which lists none)
-        await page.getByTestId('todo-chip-Open').click();
-        await page.getByTestId('todo-row').nth(3).hover();
-      }
+      if (label === 'ToDo') await page.getByTestId('todo-row').nth(3).hover();
       await expectFits(page, panel, at);
-      const tabs = panel.getByRole('tab');
-      const n = await tabs.count();
-      for (let i = 0; i < n; i += 1) {
-        const tab = tabs.nth(i);
-        const name = ((await tab.textContent()) ?? `tab ${i}`).trim();
-        await tab.click();
-        await settle(page);
-        await expectFits(page, panel, `${at} → ${name}`);
+      await expectFits(page, bar, `${at}, its bar`);
+      // the page's own views: at the bar's right end, or tabs inside it
+      for (const tabs of [bar.getByTestId('page-slot').getByRole('tab'), panel.getByRole('tab')]) {
+        const n = await tabs.count();
+        for (let i = 0; i < n; i += 1) {
+          const tab = tabs.nth(i);
+          const name = ((await tab.textContent()) ?? `tab ${i}`).trim();
+          await tab.click();
+          await settle(page);
+          await expectFits(page, panel, `${at} → ${name}`);
+        }
+        if (n > 0) { await tabs.first().click(); await settle(page); }
       }
-      if (n > 0) { await tabs.first().click(); await settle(page); }
     }
   });
 }
 
-test('Swarm Out: the dashboard and the chat beside it keep their content inside the tab', { tag: '@start:home' }, async ({ page }) => {
+test('Swarm Out: the dashboard and the chat beside it keep their content inside the page', { tag: '@start:home' }, async ({ page }) => {
   await page.goto('/');
-  await page.getByText('Swarm Out', { exact: true }).first().click();
+  await page.getByTestId('nav-swarm-out').click();
   const dashboard = page.getByTestId('swarm-out-dashboard');
   await expect(dashboard).toBeVisible();
   await settle(page);
   const row = dashboard.locator('xpath=..');
   for (const wide of [false, true]) {
     if (wide) await page.setViewportSize(WIDE);
-    for (const view of ['Runs', 'History', 'Settings']) {
-      await dashboard.getByRole('button', { name: view, exact: true }).click();
+    for (const view of ['run', 'history', 'pipelines', 'settings']) {
+      await page.getByTestId(`swarm-out-view-${view}`).click();
       await settle(page);
+      await expectFits(page, page.getByTestId('swarm-out-bar'), `Swarm Out${wide ? ' (wide)' : ''}, its bar`);
       await expectFits(page, row, `Swarm Out${wide ? ' (wide)' : ''} → ${view}`);
     }
   }

@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { OverlayProvider, useOverlay } from '../../../contexts/OverlayContext';
 import { AlertsPill } from './AlertsPill';
+
+const show = (ui: ReactElement) => render(<OverlayProvider>{ui}</OverlayProvider>);
 
 /**
  * Tests for AlertsPill (🔔 Needs You) — 2026-08-08 unified Need You channel.
@@ -11,13 +15,13 @@ import { AlertsPill } from './AlertsPill';
 describe('AlertsPill', () => {
 
   it('CALM: count 0 → pill shows no count badge', () => {
-    render(<AlertsPill count={0} />);
+    show(<AlertsPill count={0} />);
     expect(screen.getByText('Needs You')).toBeTruthy();
     expect(screen.queryByText(/^\d+$/)).toBeNull();
   });
 
   it('ALERT: count N → pill shows the count badge', () => {
-    render(<AlertsPill count={2} />);
+    show(<AlertsPill count={2} />);
     expect(screen.getByText('2')).toBeTruthy();
   });
 
@@ -31,7 +35,7 @@ describe('AlertsPill', () => {
     const listener = (e: Event) => fired.push(e.type);
     window.addEventListener('swarm:show-needs-you', listener);
     try {
-      render(<AlertsPill count={3} />);
+      show(<AlertsPill count={3} />);
       fireEvent.click(screen.getByRole('button', { name: /Alerts/i }));
       expect(fired).toContain('swarm:show-needs-you');
     } finally {
@@ -40,17 +44,31 @@ describe('AlertsPill', () => {
   });
 
   it('does NOT render a local popover (overlay replaces it)', () => {
-    render(<AlertsPill count={3} />);
+    show(<AlertsPill count={3} />);
     fireEvent.click(screen.getByRole('button', { name: /Alerts/i }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('hover and focus warm the Need You overlay (onPrefetch)', () => {
     const onPrefetch = vi.fn();
-    render(<AlertsPill count={0} onPrefetch={onPrefetch} />);
+    show(<AlertsPill count={0} onPrefetch={onPrefetch} />);
     const btn = screen.getByRole('button', { name: /Alerts/i });
     fireEvent.mouseEnter(btn);
     fireEvent.focus(btn);
     expect(onPrefetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('is pressed while its page or its ToDo tab is open, and a click then closes it', () => {
+    function Probe() {
+      const { activeOverlay, openOverlay } = useOverlay();
+      return <button type="button" data-testid="probe" onClick={() => openOverlay('todo')}>{activeOverlay ?? 'none'}</button>;
+    }
+    show(<><AlertsPill count={1} /><Probe /></>);
+    const pill = screen.getByTestId('alerts-pill');
+    expect(pill).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByTestId('probe'));
+    expect(pill).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(pill);
+    expect(screen.getByTestId('probe').textContent).toBe('none');
   });
 });

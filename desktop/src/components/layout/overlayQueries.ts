@@ -112,11 +112,6 @@ export const overlayQuery = {
     queryFn: () => jobsService.fetchRoster(),
     staleTime: OVERLAY_STALE_MS,
   }),
-  jobsOverview: () => ({
-    queryKey: ['overlay', 'jobs', 'overview'] as const,
-    queryFn: () => jobsService.fetchOverview(),
-    staleTime: OVERLAY_STALE_MS,
-  }),
   capabilitiesApps: () => ({
     queryKey: ['overlay', 'capabilities', 'apps'] as const,
     queryFn: () => appsService.list(),
@@ -336,7 +331,7 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS)],
   pollinate: () => [overlayQuery.pollinateWorks()],
   pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],
-  jobs: () => [overlayQuery.jobsRoster(), overlayQuery.jobsOverview()],
+  jobs: () => [overlayQuery.botsList(), overlayQuery.jobsRoster()],
   capabilities: () => [overlayQuery.capabilitiesApps()],
   'needs-you': () => [overlayQuery.needsYou()],
   // Bots opens on the Inbox Bot's Work tab: the Inbox's first lanes with the list

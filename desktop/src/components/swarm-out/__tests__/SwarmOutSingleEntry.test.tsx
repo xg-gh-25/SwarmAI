@@ -62,7 +62,7 @@ vi.mock('react-i18next', () => ({
 import { SwarmOutDashboard, NOTE_SEEN_KEY } from '../SwarmOutDashboard';
 import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
 import { OVERLAY_IDS } from '../../layout/overlayIds';
-import { NAV } from '../../layout/navTable';
+import { PLACES } from '../../layout/navTable';
 
 const fleetRow = (over: Record<string, unknown>) => ({
   name: 'demo', status: 'stopped', region: 'us-east-1', version: '2.5.5', instance_type: 'm7g.xlarge',
@@ -348,7 +348,7 @@ describe('Swarm Out as the only place for Hives', () => {
 
   it('no hive nav card or overlay', () => {
     expect((OVERLAY_IDS as readonly string[]).includes('hive')).toBe(false);
-    expect(Object.keys(NAV)).not.toContain('hive');
+    expect(Object.keys(PLACES)).not.toContain('hive');
   });
 
   it('the upgrade note shows once', async () => {

@@ -122,6 +122,23 @@ describe('HistoryOverlay (方案 B — read-only browser)', () => {
     expect(screen.getByText('Kubernetes chat')).toBeInTheDocument();
   });
 
+  it('a chat deleted while a search shows it leaves the results and the preview', async () => {
+    listSessions.mockResolvedValue(SESSIONS);
+    searchSessions.mockResolvedValue(SESSIONS);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><HistoryContent agentId="a1" onResume={vi.fn()} onDeleteSession={vi.fn()} close={vi.fn()} /></QueryClientProvider>);
+    await screen.findByText('Kubernetes chat');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'chat' } });
+    await screen.findByText(/2 results/i);
+    fireEvent.click(screen.getByText('Kubernetes chat'));
+    listSessions.mockResolvedValue(SESSIONS.slice(1));
+    await act(async () => { await qc.invalidateQueries(); });
+    await waitFor(() => expect(screen.queryByText('Kubernetes chat')).toBeNull());
+    expect(screen.getByText(/1 result/i)).toBeInTheDocument();
+    expect(searchSessions).toHaveBeenCalledTimes(1);
+    listSessions.mockResolvedValue(SESSIONS);
+  });
+
   it('clicking a row PREVIEWS in-place — does NOT resume or close', async () => {
     getSessionMessagesPaginated.mockResolvedValue([
       { id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello world' }], createdAt: new Date().toISOString() },
@@ -138,7 +155,7 @@ describe('HistoryOverlay (方案 B — read-only browser)', () => {
     expect(await screen.findByText('Read-only preview')).toBeInTheDocument();
   });
 
-  it('Resume in tab calls onResume and closes when it lands (true)', async () => {
+  it('Continue this chat calls onResume and closes when it lands (true)', async () => {
     const close = vi.fn();
     const onResume = vi.fn().mockReturnValue(true);
     render(
@@ -147,7 +164,7 @@ describe('HistoryOverlay (方案 B — read-only browser)', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByText('Kubernetes chat'));
-    fireEvent.click(await screen.findByText(/resume in tab/i));
+    fireEvent.click(await screen.findByText(/continue this chat/i));
     expect(onResume).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }));
     // landed → the host's close() is called (host then unmounts the surface).
     expect(close).toHaveBeenCalledTimes(1);
@@ -161,7 +178,7 @@ describe('HistoryOverlay (方案 B — read-only browser)', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByText('Kubernetes chat'));
-    fireEvent.click(await screen.findByText(/resume in tab/i));
+    fireEvent.click(await screen.findByText(/continue this chat/i));
     // busy → must NOT close; overlay stays open
     expect(close).not.toHaveBeenCalled();
     expect(screen.getByTestId('history-overlay')).toBeInTheDocument();

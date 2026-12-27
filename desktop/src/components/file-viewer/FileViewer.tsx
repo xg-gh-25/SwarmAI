@@ -98,6 +98,9 @@ export interface FileViewerProps {
   /** Reports how the shown text file is displayed (Preview / Edit / Changes +
    *  Review) — the agent's Canvas snapshot reads it (canvas-proprioception §3.2). */
   onViewChange?: (v: CanvasFileViewReport | null) => void;
+  /** A place to look at the file, not to work on it (the Outputs page): no edits, and no
+   *  status bar under it. */
+  readOnly?: boolean;
 }
 
 /** Status-bar info that renderers can publish via onStatusInfo callback. */
@@ -160,6 +163,7 @@ function FileViewerImpl({
   closeRequest,
   onDirtyChange,
   onViewChange,
+  readOnly = false,
 }: FileViewerProps) {
   const { t } = useTranslation();
   const {
@@ -781,7 +785,7 @@ function FileViewerImpl({
           onClose={handleCloseActive}
           gitStatus={gitStatus}
           onAttachToChat={attachForEditor}
-          readonly={cached.readonly}
+          readonly={cached.readonly || readOnly}
           // Auto-show the diff on open ONLY when we actually have a committed
           // (HEAD) baseline to diff against. Without one — an untracked file, or
           // a path git couldn't resolve — forcing the diff view would render an
@@ -940,7 +944,7 @@ function FileViewerImpl({
       {/* Status bar — ONE footer only. Suppressed for text/markdown/svg because
           FileEditorCore already renders its own footer for those (double-footer
           dedup); kept for binary/csv renderers that have no footer of their own. */}
-      {activeTab && !loadingContent && !contentError && !hasOwnFooter && (
+      {activeTab && !readOnly && !loadingContent && !contentError && !hasOwnFooter && (
         <FileViewerStatusBar
           fileName={activeTab.fileName}
           fileSize={statusBarInfo.fileSize}

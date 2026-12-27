@@ -3,6 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { SessionTabBar } from './SessionTabBar';
 import type { OpenTab } from '../types';
 
+// asks the backend; its own test is ../shortTitle.test.tsx
+vi.mock('../shortTitle', () => ({ useShortTitle: () => null }));
+
 // SessionTabBar uses useTranslation for the tail "+" button labels.
 // react-i18next is not mocked: the app's i18n (test-setup) renders the real English text.
 
@@ -166,20 +169,6 @@ describe('SessionTabBar', () => {
     });
   });
 
-  describe('active tab visual distinction', () => {
-    // 2026-10-24: the active tab is the joined piano key (.session-tab--active);
-    // SessionTab.indicator.test has the full styling contract.
-    it('only the active tab carries the active key class', () => {
-      render(<SessionTabBar {...defaultProps} activeTabId="tab-1" />);
-      const tabs = screen.getAllByRole('tab');
-      expect(tabs[1].className).toContain('session-tab--active');
-      for (const t of [tabs[0], tabs[2]]) {
-        expect(t.className).not.toContain('session-tab--active');
-        expect(t.className).toContain('session-tab');
-      }
-    });
-  });
-
   describe('single tab behavior', () => {
     it('handles keyboard navigation with single tab', () => {
       const singleTab = createMockTabs(1);
@@ -204,7 +193,7 @@ describe('SessionTabBar', () => {
       const { container } = render(
         <SessionTabBar {...defaultProps} onNewTab={onNewTab} />
       );
-      const row = container.querySelector('.session-tab-bar') as HTMLElement;
+      const row = container.querySelector('.chat-tab-bar') as HTMLElement;
       const plus = screen.getByRole('button', { name: /new session/i });
       // The "+" is the LAST child of the tab-row flex container.
       expect(row.lastElementChild === plus || row.contains(plus)).toBe(true);

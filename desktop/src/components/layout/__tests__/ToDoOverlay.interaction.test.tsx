@@ -1,6 +1,6 @@
 import type React from 'react';
 /**
- * ToDoOverlay interaction tests (run_7ccfe39f — flat-table redesign).
+ * ToDoOverlay interaction tests.
  *
  * Locks the behaviors the todoTable pure-unit tests can't reach — the wired
  * component contract:
@@ -8,7 +8,8 @@ import type React from 'react';
  *   2. Clicking a row ACTION (Dispatch/Withdraw) must NOT open the detail drawer.
  *   3. Clicking the row BODY DOES open the drawer.
  *   4. Withdraw calls todosService.delete + removes the row optimistically.
- *   5. Status chips filter the table (default 'Open' hides terminal rows).
+ *   5. Two views: Open (every ToDo still to do, however old) and Done (the settled ones,
+ *      the last 30 days, or all of them on request).
  *   6. Clicking a column header sorts (toggles direction).
  *   7. Load-error classification (4xx client vs 5xx/network outage).
  *
@@ -161,14 +162,13 @@ describe('ToDoOverlay (flat table)', () => {
 
   it('no tab action for a ToDo Swarm Out already holds, nor without a tab handler', async () => {
     // Both rows are In Progress; only the one in a chat tab (not Swarm Out's) offers it,
-    // so the absence below is the Swarm Out rule, not the filter.
+    // so the absence below is the Swarm Out rule.
     mockList([
       mkTodo({ id: 'so', title: 'With Swarm Out', dispatchedTabLabel: 'Swarm Out', dispatchedAt: RECENT }),
       mkTodo({ id: 'tb', title: 'In a tab', dispatchedTabLabel: 'Tab 2', dispatchedAt: RECENT }),
     ]);
     const { unmount } = renderQ(<ToDoContent onDispatch={() => false} onDispatchToTab={() => true} close={() => {}} />);
     await screen.findByTestId('todo-overlay');
-    fireEvent.click(screen.getByTestId('todo-chip-In-Progress'));
     await screen.findByText('In a tab');
     const rows = screen.getAllByTestId('todo-row');
     const row = rows.find((r) => within(r).queryByText('With Swarm Out'))!;
@@ -228,13 +228,11 @@ describe('ToDoOverlay (flat table)', () => {
 
   it('an In-Progress todo → To Do routes through retreat (NOT a raw PUT, NOT a no-op)', async () => {
     // In Progress via status='in_discussion' (bind-session path) — the exact case
-    // the adversarial review flagged as a silent no-op. Filter must show it, so use
-    // 'In Progress' chip. Seeded row carries dispatchedTabLabel too so deriveStatus
+    // once a silent no-op. Seeded row carries dispatchedTabLabel too so deriveStatus
     // is unambiguous In Progress regardless of which branch fires.
     mockList([mkTodo({ id: 'ip1', status: 'in_discussion', dispatchedTabLabel: 'Tab A', title: 'In prog one' })]);
     renderQ(<ToDoContent onDispatch={() => false} close={() => {}} />);
     await screen.findByTestId('todo-overlay');
-    fireEvent.click(screen.getByTestId('todo-chip-In-Progress'));
     fireEvent.click(await screen.findByTestId('todo-row'));
     const drawer = await screen.findByTestId('todo-detail-drawer');
     fireEvent.change(within(drawer).getByTestId('todo-status-select-input'), { target: { value: 'Pending' } });
@@ -246,28 +244,29 @@ describe('ToDoOverlay (flat table)', () => {
     mockList([mkTodo({ id: 'done1', status: 'handled', title: 'Done one' })]);
     renderQ(<ToDoContent onDispatch={() => false} close={() => {}} />);
     await screen.findByTestId('todo-overlay');
-    // switch filter to Completed so the terminal row is visible, then open it
-    fireEvent.click(screen.getByTestId('todo-chip-Completed'));
+    // a settled ToDo is under Done
+    fireEvent.click(screen.getByTestId('todo-view-done'));
     fireEvent.click(await screen.findByTestId('todo-row'));
     const drawer = await screen.findByTestId('todo-detail-drawer');
     expect(within(drawer).getByTestId('todo-status-readonly')).toBeTruthy();
     expect(within(drawer).queryByTestId('todo-status-select-input')).toBeNull();
   });
 
-  it('status chip default Open hides a terminal (completed) todo', async () => {
+  it('Open lists what is still to do and counts it; Done lists the settled ones', async () => {
     mockList([
-      mkTodo({ id: 'open1', status: 'pending' }),
+      mkTodo({ id: 'open1', status: 'pending', title: 'To do' }),
+      mkTodo({ id: 'ip1', title: 'In a tab', dispatchedTabLabel: 'Tab 2', dispatchedAt: RECENT }),
+      mkTodo({ id: 'rv1', title: 'In review', reviewState: 'completed' }),
       mkTodo({ id: 'done1', status: 'handled', title: 'Done one' }),
+      mkTodo({ id: 'can1', status: 'cancelled', title: 'Cancelled one' }),
     ]);
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
-    await screen.findByTestId('todo-overlay');
-    await waitFor(() => expect(screen.getAllByTestId('todo-row').length).toBe(1)); // only the open one
-    // switch to All → both visible
-    fireEvent.click(screen.getByTestId('todo-chip-All'));
-    await waitFor(() => expect(screen.getAllByTestId('todo-row').length).toBe(2));
-    // switch to Completed → only the done one
-    fireEvent.click(screen.getByTestId('todo-chip-Completed'));
-    await waitFor(() => expect(screen.getAllByTestId('todo-row').length).toBe(1));
+    await waitFor(() => expect(screen.getAllByTestId('todo-row')).toHaveLength(3));
+    for (const title of ['To do', 'In a tab', 'In review']) expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.getByTestId('todo-view-open-count').textContent).toBe('3');
+    fireEvent.click(screen.getByTestId('todo-view-done'));
+    expect(screen.getAllByTestId('todo-row')).toHaveLength(2);
+    for (const title of ['Done one', 'Cancelled one']) expect(screen.getByText(title)).toBeTruthy();
   });
 
   it('clicking a column header toggles sort direction (+ shows arrow)', async () => {
@@ -292,21 +291,20 @@ describe('ToDoOverlay (flat table)', () => {
     expect(titleTh.textContent).toContain('▼'); // desc arrow after toggle
   });
 
-  it('changing the time range refetches history with the new window + re-filters', async () => {
-    // A todo created 60 days ago: in the 90d window, out of the 7d window.
+  it('an old open ToDo stays listed; an old settled one waits behind "older", which reads all of them', async () => {
     const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-    mockList([mkTodo({ id: 'old', title: 'Old todo', createdAt: old, updatedAt: old })]);
+    mockList([mkTodo({ id: 'old', title: 'Old and open', createdAt: old, updatedAt: old })]);
+    mockHistory([mkTodo({ id: 'was', title: 'Old and done', status: 'handled', createdAt: old, updatedAt: old, completedAt: old })]);
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
-    await screen.findByTestId('todo-overlay');
-    // default 30d → the 60d-old todo is filtered OUT of the table
-    await waitFor(() => expect(screen.queryByTestId('todo-row')).toBeNull());
-    // switch to 90d → history refetched with window=90, todo now in range
-    fireEvent.click(screen.getByTestId('todo-range-90d'));
-    await waitFor(() => expect(todosService.history).toHaveBeenCalledWith(1000, 90));
-    await waitFor(() => expect(screen.getAllByTestId('todo-row').length).toBe(1));
-    // switch to 7d → filtered out again
-    fireEvent.click(screen.getByTestId('todo-range-7d'));
-    await waitFor(() => expect(screen.queryByTestId('todo-row')).toBeNull());
+    expect(await screen.findByText('Old and open')).toBeTruthy();
+    expect(screen.queryByTestId('todo-older')).toBeNull();          // nothing is held back under Open
+    expect(todosService.history).toHaveBeenCalledWith(1000, 30);
+    fireEvent.click(screen.getByTestId('todo-view-done'));
+    expect(screen.queryByText('Old and done')).toBeNull();
+    fireEvent.click(screen.getByTestId('todo-older'));
+    expect(await screen.findByText('Old and done')).toBeTruthy();
+    expect(todosService.history).toHaveBeenLastCalledWith(1000, undefined);
+    expect(screen.queryByTestId('todo-older')).toBeNull();          // all of them are listed now
   });
 
   it('Withdraw failure undoes the optimistic removal (row restored via refresh)', async () => {
@@ -353,33 +351,17 @@ describe('ToDoOverlay (flat table)', () => {
     mockHistory([done]);
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
     await screen.findByTestId('todo-th-priority');
-    fireEvent.click(screen.getByTestId('todo-chip-All'));
+    fireEvent.click(screen.getByTestId('todo-view-done'));
     expect(await screen.findByTestId('todo-th-completed')).toBeTruthy();
   });
 
-  it('KPI row + analytics strip are always rendered', async () => {
-    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
-    await screen.findByTestId('todo-overlay');
-    expect(await screen.findByTestId('todo-kpis')).toBeTruthy();
-    expect(screen.getByTestId('todo-analytics')).toBeTruthy();
-    expect(screen.getByTestId('todo-weekly')).toBeTruthy();
-    expect(screen.getByTestId('todo-sources')).toBeTruthy();
-  });
-
-  it('the source is named in the bars, the table and the drawer, never the raw value', async () => {
+  it('the source is named in the table and the drawer, never the raw value', async () => {
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
     const row = (await screen.findAllByTestId('todo-row'))[0];
     expect(row).toHaveTextContent('Found by Swarm');
-    expect(screen.getByTestId('todo-sources')).toHaveTextContent('Found by Swarm');
     fireEvent.click(row);
     expect(await screen.findByTestId('todo-detail-drawer')).toHaveTextContent('Found by Swarm');
     expect(screen.getByTestId('todo-overlay').textContent).not.toContain('ai_detected');
-  });
-
-  it('guide banner is present', async () => {
-    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
-    await screen.findByTestId('todo-overlay');
-    expect(screen.getByTestId('todo-guide-banner')).toBeTruthy();
   });
 
   it('Flow load 4xx is labeled a CLIENT error, NOT a backend outage', async () => {
@@ -542,7 +524,7 @@ describe('ToDoOverlay: To Confirm, Confirm and Reopen', () => {
     (todosService.reopen as ReturnType<typeof vi.fn>).mockResolvedValue(mkTodo());
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
     await screen.findByTestId('todo-overlay');
-    fireEvent.click(screen.getByTestId('todo-chip-All'));
+    fireEvent.click(screen.getByTestId('todo-view-done'));
     fireEvent.click(await screen.findByTestId('todo-row'));
     const fact = await screen.findByTestId('todo-drawer-closedby');
     expect(fact.textContent).toContain('so_0123456789ab');

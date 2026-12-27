@@ -6,19 +6,19 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Light theme (default)
- * 4-layer depth: bg (#f8fafc) → chrome (#eef1f5) → card (#fff) → hover (#f1f5f9)
- * 4-tier text: text (#1e293b) → secondary (#475569) → muted (#64748b) → dim (#94a3b8)
+ * Two surfaces: the chat (bg, white) on the window's one colour (chrome); see "The shell".
+ * Text: text → secondary → muted → dim, every step >= 4.5:1 on both.
  */
 :root {
   color-scheme: light;
-  --color-bg: #f8fafc;
+  --color-bg: #ffffff;
   --color-card: #ffffff;
-  --color-hover: #f1f5f9;
-  --color-border: #dce1e8;
-  --color-text: #1e293b;
-  --color-text-secondary: #475569;
-  --color-text-muted: #64748b;
-  --color-text-dim: #94a3b8;
+  --color-hover: #eff1f5;
+  --color-border: #e1e4ea;
+  --color-text: #1b1d22;
+  --color-text-secondary: #434750;
+  --color-text-muted: #5f6572;
+  --color-text-dim: #6c7280;
   /* faint = the dim text step (hints, empty states); used across the nav overlays */
   --color-text-faint: var(--color-text-dim);
   --color-placeholder: #94a3b8;
@@ -110,46 +110,71 @@
   --color-context-ring: #7d8590;
 
   /* User message bubble */
-  --color-user-bubble-bg: #e8f0fe;
-  --color-user-bubble-border: rgba(43, 108, 238, 0.15);
+  --color-user-bubble-bg: #eff1f5;
+  --color-user-bubble-border: transparent;
 
   /* Chrome surfaces (TopBar, NavBar, Explorer, BottomBar) — subtle depth layer */
-  --color-bg-chrome: #eef1f5;
-  /* Left Nav piano keys (.a10-key): top face, top-edge light, edge (thickness)
-     and the drop shadow under a key. Light keys are near-white on the chrome. */
-  --nav-key-face: linear-gradient(180deg, #ffffff 0%, color-mix(in srgb, #ffffff 70%, var(--color-bg-chrome)) 60%, color-mix(in srgb, #000 3%, var(--color-bg-chrome)) 100%);
+  --color-bg-chrome: #eceef2;
+  /* A part of the window that is not the chat (.app-raised): its cards, one step up. */
+  --color-raised-card: #ffffff;
+  --color-raised-hover: #e1e4ea;
+  --color-raised-border: #d6dae2;
+  --color-raised-muted: #59606c;
+  --color-raised-dim: #606773;
+  /* "This waits on you", the one amber of the shell, and the ink on it. */
+  --color-waits: #f5a524;
+  --color-waits-ink: #1b1406;
+  --color-disc-done: #1a8a4a;
+  --color-disc-stop: #cf3a3a;
+  --color-tab-edge: #6f747f;
+  /* Left nav keys (.nav-key, .nav-group). */
+  --nav-key-face: linear-gradient(180deg, #ffffff, #fcfcfd);
+  --nav-key-base: #ffffff;
+  --nav-key-tint: 20%;
   --nav-key-light: #ffffff;
-  --nav-key-edge: color-mix(in srgb, #000 16%, var(--color-bg-chrome));
-  --nav-key-border: color-mix(in srgb, #000 12%, var(--color-bg-chrome));
-  --nav-key-drop: rgba(30, 40, 60, 0.08);
-  /* Chat sheet (.app-sheet): 1px ring + soft shadow lifting it off the chrome. */
-  --shadow-sheet: 0 0 0 1px color-mix(in srgb, var(--color-border) 75%, transparent), 0 4px 18px rgba(30, 40, 60, 0.10);
+  --nav-key-edge: rgba(35, 45, 70, 0.14);
+  --nav-key-drop: rgba(35, 45, 70, 0.10);
+  /* The Swarm key and the light that leaves it (.swarm-key, .swarm-flow). Honey is the
+     logo's colour and only theirs: a thing that waits is amber AND a disc with a sign. */
+  --color-honey: #e5a02c;
+  --swarm-key-face: linear-gradient(180deg, #ffffff 0%, #fffaf0 45%, #f8ebce 100%);
+  --swarm-key-edge: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(150, 105, 20, 0.12), 0 0 0 1px rgba(150, 110, 30, 0.10), 0 3px 0 #dcc792;
+  --swarm-key-drop: 0 9px 16px rgba(110, 80, 20, 0.17);
+  --swarm-key-under: 0;
+  --swarm-key-comb: 0.42;
+  --swarm-key-glow: radial-gradient(76px 54px at 27px 54%, rgba(255, 184, 60, 0.55), rgba(255, 184, 60, 0.14) 55%, transparent 78%);
+  --swarm-key-ink: linear-gradient(180deg, #2b2212 20%, #7a5208 100%);
+  --swarm-flow-body: #fdfaf3;
+  --swarm-spark: #ffffff;
+  --swarm-out-bar-tint: 30%;
+  /* The chat sheet on the backdrop. */
+  --shadow-sheet: 0 10px 30px rgba(35, 45, 70, 0.08), 0 1px 4px rgba(35, 45, 70, 0.07);
+  --color-chat: #ffffff;
+  --color-composer: #ffffff;
+  --color-composer-edge: rgba(30, 30, 50, 0.09);
+  --shadow-composer: 0 4px 16px rgba(40, 40, 60, 0.09);
   /* Run card (Swarm Out run, pipeline run): a modal that must read as a separate layer
      above the page. Light: a dark hairline ring + a soft two-step drop. */
   --shadow-run-card: 0 0 0 1px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), 0 24px 64px rgba(15, 23, 42, 0.30);
   --color-run-card-scrim: rgba(15, 23, 42, 0.45);
-  /* The sheet's fill; also the colour of the active Nav key that joins it. */
-  --color-sheet: #f8fafc;
 
   /* Hidden / dotfile / generated file dimming */
   --color-hidden-text: #a0a7b4;
   --color-hidden-icon: #b0b7c3;
 }
 
-/* Dark theme — warmer tones for long-session comfort
- * Shifted from pure blue-black (#0d1117) toward warmer neutrals.
- * Reference: VS Code Dark+ #1e1e1e, Linear #191919, GitHub #0d1117 (cold).
- */
+/* Dark theme: every grey is the chat's near-black (#111318) raised in steps, one hue, so
+ * the window and the chat read as one material. Text steps are >= 4.5:1 on each surface. */
 :root.dark {
   color-scheme: dark;
   --color-bg: #111318;
-  --color-card: #1a1f2b;
-  --color-hover: #252d3a;
-  --color-border: #272d38;
-  --color-text: #e6edf3;
-  --color-text-secondary: #b0bac5;
-  --color-text-muted: #7d8590;
-  --color-text-dim: #545d68;
+  --color-card: #1c1f26;
+  --color-hover: #272b33;
+  --color-border: #2a2e37;
+  --color-text: #e8eaef;
+  --color-text-secondary: #bdc2cc;
+  --color-text-muted: #969daa;
+  --color-text-dim: #868d9a;
   --color-placeholder: #6b7280;
   --color-status-success: #22c55e;
   --color-status-running: #4c8dff;
@@ -167,11 +192,11 @@
   --color-brand: #f59e0b;
   --color-brand-strong: #fbbf24;
   --color-brand-hi: #fde047;
-  --color-input-bg: #191e28;
-  --color-input-border: #2a3040;
+  --color-input-bg: #1c1f26;
+  --color-input-border: #2f343e;
   /* Resting sidebar icon: bumped #545d68 → #8b95a3 for >=3:1 contrast vs
    * --color-bg-chrome #161a21 (was ~2.6:1, now ~4.9:1). WCAG UI min is 3:1. */
-  --color-sidebar-icon: #8b95a3;
+  --color-sidebar-icon: #9aa1ae;
   --color-sidebar-icon-active: #e6edf3;
   --color-code-bg: #111318;
   --color-status-online: #22c55e;
@@ -228,27 +253,43 @@
   --color-context-ring: #8b949e;
 
   /* User message bubble */
-  --color-user-bubble-bg: #1c3352;
-  --color-user-bubble-border: rgba(88, 166, 255, 0.12);
+  --color-user-bubble-bg: #262a33;
+  --color-user-bubble-border: transparent;
 
   /* Chrome surfaces — dark theme */
-  --color-bg-chrome: #161a21;
-  --nav-key-face: linear-gradient(180deg, color-mix(in srgb, #fff 8%, var(--color-bg-chrome)) 0%, var(--color-bg-chrome) 55%, color-mix(in srgb, #000 6%, var(--color-bg-chrome)) 100%);
-  --nav-key-light: color-mix(in srgb, #fff 16%, transparent);
-  --nav-key-edge: color-mix(in srgb, #000 42%, var(--color-bg-chrome));
-  --nav-key-border: color-mix(in srgb, #000 22%, var(--color-bg-chrome));
-  --nav-key-drop: rgba(0, 0, 0, 0.16);
-  /* Dark: the chat keeps its near-black (#111318), darker than the chrome, so the
-     sheet reads as a screen SET INTO the frame, not a raised sheet: a 1px light rim
-     and a short inner shade along its top edge. A drop shadow would fall on a
-     lighter base and not show. */
-  --shadow-sheet: 0 0 0 1px #2a313d, inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  --color-bg-chrome: #191c22;
+  --color-raised-card: #22262e;
+  --color-raised-hover: #2b2f39;
+  --color-raised-border: #2f343e;
+  --color-raised-muted: #9ba2af;
+  --color-raised-dim: #8d94a1;
+  --color-tab-edge: #7d8490;
+  --nav-key-face: linear-gradient(180deg, #282c35, #1f222a);
+  --nav-key-base: #191c22;
+  --nav-key-tint: 30%;
+  --nav-key-light: rgba(255, 255, 255, 0.07);
+  --nav-key-edge: rgba(0, 0, 0, 0.42);
+  --nav-key-drop: rgba(0, 0, 0, 0.20);
+  --color-honey: #f2ab33;
+  --swarm-key-face: linear-gradient(180deg, #3a404d 0%, #262a33 34%, #1b1e25 72%, #171a20 100%);
+  --swarm-key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 3px 0 #0b0d11;
+  --swarm-key-drop: 0 10px 18px rgba(0, 0, 0, 0.42);
+  --swarm-key-under: 0.22;
+  --swarm-key-comb: 0.34;
+  --swarm-key-glow: radial-gradient(76px 54px at 27px 54%, rgba(255, 180, 48, 0.62), rgba(255, 160, 30, 0.16) 55%, transparent 78%);
+  --swarm-key-ink: linear-gradient(180deg, #fff 22%, #ffe3a6 88%);
+  --swarm-flow-body: #272b34;
+  --swarm-spark: #fff2cf;
+  --shadow-sheet: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 8px 26px rgba(0, 0, 0, 0.24);
+  --color-chat: #111318;
+  --color-composer: #1c1f26;
+  --color-composer-edge: transparent;
+  --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.16);
   /* Dark: a drop shadow is black on near-black and does not show, so the card's edge
      is a light rim (brighter than --color-border) plus a 1px top highlight; the scrim
      is darker than light mode's so the page behind falls back. */
   --shadow-run-card: 0 0 0 1px #4a5366, inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 28px 90px rgba(0, 0, 0, 0.75);
   --color-run-card-scrim: rgba(0, 0, 0, 0.62);
-  --color-sheet: #111318;
 
   /* Hidden / dotfile / generated file dimming — dark theme */
   --color-hidden-text: #555d6e;
@@ -635,459 +676,523 @@ body {
 }
 
 /* Custom utilities */
-/* ── A10 left-nav row-cards (run_1aab916c) ───────────────────────────────────
-   The nav is a 150px column of horizontal row-cards grouped by region. Domain
-   cards are quiet at rest and use a restrained background/border hover; active
-   state has one strong signal (tinted background) plus the icon's identity tint.
-   Chat remains the branded hero. Attention flags (Y/R) are corner badges. */
-.a10-hero {
-  overflow: hidden;
-  background: transparent;
-}
-.a10-hero:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--color-primary) 80%, white);
-  outline-offset: -2px;
+/* ── The shell: one backdrop, the chat on it, everything grown from the Swarm key ──────
+   The window is ONE colour (--color-bg-chrome): the left nav, the tab strip, the Canvas,
+   the bottom bar, the pages that open and the Swarm Out dashboard all sit on it. The only
+   other surface is the chat (--color-bg: near-black in dark, white in light), a rounded
+   sheet set on the backdrop. Space, rounded corners and shade separate the parts; no
+   straight line runs across the window. */
+
+/* A part of the window other than the chat that holds pages of its own (an open page, the
+   Swarm Out dashboard, the Canvas): the page is the backdrop's colour, its cards are one
+   step up from it. Only the surface tokens change, so a component inside needs to know
+   nothing of where it is. */
+.app-raised,
+.app-row:not([data-sheet]) .canvas-panel {
+  --color-bg: var(--color-bg-chrome);
+  --color-card: var(--color-raised-card);
+  --color-hover: var(--color-raised-hover);
+  --color-border: var(--color-raised-border);
+  --color-input-bg: var(--color-raised-card);
+  --color-text-muted: var(--color-raised-muted);
+  --color-text-dim: var(--color-raised-dim);
+  --color-text-faint: var(--color-raised-dim);
 }
 
-/* ── Nav piano keys (2026-10-24) ──────────────────────────────────────────────
-   Every nav row (domain card, History/Artifacts row, footer button) is a key lit
-   from above: a top face (--nav-key-face), a 1px top-edge light, a 2px edge for
-   thickness and a soft drop shadow. Hover lifts a key 1px, a press sinks it 2px.
-   The active key is half pressed and takes its zone tint. The per-group right
-   accent spines were removed: they stacked with the scrollbar into one thick
-   line. Layout (order, groups, spacing) is unchanged. */
-.a10-card,
-.a10-histrow,
-.a10-fcard {
-  background: var(--nav-key-face);
-  border: 1px solid var(--nav-key-border);
-  box-shadow: inset 0 1px 0 var(--nav-key-light), 0 2px 0 var(--nav-key-edge), 0 3px 5px var(--nav-key-drop);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.14s ease, color 0.14s ease;
-}
-.a10-histrow {
-  box-shadow: inset 0 1px 0 var(--nav-key-light), 0 1px 0 var(--nav-key-edge), 0 2px 4px var(--nav-key-drop);
-}
-.a10-card:hover,
-.a10-histrow:hover,
-.a10-fcard:hover {
-  transform: translateY(-1px);
-}
-.a10-card:active,
-.a10-histrow:active,
-.a10-fcard:active {
-  transform: translateY(2px);
-  box-shadow: inset 0 2px 3px var(--nav-key-drop), 0 0 0 transparent;
-}
-@media (prefers-reduced-motion: reduce) {
-  .a10-card, .a10-histrow, .a10-fcard { transition: none; }
-}
-
-.a10-card {
-  --ac: var(--color-primary);
-}
-.a10-card:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ac) 72%, transparent);
-  outline-offset: 1px;
-}
-/* Active: half pressed (1px down, 1px edge), face tinted by the zone colour. */
-.a10-card--active,
-.a10-histrow[aria-pressed="true"] {
-  transform: translateY(1px);
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--ac, var(--color-primary)) 18%, var(--color-card)),
-    color-mix(in srgb, var(--ac, var(--color-primary)) 10%, var(--color-card)));
-  border-color: color-mix(in srgb, var(--ac, var(--color-primary)) 40%, var(--nav-key-border));
-  box-shadow: inset 0 1px 0 var(--nav-key-light), 0 1px 0 var(--nav-key-edge), 0 2px 4px var(--nav-key-drop);
-}
-.a10-card--active:hover,
-.a10-histrow[aria-pressed="true"]:hover {
-  transform: translateY(1px);
-}
-.a10-card .a10-chip {
-  color: var(--color-sidebar-icon);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
-  box-shadow: none;
-  transition: color 0.14s ease, background-color 0.14s ease;
-}
-.a10-card:hover .a10-chip { color: var(--color-text); }
-.a10-card--active .a10-chip { color: var(--ac); }
-
-/* Attention flag — corner badge, floats to the card's top-right. */
-.a10-flag {
-  position: absolute;
-  top: -6px;
-  right: -5px;
-  z-index: 2;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  font-size: 9px;
-  font-weight: 800;
-  font-family: var(--font-mono, monospace);
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5), 0 0 0 2px var(--color-bg-chrome);
-}
-.a10-flag--y { background: var(--color-status-warning); color: var(--color-brand-ink); }
-.a10-flag--r {
-  background: var(--color-status-error);
-  color: var(--color-on-accent);
-  animation: a10-flag-blink 1.2s infinite;
-}
-@keyframes a10-flag-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-
-/* Footer keys (GitHub / Terminal): material comes from the piano-key rule above. */
-.a10-fcard[aria-pressed="true"] {
-  color: var(--color-text);
-}
-
-/* ── Cognition zone (run_b57266d2) — the "your brain" green panel ──────────────
-   核心差异化：认知区套一个薄荷绿面板容器，明显区别于 Work/System 的裸分组。
-   --cz = 认知绿 (#5fc99a). No zone header / no scope labels — 靠视觉+highlight 分层. */
-.a10-zone {
-  --cz: var(--color-zone-cognitive);
+/* The content row under the bar: the chat sheet, the Swarm Out dashboard beside it, the
+   Canvas. The gap is the divider. */
+.app-row {
   position: relative;
   display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+  gap: 10px;
+  margin-top: 8px;
+}
+.app-main {
+  position: relative;
+  z-index: 1;                     /* above the light strand, which runs on the backdrop */
+  display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin: 5px 0 4px;
-  padding: 8px 9px 8px;
-  border-radius: 14px;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--cz) 11%, transparent),
-    color-mix(in srgb, var(--cz) 5%, transparent) 60%,
-    color-mix(in srgb, var(--cz) 2%, transparent));
-  border: 1px solid color-mix(in srgb, var(--cz) 28%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cz) 5%, transparent) inset;
+  flex: 1 1 0%;
+  min-height: 0;
+  margin: 0 10px 4px 4px;
 }
-/* Keys inside the cognition panel carry a light green tint on their face. */
-.a10-zone .a10-card:not(.a10-card--active) {
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--cz) 14%, color-mix(in srgb, var(--color-card) 30%, var(--color-bg-chrome))),
-    color-mix(in srgb, var(--cz) 8%, var(--color-bg-chrome)));
-}
-/* Highlighted keys (Brain Hub, ToDo, Workspace, Jobs) — resting face a little
-   brighter and tinted, still a key (same edge and shadow). */
-.a10-card.a10-card--hilite:not(.a10-card--active) {
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--ac) 14%, color-mix(in srgb, var(--color-card) 40%, var(--color-bg-chrome))),
-    color-mix(in srgb, var(--ac) 6%, var(--color-bg-chrome)));
-  border-color: color-mix(in srgb, var(--ac) 32%, var(--nav-key-border));
-}
-.a10-card--hilite .a10-chip { color: var(--ac); }
-
-/* Chat sheet — the chat column (MainChatPanel <main>) sits on the chrome base layer:
-   6px in from the top, right and bottom, flush to the Nav on the left, rounded, with
-   --shadow-sheet (light: ring + soft drop, a raised sheet; dark: light rim + inner
-   shade, a near-black screen set into the frame). Replaces the sidebar's border-r-2.
-   Its fill stays --color-bg in both themes, so the chat's own colours are unchanged. */
 .app-sheet {
-  margin: 6px 6px 6px 0;
-  border-radius: 12px;
+  border-radius: 20px;
+  background: var(--color-bg);
   box-shadow: var(--shadow-sheet);
 }
 
-/* The sidebar paints above the sheet so the active key can join it without the
-   sheet's left ring cutting through; an inset shade on its right edge stands in
-   for the sheet's shadow there. */
-[data-testid="left-sidebar"] {
+/* A chat and its Canvas are one session, so they sit on one sheet: the row is the sheet,
+   nothing between them but the grip that resizes them. */
+.app-row[data-sheet] { gap: 0; border-radius: 20px; background: var(--color-bg); box-shadow: var(--shadow-sheet); overflow: hidden; }
+.app-row[data-sheet] > .app-sheet { border-radius: 0; background: transparent; box-shadow: none; }
+.app-row[data-sheet] .canvas-panel { padding-top: 6px; }
+/* An open page (OverlayHost) covers the row. What is behind keeps its layout and its state,
+   but is neither painted nor reachable. */
+.app-row[data-page] { background: none; box-shadow: none; overflow: visible; }
+.app-row[data-page] > :not(.page-stage) { visibility: hidden; }
+.page-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+  color: var(--color-text);
+  background: var(--color-bg);
+  animation: page-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+/* A page's own list on its left (Settings, Bots): entries, the open one a fill. */
+.page-rail { flex: none; overflow-y: auto; padding: 14px 8px; }
+.page-rail-item {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--color-text-secondary);
+}
+.page-rail-item:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.page-rail-item[aria-current] { color: var(--color-text); font-weight: 600; background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+.page-rail-item:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+/* A chat to read inside a page (All Chats): the chat's own colour, as a sheet on the page. */
+.history-sheet { --color-bg: var(--color-chat); --color-card: var(--color-composer); border-radius: 20px; background: var(--color-chat); box-shadow: var(--shadow-sheet); }
+
+/* The message box: a card on the chat, told apart by its fill and a soft shade. */
+.chat-composer { border-radius: 20px; }
+.chat-composer--idle { background: var(--color-composer); border-color: var(--color-composer-edge); box-shadow: var(--shadow-composer); }
+.chat-composer--idle:focus-within { border-color: color-mix(in srgb, var(--color-text) 30%, transparent); }
+
+/* ── Left nav (components/layout/LeftNav) ──
+   A key is a raised piece of the backdrop: a lighter top, a hairline of light on its top
+   edge and a soft drop. At rest only an icon carries colour; a fill says "you are here". */
+.app-nav {
   position: relative;
   z-index: 2;
-  box-shadow: inset -7px 0 8px -7px var(--nav-key-drop);
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding: 0 8px;
 }
-
-/* Active Nav key joins the sheet: it reaches the sidebar's right edge (across the
-   10px padding), takes the sheet's fill, squares its right side and grows two
-   reverse corners so key and sheet read as one surface. */
-.a10-card--active,
-.a10-histrow[aria-pressed="true"] {
-  margin-right: -10px;
-  width: calc(100% + 10px);
-  transform: none;
-  background: var(--color-sheet);
-  border-color: var(--nav-key-border);
-  border-right-color: transparent;
-  border-radius: 11px 0 0 11px;
-  box-shadow: inset 0 1px 0 var(--nav-key-light), -2px 2px 6px -2px var(--nav-key-drop);
+.nav-group,
+.nav-key {
+  background: var(--nav-key-face);
+  box-shadow: inset 0 1px 0 var(--nav-key-light), 0 1px 2px var(--nav-key-edge), 0 5px 12px var(--nav-key-drop);
 }
-.a10-card--active:hover,
-.a10-histrow[aria-pressed="true"]:hover,
-.a10-card--active:active,
-.a10-histrow[aria-pressed="true"]:active {
-  transform: none;
-}
-/* Inside the green panel the key also crosses the panel's 9px padding + 1px border. */
-.a10-zone .a10-card--active {
-  margin-right: -20px;
-  width: calc(100% + 20px);
-}
-.a10-card--active::before,
-.a10-card--active::after,
-.a10-histrow[aria-pressed="true"]::before,
-.a10-histrow[aria-pressed="true"]::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-}
-.a10-card--active::before,
-.a10-histrow[aria-pressed="true"]::before {
-  top: -11px;
-  border-bottom-right-radius: 10px;
-  box-shadow: 4px 4px 0 4px var(--color-sheet);
-}
-.a10-card--active::after,
-.a10-histrow[aria-pressed="true"]::after {
-  bottom: -11px;
-  border-top-right-radius: 10px;
-  box-shadow: 4px -4px 0 4px var(--color-sheet);
-}
-
-/* ── Swarm key (2026-10-24) ── the Swarm cap plus the History / Artifacts /
-   Needs You rows are ONE key: one face, one edge, one drop shadow and the primary
-   top line. Rows are flat on the key body, split by a hairline; hover tints a
-   row, the open row is tinted (no lift, no join to the sheet: the key clips). */
-.a10-swarmkey {
+.nav-group {
   overflow: hidden;
-  border-radius: 12px;
-  background: var(--nav-key-face);
-  border: 1px solid var(--nav-key-border);
-  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--color-primary) 80%, transparent),
-    inset 0 3px 0 var(--nav-key-light), 0 2px 0 var(--nav-key-edge), 0 3px 5px var(--nav-key-drop);
+  border-radius: 18px;
+  padding: 3px 0;
 }
-.a10-swarmkey .a10-hero { border-radius: 0; }
-.a10-swarmkey .a10-histrow,
-.a10-swarmkey .a10-alertrow,
-.a10-swarmkey .a10-histrow[aria-pressed="true"] {
-  margin: 0;
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
-  transform: none;
-  border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--color-text) 7%, transparent);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-secondary);
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 0.12s, color 0.12s;
 }
-.a10-swarmkey .a10-histrow:hover,
-.a10-swarmkey .a10-alertrow:hover {
-  transform: none;
+.nav-row:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); color: var(--color-text); }
+.nav-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
   color: var(--color-text);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  font-weight: 600;
 }
-.a10-swarmkey .a10-histrow:active,
-.a10-swarmkey .a10-alertrow:active {
-  transform: none;
-  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+.nav-row-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
 }
-.a10-swarmkey .a10-histrow[aria-pressed="true"] {
-  color: var(--color-text);
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-}
-.a10-swarmkey .a10-histrow[aria-pressed="true"]::before,
-.a10-swarmkey .a10-histrow[aria-pressed="true"]::after { display: none; }
-.a10-swarmkey .a10-histrow:focus-visible,
-.a10-swarmkey .a10-alertrow:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--color-primary) 72%, transparent);
-  outline-offset: -2px;
-}
+.nav-row-icon > svg { width: 17px; height: 17px; }
+.nav-row-icon[data-tinted] { color: var(--color-primary); }
+.nav-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-/* Nav scrollbar on the LEFT edge, so it never sits between the active key and the
-   sheet. direction:rtl moves the bar; children flip back to ltr. */
-.a10-nav { direction: rtl; }
-.a10-nav > * { direction: ltr; }
-/* Edge fades: when the Nav is scrolled, the cut edge fades out instead of slicing a
-   key in half. ThreeColumnLayout sets data-fade-top / data-fade-bottom from the
-   scroll position (written on the element, no React state). */
-.a10-nav[data-fade-top],
-.a10-nav[data-fade-bottom] {
-  --fade-t: 0px;
-  --fade-b: 0px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-t), #000 calc(100% - var(--fade-b)), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-t), #000 calc(100% - var(--fade-b)), transparent 100%);
+.nav-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 0 8px;
 }
-.a10-nav[data-fade-top] { --fade-t: 22px; }
-.a10-nav[data-fade-bottom] { --fade-b: 22px; }
-
-/* ── Chat session tabs as piano keys (2026-10-24) ─────────────────────────────
-   Same material as the Nav keys. Inactive tabs are keys on the chrome tab strip.
-   The active tab takes the chat body's colour (--color-bg inside the sheet), keeps
-   its 2px accent rule on top and joins the chat below: a 5px foot (::before) runs
-   from the tab's bottom edge to the strip's bottom, covering the strip's bottom
-   line (ChatHeader draws it as an inset shadow so children paint over it), and
-   flares out in two reverse corners. Box size is the same for every state. */
-.session-tab-bar {
-  margin-left: -8px;  /* room for the first tab's left flare; tabs stay in place */
-  padding-left: 8px;
-}
-.session-tab {
+.nav-key {
   position: relative;
-  border-radius: 8px;
-  background: var(--nav-key-face);
-  border-color: var(--nav-key-border);
-  box-shadow: inset 0 1px 0 var(--nav-key-light), 0 2px 0 var(--nav-key-edge), 0 3px 5px var(--nav-key-drop);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, color 0.14s ease;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px 0 11px;
+  border-radius: 16px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--color-text);
+  text-align: left;
+  white-space: nowrap;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.12s;
 }
-.session-tab:not(.session-tab--active):hover {
-  transform: translateY(-1px);
+.nav-key:hover { transform: translateY(-1px); }
+.nav-key:active { transform: translateY(1px); box-shadow: inset 0 1px 4px var(--nav-key-edge); }
+.nav-key[aria-pressed="true"] { background: color-mix(in srgb, var(--ac) var(--nav-key-tint), var(--nav-key-base)); }
+.nav-key-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  color: var(--color-sidebar-icon);
 }
-.session-tab:not(.session-tab--active):active {
-  transform: translateY(2px);
-  box-shadow: inset 0 2px 3px var(--nav-key-drop), 0 0 0 transparent;
+.nav-key-icon[data-tinted],
+.nav-key[aria-pressed="true"] .nav-key-icon { color: var(--ac); }
+.nav-key-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Amber is one thing everywhere in the shell: this waits on you. */
+.nav-badge {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-waits-ink);
+  background: var(--color-waits);
 }
-.session-tab--active {
-  background: var(--color-bg);
-  border-color: var(--color-border);
-  border-bottom-color: transparent;
-  border-radius: 8px 8px 0 0;
-  box-shadow: inset 0 2px 0 var(--color-primary);
-  z-index: 1;
+.nav-running {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-zone-work);
 }
-.session-tab--active::before {
+.nav-foot { display: flex; gap: 2px; padding: 6px 0 8px; }
+.nav-foot-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  height: 32px;
+  border-radius: 14px;
+  color: var(--color-text-muted);
+}
+.nav-foot-btn:hover,
+.nav-foot-btn[aria-pressed="true"] { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+.nav-row:focus-visible,
+.nav-key:focus-visible,
+.nav-foot-btn:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+
+/* ── The Swarm key ── the product's face and the source of the light. It has a real side
+   (the 3px edge under it), so it rises on hover and goes down when pressed. Its light
+   comes from the mark: full while the person is in their chats, low elsewhere, breathing
+   while one of the chats is working. */
+.swarm-key {
+  --lit: 0.32;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: none;
+  width: 100%;
+  height: 48px;
+  margin-bottom: 16px;
+  padding: 0 12px;
+  border-radius: 17px;
+  text-align: left;
+  background: var(--swarm-key-face);
+  box-shadow: var(--swarm-key-edge), 0 4px 0 rgba(255, 190, 80, calc(var(--swarm-key-under) * var(--lit))), var(--swarm-key-drop);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.swarm-key::before,
+.swarm-key::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
+.swarm-key::before {
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224.25%22%20height%3D%2221%22%20viewBox%3D%220%200%2024.25%2021%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23ffc65c%22%3E%3Cpath%20d%3D%22M6.06%200l6.06%203.5v7l-6.06%203.5-6.06-3.5v-7z%22/%3E%3Cpath%20d%3D%22M18.19%2010.5l6.06%203.5v7l-6.06%203.5-6.06-3.5v-7z%22/%3E%3Cpath%20d%3D%22M-6.06%2010.5l6.06%203.5v7l-6.06%203.5-6.06-3.5v-7z%22/%3E%3Cpath%20d%3D%22M6.06%2021l6.06%203.5v7l-6.06%203.5-6.06-3.5v-7z%22/%3E%3Cpath%20d%3D%22M18.19%20-10.5l6.06%203.5v7l-6.06%203.5-6.06-3.5v-7z%22/%3E%3C/g%3E%3C/svg%3E") 0 -3px;
+  opacity: calc(var(--swarm-key-comb) * var(--lit));
+  -webkit-mask-image: linear-gradient(100deg, transparent 22%, #000 58%, transparent 104%);
+  mask-image: linear-gradient(100deg, transparent 22%, #000 58%, transparent 104%);
+}
+.swarm-key::after {
+  background: var(--swarm-key-glow);
+  opacity: var(--lit);
+  transition: opacity 0.25s;
+}
+.swarm-key[aria-current],
+.swarm-key:hover { --lit: 1; }
+.swarm-key:hover { transform: translateY(-1px); }
+.swarm-key:active { transform: translateY(3px); box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.3); }
+.swarm-key:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
+.swarm-key-logo {
+  flex: none;
+  width: 31px;
+  height: 31px;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 7px rgba(255, 176, 46, calc(0.6 * var(--lit))));
+}
+.swarm-key-name {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  color: transparent;
+  background: var(--swarm-key-ink);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.swarm-key--working[aria-current]::after { animation: swarm-breathe 3.2s ease-in-out infinite; }
+@keyframes swarm-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+/* ── The light strand (components/layout/SwarmFlow) ── on the backdrop, under every key and
+   sheet. A `body` joins two keys in their own colour; the light runs inside it. */
+.swarm-flow {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.swarm-flow-body { fill: var(--swarm-flow-body); }
+.swarm-flow-line { fill: none; stroke: var(--color-honey); stroke-width: 2; stroke-linecap: round; }
+.swarm-flow-fill,
+.swarm-flow-dot { fill: var(--color-honey); }
+.swarm-flow-lit { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-honey) 60%, transparent)); }
+.swarm-spark { fill: var(--swarm-spark); stroke: var(--color-honey); stroke-width: 1.2; }
+
+/* ── The row above the content (pages/chat ChatHeader) ── the chat tabs, or the Swarm Out
+   bar. One height for both. */
+.app-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: 46px;
+  min-width: 0;
+  padding: 0 4px;
+  position: relative;
+  z-index: 10;
+}
+.chat-tab-bar { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 100%; }
+.chat-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+}
+.chat-tab-list::-webkit-scrollbar { display: none; }
+.chat-tab-list[data-more-right] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.chat-tab-list[data-more-left] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px); mask-image: linear-gradient(90deg, transparent, #000 36px); }
+.chat-tab-list[data-more-left][data-more-right] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+
+/* One chat. Only the current one is a box; the rest are text until they need the person. */
+.chat-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  max-width: 230px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1.5px solid transparent;
+  border-radius: 17px;
+  font-size: 13.5px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+.chat-tab-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-tab:not([aria-selected="true"]):hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+/* a hairline between two quiet tabs; none beside a filled one */
+.chat-tab + .chat-tab::before {
   content: '';
   position: absolute;
-  top: 100%;          /* bottom of the padding box = 1px above the border box */
-  left: -7px;
-  right: -7px;
-  height: 6px;        /* 1px border + 5px gap to the strip's bottom edge */
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 0 0, transparent 6px, var(--color-bg) 6.5px) left top / 6px 6px no-repeat,
-    radial-gradient(circle at 100% 0, transparent 6px, var(--color-bg) 6.5px) right top / 6px 6px no-repeat,
-    linear-gradient(var(--color-bg), var(--color-bg)) center top / calc(100% - 12px) 6px no-repeat;
+  left: -3px;
+  top: 11px;
+  bottom: 11px;
+  width: 1px;
+  background: var(--color-border);
 }
-/* Swarm Out — the pinned dispatch tab, right after the strip's "+" behind a divider
-   (pages/chat/swarmOut.ts, ChatHeader). Same key shape as every tab, in the Work-zone
-   colour (the zone of Pipeline / ToDo, the other "send work out" surfaces), strong
-   enough to read as a different place at a glance: a tinted key when idle, a solid
-   fill when active. Not amber: inside Swarm Out amber means "needs you".
-   Active, it does NOT join the body below like a chat tab: its body is the whole
-   content row (dashboard + chat column). So no foot or reverse corners. */
-.session-tab--swarm-out {
-  color: var(--color-zone-work);
+.chat-tab[aria-selected="true"]::before,
+.chat-tab[aria-selected="true"] + .chat-tab::before,
+.chat-tab[data-sign="ask"]::before,
+.chat-tab[data-sign="ask"] + .chat-tab::before,
+.chat-tab:hover::before,
+.chat-tab:hover + .chat-tab::before { content: none; }
+.chat-tab[aria-selected="true"] {
+  max-width: 280px;
+  padding-right: 7px;
+  color: var(--color-text);
   font-weight: 600;
-  background:
-    linear-gradient(color-mix(in srgb, var(--color-zone-work) 30%, transparent),
-                    color-mix(in srgb, var(--color-zone-work) 30%, transparent)),
-    var(--nav-key-face);
-  border-color: color-mix(in srgb, var(--color-zone-work) 75%, var(--nav-key-border));
-}
-.session-tab--swarm-out:not(.session-tab--active):hover {
-  color: color-mix(in srgb, var(--color-zone-work) 70%, var(--color-text));
-  background:
-    linear-gradient(color-mix(in srgb, var(--color-zone-work) 40%, transparent),
-                    color-mix(in srgb, var(--color-zone-work) 40%, transparent)),
-    var(--nav-key-face);
-}
-.session-tab--swarm-out.session-tab--active {
-  color: #fff;
-  background: var(--color-zone-work);
-  border-color: var(--color-zone-work);
-  border-bottom-color: var(--color-zone-work);
-  border-radius: 8px;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-zone-work) 35%, transparent);
-}
-.session-tab--swarm-out.session-tab--active::before { content: none; }
-/* Swarm Out activity (SessionTab `activity`): a count badge after the title — runs
-   running (quiet, the tab's own blue) or questions waiting for you (amber, the one
-   thing in the strip meant to catch the eye) — and the hive icon breathing while a
-   run is running. Motion only when work is going; idle is still. */
-.swarm-out-badge {
-  flex-shrink: 0;
-  padding: 0 6px;
-  border-radius: 9px;
-  font-size: 10.5px;
-  line-height: 16px;
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--color-zone-work) 55%, var(--color-text));
-  background: color-mix(in srgb, var(--color-zone-work) 22%, transparent);
-}
-.session-tab--swarm-out.session-tab--active .swarm-out-badge {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.22);
-}
-.session-tab--swarm-out .swarm-out-badge--ask,
-.session-tab--swarm-out.session-tab--active .swarm-out-badge--ask {
-  color: #1b1406;
-  background: var(--color-status-warning);
-}
-/* The Hive tab (SessionTab variant 'hive'): a run's Hive session opened from the
-   Swarm Out dashboard. It branches off Swarm Out — a dashed line (.swarm-out-branch)
-   leads from Swarm Out to it — and is drawn as Swarm Out's child: a dashed border and a
-   light tint in Swarm Out's colour; active, its top rule is that colour too. */
-.swarm-out-branch {
-  align-self: center;
-  flex-shrink: 0;
-  width: 18px;
-  margin: 0 3px;
-  border-top: 2px dashed color-mix(in srgb, var(--color-zone-work) 55%, transparent);
-}
-.swarm-out-branch--active { border-top-color: var(--color-zone-work); }
-.session-tab--hive {
-  color: color-mix(in srgb, var(--color-zone-work) 55%, var(--color-text-muted));
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--color-zone-work) 60%, var(--nav-key-border));
-  background:
-    linear-gradient(color-mix(in srgb, var(--color-zone-work) 12%, transparent),
-                    color-mix(in srgb, var(--color-zone-work) 12%, transparent)),
-    var(--nav-key-face);
-}
-.session-tab--hive.session-tab--active {
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--color-zone-work) 60%, var(--color-border));
-  border-bottom-color: transparent;
   background: var(--color-bg);
-  box-shadow: inset 0 2px 0 var(--color-zone-work);
+  border-color: var(--color-tab-edge);
+  box-shadow: 0 2px 6px var(--nav-key-drop);
 }
+.chat-tab[data-unread] { color: var(--color-text); font-weight: 600; }
+.chat-tab[data-sign="ask"]:not([aria-selected="true"]) { color: var(--color-text); background: color-mix(in srgb, var(--color-waits) 17%, transparent); }
+.chat-tab[data-sign="ask"]:not([aria-selected="true"]):hover { background: color-mix(in srgb, var(--color-waits) 26%, transparent); }
+.chat-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--color-text-muted);
+}
+.chat-tab-close:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 14%, transparent); }
+.chat-tab:not([aria-selected="true"]) .chat-tab-close { position: absolute; right: 7px; top: 5.5px; opacity: 0; background: var(--color-raised-card); }
+.chat-tab:not([aria-selected="true"]):hover .chat-tab-close,
+.chat-tab:not([aria-selected="true"]) .chat-tab-close:focus-visible { opacity: 1; }
+.chat-tab-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--color-text-secondary);
+}
+.chat-tab-new:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.chat-tab-new[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.chat-tab:focus-visible,
+.chat-tab-new:focus-visible,
+.swarm-out-back:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+
+/* A run that is working, in the run lists: its dot breathes. */
 @keyframes swarm-out-breathe {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.14); opacity: 0.55; }
 }
 .swarm-out-icon--busy { animation: swarm-out-breathe 2.4s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .session-tab { transition: none; }
-  .swarm-out-icon--busy { animation: none; }
-}
 
-/* Left Nav scroll area — its own 3px bar, invisible until the pointer is over the
-   Nav. The global --scrollbar-size stays 6px: the chat gutter maths uses it. */
-.a10-nav::-webkit-scrollbar {
-  width: 3px;
+/* What a chat is at (TabStatusIndicator, DoneMark): a turning ring while a turn runs, a
+   disc with its sign when it needs the person, is done and unread, or stopped. */
+.state-spin {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--color-status-running) 28%, transparent);
+  border-top-color: var(--color-status-running);
+  border-right-color: var(--color-status-running);
+  border-radius: 50%;
+  animation: state-spin 1.1s linear infinite;
 }
-.a10-nav::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 2px;
+@keyframes state-spin { to { transform: rotate(360deg); } }
+.state-disc {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 700;
 }
-.a10-nav:hover::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-text) 24%, transparent);
-}
+.state-disc--ask { color: var(--color-waits-ink); background: var(--color-waits); }
+.state-disc--done { color: var(--color-on-accent); background: var(--color-disc-done); }
+.state-disc--stop { color: var(--color-on-accent); background: var(--color-disc-stop); }
 
-/* System group — dimmed card titles/icons (low-frequency OS mechanics) */
-.a10-group--dim .a10-card:not(:hover):not(.a10-card--active) .a10-chip {
-  color: var(--color-text-faint, var(--color-text-muted));
+/* The bar of Swarm Out and of an open page: the place's own colour (`--bar-tint`) in the
+   tabs' place, so it never reads as one more chat. */
+.swarm-out-bar {
+  height: 42px;
+  margin: 2px 0;
+  padding: 0 8px 0 5px;
+  gap: 12px;
+  border-radius: 21px;
+  background: color-mix(in srgb, var(--bar-tint) var(--swarm-out-bar-tint), var(--color-bg-chrome));
+  container: bar / inline-size;
 }
-.a10-group--dim .a10-card:not(:hover):not(.a10-card--active) span:not(.a10-chip):not(.a10-flag) {
-  color: var(--color-text-muted);
+/* A narrow window (or a large app zoom): the bar gives up its spare room, then the place's
+   name (its icon stays, the nav says the name), and what is still too wide at its right end
+   scrolls instead of covering the tabs. */
+@container bar (max-width: 960px) {
+  .view-switch > button { padding: 0 8px; }
 }
-/* An EXPLICITLY highlighted card inside the dimmed System group must escape the
-   dimming. The dim chip/title selectors above are specificity (0,5,0); these
-   overrides are ALSO (0,5,0) (swapping .a10-card for the equal-weight
-   .a10-card--hilite), a tie broken by source order — placed AFTER dim, so hilite
-   wins. :hover/:active are excluded (same as dim) so those states keep their own
-   behavior. The chip escapes to --color-text (a clear bright lift), NOT --ac: on a
-   System card --ac IS the group's grey tint, so --ac would leave the icon nearly as
-   dim as before. Other System cards, lacking --hilite, stay dimmed. */
-.a10-group--dim .a10-card--hilite:not(:hover):not(.a10-card--active) .a10-chip {
+@container bar (max-width: 900px) {
+  .bar-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.page-slot { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; margin-left: auto; overflow-x: auto; }
+.page-slot::-webkit-scrollbar { display: none; }
+.swarm-out-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 32px;
+  padding: 0 13px 0 9px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--color-text);
+  background: var(--color-bg);
+  white-space: nowrap;
 }
-.a10-group--dim .a10-card--hilite:not(:hover):not(.a10-card--active) span:not(.a10-chip):not(.a10-flag) {
-  color: var(--color-text);
+.swarm-out-back:hover { background: color-mix(in srgb, var(--color-text) 8%, var(--color-bg)); }
+.swarm-out-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
   font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+.swarm-out-title > button { display: inline-flex; align-items: center; gap: 7px; border-radius: 6px; }
+.swarm-out-title .material-symbols-outlined { color: color-mix(in srgb, var(--bar-tint) 70%, var(--color-text)); }
+/* A few views of one thing, in a bar or a page's head: the shown one is a fill. */
+.view-switch { display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: 16px; background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.swarm-out-bar .view-switch { background: var(--color-bg); }
+.view-switch > button {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 13px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.view-switch > button:hover { color: var(--color-text); }
+.view-switch > button[aria-pressed="true"],
+.view-switch > button[aria-selected="true"] { color: var(--color-text); font-weight: 600; background: color-mix(in srgb, var(--color-text) 13%, transparent); }
+.view-switch > button:focus-visible { outline: 2px solid var(--color-text); outline-offset: -1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-stage { animation: none; }
+  .swarm-key, .nav-key { transition: none; }
+  .swarm-key--working[aria-current]::after, .state-spin, .swarm-out-icon--busy { animation: none; }
+  .chat-tab-list { scroll-behavior: auto; }
 }
 
 /* Highlight.js Light Theme - For light UI */
@@ -1336,31 +1441,6 @@ body {
    so choosing an orange accent does not turn the whole review surface into a
    persistent warning frame. */
 :root {
-  --canvas-edge: var(--color-border);
-}
-
-/* Canvas ← chat spout: a 45°-rotated square "beak" overhanging the Canvas's
-   left edge into the seam — the leftNav-overlay technique (mirrors Modal.tsx
-   .modal-spout). Only the left+bottom edges are tinted; a panel-colored fill
-   hides the inner two sides, so it reads as a nub GROWING OUT of the Canvas edge
-   pointing back at the chat ("this Canvas spouted out of the conversation").
-   Vertically CENTERED on the chat window. Edges use --canvas-edge (the shared
-   dimmed frame line) so the beak matches the nav-bar / rail hairlines instead of
-   being a brighter accent stripe. All colors are theme variables — no hardcoded hex. */
-.canvas-spout {
-  position: absolute;
-  left: -10px;
-  top: 50%;
-  transform: translateY(-50%) rotate(45deg);
-  width: 20px;
-  height: 20px;
-  background: var(--color-bg);
-  border-left: 1px solid var(--canvas-edge);
-  border-bottom: 1px solid var(--canvas-edge);
-  border-bottom-left-radius: 5px;
-  box-shadow: -3px 3px 8px rgba(0, 0, 0, 0.35);
-  z-index: 2;
-  pointer-events: none;
 }
 
 /* Canvas two layers: the navigation layer (tab bar + Artifacts / Changes list) sits
@@ -1396,20 +1476,8 @@ body {
    plain card colour sat 3-5% off the list surface and barely showed). Hover stays
    the neutral --color-hover, so selected != hovered. One definition for both lists. */
 .canvas-row-sel {
-  position: relative;
-  background: color-mix(in srgb, var(--color-primary) 16%, var(--color-card));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-text) 11%, transparent);
   color: var(--color-text);
-}
-.canvas-row-sel::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 5px;
-  bottom: 5px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--color-primary);
 }
 /* The file controls floating over the Canvas content card (FileEditorCore panelBar):
    an INVERTED solid group (XG 2026-10-23, variant B of the fixing spec's C4 mock) —
@@ -1456,20 +1524,10 @@ body {
    up the strip; accent tint matches the nav-bar so the collapsed state still reads
    as the active tab's Canvas. */
 .canvas-rail {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--color-primary) 16%, var(--color-card)),
-    color-mix(in srgb, var(--color-primary) 8%, var(--color-card))
-  );
+  border-radius: 19px;
   transition: background 0.15s;
 }
-.canvas-rail:hover {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--color-primary) 26%, var(--color-card)),
-    color-mix(in srgb, var(--color-primary) 14%, var(--color-card))
-  );
-}
+.canvas-rail:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 .canvas-rail-text {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
@@ -1493,32 +1551,18 @@ body {
   .canvas-output-fresh { animation: none; }
 }
 
-/* Canvas ↔ chat divider: a colorful tinted seam instead of the plain grey
-   border, so the boundary reads as an intentional review surface edge.
+/* Canvas ↔ chat divider: no line, only the grip (they share one sheet).
    `position:relative` so the ::after grip bar (below) centers on the 2px seam. */
 .canvas-divider {
   position: relative;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    var(--spout-tint, var(--color-primary)) 12%,
-    var(--spout-tint, var(--color-primary)) 88%,
-    transparent
-  );
-  /* Thinner bar (2px, XG: border too thick). Dimmed to 0.45 (XG: 线框太亮) to sit
-     in the same quiet register as --canvas-edge — the seam is a boundary, not a
-     highlight. Deliberately LOWER than the ::after grip's 0.55 below: the grip is
-     a control affordance and must stay the brighter of the two, so "you can drag
-     me" still reads once the frame recedes. */
-  opacity: 0.45;
+  background: transparent;
 }
 
 /* Visible GRIP affordance — a centered vertical pill with two grip lines, so the
    resize handle is DISCOVERABLE (the 2px seam alone gave no "you can drag me" cue).
    Rendered via ::after on the (now relative) divider; overhangs the 2px seam
    symmetrically. Subtle at rest, brighter on hover / during a drag
-   (.canvas-grip-active). z-index:1 keeps it above the content column but below the
-   .canvas-spout (z-index:2). */
+   (.canvas-grip-active). z-index:1 keeps it above the content column. */
 .canvas-divider::after {
   content: '';
   position: absolute;
@@ -1528,7 +1572,7 @@ body {
   width: 4px;
   height: 34px;
   border-radius: 3px;
-  background: var(--spout-tint, var(--color-primary));
+  background: color-mix(in srgb, var(--color-text) 34%, transparent);
   opacity: 0.55;
   transition: opacity 0.15s, height 0.15s;
   z-index: 1;

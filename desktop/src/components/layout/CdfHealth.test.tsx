@@ -1,7 +1,7 @@
 /**
- * The Health tab (docs/design/2026-10-31-cdf-health.md §9.9), against a fixture of
- * GET /ingestion/cognition-health:
- * - it sits between Cognition flow and How it works;
+ * The Brain place's Health page (docs/design/2026-10-31-cdf-health.md §9.9), against a
+ * fixture of GET /ingestion/cognition-health:
+ * - the flow's health first, then whether knowledge is found; how it works behind its tab;
  * - one number against its target, three numbers beside it; a check with nothing to
  *   measure is not counted as passing;
  * - what to fix: each failing check and each place below its target, each carried by Swarm's
@@ -53,7 +53,14 @@ vi.mock('../../services/attention', async (orig) => ({
   attentionService: { fetchAttention: (...a: unknown[]) => fetchAttention(...a) },
 }));
 
-import { NeedYouContent } from './NeedYouOverlay';
+// the recall panel under it is not this file's subject: its request stays pending
+vi.mock('../../services/api', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()), default: { get: vi.fn(() => new Promise(() => {})), post: vi.fn() },
+}));
+
+import { HealthContent } from './BrainLearning';
+
+const open = () => render(<HealthContent onOpen={() => {}} />, { wrapper: wrap });
 
 const DEST = (key: string, group: 'every_turn' | 'on_demand' | 'other', extra: Partial<CognitionHealth['value']['destinations'][0]> = {}) => ({
   key, group, target: group === 'every_turn' ? 0.95 : 0.9, scored: 0, useful: 0, weak: 0, withdraw: 0,
@@ -119,22 +126,26 @@ function wrap({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
 
-describe('Health tab', () => {
+describe('Health page', () => {
   beforeEach(() => {
     cognitionHealth.mockReset().mockResolvedValue(FIXTURE);
     fetchAttention.mockReset().mockResolvedValue(QUEUE);
     setHealthVerdict.mockReset().mockResolvedValue({ unitId: 'cand-1.unit', userVerdict: 'useful' });
   });
 
-  it('sits between Cognition flow and How it works', () => {
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    const tabs = screen.getAllByRole('tab').map((tab) => tab.getAttribute('data-testid'));
-    expect(tabs).toEqual(['need-you-tab', 'cdf-tab', 'cdf-health-tab', 'cdf-guide-tab']);
+  it('shows the health of the flow, then whether knowledge is found; how it works is its other tab', async () => {
+    open();
+    const kpis = await screen.findByTestId('health-kpis');
+    const recall = screen.getByTestId('cm-panel-knowledge');
+    expect(kpis.compareDocumentPosition(recall) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId('cdf-guide')).toBeNull();
+    fireEvent.click(screen.getByTestId('cdf-guide-tab'));
+    expect(screen.getByTestId('cdf-guide')).toBeInTheDocument();
+    expect(screen.queryByTestId('health-kpis')).toBeNull();
   });
 
   it('reads the number against its target and never counts no data as a pass', async () => {
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    open();
     expect(await screen.findByTestId('health-rate-value')).toHaveTextContent('85%');
     expect(screen.getByTestId('health-target')).toHaveTextContent('5 points below · target 90%');
     const kpis = screen.getByTestId('health-kpis');
@@ -157,9 +168,7 @@ describe('Health tab', () => {
   });
 
   it('lists what to fix, each row with the state of the Swarm item that carries it and no button', async () => {
-    const onDispatch = vi.fn((_p: string, _o: { autoSend: boolean }) => true);
-    render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap });
-    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    open();
     const check = await screen.findByTestId('health-fix-check-C3');
     expect(check).toHaveTextContent('7 of 100 items refused as invalid');
     const place = screen.getByTestId('health-fix-dest-DDD');
@@ -179,15 +188,13 @@ describe('Health tab', () => {
     const lines = within(alarms).getAllByTestId('health-fix-item');
     expect(lines.map((l) => within(l).getByTestId('health-fix-state').getAttribute('data-state'))).toEqual(['queued', 'resolved']);
     expect(alarms).toHaveTextContent('Month summary keeps failing');
-    // nothing to click on any fix row, and nothing goes to chat
+    // nothing to click on any fix row
     for (const row of [check, place, alarms]) expect(within(row).queryByRole('button')).toBeNull();
-    expect(onDispatch).not.toHaveBeenCalled();
   });
 
   it('claims no missing item when the queue could not be read', async () => {
     fetchAttention.mockRejectedValue(new Error('down'));
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    open();
     const check = await screen.findByTestId('health-fix-check-C3');
     await waitFor(() => expect(fetchAttention).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));
@@ -196,15 +203,13 @@ describe('Health tab', () => {
 
   it('says so when a failing row has no open item', async () => {
     fetchAttention.mockResolvedValue({ counts: { blocking: 0, review: 0, person: 0, agent: 0 }, items: [] });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    open();
     const check = await screen.findByTestId('health-fix-check-C3');
     await waitFor(() => expect(within(check).getByTestId('health-fix-state')).toHaveTextContent('No open item'));
   });
 
   it("sends the person's verdict on a sampled entry", async () => {
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    open();
     fireEvent.click(await screen.findByTestId('health-dest-DDD'));
     const samples = screen.getByTestId('health-samples-DDD');
     expect(within(samples).getByText('A status note')).toBeInTheDocument();
@@ -214,8 +219,7 @@ describe('Health tab', () => {
   });
 
   it('shows the reading in the user language with its basis', async () => {
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    open();
     fireEvent.click(await screen.findByTestId('health-reading-toggle'));
     const reading = screen.getByTestId('health-reading');
     expect(reading).toHaveTextContent('Most entries hold.');

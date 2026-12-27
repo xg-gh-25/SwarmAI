@@ -3,7 +3,7 @@
  * indexed in place, never copied). Design: Knowledge/Mockups/2026-11-24-cm-library-redesign.html
  * (the "Library" panel).
  *
- * One search box on top, shared by the three tabs: a query runs the recall path
+ * One search box on top, shared by its views (the header's switch, and "?" for How it works): a query runs the recall path
  * (GET /library/search) and its hits replace the tab body until it is cleared.
  * - Recent: one number (files changed this week) against last week; a bar split by who
  *   wrote them (Swarm's distillation / chats / scheduled jobs) whose legend filters the
@@ -24,7 +24,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Tabs } from '../overlay';
+import { SurfaceTabs } from '../overlay';
 import { overlayQuery } from './overlayQueries';
 import api from '../../services/api';
 import { LibraryTree } from './LibraryTree';
@@ -118,13 +118,12 @@ export function LibraryContent() {
 
   return (
     <div className="flex h-full min-h-0 flex-col p-5" data-testid="library-overlay">
-      <div className="mb-4">
-        <Tabs label={t('ui.LibraryOverlay.tabsLabel')} controls={PANEL_ID} value={tab} onChange={(k) => { clear(); setTab(k); }} items={[
+      <SurfaceTabs label={t('ui.LibraryOverlay.tabsLabel')} controls={PANEL_ID} value={tab} onChange={(k) => { clear(); setTab(k); }}
+        help="how" inline={(row) => <div className="mb-4">{row}</div>} items={[
           { key: 'recent', label: t('ui.LibraryOverlay.tabRecent'), testid: 'library-tab-recent' },
           { key: 'browse', label: t('ui.LibraryOverlay.tabBrowse'), testid: 'library-tab-browse' },
           { key: 'how', label: t('ui.LibraryOverlay.tabHow'), testid: 'library-tab-how' },
         ]} />
-      </div>
 
       <form onSubmit={(e) => { e.preventDefault(); setSubmitted(query); }}
         className={`${CARD} flex shrink-0 items-center gap-2.5 px-3.5 py-2.5`}>

@@ -16,8 +16,8 @@
  *                       drawers too) while each drawer supplies its own header+body
  *                       as children — so no header structure is forced.
  *
- * Everything here is presentational + stateless. The host (OverlayHost) still owns
- * the outer scrim/panel/spout; these live INSIDE a surface's render(ctx).
+ * Everything here is presentational + stateless. The host (OverlayHost) owns
+ * the page and its bar; these live INSIDE a surface's render(ctx).
  */
 import type { ReactNode } from 'react';
 import clsx from 'clsx';

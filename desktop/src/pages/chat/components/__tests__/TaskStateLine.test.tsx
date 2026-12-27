@@ -25,6 +25,9 @@ import { TaskStateLine } from '../TaskStateLine';
 vi.mock('../../../../contexts/HealthContext', () => ({ useHealth: () => ({ health: { status: 'connected' }, triggerHealthCheck: vi.fn() }) }));
 import { ChatErrorMessage } from '../../../../components/chat/ChatErrorMessage';
 
+// asks the backend; its own test is ../shortTitle.test.tsx
+vi.mock('../../shortTitle', () => ({ useShortTitle: () => null }));
+
 const task = (state: TaskState, over: Partial<TabTaskState> = {}): TabTaskState =>
   ({ tabId: 'A', sessionId: 's1', title: 'Work', state, enteredAt: 1, runs: null,
     background: state.kind === 'background' ? state.items : [], ...over });

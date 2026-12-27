@@ -9,10 +9,8 @@
  *    breathe in turn (index.css ``so-hex-cell``, none under reduced motion): the one
  *    animation of the run view while idle. Past six places: six cells and "+N".
  *  - Right: the headline, a muted line (how many places are free, or which ones cannot
- *    take a task), three numbers from the same pieces as Recently done (accepted and
- *    discarded in 72 hours, the last end with its title) and one line in the primary colour
- *    saying where to ask for work. It is text, not a button: the chat is beside it.
- * Background: a 6% tint of the agent's colour over the card colour, a tinted 1 px border.
+ *    take a task) and three numbers from the same pieces as Recently done (accepted and
+ *    discarded in 72 hours, the last end with its title).
  */
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutFleet } from '../../services/swarmOut';
@@ -21,7 +19,6 @@ import { donePieceTitle, type DoneDay, type DonePiece } from './runGroups';
 import { TONE_VAR } from './tone';
 import { carrierLabelKey, machineName } from './where';
 
-const AGENT = 'var(--line-judge)';
 const MAX_CELLS = 6;
 const BOX = { w: 200, h: 158 };
 
@@ -131,8 +128,7 @@ export function IdleHero({ fleet, days, done, now }: {
       : free === 0 ? t('swarmOut.board.idle.blockedOnly', { names: blocked.map((x) => x.name).join(t('sessionRuns.wakeSep')) })
         : t('swarmOut.board.idle.blocked', { names: blocked.map((x) => x.name).join(t('sessionRuns.wakeSep')), count: free });
   return (
-    <section className="flex flex-wrap items-center gap-x-8 gap-y-5 rounded-2xl px-7 py-[26px]"
-      style={{ background: `color-mix(in srgb, ${AGENT} 6%, var(--color-card))`, border: `1px solid color-mix(in srgb, ${AGENT} 24%, var(--color-border))` }}
+    <section className="flex flex-wrap items-center gap-x-8 gap-y-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] px-7 py-[26px]"
       data-testid="so-idle-hero">
       {fleet && fleet.hives.length > 0 && <Honeycomb fleet={fleet} />}
       <div className="flex-1 min-w-[15rem]">
@@ -145,7 +141,6 @@ export function IdleHero({ fleet, days, done, now }: {
             title={lastTitle ?? undefined}
             label={lastTitle ? [lastDay, t('swarmOut.board.idle.last', { title: cut(lastTitle, 18) })].filter(Boolean).join(' · ') : t('swarmOut.board.idle.lastNone')} />
         </div>
-        <p className="mt-5 mb-0 text-body font-semibold text-[var(--color-primary)]">{t('swarmOut.board.idle.ask')}</p>
       </div>
     </section>
   );

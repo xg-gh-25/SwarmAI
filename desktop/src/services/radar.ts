@@ -44,6 +44,13 @@ export interface Product {
 
 export const radarService = {
 
+  /** The chat that made an output: the session whose messages name `key` (a file or folder
+   *  name, or a Swarm Out run id) most; null when none names it enough. */
+  async fetchOutputSession(key: string): Promise<string | null> {
+    const r = await api.get<{ session_id: string | null }>(`/artifacts/session?${new URLSearchParams({ key })}`);
+    return r.data.session_id;
+  },
+
   /** Fetch the workspace PRODUCT registry, role-typed (Artifacts B′ Run 2, AC1).
    *  The overlay's source — includes gitignored decks the git-log view could not see.
    *  Backend already emits camelCase; response is a typed passthrough. */

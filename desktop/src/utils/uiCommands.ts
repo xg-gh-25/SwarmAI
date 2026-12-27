@@ -29,6 +29,8 @@
  * show-events — everything else rides the SSOT.
  */
 import { ALL_SHOW_EVENTS, BACK_TO_CHAT_EVENT } from '../components/layout/useExclusiveOverlay';
+import { goChats } from '../stores/mainPlaceStore';
+import { isSwarmOutTab } from '../pages/chat/swarmOut';
 import type { UiCommandResult } from './uiContext';
 import { openOverlayAt } from './overlayTarget';
 
@@ -147,6 +149,9 @@ export function dispatchUiCommand(
     console.warn(`[ui_command] rejected non-allowlisted cmd: ${cmd}`);
     return false;
   }
+  // Swarm Out is no page: closing the open one would leave the person there. The agent of
+  // Swarm Out's own conversation means the page only: it is where the person talks to it.
+  if (cmd === 'back-to-chat' && !(tabId && isSwarmOutTab(tabId))) goChats();
   const targetObj = entry.target === 'document' ? document : window;
   if (PATH_CARRYING_CMDS.has(cmd)) {
     // A path-carrying command NEEDS a non-empty string path to be meaningful.

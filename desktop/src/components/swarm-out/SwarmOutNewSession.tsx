@@ -1,7 +1,7 @@
 /**
  * SwarmOutNewSession — the one way to give the Swarm Out tab a new session (the
- * Swarm Out welcome / new-session design, ③④). It sits at the input box's top
- * right, on the Swarm Out tab only.
+ * Swarm Out welcome / new-session design, ③④). It sits at the head of Swarm Out's
+ * conversation (ChatPage).
  *
  * - Not shown while the session has no content: there is nothing to leave.
  * - While the agent is replying, or a question or a confirmation card waits on the

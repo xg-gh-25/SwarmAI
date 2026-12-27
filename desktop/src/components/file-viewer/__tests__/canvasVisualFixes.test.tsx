@@ -43,10 +43,10 @@ describe('C6 / F13', () => {
     expect(caps).toEqual(['140', '140']);
   });
 
-  it('the selected row is primary-tinted with a primary ring, not the plain card colour', () => {
+  it('the selected row is a neutral fill, with no coloured edge', () => {
     const sel = rule('.canvas-row-sel');
-    expect(sel).toMatch(/background:\s*color-mix\(in srgb, var\(--color-primary\) 16%, var\(--color-card\)\)/);
-    expect(sel).toMatch(/box-shadow:[^;]*--color-primary/);
+    expect(sel).toMatch(/background:\s*color-mix\(in srgb, var\(--color-text\) 11%, transparent\)/);
+    expect(sel).not.toMatch(/--color-primary|box-shadow|border/);
   });
 
   it('the floating group is the inverted solid (C4 variant B)', () => {

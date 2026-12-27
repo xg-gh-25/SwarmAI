@@ -1,17 +1,18 @@
 import { test, expect } from '@playwright/test';
 
-test('opens with its sections, Escape closes', { tag: '@start:home' }, async ({ page }) => {
+test('opens with its pages, Escape closes', { tag: '@start:home' }, async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('nav-settings').click();
-  const panel = page.getByRole('dialog', { name: 'Settings' });
+  const panel = page.getByRole('region', { name: 'Settings' });
   await expect(panel).toBeVisible();
   await expect(panel).toBeInViewport({ ratio: 1 });
-  for (const section of ['General', 'Swarm AWS Account', 'LLM Models', 'Channels', 'Backup', 'System', 'About']) {
-    await expect(panel.getByRole('tab', { name: section, exact: true })).toBeVisible();
+  const pages = panel.getByTestId('settings-rail');
+  for (const name of ['General', 'Channels', 'LLM Models', 'Swarm AWS Account', 'Capabilities', 'Usage', 'Backup', 'System', 'About']) {
+    await expect(pages.getByRole('button', { name, exact: true })).toBeVisible();
   }
-  const about = panel.getByRole('tab', { name: 'About', exact: true });
+  const about = pages.getByRole('button', { name: 'About', exact: true });
   await about.click();
-  await expect(about).toHaveAttribute('aria-selected', 'true');
+  await expect(about).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
 });

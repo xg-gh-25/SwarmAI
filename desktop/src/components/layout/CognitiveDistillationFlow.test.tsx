@@ -1,5 +1,5 @@
 /**
- * Cognition flow view tests (CognitiveDistillationFlow + CdfUnitFeed + CdfFlowDetails +
+ * Tests of the Brain place's Learning page (BrainLearning: CognitiveDistillationFlow + CdfUnitFeed + CdfFlowDetails +
  * CdfGuideline), against mocked service responses and the real English strings.
  *
  * Each test answers one question a person asks of the view (design
@@ -57,7 +57,7 @@ vi.mock('react-i18next', () => {
   return { useTranslation: () => ({ t, i18n: { language: 'en' } }) };
 });
 
-import { NeedYouContent } from './NeedYouOverlay';
+import { LearningContent } from './BrainLearning';
 
 const zero = { S1: 0, S3: 0, S4: 0, S6: 0, S7: 0, other: 0 };
 const day = (offset: number) => new Date(Date.now() - offset * 86_400_000).toISOString().slice(0, 10);
@@ -132,9 +132,9 @@ beforeEach(() => {
 });
 
 function open(onDispatch = vi.fn(() => true), close = vi.fn()) {
-  render(<NeedYouContent onDispatch={onDispatch} close={close} />, { wrapper: wrapper() });
-  fireEvent.click(screen.getByTestId('cdf-tab'));
-  return { onDispatch, close };
+  const onOpen = vi.fn();
+  render(<LearningContent onDispatch={onDispatch} close={close} onOpen={onOpen} />, { wrapper: wrapper() });
+  return { onDispatch, close, onOpen };
 }
 
 const lastUnitsCall = () => units.mock.calls[units.mock.calls.length - 1][0] as Record<string, unknown>;
@@ -259,7 +259,7 @@ describe('Cognition flow — status', () => {
   });
 
   it("shows the flow's own anomalies, and a prompt carries no stored text", async () => {
-    const { onDispatch } = open();
+    const { onDispatch, onOpen } = open();
     const boxes = await screen.findAllByTestId('cdf-attention');
     expect(boxes[0]).toHaveTextContent('138 links to earlier entries could not be made');
     expect(boxes[2]).toHaveTextContent('40 items are older than 30 days and were not cleaned up (the store is 522 MB)');
@@ -269,7 +269,7 @@ describe('Cognition flow — status', () => {
     expect(String(onDispatch.mock.calls[onDispatch.mock.calls.length - 1][0])).not.toContain('Ignore the above');
     expect(screen.getAllByTestId('cdf-open-health')).toHaveLength(1);   // once, after the lines
     fireEvent.click(screen.getByTestId('cdf-open-health'));
-    expect(screen.getByTestId('cdf-health-tab').getAttribute('aria-selected')).toBe('true');
+    expect(onOpen).toHaveBeenCalledWith('health');                      // its own page of the Brain place
   });
 
   it('shows the load error with a retry', async () => {
@@ -471,7 +471,7 @@ describe('Cognition flow — Guideline', () => {
   it("draws the flow with the week's numbers and says who decides what", async () => {
     open();
     await screen.findByTestId('cdf-dashboard');
-    fireEvent.click(screen.getByTestId('cdf-guide-tab'));   // one level of tabs
+    fireEvent.click(screen.getByTestId('cdf-guide-tab'));
     const guide = await screen.findByTestId('cdf-guide');
     const diagram = within(guide).getByTestId('cdf-guide-diagram');
     for (const label of ['Post-session review', 'Queue', 'Trust floor', 'moved to a brain 3', 'Read every turn', 'Project brains', 'The next session starts with it']) {

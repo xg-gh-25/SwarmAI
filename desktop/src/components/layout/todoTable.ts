@@ -137,92 +137,10 @@ export function sortTodos(rows: ToDo[], key: SortKey, dir: SortDir): ToDo[] {
   });
 }
 
-/** Keep rows whose createdAt is within `days` of `now` (inclusive). null = All. */
-export function filterByRange(rows: ToDo[], days: number | null, now: Date = new Date()): ToDo[] {
+/** The settled rows that were settled within `days` of `now` (inclusive); null = all.
+ *  When a row was settled: its completedAt, else its last change. */
+export function settledWithin(rows: ToDo[], days: number | null, now: Date = new Date()): ToDo[] {
   if (days == null) return rows;
-  const cutoff = now.getTime() - days * 24 * 60 * 60 * 1000;
-  return rows.filter((t) => {
-    const ts = new Date(t.createdAt).getTime();
-    return !isNaN(ts) && ts >= cutoff;
-  });
-}
-
-export interface TodoKpis {
-  open: number;        // Pending + To Confirm (what waits for the person: the Open filter)
-  toConfirm: number;   // of which waiting for the person's Confirm / Reopen
-  inProgress: number;
-  completed: number;
-  completionRate: number; // completed / (all non-cancelled); 0 on empty
-}
-
-/** KPI counts over the given (already range/status-filtered) rows.
- *  ⚠️ Coupled to deriveStatus precedence: Cancelled (incl. reviewState=rejected) is
- *  excluded from the completionRate denominator, so a rejected todo inflates neither
- *  numerator nor denominator. If deriveStatus's rejected→Cancelled precedence changes,
- *  this rate silently shifts — the deriveStatus + computeKpis tests lock them together. */
-export function computeKpis(rows: ToDo[]): TodoKpis {
-  let open = 0, toConfirm = 0, inProgress = 0, completed = 0, nonCancelled = 0;
-  for (const t of rows) {
-    const s = deriveStatus(t);
-    if (s === 'Cancelled') continue;
-    nonCancelled++;
-    if (s === 'Pending') open++;
-    else if (s === 'To Confirm') { open++; toConfirm++; }
-    else if (s === 'In Progress') inProgress++;
-    else if (s === 'Completed') completed++;
-  }
-  return {
-    open,
-    toConfirm,
-    inProgress,
-    completed,
-    completionRate: nonCancelled === 0 ? 0 : completed / nonCancelled,
-  };
-}
-
-/** ISO-week key (YYYY-Www) for a date — Monday-based, matches common weekly bucketing. */
-function isoWeekKey(iso: string): string | null {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
-  // Copy to UTC midnight, shift to nearest Thursday (ISO week rule)
-  const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-  const day = date.getUTCDay() || 7; // Sun=0 → 7
-  date.setUTCDate(date.getUTCDate() + 4 - day);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  const week = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
-}
-
-export interface WeekBucket { week: string; created: number; completed: number; }
-
-/** Per-ISO-week {created, completed} counts, chronological. `completed` counts a
- *  row in the week it was completed (completedAt), independent of created week. */
-export function weeklyBuckets(rows: ToDo[]): WeekBucket[] {
-  const map = new Map<string, WeekBucket>();
-  const bump = (wk: string | null, field: 'created' | 'completed') => {
-    if (!wk) return;
-    const b = map.get(wk) ?? { week: wk, created: 0, completed: 0 };
-    b[field]++;
-    map.set(wk, b);
-  };
-  for (const t of rows) {
-    bump(isoWeekKey(t.createdAt), 'created');
-    if (deriveStatus(t) === 'Completed') {
-      // prefer completedAt; fall back to reviewedAt/updatedAt so a completed row
-      // without an explicit completedAt still lands in a week.
-      bump(isoWeekKey(t.completedAt ?? t.reviewedAt ?? t.updatedAt), 'completed');
-    }
-  }
-  return [...map.values()].sort((a, b) => a.week.localeCompare(b.week));
-}
-
-export interface SourceCount { source: ToDoSourceType; count: number; }
-
-/** Count by sourceType, sorted by count desc (ties → source name asc). */
-export function sourceDist(rows: ToDo[]): SourceCount[] {
-  const map = new Map<ToDoSourceType, number>();
-  for (const t of rows) map.set(t.sourceType, (map.get(t.sourceType) ?? 0) + 1);
-  return [...map.entries()]
-    .map(([source, count]) => ({ source, count }))
-    .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
+  const cutoff = now.getTime() - days * 86_400_000;
+  return rows.filter((t) => (Date.parse(t.completedAt ?? t.updatedAt) || 0) >= cutoff);
 }

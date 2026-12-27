@@ -41,7 +41,6 @@
       "status": "状态",
       "actions": "操作",
       "type": "类型",
-      "all": "全部",
       "system": "系统",
       "updated": "更新时间",
       "optional": "可选"
@@ -423,8 +422,8 @@
       "thisTab": "这个标签页",
       "streaming": "正在写回复：关闭会停止它。",
       "agents": "还有 {{count}} 个后台 agent 在跑：关闭会停止它们，结果拿不到。",
-      "runsHandover": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。关闭时会转交给 Swarm Out 标签页，由它跟进并落地。",
-      "runsNoHeir": "这个会话派出的 Hive Run 还有 {{count}} 个没落地，现在没有会话能接手：先在 Swarm Out 标签页发一句话，或等它们落地。",
+      "runsHandover": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。关闭时会转交给 Swarm Out，由它跟进并落地。",
+      "runsNoHeir": "这个会话派出的 Hive Run 还有 {{count}} 个没落地，现在没有会话能接手：先在 Swarm Out 发一句话，或等它们落地。",
       "runsWaiting": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。",
       "lead": "这个会话在跑一条 pipeline，其中 {{count}} 个部分还在 Hive 上运行。结果要由这个会话收回来，请等 pipeline 结束再关。",
       "runsUnknown": "读不到 Hive Run 的状态，不确定这个会话还有没有没落地的 Run。",
@@ -432,16 +431,16 @@
       "openSwarmOut": "打开 Swarm Out",
       "untitled": "未命名",
       "more": "还有 {{count}} 个",
-      "handoverFailed": "没能把 Run 转交给 Swarm Out 标签页，这个标签页没有关闭。可以再试一次，或取消。",
-      "handoverLeft": "有的 Run 没能转交给 Swarm Out 标签页，这个标签页没有关闭。",
+      "handoverFailed": "没能把 Run 转交给 Swarm Out，这个标签页没有关闭。可以再试一次，或取消。",
+      "handoverLeft": "有的 Run 没能转交给 Swarm Out，这个标签页没有关闭。",
       "thisSession": "这个会话",
       "titleDelete": "「{{name}}」还有 Run 在外面",
       "blockedTitleDelete": "「{{name}}」现在不能删除",
-      "runsHandoverDelete": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。删除前会先转交给 Swarm Out 标签页，由它跟进并落地。",
+      "runsHandoverDelete": "这个会话派出的 Hive Run 还有 {{count}} 个没落地。删除前会先转交给 Swarm Out，由它跟进并落地。",
       "leadDelete": "这个会话在跑一条 pipeline，其中 {{count}} 个部分还在 Hive 上运行。结果要由这个会话收回来，请等 pipeline 结束再删。",
       "handoverDelete": "转交 Swarm Out 后删除",
-      "handoverFailedDelete": "没能把 Run 转交给 Swarm Out 标签页，会话没有删除。可以再试一次，或取消。",
-      "handoverLeftDelete": "有的 Run 没能转交给 Swarm Out 标签页，会话没有删除。",
+      "handoverFailedDelete": "没能把 Run 转交给 Swarm Out，会话没有删除。可以再试一次，或取消。",
+      "handoverLeftDelete": "有的 Run 没能转交给 Swarm Out，会话没有删除。",
       "refused": "这个会话还有没落地的 Hive Run，但现在列不出来。等它们落地，或在 Swarm Out 标签页里处理后再删。",
       "actionFailed": "操作没有成功，标签页和会话都没变，可以再试一次。"
     },
@@ -503,8 +502,6 @@
       }
     },
     "swarmOut": {
-      "running": "{{n}} 在跑",
-      "waiting": "{{n}} 等你",
       "hiveTabFrom": "从 Swarm Out 打开 · {{title}}",
       "dispatch": {
         "ok": "已派出到 Hive",
@@ -998,7 +995,8 @@
     "view": {
       "run": "运行",
       "history": "历史",
-      "settings": "设置"
+      "settings": "设置",
+      "pipelines": "Pipeline"
     },
     "history": {
       "refusals_one": "拒收 {{count}} 次 · 其中需要私有网络的 {{private}} 次",
@@ -1306,7 +1304,7 @@
       "openOldFailed": "打不开上一个会话，可以在历史里找到它",
       "long": "这个会话已经很长了（上下文 {{pct}}%）。派发的状态都在左边仪表盘和派发记录里，用右上角的「新会话」开个新的不会丢东西，回复也会更快。",
       "gotIt": "知道了",
-      "placeholder": "描述要派到 Hive 的任务…"
+      "placeholder": "要让 Swarm 派什么活？"
     },
     "review": {
       "startedAt": "开始 {{at}}",
@@ -1813,8 +1811,7 @@
         "accepted": "72 小时接受",
         "discarded": "丢弃",
         "last": "最后完成 · {{title}}",
-        "lastNone": "还没有完成的",
-        "ask": "→ 在右边说要做什么，Swarm 派出去"
+        "lastNone": "还没有完成的"
       },
       "unsentWps": "{{wps}} 没派出",
       "unsentOut": "{{wps}} 已派出，这里没有它的记录",
@@ -2338,7 +2335,8 @@
         "gone": "这个会话已不在",
         "notNow": "没打开，再试一次"
       }
-    }
+    },
+    "chatTitle": "派活"
   },
   "usage": {
     "windowLabel": "时间段",
@@ -2422,13 +2420,9 @@
     }
   },
   "needYou": {
-    "tabAttention": "需要你",
-    "tabFlow": "认知沉淀",
-    "title": "需要你",
     "loadFailed": "加载待处理队列失败。",
     "empty": "现在没有要你决定的事",
     "tabGuide": "工作原理",
-    "tabHealth": "健康度",
     "openSwarmOut": "打开 Swarm Out",
     "source": {
       "escalation": "提问",
@@ -3823,9 +3817,8 @@
     },
     "CMBrainOverlay": {
       "tabsLabel": "上下文与记忆",
-      "tabContext": "上下文",
-      "tabMemory": "记忆",
-      "tabKnowledge": "知识",
+      "tabContext": "每轮都带着的",
+      "tabMemory": "学到的",
       "tabHow": "工作原理",
       "injectedWhat": "tokens，每轮带进对话",
       "ofBudget": "预算 {{budget}} 的 {{pct}}%",
@@ -4096,7 +4089,7 @@
     "HistoryOverlay": {
       "selectToPreview": "选择一个对话进行预览",
       "readOnlyPreview": "只读预览",
-      "resumeInTab": "在标签页中继续",
+      "resumeInTab": "继续聊",
       "loading": "加载中…",
       "noMessages": "没有消息"
     },
@@ -4293,8 +4286,6 @@
     },
     "OverlayHost": {
       "backTo": "返回 {{name}}",
-      "home": "{{name}} 首页",
-      "toClose": "关闭",
       "loading": "加载中…"
     },
     "FileAttachmentPreview": {
@@ -4304,17 +4295,24 @@
       "total": "总计：{{size}}"
     },
     "ChatHeader": {
-      "swarmOut": "Swarm Out",
       "outputsOpenCanvas_one": "{{count}} 个产出，打开 Canvas",
       "outputsOpenCanvas_other": "{{count}} 个产出，打开 Canvas",
       "outputs_one": "{{count}} 个产出",
-      "outputs_other": "{{count}} 个产出"
+      "outputs_other": "{{count}} 个产出",
+      "backToChats": "回到会话",
+      "backToSwarmOut": "回到 Swarm Out",
+      "chats": "会话",
+      "chatsWorking_one": "{{count}} 个会话在工作",
+      "chatsWorking_other": "{{count}} 个会话在工作",
+      "chatsWaiting_one": "{{count}} 个会话在等你",
+      "chatsWaiting_other": "{{count}} 个会话在等你",
+      "hiveSession": "Hive 会话"
     },
     "SessionTab": {
       "close": "关闭 {{title}}"
     },
     "SwarmOutDashboard": {
-      "title": "Swarm Out"
+      "views": "Swarm Out 视图"
     },
     "TerminalTab": {
       "addedToChat": "已加到对话",
@@ -4331,7 +4329,6 @@
       "unsupported": "不支持这种视频格式。"
     },
     "ToDoOverlay": {
-      "statusOpen": "待处理",
       "statusPending": "待办",
       "statusInProgress": "进行中",
       "statusCompleted": "已完成",
@@ -4361,27 +4358,17 @@
       "priorityNone": "无",
       "errWithdraw": "无法撤回这个 ToDo，请重试。",
       "errChangeStatus": "无法更改状态，请重试。",
-      "range": "时间范围",
       "newTodo": "新建 ToDo",
       "truncated": "只显示最近的 {{cap}} 个 ToDo，缩小时间范围可以看得更集中。",
       "dismiss": "关闭",
-      "kpiCompletedRange": "已完成 · {{range}}",
-      "kpiCompletion": "完成率",
-      "weeklyActivity": "每周活动",
       "created": "创建",
       "completed": "完成",
-      "sourceDistribution": "来源分布",
-      "noActivity": "此范围内没有活动",
-      "weekTooltip": "{{week}}：创建 {{created}} / 完成 {{completed}}",
-      "noData": "此范围内没有数据",
       "priority": "优先级",
       "title": "标题",
       "source": "来源",
       "dispatch": "交给 Swarm Out",
       "withdraw": "撤回",
       "changeStatus": "更改状态",
-      "emptyHint": "没有符合筛选条件的 ToDo。可以在聊天里让 Swarm 添加，或点击 <act>+ 新建 ToDo</act>。",
-      "guide": "<em>直接在聊天里告诉 Swarm</em>。说 <em>“加一个 ToDo：……”</em>，它会自动记下完整的背景（文件、设计文档、下一步）。在聊天里还能<em>批量导入</em>（例如“从别的工具导入我未完成的任务”）、<em>更新</em>（“把登录那个 ToDo 标为完成”）和<em>看报告</em>（“我这周完成了多少？”）。也可以用 <act>+ 新建 ToDo</act> 手动添加。",
       "nextStep": "下一步",
       "timeline": "时间线",
       "dispatched": "派发",
@@ -4426,38 +4413,21 @@
       "creating": "创建中…",
       "saveChanges": "保存修改",
       "createTodo": "创建 ToDo",
-      "range7d": "7天",
-      "range30d": "30天",
-      "range90d": "90天",
       "source_manual": "你添加的",
       "source_email": "邮件",
       "source_slack": "Slack",
       "source_meeting": "会议",
       "source_integration": "接入的工具",
       "source_chat": "来自对话",
-      "source_ai_detected": "Swarm 发现的"
+      "source_ai_detected": "Swarm 发现的",
+      "viewOpen": "未完成",
+      "viewDone": "已完成",
+      "emptyOpen": "没有未完成的待办。",
+      "emptyDone": "这段时间没有完成的待办。",
+      "showOlder": "显示 {{days}} 天以前的"
     },
     "JobsRunsOverlay": {
-      "viewJobs": "任务",
-      "viewRuns": "运行记录",
       "newJob": "新建任务",
-      "newJobPlus": "+ 新建任务",
-      "sentenceEnd": "。",
-      "bannerAsk": "直接在聊天里告诉 Swarm，",
-      "bannerAiNative": "比如说",
-      "bannerExample": "“每个工作日早上 9 点帮我……”，",
-      "bannerSetsUp": "它会帮你设好时间、要做的事和用到的工具。在聊天里也能",
-      "bannerEdits": "修改",
-      "bannerEditsExample": "（“暂停 stock-analysis 任务”）和",
-      "bannerDeletes": "删除",
-      "bannerManual": "也可以手动添加：",
-      "emptyJobs": "还没有任务。可以在聊天里让 Swarm 安排一个，或者点",
-      "statTotal": "总数",
-      "statHealthy": "正常",
-      "statFailing": "失败",
-      "statNeverRun": "从未运行",
-      "statMonthlySpend": "本月花费",
-      "noRuns": "还没有运行记录。",
       "schedule": "时间",
       "cron": "Cron（UTC）",
       "totalRuns": "总运行次数",
@@ -4811,30 +4781,30 @@
       "kindUrl": "网页"
     },
     "ArtifactsOverlay": {
-      "roleDeliverables": "交付物",
-      "roleKnowledge": "知识",
-      "rolePipeline": "Pipeline",
-      "roleActivity": "活动",
-      "roleOther": "其他",
-      "bucketThisWeek": "本周",
-      "bucketLastWeek": "上周",
-      "bucketEarlier": "更早",
-      "searchPlaceholder": "搜索全部产物（不受时间窗限制）…",
-      "starredChip": "收藏 · {{n}}",
-      "windowIgnoredStarred": "时间窗 · 收藏时忽略",
-      "windowIgnoredSearch": "时间窗 · 搜索时忽略",
-      "windowPastTwoWeeks": "时间窗 · 过去两周",
-      "loadError": "无法加载产物。",
-      "starredEmpty": "还没有收藏。把鼠标移到任意一行并点击星标，即可收藏常用的产物 — 它们会一直显示在这里，不受时间限制。",
-      "empty": "还没有产物。你创建的演示文稿、报告和文件会显示在这里。",
-      "noMatch": "没有符合搜索的产物。",
-      "earlierFoldPrefix": "更早 ·",
-      "earlierFoldSuffix": "条 · 点击展开",
-      "gitignoredTitle": "不在 git 中（仅本地）— 仍然显示",
-      "gitignoredBadge": "本地",
       "unstar": "取消收藏",
       "star": "收藏",
-      "starred": "已收藏"
+      "kinds": "类型",
+      "kind_all": "全部",
+      "kind_document": "文档",
+      "kind_deck": "演示文稿",
+      "kind_mockup": "界面稿",
+      "kind_screenshot": "截图",
+      "searchPlaceholder": "搜索所有文件",
+      "starredOnly": "收藏的文件",
+      "starredEmpty": "还没有收藏。把鼠标移到一行上，点星标就会留在这里。",
+      "loadError": "读不到成品列表。",
+      "empty": "还没有成品。Swarm 做的演示文稿、报告和文件会显示在这里。",
+      "noneOfKind": "还没有这一类成品。",
+      "noMatch": "没有符合的文件。",
+      "today": "今天",
+      "yesterday": "昨天",
+      "noDate": "没有日期",
+      "general": "通用",
+      "fromHive": "{{brain}} · 来自 Hive",
+      "files": "{{count}} 个文件",
+      "older_one": "更早的 {{count}} 个",
+      "older_other": "更早的 {{count}} 个",
+      "capped": "只列出最新的 {{shown}} 个，共 {{total}} 个。多输几个字可以缩小范围。"
     },
     "AIModelsTab": {
       "thinking": "思考",
@@ -5165,15 +5135,7 @@
       "usageLabel": "Token 用量 — 打开用量视图",
       "usageTitle": "{{details}}\n\n点击：打开用量视图",
       "today": "今日",
-      "total": "累计",
-      "history": "历史",
-      "artifacts": "产出",
-      "zoneWork": "工作",
-      "zoneSystem": "系统",
-      "needsAttention": "需要关注",
-      "actionRequired": "需要处理",
-      "badgeCount_one": "{{count}} 条等你回复",
-      "badgeCount_other": "{{count}} 条等你回复"
+      "total": "累计"
     },
     "TreeNodeRow": {
       "linkedFolder": "链接的文件夹",
@@ -5949,31 +5911,30 @@
       "rose": "玫红"
     },
     "navTable": {
-      "history": "历史",
-      "artifacts": "产出",
+      "history": "所有会话",
+      "artifacts": "成品",
       "needYou": "需要你",
-      "cm": "C&M",
-      "subGlobalBrain": "全局大脑",
       "library": "Library",
-      "subBookshelf": "书架",
-      "brainHub": "Brain Hub",
-      "subBrainHub": "每个项目知道什么、交付什么、学到什么",
+      "brainHub": "所有 Brain",
       "newBrain": "新建 Brain",
-      "subNewBrain": "培育一个新大脑",
       "inbox": "Inbox",
       "bots": "Bots",
       "todo": "待办",
       "workspace": "工作区",
-      "subWorkspace": "SwarmWS 工作区浏览器",
       "pipeline": "Pipeline",
       "pollinate": "Pollinate",
-      "jobsRuns": "任务与运行",
+      "jobsRuns": "定时任务",
       "capabilities": "能力",
-      "subCapabilities": "应用、技能、专家和连接",
       "usage": "用量",
-      "subUsage": "SwarmAI 用模型花了多少",
-      "osEval": "OS 评估",
-      "settings": "设置"
+      "osEval": "质量",
+      "settings": "设置",
+      "decisions": "待决定",
+      "outputs": "产出",
+      "swarmOut": "Swarm Out",
+      "brain": "Brain",
+      "memory": "记忆",
+      "learning": "学到的",
+      "health": "健康"
     },
     "brainMapModel": {
       "sectionIdentity": "身份",
@@ -6504,6 +6465,35 @@
       "dayShort_4": "周四",
       "dayShort_5": "周五",
       "dayShort_6": "周六"
+    },
+    "SettingsRail": {
+      "you": "你",
+      "swarm": "Swarm",
+      "app": "这个应用",
+      "models": "LLM Models",
+      "awsAccount": "Swarm AWS Account"
+    },
+    "JobsPane": {
+      "source_user": "你的任务",
+      "source_system": "内置任务",
+      "count_healthy": "{{count}} 个正常",
+      "count_failing": "{{count}} 个失败",
+      "count_idle": "{{count}} 个已停用或还没运行",
+      "empty": "还没有任务。在聊天里告诉 Swarm 就能安排，比如“每个工作日早上 9 点帮我……”。"
+    },
+    "LeftNav": {
+      "label": "位置",
+      "yourChats": "你的会话",
+      "backToChats": "回到会话",
+      "waiting_one": "{{count}} 项等你",
+      "waiting_other": "{{count}} 项等你",
+      "running": "{{count}} 个在运行"
+    },
+    "OutputPreview": {
+      "change": "改这份",
+      "openInCanvas": "在 Canvas 打开",
+      "changePrompt": "修改 {{path}}：",
+      "close": "关闭预览"
     }
   },
   "sessionRuns": {

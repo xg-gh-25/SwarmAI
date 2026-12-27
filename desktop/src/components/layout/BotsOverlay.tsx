@@ -57,6 +57,10 @@
  * the left list, not instead of the Inbox. It stays mounted (hidden) while another page,
  * another Bot or Sources is shown, so a half-written reply is kept.
  *
+ * Under the Bots, "On a schedule": the jobs that run by the clock (JobsPane), the person's
+ * and SwarmAI's own apart, each with its count and a red dot while one of them fails. The
+ * `jobs` surface opens this page there (`startOn`).
+ *
  * Changes go through the caller-checked Bot routes (services/bots): pause/resume, the
  * goal, the watch list, accepting the SOP and measure scripts (or a proposed SOP),
  * declining a proposed SOP, adding and removing an input. Nothing here writes the ledger: the Bot's executor is its only writer.
@@ -74,6 +78,7 @@
  *
  * @exports BotsContent, placeLabel, resolvePage, INBOX_BOT
  */
+import { PAGE_HOME_EVENT } from './pageBar';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -86,6 +91,7 @@ import { useOverlayCrumbs, type Crumb } from './overlayCrumbs';
 import { ChannelSettings, type SourceUse } from '../inbox/ChannelSettings';
 import { StatusLine } from '../inbox/parts';
 import { BotDraftPage, BotTemplatesPane } from './BotDrafts';
+import { JobsPane, jobHealth } from './JobsPane';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, type Tone } from '../overlay';
@@ -489,7 +495,14 @@ function BotPage({ bot, page, onPage }: {
   );
 }
 
+/** The left list's scheduled jobs (JobsPane): the person's, and SwarmAI's own. */
+const JOBS = { ':jobs-user': 'user', ':jobs-system': 'system' } as const;
+type JobsKey = keyof typeof JOBS;
+const isJobs = (k: string): k is JobsKey => Object.prototype.hasOwnProperty.call(JOBS, k);
+
 interface BotsContentProps {
+  /** Opened at the scheduled jobs (the `jobs` surface) instead of the first Bot. */
+  startOn?: 'jobs';
   close: () => void;
   /** Puts a prompt into the chat's input (an Inbox item's "拿到聊天里", the Add page's
    *  "build one in chat"); absent when no chat can take one. */
@@ -502,16 +515,20 @@ interface BotsContentProps {
 
 /** One page of the open Bot in the left list, with its count (an alert count: something
  *  waits on the person). */
-function NavPage({ label, count, alert, on, onClick, testid }: {
+function NavPage({ label, count, alert, mark, on, onClick, testid }: {
   label: string; count?: number; alert?: boolean; on: boolean; onClick: () => void; testid: string;
+  /** a red dot before the count, and what it says on hover */
+  mark?: string;
 }) {
   return (
     <button type="button" onClick={onClick} aria-current={on ? 'page' : undefined} data-testid={testid}
       className={`w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1 text-body text-left transition-colors ${on
-        ? 'font-semibold text-[var(--color-primary)]'
+        ? 'font-semibold text-[var(--color-text)]'
         : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]'}`}
-      style={on ? { background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)' } : undefined}>
-      <span className="truncate">{label}</span>
+      style={on ? { background: 'color-mix(in srgb, var(--color-text) 12%, transparent)' } : undefined}>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {mark && <span role="img" aria-label={mark} title={mark} data-testid={`${testid}-mark`}
+        className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: 'var(--color-status-error)' }} />}
       {count != null && count > 0 && (
         <span className="rounded-full px-1.5 text-meta font-semibold leading-[18px] tabular-nums" data-testid={`${testid}-count`}
           style={alert
@@ -533,7 +550,7 @@ const settling = (b: { status?: string; home_checking?: boolean } | undefined) =
 
 const NO_DISPATCH: DispatchPrompt = () => false;
 
-export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
+export function BotsContent({ close, onDispatch, target, startOn }: BotsContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   // read again while a machine home is checked (its answer arrives in the background) or a
@@ -542,7 +559,21 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
     refetchInterval: (q) => checkingPoll((q.state.data ?? []).some(settling)) });
   const listed = listQ.data !== undefined;
   const bots = useMemo(() => listQ.data ?? [], [listQ.data]);
-  const [chosen, setChosen] = useState<string | null>(target?.bot ?? null);
+  const [chosen, setChosen] = useState<string | null>(target?.bot ?? (startOn === 'jobs' ? ':jobs-user' : null));
+  // the page's name: back to what Bots opens on (the Inbox stays mounted, so a reply being
+  // edited is kept)
+  useEffect(() => {
+    const home = () => setChosen(null);
+    window.addEventListener(PAGE_HOME_EVENT, home);
+    return () => window.removeEventListener(PAGE_HOME_EVENT, home);
+  }, []);
+  // asked for the jobs again while they are what this page was opened on: back to them
+  useEffect(() => {
+    if (startOn !== 'jobs') return undefined;
+    const toJobs = () => setChosen(':jobs-user');
+    window.addEventListener('swarm:show-jobs', toJobs);
+    return () => window.removeEventListener('swarm:show-jobs', toJobs);
+  }, [startOn]);
   // the page each Bot was last on, kept when another Bot is chosen; a target's first (an
   // Inbox item opens in the Inbox, closeout §3.1)
   const pageOfTarget = (x: BotsTarget): BotPageKey | undefined =>
@@ -576,7 +607,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   // core/bots/templates.seed_inbox_bot): the Inbox is still here, on its own, so its
   // channels can be connected
   const inboxBot = bots.some((b) => b.id === INBOX_BOT);
-  const known = (x: string) => x === INPUTS || x === ADD || x === INBOX_BOT || bots.some((b) => b.id === x);
+  const known = (x: string) => x === INPUTS || x === ADD || isJobs(x) || x === INBOX_BOT || bots.some((b) => b.id === x);
   // a Bot asked for (a Need You row, a draft card) that the cached list does not have:
   // the list is read again once; still missing, it is said not found (never another Bot)
   const missing = listed && chosen && !known(chosen) ? chosen : null;
@@ -592,6 +623,9 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   const isInbox = id === INBOX_BOT;
   const inputsPage = id === INPUTS;
   const addPage = id === ADD;
+  const jobsPage = isJobs(id) ? id : undefined;
+  // the scheduled jobs beside the Bots: how many, and whether one fails
+  const jobsQ = useQuery(overlayQuery.jobsRoster());
   const card = bots.find((b) => b.id === id);
   // a draft's page is its enable form (BotDraftPage): no Bot page is read for it
   const draftCard = card?.draft ? card : undefined;
@@ -645,6 +679,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
     : p === 'decide' ? t('ui.BotsOverlay.page_decide') : t(`ui.BotsOverlay.tab_${p}`));
   const inboxName = card && isInbox ? card.name : t('ui.navTable.inbox');
   const crumbs: Crumb[] | null = inputsPage ? [{ label: t('ui.BotsOverlay.inputsPage'), testid: 'bots-crumb-page' }]
+    : jobsPage ? [{ label: t(`ui.JobsPane.source_${JOBS[jobsPage]}`), testid: 'bots-crumb-page' }]
     : addPage ? [{ label: t('ui.BotDrafts.addBotTitle'), testid: 'bots-crumb-page' }]
     : draftCard ? [{ label: draftCard.name, testid: 'bots-crumb-bot' }, { label: t('ui.BotDrafts.enable'), testid: 'bots-crumb-page' }]
     : notFound ? [{ label: id, testid: 'bots-crumb-bot' }]
@@ -739,6 +774,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
     : null;
   let pane: ReactNode = null;
   if (inputsPage) pane = <BotInputsPane names={names} />;
+  else if (jobsPage) pane = <JobsPane key={jobsPage} source={JOBS[jobsPage]} onDispatch={onDispatch ?? NO_DISPATCH} close={close} />;
   else if (addPage) pane = <BotTemplatesPane onAdded={(made) => setChosen(made)} onDispatch={onDispatch} close={close} />;
   else if (draftCard) pane = <BotDraftPage bot={draftCard} />;
   else if (notFound) pane = <div className="px-6 py-5"><Hint testid="bot-not-found">{t('ui.BotsOverlay.notFound', { id })}</Hint></div>;
@@ -751,7 +787,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
 
   return (
     <div className="flex-1 min-h-0 flex relative" data-testid="bots-overlay">
-      <nav className="w-56 shrink-0 border-r border-[var(--color-border)] overflow-y-auto py-2" aria-label={t('ui.navTable.bots')}>
+      <nav className="page-rail w-56 px-0" aria-label={t('ui.navTable.bots')}>
         {!inboxBot && item(INBOX_BOT, t('ui.navTable.inbox'), null)}
         {ordered.map((b) => item(b.id, b.name, badgeOf(b)))}
         {/* the Bots list is not here yet, or could not be read: the Inbox works all the same */}
@@ -764,7 +800,20 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
         )}
         {listed && bots.length === 0 && <div className="px-4 py-2"><Hint testid="bots-empty">{t('ui.BotsOverlay.empty')}</Hint></div>}
         {item(ADD, t('ui.BotDrafts.addBot'), null)}
-        <div className="mt-2 border-t border-[var(--color-border)] pt-2">
+        <div className="mt-3" data-testid="bots-jobs">
+          <div className="px-4 py-2 text-body font-semibold">{t('ui.navTable.jobsRuns')}</div>
+          <div className="ml-4 mr-2 mb-1.5 flex flex-col gap-0.5 border-l border-[var(--color-border)] pl-2">
+            {(Object.keys(JOBS) as JobsKey[]).map((k) => {
+              const jobs = (jobsQ.data ?? []).filter((j) => j.source === JOBS[k]);
+              const failing = jobs.filter((j) => jobHealth(j) === 'failing').length;
+              return (
+                <NavPage key={k} label={t(`ui.JobsPane.source_${JOBS[k]}`)} count={jobs.length} on={id === k} onClick={() => choose(k)}
+                  testid={`bots-jobs-${JOBS[k]}`} mark={failing > 0 ? t('ui.JobsPane.count_failing', { count: failing }) : undefined} />
+              );
+            })}
+          </div>
+        </div>
+        <div className="mt-2">
           {item(INPUTS, t('ui.BotsOverlay.inputsPage'), null)}
         </div>
       </nav>

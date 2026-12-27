@@ -387,7 +387,7 @@ def _overdue(runs, full_runs, state, now: datetime) -> list[dict]:
             ago = "has never run" if when is None else f"last ran {(now - when).days} days ago"
             ago_zh = "从没跑过" if when is None else f"上次是 {(now - when).days} 天前"
             out.append(_item("low", 5, f"{en} {ago}", f"{zh}{ago_zh}", "",
-                             "Check its job in Jobs & Runs.", "到 Jobs & Runs 里看它的任务。"))
+                             "Check its job in Bots, under On a schedule.", "到 Bots 的「定时任务」里看它的任务。"))
     return out
 
 

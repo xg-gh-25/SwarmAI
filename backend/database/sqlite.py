@@ -4736,6 +4736,23 @@ class SQLiteDatabase(BaseDatabase):
                 f"ORDER BY m.created_at, m.rowid LIMIT 1) FROM sessions s{only}", args)).fetchall()
         return [tuple(r) for r in rows]
 
+    async def session_short_title(self, session_id: str) -> "str | None":
+        """The short title kept for the session's tab (core/session_titles), or None."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            row = await (await conn.execute(
+                "SELECT CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.short_title') END "
+                "FROM sessions WHERE id = ?", (session_id,))).fetchone()
+        return row[0] if row and isinstance(row[0], str) and row[0] else None
+
+    async def set_session_short_title(self, session_id: str, title: str) -> None:
+        """Keep it, in place, like ``hooks_rev`` below: nothing else of the metadata moves."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            await conn.execute(
+                "UPDATE sessions SET metadata = json_set(COALESCE(NULLIF(metadata, ''), '{}'), "
+                "'$.short_title', ?) WHERE id = ? "
+                "AND json_valid(COALESCE(NULLIF(metadata, ''), '{}'))", (title, session_id))
+            await conn.commit()
+
     async def last_message_rev(self, session_id: str) -> "int | None":
         """The highest rev of the session's sent messages (0: none written since v15);
         None when there is no such session."""

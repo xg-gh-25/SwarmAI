@@ -768,6 +768,12 @@ export const chatService = {
   },
 
 
+  /** The few words the chat's tab shows; null when there are none (yet). */
+  async shortTitle(sessionId: string): Promise<string | null> {
+    const response = await api.post<{ title: string | null }>(`/chat/sessions/${sessionId}/short-title`);
+    return response.data.title;
+  },
+
   // ── Per-session ETag cache for message endpoint ──
   // Messages are append-only → ETag "session:count" changes only on new
   // messages.  Avoids refetching identical history on tab switches / restarts.

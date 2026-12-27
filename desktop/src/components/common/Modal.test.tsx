@@ -80,6 +80,14 @@ describe('Modal — mount/unmount lifecycle', () => {
   });
 });
 
+describe('Modal — where it is drawn', () => {
+  it('on <body>: the part of the app that asked may be hidden behind an open page', () => {
+    render(<div data-testid="hidden-part" style={{ visibility: 'hidden' }}><Modal isOpen onClose={() => {}} title="T">ask</Modal></div>);
+    expect(screen.getByTestId('hidden-part').contains(screen.getByText('ask'))).toBe(false);
+    expect(screen.getByText('ask')).toBeVisible();
+  });
+});
+
 describe('Modal — re-entrancy (open → close → open < backstop)', () => {
   it('cancels the pending unmount when reopened mid-exit (does not vanish)', () => {
     const { rerender } = render(<Modal isOpen onClose={noop} title="T"><div>body</div></Modal>);

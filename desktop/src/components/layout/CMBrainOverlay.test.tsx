@@ -1,6 +1,7 @@
 /**
  * Tests for CMBrainOverlay — the Context & Memory overlay (design Knowledge/Mockups/
- * 2026-11-24-cm-library-redesign.html): four tabs 上下文 · 记忆 · 知识 · 工作原理.
+ * 2026-11-24-cm-library-redesign.html): 记忆 (open first) · 上下文 · 工作原理, and the 知识
+ * panel (KnowledgeTab), which the Brain place's Health page shows.
  *
  * The backend is mocked at the api boundary (services/api); the tests assert the overlay
  * CONSUMES the payloads (files, entries, recall counts) and invents no numbers, and that a
@@ -15,7 +16,7 @@ vi.mock('../../services/api', async (importOriginal) => {
   return { ...actual, default: { get: vi.fn(), post: vi.fn() } };
 });
 import api from '../../services/api';
-import { CMBrainContent } from './CMBrainOverlay';
+import { CMBrainContent, KnowledgeTab } from './CMBrainOverlay';
 
 const get = api.get as ReturnType<typeof vi.fn>;
 const post = api.post as ReturnType<typeof vi.fn>;
@@ -116,9 +117,18 @@ function mockAll(opts: Opts = {}) {
   post.mockResolvedValue({ data: { status: 'ok' } });
 }
 
-function renderOverlay(onOpenOverlay?: (id: 'library' | 'brain-hub') => void) {
+function renderOverlay() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}><CMBrainContent onOpenOverlay={onOpenOverlay} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={qc}><CMBrainContent /></QueryClientProvider>);
+}
+function renderContext() {
+  renderOverlay();
+  openTab('context');
+}
+function renderKnowledge(onOpenOverlay?: (id: 'library' | 'brain-hub') => void, onOpenMemory = vi.fn()) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={qc}><KnowledgeTab onOpenOverlay={onOpenOverlay} onOpenMemory={onOpenMemory} /></QueryClientProvider>);
+  return onOpenMemory;
 }
 function openTab(id: string) { act(() => { screen.getByTestId(`cm-tab-${id}`).click(); }); }
 function captureOpenFile() {
@@ -132,17 +142,15 @@ beforeEach(() => mockAll());
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('shell', () => {
-  it('has four tabs and no left rail; Context is open first', async () => {
+  it('has three tabs; what Swarm learned is open first', async () => {
     renderOverlay();
-    for (const id of ['context', 'memory', 'knowledge', 'how']) expect(screen.getByTestId(`cm-tab-${id}`)).toBeInTheDocument();
-    expect(screen.queryByTestId('cm-tab-evolution')).toBeNull();
-    expect(screen.queryByTestId('cm-tab-guideline')).toBeNull();
-    expect(screen.queryByTestId('cm-overview-rail')).toBeNull();
-    expect(await screen.findByTestId('cm-panel-context')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((el) => el.dataset.testid)).toEqual(['cm-tab-memory', 'cm-tab-context', 'cm-tab-how']);
+    expect(await screen.findByTestId('cm-panel-memory')).toBeInTheDocument();
+    expect(screen.queryByTestId('cm-panel-context')).toBeNull();
   });
 
-  it('first paint reads the lite endpoint only (no governance list, no heavy context-health)', async () => {
-    renderOverlay();
+  it('the Context tab reads the lite endpoint only (no governance list, no heavy context-health)', async () => {
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     const urls = get.mock.calls.map((c) => c[0] as string);
     expect(urls.some((u) => u.includes('/eval/context-health/lite'))).toBe(true);
@@ -153,7 +161,7 @@ describe('shell', () => {
 
 describe('上下文 — the load', () => {
   it('one number against the budget, a bar split by owner, a legend with each group total', async () => {
-    renderOverlay();
+    renderContext();
     expect((await screen.findByTestId('cm-load-big-value')).textContent).toBe('71K');
     expect(screen.getByTestId('cm-load-budget').textContent).toContain('54% of the 133K budget');
     expect(screen.getAllByTestId(/^cm-budget-seg-/).map((s) => s.dataset.testid)).toEqual([
@@ -165,7 +173,7 @@ describe('上下文 — the load', () => {
   });
 
   it('no amber card when nothing waits on the person and the load is under budget', async () => {
-    renderOverlay();
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(screen.queryByTestId('cm-cards')).toBeNull();
     expect(screen.queryByTestId('cm-budget-alert')).toBeNull();
@@ -173,7 +181,7 @@ describe('上下文 — the load', () => {
 
   it('a load error says so with Retry, never a zero', async () => {
     get.mockRejectedValue(new Error('down'));
-    renderOverlay();
+    renderContext();
     expect((await screen.findByTestId('cm-needs-error')).textContent).toMatch(/nothing to do/);
     expect(screen.queryByTestId('cm-load-big')).toBeNull();
   });
@@ -181,7 +189,7 @@ describe('上下文 — the load', () => {
 
 describe('上下文 — the files grouped by owner', () => {
   it('groups agent · user · system, each with its total; the agent group with its 7-days-ago total', async () => {
-    renderOverlay();
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     const groups = screen.getAllByTestId(/^cm-group-(agent|user|system|auto)$/).map((g) => g.dataset.testid);
     expect(groups).toEqual(['cm-group-agent', 'cm-group-user', 'cm-group-system']);
@@ -190,7 +198,7 @@ describe('上下文 — the files grouped by owner', () => {
   });
 
   it('rows are sorted by tokens within a group, rendered from per_file (no hardcoded list)', async () => {
-    renderOverlay();
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     const user = within(screen.getByTestId('cm-group-user')).getAllByTestId(/^cm-file-row-/).map((r) => r.dataset.testid);
     expect(user).toEqual(['cm-file-row-TOOLS.md', 'cm-file-row-STEERING.md', 'cm-file-row-USER.md', 'cm-file-row-TIMELINE.md']);
@@ -199,7 +207,7 @@ describe('上下文 — the files grouped by owner', () => {
   });
 
   it('a row shows its role, tokens, its 7-day change, the file size only when 10x, a lock when locked', async () => {
-    renderOverlay();
+    renderContext();
     const mem = await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(within(mem).getByTestId('cm-file-role').textContent).toBe('63 entries · principles, decisions, lessons');
     expect(within(mem).getByTestId('cm-file-tokens').textContent).toBe('15.3K');
@@ -217,7 +225,7 @@ describe('上下文 — the files grouped by owner', () => {
   it('an unknown file has no role label; another owner is its own group', async () => {
     mockAll({ lite: { token_block: { ...BLOCK, per_file: [...PER_FILE,
       { name: 'EXTRA.md', tokens: 900, disk_tokens: 900, pct: 1, owner: 'auto', priority: 11, locked: false, health_counts: null }] } } });
-    renderOverlay();
+    renderContext();
     const row = await screen.findByTestId('cm-file-row-EXTRA.md');
     expect(within(row).queryByTestId('cm-file-role')).toBeNull();
     expect(within(screen.getByTestId('cm-group-auto')).getAllByTestId(/^cm-file-row-/)).toHaveLength(1);
@@ -226,7 +234,7 @@ describe('上下文 — the files grouped by owner', () => {
   it('repeated entries show only when there are some', async () => {
     mockAll({ lite: { token_block: { ...BLOCK, per_file: PER_FILE.map((f) => (f.name === 'MEMORY.md'
       ? { ...f, health_counts: { entries: 63, duplicate: 2 } } : f)) } } });
-    renderOverlay();
+    renderContext();
     const dup = await screen.findByTestId('cm-health-counts-MEMORY.md');
     expect(dup.textContent).toBe('2 repeated');
     // a health signal, nothing to decide: not amber
@@ -235,7 +243,7 @@ describe('上下文 — the files grouped by owner', () => {
   });
 
   it('the whole row opens the file, locked ones too', async () => {
-    renderOverlay();
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     const cap = captureOpenFile();
     try {
@@ -247,7 +255,7 @@ describe('上下文 — the files grouped by owner', () => {
 
   it('a group shows its 7-days-ago total only when every file in it has one', async () => {
     mockAll({ lite: withReadings({ every_turn: { MEMORY: [15269, 15018] }, every_turn_days: { MEMORY: 7 } }) });
-    renderOverlay();
+    renderContext();
     const mem = await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(within(mem).getByTestId('cm-file-delta').textContent).toBe('+0.3K');
     expect(screen.getByTestId('cm-group-total-agent').textContent).toBe('23.5K');
@@ -256,27 +264,27 @@ describe('上下文 — the files grouped by owner', () => {
   it('the earlier reading is called by its real age; one day on record, or no age served, shows none', async () => {
     // 3 days on record: "3 days ago", never "7 days ago"
     mockAll({ lite: withReadings({ every_turn: NORTH_STAR.measures.cdf.every_turn, every_turn_days: { MEMORY: 3, EVOLUTION: 3 } }) });
-    renderOverlay();
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(screen.getByTestId('cm-group-total-agent').textContent).toBe('23.5K · 3 days ago 22.7K');
     cleanup();
     // one day on record (span 0): the older value is today's, no delta and no "days ago"
     mockAll({ lite: withReadings({ every_turn: { MEMORY: [15269, 15269], EVOLUTION: [8190, 8190] }, every_turn_days: { MEMORY: 0, EVOLUTION: 0 } }) });
-    renderOverlay();
+    renderContext();
     const mem = await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(within(mem).queryByTestId('cm-file-delta')).toBeNull();
     expect(screen.getByTestId('cm-group-total-agent').textContent).toBe('23.5K');
     cleanup();
     // a snapshot from before the ages were served: no 7-day numbers at all
     mockAll({ lite: withReadings({ every_turn: { MEMORY: [15269, 15018], EVOLUTION: [8190, 7673] } }) });
-    renderOverlay();
+    renderContext();
     const mem2 = await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(within(mem2).queryByTestId('cm-file-delta')).toBeNull();
     expect(screen.getByTestId('cm-group-total-agent').textContent).toBe('23.5K');
     cleanup();
     // two ages in one group: no group total "N days ago" (which N?), each row keeps its delta
     mockAll({ lite: withReadings({ every_turn: NORTH_STAR.measures.cdf.every_turn, every_turn_days: { MEMORY: 7, EVOLUTION: 2 } }) });
-    renderOverlay();
+    renderContext();
     const mem3 = await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(within(mem3).getByTestId('cm-file-delta').textContent).toBe('+0.3K');
     expect(screen.getByTestId('cm-group-total-agent').textContent).toBe('23.5K');
@@ -285,7 +293,7 @@ describe('上下文 — the files grouped by owner', () => {
   it('a generated file has its own colour, not a second grey beside the built-in files', async () => {
     mockAll({ lite: { token_block: { ...BLOCK, per_file: [...PER_FILE,
       { name: 'EXTRA.md', tokens: 900, disk_tokens: 900, pct: 1, owner: 'auto', priority: 11, locked: false, health_counts: null }] } } });
-    renderOverlay();
+    renderContext();
     const auto = await screen.findByTestId('cm-budget-seg-auto');
     const system = screen.getByTestId('cm-budget-seg-system');
     expect(auto.style.background).toContain('--line-judge');
@@ -293,7 +301,7 @@ describe('上下文 — the files grouped by owner', () => {
   });
   it('without the north star readings no 7-day numbers are shown', async () => {
     mockAll({ lite: { north_star: null } });
-    renderOverlay();
+    renderContext();
     const mem = await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(within(mem).queryByTestId('cm-file-delta')).toBeNull();
     expect(screen.getByTestId('cm-group-total-agent').textContent).toBe('23.5K');
@@ -303,7 +311,7 @@ describe('上下文 — the files grouped by owner', () => {
 describe('上下文 — amber cards', () => {
   it('a governance card appears only when one is pending, fetched lazily, with its decisions', async () => {
     mockAll({ gov: GOV });
-    renderOverlay();
+    renderContext();
     const card = await screen.findByTestId('cm-proposal-GC14');
     expect(card.textContent).toContain('A new rule: Give a concurrent plan before dispatching');
     expect(card.textContent).toContain('needs your approval');
@@ -314,7 +322,7 @@ describe('上下文 — amber cards', () => {
 
   it('a pending count whose list comes back empty leaves no blank band', async () => {
     mockAll({ lite: { governance_pending_count: 1 } });
-    renderOverlay();
+    renderContext();
     await screen.findByTestId('cm-file-row-MEMORY.md');
     await waitFor(() => expect(get.mock.calls.some((c) => String(c[0]).includes('governance/pending'))).toBe(true));
     await act(async () => { await Promise.resolve(); });
@@ -324,7 +332,7 @@ describe('上下文 — amber cards', () => {
   it('a refused decision shows the backend reason and keeps its buttons', async () => {
     mockAll({ gov: GOV });
     post.mockRejectedValue({ response: { status: 400, data: { detail: 'GC14 holds a phrase the memory guard blocks' } } });
-    renderOverlay();
+    renderContext();
     const card = await screen.findByTestId('cm-proposal-GC14');
     act(() => { within(card).getByTestId('cm-card-accept').click(); });
     expect((await screen.findByTestId('cm-card-refused')).textContent).toContain('memory guard blocks');
@@ -333,7 +341,7 @@ describe('上下文 — amber cards', () => {
 
   it('over the budget: an amber card naming the biggest injected files, each one click open', async () => {
     mockAll({ lite: { token_block: { ...BLOCK, budget: 60000, over_budget: true } } });
-    renderOverlay();
+    renderContext();
     const card = await screen.findByTestId('cm-budget-alert');
     expect(card.textContent).toContain('Over the budget by 11.2K');
     expect(within(card).getByTestId('cm-budget-open-AGENT.md')).toBeInTheDocument();
@@ -483,8 +491,7 @@ describe('记忆', () => {
 describe('知识', () => {
   it('the first-recall hit rate against last week, the three recalls, the stores with their links', async () => {
     const onOpen = vi.fn();
-    renderOverlay(onOpen);
-    openTab('knowledge');
+    const onOpenMemory = renderKnowledge(onOpen);
     expect((await screen.findByTestId('cm-recall-big-value')).textContent).toBe('88%');
     expect(screen.getByTestId('cm-recall-compare').textContent).toBe('90 / 102 this week · last week 91%');
     expect(screen.getByTestId('cm-leg-value-session_prompt').textContent).toBe('90 / 102');
@@ -499,15 +506,14 @@ describe('知识', () => {
     act(() => { screen.getByTestId('cm-store-general').click(); });
     expect(onOpen.mock.calls).toEqual([['brain-hub'], ['library']]);
     act(() => { screen.getByTestId('cm-store-archives').click(); });
-    expect(await screen.findByTestId('cm-panel-memory')).toBeInTheDocument();
+    expect(onOpenMemory).toHaveBeenCalledTimes(1);
   });
 
   it('a store that could not be read shows a dash, not 0; no recall yet is said in words', async () => {
     get.mockImplementation((url: string) => url.includes('/recall/knowledge')
       ? Promise.resolve({ data: { ...KNOWLEDGE, contexts: {}, stores: { ...KNOWLEDGE.stores, sessions: null } } })
       : Promise.resolve({ data: { token_block: BLOCK, governance_pending_count: 0 } }));
-    renderOverlay();
-    openTab('knowledge');
+    renderKnowledge();
     expect(await screen.findByTestId('cm-recall-none')).toBeInTheDocument();
     expect(screen.getByTestId('cm-store-sessions').textContent).toContain('—');
     expect(screen.getByTestId('cm-store-sessions').textContent).not.toMatch(/\b0\b/);
@@ -570,21 +576,28 @@ describe('first load pending', () => {
       waits.push(() => { (answer(url) as Promise<unknown>).then(resolve, reject); });
     }));
     renderOverlay();
-    const panel = await screen.findByTestId('cm-panel-context');
-    expect(within(panel).getByTestId('cm-context-loading')).toHaveTextContent('Loading');
-    openTab('memory');
     expect(within(screen.getByTestId('cm-zone-memory')).getByTestId('cm-memory-loading')).toHaveTextContent('Loading');
     expect(within(screen.getByTestId('cm-zone-evolution')).getByTestId('cm-evolution-loading')).toHaveTextContent('Loading');
-    openTab('knowledge');
-    expect(within(screen.getByTestId('cm-panel-knowledge')).getByTestId('cm-knowledge-loading')).toHaveTextContent('Loading');
-    await act(async () => { while (waits.length) waits.shift()!(); });
-    expect(await screen.findByTestId('cm-recall-big-value')).toHaveTextContent('88%');
-    expect(screen.queryByTestId('cm-knowledge-loading')).toBeNull();
     openTab('context');
+    expect(within(screen.getByTestId('cm-panel-context')).getByTestId('cm-context-loading')).toHaveTextContent('Loading');
+    await act(async () => { while (waits.length) waits.shift()!(); });
     await screen.findByTestId('cm-file-row-MEMORY.md');
     expect(screen.queryByTestId('cm-context-loading')).toBeNull();
     openTab('memory');
     await screen.findByTestId('cm-memory-big-value');
     expect(screen.queryByTestId('cm-memory-loading')).toBeNull();
+  });
+
+  it('so does the knowledge panel', async () => {
+    const answer = get.getMockImplementation()!;
+    let release = () => {};
+    get.mockImplementation((url: string) => new Promise((resolve, reject) => {
+      release = () => { (answer(url) as Promise<unknown>).then(resolve, reject); };
+    }));
+    renderKnowledge();
+    expect(within(screen.getByTestId('cm-panel-knowledge')).getByTestId('cm-knowledge-loading')).toHaveTextContent('Loading');
+    await act(async () => { release(); });
+    expect(await screen.findByTestId('cm-recall-big-value')).toHaveTextContent('88%');
+    expect(screen.queryByTestId('cm-knowledge-loading')).toBeNull();
   });
 });

@@ -14,7 +14,6 @@ interface SessionTabBarProps {
   tabStatuses?: Record<string, TabStatus>;
   /** Each tab's task state and runs mark (useTaskStates), by tab id. */
   taskStates?: Record<string, TabTaskState>;
-  maxTitleLength?: number;
   /** New-session "+" — rendered at the TAIL of the tab strip. Omit to hide it. */
   onNewTab?: () => void;
   /** Disables the tail "+" when the tab limit is reached. */
@@ -22,8 +21,8 @@ interface SessionTabBarProps {
 }
 
 /**
- * Horizontal scrollable container for session tabs.
- * Renders SessionTab components with smooth scrolling and custom scrollbar styling.
+ * The strip of the person's own chats. Tabs keep a readable width; past the space there
+ * is, the list scrolls sideways (its cut edge fades, `data-more-*`) while the "+" stays.
  * Supports keyboard navigation with arrow keys following WAI-ARIA tabs pattern.
  * Each tab whose session dispatched runs still unsettled gets its runs mark
  * (part of its task state, useTaskStates); a click on it selects the tab and opens its Canvas on Runs.
@@ -37,7 +36,6 @@ export function SessionTabBar({
   onTabClose,
   tabStatuses,
   taskStates,
-  maxTitleLength = 25,
   onNewTab,
   isNewTabDisabled,
 }: SessionTabBarProps) {
@@ -109,19 +107,34 @@ export function SessionTabBar({
     }
   }, [tabs, focusTab]);
 
+  // The faded edges: written on the element from the scroll position, never through React
+  // state, so scrolling the strip re-renders nothing.
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return undefined;
+    const update = () => {
+      el.toggleAttribute('data-more-left', el.scrollLeft > 2);
+      el.toggleAttribute('data-more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    };
+    update();
+    // a plain mouse wheel moves the strip too; instant: the next step of a smooth scroll
+    // would start from where the last one had got to
+    const wheel = (e: WheelEvent) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollBy({ left: e.deltaY, behavior: 'instant' }); };
+    el.addEventListener('scroll', update, { passive: true });
+    el.addEventListener('wheel', wheel, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    return () => { el.removeEventListener('scroll', update); el.removeEventListener('wheel', wheel); ro?.disconnect(); };
+  }, [tabs]);
+
+  const limit = t('chat.tabLimitReached', 'System resources are limited. Close a tab or free memory to open another.');
+  const fresh = t('chat.newSession', 'New Session');
   return (
-    // Flex row: [role=tablist scroll container with tabs] + [tail "+" button].
-    // The "+" is a sibling of the tablist (NOT a role=tablist child — WAI-ARIA
-    // keeps tablist children tabs-only), but lives inside the SAME horizontal
-    // scroll container so it trails the last tab and scrolls with the strip.
-    <div
-      className="session-tab-bar flex items-center gap-1 flex-initial min-w-0 self-stretch overflow-x-auto"
-      style={{
-        scrollBehavior: 'smooth',
-        scrollbarWidth: 'thin',
-      }}
-    >
-      <div role="tablist" aria-label={t('ui.SessionTabBar.tabsLabel')} className="flex items-center gap-1">
+    // The "+" is a sibling of the tablist (WAI-ARIA keeps tablist children tabs-only) and
+    // stays in view while the list scrolls.
+    <div className="chat-tab-bar" data-testid="session-tab-bar">
+      <div ref={listRef} role="tablist" aria-label={t('ui.SessionTabBar.tabsLabel')} className="chat-tab-list" data-strand="tabs">
         {tabs.map((tab, index) => (
           <SessionTab
             key={tab.id}
@@ -131,7 +144,6 @@ export function SessionTabBar({
             onSelect={onTabSelect}
             onClose={onTabClose}
             status={tabStatuses?.[tab.id]}
-            maxTitleLength={maxTitleLength}
             onKeyDown={(e) => handleKeyDown(e, tab.id)}
             ref={(el) => setTabRef(tab.id, el)}
             task={taskStates?.[tab.id]}
@@ -141,53 +153,21 @@ export function SessionTabBar({
       </div>
 
       {onNewTab && (
-        <>
-          {/* Divider — visually detach the "+" from the tab strip so it reads
-              as a distinct action, not part of the tabs. */}
-          <span
-            aria-hidden="true"
-            className="flex-shrink-0 self-center w-px h-4 mx-1.5 bg-[var(--color-border)]"
-          />
-          <button
-            type="button"
-            // aria-disabled (NOT the native `disabled` attr): a disabled button
-            // emits no pointer events, so its explanatory title/hover never
-            // renders. aria-disabled keeps it hoverable + AT-announced; the
-            // onClick guard makes it a no-op when at the tab limit.
-            onClick={isNewTabDisabled ? undefined : onNewTab}
-            aria-disabled={!!isNewTabDisabled}
-            aria-label={isNewTabDisabled
-              ? t('chat.tabLimitReached', 'System resources are limited. Close a tab or free memory to open another.')
-              : t('chat.newSession', 'New Session')}
-            title={isNewTabDisabled
-              ? t('chat.tabLimitReached', 'System resources are limited. Close a tab or free memory to open another.')
-              : t('chat.newSession', 'New Session')}
-            className={`icon-btn-lg border transition-colors ${
-              isNewTabDisabled
-                ? 'border-transparent text-[var(--color-text-disabled,var(--color-text-muted))] opacity-50 cursor-not-allowed'
-                : 'border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] hover:text-[var(--color-primary)]'
-            }`}
-          >
-            <span className="material-symbols-outlined icon-md">add</span>
-          </button>
-        </>
+        <button
+          type="button"
+          // aria-disabled (NOT the native `disabled` attr): a disabled button
+          // emits no pointer events, so its explanatory title/hover never
+          // renders. aria-disabled keeps it hoverable + AT-announced; the
+          // onClick guard makes it a no-op when at the tab limit.
+          onClick={isNewTabDisabled ? undefined : onNewTab}
+          aria-disabled={!!isNewTabDisabled}
+          aria-label={isNewTabDisabled ? limit : fresh}
+          title={isNewTabDisabled ? limit : fresh}
+          className="chat-tab-new"
+        >
+          <span className="material-symbols-outlined icon-md" aria-hidden>add</span>
+        </button>
       )}
-
-      <style>{`
-        .session-tab-bar::-webkit-scrollbar {
-          height: 4px;
-        }
-        .session-tab-bar::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .session-tab-bar::-webkit-scrollbar-thumb {
-          background: var(--color-border);
-          border-radius: 2px;
-        }
-        .session-tab-bar::-webkit-scrollbar-thumb:hover {
-          background: var(--color-text-muted);
-        }
-      `}</style>
     </div>
   );
 }

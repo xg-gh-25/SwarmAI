@@ -1,0 +1,158 @@
+/**
+ * outcomes — how the files Swarm made become one row per piece of work: which files belong
+ * together, which one leads the row, its kind, its name, its order. Pure functions.
+ */
+import { describe, it, expect } from 'vitest';
+import { baseName, dayKey, fileBadge, friendlyTitle, groupOutcomes, outcomeKey, outputNames } from './outcomes';
+import type { Product } from '../../services/radar';
+
+const RUN = 'so_0123456789ab';
+const file = (path: string, lastTouched = '2026-09-29T10:00:00Z'): Product => ({
+  path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: lastTouched, lastTouched,
+});
+const one = (paths: string[], runTitle?: (id: string) => string | undefined) => {
+  const got = groupOutcomes(paths.map((p) => file(p)), runTitle);
+  expect(got).toHaveLength(1);
+  return got[0];
+};
+
+describe('which files are one outcome', () => {
+  it('everything under one folder of a shelf, however deep', () => {
+    const o = one(['Projects/SwarmAI/deliverables/2026-12-27-nav/index.html',
+      'Projects/SwarmAI/deliverables/2026-12-27-nav/shots/dark/home.png',
+      'Projects/SwarmAI/deliverables/2026-12-27-nav/notes.md']);
+    expect(o.key).toBe('Projects/SwarmAI/deliverables/2026-12-27-nav');
+    expect(o.files).toHaveLength(3);
+  });
+
+  it('a file on the shelf itself, with its other formats', () => {
+    expect(groupOutcomes(['Knowledge/Reports/weekly.md', 'Knowledge/Reports/weekly.html', 'Knowledge/Reports/monthly.md']
+      .map((p) => file(p))).map((o) => [o.key, o.files.length]).sort()).toEqual(
+      [['Knowledge/Reports/monthly', 1], ['Knowledge/Reports/weekly', 2]]);
+  });
+
+  it('the files of one Swarm Out run, wherever they are', () => {
+    const o = one([`Knowledge/JobResults/swarm-out/${RUN}/summary.md`, `Projects/SwarmAI/deliverables/${RUN}-page.html`]);
+    expect([o.key, o.run]).toEqual([RUN, RUN]);
+  });
+
+  it('one document beside another in a Brain is not one outcome', () => {
+    expect(groupOutcomes([file('Projects/A/Designs/login.html'), file('Projects/A/Designs/search.md'), file('Projects/A/Reports/q3.md')])
+      .map((o) => o.key).sort()).toEqual(['Projects/A/Designs/login', 'Projects/A/Designs/search', 'Projects/A/Reports/q3']);
+  });
+
+  it('not two folders of one shelf, and not the same name on two shelves', () => {
+    expect(groupOutcomes([file('Knowledge/Designs/a/index.html'), file('Knowledge/Designs/b/index.html')])).toHaveLength(2);
+    expect(groupOutcomes([file('Projects/A/assets/deck.html'), file('Projects/B/assets/deck.html')])).toHaveLength(2);
+  });
+
+  it('a Windows path and a leading slash are the same place', () => {
+    expect(outcomeKey('Knowledge\\Reports\\weekly.md')).toBe('Knowledge/Reports/weekly');
+    expect(outcomeKey('/Knowledge/Reports/weekly.md')).toBe('Knowledge/Reports/weekly');
+  });
+
+  it('nothing in, nothing out', () => {
+    expect(groupOutcomes([])).toEqual([]);
+  });
+});
+
+describe('the file that leads it', () => {
+  const D = 'Projects/P/deliverables/work';
+  it.each([
+    ['the page before its pictures and notes', ['shot.png', 'notes.md', 'index.html'], 'index.html'],
+    ['a report before the other pages', ['appendix.html', 'REPORT.md', 'data.csv'], 'REPORT.md'],
+    ['a deck before the pages made from it', ['preview.html', 'talk.pptx'], 'talk.pptx'],
+    ['a document before the data beside it', ['data.csv', 'brief.pdf', 'brief-notes.md'], 'brief.pdf'],
+    ['a picture only when there is nothing else', ['b.png', 'table.csv'], 'table.csv'],
+  ])('%s', (_name, names, lead) => {
+    expect(baseName(one(names.map((n) => `${D}/${n}`)).main.path)).toBe(lead);
+  });
+
+  it('of equal files, the newest one', () => {
+    const [o] = groupOutcomes([file(`${D}/old.png`, '2026-09-01T00:00:00Z'), file(`${D}/new.png`, '2026-09-02T00:00:00Z')]);
+    expect(baseName(o.main.path)).toBe('new.png');
+    expect(o.files.map((f) => baseName(f.path))).toEqual(['new.png', 'old.png']);
+  });
+});
+
+describe('what the row says', () => {
+  it.each([
+    ['deck', ['Projects/P/assets/q3-deck/index.html']],
+    ['deck', ['Projects/P/assets/talk/talk.pptx', 'Projects/P/assets/talk/a.png']],
+    ['screenshot', ['Knowledge/Reports/shots/a.png', 'Knowledge/Reports/shots/b.jpg']],
+    ['mockup', ['Knowledge/Designs/new-home.html']],
+    ['mockup', ['Projects/P/deliverables/nav/index.html', 'Projects/P/deliverables/nav/a.png']],
+    ['document', ['Knowledge/Reports/page.html']],
+    ['document', ['Knowledge/Reports/report.md', 'Knowledge/Reports/report.pdf']],
+  ])('kind %s: %j', (kind, paths) => {
+    expect(one(paths).kind).toBe(kind);
+  });
+
+  it('its Brain, none for the shared folders', () => {
+    expect(one(['Projects/AIDLC/assets/deck.html']).brain).toBe('AIDLC');
+    expect(one(['Knowledge/Reports/weekly.md']).brain).toBeNull();
+  });
+
+  it('its name: the run\'s title, else its folder or file in words', () => {
+    const run = [`Knowledge/JobResults/${RUN}/market-scan.md`];
+    expect(one(run, (id) => (id === RUN ? 'Scan the market' : undefined)).title).toBe('Scan the market');
+    expect(one(run).title).toBe('Market scan');        // a run that is no longer listed
+    expect(one(['Projects/P/deliverables/2026-12-27-nav-redesign/index.html']).title).toBe('Nav redesign');
+  });
+
+  it('the newest outcome is first, by its newest file; one without a readable time is last', () => {
+    const got = groupOutcomes([
+      file('Knowledge/Reports/undated.md', 'not-a-date'),
+      file('Knowledge/Reports/b.md', '2026-09-20T00:00:00Z'),
+      file('Projects/P/assets/a/one.png', '2026-09-01T00:00:00Z'),
+      file('Projects/P/assets/a/two.png', '2026-09-25T00:00:00Z'),
+    ]);
+    expect(got.map((o) => o.title)).toEqual(['A', 'B', 'Undated']);
+    expect(got[0].at).toBe('2026-09-25T00:00:00Z');
+  });
+});
+
+describe('outputNames', () => {
+  const names = (path: string) => outputNames(groupOutcomes([file(path)])[0]);
+  it('a run is found by its id', () => {
+    expect(names(`Knowledge/JobResults/${RUN}/scan.md`)).toEqual([RUN]);
+  });
+  it('its path, then its name when that can only be this one', () => {
+    expect(names('Projects/A/deliverables/2026-12-27-nav/index.html')).toEqual(['Projects/A/deliverables/2026-12-27-nav/index.html']);
+    expect(names('Knowledge/Reports/2026-12-27-weekly.md')).toEqual(['Knowledge/Reports/2026-12-27-weekly.md', '2026-12-27-weekly']);
+    expect(names('Knowledge/Reports/hive-billing-audit.md')[1]).toBe('hive-billing-audit');
+  });
+  it('a common name is never searched by itself', () => {
+    for (const p of ['Projects/A/deliverables/report.md', 'Projects/A/.artifacts/runs/run_1/REPORT.md', 'Projects/A/2-understanding/TECH.md']) {
+      expect(names(p)).toEqual([p]);
+    }
+  });
+});
+
+describe('friendlyTitle', () => {
+  it.each([
+    ['2026-08-30-ai-native-ee-oe-deck.html', 'Ai native ee oe deck'],
+    ['SecDLC-flywheel.png', 'SecDLC flywheel'],
+    ['v1.2-deck.html', 'V1.2 deck'],                    // only the last extension goes
+    ['2026-09-30.md', '2026-09-30.md'],                 // nothing but a date: the name itself, never empty
+    ['Projects/P/assets/my_talk/', 'My talk'],
+  ])('%s → %s', (name, title) => {
+    expect(friendlyTitle(name)).toBe(title);
+  });
+});
+
+describe('fileBadge', () => {
+  it('names the type, and an unknown one by its extension', () => {
+    expect(['a.pptx', 'a.png', 'a.html', 'a.md', 'a.pdf', 'a.docx', 'Makefile'].map((p) => fileBadge(p).badge))
+      .toEqual(['DECK', 'IMG', 'HTML', 'MD', 'PDF', 'DOCX', 'FILE']);
+    for (const p of ['a.pptx', 'a.xyz', 'Makefile']) expect(fileBadge(p).color).toMatch(/^var\(--/);
+  });
+});
+
+describe('dayKey', () => {
+  it('is the local day; empty for a time it cannot read', () => {
+    expect(dayKey(new Date(2026, 8, 5, 23, 59).toISOString())).toBe('2026-09-05');
+    expect(dayKey('not-a-date')).toBe('');
+    expect(dayKey('')).toBe('');
+  });
+});

@@ -86,6 +86,9 @@ import type { CloseAsk } from './chat/components/CloseTabDialog';
 const CloseTabDialog = lazy(() => import('./chat/components/CloseTabDialog').then((m) => ({ default: m.CloseTabDialog })));
 import { isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
 import { RemoteContentContext } from './chat/remoteContentContext';
+import { GO_CHATS_EVENT, GO_SWARM_OUT_EVENT, publishMainPlace } from '../stores/mainPlaceStore';
+import { PLACES, placeOf } from '../components/layout/navTable';
+import { PAGE_HOME_EVENT } from '../components/layout/pageBar';
 import { SwarmOutDashboard } from '../components/swarm-out/SwarmOutDashboard';
 import { OPEN_SWARM_OUT_SETTINGS } from '../components/common/settingsEvents';
 import { useSwarmOutChatWidth, chatColumnStyle } from '../components/swarm-out/SwarmOutChatResize';
@@ -516,7 +519,7 @@ export default function ChatPage() {
   //     permanently null, which silently blanked BOTH the agent's SENSE payload
   //     (uiContext active_overlay) AND the AlertsPill/tab-switch BACK_TO_CHAT guard
   //     below. useOverlay() is the live source (ChatPage renders inside OverlayProvider).
-  const { activeOverlay, setAgentId: setOverlayAgentId } = useOverlay();
+  const { activeOverlay, openOverlay, setAgentId: setOverlayAgentId } = useOverlay();
   // Ref mirror for synchronous reads in handleTabSelect's overlay-close guard (avoids
   // dep-array churn on that hot path — same pattern as isExpandedRef).
   const activeOverlayRef = useRef(activeOverlay);
@@ -2074,6 +2077,27 @@ export default function ChatPage() {
   const handleResumeSessionRef = useRef(handleResumeSession);
   handleResumeSessionRef.current = handleResumeSession;
   const swarmOutActive = activeTabId === SWARM_OUT_TAB_ID;
+  // The shell's two ways into the main area (stores/mainPlaceStore): the Swarm key goes to
+  // the person's chats (from Swarm Out: the chat they left), the Swarm Out key to its tab.
+  const onSwarmOut = swarmOutActive || isHiveTab(activeTabId);
+  const lastChatRef = useRef<string | null>(null);
+  if (activeTabId && !onSwarmOut) lastChatRef.current = activeTabId;
+  useEffect(() => {
+    const toChats = () => {
+      const now = activeTabIdRef.current;
+      if (now && !isSwarmOutTab(now) && !isHiveTab(now)) return;
+      const chats = normalTabs(openTabsRef.current);
+      const to = chats.find((x) => x.id === lastChatRef.current) ?? chats[0];
+      if (to) void handleTabSelect(to.id); else handleNewSession();
+    };
+    const toSwarmOut = () => { void handleTabSelect(SWARM_OUT_TAB_ID); };
+    window.addEventListener(GO_CHATS_EVENT, toChats);
+    window.addEventListener(GO_SWARM_OUT_EVENT, toSwarmOut);
+    return () => {
+      window.removeEventListener(GO_CHATS_EVENT, toChats);
+      window.removeEventListener(GO_SWARM_OUT_EVENT, toSwarmOut);
+    };
+  }, [activeTabIdRef, handleTabSelect, handleNewSession]);
   const swarmOutBlock = swarmOutActive
     ? newSessionBlock({ isStreaming: isStreaming || isSending, pendingQuestion, pendingPermissionRequestId })
     : null;
@@ -2851,6 +2875,14 @@ export default function ChatPage() {
 
   // Every open tab's task state: the header's marks and the line above the input.
   const taskStates = useTaskStates(openTabs.map((tab) => tab.id), (id) => tabMapRef.current.get(id));
+  // ...what the left nav and the light strand show of them (stores/mainPlaceStore)...
+  const chatKinds = normalTabs(openTabs).map((tab) => `${tab.id}:${taskStates[tab.id]?.state.kind ?? ''}:${tab.title}`);
+  const strip = [activeTabId, hiveTabOf(openTabs)?.id, ...chatKinds, ...Object.values(tabStatuses)].join('|');
+  const chatsWorking = normalTabs(openTabs).some((tab) => taskStates[tab.id]?.state.kind === 'running');
+  const swarmOutWaits = taskStates[SWARM_OUT_TAB_ID]?.state.kind === 'waits_for_you';
+  useEffect(() => {
+    publishMainPlace({ at: onSwarmOut ? 'swarm-out' : 'chats', working: chatsWorking, swarmOutWaits, strip });
+  }, [onSwarmOut, chatsWorking, swarmOutWaits, strip]);
   // ...and the system's notification when one changes while the person is in another app.
   useStateNotifications(taskStates, health.status);
   const inputReadOnly = isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId;
@@ -2861,6 +2893,12 @@ export default function ChatPage() {
     <ChatDropZone addFiles={addFiles} addWorkspaceFiles={addWorkspaceFiles}>
     <div className="flex-1 flex flex-col min-h-0">
       <ChatHeader
+        page={placeOf(activeOverlay)}
+        onPageHome={() => {
+          const home = PLACES[placeOf(activeOverlay)!].home!;
+          window.dispatchEvent(new CustomEvent(PAGE_HOME_EVENT));
+          if (home !== activeOverlay) openOverlay(home);
+        }}
         openTabs={openTabs}
         activeTabId={activeTabId}
         onTabSelect={handleTabSelect}
@@ -2894,11 +2932,12 @@ export default function ChatPage() {
         alertsSlot,
       )}
 
-      {/* `relative` makes this content row (chat body + Canvas, BELOW ChatHeader) the
-          OverlayHost's positioning parent — so the host's `absolute inset:0` scrim covers
-          only the chat body and NOT the tab strip above it (2026-08-06 relocate: the host
-          used to fill MainChatPanel and occlude ChatHeader). */}
-      <div className="relative flex flex-1 overflow-hidden">
+      {/* The content row under the bar, and an open page's positioning parent (OverlayHost).
+          `data-page`: a page covers it, so what is behind is hidden (mounted all the same).
+          `data-sheet`: a chat and its Canvas share one sheet, so they read as one session;
+          Swarm Out keeps its dashboard, its chat and its Canvas apart. */}
+      <div className="app-row" data-strand="row" data-page={activeOverlay ? '' : undefined}
+        data-sheet={swarmOutActive ? undefined : ''}>
         {/* Delete Confirmation Dialog */}
         <ConfirmDialog
           isOpen={!!deleteConfirmSession}
@@ -2953,7 +2992,7 @@ export default function ChatPage() {
             overflow-hidden, so its size is imposed by the row, not by content — plain
             `contain:layout` (NOT size) needs no explicit dimensions.
             `chat-panel`: the chat-column container (index.css explains why it is safe). */}
-        <div className="chat-panel flex-1 flex flex-col min-w-0 overflow-hidden [contain:layout]"
+        <div className="app-sheet chat-panel flex-1 flex flex-col min-w-0 overflow-hidden [contain:layout]"
           // Swarm Out active: the column takes the user's width (default 560px, drag
           // its left edge to widen) beside its dashboard, never below 360px and never
           // so wide the dashboard drops under 420px (SwarmOutChatResize).
@@ -2961,6 +3000,18 @@ export default function ChatPage() {
           data-testid="chat-panel"
         >
           {activeTabId === SWARM_OUT_TAB_ID && swarmOutChat.seam}
+          {/* Swarm Out's conversation is where work is sent out: it says so, with the one way
+              to give it a new session */}
+          {swarmOutActive && (
+            <div className="flex h-11 flex-none items-center gap-2 pl-5 pr-3.5 text-body font-semibold" data-testid="swarm-out-chat-head">
+              <span className="material-symbols-outlined icon-sm text-[var(--color-zone-work)]" aria-hidden>send</span>
+              {t('swarmOut.chatTitle')}
+              <span className="ml-auto">
+                <SwarmOutNewSession hasContent={messages.length > 0} block={swarmOutBlock}
+                  long={swarmOutLong} onStart={startSwarmOutFresh} />
+              </span>
+            </div>
+          )}
           <ErrorBoundary variant="tab">
           {agentLoadError ? (
             <div className="flex-1 flex items-center justify-center">
@@ -3104,10 +3155,6 @@ export default function ChatPage() {
                 onVoiceConversationToggle={voiceConversation.toggle}
                 onVoiceConversationInterrupt={voiceConversation.interrupt}
                 placeholder={swarmOutActive ? t('swarmOut.fresh.placeholder') : undefined}
-                topRight={swarmOutActive ? (
-                  <SwarmOutNewSession hasContent={messages.length > 0} block={swarmOutBlock}
-                    long={swarmOutLong} onStart={startSwarmOutFresh} />
-                ) : undefined}
               />}
             </>
           )}
@@ -3174,12 +3221,10 @@ export default function ChatPage() {
             dispatchPrompt — both ChatPage-owned (handleDispatchTodo /
             handleDispatchJobPrompt), published through setOverlayCtxBridge. */}
 
-        {/* OverlayHost — the single fullscreen-surface host. Mounted HERE (inside the
-            content row, below ChatHeader) rather than in MainChatPanel, so its
-            `absolute inset:0` scrim is scoped to the chat body and the tab strip stays
-            visible + clickable under an open overlay (2026-08-06). Logically decoupled:
-            reads only OverlayContext + ExplorerContext (both wrap ChatPage), no ChatPage
-            state — a DOM descendant, never a state child. */}
+        {/* OverlayHost — the open page. Mounted here, inside the content row, so it covers
+            the row and nothing else: the sign-in problem line and the bar above it stay.
+            It reads only OverlayContext and ExplorerContext (both wrap ChatPage): a DOM
+            descendant, never a state child. */}
         <OverlayHost />
       </div>
 

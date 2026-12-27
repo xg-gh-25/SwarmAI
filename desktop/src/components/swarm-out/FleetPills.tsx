@@ -4,7 +4,8 @@
  * Each place is Elastic Workers (AgentCore), a Hive (EC2) or an SSH machine, in its tone
  * (./places.placeOf).
  *  - A place that cannot take a task (amber or red) is a pill of its own, first: its name,
- *    its carrier, its state on hover.
+ *    its carrier, its state on hover. The bar holds one line: with little room the names are
+ *    cut, and their hover and the summary's list have them whole.
  *  - Every other place is counted in one summary, "N places ready" and one small dot per
  *    place in its tone; hovering or focusing it shows a popover that lists each place (its
  *    shown name, carrier and state, the raw name where an alias is shown); Escape, a click
@@ -45,11 +46,11 @@ export function FleetPills({ fleet, failed, align = 'right' }: {
   const bad = places.filter((x) => blockedPlace(x.p));
   const rest = places.filter((x) => !blockedPlace(x.p));
   return (
-    <div className="flex flex-wrap gap-1.5 min-w-0" role="list" aria-label={t('swarmOut.board.fleetTitle')} data-testid="so-fleet">
+    <div className="flex items-center gap-1.5 min-w-0" role="list" aria-label={t('swarmOut.board.fleetTitle')} data-testid="so-fleet">
       {bad.map(({ h, p, name, raw }) => (
-        <span key={h.name} role="listitem" className="inline-flex"><button type="button" onClick={openSwarmOutSettings}
+        <span key={h.name} role="listitem" className="inline-flex min-w-0"><button type="button" onClick={openSwarmOutSettings}
           title={raw ? `${raw} · ${p.tip}` : p.tip}
-          className="inline-flex items-center gap-1.5 max-w-[220px] pl-2 pr-2.5 py-[3px] rounded-full text-small whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 min-w-0 max-w-[220px] pl-2 pr-2.5 py-[3px] rounded-full text-small whitespace-nowrap"
           style={{ color: TONE_VAR[p.tone], background: `color-mix(in srgb, ${TONE_VAR[p.tone]} 10%, transparent)` }}
           data-testid="so-fleet-pill" data-tone={p.tone} data-carrier={h.carrier ?? 'ec2'}>
           <span aria-hidden className="w-[7px] h-[7px] rounded-full flex-none" style={{ background: TONE_VAR[p.tone] }} />
@@ -59,7 +60,7 @@ export function FleetPills({ fleet, failed, align = 'right' }: {
         </button></span>
       ))}
       {rest.length > 0 && (
-        <span role="listitem" className="relative inline-flex"
+        <span role="listitem" className="relative inline-flex flex-none"
           onMouseEnter={() => setPop(true)} onMouseLeave={() => setPop(false)}>
           <button type="button" onClick={() => { setPop(false); openSwarmOutSettings(); }} aria-describedby={popId}
             onFocus={(e) => { if (keyboardFocus(e.currentTarget)) setPop(true); }} onBlur={() => setPop(false)}

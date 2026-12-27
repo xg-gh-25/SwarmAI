@@ -1,33 +1,35 @@
 /**
- * navBadges — how many things wait on the person on a surface, for its Left Nav card.
- * Each object is shown and decided only on its own surface (Needs You holds no pipeline
- * run, Bot or Swarm Out run), so each surface's entry counts its own: nothing that waits
- * on the person is out of sight.
+ * navBadges — how many things wait on the person in a place, for its left nav key. Each
+ * object is shown and decided only on its own surface (Needs You holds no pipeline run,
+ * Bot or Swarm Out run), so each place counts its own: nothing that waits on the person
+ * is out of sight.
  *
- * - Pipelines (`nav-pipeline`): the runs of THIS machine that wait on the person: a run's
- *   question, and a run the person stopped (to resume or drop; its reason `user_stop`),
- *   from GET /pipelines/analytics. A run stopped, idle or dropped otherwise is Swarm's
- *   (backend attention_authority._collect_run_work): on Swarm's list, never on this badge. The Hive pipeline runs are left out:
- *   the Swarm Out tab's badge already counts them (useSwarmOutActivity), never twice.
- * - Bots (`nav-bots`): the sum of each Bot's `attention_count` (GET /bots/attention-count:
- *   the same cards the Bots page lists, read without probing a Bot's machine; backend
- *   core/bots/cards). The Inbox Bot's count holds the Inbox's
+ * - Swarm Out (`useSwarmOutCounts`): the dispatched runs that wait on the person
+ *   (useSwarmOutActivity, which holds the Hive pipeline runs too) plus the pipeline runs of
+ *   THIS machine that do: a run's question, and a run the person stopped (to resume or
+ *   drop; its reason `user_stop`), from GET /pipelines/analytics. A run stopped, idle or
+ *   dropped otherwise is Swarm's (backend attention_authority._collect_run_work): on
+ *   Swarm's list, never on this badge. `running` is how many dispatched runs run now.
+ * - Bots (`useBotsWaitingCount`): the sum of each Bot's `attention_count` (GET
+ *   /bots/attention-count: the same cards the Bots page lists, read without probing a Bot's
+ *   machine; backend core/bots/cards). The Inbox Bot's count holds the Inbox's
  *   reply-waiting threads, its open escalations, SOP proposals and records changed outside
- *   the Bots page. The Inbox has no nav card of its own (it is the Inbox Bot's Work tab),
+ *   the Bots page. The Inbox has no nav key of its own (it is the Inbox Bot's Work tab),
  *   so its replies are counted here, once: through the Inbox Bot's count when it is
  *   known; else (no Inbox Bot listed, its count unknown, or a draft, whose count is 1
  *   whatever waits) through GET /inbox/counts `.reply`. A Bot whose count is unknown
  *   (null) adds nothing (never guessed).
  *
- * Both are read again each minute (a light read, off the chat path) and through the same
- * query keys as their overlays, so an action there updates the badge at once. Undefined
- * (no badge) while nothing could be read; the card shows no badge for 0.
+ * The queries are read again each minute (a light read, off the chat path) and through the
+ * same query keys as their surfaces, so an action there updates the badge at once.
+ * Undefined (no badge) while nothing could be read; the key shows no badge for 0.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { BotCard } from '../../services/bots';
 import type { PipelineAnalytics } from '../../services/pipelines';
 import { overlayQuery } from './overlayQueries';
 import { allRows } from './pipelineRows';
+import { useSwarmOutActivity } from '../swarm-out/useSwarmOutActivity';
 
 /** The stop reason of a run the person stopped (backend routers/pipelines ``user_stop``). */
 const USER_STOP = 'user_stop';
@@ -66,7 +68,11 @@ export function useBotsWaitingCount(): number | undefined {
   return botsWaiting(bots.data, counts.data?.reply);
 }
 
-export function usePipelineWaitingCount(): number | undefined {
+/** What waits on the person in Swarm Out, and what runs there (module docstring). */
+export function useSwarmOutCounts(): { waiting: number; running: number } | undefined {
+  const activity = useSwarmOutActivity();
   const { data } = useQuery({ ...overlayQuery.pipelineAnalytics(), refetchInterval: NAV_BADGE_POLL_MS, retry: false });
-  return pipelineWaiting(data);
+  const local = pipelineWaiting(data);
+  if (activity === null && local === undefined) return undefined;
+  return { waiting: (activity?.waiting ?? 0) + (local ?? 0), running: activity?.running ?? 0 };
 }

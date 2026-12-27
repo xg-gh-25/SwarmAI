@@ -138,6 +138,7 @@ def _expected_post_state(cmd: str) -> str:
                   human label, so this never drifts from _OVERLAY_LABELS and needs
                   no import of prompt_builder — which imports THIS module).
       - back-to-chat → that "Open overlay:" line should be ABSENT (overlays closed).
+      - show-pipeline → no line: Swarm Out is a chat tab, its views are not overlays.
 
     Assumes *cmd* is already allowlist-validated (callers gate on validate_ui_command).
     """
@@ -153,6 +154,12 @@ def _expected_post_state(cmd: str) -> str:
         return (
             "the 'Current UI State' section should have NO 'Open overlay:' line "
             "(overlays closed, back to chat/Canvas)"
+        )
+    if cmd == "show-pipeline":
+        return (
+            "nothing in the 'Current UI State' section: the pipelines are a view of Swarm Out, "
+            "not an overlay. The person is now in Swarm Out, on its Pipelines view; "
+            "back-to-chat brings them back to their chat"
         )
     if cmd.startswith("show-"):
         return (

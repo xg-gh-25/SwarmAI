@@ -72,7 +72,7 @@ export function BottomBar() {
 
   return (
     <div
-      className="h-[30px] bg-[var(--color-bg-chrome)] border-t border-[var(--color-border)] flex items-center px-4 text-[11.5px] text-[var(--color-text-dim,var(--color-text-muted))] select-none flex-shrink-0"
+      className="h-[30px] flex items-center px-4 text-[11.5px] text-[var(--color-text-dim,var(--color-text-muted))] select-none flex-shrink-0"
       data-testid="bottom-bar"
     >
       {/* Left: status */}

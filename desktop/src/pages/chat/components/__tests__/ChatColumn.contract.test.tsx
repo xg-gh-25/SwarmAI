@@ -130,12 +130,12 @@ describe('chat column contract', () => {
     // while the transcript above snaps, so the two edges drift apart mid-transition.
     expect(card.classList.contains('transition-all')).toBe(false);
     // One background at a time: the idle card colour and the drag tint never coexist.
-    expect(card.classList.contains('bg-[var(--color-card)]')).toBe(true);
+    expect(card.classList.contains('chat-composer--idle')).toBe(true);
     expect(card.classList.contains('bg-primary/5')).toBe(false);
     // ...and while a file is dragged over it, only the drag tint is present.
     fireEvent.dragOver(card, { dataTransfer: { types: ['Files'] } });
     expect(card.classList.contains('bg-primary/5')).toBe(true);
-    expect(card.classList.contains('bg-[var(--color-card)]')).toBe(false);
+    expect(card.classList.contains('chat-composer--idle')).toBe(false);
   });
 
   it('Welcome screen uses the scroll gutter and the same column (not its own 768px)', () => {

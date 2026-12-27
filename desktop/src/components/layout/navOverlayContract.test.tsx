@@ -1,25 +1,19 @@
 /**
- * Left Nav × overlay contract (design docs/design/left-nav-overlay-single-source.md, P0).
+ * Every surface of the app against its place (navTable), in the real nav and host.
  *
- * Renders the REAL LeftSidebar next to the REAL OverlayHost + registered surfaces,
- * through the real providers. Only the HTTP boundary (services/api) and the pty are
- * mocked: every overlay's own service code runs, so a fetch counted here is a real
- * request the app would make. For each nav item it checks the target behaviour the
- * design fixes (XG decisions 2026-10-23: D1 a second click closes, D2 Settings is
- * selected when opened at a sub-tab, D3 the chat zone uses the theme colour, D4 the
- * overlay title is the nav label):
+ * Renders the REAL LeftNav next to the REAL OverlayHost with the registered surfaces,
+ * through the real providers. Only the HTTP boundary (services/api) and the pty are mocked:
+ * every surface's own service code runs, so a fetch counted here is a real request the app
+ * would make. For each surface it checks:
  *
- *   tint        the panel accent (--panel-accent) is the item's zone colour
- *   title       the overlay header title equals the nav label
- *   spout       the spout points at the item that opened it
- *   selected    the item shows selected while its overlay is open
- *   toggle      a second click closes the overlay
- *   refetch     a second open within the cache window sends no new request
- *   prefetch    hovering the item fetches the overlay's data before the click
+ *   opens       the page of this surface is shown
+ *   title       the page is named by its place, in the nav's own words
+ *   selected    exactly the nav entry of that place is pressed
+ *   tab         the surface's own tab (or the Settings list entry) is the current one
+ *   prefetch    hovering the nav entry reads what its first surface needs
+ *   refetch     opening it again inside the cache window sends no new request
  *
- * Every failure is a signature `<id>:<check>`. The set of signatures must EQUAL
- * `KNOWN` — a new divergence fails, and so does a fixed one still listed (each phase
- * removes what it fixed, so the list only shrinks). The design is done when it is empty.
+ * Every failure is a signature `<id>:<check>`; the set must be empty.
  */
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { render, cleanup, act, fireEvent, screen } from '@testing-library/react';
@@ -32,7 +26,9 @@ import { ToastProvider } from '../../contexts/ToastContext';
 import { ExplorerProvider } from '../../contexts/ExplorerContext';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { HealthProvider } from '../../contexts/HealthContext';
-import { LeftSidebar } from './ThreeColumnLayout';
+import { LeftNav } from './LeftNav';
+import { PLACES, SURFACES, type PlaceId } from './navTable';
+import { OVERLAY_IDS, type OverlayId } from './overlayIds';
 import { OverlayHost } from './OverlayHost';
 import './overlaySurfaces';
 import { OVERLAY_CHUNK } from './overlayChunks';
@@ -60,6 +56,7 @@ const OBJECT_URLS = ['/ddd/brains', '/jobs/status', '/eval/health', '/eval/golde
   '/pollinate/works', '/pollinate/eval', '/pipelines/analytics', '/todos/history',
   '/inbox/counts', '/inbox/sends', '/inbox/trends'];
 function answer(url: string): unknown {
+  if (url === '/swarm-out/runs') return { runs: [], asks: [], errors: [] };
   if (url.startsWith('/ddd/brains')) return { brains: [], pinned: [] };
   return OBJECT_URLS.some((p) => url.startsWith(p)) ? {} : [];
 }
@@ -79,33 +76,12 @@ vi.mock('../../services/chat', async (importOriginal) => {
     listSessions: vi.fn(async () => { calls.push('/chat/sessions'); return []; }) } };
 });
 
-// ── The target spec (one row per nav item) ─────────────────────────────────────
-// label: the nav label's i18n key (react-i18next is mocked to t(k) = k above).
-const ZONE = { chat: 'var(--color-primary)', cognitive: 'var(--color-zone-cognitive)', work: 'var(--color-zone-work)', system: 'var(--color-zone-system)' } as const;
-interface Item { id: string; nav: string; label: string; zone: keyof typeof ZONE; fetches?: string[] }
-const ITEMS: Item[] = [
-  { id: 'history', nav: 'history-row', label: 'ui.navTable.history', zone: 'chat', fetches: ['/chat/sessions'] },
-  { id: 'artifacts', nav: 'artifacts-row', label: 'ui.navTable.artifacts', zone: 'chat', fetches: ['/artifacts'] },
-  { id: 'context', nav: 'nav-context', label: 'ui.navTable.cm', zone: 'cognitive', fetches: ['/eval/context-health', '/eval/brain'] },
-  { id: 'library', nav: 'nav-library', label: 'ui.navTable.library', zone: 'cognitive', fetches: ['/library'] },
-  { id: 'brain-hub', nav: 'nav-brain-hub', label: 'ui.navTable.brainHub', zone: 'cognitive', fetches: ['/ddd/brains'] },
-  // Bots opens on the Inbox Bot's Work tab: the list and the Inbox's first lanes
-  { id: 'bots', nav: 'nav-bots', label: 'ui.navTable.bots', zone: 'work', fetches: ['/bots', '/inbox'] },
-  { id: 'todo', nav: 'nav-todo', label: 'ui.navTable.todo', zone: 'work', fetches: ['/todos'] },
-  { id: 'pipeline', nav: 'nav-pipeline', label: 'ui.navTable.pipeline', zone: 'work', fetches: ['/pipelines'] },
-  { id: 'pollinate', nav: 'nav-pollinate', label: 'ui.navTable.pollinate', zone: 'work', fetches: ['/pollinate'] },
-  { id: 'swarmws', nav: 'nav-swarmws', label: 'ui.navTable.workspace', zone: 'work' },
-  { id: 'jobs', nav: 'nav-jobs', label: 'ui.navTable.jobsRuns', zone: 'system', fetches: ['/jobs'] },
-  { id: 'capabilities', nav: 'nav-capabilities', label: 'ui.navTable.capabilities', zone: 'system', fetches: ['/apps'] },
-  // Settings / OS Eval fetching is out of scope (design §7): no refetch/prefetch checks.
-  { id: 'eval', nav: 'nav-eval', label: 'ui.navTable.osEval', zone: 'system' },
-  { id: 'settings', nav: 'nav-settings', label: 'ui.navTable.settings', zone: 'system' },
-];
-
-// Divergences on main at P0 (2026-10-23), grouped by the design's root cause.
-// Each phase deletes what it fixed; the design is done when this is empty.
-const KNOWN = new Set<string>([
-]);
+// What the first surface of a place reads (Settings' own reads are not cached queries).
+const FETCHES: Partial<Record<PlaceId, string[]>> = {
+  chats: ['/chat/sessions'], outputs: ['/artifacts'], bots: ['/bots', '/inbox'], brain: ['/ddd/brains'],
+};
+/** Not pages here: `pipeline` is a view of Swarm Out, `jobs` a page inside Bots. */
+const ROUTED = new Set<OverlayId>(['pipeline', 'jobs']);
 
 // ── Harness ────────────────────────────────────────────────────────────────────
 let probe: { layout: ReturnType<typeof useLayout>; overlay: ReturnType<typeof useOverlay> } | null = null;
@@ -123,7 +99,7 @@ function renderApp() {
       <OverlayProvider><TerminalProvider>{c}</TerminalProvider></OverlayProvider>
     </ExplorerProvider></LayoutProvider></HealthProvider></ToastProvider></QueryClientProvider></ThemeProvider>
   );
-  return render(wrap(<><LeftSidebar /><div style={{ position: 'relative' }}><OverlayHost /></div><Probe /></>));
+  return render(wrap(<><LeftNav /><div style={{ position: 'relative' }}><OverlayHost /></div><Probe /></>));
 }
 
 const settle = async (ms = 0) => {
@@ -133,49 +109,35 @@ const settle = async (ms = 0) => {
     for (let i = 0; i < 5; i++) await Promise.resolve();
   });
 };
-const EXIT = 350; // > OverlayHost EXIT_MS
-const isOpen = () => screen.queryByTestId('overlay-host-scrim') != null;
+const isOpen = () => screen.queryByTestId('page-stage') != null;
 const count = (prefixes: string[]) => calls.filter((u) => prefixes.some((p) => u.startsWith(p))).length;
-const panel = () => screen.getByTestId('overlay-host-scrim').firstElementChild as HTMLElement;
 
-async function checkItem(it: Item, fail: (check: string) => void) {
-  const el = () => screen.getByTestId(it.nav);
+function checkSurface(id: OverlayId, fail: (check: string) => void) {
+  const { place, parent } = SURFACES[id];
+  const stage = screen.queryByTestId('page-stage');
+  if (stage?.dataset.page !== id) { fail('opens'); return; }
+  if (stage.getAttribute('aria-label') !== PLACES[place].labelKey) fail('title');
+  const pressed = [...screen.getByTestId('left-sidebar').querySelectorAll<HTMLElement>('[aria-pressed="true"]')].map((e) => e.dataset.navId);
+  // Needs You's row is ChatPage's, not rendered here
+  if (JSON.stringify(pressed) !== JSON.stringify(place === 'needs-you' ? [] : [place])) fail('selected');
+  if (!parent && PLACES[place].tabs && screen.queryByTestId(`page-tab-${id}`)?.getAttribute('aria-selected') !== 'true') fail('tab');
+}
 
-  // prefetch: hovering fetches before the click
-  if (it.fetches) {
-    const before = count(it.fetches);
-    fireEvent.mouseEnter(el());
-    fireEvent.focus(el());
-    await settle();
-    if (count(it.fetches) === before) fail('prefetch');
-  }
-
-  fireEvent.click(el());
+async function checkPlace(place: PlaceId, fetches: string[], fail: (check: string) => void) {
+  const key = screen.getByTestId(`nav-${place}`);
+  const before = count(fetches);
+  fireEvent.mouseEnter(key);
+  await settle();
+  if (count(fetches) === before) fail('prefetch');
+  fireEvent.click(key);
   await settle(20);
   if (!isOpen()) { fail('opens'); return; }
-  if (panel().style.getPropertyValue('--panel-accent') !== ZONE[it.zone]) fail('tint');
-  if (panel().querySelector('h2')?.textContent !== it.label) fail('title');
-  if (!screen.queryByTestId('overlay-host-spout')) fail('spout');
-  if (el().getAttribute('aria-pressed') !== 'true') fail('selected');
-
-  // toggle: a second click closes
-  fireEvent.click(el());
-  await settle(EXIT);
-  if (isOpen()) {
-    fail('toggle');
-    act(() => { probe!.overlay.closeOverlay(); });
-    await settle(EXIT);
-  }
-
-  // refetch: reopen inside the cache window → no new request
-  if (it.fetches) {
-    const before = count(it.fetches);
-    fireEvent.click(el());
-    await settle(20);
-    if (count(it.fetches) > before) fail('refetch');
-    act(() => { probe!.overlay.closeOverlay(); });
-    await settle(EXIT);
-  }
+  fireEvent.click(key);
+  await settle();
+  const read = count(fetches);
+  fireEvent.click(key);
+  await settle(20);
+  if (count(fetches) > read) fail('refetch');
 }
 
 beforeAll(async () => {
@@ -183,43 +145,32 @@ beforeAll(async () => {
 });
 afterEach(() => { cleanup(); probe = null; });
 
-describe('Left Nav × overlay contract', () => {
-  it('every nav item matches the spec; divergences equal KNOWN exactly', async () => {
-    const found = new Set<string>();
-    for (const it of ITEMS) {
+describe('surfaces and their places', () => {
+  it('every surface opens as a page of its place', async () => {
+    const found: string[] = [];
+    renderApp();
+    await settle();
+    act(() => { probe!.overlay.setAgentId('agent-1'); });   // ChatPage publishes it
+    for (const id of OVERLAY_IDS) {
+      if (ROUTED.has(id)) continue;
+      act(() => { probe!.overlay.openOverlay(id); });
+      await settle(20);
+      checkSurface(id, (c) => found.push(`${id}:${c}`));
+    }
+    expect(found).toEqual([]);
+  }, 60_000);
+
+  it('each place reads its data on hover and not again on a second open', async () => {
+    const found: string[] = [];
+    for (const [place, fetches] of Object.entries(FETCHES) as [PlaceId, string[]][]) {
       calls.length = 0;
       renderApp();
       await settle();
-      // ChatPage publishes the current agent (History is per agent)
       act(() => { probe!.overlay.setAgentId('agent-1'); });
       await settle();
-      await checkItem(it, (c) => found.add(`${it.id}:${c}`));
+      await checkPlace(place, fetches, (c) => found.push(`${place}:${c}`));
       cleanup();
     }
-    // D2: Settings opened at a sub-tab still shows the Settings item selected
-    renderApp();
-    await settle();
-    act(() => { probe!.layout.setSettingsTab('general' as never); probe!.overlay.openOverlay('settings'); });
-    await settle(20);
-    if (screen.getByTestId('nav-settings').getAttribute('aria-pressed') !== 'true') found.add('settings:selectedAtTab');
-    cleanup();
-    // Need You opens from the alerts pill, not a nav card: zone colour + title only
-    renderApp();
-    await settle();
-    act(() => { probe!.overlay.openOverlay('needs-you'); });
-    await settle(20);
-    if (panel().style.getPropertyValue('--panel-accent') !== ZONE.chat) found.add('needs-you:tint');
-    if (panel().querySelector('h2')?.textContent !== 'ui.navTable.needYou') found.add('needs-you:title');
-    cleanup();
-    // New Brain opens from Brain Hub's New Brain, not a nav card: zone colour + title only
-    renderApp();
-    await settle();
-    act(() => { probe!.overlay.openOverlay('new-brain'); });
-    await settle(20);
-    if (panel().style.getPropertyValue('--panel-accent') !== ZONE.cognitive) found.add('new-brain:tint');
-    if (panel().querySelector('h2')?.textContent !== 'ui.navTable.newBrain') found.add('new-brain:title');
-
-    const sorted = (s: Set<string>) => [...s].sort();
-    expect(sorted(found)).toEqual(sorted(KNOWN));
+    expect(found).toEqual([]);
   }, 60_000);
 });

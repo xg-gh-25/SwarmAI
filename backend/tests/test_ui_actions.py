@@ -220,6 +220,12 @@ def test_expected_post_state_show_overlay():
     assert "ToDo" not in exp, "must not hardcode the overlay label (drift/dup)"
 
 
+def test_expected_post_state_of_the_pipelines_names_no_overlay_line():
+    # they are a view of Swarm Out: an "Open overlay:" line can never appear for them
+    exp = _expected_post_state("show-pipeline")
+    assert "Open overlay" not in exp and "Swarm Out" in exp
+
+
 def test_expected_post_state_back_to_chat():
     # back-to-chat → the "Open overlay:" line should be ABSENT (overlays closed).
     exp = _expected_post_state("back-to-chat").lower()

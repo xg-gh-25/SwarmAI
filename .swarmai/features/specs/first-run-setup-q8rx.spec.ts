@@ -58,9 +58,9 @@ test('from the 5th chat on, the empty chat is the calm screen', { tag: '@start:h
   chats = 5;
   await openRestored(page);
   // the Needs you card has landed (its placeholder has no text), with or without an item,
-  // and the page holds the five chats (History lists them from the same data)
+  // and the page holds the five chats (All Chats lists them from the same data)
   await expect(page.getByTestId('welcome-needs')).toContainText('Needs you');
-  await page.getByTestId('history-row').click();
+  await page.getByTestId('nav-chats').click();
   await expect(page.getByText('Past chat 4')).toBeVisible();
   await expect(page.getByTestId('welcome-starters')).toHaveCount(0);
 });

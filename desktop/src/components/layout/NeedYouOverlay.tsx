@@ -3,7 +3,8 @@
  * Knowledge/Mockups/2026-11-24-needs-you-redesign.html; channel design
  * Knowledge/Designs/2026-08-08-unified-need-you-channel-design.md).
  *
- * Four tabs: Needs you · Cognition flow · Health · How it works. The first one:
+ * The Decisions tab of the Needs You place (its other tab is ToDo; the Cognition flow and
+ * its health are the Brain place's Learning and Health, BrainLearning):
  *   - For you: one card per item only the person can answer (`handler` person, decided
  *     by the backend's handler_of). The title is the thing itself, amber text says
  *     once what it needs of the person, then how long it has waited; the card holds the
@@ -26,7 +27,7 @@
  *     item comes to For you only when Swarm's attempts are spent and the last one named a
  *     reason that is the person's; its card says what was tried and what is needed.
  *   - Under them, Swarm's cognition level (CognitionLevel).
- * The tab's count is the person's count, the same number as the left-nav badge.
+ * The For you count is the person's count, the same number as the left-nav badge.
  *
  * Actions reuse the sources' own routes (no /act endpoint): a card decided here calls its
  * source's person-only route (services/needsYouActions.ts, services/contextStaging.ts)
@@ -44,10 +45,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import type { AttentionEntry } from '../../services/attention';
-import { Tabs } from '../overlay';
-import { CognitiveDistillationFlow } from './CognitiveDistillationFlow';
-import { CdfGuideline } from './CdfGuideline';
-import { CdfHealth } from './CdfHealth';
 import { CognitionLevel } from './CognitionLevel';
 import { overlayQuery } from './overlayQueries';
 import { OverlayLoading, OverlayError } from './OverlayState';
@@ -68,11 +65,8 @@ interface NeedYouContentProps {
   close: () => void;
 }
 
-type NeedYouTab = 'attention' | 'flow' | 'health' | 'guide';
-
 export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouContentProps) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<NeedYouTab>('attention');
   // a prompt that could not reach a chat tab says so, instead of a button that did nothing
   const [missed, setMissed] = useState(false);
   const onDispatch: DispatchPrompt = useCallback((prompt, opts) => {
@@ -85,42 +79,16 @@ export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouCon
     const timer = setTimeout(() => setMissed(false), 6000);
     return () => clearTimeout(timer);
   }, [missed]);
-  const props = { onDispatch, close };
-  const q = useQuery(overlayQuery.needsYou());
-  const mine = q.data ? (q.data.counts.person ?? q.data.items.filter((i) => i.handler !== 'agent').length) : 0;
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-5" data-testid="needs-you-overlay">
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Tabs
-          label={t('needYou.title')}
-          items={[
-            { key: 'attention', label: t('needYou.tabAttention'), testid: 'need-you-tab',
-              count: mine > 0 ? mine : undefined, tone: 'alert' },
-            { key: 'flow', label: t('needYou.tabFlow'), testid: 'cdf-tab' },
-            { key: 'health', label: t('needYou.tabHealth'), testid: 'cdf-health-tab' },
-            { key: 'guide', label: t('needYou.tabGuide'), testid: 'cdf-guide-tab' },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
-        {missed && (
-          <span role="status" className="text-small" style={{ color: 'var(--color-status-warning)' }} data-testid="needs-you-missed">
-            {t('needYou.notLanded')}
-          </span>
-        )}
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === 'attention' && (
-          <>
-            <AttentionQueueContent {...props} />
-            <CognitionLevel />
-          </>
-        )}
-        {tab === 'flow' && <CognitiveDistillationFlow onDispatch={props.onDispatch} close={props.close} onOpenHealth={() => setTab('health')} />}
-        {tab === 'health' && <CdfHealth />}
-        {tab === 'guide' && <CdfGuideline />}
-      </div>
-    </div>
+    <div className="min-h-0 flex-1 overflow-y-auto" data-testid="needs-you-overlay"><div className="mx-auto w-full max-w-[56rem] p-5">
+      {missed && (
+        <span role="status" className="mb-3 block text-small" style={{ color: 'var(--color-status-warning)' }} data-testid="needs-you-missed">
+          {t('needYou.notLanded')}
+        </span>
+      )}
+      <AttentionQueueContent onDispatch={onDispatch} close={close} />
+      <CognitionLevel />
+    </div></div>
   );
 }
 

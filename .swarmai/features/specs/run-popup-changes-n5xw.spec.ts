@@ -50,9 +50,9 @@ test('a finished run: its result, its changes and back, all in one pop-up', { ta
   const posted: string[] = [];
   await stub(page, posted);
   await page.goto('/');
-  await page.getByText('Swarm Out', { exact: true }).first().click();
+  await page.getByTestId('nav-swarm-out').click();
   const dashboard = page.getByTestId('swarm-out-dashboard');
-  await dashboard.getByRole('button', { name: 'History', exact: true }).click();
+  await page.getByTestId('swarm-out-view-history').click();
   await dashboard.getByTestId('history-show-all').click();
   await dashboard.getByTestId('so-done-row').filter({ hasText: TITLE }).click();
 

@@ -23,12 +23,14 @@
  *   - where it runs is said only when that is not simply this machine; a wake says where a
  *     step ran only when it ran elsewhere or fell back here;
  *   - several Bots: a list to choose from; none: the empty state;
+ *   - under the Bots, the scheduled jobs of each owner with their count and a mark while
+ *     one fails; the `jobs` surface opens there;
  *   - every measure the ledger records is shown, a product measure with its label and
  *     unit; the week is one sentence (B3);
  *   - the watch list is edited in the setup disclosure and saved through its route (B3);
  *   - "Add calendar" shows only when the page offers it and calls the input route.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { BotCard, BotDetail } from '../../services/bots';
@@ -63,6 +65,9 @@ vi.mock('../../services/inbox', async (importOriginal) => {
   return { ...actual, inboxService: inboxSvc };
 });
 
+const jobsSvc = vi.hoisted(() => ({ fetchRoster: vi.fn(), fetchJobRuns: vi.fn(), runJob: vi.fn() }));
+vi.mock('../../services/jobs', () => ({ jobsService: jobsSvc }));
+
 import { BotsContent } from './BotsOverlay';
 
 const PAGE = pageFixture as unknown as BotDetail;
@@ -76,6 +81,7 @@ function renderBots() {
   return render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
 }
 
+beforeEach(() => { jobsSvc.fetchRoster.mockResolvedValue([]); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 /** Open one of the open Bot's pages in the left list (work / report / settings). */
@@ -485,5 +491,26 @@ describe('BotsOverlay — what waits for the person', () => {
     await qc.invalidateQueries();
     await waitFor(() => expect(svc.detail.mock.calls.length).toBeGreaterThan(1));
     expect((screen.getByTestId('bot-goal-input') as HTMLTextAreaElement).value).toBe('Every reply goes out the same day.');
+  });
+
+  it('the scheduled jobs are under the Bots, by owner, with a mark while one fails; the jobs surface opens there', async () => {
+    const job = (id: string, source: string, lastStatus: string) => ({ id, name: id, source, lastStatus, enabled: true,
+      consecutiveFailures: 0, lastRun: null, lastError: null, schedule: '0 6 * * *', type: 'script', category: source, totalRuns: 1 });
+    svc.list.mockResolvedValue([card(PAGE)]);
+    svc.detail.mockResolvedValue(PAGE);
+    jobsSvc.fetchRoster.mockResolvedValue([job('mine', 'user', 'success'), job('own-1', 'system', 'success'), job('own-2', 'system', 'failed')]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><BotsContent startOn="jobs" close={() => {}} /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId('bots-jobs-user-count').textContent).toBe('1'));
+    expect(screen.getByTestId('jobs-pane').dataset.source).toBe('user');
+    expect(screen.getByTestId('bots-jobs-user').getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByTestId('bots-jobs-user-mark')).toBeNull();
+    expect(screen.getByTestId('bots-jobs-system-count').textContent).toBe('2');
+    expect(screen.getByTestId('bots-jobs-system-mark').getAttribute('aria-label')).toBe('1 failing');
+    fireEvent.click(screen.getByTestId('bots-jobs-system'));
+    expect(screen.getByTestId('jobs-pane').dataset.source).toBe('system');
+    fireEvent.click(screen.getByTestId('bots-item-inbox-bot'));
+    expect(await screen.findByTestId('bot-page-inbox-bot')).toBeTruthy();
+    expect(screen.queryByTestId('jobs-pane')).toBeNull();
   });
 });

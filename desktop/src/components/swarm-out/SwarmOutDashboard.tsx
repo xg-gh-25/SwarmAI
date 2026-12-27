@@ -4,17 +4,20 @@
  * The right side is the real chat column ChatPage renders for every tab; this panel
  * is the one place for where tasks run (it replaced the left-nav Hive page; design
  * docs/design/2026-11-20-swarm-out-multi-carrier.md §6.8; visual design mock
- * Knowledge/Mockups/2026-11-23-swarm-out-dashboard-redesign-v6.html). The header names
- * where tasks can run (FleetPills, one pill per place). Three views:
+ * Knowledge/Mockups/2026-11-23-swarm-out-dashboard-redesign-v6.html). Its views and where
+ * tasks can run (FleetPills, one pill per place) are drawn in the Swarm Out bar above
+ * (./barSlot), or on its own head where there is no bar. Four views:
  *  - Run (RunBoard): what is running, a run that needs the person marked on its own card,
  *    and what finished in the last 72 hours.
  *  - History (HistoryView): one time range for every number, on one screen: how much was
  *    accepted with no one stepping in, the cost, the runs by Brain, Project Agent or where
  *    they ran, the runs that need a look; the cost table and every run one click away.
+ *  - Pipelines (PipelineContent): every pipeline run, on this machine and on the Hives.
+ *    `openOverlay('pipeline')`, so every link to a run or to a Brain's runs, opens it.
  *  - Settings (SwarmOutSettings): everything about where tasks run, the AWS account
  *    included; nothing here sends the person to the App's Settings.
- * OPEN_SWARM_OUT_SETTINGS (any link to the Hives) opens the settings view; ChatPage
- * switches to this tab. An upgrading user who has a Hive sees one note, once, saying the
+ * OPEN_SWARM_OUT_SETTINGS (any link to the Hives) opens the settings view, and
+ * GO_SWARM_OUT_EVENT the view it names; ChatPage switches to this tab. An upgrading user who has a Hive sees one note, once, saying the
  * Hive page moved here and what Elastic Workers is.
  *
  * The fleet (/api/swarm-out/fleet) is polled here while the panel is shown: it gives the
@@ -23,7 +26,8 @@
  * row with the chat column and the Canvas); below COMPACT_BELOW px type steps down.
  * Labels come from the locale files (swarmOut.*); status colours from ./tone.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { HiveGuide } from './HiveGuide';
 import { HistoryView } from './HistoryView';
@@ -35,6 +39,15 @@ import { useFleet } from './live';
 import { FleetPills } from './FleetPills';
 import { RunBoard } from './RunBoard';
 import { SWARM_OUT_CHAT } from './SwarmOutChatResize';
+import { swarmOutBar } from './barSlot';
+import { GO_SWARM_OUT_EVENT, type SwarmOutView } from '../../stores/mainPlaceStore';
+import { getOverlayCtxBridge } from '../layout/overlayRegistry';
+import { continueInSession } from '../layout/continueInSession';
+import { OVERLAY_CHUNK } from '../layout/overlayChunks';
+
+const PipelineContent = lazy(() => OVERLAY_CHUNK.pipeline().then((m) => ({ default: m.PipelineContent })));
+const VIEWS: SwarmOutView[] = ['run', 'history', 'pipelines', 'settings'];
+const stay = () => { /* the view is not a page over the chat: nothing to close */ };
 
 /** Below this panel width (CSS px) the dashboard uses its compact layout. */
 export const COMPACT_BELOW = 820;
@@ -83,13 +96,27 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
   now?: number;
 }) {
   const { t } = useTranslation();
-  const [view, setView] = useState<'run' | 'history' | 'settings'>('run');
+  const [view, setView] = useState<SwarmOutView>('run');
+  // each time a link opens the Pipelines view it reads what the link points at (a run, a
+  // Brain) on mount, also when the view is already shown
+  const [opened, setOpened] = useState(0);
+  const bar = swarmOutBar.use();
   const [showNote, setShowNote] = useState(() => !noteSeen());
   const [connected, setConnected] = useAccountConnected(hidden);
   useEffect(() => {
-    const go = () => setView('settings');
-    window.addEventListener(OPEN_SWARM_OUT_SETTINGS, go);
-    return () => window.removeEventListener(OPEN_SWARM_OUT_SETTINGS, go);
+    const settings = () => setView('settings');
+    const go = (e: Event) => {
+      const to = (e as CustomEvent<{ view?: SwarmOutView } | null>).detail?.view;
+      if (!to || !VIEWS.includes(to)) return;
+      setView(to);
+      setOpened((n) => n + 1);
+    };
+    window.addEventListener(OPEN_SWARM_OUT_SETTINGS, settings);
+    window.addEventListener(GO_SWARM_OUT_EVENT, go);
+    return () => {
+      window.removeEventListener(OPEN_SWARM_OUT_SETTINGS, settings);
+      window.removeEventListener(GO_SWARM_OUT_EVENT, go);
+    };
   }, []);
   const dismissNote = () => {
     try { window.localStorage.setItem(NOTE_SEEN_KEY, '1'); } catch { /* shown again next time */ }
@@ -101,20 +128,24 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
   const padX = compact ? 'px-4' : 'px-6';
   const { data: fleet, failed: fleetFailed } = useFleet(hidden);
   const at = now ?? Date.now();
-  const seg = (v: 'run' | 'history' | 'settings', label: string) => (
-    <button
-      type="button"
-      onClick={() => setView(v)}
-      aria-pressed={view === v}
-      className={`px-3 py-[3px] rounded-md text-small transition-colors ${view === v ? 'bg-[var(--color-card)] text-[var(--color-text)] font-semibold shadow-sm' : `${muted} hover:text-[var(--color-text)]`}`}
-    >{label}</button>
+  const head = (
+    <>
+      <div className="view-switch" role="group" aria-label={t('ui.SwarmOutDashboard.views')} data-testid="swarm-out-views">
+        {VIEWS.map((v) => (
+          <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} data-testid={`swarm-out-view-${v}`}>
+            {t(`swarmOut.view.${v}`)}
+          </button>
+        ))}
+      </div>
+      <div className="ml-auto min-w-0"><FleetPills fleet={fleet} failed={fleetFailed} align="right" /></div>
+    </>
   );
   return (
     <OpenSessionContext.Provider value={onOpenSession ?? null}>
     <PanelHiddenContext.Provider value={hidden}>
     <div
       ref={rootRef}
-      className="min-w-0 flex flex-col min-h-0 bg-[var(--color-bg)] text-body"
+      className="app-raised min-w-0 flex flex-col min-h-0 text-[var(--color-text)] text-body"
       // the dashboard is what this tab is for: it keeps DASHBOARD_MIN (or half the row in
       // a small window) and the chat column beside it shrinks instead. The chat's own
       // max-width alone measured the row with the Canvas rail in it and left 370 px here.
@@ -122,13 +153,13 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
       data-testid="swarm-out-dashboard"
       data-compact={compact || undefined}
     >
-      <div className={`flex ${compact ? 'flex-wrap' : ''} items-center gap-x-3.5 gap-y-2 ${padX} ${compact ? 'py-3' : 'py-3.5'} flex-shrink-0 min-w-0 border-b border-[var(--color-border)]`}>
-        <h2 className="m-0 text-title font-semibold whitespace-nowrap">{t('ui.SwarmOutDashboard.title')}</h2>
-        <div className="inline-flex rounded-lg p-[2px] bg-[var(--color-bg-chrome)] flex-shrink-0">{seg('run', t('swarmOut.view.run'))}{seg('history', t('swarmOut.view.history'))}{seg('settings', t('swarmOut.view.settings'))}</div>
-        <div className={`${compact ? 'w-full' : 'ml-auto'} min-w-0 flex ${compact ? 'justify-start' : 'justify-end'}`}>
-          <FleetPills fleet={fleet} failed={fleetFailed} align={compact ? 'left' : 'right'} />
-        </div>
-      </div>
+      {bar ? !hidden && createPortal(head, bar) : <div className={`flex flex-none items-center gap-3 py-3 ${padX}`}>{head}</div>}
+      {view === 'pipelines' ? (
+        <Suspense fallback={<div className={`${padX} py-5 text-small ${muted}`}>{t('ui.OverlayHost.loading')}</div>}>
+          <PipelineContent key={opened} onDispatch={(p) => getOverlayCtxBridge().dispatchPrompt?.(p) ?? false} close={stay}
+            onContinue={(sessionId, prompt) => continueInSession(sessionId, prompt, getOverlayCtxBridge().resumeSession)} />
+        </Suspense>
+      ) : (
       <div key={view} className={`so-view-in flex-1 overflow-y-auto overflow-x-hidden ${padX} ${compact ? 'pt-4 pb-6' : 'pt-5 pb-8'}`}
         data-testid="swarm-out-view" data-view={view}>
         {view === 'settings' ? <SwarmOutSettings fleet={fleet} compact={compact} onConnected={(v) => setConnected(v.state !== 'unconnected')} />
@@ -151,6 +182,7 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
             </>)
           : <HistoryView hidden={hidden} now={at} compact={compact} fleet={fleet} />}
       </div>
+      )}
     </div>
     </PanelHiddenContext.Provider>
     </OpenSessionContext.Provider>

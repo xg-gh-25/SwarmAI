@@ -1,7 +1,8 @@
 /**
  * CMBrainOverlay — the Context & Memory overlay (design Knowledge/Mockups/
- * 2026-11-24-cm-library-redesign.html, the "Context & Memory" panel). Four tabs, each
- * answering one question:
+ * 2026-11-24-cm-library-redesign.html, the "Context & Memory" panel). The Brain place's
+ * Memory tab: what Swarm learned (memory) and what every turn carries (context); how one
+ * turn is put together is behind the header's "?". `KnowledgeTab` is shown by its Health tab.
  *
  * - 上下文 (context): what every turn carries and who takes the room. One number (the
  *   injected tokens) against the budget, a bar split by owner, the files grouped by owner
@@ -25,7 +26,7 @@
  * The frontend invents no numbers. While a tab's first load is pending it shows the
  * shared loading state (OverlayState), never an empty panel.
  *
- * @exports CMBrainContent
+ * @exports CMBrainContent, KnowledgeTab
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -34,7 +35,7 @@ import { overlayQuery } from './overlayQueries';
 import api, { classifyLoadError } from '../../services/api';
 import { ingestionService } from '../../services/ingestion';
 import { OverlayError, OverlayLoading } from './OverlayState';
-import { Tabs } from '../overlay';
+import { SurfaceTabs } from '../overlay';
 import { Big, CARD, Compare, DIM, MUTED, ZoneLabel, useGrown } from './needYouParts';
 import { placeTotals } from './cdfText';
 
@@ -88,7 +89,7 @@ interface RecallKnowledge {
   };
 }
 
-type TabKey = 'context' | 'memory' | 'knowledge' | 'how';
+type TabKey = 'memory' | 'context' | 'how';
 export type CMOverlayTarget = 'library' | 'brain-hub';
 
 const LITE_QUERY_KEY = overlayQuery.contextLite().queryKey;
@@ -160,29 +161,25 @@ function earlierOf(ns: NorthStar | null | undefined, file: string): { tokens: nu
 // ── Shell ─────────────────────────────────────────────────────────────────────────────
 /**
  * CMBrainContent — mounted by the OverlayHost only while the surface is open, so its
- * queries are always enabled. `onOpenOverlay` switches to Brain Hub or the Library (the
- * 知识 tab's links); without it those rows are not links.
+ * queries are always enabled.
  */
-export function CMBrainContent({ onOpenOverlay }: { onOpenOverlay?: (id: CMOverlayTarget) => void } = {}) {
+export function CMBrainContent() {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<TabKey>('context');
+  const [tab, setTab] = useState<TabKey>('memory');
   const lite = useQuery({ ...overlayQuery.contextLite<ContextHealthLite>() });
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="cm-brain-overlay">
-      <div className="border-b border-[var(--color-border)] px-6 py-3">
-        <Tabs label={t('ui.CMBrainOverlay.tabsLabel')} value={tab} onChange={setTab} items={[
+      <SurfaceTabs label={t('ui.CMBrainOverlay.tabsLabel')} value={tab} onChange={setTab} help="how"
+        inline={(row) => <div className="px-6 py-3">{row}</div>} items={[
+          { key: 'memory', label: t('ui.CMBrainOverlay.tabMemory'), testid: 'cm-tab-memory' },
           { key: 'context', label: t('ui.CMBrainOverlay.tabContext'), testid: 'cm-tab-context',
             count: (lite.data?.governance_pending_count ?? 0) > 0 ? lite.data?.governance_pending_count : undefined, tone: 'alert' },
-          { key: 'memory', label: t('ui.CMBrainOverlay.tabMemory'), testid: 'cm-tab-memory' },
-          { key: 'knowledge', label: t('ui.CMBrainOverlay.tabKnowledge'), testid: 'cm-tab-knowledge' },
           { key: 'how', label: t('ui.CMBrainOverlay.tabHow'), testid: 'cm-tab-how' },
         ]} />
-      </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-9 pt-6">
         <div key={tab} className="so-view-in mx-auto max-w-[880px]">
           {tab === 'context' && <ContextTab />}
           {tab === 'memory' && <MemoryTab />}
-          {tab === 'knowledge' && <KnowledgeTab onOpenOverlay={onOpenOverlay} onOpenMemory={() => setTab('memory')} />}
           {tab === 'how' && <HowTab />}
         </div>
       </div>
@@ -635,7 +632,7 @@ function SearchResults({ query, graphs }: { query: string; graphs: Record<Source
   );
 }
 
-// ── 知识 ──────────────────────────────────────────────────────────────────────────────
+// ── 知识 (shown by the Brain place's Health tab, BrainLearning) ──────────────────────────────────────────────────────────────────────────────
 function useRecallKnowledge() {
   return useQuery<RecallKnowledge>({
     queryKey: ['cm-recall-knowledge'],
@@ -644,7 +641,7 @@ function useRecallKnowledge() {
   });
 }
 
-function KnowledgeTab({ onOpenOverlay, onOpenMemory }: { onOpenOverlay?: (id: CMOverlayTarget) => void; onOpenMemory: () => void }) {
+export function KnowledgeTab({ onOpenOverlay, onOpenMemory }: { onOpenOverlay?: (id: CMOverlayTarget) => void; onOpenMemory: () => void }) {
   const { t } = useTranslation();
   const q = useRecallKnowledge();
   const data = q.data;

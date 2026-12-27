@@ -24,7 +24,8 @@
  *
  * @exports PipelineContent, PipelineContentProps
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { PanelHiddenContext } from '../swarm-out/openSession';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery } from './overlayQueries';
@@ -62,7 +63,7 @@ export function PipelineContent({ close, onContinue }: PipelineContentProps) {
   const aQuery = useQuery(analyticsQ);
   const analytics: PipelineAnalytics | null = aQuery.data ?? null;
   const loadErr: unknown = aQuery.isError && !aQuery.data ? aQuery.error : null;
-  const hive = useRuns(false);
+  const hive = useRuns(useContext(PanelHiddenContext));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(id); }, []);
 

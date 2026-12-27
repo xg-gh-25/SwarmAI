@@ -1,24 +1,15 @@
 /**
  * ToDoOverlay — the left-nav "ToDo" surface: a single sortable flat table.
  *
- * Redesigned run_7ccfe39f (was a 4-zone kanban + Flow/History toggle + 5 charts
- * + confirm/reject review closure — judged over-engineered). Now ONE table the
- * user reads at a glance:
+ * Two views, on the header's switch: **Open** (every ToDo still to do: pending, in progress,
+ * waiting for a confirmation; however old) and **Done** (completed and cancelled ones, the
+ * last 30 days, or all of them on request). One table: priority, title, source, status,
+ * dates; a click on a header sorts by it, on a row opens its drawer.
  *
- *   ┌ FilterBar: Time range [7d|30d|90d|All] · Status chips ······· + New ToDo ┐
- *   ├ KPI row: Open · In Progress · Completed(range) · completion rate          ┤
- *   ├ Analytics strip (always visible): Weekly created-vs-completed bars +      ┤
- *   │                                   Source distribution horizontal bars     ┤
- *   ├ Table: Priority │ Title │ Source │ Status │ Created │ Updated │ Completed ┤
- *   │   click any header → toggle asc/desc; per-row Dispatch + Withdraw;        │
- *   │   click row → detail drawer                                               │
- *   └──────────────────────────────────────────────────────────────────────────┘
- *
- * DATA: fetch list(1000) + history(1000, windowDays) ONCE, merge+dedup by id
- * (prefer the newer updatedAt on collision), exclude status='deleted' entirely
- * (withdrawn = gone; the backend soft-delete does NOT filter deleted from list —
- * sqlite.py list_by_workspace — so we exclude client-side). One range-filtered
- * array feeds table + KPI + BOTH charts, so their口径 is always identical.
+ * DATA: fetch list(1000) + history(1000, windowDays) once, merge+dedup by id (prefer the
+ * newer updatedAt on collision), exclude status='deleted' entirely (withdrawn = gone; the
+ * backend soft-delete does NOT filter deleted from list — sqlite.py list_by_workspace — so
+ * we exclude client-side).
  *
  * ACTIONS: + New ToDo (inline form → create) · Dispatch (onDispatch: hand the work
  * packet to Swarm Out, which decides where it runs) · Do in a chat tab (onDispatchToTab:
@@ -39,19 +30,19 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useTranslation, Trans } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 import { overlayQuery, invalidateOverlay, TODO_DEFAULT_DAYS, TODO_FETCH_CAP } from './overlayQueries';
 import { todosService } from '../../services/todos';
 import { classifyLoadError } from '../../services/api';
 import type { ToDo, Priority, ToDoAttachment, ToDoCondition } from '../../types/todo';
 import {
-  deriveStatus, canDoInTab, isSettled, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist, sourceLabel,
+  deriveStatus, canDoInTab, isSettled, sortTodos, settledWithin, sourceLabel,
   type SortKey, type SortDir, type TodoStatusLabel,
 } from './todoTable';
 import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
 import { parseWorkPacket, type WorkPacket } from './todoWorkPacket';
 import { OverlayError } from './OverlayState';
-import { Stat, SectionLabel, StatusBadge as Badge, Hint, tableHeadClass, type Tone } from '../overlay';
+import { StatusBadge as Badge, SurfaceTabs, tableHeadClass, type Tone } from '../overlay';
 
 export interface ToDoContentProps {
   /** Hand a todo to Swarm Out, which decides where it runs (ChatPage handleDispatchTodo).
@@ -106,25 +97,14 @@ function mergeWorkPacket(
   if (keys.length === 0) return '';
   return JSON.stringify(merged);
 }
-// ── Range + status filter options ───────────────────────────────────
-// id: the option's value / test id (never shown); labelKey: the i18n key shown.
-type RangeOpt = { id: string; labelKey: string; days: number | null };
-const RANGES: RangeOpt[] = [
-  { id: '7d', labelKey: 'ui.ToDoOverlay.range7d', days: 7 },
-  { id: '30d', labelKey: 'ui.ToDoOverlay.range30d', days: TODO_DEFAULT_DAYS },
-  { id: '90d', labelKey: 'ui.ToDoOverlay.range90d', days: 90 },
-  { id: 'All', labelKey: 'common.label.all', days: null },
-];
-const DEFAULT_RANGE_IDX = 1; // 30d
+/** How far back a finished ToDo is read; "Show older" reads all of them. */
+const DONE_DAYS = TODO_DEFAULT_DAYS;
 
-// Status chips filter the TABLE only (not the charts/KPI, which follow the range).
-type StatusFilter = 'All' | 'Open' | TodoStatusLabel;
-const STATUS_FILTERS: StatusFilter[] = ['All', 'Open', 'To Confirm', 'In Progress', 'Completed', 'Cancelled'];
-// 'Open' = what waits for the person (Pending + To Confirm). 'All' = everything.
-// Display text for each filter / status value (the values themselves stay English ids).
-const STATUS_LABEL_KEY: Record<StatusFilter, string> = {
-  All: 'common.label.all',
-  Open: 'ui.ToDoOverlay.statusOpen',
+/** The two views: what is still to do (whatever its state), and what is settled. */
+type View = 'open' | 'done';
+const VIEW_LABEL_KEY: Record<View, string> = { open: 'ui.ToDoOverlay.viewOpen', done: 'ui.ToDoOverlay.viewDone' };
+
+const STATUS_LABEL_KEY: Record<TodoStatusLabel, string> = {
   Pending: 'ui.ToDoOverlay.statusPending',
   'In Progress': 'ui.ToDoOverlay.statusInProgress',
   'To Confirm': 'ui.ToDoOverlay.statusToConfirm',
@@ -137,62 +117,7 @@ const PRIORITY_LABEL_KEY: Record<Priority, string> = {
   low: 'ui.ToDoOverlay.priorityLow',
   none: 'ui.ToDoOverlay.priorityNone',
 };
-function matchesStatusFilter(t: ToDo, f: StatusFilter): boolean {
-  if (f === 'All') return true;
-  const s = deriveStatus(t);
-  if (f === 'Open') return s === 'Pending' || s === 'To Confirm';
-  return s === f;
-}
-
-/**
- * Segmented control — the ONE filter primitive shared by BOTH the Range and Status
- * groups (Method B). A single filled slider is the selected state (bg-primary +
- * white); everything else is a transparent tab. Because both groups render through
- * this one component they can never drift into inconsistent selected styles. The
- * bordered container is the visible group boundary (Gestalt common-region), so the
- * label no longer has to carry the grouping.
- */
-function Segmented<T extends string>({
-  label, options, value, onChange, testid, optionTestid,
-}: {
-  label: string;
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-  testid?: string;
-  optionTestid?: (v: T) => string;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className="text-meta uppercase tracking-wider text-[var(--color-text-muted)] shrink-0">{label}</span>
-      <div
-        role="tablist"
-        aria-label={label}
-        data-testid={testid}
-        className="flex items-center gap-0.5 rounded-md border border-[var(--color-border)] p-0.5"
-      >
-        {options.map((o) => {
-          const active = o.value === value;
-          return (
-            <button
-              key={o.value}
-              role="tab"
-              aria-selected={active}
-              onClick={() => onChange(o.value)}
-              data-testid={optionTestid?.(o.value)}
-              style={active ? { background: 'color-mix(in srgb, var(--color-primary) 15%, transparent)' } : undefined}
-              className={`h-6 px-2.5 rounded text-small transition-colors whitespace-nowrap ${
-                active
-                  ? 'text-[var(--color-primary)] font-semibold'
-                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]'
-              }`}
-            >{o.label}</button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+const isDone = (t: ToDo): boolean => { const s = deriveStatus(t); return s === 'Completed' || s === 'Cancelled'; };
 
 /** Merge active-list + history rows: dedup by id, prefer the newer updatedAt on
  *  collision, drop soft-deleted rows (withdrawn = gone). */
@@ -208,20 +133,19 @@ function mergeRows(list: ToDo[], history: ToDo[]): ToDo[] {
 
 export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentProps) {
   const { t } = useTranslation();
-  const [rangeIdx, setRangeIdx] = useState(DEFAULT_RANGE_IDX);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('Open');
+  const [view, setView] = useState<View>('open');
+  // the finished ones: the last 30 days, or all of them once asked for
+  const [windowDays, setWindowDays] = useState<number | null>(DONE_DAYS);
   const [sortKey, setSortKey] = useState<SortKey>('created');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [selected, setSelected] = useState<ToDo | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ToDo | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
-  const windowDays = RANGES[rangeIdx].days;
   const qc = useQueryClient();
   // Active + windowed terminal, through the shared overlay query (overlayQueries):
   // a reopen inside the freshness window, or after a nav hover prefetch, shows the
-  // cached rows at once. history windowDays is a fetch-breadth hint; the authoritative
-  // range filter is client-side on createdAt (below), so table/KPI/charts share one口径.
+  // cached rows at once.
   const todoQ = overlayQuery.todo(windowDays);
   type TodoQueryData = Awaited<ReturnType<typeof todoQ.queryFn>>;
   const query = useQuery(todoQ);
@@ -234,15 +158,11 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
   const loadErr = query.isError && !query.data ? classifyLoadError(query.error, 'ToDos') : null;
   const refresh = useCallback(() => invalidateOverlay(qc, 'todo'), [qc]);
 
-  // One range-filtered set feeds charts + KPI (口径统一). The table additionally
-  // applies the status chip + sort.
-  const rangeRows = useMemo(() => filterByRange(rows, windowDays), [rows, windowDays]);
-  const kpis = useMemo(() => computeKpis(rangeRows), [rangeRows]);
-  const weekly = useMemo(() => weeklyBuckets(rangeRows), [rangeRows]);
-  const sources = useMemo(() => sourceDist(rangeRows), [rangeRows]);
+  // Open: every ToDo still to do, however old. Done: the settled ones in the window.
+  const openRows = useMemo(() => rows.filter((r) => !isDone(r)), [rows]);
   const tableRows = useMemo(
-    () => sortTodos(rangeRows.filter((t) => matchesStatusFilter(t, statusFilter)), sortKey, sortDir),
-    [rangeRows, statusFilter, sortKey, sortDir],
+    () => sortTodos(view === 'open' ? openRows : settledWithin(rows.filter(isDone), windowDays), sortKey, sortDir),
+    [rows, openRows, view, windowDays, sortKey, sortDir],
   );
 
   const onSort = useCallback((key: SortKey) => {
@@ -343,62 +263,30 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
   }, [refresh, t]);
 
   return (
-    // @container: the KPI row, the charts and the table's columns follow the overlay's
-    // own width (it sits beside the nav and an open Canvas), not the window's
+    // @container: the table's columns follow the overlay's own width (it sits beside the nav and an open Canvas), not the window's
     <div className="@container flex-1 min-h-0 flex flex-col relative" data-testid="todo-overlay">
-      {/* FilterBar: range + status chips (left) · New ToDo (right) */}
+      <SurfaceTabs label={t('ui.navTable.todo')} testid="todo-views" value={view} onChange={setView}
+        inline={(row) => <div className="px-4 pt-3">{row}</div>} items={[
+          { key: 'open', label: t(VIEW_LABEL_KEY.open), count: openRows.length || undefined, testid: 'todo-view-open' },
+          { key: 'done', label: t(VIEW_LABEL_KEY.done), testid: 'todo-view-done' },
+        ]} />
       <WorkbenchToolbar
         gap={2}
         loading={loading}
-        left={(
-          // Method B: two matching segmented controls through the SAME <Segmented>
-          // primitive (one selected-state rule → no style drift). A 1px vertical rule
-          // + wide gap BETWEEN groups, tight gap WITHIN each — spacing hierarchy makes
-          // "which group / which All" self-evident (Refactoring UI #9). Distinct
-          // bordered containers + kept-visible labels → the two 'All's can't confuse.
-          <div className="flex items-center gap-3 flex-wrap">
-            <Segmented
-              label={t('ui.ToDoOverlay.range')}
-              testid="todo-range"
-              options={RANGES.map((r) => ({ value: r.id, label: t(r.labelKey) }))}
-              value={RANGES[rangeIdx].id}
-              onChange={(v) => setRangeIdx(RANGES.findIndex((r) => r.id === v))}
-              optionTestid={(v) => `todo-range-${v}`}
-            />
-            <span aria-hidden className="h-5 w-px bg-[var(--color-border)] shrink-0" />
-            <Segmented
-              label={t('common.label.status')}
-              testid="todo-status-chips"
-              options={STATUS_FILTERS.map((f) => ({ value: f, label: t(STATUS_LABEL_KEY[f]) }))}
-              value={statusFilter}
-              onChange={setStatusFilter}
-              optionTestid={(v) => `todo-chip-${v.replace(/\s+/g, '-')}`}
-            />
-          </div>
-        )}
         right={(
           <button
+            type="button"
             onClick={() => { setSelected(null); setCreating(true); }}
             data-testid="todo-new-btn"
-            className="btn-md btn-primary hover:opacity-90 transition-opacity shrink-0 shadow-sm"
+            className="btn-md btn-primary shrink-0"
           >
-            <span className="material-symbols-outlined icon-sm">add</span>{t('ui.ToDoOverlay.newTodo')}
+            <span className="material-symbols-outlined icon-sm" aria-hidden>add</span>{t('ui.ToDoOverlay.newTodo')}
           </button>
         )}
       />
 
-      {/* One scroll area from the guide to the last row (the table's header stays at its
-          top): in a short window the KPIs and charts scroll away, where fixed above a
-          scrolling table they left it room for a handful of rows. */}
+      {/* One scroll area; the table's header stays at its top. */}
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col" data-testid="todo-scroll">
-      <GuideBanner />
-
-      {/* KPI row */}
-      <KpiRow kpis={kpis} rangeLabel={t(RANGES[rangeIdx].labelKey)} />
-
-      {/* Analytics strip — always visible */}
-      <AnalyticsStrip weekly={weekly} sources={sources} />
-
       {/* Truncation hint — never silently drop rows (meta-review scaling finding) */}
       {truncated && (
         <div
@@ -442,7 +330,14 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
         onDispatchToTab={handleDispatchToTab}
         onWithdraw={handleWithdraw}
         onSelect={setSelected}
+        empty={t(view === 'open' ? 'ui.ToDoOverlay.emptyOpen' : 'ui.ToDoOverlay.emptyDone')}
       />
+      {view === 'done' && windowDays != null && (
+        <button type="button" data-testid="todo-older" onClick={() => setWindowDays(null)}
+          className="mx-4 my-3 self-start text-small text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:underline">
+          {t('ui.ToDoOverlay.showOlder', { days: windowDays })}
+        </button>
+      )}
       </div>
 
       {selected && (
@@ -459,106 +354,6 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
       )}
       {creating && <TodoForm mode="create" onSaved={handleSaved} onCancel={() => setCreating(false)} />}
       {editing && <TodoForm mode="edit" initial={editing} onSaved={handleSaved} onCancel={() => setEditing(null)} />}
-    </div>
-  );
-}
-
-// ── KPI row ──────────────────────────────────────────────────────────
-
-function KpiRow({ kpis, rangeLabel }: { kpis: ReturnType<typeof computeKpis>; rangeLabel: string }) {
-  const { t } = useTranslation();
-  const pct = Math.round(kpis.completionRate * 100);
-  // The KPI row is the PRIMARY scannable layer — big numbers, the one thing that
-  // stands out (Von Restorff). 'Open' is the actionable headline, emphasized; the
-  // rest are context. Grid (not flex-gap) so it shares the analytics strip's
-  // column rhythm below → no more misalignment (Gate-1 F4).
-  return (
-    <div className="shrink-0 grid grid-cols-2 @3xl:grid-cols-4 gap-3 px-4 py-3 border-b border-[var(--color-border)]" data-testid="todo-kpis">
-      <Kpi label={t('ui.ToDoOverlay.statusOpen')} value={kpis.open} testid="kpi-open" icon="pending_actions" primary />
-      <Kpi label={t('ui.ToDoOverlay.statusInProgress')} value={kpis.inProgress} testid="kpi-inprogress" icon="autorenew" />
-      <Kpi label={t('ui.ToDoOverlay.kpiCompletedRange', { range: rangeLabel })} value={kpis.completed} testid="kpi-completed" icon="task_alt" />
-      <Kpi label={t('ui.ToDoOverlay.kpiCompletion')} value={`${pct}%`} testid="kpi-rate" icon="donut_large" />
-    </div>
-  );
-}
-
-function Kpi({ label, value, testid, primary }: { label: string; value: number | string; testid: string; icon?: string; primary?: boolean }) {
-  // One stat look across the nav overlays (components/overlay Stat); the actionable
-  // headline (Open) is the one value in the primary colour.
-  return <Stat label={label} value={value} testid={testid} tone={primary ? 'primary' : undefined} />;
-}
-
-// ── Analytics strip (always visible) ─────────────────────────────────
-
-function AnalyticsStrip({ weekly, sources }: {
-  weekly: ReturnType<typeof weeklyBuckets>;
-  sources: ReturnType<typeof sourceDist>;
-}) {
-  const { t } = useTranslation();
-  // Secondary layer: same px-4 + 2-col grid as KpiRow (shared rhythm → aligned,
-  // not offset). Headers are deliberately muted/smaller than the KPI numbers so
-  // this reads as supporting context, not a competing headline (Von Restorff:
-  // only ONE thing dominant — the KPIs above).
-  return (
-    <div className="shrink-0 grid grid-cols-1 @3xl:grid-cols-2 gap-3 px-4 py-3 border-b border-[var(--color-border)]" data-testid="todo-analytics">
-      {/* Each chart lives in a matching card (same border/radius/bg as the KPI cards
-          above) so the whole surface reads as one system, not stacked ad-hoc rows. */}
-      <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2.5" data-testid="todo-weekly">
-        <div className="flex items-center justify-between">
-          <SectionLabel>{t('ui.ToDoOverlay.weeklyActivity')}</SectionLabel>
-          {/* Legend — was missing entirely; gray vs accent bars were unlabeled. */}
-          <div className="flex items-center gap-2.5 text-meta text-[var(--color-text-muted)]">
-            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-[var(--color-text-faint)]/40" />{t('ui.ToDoOverlay.created')}</span>
-            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-primary" />{t('ui.ToDoOverlay.completed')}</span>
-          </div>
-        </div>
-        <WeeklyBars data={weekly} />
-      </div>
-      <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2.5" data-testid="todo-sources">
-        <SectionLabel>{t('ui.ToDoOverlay.sourceDistribution')}</SectionLabel>
-        <SourceBars data={sources} />
-      </div>
-    </div>
-  );
-}
-
-function WeeklyBars({ data }: { data: ReturnType<typeof weeklyBuckets> }) {
-  const { t } = useTranslation();
-  if (data.length === 0) return <div className="text-meta text-[var(--color-text-faint)] py-4 text-center">{t('ui.ToDoOverlay.noActivity')}</div>;
-  const max = Math.max(1, ...data.map((d) => Math.max(d.created, d.completed)));
-  return (
-    // the columns stretch to the row's 64 px (no items-end here): the bars' percentage
-    // heights resolve against that, where an end-aligned column had no height to give
-    <div className="flex gap-1.5 h-16" data-testid="todo-weekly-bars">
-      {data.slice(-10).map((d) => (
-        <div key={d.week} className="flex-1 flex flex-col justify-end group" title={t('ui.ToDoOverlay.weekTooltip', { week: d.week, created: d.created, completed: d.completed })}>
-          <div className="flex items-end gap-0.5 h-full">
-            <div className="flex-1 bg-[var(--color-text-faint)]/40 rounded-sm self-end transition-opacity group-hover:opacity-80" style={{ height: `${(d.created / max) * 100}%` }} />
-            <div className="flex-1 bg-primary rounded-sm self-end transition-opacity group-hover:opacity-80" style={{ height: `${(d.completed / max) * 100}%` }} />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function SourceBars({ data }: { data: ReturnType<typeof sourceDist> }) {
-  const { t } = useTranslation();
-  if (data.length === 0) return <div className="text-meta text-[var(--color-text-faint)] py-2">{t('ui.ToDoOverlay.noData')}</div>;
-  const total = Math.max(1, data.reduce((s, d) => s + d.count, 0));
-  return (
-    // one grid: the label column is as wide as the longest source name, so names are read
-    // whole and every bar starts on the same line
-    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-meta">
-      {data.map((d) => (
-        <div key={d.source} className="contents" title={`${sourceLabel(t, d.source)}: ${d.count}`}>
-          <span className="max-w-[10rem] text-[var(--color-text-muted)] truncate">{sourceLabel(t, d.source)}</span>
-          <div className="h-2.5 rounded-sm bg-[var(--color-bg)] overflow-hidden">
-            <div className="h-full bg-primary/70 rounded-sm" style={{ width: `${(d.count / total) * 100}%` }} />
-          </div>
-          <span className="text-right text-[var(--color-text-faint)] tabular-nums">{d.count}</span>
-        </div>
-      ))}
     </div>
   );
 }
@@ -588,8 +383,10 @@ const PRIORITY_COLOR: Record<Priority, string> = {
   high: 'var(--color-status-error)', medium: 'var(--color-status-warning)', low: 'var(--color-primary)', none: 'transparent',
 };
 
-function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab, onWithdraw, onSelect }: {
+function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab, onWithdraw, onSelect, empty }: {
   rows: ToDo[];
+  /** what an empty list says */
+  empty: string;
   sortKey: SortKey;
   sortDir: SortDir;
   onSort: (k: SortKey) => void;
@@ -604,7 +401,7 @@ function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab
   return (
     <div className="flex-1" data-testid="todo-table">
       {rows.length === 0 ? (
-        <EmptyTodoHint />
+        <p className="py-10 text-center text-body text-[var(--color-text-muted)]" data-testid="todo-empty-hint">{empty}</p>
       ) : (
         <table className="w-full text-small">
           <thead className="sticky top-0 bg-[var(--color-card)] z-[1]">
@@ -767,32 +564,6 @@ function RowBtn({ onClick, icon, label, primary, quiet, labelFit, testid }: { on
     >
       <span className="material-symbols-outlined icon-xs" aria-hidden>{icon}</span><span className={labelFit}>{label}</span>
     </button>
-  );
-}
-
-/** Empty-table hint — the full how-to lives in the persistent GuideBanner. */
-function EmptyTodoHint() {
-  return (
-    <div className="text-small text-[var(--color-text-faint)] leading-relaxed px-4 py-10 text-center" data-testid="todo-empty-hint">
-      <Trans i18nKey="ui.ToDoOverlay.emptyHint" components={{ act: <span className="text-primary " /> }} />
-    </div>
-  );
-}
-
-/**
- * Persistent user-guide banner — leads with the AI-native path: chat handles
- * add / bulk-import / update / report; manual "+ New ToDo" is the fallback.
- */
-function GuideBanner() {
-  return (
-    <div className="shrink-0 mx-4 mt-3" data-testid="todo-guide-banner">
-      <Hint>
-        <Trans
-          i18nKey="ui.ToDoOverlay.guide"
-          components={{ em: <span className="text-[var(--color-text)]" />, act: <span className="text-[var(--color-primary)]" /> }}
-        />
-      </Hint>
-    </div>
   );
 }
 

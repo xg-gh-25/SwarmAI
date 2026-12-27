@@ -1,19 +1,13 @@
 /**
- * todoTable — pure-helper unit tests (BUILD RED-first, run_7ccfe39f).
- *
- * The single sortable-table refactor replaces todoZones' 4-zone derivation with
- * a flat table whose sort/filter/status/KPI/chart logic lives in pure functions.
- * These lock the 6 helpers independent of React so a mutation to any is RED.
+ * todoTable — the pure helpers of the ToDo table: status label, sort, what was settled
+ * lately, which ToDo may go to a chat tab, the source's name.
  */
 import { describe, it, expect } from 'vitest';
 import {
   deriveStatus,
   canDoInTab,
   sortTodos,
-  filterByRange,
-  computeKpis,
-  weeklyBuckets,
-  sourceDist,
+  settledWithin,
   sourceLabel,
   PRIORITY_RANK,
   type SortKey,
@@ -107,20 +101,23 @@ describe('sortTodos', () => {
   });
 });
 
-describe('filterByRange', () => {
-  it('null days = All (keeps everything)', () => {
-    const rows = [mk({ createdAt: '2020-01-01T00:00:00+00:00' }), mk({ createdAt: '2026-08-07T00:00:00+00:00' })];
-    expect(filterByRange(rows, null, NOW)).toHaveLength(2);
+describe('settledWithin', () => {
+  const day = (iso: string) => ({ completedAt: iso, updatedAt: '2026-08-07T00:00:00+00:00', status: 'handled' as const });
+  it('null days = all of them', () => {
+    expect(settledWithin([mk(day('2020-01-01T00:00:00+00:00')), mk(day('2026-08-07T00:00:00+00:00'))], null, NOW)).toHaveLength(2);
   });
-  it('30d keeps only createdAt within window', () => {
-    const inWin = mk({ id: 'in', createdAt: '2026-07-20T00:00:00+00:00' }); // 18d ago
-    const outWin = mk({ id: 'out', createdAt: '2026-06-01T00:00:00+00:00' }); // 67d ago
-    const out = filterByRange([inWin, outWin], 30, NOW);
-    expect(out.map((t) => t.id)).toEqual(['in']);
+  it('goes by when it was completed, not when it was made or last touched; exactly N days ago is kept', () => {
+    const rows = [
+      mk({ id: 'in', ...day('2026-07-20T00:00:00+00:00'), createdAt: '2025-01-01T00:00:00+00:00' }),
+      mk({ id: 'edge', ...day('2026-07-08T12:00:00+00:00') }),   // exactly 30 days before NOW
+      mk({ id: 'out', ...day('2026-07-08T11:59:00+00:00') }),
+    ];
+    expect(settledWithin(rows, 30, NOW).map((t) => t.id)).toEqual(['in', 'edge']);
   });
-  it('boundary: exactly N days ago is kept (inclusive)', () => {
-    const edge = mk({ id: 'edge', createdAt: '2026-07-08T12:00:00+00:00' }); // exactly 30d before NOW
-    expect(filterByRange([edge], 30, NOW).map((t) => t.id)).toEqual(['edge']);
+  it('one with no completion time (a cancelled ToDo) goes by its last change', () => {
+    const rows = [mk({ id: 'in', status: 'cancelled', updatedAt: '2026-08-01T00:00:00+00:00' }),
+      mk({ id: 'out', status: 'cancelled', updatedAt: '2026-05-01T00:00:00+00:00' })];
+    expect(settledWithin(rows, 30, NOW).map((t) => t.id)).toEqual(['in']);
   });
 });
 
@@ -135,66 +132,8 @@ describe('To Confirm', () => {
     // a rejected or cancelled one stays Cancelled
     expect(deriveStatus(mk({ status: 'cancelled', reviewState: 'completed' }))).toBe('Cancelled');
   });
-  it('counts as open work for the person and offers no tab dispatch', () => {
-    const k = computeKpis([mk({ reviewState: 'completed' }), mk({}), mk({ status: 'handled' })]);
-    expect(k.open).toBe(2);
-    expect(k.toConfirm).toBe(1);
-    expect(k.completed).toBe(1);
+  it('offers no tab dispatch', () => {
     expect(canDoInTab(mk({ reviewState: 'completed' }))).toBe(false);
-  });
-});
-
-describe('computeKpis', () => {
-  it('counts open / in-progress / completed and completion rate', () => {
-    const rows = [
-      mk({ status: 'pending' }),                                   // Pending → open
-      mk({ status: 'overdue' }),                                   // Pending → open
-      mk({ dispatchedAt: '2026-08-02T00:00:00+00:00' }),           // In Progress
-      mk({ reviewState: 'confirmed' }),                            // Completed
-      mk({ status: 'handled' }),                                   // Completed
-    ];
-    const k = computeKpis(rows);
-    expect(k.open).toBe(2);
-    expect(k.inProgress).toBe(1);
-    expect(k.completed).toBe(2);
-    // completion rate = completed / (all non-cancelled) = 2/5
-    expect(k.completionRate).toBeCloseTo(2 / 5, 5);
-  });
-  it('completionRate is 0 (not NaN) on empty input', () => {
-    expect(computeKpis([]).completionRate).toBe(0);
-  });
-  it('cancelled excluded from completion-rate denominator', () => {
-    const rows = [mk({ status: 'handled' }), mk({ status: 'cancelled' })];
-    // 1 completed / 1 non-cancelled = 1.0
-    expect(computeKpis(rows).completionRate).toBeCloseTo(1, 5);
-  });
-});
-
-describe('weeklyBuckets', () => {
-  it('buckets created vs completed by ISO week, chronological', () => {
-    const rows = [
-      mk({ createdAt: '2026-08-03T00:00:00+00:00' }),                                     // wk A created
-      mk({ createdAt: '2026-08-04T00:00:00+00:00', status: 'handled', completedAt: '2026-08-05T00:00:00+00:00' }), // wk A created + completed
-    ];
-    const buckets = weeklyBuckets(rows);
-    const total = buckets.reduce((s, b) => s + b.created, 0);
-    expect(total).toBe(2);
-    expect(buckets.reduce((s, b) => s + b.completed, 0)).toBe(1);
-  });
-  it('empty input → empty array (no crash)', () => {
-    expect(weeklyBuckets([])).toEqual([]);
-  });
-});
-
-describe('sourceDist', () => {
-  it('counts by sourceType sorted desc', () => {
-    const rows = [mk({ sourceType: 'chat' }), mk({ sourceType: 'chat' }), mk({ sourceType: 'manual' })];
-    const d = sourceDist(rows);
-    expect(d[0]).toEqual({ source: 'chat', count: 2 });
-    expect(d[1]).toEqual({ source: 'manual', count: 1 });
-  });
-  it('empty → empty array', () => {
-    expect(sourceDist([])).toEqual([]);
   });
 });
 

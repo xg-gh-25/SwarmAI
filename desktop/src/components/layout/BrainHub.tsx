@@ -30,6 +30,7 @@
  * package or an external GitHub repo). `defaultView` picks the first
  * detail view (default 'overview').
  */
+import { PAGE_HOME_EVENT } from './pageBar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
@@ -159,7 +160,11 @@ export function BrainHub(
       else backToGallery();
     };
     window.addEventListener('swarm:show-brain-hub', onShow);
-    return () => window.removeEventListener('swarm:show-brain-hub', onShow);
+    window.addEventListener(PAGE_HOME_EVENT, backToGallery);
+    return () => {
+      window.removeEventListener('swarm:show-brain-hub', onShow);
+      window.removeEventListener(PAGE_HOME_EVENT, backToGallery);
+    };
   }, [openBrain, openGeneral, backToGallery]);
 
   if (error) {

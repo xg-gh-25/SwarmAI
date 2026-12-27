@@ -162,7 +162,7 @@ export function CognitionLevel() {
           { key: 'week', label: t('cogLevel.kpi.week'),
             value: thisWeek?.notCorrectedRate != null
               ? <>{pct(thisWeek.notCorrectedRate)}%<small className={`ml-1 text-small font-medium ${MUTED}`}>{t('cogLevel.kpi.conversations', { count: thisWeek.judged })}</small></>
-              : <span className={`text-body ${MUTED}`}>{t('cogLevel.thisWeekNone')}</span> },
+              : <span className={`block whitespace-normal text-body ${MUTED}`}>{t('cogLevel.thisWeekNone')}</span> },
           { key: 'repeats', label: t('cogLevel.kpi.repeats'), warn: !!thisWeek?.repeats,
             value: thisWeek?.corrections ? `${thisWeek.repeats} / ${thisWeek.corrections}` : '—' },
           { key: 'used', label: t('cogLevel.kpi.used', { days: data.used.windowDays }),

@@ -26,8 +26,9 @@
  * Exports: PipelineRunCard, FeatureChecks (one repo's Feature Map checks, from ./FeatureChecks,
  * which the Canvas Changes tab renders too)
  */
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { PanelHiddenContext } from '../swarm-out/openSession';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../common/MarkdownRenderer';
 import { pipelinesService, type PipelineCommand, type PipelineRunView } from '../../services/pipelines';
@@ -112,6 +113,10 @@ export function PipelineRunCard({ id, order, onSelect, onClose, onContinue, onRe
     const next = order[(pos + d + order.length) % order.length];
     if (next) onSelect(next);
   }, [onSelect, order, pos]);
+
+  // the person left Swarm Out: the card is on <body>, so it would stay over the chat
+  const left = useContext(PanelHiddenContext);
+  useEffect(() => { if (left) onClose(); }, [left, onClose]);
 
   useDialogLayer(true, dialogRef, () => { if (mode !== 'list') setMode('list'); else onClose(); });
   useEffect(() => {

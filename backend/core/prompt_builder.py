@@ -291,16 +291,17 @@ def _compute_autocompact_window_setting(trigger_tokens: int, context_window: int
 # ALL_SHOW_EVENTS) can surface here, so the map may carry labels beyond that list.
 # Falls back to the raw event id for anything unlabeled.
 _OVERLAY_LABELS = {
-    "swarm:show-swarmws": "Workspace explorer",
-    "swarm:show-brain-hub": "Brain Hub",
-    "swarm:show-context": "Context / Memory (C&M)",
-    "swarm:show-pipeline": "Pipeline",
-    "swarm:show-pollinate": "Pollinate",
-    "swarm:show-history": "History",
-    "swarm:show-todo": "ToDo",
-    "swarm:show-jobs": "Jobs & Runs",
-    "swarm:show-library": "Library",
-    "swarm:show-new-brain": "New Brain",
+    "swarm:show-swarmws": "Outputs → Workspace",
+    "swarm:show-brain-hub": "Brain → All Brains",
+    "swarm:show-context": "Brain → Memory",
+    "swarm:show-pipeline": "Swarm Out → Pipelines",
+    "swarm:show-artifacts": "Outputs → Artifacts",
+    "swarm:show-pollinate": "Outputs → Pollinate",
+    "swarm:show-history": "All Chats",
+    "swarm:show-todo": "Needs You → ToDo",
+    "swarm:show-jobs": "Bots → On a schedule (scheduled jobs)",
+    "swarm:show-library": "Brain → Library",
+    "swarm:show-new-brain": "Brain → New Brain",
 }
 
 

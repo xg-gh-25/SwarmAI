@@ -9,7 +9,7 @@
  * "Let Swarm look" and "open the session" go through the overlay host's bridges
  * (OverlayRenderCtx.dispatchPrompt / resumeSession) and close the overlay.
  */
-import { Tabs } from '../../components/overlay';
+import { SurfaceTabs } from '../../components/overlay';
 import { useCallback, useMemo, useState } from 'react';
 import { chatService } from '../../services/chat';
 import { useGoldenSet, useSessionQuality } from './api';
@@ -84,11 +84,10 @@ export default function EvalOverlay({ dispatchPrompt, resumeSession, close, init
     <EvalActionsContext.Provider value={actions}>
       <GoContext.Provider value={go}>
         <div className="flex flex-col h-full" data-testid="eval-overlay">
-          <div className="shrink-0 px-7 py-2.5 border-b border-[var(--color-border)]">
-            <Tabs label={t('OS Eval', 'OS Eval')} value={tab} onChange={go} controls="eval-scroll"
-              items={tabs.map((x) => ({ key: x.id, label: x.label, id: `eval-tab-${x.id}`,
+          <SurfaceTabs label={t('Quality', '质量')} value={tab} onChange={go} controls="eval-scroll"
+            inline={(row) => <div className="shrink-0 px-7 py-2.5">{row}</div>}
+            items={tabs.map((x) => ({ key: x.id, label: x.label, id: `eval-tab-${x.id}`,
                                         testid: `eval-tab-${x.id}`, count: x.n || undefined }))} />
-          </div>
           {notice && (
             <div className="shrink-0 px-7 py-2 text-small text-[var(--color-status-warning)] flex gap-3" role="status">
               <span className="flex-1">{notice}</span>

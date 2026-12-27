@@ -47,12 +47,12 @@ describe('ChatPage — the Swarm Out dashboard has its own boundary', () => {
         </HealthProvider></ToastProvider></QueryClientProvider></ThemeProvider>
       </ErrorBoundary>,
     );
-    await waitFor(() => expect(screen.getByTestId('swarm-out-icon')).toBeTruthy(), { timeout: 10_000 });
+    await waitFor(() => expect(screen.getByTestId('nav-swarm-out')).toBeTruthy(), { timeout: 10_000 });
     expect(screen.queryByText(/Reload app/i)).toBeNull();
     expect(screen.getByTestId('chat-panel')).toBeTruthy();
     // another tab is active: the hidden dashboard's error is not shown there
     expect(screen.queryByTestId('layout-region-error')).toBeNull();
-    await act(async () => { fireEvent.click(screen.getByTestId('swarm-out-icon')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('nav-swarm-out')); });
     expect(await screen.findByTestId('layout-region-error')).toBeTruthy();
     expect(screen.getByTestId('chat-panel')).toBeTruthy();
     expect(screen.queryByText(/Reload app/i)).toBeNull();

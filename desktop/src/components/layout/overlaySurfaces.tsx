@@ -34,17 +34,17 @@ const ArtifactsContent = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ def
 const ToDoContent = lazy(() => OVERLAY_CHUNK.todo().then((m) => ({ default: m.ToDoContent })));
 const NeedYouContent = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedYouContent })));
 const BotsContent = lazy(() => OVERLAY_CHUNK.bots().then((m) => ({ default: m.BotsContent })));
-const JobsRunsContent = lazy(() => OVERLAY_CHUNK.jobs().then((m) => ({ default: m.JobsRunsContent })));
+const LearningContent = lazy(() => OVERLAY_CHUNK.learning().then((m) => ({ default: m.LearningContent })));
+const HealthContent = lazy(() => OVERLAY_CHUNK.health().then((m) => ({ default: m.HealthContent })));
 const CapabilitiesContent = lazy(() => OVERLAY_CHUNK.capabilities().then((m) => ({ default: m.CapabilitiesContent })));
-const PipelineContent = lazy(() => OVERLAY_CHUNK.pipeline().then((m) => ({ default: m.PipelineContent })));
 const PollinateContent = lazy(() => OVERLAY_CHUNK.pollinate().then((m) => ({ default: m.PollinateContent })));
 const UsageContent = lazy(() => OVERLAY_CHUNK.usage().then((m) => ({ default: m.UsageContent })));
 const BrainHub = lazy(() => OVERLAY_CHUNK['brain-hub']().then((m) => ({ default: m.BrainHub })));
 const SettingsPage = lazy(() => OVERLAY_CHUNK.settings());
 const EvalOverlay = lazy(() => OVERLAY_CHUNK.eval());
 
-// Chrome (title, mode, width, zone tint, spout target) lives in navTable.NAV, not here:
-// each entry below is only an id + its content.
+// The place a surface is in, its title and its tab live in navTable, not here: each entry
+// below is only an id + its content.
 
 /** Settings surface content — reads the deep-link tab from LayoutContext (settingsTab
  *  is still LayoutContext state: it's set by nav sub-cards / Capabilities / the
@@ -60,7 +60,7 @@ function SettingsSurface() {
  *  so the next open from the nav starts on the Inbox Bot again. A target that comes while
  *  Bots is already open (a swarmai:// link clicked again) is taken too: each one is a new
  *  object, which BotsContent follows. */
-export function BotsSurface(props: { close: () => void; onDispatch?: DispatchPrompt }) {
+export function BotsSurface(props: { close: () => void; onDispatch?: DispatchPrompt; startOn?: 'jobs' }) {
   const { botsTarget, setBotsTarget } = useLayout();
   const [target, setTarget] = useState(botsTarget);
   useEffect(() => {
@@ -124,14 +124,8 @@ registerOverlay({
 // (self-contained, fetches its own data) registered as content; host owns chrome.
 registerOverlay({
   id: 'context',
-  render: () => <CMBrainSurface />,
+  render: () => <CMBrainContent />,
 });
-
-/** C&M inside the overlay provider: its 知识 tab links switch to Brain Hub or the Library. */
-function CMBrainSurface() {
-  const { openOverlay } = useOverlay();
-  return <CMBrainContent onOpenOverlay={openOverlay} />;
-}
 
 // ── library (bookshelf) ───────────────────────────────────────────────────────────────
 registerOverlay({
@@ -183,7 +177,9 @@ registerOverlay({
 // the horizontal room a single-column list did not.
 registerOverlay({
   id: 'artifacts',
-  render: ({ close }) => <ArtifactsContent close={close} />,
+  render: ({ close, dispatchPrompt, resumeSession }) => (
+    <ArtifactsContent close={close} onDispatch={(p) => dispatchPrompt?.(p) ?? false} resumeSession={resumeSession} />
+  ),
 });
 
 // ── WORKBENCH FOUR (M4) ───────────────────────────────────────────────────────────────
@@ -212,9 +208,6 @@ registerOverlay({
 // route, design 2026-12-14-needs-you-direct-actions); the rest dispatch the item's
 // message into chat via dispatchPrompt (existing inject mechanism — no /act, no new
 // channel).
-// width 'xl' like the other overlays: it holds the Cognition flow view (where kept
-// knowledge landed on one scale, the six steps side by side, the flow diagram), which a
-// narrow column squeezes.
 registerOverlay({
   id: 'needs-you',
   render: ({ close, dispatchPrompt }) => (
@@ -240,23 +233,27 @@ registerOverlay({
   ),
 });
 
+// jobs: the scheduled jobs are a page of the Bots place; this id opens it there
 registerOverlay({
   id: 'jobs',
-  render: ({ close, dispatchPrompt }) => (
-    <JobsRunsContent onDispatch={dispatchPrompt ?? (() => false)} close={close} />
-  ),
+  render: ({ close, dispatchPrompt }) => <BotsSurface close={close} onDispatch={dispatchPrompt} startOn="jobs" />,
 });
 
+// ── learning, health (BrainLearning) — how the Brain grows, and whether it works ──────
 registerOverlay({
-  id: 'pipeline',
-  render: ({ close, dispatchPrompt, resumeSession, openHiveSession }) => (
-    // a Hive pipeline run's card opens its session as Swarm Out's does
-    <OpenSessionContext.Provider value={overlaySessionOpener(close, openHiveSession)}>
-      <PipelineContent onDispatch={dispatchPrompt ?? (() => false)} close={close}
-                       onContinue={(sessionId, prompt) => continueInSession(sessionId, prompt, resumeSession)} />
-    </OpenSessionContext.Provider>
-  ),
+  id: 'learning',
+  render: ({ close, dispatchPrompt }) => <LearningSurface close={close} dispatchPrompt={dispatchPrompt} />,
 });
+registerOverlay({ id: 'health', render: () => <HealthSurface /> });
+
+function LearningSurface({ close, dispatchPrompt }: { close: () => void; dispatchPrompt?: DispatchPrompt }) {
+  const { openOverlay } = useOverlay();
+  return <LearningContent onDispatch={dispatchPrompt ?? (() => false)} close={close} onOpen={openOverlay} />;
+}
+function HealthSurface() {
+  const { openOverlay } = useOverlay();
+  return <HealthContent onOpen={openOverlay} />;
+}
 
 registerOverlay({
   id: 'pollinate',

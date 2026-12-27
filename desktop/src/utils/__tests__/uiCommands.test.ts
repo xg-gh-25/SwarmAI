@@ -10,6 +10,7 @@
  *  - an unknown / destructive cmd dispatches NOTHING (fail-closed);
  *  - a backend-supplied event/target field is IGNORED (frontend uses its own table).
  */
+import { GO_CHATS_EVENT } from '../../stores/mainPlaceStore';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { dispatchUiCommand, UI_COMMAND_TABLE, UI_COMMAND_RESULT_EVENT } from '../uiCommands';
 import { ALL_SHOW_EVENTS, BACK_TO_CHAT_EVENT } from '../../components/layout/useExclusiveOverlay';
@@ -73,6 +74,16 @@ describe('UI_COMMAND_TABLE', () => {
 });
 
 describe('dispatchUiCommand', () => {
+  it('back-to-chat leaves Swarm Out too, unless Swarm Out\'s own conversation asked', () => {
+    const chats = vi.fn();
+    window.addEventListener(GO_CHATS_EVENT, chats);
+    dispatchUiCommand('back-to-chat', undefined, 'tab-1');
+    expect(chats).toHaveBeenCalledTimes(1);
+    dispatchUiCommand('back-to-chat', undefined, 'swarm-out');
+    expect(chats).toHaveBeenCalledTimes(1);
+    window.removeEventListener(GO_CHATS_EVENT, chats);
+  });
+
   it('dispatches the correct swarm:* event on window for an allowlisted cmd', () => {
     const spy = vi.spyOn(window, 'dispatchEvent');
     const ok = dispatchUiCommand('open-canvas');

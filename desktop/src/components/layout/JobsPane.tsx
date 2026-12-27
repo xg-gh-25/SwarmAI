@@ -1,62 +1,42 @@
 /**
- * JobsRunsOverlay — the left-nav "Jobs & Runs" workbench. A structural mirror of
- * ToDoOverlay (fullscreen Modal + view toggle + guide banner + absolute detail
- * drawer + inline create form), for the Swarm Job System instead of ToDos.
+ * JobsPane — the scheduled jobs, inside the Bots place: one list per owner (the person's
+ * jobs, or SwarmAI's own), chosen in the Bots page's left list.
  *
- * Opens on `swarm:show-jobs` (via useExclusiveOverlay → single-overlay mux +
- * back-to-chat). Two views inside the fullscreen Modal (Jobs | Runs):
- *   • JOBS — overview stats strip + a roster of scheduled jobs (health dot,
- *            schedule, last-run, category). Click a card → detail drawer.
- *   • RUNS — a reverse-chron timeline of scheduled-job runs ONLY (each job's
- *            latest run). Pure jobs — no pipeline runs (XG: pipeline 别揉进来).
- *            Absolute YYYY-MM-DD HH:MM stamps.
+ * The head line says how they are doing (healthy · failing · off or not run yet); a failing
+ * job comes first. A row is one job: health dot, name, when it runs, its last run. Clicking
+ * it opens its drawer: schedule, last output, recent runs, and its actions.
  *
- * DETAIL DRAWER: absolute right-side overlay (z-10, NOT a flex sibling, so the
- * roster never compresses). Fetches GET /api/jobs/{id}/runs → shows schedule/type/
- * total-runs + the job's REAL last-run output body + a recent-runs list with real
- * per-run status/tokens/duration. Action row: Run now (POST /api/jobs/run direct),
- * Pause/Resume/Edit/Delete → routed to chat via `onDispatch` (s_job-manager owns
- * user-jobs.yaml integrity — the overlay never writes yaml directly).
- *
- * WRITES GO THROUGH CHAT (Gate-1 #7): a bare window `swarm:inject-chat-input` from
- * this layout-level overlay would silently no-op if no chat tab is active (the
- * ChatInput listener only sets the ACTIVE tab's input; it doesn't create/switch
- * tabs). So create/pause/edit/delete call `onDispatch(prompt)` — ChatPage lands +
- * activates a chat tab FIRST (mirror of handleDispatchTodo), THEN injects.
+ * WRITES GO THROUGH CHAT: create, pause, resume, edit and delete hand a prompt to a chat tab
+ * (`onDispatch` lands a tab first, then fills its input), because s_job-manager owns
+ * user-jobs.yaml. "Run now" is the one direct call (POST /api/jobs/run).
  *
  * SCHEDULES are shown in words in this computer's own time (utils/cronWords: the backend
  * evaluates cron in UTC); the expression itself, labelled UTC, is in the tooltip and the
  * drawer, and the New Job form says the words live under its cron field.
  *
- * GUIDE BANNER: persistent (both views), AI-native first — "ask Swarm in chat to
- * schedule a job" (chat sets cron/prompt/tools via s_job-manager), with the
- * minimal 4-field manual form as the explicit fallback.
- *
  * Local state ONLY — never MessageStore / active-tab mutation (OT01 safety).
  *
- * @exports JobsRunsOverlay
+ * @exports JobsPane, jobHealth
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
-import { OverlayError } from './OverlayState';
+import { OverlayError, OverlayLoading } from './OverlayState';
 import { classifyLoadError, isApiError } from '../../services/api';
-import { jobsService, type JobRosterRow, type JobsOverview, type JobRunsResult } from '../../services/jobs';
+import { jobsService, type JobRosterRow, type JobRunsResult } from '../../services/jobs';
 import { parseSchedule, rawSchedule, scheduleText } from '../../utils/cronWords';
-import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
+import { fmtTs, OverlayDrawer } from './overlayShell';
 
-export interface JobsRunsContentProps {
-  /** Hand a prompt to a chat tab (land+activate a tab, THEN inject). Returns true
-   *  if it landed (→ host closes the overlay) or false on needs-close (stays open).
-   *  MUST mirror ChatPage.handleDispatchTodo's tab-landing — a bare inject no-ops
-   *  with no active chat tab (Gate-1 #7). */
+interface JobsPaneProps {
+  /** Whose jobs: the person's (`user`) or SwarmAI's own (`system`). */
+  source: 'user' | 'system';
+  /** Hand a prompt to a chat tab (land+activate a tab, THEN inject). True when it landed
+   *  (→ the page closes), false when no tab could take it (stays open). */
   onDispatch: (prompt: string) => boolean;
   /** Host-owned close (called after a successful dispatch). */
   close: () => void;
 }
-
-type ViewMode = 'jobs' | 'runs';
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 
@@ -98,35 +78,33 @@ function jobSchedule(t: T, job: JobRosterRow, roster: JobRosterRow[]): string {
     : '—';
 }
 
-/** Health dot color from a roster row: red = failing (its last run failed or could not
- *  sign in, which is not counted in consecutiveFailures), grey = disabled or never run,
- *  green = ok. The same rule as the Failing count (backend routers/jobs status). */
-function healthColor(j: JobRosterRow): string {
-  if (!j.enabled) return 'var(--color-text-faint)';
-  if (j.consecutiveFailures > 0 || j.lastStatus === 'failed' || j.lastStatus === 'auth_failed') return 'var(--color-status-error)';
-  if (j.lastStatus === 'never') return 'var(--color-text-faint)';
-  return 'var(--color-status-success)';
-}
+export type JobHealth = 'failing' | 'healthy' | 'idle';
 
-export function JobsRunsContent({ onDispatch, close }: JobsRunsContentProps) {
+/** How a job is doing: failing (its last run failed or could not sign in, which is not
+ *  counted in consecutiveFailures), idle (off, or never run), healthy. The same rule as the
+ *  backend's failing count (routers/jobs status). */
+export function jobHealth(j: JobRosterRow): JobHealth {
+  if (!j.enabled) return 'idle';
+  if (j.consecutiveFailures > 0 || j.lastStatus === 'failed' || j.lastStatus === 'auth_failed') return 'failing';
+  return j.lastStatus === 'never' ? 'idle' : 'healthy';
+}
+const HEALTH_COLOR: Record<JobHealth, string> = {
+  failing: 'var(--color-status-error)', healthy: 'var(--color-status-success)', idle: 'var(--color-text-faint)',
+};
+const ORDER: Record<JobHealth, number> = { failing: 0, healthy: 1, idle: 2 };
+
+export function JobsPane({ source, onDispatch, close }: JobsPaneProps) {
   const { t } = useTranslation();
-  const [view, setView] = useState<ViewMode>('jobs');
-  // Roster + overview through the shared overlay queries (overlayQueries): a reopen
-  // inside the freshness window or after a nav hover shows the cached roster at once.
-  // They settle INDEPENDENTLY (F1): an overview (/jobs/status) failure leaves the
-  // roster on screen. The Runs view needs only the roster (XG: pipeline 别揉进来).
   const qc = useQueryClient();
   const rosterQ = useQuery(overlayQuery.jobsRoster());
-  const overviewQ = useQuery({ ...overlayQuery.jobsOverview(), enabled: view === 'jobs' });
   const roster: JobRosterRow[] = rosterQ.data ?? [];
-  const overview: JobsOverview | null = overviewQ.isError ? null : overviewQ.data ?? null;
-  const loading = rosterQ.isFetching || (view === 'jobs' && overviewQ.isFetching);
-  // Track the selected job by ID (not a snapshot) so the drawer re-derives fresh
-  // data after a refresh (F2: a captured row went stale after Run-now).
+  const jobs = roster.filter((j) => j.source === source)
+    .sort((a, b) => ORDER[jobHealth(a)] - ORDER[jobHealth(b)]);   // stable: the backend's order inside each
+  const count = (h: JobHealth) => jobs.filter((j) => jobHealth(j) === h).length;
+  // The selected job by ID (not a snapshot), so the drawer shows fresh data after a run
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-
-  const selected = selectedId ? roster.find((j) => j.id === selectedId) ?? null : null;
+  const selected = selectedId ? jobs.find((j) => j.id === selectedId) ?? null : null;
 
   const refreshJobs = useCallback(() => invalidateOverlay(qc, 'jobs'), [qc]);
 
@@ -136,201 +114,79 @@ export function JobsRunsContent({ onDispatch, close }: JobsRunsContentProps) {
     if (landed) requestAnimationFrame(() => requestAnimationFrame(() => close()));
   }, [onDispatch, close]);
 
-  // How the run went — the drawer says so when it did not work (F3: a silent catch left
-  // the user with no feedback on a failed run-now). A 409 is no failure: the job runs
-  // already, and the backend started no second run.
+  // How the run went; the drawer says so when it did not work. A 409 is no failure: the job
+  // runs already, and the backend started no second run.
   const handleRunNow = useCallback(async (job: JobRosterRow): Promise<RunNowOutcome> => {
     try {
       await jobsService.runJob(job.id);
-      void refreshJobs();  // reflect the new last-run/status
+      void refreshJobs();
       return 'ok';
     } catch (e) {
       return isApiError(e) && e.statusCode === 409 ? 'alreadyRunning' : 'error';
     }
   }, [refreshJobs]);
 
-  const handleCreated = useCallback(() => { setCreating(false); }, []);
-
+  const parts = (['healthy', 'failing', 'idle'] as JobHealth[]).filter((h) => h === 'healthy' || count(h) > 0);
   return (
-    <div className="flex-1 min-h-0 flex flex-col relative" data-testid="jobs-overlay">
-        {/* Sub-header: Jobs | Runs toggle + New Job (shared WorkbenchToolbar). */}
-        <WorkbenchToolbar
-          gap={1}
-          loading={loading}
-          left={(['jobs', 'runs'] as ViewMode[]).map((v) => (
-            <button
-              key={v}
-              role="radio"
-              aria-checked={view === v}
-              onClick={() => setView(v)}
-              data-testid={`jobs-view-${v}`}
-              className={`px-3 py-1 text-small rounded-md transition-colors ${
-                view === v ? 'bg-primary/15 text-primary' : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]'
-              }`}
-            >
-              {v === 'jobs' ? t('ui.JobsRunsOverlay.viewJobs') : t('ui.JobsRunsOverlay.viewRuns')}
-            </button>
-          ))}
-          right={(
-            <button
-              onClick={() => { setSelectedId(null); setCreating(true); }}
-              data-testid="jobs-new-btn"
-              className="btn-sm btn-soft transition-colors"
-            >
-              <span className="material-symbols-outlined icon-xs">add</span>{t('ui.JobsRunsOverlay.newJob')}
-            </button>
+    <div className="relative flex min-h-0 flex-1 flex-col" data-testid="jobs-pane" data-source={source}>
+      <div className="flex shrink-0 items-center gap-3 px-6 pb-3 pt-4">
+        {jobs.length > 0 && (
+          <span className="text-body tabular-nums text-[var(--color-text-muted)]" data-testid="jobs-summary">
+            {parts.map((h, i) => (
+              <span key={h}>
+                {i > 0 && ' · '}
+                <span data-testid={`jobs-count-${h}`} style={h === 'failing' ? { color: 'var(--color-status-error)' } : undefined}>
+                  {t(`ui.JobsPane.count_${h}`, { count: count(h) })}
+                </span>
+              </span>
+            ))}
+          </span>
+        )}
+        {source === 'user' && (
+          <button type="button" onClick={() => { setSelectedId(null); setCreating(true); }} data-testid="jobs-new-btn"
+            className="btn-md btn-primary ml-auto">
+            <span className="material-symbols-outlined icon-sm" aria-hidden>add</span>{t('ui.JobsRunsOverlay.newJob')}
+          </button>
+        )}
+      </div>
+
+      {/* A failed first load is an error, never "No jobs yet" (OverlayState). */}
+      {rosterQ.isError && !rosterQ.data ? (
+        <OverlayError testid="jobs-load-error" retryTestid="jobs-load-retry"
+          message={classifyLoadError(rosterQ.error, 'jobs')} onRetry={() => { void rosterQ.refetch(); }} />
+      ) : !rosterQ.data ? <OverlayLoading /> : (
+        <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-6 pb-6" data-testid="jobs-roster">
+          {jobs.length === 0 && (
+            <p className="py-8 text-center text-body text-[var(--color-text-muted)]" data-testid="jobs-empty">
+              {t('ui.JobsPane.empty')}
+            </p>
           )}
-        />
-
-        <GuideBanner />
-
-        {/* A failed first roster load is an error, never "No jobs yet" (OverlayState). */}
-        {rosterQ.isError && !rosterQ.data ? (
-          <OverlayError
-            testid="jobs-load-error"
-            retryTestid="jobs-load-retry"
-            message={classifyLoadError(rosterQ.error, 'jobs')}
-            onRetry={() => { void rosterQ.refetch(); }}
-          />
-        ) : view === 'jobs' ? (
-          <JobsView roster={roster} overview={overview} onSelect={(j) => { setCreating(false); setSelectedId(j.id); }} />
-        ) : (
-          <RunsView roster={roster} />
-        )}
-
-        {/* Detail drawer — absolute overlay, never a flex sibling. Mutually
-            exclusive with the New Job form (F2): never stack z-10 under z-20. */}
-        {selected && !creating && (
-          <JobDetailDrawer
-            job={selected}
-            when={jobSchedule(t, selected, roster)}
-            onClose={() => setSelectedId(null)}
-            onRunNow={handleRunNow}
-            onDispatch={dispatchToChat}
-          />
-        )}
-
-        {/* New Job inline form — absolute overlay */}
-        {creating && <NewJobForm onDispatch={dispatchToChat} onCreated={handleCreated} onCancel={() => setCreating(false)} />}
-    </div>
-  );
-}
-
-// ── Guide banner ────────────────────────────────────────────────────
-
-function GuideBanner() {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="shrink-0 mx-4 mt-3 rounded-lg border border-primary/25 bg-primary/[0.06] px-3.5 py-2.5 flex items-start gap-2.5"
-      data-testid="jobs-guide-banner"
-    >
-      <span className="material-symbols-outlined icon-sm text-primary mt-0.5 shrink-0">auto_awesome</span>
-      <div className="flex-1 min-w-0 text-meta leading-relaxed text-[var(--color-text-muted)]">
-        <span className="text-[var(--color-text)] ">{t('ui.JobsRunsOverlay.bannerAsk')}</span>{' '}{t('ui.JobsRunsOverlay.bannerAiNative')}{' '}
-        <span className="tabular-nums text-[var(--color-text)]">{t('ui.JobsRunsOverlay.bannerExample')}</span>{' '}{t('ui.JobsRunsOverlay.bannerSetsUp')}{' '}
-        <span className="text-[var(--color-text)]">{t('ui.JobsRunsOverlay.bannerEdits')}</span>{' '}{t('ui.JobsRunsOverlay.bannerEditsExample')}{' '}
-        <span className="text-[var(--color-text)]">{t('ui.JobsRunsOverlay.bannerDeletes')}</span>{t('ui.JobsRunsOverlay.sentenceEnd')}
-        <span className="text-[var(--color-text-faint)]">{' '}{t('ui.JobsRunsOverlay.bannerManual')}{' '}<span className="text-primary ">{t('ui.JobsRunsOverlay.newJobPlus')}</span>{t('ui.JobsRunsOverlay.sentenceEnd')}</span>
-      </div>
-    </div>
-  );
-}
-
-// ── Jobs view: stats strip + roster ─────────────────────────────────
-
-function JobsView({ roster, overview, onSelect }: {
-  roster: JobRosterRow[]; overview: JobsOverview | null; onSelect: (j: JobRosterRow) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden" data-testid="jobs-jobs-view">
-      {overview && <OverviewStrip o={overview} />}
-      <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-1.5" data-testid="jobs-roster">
-        {roster.length === 0 ? (
-          <div className="text-meta text-[var(--color-text-faint)] text-center py-8" data-testid="jobs-empty">
-            {t('ui.JobsRunsOverlay.emptyJobs')}{' '}<span className="text-primary ">{t('ui.JobsRunsOverlay.newJobPlus')}</span>{t('ui.JobsRunsOverlay.sentenceEnd')}
-          </div>
-        ) : (
-          roster.map((j) => <JobCard key={j.id} job={j} when={jobSchedule(t, j, roster)} onSelect={onSelect} />)
-        )}
-      </div>
-    </div>
-  );
-}
-
-function OverviewStrip({ o }: { o: JobsOverview }) {
-  const { t } = useTranslation();
-  const cells: { label: string; value: string; danger?: boolean }[] = [
-    { label: t('ui.JobsRunsOverlay.statTotal'), value: String(o.total) },
-    { label: t('ui.JobsRunsOverlay.statHealthy'), value: String(o.healthy) },
-    { label: t('ui.JobsRunsOverlay.statFailing'), value: String(o.failing), danger: o.failing > 0 },
-    { label: t('ui.JobsRunsOverlay.statNeverRun'), value: String(o.neverRun) },
-    { label: t('ui.JobsRunsOverlay.statMonthlySpend'), value: o.monthlySpendUsd == null ? '—' : `${o.monthlySpendPartial ? '≥ ' : ''}$${o.monthlySpendUsd.toFixed(2)}` },
-  ];
-  return (
-    <div className="shrink-0 mx-4 mt-3 grid grid-cols-3 sm:grid-cols-5 gap-2" data-testid="jobs-overview">
-      {cells.map((c) => (
-        <div key={c.label} className="rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2.5 py-1.5 flex flex-col">
-          <span className={`text-heading font-semibold ${c.danger ? 'text-[var(--color-status-error)]' : 'text-[var(--color-text)]'}`}>{c.value}</span>
-          <span className="text-meta uppercase tracking-wider text-[var(--color-text-faint)]">{c.label}</span>
+          {jobs.map((j) => <JobCard key={j.id} job={j} when={jobSchedule(t, j, roster)} onSelect={(x) => { setCreating(false); setSelectedId(x.id); }} />)}
         </div>
-      ))}
+      )}
+
+      {/* the drawer and the New Job form: never both */}
+      {selected && !creating && (
+        <JobDetailDrawer job={selected} when={jobSchedule(t, selected, roster)} onClose={() => setSelectedId(null)}
+          onRunNow={handleRunNow} onDispatch={dispatchToChat} />
+      )}
+      {creating && <NewJobForm onDispatch={dispatchToChat} onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />}
     </div>
   );
 }
 
 function JobCard({ job, when, onSelect }: { job: JobRosterRow; when: string; onSelect: (j: JobRosterRow) => void }) {
   const { t } = useTranslation();
+  const health = jobHealth(job);
   return (
-    <div
-      className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 flex items-center gap-2.5 cursor-pointer hover:border-primary/40 transition-colors"
-      data-testid="job-card"
-      onClick={() => onSelect(job)}
-    >
-      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: healthColor(job) }} data-testid="job-health-dot" />
-      <span className="flex-1 min-w-0 text-small text-[var(--color-text)] truncate">{job.name}</span>
-      <span className="text-meta tabular-nums text-[var(--color-text-faint)] shrink-0" title={rawSchedule(t, job.schedule)} data-testid="job-when">{when}</span>
-      <span className="text-meta tabular-nums text-[var(--color-text-muted)] shrink-0 w-[110px] text-right">{fmtTs(job.lastRun)}</span>
-      <span className={`text-meta uppercase px-1.5 py-0.5 rounded shrink-0 ${
-        job.source === 'system' ? 'text-[var(--color-text-faint)] bg-[var(--color-hover)]' : 'text-primary bg-primary/10'
-      }`}>{sourceLabel(t, job.source)}</span>
-    </div>
-  );
-}
-
-// ── Runs view: PURE job-run timeline (no pipeline — XG: pipeline 别揉进来) ──
-
-function RunsView({ roster }: { roster: JobRosterRow[] }) {
-  const { t } = useTranslation();
-  // Each scheduled job's latest run (from roster lastRun), newest-first. Jobs only.
-  type Row = { key: string; name: string; status: string; when: string; raw: string; ts: string };
-  const rows: Row[] = roster
-    .filter((j) => j.lastRun)
-    .map((j): Row => ({
-      key: `j-${j.id}`, name: j.name, status: j.lastStatus, when: jobSchedule(t, j, roster), raw: rawSchedule(t, j.schedule), ts: j.lastRun ?? '',
-    }))
-    // Sort on the parsed INSTANT, not the raw ISO string (job lastRun is UTC/Z;
-    // Date.parse normalizes; invalid/empty stamps → NaN → 0 sort last).
-    .sort((a, b) => (Date.parse(b.ts) || 0) - (Date.parse(a.ts) || 0));
-
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3" data-testid="jobs-runs-view">
-      {rows.length === 0 ? (
-        <div className="text-meta text-[var(--color-text-faint)] text-center py-8">{t('ui.JobsRunsOverlay.noRuns')}</div>
-      ) : (
-        <div className="flex flex-col gap-1">
-          {rows.map((r) => (
-            <div key={r.key} className="flex items-center gap-2.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5" data-testid="run-row">
-              <span className="flex-1 min-w-0 text-small text-[var(--color-text)] truncate">{r.name}</span>
-              <span className="text-meta tabular-nums text-[var(--color-text-muted)] shrink-0" title={r.raw} data-testid="run-when">{r.when}</span>
-              <StatusBadge status={r.status} />
-              <span className="text-meta tabular-nums text-[var(--color-text-faint)] shrink-0 w-[110px] text-right">{fmtTs(r.ts)}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <button type="button" data-testid="job-card" onClick={() => onSelect(job)}
+      className="flex w-full items-center gap-2.5 rounded-xl bg-[var(--color-card)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--color-hover)]">
+      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: HEALTH_COLOR[health] }} role="img"
+        aria-label={statusLabel(t, job.lastStatus)} title={statusLabel(t, job.lastStatus)} data-testid="job-health-dot" data-health={health} />
+      <span className="min-w-0 flex-1 truncate text-body text-[var(--color-text)]">{job.name}</span>
+      <span className="shrink-0 text-small tabular-nums text-[var(--color-text-muted)]" title={rawSchedule(t, job.schedule)} data-testid="job-when">{when}</span>
+      <span className="w-[116px] shrink-0 text-right text-small tabular-nums text-[var(--color-text-dim)]">{fmtTs(job.lastRun)}</span>
+    </button>
   );
 }
 
@@ -375,7 +231,7 @@ function JobDetailDrawer({ job, when, onClose, onRunNow, onDispatch }: {
   return (
     <OverlayDrawer widthPx={420} maxWidthPct={75} z={10} testid="job-detail-drawer">
       <div className="flex items-start gap-2 px-4 py-3 border-b border-[var(--color-border)] shrink-0">
-        <span className="mt-1 w-2 h-2 rounded-full shrink-0" style={{ background: healthColor(job) }} />
+        <span className="mt-1 w-2 h-2 rounded-full shrink-0" style={{ background: HEALTH_COLOR[jobHealth(job)] }} />
         <div className="flex-1 min-w-0">
           <div className="text-body font-semibold text-[var(--color-text)] leading-snug break-words">{job.name}</div>
           <div className="mt-0.5 flex items-center gap-2 text-meta tabular-nums text-[var(--color-text-faint)]">

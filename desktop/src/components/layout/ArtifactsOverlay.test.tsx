@@ -1,414 +1,270 @@
 /**
- * Tests for ArtifactsOverlay — the TIME-GROUPED retrieval list (run_cb127db1, mockup v2).
- *
- * Paradigm (Knowledge/Designs/2026-09-30-artifacts-overlay-v2-mock.html): the overlay is a
- * scannable retrieval LIST, not a thumbnail gallery. The active role (default Deliverables)
- * is the PRIMARY, shown time-grouped (This week / Last week / Earlier-fold). The other three
- * roles are DEMOTED to collapsible drawers below. Type chips switch the primary role; the
- * time-window chip defaults to "past 2 weeks" (Earlier folded); typing in search IGNORES the
- * window and matches across all time. Zero thumbnails — each row is badge + friendly title +
- * full dir + absolute timestamp. Star/favorite is deferred (next round).
- *
- * The fetch is injected via the `fetchProducts` test seam (boundary mock).
+ * ArtifactsOverlay — the Outputs list, with the product registry, the Swarm Out runs and the
+ * file viewer mocked. Questions a person has of it:
+ * - is one piece of work one row, under its day, newest first, with its other files a click
+ *   away; do the kinds narrow it; does what is older wait behind one line;
+ * - does a click show it beside the list (the page stays), marked in the list;
+ * - does the search reach every file, of any age or role; do the starred files show;
+ * - does the star light at once and go back when it could not be saved;
+ * - are loading, failed and empty told apart.
+ * Which files make an outcome: outcomes.test.ts. The preview's buttons: OutputPreview.test.tsx.
  */
+import { PAGE_HOME_EVENT } from './pageBar';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactElement } from 'react';
 import type { Product } from '../../services/radar';
-import {
-  ArtifactsContent,
-  timeBucket,
-  groupByTime,
-  relativeTime,
-  absoluteTime,
-  dirDisplay,
-  friendlyTitle,
-  fileBadge,
-  parentRunLabel,
-  OPEN_FILE_EVENT,
-} from './ArtifactsOverlay';
 
-// Fixed "now" so time buckets are deterministic across machines/timezones.
-const NOW = new Date('2026-09-30T12:00:00Z').getTime();
-const daysAgo = (d: number) => new Date(NOW - d * 86400000).toISOString();
+const svc = vi.hoisted(() => ({ fetchProducts: vi.fn(), setStarred: vi.fn(), fetchOutputSession: vi.fn() }));
+vi.mock('../../services/radar', () => ({ radarService: svc }));
+const RUN = 'so_0123456789ab';
+vi.mock('../swarm-out/live', () => ({
+  useRuns: () => ({ data: { runs: [{ dispatch_id: 'so_0123456789ab', title: 'Scan the market' }] }, failed: false, reload: () => {} }),
+}));
+vi.mock('../file-viewer/FileViewer', () => ({
+  default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div>,
+}));
 
-function prod(path: string, role: Product['role'], extra: Partial<Product> = {}): Product {
-  const base = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
-  return {
-    path,
-    role,
-    kind: 'content',
-    gitignored: false,
-    firstProduced: daysAgo(1),
-    lastTouched: daysAgo(1),
-    displayLabel: base,
-    ...extra,
-  };
-}
+import { ArtifactsContent, relativeTime } from './ArtifactsOverlay';
 
-// A fixture spanning time buckets + all four roles.
+// noon, local time: the day headings are the reader's own days
+const NOW = new Date(2026, 8, 30, 12, 0).getTime();
+const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
+const prod = (path: string, days: number, extra: Partial<Product> = {}): Product => ({
+  path, role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: daysAgo(days), lastTouched: daysAgo(days), ...extra,
+});
+
+const DECK = 'Projects/AIDLC/assets/2026-09-29-ai-native-deck/index.html';
 const FIXTURE: Product[] = [
-  prod('Projects/AIDLC/assets/2026-09-29-ai-native-deck.html', 'Deliverables', { gitignored: true, lastTouched: daysAgo(1) }),   // This week
-  prod('Knowledge/Reports/pipeline-weekly.md', 'Deliverables', { lastTouched: daysAgo(2) }),                                      // This week
-  prod('Knowledge/Designs/2026-09-20-artifact-lifecycle-tech-design.md', 'Deliverables', { lastTouched: daysAgo(10) }),          // Last week
-  prod('Knowledge/Library/2026-08-30-ai-native-ee-oe-deck.html', 'Deliverables', { lastTouched: daysAgo(40) }),                  // Earlier
-  prod('Projects/SwarmAI/2-understanding/TECH.md', 'Knowledge', { kind: 'knowledge', lastTouched: daysAgo(3) }),
-  prod('Projects/SwarmAI/.artifacts/runs/run_2274b401/REPORT.md', 'Pipeline', { kind: 'knowledge', displayLabel: 'Artifacts data root-fix', lastTouched: daysAgo(1) }),
-  prod('Knowledge/DailyActivity/2026-09-30.md', 'Activity', { lastTouched: daysAgo(1) }),
+  prod('Knowledge/Reports/weekly.md', 0),
+  prod(`Knowledge/JobResults/${RUN}/scan.md`, 0.1),
+  prod(DECK, 1),
+  prod('Projects/AIDLC/assets/2026-09-29-ai-native-deck/page-1.png', 1),
+  prod('Projects/AIDLC/assets/2026-09-29-ai-native-deck/page-2.png', 1),
+  prod('Knowledge/Library/2026-08-20-old-flagship.pdf', 40, { starred: true }),
+  prod('Projects/SwarmAI/2-understanding/TECH.md', 3, { role: 'Knowledge', starred: true }),
+  prod('Projects/SwarmAI/.artifacts/runs/run_1/REPORT.md', 1, { role: 'Pipeline', displayLabel: 'Fix the data root' }),
 ];
 
-function renderWithClient(node: ReactElement) {
+function show() {
+  const close = vi.fn();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><ArtifactsContent close={close} onDispatch={() => true} now={NOW} /></QueryClientProvider>);
+  return { close };
 }
+const titles = () => screen.queryAllByTestId('artifacts-outcome').map((r) => within(r).getAllByTestId('artifacts-open')[0].querySelector('span span')?.textContent);
+const outcome = (title: string) => screen.getAllByTestId('artifacts-outcome').find((r) => within(r).queryByText(title)) as HTMLElement;
 
+beforeEach(() => {
+  svc.fetchProducts.mockReset().mockResolvedValue(FIXTURE);
+  svc.setStarred.mockReset().mockResolvedValue(undefined);
+});
 afterEach(() => cleanup());
 
-// ─────────────────────────── pure helpers ───────────────────────────
-
-describe('timeBucket (pure) — AC3', () => {
-  it('buckets by age: <7d This week, 7-14d Last week, >14d Earlier', () => {
-    expect(timeBucket(daysAgo(1), NOW)).toBe('This week');
-    expect(timeBucket(daysAgo(6), NOW)).toBe('This week');
-    expect(timeBucket(daysAgo(8), NOW)).toBe('Last week');
-    expect(timeBucket(daysAgo(13), NOW)).toBe('Last week');
-    expect(timeBucket(daysAgo(40), NOW)).toBe('Earlier');
+describe('the list', () => {
+  it('one row per piece of work, under its day, newest first; notes and pipeline reports are not here', async () => {
+    show();
+    await screen.findByText('Weekly');
+    expect(titles()).toEqual(['Weekly', 'Scan the market', 'Ai native deck']);
+    const headings = screen.getAllByRole('heading').map((h) => h.textContent);
+    expect(headings).toEqual(['Today', 'Yesterday']);
+    expect(within(outcome('Ai native deck')).getByTestId('artifacts-badge')).toHaveTextContent('HTML');
+    expect(outcome('Ai native deck')).toHaveTextContent('AIDLC');
+    expect(outcome('Weekly')).toHaveTextContent('General');
+    expect(outcome('Scan the market')).toHaveTextContent('from a Hive');
   });
-  it('unparseable / missing date → Earlier (never dropped, AC6)', () => {
-    expect(timeBucket('not-a-date', NOW)).toBe('Earlier');
-    expect(timeBucket('', NOW)).toBe('Earlier');
+
+  it('the other files of a row unfold under it, and fold again', async () => {
+    show();
+    await screen.findByText('Ai native deck');
+    const row = outcome('Ai native deck');
+    const more = within(row).getByTestId('artifacts-files');
+    expect(more).toHaveTextContent('3 files');
+    expect(within(outcome('Weekly')).queryByTestId('artifacts-files')).toBeNull();   // one file: nothing to unfold
+    fireEvent.click(more);
+    expect(within(row).getAllByTestId('artifacts-file')).toHaveLength(3);
+    fireEvent.click(more);
+    expect(within(row).queryAllByTestId('artifacts-file')).toHaveLength(0);
+  });
+
+  it('a kind narrows it; one with nothing says so', async () => {
+    show();
+    await screen.findByText('Weekly');
+    fireEvent.click(screen.getByTestId('artifacts-kind-deck'));
+    expect(titles()).toEqual(['Ai native deck']);
+    fireEvent.click(screen.getByTestId('artifacts-kind-screenshot'));
+    expect(screen.getByTestId('artifacts-empty')).toHaveTextContent('Nothing of this kind yet.');
+    fireEvent.click(screen.getByTestId('artifacts-kind-all'));
+    expect(titles()).toHaveLength(3);
+  });
+
+  it('what is older than two weeks waits behind one line that counts it', async () => {
+    show();
+    await screen.findByText('Weekly');
+    expect(screen.queryByText('Old flagship')).toBeNull();
+    const older = screen.getByTestId('artifacts-older');
+    expect(older).toHaveTextContent('1 older');
+    fireEvent.click(older);
+    expect(titles()).toEqual(['Weekly', 'Scan the market', 'Ai native deck', 'Old flagship']);
+    expect(screen.queryByTestId('artifacts-older')).toBeNull();
+  });
+
+  it('with nothing recent, the older ones are listed at once', async () => {
+    svc.fetchProducts.mockResolvedValue([prod('Knowledge/Reports/spring.md', 90), prod('Knowledge/Reports/undated.md', 0, { lastTouched: 'bogus' })]);
+    show();
+    await screen.findByText('Spring');
+    expect(titles()).toEqual(['Spring', 'Undated']);
+    expect(screen.getByText('No date')).toBeInTheDocument();       // never dropped
+    expect(screen.queryByTestId('artifacts-older')).toBeNull();
   });
 });
 
-describe('groupByTime (pure) — AC3', () => {
-  it('groups in fixed order, newest-first within a bucket, non-empty only', () => {
-    const groups = groupByTime(FIXTURE.filter((p) => p.role === 'Deliverables'), NOW);
-    expect(groups.map((g) => g.bucket)).toEqual(['This week', 'Last week', 'Earlier']);
-    // This week newest-first: 1d before 2d
-    expect(groups[0].products[0].path).toContain('ai-native-deck');
-    expect(groups[0].products).toHaveLength(2);
-    expect(groups[1].products).toHaveLength(1);
-    expect(groups[2].products).toHaveLength(1);
-  });
-  it('returns [] for empty input', () => {
-    expect(groupByTime([], NOW)).toEqual([]);
-  });
-  it('an unparseable-date row lands in Earlier, never dropped', () => {
-    const groups = groupByTime([prod('x/y.md', 'Deliverables', { lastTouched: 'bogus' })], NOW);
-    expect(groups).toHaveLength(1);
-    expect(groups[0].bucket).toBe('Earlier');
-  });
-});
-
-describe('dirDisplay (pure) — AC4 (full path; …/ only when too long)', () => {
-  it('shows the FULL dir path when it fits', () => {
-    expect(dirDisplay('Projects/AIDLC/assets/deck.html')).toBe('Projects/AIDLC/assets');
-    expect(dirDisplay('Knowledge/Designs/mock.html')).toBe('Knowledge/Designs');
-  });
-  it('elides with a leading …/ only when the dir path is too long', () => {
-    const out = dirDisplay('Projects/AIDLC/assets/2026-07-28-acme-allhands-slides/lightweight.html');
-    expect(out.startsWith('…/')).toBe(true);
-    expect(out).toContain('2026-07-28-acme-allhands-slides');
-    expect(out.length).toBeLessThan(48);
-  });
-  it('bare filename → empty', () => {
-    expect(dirDisplay('deck.html')).toBe('');
+describe('a click', () => {
+  it('shows the output beside the list, which marks it; the page stays', async () => {
+    const { close } = show();
+    fireEvent.click(await screen.findByText('Ai native deck'));
+    expect(await screen.findByTestId('viewer')).toHaveTextContent(DECK);
+    expect(screen.getByTestId('output-preview')).toHaveAccessibleName('Ai native deck');
+    expect(within(outcome('Ai native deck')).getAllByTestId('artifacts-open')[0].getAttribute('aria-pressed')).toBe('true');
+    expect(within(outcome('Weekly')).getAllByTestId('artifacts-open')[0].getAttribute('aria-pressed')).toBe('false');
+    expect(close).not.toHaveBeenCalled();
+    // another of its files, from the unfolded list
+    fireEvent.click(within(outcome('Ai native deck')).getByTestId('artifacts-files'));
+    fireEvent.click(screen.getByText('Page 2'));
+    await waitFor(() => expect(screen.getByTestId('viewer')).toHaveTextContent('page-2.png'));
+    // the shown one again: the list has the page to itself
+    fireEvent.click(screen.getByText('Page 2'));
+    expect(screen.queryByTestId('output-preview')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
   });
 });
 
-describe('fileBadge (pure) — AC4 (extension-typed badge, incl. MD/DOCX)', () => {
-  it('classifies by extension: DECK / IMG / PDF / MD / HTML / DOCX / DOC', () => {
-    expect(fileBadge('Projects/AIDLC/assets/x.pptx').badge).toBe('DECK');
-    expect(fileBadge('Projects/AIDLC/assets/2026-08-30-ai-native-deck.html').badge).toBe('DECK'); // -deck name
-    expect(fileBadge('Knowledge/Designs/pic.png').badge).toBe('IMG');
-    expect(fileBadge('Knowledge/Library/report.pdf').badge).toBe('PDF');
-    expect(fileBadge('Knowledge/Reports/pipeline-weekly.md').badge).toBe('MD'); // .md → MD (mockup)
-    expect(fileBadge('Knowledge/Library/page.html').badge).toBe('HTML');
-    expect(fileBadge('Knowledge/Docs/spec.docx').badge).toBe('DOCX');
-    expect(fileBadge('Knowledge/Notes/plain.txt').badge).toBe('DOC'); // default
-  });
-  it('every badge is non-empty and carries a color', () => {
-    for (const p of ['a.pptx', 'b.png', 'c.pdf', 'd.md', 'e.html', 'f.docx', 'g.txt']) {
-      const b = fileBadge(p);
-      expect(b.badge.length).toBeGreaterThan(0);
-      expect(b.color.length).toBeGreaterThan(0);
-    }
+describe('the preview is closed first', () => {
+  it('by Escape and by the page\'s name; the search box keeps its own Escape', async () => {
+    const { close } = show();
+    fireEvent.click(await screen.findByText('Ai native deck'));
+    const box = screen.getByRole('textbox') as HTMLInputElement;
+    fireEvent.change(box, { target: { value: 'deck' } });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(box.value).toBe('');
+    expect(screen.getByTestId('output-preview')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId('output-close'), { key: 'Escape' });
+    expect(screen.queryByTestId('output-preview')).toBeNull();
+    fireEvent.click(await screen.findByText('Ai native deck'));
+    act(() => { window.dispatchEvent(new CustomEvent(PAGE_HOME_EVENT)); });
+    expect(screen.queryByTestId('output-preview')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
   });
 });
 
-describe('friendlyTitle (pure) — AC4', () => {
-  it('strips a leading YYYY-MM-DD date + extension, de-slugs, title-cases', () => {
-    expect(friendlyTitle('2026-08-30-ai-native-ee-oe-deck.html')).toBe('Ai Native Ee Oe Deck');
+describe('search and stars', () => {
+  const type = (value: string) => fireEvent.change(screen.getByTestId('artifacts-search'), { target: { value } });
+  const files = () => screen.queryAllByTestId('artifacts-file').map((r) => within(r).getByTestId('artifacts-open').title);
+
+  it('the search reads every file: older ones, notes, a pipeline report by its task', async () => {
+    show();
+    await screen.findByText('Weekly');
+    type('flagship');
+    await waitFor(() => expect(files()).toEqual(['Knowledge/Library/2026-08-20-old-flagship.pdf']));
+    type('TECH');
+    await waitFor(() => expect(files()).toEqual(['Projects/SwarmAI/2-understanding/TECH.md']));
+    type('data root');
+    expect(await screen.findByText('Fix the data root')).toBeInTheDocument();
+    type('zzz');
+    expect(await screen.findByTestId('artifacts-no-match')).toHaveTextContent('No file matches.');
   });
-  it('no date prefix: just de-slug + title-case, preserves acronym caps', () => {
-    expect(friendlyTitle('SecDLC-flywheel.png')).toBe('SecDLC Flywheel');
+
+  it('Escape empties the search and stays; on an empty box it is left for the page', async () => {
+    show();
+    await screen.findByText('Weekly');
+    const box = screen.getByTestId('artifacts-search') as HTMLInputElement;
+    type('flagship');
+    await waitFor(() => expect(files()).toHaveLength(1));
+    expect(fireEvent.keyDown(box, { key: 'Escape' })).toBe(false);     // handled here
+    expect(box.value).toBe('');
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(fireEvent.keyDown(box, { key: 'Escape' })).toBe(true);
   });
-  it('strips ONLY the last extension (dots in the middle survive)', () => {
-    expect(friendlyTitle('v1.2-deck.html')).toBe('V1.2 Deck');
+
+  it('a hit opens in the preview too', async () => {
+    show();
+    await screen.findByText('Weekly');
+    type('flagship');
+    fireEvent.click(await screen.findByText('Old flagship'));
+    expect(await screen.findByTestId('viewer')).toHaveTextContent('old-flagship.pdf');
   });
-  it('all-date name → basename fallback, never empty', () => {
-    expect(friendlyTitle('2026-09-30.md')).toBe('2026-09-30.md');
+
+  it('a long result says how many of how many', async () => {
+    svc.fetchProducts.mockResolvedValue(Array.from({ length: 120 }, (_, i) => prod(`Knowledge/Reports/note-${i}.md`, 1)));
+    show();
+    await screen.findAllByTestId('artifacts-outcome');
+    type('note');
+    expect(await screen.findByTestId('artifacts-capped')).toHaveTextContent('100 of 120');
+    expect(files()).toHaveLength(100);
+  });
+
+  it('the star beside the search lists the starred files, of any role and age', async () => {
+    show();
+    await screen.findByText('Weekly');
+    fireEvent.click(screen.getByTestId('artifacts-starred'));
+    expect(files()).toEqual(['Projects/SwarmAI/2-understanding/TECH.md', 'Knowledge/Library/2026-08-20-old-flagship.pdf']);
+  });
+
+  it('with none starred it says how to star one', async () => {
+    svc.fetchProducts.mockResolvedValue([prod('Knowledge/Reports/weekly.md', 0)]);
+    show();
+    await screen.findByText('Weekly');
+    fireEvent.click(screen.getByTestId('artifacts-starred'));
+    expect(screen.getByTestId('artifacts-no-match')).toHaveTextContent('No starred files yet.');
+  });
+
+  it('a row\'s star is saved and lit at once, and does not open the file', async () => {
+    svc.setStarred.mockReturnValue(new Promise(() => {}));             // still being saved
+    show();
+    await screen.findByText('Weekly');
+    const star = () => within(outcome('Weekly')).getByTestId('artifacts-star');
+    expect(star().getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(star());
+    expect(svc.setStarred).toHaveBeenCalledWith('default', 'Knowledge/Reports/weekly.md', true);
+    await waitFor(() => expect(star().getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.queryByTestId('output-preview')).toBeNull();
+  });
+
+  it('a star that could not be saved goes back', async () => {
+    let fail = () => {};
+    svc.setStarred.mockReturnValue(new Promise((_, reject) => { fail = () => reject(new Error('down')); }));
+    show();
+    await screen.findByText('Weekly');
+    const star = () => within(outcome('Weekly')).getByTestId('artifacts-star');
+    fireEvent.click(star());
+    await waitFor(() => expect(star().getAttribute('aria-pressed')).toBe('true'));
+    fail();
+    await waitFor(() => expect(star().getAttribute('aria-pressed')).toBe('false'));
   });
 });
 
-describe('absoluteTime (pure) — AC4', () => {
-  it('renders YYYY-MM-DD HH:MM in local time', () => {
-    expect(absoluteTime('2026-06-04T01:13:16+00:00')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
-  });
-  it('unparseable → empty string (never crashes a row)', () => {
-    expect(absoluteTime('not-a-date')).toBe('');
-    expect(absoluteTime('')).toBe('');
-  });
-});
-
-describe('relativeTime (pure) — hover title', () => {
-  it('unparseable → empty string', () => {
-    expect(relativeTime('not-a-date', NOW)).toBe('');
-  });
-});
-
-describe('parentRunLabel (pure) — Pipeline row fallback', () => {
-  it('labels a REPORT.md by its parent run dir', () => {
-    expect(parentRunLabel('Projects/SwarmAI/.artifacts/runs/run_2274b401/REPORT.md')).toBe('run_2274b401');
-  });
-});
-
-// ─────────────────────────── render contract ───────────────────────────
-
-describe('ArtifactsContent — time-grouped list', () => {
-  let fetchProducts: ReturnType<typeof vi.fn>;
-  let closeSpy: ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    fetchProducts = vi.fn().mockResolvedValue(FIXTURE);
-    closeSpy = vi.fn();
-  });
-
-  it('a failed first load shows the error with a Retry that fetches again (OverlayState)', async () => {
-    fetchProducts = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(FIXTURE);
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    expect(await screen.findByTestId('artifacts-error')).toHaveTextContent(/Couldn't load products/);
+describe('before there is a list', () => {
+  it('loading, then an error with a Retry that reads again', async () => {
+    svc.fetchProducts.mockReset().mockRejectedValueOnce(new Error('down')).mockResolvedValue(FIXTURE);
+    show();
+    expect(screen.getByTestId('artifacts-loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('artifacts-error')).toHaveTextContent("Couldn't load what Swarm made.");
     fireEvent.click(screen.getByTestId('artifacts-retry'));
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    expect(fetchProducts).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('Weekly')).toBeInTheDocument();
+    expect(svc.fetchProducts).toHaveBeenCalledTimes(2);
   });
 
-  it('AC3: renders the primary role (Deliverables) as a TIME-GROUPED list with This week / Last week headers', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    expect(screen.getByText('Last week')).toBeInTheDocument();
-    // primary rows shown as list rows (not thumbnail cards)
-    expect(screen.getAllByTestId('artifacts-row').length).toBeGreaterThan(0);
-    expect(screen.queryByTestId('artifacts-card-thumb')).toBeNull(); // no thumbnails
-  });
-
-  it('AC4: a row shows badge + friendly title + full dir + absolute timestamp', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument()); // friendly title
-    expect(screen.queryByText('2026-09-29-ai-native-deck.html')).toBeNull();             // not raw filename
-    const badges = screen.getAllByTestId('artifacts-row-badge');
-    expect(badges.some((b) => /DECK/i.test(b.textContent ?? ''))).toBe(true);
-    expect(screen.getByText('Projects/AIDLC/assets')).toBeInTheDocument();               // FULL dir
-    const times = screen.getAllByTestId('artifacts-row-time');
-    expect(times[0].textContent).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);              // absolute time
-  });
-
-  it('AC5: type chips switch the primary role; the time-window chip defaults to past-2-weeks', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    // wait for DATA (the rolefilter renders immediately during loading, so it's not a data anchor)
-    await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-    for (const role of ['Deliverables', 'Knowledge', 'Pipeline', 'Activity']) {
-      expect(screen.getByTestId(`artifacts-chip-${role}`)).toBeInTheDocument();
-    }
-    // window chip defaults to the 2-week label
-    expect(screen.getByTestId('artifacts-window-chip').textContent).toMatch(/两周|2\s*week/i);
-    // switch primary to Knowledge → its item becomes a primary time-grouped row
-    // (friendlyTitle strips the extension: TECH.md → "TECH")
-    fireEvent.click(screen.getByTestId('artifacts-chip-Knowledge'));
-    await waitFor(() => expect(screen.getByText('TECH')).toBeInTheDocument());
-  });
-
-  it('AC6: rows beyond the 2-week window fold into a "▸ N more" row that expands', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    // the 40-day-old deck is Earlier → folded, not shown
-    expect(screen.queryByText('Ai Native Ee Oe Deck')).toBeNull();
-    expect(screen.getByTestId('artifacts-fold')).toBeInTheDocument();
-    // expand the fold → Earlier rows appear
-    fireEvent.click(screen.getByTestId('artifacts-fold'));
-    await waitFor(() => expect(screen.getByText('Ai Native Ee Oe Deck')).toBeInTheDocument());
-  });
-
-  it('AC5: search IGNORES the time window — a match older than 2 weeks appears', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    // "ee-oe" only matches the 40-day-old (Earlier, folded) deck
-    fireEvent.change(screen.getByTestId('artifacts-search'), { target: { value: 'ee-oe' } });
-    await waitFor(() => expect(screen.getByText('Ai Native Ee Oe Deck')).toBeInTheDocument());
-    // and the window chip reads as ignored while searching
-    expect(screen.getByTestId('artifacts-window-chip').textContent).toMatch(/忽略|ignore/i);
-  });
-
-  it('demoted drawers: the non-primary roles render as collapsible drawers below', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    // Knowledge/Pipeline/Activity are demoted drawers (Deliverables is primary)
-    expect(screen.getByTestId('artifacts-drawer-Knowledge')).toBeInTheDocument();
-    expect(screen.getByTestId('artifacts-drawer-Pipeline')).toBeInTheDocument();
-    expect(screen.getByTestId('artifacts-drawer-Activity')).toBeInTheDocument();
-    // a drawer is collapsed by default → its row not shown until toggled
-    expect(screen.queryByText('Artifacts data root-fix')).toBeNull();
-    fireEvent.click(screen.getByTestId('artifacts-drawer-toggle-Pipeline'));
-    await waitFor(() => expect(screen.getByText('Artifacts data root-fix')).toBeInTheDocument());
-  });
-
-  it('AC8: a Pipeline row shows the server displayLabel (task name), not the raw run-id', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('artifacts-drawer-toggle-Pipeline'));
-    await waitFor(() => expect(screen.getByText('Artifacts data root-fix')).toBeInTheDocument());
-    expect(screen.queryByText('run_2274b401')).toBeNull();
-  });
-
-  it('a gitignored primary row surfaces a `local` badge (the blind-spot fix)', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-    expect(screen.getByTestId('artifacts-gitignored-badge')).toBeInTheDocument();
-  });
-
-  it('clicking a row dispatches swarm:open-file with the path AND calls close()', async () => {
-    const onOpen = vi.fn();
-    document.addEventListener(OPEN_FILE_EVENT, onOpen as EventListener);
-    try {
-      renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-      await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-      fireEvent.click(screen.getByText('Ai Native Deck'));
-      expect(onOpen).toHaveBeenCalledTimes(1);
-      const ev = onOpen.mock.calls[0][0] as CustomEvent;
-      expect(ev.detail).toEqual({ path: 'Projects/AIDLC/assets/2026-09-29-ai-native-deck.html' });
-      expect(closeSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      document.removeEventListener(OPEN_FILE_EVENT, onOpen as EventListener);
-    }
-  });
-
-  it('empty data renders the friendly empty state (no crash)', async () => {
-    fetchProducts.mockResolvedValue([]);
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByTestId('artifacts-empty')).toBeInTheDocument());
-    expect(screen.getByText(/No products yet/i)).toBeInTheDocument();
-  });
-
-  it('search with no match renders the no-match empty state', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('This week')).toBeInTheDocument());
-    fireEvent.change(screen.getByTestId('artifacts-search'), { target: { value: 'zzzznomatch' } });
-    await waitFor(() => expect(screen.getByTestId('artifacts-empty')).toBeInTheDocument());
-    expect(screen.getByText(/No products match/i)).toBeInTheDocument();
+  it('nothing made yet says what will show here', async () => {
+    svc.fetchProducts.mockResolvedValue([]);
+    show();
+    expect(await screen.findByTestId('artifacts-empty')).toHaveTextContent('Nothing here yet.');
   });
 });
 
-// ─────────────────────────── star / favorite (run_2b7230be) ───────────────────────────
-
-describe('ArtifactsContent — star/favorite', () => {
-  let fetchProducts: ReturnType<typeof vi.fn>;
-  let setStarred: ReturnType<typeof vi.fn>;
-  let closeSpy: ReturnType<typeof vi.fn>;
-
-  // A fixture with a starred row that is OLD (>14d → Earlier) so the starred view
-  // must ignore the time window to show it.
-  const STARRED_FIXTURE: Product[] = [
-    prod('Projects/AIDLC/assets/2026-09-29-ai-native-deck.html', 'Deliverables', { lastTouched: daysAgo(1) }),
-    prod('Knowledge/Library/2026-06-01-old-flagship-deck.html', 'Deliverables', { lastTouched: daysAgo(120), starred: true }),
-    prod('Projects/SwarmAI/2-understanding/TECH.md', 'Knowledge', { kind: 'knowledge', lastTouched: daysAgo(3), starred: true }),
-  ];
-
-  beforeEach(() => {
-    fetchProducts = vi.fn().mockResolvedValue(STARRED_FIXTURE);
-    setStarred = vi.fn().mockResolvedValue(undefined);
-    closeSpy = vi.fn();
-  });
-
-  it('AC5: renders the ★ Starred chip FIRST in the chip row, with the starred count', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} setStarred={setStarred} now={NOW} />);
-    // wait for DATA to load (the chip renders during loading with count 0)
-    await waitFor(() => expect(screen.getByTestId('artifacts-chip-Starred').textContent).toMatch(/2/));
-    const chipRow = screen.getByTestId('artifacts-rolefilter');
-    // Starred chip is the FIRST child of the chip row
-    expect(chipRow.firstElementChild).toBe(screen.getByTestId('artifacts-chip-Starred'));
-  });
-
-  it('AC5: clicking the Starred chip shows ONLY starred rows AND ignores the time window (a 120-day-old starred deck appears)', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} setStarred={setStarred} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('artifacts-chip-Starred'));
-    // the 120-day-old starred deck (Earlier) is now visible — window ignored
-    await waitFor(() => expect(screen.getByText('Old Flagship Deck')).toBeInTheDocument());
-    // the unstarred recent deck is gone (starred-only)
-    expect(screen.queryByText('Ai Native Deck')).toBeNull();
-    // the starred Knowledge row (cross-role) also shows
-    expect(screen.getByText('TECH')).toBeInTheDocument();
-    // window chip reads as ignored
-    expect(screen.getByTestId('artifacts-window-chip').textContent).toMatch(/收藏时忽略|ignore/i);
-  });
-
-  it('AC5: a per-row star toggle calls setStarred with the negated state and optimistically lights up', async () => {
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} setStarred={setStarred} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-    // the recent deck is unstarred → its row star toggles it ON
-    const rows = screen.getAllByTestId('artifacts-row');
-    const deckRow = rows.find((r) => r.textContent?.includes('Ai Native Deck'))!;
-    const star = deckRow.querySelector('[data-testid="artifacts-row-star"]') as HTMLElement;
-    fireEvent.click(star);
-    expect(setStarred).toHaveBeenCalledWith('default', 'Projects/AIDLC/assets/2026-09-29-ai-native-deck.html', true);
-  });
-
-  it('AC5: clicking a row star does NOT also open the file (stopPropagation — RP20)', async () => {
-    const onOpen = vi.fn();
-    document.addEventListener(OPEN_FILE_EVENT, onOpen as EventListener);
-    try {
-      renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} setStarred={setStarred} now={NOW} />);
-      await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-      const rows = screen.getAllByTestId('artifacts-row');
-      const deckRow = rows.find((r) => r.textContent?.includes('Ai Native Deck'))!;
-      const star = deckRow.querySelector('[data-testid="artifacts-row-star"]') as HTMLElement;
-      fireEvent.click(star);
-      expect(onOpen).not.toHaveBeenCalled(); // star click did not open the file
-      expect(closeSpy).not.toHaveBeenCalled();
-    } finally {
-      document.removeEventListener(OPEN_FILE_EVENT, onOpen as EventListener);
-    }
-  });
-
-  it('AC5: an optimistic star lights immediately, then ROLLS BACK when the endpoint rejects', async () => {
-    setStarred = vi.fn().mockRejectedValue(new Error('network down'));
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} setStarred={setStarred} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('Ai Native Deck')).toBeInTheDocument());
-    const rows = screen.getAllByTestId('artifacts-row');
-    const deckRow = rows.find((r) => r.textContent?.includes('Ai Native Deck'))!;
-    const star = deckRow.querySelector('[data-testid="artifacts-row-star"]') as HTMLButtonElement;
-    // unstarred initially
-    expect(star.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(star);
-    expect(setStarred).toHaveBeenCalledWith('default', 'Projects/AIDLC/assets/2026-09-29-ai-native-deck.html', true);
-    // after the rejection settles, the optimistic patch is rolled back → back to unstarred
-    await waitFor(() => {
-      const r = screen.getAllByTestId('artifacts-row').find((x) => x.textContent?.includes('Ai Native Deck'))!;
-      const s = r.querySelector('[data-testid="artifacts-row-star"]') as HTMLButtonElement;
-      expect(s.getAttribute('aria-pressed')).toBe('false');
-    });
-  });
-
-  it('AC6: Starred view with 0 favorites shows the star guide, not the generic empty state', async () => {
-    fetchProducts.mockResolvedValue([
-      prod('Projects/AIDLC/assets/deck.html', 'Deliverables', { lastTouched: daysAgo(1) }), // none starred
-    ]);
-    renderWithClient(<ArtifactsContent close={closeSpy} fetchProducts={fetchProducts} setStarred={setStarred} now={NOW} />);
-    await waitFor(() => expect(screen.getByText('Deck')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('artifacts-chip-Starred'));
-    await waitFor(() => expect(screen.getByTestId('artifacts-starred-empty')).toBeInTheDocument());
-    expect(screen.queryByTestId('artifacts-empty')).toBeNull();
-    expect(screen.getByText(/click ☆|favorites/i)).toBeInTheDocument();
+describe('relativeTime', () => {
+  it('minutes, hours, days, then the date; empty when it cannot be read', () => {
+    const at = (min: number) => relativeTime(new Date(NOW - min * 60_000).toISOString(), NOW);
+    expect([at(0), at(5), at(180), at(2 * 1440), at(10 * 1440)]).toEqual(['now', '5m', '3h', '2d', '2026-09-20']);
+    expect(relativeTime('not-a-date', NOW)).toBe('');
   });
 });

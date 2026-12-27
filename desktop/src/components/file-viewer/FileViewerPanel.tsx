@@ -10,7 +10,7 @@
  * - `PANEL_CONSTANTS`   — Min/max/default width values
  */
 
-import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer, type CSSProperties } from 'react';
+import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer } from 'react';
 import FileViewer from './FileViewer';
 import type { FileViewerProps } from './FileViewer';
 import { CanvasOutputRail } from './CanvasOutputRail';
@@ -264,14 +264,6 @@ function FileViewerPanelImpl({
   // drag-end (mouseup + cleanup flush), so the drag path has zero synchronous I/O.
   const rafIdRef = useRef<number | null>(null);
   const pendingWidthRef = useRef(0);
-  // Accent tint for the divider seam = the primary accent, dimmed by the seam's
-  // own `opacity` in index.css. (Earlier this read navSource, but navSource is only
-  // set by nav-CARD clicks — the auto-surface path never sets it, so it would show
-  // a stale, unrelated region color. A fixed accent is honest; a session-specific
-  // tint would need a real prop.)
-  // The SOLID hairlines (nav-bar bottom, rail left, spout edges) do NOT read this —
-  // they read --canvas-edge, the one shared dimmed frame-line token (index.css).
-  const canvasTint = 'var(--color-primary)';
   // Expand/collapse: snap to a wide review width and back. Remembers the
   // pre-expand width so collapse restores exactly what the user had.
   const [expanded, setExpanded] = useState(false);
@@ -596,14 +588,13 @@ function FileViewerPanelImpl({
     return (
       <div
         className={`relative flex-shrink-0 ${widthEase}`}
-        style={{ width: RAIL_WIDTH, marginRight: PANEL_CONSTANTS.RIGHT_GAP, '--spout-tint': canvasTint } as CSSProperties}
+        style={{ width: RAIL_WIDTH, marginRight: PANEL_CONSTANTS.RIGHT_GAP }}
         data-testid="file-viewer-panel"
       >
-        <div className="canvas-spout" aria-hidden="true" data-testid="canvas-spout" />
         <button
           type="button"
           onClick={onRevealCanvas}
-          className="canvas-rail group w-full h-full flex flex-col items-center gap-3 pt-3 cursor-pointer border-l border-[var(--canvas-edge)]"
+          className="canvas-rail group w-full h-full flex flex-col items-center gap-3 pt-3 cursor-pointer"
           title={t('ui.FileViewerPanel.openCanvas')}
           aria-label={t('ui.FileViewerPanel.openCanvas')}
           data-testid="canvas-resident-rail"
@@ -640,14 +631,13 @@ function FileViewerPanelImpl({
     return (
       <div
         className={`relative flex-shrink-0 ${widthEase}`}
-        style={{ width: RAIL_WIDTH, marginRight: PANEL_CONSTANTS.RIGHT_GAP, '--spout-tint': canvasTint } as CSSProperties}
+        style={{ width: RAIL_WIDTH, marginRight: PANEL_CONSTANTS.RIGHT_GAP }}
         data-testid="file-viewer-panel"
       >
-        <div className="canvas-spout" aria-hidden="true" data-testid="canvas-spout" />
         <button
           type="button"
           onClick={expandFromRail}
-          className="canvas-rail group w-full h-full flex flex-col items-center gap-3 pt-3 cursor-pointer border-l border-[var(--canvas-edge)]"
+          className="canvas-rail group w-full h-full flex flex-col items-center gap-3 pt-3 cursor-pointer"
           title={t('ui.FileViewerPanel.expandCanvas')}
           aria-label={t('ui.FileViewerPanel.expandCanvas')}
           data-testid="canvas-rail"
@@ -685,16 +675,10 @@ function FileViewerPanelImpl({
 
   return (
     <div
-      className={`relative flex-shrink-0 flex ${isDragging ? '' : widthEase}`}
-      style={{ width: revealWidth, marginRight: PANEL_CONSTANTS.RIGHT_GAP, '--spout-tint': canvasTint } as CSSProperties}
+      className={`canvas-panel relative flex-shrink-0 flex ${isDragging ? '' : widthEase}`}
+      style={{ width: revealWidth, marginRight: PANEL_CONSTANTS.RIGHT_GAP }}
       data-testid="file-viewer-panel"
     >
-      {/* Spout — a small triangle sitting IN the panel's left edge (inside the
-          panel box, not overhanging chat), pointing left toward the chat: reads
-          as "this Canvas spouted out of the conversation." Tinted with the
-          session accent. Vertically centered on the chat window (CSS top:50%
-          translateY(-50%)), not pinned to the header row. */}
-      <div className="canvas-spout" aria-hidden="true" data-testid="canvas-spout" />
       {/* Resize handle — left edge, doubles as the colorful Canvas↔chat divider.
           `.canvas-divider` is `position:relative` (index.css) so its `::after` grip
           bar centers on the seam; `.canvas-grip-active` shows the grip while dragging
@@ -727,12 +711,8 @@ function FileViewerPanelImpl({
           "Canvas 开着时 chat input 输入卡死" lag (run_1cb87e1a): a keystroke's
           textarea `height='auto'` dirties document layout; without containment the
           browser re-lays-out the whole Canvas subtree (O(lines)) every keypress.
-          MUST stay on this INNER content column, NOT the outer panel box — the outer
-          box holds the `.canvas-spout` at left:-10px, and `contain` there would
-          establish a containing block that clips the overhanging spout. The panel is
-          fixed-width (outer box: flex-shrink-0 + explicit style.width), so typing
-          never changes Canvas width → `layout` containment is both effective and
-          spout-safe. `contain:layout` (NOT paint/content/size) does not clip. It DOES
+          The panel is fixed-width (outer box: flex-shrink-0 + explicit style.width), so
+          typing never changes the Canvas width. `contain:layout` does not clip. It DOES
           make this column the containing block of fixed-position descendants (CSS
           Containment), so anything fixed inside the Canvas that is placed with viewport
           coordinates MUST be portaled to <body> (FileEditorCore's selection toolbar was

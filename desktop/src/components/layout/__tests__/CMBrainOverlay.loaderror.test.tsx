@@ -1,14 +1,14 @@
 /**
- * CMBrainOverlay "Needs you" load-error classification (de-mask sweep, run_d6fd2c13).
- * The needs-error path had ZERO coverage. Verifies the queue-load failure now
+ * CMBrainOverlay "Needs you" load-error classification of what every turn carries.
+ * A failed load
  * classifies 4xx-vs-outage while PRESERVING the domain nuance ("This is NOT
- * 'nothing to do'.") on the outage branch (WARN-1 + WARN-2 from Gate-1).
+ * 'nothing to do'.") on the outage branch.
  *
  * CMBrain uses TanStack Query (api.get under the hood) — mock api.get to reject,
  * wrap in a QueryClientProvider with retry disabled so isError fires immediately.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CMBrainContent } from '../CMBrainOverlay';
 import api, { ApiError } from '../../../services/api';
@@ -18,7 +18,6 @@ vi.mock('../../../services/api', async (importOriginal) => {
   return { ...actual, default: { get: vi.fn() } };
 });
 
-// M3: CMBrainContent renders immediately (host-owned open) — no show-event needed.
 function renderOpen() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -26,6 +25,7 @@ function renderOpen() {
       <CMBrainContent />
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByTestId('cm-tab-context'));
 }
 
 describe('CMBrainOverlay needs-error classification', () => {
@@ -49,7 +49,7 @@ describe('CMBrainOverlay needs-error classification', () => {
     );
     renderOpen();
     const err = await screen.findByTestId('cm-needs-error');
-    expect(err.textContent).toContain('nothing to do'); // WARN-1: nuance preserved
+    expect(err.textContent).toContain('nothing to do');
     expect(err.textContent).toContain('SwarmAI may not be running');
     expect(err.textContent).not.toContain('client error');
   });

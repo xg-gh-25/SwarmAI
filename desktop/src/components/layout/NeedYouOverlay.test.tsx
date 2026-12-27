@@ -57,15 +57,6 @@ function wrap(qc: QueryClient) {
 }
 const freshQc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-describe('NeedYouOverlay — labels', () => {
-  it('in the English locale both tabs are English', () => {
-    fetchAttention.mockResolvedValue(ok);
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
-    expect(screen.getByTestId('need-you-tab')).toHaveTextContent('Needs you');
-    expect(screen.getByTestId('cdf-tab')).toHaveTextContent('Cognition flow');
-  });
-});
-
 describe('NeedYouOverlay — data', () => {
   beforeEach(() => fetchAttention.mockReset());
 
@@ -111,7 +102,7 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     dispatch: { message: 'learn the digest', context: { kind: 'job_digest' } } };
   const both = { items: [PERSON, AGENT, AGENT2], counts: { blocking: 2, review: 1, person: 1, agent: 2 } };
 
-  it("a person's item is a card titled by the thing, with its ask; the tab counts only the person's", async () => {
+  it("a person's item is a card titled by the thing, with its ask; Swarm's are rows apart", async () => {
     fetchAttention.mockResolvedValue(both);
     render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
     const card = await screen.findByTestId('needs-you-card');
@@ -119,7 +110,6 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     expect(card).toHaveTextContent('Seen 3 times');
     expect(screen.getByTestId('needs-you-ask')).toHaveTextContent(en.needYou.ask.governance);
     expect(screen.getAllByTestId('needs-you-card')).toHaveLength(1);
-    expect(screen.getByTestId('need-you-tab-count')).toHaveTextContent('1');
     expect(screen.getAllByTestId('needs-you-swarm-row')).toHaveLength(2);
   });
 
@@ -141,12 +131,11 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     expect(screen.getByTestId('needs-you-missed')).toHaveTextContent(en.needYou.notLanded);
   });
 
-  it('with nothing for the person: one calm line, no count, and Swarm’s rows still listed', async () => {
+  it('with nothing for the person: one calm line, and Swarm’s rows still listed', async () => {
     fetchAttention.mockResolvedValue({ items: [AGENT], counts: { blocking: 1, review: 0, person: 0, agent: 1 } });
     render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
     expect(await screen.findByTestId('needs-you-calm')).toHaveTextContent(en.needYou.empty);
     expect(screen.queryByTestId('needs-you-card')).toBeNull();
-    expect(screen.queryByTestId('need-you-tab-count')).toBeNull();
     expect(screen.getByTestId('needs-you-swarm-row')).toHaveTextContent('Evening scan');
   });
 

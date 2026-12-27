@@ -74,7 +74,7 @@ def test_overlay_only_reports_ui_state():
     """User opened a nav overlay (e.g. History) with no Canvas/file open."""
     section = _render_ui_context_section({"active_overlay": "swarm:show-history"})
     assert "## Current UI State" in section
-    assert "history" in section.lower()
+    assert "All Chats" in section
 
 
 def test_overlay_over_file_notes_occlusion():
@@ -99,7 +99,8 @@ def test_overlay_alone_no_occlusion_note():
 # ── active_overlay injection hardening ──────────────────────────────────────
 
 def test_overlay_label_known_id():
-    assert _overlay_label("swarm:show-todo") == "ToDo"
+    # where the person finds it, in the words of the nav
+    assert _overlay_label("swarm:show-todo") == "Needs You → ToDo"
 
 
 def test_overlay_label_unknown_id_sanitized():

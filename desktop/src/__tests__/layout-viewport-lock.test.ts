@@ -203,7 +203,7 @@ describe('Layout viewport lock — MUST NOT CHANGE (preserved behaviors)', () =>
   it('the chat panel is the container the column measures against', () => {
     const chatPage = readFileSync(resolve(PROJECT_ROOT, 'src/pages/ChatPage.tsx'), 'utf-8');
     // without it, 70cqi and --chat-gutter resolve against the viewport, not the panel
-    expect(chatPage).toMatch(/className="chat-panel [^"]*flex-1/);
+    expect(chatPage).toMatch(/className="[^"]*\bchat-panel [^"]*flex-1/);
   });
 
   it('rate-limit row sits on the shared chat column', () => {
@@ -223,9 +223,10 @@ describe('Layout viewport lock — MUST NOT CHANGE (preserved behaviors)', () =>
     const chatHeaderFile = readFileSync(
       resolve(PROJECT_ROOT, 'src/pages/chat/components/ChatHeader.tsx'), 'utf-8'
     );
-    // ChatHeader: h-10 ... flex-shrink-0
-    expect(chatHeaderFile).toMatch(/h-10/);
-    expect(chatHeaderFile).toMatch(/flex-shrink-0/);
+    // one bar for the tabs, Swarm Out and a page: its height is the class's
+    expect(chatHeaderFile).toMatch(/'app-bar swarm-out-bar' : 'app-bar'/);
+    expect(INDEX_CSS).toMatch(/\.app-bar\s*\{[^}]*flex:\s*none[^}]*\}/);
+    expect(INDEX_CSS).toMatch(/\.app-bar\s*\{[^}]*height:\s*\d+px/);
   });
 
   it('BottomBar must remain fixed height and unshrinkable', () => {

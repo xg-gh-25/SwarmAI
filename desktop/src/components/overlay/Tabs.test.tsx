@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { Tabs } from './index';
+import { Tabs, ViewSwitch } from './index';
 
 afterEach(cleanup);
 
@@ -50,5 +50,26 @@ describe('Tabs', () => {
     render(<Tabs value="a" onChange={onChange} items={[{ key: 'a', label: 'A' }, { key: 'b', label: 'B', testid: 'x' }]} />);
     fireEvent.click(screen.getByTestId('x'));
     expect(onChange).toHaveBeenCalledWith('b');
+  });
+});
+
+describe('ViewSwitch', () => {
+  it('the arrows move along it, and only Enter or a click chooses', () => {
+    const chosen = vi.fn();
+    render(<ViewSwitch value="a" onChange={chosen} items={[{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }, { key: 'c', label: 'C' }]} />);
+    const [a, b, c] = screen.getAllByRole('tab');
+    expect([a.tabIndex, b.tabIndex, c.tabIndex]).toEqual([0, -1, -1]);
+    a.focus();
+    fireEvent.keyDown(a, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(b);
+    fireEvent.keyDown(b, { key: 'End' });
+    expect(document.activeElement).toBe(c);
+    fireEvent.keyDown(c, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(a);
+    fireEvent.keyDown(a, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(c);
+    expect(chosen).not.toHaveBeenCalled();
+    fireEvent.click(c);
+    expect(chosen).toHaveBeenCalledWith('c');
   });
 });

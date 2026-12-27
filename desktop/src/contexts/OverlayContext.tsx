@@ -29,6 +29,7 @@
 import { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef, ReactNode } from 'react';
 import { BACK_TO_CHAT_EVENT, ALL_SHOW_EVENTS } from '../components/layout/useExclusiveOverlay';
 import type { OverlayId } from '../components/layout/overlayIds';
+import { goSwarmOut } from '../stores/mainPlaceStore';
 
 /** `swarm:show-brain-hub` → `brain-hub`. The registry id is the event suffix; the
  *  events⊆ids invariant is test-enforced (overlayIds.test.ts), so every
@@ -90,6 +91,13 @@ export function OverlayProvider({ children }: OverlayProviderProps) {
     openingSelf.current = true;
     window.dispatchEvent(new CustomEvent(BACK_TO_CHAT_EVENT));
     openingSelf.current = false;
+    // the pipelines are a view of the Swarm Out tab (overlayIds.ROUTED_IDS), not a page
+    // over the chat: every link that opens them goes there
+    if (id === 'pipeline') {
+      setActiveOverlay(null);
+      goSwarmOut('pipelines');
+      return;
+    }
     setActiveOverlay(id);
   }, []);
 

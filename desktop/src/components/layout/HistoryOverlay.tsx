@@ -1,8 +1,7 @@
 /**
  * HistoryOverlay — the left-nav "History" surface: a READ-ONLY browser.
  *
- * Opens on `swarm:show-history` (via useExclusiveOverlay → single-overlay mux +
- * back-to-chat). Two panes inside the fullscreen Modal:
+ * Opens on `swarm:show-history`. Two panes, and no message box: a chat goes on in its tab.
  *   • LEFT  — the searchable session list (HistoryView; content-FTS search box,
  *             empty query → time-grouped fallback). The person's own chats by
  *             default; what SwarmAI started by itself (Bots, automatic runs) is
@@ -109,6 +108,16 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
     return () => clearTimeout(timer);
   }, [searchText]);
 
+  // A chat deleted while a search is shown leaves its results too: the list is read again
+  // after a delete, the search is not.
+  const listed = useRef(new Set<string>());
+  useEffect(() => {
+    const now = new Set(sessions.map((s) => s.id));
+    const gone = [...listed.current].filter((id) => !now.has(id));
+    listed.current = now;
+    if (gone.length) setSearchResults((r) => r && r.filter((s) => !gone.includes(s.id)));
+  }, [sessions]);
+
   // Load the preview pane's messages when the selected session changes.
   useEffect(() => {
     if (!previewSession) {
@@ -165,7 +174,7 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
   return (
       <div className="flex-1 min-h-0 flex" data-testid="history-overlay">
         {/* LEFT — session list */}
-        <div className="w-80 shrink-0 border-r border-[var(--color-border)] flex flex-col min-h-0">
+        <div className="w-80 shrink-0 flex flex-col min-h-0">
           {(scope === 'unattended' || unattended > 0 || sessions.some((s) => s.unattended)) && (
             <div className="px-3 pt-3">
               <Segmented value={scope} onChange={setScope} options={[
@@ -192,14 +201,14 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
 
         {/* RIGHT — read-only preview. min-w floor so the pane can't collapse to
             0 when the modal clamps narrow (list is a fixed 320px). */}
-        <div className="flex-1 flex flex-col min-h-0 min-w-[280px]" data-testid="history-preview">
+        <div className="history-sheet flex-1 flex flex-col min-h-0 min-w-[280px] overflow-hidden" data-testid="history-preview">
           {!previewSession ? (
             <div className="flex-1 flex items-center justify-center text-small text-[var(--color-text-muted)]">
               {t('ui.HistoryOverlay.selectToPreview')}
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3 px-4 py-2 border-b border-[var(--color-border)]">
+              <div className="flex items-center gap-3 px-5 py-2.5">
                 <div className="flex-1 min-w-0">
                   <p className="text-body truncate text-[var(--color-text)]">{previewSession.title}</p>
                   <p className="text-meta text-[var(--color-text-muted)]">{t('ui.HistoryOverlay.readOnlyPreview')}</p>
@@ -207,13 +216,12 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
                 <button
                   onClick={handleResume}
                   disabled={previewLoading}
-                  className="btn-md btn-soft transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="btn-md btn-primary shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <span className="material-symbols-outlined icon-sm">open_in_new</span>
                   {t('ui.HistoryOverlay.resumeInTab')}
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto px-4 py-3">
+              <div className="flex-1 overflow-y-auto px-5 py-3">
                 {previewLoading ? (
                   <p className="text-meta text-[var(--color-text-muted)] text-center py-6">{t('ui.HistoryOverlay.loading')}</p>
                 ) : previewMessages.length === 0 ? (

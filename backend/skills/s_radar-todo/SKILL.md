@@ -6,11 +6,11 @@ tier: always
 # ToDo Skill
 
 > Skill NAME (`s_radar-todo`) is a legacy identifier — kept stable. The SURFACE is
-> the left-nav **ToDo card** (`nav-todo` → `swarm:show-todo` → `ToDoOverlay`, a
-> fullscreen Flow|History workbench). There is NO "Radar sidebar" anymore.
+> the **ToDo** tab of **Needs You** in the left nav (`swarm:show-todo` → `ToDoOverlay`),
+> with an Open and a Done view. There is NO "Radar sidebar" anymore.
 
-Manage ToDo items surfaced in the left-nav ToDo card/overlay. ToDos are stored in
-SQLite (`~/.swarm-ai/data.db`) and displayed in the ToDo overlay's Flow board. Reads go
+Manage the ToDo items shown under Needs You → ToDo. ToDos are stored in
+SQLite (`~/.swarm-ai/data.db`) and displayed in its Open view. Reads go
 straight to the database; every write that makes or closes a ToDo goes through the
 local daemon, so the same admission checks and the same close judge apply to you as to
 every other writer.

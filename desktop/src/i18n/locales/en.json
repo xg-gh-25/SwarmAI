@@ -41,7 +41,6 @@
       "status": "Status",
       "actions": "Actions",
       "type": "Type",
-      "all": "All",
       "system": "System",
       "updated": "Updated",
       "optional": "Optional"
@@ -423,8 +422,8 @@
       "thisTab": "This tab",
       "streaming": "A response is still being written: closing stops it.",
       "agents": "Background agents still running: {{count}}. Closing stops them, and their results are lost.",
-      "runsHandover": "Hive runs sent from this session have not landed: {{count}}. Closing hands them to the Swarm Out tab, which follows them and lands them.",
-      "runsNoHeir": "Hive runs sent from this session have not landed: {{count}}. No session can take them over yet: send a message in the Swarm Out tab first, or wait until they land.",
+      "runsHandover": "Hive runs sent from this session have not landed: {{count}}. Closing hands them to Swarm Out, which follows them and lands them.",
+      "runsNoHeir": "Hive runs sent from this session have not landed: {{count}}. No session can take them over yet: send a message in Swarm Out first, or wait until they land.",
       "runsWaiting": "Hive runs sent from this session have not landed: {{count}}.",
       "lead": "This session runs a pipeline. Parts of it still work on Hives: {{count}}. This session brings their results back, so close the tab after the pipeline ends.",
       "runsUnknown": "The Hive runs could not be read, so it is not known whether this session still has runs to land.",
@@ -432,17 +431,17 @@
       "openSwarmOut": "Open Swarm Out",
       "untitled": "Untitled",
       "more": "and {{count}} more",
-      "handoverFailed": "The runs could not be handed to the Swarm Out tab, so this tab is still open. Try again, or cancel.",
-      "handoverLeft": "Some runs could not be handed to the Swarm Out tab, so this tab is still open.",
+      "handoverFailed": "The runs could not be handed to Swarm Out, so this tab is still open. Try again, or cancel.",
+      "handoverLeft": "Some runs could not be handed to Swarm Out, so this tab is still open.",
       "thisSession": "This session",
       "titleDelete": "{{name}} still has runs out",
       "blockedTitleDelete": "{{name}} cannot be deleted yet",
-      "runsHandoverDelete": "Hive runs sent from this session have not landed: {{count}}. Before the delete they are handed to the Swarm Out tab, which follows them and lands them.",
+      "runsHandoverDelete": "Hive runs sent from this session have not landed: {{count}}. Before the delete they are handed to Swarm Out, which follows them and lands them.",
       "leadDelete": "This session runs a pipeline. Parts of it still work on Hives: {{count}}. This session brings their results back, so delete it after the pipeline ends.",
       "handoverDelete": "Hand to Swarm Out and delete",
-      "handoverFailedDelete": "The runs could not be handed to the Swarm Out tab, so the session was not deleted. Try again, or cancel.",
-      "handoverLeftDelete": "Some runs could not be handed to the Swarm Out tab, so the session was not deleted.",
-      "refused": "This session still has Hive runs that have not landed, but they cannot be listed right now. Delete it after they land, or handle them in the Swarm Out tab.",
+      "handoverFailedDelete": "The runs could not be handed to Swarm Out, so the session was not deleted. Try again, or cancel.",
+      "handoverLeftDelete": "Some runs could not be handed to Swarm Out, so the session was not deleted.",
+      "refused": "This session still has Hive runs that have not landed, but they cannot be listed right now. Delete it after they land, or handle them in Swarm Out.",
       "actionFailed": "That did not work. The tab or session is unchanged; try again."
     },
     "disconnectedPlaceholder": "SwarmAI is offline...",
@@ -503,8 +502,6 @@
       }
     },
     "swarmOut": {
-      "running": "{{n}} running",
-      "waiting": "{{n}} waiting for you",
       "hiveTabFrom": "From Swarm Out · {{title}}",
       "dispatch": {
         "ok": "Dispatched to a Hive",
@@ -998,7 +995,8 @@
     "view": {
       "run": "Runs",
       "history": "History",
-      "settings": "Settings"
+      "settings": "Settings",
+      "pipelines": "Pipelines"
     },
     "history": {
       "refusals_one": "Refused once · {{private}} of them needed a private network no Hive could take",
@@ -1306,7 +1304,7 @@
       "openOldFailed": "Couldn't open the previous session; you can find it in history",
       "long": "This session is long (context {{pct}}%). Dispatch state lives in the dashboard on the left and in the dispatch log, so a new session from \"New session\" at the top right loses nothing and replies faster.",
       "gotIt": "Got it",
-      "placeholder": "Describe the task to send to a Hive…"
+      "placeholder": "What should Swarm send out?"
     },
     "review": {
       "startedAt": "Started {{at}}",
@@ -1813,8 +1811,7 @@
         "accepted": "accepted, 72 hours",
         "discarded": "discarded",
         "last": "last done · {{title}}",
-        "lastNone": "nothing done yet",
-        "ask": "→ Say what to do on the right; Swarm sends it out"
+        "lastNone": "nothing done yet"
       },
       "unsentWps": "{{wps}} not sent",
       "unsentOut": "{{wps}} sent, not on this board",
@@ -2338,7 +2335,8 @@
         "gone": "This session is gone",
         "notNow": "It did not open; try again"
       }
-    }
+    },
+    "chatTitle": "Send work out"
   },
   "usage": {
     "windowLabel": "Window",
@@ -2422,13 +2420,9 @@
     }
   },
   "needYou": {
-    "tabAttention": "Needs you",
-    "tabFlow": "Cognition flow",
-    "title": "Need You",
     "loadFailed": "Couldn't load the attention queue.",
     "empty": "Nothing needs your decision right now",
     "tabGuide": "How it works",
-    "tabHealth": "Health",
     "openSwarmOut": "Open Swarm Out",
     "source": {
       "escalation": "Question",
@@ -3823,9 +3817,8 @@
     },
     "CMBrainOverlay": {
       "tabsLabel": "Context & Memory",
-      "tabContext": "Context",
-      "tabMemory": "Memory",
-      "tabKnowledge": "Knowledge",
+      "tabContext": "Carried every turn",
+      "tabMemory": "Learned",
       "tabHow": "How it works",
       "injectedWhat": "tokens, carried into every turn",
       "ofBudget": "{{pct}}% of the {{budget}} budget",
@@ -4096,7 +4089,7 @@
     "HistoryOverlay": {
       "selectToPreview": "Select a conversation to preview",
       "readOnlyPreview": "Read-only preview",
-      "resumeInTab": "Resume in tab",
+      "resumeInTab": "Continue this chat",
       "loading": "Loading…",
       "noMessages": "No messages"
     },
@@ -4293,8 +4286,6 @@
     },
     "OverlayHost": {
       "backTo": "Back to {{name}}",
-      "home": "{{name}} home",
-      "toClose": "to close",
       "loading": "Loading…"
     },
     "FileAttachmentPreview": {
@@ -4304,17 +4295,24 @@
       "total": "Total: {{size}}"
     },
     "ChatHeader": {
-      "swarmOut": "Swarm Out",
       "outputsOpenCanvas_one": "{{count}} output — open Canvas",
       "outputsOpenCanvas_other": "{{count}} outputs — open Canvas",
       "outputs_one": "{{count}} output",
-      "outputs_other": "{{count}} outputs"
+      "outputs_other": "{{count}} outputs",
+      "backToChats": "Back to your chats",
+      "backToSwarmOut": "Back to Swarm Out",
+      "chats": "Chats",
+      "chatsWorking_one": "{{count}} chat working",
+      "chatsWorking_other": "{{count}} chats working",
+      "chatsWaiting_one": "{{count}} chat waits for you",
+      "chatsWaiting_other": "{{count}} chats wait for you",
+      "hiveSession": "Hive session"
     },
     "SessionTab": {
       "close": "Close {{title}}"
     },
     "SwarmOutDashboard": {
-      "title": "Swarm Out"
+      "views": "Swarm Out views"
     },
     "TerminalTab": {
       "addedToChat": "Added to chat",
@@ -4331,7 +4329,6 @@
       "unsupported": "Your browser does not support this video format."
     },
     "ToDoOverlay": {
-      "statusOpen": "Open",
       "statusPending": "Pending",
       "statusInProgress": "In Progress",
       "statusCompleted": "Completed",
@@ -4361,27 +4358,17 @@
       "priorityNone": "none",
       "errWithdraw": "Could not withdraw that ToDo — please try again.",
       "errChangeStatus": "Could not change status — please try again.",
-      "range": "Range",
       "newTodo": "New ToDo",
       "truncated": "Showing the most recent {{cap}} ToDos — narrow the time range to see a focused set.",
       "dismiss": "dismiss",
-      "kpiCompletedRange": "Completed · {{range}}",
-      "kpiCompletion": "Completion",
-      "weeklyActivity": "Weekly activity",
       "created": "Created",
       "completed": "Completed",
-      "sourceDistribution": "Source distribution",
-      "noActivity": "No activity in range",
-      "weekTooltip": "{{week}}: {{created}} created / {{completed}} completed",
-      "noData": "No data in range",
       "priority": "Priority",
       "title": "Title",
       "source": "Source",
       "dispatch": "Hand to Swarm Out",
       "withdraw": "Withdraw",
       "changeStatus": "Change status",
-      "emptyHint": "No ToDos match this filter — ask Swarm in chat, or <act>+ New ToDo</act>.",
-      "guide": "<em>Just ask Swarm in chat.</em> Say <em>“add a todo to …”</em> and it captures full context (files, design docs, next step) automatically. Chat also handles <em>bulk import</em> (e.g. “import my open tasks from another tool”), <em>updates</em> (“mark the sign-in todo done”), and <em>reports</em> (“how much did I finish this week?”). Or add one manually with <act>+ New ToDo</act>.",
       "nextStep": "Next step",
       "timeline": "Timeline",
       "dispatched": "Dispatched",
@@ -4426,38 +4413,21 @@
       "creating": "Creating…",
       "saveChanges": "Save changes",
       "createTodo": "Create ToDo",
-      "range7d": "7d",
-      "range30d": "30d",
-      "range90d": "90d",
       "source_manual": "Added by you",
       "source_email": "Email",
       "source_slack": "Slack",
       "source_meeting": "Meeting",
       "source_integration": "Connected tool",
       "source_chat": "From a chat",
-      "source_ai_detected": "Found by Swarm"
+      "source_ai_detected": "Found by Swarm",
+      "viewOpen": "Open",
+      "viewDone": "Done",
+      "emptyOpen": "No open ToDos.",
+      "emptyDone": "Nothing finished in this period.",
+      "showOlder": "Show older than {{days}} days"
     },
     "JobsRunsOverlay": {
-      "viewJobs": "Jobs",
-      "viewRuns": "Runs",
       "newJob": "New Job",
-      "newJobPlus": "+ New Job",
-      "sentenceEnd": ".",
-      "bannerAsk": "Just ask Swarm in chat",
-      "bannerAiNative": "— for example",
-      "bannerExample": "“schedule a job to … every weekday 9am”",
-      "bannerSetsUp": "— and it sets up the time, the instructions and the tools for you. Chat also handles",
-      "bannerEdits": "edits",
-      "bannerEditsExample": "(“pause the stock-analysis job”) and",
-      "bannerDeletes": "deletes",
-      "bannerManual": "Or add one manually with",
-      "emptyJobs": "No jobs yet — ask Swarm in chat to schedule one, or",
-      "statTotal": "total",
-      "statHealthy": "healthy",
-      "statFailing": "failing",
-      "statNeverRun": "never run",
-      "statMonthlySpend": "monthly spend",
-      "noRuns": "No runs yet.",
       "schedule": "Schedule",
       "cron": "Cron (UTC)",
       "totalRuns": "Total runs",
@@ -4811,30 +4781,30 @@
       "kindUrl": "web"
     },
     "ArtifactsOverlay": {
-      "roleDeliverables": "Deliverables",
-      "roleKnowledge": "Knowledge",
-      "rolePipeline": "Pipeline",
-      "roleActivity": "Activity",
-      "roleOther": "Other",
-      "bucketThisWeek": "This week",
-      "bucketLastWeek": "Last week",
-      "bucketEarlier": "Earlier",
-      "searchPlaceholder": "Search all artifacts (ignores the time window)…",
-      "starredChip": "Starred · {{n}}",
-      "windowIgnoredStarred": "Time window · ignored for starred",
-      "windowIgnoredSearch": "Time window · ignored while searching",
-      "windowPastTwoWeeks": "Time window · past 2 weeks",
-      "loadError": "Couldn't load products.",
-      "starredEmpty": "No favorites yet. Hover any row and click the star to save the products you reopen often — they show here across all time.",
-      "empty": "No products yet. Decks, reports, and files you create show up here.",
-      "noMatch": "No products match your search.",
-      "earlierFoldPrefix": "Earlier ·",
-      "earlierFoldSuffix": "more · click to expand",
-      "gitignoredTitle": "Not in git (local-only) — surfaced anyway",
-      "gitignoredBadge": "local",
       "unstar": "Unstar",
       "star": "Star",
-      "starred": "Starred"
+      "kinds": "Kinds",
+      "kind_all": "All",
+      "kind_document": "Documents",
+      "kind_deck": "Decks",
+      "kind_mockup": "Mockups",
+      "kind_screenshot": "Screenshots",
+      "searchPlaceholder": "Search every file",
+      "starredOnly": "Starred files",
+      "starredEmpty": "No starred files yet. Point at a row and click its star to keep it here.",
+      "loadError": "Couldn't load what Swarm made.",
+      "empty": "Nothing here yet. Decks, reports and files Swarm makes show up here.",
+      "noneOfKind": "Nothing of this kind yet.",
+      "noMatch": "No file matches.",
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "noDate": "No date",
+      "general": "General",
+      "fromHive": "{{brain}} · from a Hive",
+      "files": "{{count}} files",
+      "older_one": "{{count}} older",
+      "older_other": "{{count}} older",
+      "capped": "The newest {{shown}} of {{total}}. Type more to narrow it down."
     },
     "AIModelsTab": {
       "thinking": "Thinking",
@@ -5165,15 +5135,7 @@
       "usageLabel": "Token usage — open the usage view",
       "usageTitle": "{{details}}\n\nClick: the usage view",
       "today": "Today",
-      "total": "Total",
-      "history": "History",
-      "artifacts": "Artifacts",
-      "zoneWork": "Work",
-      "zoneSystem": "System",
-      "needsAttention": "needs attention",
-      "actionRequired": "action required",
-      "badgeCount_one": "{{count}} waiting on you",
-      "badgeCount_other": "{{count}} waiting on you"
+      "total": "Total"
     },
     "TreeNodeRow": {
       "linkedFolder": "Linked folder",
@@ -5949,31 +5911,30 @@
       "rose": "Rose"
     },
     "navTable": {
-      "history": "History",
+      "history": "All Chats",
       "artifacts": "Artifacts",
-      "needYou": "Need You",
-      "cm": "C&M",
-      "subGlobalBrain": "Global Brain",
+      "needYou": "Needs You",
       "library": "Library",
-      "subBookshelf": "Bookshelf",
-      "brainHub": "Brain Hub",
-      "subBrainHub": "what each project knows, delivers and learns",
+      "brainHub": "All Brains",
       "newBrain": "New Brain",
-      "subNewBrain": "Grow a new brain",
       "inbox": "Inbox",
       "bots": "Bots",
       "todo": "ToDo",
       "workspace": "Workspace",
-      "subWorkspace": "SwarmWS workspace explorer",
-      "pipeline": "Pipeline",
+      "pipeline": "Pipelines",
       "pollinate": "Pollinate",
-      "jobsRuns": "Jobs & Runs",
+      "jobsRuns": "On a schedule",
       "capabilities": "Capabilities",
-      "subCapabilities": "Apps, skills, experts and connections",
       "usage": "Usage",
-      "subUsage": "What SwarmAI's model use costs",
-      "osEval": "OS Eval",
-      "settings": "Settings"
+      "osEval": "Quality",
+      "settings": "Settings",
+      "decisions": "Decisions",
+      "outputs": "Outputs",
+      "swarmOut": "Swarm Out",
+      "brain": "Brain",
+      "memory": "Memory",
+      "learning": "Learning",
+      "health": "Health"
     },
     "brainMapModel": {
       "sectionIdentity": "Identity",
@@ -6504,6 +6465,35 @@
       "dayShort_4": "Thu",
       "dayShort_5": "Fri",
       "dayShort_6": "Sat"
+    },
+    "SettingsRail": {
+      "you": "You",
+      "swarm": "Swarm",
+      "app": "This app",
+      "models": "LLM Models",
+      "awsAccount": "Swarm AWS Account"
+    },
+    "JobsPane": {
+      "source_user": "Your jobs",
+      "source_system": "Built in",
+      "count_healthy": "{{count}} healthy",
+      "count_failing": "{{count}} failing",
+      "count_idle": "{{count}} off or not run yet",
+      "empty": "No jobs yet. Ask Swarm in a chat to schedule one, for example “every weekday at 9, …”."
+    },
+    "LeftNav": {
+      "label": "Places",
+      "yourChats": "Your chats",
+      "backToChats": "Back to your chats",
+      "waiting_one": "{{count}} waits for you",
+      "waiting_other": "{{count}} wait for you",
+      "running": "{{count}} running"
+    },
+    "OutputPreview": {
+      "change": "Change this",
+      "openInCanvas": "Open in Canvas",
+      "changePrompt": "Change {{path}}: ",
+      "close": "Close the preview"
     }
   },
   "sessionRuns": {
