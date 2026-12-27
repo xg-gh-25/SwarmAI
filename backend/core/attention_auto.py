@@ -1082,9 +1082,12 @@ async def _waited(key: str) -> tuple[str, str, int]:
 # ── the unattended run: CDF's door for a digest, else a session ──────────────
 
 def learn_digest(item: Any) -> tuple[str, str]:
-    """A digest to CDF's external-content door (S6): no tools, references only."""
+    """A digest to CDF's external-content door (S6): no tools, references only. It is a
+    job's own run result, so it goes as one (``s6_external.job_result_text`` and
+    ``JOB_RESULT_NOTE``), never as a generic outside document."""
     from core.ingestion import api_v2
-    from core.ingestion.sources.s6_external import extract_external
+    from core.ingestion.sources.s6_external import (JOB_RESULT_NOTE, extract_external,
+                                                     job_result_text)
 
     ctx = (item.dispatch or {}).get("context") or {}
     path = Path(str(ctx.get("path") or "")).resolve()
@@ -1092,9 +1095,9 @@ def learn_digest(item: Any) -> tuple[str, str]:
         return FAILED, "The digest is not a job result file."
     content = path.read_text(encoding="utf-8", errors="replace")
     root_id = api_v2.register_root("file_revision", f"{path}#file", content, "external")
-    units = extract_external(f"job-digest:{path.name}", content,
+    units = extract_external(f"job-digest:{path.name}", job_result_text(content),
                              evidence_anchor=f"doc:{root_id}",
-                             project_hint=item.brain)
+                             project_hint=item.brain, note=JOB_RESULT_NOTE)
     return DONE, f"Sent to Cognitive Distillation: {len(units)} item(s) to keep."
 
 

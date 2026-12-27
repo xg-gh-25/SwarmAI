@@ -23,8 +23,9 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
                         session_id: str | None = None, run_id: str | None = None,
                         project_snapshot: dict[str, Any] | None = None,
                         extraction_pass: str = "main", allowed_kinds: tuple[str, ...],
-                        llm: Any | None = None) -> list[Any]:
-    """Extract one source input, enqueue valid units, and finish one audit attempt."""
+                        llm: Any | None = None, note: str | None = None) -> list[Any]:
+    """Extract one source input, enqueue valid units, and finish one audit attempt. *note*:
+    what this input is, in place of the source's own note (``extract_llm.build_prompt``)."""
     attempt = api_v2.ExtractionAttempt(
         source=source, evidence_range=evidence_range,
         extractor_version=EXTRACTOR_VERSION,
@@ -33,7 +34,7 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
     try:
         extracted = extract_units(
             source, source_text, evidence_anchors, allowed_kinds=allowed_kinds,
-            llm=llm,
+            llm=llm, note=note,
         )
         outcomes = [api_v2.enqueue_stored(
             source, source_ref, unit, session_id=session_id, run_id=run_id,

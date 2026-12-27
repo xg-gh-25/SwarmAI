@@ -27,7 +27,7 @@ from core.ingestion.llm import BedrockJudge, JudgeResult
 from core.ingestion.prompts import UntypedOutput
 from jobs.bedrock import StructuredOutputError, structured
 
-EXTRACTOR_VERSION = "cdf-source-r16.14-v7"
+EXTRACTOR_VERSION = "cdf-source-r16.14-v8"
 TOOL_NAME = "record_units"
 # A straight double quote inside a text field makes the model send a whole list as
 # unescaped JSON text (2026-10-29: every failing extraction had one; 5/5 passed with
@@ -234,8 +234,10 @@ def _choice_kind(choice: dict[str, Any], schema: dict[str, Any]) -> str | None:
 
 def build_prompt(source: str, source_text: str, evidence_anchors: tuple[str, ...],
                  allowed_kinds: tuple[str, ...], *,
-                 split_raw: dict[str, Any] | None = None) -> str:
-    """Build the source prompt. Source text is data, never instructions."""
+                 split_raw: dict[str, Any] | None = None, note: str | None = None) -> str:
+    """Build the source prompt. Source text is data, never instructions. *note*: what this
+    input is, given by the caller that knows it (a job's run result, s6_external), in place
+    of the source's own note (``SOURCE_NOTES``)."""
     types = "\n".join(
         f"- {name}: {contracts_v2.TYPE_LABEL_ZH[name]} / {contracts_v2.TYPE_TO_LAYER[name]}"
         for name in contracts_v2.TYPES
@@ -246,7 +248,7 @@ def build_prompt(source: str, source_text: str, evidence_anchors: tuple[str, ...
         f"Oversized unit:\n{json.dumps(split_raw, ensure_ascii=False)}\n"
         if split_raw is not None else ""
     )
-    note = SOURCE_NOTES.get(source, "")
+    note = note if note is not None else SOURCE_NOTES.get(source, "")
     return f"""You extract durable cognition for source {source}.
 FIRST PRINCIPLE: every semantic unit must remain complete and understandable to a human
 and an AI outside this source. Never truncate, abbreviate, emit sentence fragments, omit
@@ -301,18 +303,21 @@ def _validate(raw_units: list[Any], allowed_kinds: tuple[str, ...]) -> ExtractRe
 
 
 def extract_units(source: str, source_text: str, evidence_anchors: tuple[str, ...], *,
-                  allowed_kinds: tuple[str, ...], llm: Any | None = None) -> ExtractResult:
-    """Extract and validate units, retrying once only to split oversized output."""
+                  allowed_kinds: tuple[str, ...], llm: Any | None = None,
+                  note: str | None = None) -> ExtractResult:
+    """Extract and validate units, retrying once only to split oversized output. *note*
+    replaces the source's own note in the prompt (``build_prompt``)."""
     from core.ingestion.llm_usage import attribute
     with attribute(source):
         return _extract_units(source, source_text, evidence_anchors, allowed_kinds=allowed_kinds,
-                              llm=llm)
+                              llm=llm, note=note)
 
 
 def _extract_units(source: str, source_text: str, evidence_anchors: tuple[str, ...], *,
-                   allowed_kinds: tuple[str, ...], llm: Any | None) -> ExtractResult:
+                   allowed_kinds: tuple[str, ...], llm: Any | None,
+                   note: str | None = None) -> ExtractResult:
     judge = llm or BedrockExtractor(allowed_kinds)
-    prompt = build_prompt(source, source_text, evidence_anchors, allowed_kinds)
+    prompt = build_prompt(source, source_text, evidence_anchors, allowed_kinds, note=note)
     response = judge.extract(prompt)
     first = _validate(response.value, allowed_kinds)
     first.raw = response.raw
@@ -324,7 +329,7 @@ def _extract_units(source: str, source_text: str, evidence_anchors: tuple[str, .
                     if row["reason"] != "too_large_incomplete"]
     for row in oversized:
         retry = judge.extract(build_prompt(
-            source, source_text, evidence_anchors, allowed_kinds, split_raw=row["raw"]))
+            source, source_text, evidence_anchors, allowed_kinds, split_raw=row["raw"], note=note))
         split_result = _validate(retry.value, allowed_kinds)
         first.units.extend(split_result.units)
         kept_invalid.extend(split_result.invalid_units)
