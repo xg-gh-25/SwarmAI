@@ -340,8 +340,8 @@ function Commands({ view, mode, setMode, onContinue, onChanged, onLeave, onSettl
   const run = async (key: string, f: () => Promise<void>) => {
     setBusy(key); setError(null); setNote(null);
     try { await f(); } catch (e) {
-      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(detail || t('ui.PipelineOverlay.commandFailed'));
+      const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      setError(typeof detail === 'string' && detail ? detail : t('ui.PipelineOverlay.commandFailed'));
     } finally { setBusy(null); }
   };
   const act = (key: PipelineCommand) => {

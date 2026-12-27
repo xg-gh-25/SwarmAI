@@ -167,10 +167,11 @@ function fromStatus(status: number, data: unknown, error: AxiosError): ErrorResp
 
 // Custom error class for API errors
 export class ApiError extends Error {
-  public readonly response: ErrorResponse;
+  /** the parsed error, and what the server answered (`status` absent: no answer) */
+  public readonly response: ErrorResponse & { status?: number; data?: unknown };
   public readonly statusCode: number;
 
-  constructor(response: ErrorResponse, statusCode: number = 500) {
+  constructor(response: ErrorResponse & { status?: number; data?: unknown }, statusCode: number = 500) {
     super(response.message);
     this.name = 'ApiError';
     this.response = response;
@@ -254,7 +255,9 @@ api.interceptors.response.use(
       }
     }
 
-    return Promise.reject(new ApiError(parsedError, statusCode));
+    // the answer itself stays on the error: callers read `response.status` / `response.data`
+    return Promise.reject(new ApiError(
+      { ...parsedError, status: error.response?.status, data: error.response?.data }, statusCode));
   }
 );
 

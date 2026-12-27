@@ -438,8 +438,8 @@ function AddFolderButton({ onIndexing }: { onIndexing: () => void }) {
             : t('ui.LibraryOverlay.mountedDocsEmpty'));
           void qc.invalidateQueries({ queryKey: ['library-mounts'] });
         } catch (err: unknown) {
-          const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-          toast(detail || t('ui.LibraryOverlay.mountFailed'));
+          const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+          toast(typeof detail === 'string' && detail ? detail : t('ui.LibraryOverlay.mountFailed'));
         }
       }
     } catch {
