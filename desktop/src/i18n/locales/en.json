@@ -178,7 +178,7 @@
       "label": "Queued — will send when ready",
       "cancel": "Cancel queued message",
       "alreadySending": "That message is already being sent.",
-      "cancelFailed": "Could not cancel the queued message. Try again.",
+      "cancelFailed": "Could not cancel the message. Try again.",
       "afterQuestion": "Queued — sends after you answer the question above",
       "afterPermission": "Queued — sends after you decide the permission above"
     },
@@ -186,7 +186,10 @@
       "waiting": "Read after the current step",
       "stopAndSend": "Stop & send now",
       "readDuring": "Read during the turn",
-      "readAfter": "Read after the reply"
+      "readAfter": "Read after the reply",
+      "cancel": "Cancel",
+      "alreadyRead": "That message was already read, so it cannot be taken back.",
+      "attachAgain": "The message is back in the input box. Attach its files again."
     },
     "input": {
       "dropFiles": "Drop files here",

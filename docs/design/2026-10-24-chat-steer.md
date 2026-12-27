@@ -521,7 +521,7 @@ COLD（`session_unit.py` 的 PIT01 处理，`_crash_to_cold_async`），所以 E
 | 回退、已回显（D6 正在读它那一轮） | `reader_closed`，`echo_seen = True` | Stop 停的就是这个 turn，不再发 |
 
 第二行和现在排队消息的行为一致：Stop 不清排队（`interrupt_session` 不碰 pending），排队的消息在
-Stop 后照常发出。不在 Stop 时撤回已写入 stdin 的消息。转回排队的行由 drain 的 `claim_pending_batch`
+Stop 后照常发出。Stop 本身不撤回已写入 stdin 的消息（用户主动撤回见 D9）。转回排队的行由 drain 的 `claim_pending_batch`
 把 `created_at` 改成取走时间（`6a75af694`），所以它排在 Stop 写的所有行（回执、turn_changes、
 deliverables）之后，不用另取 `transcript_order` 的锁。
 
@@ -532,6 +532,29 @@ result 处并入 steer，或者按 E1 在 `error_during_execution` 之后开 ste
 那种错位（停掉的 turn 的卡跑到下一条消息下面）。所以：回显晚于本 turn 的 Stop 回执时，行的时间取
 回执之前（排在 Stop flush 的行之后、回执之前），标签照常记 `during` / `after`；它属于被停掉的 turn，
 不再发（上表第一、三行）。`confirm_steer` 不取 `user_row` 的锁：那会把它排到产物之后，还要等 30 秒。
+
+### D9 取消（2026-12-28，XG）
+
+没读到的 steer 可以撤回。它已经在 CLI 的 stdin 里，只删我们这边的行挡不住 CLI 去读，所以先问 CLI：
+控制请求 `cancel_async_message`（带写入时的 uuid），CLI 的回答说了算。用自带的 2.1.354 实测：还没读
+→ `cancelled: true`，立刻返回（工具在跑也一样），模型从没看到它；已读 → `cancelled: false`。
+SDK 没有公开这个请求，用的是 `client._query._send_control_request`，由 `test_steer_cancel` 守着它还在。
+
+入口是排队取消的同一个 `DELETE /chat/sessions/{sid}/pending/{client_id}` → `SessionRouter.cancel_message`：
+
+| CLI 的回答 | 那时的 steer | 处理 | 返回 |
+|---|---|---|---|
+| `cancelled: true` | — | `drop_claim`（原 turn 正等它时，用手里的 Result 收尾，同 D6 写入失败那条）；忘掉它带的前缀和 UI 块；删行并释放发送账本，同一事务 | 200，带 `text`、`blocks` |
+| `cancelled: true`，但删行失败 | — | 放回排队，界面上仍可取消 | 503 |
+| `cancelled: false` | 还在途 | 已读，回显在路上：什么都不改 | 409 |
+| 出错（进程没了、旧 CLI） | 还在途 | 什么都不改 | 503，可再试 |
+| 10 秒还没回答 | 还在途 | 页面不再等，请求继续：CLI 之后仍可能撤回，没人知道的话这条会被当成已读。再点一次等的是同一个请求 | 503，可再试 |
+| `false` 或没有回答 | 已转回排队（Stop、进程没了，D8） | 按排队消息取消 | 按结果 |
+| — | 已经没有这条（上次撤回成功但回答丢了，或在别处撤回） | — | 410，前端按撤回成功处理 |
+
+前端（`pages/chat/cancelMessage.ts`）：等待行上多一个 Cancel；撤回后从该会话的每个 tab 去掉气泡，文字
+和附件放回输入框，放在之后输入的内容**前面**，两边都不丢。附件只有发送它的窗口里还有（`_sentDrafts`），
+刷新后撤回只能放回文字（来自服务端，气泡里只有 200 字预览），并提示重新添加附件。
 
 ## 5. P0 结论（2026-10-25）
 

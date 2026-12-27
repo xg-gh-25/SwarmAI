@@ -1698,20 +1698,25 @@ async def enable_mcp_for_session(session_id: str, body: dict):
 
 @router.delete("/sessions/{session_id}/pending/{client_id}")
 async def cancel_pending_message(session_id: str, client_id: str):
-    """Cancel one queued message (docs/design/chat-turn-liveness.md S3).
+    """Cancel one message the session has not read yet: queued (docs/design/
+    chat-turn-liveness.md S3) or written into the running turn (docs/design/
+    2026-10-24-chat-steer.md D9).
 
-    Only a message no drain has taken yet: it is removed and its send-ledger
-    entry released. 409 when a drain already took it (it is being sent), 404
-    when there is no such queued message. The session's state (with its queue)
-    is pushed to its tabs after a cancel."""
+    It is removed and its send-ledger entry released; the reply carries what goes back
+    to the input box (``text``, ``blocks``). 409 when it was read or is being sent, 410
+    when there is no such message any more (cancelled before), 503 when the running process gave no answer. The
+    session's state (with its queue) is pushed to its tabs after a cancel."""
     from core import session_pending, session_state
-    result = await session_pending.cancel_unclaimed(session_id, client_id)
+    back = await session_pending.message_to_give_back(session_id, client_id)
+    result = await _get_router().cancel_message(session_id, client_id)
     if result == "claimed":
-        raise HTTPException(status_code=409, detail="The message is already being sent.")
+        raise HTTPException(status_code=409, detail="The message was already read or is being sent.")
     if result == "missing":
-        raise HTTPException(status_code=404, detail="No such queued message.")
+        raise HTTPException(status_code=410, detail="That message is gone: it was cancelled before.")
+    if result == "failed":
+        raise HTTPException(status_code=503, detail="The message could not be cancelled. Try again.")
     session_state.publish(_get_router(), session_id)
-    return {"status": "cancelled", "clientId": client_id}
+    return {"status": "cancelled", "clientId": client_id, **(back or {})}
 
 
 @router.post("/sessions/{session_id}/model-wait/try")

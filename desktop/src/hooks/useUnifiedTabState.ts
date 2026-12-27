@@ -240,6 +240,11 @@ export interface UnifiedTab {
    *  turn (receipt ``steer``; value: its time): "Waiting" until a list read after
    *  it decides (the snapshot's ``steering`` / ``pending``), as _queuedLocal. */
   _steerLocal?: Map<string, number>;
+  /** What this tab sent while busy, as it was typed and attached, for a cancel to give
+   *  back (chat-steer D9). Dropped when read; the rest when the next one is sent. */
+  _sentDrafts?: Map<string, { text: string; attachments: import('../types').UnifiedAttachment[] }>;
+  /** messages the user cancelled: a list read before the cancel does not bring them back */
+  _cancelledCids?: Set<string>;
   /** when the session last went idle: a steer receipt or list read from before it
    *  speaks for an ended turn and makes nothing Waiting (chat-steer frontend §4) */
   _steerTurnEndAt?: number;

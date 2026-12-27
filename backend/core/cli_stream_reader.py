@@ -456,10 +456,11 @@ class CliStreamReader:
         return None
 
     def drop_claim(self, uuid: str) -> None:
-        """Withdraw a claim whose message was never written (the write failed)."""
+        """Withdraw a claim whose message the CLI will not read: the write failed, or
+        the CLI took it off its queue (``SessionRouter.cancel_message``)."""
         ts = self._claims.pop(uuid, None)
         if ts is not None:
-            ts._end(TurnAbandoned("the user message was not written"))
+            ts._end(TurnAbandoned("the user message was withdrawn"))
 
     def start_sink(self, ts: TurnStream) -> bool:
         """Mark an injected stream as consumed by the session's sink. False when it was

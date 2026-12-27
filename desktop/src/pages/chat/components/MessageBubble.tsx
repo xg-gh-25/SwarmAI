@@ -50,7 +50,7 @@ export interface MessageBubbleProps {
   /** Background agents still run for this (last) message's session: see AssistantMessageView. */
   waitingOnAgents?: boolean;
   /** Called when user cancels a queued message. Only relevant for user messages with isQueued=true. */
-  onCancelQueued?: () => void;
+  onCancelQueued?: () => void | Promise<void>;
   /** Re-send a user message the backend never accepted (sendState 'failed'). */
   onRetrySend?: () => void;
   /** Continue on the last message's error card (see AssistantMessageView). */
@@ -93,7 +93,7 @@ function MessageBubbleImpl({
     return (
       <UserMessageView
         message={message}
-        onCancelQueued={message.isQueued ? onCancelQueued : undefined}
+        onCancelQueued={message.isQueued || message.steerWaiting ? onCancelQueued : undefined}
         onRetrySend={message.sendState === 'failed' ? onRetrySend : undefined}
         sessionId={sessionId}
       />

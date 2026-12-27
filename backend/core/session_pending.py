@@ -679,16 +679,43 @@ async def list_pending(session_id: str) -> list[dict]:
     return out
 
 
-async def cancel_unclaimed(session_id: str, client_id: str) -> str:
+async def message_to_give_back(session_id: str, client_id: str) -> dict | None:
+    """What a cancel hands back to the input box: ``text`` (the message's first text
+    block, whole: a tab that did not send it knows only a 200-character preview) and
+    ``blocks`` (more than one: files were attached). None: no unsent message."""
+    async with _pooled(_get_db_path(), readonly=True) as conn:
+        cursor = await conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND sent = 0 "
+            "AND json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, "
+            "'$.client_id') = ?", (session_id, client_id))
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    try:
+        content = json.loads(row[0]) if row[0] else ""
+    except (json.JSONDecodeError, TypeError):
+        content = ""
+    if isinstance(content, str):
+        return {"text": content, "blocks": 1}
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    text = next((b.get("text") or "" for b in blocks if b.get("type") == "text"), "")
+    return {"text": text, "blocks": len(blocks)}
+
+
+async def cancel_unclaimed(session_id: str, client_id: str, *, taken_back: bool = False) -> str:
     """Cancel one queued message by its client_id: ``cancelled`` (its row is deleted
     and its send-ledger entry released, so the same client_id may be sent again),
-    ``claimed`` (a drain already took it — it is being delivered), or ``missing``.
+    ``claimed`` (a drain already took it, or it was delivered), or ``missing`` (there is
+    no such message: it was cancelled before).
+
+    ``taken_back``: the CLI gave the message up unread (``SessionRouter.cancel_message``),
+    so its row goes too while it is still a steer in flight.
 
     One transaction (docs/design/chat-turn-liveness.md S1 v4 RC-D): the row's
     delete and the ledger's release commit together, so a retry of the same
     client_id never sees a receipt naming a deleted row. Under the per-session seq
-    lock, so it can never race ``claim_pending_batch``: the delete only takes a row
-    that is still unsent AND unclaimed."""
+    lock, which every queue writer holds, so nothing claims the row between the
+    check and the delete."""
     db_path = _get_db_path()
 
     async def _do() -> str:
@@ -696,19 +723,20 @@ async def cancel_unclaimed(session_id: str, client_id: str) -> str:
             async with _pooled(db_path) as conn:
                 await conn.execute("PRAGMA busy_timeout=5000")
                 cursor = await conn.execute(
-                    "SELECT id, claimed_at FROM messages WHERE session_id = ? AND sent = 0 "
-                    "AND json_extract(metadata, '$.client_id') = ?",
-                    (session_id, client_id),
+                    f"SELECT id, claimed_at IS NULL OR (? AND {_IS_STEER_SQL}) FROM messages "
+                    "WHERE session_id = ? AND sent = 0 AND json_extract(metadata, '$.client_id') = ?",
+                    (taken_back, session_id, client_id),
                 )
                 row = await cursor.fetchone()
                 if row is None:
-                    return "missing"
-                if row[1] is not None:
+                    cursor = await conn.execute(
+                        "SELECT 1 FROM messages WHERE session_id = ? AND role = 'user' AND "
+                        "json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, "
+                        "'$.client_id') = ? LIMIT 1", (session_id, client_id))
+                    return "missing" if await cursor.fetchone() is None else "claimed"
+                if not row[1]:
                     return "claimed"
-                await conn.execute(
-                    "DELETE FROM messages WHERE id = ? AND sent = 0 AND claimed_at IS NULL",
-                    (row[0],),
-                )
+                await conn.execute("DELETE FROM messages WHERE id = ? AND sent = 0", (row[0],))
                 # the ledger's release (core/send_requests.release), same transaction
                 await conn.execute(
                     "UPDATE send_requests SET status = 'failed', user_message_id = NULL, "

@@ -268,7 +268,7 @@ async def test_t18_a_steer_carries_the_terminal_and_ui_prefixes_and_no_recall():
     assert "Traceback: boom" in text and "UNTRUSTED" in text.upper()
     assert "[RECALLED]" not in text
     assert text.index("Traceback") < text.index("look at this error")
-    (prefix,) = b.unit._steer_query_prefixes
+    (prefix,) = b.unit._steer_query_prefixes.values()
     assert "Traceback: boom" in prefix
     assert "Traceback: boom" in (b.unit.all_query_prefixes() or "")
     b.close()
@@ -329,7 +329,7 @@ async def test_a_new_turn_does_not_inherit_the_last_turns_accepting_flag():
 @pytest.mark.asyncio
 async def test_teardown_drops_the_steer_prefixes_with_the_first_messages():
     b = _Busy("s-steer-teardown")
-    b.unit._steer_query_prefixes = ["terminal block"]
+    b.unit._steer_query_prefixes = {"u": "terminal block"}
     b.unit._delivered_query_prefix = "first"
     b.unit._cleanup_internal()
     assert b.unit.all_query_prefixes() is None

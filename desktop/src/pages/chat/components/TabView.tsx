@@ -225,7 +225,7 @@ export interface TabViewProps {
   onAnswerQuestion: (toolUseId: string, answers: Record<string, string>) => void;
   onPermissionDecision: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
   onEscalationSelect: (escalationId: string, optionLabel: string) => void;
-  onCancelQueued: (tabId: string, messageId: string) => void;
+  onCancelQueued: (tabId: string, messageId: string) => void | Promise<void>;
   /** Re-send a user message the backend never accepted (by its id). */
   onRetrySend?: (tabId: string, messageId: string) => void;
   onContinue: () => void;
@@ -862,7 +862,7 @@ function TabViewImpl({
                   headerLive={steerFlags.get(msg.id)?.headerLive}
                   contextWarning={idx === lastAssistantIdx ? contextWarning : null}
                   waitingOnAgents={idx === lastAssistantIdx && bgRunning.length > 0}
-                  onCancelQueued={msg.isQueued && tabId ? () => onCancelQueued(tabId, msg.id) : undefined}
+                  onCancelQueued={(msg.isQueued || msg.steerWaiting) && tabId ? () => onCancelQueued(tabId, msg.id) : undefined}
                   onRetrySend={msg.sendState === 'failed' && tabId && onRetrySend ? () => onRetrySend(tabId, msg.id) : undefined}
                   onContinue={idx === lastAssistantIdx && !isStreaming ? onContinue : undefined}
                   onRetryError={msg.isError && msg.errorCode === 'QUEUE_TIMEOUT' ? onRetryQueueTimeout : undefined}

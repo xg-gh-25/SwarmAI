@@ -285,6 +285,21 @@ describe('sendMessage while busy (the server queues it)', () => {
     expect(h.tabs.get('A')!._steerLocal?.has('local-1') ?? false).toBe(false);
   });
 
+  it('what was sent is kept, as typed and attached, while it waits (a cancel gives it back)', async () => {
+    const h = busy();
+    const p = sendMessage(h.d); h.attachmentsRead(); await p; await flush();
+    const a = h.tabs.get('A')!;
+    expect([...a._sentDrafts!]).toEqual([['local-1', { text: 'hello', attachments: [termAtt('$ pwd')] }]]);
+    // still waiting when the next one is sent: kept; no longer waiting: dropped then
+    const next = async (text: string) => { h.attachmentsRead(); await sendWhileBusy(h.d, 'A', text, []); };
+    await next('two');
+    expect([...a._sentDrafts!.keys()]).toEqual(['local-1', 'local-2']);
+    h.stores.A.updateById('local-1', (m) => ({ ...m, isQueued: undefined, steerWaiting: true }));
+    h.stores.A.updateById('local-2', (m) => ({ ...m, isQueued: undefined }));
+    await next('three');
+    expect([...a._sentDrafts!.keys()]).toEqual(['local-1', 'local-3']);
+  });
+
   it('T10e: `accepted` queued with a reason puts the reason on the bubble', async () => {
     const h = busy();
     const p = sendMessage(h.d); h.attachmentsRead(); await p; await flush();

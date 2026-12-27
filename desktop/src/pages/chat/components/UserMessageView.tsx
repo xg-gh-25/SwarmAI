@@ -15,8 +15,8 @@
  *
  * Steer (docs/design/2026-10-25-chat-steer-frontend.md §4): one line under the
  * bubble -- "Read after the current step" + Stop while ``message.steerWaiting``
- * (written into the running turn, not read yet; no Cancel: it cannot be taken
- * back), "Read during the turn" / "Read after the reply" from the row's own
+ * (written into the running turn, not read yet) and Cancel, which takes it back
+ * unless it was read meanwhile (2026-10-24-chat-steer.md D9), "Read during the turn" / "Read after the reply" from the row's own
  * ``metadata.steered``. A queued message names what it waits for
  * (``queuedReason`` question / permission), else keeps the plain label.
  *
@@ -36,8 +36,8 @@ import { STOP_TURN_EVENT } from '../turnZones';
 
 export interface UserMessageViewProps {
   message: Message;
-  /** Called when the user cancels a queued message. Only provided when message.isQueued is true. */
-  onCancelQueued?: () => void;
+  /** Cancels a message not read yet (queued, or Waiting in the running turn). */
+  onCancelQueued?: () => void | Promise<void>;
   /** Re-send a message the backend never accepted (message.sendState === 'failed'). */
   onRetrySend?: () => void;
   /** The tab's session: the Waiting line's Stop link stops its turn. */
@@ -56,7 +56,12 @@ export function UserMessageView({ message, onCancelQueued, onRetrySend, sessionI
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
   const [isClamped, setIsClamped] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+  const cancel = onCancelQueued && (async () => {
+    setCancelling(true);
+    try { await onCancelQueued(); } finally { setCancelling(false); }
+  });
 
   /**
    * Checks whether the text container overflows beyond the clamped height.
@@ -172,10 +177,11 @@ export function UserMessageView({ message, onCancelQueued, onRetrySend, sessionI
           <div className="flex items-center gap-1.5 mt-1 text-xs text-[var(--color-text-muted)] justify-end">
             <span className="material-symbols-outlined icon-xs">schedule_send</span>
             <span>{queuedLabel}</span>
-            {onCancelQueued && (
+            {cancel && (
               <button
-                onClick={onCancelQueued}
-                className="ml-2 hover:text-[var(--color-text)] transition-colors"
+                onClick={cancel}
+                disabled={cancelling}
+                className="ml-2 hover:text-[var(--color-text)] transition-colors disabled:opacity-50"
                 title={tf(t, 'chat.queued.cancel', 'Cancel queued message')}
               >
                 <span className="material-symbols-outlined icon-sm">close</span>
@@ -196,6 +202,16 @@ export function UserMessageView({ message, onCancelQueued, onRetrySend, sessionI
                 className="ml-1 underline hover:text-[var(--color-text)] transition-colors"
               >
                 {tf(t, 'chat.steer.stopAndSend', 'Stop & send now')}
+              </button>
+            )}
+            {cancel && (
+              <button
+                type="button"
+                onClick={cancel}
+                disabled={cancelling}
+                className="ml-1 underline hover:text-[var(--color-text)] transition-colors disabled:opacity-50"
+              >
+                {tf(t, 'chat.steer.cancel', 'Cancel')}
               </button>
             )}
           </div>

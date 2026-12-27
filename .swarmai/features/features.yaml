@@ -267,6 +267,14 @@ features:
       - backend/core/run_protocol/
       - backend/skills/
     spec: specs/chat-stop-p9ds.spec.ts
+  - id: chat-steer-cancel-c7wd
+    title: Take back a message added while the session works
+    reach: While a step runs, send another message and press Cancel under it
+    expect: Not read yet, the message leaves the chat and its text and file are back in the input box, in front of anything typed since; already read, it stays and the chat says it cannot be taken back
+    target: app
+    owns:
+      - desktop/src/pages/chat/cancelMessage.ts
+    spec: specs/chat-steer-cancel-c7wd.spec.ts
   - id: chat-task-state-w7dk
     title: The line above the input and the tab say whether the asked work is finished
     reach: Send a message and let it end; get an answer that lists what is not done; stop one; ask for something that keeps running in the background

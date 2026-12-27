@@ -1105,7 +1105,7 @@ class SessionUnit:
         # their echo / end; when this turn's Stop receipt was written (T29); and
         # whether the turn's read loop still reads a steer (set by the orchestrator).
         self._steer_rows: dict[str, tuple] = {}
-        self._steer_query_prefixes: list[str] = []
+        self._steer_query_prefixes: dict[str, str] = {}   # by claim uuid
         self._steer_hook: Optional[Callable[..., None]] = None
         self._stop_receipt_at: Optional[Any] = None   # a datetime
         self._steer_accepting: bool = False
@@ -1398,7 +1398,7 @@ class SessionUnit:
         and every steer's (design chat-steer D2, M7: the security panel sees a
         steer's terminal block too)."""
         parts = [p for p in (getattr(self, "_delivered_query_prefix", None),
-                             *(getattr(self, "_steer_query_prefixes", None) or [])) if p]
+                             *(getattr(self, "_steer_query_prefixes", None) or {}).values()) if p]
         return "\n\n".join(parts) if parts else None
 
     def _on_reader_injected(self, ts: Any) -> None:
@@ -1636,7 +1636,7 @@ class SessionUnit:
         self._turn_client_id = None
         self._turn_row_key = None
         self._turn_segments = []
-        self._steer_query_prefixes = []
+        self._steer_query_prefixes = {}
         self._stop_receipt_at = None
         self._steer_accepting = False      # this turn's read loop sets it once it reads
         self._turn_steer_rounds = {"duration_ms": 0, "usage": {}}
@@ -5727,7 +5727,7 @@ class SessionUnit:
         # recycle mid-send must not carry a stale prefix into the next turn's
         # full_text).
         self._delivered_query_prefix = None
-        self._steer_query_prefixes = []   # same lifecycle (design chat-steer M7)
+        self._steer_query_prefixes = {}   # same lifecycle (design chat-steer M7)
         # Clear the TSCC recall snapshot, on the unit AND in the registry. The
         # subprocess is gone, so no prompt is in force and there is no recall to
         # report; leaving the registry entry behind paired a pre-restart snapshot

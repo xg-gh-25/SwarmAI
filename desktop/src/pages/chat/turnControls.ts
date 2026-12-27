@@ -147,6 +147,12 @@ export async function sendWhileBusy(d: TurnControlDeps, tabId: string, text: str
     metadata: { client_id: clientId }, isQueued: true });
   if (!tab._queuedLocal) tab._queuedLocal = new Map();
   tab._queuedLocal.set(clientId, undefined);
+  // kept for a cancel (chat-steer D9); those of messages no longer waiting go now
+  const waiting = new Set(store.messages
+    .filter((m) => m.isQueued || m.steerWaiting || m.sendState === 'failed')
+    .map((m) => (m.metadata?.client_id as string | undefined) ?? m.id));
+  tab._sentDrafts = new Map([...(tab._sentDrafts ?? [])].filter(([cid]) => waiting.has(cid)));
+  tab._sentDrafts.set(clientId, { text, attachments: usable });
   const terminal = terminalContextOf(usable);
   const { enableSkills, enableMCP } = d.options();
   const request: ChatRequest = {

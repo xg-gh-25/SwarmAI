@@ -4632,7 +4632,7 @@ class SessionRouter:
                 await self._release_steer_row(unit, session_id, row_id, kick=False)
                 return False
         if prefix:
-            unit._steer_query_prefixes.append(prefix)
+            unit._steer_query_prefixes[msg_uuid] = prefix
         logger.info("session_router.steer_written session_id=%s uuid=%s client_id=%s",
                     session_id, msg_uuid, client_id)
         self.publish_queue(session_id)   # the snapshot's `steering` list changed
@@ -4690,6 +4690,74 @@ class SessionRouter:
         except Exception as exc:  # noqa: BLE001
             logger.error("session_router.steer_confirm_failed session_id=%s row=%s: %s",
                          session_id, row_id, exc)
+
+    async def cancel_message(self, session_id: str, client_id: str) -> str:
+        """Cancel a message the session has not read: ``cancelled`` (gone, never read),
+        ``claimed`` (read, or being delivered: it cannot be taken back), ``missing``, or
+        ``failed`` (no answer yet, or nothing changed: try again).
+
+        A steer is already on the CLI's stdin, so deleting its row here would not stop
+        the CLI from reading it: the CLI is asked first (``_take_steer_back``). Anything
+        else is a row of the queue. Only this call stops waiting after
+        ``_CANCEL_STEER_WAIT_S``: the request goes on, because the CLI may still take the
+        message back, and a steer nobody knows is gone would pass for a read one. A
+        second cancel waits on the same request."""
+        from . import session_pending
+        unit = self.get_unit(session_id)
+        rows = getattr(unit, "_steer_rows", None) or {}
+        uuid = next((u for u, (_row, cid, _p) in rows.items() if cid == client_id), None)
+        if uuid is None:
+            return await session_pending.cancel_unclaimed(session_id, client_id)
+        task = self._STEER_CANCELS.get(uuid)
+        if task is None:
+            task = asyncio.ensure_future(self._take_steer_back(unit, session_id, client_id, uuid))
+            self._STEER_CANCELS[uuid] = task
+            task.add_done_callback(lambda _t: self._STEER_CANCELS.pop(uuid, None))
+        done, _ = await asyncio.wait({task}, timeout=self._CANCEL_STEER_WAIT_S)
+        return task.result() if done else "failed"
+
+    async def _take_steer_back(self, unit: Any, session_id: str, client_id: str, uuid: str) -> str:
+        """Ask the CLI to take the steer off its own queue (``cancel_async_message``); its
+        answer decides. After the await the steer may have gone back to our queue (a Stop,
+        the process died), so a no first looks at whether it is still in flight."""
+        from . import session_pending
+        row_id, reader = unit._steer_rows[uuid][0], unit._stream_reader
+        try:
+            # The SDK has no public call for this request; its answer comes at once, also
+            # while a tool runs. test_steer_cancel pins that the method is there. The
+            # timeout is a hang guard: a process that ends fails the request by itself.
+            answer = await unit._client._query._send_control_request(
+                {"subtype": "cancel_async_message", "message_uuid": uuid}, timeout=600.0)
+        except Exception as exc:  # noqa: BLE001 -- the process went, or an older CLI
+            logger.warning("session_router.steer_cancel_failed session_id=%s client_id=%s: %s",
+                           session_id, client_id, exc)
+            answer = None
+        if not (answer or {}).get("cancelled"):
+            if uuid in unit._steer_rows:
+                return "failed" if answer is None else "claimed"
+            return await session_pending.cancel_unclaimed(session_id, client_id)
+        # No echo will come: the claim ends (a turn waiting on this steer finishes with
+        # the result it holds) and the process never got the UI block it carried.
+        unit._steer_rows.pop(uuid, None)
+        unit._steer_query_prefixes.pop(uuid, None)
+        unit._last_ui_block = None
+        if reader is not None:
+            reader.drop_claim(uuid)
+        logger.info("session_router.steer_cancelled session_id=%s client_id=%s", session_id, client_id)
+        try:
+            return await session_pending.cancel_unclaimed(session_id, client_id, taken_back=True)
+        except Exception as exc:  # noqa: BLE001 -- not lost: back to the queue, shown with its Cancel
+            logger.error("session_router.steer_cancel_row_failed session_id=%s client_id=%s: %s",
+                         session_id, client_id, exc)
+            await self._release_steer_row(unit, session_id, row_id)
+            return "failed"
+        finally:
+            self.publish_queue(session_id)
+
+    #: how long a cancel waits for the CLI's answer (it takes milliseconds)
+    _CANCEL_STEER_WAIT_S = 10.0
+    #: claim uuid → the request that is asking the CLI to take that steer back
+    _STEER_CANCELS: "dict[str, asyncio.Task]" = {}
 
     _STEER_TASKS: "set[asyncio.Task]" = set()
 

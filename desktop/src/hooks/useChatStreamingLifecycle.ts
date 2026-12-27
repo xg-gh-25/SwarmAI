@@ -1602,6 +1602,8 @@ export function useChatStreamingLifecycle(
       tab._steerLocal = undefined;
       tab._serverSteering = undefined;
       tab._serverQueuedReason = undefined;
+      tab._sentDrafts = undefined;
+      tab._cancelledCids = undefined;
     }
     tab._serverQueueSid = tab.sessionId;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads from refs
@@ -1678,12 +1680,15 @@ export function useChatStreamingLifecycle(
     const tab = tabMapRef.current.get(tabId);
     if (!tab) return;
     rebindQueue(tabId);
+    const gone = tab._cancelledCids;   // this list may have been read before the cancel
+    if (gone?.size) list = list.filter((p) => !p.clientId || !gone.has(p.clientId));
     tab._serverQueue = list;
     tab._serverQueueAt = at;
     tab._serverQueueComplete = complete;
     // the steer fields come with the same snapshot (absent = none)
     // a list read before the session last went idle speaks for a turn that ended
-    tab._serverSteering = at < (tab._steerTurnEndAt ?? 0) ? [] : (steer?.steering ?? []);
+    tab._serverSteering = at < (tab._steerTurnEndAt ?? 0) ? []
+      : (steer?.steering ?? []).filter((s) => !gone?.has(s.clientId));
     tab._serverQueuedReason = steer?.queuedReason;
     const onList = new Set(list.filter((p) => !p.claimed && p.clientId).map((p) => p.clientId!));
     const listed = new Set(list.map((p) => p.clientId).filter(Boolean) as string[]);
@@ -2223,6 +2228,7 @@ export function useChatStreamingLifecycle(
       metadata: { ...(m.metadata ?? {}), steered: label } }));
     tab._queuedLocal?.delete(cid);
     tab._steerLocal?.delete(cid);
+    tab._sentDrafts?.delete(cid);
     if (tab._serverSteering) tab._serverSteering = tab._serverSteering.filter((s) => s.clientId !== cid);
     if (store.phase !== 'streaming') return;   // a Stop / the turn ended: the label only
     const handlers = turnHandlersOf(tab);

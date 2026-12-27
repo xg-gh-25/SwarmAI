@@ -3,7 +3,7 @@
  *
  * What is tested: the one line under a user bubble for each steer state, with the
  * real i18n runtime: Waiting ("Read after the current step" + a Stop link that
- * sends the Agents panel's STOP_TURN_EVENT, no Cancel), Read during / after (from
+ * sends the Agents panel's STOP_TURN_EVENT, and a Cancel), Read during / after (from
  * metadata.steered, the row's own field), Queued with a reason (question /
  * permission), and Queued with no reason keeps the label it always had.
  */
@@ -11,6 +11,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import i18n from '../../../../i18n';
 import { UserMessageView } from '../UserMessageView';
+import { MessageBubble } from '../MessageBubble';
 import { STOP_TURN_EVENT } from '../../turnZones';
 import type { Message } from '../../../../types';
 
@@ -25,7 +26,7 @@ class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
 afterEach(async () => { await act(async () => { await i18n.changeLanguage('en'); }); });
 
 describe('steer labels under a user bubble', () => {
-  it('Waiting: the line and a Stop link that stops the turn; no Cancel, no queued look', () => {
+  it('Waiting: the line and a Stop link that stops the turn; no queued look', () => {
     const seen: unknown[] = [];
     const on = (e: Event) => seen.push((e as CustomEvent).detail);
     window.addEventListener(STOP_TURN_EVENT, on);
@@ -34,11 +35,27 @@ describe('steer labels under a user bubble', () => {
       expect(screen.getByText('Read after the current step')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Stop & send now' }));
       expect(seen).toEqual([{ sessionId: 'S1' }]);
-      expect(screen.queryByTitle('Cancel queued message')).toBeNull();
       expect(container.innerHTML).not.toMatch(/border-dashed/);
     } finally {
       window.removeEventListener(STOP_TURN_EVENT, on);
     }
+  });
+
+  it('Waiting has a Cancel, off while its answer is out; a read one has none', async () => {
+    let answer!: () => void;
+    const calls: number[] = [];
+    const onCancel = () => { calls.push(1); return new Promise<void>((r) => { answer = r; }); };
+    const bubble = (over: Partial<Message>) => <MessageBubble message={msg(over)} sessionId="S1" onCancelQueued={onCancel} />;
+    const { rerender } = render(bubble({ steerWaiting: true }));
+    const button = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(calls).toHaveLength(1);
+    expect(button.disabled).toBe(true);
+    await act(async () => { answer(); });
+    expect(button.disabled).toBe(false);
+    rerender(bubble({ metadata: { client_id: 'local-s', steered: 'during' } }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 
   it('Read during / Read after come from metadata.steered', () => {

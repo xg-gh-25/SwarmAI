@@ -44,8 +44,8 @@ import { useRateLimiter, useRateLimitCountdown } from '../hooks';
 import { useUnifiedAttachments } from '../hooks/useUnifiedAttachments';
 import { useUnifiedTabState } from '../hooks/useUnifiedTabState';
 import { retrySend } from './chat/retrySend';
-import { draftToRestore } from './chat/draftToRestore';
-import { tf } from './chat/tf';
+import { draftToRestore, draftWithCancelled } from './chat/draftToRestore';
+import { cancelMessage } from './chat/cancelMessage';
 import { useChatStreamingLifecycle } from '../hooks/useChatStreamingLifecycle';
 import { useContextUsageRefresh } from '../hooks/contextUsage';
 import { useVoiceConversation } from '../hooks/useVoiceConversation';
@@ -2500,26 +2500,35 @@ export default function ChatPage() {
     [selectedAgentId]
   );
 
+  /** What is in a tab's composer now, and the one place that puts something into it
+   *  (absent = leave that part alone), whether or not the tab is the active one. */
+  const draftOf = useCallback((tabId: string) => ({
+    text: activeTabIdRef.current === tabId ? inputValueRef.current : (inputValueMapRef.current.get(tabId) ?? ''),
+    attachments: tabMapRef.current.get(tabId)?.attachments ?? [],
+  }), [tabMapRef, activeTabIdRef]);
+  const writeDraft = useCallback((tabId: string, draft: { text?: string; attachments?: UnifiedAttachment[] }) => {
+    const tab = tabMapRef.current.get(tabId);
+    if (!tab) return;
+    const active = activeTabIdRef.current === tabId;
+    if (draft.text !== undefined) {
+      if (active) {
+        inputValueRef.current = draft.text;   // a second write before the next render builds on it
+        setInputValue(draft.text);
+      }
+      else inputValueMapRef.current.set(tabId, draft.text);
+    }
+    if (draft.attachments) {
+      if (active) restoreAttachments(draft.attachments);
+      else tab.attachments = draft.attachments;
+    }
+  }, [tabMapRef, activeTabIdRef, setInputValue, restoreAttachments]);
+
   /** Give a draft back to the tab it was taken from (a send that did not happen):
    *  into that tab's composer, never another tab's, and never over what the user
    *  has typed or attached there since. */
   const restoreDraft = useCallback((tabId: string, text: string, atts: UnifiedAttachment[]) => {
-    const tab = tabMapRef.current.get(tabId);
-    if (!tab) return;
-    const active = activeTabIdRef.current === tabId;
-    const back = draftToRestore(
-      { text: active ? inputValueRef.current : (inputValueMapRef.current.get(tabId) ?? ''),
-        attachments: tab.attachments ?? [] },
-      { text, attachments: atts });
-    if (back.text !== undefined) {
-      if (active) setInputValue(back.text);
-      else inputValueMapRef.current.set(tabId, back.text);
-    }
-    if (back.attachments) {
-      if (active) restoreAttachments(back.attachments);
-      else tab.attachments = back.attachments;
-    }
-  }, [tabMapRef, activeTabIdRef, setInputValue, restoreAttachments]);
+    if (tabMapRef.current.has(tabId)) writeDraft(tabId, draftToRestore(draftOf(tabId), { text, attachments: atts }));
+  }, [tabMapRef, draftOf, writeDraft]);
 
   // Send / stop / continue live in pages/chat/turnControls (A1, design
   // 2026-10-24-chat-stream-structure.md): built from this render's values and
@@ -2585,7 +2594,6 @@ export default function ChatPage() {
     resetTabToNewSession(tabId);
   };
 
-  // Cancel a queued message: remove from chat, restore text + attachments to input.
   /** Retry a "Not sent" message (pages/chat/retrySend): same request, same client_id. */
   const handleRetrySend = useCallback((tabId: string, messageId: string) => {
     const tab = tabMapRef.current.get(tabId);
@@ -2615,47 +2623,17 @@ export default function ChatPage() {
     tab.retryStreamFn = send;
   }, [tabMapRef, selectedAgentId, incrementStreamGen, setLocalSending, updateTabStatus, noteSend, createStreamHandler, createErrorHandler, createCompleteHandler, createDisconnectHandler, streamLivenessFor]);
 
-  /**
-   * Cancel a queued message (docs/design/chat-turn-liveness.md S3): the server
-   * removes it unless a drain already took it ("already sending"). Cancelled: its
-   * bubble goes, its text comes back to an empty input.
-   */
-  const handleCancelQueued = useCallback(async (tabId: string, messageId: string) => {
-    const tab = tabMapRef.current.get(tabId);
-    const store = messageStoreRegistry.get(tabId);
-    const bubble = store?.messages.find((m) => m.id === messageId);
-    if (!tab?.sessionId || !store || !bubble) return;
-    const cid = (bubble.metadata?.client_id as string | undefined) ?? messageId;
-    let result: 'cancelled' | 'claimed' | 'missing';
-    try {
-      result = await chatService.cancelPending(tab.sessionId, cid);
-    } catch {
-      tabNoticeStore.post(tab, tab.sessionId, { id: `cancel-queued-${cid}`, severity: 'warning',
-        message: tf(t, 'chat.queued.cancelFailed', 'Could not cancel the queued message. Try again.') });
-      return;
-    }
-    if (result === 'claimed') {
-      tabNoticeStore.post(tab, tab.sessionId, { id: `cancel-queued-${cid}`, severity: 'info',
-        message: tf(t, 'chat.queued.alreadySending', 'That message is already being sent.') });
-      return;
-    }
-    tab._queuedLocal?.delete(cid);
-    tab._unsentRequests?.delete(cid);
-    if (tab._serverQueue) tab._serverQueue = tab._serverQueue.filter((p) => p.clientId !== cid);
-    if (result === 'cancelled') {
-      // every tab showing this session (a restored layout may hold two)
-      for (const [otherId, other] of tabMapRef.current.entries()) {
-        if (otherId === tabId || other.sessionId !== tab.sessionId) continue;
-        other._queuedLocal?.delete(cid);
-        messageStoreRegistry.get(otherId)?.remove((m) => m.id === messageId
-          || (m.metadata?.client_id as string | undefined) === cid);
-      }
-      store.remove((m) => m.id === messageId);
-      const text = bubble.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text)[0] ?? '';
-      if (text && text !== '[Attachments]') restoreDraft(tabId, text, []);
-    }
-    syncQueuedBadges(tabId);
-  }, [tabMapRef, restoreDraft, syncQueuedBadges, t]);
+  /** Cancel a message the session has not read yet (pages/chat/cancelMessage). */
+  const handleCancelQueued = useCallback((tabId: string, messageId: string) =>
+    cancelMessage({
+      tabs: tabMapRef.current,
+      store: (id) => messageStoreRegistry.get(id),
+      cancelPending: chatService.cancelPending,
+      giveBack: (id, message) => writeDraft(id, draftWithCancelled(draftOf(id), message)),
+      notice: (tab, sid, n) => tabNoticeStore.post(tab, sid, n),
+      sync: syncQueuedBadges,
+      t,
+    }, tabId, messageId), [tabMapRef, draftOf, writeDraft, syncQueuedBadges, t]);
 
   // Handle answering AskUserQuestion (pages/chat/turnControls)
   const handleAnswerQuestion = (toolUseId: string, answers: Record<string, string>) =>

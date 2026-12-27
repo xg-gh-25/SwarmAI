@@ -95,7 +95,7 @@ B 的形状就是 DB 的形状：读到 steer 之后的行 key 是 `{steer_cid}-
 | Read during | `metadata.steered === 'during'` | Read during the turn / 回答过程中读到 | 普通 | — |
 | Read after | `metadata.steered === 'after'` | Read after the reply / 回复写完后读到 | 普通 | — |
 | Queued | `isQueued`（现有规则，`syncQueuedBadges`） | 按原因，见下 | 现有：半透明 + 虚线 | ✕ |
-| Waiting | client_id 在 `tab._serverSteering`，或在 `tab._steerLocal` 里还没被快照判过 | Read after the current step · **Stop & send now** / 当前这一步结束后读到 · **停止并立即发送** | 普通（不能取消，所以不用排队样式） | 链接 = Stop |
+| Waiting | client_id 在 `tab._serverSteering`，或在 `tab._steerLocal` 里还没被快照判过 | Read after the current step · **Stop & send now** / 当前这一步结束后读到 · **停止并立即发送** · **Cancel / 取消** | 普通 | 链接 = Stop；取消见后端设计 D9（2026-12-28 加） |
 | — | 其余 | 无 | 普通 | — |
 
 - **一个字段，直播和重载同源。** "已读"只看 `metadata.steered`：重载时它来自 DB 行；直播时

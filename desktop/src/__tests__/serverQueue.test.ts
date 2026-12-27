@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { draftToRestore } from '../pages/chat/draftToRestore';
+import { draftToRestore, draftWithCancelled } from '../pages/chat/draftToRestore';
 
 const fake = vi.hoisted(() => {
   const listeners = new Set<(e: unknown) => void>();
@@ -31,6 +31,7 @@ import { useChatStreamingLifecycle } from '../hooks/useChatStreamingLifecycle';
 import { messageStoreRegistry } from '../stores/MessageStore';
 import { chatService } from '../services/chat';
 import api from '../services/api';
+import { AxiosError } from 'axios';
 import { testTabMap, createMockDeps, initTestTab, resetTestState } from './helpers/streamingTestUtils';
 
 const SID = 's-q';
@@ -210,23 +211,30 @@ describe('the server queue is the tab queue', () => {
   });
 
   it('cancelPending: 200 cancelled, 409 claimed, 404 missing', async () => {
-    const del = vi.spyOn(api, 'delete');
-    del.mockResolvedValueOnce({ data: {} } as never);
-    expect(await chatService.cancelPending('S 1', 'local-x')).toBe('cancelled');
-    expect(del).toHaveBeenLastCalledWith('/chat/sessions/S%201/pending/local-x');
-    del.mockRejectedValueOnce({ response: { status: 409 } });
-    expect(await chatService.cancelPending('S', 'local-x')).toBe('claimed');
-    del.mockRejectedValueOnce({ response: { status: 404 } });
-    expect(await chatService.cancelPending('S', 'local-x')).toBe('missing');
+    // through the api client's own interceptors: they decide the shape of an error
+    let reply = { status: 200, data: { text: 'hi', blocks: 1 } as unknown };
+    const urls: string[] = [];
+    vi.spyOn(api.defaults, 'adapter', 'get').mockReturnValue(async (config) => {
+      urls.push(config.url!);
+      const response = { ...reply, statusText: '', headers: {}, config } as never;
+      if (reply.status >= 400) throw new AxiosError('refused', undefined, config, null, response);
+      return response;
+    });
+    expect(await chatService.cancelPending('S 1', 'local-x')).toEqual({ result: 'cancelled', text: 'hi', blocks: 1 });
+    expect(urls).toEqual(['/chat/sessions/S%201/pending/local-x']);
+    reply = { status: 409, data: { detail: 'read' } };
+    expect(await chatService.cancelPending('S', 'local-x')).toEqual({ result: 'claimed' });
+    reply = { status: 410, data: { detail: 'gone' } };
+    expect(await chatService.cancelPending('S', 'local-x')).toEqual({ result: 'cancelled' });
+    reply = { status: 404, data: { detail: 'none' } };
+    expect(await chatService.cancelPending('S', 'local-x')).toEqual({ result: 'missing' });
+    reply = { status: 503, data: { detail: 'again' } };
+    await expect(chatService.cancelPending('S', 'local-x')).rejects.toMatchObject({ statusCode: 503 });
   });
 });
 
 describe('ChatPage queue (send / stop behaviour: pages/chat/__tests__/turnControls.test.ts)', () => {
   const src = readFileSync(join(__dirname, '..', 'pages', 'ChatPage.tsx'), 'utf8');
-  const fnBody = (name: string) => {
-    const i = src.indexOf(`const ${name} = useCallback(`);
-    return src.slice(i, src.indexOf('\n  }, [', i));
-  };
 
   it('no frontend queue', () => {
     expect(src).not.toMatch(/queuedMessage|drainQueuedMessage|onDrainQueue/);
@@ -248,11 +256,21 @@ describe('ChatPage queue (send / stop behaviour: pages/chat/__tests__/turnContro
     expect(chatService.toStreamingStateEntry({ ...base, pending_count: 51, pending: [pend('x')] } as never).pendingComplete).toBe(false);
   });
 
-  it('Cancel asks the server and gives the text back to its own tab, active or not', () => {
-    const cancel = fnBody('handleCancelQueued');
-    expect(cancel).toMatch(/chatService\.cancelPending\(/);
-    expect(cancel).toMatch(/restoreDraft\(tabId, text, \[\]\)/);
-    expect(cancel).not.toMatch(/activeTabIdRef\.current|setInputValue\(/);
+  it('a cancelled message goes in front of what was typed or attached since, nothing dropped', () => {
+    const a = { id: 'a1' } as never;
+    const b = { id: 'b1' } as never;
+    expect(draftWithCancelled({ text: '', attachments: [] }, { text: 'hi', attachments: [a] })).toEqual({ text: 'hi', attachments: [a] });
+    expect(draftWithCancelled({ text: 'new', attachments: [b] }, { text: 'hi', attachments: [a] })).toEqual({ text: 'hi\n\nnew', attachments: [a, b] });
+    expect(draftWithCancelled({ text: 'new', attachments: [] }, { text: '', attachments: [a] })).toEqual({ text: 'new', attachments: [a] });
+  });
+
+  it('a list read before a cancel does not bring the cancelled message back', () => {
+    const { hook, tab, store } = setup();
+    tab._serverQueueSid = SID;
+    tab._cancelledCids = new Set(['local-q', 'local-s']);
+    act(() => { hook.current.applyServerQueue('Q', [entry('local-q'), entry('local-k')] as never, Date.now(), true,
+      { steering: [{ clientId: 'local-s', preview: 'x' }] }); });
+    expect(store.messages.map((m) => m.id)).toEqual(['local-k']);
   });
 });
 

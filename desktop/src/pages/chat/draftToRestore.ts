@@ -9,6 +9,7 @@
  *
  * Key exports:
  * - ``draftToRestore`` — the parts to put back (absent = leave that part alone).
+ * - ``draftWithCancelled`` — the draft with a cancelled message put in front of it.
  */
 import type { UnifiedAttachment } from '../../types';
 
@@ -20,4 +21,16 @@ export function draftToRestore(
   if (!current.text.trim() && draft.text) out.text = draft.text;
   if (current.attachments.length === 0 && draft.attachments.length > 0) out.attachments = [...draft.attachments];
   return out;
+}
+
+/** A message the user cancelled goes back in front of what they typed or attached
+ *  since: they asked for it back, so neither of the two may be dropped. */
+export function draftWithCancelled(
+  current: { text: string; attachments: readonly UnifiedAttachment[] },
+  message: { text: string; attachments: readonly UnifiedAttachment[] },
+): { text: string; attachments: UnifiedAttachment[] } {
+  return {
+    text: [message.text, current.text].filter((s) => s.trim()).join('\n\n'),
+    attachments: [...message.attachments, ...current.attachments],
+  };
 }

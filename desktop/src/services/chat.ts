@@ -47,7 +47,7 @@ interface RawStreamingStateEntry {
   relay_connected?: boolean;
 }
 import type { PendingPermission } from '../types';
-import api from './api';
+import api, { isApiError } from './api';
 
 /** streaming-state's permission payload → PendingPermission (tool_input may come
  *  as a JSON string from the durable store; anything unreadable is {}). */
@@ -750,19 +750,25 @@ export const chatService = {
     await api.delete(`/chat/sessions/${encodeURIComponent(sessionId)}/model-wait`);
   },
 
-  /** Cancel a queued message (docs/design/chat-turn-liveness.md S3): 'cancelled',
-   *  'claimed' (a drain took it — it is being sent: 409) or 'missing' (404). */
-  async cancelPending(sessionId: string, clientId: string): Promise<'cancelled' | 'claimed' | 'missing'> {
+  /** Cancel a message the session has not read (docs/design/chat-turn-liveness.md S3,
+   *  2026-10-24-chat-steer.md D9): 'cancelled' with what goes back to the input box
+   *  (`text` whole, `blocks` > 1: files were attached; both absent from an older
+   *  Hive), 'claimed' (read, or being sent: 409) or 'missing' (404: only an older
+   *  Hive, for a message it no longer holds unread). */
+  async cancelPending(sessionId: string, clientId: string): Promise<
+    { result: 'cancelled'; text?: string; blocks?: number } | { result: 'claimed' | 'missing' }> {
     const path = `/chat/sessions/${encodeURIComponent(sessionId)}/pending/${encodeURIComponent(clientId)}`;
     const remote = remoteWrite(sessionId);
     try {
-      if (remote) await api.delete(remotePath(sessionId, path), { ...remote, data: {} });
-      else await api.delete(path);
-      return 'cancelled';
+      const { data } = remote
+        ? await api.delete(remotePath(sessionId, path), { ...remote, data: {} })
+        : await api.delete(path);
+      return { result: 'cancelled', text: data?.text, blocks: data?.blocks };
     } catch (err) {
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 409) return 'claimed';
-      if (status === 404) return 'missing';
+      const status = isApiError(err) ? err.statusCode : undefined;   // what the api client rejects with
+      if (status === 409) return { result: 'claimed' };
+      if (status === 410) return { result: 'cancelled' };   // before: the first answer was lost, or elsewhere
+      if (status === 404) return { result: 'missing' };
       throw err;
     }
   },
