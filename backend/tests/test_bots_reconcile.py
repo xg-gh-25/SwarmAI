@@ -755,7 +755,7 @@ def test_no_timer_fires_before_the_start_applied_its_holds(tmp_path, monkeypatch
 
     def record(bot_id, trigger, hosted=False):
         if trigger.get("kind") == "timer":
-            timers.append((trigger["value"], triggers._state["ready"]))
+            timers.append((trigger["value"], triggers._state["holds"]))
             return None
         return real(bot_id, trigger, hosted)
     monkeypatch.setattr(triggers, "request_wake", record)
