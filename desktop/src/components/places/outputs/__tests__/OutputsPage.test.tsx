@@ -286,6 +286,23 @@ describe('a file beside the page', () => {
     await waitFor(() => expect(viewer()).toBe(`${NAV}/page-1.png`));
   });
 
+  it('a line goes to its own file when another of the same outcome is open, also a folded one', async () => {
+    show();
+    await ready();
+    type('page');
+    const lines = await screen.findAllByTestId('outputs-file-open');
+    fireEvent.click(lines[0]);
+    await waitFor(() => expect(viewer()).toBe(`${NAV}/page-1.png`));
+    fireEvent.click(lines[1]);
+    await waitFor(() => expect(viewer()).toBe(`${NAV}/page-2.png`));
+    act(() => pageFiles.setSide('outputs', 'folded'));
+    fireEvent.click(lines[0]);
+    await waitFor(() => expect(viewer()).toBe(`${NAV}/page-1.png`));
+    expect(pageFiles.of('outputs').side).toBe('split');
+    fireEvent.click(lines[0]);
+    expect(pageFiles.of('outputs').file).toBeNull();
+  });
+
   it('↓ goes on from a page of a deck to the next card', async () => {
     svc.fetchWorks.mockResolvedValue({ works: [DECK], skipped: 0 });
     show();

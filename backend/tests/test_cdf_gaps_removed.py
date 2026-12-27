@@ -125,7 +125,10 @@ def test_the_gap_close_code_is_gone() -> None:
         if "brain_bootstrap" in path.parts:
             continue            # a new Brain's "no evidence yet" entries: no CDF gap (W11)
         text = path.read_text(encoding="utf-8")
-        hits += [f"{path.relative_to(BACKEND)}: {name}" for name in _REMOVED if name in text]
+        # entry_correction._written_line draws a gap the way the writer once did, to tell whether an
+        # entry still in a document was edited since: it reads the old shape on purpose
+        old_shape = {"gap_kind", "proposed_next"} if path.name == "entry_correction.py" else set()
+        hits += [f"{path.relative_to(BACKEND)}: {name}" for name in _REMOVED if name in text and name not in old_shape]
     assert hits == []
     from core.ingestion import contracts_v2, overrides, worker
     assert "closes" not in contracts_v2.EventUnit.model_fields

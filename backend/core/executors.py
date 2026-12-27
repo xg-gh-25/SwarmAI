@@ -151,6 +151,9 @@ _POOL_SPECS: dict[str, int] = {
                       # a slow overlay waits here, never ahead of chat or /health. Small
                       # on purpose: it also bounds how much nav Python competes for the GIL.
                       # Reads only: an action that runs for minutes goes to 'nav_action'.
+    "brain_search": 2,  # GET /api/ddd/brain/search: about half a second over every store, up to
+                      # _INDEX_WAIT_MS more for the index's lock, and one starts at every pause
+                      # in typing. On 'nav' two of them held Needs You and the Brain list.
     "nav_action": 2,  # Left Nav ACTIONS that run seconds to minutes: Jobs "Run now" (a
                       # whole job: LLM calls / scripts, up to its timeout) and Hive account
                       # verify (5 AWS API calls). On 'nav' two of them held both threads

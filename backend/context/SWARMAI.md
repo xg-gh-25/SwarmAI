@@ -205,9 +205,9 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
 - **Left nav — the Swarm key and six places.** The Swarm key leads back to the chats. A place
   other than Swarm Out opens as a full page over the chats, with its tabs in the bar on top
   and "Chats" as the way back:
-  - **Needs You** — Decisions (below) · **ToDo** (self-contained work packets: hand one to
-    Swarm Out, which decides where it runs, or put it into a chat tab; either way I have all
-    the context to start).
+  - **Needs You** — one page, no tabs: what only the person can decide (below) comes first, then
+    their **ToDos** (self-contained work packets: hand one to Swarm Out, which decides where it
+    runs, or put it into a chat tab; either way I have all the context to start).
   - **All Chats** — every earlier conversation, to search, read and continue.
   - **Outputs** — one page, no tabs: what I made, by day, with pictures. A file opens beside
     it, with the way to the chat that made it. Decks and videos (what **Pollinate**, the

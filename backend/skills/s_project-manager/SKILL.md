@@ -140,7 +140,7 @@ preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project o
 | Phase | Do | Exit-gate (must pass to proceed) |
 |-------|----|----------------------------------|
 | **P0 — DEFINE (资产定形)** ⭐ | Before touching content, write the **governed-asset inventory**: `0..N` assets, each with a `kind` (`code-repo` / `data-source` / `skill-set` / `document-corpus` / `external-service` / `process` / …). From New Brain it is the form's GOVERN items: take them as they are, nobody is asked. This one decision determines the shape of ⑤ and whether ⑥ does anything. | An explicit asset list exists (a 0-asset pure-knowledge brain is a valid, complete answer — write "0 assets"). |
-| **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`; the native skills are declared in `aim.json`). Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its Brain Hub card and its package show it. Write the same in AGENTS.md's "What this DDD is" section, in place of the template's generic paragraph: it is the Brain's identity, which choosing a Brain for a task, a Hive task's text and every reviewer read, and a Brain whose section is still the template's is not ready for Hive tasks. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
+| **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`; the native skills are declared in `aim.json`). Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its the Brain page card and its package show it. Write the same in AGENTS.md's "What this DDD is" section, in place of the template's generic paragraph: it is the Brain's identity, which choosing a Brain for a task, a Hive task's text and every reviewer read, and a Brain whose section is still the template's is not ready for Hive tasks. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
 | **P2 — KNOWLEDGE (the moat)** | **A repo is bound (P3) before P2:** the survey and `bootstrap-apply` only see repos the brain owns, so entries citing an unbound repo are all rejected and the person gets asked what the README already says. Learn the material, then write typed entries — the model judges, a deterministic tool writes. **P2a** survey the repos (`artifact_cli bind` does it; else `artifact_cli survey`) and read the DISTILL material whole. **P2b** `artifact_cli bootstrap-plan` cuts the material into shards and gives every section exactly one shard; one local background reader per shard (never a Hive: `.artifacts/` is not synced to one) gets the format (`artifact_cli entry-contract`) and writes its shard's entries file section by section (§ "Planning the reading" and "Writing a new brain's first entries" below). **P2c** one `artifact_cli bootstrap-apply --entries-dir` checks and writes every shard file, with one rejection report; fix what it rejects and re-run. **P2d** every PRODUCT or TECH section it reports in `need_gap` gets its gap ("<Section>: no evidence yet"): nobody is asked, and the person fills a gap whenever they like. Never invent content to fill a section. | P6 ②: every skeleton section present (structure); every PRODUCT and TECH section holds an entry or a gap, and IMPROVEMENT holds a typed entry (content). |
 | **P3 — BIND** *(CONDITIONAL)* | **Only if P0 listed assets. Run it right after P1, before P2** (the bind surveys the repo P2 reads). A `code-repo` URL → `artifact_cli bind --project <P> --url <url>` (clones it into the repository workspace and reads it in place: one checkout the person sees, where code is written and a Hive's commits land); a local checkout → `bind --local <path>`. A `data-source` / `skill-set` → a `governed_assets:` entry in `bindings.yaml`. A **0-asset brain SKIPS this** (no `bindings.yaml`). | Every P0 asset appears in `bindings.yaml` (P6 ⑤ checks the assets create recorded). 0-asset → ⑤ is N/A, which passes. |
 | **P3b — PROJECT AGENT** ⭐ | **Every brain.** Draft `project-agent.yaml` (next to `bindings.yaml`, section ⑤) with `artifact_cli project-agent-draft` from what this brain now knows — see "Generating the Project Agent" below. Creating the Brain already wrote a skeleton (the standard modes and the repos' checks; the reserved actions are fixed by the product and are not in the file); drafting fills in the judged fields. Nothing is confirmed: the agent keeps it current and a dispatch uses the latest. | P6 ⑤ Project Agent check (the same validator the tool uses): valid → PASS; missing, invalid or still a skeleton (the Brain has no identity, the "What this DDD is" of its AGENTS.md, or no mode has a `when`) → FAIL. |
@@ -150,7 +150,7 @@ preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project o
 
 **Progress while it is being born.** After each phase from P2 on, run the same P6
 command with `--record`. It keeps the Brain `setting-up` until everything passes and
-records how many checks pass, which Brain Hub shows on the card ("Being born · 5 of 9
+records how many checks pass, which the Brain page shows on the card ("Being born · 5 of 9
 checks"). A FAIL at that point is expected and is not a reason to stop. A FAIL never
 sends a Brain that is already ready back to being born.
 
@@ -211,7 +211,7 @@ words is one of the brain's policies, and every chat, reviewer and Hive task for
 gets it; when a later decision overrides it, or the person withdraws it, it stops being
 one. Never put a requirement you inferred or read somewhere into the definition.
 
-**After P6 passes** (run with `--record`, so Brain Hub stops showing it as being born),
+**After P6 passes** (run with `--record`, so the Brain page stops showing it as being born),
 open this Brain's page for the person with the `show-brain-hub` UI action and
 `brain: <NAME>`, and end with: the
 brain is ready, and the next step is either to look at its map or to describe a first
@@ -220,13 +220,13 @@ change for a Run.
 ### Continue an unfinished setup
 
 A Brain whose `.artifacts/setup.json` says `setting-up` shows **Continue setup** in
-Brain Hub. Run P6 first (without `--record`) to see what is missing, then do only the
+the Brain page. Run P6 first (without `--record`) to see what is missing, then do only the
 missing phases in order. Never redo or overwrite a phase that already passes. Finish
 with P6 `--record`.
 
 ### Add knowledge to an existing Brain
 
-Brain Hub's **Add knowledge** sends material sorted GOVERN / DISTILL / SHELF. Route
+the Brain page's **Add knowledge** sends material sorted GOVERN / DISTILL / SHELF. Route
 each item to the skill that owns that write, with that skill's rules:
 
 | Role | Do | Owner |
@@ -243,7 +243,7 @@ reached. Finish with P6 `--record`.
 **P6 gate — the exit门禁 for the whole flow:**
 
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/verify_ddd_complete.py --project <NAME> --record   # --record: ready on PASS, so Brain Hub stops showing "being born"
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/verify_ddd_complete.py --project <NAME> --record   # --record: ready on PASS, so the Brain page stops showing "being born"
 # or, on a foreign host / arbitrary path:
 "$SWARM_BACKEND_BIN" py .../scripts/verify_ddd_complete.py --project-dir /abs/path/to/DDD  [--json]
 ```
@@ -301,9 +301,9 @@ test -e "$HOME/.swarm-ai/SwarmWS/Projects/ProjectName" && echo "EXISTS" || echo 
 
 ⚠️ **Register through `create_project` — do NOT `mkdir` a bare project dir.** A raw
 `mkdir Projects/<name>/` produces a "pseudo-DDD": a directory with NO `.project.json`, which
-Brain Hub (`list_brains` → `_list_project_dirs`, lists only dirs carrying `.project.json`)
+the Brain page (`list_brains` → `_list_project_dirs`, lists only dirs carrying `.project.json`)
 **cannot see**. This is exactly how Agent-DLC/SimStock became invisible. `create_project`
-writes `.project.json` (the registry file Brain Hub keys on) AND provisions the six-section
+writes `.project.json` (the registry file the Brain page keys on) AND provisions the six-section
 skeleton — so it is the ONLY sanctioned creation path (matches this skill's P1 phase + the ①
 manifest row above).
 
@@ -312,7 +312,7 @@ Create + register the project via the daemon's projects API (it delegates to
 six-section skeleton — no path/CWD guessing, no manual `mkdir`):
 
 ```bash
-# Register + scaffold in one call. Exit 0 = created (it starts as setting-up in Brain Hub).
+# Register + scaffold in one call. Exit 0 = created (it starts as setting-up in the Brain page).
 # "assets": the P0 list (a repository URL or a local path each); [] for a pure-knowledge brain.
 # Exit 1 prints "HTTP <status>: <reason>" on stderr:
 #   409 = a Brain with that name ALREADY EXISTS: create "<Name>-2" (then -3, …) instead.
@@ -327,7 +327,7 @@ six-section skeleton — no path/CWD guessing, no manual `mkdir`):
   (it 409s on the existing dir). Backfill idempotently instead — see the § "importing existing"
   note above (`migrate_project_to_six_section`, content-preserving).
 - **Never** substitute a raw `mkdir Projects/<name>/` for this call — that reintroduces the
-  pseudo-DDD (a dir with no `.project.json`, invisible to Brain Hub).
+  pseudo-DDD (a dir with no `.project.json`, invisible to the Brain page).
 
 #### Step 4: Learn the material (P2a)
 
@@ -453,7 +453,7 @@ add the ones they accept through `s_persist`.
 The report's `need_gap` lists the PRODUCT and TECH sections that still have no entry.
 Nobody is asked: write a gap for each ("<Section>: no evidence yet", in IMPROVEMENT §
 What to Watch For, saying what was looked at), re-run `bootstrap-apply`, then P6
-`--record`. The Brain Hub shows the gaps; the person fills one whenever they like, and a
+`--record`. The Brain page shows the gaps; the person fills one whenever they like, and a
 later session's knowledge replaces it.
 
 #### Step 7: (No index refresh needed)
@@ -632,7 +632,7 @@ When the repo already lives on this machine (the user's working checkout, e.g.
   checkout another Brain already reads (the error names it).
 - It is **owned at once**: its code graph is built by a child process (the command
   returns right away), and the hourly code-intel job keeps it current. Nobody confirms
-  anything. The person sees it on the Brain's **Local repositories** card in Brain Hub,
+  anything. The person sees it on the Brain's own page, under **Repositories**,
   and can Remove it there.
 - A path written in TECH.md (`**Local:** `...``) grants nothing.
 - Never edit `~/.swarm-ai/bindings/local_roots.json` by hand.

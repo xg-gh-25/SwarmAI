@@ -42,6 +42,7 @@ from textwrap import dedent
 from typing import Optional
 
 from core.ddd_entry_lifecycle import VALID_TYPES, parse_entries
+from core.ingestion.units import single_markers
 
 __all__ = [
     "build_brain_graph", "build_evolution_graph", "build_rules_graph",
@@ -111,20 +112,12 @@ def _plain(text: str) -> str:
     return "\n".join(line.rstrip() for line in _COMMENT_RE.sub("", text).strip().splitlines()).strip()
 
 
-def _anchor(path: str, section: str, marked: str, once: frozenset[str],
-            folded: frozenset[str] = frozenset()) -> Optional[str]:
+def _anchor(path: str, section: str, marked: str, once: frozenset[str]) -> Optional[str]:
     """What withdraws the entry *marked* (its text with comments), or None when it carries no
-    marker of its own or one that is not in *once* (``_once``); *folded*: the ids of the units
-    folded into it, which are not it."""
+    marker of its own or one that is not in *once* (``units.single_markers``)."""
     from core.ingestion.units import cand_marker
     own = cand_marker(marked)
-    return f"{path}#{section}#cand:{own}" if own in once and own not in folded else None
-
-
-def _once(content: str) -> frozenset[str]:
-    """The marker ids that stand exactly once in the file: each names one entry."""
-    from core.ingestion.units import _MARKER
-    return frozenset(i for i, n in Counter(_MARKER.findall(content or "")).items() if n == 1)
+    return f"{path}#{section}#cand:{own}" if own in once else None
 
 
 def _graph(items: list[dict], order: tuple[str, ...]) -> dict:
@@ -148,7 +141,7 @@ def _memory_entry_date(e) -> Optional[str]:
 
 def build_brain_graph(memory_content: str) -> dict:
     """The type counts and the entries of MEMORY.md (see the module docstring)."""
-    once = _once(memory_content)
+    once = single_markers(memory_content)
     items: list[dict] = []
     for e in parse_entries(memory_content):
         # parse_entries coerces unknown types to the default, so entry_type is always
@@ -218,7 +211,7 @@ def build_rules_graph(steering_content: str) -> dict:
     from core.ingestion.units import cand_marker
     items: list[dict] = []
     lines = steering_content.splitlines()
-    hidden, once = _hidden_lines(lines), _once(steering_content)
+    hidden, once = _hidden_lines(lines), single_markers(steering_content)
     kept = {e.line_number: e for e in parse_entries(steering_content)
             if e.line_number not in hidden and cand_marker(e.raw_text or "")}
     # before the first section and after the closing rule the file speaks for itself
@@ -309,8 +302,7 @@ def build_evolution_graph(evolution_content: str) -> dict:
     from core.archive_browse import _evolution_kind, is_real_evolution_entry
 
     items: list[dict] = []
-    once = _once(evolution_content)
-    from core.ingestion.writer import _FOLD_LINE
+    once = single_markers(evolution_content)
     blocks: list[tuple[str, list[str], str]] = []
     current: Optional[tuple[str, list[str], str]] = None
     section = ""
@@ -333,7 +325,6 @@ def build_evolution_graph(evolution_content: str) -> dict:
         ident = m.group(1).upper() if m else None
         dm = _DATE_RE.search(header)
         label, whole = _evo_label(header, ident, body), "\n".join(body)
-        folded = frozenset(f.group(3) for f in _FOLD_LINE.finditer(whole))
         items.append({
             "title": header,
             "meta": "",
@@ -342,6 +333,6 @@ def build_evolution_graph(evolution_content: str) -> dict:
             "id": ident,
             "label": label,
             "text": _evo_text(label, body),
-            "anchor": _anchor(EVOLUTION_PATH, inside, whole, once, folded),
+            "anchor": _anchor(EVOLUTION_PATH, inside, whole, once),
         })
     return _graph(items, EVOLUTION_DISPLAY_ORDER)

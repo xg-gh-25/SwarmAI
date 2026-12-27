@@ -16,5 +16,7 @@ test('what was learned and how it learns are one click under it', { tag: '@start
   await page.getByTestId('better-quiet-learned').click();
   await expect(page.getByTestId('better-learned-summary')).toBeVisible();
   await page.getByTestId('better-quiet-how').click();
-  await expect(page.getByTestId('better-how-diagram')).toBeVisible();
+  // drawn when there is room, the same in words when there is not
+  const width = async (id: string) => (await page.getByTestId(id).boundingBox())?.width ?? 0;
+  await expect.poll(async () => Math.max(await width('better-how-diagram'), await width('better-how-words'))).toBeGreaterThan(300);
 });

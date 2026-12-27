@@ -54,7 +54,9 @@ export function useBeside({ made, rows, folders, goToChat }: {
   }, [open, close, fileOf, made, rows]);
   const toggleFile = useCallback((p: Product) => {
     const o = outcomeOf(p.path, made, rows);
-    if (o) open(fileOf(o, p.path));
+    if (!o) return;
+    // a line is a switch for its own file: another file of the same outcome is gone to
+    if (pageFiles.of('outputs').file?.path === p.path) open(fileOf(o, p.path)); else pageFiles.open('outputs', fileOf(o, p.path));
   }, [open, fileOf, made, rows]);
 
   return { path, openKey: its?.key ?? null, side: file ? side : null, fileOf, toggle, toggleFile, close };

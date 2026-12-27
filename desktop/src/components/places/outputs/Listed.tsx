@@ -56,8 +56,8 @@ export const Listed = memo(function Listed({ days, lines, flat, large, words, pa
               return (
                 <Fragment key={o.key}>
                   <Card o={o} open={o.key === openKey} when={flat ? dateOf(o.at, now, lang) : clock(o.at)} words={words} onOpen={onOpen}
-                    starred={star.on} onStar={star.file ? onStar : undefined} unfolded={unfolded === o.key} alsoLarge={o === large} />
-                  {unfolded === o.key && <Unfolded o={o} onPart={onPart} onChat={onChat} going={going} />}
+                    starred={star.on} onStar={star.file ? onStar : undefined} unfolded={unfolded === o.key && !o.opens} alsoLarge={o === large} />
+                  {unfolded === o.key && !o.opens && <Unfolded o={o} onPart={onPart} onChat={onChat} going={going} />}
                 </Fragment>
               );
             })}

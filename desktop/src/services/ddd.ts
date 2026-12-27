@@ -200,8 +200,8 @@ export type KnowledgeLayer = 'meta' | 'cognitive' | 'operational';
 
 /** One entry CDF wrote into a Brain's files. All text is plain (render as text). */
 export interface KnowledgeItem {
-  /** governed-edit anchor; what a withdrawal names */
-  anchor: string;
+  /** governed-edit anchor; what a withdrawal names. null: its marker names another entry too */
+  anchor: string | null;
   unit_id: string;
   /** file name ('TECH.md', 'general-knowledge.md') and its workspace-relative path */
   doc: string;
@@ -240,7 +240,7 @@ export interface BrainKnowledge {
   since: KnowledgeRange;
   layers: { layer: KnowledgeLayer; items: KnowledgeItem[] }[];
   /** entries written in the last 7 days / in all, of the entries in the files now */
-  counts: { week: number; all: number };
+  counts: { week: number; all: number; /** still in the files, a later one took their place */ replaced?: number };
   /** what the person withdrew from this Brain */
   withdrawn: { count: number; items: WithdrawnItem[] };
 }

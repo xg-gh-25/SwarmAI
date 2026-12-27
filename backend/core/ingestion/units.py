@@ -11,7 +11,7 @@ import hashlib
 import os
 import re
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -25,6 +25,17 @@ from core.ddd_entry_lifecycle import (
 # more fields, ``<!-- cand:<id> | project_hint:"…" -->``). Entries cite other entries in
 # their text ("Kept: cand:cand-….unit"), so a bare ``cand:`` anywhere is not an identity.
 _MARKER = re.compile(r"<!--\s*cand:([A-Za-z0-9_.:-]+?)\s*(?:\|[^>]*?)?-->")
+
+
+def single_markers(content: str) -> frozenset[str]:
+    """The marker ids of the file text *content* that name one entry: those that stand in it
+    once (a copied line carries the marker of what it was copied from) and are not a unit's
+    folded into a class entry, whose marker is not that entry's. Only these can be what a
+    list offers to withdraw an entry by."""
+    from .writer import _FOLD_LINE
+    content = content or ""
+    counts = Counter(_MARKER.findall(content))
+    return frozenset(i for i, n in counts.items() if n == 1) - {m.group(3) for m in _FOLD_LINE.finditer(content)}
 
 
 def cand_marker(text: str) -> str | None:

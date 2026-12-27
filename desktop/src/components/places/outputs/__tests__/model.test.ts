@@ -60,6 +60,10 @@ it('a single file is an outcome by itself, under its own name', () => {
   expect(at('Projects/SwarmAI/2-understanding/TECH.md')).toBe('TECH');
   expect(at('Projects/SwarmAI/.artifacts/runs/run_1/REPORT.md')).toBe('Fix the data root');
   expect(at('nowhere.md')).toBeUndefined();
+  // a note beside an outcome is not that outcome: its card stays closed
+  const rows = [prod('Projects/X/2-understanding/Designs/plan.md', 1), prod('Projects/X/2-understanding/TECH.md', 1, { role: 'Knowledge' })];
+  const all = made(rows);
+  expect(all.map((o) => o.key)).not.toContain(outcomeOf('Projects/X/2-understanding/TECH.md', all, rows)!.key);
 });
 
 describe('the first line', () => {

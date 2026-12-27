@@ -10,7 +10,7 @@ test('an earlier output is found by name and opened to look at', { tag: '@start:
   await freshTab(page);
   // what the Outputs page calls it
   await page.getByTestId('nav-outputs').click();
-  const there = page.getByTestId('artifacts-outcome').filter({ hasText: 'Navigation study' });
+  const there = page.getByTestId('outputs-page').getByText('Navigation study', { exact: true }).filter({ visible: true }).first();
   await expect(there).toBeVisible();
   await page.getByTestId('back-to-chats').click();
 

@@ -69,6 +69,26 @@ describe('the place on the page', () => {
   });
 });
 
+describe('while the page changes its width', () => {
+  it('the open row is kept in sight, until the person scrolls', () => {
+    const grown: Array<() => void> = [];
+    let watching = 0;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { grown.push(() => { if (watching) cb(); }); }
+      observe() { watching += 1; }
+      disconnect() { watching = 0; }
+    });
+    try {
+      set({ side: 'split', open: 'b' });
+      grown[grown.length - 1]();
+      expect(into.mock.calls.flat()).toEqual(['b', 'b']);
+      page().dispatchEvent(new Event('wheel'));
+      grown[grown.length - 1]();
+      expect(into.mock.calls.flat()).toEqual(['b', 'b']);
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe('the focus', () => {
   it('goes from the large outcome to its row, on with \u2191 \u2193, and back once the file is closed', () => {
     at('outputs-large-open').focus();

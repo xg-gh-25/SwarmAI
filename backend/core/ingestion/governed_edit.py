@@ -600,11 +600,21 @@ def _units_in(data: bytes, target: Path) -> list:
     return parse_text(data.decode("utf-8"), target.name, rel=_relative(target))
 
 
-def _redaction_span(data: bytes, target: Path, anchor: str) -> tuple[int, int, str]:
+def _redaction_span(data: bytes, target: Path, anchor: str, expect: str | None = None) -> tuple[int, int, str]:
+    """Where the entry *anchor* names starts and ends. A copied line carries the marker of what
+    it was copied from: which of the two is meant is told by its text (*expect*, its
+    ``span_hash``), and without that it is refused."""
     identity = anchor.rsplit("#", 1)[-1]
-    unit = next((item for item in _units_in(data, target) if item.identity == identity), None)
-    if unit is None:
+    found = [item for item in _units_in(data, target) if item.identity == identity]
+    if not found:
         raise EntryGone("redaction anchor does not resolve")
+    if len(found) > 1:
+        if expect is None:
+            raise AmbiguousEntry("more than one entry of the file carries this marker")
+        found = [u for u in found if span_hash(data[u.byte_start:_entry_end(data, u.byte_end)]) == expect]
+        if not found:
+            raise EntryChanged("the entry was changed since it was read")
+    unit = found[0]
     return unit.byte_start, _entry_end(data, unit.byte_end), unit.identity
 
 
@@ -954,7 +964,7 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
         # said is recorded from its archive block (a restatement of it is then refused)
         intended, original, shard = folded
     else:
-        start, end, _ = _redaction_span(data, target, anchor)
+        start, end, _ = _redaction_span(data, target, anchor, expect)
         original = data[start:end]
         intended = _without(data, start, end)
     if expect is not None and span_hash(original) != expect:
@@ -1051,6 +1061,10 @@ def withdraw_many(anchors: list[str], reason: str, *, actor: str, status: str,
 
 class EntryGone(ValueError):
     """No entry of the file has the anchor's identity (any more)."""
+
+
+class AmbiguousEntry(ValueError):
+    """More than one entry of the file has the anchor's identity."""
 
 
 class EntryChanged(ValueError):

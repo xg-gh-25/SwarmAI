@@ -152,6 +152,15 @@ describe('views and ids', () => {
     expect(await screen.findByTestId('library-view')).toBeInTheDocument();
   });
 
+  it('Escape in a view goes back to the overview, there it closes the page', async () => {
+    const { close } = show();
+    fireEvent.click(await cell('SwarmAI'));
+    expect(view()).toBe('SwarmAI');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(view()).toBe(':home');
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it('New Brain is a page of its own', async () => {
     show();
     fireEvent.click(await cell(':new'));

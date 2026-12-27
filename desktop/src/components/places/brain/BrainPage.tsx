@@ -28,7 +28,7 @@ import type { DispatchPrompt } from '../../layout/overlayRegistry';
 import { OverlayLoading } from '../../layout/OverlayState';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
 import { PlaceHead, PlacePage } from '../kit';
-import { usePageCanvas } from '../PageCanvas';
+import { usePageCanvas, usePageEscape } from '../PageCanvas';
 import { BetterView } from './BetterView';
 import { BrainList, CellList, Switch, useOwnCells } from './BrainList';
 import { BrainPageContext, makeDrafts, say, type BrainPageApi } from './brainPageApi';
@@ -102,6 +102,9 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
       week > 0 && t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() })].filter(Boolean).join(t('ui.BrainPage.comma')) + t('ui.BrainPage.stop');
   }, [list, rows.length, t]);
 
+  // a view is a step inside the page: Escape goes back to the overview before the page closes
+  usePageEscape(view !== HOME, () => go(HOME));
+
   const [drafts] = useState(makeDrafts);
   const api = useMemo<BrainPageApi>(() => ({
     go, gone, drafts,
@@ -115,7 +118,8 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
       setGone((g) => new Set([...g, anchor]));
       void invalidateOverlay(qc, 'brain');
       void qc.invalidateQueries({ queryKey: ['brains-with-pinned'] });
-      if (brain) { void qc.invalidateQueries({ queryKey: ['brain-knowledge', brain] }); void qc.invalidateQueries({ queryKey: ['brain-detail', brain] }); }
+      // no name: it can be any Brain's
+      for (const key of ['brain-knowledge', 'brain-detail']) void qc.invalidateQueries({ queryKey: brain ? [key, brain] : [key] });
       // what every reply carries, and what was learned, are other views of the same entries
       for (const key of ['ingestion', 'brain-entries', overlayQuery.contextLite().queryKey[0]]) void qc.invalidateQueries({ queryKey: [key] });
     },

@@ -8,7 +8,7 @@
  *
  * @exports useMaker, useGoToChat, Maker
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useShortTitles } from '../../../pages/chat/shortTitle';
@@ -56,6 +56,8 @@ export function useGoToChat({ close, onDispatch, resumeSession }: {
   const qc = useQueryClient();
   const [going, setGoing] = useState(false);
   const busy = useRef(false);
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const latest = useRef({ close, onDispatch, resumeSession });
   latest.current = { close, onDispatch, resumeSession };
   const goToChat = useCallback(async (o: Made, file?: string) => {
@@ -64,6 +66,7 @@ export function useGoToChat({ close, onDispatch, resumeSession }: {
     setGoing(true);
     try {
       const chat = await qc.fetchQuery(chatQuery(o)).catch(() => null);
+      if (!here.current) return;        // the person went on: nothing is opened or closed for them
       const to = latest.current;
       const landed = (chat && await continueInSession(chat.id, '', to.resumeSession)) || to.onDispatch(request(o, file, t));
       if (landed) to.close(); else toast(t('ui.Outputs.noChat'));

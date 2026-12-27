@@ -135,11 +135,12 @@ function ownerOf(path: string, made: Made[]): Made | undefined {
     ?? made.reduce<Made | undefined>((best, o) => (o.work && path.startsWith(`${o.work.path}/`) && o.work.path.length > (best?.work?.path.length ?? 0) ? o : best), undefined);
 }
 
-/** The outcome a file belongs to, else the one it is by itself; undefined: not in the list. */
+/** The outcome a file belongs to, else the one it is by itself, under a key of its own (its
+ *  folder can be a card's); undefined: not in the list. */
 export function outcomeOf(path: string, made: Made[], rows: Product[]): Made | undefined {
   const o = ownerOf(path, made);
   const row = o ? undefined : rows.find((r) => r.path === path);
-  return o ?? (row && { ...groupOutcomes([row])[0], title: fileTitle(row), opens: path });
+  return o ?? (row && { ...groupOutcomes([row])[0], key: `file:${path}`, title: fileTitle(row), opens: path });
 }
 
 /** Outcomes, and single files that are none of them by themselves, that hold the words

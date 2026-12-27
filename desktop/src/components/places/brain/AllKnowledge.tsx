@@ -37,9 +37,9 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
   const [type, setType] = useState('');
   const [files, setFiles] = useState(false);
   const { data, error, refetch } = useBrainKnowledge(name, range);
-  const items = useMemo(() => (data?.layers ?? []).flatMap((l) => l.items).filter((i) => !gone.has(i.anchor))
+  const items = useMemo(() => (data?.layers ?? []).flatMap((l) => l.items).filter((i) => !i.anchor || !gone.has(i.anchor))
     .sort((a, b) => (Date.parse(b.written_at ?? '') || 0) - (Date.parse(a.written_at ?? '') || 0)), [data, gone]);
-  const byAnchor = useMemo(() => new Map(items.map((i) => [i.anchor, i])), [items]);
+  const byAnchor = useMemo(() => new Map(items.flatMap((i) => (i.anchor ? [[i.anchor, i] as const] : []))), [items]);
   const kinds = TYPES.map((k) => ({ key: k, n: items.filter((i) => i.type === k).length })).filter((k) => k.n > 0);
   const kind = kinds.some((k) => k.key === type) ? type : '';
   const hits = useMemo(() => items.filter((i) => !kind || i.type === kind).map((i) => hitOf(i, name)), [items, kind, name]);
@@ -52,7 +52,7 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
     return <><span title={i.source_ref ?? undefined}>{t('ui.BrainPage.comma')}{from}</span>{i.collected && <>{t('ui.BrainPage.comma')}{t('ui.BrainPage.collected')}</>}
       {i.adds_to && <span className="block" data-testid="entry-adds">{t('ui.BrainPage.addsTo', { title: i.adds_to })}</span>}</>;
   };
-  const byHand = inAll != null && data ? inAll - data.counts.all : 0;
+  const byHand = inAll != null && data ? inAll - data.counts.all - (data.counts.replaced ?? 0) : 0;
   const out = data?.withdrawn;
   return (
     <div data-testid="brainhub-learned">

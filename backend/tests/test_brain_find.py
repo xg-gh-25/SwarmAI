@@ -175,6 +175,31 @@ def test_only_what_a_withdrawal_resolves_has_an_anchor(ws, library):
     assert hits["Quokka island"]["anchor"] is None
 
 
+def test_an_entry_whose_marker_names_another_one_too_is_not_withdrawn_by_it(ws, library):
+    """A line copied by hand keeps the marker of what it was copied from: with it, "this is not
+    right" about the copy took out the original. Nowhere is it offered, and the withdrawal
+    itself refuses."""
+    from core import brain_knowledge
+    from core.ingestion.governed_edit import AmbiguousEntry, _redaction_span
+    text = (ws / TECH).read_text(encoding="utf-8")
+    (ws / TECH).write_text(text + "\n" + _entry("decision", "Quokka copied", "cand-a1.unit"), encoding="utf-8")
+    hits = _by_title(brain_find.search(ws, "quokka"))
+    assert hits["Quokka copied"]["anchor"] is None and hits["Quokka gateway"]["anchor"] is None
+    items = [i for layer in brain_knowledge.knowledge(ws, "P", "all")["layers"] for i in layer["items"]]
+    assert {i["anchor"] for i in items if i["title"] == "Quokka copied"} == {None}
+    assert all(d["anchor"] is None for d in brain_find.of_brain(ws, "P")["decisions"] if d["title"].startswith("Quokka"))
+    with pytest.raises(AmbiguousEntry):
+        _redaction_span((ws / TECH).read_bytes(), ws / TECH, f"{TECH}#Architecture#cand:cand-a1.unit")
+
+
+def test_a_class_entry_is_not_named_by_what_is_folded_into_it(ws, library):
+    evolution = ws / ".context/EVOLUTION.md"
+    evolution.write_text("# E\n\n## Corrections Captured\n\n### C010 | 2026-12-26\n- **Correction**: **Numbat class** its words.\n"
+                         "- C011 (2026-12-27): Folded numbat <!-- cand:cand-f9.unit -->\n", encoding="utf-8")
+    hit = _by_title(brain_find.search(ws, "numbat"))["Numbat class"]
+    assert hit["anchor"] is None
+
+
 def test_at_most_forty_and_none_is_cut(ws, library):
     body = "quokka " + "long words " * 300
     (ws / TECH).write_text("# TECH\n\n## Architecture\n\n" + "\n".join(
@@ -394,7 +419,8 @@ def test_the_routes_run_off_the_event_loop(client, monkeypatch):
     monkeypatch.setattr(brain_find, "recent", lambda *a: ran.append(threading.current_thread().name) or {"decisions": [], "corrections": []})
     client.get("/api/ddd/brain/search?q=a")
     assert client.get("/api/ddd/brain/recent").json() == {"decisions": [], "corrections": []}
-    assert len(ran) == 2 and all("nav" in n for n in ran)
+    # a search never holds a thread the other pages are read on
+    assert ["brain_search" in ran[0], "nav" in ran[1]] == [True, True]
 
 
 def test_the_recent_route_for_one_brain(client):

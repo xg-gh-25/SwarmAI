@@ -98,7 +98,9 @@ def test_a_brain_not_in_git_shows_what_it_learned_by_layer(ws):
     layers = {l["layer"]: [i["title"] for i in l["items"]] for l in out["layers"]}
     assert layers == {"meta": [], "cognitive": ["New decision"], "operational": ["Adds to it"]}
     assert "gaps" not in out
-    assert out["counts"] == {"week": 2, "all": 3}       # decision, adds; the 20-day pitfall
+    assert out["counts"] == {"week": 2, "all": 3, "replaced": 1}       # decision, adds; the 20-day pitfall
+    from core.brain_knowledge import entry_count
+    assert entry_count(ws, "P") == 3           # what the page lists, the replaced one not
     item = out["layers"][1]["items"][0]
     assert (item["type"], item["layer"], item["section"], item["doc"]) == ("decision", "cognitive", "Architecture", "TECH.md")
     assert (item["source"], item["source_ref"]) == ("S7", "sess-1")

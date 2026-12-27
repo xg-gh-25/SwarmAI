@@ -81,7 +81,8 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
   const { t } = useTranslation();
   const { go, toChat } = useBrainPage();
   const detailQ = useBrainDetail(name);
-  const recent = useQuery(overlayQuery.brainRecentOf(name));
+  // asked for by its name, these lists are the built-in Brain's: not shown as this one's
+  const recent = useQuery({ ...overlayQuery.brainRecentOf(name), enabled: !clash });
   const evalQ = useBrainEval(name);
   const detail = detailQ.data ?? null, ev = evalQ.data ?? null;
   const [words, setWords] = useState('');
@@ -90,7 +91,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
   const addButton = useRef<HTMLButtonElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const waits = waitsOf(detail?.pendingBySource ?? summary?.pendingBySource, summary?.health?.pending);
-  const found = searching(words);
+  const found = !clash && searching(words);
 
   // in reading order: the decisions' documents, then the parts; named as the parts name them
   const files = useMemo(() => {
@@ -136,7 +137,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
     <PlacePage width={undefined} testid="one-brain" scrollRef={page}>
       <BrainHead title={title} tag={self ? t('ui.BrainPage.selfTag') : undefined} facts={facts}
         about={summary?.description ?? (summary && <>{t('ui.BrainPage.noDescription')} <button type="button" className="bt-link" onClick={() => toChat(t('ui.BrainPage.describePrompt', { name, file: aim }), false)} data-testid="brain-describe">{t('ui.BrainPage.describe')}</button></>)}
-        search={<PlaceSearch value={words} onChange={setWords} label={t('ui.BrainPage.searchIn', { name })} testid="brain-search-in" />}>
+        search={!clash && <PlaceSearch value={words} onChange={setWords} label={t('ui.BrainPage.searchIn', { name })} testid="brain-search-in" />}>
         <button ref={addButton} type="button" className="btn-md btn-secondary" aria-expanded={adding} onClick={() => setAdding(!adding)} data-testid="bm-add-open">
           <span className="material-symbols-outlined icon-sm" aria-hidden>add</span>{t('ui.BrainPage.addKnowledge')}</button>
       </BrainHead>
@@ -160,7 +161,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
         <>
           <FileOrder files={files} />
           <div className="pl-columns">
-            <LastDecided data={recent.data} error={recent.isError} onRetry={() => { void recent.refetch(); }} within={name} brain={name} />
+            {!clash && <LastDecided data={recent.data} error={recent.isError} onRetry={() => { void recent.refetch(); }} within={name} brain={name} />}
             <section>
               <h3 className="pl-zone" data-first>{t('ui.BrainPage.madeOf')}</h3>
               {detail ? <Parts detail={detail} weekByDoc={recent.data?.week_by_doc ?? {}} />
@@ -169,7 +170,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
             </section>
           </div>
           <Quiet testid="brain-more" openKey={fold} onOpenKey={(k) => (k ? show(k as Fold) : setFold(null))} groups={[
-            { key: 'knowledge', label: t('ui.BrainPage.allKnowledge'), count: all || undefined, body: () => <AllKnowledge name={name} root={`Projects/${name}`} inAll={all} /> },
+            ...(clash ? [] : [{ key: 'knowledge', label: t('ui.BrainPage.allKnowledge'), count: all || undefined, body: () => <AllKnowledge name={name} root={`Projects/${name}`} inAll={all} /> }]),
             { key: 'map', label: t('ui.BrainPage.howItRuns'), body: () => (
               <HowItRuns name={name} detail={detail} week={week} waits={waits.total} ev={ev} onPart={(part, section) => (part === 'need' ? window.dispatchEvent(new CustomEvent('swarm:show-needs-you'))
                 : section ? showPart(section) : show(part === 'agent' ? 'agent' : part === 'eval' ? 'eval' : 'knowledge'))} />) },

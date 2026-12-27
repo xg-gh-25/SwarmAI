@@ -143,11 +143,13 @@ def _item(*, title: str, text: str, kind: str, store: str, path: Optional[str], 
 def _anchor(workspace: Path, rel: str, unit_id: Optional[str], elsewhere: bool = False) -> Optional[str]:
     """The withdrawal anchor of a CDF-written entry of a main file, as the parser that
     resolves it names it; None for a hand-written one, and for one that is *elsewhere* (an
-    archive, a document of its own)."""
+    archive, a document of its own) or whose marker does not name it alone."""
     if not unit_id or elsewhere:
         return None
-    from core.ingestion.units import parse_units
+    from core.ingestion.units import parse_units, single_markers
     try:
+        if unit_id not in single_markers((workspace / rel).read_text(encoding="utf-8")):
+            return None
         units = parse_units(workspace / rel, root=workspace)
     except (OSError, ValueError):
         return None
@@ -404,7 +406,8 @@ def _of_entry(e: dict[str, Any], brain: str, at: datetime) -> dict[str, Any]:
     """An entry as the Brain pages parse it (``brain_knowledge``), in the one shape."""
     _kind, title, text, _day = _parts(e["text"])
     return _item(title=title or e["title"], text=text, kind=e["type"], store="brain", brain=brain, doc=e["doc"],
-                 section=e["section"], path=e["path"], date=at.isoformat(), anchor=e["anchor"])
+                 section=e["section"], path=e["path"], date=at.isoformat(),
+                 anchor=e["anchor"] if e["single"] else None)
 
 
 def recent(workspace: Path, now: Optional[datetime] = None) -> dict[str, Any]:

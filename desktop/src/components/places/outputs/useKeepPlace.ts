@@ -2,7 +2,7 @@
  * useKeepPlace — where the page is, and where the focus is, across a file opened beside it.
  *
  * With a file beside it the page is a list, so the same number of pixels is somewhere else:
- * the open row is brought into sight, also when ↑ and ↓ walk to another one, and closing the
+ * the open row is brought into sight and kept there while the width changes, also when ↑ and ↓ walk to another one, and closing the
  * file or folding it away puts the page back where it was before. Over the full width the page
  * is not drawn at all, which changes nothing here. Another list (`list` changes) starts at its
  * top.
@@ -55,17 +55,29 @@ export function useKeepPlace(page: RefObject<HTMLElement | null>, { list, side, 
   }, [page, beside]);
   useLayoutEffect(() => {
     const el = page.current;
-    if (side !== 'split' || !open || !ready || !el) return;
-    const rows = [...el.querySelectorAll<HTMLElement>('[data-row][data-open], .ou-large[data-open]')].filter(seen);
-    const its = rows.find((r) => r.dataset.path === open) ?? rows[0];
-    if (!its) return;
-    row.current = its;
-    its.scrollIntoView?.({ block: 'nearest' });
+    if (side !== 'split' || !open || !ready || !el) return undefined;
+    const bring = () => {
+      const rows = [...el.querySelectorAll<HTMLElement>('[data-row][data-open], .ou-large[data-open]')].filter(seen);
+      const its = rows.find((r) => r.dataset.path === open) ?? rows[0];
+      if (its) { row.current = its; its.scrollIntoView?.({ block: 'nearest' }); }
+      return its;
+    };
+    const its = bring();
+    if (!its) return undefined;
     const moved = last.current !== open;
     last.current = open;
     const held = document.activeElement as HTMLElement | null;
-    if (!moved || (!nowhere(held) && !el.contains(held)) || held?.closest('input, textarea, select, .ou-unfold')) return;
-    if (!nowhere(held) && its.contains(held) && seen(held!)) return;
-    mainOf(its)?.focus({ preventScroll: true });
+    const stays = !moved || (!nowhere(held) && !el.contains(held)) || held?.closest('input, textarea, select, .ou-unfold')
+      || (!nowhere(held) && its.contains(held) && seen(held!));
+    if (!stays) mainOf(its)?.focus({ preventScroll: true });
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    // the Canvas grows to its width and the cards get fewer columns: the row moves on after
+    // it was brought into sight. It is followed until the person scrolls.
+    const io = new ResizeObserver(() => { bring(); });
+    io.observe(el);
+    const own = () => io.disconnect();
+    const gestures = ['wheel', 'touchmove', 'pointerdown'] as const;
+    gestures.forEach((g) => el.addEventListener(g, own, { passive: true }));
+    return () => { own(); gestures.forEach((g) => el.removeEventListener(g, own)); };
   }, [page, side, open, ready]);
 }

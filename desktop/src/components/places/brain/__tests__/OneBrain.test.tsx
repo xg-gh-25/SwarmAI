@@ -69,6 +69,10 @@ describe('its head', () => {
     openOverlayAt('brain-hub', 'general');
     show();
     expect(await screen.findByTestId('brain-clash')).toHaveTextContent('rename it');
+    // by that name the lists are the built-in Brain's
+    expect(screen.queryByTestId('brain-last')).toBeNull();
+    expect(screen.queryByTestId('brain-search-in')).toBeNull();
+    expect(screen.queryByTestId('brain-more-knowledge')).toBeNull();
   });
 
   it('what waits is counted by kind and decided in Needs You; nothing waiting, no line', async () => {

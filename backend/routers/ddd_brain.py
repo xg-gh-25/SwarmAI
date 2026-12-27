@@ -1261,7 +1261,7 @@ async def search_brains(q: str = "", brain: Optional[str] = None) -> dict:
         return brain_find.search(_workspace_root(), q, name)
 
     t0 = _time.perf_counter()
-    result = await executors.run_nav(_work)
+    result = await executors.run_in("brain_search", _work)
     if result is None:
         raise HTTPException(status_code=404, detail=f"No such DDD brain: {brain}")
     if result["query"]:

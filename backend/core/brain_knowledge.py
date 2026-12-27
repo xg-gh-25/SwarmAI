@@ -11,7 +11,7 @@ Read from the files and the records, never from git: a user's own Brains are not
 - **One entry** is a unit whose identity is ``cand:<unit id>`` and whose text carries the
   ``<!-- cand:`` marker (a hand-written entry is not shown), that is not an old withdrawal
   tombstone, and that is not the object of an active ``supersedes`` relation.
-- Each entry: anchor, doc, section, type, layer (from the type), title, text, when it was
+- Each entry: anchor (null when its marker does not name it alone), doc, section, type, layer (from the type), title, text, when it was
   written (the write record, else the evaluation archive, else unknown), where it came
   from (source and reference of its candidate), and the entry it adds to (an active
   ``derived_from`` relation whose object is still in a file).
@@ -66,7 +66,7 @@ def brain_files(workspace: Path, name: str) -> list[Path]:
 
 def _parse(path: Path, workspace: Path) -> list[dict[str, Any]]:
     """The CDF entries of one file (cached by mtime and size)."""
-    from core.ingestion.units import parse_units
+    from core.ingestion.units import parse_units, single_markers
     try:
         st = path.stat()
     except OSError:
@@ -78,7 +78,8 @@ def _parse(path: Path, workspace: Path) -> list[dict[str, Any]]:
         return hit[1]
     try:
         units = parse_units(path, root=workspace)
-    except ValueError as exc:       # not UTF-8 (UnicodeDecodeError is a ValueError)
+        single = single_markers(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:       # not UTF-8 (UnicodeDecodeError is a ValueError)
         logger.warning("brain knowledge: %s skipped (%s)", path, exc)
         return []
     out = []
@@ -93,6 +94,7 @@ def _parse(path: Path, workspace: Path) -> list[dict[str, Any]]:
         out.append({
             "anchor": u.anchor, "unit_id": u.identity[len("cand:"):], "doc": path.name,
             "path": u.path, "section": u.section, "type": kind,
+            "single": u.identity[len("cand:"):] in single,
             "retired_gap": _RETIRED_GAP in u.text,
             "title": u.title, "text": _plain(u.text),
         })
@@ -192,10 +194,11 @@ def _connect():
 
 def knowledge(workspace: Path, name: str, since: str = "week",
               now: datetime | None = None) -> dict[str, Any]:
-    """``{"layers": [{"layer", "items"}...], "counts": {"week", "all"},
+    """``{"layers": [{"layer", "items"}...], "counts": {"week", "all",
+    "replaced"},
     "withdrawn": {"count", "items"}}`` for Brain *name*, newest first; *since* is
     ``week`` / ``month`` / ``all`` (an entry of unknown time shows only under ``all``,
-    last)."""
+    last). ``replaced``: how many entries still in the files a later one took the place of."""
     now = now or datetime.now(timezone.utc)
     since = since if since in ("week", "month", "all") else "week"
     entries = _entries(workspace, name)
@@ -216,11 +219,13 @@ def knowledge(workspace: Path, name: str, since: str = "week",
         item = dict(e, written_at=rec.get("written_at"), collected=bool(rec.get("collected")),
                     source=rec.get("source"), source_ref=rec.get("source_ref"))
         target = by_anchor.get(adds.get(e["anchor"], ""))
+        if not item.pop("single"):
+            item["anchor"] = None        # its marker names another entry too: no withdrawal by it
         item["adds_to"] = target["title"] if target else None
         shown.append(item)
     week_from = now - RANGES["week"]
     counts = {"week": sum(1 for i in shown if (_when(i["written_at"]) or datetime.min.replace(tzinfo=timezone.utc)) >= week_from),
-              "all": len(shown)}
+              "all": len(shown), "replaced": len(entries) - len(shown)}
     lower = now - RANGES[since] if since in RANGES else None
 
     def keep(item: dict[str, Any]) -> bool:
@@ -300,4 +305,11 @@ def week_counts(workspace: Path, names: Iterable[str], now: datetime | None = No
 
 def entry_count(workspace: Path, name: str) -> int:
     """How many entries the page of Brain *name* lists in all."""
-    return len(_entries(workspace, name))
+    entries = _entries(workspace, name)
+    conn = _connect()
+    try:
+        replaced, _adds = _relations(conn)
+    finally:
+        if conn is not None:
+            conn.close()
+    return sum(1 for e in entries if e["anchor"] not in replaced)

@@ -29,10 +29,10 @@ test('a word is fixed where it is read, and undone', { tag: '@start:home' }, asy
 
   await openRestored(page);
   await page.getByTestId('nav-outputs').click();
-  await page.getByTestId('page-tab-swarmws').click();
-  const files = page.getByTestId('swarmws-pane');
+  await page.getByTestId('outputs-kind-folders').click();
+  const files = page.getByTestId('outputs-folders');
   await files.getByText(FOLDER, { exact: true }).click();
-  await files.getByText(NAME, { exact: true }).dblclick();
+  await files.getByText(NAME, { exact: true }).click();
 
   const preview = page.getByTestId('markdown-preview-box');
   await expect(preview).toBeVisible();

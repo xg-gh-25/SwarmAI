@@ -61,6 +61,6 @@ test('from the 5th chat on, the empty chat is the calm screen', { tag: '@start:h
   // and the page holds the five chats (All Chats lists them from the same data)
   await expect(page.getByTestId('welcome-needs')).toContainText('Needs you');
   await page.getByTestId('nav-chats').click();
-  await expect(page.getByText('Past chat 4')).toBeVisible();
+  await expect(page.getByTestId('chat-name').filter({ hasText: 'Past chat 4' })).toBeVisible();
   await expect(page.getByTestId('welcome-starters')).toHaveCount(0);
 });
