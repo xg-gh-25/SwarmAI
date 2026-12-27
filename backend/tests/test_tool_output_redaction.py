@@ -115,6 +115,47 @@ def test_the_hook_masks_an_mcp_response_and_leaves_base64_data():
     assert _leaked(json.dumps(masked[3:])) == []
 
 
+def _png_with(shape: str) -> str:
+    """A PNG's base64 that happens to hold *shape* (what random bytes do sooner or later)."""
+    return "iVBORw0KGgoAAAANSUhEUg" + "Ab9/" * 40 + "/" + shape + "/" + "cD3+" * 40
+
+
+@pytest.mark.parametrize("wrap", [
+    lambda d: {"type": "image", "file": {"base64": d, "type": "image/png", "originalSize": 9}},   # Read
+    lambda d: {"type": "pdf", "file": {"filePath": "/x.pdf", "base64": d}},                        # Read, a PDF
+    lambda d: [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": d}}],
+    lambda d: [{"type": "image", "data": d, "mimeType": "image/png"}],                             # MCP
+    lambda d: {"screenshot": d},                                                                   # any other field
+], ids=["read", "pdf", "api", "mcp", "other-field"])
+def test_an_image_is_never_masked_whatever_field_carries_it(wrap):
+    """One masked run makes the image invalid base64, and the session that read it is refused
+    on every later turn ("invalid base64 image data: Invalid symbol 91": the ``[``)."""
+    from core.tool_output_redaction import create_tool_output_redaction_hook, redact_tool_response
+    from core.tool_summarizer import redact_tool_text
+    data = _png_with(AKID)
+    assert redact_tool_text(data) != data, "the fixture holds a shape the masker knows"
+    assert redact_tool_response(wrap(data)) == (wrap(data), False)
+    assert _run(create_tool_output_redaction_hook(), {
+        "tool_name": "Read", "tool_input": {"file_path": "/nowhere/shot.png"},
+        "tool_response": wrap(data)}) == {}
+
+
+def test_other_file_bytes_are_kept_by_their_field():
+    """A file whose first bytes are no known image (a HEIC, a TIFF): its field says what it is."""
+    from core.tool_output_redaction import redact_tool_response
+    data = "AAAAGGZ0eXBoZWlj/" + AKID + "/" + "cD3+" * 40
+    for response in ({"type": "image", "file": {"base64": data}},
+                     [{"type": "image", "data": data, "mimeType": "image/heic"}]):
+        assert redact_tool_response(response) == (response, False)
+    assert redact_tool_response({"type": "note", "data": data})[1], "a plain field is still masked"
+
+
+def test_text_that_only_starts_like_an_image_is_masked():
+    from core.tool_output_redaction import redact_tool_response
+    masked, changed = redact_tool_response({"stdout": "iVBORw0KGgo: " + JSON_SET})
+    assert changed and _leaked(json.dumps(masked)) == []
+
+
 def test_a_bash_image_keeps_its_stdout_and_masks_the_rest():
     from core.tool_output_redaction import create_tool_output_redaction_hook
     hook = create_tool_output_redaction_hook()

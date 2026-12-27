@@ -359,8 +359,17 @@ class StreamingOrchestrator:
         "still need it."
     )
 
+    # Continuation after a damaged image was dropped (core.transcript_media).
+    _UNREADABLE_MEDIA_CONTINUATION_PROMPT = (
+        "Your last request was rejected because an image in the conversation was damaged, "
+        "so the previous step did not run. That image was removed from the history and is "
+        "marked where it was; the file itself is unchanged. Tell the user in one sentence, "
+        "then continue the task from where you stopped. Read the image again only if you "
+        "still need it."
+    )
+
     def _should_restart_for_overflow(self) -> bool:
-        """True when an overflow error on this turn may shed media and resume once."""
+        """True when an overflow (or a damaged image) on this turn may shed media and resume once."""
         parent = self._parent
         if not getattr(parent, "_media_shed_eligible", False):
             return False  # not the primary send() stream, or already shed this message
@@ -3026,6 +3035,21 @@ class StreamingOrchestrator:
                         )
                         raise RuntimeError(
                             f"{MEDIA_SHED_MARKER} (session_id={self._parent.session_id})"
+                        )
+
+                    # ── An image that is not valid base64 → drop it once ──
+                    # The same hand-off: the history carries it, so every later turn
+                    # would be refused too.
+                    from .session_utils import UNREADABLE_MEDIA_MARKER, is_unreadable_media
+                    if is_unreadable_media(error_text) and self._should_restart_for_overflow():
+                        self._parent._media_shed_eligible = False
+                        logger.warning(
+                            "session_unit.unreadable_media session_id=%s error_text=%.120s — "
+                            "dropping it from the transcript + resume",
+                            self._parent.session_id, error_text,
+                        )
+                        raise RuntimeError(
+                            f"{UNREADABLE_MEDIA_MARKER} (session_id={self._parent.session_id})"
                         )
 
                     if _is_retriable_error(error_text):

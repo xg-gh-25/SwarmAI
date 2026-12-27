@@ -3143,11 +3143,12 @@ class SessionUnit:
             # ── Request too large — shed old images + resume (once) ──
             # The orchestrator raises this only on the primary stream and only
             # once per message; a second overflow ends in the terminal error.
-            from .session_utils import MEDIA_SHED_MARKER
-            if MEDIA_SHED_MARKER in error_str:
+            # The same for an image that is not valid base64: drop it + resume (once).
+            from .session_utils import MEDIA_SHED_MARKER, UNREADABLE_MEDIA_MARKER
+            if MEDIA_SHED_MARKER in error_str or UNREADABLE_MEDIA_MARKER in error_str:
                 recovered = False
                 async for event in self._retry_manager._handle_media_shed_restart(
-                    options, config,
+                    options, config, unreadable=UNREADABLE_MEDIA_MARKER in error_str,
                 ):
                     if event.get("_abort"):
                         return  # nothing to shed / spawn failed (error already yielded)

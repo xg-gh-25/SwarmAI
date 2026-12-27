@@ -23,6 +23,8 @@ Public symbols:
   would send, or None when the file cannot be read.
 - ``shed_transcript_media(path, target_bytes)`` — back the file up byte for byte,
   then strip the oldest media in place (atomic replace); returns a ``ShedResult``.
+- ``drop_unreadable_media(path)`` — the same, for the images/documents whose data is not
+  valid base64 (the service refuses every request that carries one), whatever their size.
 - ``sweep_orphan_backups()`` — delete the shed backups whose transcript is gone
   (the CLI pruned it, or the session was deleted); a backup lives as long as the
   transcript it was taken from.
@@ -77,6 +79,7 @@ _MEDIA_TYPES = ("image", "document")
 # Read and write with surrogateescape: a line torn mid-character by a killed writer
 # round-trips byte for byte instead of failing the whole read.
 _ENC = {"encoding": "utf-8", "errors": "surrogateescape"}
+_BASE64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 _MEDIA_LINE_RE = re.compile(r'"type"\s*:\s*"(?:image|document)"')
 _BOUNDARY_RE = re.compile(r'"compact_boundary"')
 
@@ -92,8 +95,10 @@ class ShedResult:
     error: Optional[str] = None
 
 
-def _marker(file_path: Optional[str]) -> str:
+def _marker(file_path: Optional[str], unreadable: bool = False) -> str:
     where = f": {file_path}" if file_path else ""
+    if unreadable:
+        return f"[an image or document whose data was damaged was removed from this conversation{where}]"
     return ("[an image or document was removed from this conversation to fit the "
             f"model's request size limit{where}]")
 
@@ -104,6 +109,15 @@ def _block_bytes(block: dict) -> int:
     if isinstance(data, str):
         return len(data)
     return len(json.dumps(block, ensure_ascii=False))
+
+
+def _unreadable(block: dict) -> bool:
+    """Whether a media block's base64 data is not valid base64."""
+    source = block.get("source")
+    if not isinstance(source, dict) or source.get("type") != "base64":
+        return False
+    data = source.get("data")
+    return not (isinstance(data, str) and len(data) % 4 == 0 and _BASE64_RE.fullmatch(data))
 
 
 def _is_media(block: Any) -> bool:
@@ -216,7 +230,18 @@ def shed_transcript_media(path: Path, target_bytes: int = MEDIA_SHED_TARGET_BYTE
         return ShedResult(error=f"shed failed: {type(exc).__name__}: {exc}")
 
 
-def _shed(path: Path, target_bytes: int) -> ShedResult:
+def drop_unreadable_media(path: Path) -> ShedResult:
+    """Strip every image/document whose data is not valid base64 from the live history of
+    ``path``, with the same backup, rewrite and fail-soft contract as
+    ``shed_transcript_media``."""
+    try:
+        return _shed(path, 0, unreadable=True)
+    except Exception as exc:  # noqa: BLE001 — fail-soft by contract (the caller recovers)
+        logger.warning("transcript_media.drop_unreadable_failed path=%s: %s", path, exc)
+        return ShedResult(error=f"drop failed: {type(exc).__name__}: {exc}")
+
+
+def _shed(path: Path, target_bytes: int, unreadable: bool = False) -> ShedResult:
     t0 = time.monotonic()
     try:
         with open(path, **_ENC) as fh:
@@ -234,16 +259,20 @@ def _shed(path: Path, target_bytes: int) -> ShedResult:
         for holder, idx, tid in _media_slots(rec):
             slots.append((i, holder, idx, tid, _block_bytes(holder[idx])))
     total = sum(s[4] for s in slots)
-    if total <= target_bytes:
+    if unreadable:
+        slots = [s for s in slots if _unreadable(s[1][s[2]])]
+        if not slots:
+            return ShedResult(remaining_bytes=total)
+    elif total <= target_bytes:
         return ShedResult(remaining_bytes=total)
 
     paths = _read_paths(lines)
     changed: set[int] = set()
     removed = removed_bytes = 0
     for line_idx, holder, idx, tid, size in slots:  # file order = oldest first
-        if total <= target_bytes:
+        if not unreadable and total <= target_bytes:
             break
-        holder[idx] = {"type": "text", "text": _marker(paths.get(tid) if tid else None)}
+        holder[idx] = {"type": "text", "text": _marker(paths.get(tid) if tid else None, unreadable)}
         total -= size
         removed_bytes += size
         removed += 1

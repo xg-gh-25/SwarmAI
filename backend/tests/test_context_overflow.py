@@ -603,3 +603,64 @@ def test_leak_clean_keeps_transcript_mode(tmp_path, monkeypatch):
     os.chmod(p, 0o600)
     assert clean_transcript_leaks(p) == 1
     assert _stat.S_IMODE(p.stat().st_mode) == 0o600
+
+
+# ── a damaged image (not valid base64) ──────────────────────────────────────
+
+BAD_IMAGE = ("API Error: 400 invalid base64 image data: Invalid symbol 91, offset 57568.\n\n"
+             "If other sessions work and this one keeps failing, start a new session.")
+
+
+def _with_a_damaged_image(tmp_path, monkeypatch) -> Path:
+    p = _session(tmp_path, monkeypatch, [400, 400, 400])
+    lines = p.read_text().splitlines(keepends=True)
+    lines[4] = lines[4].replace("A" * 400, "A" * 200 + "[REDACTED]" + "A" * 180)
+    p.write_text("".join(lines))
+    return p
+
+
+def test_a_damaged_image_is_told_from_other_errors():
+    from core.session_utils import is_unreadable_media
+    assert is_unreadable_media(BAD_IMAGE) and not is_context_overflow(BAD_IMAGE)
+    assert not _is_retriable_error(BAD_IMAGE)
+    assert not any(is_unreadable_media(t) for t in OVERFLOW_TEXTS + ["API Error: 400 x", "", None])
+
+
+def test_only_the_damaged_image_is_dropped(tmp_path, monkeypatch):
+    p = _with_a_damaged_image(tmp_path, monkeypatch)
+    before = p.read_bytes()
+    r = tm.drop_unreadable_media(p)
+    assert r.removed_blocks == 1 and r.backup_path.read_bytes() == before
+    after = p.read_text()
+    assert after.count('"type":"image"') == 2 and "[REDACTED]" not in after
+    assert "damaged was removed from this conversation: /tmp/shot1.png" in after
+    assert tm.drop_unreadable_media(p).removed_blocks == 0, "nothing more to drop"
+
+
+async def test_a_damaged_image_is_dropped_and_the_turn_goes_on(tmp_path, monkeypatch):
+    from core.streaming_orchestrator import StreamingOrchestrator
+    _with_a_damaged_image(tmp_path, monkeypatch)
+    calls = []
+    u = _unit(calls, stream_events=[{"type": "assistant", "content": []}])
+    events = await _collect(u._retry_manager._handle_media_shed_restart(_opts(), None, unreadable=True))
+    assert calls == [("crash", False), ("spawn", SID),
+                     ("query", StreamingOrchestrator._UNREADABLE_MEDIA_CONTINUATION_PROMPT)]
+    assert events[0]["reason"] == "unreadable_media" and events[-1] == {"_recovered": True}
+
+
+async def test_a_damaged_image_that_cannot_be_found_ends_in_a_plain_error(tmp_path, monkeypatch):
+    _session(tmp_path, monkeypatch, [400])
+    calls = []
+    events = await _collect(_unit(calls)._retry_manager._handle_media_shed_restart(_opts(), None, unreadable=True))
+    assert events[-1] == {"_abort": True} and "damaged" in events[-2]["message"]
+    assert [c[0] for c in calls] == ["crash"]
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_a_damaged_image_hands_the_turn_to_the_restart_once(eligible):
+    from core.session_utils import UNREADABLE_MEDIA_MARKER
+    from tests.test_tool_call_leak_guard import _drive
+    orch = _orch(eligible)
+    events, raised = asyncio.run(_drive(orch, [_error_result(BAD_IMAGE)]))
+    assert (raised is not None and UNREADABLE_MEDIA_MARKER in str(raised)) is eligible
+    assert bool([e for e in events if e.get("type") == "error"]) is not eligible

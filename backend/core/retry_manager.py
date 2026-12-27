@@ -185,8 +185,13 @@ class RetryManager:
         self,
         options: ClaudeAgentOptions,
         config: Optional[Any],
+        unreadable: bool = False,
     ) -> AsyncIterator[dict]:
         """Shed old images from an oversized CLI transcript and continue the turn.
+
+        *unreadable*: the service refused an image that is not valid base64 instead
+        (``session_utils.is_unreadable_media``): only the damaged ones are dropped, by the
+        same steps, and the terminal error says so.
 
         Raised for by the orchestrator when the model service refused the turn as
         too large (``session_utils.is_context_overflow``) on the primary send()
@@ -206,10 +211,11 @@ class RetryManager:
         from .session_utils import (
             CONTEXT_TOO_LARGE_CODE,
             CONTEXT_TOO_LARGE_TEXT,
+            UNREADABLE_MEDIA_TEXT,
             _build_error_event,
         )
         from .streaming_orchestrator import StreamingOrchestrator
-        from .transcript_media import shed_transcript_media
+        from .transcript_media import drop_unreadable_media, shed_transcript_media
 
         parent = self._parent
         parent._media_shed_done = True
@@ -218,35 +224,39 @@ class RetryManager:
 
         try:
             path = await asyncio.to_thread(find_transcript, resume_sid)
-            result = await asyncio.to_thread(shed_transcript_media, path) if path else None
+            result = await asyncio.to_thread(
+                drop_unreadable_media if unreadable else shed_transcript_media, path) if path else None
         except Exception as exc:  # noqa: BLE001 — any failure ends in the terminal error
             logger.warning("session_unit.context_overflow_shed_failed session_id=%s: %s",
                            parent.session_id, exc)
             path, result = None, None
         logger.warning(
-            "session_unit.context_overflow_shed_done session_id=%s transcript_found=%s "
+            "session_unit.context_overflow_shed_done session_id=%s unreadable=%s transcript_found=%s "
             "removed_blocks=%s removed_bytes=%s remaining_bytes=%s error=%s",
-            parent.session_id, path is not None,
+            parent.session_id, unreadable, path is not None,
             getattr(result, "removed_blocks", 0), getattr(result, "removed_bytes", 0),
             getattr(result, "remaining_bytes", None), getattr(result, "error", None),
         )
         if result is None or not result.removed_blocks:
-            message, suggested = CONTEXT_TOO_LARGE_TEXT
+            message, suggested = UNREADABLE_MEDIA_TEXT if unreadable else CONTEXT_TOO_LARGE_TEXT
             yield _build_error_event(
-                code=CONTEXT_TOO_LARGE_CODE, message=message,
+                code="SDK_ERROR" if unreadable else CONTEXT_TOO_LARGE_CODE, message=message,
                 suggested_action=suggested, terminal=True,
             )
             yield {"_abort": True}
             return
 
-        yield {"type": "reconnecting", "reason": "context_too_large",
-               "message": "Older images were removed from the conversation to fit the "
-                          "model's request size limit; continuing",
+        yield {"type": "reconnecting",
+               "reason": "unreadable_media" if unreadable else "context_too_large",
+               "message": ("A damaged image was removed from the conversation; continuing" if unreadable
+                           else "Older images were removed from the conversation to fit the "
+                                "model's request size limit; continuing"),
                "attempt": 1, "delay": 0}
 
         async for event in self._resume_and_continue(
                 options, config, resume_sid,
-                StreamingOrchestrator._MEDIA_SHED_CONTINUATION_PROMPT, "Media shed resume"):
+                (StreamingOrchestrator._UNREADABLE_MEDIA_CONTINUATION_PROMPT if unreadable
+                 else StreamingOrchestrator._MEDIA_SHED_CONTINUATION_PROMPT), "Media shed resume"):
             yield event
 
     async def _resume_and_continue(

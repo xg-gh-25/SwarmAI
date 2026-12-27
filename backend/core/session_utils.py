@@ -400,6 +400,22 @@ CONTEXT_TOO_LARGE_TEXT = (
 MEDIA_SHED_MARKER = "Context overflow media shed restart"
 
 
+#: The model service refused the request because an image or document in it is not valid
+#: base64. The history carries it, so every later turn fails the same way until it is gone.
+_UNREADABLE_MEDIA_RE = re.compile(r"\b400\b.*invalid base64|invalid base64 (?:image|document) data",
+                                  re.IGNORECASE | re.DOTALL)
+UNREADABLE_MEDIA_MARKER = "Unreadable media restart"
+UNREADABLE_MEDIA_TEXT = (
+    "An image in this conversation is damaged, and the model refuses it.",
+    "Start a new chat tab and continue there.",
+)
+
+
+def is_unreadable_media(raw_error: object) -> bool:
+    """True when ``raw_error`` is the model service refusing an image that is not valid base64."""
+    return isinstance(raw_error, str) and bool(_UNREADABLE_MEDIA_RE.search(raw_error))
+
+
 #: The model could not be reached (core/ingestion/unreachable, the classifier CDF uses),
 #: by its kind: the code of the turn's error. The desktop words each code in the UI
 #: language; the text here is for every other reader (a channel, a Hive's Host). A turn

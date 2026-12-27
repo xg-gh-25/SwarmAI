@@ -40,7 +40,11 @@ Not covered (by the CLI, or by design):
   as a name in code: ``sessionToken: newSessionToken``).
 - a file tool's output for source in a git working tree (a secret written into code,
   a test fixture), by design: the agent edits from that text.
-- base64 data (``source.data`` of a base64 source, a ``blob``, a Bash image on stdout).
+- file bytes in base64 (``_is_file_bytes``: an image or a PDF whatever field carries it,
+  the ``base64`` of a Read result, ``source.data`` of a base64 source, the ``data`` of an MCP
+  image, a ``blob``; a Bash image on stdout). A few hundred thousand random characters hold
+  some credential shape sooner or later, and one masked character makes the image invalid:
+  the model then refuses every later turn of the session, which carries it in its history.
 - a background sub-agent still running after its session's process ended (no hook).
 
 Fails open, as every hook here must: an error leaves the output as it was and never
@@ -90,17 +94,30 @@ _HOME_CREDENTIAL_DIRS = (".aws", ".ssh", ".docker", ".kube", ".azure", ".gnupg",
 _TASK_OUTPUT = re.compile(r"(?:^|/)claude-\d+/(?:.*/)?tasks/[^/]+\.output$")
 
 
+#: a media file's first bytes in base64: PNG, JPEG, GIF, WebP, PDF
+_MEDIA_BYTES = re.compile(r"(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR|JVBERi0)[A-Za-z0-9+/\s]*={0,2}\s*")
+
+
+def _is_file_bytes(key: Any, value: Any, holder: dict) -> bool:
+    """Whether *value* under *key* of *holder* is a file's bytes in base64, by the field
+    that carries it."""
+    if not isinstance(value, str):
+        return False
+    return key in ("blob", "base64") or (
+        key == "data" and (holder.get("type") == "base64"
+                           or (holder.get("type") in ("image", "audio") and "mimeType" in holder)))
+
+
 def _walk(value: Any) -> Any:
-    """Every string masked; a base64 payload (``source.data`` of a base64 source, a
-    ``blob``) left as it is. No depth limit: a response is parsed JSON, so it is a tree."""
+    """Every string masked; a file's bytes in base64 (by its field, ``_is_file_bytes``, or by
+    its own first bytes, whatever the field) left as they are. No depth limit: a response is
+    parsed JSON, so it is a tree."""
     if isinstance(value, str):
-        return redact_tool_text(value)
+        return value if _MEDIA_BYTES.fullmatch(value) else redact_tool_text(value)
     if isinstance(value, list):
         return [_walk(v) for v in value]
     if isinstance(value, dict):
-        base64_source = value.get("type") == "base64"
-        return {k: (v if (k == "blob" or (k == "data" and base64_source)) else _walk(v))
-                for k, v in value.items()}
+        return {k: (v if _is_file_bytes(k, v, value) else _walk(v)) for k, v in value.items()}
     return value
 
 
