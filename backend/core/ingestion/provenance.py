@@ -661,6 +661,12 @@ def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts
     typed, refusal = check_unit(raw)
     if refusal is not None:
         return _reject(attempt_id, raw, refusal)
+    # a correction comes from the code that built it, in its own pass, and nothing else
+    # comes in that pass: whatever a model or a Hive put in a unit retires no entry by it
+    if (getattr(typed, "corrects", None) is not None) != (
+            extraction_pass == contracts_v2.CORRECTION_PASS) or (
+            extraction_pass == contracts_v2.CORRECTION_PASS and source != contracts_v2.CORRECTION_SOURCE):
+        return _reject(attempt_id, raw, "correction_source")
     resolved = resolve_evidence(list(typed.evidence), session_id=session_id, run_id=run_id)
     if resolved.unresolved or not resolved.root_ids:
         return _reject(attempt_id, raw, "missing_evidence")

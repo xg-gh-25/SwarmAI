@@ -1099,6 +1099,48 @@ def _declarations_recorded(decision: UnitDecision, row: Any) -> UnitDecision:
     return decision
 
 
+def _judge_correction(unit: CognitionUnit, row: Any, root: Path, unit_id: str, resolved: Any,
+                      projects: _Projects, common: dict[str, Any]) -> UnitDecision:
+    """A correction (``contracts_v2.Corrects``): an entry's own text with what a merged commit
+    made untrue replaced. It is written where that entry is, in its file and section, when it
+    may retire it (``overrides.check_correction``), and rejected whole when it may not: beside
+    the entry it would only say the same thing twice, once wrongly.
+
+    It is never compared with other entries for being the same: most of it is the entry it
+    replaces, word for word, and a correction of the reason alone changes nothing else. Only
+    a text the person took out themselves stays out. It rests on the weaker of the commit
+    and the old entry (both are its evidence), so what was marked external stays marked."""
+    refused = "correction_refused"
+    source = str(_get(row, "source_v2", _get(row, "source", "")))
+    if (unit.corrects is None or source != contracts_v2.CORRECTION_SOURCE
+            or _get(row, "extraction_pass") != contracts_v2.CORRECTION_PASS):
+        return _decision(unit_id, "reject", "reject", "correction_source", **common)
+    project = projects.project
+    path, section, _identity = unit.corrects.anchor.rsplit("#", 2)
+    if project:
+        common["destination"] = DestinationV2(store="DDD", relative_path=path, section=section,
+                                              project=project, injectable=False)
+        if _holds_for_setup(root, project, _get(row, "created_at")):
+            return _decision(unit_id, "defer", "defer", "brain_setting_up", **common)
+    persons = [r for r in _withdrawn_records() if r.status == "withdrawn"]
+    if withdrawn.restating(unit.model_dump(mode="json"), persons):
+        return _decision(unit_id, "reject", "reject", "withdrawn", **common)
+    from . import overrides
+    from .api import connect_ro
+    conn = connect_ro()             # one that cannot be read raises: judged again later
+    try:
+        checked = overrides.check_correction(conn, workspace=root, project=project, home=projects.home,
+                                             unit=unit, root_ids=resolved.root_ids)
+    finally:
+        conn.close()
+    if not checked.targets:
+        return _with_overrides(_decision(unit_id, "reject", "reject", refused, **common), checked)
+    result = _with_overrides(_decision(unit_id, "write", "add", "corrects", **common), checked)
+    result.version_vector["relation_hints"] = []
+    result.version_vector["basis"] = _facts(unit, row, resolved, texts=[]).basis
+    return result
+
+
 def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
     """``run_unit_v2``'s judgment, before its declarations are recorded."""
     root = Path(workspace_root)
@@ -1123,6 +1165,10 @@ def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
 
     # the projects it is judged against (_unit_projects)
     projects = _unit_projects(unit, row, root)
+    if isinstance(unit, CognitionUnit) and (
+            unit.corrects is not None or _get(row, "extraction_pass") == contracts_v2.CORRECTION_PASS):
+        return _judge_correction(unit, row, root, unit_id, resolved, projects,
+                                 dict(vectors=vectors, card0=card0))
     declared, scope_project = projects.declared, projects.scope_project
     if _project_fixed_by_code(row) and scope_project and (
             not declared or _resolve_project(root, scope_project) != _resolve_project(root, declared)):

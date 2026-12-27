@@ -9,6 +9,7 @@ closed withdrawal is written again.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -144,6 +145,49 @@ def test_a_crash_inside_withdraw_many_is_finished_by_recovery(three, monkeypatch
     assert not any(t in text for t in ("Alpha", "Beta", "Gamma"))
 
 
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_batch_stopped_after_its_lead_is_finished_though_the_file_was_saved_since(three, monkeypatch,
+                                                                                    marked) -> None:
+    """R28: the lead is done and keeps no file bytes; the second row was about to say the
+    file is written, and someone saved the file before recovery."""
+    from core.ingestion import governed_edit, writer
+    from core.ingestion.api import connect_rw
+    from core.ingestion.owner import acquire
+    from core.ingestion.units import parse_units
+    if not marked:
+        three.write_text(re.sub(r" <!-- cand:[^>]*-->", "", three.read_text(encoding="utf-8")), encoding="utf-8")
+    anchors = [u.anchor for u in parse_units(three, root=three.parents[3]) if "Alpha" in u.text or "Beta" in u.text]
+    assert len(anchors) == 2
+
+    class Crash(BaseException):
+        pass
+
+    real, applied = governed_edit._advance, []
+
+    def advance(conn, op_id, old, new, epoch):
+        if new == "target_applied":
+            applied.append(op_id)
+            if len(applied) == 2:
+                raise Crash()
+        return real(conn, op_id, old, new, epoch)
+
+    monkeypatch.setattr(governed_edit, "_advance", advance)
+    with pytest.raises(Crash):
+        governed_edit.withdraw_many(anchors, "plan A", actor="user", status="closed", carried_by="agent", said=SAID)
+    monkeypatch.setattr(governed_edit, "_advance", real)
+    three.write_text(three.read_text(encoding="utf-8") + "\n- [guideline] **Saved since** x\n", encoding="utf-8")
+    owner = acquire()
+    try:
+        conn = connect_rw()
+        owner.adopt(conn)
+        writer.recover(conn)
+        conn.close()
+    finally:
+        owner.release()
+    assert sorted(r.text.split("**")[1] for r in _records()[0]) == ["Alpha", "Beta"]
+    assert "Saved since" in three.read_text(encoding="utf-8")
+
+
 def test_a_pitfall_restating_a_closed_withdrawal_is_written(three, cdf_env) -> None:
     """The weak point comes back later as a pitfall with the same words: it is a
     recurrence, written as new, not 'already_exists' and not refused."""
@@ -230,3 +274,18 @@ def test_a_concurrent_edit_abandons_every_row_of_the_batch(three, monkeypatch) -
     assert steps == ["abandoned", "abandoned"]
     text = three.read_text(encoding="utf-8")
     assert "Alpha" in text and "Beta" in text and "Saved meanwhile" in text
+
+
+@pytest.mark.parametrize("many", [False, True])
+def test_an_entry_of_a_file_with_windows_line_ends_leaves_whole_and_alone(three, many) -> None:
+    """Its place is counted in the file's own bytes: counted in the text, one byte a line
+    short, the end of the entry before it was cut off instead."""
+    from core.ingestion import governed_edit
+    text = three.read_text(encoding="utf-8")
+    three.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+    if many:
+        governed_edit.withdraw_many([_anchor("cand-b2")], "done", actor="cdf:t", status="closed")
+    else:
+        governed_edit.withdraw(_anchor("cand-b2"), "done", actor="cdf:t", status="closed")
+    assert three.read_bytes().decode("utf-8") == text.replace(
+        _entry("Beta", "cand-b2"), "").replace("\n", "\r\n")

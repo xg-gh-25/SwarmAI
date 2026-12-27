@@ -669,7 +669,8 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
     ``unit_id``; a row from a withdrawal record (``user_redact``: a withdrawal, or an
     override CDF declared) also ``status``, ``carried_by`` (``agent``
     when the agent ran the person's withdrawal on their words, ``withdraw_on_words``, else
-    None) and ``said`` (those words, with ``carried_by``). *project*: only that
+    None) and ``said`` (those words, with ``carried_by``), and for one a merged commit made
+    untrue (``corrections``) ``commits`` and ``because`` (the passages it rests on). *project*: only that
     project's DDD (``Projects/<project>/``). Read-only; records live outside the main files."""
     from .writer import TODO_TARGET
     prefix = f"Projects/{project}/" if project else ""
@@ -694,7 +695,13 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
             status = str(item.get("status") or "withdrawn")
             if status == "restored":          # undone: the entry is back in its file
                 continue
-            out.append({"kind": {"overridden": "override", "moved": "move"}.get(status, "withdraw"),
+            evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+            # an entry a merged commit corrected left for its corrected text
+            corrected = str(item.get("by") or "").startswith("cand-")
+            out.append({"kind": "override" if corrected else
+                        {"overridden": "override", "moved": "move"}.get(status, "withdraw"),
+                        "commits": evidence.get("commits") or None,
+                        "because": evidence.get("because") or None,
                         "at": at, "path": path,
                         "head": text.strip().splitlines()[0] if text.strip() else "",
                         "source": str(item.get("actor") or "user"),

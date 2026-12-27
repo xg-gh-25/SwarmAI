@@ -9,6 +9,7 @@ Handlers:
   script          — Deterministic subprocess (no AI, no tokens)
   maintenance     — Prune orphaned state, purge old todos, trim logs (no LLM)
   ddd_refresh     — Weekly read of bound repos' new commits, handed to CDF (S4)
+  ddd_corrections — DDD entries those commits made untrue, corrected or retired
 """
 
 from __future__ import annotations
@@ -336,9 +337,13 @@ def execute_job(
         elif job.type == "script":
             result = _handle_script(job, state)
 
-        elif job.type == "ddd_refresh":
-            from .handlers.ddd_refresh import run_ddd_refresh
-            ddd_result = run_ddd_refresh()
+        elif job.type in ("ddd_refresh", "ddd_corrections"):
+            if job.type == "ddd_refresh":
+                from .handlers.ddd_refresh import run_ddd_refresh
+                ddd_result = run_ddd_refresh()
+            else:
+                from .handlers.ddd_corrections import run_ddd_corrections
+                ddd_result = run_ddd_corrections()
             duration = (datetime.now(timezone.utc) - start).total_seconds()
             # Monitor verdict: success = ran + found/refreshed; skipped/no_changes
             # = ran + benign no-op; error/parse_error/crash = real failure (DoD2).
@@ -349,6 +354,7 @@ def execute_job(
                     ok={"success"}, benign={"skipped", "no_changes"},
                 ),
                 summary=ddd_result.get("summary", "DDD refresh completed"),
+                output_path=ddd_result.get("output_path"),
                 duration_seconds=duration,
             )
             if result.status == "failed" and not _broken_off(result, shutdowns):
@@ -358,8 +364,8 @@ def execute_job(
                     result.output_path = str(_write_job_result(
                         job, result.summary, start, tokens=0, duration=duration, status="failed"))
                 except OSError:
-                    logger.warning("Failed to persist the ddd-refresh failure (non-blocking)",
-                                   exc_info=True)
+                    logger.warning("Failed to persist the %s failure (non-blocking)",
+                                   job.id, exc_info=True)
 
         elif job.type == "brain_mistake_audit":
             from .handlers.brain_mistake_audit import run_brain_mistake_audit

@@ -1480,6 +1480,17 @@ def recover(conn: sqlite3.Connection, *, requeue_grace: timedelta | None = None)
     return counts
 
 
+def _entry_written(plan: Mapping[str, Any], target: Path) -> bool:
+    """Whether the unit's entry is in its file though the file is not as the plan left it:
+    the process stopped right after it wrote the file, and someone saved the file since.
+    Taken for a write that never happened, the unit was judged again and its entry
+    appended a second time. The unit's own marker says it, whatever else changed."""
+    if plan.get("op_kind") != "ingestion_unit" or not plan.get("unit_id"):
+        return False
+    from .overrides import in_force
+    return in_force(_workspace(), str(plan["target_path"]), f"cand:{plan['unit_id']}") is True
+
+
 def _recover_plan(conn: sqlite3.Connection, plan: dict[str, Any], counts: dict[str, int]) -> None:
     """Resume one journal plan from its postconditions."""
     if plan.get("op_kind") == "user_tree_move":
@@ -1491,7 +1502,7 @@ def _recover_plan(conn: sqlite3.Connection, plan: dict[str, Any], counts: dict[s
     if plan.get("op_kind") == "user_redact":
         from .governed_edit import recover_redact_plan
 
-        result = recover_redact_plan(conn, plan)
+        result = recover_redact_plan(conn, plan, resumed=True)
         counts["recovered" if result == "done" else "abandoned"] += 1
         return
     if _todo_of(plan) is not None:
@@ -1505,7 +1516,7 @@ def _recover_plan(conn: sqlite3.Connection, plan: dict[str, Any], counts: dict[s
     if step == "planned" and _archive_postcondition(plan):
         _advance(conn, str(plan["op_id"]), "planned", "archive_applied", int(plan.get("owner_epoch") or 0))
         plan["step"] = "archive_applied"
-    if plan["step"] == "archive_applied" and _target_postcondition(plan):
+    if plan["step"] == "archive_applied" and (_target_postcondition(plan) or _entry_written(plan, target)):
         _advance(conn, str(plan["op_id"]), "archive_applied", "target_applied", int(plan.get("owner_epoch") or 0))
         plan["step"] = "target_applied"
     # From target_applied on the entry is in the file and the steps left (relations,

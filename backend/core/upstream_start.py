@@ -21,6 +21,9 @@ about a main checkout, decided from git alone, and never moves it unless the wor
   not), and ``answer_error`` why the remote does not answer, asking it only for the branch's
   tip; both without any credential a remote's URL holds (``without_credentials``).
   jobs/handlers/ddd_refresh uses them.
+- ``default_branch(repo, remote)`` / ``recorded_default_branch``: the remote's main branch, as
+  the remote names it now, or as this clone recorded it. core/ingestion/commit_mainline uses
+  them.
 - ``start_point(repo)``: where new work on the checkout starts: the upstream tip after a
   fetch when the checkout may follow it (``follow_refusal`` None) and has no commit of its
   own, else HEAD (also when the fetch fails, and always on a Hive). ``{"sha", "from":
@@ -246,6 +249,24 @@ def answer_error(repo: "str | Path", up: dict, timeout: float,
     however much there is to fetch."""
     return _remote_error(repo, "ls-remote", "--quiet", "--end-of-options", up["remote"],
                          f"refs/heads/{up['branch']}", timeout=timeout, env=env)
+
+
+def default_branch(repo: "str | Path", remote: str, timeout: float,
+                   env: Optional[dict] = None) -> Optional[str]:
+    """The remote's default branch (what its HEAD names), asked of the remote itself within
+    *timeout* with no prompt; None when it does not answer or names none."""
+    rc, out, _err = _run(repo, "ls-remote", "--symref", "--end-of-options", remote, "HEAD", timeout=timeout,
+                         env={"GIT_SSH_COMMAND": _ssh_command(repo), **(env or {})})
+    found = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", out, re.MULTILINE) if rc == 0 else None
+    return found.group(1) if found else None
+
+
+def recorded_default_branch(repo: "str | Path", remote: str) -> Optional[str]:
+    """The remote's default branch as this clone recorded it (``refs/remotes/<remote>/HEAD``,
+    set when it was cloned), or None."""
+    prefix = f"refs/remotes/{remote}/"
+    rc, out = _git(repo, "symbolic-ref", "--quiet", f"{prefix}HEAD")
+    return out[len(prefix):] if rc == 0 and out.startswith(prefix) else None
 
 
 def start_point(repo: "str | Path", do_fetch: bool = True) -> dict:

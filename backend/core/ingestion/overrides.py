@@ -3,7 +3,7 @@ docs/design/2026-10-30-brain-driven.md §2.1).
 
 Only the context that made the new decision may retire the old one: the after-session
 review (S7, from the user's own words) or a pipeline run's report (S3, from its own
-change). The judge's "contradicts" never does: it pairs a newer observation with an entry
+change); and a correction by a merged commit (S4, below), which code builds. The judge's "contradicts" never does: it pairs a newer observation with an entry
 on the same subject, and about one in four such pairs is not a contradiction at all.
 
 A declaration is ``"<8-character id> | <first line>"`` (contracts_v2.OverrideRef). It stands
@@ -61,8 +61,38 @@ The declarations refused for provenance before the origin was decided in one pla
 ``origin_unknown``), and those of units found the same as an existing entry before such
 units had theirs checked (nothing recorded), are judged again once by ``override_replay``.
 
-Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``in_force``,
-``APPLIED_EVENT``, ``SAME_STATES``.
+A **correction** (design 2026-12-25-ddd-refresh-corrects-entries; ``contracts_v2.Corrects``,
+built by ``corrections`` from a merged commit) replaces the one entry it was made from, held by
+``check_correction``: permission comes from the cited commits alone (on the main branch of
+their remote, later than the entry, the person's own where the entry says a person decided it),
+never from the entry's own origin. Refused, the whole correction is rejected
+(``pipeline_v2._judge_correction``): it is the entry's own text with a sentence replaced, so
+written beside it, it would leave the old and the new rule both in force.
+
+What protects "compare the old text, retire it, keep the new entry" of a correction:
+
+- the new entry is written first, by the journaled writer (``writer._execute_plan``: the
+  document's ``md_lock``, and the file's hash compared under it). The old one still being
+  there, a stop at any point loses nothing;
+- the retirement (``governed_edit.withdraw``) compares the old entry's bytes with the ones the
+  correction was made from (``expect``) in the same read its plan is made from, and compares
+  that read's hash with the file again under the document's ``md_lock`` before it writes. No
+  transaction spans the two files' worth of steps: each is its own journal row
+  (``ingestion_writes``), finished by ``writer.recover`` after a stop;
+- the old entry leaves only while the new one is in force (``in_force``): one the person took
+  out in between leaves the old entry where it is;
+- a text anyone changed meanwhile (``EntryChanged``) or an entry someone else took out
+  (``EntryGone``, unless this unit's own finished withdrawal did: ``withdrawn_by``) wins: the
+  correction's own new entry is taken back, unless it was edited too;
+- the outcome is recorded once per (unit, anchor) in ``ingestion_events``; with no outcome
+  recorded yet, the next pass (the worker's hourly one, the daily maintenance, and at start
+  after ``recover``) does the same steps again, each of which finds what is already done.
+
+``apply`` runs under this module's ``_LOCK`` in the worker's process, the only one that
+retires corrected entries; the run that enqueues them never does.
+
+Public: ``Checked``, ``check``, ``check_session_own``, ``check_correction``, ``apply``, ``in_force``,
+``APPLIED_EVENT``, ``SAME_STATES``, ``WITHDRAWN``.
 """
 from __future__ import annotations
 
@@ -71,6 +101,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,8 +109,11 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 APPLIED_EVENT = "override_applied"
+WITHDRAWN = "withdrawn"          # the recorded outcome of an override that took its entry out
+CORRECTION_ACTOR = "cdf:correction"
 _DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
 # normalized characters of a declared first line that must match: resolve's (one rule)
+from .contracts_v2 import CORRECTION_PASS  # noqa: E402
 from .relations_v2 import MIN_HEAD  # noqa: E402
 
 # an entry's CDF id comes from its own marker comment (units.cand_id), never from a
@@ -158,10 +192,17 @@ def _said(conn: sqlite3.Connection, root_ids) -> str | None:
 
 
 def _entry_said(conn: sqlite3.Connection, cand: str) -> str | None:
-    row = conn.execute("SELECT evidence_root_ids FROM ingestion_inbox WHERE id=?", (cand,)).fetchone()
+    row = conn.execute("SELECT evidence_root_ids, extraction_pass FROM ingestion_inbox WHERE id=?",
+                       (cand,)).fetchone()
     if not row:
         return None
     try:
+        if row[1] == CORRECTION_PASS:
+            # as of the commit that corrected it, not of the run that did: a session held
+            # between the two is later than what the entry says
+            from .entry_correction import said_of
+            at = said_of(conn, json.loads(row[0] or "[]"), correction=True)
+            return at.isoformat() if at else None
         return _said(conn, json.loads(row[0] or "[]"))
     except (TypeError, ValueError):
         return None
@@ -423,6 +464,38 @@ def check_session_own(conn: sqlite3.Connection, *, workspace: Path, project: str
     return out
 
 
+def check_correction(conn: sqlite3.Connection, *, workspace: Path, project: str | None,
+                     home: str | None, unit, root_ids) -> Checked:
+    """Whether the correction *unit* may retire the entry it was made from (module doc): that
+    entry, or the one reason it may not. Asked when it is judged and again right before the
+    entry is retired, which a file being saved can put off: in between the person may have
+    changed the entry, or made it rest on their words. *root_ids*: the unit's own evidence, the cited
+    commits and the entry itself. Raises when the store cannot be read (the worker then
+    judges the unit again later)."""
+    from .commit_mainline import facts
+    from .entry_correction import doc_entries, refusal, standing
+    ref, corrects = unit.overrides[0], unit.corrects
+
+    def no(reason: str) -> Checked:
+        return Checked(refused=[{"ref": ref, "reason": reason}])
+    if not project or home != project:
+        return no("outside_home_project")
+    commits = facts(conn, root_ids)
+    cited = conn.execute(
+        "SELECT root_kind, locator FROM evidence_roots WHERE root_id IN "
+        f"({','.join('?' * len(root_ids))})", [str(r) for r in root_ids]).fetchall() if root_ids else []
+    if any(kind != "commit" and (kind, locator) != ("corpus_unit", corrects.anchor)
+           for kind, locator in cited):
+        return no("evidence")              # permission rests on commits and nothing else
+    entry = next((e for e in doc_entries(workspace, project) if e.anchor == corrects.anchor), None)
+    if entry is None:
+        return no("not_found")
+    if entry.span_hash != corrects.span_hash:
+        return no("changed")
+    why = refusal(standing(conn, workspace, project, entry), commits)
+    return no(why) if why else Checked(targets=[entry.anchor])
+
+
 _RECORD = """INSERT INTO ingestion_events(at,kind,detail) SELECT ?,?,?
     WHERE NOT EXISTS (SELECT 1 FROM ingestion_events WHERE kind = ?
       AND json_extract(detail, '$.unit_id') = ? AND json_extract(detail, '$.anchor') = ?)"""
@@ -486,9 +559,11 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
     retired = 0
     for uid, decision, payload, state in rows:
         try:
-            vector = json.loads(decision or "{}").get("version_vector", {})
+            decided = json.loads(decision or "{}")
+            vector = decided.get("version_vector", {})
             targets = vector.get("overrides") or []
-            title = str(json.loads(payload or "{}").get("title") or "")
+            unit = json.loads(payload or "{}")
+            title = str(unit.get("title") or "")
         except (TypeError, ValueError):
             continue
         pending = [a for a in targets if (str(uid), a) not in done]
@@ -505,6 +580,15 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
             if live is None:
                 logger.info("CDF override by %s: its same entry could not be read; retried later", uid)
                 continue
+        if isinstance(unit.get("corrects"), dict):
+            for anchor in pending:
+                result = _retire_corrected(conn, str(uid), anchor, unit, decided)
+                if result is None:
+                    logger.info("CDF correction of %s by %s not finished; tried again later", anchor, uid)
+                    continue
+                retired += result == WITHDRAWN
+                _record(conn, uid, anchor, result)
+            continue
         for anchor in pending:
             if not live:
                 _record(conn, uid, anchor, SAME_NOT_IN_FORCE)
@@ -512,16 +596,132 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
             try:
                 withdraw(anchor, f"overridden by: {title}"[:500] or "overridden",
                          actor="cdf:override", status="overridden")
-                result = "withdrawn"
+                result = WITHDRAWN
             except StaleRevision:
                 logger.info("CDF override of %s by %s is stale; retried later", anchor, uid)
                 continue
             except Exception as exc:  # noqa: BLE001 -- recorded, never retried forever
                 logger.warning("CDF override of %s by %s refused", anchor, uid, exc_info=True)
                 result = f"error:{type(exc).__name__}"
-            retired += result == "withdrawn"
+            retired += result == WITHDRAWN
             _record(conn, uid, anchor, result)
     return retired
+
+
+#: a file someone is saving right now is read again this often before a retirement is left
+#: to the next pass
+_STALE_TRIES = 5
+TAKEN_BACK = "taken_back"
+
+
+def correction_reason(did: str, commits: list[str], because: list[str]) -> str:
+    """What a person reads of a correction in the change record (at most the 500 characters
+    a withdrawal's reason has): the commits, then each passage that fits whole. All of
+    them are in the record's ``evidence``."""
+    shown = ", ".join(commits[:8]) + (f" and {len(commits) - 8} more" if len(commits) > 8 else "")
+    reason = f"{did} by merged commit {shown}"
+    for passage in because:
+        more = f"{reason}{':' if passage is because[0] else ' …'} 「{' '.join(passage.split())}」"
+        if len(more) > 500 or not more.isprintable():
+            break
+        reason = more
+    return reason
+
+
+def _withdraw_exactly(anchor: str, expect: str, reason: str, *, by: str, evidence: dict) -> None:
+    """``governed_edit.withdraw`` of an entry a commit made untrue, read again a few times
+    when the file is being saved at that moment."""
+    from .governed_edit import StaleRevision, withdraw
+    for attempt in range(_STALE_TRIES):
+        try:
+            withdraw(anchor, reason, actor=CORRECTION_ACTOR, status="closed", expect=expect, by=by,
+                     evidence=evidence)
+            return
+        except StaleRevision:
+            if attempt == _STALE_TRIES - 1:
+                raise
+            time.sleep(0.05 * 2 ** attempt)
+
+
+def _still_may(conn: sqlite3.Connection, uid: str, unit: dict, decided: dict) -> str | None:
+    """``check_correction`` of the written correction *uid* as things are now: None, or the
+    reason it may not retire its entry any more."""
+    from config import get_swarmws
+    from .contracts_v2 import SOURCE_UNIT
+    row = conn.execute("SELECT evidence_root_ids FROM ingestion_inbox WHERE id=?",
+                       (uid.removesuffix(".unit"),)).fetchone()
+    project = str((decided.get("destination") or {}).get("project") or "")
+    checked = check_correction(conn, workspace=Path(get_swarmws()), project=project, home=project,
+                               unit=SOURCE_UNIT.validate_python(unit),
+                               root_ids=json.loads(row[0] or "[]") if row else [])
+    return None if checked.targets else str(checked.refused[0]["reason"])
+
+
+def _retire_corrected(conn: sqlite3.Connection, uid: str, anchor: str, unit: dict,
+                      decided: dict) -> str | None:
+    """Retire the entry a written correction replaces; the outcome to record: ``withdrawn``, or
+    ``taken_back:<why>`` when the old entry was not the one it was made from any more and the
+    new one left again (``kept_both:<why>`` when the new one was edited too, or could not be
+    taken out; ``new_gone`` when the new one was not in force any more, so the old one stayed).
+    None when it is not decided yet."""
+    from config import get_swarmws
+    from .governed_edit import EntryChanged, EntryGone, StaleRevision, withdrawn_by
+    path = str((decided.get("destination") or {}).get("relative_path") or "")
+    live = in_force(Path(get_swarmws()), path, f"cand:{uid}")
+    if live is None:
+        return None
+    if not live:
+        # taken out by the person, or taken back by a pass that was stopped: with it gone
+        # the old entry is the only one that says anything
+        return (WITHDRAWN if withdrawn_by(conn, uid) else
+                f"{TAKEN_BACK}:changed" if withdrawn_by(conn, f"back:{uid}") else "new_gone")
+    corrects = unit["corrects"]
+    evidence = {k: list(corrects.get(k) or []) for k in ("commits", "because")}
+    try:
+        why = _still_may(conn, uid, unit, decided)
+        if why and why != "not_found":              # an entry that is gone is told apart below
+            return _take_back(conn, uid, decided, why)
+        _withdraw_exactly(anchor, str(corrects.get("span_hash") or ""),
+                          correction_reason("corrected", **evidence), by=uid, evidence=evidence)
+        return WITHDRAWN
+    except EntryGone:
+        if withdrawn_by(conn, uid):
+            return WITHDRAWN                    # this unit's own, before a stop
+        why = "gone"
+    except EntryChanged:
+        why = "changed"
+    except (StaleRevision, OSError, sqlite3.Error):
+        return None
+    except Exception as exc:  # noqa: BLE001 -- refused for good: the old entry stays, so the new one goes
+        logger.warning("CDF correction of %s by %s refused", anchor, uid, exc_info=True)
+        why = f"error:{type(exc).__name__}"
+    return _take_back(conn, uid, decided, why)
+
+
+def _take_back(conn: sqlite3.Connection, uid: str, decided: dict, why: str) -> str | None:
+    """Take out the entry the correction *uid* wrote: the one it was to replace is someone
+    else's text now, and that is the version kept."""
+    from config import get_swarmws
+    from .entry_correction import doc_entries, unedited
+    from .governed_edit import EntryChanged, EntryGone, StaleRevision
+    try:
+        project = str((decided.get("destination") or {}).get("project") or "")
+        mine = next((e for e in doc_entries(Path(get_swarmws()), project)
+                     if e.anchor.rsplit("#", 1)[-1] == f"cand:{uid}"), None)
+        if mine is None:
+            return f"{TAKEN_BACK}:{why}"
+        if not unedited(conn, mine):
+            return f"kept_both:{why}"
+        _withdraw_exactly(mine.anchor, mine.span_hash,
+                          f"taken back: the entry it corrected may not be retired any more ({why})",
+                          by=f"back:{uid}", evidence={})
+    except EntryGone:
+        pass
+    except EntryChanged:
+        return f"kept_both:{why}"
+    except (StaleRevision, OSError, sqlite3.Error):
+        return None
+    return f"{TAKEN_BACK}:{why}"
 
 
 def _record(conn: sqlite3.Connection, uid: str, anchor: str, result: str) -> None:

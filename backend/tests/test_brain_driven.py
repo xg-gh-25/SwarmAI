@@ -445,8 +445,8 @@ def test_a_withdrawal_planned_on_a_file_that_changed_is_stale(cdf_env, monkeypat
     anchor = parse_units(mem, root=cdf_env["workspace"])[0].anchor
     real = governed_edit._redaction_span
 
-    def span_then_user_saves(target, a):
-        out = real(target, a)
+    def span_then_user_saves(data, target, a):
+        out = real(data, target, a)
         target.write_text(target.read_text(encoding="utf-8") + "\n- [guideline] **User save** new.\n",
                           encoding="utf-8")
         return out

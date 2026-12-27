@@ -220,6 +220,21 @@ SYSTEM_JOBS: list[Job] = [
         long_running=True,
     ),
 
+    # --- DDD corrections (design 2026-12-25-ddd-refresh-corrects-entries) ---
+    # Corrects or retires the machine-written DDD entries that commits merged into a
+    # repository's main branch made untrue. Looks once each weekday for commits the refresh
+    # extracted and no run judged; none: it ends at once and asks no model.
+    Job(
+        id="ddd-corrections",
+        name="DDD corrections — fix entries that merged commits made untrue",
+        type="ddd_corrections",
+        schedule="30 9 * * 1-5",       # weekday UTC 09:30 = ICT 17:30, hours after the Monday refresh
+        enabled=True,
+        category="system",
+        config={},
+        long_running=True,
+    ),
+
     # --- Brain Mistake Audit (monthly; design 2026-10-30-brain-driven §2.8) ---
     # For each real mistake of the previous month: was the knowledge in the brain
     # beforehand, was it delivered, was it stale. Read-only; writes only its report to

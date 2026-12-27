@@ -148,9 +148,38 @@ OVERRIDE_RE = re.compile(r"^([0-9a-f]{8}) \| (.+)$", re.S)
 # words) and a pipeline run's report (its own change). Any other source's are ignored.
 OVERRIDE_SOURCES = frozenset({"S7", "S3"})
 
+# A correction (design 2026-12-25-ddd-refresh-corrects-entries): a machine-written DDD entry
+# with the sentences a merged commit made untrue replaced. Built by code
+# (``ingestion.corrections``) and only by it: a unit carrying ``corrects`` is accepted from
+# CORRECTION_SOURCE in CORRECTION_PASS and from nowhere else (``provenance.enqueue_unit``),
+# so no text a model extracted can retire an entry by declaring one. S4's ordinary units
+# still retire nothing (OVERRIDE_SOURCES).
+CORRECTION_SOURCE = "S4"
+CORRECTION_PASS = "correction"
+
+
+class Corrects(BaseModel):
+    """What a correction replaces, as the code that built it read it."""
+    model_config = ConfigDict(extra="forbid")
+    anchor: str = Field(min_length=3)          # <path>#<section>#<identity> of the entry
+    span_hash: str = Field(pattern=r"^[0-9a-f]{64}$")      # governed_edit.span_hash of its bytes
+    commits: list[str] = Field(min_length=1)   # the commits cited, as the change record shows them
+    because: list[str] = Field(min_length=1)   # the passages of them, word for word
+    # the entry said a person decided it: true of its corrected text too, however worded
+    own_only: bool = False
+
+
+def _applicability_required(schema: dict) -> None:
+    """The schema every extractor answers in keeps ``applicability`` required
+    (extract_llm.unit_schema reads ``required``); only a correction may lack it."""
+    if "applicability" not in schema.setdefault("required", []):
+        schema["required"].append("applicability")
+
 
 class CognitionUnit(_Unit):
     """A judged, reusable claim. Fields left empty are left empty: never invented."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_applicability_required)
 
     kind: Literal["cognition"] = "cognition"
     type: CognitionType
@@ -163,8 +192,9 @@ class CognitionUnit(_Unit):
     # when it applies: a recognisable trigger. Required of every unit, so an account of
     # what happened (which has none) is not produced as knowledge (design
     # 2026-11-02-cdf-extraction-input); the schema every model extractor answers in
-    # carries the requirement (extract_llm.unit_schema).
-    applicability: str = Field(min_length=1)
+    # carries the requirement (extract_llm.unit_schema). A correction of an entry that
+    # never had one has none: nothing is invented for it (``_conditional``).
+    applicability: str | None = Field(default=None, min_length=1)
     rejected_alternatives: str | None = None
     # which project document a scope=project:X unit belongs in (DDD_MATRIX); the
     # extractor, who has the context, says it (design 2026-10-29-cdf-refactor §3.1)
@@ -187,9 +217,20 @@ class CognitionUnit(_Unit):
     # the skill the unit is about (SKILL_RULE), named by the agent that saw it used; a
     # correction naming one is what skill health counts (queries.corrections)
     skill: str | None = Field(default=None, max_length=80)
+    # set by code only, on a correction (``Corrects``)
+    corrects: Corrects | None = None
 
     @model_validator(mode="after")
     def _conditional(self):
+        if self.corrects is not None:
+            # an entry keeps the fields it was written with: what it lacked stays lacking
+            if len(self.overrides) != 1 or not str(self.scope).startswith("project:"):
+                raise ValueError("a correction overrides the one entry it corrects, in its project")
+            if self.same or self.adds or self.repeats or self.user_quote:
+                raise ValueError("a correction declares no other relation and no user quote")
+            return self
+        if not self.applicability:
+            raise ValueError("applicability is required")
         if self.repeats and self.type != "correction":
             raise ValueError("repeats only for type=correction")
         if self.same and self.adds:
@@ -569,7 +610,7 @@ HIVE_REF_PREFIX = "hive:"
 DOCUMENT_REF_PREFIX = "document:"
 
 # ── trusted passes, S1, entailment (§9.1, §9.2) ───────────────────────────────
-ExtractionPass = Literal["main", "user_utterance", "human_answer", "s1"]
+ExtractionPass = Literal["main", "user_utterance", "human_answer", "s1", "correction"]
 # A unit from a trusted pass is accepted only if EVERY evidence root is of these kinds and
 # owned by the unit's session (user_message) or run (human_answer).
 TRUSTED_PASS_ROOT_KINDS: dict[str, frozenset[str]] = {

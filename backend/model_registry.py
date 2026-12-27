@@ -356,6 +356,15 @@ def _opus_version(base: str) -> tuple[int, int] | None:
     return _model_version(base, "claude-opus-")
 
 
+def opus_models() -> list[str]:
+    """The Opus models a background judgment runs on, in the order to try them: the newest
+    registered one, then the flagship where that is another Opus. The newest may need
+    something of the account the flagship does not (a data retention mode, access), so a
+    caller goes on to the next when the account may not call one."""
+    ranked = sorted((n for n in MODEL_NAMES if _opus_version(n)), key=_opus_version, reverse=True)
+    return list(dict.fromkeys([*ranked[:1], *([FLAGSHIP_MODEL] if _opus_version(FLAGSHIP_MODEL) else [])]))
+
+
 # Request rules, each a per-family version floor: a model of that family at or past
 # the floor rejects the request with a 400 ValidationException. FAMILY comparisons,
 # never allowlists: an allowlist ({"claude-opus-4-7", "claude-opus-4-8"}) silently

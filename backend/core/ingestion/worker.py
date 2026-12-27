@@ -726,7 +726,8 @@ class IngestionWorker:
         self.scheduler = WeightedLaneScheduler()
         self._maintenance_due = _utcnow()
         self._summary_due = _utcnow()
-        # the units a Brain being set up holds are looked at hourly, not only in the daily
+        # hourly too: the retirements left over by a file being saved (_apply_overrides).
+        # The units a Brain being set up holds are looked at hourly, not only in the daily
         # maintenance: a hold ends with time (resumes spent, 7 days) and a ready whose
         # release failed is caught here (pipeline_v2.release_setup_parked)
         self._setup_release_due = _utcnow()
@@ -845,6 +846,9 @@ class IngestionWorker:
                 release_setup_parked(self.workspace_root)
             except Exception:  # noqa: BLE001 -- the rest of the pass still runs; next hour again
                 logger.warning("CDF: releasing units held for a Brain's setup failed", exc_info=True)
+            # an entry its replacement was written for but whose file was being saved then:
+            # until it is retired both are in force
+            _apply_overrides(conn)
         rows = conn.execute(
             f"""SELECT lane, MIN(created_at) oldest FROM ingestion_inbox
                WHERE {_READY} GROUP BY lane""", (now.isoformat(),)

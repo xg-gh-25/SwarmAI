@@ -335,7 +335,7 @@ def test_v12_settles_the_old_events_that_are_over_once(cdf):
                                               "ingestion:cleaned-written.unit")}
     conn = connect_rw()
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 12
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 13
         assert _resolved(conn) == over
         after = [tuple(r) for r in conn.execute("SELECT id,at,kind,detail FROM ingestion_events ORDER BY id")]
         assert after == before                            # only the flag changed
@@ -343,7 +343,7 @@ def test_v12_settles_the_old_events_that_are_over_once(cdf):
     finally:
         conn.close()
     store = Path(ingestion_db_path())
-    (backup,) = store.parent.glob(f"{store.name}.pre-v12-from-v11-*.bak")
+    (backup,) = store.parent.glob(f"{store.name}.pre-v13-from-v11-*.bak")
     with sqlite3.connect(f"file:{backup}?mode=ro", uri=True) as check:
         assert check.execute("SELECT COUNT(*) FROM ingestion_events WHERE resolved=0").fetchone()[0] == len(ids)
 

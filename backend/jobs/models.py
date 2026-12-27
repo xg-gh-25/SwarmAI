@@ -24,6 +24,7 @@ class JobType(str, Enum):
     NOTIFY = "notify"
     MAINTENANCE = "maintenance"
     DDD_REFRESH = "ddd_refresh"
+    DDD_CORRECTIONS = "ddd_corrections"
     BRAIN_MISTAKE_AUDIT = "brain_mistake_audit"
     SESSION_HEALTH_PROBE = "session_health_probe"
     EVAL_SCHEDULED = "eval_scheduled"

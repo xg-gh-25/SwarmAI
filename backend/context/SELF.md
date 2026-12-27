@@ -95,7 +95,9 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   carry a unit bound for a file read every turn), then the writer; DDD units are written only by the writer
   (`writer._render_ddd`), so no source writes a project doc directly. Nothing decays: an
   entry leaves a main file only by an override the deciding context declares (S7/S3,
-  `ingestion/overrides`) or a withdrawal (`governed_edit.withdraw`), recorded outside the
+  `ingestion/overrides`), a commit on the repository's main branch that made a machine-written
+  one untrue (`ingestion/corrections`: its sentences corrected, or the entry retired; never the
+  person's words) or a withdrawal (`governed_edit.withdraw`), recorded outside the
   file (`queries.brain_changes`). There is no human-review queue.
 - **Autonomous pipeline** (`s_autonomous-pipeline`) — the mode for a risky code change (I
   choose it and say why; small changes are native; the user can choose either, AGENT R1):

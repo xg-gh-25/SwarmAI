@@ -61,7 +61,7 @@ def test_withdrawing_a_new_shape_entry_takes_its_metadata_line_too(tmp_path):
                  f"- [pitfall] **First** One. <!-- cand:cand-a.unit -->\n{NEW}\n"
                  f"- [pitfall] **Second** Two. <!-- cand:cand-b.unit -->\n{NEW}\n", encoding="utf-8")
     data = p.read_bytes()
-    start, end, _ = _redaction_span(p, "TECH.md#Runtime Traps#cand:cand-a.unit")
+    start, end, _ = _redaction_span(data, p, "TECH.md#Runtime Traps#cand:cand-a.unit")
     removed = data[start:end].decode()
     assert "First" in removed and NEW.strip() in removed and "Second" not in removed
 

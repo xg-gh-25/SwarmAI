@@ -175,6 +175,72 @@ UPDATE ingestion_events SET resolved=1
 """
 
 
+# v13 (design 2026-12-25-ddd-refresh-corrects-entries): the correction of DDD entries by merged
+# commits (``corrections``). Only new tables: nothing stored changes.
+# - commit_mainline: when a registered commit was made, and the main branch of its
+#   repository's remote it was found on (NULL: not found there);
+# - correction_runs / _batches / _items: a run's plan, the model's answers (each stored as it
+#   comes, so none is paid for twice) and what is to be written;
+# - correction_commits: a project's commits that are done with (the job's progress);
+# - correction_state: ``start``, when this came to the install. Commits read before it are
+#   left to the one-time cleanup a person starts (``scripts.ddd_corrections --from earliest``).
+_V13_DDL = """
+CREATE TABLE IF NOT EXISTS commit_mainline (
+  root_id TEXT PRIMARY KEY,
+  committed_at TEXT NOT NULL,
+  on_ref TEXT,
+  checked_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS correction_runs (
+  run_id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  start TEXT NOT NULL,
+  dry_run INTEGER NOT NULL,
+  prompt_hash TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('judging','judged','applying','done')),
+  waiting INTEGER NOT NULL DEFAULT 0,
+  refused TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS correction_batches (
+  run_id TEXT NOT NULL REFERENCES correction_runs(run_id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  commits TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','judged','given_up')),
+  tries INTEGER NOT NULL DEFAULT 0,
+  shown TEXT,
+  answer TEXT,
+  model_id TEXT,
+  error TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, seq)
+);
+CREATE TABLE IF NOT EXISTS correction_items (
+  item_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES correction_runs(run_id) ON DELETE CASCADE,
+  change TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'planned' CHECK (state IN ('planned','enqueued','applied','refused')),
+  candidate_id TEXT,
+  reason TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_correction_items_run ON correction_items(run_id, state);
+CREATE TABLE IF NOT EXISTS correction_commits (
+  project TEXT NOT NULL,
+  repository TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('corrected','not_on_main','given_up')),
+  run_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (project, repository, sha)
+);
+CREATE TABLE IF NOT EXISTS correction_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT OR IGNORE INTO correction_state(key, value)
+  VALUES ('start', strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
+"""
+
+
 class MigrationBackupFailed(OSError):
     """The copy taken before a schema migration did not open or was incomplete: the
     migration does not run."""
@@ -486,7 +552,7 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
                 _assert_one_pragma(conn, name)
             script = (
                 f"BEGIN IMMEDIATE;\n{SCHEMA_DDL}\n{_V2_MIGRATION_DDL}\n{SCHEMA_V2_DDL}\n"
-                f"{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n"
+                f"{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}\n"
                 f"PRAGMA user_version={SCHEMA_V2_VERSION};\nCOMMIT;"
             )
             try:
@@ -502,17 +568,18 @@ def _create(path: Path, busy_timeout_ms: int) -> sqlite3.Connection:
             # the steps an existing store at *version* still needs, in order
             steps = {
                 SCHEMA_VERSION: f"{_V2_MIGRATION_DDL}\n{SCHEMA_V2_DDL}\n{_USAGE_SCHEMA_DDL}\n"
-                                f"{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
-                3: f"{SCHEMA_V2_DDL}\n{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
-                6: f"{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
-                7: f"{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
-                8: f"{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
-                9: f"{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}",
-                10: f"{_V11_DDL}\n{_V12_DDL}",
-                11: _V12_DDL,
+                                f"{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                3: f"{SCHEMA_V2_DDL}\n{_USAGE_SCHEMA_DDL}\n{_V6_DDL}\n{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                6: f"{_V7_DDL}\n{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                7: f"{_V8_DDL}\n{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                8: f"{_V9_DDL}\n{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                9: f"{_V10_DDL}\n{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                10: f"{_V11_DDL}\n{_V12_DDL}\n{_V13_DDL}",
+                11: f"{_V12_DDL}\n{_V13_DDL}",
+                12: _V13_DDL,
             }
             steps[4] = steps[5] = steps[3]
-            if version in steps and SCHEMA_V2_VERSION == 12:
+            if version in steps and SCHEMA_V2_VERSION == 13:
                 backup = _backup_before_migration(conn, path, int(version))
                 _drop_older_migration_backups(path, backup, f"v{SCHEMA_V2_VERSION}-from-v{version}")
                 conn.executescript(

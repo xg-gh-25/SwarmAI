@@ -196,7 +196,7 @@ def test_which_jobs_are_long(tmp_path, monkeypatch):
     ]}))
     long_ones = {j.id for j in sched.load_jobs() if j.long_running}
     assert long_ones == {"agent", "agent-limited", "script-long",
-                         "brain-mistake-audit", "ddd-refresh", "eval-scheduled",
+                         "brain-mistake-audit", "ddd-corrections", "ddd-refresh", "eval-scheduled",
                          "cdf-health", "session-quality"}
 
 

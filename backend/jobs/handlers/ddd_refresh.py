@@ -86,6 +86,14 @@ def _git_output(repo: Path, *args: str) -> str:
     return done.stdout
 
 
+def show_commit(repo: Path, sha: str) -> str:
+    """One commit's whole record, as S4 reads it (header, message, diff)."""
+    # no colour and short submodules whatever the person's git config says: s4_code finds
+    # each file's diff by its first line
+    return _git_output(repo, "show", "--format=fuller", "--no-ext-diff", "--no-color",
+                       "--submodule=short", sha)
+
+
 def _recent_commits(repo: Path, since: str | None = FIRST_SCAN, *, tips: Sequence[str] = ("HEAD",),
                     known: Sequence[str] = (),
                     shown: Callable[[str], str] = str) -> list[dict[str, Any]]:
@@ -94,11 +102,8 @@ def _recent_commits(repo: Path, since: str | None = FIRST_SCAN, *, tips: Sequenc
     its own *since*. *shown* is applied to each patch as it is read."""
     listed = _git_output(repo, "log", "--format=%H", *([f"--since={since}"] if since else []),
                          *tips, *(["--not", *known] if known else []), "--")
-    # no colour and short submodules whatever the person's git config says: s4_code finds
-    # each file's diff by its first line
     return [{"sha": sha, "repository": str(repo),
-             "record": shown(_git_output(repo, "show", "--format=fuller", "--no-ext-diff",
-                                         "--no-color", "--submodule=short", sha))}
+             "record": shown(show_commit(repo, sha))}
             for sha in (line.strip() for line in listed.splitlines()) if sha]
 
 

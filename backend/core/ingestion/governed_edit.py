@@ -12,6 +12,7 @@ import hashlib
 from collections import Counter
 import json
 import logging
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -591,19 +592,28 @@ def _redacted_path(anchor: str) -> Path:
     return Path(get_app_data_dir()) / "state" / "redacted" / f"{digest}.bin"
 
 
-def _redaction_span(target: Path, anchor: str) -> tuple[int, int, str]:
-    from .units import parse_units
+def _units_in(data: bytes, target: Path) -> list:
+    """The units of the governed file *target* whose bytes are *data*, their offsets into
+    those very bytes. Read as text instead, a file with Windows line ends is shorter by one
+    byte a line, and an entry was cut out of the middle of the one before it."""
+    from .units import parse_text
+    return parse_text(data.decode("utf-8"), target.name, rel=_relative(target))
 
-    unit = next((item for item in parse_units(target, root=Path(target).parents[0])
-                 if item.identity == anchor.rsplit("#", 1)[-1]), None)
+
+def _redaction_span(data: bytes, target: Path, anchor: str) -> tuple[int, int, str]:
+    identity = anchor.rsplit("#", 1)[-1]
+    unit = next((item for item in _units_in(data, target) if item.identity == identity), None)
     if unit is None:
-        # Normal workspace-relative anchors compare directly when a root is supplied.
-        from config import get_swarmws
-        unit = next((item for item in parse_units(target, root=get_swarmws())
-                     if item.anchor == anchor), None)
-    if unit is None:
-        raise ValueError("redaction anchor does not resolve")
-    return unit.byte_start, _entry_end(target.read_bytes(), unit.byte_end), unit.identity
+        raise EntryGone("redaction anchor does not resolve")
+    return unit.byte_start, _entry_end(data, unit.byte_end), unit.identity
+
+
+def span_hash(span: bytes) -> str:
+    """What identifies an entry's bytes as they are in its file (its line, its metadata line
+    and the tail after it), whatever blank line follows: a caller that decided about an
+    entry it read passes it back (``withdraw(expect=…)``), and an entry anyone changed since
+    is another text."""
+    return hashlib.sha256(span.strip()).hexdigest()
 
 
 def _entry_end(data: bytes, end: int) -> int:
@@ -679,7 +689,8 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         fold_shard: Path | None = None,
                         carried_by: str | None = None, said: str | None = None,
                         batch_lead: str | None = None, after_hash: str | None = None,
-                        commit: bool = True) -> dict[str, Any]:
+                        commit: bool = True, by: str | None = None,
+                        evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """One withdrawal's journal row. In a batch (``withdraw_many``) every row but the
     lead's holds no file bytes (*intended* None, *after_hash* the batch's): the lead's
     row writes the file once (``batch_lead`` names it, ``recover_redact_plan``)."""
@@ -694,6 +705,10 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
                         **_archive_fields(conn, identity)}
     if fold_shard is not None:
         relation_payload["fold_shard"] = _relative(fold_shard)
+    if by:
+        relation_payload["by"] = by
+    if evidence:
+        relation_payload["evidence"] = dict(evidence)
     if carried_by:
         # the person decided (actor user), the agent ran the command on their words
         relation_payload["carried_by"] = carried_by
@@ -715,8 +730,14 @@ def _insert_redact_plan(conn: sqlite3.Connection, *, anchor: str, reason: str,
     return _load_plan(conn.execute("SELECT * FROM ingestion_writes WHERE op_id=?", (op_id,)).fetchone())
 
 
-def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
-    """Idempotently finish one user-redact journal plan."""
+def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any], *,
+                        resumed: bool = False) -> str:
+    """Idempotently finish one user-redact journal plan. *resumed*: the process that began it
+    stopped (``writer.recover``). A plan it left about to write the file, whose file someone
+    saved since, is told by the entry: gone from it, the plan had written it, and its
+    record is finished. Judged by the file's hash alone it was abandoned, and the entry was
+    gone with no record of it."""
+    was_writing = resumed and plan["step"] == "archive_applied"
     from .writer import _apply_baseline_patch, _atomic_state_write, _path_hash
 
     target = Path(get_swarmws()) / str(plan["target_path"])
@@ -734,9 +755,10 @@ def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
             plan["step"] = "archive_applied"
         if plan["step"] == "archive_applied":
             if revision_of(target) != plan["after_hash"]:
-                if revision_of(target) != plan["before_hash"]:
+                if revision_of(target) == plan["before_hash"]:
+                    get_materializer().write_bytes(target, _redact_bytes(conn, plan), op_id=plan["op_id"])
+                elif not (was_writing and _left(conn, plan)):
                     raise StaleRevision("file changed while redaction was being applied")
-                get_materializer().write_bytes(target, _redact_bytes(conn, plan), op_id=plan["op_id"])
             _advance(conn, plan["op_id"], "archive_applied", "target_applied", epoch)
             plan["step"] = "target_applied"
         if plan["step"] == "target_applied":
@@ -772,13 +794,55 @@ def recover_redact_plan(conn: sqlite3.Connection, plan: dict[str, Any]) -> str:
     return str(plan["step"])
 
 
+def _left(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> bool:
+    """Whether *plan*, stopped about to write its file, had taken its entry out of it (False
+    when it cannot be told). An entry without a CDF marker is known by its text, so an edited
+    one looks gone: it is not while the file holds an entry the plan was not to leave there
+    that still is this one, by its title or by half of its words."""
+    from .overrides import in_force
+    target = Path(get_swarmws()) / str(plan["target_path"])
+    identity = str((plan["relations"] or [{}])[0].get("redact_anchor") or "").rsplit("#", 1)[-1]
+    if in_force(Path(get_swarmws()), str(plan["target_path"]), identity) is not False:
+        return False
+    if identity.startswith("cand:"):
+        return True
+    lead = conn.execute("SELECT step FROM ingestion_writes WHERE op_id=?", (_batch_lead(plan),)).fetchone()
+    if lead and lead[0] in ("target_applied", "relations_applied", "baseline_applied", "done"):
+        return True                                   # its batch's file was written
+    try:
+        now, intended = (Counter(u.text for u in _units_in(data, target))
+                         for data in (target.read_bytes(), _redact_bytes(conn, plan)))
+    except (OSError, ValueError, StaleRevision):
+        return False
+    original = str((plan["anchors_absent"] or [""])[0])
+    return not any(_same_entry(original, text) for text in now - intended)
+
+
+def _same_entry(one: str, other: str) -> bool:
+    """Whether two texts are one entry, edited: the same title, or half of their words."""
+    from difflib import SequenceMatcher
+    one, other = (re.sub(r"<!--.*?-->", "", text, flags=re.S) for text in (one, other))
+    titles = [re.match(r"\s*- \[\w+\] \*\*(.+?)\*\*", text) for text in (one, other)]
+    if all(titles) and titles[0].group(1) == titles[1].group(1):
+        return True
+    # a word, or one character of a script written without spaces
+    unspaced = r"\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
+    words = [re.findall(rf"[{unspaced}]|[^\W{unspaced}]+", text) for text in (one, other)]
+    return SequenceMatcher(None, *words, autojunk=False).ratio() >= 0.5
+
+
+def _batch_lead(plan: Mapping[str, Any]) -> str | None:
+    """The row that writes the file of a ``withdraw_many`` row that does not itself."""
+    manifest = plan.get("tree_manifest")
+    return manifest.get("batch_lead") if isinstance(manifest, Mapping) else None
+
+
 def _redact_bytes(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> bytes:
     """The file a redaction plan writes: its own bytes, or for a row of a batch the lead
     row's (the lead may not have written the file yet when recovery reaches this row)."""
     if plan.get("intended_bytes") is not None:
         return bytes(plan["intended_bytes"])
-    manifest = plan.get("tree_manifest") if isinstance(plan.get("tree_manifest"), Mapping) else {}
-    lead = manifest.get("batch_lead") if manifest else None
+    lead = _batch_lead(plan)
     row = conn.execute("SELECT intended_bytes FROM ingestion_writes WHERE op_id=?",
                        (lead,)).fetchone() if lead else None
     if row is None or row[0] is None:
@@ -855,7 +919,9 @@ def _withdraw_checks(anchor: str, reason: str, *, actor: str, status: str,
 
 
 def withdraw(anchor: str, reason: str, *, actor: str, status: str,
-             carried_by: str | None = None, said: str | None = None) -> str:
+             carried_by: str | None = None, said: str | None = None,
+             expect: str | None = None, by: str | None = None,
+             evidence: Mapping[str, Any] | None = None) -> str:
     """Remove one resolved unit from its main file (design 2026-10-30-brain-driven §2.2).
 
     The main file keeps no trace of it: no tombstone, no mark. The original text, status,
@@ -868,7 +934,14 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
     are history a recurrence may repeat. ``carried_by`` / ``said``: a person's withdrawal
     (actor ``user``, status ``withdrawn`` or ``closed``) the agent ran on the person's own
     words *said*, checked by the caller (``ingestion.withdraw_on_words``, the gap
-    migration); both are recorded with it. Returns the file's new revision."""
+    migration); both are recorded with it. ``expect``: the ``span_hash`` of the entry the
+    caller decided about; another text there now raises ``EntryChanged`` and nothing is
+    withdrawn. It is compared with the same read the plan is made from, and the plan's
+    ``before_hash`` is compared again under the file's lock before the write, so what CDF or
+    another holder of the lock wrote meanwhile is never removed (an editor that takes no
+    lock can still save in the instant between that comparison and the write). ``by`` / ``evidence``: what the entry left for (the
+    unit that corrected it, the commits and passages), kept in the record.
+    Returns the file's new revision."""
     reason, target, identity = _withdraw_checks(anchor, reason, actor=actor, status=status,
                                                 carried_by=carried_by, said=said)
     data = target.read_bytes()
@@ -881,9 +954,11 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
         # said is recorded from its archive block (a restatement of it is then refused)
         intended, original, shard = folded
     else:
-        start, end, parsed_identity = _redaction_span(target, anchor)
+        start, end, _ = _redaction_span(data, target, anchor)
         original = data[start:end]
         intended = _without(data, start, end)
+    if expect is not None and span_hash(original) != expect:
+        raise EntryChanged("the entry was changed since it was read")
     if not intended.strip() or original.strip() == data.strip():
         # a file with no parseable entry is one unit: withdrawing it would leave an
         # empty document (design 2026-10-30-brain-change-feed §3.5)
@@ -894,7 +969,7 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
                                    vault=_redacted_path(anchor), original=original,
                                    intended=intended, identity=identity, actor=actor, status=status,
                                    before_hash=before, fold_shard=shard,
-                                   carried_by=carried_by, said=said)
+                                   carried_by=carried_by, said=said, by=by, evidence=evidence)
         try:
             result = recover_redact_plan(conn, plan)
         except StaleRevision:
@@ -930,11 +1005,9 @@ def withdraw_many(anchors: list[str], reason: str, *, actor: str, status: str,
     reason, target = checked[0][0], checked[0][1]
     if target.name == "EVOLUTION.md":
         raise ValueError("withdraw_many does not take EVOLUTION units: withdraw them one by one")
-    from config import get_swarmws
-    from .units import parse_units
     data = target.read_bytes()
     before = hashlib.sha256(data).hexdigest()
-    units = {u.anchor: u for u in parse_units(target, root=get_swarmws())}
+    units = {u.anchor: u for u in _units_in(data, target)}
     spans = []
     for anchor in anchors:
         unit = units.get(anchor)
@@ -974,6 +1047,36 @@ def withdraw_many(anchors: list[str], reason: str, *, actor: str, status: str,
         return revision_of(target)
     finally:
         conn.close()
+
+
+class EntryGone(ValueError):
+    """No entry of the file has the anchor's identity (any more)."""
+
+
+class EntryChanged(ValueError):
+    """The entry is there with another text than the caller decided about."""
+
+
+def withdrawn_by(conn: sqlite3.Connection, by: str) -> bool:
+    """Whether a withdrawal made for *by* (``withdraw(by=…)``) took its entry out of the file,
+    asked by a caller that finds the entry gone: it was stopped, and wants to know if that
+    was its own doing. A plan stopped while it wrote the file, before the journal says it
+    did, counts too, unless a finished withdrawal of someone else's names the same entry
+    (``recover`` finishes the plan's other steps)."""
+    named = "CASE WHEN json_valid(relations) THEN json_extract(relations,'$[0].{}') END"
+    for row in conn.execute(
+            "SELECT * FROM ingestion_writes WHERE op_kind='user_redact' "
+            f"AND step NOT IN ('planned','abandoned') AND {named.format('by')} = ?", (by,)).fetchall():
+        plan = _load_plan(row)
+        step, anchor = plan["step"], str(plan["relations"][0].get("redact_anchor"))
+        if step == "archive_applied" and not _left(conn, plan):
+            continue
+        if step != "archive_applied" or conn.execute(
+                f"SELECT 1 FROM ingestion_writes WHERE op_kind='user_redact' AND step='done' AND "
+                f"{named.format('redact_anchor')} = ? AND COALESCE({named.format('by')},'') <> ? LIMIT 1",
+                (anchor, by)).fetchone() is None:
+            return True
+    return False
 
 
 class WholeDocument(ValueError):
