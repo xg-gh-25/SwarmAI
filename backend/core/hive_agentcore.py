@@ -110,6 +110,14 @@ def identity() -> Optional[tuple[str, str, Optional[str]]]:
     return sid, bucket, region
 
 
+def task_env() -> dict[str, str]:
+    """What the task's own processes get instead of the supervisor's names for this round:
+    blank, so ``identity`` is None in them. They hold this microVM's role too, and one that
+    ran this module (a test of SwarmAI itself) wrote its record into S3 as the run's; those
+    keys are write-once, so the run's real result had no place left."""
+    return {k: "" for k in ("SWARMAI_AC_SID", "SWARMAI_AC_BUCKET") if k in os.environ}
+
+
 def prefix(sid: str) -> str:
     return f"bridge/{sid}/"
 

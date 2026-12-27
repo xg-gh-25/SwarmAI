@@ -365,3 +365,19 @@ def test_the_task_sessions_temporary_files_live_in_the_order_and_go_with_it(worl
     assert hw.task_session_env(world["ws"], "another-session", W1) == {}
     assert hw.release(world["ws"], W1, lambda sid: False) is True
     assert not Path(tmp).exists() and not Path(target).exists()
+
+
+def test_the_tasks_own_processes_cannot_write_the_rounds_record(world, order, monkeypatch):
+    """A run that worked on SwarmAI itself ran its tests on an AgentCore Hive: a test process
+    held the round's name and bucket, exported its fixture as the run's record, and the real
+    commits never came back (the keys are write-once)."""
+    from core import hive_agentcore
+    for k, v in {"SWARMAI_MODE": "hive", "SWARMAI_CARRIER": "agentcore", "AWS_REGION": "us-east-1",
+                 "SWARMAI_AC_SID": "swarm-out-so_aaaaaaaaaaaa-round-0001", "SWARMAI_AC_BUCKET": "a-bucket"}.items():
+        monkeypatch.setenv(k, v)
+    order([])
+    assert hive_agentcore.identity() is not None                 # the backend still has it
+    env = hw.task_session_env(world["ws"], SID, W1)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    assert hive_agentcore.identity() is None

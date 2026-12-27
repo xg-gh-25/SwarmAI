@@ -866,7 +866,8 @@ def task_session_env(workspace: Path, session_id: Optional[str],
     process the session starts inherits them, so its temporary files and cargo's build
     output are removed with the order (``release``). Package caches (npm, pip, uv) keep
     their defaults: shared across tasks, they are the build tools' to reclaim
-    (core/build_workspace), not scratch.
+    (core/build_workspace), not scratch. On an AgentCore Hive the run's export name and
+    bucket are blank there (``hive_agentcore.task_env``).
 
     *work_id*: the order the request that starts the session claimed (routers/chat);
     without it, the order ``bind`` recorded for *session_id* (a later start of the same
@@ -903,7 +904,9 @@ def task_session_env(workspace: Path, session_id: Optional[str],
         logger.warning("hive_workspace: %s's session environment could not be written (%s)",
                        work_id, type(exc).__name__)
         return {}
-    return {CLAUDE_ENV_FILE: str(stub), "TMPDIR": str(t), "CARGO_TARGET_DIR": str(t.parent / CARGO_TARGET)}
+    from core import hive_agentcore
+    return {CLAUDE_ENV_FILE: str(stub), "TMPDIR": str(t), "CARGO_TARGET_DIR": str(t.parent / CARGO_TARGET),
+            **hive_agentcore.task_env()}
 
 
 #: why a base clone could not be made (``base_clone``), as scripts/task_checks records it
