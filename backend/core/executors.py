@@ -50,6 +50,8 @@ another, and MUST never touch the default pool the event loop schedules on):
                 never delay its fail-open safety gates, and apart from each other
                 so a start is never queued behind a finish
   bots        — core/bots wakes: their file reads and recall
+  thumbs / thumb_page — core/artifact_thumbs: an output's picture from an image or a
+                video, and from an HTML page (one browser at a time)
   feature_map_notice — core/feature_map/notice's commit snapshot and reach (two git
                 calls, ~75 ms); off 'gate' and 'subprocess' so it neither queues a
                 per-call gate nor waits behind auto-commit
@@ -157,6 +159,13 @@ _POOL_SPECS: dict[str, int] = {
     "bots": 1,        # core/bots: a wake's file reads and its Brain recall. One thread:
                       # Bots wake rarely, and nothing on the chat path ever waits behind
                       # them.
+    "thumbs": 2,      # core/artifact_thumbs: the Outputs page's pictures of images and videos
+                      # (a decode of up to MAX_PIXELS, an ffmpeg run). Apart from 'nav', whose
+                      # overlay reads would queue behind them, and from every pool a chat uses;
+                      # 2 also bounds the decoded images in memory.
+    "thumb_page": 1,  # core/artifact_thumbs: the picture of an HTML output, one headless browser
+                      # for about two seconds (a hang guard of 90). ONE thread is what makes
+                      # them one at a time; apart from 'thumbs' so no image waits for a page.
     "brain_gate": 2,  # core/project_agent_session: a Project Agent session's Brain gates
                       # (one short subprocess per gate per Bash / Write / Edit call). Only
                       # those sessions use it, so other sessions' gates never wait on it.

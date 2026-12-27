@@ -36,6 +36,7 @@
 #   file must match. At the switch to parallel every file matched (no serial lines).
 
 test_adaptive_timeout.py
+test_artifact_thumbs_pin.py  # HTML outputs were tried on the pinned browser (its version only; no browser runs)
 test_app_registry.py  # generated App files match their sources (the backend build refuses stale ones)
 test_bvt_admission.py
 test_cdf_materializer_static.py  # every function that names a governed location and writes is migrated to CDF or listed with its reason (static scan of the repo)

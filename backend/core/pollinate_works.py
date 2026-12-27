@@ -27,6 +27,7 @@ work is resolved and checked to stay inside it (a symlink pointing out is not fo
 Public functions (all sync; the router runs them on ``executors.run_nav``):
 - ``read_works(ws_root)`` -> {"works": [row], "skipped": n}
 - ``work_view(ws_root, path)`` -> view dict, or None when ``path`` is not registered
+- ``work_picture(ws_root, file)`` -> the picture of the work holding ``file``, or None
 - ``eval_summary(ws_root, now=None, days=15)`` -> eval dict
 
 A revision (for the first-pass rate) is the agent versions that share one ``base``: work.py
@@ -75,7 +76,7 @@ def _read_bounded(p: Path, limit: int, *, truncate: bool = False) -> bytes:
     """At most ``limit`` bytes of a REGULAR file. A device, FIFO or socket is refused
     before a byte is read (O_NONBLOCK, so opening a FIFO never waits); a file larger than
     ``limit`` raises ValueError, or is cut to ``limit`` when ``truncate``."""
-    fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError(f"{p.name} is not a regular file")
@@ -612,6 +613,24 @@ def _registered_dir(ws_root: Path, path: str) -> Optional[Path]:
         if row_path == path:
             return d
     return None
+
+
+def work_picture(ws_root: Path, file: Path) -> Optional[Path]:
+    """The picture (its row's ``thumbnail``) of the registered work that holds ``file``, a
+    resolved path; the innermost work when one lies in another. None when no work holds it,
+    and when that work is broken, has no picture or lies outside the workspace."""
+    ws_root = ws_root.resolve()
+    holding = [d for d in registered_dirs(ws_root)[0] if file.is_relative_to(d)]
+    if not holding:
+        return None
+    try:
+        row = work_row(max(holding, key=lambda d: len(d.parts)), ws_root)
+    except Exception:  # noqa: BLE001 — a broken work has no picture, as it has no row
+        logger.warning("pollinate: failed to read a registered work", exc_info=True)
+        return None
+    if row is None or not row["in_workspace"] or row["thumbnail"] is None:
+        return None
+    return ws_root / row["thumbnail"]
 
 
 def work_view(ws_root: Path, path: str) -> Optional[dict]:

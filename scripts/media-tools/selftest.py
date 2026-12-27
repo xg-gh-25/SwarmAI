@@ -51,7 +51,7 @@ RUN_TIMEOUT_S = 300
 # the component; the cases then prove the combinations work.
 REQUIRED: dict[str, dict[str, str]] = {
     "filter": {
-        "scale": "s_motion-video render.py encode_args (JPEG full range -> BT.709 limited), defects.py frames",
+        "scale": "s_motion-video render.py encode_args (JPEG full range -> BT.709 limited), defects.py frames, core/artifact_thumbs.py",
         "format": "s_motion-video render.py encode_args, JOIN_CHAIN; defects.py frames",
         "setparams": "s_motion-video render.py SETPARAMS",
         "setpts": "s_motion-video render.py JOIN_CHAIN",
@@ -84,7 +84,7 @@ REQUIRED: dict[str, dict[str, str]] = {
         "libx264": "every H.264 encode: render.py x264_args, core/media_tools.py check",
         "aac": "render.py final, core/media_tools.py check, whisper-transcribe extraction",
         "pcm_s16le": "mix.py mix_audio (mix.wav), voice_transcribe.py convert_audio_to_pcm",
-        "bmp": "review_evidence.py extract, frame.py grab (frames read by Pillow)",
+        "bmp": "review_evidence.py extract, frame.py grab, core/artifact_thumbs.py (frames read by Pillow)",
         "rawvideo": "defects.py frames",
         "mjpeg": "this self-test's input (the JPEG frames the renderer pipes in)",
         "opus": "this self-test's input (a WebM/Opus voice recording)",
@@ -117,7 +117,7 @@ REQUIRED: dict[str, dict[str, str]] = {
         "segment": "whisper-transcribe split (-f segment)",
         "ipod": "whisper-transcribe extraction (.m4a)",
         "webm": "this self-test's input (a WebM/Opus voice recording)",
-        "image2pipe": "frame.py grab (one BMP on a pipe); this self-test's input (the JPEG frame pipe)",
+        "image2pipe": "frame.py grab, core/artifact_thumbs.py (one BMP on a pipe); this self-test's input (the JPEG frame pipe)",
     },
 }
 
@@ -126,6 +126,7 @@ REQUIRED: dict[str, dict[str, str]] = {
 # missing here.
 PRODUCT_FILES: dict[str, tuple[str, ...]] = {
     "backend/core/media_tools.py": ("media-tools-check",),
+    "backend/core/artifact_thumbs.py": ("output-picture",),
     "backend/core/voice_transcribe.py": ("voice-webm-opus", "voice-mp4-aac"),
     "backend/skills/s_motion-video/scripts/render.py": ("render-scenes", "join-stream-copy", "join-reencode", "final-mux"),
     "backend/skills/s_motion-video/scripts/mix.py": ("mix", "mix-silent"),
@@ -221,7 +222,8 @@ class Product:
         self.review = _load("mv_review_evidence", MV / "review_evidence.py")
         self.frame = _load("mv_frame", MV / "frame.py")
         self.calibrate = _load("mv_calibrate", MV / "calibrate.py")
-        from core import media_tools, voice_transcribe   # noqa: E402 — the backend is on the path now
+        from core import artifact_thumbs, media_tools, voice_transcribe   # noqa: E402 — the backend is on the path now
+        self.thumbs = artifact_thumbs
         self.media_tools = media_tools
         self.voice = voice_transcribe
 
@@ -435,6 +437,17 @@ def case_frame(c: Ctx) -> str:
     return f"{len(asked)} stills ({', '.join(fmt for _p, _w, fmt in asked)})"
 
 
+def case_output_picture(c: Ctx) -> str:
+    """artifact_thumbs.py video_frame(): one BMP on a pipe; the film is shorter than the time asked for first"""
+    import io
+    from PIL import Image
+    tools = c.p.media_tools.ensure(install=False)
+    with Image.open(io.BytesIO(c.p.thumbs.video_frame(tools, c.final))) as im:
+        if im.format != "BMP" or im.size != (W, H):
+            raise SelfTestFailed(f"video_frame gave {im.format} {im.size}, expected BMP {W}x{H}")
+    return "one frame"
+
+
 def case_defects(c: Ctx) -> str:
     """defects.py analyze() (frames(): scaled grey raw video on a pipe) and probe_fps()"""
     D = c.p.defects
@@ -578,6 +591,7 @@ CASES = [
     ("final-mux", case_final_mux),
     ("review-evidence", case_review_evidence),
     ("frame", case_frame),
+    ("output-picture", case_output_picture),
     ("defects", case_defects),
     ("bgm-loudness", case_bgm_loudness),
     ("tts-trim", case_tts_trim),

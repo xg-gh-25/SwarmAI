@@ -442,6 +442,10 @@ class ProductRegistry:
     def list_products(self) -> list[Product]:
         return [Product(**e) for e in self._read().get("products", [])]
 
+    def holds(self, path: str) -> bool:
+        """Whether a product is stored under exactly *path* (no path is resolved here)."""
+        return any(e.get("path") == path for e in self._read().get("products", []))
+
     def set_starred(self, path: str, starred: bool) -> bool:
         """run_2b7230be: toggle the `starred` favorite flag on an EXISTING product row.
 

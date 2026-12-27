@@ -4,19 +4,24 @@ Public endpoints:
 
 - ``GET  /artifacts/products``        — the product registry's deliverables
 - ``PUT  /artifacts/products/star``   — star / unstar a product
+- ``GET  /artifacts/thumb``           — a product's picture (``core/artifact_thumbs``)
 """
 
 import asyncio
 import logging
 import os
+from pathlib import Path
+from typing import Optional
 
-from core import executors
+from core import artifact_thumbs, executors
 from core.file_title import title_of
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from core.swarm_workspace_manager import swarm_workspace_manager
 from database import db
+from routers.workspace_api import _resolve_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -230,3 +235,50 @@ async def set_product_starred(
     if not matched:
         raise HTTPException(status_code=404, detail="product not found")
     return {"path": body.path, "starred": body.starred}
+
+
+def _product_file(workspace: Path, path: str) -> Optional[Path]:
+    """The real file of the product stored as exactly *path*, a workspace-relative path; None
+    for anything else, and when the file is gone or leaves the workspace through a symlink."""
+    from core.product_registry import ProductRegistry
+
+    if os.path.isabs(path) or path.startswith("~") or not ProductRegistry(workspace).holds(path):
+        return None
+    try:
+        target, is_external = _resolve_file_path(path, workspace)
+        return target if not is_external and target.is_file() else None
+    except (HTTPException, OSError, RuntimeError, ValueError):
+        return None
+
+
+def _etag_matches(header: Optional[str], etag: str) -> bool:
+    tags = [t.strip().removeprefix("W/") for t in (header or "").split(",")]
+    return etag in tags or "*" in tags
+
+
+@router.get("/artifacts/thumb", response_class=Response, responses={
+    200: {"content": {"image/webp": {}}, "description": "At most 640x400, 16:10"},
+    202: {"description": "Being made: ask again"},
+    304: {"description": "The picture the ETag names"},
+    404: {"description": "Not a product, or `no_picture`: this file has none"},
+})
+async def get_product_picture(
+    path: str = Query(..., max_length=4096, description="A product's workspace-relative path"),
+    if_none_match: Optional[str] = Header(default=None),
+) -> Response:
+    """The picture of one product, for its card on the Outputs page."""
+    workspace = Path(await _get_workspace_path())
+    look = await artifact_thumbs.picture(workspace, path,
+                                         lambda: _product_file(workspace, path))
+    fresh = {"Cache-Control": "no-store"}
+    if look.state == artifact_thumbs.MAKING:
+        return Response(status_code=202, headers=fresh)
+    if look.state != artifact_thumbs.READY:
+        unknown = look.state == artifact_thumbs.UNKNOWN
+        return JSONResponse({"detail": "product not found" if unknown else "no_picture"},
+                            status_code=404, headers=fresh)
+    headers = {"ETag": look.etag, "Cache-Control": "private"}
+    if _etag_matches(if_none_match, look.etag):
+        return Response(status_code=304, headers=headers)
+    return Response(look.data, media_type="image/webp",
+                    headers={**headers, "X-Content-Type-Options": "nosniff"})
