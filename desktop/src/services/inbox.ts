@@ -95,6 +95,8 @@ export interface ItemOut {
   needs_action: boolean;
   /** YYYY-MM-DD the action is due by, when the message names one. */
   due: string | null;
+  /** The message named an hour, and it is behind us. */
+  due_passed?: boolean;
   /** Open items of this thread in this lane, this row included (the list shows one row per thread). */
   thread_count: number;
   /** Why triage could not lower it: 'replied_recently' = the person replied to this author on

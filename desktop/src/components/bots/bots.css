@@ -276,10 +276,10 @@
 .bt-peek-text b + span { margin-left: 9px; font-size: 12.5px; color: var(--color-text-muted); }
 .bt-peek-ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bt-side { padding-top: 4px; }
-.bt-day { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; padding-bottom: 20px; }
+.bt-day { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 12px; padding-bottom: 20px; }
 .bt-day-date b { display: block; font-size: 27px; line-height: 30px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--color-text); }
 .bt-day-date span { font-size: 12px; line-height: 18px; white-space: nowrap; color: var(--color-text-muted); }
-.bt-day[data-soon] .bt-day-date b { font-size: 21px; color: var(--bt-soon); }
+.bt-day[data-soon] .bt-day-date b { font-size: 17px; white-space: nowrap; color: var(--bt-soon); }
 .bt-day .bt-link-row[aria-expanded="false"] .bt-link-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .bt-day .bt-link-text { font-size: 14.5px; line-height: 22px; color: var(--color-text); }
 .bt-day small { display: block; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }

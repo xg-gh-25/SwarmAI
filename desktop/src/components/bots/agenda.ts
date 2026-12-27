@@ -19,22 +19,25 @@ export function dueWithin(items: ItemOut[], when: ItemOut['when']): Due[] {
   return [...by.values()].sort((a, b) => (a.item.due ?? '9').localeCompare(b.item.due ?? '9'));
 }
 
-/** A due date: large ("30", "Tomorrow") with the small line that places it. */
-export function dueLabel(due: string | null, lang: string, t: T): { big: string; small: string; soon: boolean } {
+type Dated = Pick<ItemOut, 'due' | 'due_passed'>;
+
+/** A due date: large ("30", "Tomorrow", "Overdue") with the small line that places it. */
+export function dueLabel({ due, due_passed: passed }: Dated, lang: string, t: T): { big: string; small: string; soon: boolean } {
   const d = daysUntil(due);
   if (!d || !due) return { big: '', small: '', soon: false };
   const [y, m, day] = due.split('-').map(Number);
   const at = new Date(y, m - 1, day);
   const loc = lang.startsWith('zh') ? 'zh-CN' : 'en-US';
   const week = new Intl.DateTimeFormat(loc, { weekday: 'short' }).format(at);
-  if (d.days <= 1) return { big: d.days <= 0 ? t('ui.InboxOverlay.time.today') : t('ui.Bots.tomorrow'), small: week, soon: true };
+  if (d.days <= 1) return { big: passed || d.days < 0 ? t('ui.Bots.overdue') : d.days === 0 ? t('ui.InboxOverlay.time.today') : t('ui.Bots.tomorrow'), small: week, soon: true };
   return { big: String(day), small: `${new Intl.DateTimeFormat(loc, { month: 'short' }).format(at)} ${week}`, soon: false };
 }
 
 /** The same date in one short phrase, for a row ("Tomorrow", "12/30"). */
-export function dueShort(due: string | null, t: T): string {
+export function dueShort({ due, due_passed: passed }: Dated, t: T): string {
   const d = daysUntil(due);
   if (!d) return '';
+  if (passed) return t('ui.Bots.overdue');
   return d.days === 0 ? t('ui.InboxOverlay.time.today') : d.days === 1 ? t('ui.Bots.tomorrow') : d.short;
 }
 

@@ -464,6 +464,7 @@ def item_out(row: dict) -> dict:
         "excerpt": row["excerpt"], "url": row["url"], "priority": int(row["priority"]),
         "producer": meta.get("producer"),
         "needs_action": bool(meta.get("needs_action")), "due": _due(meta.get("due")),
+        "due_passed": agenda.passed(str(meta.get("due") or "")),
         "thread_count": max(1, int(row.get("thread_count") or 1)),
         "floor_reason": str(meta.get("floor_reason") or ""),
         "when": agenda.when(row), "batch": agenda.batch(row),

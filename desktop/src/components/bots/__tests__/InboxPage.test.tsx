@@ -440,6 +440,14 @@ describe('what is due, and what is quiet', () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it('with nobody waiting, what is due is the page: its count is the title, never "all caught up"', async () => {
+    await inboxPage({ items: { 'inbox/aware': [due('gone', 0, { due_passed: true }), due('today', 0), due('w1', 1)] } });
+    const days = await screen.findAllByTestId('inbox-due');
+    expect(byId('bot-title').textContent).toBe('3 due within a week');
+    expect(screen.queryByText("You're all caught up")).toBeNull();
+    expect(days.map((x) => x.querySelector('.bt-day-date b')?.textContent)).toEqual(['Overdue', 'Today', 'Tomorrow']);
+  });
+
   it('nobody waiting says so; no work channel offers to connect one', async () => {
     const { inbox } = await inboxPage({ items: {} });
     await waitFor(() => expect(byId('bot-title').textContent).toBe('Nobody is waiting for you'));

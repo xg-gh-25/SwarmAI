@@ -103,6 +103,7 @@ class ItemOut(BaseModel):
     producer: Optional[str] = None   # PROPOSED items: who submitted it ("github-outreach")
     needs_action: bool = False   # AWARE items: the person must do something (approve, renew, fill in), no reply
     due: Optional[str] = None    # YYYY-MM-DD the action is due by, when the message names one
+    due_passed: bool = False     # the message named an hour, and it is behind us
     thread_count: int = 1        # open items of this thread in this lane, this one included
     # why triage could not lower it: "replied_recently" = the person replied to this author
     # on this channel in the last 30 days, so a direct message or mention stays in 等你回复

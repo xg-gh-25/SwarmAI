@@ -116,7 +116,7 @@ function InboxCard({ r, first }: { r: BotRow; first: boolean }) {
   const { replies, week } = useInboxItems();
   return <Card r={r} first={first} things={[
     ...replies.map((x) => ({ id: x.id, zone: 'reply', text: x.ask || x.excerpt, side: x.author })),
-    ...week.map((d) => ({ id: d.item.id, zone: 'week', text: d.item.ask || d.item.excerpt, side: dueShort(d.item.due, t), due: true })),
+    ...week.map((d) => ({ id: d.item.id, zone: 'week', text: d.item.ask || d.item.excerpt, side: dueShort(d.item, t), due: true })),
   ]} />;
 }
 

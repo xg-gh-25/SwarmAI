@@ -6387,6 +6387,7 @@
       "nothingForYou": "Nothing for you here",
       "nothingSub": "It shows here when it needs a decision from you",
       "wantsNewWay": "It wants to change how it works and asks you to look",
+      "overdue": "Overdue",
       "nobodyWaits": "Nobody is waiting for you",
       "thisWeek": "Due within a week",
       "merged_one": "{{count}} messages, one thing to do",

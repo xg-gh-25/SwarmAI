@@ -19,11 +19,12 @@ docs/design/2026-11-20-inbox.md §6-§7, revision 2026-11-25).
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta
 
 import pytest
 
-from core.inbox import runner, store, triage
+from core.inbox import agenda, runner, store, triage
 from core.inbox.models import Candidate, ItemState, Lane, SourceCategory, TriageResult
 from core.inbox.prompts import TRIAGE_SYSTEM
 from core.inbox.sources.mail import is_automated_address
@@ -67,6 +68,29 @@ def test_result_keeps_the_models_action_for_the_runner_to_judge_by_final_lane():
     r = triage._result(c, {"id": "a", "lane": "reply", "waiting_on_reply": True, "priority": 1, "reason": "r",
                            "needs_action": True, "due": "2026-12-24"})
     assert r.lane is Lane.REPLY and r.needs_action is True and r.due == "2026-12-24"
+
+
+@pytest.fixture
+def shanghai(monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Shanghai")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("answer, kept, at_nine", [
+    ("2026-12-27T00:00+00:00", "2026-12-27T08:00+08:00", True),     # another zone's midnight, already past
+    ("2026-12-26T23:00:00Z", "2026-12-27T07:00+08:00", True),       # the person's own day, not the sender's
+    ("2026-12-27T18:00", "2026-12-27T18:00+08:00", False),          # no offset: local
+    ("2026-12-28T00:00+08:00", "2026-12-27T23:59+08:00", False),    # midnight ends the day before
+    ("2026-12-27", "2026-12-27", False),                            # a day says no hour
+    ("soon", "soon", False),
+])
+def test_an_hour_a_message_names_is_kept_in_the_persons_time(shanghai, answer, kept, at_nine):
+    due = agenda.local_due(answer)
+    assert due == kept
+    assert agenda.passed(due, datetime.fromisoformat("2026-12-27T09:00+08:00")) is at_nine
 
 
 def test_a_mail_thread_is_its_conversation_not_one_message():
@@ -113,14 +137,14 @@ async def test_quiet_sender_never_reaches_reply_whatever_the_model_says(env):
     from database import db
     fake, _http, answers = env
     await db.inbox_update_source("s1", store.ts(store.now()), config=json.dumps({"quiet_senders": ["u_bot"]}))
-    answers.update(lane=Lane.REPLY, needs_action=True, due="2026-12-24")
+    answers.update(lane=Lane.REPLY, needs_action=True, due="2020-12-24T09:00+08:00")
     fake.messages = [fx.msg("q", author="U_BOT", direct=True), fx.msg("p", thread=2, direct=True)]
     await runner.pull_source(await _source())
     q = await db.inbox_get_item_by_external("s1", "q")
     p = await db.inbox_get_item_by_external("s1", "p")
     assert q["lane"] == "aware" and p["lane"] == "reply"
     out = store.item_out(q)
-    assert out["needs_action"] is True and out["due"] == "2026-12-24"
+    assert out["needs_action"] is True and out["due"] == "2020-12-24" and out["due_passed"] is True
     assert store.item_out(p)["needs_action"] is False, "a reply item is never needs_action"
 
 

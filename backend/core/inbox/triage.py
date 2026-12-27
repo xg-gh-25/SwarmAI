@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from core import executors
+from core.inbox import agenda
 from core.inbox.models import Candidate, Identity, Lane, Message, SourceCategory, TriageResult
 from core.inbox.prompts import TRIAGE_SYSTEM, ExternalFence, clip, with_profile
 from jobs import bedrock
@@ -224,8 +225,10 @@ def _schema(ids: list[str]) -> dict:
                                                         "other than write a reply (approve, renew, "
                                                         "fill in, fix, decide)."},
                         "due": {"type": "string",
-                                "description": "The date the action is due by as YYYY-MM-DD when "
-                                               "the message names one, else an empty string."},
+                                "description": "When the action is due by, when the message names it: "
+                                               "YYYY-MM-DD, or with the hour and offset when it "
+                                               "names an hour (2026-12-27T00:00+00:00). Else "
+                                               "an empty string."},
                     },
                     "required": ["id", "lane", "waiting_on_reply", "priority", "reason"],
                 },
@@ -250,7 +253,7 @@ def _result(c: Candidate, entry: dict) -> TriageResult:
     # (store.item_out), and a reason is never the sender's subject carried onward (the
     # Inbox Bot's digest quotes a reason in the person's Slack DM)
     reason = " ".join(str(entry.get("reason") or "").split())
-    due = str(entry.get("due") or "").strip()[:10]
+    due = agenda.local_due(entry.get("due") or "")
     return TriageResult(id=c.id, lane=lane, priority=int(entry["priority"]), reason=reason,
                         reply_expected=lane is Lane.REPLY,
                         needs_action=bool(entry.get("needs_action")),  # the runner keeps it only off REPLY

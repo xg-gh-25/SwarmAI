@@ -11,14 +11,18 @@ One system often sends the same notice once per account or region. ``batch`` nam
 one thing to do: same source, same author, same due date and the same subject once its
 digits and case are gone. An item with no subject is its own.
 
-Public: ``WEEK_DAYS``, ``when``, ``batch``, ``week_keys``.
+A message that names an hour keeps it: ``local_due`` writes the moment in local time
+(``2026-12-27T08:00+08:00``), so its first ten characters are always the person's own day,
+and ``passed`` says when that moment is behind us while the day is not over yet.
+
+Public: ``WEEK_DAYS``, ``local_due``, ``passed``, ``when``, ``batch``, ``week_keys``.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 WEEK_DAYS = 7
@@ -30,6 +34,32 @@ def _meta(row: dict) -> dict:
     except ValueError:
         return {}
     return meta if isinstance(meta, dict) else {}
+
+
+def local_due(text: str) -> str:
+    """A due date as triage answered it, for ``meta.due``: a plain date as it is, a moment in
+    local time to the minute (one with no offset is local already), ``""`` when it is
+    neither. Midnight ends the day before, so it is written as that day's last minute."""
+    text = str(text or "").strip()
+    try:
+        if len(text) <= 10:
+            return date.fromisoformat(text).isoformat()
+        at = datetime.fromisoformat(text).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return text[:10]
+    if at.hour == at.minute == 0:
+        at -= timedelta(minutes=1)
+    return at.isoformat(timespec="minutes")
+
+
+def passed(due: str, now: Optional[datetime] = None) -> bool:
+    """Whether the moment a due date names is behind us; a plain date never says."""
+    if len(due) <= 10:
+        return False
+    try:
+        return datetime.fromisoformat(due) <= (now or datetime.now().astimezone())
+    except (ValueError, TypeError):
+        return False
 
 
 def when(row: dict, today: Optional[date] = None) -> str:

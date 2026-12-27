@@ -695,7 +695,7 @@ async def _triage(source_id: str, candidates: list[Candidate],
             if item is not None:
                 meta = json.loads(item.get("meta") or "{}")
                 meta["needs_action"] = bool(res.needs_action) and lane is not Lane.REPLY
-                meta["due"] = str(res.due or "")[:10]
+                meta["due"] = str(res.due or "")
                 if res.id in raised and lane is Lane.REPLY:
                     meta["floor_reason"] = triage.FLOOR_REPLIED_RECENTLY
                 else:

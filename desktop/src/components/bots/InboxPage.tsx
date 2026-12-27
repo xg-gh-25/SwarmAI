@@ -121,12 +121,13 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
 
   return (
     <>
-      <PageHead title={replies.length ? t('ui.Bots.long_reply', { count: replies.length }) : t('ui.Bots.nobodyWaits')}
+      <PageHead title={replies.length ? t('ui.Bots.long_reply', { count: replies.length })
+        : week.length ? t('ui.Bots.long_due', { count: week.length }) : t('ui.Bots.nobodyWaits')}
         sub={[channels, at && t('ui.InboxOverlay.updatedAt', { time: at })].filter(Boolean).join(' · ')} />
       <UnsentLine count={counts.data?.sends_need_you} />
       {bot && <Decisions bot={bot} />}
       <div className="bt-two">
-        <div className="min-w-0" data-testid="inbox-replies">
+        {(current || !week.length) && <div className="min-w-0" data-testid="inbox-replies">
           {current ? (
             <Hero key={current.id} item={current} sendRef={sendRef} onDone={() => done(current)}
               onLater={(s) => later(current, s)}
@@ -145,13 +146,13 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
               <span className="material-symbols-outlined icon-md" aria-hidden>expand_more</span>
             </button>
           ))}
-        </div>
+        </div>}
         {week.length > 0 && (
           <aside className="bt-side" aria-label={t('ui.Bots.thisWeek')} data-testid="inbox-week">
-            <h4 className="bt-zone">{t('ui.Bots.thisWeek')}</h4>
+            {replies.length > 0 && <h4 className="bt-zone">{t('ui.Bots.thisWeek')}</h4>}
             {week.map((d, i) => {
-              const day = dueLabel(d.item.due, i18n.language, t);
-              const same = i > 0 && week[i - 1].item.due === d.item.due;
+              const day = dueLabel(d.item, i18n.language, t);
+              const same = i > 0 && week[i - 1].item.due === d.item.due && !week[i - 1].item.due_passed === !d.item.due_passed;
               const isOpen = picked.week === d.item.id;
               return (
                 <div key={d.item.id} className="bt-day" data-soon={day.soon || undefined} data-testid="inbox-due" data-item-id={d.item.id}>
