@@ -813,7 +813,9 @@ def test_a_job_started_in_the_background_runs_though_it_is_not_due(rig):
         sched.start_job("long")
     release.set()
     _until(lambda: "long" not in sched._queued and "long" not in sched._running, "the job ends")
-    assert rig.runs == ["long"]
+    rig.does["long"] = lambda: "success"
+    sched.start_job("long")             # it just ran: not due before next month
+    _until(lambda: rig.runs == ["long", "long"], "it runs again")
 
 
 @pytest.mark.parametrize("code, err, long, ended, here", [
