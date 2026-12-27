@@ -1,7 +1,7 @@
 /**
  * PageCanvas — a file beside the page it was opened from: the page stays on the left, the
- * Canvas is on the right. It has the width of `.page-file` (place.css) until the Canvas's own
- * divider (docs/design/2026-12-27-canvas-review-in-place.md) can stand beside a page too.
+ * Canvas is on the right, by the same rules as beside a chat (file-viewer/CanvasBeside: the
+ * grip, folding to a strip, the whole row, one remembered width).
  *
  * - `PageCanvasFrame` (OverlayHost puts it round a page's content) is the row. The page is
  *   its first child whether a file is open or not, so opening one never mounts the page again.
@@ -19,8 +19,8 @@
  *
  * Asking for a change needs a chat: the header leads to the one that made the file
  * (`PageFile.from`). Nothing here writes to a chat (`noChat`): the one behind the page has
- * nothing to do with the file. Escape is the host's (OverlayHost asks `pageFiles.escape`
- * first), so the order does not depend on what mounted when.
+ * nothing to do with the file. Escape has one order, `pageFiles.escape` (out of the full row,
+ * then the file): the host asks it first, and the editor when the key was pressed in it.
  *
  * @exports PageCanvasFrame, PageFileViewers, usePageCanvas, usePageFileOrder, usePageSession
  */
@@ -28,8 +28,9 @@ import './place.css';
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import type { PlaceId } from '../layout/navTable';
+import { PLACES, type PlaceId } from '../layout/navTable';
 import { OverlayLoading } from '../layout/OverlayState';
+import { CanvasBeside, CanvasShown } from '../file-viewer/CanvasBeside';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import api, { isApiError } from '../../services/api';
 import { isRemote } from '../../services/remoteSession';
@@ -54,23 +55,26 @@ function nodeOf(place: PlaceId): HTMLDivElement {
  *  edits; without any the file is simply read again when its page is opened. */
 export function PageFileViewers({ shown }: { shown: PlaceId | null }) {
   const all = useSyncExternalStore(pageFiles.subscribe, pageFiles.all);
-  return <>{(Object.keys(all) as PlaceId[]).filter((p) => all[p]?.file && (p === shown || all[p]?.dirty)).map((p) => <Viewer key={p} place={p} />)}</>;
+  return <>{(Object.keys(all) as PlaceId[]).filter((p) => all[p]?.file && (p === shown || all[p]?.dirty)).map((p) => <Viewer key={p} place={p} shown={p === shown} />)}</>;
 }
 
-function Viewer({ place }: { place: PlaceId }) {
-  const { file } = usePageFile(place);
+function Viewer({ place, shown }: { place: PlaceId; shown: boolean }) {
+  const { file, side } = usePageFile(place);
   const { path = '', sessionId, gitStatus, workspaceId, autoDiff, baseRef } = file ?? {};
   // one object per file: the viewer opens a file when this changes
   const initialFile = useMemo(() => ({ filePath: path, fileName: nameOf(path), sessionId, gitStatus, workspaceId, autoDiff, baseRef }),
     [path, sessionId, gitStatus, workspaceId, autoDiff, baseRef]);
   const onClose = useCallback(() => pageFiles.closed(place), [place]);
   const onDirty = useCallback((d: boolean) => pageFiles.setDirty(place, d), [place]);
+  // Escape in the editor itself: the same order as anywhere on the page, not the editor's own
+  const onEscape = useCallback(() => pageFiles.escape(place), [place]);
   if (!file) return null;
   return createPortal(
     <ErrorBoundary key={path} variant="region">
-      <Suspense fallback={<OverlayLoading />}>
-        <FileViewer variant="panel" noChat initialFile={initialFile} onClose={onClose} onDirtyChange={onDirty} />
-      </Suspense>
+      {/* folded, or its page left: it takes no key and draws nothing over the window */}
+      <CanvasShown.Provider value={shown && side !== 'folded'}><Suspense fallback={<OverlayLoading />}>
+        <FileViewer variant="panel" noChat initialFile={initialFile} onClose={onClose} onDirtyChange={onDirty} onEscape={onEscape} />
+      </Suspense></CanvasShown.Provider>
     </ErrorBoundary>, nodeOf(place), place);
 }
 
@@ -173,21 +177,20 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
 
   return (
     <PageCanvasContext.Provider value={page}>
-      <div className="app-row page-row" data-file={file ? side : undefined}>
+      <div className="app-row page-row" data-canvas-sheet="" data-file={file ? side : undefined}>
         {/* takes the focus of a click on a row (WebKit gives a clicked button none), so ↑ ↓ go on from it */}
         <div className="page-row-page" tabIndex={-1} onKeyDown={onKeyDown}>{children}</div>
-        {file && (side === 'folded' ? (
-          <button type="button" className="canvas-rail page-file-rail" onClick={() => pageFiles.setSide(place, 'split')} data-testid="page-file-rail"
-            title={t('ui.PageCanvas.beside')}>
-            <span className="canvas-rail-text text-small">{file.title ?? nameOf(file.path)}</span>
-          </button>
-        ) : (
-          <section className="page-file" aria-label={file.title ?? nameOf(file.path)}>
-            <PageFileHead place={place} file={file} onClose={close} />
-            <Unsaved place={place} />
-            <div ref={slot} className="min-h-0 flex-1" data-testid="page-file" />
-          </section>
-        ))}
+        {file && (
+          <CanvasBeside side={side} onSide={(next) => pageFiles.setSide(place, next)} leftLabel={t(PLACES[place].labelKey)}
+            railLabel={file.title ?? nameOf(file.path)} railTestId="page-file-rail">
+            {/* takes the focus of a click on the header (WebKit again): Escape is then the Canvas's, not the page's behind it */}
+            <div tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+              <PageFileHead place={place} file={file} onClose={close} />
+              <Unsaved place={place} />
+              <div ref={slot} className="min-h-0 flex-1" data-testid="page-file" />
+            </div>
+          </CanvasBeside>
+        )}
       </div>
     </PageCanvasContext.Provider>
   );

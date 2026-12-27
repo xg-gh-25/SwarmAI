@@ -4,8 +4,9 @@
  * by leaving the page. The viewer is a stand-in: what it shows and asks has its own tests.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CanvasShown } from '../../file-viewer/CanvasBeside';
 import { PlacePage } from '../kit';
 import { PageCanvasFrame, PageFileViewers, usePageCanvas, usePageFileOrder } from '../PageCanvas';
 import { pageFiles, type PageFile } from '../pageFiles';
@@ -17,15 +18,17 @@ vi.mock('../../../services/api', () => ({ default: { get }, isApiError: (e: unkn
 
 let mounts = 0;
 vi.mock('../../file-viewer/FileViewer', () => ({
-  default: function Viewer({ initialFile, noChat, onClose, onDirtyChange }: {
-    initialFile: { filePath: string; baseRef?: string }; noChat?: boolean; onClose: () => void; onDirtyChange: (d: boolean) => void;
+  default: function Viewer({ initialFile, noChat, onClose, onDirtyChange, onEscape }: {
+    initialFile: { filePath: string; baseRef?: string }; noChat?: boolean; onClose: () => void; onDirtyChange: (d: boolean) => void; onEscape: () => boolean;
   }) {
+    const onScreen = useContext(CanvasShown);
     if (initialFile.filePath === 'broken.md') throw new Error('a renderer that throws');
     const [text, setText] = useState('');
     useEffect(() => { mounts += 1; }, []);
     useEffect(() => { setText(''); }, [initialFile]);
     return (
-      <div data-testid="viewer" data-path={initialFile.filePath} data-chat={!noChat} data-base={initialFile.baseRef}>
+      <div data-testid="viewer" data-path={initialFile.filePath} data-chat={!noChat} data-base={initialFile.baseRef} data-shown={onScreen}
+        onKeyDown={(e) => { if (e.key === 'Escape' && onEscape()) e.preventDefault(); }}>
         <input data-testid="edit" value={text} onChange={(e) => { setText(e.target.value); onDirtyChange(e.target.value !== ''); }} />
         <button data-testid="let-go" onClick={() => { onDirtyChange(false); onClose(); }} />
         <button data-testid="save" onClick={() => onDirtyChange(false)} />
@@ -106,6 +109,50 @@ describe('a file beside its page', () => {
   });
 
   const typeIn = (value: string) => fireEvent.change(screen.getByTestId('edit'), { target: { value } });
+
+  it('Escape in the editor keeps that order, and asks about unsaved edits here', async () => {
+    render(<App />);
+    click('row-A');
+    fireEvent.change(await screen.findByTestId('edit'), { target: { value: 'x' } });
+    click('page-file-full');
+    const esc = () => fireEvent.keyDown(screen.getByTestId('edit'), { key: 'Escape' });
+    esc();
+    expect(pageFiles.of('outputs').side).toBe('split');
+    esc();
+    expect(screen.getByTestId('page-file-unsaved')).toBeTruthy();
+    expect(path()).toBe(A.path);
+  });
+
+  it('beside the page by the Canvas\'s own rules: grip, full row with the page as a strip, folded', async () => {
+    render(<App />);
+    click('row-A');
+    await screen.findByTestId('viewer');
+    const row = document.querySelector('.page-row')!;
+    fireEvent.doubleClick(screen.getByTestId('panel-resize-handle'));
+    expect(row.hasAttribute('data-canvas-full')).toBe(true);
+    // a click on its header puts the focus inside it, so Escape there leaves the full row
+    expect(screen.getByTestId('file-viewer-panel').contains(screen.getByTestId('page-file-head').closest('[tabindex]'))).toBe(true);
+    expect(screen.getByTestId('canvas-left-strip').textContent).toContain('ui.navTable.outputs');
+    click('canvas-left-strip');
+    expect(row.hasAttribute('data-canvas-full')).toBe(false);
+    expect(pageMounts).toBe(1);
+  });
+
+  it('what takes keys knows when it is not seen: folded, or its page left', async () => {
+    const { rerender } = render(<App />);
+    click('row-A');
+    fireEvent.change(await screen.findByTestId('edit'), { target: { value: 'x' } });
+    const read = () => screen.getByTestId('viewer').dataset.shown;
+    expect(read()).toBe('true');
+    click('page-file-fold');
+    expect(pageFiles.of('outputs').side).toBe('folded');
+    expect(read()).toBe('false');
+    click('page-file-rail');
+    expect(read()).toBe('true');
+    const view = screen.getByTestId('viewer');
+    rerender(<App shown={false} />);
+    expect(view.dataset.shown).toBe('false');
+  });
 
   it('unsaved edits: another file waits until they are given up', async () => {
     render(<App />);
