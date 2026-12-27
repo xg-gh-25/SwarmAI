@@ -25,7 +25,7 @@
  * The real component; api stubbed; jsdom selection APIs driven directly.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import FileEditorCore from '../FileEditorCore';
 import api from '../../../services/api';
@@ -345,10 +345,13 @@ describe('B8b — only the content changed', () => {
     window.dispatchEvent(new CustomEvent('swarm:file-changed', { detail: { path: md.filePath } }));
     await screen.findByText(/omega/, {}, { timeout: 4000 });
     vi.mocked(api.get).mockResolvedValue({ data: {} });
-    const lastSet = set.mock.calls.filter(([n]) => n === 'swarm-comment-pending').pop();
-    const dropped = del.mock.calls.some(([n]) => n === 'swarm-comment-pending')
-      || (lastSet && (lastSet[1] as FakeHighlight).ranges.length === 0);
-    expect(dropped).toBe(true);
+    // the marks are painted again in an effect, which runs after the new text is on screen
+    await waitFor(() => {
+      const lastSet = set.mock.calls.filter(([n]) => n === 'swarm-comment-pending').pop();
+      const dropped = del.mock.calls.some(([n]) => n === 'swarm-comment-pending')
+        || (lastSet && (lastSet[1] as FakeHighlight).ranges.length === 0);
+      expect(dropped).toBe(true);
+    });
   });
 });
 
