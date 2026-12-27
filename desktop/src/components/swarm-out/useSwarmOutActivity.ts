@@ -19,8 +19,8 @@
  *   core/swarm_out_settle), or its records this Host removes soon.
  * - `running` = the pieces of work the board lists under Running that do not wait on the
  *   person (runGroups.boardPieces): at work on their Hive, or back and being reviewed,
- *   landed or judged by the agent. The runs of one plan are one piece, as on the board. A run whose state is unknown (`running` null) is not counted:
- *   the tab never claims work it has not seen.
+ *   landed or judged by the agent. The runs of one plan are one piece, as on the board. A run whose Hive does not answer counts exactly when
+ *   the board lists it there.
  *
  * It reads Swarm Out's one shared runs poll (./runsPoll) and keeps it going while the
  * tab exists, also when Swarm Out is not the active tab — that is when the signal
@@ -77,8 +77,7 @@ export function toSettle(r: SwarmOutRun): boolean {
 /** The board's pieces of work under Running, less those that wait on the person. */
 function followed(d: SwarmOutRuns): number {
   const now = Date.now();
-  const seen = d.runs.filter((r) => r.state !== 'unknown');
-  const { running, you } = boardPieces({ ...boardParts(seen, d.asks, now), all: seen, plans: null, asks: d.asks, now }).counts;
+  const { running, you } = boardPieces({ ...boardParts(d.runs, d.asks, now), all: d.runs, plans: null, asks: d.asks, now }).counts;
   return running - you;
 }
 

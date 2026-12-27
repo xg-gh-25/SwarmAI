@@ -40,6 +40,7 @@ vi.mock('../../services/attention', async (orig) => ({
 }));
 
 import { overlayQuery } from './overlayQueries';
+vi.mock('../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: () => swarmOut }));
 import { NeedYouContent } from './NeedYouOverlay';
 import { setOverlayCtxBridge } from './overlayRegistry';
 import { prefetchNav } from './overlayQueries';
@@ -58,6 +59,7 @@ function wrap(qc: QueryClient) {
 }
 const freshQc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+let swarmOut: { waiting: number; running: number } | null = null;
 describe('NeedYouOverlay — data', () => {
   beforeEach(() => fetchAttention.mockReset());
 
@@ -139,6 +141,7 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     // what waits in Bots and Swarm Out was not read: only this page's own answer
     expect(await screen.findByTestId('needs-you-calm')).toHaveTextContent(en.needYou.emptyHere);
     unmount();
+    swarmOut = { waiting: 0, running: 0 };
     qc.setQueryData(['overlay', 'bots', 'attention'], []);
     qc.setQueryData(overlayQuery.pipelineAnalytics().queryKey, { byProject: [] });
     render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(qc) });

@@ -30,10 +30,13 @@ _PAGE = (".html", ".htm")
 #: titles that name nothing (compared in lower case)
 _PLACEHOLDERS = frozenset({"document", "untitled", "index", "page", "title", "report", "readme", "new page"})
 _FRONT = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.S)
-_FENCE = re.compile(r"[ ]{0,3}(```|~~~)")
+#: a code block's first line (a ``` one has no other backtick), and what may close it
+_FENCE = re.compile(r"[ ]{0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _HEADING = re.compile(r"#{1,2}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
 #: where a page's own <title> can no longer be: an <svg> has a <title> too
 _PAGE_BODY = re.compile(r"<(?:body|h1|svg)\b", re.I)
+#: an icon drawn inside an attribute holds an <svg> of its own
+_DATA_URL = re.compile(r"""=\s*(?:"data:[^"]*"|'data:[^']*')""", re.I)
 _HTML_TITLE = re.compile(r"<title[^>]{0,200}>([^<]{1,400})</title", re.I)
 _HTML_H1 = re.compile(r"<h1[^>]{0,400}>(.{1,1000}?)</h1", re.I | re.S)
 _TAG = re.compile(r"<[^>]{0,400}>")
@@ -51,6 +54,7 @@ def _clean(raw: object) -> Optional[str]:
 
 
 def _of_page(head: str) -> Optional[str]:
+    head = _DATA_URL.sub("", head)
     body = _PAGE_BODY.search(head)
     named = _HTML_TITLE.search(head, 0, body.start() if body else len(head))
     title = _clean(html.unescape(named.group(1))) if named else None
@@ -65,7 +69,7 @@ def _of_markdown(head: str) -> Optional[str]:
     if front:
         try:
             meta = yaml.safe_load(front.group(1))
-        except (yaml.YAMLError, ValueError, RecursionError):    # not YAML after all: the headings decide
+        except Exception:  # noqa: BLE001 — PyYAML raises KeyError, IndexError… too: the headings decide
             meta = None
         title = _clean(meta.get("title")) if isinstance(meta, dict) else None
         if title:
@@ -75,7 +79,11 @@ def _of_markdown(head: str) -> Optional[str]:
     for line in head.splitlines():
         mark = _FENCE.match(line)
         if mark:                        # a "#" line in a code block is a comment, not a heading
-            fence = mark.group(1) if fence is None else None if mark.group(1) == fence else fence
+            run, rest = mark.groups()
+            if fence is None:
+                fence = run
+            elif run[0] == fence[0] and len(run) >= len(fence) and not rest.strip():
+                fence = None
             continue
         heading = None if fence else _HEADING.match(line)
         if heading:

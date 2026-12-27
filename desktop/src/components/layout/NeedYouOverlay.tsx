@@ -53,7 +53,7 @@ import { itemOpener, needsYouPrompt, runOpener } from './NeedsYouRow';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
 import { goSwarmOut } from '../../stores/mainPlaceStore';
-import { useBotsWaitingCount, useSwarmOutCounts } from './navBadges';
+import { useBotsWaitingCount, useSwarmOutCounts, useWaitingKnown } from './navBadges';
 import { AutoState, CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
 import { StagedChanges, stagedIds } from './StagedChanges';
 import { Decision, decides } from './NeedsYouDecisions';
@@ -140,7 +140,7 @@ function AttentionQueueContent({ onDispatch, close, onOpenBots }: NeedYouContent
   const inBots = useBotsWaitingCount();
   const inSwarmOut = useSwarmOutCounts()?.waiting;
   // a count not read (yet) is not zero: then only this page's own answer is given
-  const allKnown = inBots !== undefined && inSwarmOut !== undefined;
+  const allKnown = useWaitingKnown();
   const elsewhere = [
     { key: 'bots', n: inBots ?? 0, go: () => onOpenBots?.() },
     { key: 'swarmOut', n: inSwarmOut ?? 0, go: () => { close(); goSwarmOut(); } },

@@ -10,7 +10,6 @@ Mutation endpoints: CRUD on golden set cases, run triggers, promotions.
 
 from core import executors
 
-import asyncio
 import logging
 from typing import Optional
 
@@ -119,7 +118,7 @@ async def get_eval_health():
     about the agent's behaviour, core.eval_followups) and the three lines."""
     svc = get_eval_service()
     health = svc.get_health()
-    items = await asyncio.to_thread(svc.get_follow_ups)
+    items = await executors.run_in("io", svc.get_follow_ups)
     health["follow_ups"] = [i for i in items if i.get("kind") != "evolution"]
     health["evolution"] = [i for i in items if i.get("kind") == "evolution"]
     health["lines"] = svc.get_lines()
@@ -145,7 +144,7 @@ async def get_session_quality():
     """The Online tab: the last online-scoring run (checks O1, O3–O5 over the owner's
     sessions from the last 7 days, low-scoring sessions, weekly trend)."""
     svc = get_eval_service()
-    return await asyncio.to_thread(svc.get_session_quality)
+    return await executors.run_in("io", svc.get_session_quality)
 
 
 @router.get("/judges")

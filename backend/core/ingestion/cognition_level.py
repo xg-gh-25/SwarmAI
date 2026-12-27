@@ -515,7 +515,7 @@ def _verdicts(conn: sqlite3.Connection, weekly: dict[str, dict[str, list[str]]],
 def week_verdicts(now: datetime | None = None, n: int = WEEKS_SHOWN) -> dict[str, dict[str, bool]]:
     """``{week: {session: the person corrected Swarm in it}}`` for the last *n* weeks: the
     verdicts every "not corrected" share is made of. A page that shows such a share reads it
-    here when it is opened (the Quality page: ``core.eval_followups.online_state``), so two
+    here when it is opened (the Quality page: ``core.eval_followups.with_corrected_share``), so two
     pages never answer one question by two measures. A week with no verdict is left out."""
     from . import health
     now = now or datetime.now(timezone.utc)

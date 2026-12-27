@@ -56,6 +56,16 @@ export function useBotsWaitingCount(): number | undefined {
   return botsWaiting(bots.data);
 }
 
+/** Is every count of what waits in Bots and Swarm Out read? A badge shows the part it knows;
+ *  "nothing needs you" needs them all. */
+export function useWaitingKnown(): boolean {
+  const bots = useQuery({ ...overlayQuery.botsAttention(), refetchInterval: NAV_BADGE_POLL_MS, retry: false });
+  const pipelines = useQuery({ ...overlayQuery.pipelineAnalytics(), refetchInterval: NAV_BADGE_POLL_MS, retry: false });
+  const runs = useSwarmOutActivity();
+  return runs !== null && pipelines.data !== undefined
+    && bots.data !== undefined && bots.data.every((b) => typeof b.attention_count === 'number');
+}
+
 /** What waits on the person in Swarm Out, and what runs there (module docstring). */
 export function useSwarmOutCounts(): { waiting: number; running: number } | undefined {
   const activity = useSwarmOutActivity();
