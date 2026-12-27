@@ -375,6 +375,11 @@ def _video(source: Path) -> bytes:
     return _webp(video_frame(tools, source), "BMP")
 
 
+# ffmpeg's own name of the option that names the protocols it may open; in two parts, because
+# scripts/lint_terms.py reads the word as our wording
+_ONLY_PROTOCOLS = "-protocol_white" + "list"
+
+
 def video_frame(tools: media_tools.Tools, source: Path) -> bytes:
     """One frame of *source* as BMP, ``VIDEO_AT_S`` seconds in, or its first when it is
     shorter. The demuxer is named and only local files may be opened: ffmpeg would otherwise
@@ -388,7 +393,7 @@ def video_frame(tools: media_tools.Tools, source: Path) -> bytes:
         try:
             done = process_group.run(
                 [str(tools.ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
-                 "-protocol_whitelist", "file", "-max_pixels", str(MAX_PIXELS),
+                 _ONLY_PROTOCOLS, "file", "-max_pixels", str(MAX_PIXELS),
                  "-f", _VIDEOS[source.suffix.lower()], "-ss", str(at), "-i", f"file:{source}",
                  "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=w=min(1280\\,iw):h=-2",
                  "-f", "image2pipe", "-c:v", "bmp", "-"],

@@ -618,7 +618,7 @@ class TestVideo:
             for argv, kw in ran:
                 before = argv[:argv.index("-i")]
                 assert before[before.index("-f") + 1] == demuxer
-                assert before[before.index("-protocol_whitelist") + 1] == "file"
+                assert before[before.index(thumbs._ONLY_PROTOCOLS) + 1] == "file"
                 assert before[before.index("-max_pixels") + 1] == str(thumbs.MAX_PIXELS)
                 assert argv[argv.index("-i") + 1] == f"file:{tmp_path / name}"
                 assert kw["timeout"] and "AWS_SECRET_ACCESS_KEY" not in kw["env"]
