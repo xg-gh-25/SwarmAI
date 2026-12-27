@@ -119,11 +119,13 @@ class ReadScope:
 class UnattendedRun:
     """How a session ended. ``text``: every assistant text block, joined (the streamed
     deltas when no block came). ``stopped``: None when the turn ended on its own, else
-    ``error`` / ``question`` / ``approval`` (``detail`` carries the error text)."""
+    ``error`` / ``question`` / ``approval`` (``detail`` carries the error text, ``code``
+    the error event's code)."""
     text: str = ""
     session_id: Optional[str] = None
     stopped: Optional[str] = None
     detail: str = ""
+    code: str = ""
     reads: list[dict] = field(default_factory=list)
 
 
@@ -368,6 +370,7 @@ async def run_unattended(message: str, *, preamble: str,
                     elif kind == "error":
                         ended = True
                         out.stopped = "error"
+                        out.code = str(event.get("code") or "")
                         out.detail = " ".join(
                             str(event.get("error") or "unknown error").split())[:200]
                     elif kind == "ask_user_question":

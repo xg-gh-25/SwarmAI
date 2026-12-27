@@ -43,7 +43,7 @@ export function opensSwarmOut(it: AttentionEntry): boolean {
  *  Swarm Out tab's settings instead (``opensSwarmOut``, ``view`` settings). */
 export function opensSettingsTab(it: AttentionEntry): string | null {
   const ctx = it.dispatch?.context;
-  return (ctx?.kind === 'aws_account' || ctx?.kind === 'job_auth') && typeof ctx.settings_tab === 'string'
+  return ctx?.kind === 'aws_account' && typeof ctx.settings_tab === 'string'
     ? ctx.settings_tab : null;
 }
 
@@ -75,7 +75,7 @@ export interface NeedsYouRowProps {
 export interface ItemOpener { kind: 'settings' | 'swarmOut' | 'needsYou'; open: () => void; replacesOverlay: boolean }
 
 export function itemOpener(it: AttentionEntry): ItemOpener | null {
-  if (it.dispatch?.context?.kind === 'context_staged' || (it.dispatch?.context?.kind !== 'job_auth' && decides(it))) {
+  if (it.dispatch?.context?.kind === 'context_staged' || decides(it)) {
     // decided on its Needs You card (StagedChanges, NeedsYouDecisions), not in a chat
     return { kind: 'needsYou', replacesOverlay: true,
       open: () => window.dispatchEvent(new CustomEvent('swarm:show-needs-you')) };

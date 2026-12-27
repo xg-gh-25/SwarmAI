@@ -217,10 +217,10 @@ class TestLastErrorPersistence:
         # so a persistent auth failure can escalate instead of retrying invisibly.
         assert state.jobs["j"].consecutive_auth_failures == 1
 
-    def test_persistent_auth_failure_escalates_to_visible_blocking(self):
-        """Adversarial HIGH: a PERMANENT auth failure (revoked IdC, wrong region)
-        must not retry invisibly forever — past the threshold it surfaces as a
-        BLOCKING Need-You card, distinct from a code circuit-break."""
+    def test_persistent_auth_failure_with_a_working_sign_in_is_swarms_to_find(self):
+        """A PERMANENT auth failure must not retry invisibly forever: past the threshold it
+        surfaces as a BLOCKING item, distinct from a code failure. The person's sign-in works,
+        so it is Swarm's to find out what failed, not theirs to sign in for."""
         from jobs.models import SchedulerState, JobState, JobResult
         from jobs.executor import _update_job_state, _FAILURE_ALERT_THRESHOLD
         from core.attention_authority import _collect_jobs, TIER_BLOCKING
@@ -239,10 +239,10 @@ class TestLastErrorPersistence:
         with patch("jobs.scheduler.load_state", return_value=state), \
              patch("jobs.scheduler.load_jobs", return_value=[]):
             items = _collect_jobs()
-        auth_items = [i for i in items if i.id == "job_auth:stuck"]
+        auth_items = [i for i in items if i.id == "job:stuck"]
         assert len(auth_items) == 1
         assert auth_items[0].tier == TIER_BLOCKING
-        assert auth_items[0].title == "A scheduled job can't sign in"
+        assert auth_items[0].title == "A scheduled job says it can't sign in, but the sign-in works"
         assert "sign-in failed 3 times in a row" in auth_items[0].summary
 
     def test_recovery_clears_auth_streak(self):

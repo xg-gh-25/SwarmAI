@@ -124,11 +124,14 @@ def review_blocked(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
       reach it, the first of them with no credentials or the region block
       (``unreachable.account_blocked``) at least ``REVIEW_BLOCKED_AFTER`` ago: its
       newest such error. A network blip inside that run keeps it; a network failure
-      alone (ENOTFOUND) never starts it;
+      alone (ENOTFOUND) never starts it. A credentials failure from before the account
+      answered again is over (``aws_account.failure_outdated``);
     - or an expired sign-in has kept the review from starting its CLI that long
       (``worker.credentials_hold``: no attempt is recorded then; the hold follows the
       readiness snapshot at each read, so a sign-in that works again ends it even while
       memory keeps the review from running)."""
+    from core.aws_account import failure_outdated
+
     from .unreachable import account_blocked, model_unreachable
     from .worker import credentials_hold
     # a job claimed by the review (running) waits too: the preflight notes its hold then
@@ -152,7 +155,9 @@ def review_blocked(conn: sqlite3.Connection, *, now: datetime | None = None) -> 
         if not model_unreachable(str(error or "")):
             break                               # this one reached the model
         unreached.append((at, str(error)))
-    blocked = [(at, error) for at, error in reversed(unreached) if account_blocked(error)]
+    blocked = [(at, error) for at, error in reversed(unreached)
+               if (kind := account_blocked(error))
+               and not (kind == "credentials" and failure_outdated(at))]
     first = _parse(blocked[0][0]) if blocked else None
     if first is not None and current - first >= REVIEW_BLOCKED_AFTER:
         return blocked[-1][1]

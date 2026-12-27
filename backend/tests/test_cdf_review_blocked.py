@@ -38,6 +38,8 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(attention_authority, "_background_failures", lambda: [])
     from core.ingestion import worker
     monkeypatch.setattr(worker, "_HOLDS", {})
+    from core.ingestion import status       # this test process is no owner that started hours ago
+    monkeypatch.setattr(status, "_owner_alive", lambda pid, started_at=None: True)
     from core.ingestion.store import connect_rw
     conn = connect_rw()
     conn.execute("INSERT OR REPLACE INTO ingestion_owner(id,epoch,pid,started_at) VALUES(1,1,?,?)",

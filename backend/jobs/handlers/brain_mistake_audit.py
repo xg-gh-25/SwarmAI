@@ -18,7 +18,9 @@ user made in a session (a CDF unit of type ``correction``) — it answers:
   from everything that can reach the agent: the project's DDD (the project CDF routed the
   unit to), the General Brain, the context files the system prompt is built from (the
   prompt builder's own list: SOUL, AGENT, STEERING, MEMORY, EVOLUTION, ...) and their
-  archives, and the guidance files of the repos the project governs. The knowledge was
+  archives, and the guidance files of the repos the project governs (a table there is one
+  entry per row, as a pipeline's experts are handed it: a whole table of review patterns
+  was most of what each model call read). The knowledge was
   there if ANY of them was there before the mistake: by its CDF write time; for a file in
   git, by its first line being in the version committed before that day; else by the
   earliest date in its text (a consolidated entry is new; the entries it replaced, now
@@ -36,9 +38,10 @@ user made in a session (a CDF unit of type ``correction``) — it answers:
 The report holds the table by class and outcome next to last month's (the newest earlier
 report; the first one compares with the baseline the design was measured on), this
 month's changes to the brain (``ingestion.queries.brain_changes``) and the unresolved
-conflicts that are still open (both entries in force). A model call that fails makes the
-run fail with no report (``auth_failed`` for an expired sign-in, which the scheduler
-retries). "The model could not tell" is a mistake the model's answer left out, or one whose
+conflicts that are still open (both entries in force). A model that cannot be reached ends
+the run at once with no report (``auth_failed``, which the scheduler runs again once the
+sign-in is back): what it asked after that would be thrown away. Any other failed call
+makes the run fail with no report. "The model could not tell" is a mistake the model's answer left out, or one whose
 reply was not usable (cut at the limit, not in the schema): the model was reached, so one such
 reply does not cost the month's report. A run in which no reply was usable fails.
 Nothing is changed by what it finds: it is evidence for the person.
@@ -246,8 +249,9 @@ def _candidates(ws: Path, item: dict, query: str, top: int = 3) -> list[dict]:
                 units = parse_units(path, root=base)
             except (OSError, ValueError):
                 continue
-            pool += [{"id": u.anchor, "anchor": u.anchor, "path": str(path), "text": u.text,
-                      "store": store} for u in units]
+            pool += [{"id": u.anchor, "anchor": u.anchor, "path": str(path), "text": text,
+                      "store": store} for u in units
+                     for text in (_table_rows(u.text) if store == "repo" else [u.text])]
         scores = _bm25_scores(query, {str(i): c["text"] for i, c in enumerate(pool)}) if pool else {}
         found += [pool[int(i)] for i, s in sorted(scores.items(), key=lambda kv: -kv[1])[:k] if s > 0]
     seen: set[str] = set()
@@ -258,6 +262,25 @@ def _candidates(ws: Path, item: dict, query: str, top: int = 3) -> list[dict]:
             seen.add(key)
             out.append(c)
     return out
+
+
+_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_RULE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")       # the line under a table's header
+
+
+def _table_rows(text: str) -> list[str]:
+    """*text* with each markdown table in it as one entry per row (the header and its rule
+    line left out), and what is around the tables as one entry; [*text*] without a table."""
+    lines = text.splitlines()
+    rows, rest = [], []
+    for i, line in enumerate(lines):
+        if _RULE.match(line) or (i + 1 < len(lines) and _RULE.match(lines[i + 1])):
+            continue
+        (rows if _ROW.match(line) else rest).append(line)
+    if not rows:
+        return [text]
+    around = "\n".join(rest).strip()
+    return [r.strip() for r in rows] + ([around] if around else [])
 
 
 def _written_on(conn: sqlite3.Connection, text: str) -> Optional[str]:
@@ -424,20 +447,12 @@ def _judge(conn: sqlite3.Connection, ws: Path, item: dict, cands: list[dict],
 
 # ── model (judgment) ────────────────────────────────────────────────────────
 
-def _is_auth_error(exc: BaseException) -> bool:
-    """A sign-in that expired (Midway, SSO) or credentials that no longer work: transient,
-    the scheduler retries an ``auth_failed`` run on its next tick once they are back."""
-    try:
-        from core.aws_account import NeedsLogin
-        if isinstance(exc, NeedsLogin):
-            return True
-    except ImportError:
-        pass
-    from ..bedrock import _RETRIABLE_AUTH_KEYWORDS
-    if _unusable(exc):      # the model answered; its error text says "max_tokens", an auth word here
-        return False
-    text = str(exc).lower()
-    return any(kw in text for kw in _RETRIABLE_AUTH_KEYWORDS)
+def _unreached(exc: BaseException) -> bool:
+    """The model could not be reached (an expired sign-in, no network), by the error itself,
+    never by words in its text: "max_tokens" once read as a sign-in word, and the person was
+    asked to sign in while the sign-in worked."""
+    from core.ingestion.unreachable import model_unreachable
+    return model_unreachable(exc)
 
 
 def _unusable(exc: BaseException) -> bool:
@@ -459,6 +474,8 @@ class _Tracked:
         self.unusable: list[BaseException] = []
 
     def __call__(self, prompt: str, schema: dict) -> dict:
+        if self.unreached:
+            raise self._failed[0]       # nothing asked now could end in a report
         try:
             answer = self._ask(prompt, schema)
         except Exception as exc:
@@ -466,6 +483,11 @@ class _Tracked:
             raise
         self._answered += 1
         return answer
+
+    @property
+    def unreached(self) -> bool:
+        """Whether a call could not reach the model: the run ends without a report."""
+        return any(_unreached(e) for e in self._failed)
 
     @property
     def failures(self) -> list[BaseException]:
@@ -715,11 +737,10 @@ def run_brain_mistake_audit(config: dict | None = None, *, ask: Callable[[str, d
     finally:
         conn.close()
     if ask.failures:
-        # no report: the month's report on disk (if any) stays; an expired sign-in is retried
-        # by the scheduler on its next tick, any other failure at the job's next scheduled run
+        # no report: the month's report on disk (if any) stays; a model not reached is
+        # retried by the scheduler, any other failure at the job's next scheduled run
         first = ask.failures[0]
-        auth = any(_is_auth_error(e) for e in ask.failures)
-        return {"status": "auth_failed" if auth else "failed",
+        return {"status": "auth_failed" if ask.unreached else "failed",
                 "summary": f"{month}: {len(ask.failures)} model calls failed, no report written",
                 "error": f"{type(first).__name__}: {first}"[:300], "output_path": None}
     table = _table(rows)

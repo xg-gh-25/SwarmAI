@@ -181,6 +181,11 @@ def _due_at(row: dict) -> datetime:
         due = datetime.min.replace(tzinfo=store.now().tzinfo)
     else:
         due = last + timedelta(seconds=int(row["interval_s"]))
+        if row.get("health") == SourceHealth.AUTH_FAILED.value:
+            from core.aws_account import signed_in_at
+            back = signed_in_at()
+            if back is not None and back > last:
+                due = back          # the sign-in came back since: read it again now
     until = backoff_of(row["id"]) if row.get("id") else None
     return max(due, until) if until is not None else due
 

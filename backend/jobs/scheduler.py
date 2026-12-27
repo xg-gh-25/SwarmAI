@@ -424,6 +424,21 @@ def _auth_retry_spaced(last_run) -> bool:
     return (datetime.now(timezone.utc) - last_run).total_seconds() >= AUTH_RETRY_SPACING_S
 
 
+def job_state_signed_in_since(js) -> bool:
+    """Whether the job's last run failed for the sign-in, and the sign-in came back after it
+    (``core.aws_account.signed_in_at``)."""
+    if js is None or js.last_status != "auth_failed" or js.last_run is None:
+        return False
+    try:
+        from core.aws_account import signed_in_at
+        back = signed_in_at()
+    except Exception as e:  # noqa: BLE001 — the hourly retries and the schedule remain
+        logger.warning(f"The sign-in's return could not be read ({type(e).__name__})")
+        return False
+    last = js.last_run if js.last_run.tzinfo else js.last_run.replace(tzinfo=timezone.utc)
+    return back is not None and back > last
+
+
 def is_job_due(job: Job, state: SchedulerState) -> bool:
     """Check if a job should run now based on its schedule.
 
@@ -444,6 +459,12 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
     if not job.enabled:
         return False
 
+    # An auth-failed job runs again as soon as the sign-in is back, however many times it
+    # failed meanwhile: its next cron time may be a month away. Once per return: a run that
+    # fails again is later than it.
+    if job_state_signed_in_since(state.jobs.get(job.id)):
+        return True
+
     # Fast-retry auth_failed jobs on the next scheduler tick — but ONLY while the
     # auth failure still looks TRANSIENT (streak below the alert threshold). When
     # auth expires (SSO, token revocation), the agent itself ran fine; it is retried an
@@ -453,10 +474,9 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
     # refreshed on every run, so a `now - last_run < 24h` window would never expire
     # for a permanently-dead auth job — it would retry every hour forever. Instead we
     # stop the fast-retry once consecutive_auth_failures crosses the threshold: at
-    # that point _collect_jobs surfaces it as a BLOCKING "auth broken" card, so the
-    # user is notified and the job falls back to its normal cron cadence (no more
-    # hourly precheck churn) until auth is actually fixed — a real success clears
-    # the streak and fast-retry resumes.
+    # that point the job falls back to its normal cron cadence (no more hourly precheck
+    # churn) until the sign-in is back (above) or a run succeeds, which clears the
+    # streak. attention_authority._collect_jobs says who it waits on meanwhile.
     job_state = state.jobs.get(job.id)
     if (
         job_state

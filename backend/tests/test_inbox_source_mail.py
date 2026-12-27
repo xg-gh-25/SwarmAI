@@ -155,7 +155,7 @@ async def test_expired_midway_login_raises_source_auth_error():
     expired = _outlook(email_folders=lambda a: mcp_error("401 Unauthorized: Midway cookie expired"))
     with pytest.raises(SourceAuthError) as info:
         await OutlookMcpSource(_cfg(), client=expired).pull(None)
-    assert info.value.fix == "Run mwinit -f, then click Retry"
+    assert info.value.fix == "Run mwinit -f; the Inbox then reads it again by itself"
 
 
 def test_factory():

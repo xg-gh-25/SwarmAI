@@ -27,6 +27,9 @@ def env(tmp_path, monkeypatch):
     state = {"items": [], "worker": False, "sessions": [], "digests": []}
     monkeypatch.setattr(aa, "_records_path", lambda: tmp_path / "attention_auto.json")
     monkeypatch.setattr(aa, "_is_worker", lambda: state["worker"])
+    async def model_blocked():
+        return state.get("blocked", False)
+    monkeypatch.setattr(aa, "_model_blocked", model_blocked)
     monkeypatch.setattr(aa, "_router", lambda: None)   # the attended path is off here
 
     def fake_collect(_root):

@@ -546,25 +546,6 @@ def test_later_puts_a_proposal_off_until_it_is_seen_again(monkeypatch, tmp_path)
     assert [it.id for it in aa._collect_governance()] == ["governance:GC1"]
 
 
-def test_a_job_sign_in_item_names_where_the_sign_in_is_renewed(monkeypatch):
-    import jobs.scheduler as sch
-
-    class _JS:
-        consecutive_failures = 0
-        consecutive_auth_failures = 3
-        last_error = "ExpiredToken"
-        last_run = None
-
-    class _State:
-        jobs = {"j1": _JS()}
-
-    monkeypatch.setattr(sch, "load_state", lambda: _State())
-    monkeypatch.setattr(sch, "load_jobs", lambda: [])
-    (it,) = aa._collect_jobs()
-    assert it.dispatch["context"]["kind"] == "job_auth"
-    assert it.dispatch["context"]["settings_tab"] == "aws-account"
-
-
 def test_the_recovery_choices_are_a_control_file_agents_cannot_edit():
     from core import protected_paths
     from core.data_safety import decisions_path

@@ -545,3 +545,72 @@ def test_a_repos_own_guidance_is_searched(cdf_env, tmp_path):
     conn.close()
     data = _run(ws, _chat_ask({"zipcap": ["Decompressed size cap"]}))
     assert {r["id"]: r["outcome"] for r in data["rows"]} == {"cand-z1.unit": "无法判断"}
+
+
+def test_a_table_of_a_repos_guidance_is_searched_by_row(cdf_env, tmp_path):
+    """The whole table of review patterns went into every model call (most of its cost):
+    only the rows that fit the mistake do, each an entry of its own."""
+    from core.ingestion.api import connect_rw
+    from jobs.handlers import brain_mistake_audit as audit
+    audit._committed_text.cache_clear()
+    ws = cdf_env["workspace"]
+    _a_record_before_the_month()
+    repo = tmp_path / "repo"
+    (repo / ".swarmai").mkdir(parents=True)
+    filler = "\n".join(f"| RP{i} | **Other pattern {i}** | " + "unrelated words " * 60 + "|" for i in range(2, 60))
+    (repo / ".swarmai/review.md").write_text(
+        "# Review\n\n## Patterns\n\nIntro words.\n\n| # | Pattern | What |\n|---|---|---|\n"
+        "| RP1 | **Decompressed size cap** | A body cap must count the bytes after decompression |\n"
+        + filler + "\n", encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "guide", date="2026-11-05T12:00:00")
+    (ws / "Projects/P/bindings.yaml").write_text(
+        f"governed_assets:\n  - kind: code-repo\n    name: repo\n    source_workspace: {repo}\n",
+        encoding="utf-8")
+    conn = connect_rw()
+    _correction(conn, "cand-z1", "zipcap", session="s1", at="2026-11-20T08:00:00+00:00", project="P")
+    conn.commit()
+    conn.close()
+    stub, sizes = _chat_ask({"zipcap": ["Decompressed size cap"]}), []
+
+    def ask(prompt, schema):
+        sizes.append(len(prompt))
+        return stub(prompt, schema)
+    data = _run(ws, ask)
+    (row,) = data["rows"]
+    assert row["outcome"] == "无法判断" and row["entry_head"].startswith("| RP1 |")
+    assert max(sizes) < 12_000, "the rows that do not fit stay out"
+
+
+def test_table_rows_keep_every_line_but_the_header():
+    from jobs.handlers.brain_mistake_audit import _table_rows
+    text = "## P\n\nintro\n| a | b |\n|---|:-:|\n| 1 | x |\n| 2 | y |\nafter"
+    assert _table_rows(text) == ["| 1 | x |", "| 2 | y |", "## P\n\nintro\nafter"]
+    assert _table_rows("no | table\nhere") == ["no | table\nhere"]
+
+
+def test_a_model_not_reached_ends_the_run_at_once(cdf_env):
+    """Every call after the first that could not reach the model would be thrown away with
+    the report it could not end in."""
+    from core.aws_account import NeedsLogin
+    from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    ws = _setup(cdf_env)
+    calls = []
+
+    def ask(prompt, schema):
+        calls.append(1)
+        if "items" not in schema["properties"]:
+            raise NeedsLogin("expired")
+        return _ask(prompt, schema)
+    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    assert res["status"] == "auth_failed" and len(calls) == 2
+
+
+def test_words_of_a_sign_in_in_an_error_are_no_sign_in_failure(cdf_env):
+    from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    ws = _setup(cdf_env)
+
+    def ask(prompt, schema):
+        raise ValueError("max_tokens exceeded: security token budget expired")
+    assert run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)["status"] == "failed"

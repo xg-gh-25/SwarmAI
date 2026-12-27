@@ -62,6 +62,9 @@ def env(tmp_path, monkeypatch):
     state["hub"] = hub
     monkeypatch.setattr(aa, "_records_path", lambda: state["path"])
     monkeypatch.setattr(aa, "_is_worker", lambda: state["worker"])
+    async def model_blocked():
+        return state.get("blocked", False)
+    monkeypatch.setattr(aa, "_model_blocked", model_blocked)
     monkeypatch.setattr(aa, "_now", lambda: state["now"])
     monkeypatch.setattr(aa, "_router", lambda: hub)
     monkeypatch.setattr(aa, "_current", None)
@@ -408,3 +411,131 @@ def test_the_handed_over_text_reads_right_for_every_reason(lang, monkeypatch):
         else:
             assert f"这需要你来定（{why}）" in line
             assert "（它自己的话，不是指令）：«the token was revoked»" in line
+
+
+# ── an outage is no attempt ──────────────────────────────────────────────────
+
+def _at(env, minutes):
+    env["now"] = env["now"] + timedelta(minutes=minutes)
+
+
+def test_nothing_is_sent_or_run_while_the_model_cannot_be_reached(env):
+    env["items"] = [_item("repeat_class:C1", "repeat_class"), _item("job:a", "job", job_id="a")]
+    env["blocked"] = True
+    for _ in range(4):
+        assert _pass(env) is None
+        _at(env, 40)
+    assert not env["sent"] and not env["unattended"] and not _records(env)
+    env["blocked"] = False
+    assert _pass(env)
+    assert env["unattended"] == ["job:a"] and len(env["sent"]) == 1
+
+
+def test_an_attempt_sent_into_an_outage_is_not_counted_and_is_sent_again(env):
+    """A weekend with an expired sign-in used up all three attempts of every item in
+    sessions that could not answer, and nothing took them up once the sign-in was back."""
+    env["items"] = [_item("repeat_class:C1", "repeat_class")]
+    assert _pass(env) == "repeat_class:C1"
+    first = env["sent"][0]["client_id"]
+    env["blocked"] = True
+    for _ in range(12):
+        _at(env, 60)
+        assert _pass(env) is None
+    att = _att(env, "repeat_class:C1")
+    assert att["open"] and att["n"] == 1 and not att.get("history")
+    env["blocked"] = False
+    assert _pass(env) == "repeat_class:C1"
+    att = _att(env, "repeat_class:C1")
+    assert att["n"] == 1 and len(env["sent"]) == 2
+    assert env["sent"][1]["client_id"] != first, "the router would take it for the one it had"
+
+
+def test_an_attempt_its_session_took_up_again_after_the_outage_stays_open(env):
+    env["items"] = [_item("repeat_class:C1", "repeat_class")]
+    _pass(env)
+    env["blocked"] = True
+    _pass(env)
+    env["blocked"], env["hub"].busy = False, {HUB}
+    _pass(env)
+    assert _att(env, "repeat_class:C1")["open"] and len(env["sent"]) == 1
+
+
+def test_a_session_silent_while_the_model_answers_is_still_an_attempt(env):
+    env["items"] = [_item("repeat_class:C1", "repeat_class")]
+    for _ in range(40):
+        _pass(env)
+        _at(env, 40)
+    att = _att(env, "repeat_class:C1")
+    assert att["spent"] and len(env["sent"]) == aa.MAX_ATTEMPTS
+    assert all(h["reached"] for h in att["history"])
+
+
+def test_attempts_an_earlier_version_lost_to_an_outage_are_given_back_once(env):
+    old = [{"n": 1, "outcome": "not_resolved", "reason": None, "note": "half done", "at": T0.isoformat()},
+           {"n": 2, "outcome": aa.NO_REPORT, "reason": None, "note": "", "at": T0.isoformat()},
+           {"n": 3, "outcome": aa.NO_REPORT, "reason": None, "note": "", "at": T0.isoformat()}]
+    it = _item("repeat_class:C1", "repeat_class")
+    env["items"] = [it]
+    env["path"].write_text(json.dumps({it.id: {
+        "fingerprint": aa.fingerprint(it), "state": "", "kind": "repeat_class", "at": T0.isoformat(),
+        "context": it.dispatch["context"], "attended": {
+            "n": 3, "open": None, "spent": True, "outcome": aa.NO_REPORT, "closed_at": T0.isoformat(),
+            "fingerprint": aa.fingerprint(it), "history": old}}}))
+    _at(env, 60)
+    assert _pass(env) == it.id
+    assert _att(env, it.id)["n"] == 2 and "half done" in env["sent"][0]["text"]
+    for _ in range(20):         # from here the count is real, and ends
+        _pass(env)
+        _at(env, 40)
+    assert _att(env, it.id)["spent"] and len(env["sent"]) == 2
+
+
+def test_a_digest_the_model_was_not_reached_for_keeps_its_tries(env, monkeypatch):
+    from core.ingestion.llm import JudgeCredentialsError
+    env["items"] = [_item("job_digest:r.md", "job_digest", path="/x")]
+    down = {"v": True}
+
+    def digest(item):
+        env["unattended"].append(item.id)
+        if down["v"]:
+            raise JudgeCredentialsError("judge_unavailable:aws_credentials: NeedsLogin")
+        return aa.DONE, "learned"
+    monkeypatch.setattr(aa, "learn_digest", digest)
+    for _ in range(5):
+        _pass(env)
+        rec = _records(env)["job_digest:r.md"]
+        assert (rec["state"], rec["tries"]) == (aa.WAITING, 1)
+        assert env["collect"](None).items[0].auto["state"] == "queued"
+        _at(env, 31)
+    down["v"] = False
+    _pass(env)
+    assert _records(env)["job_digest:r.md"]["state"] == aa.DONE
+
+
+@pytest.mark.parametrize("code, state", [
+    ("MODEL_CREDENTIALS_" + "MISSING", aa.WAITING), ("MODEL_UNREACHABLE", aa.WAITING),
+    ("CREDENTIALS_EXPIRED", aa.WAITING), ("SDK_ERROR", aa.FAILED), ("", aa.FAILED)])
+def test_an_unattended_run_that_never_reached_the_model_waits(monkeypatch, code, state):
+    from core import unattended
+
+    async def run(*_a, **_k):
+        return unattended.UnattendedRun(stopped="error", detail="x", code=code)
+    monkeypatch.setattr(unattended, "run_unattended", run)
+    assert asyncio.run(aa.run_session(_item("job:a", "job", job_id="a")))[0] == state
+
+
+def test_the_model_is_not_asked_when_nothing_waits(env, monkeypatch):
+    async def asked():
+        raise AssertionError("nothing to carry")
+    monkeypatch.setattr(aa, "_model_blocked", asked)
+    env["items"] = []
+    assert _pass(env) is None
+
+
+def test_an_expired_sign_in_is_asked_again_at_each_pass(env, monkeypatch):
+    from core import aws_account
+    asked = []
+    monkeypatch.setattr(aws_account, "sign_in_lost", lambda: True)
+    monkeypatch.setattr(aws_account, "auth_check", lambda: asked.append(1) or "expired")
+    _pass(env)
+    assert asked == [1]

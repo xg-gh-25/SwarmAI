@@ -518,7 +518,8 @@ def resolve(force: bool = False) -> Creds:
             _cache = None
             state = {"needs_login": NEEDS_LOGIN, "account_mismatch": MISMATCH}.get(
                 exc.kind, UNVERIFIED)
-            _update_record(state=state, state_detail=exc.message, error_kind=exc.kind)
+            lost = {"login_lost": True} if state in (NEEDS_LOGIN, MISMATCH) else {}
+            _update_record(state=state, state_detail=exc.message, error_kind=exc.kind, **lost)
             raise
         except Exception as exc:  # noqa: BLE001 — STS / network: a key that cannot be pinned is not served
             _cache = None
@@ -526,10 +527,25 @@ def resolve(force: bool = False) -> Creds:
                            state_detail=f"{type(exc).__name__}: {_redact(str(exc))}")
             raise AccountError("verify_failed", f"could not verify: {type(exc).__name__}")
         # every success says so, also when the key was verified before a failed attempt
-        _update_record(state=CONNECTED, state_detail=None, error_kind=None)
+        _update_record(state=CONNECTED, state_detail=None, error_kind=None, **_back(get_record()))
         _cache = creds
         _note_issued(key, creds)
         return creds
+
+
+def _back(rec: Optional[dict]) -> dict:
+    """The record's fields for a success after a failure, empty when nothing had failed:
+    ``connected_since`` (the account answers again, a network failure included) and, when
+    a sign-in had been lost since the last success, ``signed_in_at``. ``login_lost`` holds
+    that across an outage in between (expired, then offline, then back)."""
+    rec = rec or {}
+    if rec.get("state") == CONNECTED and not rec.get("login_lost"):
+        return {}
+    now = datetime.now(timezone.utc).isoformat()
+    out: dict[str, Any] = {"connected_since": now}
+    if rec.get("login_lost") or rec.get("state") in (NEEDS_LOGIN, MISMATCH):
+        out.update(login_lost=None, signed_in_at=now)
+    return out
 
 
 def _check_candidate(cand: dict) -> dict:
@@ -623,6 +639,8 @@ def commit(rec: dict, creds: Creds) -> dict:
     """Make a verified candidate the record (and the pin)."""
     global _cache
     with _lock, _record_lock:
+        now = datetime.now(timezone.utc).isoformat()
+        rec.update(connected_since=now, signed_in_at=now)   # connecting is a sign-in
         save_record(rec)
         # keys already handed to running CLIs under this same identity (the person pressed
         # Connect again) stay valid until they expire: keep them, drop the rest
@@ -1194,6 +1212,45 @@ def state_check() -> str:
     rec = get_record() or {}
     return {CONNECTED: "valid", NEEDS_LOGIN: "expired", MISMATCH: "mismatch"}.get(
         rec.get("state"), "unknown")
+
+
+def sign_in_lost() -> bool:
+    """Whether the account's sign-in is known to have ended (expired, or for another
+    account): what only the person can end. From the record, no network; False without an
+    account in use here."""
+    return active() and state_check() in ("expired", "mismatch")
+
+
+def signed_in_at() -> Optional[datetime]:
+    """When the account's sign-in last came back after it had ended, None when it never
+    ended: what failed for the sign-in before then is worth trying again at once."""
+    return _parse_time((get_record() or {}).get("signed_in_at")) if active() else None
+
+
+def failure_outdated(at: Any) -> bool:
+    """Whether a credentials failure of time *at* says nothing about now: the account in use
+    has answered again since, or cannot be checked just now (offline), which is not the
+    person's to fix. False without an account in use, or when its setup is broken."""
+    if not active():
+        return False
+    rec = get_record() or {}
+    if rec.get("state") == UNVERIFIED:
+        return rec.get("error_kind") not in _BROKEN_SETUP
+    since, when = _parse_time(rec.get("connected_since")), _parse_time(at)
+    return rec.get("state") == CONNECTED and since is not None and when is not None and when < since
+
+
+def sign_in_command() -> str:
+    """The command that renews the account's sign-in (``mwinit -f``, ``aws sso login
+    --profile x``), empty when it has none (an in-app sign-in, keys, no account)."""
+    if not active():
+        return ""
+    method = remediation_method()
+    if method == "profile":
+        return _profile_login_command(get_record() or {}) or ""
+    from core.auth_remediation import remediation_for
+    action = remediation_for(method).get("action") or {}
+    return str(action.get("command") or "") if action.get("kind") == "terminal" else ""
 
 
 def remediation_method(config: Any = None) -> Optional[str]:

@@ -2370,7 +2370,6 @@
       "default": "需要你",
       "escalation": "回答问题",
       "governance": "批准或驳回",
-      "job_auth": "重新登录",
       "db_recovery": "恢复还是丢弃",
       "template_drift": "合并文件",
       "swarm_out": "去 Swarm Out",
@@ -2417,10 +2416,6 @@
         "revert": "撤回这些提交",
         "revertConfirm": "会把这个决定发到对话里，由 Swarm 撤回这些提交，不推送。",
         "revertChoice": "我的决定：撤回这些提交，不要推送。"
-      },
-      "jobAuth": {
-        "signIn": "去登录",
-        "where": "打开设置 → Swarm AWS Account，定时任务用这个账号登录"
       },
       "drift": {
         "merge": "让 Swarm 合并，我再看",

@@ -39,7 +39,8 @@ class _Config:
         self.value = value
 
     def get(self, key, default=None):
-        assert key == "ui_language"
+        if key != "ui_language":      # another setting an item's source reads: unset
+            return default
         return self.value
 
 

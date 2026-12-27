@@ -168,7 +168,7 @@ async def test_expired_midway_login_raises_source_auth_error():
     expired = FakeMcp(_mcp_handlers(search=lambda a: mcp_error("Midway session expired; run mwinit")))
     with pytest.raises(SourceAuthError) as info:
         await SlackMcpSource(_config(), client=expired).pull(None)
-    assert info.value.fix == "Run mwinit -f, then click Retry"
+    assert info.value.fix == "Run mwinit -f; the Inbox then reads it again by itself"
 
 
 async def test_thread_target_names_the_thread(mcp):

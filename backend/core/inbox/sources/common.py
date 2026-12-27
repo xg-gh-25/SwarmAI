@@ -385,7 +385,7 @@ def looks_like_auth_failure(text: str) -> bool:
 # What the sources tell the person on a channel's card (a fix, why it cannot send, where
 # a reply goes), in the app's language (core/ui_language).
 _TEXT_EN = {
-    "mcp_mwinit": "Run mwinit -f, then click Retry",
+    "mcp_mwinit": "Run mwinit -f; the Inbox then reads it again by itself",
     "mcp_relogin": 'Sign in to MCP server "{server}" again, then click Retry',
     "mcp_renew_env": 'Put a new {keys} in the MCP configuration of "{server}", then click Retry',
     "mcp_likely_signin": 'Most likely the sign-in of MCP server "{server}" expired. {fix}',
@@ -409,7 +409,7 @@ _TEXT_EN = {
     "slack_token": "Enter the Slack user token (xoxp-…) again in the Inbox channel settings, then click Retry",
 }
 _TEXT_ZH = {
-    "mcp_mwinit": "运行 mwinit -f 后点重试",
+    "mcp_mwinit": "运行 mwinit -f，之后 Inbox 会自己恢复读取",
     "mcp_relogin": "重新登录 MCP server「{server}」后点重试",
     "mcp_renew_env": "在 MCP server「{server}」的配置里换上新的 {keys} 后点重试",
     "mcp_likely_signin": "最可能是 MCP server「{server}」的登录过期了。{fix}",

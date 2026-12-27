@@ -120,7 +120,8 @@ PERSON_REASONS = frozenset({REASON_INTENT, REASON_IRREVERSIBLE, REASON_PRIVACY,
 
 #: ``dispatch.context.kind`` values Swarm handles itself (``handler_of``).
 AGENT_KINDS = frozenset({
-    "job",              # a job that failed 3 runs in a row: find the cause, fix it, resume it
+    "job",              # a job that failed 3 runs in a row, or that says it cannot sign in
+                        # while the sign-in works: find the cause, fix it, resume it
     "job_digest",       # a fresh result of a Brain's job: learn what is worth keeping
     "stalled",          # Cognitive Distillation stopped moving: find why and fix it
     "poison",           # a CDF item that keeps failing: fix the cause, requeue it
@@ -188,7 +189,6 @@ PERSON_KINDS: dict[str, Any] = {
     "db_recovery": REASON_IRREVERSIBLE,  # their preserved data: recover or discard
     "ship_hold": REASON_IRREVERSIBLE,    # whether a landed change may be pushed
     "ship": _ship_reason,
-    "job_auth": REASON_ACCOUNT,
     "aws_account": REASON_ACCOUNT,       # the SwarmAI account's sign-in, Bedrock, Hives
     "inbox_auth": REASON_ACCOUNT,
     "bot_input_health": _bot_input_reason,
@@ -234,6 +234,10 @@ _FACT_MAX = 2000
 # sent to an agent and stays English (``_en``), whatever the app's language.
 _TEXT_EN = {
     "list_sep": ", ",
+    "sign_in_also": "The same sign-in brings back: {names}.",
+    "aws_title_run": "Sign in again: run {command}",
+    "aws_detail_run": ("The sign-in SwarmAI's AWS account uses has expired. Run {command} in a terminal; "
+                       "SwarmAI notices within a few minutes and goes on by itself."),
     # escalations
     "esc_title_block": "Answer a question SwarmAI is stuck on",
     # governance
@@ -248,7 +252,7 @@ _TEXT_EN = {
     # scheduled jobs
     "job_title_failing": "A scheduled job keeps failing",
     "job_summary_failing": "{name} · failed {n} runs in a row",
-    "job_title_auth": "A scheduled job can't sign in",
+    "job_title_auth": "A scheduled job says it can't sign in, but the sign-in works",
     "job_summary_auth": "{name} · sign-in failed {n} times in a row",
     # data recovery
     "db_reason_default": "A corrupt database was isolated at boot.",
@@ -418,6 +422,9 @@ _TEXT_EN = {
 }
 _TEXT_ZH = {
     "list_sep": "、",
+    "sign_in_also": "同一次登录还会恢复：{names}。",
+    "aws_title_run": "需要重新登录：运行 {command}",
+    "aws_detail_run": "SwarmAI 的 AWS 账号登录过期了。在终端运行 {command}，SwarmAI 几分钟内会发现并自己接着做。",
     "esc_title_block": "SwarmAI 卡在一个问题上，等你回答",
     "gov_title_fallback": "规则提议 {id}",
     "gov_summary_seen": "已出现 {n} 次 · SwarmAI 建议加一条新规则",
@@ -428,7 +435,7 @@ _TEXT_ZH = {
     "run_title_abandoned": "一个 Pipeline 运行没落地就被放弃了",
     "job_title_failing": "一个定时任务连续失败",
     "job_summary_failing": "{name} · 连续 {n} 次运行失败",
-    "job_title_auth": "一个定时任务登录不上",
+    "job_title_auth": "一个定时任务报登录失败，但登录是好的",
     "job_summary_auth": "{name} · 连续 {n} 次登录失败",
     "db_reason_default": "启动时发现数据库损坏，已把它隔离保存。",
     "db_title_in_place": "{store} 读不出来，也没能另存 — 请修好或移走它",
@@ -864,15 +871,25 @@ def _collect_run_work() -> list[AttentionItem]:
     return items
 
 
+def _sign_in_broken() -> bool:
+    """Whether the sign-in the model runs on is known not to work, which has its own item:
+    the account's has ended (``_collect_aws_account``), or background calls were refused
+    for their credentials (``_credentials_item``)."""
+    from core import aws_account
+    return aws_account.sign_in_lost() or bool(_background_failures())
+
+
 def _collect_jobs() -> list[AttentionItem]:
     """Broken jobs → BLOCKING. Two classes, both gated on a >=threshold STREAK:
 
     1. Failing run after run (consecutive_failures) — a real job bug; the job keeps
        running at its schedule and the item stays until a run succeeds.
-    2. Persistently auth-failing (consecutive_auth_failures) — auth failures
-       self-heal + auto-retry (so a blip does NOT surface), but a PERSISTENT one
-       (revoked IdC, wrong region) would otherwise retry invisibly forever with
-       no user-facing trace. Past the threshold it MUST reach the user.
+    2. Persistently auth-failing (consecutive_auth_failures) — the job runs again by
+       itself once the sign-in is back (``jobs.scheduler.is_job_due``). While the
+       person's sign-in is known not to work, that sign-in's own item says so and the
+       job adds none. When it works, the job's error is something else (its text only
+       looks like a sign-in, or a tool of its own lost one): Swarm finds out which, and
+       hands over a sign-in only the person can renew with its reason.
 
     Filter tightening vs the old frontend (>0): only a BROKEN STREAK is the
     user's problem; transient failures self-heal next scheduled run. Jobs are
@@ -913,12 +930,9 @@ def _collect_jobs() -> list[AttentionItem]:
                                     "consecutive_failures": fails},
                     },
                 ))
-            elif auth_fails >= _JOB_FAILURE_STREAK_THRESHOLD:
-                # Persistent auth failure — not a job bug, an auth problem the user
-                # must fix (re-login / refresh SSO IdC). Distinct id + wording so it
-                # doesn't read as a code failure.
+            elif auth_fails >= _JOB_FAILURE_STREAK_THRESHOLD and not _sign_in_broken():
                 items.append(AttentionItem(
-                    id=f"job_auth:{job_id}",
+                    id=f"job:{job_id}",
                     source="job",
                     tier=TIER_BLOCKING,
                     brain=None,  # OS-level infra
@@ -928,18 +942,18 @@ def _collect_jobs() -> list[AttentionItem]:
                     since=_iso(getattr(js, "last_run", None)),
                     dispatch={
                         "message": _prompt(
-                            (f"The scheduled job \u201c{name}\u201d failed to sign in {auth_fails} "
-                             "times in a row, so it can't run. Tell me simply what I need to do to fix "
-                             "the sign-in (for example log in again or refresh SSO). It retries by "
-                             "itself once sign-in works."),
+                            (f"The scheduled job \u201c{name}\u201d reported a sign-in failure "
+                             f"{auth_fails} times in a row, while SwarmAI's own sign-in works. Find out "
+                             "what really failed: an error whose text only looks like a sign-in is a "
+                             "fault to fix; a tool the job uses may have lost its own sign-in. Fix the "
+                             "cause, and run the job once to confirm it. When a sign-in only I can "
+                             "renew is the cause, report that with the command I run. Then tell me in "
+                             "two plain lines what was wrong and what you changed."),
                             [("Last recorded error (raw)", _one_line(js.last_error or "", 400))],
                             [f"job {job_id}"],
                         ),
-                        # a job runs the model through the SwarmAI AWS account: its
-                        # sign-in is renewed on Settings → Swarm AWS Account
-                        "context": {"kind": "job_auth", "job_id": job_id,
-                                    "consecutive_auth_failures": auth_fails,
-                                    "settings_tab": "aws-account"},
+                        "context": {"kind": "job", "job_id": job_id,
+                                    "consecutive_auth_failures": auth_fails},
                     },
                 ))
     except Exception as exc:
@@ -1585,15 +1599,20 @@ def _judge_credentials(conn: Any) -> str:
     word: the last finished extraction attempt failed with it, or, with no later
     success, a session job still carries it (``core.ingestion.llm.AWS_CREDENTIALS_REASON``).
     A later successful attempt means the credentials work again: empty, even while an
-    old job that ran out of attempts keeps its error until its session is reopened."""
+    old job that ran out of attempts keeps its error until its session is reopened. So
+    does the account answering again since (``aws_account.failure_outdated``)."""
     import sqlite3
+    from core.aws_account import failure_outdated
     from core.ingestion.llm import AWS_CREDENTIALS_REASON
     pattern = f"%{AWS_CREDENTIALS_REASON}%"
     found = ""
     try:
         last = conn.execute(
-            "SELECT status,error FROM extraction_attempts WHERE status<>'running' "
+            "SELECT status,error,COALESCE(finished_at, started_at) FROM extraction_attempts "
+            "WHERE status<>'running' "
             "ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC LIMIT 1").fetchone()
+        if last is not None and failure_outdated(last[2]):
+            return ""
         if last is not None and last[0] == "failed" and AWS_CREDENTIALS_REASON in str(last[1] or ""):
             found = str(last[1])
         elif last is not None and last[0] != "failed":
@@ -1616,10 +1635,12 @@ def _background_failures() -> list[dict]:
     ``core.background_credentials`` (newest first). The record is cleared by the next
     call that gets a reply from Bedrock, CDF's extractions included (they pass the same
     ``jobs.bedrock._call``); a CDF attempt is not read as proof here, since several CDF
-    sources record an attempt without calling the model."""
+    sources record an attempt without calling the model. One from before the account
+    answered again is over (``aws_account.failure_outdated``)."""
     try:
-        from core import background_credentials
-        return background_credentials.failures()
+        from core import aws_account, background_credentials
+        return [f for f in background_credentials.failures()
+                if not aws_account.failure_outdated(f.get("at"))]
     except Exception as exc:  # noqa: BLE001 - fail-soft: no item, never a crash
         logger.warning("attention: background credentials record unreadable: %s", exc)
         return []
@@ -1694,7 +1715,8 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
         detail=_one_line(_t("cred_detail", why=" ".join(_t(k) for k in why_keys),
                             failed=failed_in(_t), last=last), 400),
         dispatch={"message": _prompt(ask, [("Failed", failed_in(_en)), ("Last error", summary)]),
-                  "context": {"kind": "aws_account", "settings_tab": tab}},
+                  "context": {"kind": "aws_account", "settings_tab": tab,
+                              **({"region": True} if region else {})}},
     )
 
 
@@ -1974,9 +1996,14 @@ def _collect_aws_account() -> list[AttentionItem]:
             fix = (aws_account.view().get("remediation") or {}).get("fix_text") or ""
             title_key = ("aws_title_needs_login" if state == aws_account.NEEDS_LOGIN
                          else "aws_title_mismatch")
+            title, detail = _t(title_key), fix
+            command = aws_account.sign_in_command() if state == aws_account.NEEDS_LOGIN else ""
+            if command:
+                title = _t("aws_title_run", command=command)
+                detail = _t("aws_detail_run", command=command)
             items.append(AttentionItem(
                 id=f"aws_account:{state}", source="aws_account", tier=TIER_BLOCKING, brain=None,
-                title=_t(title_key), summary=acct, detail=_one_line(fix, 400),
+                title=title, summary=acct, detail=_one_line(detail, 400),
                 dispatch={"message": _prompt("Open Settings → Swarm AWS Account: "
                                              + _en(title_key).lower() + "."),
                           "context": ctx}))
@@ -2154,7 +2181,7 @@ def _inbox_source_items(rows: list[dict]) -> list[AttentionItem]:
                     f"My Inbox can no longer read {label}: its sign-in expired. Help me fix it"
                     + (f" ({fix})" if fix else "") + ", then retry the source in the Inbox.",
                     [("channel", label), ("fix", fix)], refs),
-                    "context": {"kind": "inbox_auth", "source": source_id}}))
+                    "context": {"kind": "inbox_auth", "source": source_id, "fix": fix}}))
             continue
         since = health.stalled_since(row)
         if since is None:
@@ -2273,10 +2300,58 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
                     f"My Bots cannot read their {h['kind']} input from {what}. Help me fix it: "
                     f"{fix}.", []),
                     "context": {"kind": "bot_input_health", "input": h["kind"],
-                                "source": h["source"], "signin": bool(h["fix"])}}))
+                                "source": h["source"], "signin": bool(h["fix"]),
+                                **({"fix": h["fix"]} if h["fix"] else {})}}))
     except Exception as exc:
         logger.warning("attention: bots failed: %s", exc)
     return items
+
+
+def _one_sign_in(items: list[AttentionItem]) -> list[AttentionItem]:
+    """One item for one sign-in: what the same act of the person ends is shown once.
+
+    - The account's sign-in item (``aws_account:*``) covers background cognition's
+      credentials item, its consequence, unless what refuses the calls is their region.
+    - An Inbox channel or a Bot's input whose fix names the command that renews the
+      account's sign-in (``mwinit -f``) waits for that command. With the account's
+      sign-in expired they belong to its item; else (the account still holds valid
+      credentials) the first of them stands for all.
+
+    The item kept names the others in its detail. An item with another fix stays."""
+    from core import aws_account
+    account = next((it for it in items if it.source == "aws_account"), None)
+    command = aws_account.sign_in_command().lower()
+
+    def ctx_of(it: AttentionItem) -> dict:
+        return (it.dispatch or {}).get("context") or {}
+
+    waiting = [it for it in items if command and ctx_of(it).get("kind") in ("inbox_auth", "bot_input_health")
+               and command in str(ctx_of(it).get("fix") or "").lower()]
+    expired = account is not None and account.id == f"aws_account:{aws_account.NEEDS_LOGIN}"
+    kept = account if expired or not waiting else waiting[0]
+    others = [it for it in waiting if it is not kept]
+    if account is not None:
+        others += [it for it in items if it.id == "ingestion:needs_account" and not ctx_of(it).get("region")]
+    if account is not None and kept is not account:   # another account's credentials: two acts
+        others = [it for it in others if it.id != "ingestion:needs_account"]
+        items = [it for it in items if it.id != "ingestion:needs_account" or ctx_of(it).get("region")]
+    if kept is None or not others:
+        return items
+    names = _t("list_sep").join(dict.fromkeys(_waiting_name(it) for it in others))
+    kept.detail = " ".join(x for x in (kept.detail, _t("sign_in_also", names=names)) if x)
+    if any(it.tier == TIER_BLOCKING for it in others):
+        kept.tier = TIER_BLOCKING
+    gone = {id(it) for it in others}
+    return [it for it in items if id(it) not in gone]
+
+
+def _waiting_name(it: AttentionItem) -> str:
+    """What waits for the sign-in, in the person's words."""
+    ctx = (it.dispatch or {}).get("context") or {}
+    if it.id == "ingestion:needs_account":
+        return _t("caller_cdf")
+    return it.summary.split(" · ")[0] if ctx.get("kind") == "inbox_auth" else str(
+        ctx.get("source") or ctx.get("input") or "")
 
 
 # ── Aggregator ───────────────────────────────────────────────────────────────
@@ -2630,6 +2705,8 @@ def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:
     items += _collect_ship_deliveries()  # a command delivery SHIP stopped
     items += _collect_toolkit_profiles()  # the internal toolkit's profiles cannot be read
     items += _collect_build_workspaces()  # a build workspace its provider would not remove
+
+    items = _one_sign_in(items)
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

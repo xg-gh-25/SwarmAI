@@ -12,8 +12,6 @@
  *     Approve / Reject / Later;
  *   - ship_hold: Let it be pushed / Revert these commits (confirmed; reverting is code
  *     work, so the choice goes to chat with the item's prompt);
- *   - job_auth: Sign in, on Settings → Swarm AWS Account (a job runs the model through
- *     that account);
  *   - template_drift, db_recovery: NeedsYouFileDecisions.tsx.
  * A staged context change is StagedChanges. Every other kind keeps the chat buttons. A
  * pipeline run, a Bot and a Swarm Out run are decided on their own surfaces (Pipelines,
@@ -29,7 +27,6 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AttentionEntry } from '../../services/attention';
 import { needsYouActions } from '../../services/needsYouActions';
-import { openSettings } from '../common/settingsEvents';
 import { MUTED } from './needYouParts';
 import {
   AskSwarm, BTN_PRIMARY, BTN_SECONDARY, Buttons, Confirm, ErrorLine, ctxOf, list, promptOf, str, useAct,
@@ -51,7 +48,6 @@ export function decides(it: AttentionEntry): boolean {
     case 'escalation': return !!str(c.project) && !!str(c.escalation_id) && list(c.options).length > 0;
     case 'governance': return !!str(c.proposal_id);
     case 'ship_hold': return !!str(c.repo) && !!str(c.landing);
-    case 'job_auth': return !!str(c.settings_tab);
     default: return fileDecides(it);
   }
 }
@@ -64,7 +60,6 @@ export function Decision(props: DecisionProps) {
     escalation: () => <EscalationDecision {...props} ask={ask} />,
     governance: () => <GovernanceDecision {...props} ask={ask} />,
     ship_hold: () => <ShipHoldDecision {...props} ask={ask} />,
-    job_auth: () => <JobAuthDecision {...props} ask={ask} />,
     template_drift: () => <DriftDecision it={it} onSend={props.onSend} ask={ask} />,
     db_recovery: () => <DbRecoveryDecision it={it} ask={ask} />,
   };
@@ -155,18 +150,5 @@ function ShipHoldDecision({ it, ask, onSend }: Part) {
       )}
       <ErrorLine error={error} />
     </>
-  );
-}
-
-/** A job that cannot sign in: the sign-in is renewed on its Settings page (Settings is an
- *  overlay: it takes this one's place). */
-function JobAuthDecision({ it, ask }: Part) {
-  const { t } = useTranslation();
-  const tab = str(ctxOf(it).settings_tab);
-  return (
-    <Buttons ask={ask}>
-      <button type="button" className={BTN_PRIMARY} data-testid="needs-you-sign-in" title={t('needYou.decide.jobAuth.where')}
-        onClick={() => openSettings(tab)}>{t('needYou.decide.jobAuth.signIn')}</button>
-    </Buttons>
   );
 }

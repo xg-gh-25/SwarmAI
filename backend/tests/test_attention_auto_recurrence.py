@@ -44,6 +44,9 @@ def auto(tmp_path, monkeypatch):
     records = tmp_path / "attention_auto.json"
     monkeypatch.setattr(aa, "_records_path", lambda: records)
     monkeypatch.setattr(aa, "_is_worker", lambda: False)
+    async def model_blocked():
+        return False
+    monkeypatch.setattr(aa, "_model_blocked", model_blocked)
     monkeypatch.setattr(aa, "_current", None)
     monkeypatch.setattr(aa, "_current_key", None)
     monkeypatch.setattr(aa, "_unsaved", {})

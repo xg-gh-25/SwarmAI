@@ -46,7 +46,6 @@ vi.mock('../../services/api', async (orig) => ({
 
 import { NeedYouContent } from './NeedYouOverlay';
 import { NeedsYouRow } from './NeedsYouRow';
-import { OPEN_SETTINGS_EVENT } from '../common/settingsEvents';
 import { sizeText } from './NeedsYouFileDecisions';
 
 const D = en.needYou.decide;
@@ -204,22 +203,6 @@ describe('a held push', () => {
     fireEvent.click(screen.getByTestId('needs-you-ship-revert-confirm-yes'));
     expect(onDispatch).toHaveBeenLastCalledWith(`prompt of ship:ship_hold:l1\n\n${D.ship.revertChoice}`, { autoSend: true });
     expect(http.post).not.toHaveBeenCalled();
-  });
-});
-
-describe('a job that cannot sign in', () => {
-  it('Sign in opens Settings on the page where the sign-in is renewed', async () => {
-    const seen: unknown[] = [];
-    const on = (e: Event) => seen.push((e as CustomEvent).detail);
-    window.addEventListener(OPEN_SETTINGS_EVENT, on);
-    try {
-      show(item('job_auth:j1', 'job', { kind: 'job_auth', job_id: 'j1', settings_tab: 'aws-account' }, { brain: null }));
-      await decidedHere();
-      fireEvent.click(screen.getByTestId('needs-you-sign-in'));
-      expect(seen).toEqual([{ tab: 'aws-account' }]);
-    } finally {
-      window.removeEventListener(OPEN_SETTINGS_EVENT, on);
-    }
   });
 });
 

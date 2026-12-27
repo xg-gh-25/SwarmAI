@@ -304,10 +304,10 @@
  "job_auth": [
   {
    "detail": "boom",
-   "id": "job_auth:j1",
-   "message": "The scheduled job “Nightly scan” failed to sign in 4 times in a row, so it can't run. Tell me simply what I need to do to fix the sign-in (for example log in again or refresh SSO). It retries by itself once sign-in works.\n\nLast recorded error (raw): boom\n\nReferences: job j1",
+   "id": "job:j1",
+   "message": "The scheduled job “Nightly scan” reported a sign-in failure 4 times in a row, while SwarmAI's own sign-in works. Find out what really failed: an error whose text only looks like a sign-in is a fault to fix; a tool the job uses may have lost its own sign-in. Fix the cause, and run the job once to confirm it. When a sign-in only I can renew is the cause, report that with the command I run. Then tell me in two plain lines what was wrong and what you changed.\n\nLast recorded error (raw): boom\n\nReferences: job j1",
    "summary": "Nightly scan · sign-in failed 4 times in a row",
-   "title": "A scheduled job can't sign in"
+   "title": "A scheduled job says it can't sign in, but the sign-in works"
   }
  ],
  "job_digest": [

@@ -140,8 +140,8 @@ def test_mwinit_hint_follows_the_servers_error(app_language, monkeypatch, method
     from core.inbox.sources.common import auth_fix_for
     monkeypatch.setattr(aws_account, "remediation_method", lambda config=None: method)
     assert auth_fix_for("error: run mwinit to refresh your Midway cookie", "outlook") == \
-        "Run mwinit -f, then click Retry"
-    assert auth_fix_for("Midway session expired", "outlook") == "Run mwinit -f, then click Retry"
+        "Run mwinit -f; the Inbox then reads it again by itself"
+    assert auth_fix_for("Midway session expired", "outlook") == "Run mwinit -f; the Inbox then reads it again by itself"
     assert auth_fix_for("401 unauthorized", "outlook") == \
         'Sign in to MCP server "outlook" again, then click Retry'
     app_language("zh")
