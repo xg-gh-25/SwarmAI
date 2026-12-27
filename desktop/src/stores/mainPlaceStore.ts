@@ -1,6 +1,7 @@
 /**
  * mainPlaceStore — what the main area (below any open page) is showing, for the parts of
- * the shell that live outside ChatPage: the left nav and the light strand (SwarmFlow).
+ * the shell that live outside ChatPage: the left nav, the light strand (SwarmFlow) and the
+ * list of all chats.
  *
  * ChatPage owns the tabs and publishes here on change; the shell only reads. One small
  * object with a stable identity while nothing changed, so a streaming chat re-renders
@@ -10,9 +11,9 @@
  * - `GO_CHATS_EVENT`      show the person's own chats (from Swarm Out: the chat they left)
  * - `GO_SWARM_OUT_EVENT`  show Swarm Out; `detail.view` opens one of its views
  *
- * @exports MainPlace, publishMainPlace, useMainPlace, goChats, goSwarmOut, and the events
+ * @exports MainPlace, publishMainPlace, useMainPlace, ChatState, useChatStates, goChats, goSwarmOut, and the events
  */
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
 export interface MainPlace {
   /** a chat of the person's own, or Swarm Out (its tab, or a Hive session opened from it) */
@@ -24,7 +25,13 @@ export interface MainPlace {
   /** changes when the tab strip changed (tabs, their marks, the current one): the strand
    *  is measured again */
   strip: string;
+  /** what the strip says of the chats that work or wait on the person: `<session id>=<kind>`,
+   *  one per line (read with `useChatStates`) */
+  states?: string;
 }
+
+/** What a chat does now, as its tab says it. */
+export type ChatState = 'working' | 'waiting';
 
 export const GO_CHATS_EVENT = 'swarm:go-chats';
 export const GO_SWARM_OUT_EVENT = 'swarm:go-swarm-out';
@@ -37,7 +44,7 @@ const listeners = new Set<() => void>();
 
 export function publishMainPlace(next: MainPlace): void {
   if (next.at === current.at && next.working === current.working
-    && next.swarmOutWaits === current.swarmOutWaits && next.strip === current.strip) return;
+    && next.swarmOutWaits === current.swarmOutWaits && next.strip === current.strip && next.states === current.states) return;
   current = next;
   listeners.forEach((l) => l());
 }
@@ -47,6 +54,15 @@ const snapshot = () => current;
 
 export function useMainPlace(): MainPlace {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/** The chats that work or wait on the person, by session id; no other chat is in it. */
+export function useChatStates(): Readonly<Record<string, ChatState>> {
+  const { states } = useMainPlace();
+  return useMemo(() => Object.fromEntries((states ?? '').split('\n').filter(Boolean).map((line) => {
+    const at = line.lastIndexOf('=');
+    return [line.slice(0, at), line.slice(at + 1) === 'running' ? 'working' : 'waiting'];
+  })), [states]);
 }
 
 export function goChats(): void {

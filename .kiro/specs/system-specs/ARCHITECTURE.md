@@ -654,6 +654,7 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | POST | `/api/chat/stop` | Stop active session |
 | POST | `/api/chat/compact` | Compact session context window (/compact) |
 | GET | `/api/chat/sessions` | List chat sessions |
+| POST | `/api/chat/sessions/summaries` | Where chats stopped and what they made, up to 40 at once (All Chats) |
 | GET | `/api/chat/sessions/{id}/messages` | Get session messages |
 | GET/POST | `/api/chat_threads/*` | ChatThread CRUD + binding |
 | GET | `/api/projects/{id}/threads` | List threads by project |
@@ -663,7 +664,7 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | GET/PUT | `/api/settings/config` | App configuration |
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |
 | GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | TSCC popover: prompt metadata, recall snapshot, security scan |
-| GET | `/api/search/sessions` | Chat session search (History overlay) |
+| GET | `/api/search/sessions` | Search over what was said in the chats, with the sentence that matched (All Chats) |
 | GET | `/api/autonomous-jobs` | Autonomous jobs (placeholder, mock data) |
 
 ### SSE Event Types

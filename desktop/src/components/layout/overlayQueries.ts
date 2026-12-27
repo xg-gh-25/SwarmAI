@@ -14,6 +14,7 @@
  * - `overlayQuery`       the option builders, per overlay
  * - `NAV_PREFETCH`       what to prefetch for a nav item
  * - `prefetchNav(qc, id)` / `invalidateOverlay(qc, id)`
+ * - `forgetChat(qc, id)`, `CHAT_DELETED_EVENT`  a chat was deleted
  * - `warmPlaces(qc, ctx)` read every place once after the app starts, and keep it
  */
 import type { QueryClient } from '@tanstack/react-query';
@@ -28,6 +29,8 @@ import { mcpConfigService, type ConfigEntry } from '../../services/mcpConfig';
 import type { SkillHealthMap, ExpertsByDomain } from '../../types';
 import api from '../../services/api';
 import { chatService } from '../../services/chat';
+import { askSummary } from '../../services/chatSummaries';
+import { searchService } from '../../services/search';
 import { agentsService } from '../../services/agents';
 import { radarService } from '../../services/radar';
 import { brainsWithPinnedQuery } from '../../services/ddd';
@@ -146,6 +149,32 @@ export const overlayQuery = {
     queryKey: ['chatSessions', agentId] as const,
     queryFn: () => chatService.listSessions(agentId || undefined),
     staleTime: OVERLAY_STALE_MS,
+  }),
+  /** The chats in which the words were said (All Chats' search). */
+  chatSearch: (words: string) => ({
+    queryKey: ['overlay', 'history', 'search', words] as const,
+    queryFn: () => searchService.searchSessions(words),
+    staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
+  /** Where a chat stopped and what it made. `stamp` is when the chat last changed, so one that
+   *  did is asked again; one that is `settled` never is. Asked only for rows on screen, many in
+   *  one request (services/chatSummaries). */
+  chatSummary: (id: string, stamp: string, settled: boolean) => ({
+    queryKey: ['chat-summary', id, stamp] as const,
+    queryFn: () => askSummary(id),
+    staleTime: settled ? Infinity : OVERLAY_STALE_MS,
+    gcTime: 60 * 60_000,
+    retry: false,
+  }),
+  /** The last `turns` turns of a chat, to read. Always asked again (an unchanged chat answers
+   *  304); not held long: a conversation is large. */
+  chatTurns: (id: string, turns: number) => ({
+    queryKey: ['overlay', 'history', 'turns', id, turns] as const,
+    queryFn: () => chatService.getSessionMessagesPage(id, turns),
+    staleTime: 0,
+    gcTime: 60_000,
+    retry: false,
   }),
   agents: () => ({ queryKey: ['agents'] as const, queryFn: () => agentsService.list(), staleTime: OVERLAY_STALE_MS }),
   artifactsProducts: () => ({
@@ -321,7 +350,7 @@ export const overlayQuery = {
 
 type AnyOptions = { queryKey: readonly unknown[]; queryFn: () => Promise<unknown>; staleTime: number };
 
-/** What prefetching needs from the app: the current agent (History is per agent). */
+/** What prefetching needs from the app: the current agent (All Chats is per agent). */
 export interface PrefetchCtx { agentId?: string | null }
 
 /** What a nav item prefetches: the overlay's default (first-render) queries. */
@@ -366,6 +395,20 @@ export async function warmPlaces(qc: QueryClient, ctx: PrefetchCtx = {}): Promis
       await qc.prefetchQuery({ ...opts, gcTime: Infinity }).catch(() => { /* the page's own read reports it */ });
     }
   }
+}
+
+/** `detail`: the id of the chat that was just deleted. */
+export const CHAT_DELETED_EVENT = 'swarm:chat-deleted';
+
+/** A chat was deleted: out of every list and search held here, and All Chats is told (the
+ *  search is over every agent's chats, so no one list shows that a chat is gone). */
+export function forgetChat(qc: QueryClient, id: string): void {
+  const without = (rows: Array<{ id: string }> | undefined) => (Array.isArray(rows) ? rows.filter((r) => r.id !== id) : rows);
+  qc.setQueriesData({ queryKey: ['chatSessions'] }, without);
+  qc.setQueriesData({ queryKey: ['overlay', 'history', 'search'] }, without);
+  qc.removeQueries({ queryKey: ['overlay', 'history', 'turns', id] });
+  qc.removeQueries({ queryKey: ['chat-summary', id] });
+  window.dispatchEvent(new CustomEvent(CHAT_DELETED_EVENT, { detail: id }));
 }
 
 /** Mark an overlay's data stale after a write; an open overlay refetches. An Inbox item is

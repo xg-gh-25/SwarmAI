@@ -13,7 +13,7 @@
 import type { OverlayId } from './overlayIds';
 
 export const OVERLAY_CHUNK = {
-  history: () => import('./HistoryOverlay'),
+  history: () => import('../places/chats/ChatsPage'),
   artifacts: () => import('./ArtifactsOverlay'),
   'needs-you': () => import('./NeedYouOverlay'),
   context: () => import('./CMBrainOverlay'),

@@ -266,27 +266,26 @@ class SessionRecall:
     ) -> list[dict]:
         """FTS-search message CONTENT and return a de-duplicated SESSION list.
 
-        This is the History-overlay backend (``GET /api/search/sessions``). Unlike
+        This is the backend of the All Chats search (``GET /api/search/sessions``). Unlike
         ``search()`` — which is tuned for recall injection (top-3 sessions,
         context windows) — this returns a flat list of session *display rows*
-        (id/agent_id/title/created_at/last_accessed) suitable for the History UI.
+        (id/agent_id/title/created_at/last_accessed, and ``match``). Blocking: call it
+        off the event loop.
 
-        Key contract (distinct from ``search()``):
         - **Content search:** matches a word inside a message BODY, so a session
           whose *title* doesn't contain the term still surfaces.
-        - **De-duplicated per session:** ``GROUP BY s.id`` collapses a session's N
-          matching messages to ONE row, ordered by the session's best (MIN) BM25
-          rank. (A ``SELECT DISTINCT ... ORDER BY fts.rank`` would emit dup rows —
-          the message-level rank is not in the DISTINCT key.)
+        - **One row per session**, ordered by the session's best BM25 rank.
+        - **``match``:** ``{"role", "text"}``, the sentence that holds the words, whole
+          (core/message_sentences), of the best matching message in which somebody SAID
+          them; None when only a tool step did.
         - **Unsent drafts excluded:** ``(m.sent IS NULL OR m.sent != 0)`` — the same
           P3 phantom-injection guard ``search()`` applies; a queued-but-undelivered
           message must never surface a session.
-        - **Scope:** ``workspace_id=None`` is app-wide (matches the workspace-blind
-          ``list_sessions`` the empty-query fallback view uses, so search never
-          hides a session the fallback shows); a ``workspace_id`` scopes to it.
+        - **Scope:** ``workspace_id=None`` is app-wide, as the session list is; a
+          ``workspace_id`` scopes to it.
 
-        Returns ``[]`` for a blank query (the frontend falls back to its grouped
-        session list) and on any error (fail-safe, like ``search()``).
+        Returns ``[]`` for a blank query. An error is raised: a search that failed is not
+        a search that found nothing.
         """
         # Cap term count (defense-in-depth): each term adds an FTS OR-clause, so an
         # enormous query would build a huge MATCH expression whose cost scales with
@@ -304,61 +303,47 @@ class SessionRecall:
         if not safe_query:
             return []
 
-        conn = self._open_conn()
-        conn.row_factory = sqlite3.Row
-        try:
-            # Bounded-scan shape (mirrors search()'s _SEARCH_ROW_LIMIT rationale,
-            # session_recall.py top-of-file): an INNER subquery takes the global
-            # BM25 top-N matching message rows via `ORDER BY fts.rank LIMIT`, which
-            # SQLite satisfies with a top-N heap WITHOUT materializing every match.
-            # We then GROUP BY session over that bounded set. This is required
-            # because a bare `GROUP BY s.id ... ORDER BY MIN(rank) LIMIT` applies the
-            # LIMIT only AFTER aggregation, forcing a full scan of every matching row
-            # to compute per-session MIN — ~8.6s worst case on a large corpus, run on
-            # every debounced keystroke. Quality-preserving for the SAME reason
-            # search() is rank-primary: the surfaced session owns a globally-best-rank
-            # message, which a top-N-by-rank cut is guaranteed to keep.
-            sql = """
-                SELECT sub.session_id AS id, s.agent_id, s.title,
-                       s.created_at, s.last_accessed, MIN(sub.rank) AS best_rank
-                FROM (
-                    SELECT m.session_id AS session_id, fts.rank AS rank
-                    FROM messages_fts fts
-                    JOIN messages m ON m.rowid = fts.rowid
-                    WHERE messages_fts MATCH ?
-                      AND (m.sent IS NULL OR m.sent != 0)
-                    ORDER BY fts.rank
-                    LIMIT ?
-                ) sub
-                JOIN sessions s ON s.id = sub.session_id
-            """
-            params: list = [safe_query, _SEARCH_ROW_LIMIT]
-            if workspace_id is not None:
-                sql += " WHERE s.workspace_id = ?"
-                params.append(workspace_id)
-            sql += """
-                GROUP BY sub.session_id
-                ORDER BY best_rank
+        with contextlib.closing(self._open_conn()) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")       # one snapshot for the match and what is read after it
+            # The global BM25 top-N, which SQLite answers with a top-N heap WITHOUT
+            # materializing every match, grouped by session afterwards: a GROUP BY over all
+            # matches would scan each of them on every debounced keystroke. A session's
+            # place is that of its best message, which a top-N-by-rank cut keeps.
+            best: dict[str, list[int]] = {}
+            for r in conn.execute("""
+                SELECT m.rowid AS msg, m.session_id AS sid
+                FROM messages_fts fts
+                JOIN messages m ON m.rowid = fts.rowid
+                WHERE messages_fts MATCH ?
+                  AND (m.sent IS NULL OR m.sent != 0)
+                ORDER BY fts.rank
                 LIMIT ?
-            """
-            params.append(limit)
+            """, (safe_query, _SEARCH_ROW_LIMIT)):
+                best.setdefault(r["sid"], []).append(r["msg"])
+            if not best:
+                return []
+            scope, args = ("", list(best)) if workspace_id is None else (" AND workspace_id = ?", [*best, workspace_id])
+            found = {r["id"]: dict(r) for r in conn.execute(
+                "SELECT id, agent_id, title, created_at, last_accessed FROM sessions "
+                f"WHERE id IN ({','.join('?' * len(best))}){scope}", args)}
+            rows = [found[sid] for sid in best if sid in found][:limit]
+            for row in rows:
+                row["match"] = self._said(conn, best[row["id"]], " ".join(_terms))
+            return rows
 
-            rows = conn.execute(sql, params).fetchall()
-            return [
-                {
-                    "id": r["id"],
-                    "agent_id": r["agent_id"],
-                    "title": r["title"],
-                    "created_at": r["created_at"],
-                    "last_accessed": r["last_accessed"],
-                }
-                for r in rows
-            ]
-        except Exception as exc:
-            logger.error("Session list search failed: %s", exc)
-            return []
-        finally:
-            conn.close()
+    @staticmethod
+    def _said(conn: sqlite3.Connection, rowids: list[int], query: str) -> dict | None:
+        """``{"role", "text"}`` of the first of these messages (best first) whose own text
+        holds the words, or None. Read one at a time: most searches stop at the first."""
+        from core.message_sentences import own_text, sentence_holding
+
+        for rowid in rowids:
+            r = conn.execute("SELECT role, content FROM messages WHERE rowid = ?", (rowid,)).fetchone()
+            text = sentence_holding(own_text(r["content"]), query) if r else None
+            if text:
+                return {"role": r["role"], "text": text}
+        return None
 
     @staticmethod
     def _walk(conn: sqlite3.Connection, session_id: str, key: tuple[str, int],

@@ -81,7 +81,7 @@ function Page() {
   // opens or changes, and back to where it was on close; Tab is not trapped, because the
   // left nav beside it stays usable.
   // the file beside the page goes before the page
-  useEscape(isOpen, () => { if (!placeId || !pageFiles.escape(placeId)) closeOverlay(); }, pageRef);
+  useEscape(isOpen, () => { if (!placeId || !pageFiles.escape(placeId)) closeOverlay(); }, pageRef, { below: true });
   useLayerFocus(isOpen, pageRef, { trap: false, resetKey: id ?? '' });
 
   if (!isOpen) return null;

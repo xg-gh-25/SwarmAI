@@ -1005,6 +1005,22 @@ async def make_short_titles(body: ShortTitlesRequest) -> dict:
     return {"titles": await short_titles(body.ids)}
 
 
+class SummariesRequest(BaseModel):
+    """The chats a list has on screen."""
+    ids: list[str] = Field(min_length=1, max_length=40)
+
+
+@router.post("/sessions/summaries")
+async def read_summaries(body: SummariesRequest, request: Request) -> dict:
+    """``{"summaries": {session id: {conclusion, outputs: [{path, title}], outputs_total}}}``:
+    where each chat stopped and what it made (core/session_summaries). A read (no model, no
+    write), a POST because of the ids it takes. A chat that is not listed is left out."""
+    from core import caller_identity
+    from core.session_summaries import session_summaries
+
+    return {"summaries": await session_summaries(body.ids, caller_identity.of_request(request))}
+
+
 @router.get("/sessions/admission-state")
 async def get_admission_state_endpoint():
     """Return daemon-wide streaming admission state (OT03).

@@ -59,13 +59,12 @@ import { tabNoticeStore, type NoticeTarget } from '../stores/tabNoticeStore';
 import { terminalLocation } from '../stores/terminalLocation';
 import { ATTACH_TERMINAL_EVENT } from '../stores/TerminalStore';
 import { sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground, withComposerText, type TurnControlDeps } from './chat/turnControls';
-// HistoryOverlay retired (M3): migrated to OverlayHost registry (overlaySurfaces.tsx).
 // parseWorkPacket still used by ChatPage's dispatch (linked_context → work packet);
 // ToDoOverlay itself retired (M4): migrated to the OverlayHost registry.
 import { parseWorkPacket } from '../components/layout/todoWorkPacket';
 import { setOverlayCtxBridge } from '../components/layout/overlayRegistry';
 import { OverlayHost } from '../components/layout/OverlayHost';
-import { invalidateOverlay, prefetchNav } from '../components/layout/overlayQueries';
+import { invalidateOverlay, forgetChat, prefetchNav } from '../components/layout/overlayQueries';
 // ToDo / Jobs & Runs / Pipeline / Pollinate + NewBrain overlays retired (M3+M4):
 // all migrated to the OverlayHost registry (overlaySurfaces.tsx); dispatch reaches
 // them via the ctx bridge (setOverlayCtxBridge below).
@@ -1623,7 +1622,7 @@ export default function ChatPage() {
     return true;
   }, [tabsSnapshot, maxTabsInfo.chatMax, activeTabIdRef, activeTabHasDraft, tabHasDraft, landingToast, setupDispatchTarget]);
 
-  // Resume a session from the History overlay into a chat tab (方案 B).
+  // Resume a session from All Chats into a chat tab.
   // Pure decision (resolveResumeTarget) + real execution via handleTabSelect —
   // agent switch + message load happen ONLY after we hold the target tab, so a
   // streaming tab is never left in the old half-state. Returns whether it
@@ -1835,9 +1834,9 @@ export default function ChatPage() {
 
   // Publish ChatPage's tab-owned closures + agent scope to the OverlayHost bridge
   // (decision B): dispatch/resume/delete are ChatPage responsibilities (it owns the
-  // tab store); host-rendered surfaces (NewBrain, History, the 4 workbench) reach them
+  // tab store); host-rendered surfaces (NewBrain, All Chats, the 4 workbench) reach them
   // via ctx. A ref-backed bridge (not context) so this does not re-render the host on
-  // ChatPage updates. History self-fetches its reactive session DATA off `agentId`.
+  // ChatPage updates. All Chats self-fetches its reactive session DATA off `agentId`.
   useEffect(() => {
     setOverlayCtxBridge({
       dispatchPrompt: handleDispatchJobPrompt,
@@ -1851,9 +1850,9 @@ export default function ChatPage() {
   }, [handleDispatchJobPrompt, handleDispatchTodo, handleDispatchTodoToTab, handleResumeSession, openHiveSession, handleTabSelect, startDeleteSession]);
 
   // agentId is published REACTIVELY through OverlayContext (not the non-reactive ref
-  // bridge): an OPEN History overlay must re-render its ['chatSessions', agentId] query
+  // bridge): an OPEN All Chats page must re-render its ['chatSessions', agentId] query
   // when the agent switches while open (e.g. the delete-agent fallback effect fires with
-  // History open — Gate-2 MED, run_06c49540). The context re-renders OverlayHost; the ref
+  // All Chats open). The context re-renders OverlayHost; the ref
   // bridge (host reads at render time) would leave it stale.
   useEffect(() => {
     setOverlayAgentId(selectedAgentId);
@@ -1864,6 +1863,7 @@ export default function ChatPage() {
   // included; the plain confirm then brings the runs dialog (a run sent meanwhile).
   deleteSessionNowRef.current = async (id: string) => {
     await chatService.deleteSession(id);
+    forgetChat(queryClient, id);
     refetchSessions();
     if (sessionId === id) {
       handleNewChat();
@@ -2914,14 +2914,16 @@ export default function ChatPage() {
 
   // Every open tab's task state: the header's marks and the line above the input.
   const taskStates = useTaskStates(openTabs.map((tab) => tab.id), (id) => tabMapRef.current.get(id));
-  // ...what the left nav and the light strand show of them (stores/mainPlaceStore)...
+  // ...what the left nav, the light strand and All Chats show of them (stores/mainPlaceStore)...
   const chatKinds = normalTabs(openTabs).map((tab) => `${tab.id}:${taskStates[tab.id]?.state.kind ?? ''}:${tab.title}`);
   const strip = [activeTabId, hiveTabOf(openTabs)?.id, ...chatKinds, ...Object.values(tabStatuses)].join('|');
   const chatsWorking = normalTabs(openTabs).some((tab) => taskStates[tab.id]?.state.kind === 'running');
   const swarmOutWaits = taskStates[SWARM_OUT_TAB_ID]?.state.kind === 'waits_for_you';
+  const states = Object.values(taskStates).filter((s) => s.sessionId && (s.state.kind === 'running' || s.state.kind === 'waits_for_you'))
+    .map((s) => `${s.sessionId}=${s.state.kind}`).join('\n');
   useEffect(() => {
-    publishMainPlace({ at: onSwarmOut ? 'swarm-out' : 'chats', working: chatsWorking, swarmOutWaits, strip });
-  }, [onSwarmOut, chatsWorking, swarmOutWaits, strip]);
+    publishMainPlace({ at: onSwarmOut ? 'swarm-out' : 'chats', working: chatsWorking, swarmOutWaits, strip, states });
+  }, [onSwarmOut, chatsWorking, swarmOutWaits, strip, states]);
   // ...and the system's notification when one changes while the person is in another app.
   useStateNotifications(taskStates, health.status);
   const hiveOff = isHiveTab(activeTabId) && offHive !== null && offHive.sid === sessionId ? offHive : null;

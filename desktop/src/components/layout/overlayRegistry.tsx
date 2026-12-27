@@ -39,7 +39,7 @@ export interface OverlayRenderCtx {
   /** Open a workspace file in the Canvas (ChatPage useCanvasHost / swarm:open-file). */
   openFile?: (file: unknown, autoDiff?: boolean) => void;
   /** Resume a session in a chat tab (ChatPage.handleResumeSession). Returns true if
-   *  it landed. Session-list DATA is NOT bridged — History self-fetches it from the
+   *  it landed. Session-list DATA is NOT bridged — All Chats self-fetches it from the
    *  shared TanStack Query cache so it stays reactive (a ref-bridge would go stale). */
   resumeSession?: (session: unknown) => boolean;
   /** Delete a session (ChatPage's delete-confirm flow). */
@@ -47,9 +47,9 @@ export interface OverlayRenderCtx {
   /** Open a dispatched run's Hive session in the Hive tab (ChatPage.openHiveSession):
    *  a Hive run card outside Swarm Out (a Brain's Runs tab) opens it through this. */
   openHiveSession?: (sessionId: string, title: string, readOnly?: boolean) => void;
-  /** Current agent scope (ChatPage.selectedAgentId) — History's session query key.
+  /** Current agent scope (ChatPage.selectedAgentId) — All Chats' session query key.
    *  Sourced by the host from OverlayContext (REACTIVE), NOT the module bridge: an open
-   *  History overlay re-renders + re-queries when the agent switches while open
+   *  All Chats page re-renders + re-queries when the agent switches while open
    *  (run_06c49540). ChatPage publishes it via OverlayContext.setAgentId. */
   agentId?: string | null;
 }

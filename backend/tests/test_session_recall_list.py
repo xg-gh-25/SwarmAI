@@ -255,3 +255,87 @@ class TestSearchSessionsEndpoint:
         """Missing query → rejected (app error-handler maps validation → 400)."""
         resp = client.get("/api/search/sessions")
         assert resp.status_code in (400, 422)
+
+
+# ---------------------------------------------------------------------------
+# The sentence that matched
+# ---------------------------------------------------------------------------
+
+def _blocks(*blocks: dict) -> str:
+    import json
+    return json.dumps(blocks, ensure_ascii=False)
+
+
+def _said(text: str) -> str:
+    return _blocks({"type": "text", "text": text})
+
+
+def _insert_real(db_path: Path, session_id: str, role: str, content: str, sent: int = 1) -> None:
+    """As the writers store it: the index holds what core/message_search_text says."""
+    from core.message_search_text import message_content_seg
+    now = datetime.now().isoformat()
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute("INSERT INTO messages (id, session_id, role, content, content_seg, created_at, updated_at, sent) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (str(uuid4()), session_id, role, content, message_content_seg(content), now, now, sent))
+
+
+@pytest.mark.parametrize("query, role, text", [
+    ("性能瓶颈", "user", "找出我们系统的三个性能瓶颈。"),
+    ("header", "assistant", "The parser reads the header twice."),
+    ("parser twice", "assistant", "The parser reads the header twice."),      # on both sides of a line break
+    ("canvas 整体", "user", "看一下我们现在的 Canvas，我想整体优化下。"),
+])
+def test_a_found_chat_shows_the_sentence_that_was_said(db_path: Path, recall: SessionRecall, query, role, text):
+    _insert_session(db_path, "s", title="x")
+    _insert_real(db_path, "s", "user", _said("找出我们系统的三个性能瓶颈。只看代码。"))
+    _insert_real(db_path, "s", "user", _said("看一下我们现在的 Canvas，我想整体优化下。先给样稿"))
+    _insert_real(db_path, "s", "assistant", _said("## Findings\n\nI looked. The **parser** reads\nthe header twice. Fix it?"))
+    assert recall.search_session_list(query)[0]["match"] == {"role": role, "text": text}
+
+
+def test_a_tool_step_is_found_but_not_shown_as_said(db_path: Path, recall: SessionRecall):
+    step = {"type": "tool_use", "id": "t", "name": "Bash", "summary": "Run the walrus census", "input": {}}
+    _insert_session(db_path, "tool", title="x")
+    _insert_real(db_path, "tool", "assistant", _blocks({"type": "text", "text": "Looking at it."}, step))
+    _insert_session(db_path, "both", title="x")
+    _insert_real(db_path, "both", "assistant", _blocks(step))
+    _insert_real(db_path, "both", "user", _said("How many animals are there in total? " * 5 + "Count every walrus too."))
+    got = {r["id"]: r["match"] for r in recall.search_session_list("walrus")}
+    assert got == {"tool": None, "both": {"role": "user", "text": "Count every walrus too."}}
+
+
+def test_a_search_that_fails_says_so(db_path: Path, recall: SessionRecall):
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute("DROP TABLE messages_fts")
+    with pytest.raises(sqlite3.Error):
+        recall.search_session_list("anything")
+
+
+@pytest.mark.asyncio
+async def test_the_route_gives_the_sentence_and_keeps_it_from_a_channel_agent():
+    from fastapi import FastAPI, Request
+    from httpx import ASGITransport, AsyncClient
+    from core.caller_identity import Caller, PERSON
+    from core.session_manager import SessionManager
+    from database import db
+    from routers import search
+
+    for sid in ("fm-1", "fm-2"):
+        await SessionManager().store_session(sid, "default", "x")
+        await db.messages.put({"session_id": sid, "role": "user", "content": [{"type": "text", "text": "Hi. 数一数 quokka 的数量。"}]})
+    await db.set_session_short_title("fm-2", "Quokka census")     # found by its name first, and it was said too
+    app, who = FastAPI(), {"caller": PERSON}
+
+    @app.middleware("http")
+    async def _caller(request: Request, call_next):
+        request.state.caller = who["caller"]
+        return await call_next(request)
+    app.include_router(search.router, prefix="/search")
+    said = {"role": "user", "text": "数一数 quokka 的数量。"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        async def found():
+            return [(r["id"], r["match"]) for r in (await c.get("/search/sessions", params={"query": "quokka"})).json()]
+        assert await found() == [("fm-2", said), ("fm-1", said)]
+        who["caller"] = Caller("agent", "fm-1", restricted=True)
+        assert await found() == [("fm-2", None), ("fm-1", said)]

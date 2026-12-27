@@ -17,17 +17,19 @@
  */
 import '../bots/bots.css';
 import './place.css';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { usePageCanvas } from './PageCanvas';
 import { clearOnEscape, Ic } from '../bots/kit';
 
 /** The page in its narrow form is another length: opening a file keeps its row in sight, and
  *  closing it brings back the scroll the page had before. */
-export function PlacePage({ children, width, side, testid }: {
-  children: ReactNode; width?: 'text'; side?: ReactNode; testid: string;
+/** `scrollRef`: the scrolling element, for a page that keeps a place of its own in it. */
+export function PlacePage({ children, width, side, testid, scrollRef }: {
+  children: ReactNode; width?: 'text'; side?: ReactNode; testid: string; scrollRef?: RefObject<HTMLDivElement | null>;
 }) {
   const beside = !!usePageCanvas().file;
-  const ref = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLDivElement>(null);
+  const ref = scrollRef ?? own;
   const was = useRef(0);
   const first = useRef(true);
   useLayoutEffect(() => {
@@ -36,7 +38,7 @@ export function PlacePage({ children, width, side, testid }: {
     if (!el) return;
     if (beside) el.querySelector('[data-open]')?.scrollIntoView?.({ block: 'nearest' });
     else el.scrollTop = was.current;
-  }, [beside]);
+  }, [beside, ref]);
   return (
     <div className="place-page" data-testid={testid}>
       {side}

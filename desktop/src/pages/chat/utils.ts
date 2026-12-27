@@ -1,13 +1,12 @@
-import type { ChatSession, Message, ContentBlock } from '../../types';
+import type { Message, ContentBlock } from '../../types';
 // (ToolUseContent fields accessed via narrowed ContentBlock — no extra import needed)
-import { MS_PER_DAY, type TimeGroup } from './constants';
 import type { PendingQuestion } from './types';
 
 /**
  * Convert a DB-loaded message row into a display `Message`.
  *
- * Shared by ChatPage (session load / pagination / restore) AND the History
- * overlay's read-only preview — extracted here so both use one mapping.
+ * Shared by ChatPage (session load / pagination / restore) and a chat opened for reading in
+ * All Chats (components/places/chats), so both use one mapping.
  *
  * Marks DB-loaded text/thinking blocks as `_confirmed`: they are authoritative
  * history, and without the flag a subsequent streaming assistant event would
@@ -90,78 +89,6 @@ export function mergeOlderMessages(
 
   return [...older, ...current];
 }
-
-export interface GroupedSessions {
-  group: TimeGroup;
-  sessions: ChatSession[];
-}
-
-/**
- * Groups chat sessions by time periods (today, yesterday, this week, this month, older)
- */
-export const groupSessionsByTime = (sessions: ChatSession[]): GroupedSessions[] => {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterday = new Date(today.getTime() - MS_PER_DAY);
-
-  // Week starts on Monday
-  const dayOfWeek = now.getDay();
-  const mondayOffset = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  const weekStart = new Date(today.getTime() - mondayOffset * MS_PER_DAY);
-
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-
-  const groups: Record<TimeGroup, ChatSession[]> = {
-    today: [],
-    yesterday: [],
-    thisWeek: [],
-    thisMonth: [],
-    older: [],
-  };
-
-  for (const session of sessions) {
-    const date = new Date(session.lastAccessedAt);
-    const sessionDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-
-    if (sessionDay.getTime() === today.getTime()) {
-      groups.today.push(session);
-    } else if (sessionDay.getTime() === yesterday.getTime()) {
-      groups.yesterday.push(session);
-    } else if (sessionDay >= weekStart) {
-      groups.thisWeek.push(session);
-    } else if (sessionDay >= monthStart) {
-      groups.thisMonth.push(session);
-    } else {
-      groups.older.push(session);
-    }
-  }
-
-  // Return only non-empty groups in order
-  const order: TimeGroup[] = ['today', 'yesterday', 'thisWeek', 'thisMonth', 'older'];
-  return order
-    .filter((group) => groups[group].length > 0)
-    .map((group) => ({ group, sessions: groups[group] }));
-};
-
-/**
- * Format a session timestamp for the History list as an absolute LOCAL time
- * `YYYY-MM-DD HH:MM` (24-hour, no timezone conversion, no relative "Xh ago").
- *
- * Rationale (XG, 2026-08-02): History is a scan surface — a stable, sortable,
- * unambiguous absolute stamp beats a drifting relative one. Uses local getters
- * (getFullYear/getMonth/getDate/getHours/getMinutes) so it reflects the user's
- * wall clock, matching every other absolute timestamp shown in the app.
- * Sole caller: HistoryView.
- */
-export const formatTimestamp = (timestamp: string | undefined): string => {
-  if (!timestamp) return '';
-  const date = new Date(timestamp);
-  if (isNaN(date.getTime())) return '';
-
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
-    `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
 
 /**
  * Resolve the toolUseId of the question the active tab should render as

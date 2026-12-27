@@ -137,13 +137,15 @@ function onEscapeBubble(e: KeyboardEvent) {
   e.preventDefault();
   top.current();
 }
+/** `below`: this layer holds the others that open in the same moment (a page that comes back
+ *  with a file open): effects of what is inside run first, so it goes on the stack before
+ *  them, in the layout phase. */
 export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject<HTMLElement | null>,
-  { lasting }: { lasting?: boolean } = {}) {
+  { lasting, below = false }: { lasting?: boolean; below?: boolean } = {}) {
   // the stack calls the handler of the latest render, not the one it was added with
   const latest = useRef<EscapeEntry>({ current: onEscape, ref, lasting });
   useLayoutEffect(() => { latest.current.current = onEscape; latest.current.ref = ref; });
-  useEffect(() => {
-    if (!active) return;
+  const enter = () => {
     const entry = latest.current;
     escapeStack.push(entry);
     if (escapeStack.length === 1) {
@@ -158,7 +160,9 @@ export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject
         window.removeEventListener('keydown', onEscapeBubble);
       }
     };
-  }, [active]);
+  };
+  useLayoutEffect(() => (active && below ? enter() : undefined), [active, below]);
+  useEffect(() => (active && !below ? enter() : undefined), [active, below]);
 }
 
 /** A dialog: Escape on the stack (the dialog's own controls first) and focus managed,

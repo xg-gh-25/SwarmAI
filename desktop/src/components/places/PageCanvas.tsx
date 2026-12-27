@@ -20,12 +20,13 @@
  * Asking for a change needs a chat: the header leads to the one that made the file
  * (`PageFile.from`). Nothing here writes to a chat (`noChat`): the one behind the page has
  * nothing to do with the file. Escape has one order, `pageFiles.escape` (out of the full row,
- * then the file): the host asks it first, and the editor when the key was pressed in it.
+ * then the file, then a step inside the page: `usePageEscape`): the host asks it first, and the
+ * editor when the key was pressed in it.
  *
- * @exports PageCanvasFrame, PageFileViewers, usePageCanvas, usePageFileOrder, usePageSession
+ * @exports PageCanvasFrame, PageFileViewers, usePageCanvas, usePageEscape, usePageFileOrder, usePageSession
  */
 import './place.css';
-import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { PLACES, type PlaceId } from '../layout/navTable';
@@ -33,6 +34,7 @@ import { OverlayLoading } from '../layout/OverlayState';
 import { CanvasBeside, CanvasShown } from '../file-viewer/CanvasBeside';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import api, { isApiError } from '../../services/api';
+import { useEscape } from '../../hooks/useLayer';
 import { isRemote } from '../../services/remoteSession';
 import { pageFiles, sameOutput, usePageFile, type PageFile } from './pageFiles';
 
@@ -93,6 +95,8 @@ interface PageCanvasApi {
 const nothing = () => undefined;
 const NONE: PageCanvasApi = { file: null, open: nothing, isOpen: () => false, close: nothing, setOrder: nothing, setSession: nothing };
 const PageCanvasContext = createContext<PageCanvasApi>(NONE);
+const PageRowContext = createContext<{ place: PlaceId; row: RefObject<HTMLDivElement | null> } | null>(null);
+const nowhere: RefObject<HTMLDivElement | null> = { current: null };
 export const usePageCanvas = () => useContext(PageCanvasContext);
 
 /** The files of the page in the order they are listed: ↑ and ↓ open the one before or after. */
@@ -109,6 +113,13 @@ export function usePageSession(id: string | null): void {
   useEffect(() => { setSession(id); return () => setSession(null); }, [id, setSession]);
 }
 
+/** Escape for a step inside a page (an open chat, a chosen brain): the file goes first, then
+ *  *back*, and the page only after both. */
+export function usePageEscape(active: boolean, back: () => void): void {
+  const at = useContext(PageRowContext);
+  useEscape(active, () => { if (!at || !pageFiles.escape(at.place)) back(); }, at?.row ?? nowhere);
+}
+
 const toast = (message: string) => document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message, severity: 'warning', id: 'page-file' } }));
 
 /** Typing, or in something that uses the arrow keys itself. */
@@ -117,6 +128,8 @@ const usesArrows = (el: Element | null) => !!el?.closest('input, textarea, selec
 export function PageCanvasFrame({ place, children }: { place: PlaceId; children: ReactNode }) {
   const { t } = useTranslation();
   const { file, side } = usePageFile(place);
+  const row = useRef<HTMLDivElement>(null);
+  const inRow = useMemo(() => ({ place, row }), [place]);
   const order = useRef<PageFile[]>([]);
   const close = useCallback(() => pageFiles.close(place), [place]);
   const open = useCallback((f: PageFile) => {
@@ -176,8 +189,8 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
   useLayoutEffect(() => () => { nodes.get(place)?.remove(); pageFiles.settle(place, false); }, [place]);
 
   return (
-    <PageCanvasContext.Provider value={page}>
-      <div className="app-row page-row" data-canvas-sheet="" data-file={file ? side : undefined}>
+    <PageCanvasContext.Provider value={page}><PageRowContext.Provider value={inRow}>
+      <div ref={row} className="app-row page-row" data-canvas-sheet="" data-file={file ? side : undefined}>
         {/* takes the focus of a click on a row (WebKit gives a clicked button none), so ↑ ↓ go on from it */}
         <div className="page-row-page" tabIndex={-1} onKeyDown={onKeyDown}>{children}</div>
         {file && (
@@ -192,7 +205,7 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
           </CanvasBeside>
         )}
       </div>
-    </PageCanvasContext.Provider>
+    </PageRowContext.Provider></PageCanvasContext.Provider>
   );
 }
 

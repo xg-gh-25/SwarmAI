@@ -142,7 +142,7 @@ features:
       - desktop/src/components/layout/CdfUnitFeed.tsx
       - desktop/src/components/layout/CognitionLevel.tsx
       - desktop/src/components/layout/CognitiveDistillationFlow.tsx
-      - desktop/src/components/layout/HistoryOverlay.tsx
+      - desktop/src/components/places/chats/
       - desktop/src/components/layout/LibraryOverlay.tsx
       - desktop/src/components/layout/LibraryTree.tsx
       - desktop/src/components/layout/libraryRecent.ts
@@ -298,15 +298,19 @@ features:
       - desktop/src/stores/sessionWorkStore.ts
     spec: specs/chat-background-agent-q6hn.spec.ts
   - id: chat-history-title-v5dk
-    title: A chat keeps the name of its first message in All Chats, and is deleted there
-    reach: Send two messages in one chat, open All Chats, search for words of the second, delete the chat
-    expect: The chat is listed under the first message, never the second; the search finds it under the same name; deleting it asks first, over the page; sessions SwarmAI started by itself (Bots, automatic runs) are behind a switch of their own
+    title: All Chats finds a chat by what was said, shows it to read, and deletes it there
+    reach: Send two messages in one chat, open All Chats, search for words of the second, open the chat, go back, delete it
+    expect: The chat is listed under the first message, never the second; the search finds it under the same name and shows the sentence that was said; it opens to read, with both messages, and Escape leads back to the list; deleting it (its menu) asks first, over the page; sessions SwarmAI started by itself (Bots, automatic runs) are one count at the end
     target: app
     owns:
+      - backend/core/message_sentences.py
       - backend/core/session_manager.py
+      - backend/core/session_summaries.py
       - backend/core/session_titles.py
-      - desktop/src/components/layout/HistoryOverlay.tsx
-      - desktop/src/pages/chat/components/RightSidebar/HistoryView.tsx
+      - backend/routers/search.py
+      - desktop/src/components/places/chats/
+      - desktop/src/services/chatSummaries.ts
+      - desktop/src/services/search.ts
     spec: specs/chat-history-title-v5dk.spec.ts
   - id: chat-model-error-b3qz
     title: A request the model refuses shows one error and the chat goes on

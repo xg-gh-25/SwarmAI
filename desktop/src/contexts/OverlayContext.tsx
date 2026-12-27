@@ -51,12 +51,12 @@ interface OverlayContextValue {
   /** Close the active surface (if any). */
   closeOverlay: () => void;
   /** The current agent scope (ChatPage.selectedAgentId), published REACTIVELY here so
-   *  an OPEN overlay (History's ['chatSessions', agentId] query) re-renders when the
+   *  an OPEN overlay (All Chats' ['chatSessions', agentId] query) re-renders when the
    *  agent switches while it's open. This is the ONE reactive field that could NOT ride
    *  the non-reactive module `_bridge` (overlayRegistry): the bridge is read at host
    *  render time and the host only re-renders on activeOverlay change, so a bridged
    *  agentId went stale when the delete-agent-fallback effect (ChatPage) fired with
-   *  History open (Gate-2 MED, run_06c49540). ChatPage writes it via setAgentId; the
+   *  All Chats open. ChatPage writes it via setAgentId; the
    *  ref bridge still carries the ref-backed dispatch handlers (never stale). */
   agentId: string | null;
   /** ChatPage publishes its live selectedAgentId here (reactive). */

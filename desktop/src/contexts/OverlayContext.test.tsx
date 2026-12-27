@@ -86,7 +86,7 @@ describe('OverlayContext — show-event bridge + mutual exclusion', () => {
 
   it('REACTIVE agentId: setAgentId updates the value consumers see, even while an overlay is OPEN (G3 anti-staleness, run_06c49540)', () => {
     // The bug this guards (Gate-2 MED): agentId used to ride the non-reactive module
-    // _bridge, so an open History overlay kept a stale agentId when the agent switched
+    // _bridge, so an open All Chats page kept a stale agentId when the agent switched
     // (e.g. the delete-agent fallback effect). Reactive context = consumers re-render.
     renderProbe();
     expect(screen.getByTestId('agent').textContent).toBe('null');

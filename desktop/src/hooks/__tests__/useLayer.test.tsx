@@ -34,6 +34,18 @@ describe('useEscape: the control under focus first, then the top layer', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it('a page and what is open in it, there in one moment: what is inside goes first (`below`)', () => {
+    const page = vi.fn();
+    const inside = vi.fn();
+    function Page() {
+      useEscape(true, page, undefined, { below: true });
+      return <Layer onEscape={inside} />;
+    }
+    render(<Page />);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect([inside.mock.calls.length, page.mock.calls.length]).toEqual([1, 0]);
+  });
+
   it('a field that stops the key (stopPropagation) also keeps it', () => {
     const close = vi.fn();
     render(<Layer onEscape={close}>

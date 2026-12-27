@@ -1,23 +1,26 @@
 /**
- * Search service: full-text search over chat messages (the History overlay).
+ * Search service: full-text search over what was said in the chats (All Chats).
  */
 import api from './api';
 import type { ChatSession } from '../types';
 import { toSessionCamelCase } from './chat';
 
-export const searchService = {
-  /**
-   * Full-text search over chat MESSAGE CONTENT → matching sessions.
-   * Powers the History overlay search box. Reuses the session converter
-   * (toSessionCamelCase) — the endpoint returns the ChatSessionResponse shape,
-   * NOT the thread-summary shape.
-   */
-  async searchSessions(query: string): Promise<ChatSession[]> {
-    const params = new URLSearchParams();
-    params.append('query', query);
-    params.append('limit', '100');   // History splits them: the person's own chats, and the rest
+/** The backend refuses a longer one (routers/search.py). */
+const QUERY_MAX = 512;
 
-    const response = await api.get(`/search/sessions?${params.toString()}`);
-    return (response.data as Record<string, unknown>[]).map(toSessionCamelCase);
+export interface FoundChat extends ChatSession {
+  /** the sentence that holds the words, whole, and who said it; null: only the chat's name
+   *  or a step of its work matched */
+  match: { role: 'user' | 'assistant'; text: string } | null;
+}
+
+export const searchService = {
+  /** The chats in which the words were said, best first. The endpoint returns the session
+   *  list's rows (hence toSessionCamelCase) with `match`. */
+  async searchSessions(query: string): Promise<FoundChat[]> {
+    // All Chats splits them: the person's own chats, and what started by itself
+    const params = new URLSearchParams({ query: query.slice(0, QUERY_MAX), limit: '100' });
+    const response = await api.get<Array<Record<string, unknown> & Pick<FoundChat, 'match'>>>(`/search/sessions?${params.toString()}`);
+    return response.data.map((r) => ({ ...toSessionCamelCase(r), match: r.match ?? null }));
   },
 };

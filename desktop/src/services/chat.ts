@@ -208,6 +208,17 @@ export const toSessionCamelCase = (data: Record<string, unknown>): ChatSession =
   };
 };
 
+/** A file a chat made: its path in the workspace, and what the document calls itself. */
+export interface ChatOutput { path: string; title: string }
+
+export interface ChatSummary {
+  /** the first sentence of the chat's last answer; null: it says nothing by itself */
+  conclusion: string | null;
+  /** newest first, not all of them when there are many */
+  outputs: ChatOutput[];
+  outputsTotal: number;
+}
+
 // Transform message data from snake_case (backend) to camelCase (frontend)
 export const toMessageCamelCase = (data: Record<string, unknown>): ChatMessage => {
   return {
@@ -772,6 +783,15 @@ export const chatService = {
   /** The few words the chat's tab shows; null when there are none (yet). */
   async shortTitles(ids: string[]): Promise<Record<string, string>> {
     return (await api.post<{ titles: Record<string, string> }>('/chat/sessions/short-titles', { ids }, { timeout: 120_000 })).data.titles;
+  },
+
+  /** Where each of these chats stopped and what it made (backend core/session_summaries), by
+   *  session id; at most 40. A chat that is not listed is left out. */
+  async summaries(ids: string[]): Promise<Record<string, ChatSummary>> {
+    const { data } = await api.post<{ summaries: Record<string, { conclusion: string | null; outputs: ChatOutput[]; outputs_total: number }> }>(
+      '/chat/sessions/summaries', { ids });
+    return Object.fromEntries(Object.entries(data.summaries).map(([id, s]) =>
+      [id, { conclusion: s.conclusion, outputs: s.outputs, outputsTotal: s.outputs_total }]));
   },
 
   async shortTitle(sessionId: string): Promise<string | null> {

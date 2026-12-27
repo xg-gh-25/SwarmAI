@@ -5,10 +5,6 @@
  * - ``createWelcomeMessage``          — Factory for the default welcome assistant message
  */
 
-// Time constants
-export const MS_PER_DAY = 86400000;
-
-
 // Slash command types
 export type SlashCommandCategory = 'system' | 'skill';
 
@@ -26,15 +22,3 @@ export const SYSTEM_COMMANDS: SlashCommand[] = [
   { name: '/clear', descriptionKey: 'ui.constants.cmdClear', category: 'system' },
   { name: '/compact', descriptionKey: 'ui.constants.cmdCompact', category: 'system' },
 ];
-
-// Time group types for session grouping
-export type TimeGroup = 'today' | 'yesterday' | 'thisWeek' | 'thisMonth' | 'older';
-
-// i18n keys for time group labels
-export const TIME_GROUP_LABEL_KEYS: Record<TimeGroup, string> = {
-  today: 'chat.today',
-  yesterday: 'chat.yesterday',
-  thisWeek: 'chat.thisWeek',
-  thisMonth: 'chat.thisMonth',
-  older: 'chat.older',
-};

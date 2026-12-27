@@ -11,7 +11,7 @@
  */
 import { lazy, useEffect, useMemo, useState } from 'react';
 import { OpenSessionContext, overlaySessionOpener } from '../swarm-out/openSession';
-import { registerOverlay, type DispatchPrompt } from './overlayRegistry';
+import { getOverlayCtxBridge, registerOverlay, type DispatchPrompt } from './overlayRegistry';
 import WorkspaceOverlay from '../workspace-explorer/WorkspaceOverlay';
 import { continueInSession } from './continueInSession';
 import { OVERLAY_CHUNK } from './overlayChunks';
@@ -29,7 +29,7 @@ import { useOverlay } from '../../contexts/OverlayContext';
 const CMBrainContent = lazy(() => OVERLAY_CHUNK.context().then((m) => ({ default: m.CMBrainContent })));
 const LibraryContent = lazy(() => OVERLAY_CHUNK.library().then((m) => ({ default: m.LibraryContent })));
 const NewBrainContent = lazy(() => OVERLAY_CHUNK['new-brain']().then((m) => ({ default: m.NewBrainContent })));
-const HistoryContent = lazy(() => OVERLAY_CHUNK.history().then((m) => ({ default: m.HistoryContent })));
+const ChatsPage = lazy(() => OVERLAY_CHUNK.history().then((m) => ({ default: m.ChatsPage })));
 const ArtifactsContent = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ default: m.ArtifactsContent })));
 const ToDoContent = lazy(() => OVERLAY_CHUNK.todo().then((m) => ({ default: m.ToDoContent })));
 const NeedYouContent = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedYouContent })));
@@ -149,16 +149,17 @@ function NewBrainWithNames({ close, onDispatch }: {
   return <NewBrainContent onDispatch={onDispatch} close={close} existingNames={(data?.brains ?? []).map((b) => b.name)} />;
 }
 
-// ── history (session browser) ─────────────────────────────────────────────────────────
+// ── history (All Chats: places/chats) ─────────────────────────────────────────────────────────
 // DATA-REACTIVE + agent-scoped: self-fetches sessions/agents from the shared query
 // cache (stays reactive); takes only handlers + agent scope via the ctx bridge.
 registerOverlay({
   id: 'history',
-  render: ({ close, resumeSession, deleteSession, agentId }) => (
-    <HistoryContent
+  // read at the click: a file kept beside the page outlives the render it was opened in
+  render: ({ close, agentId }) => (
+    <ChatsPage
       agentId={agentId ?? null}
-      onResume={(s) => (resumeSession ? resumeSession(s) : false)}
-      onDeleteSession={(s) => deleteSession?.(s)}
+      onResume={(s) => getOverlayCtxBridge().resumeSession?.(s) ?? false}
+      onDeleteSession={(s) => getOverlayCtxBridge().deleteSession?.(s)}
       close={close}
     />
   ),

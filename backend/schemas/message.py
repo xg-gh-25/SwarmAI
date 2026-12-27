@@ -263,6 +263,19 @@ class ChatSessionResponse(BaseModel):
     short_title: str | None = None
 
 
+class SessionMatch(BaseModel):
+    """The sentence of a chat that holds the searched words, whole, and who said it."""
+
+    role: str  # 'user' or 'assistant'
+    text: str
+
+
+class SessionSearchResponse(ChatSessionResponse):
+    """A chat a search found. ``match`` is None when only its name or a tool step matched."""
+
+    match: SessionMatch | None = None
+
+
 class ChatMessageResponse(BaseModel):
     """Response model for chat message."""
 

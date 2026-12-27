@@ -767,8 +767,6 @@ body {
 .page-rail-item:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 .page-rail-item[aria-current] { color: var(--color-text); font-weight: 600; background: color-mix(in srgb, var(--color-text) 11%, transparent); }
 .page-rail-item:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
-/* A chat to read inside a page (All Chats): the chat's own colour, as a sheet on the page. */
-.history-sheet { --color-bg: var(--color-chat); --color-card: var(--color-composer); border-radius: 20px; background: var(--color-chat); box-shadow: var(--shadow-sheet); }
 
 /* The message box: a card on the chat, told apart by its fill and a soft shade. */
 .chat-composer { border-radius: 20px; }
