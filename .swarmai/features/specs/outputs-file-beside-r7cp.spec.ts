@@ -52,7 +52,10 @@ test('decks and videos, and by folder, are views of the page; a file of the tree
   await expect(page.getByTestId('outputs-view')).toHaveAttribute('data-view', 'pollinate');
   await page.getByTestId('outputs-kind-folders').click();
   const tree = page.getByTestId('outputs-folders');
+  // other walks leave folders in the same workspace, and in a small window the list draws only what is in view
+  await page.getByPlaceholder('Filter loaded files').fill('Designs');
   await tree.getByText('Designs', { exact: true }).click();
+  await page.getByPlaceholder('Filter loaded files').fill(IN_TREE);
   await tree.getByText(IN_TREE, { exact: true }).click();
   await expect(page.getByTestId('page-file').getByRole('heading', { name: 'Found in the tree' })).toBeVisible();
   await expect(tree).toBeVisible();
