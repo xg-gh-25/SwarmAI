@@ -4271,6 +4271,7 @@
       "summaryLine": "Brains {{ready}}/{{total}} ready"
     },
     "PageCanvas": {
+      "discard": "Throw the edits away and close",
       "parts": "Files of this output",
       "toChat": "Go to the chat it was made in: {{name}}",
       "full": "Use the whole width",

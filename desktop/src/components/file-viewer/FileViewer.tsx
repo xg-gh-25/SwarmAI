@@ -102,6 +102,8 @@ export interface FileViewerProps {
   /** A place to look at the file, not to work on it (the Outputs page): no edits, and no
    *  status bar under it. */
   readOnly?: boolean;
+  /** No chat belongs to this view: nothing in it writes to one (comments, review, attach). */
+  noChat?: boolean;
 }
 
 /** Status-bar info that renderers can publish via onStatusInfo callback. */
@@ -171,6 +173,7 @@ function FileViewerImpl({
   onDirtyChange,
   onViewChange,
   readOnly = false,
+  noChat = false,
 }: FileViewerProps) {
   const { t } = useTranslation();
   const {
@@ -811,7 +814,8 @@ function FileViewerImpl({
           onDiskRead={handleDiskRead}
           onClose={handleCloseActive}
           gitStatus={gitStatus}
-          onAttachToChat={attachForEditor}
+          onAttachToChat={noChat ? undefined : attachForEditor}
+          noChat={noChat}
           readonly={cached.readonly || readOnly}
           // Auto-show the diff on open ONLY when we actually have a committed
           // (HEAD) baseline to diff against. Without one — an untracked file, or

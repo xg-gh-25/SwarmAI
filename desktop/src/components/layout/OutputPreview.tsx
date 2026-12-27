@@ -69,7 +69,7 @@ export function OutputPreview({ o, file, close, onBack, onDispatch, resumeSessio
         <h2 className="min-w-0 truncate text-heading font-semibold" title={file.path}>{o.title}</h2>
         {o.files.length > 1 && <span className="min-w-0 truncate text-small text-[var(--color-text-muted)]">{baseName(file.path)}</span>}
         <span className="flex-1" />
-        <button type="button" className="btn-md btn-ghost" onClick={() => { close(); openInCanvas(file.path); }} data-testid="output-canvas">
+        <button type="button" className="btn-md btn-ghost" onClick={() => openInCanvas(file.path)} data-testid="output-canvas">
           {t('ui.OutputPreview.openInCanvas')}
         </button>
         <button type="button" className="btn-md btn-primary" onClick={() => { void change(); }} disabled={busy} data-testid="output-change">

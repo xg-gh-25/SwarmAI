@@ -94,9 +94,7 @@ registerOverlay({
   id: 'brain-hub',
   render: ({ close, dispatchPrompt, openHiveSession }) => (
     <div className="flex-1 overflow-hidden" data-testid="brain-hub-overlay">
-      {/* onRequestClose=close (run_a607f2b0): opening a DDD doc closes this overlay
-          BEFORE dispatching swarm:open-file so the Canvas isn't rendered under the
-          host — the swarmws z-index precedent.
+      {/* onRequestClose=close: once a prompt of the page is in a chat, the chat is shown.
           onDispatch (item 3): the Distribute sub-tab injects + auto-sends the
           `s_ddd-distribute` command via the ChatPage-owned dispatchPrompt bridge —
           replacing the old clipboard-copy handoff. Same bridge NewBrain/Jobs use. */}
@@ -108,13 +106,12 @@ registerOverlay({
 // ── swarmws (Workspace) ───────────────────────────────────────────────────────────────
 // WorkspaceOverlay (design workspace-working-location.md v5): SwarmWS + declared local
 // repos, each standalone. It mounts its own ExplorerProvider, so nothing is fetched
-// until the overlay opens. Opening a file closes the overlay first (Gate-1 z-index),
-// then dispatches swarm:open-file (handled by ChatPage useCanvasHost).
+// until the overlay opens. A file opens beside the page (places/PageCanvas).
 registerOverlay({
   id: 'swarmws',
-  render: ({ close }) => (
+  render: () => (
     <div className="flex-1 overflow-hidden" data-testid="swarmws-overlay">
-      <WorkspaceOverlay close={close} />
+      <WorkspaceOverlay />
     </div>
   ),
 });

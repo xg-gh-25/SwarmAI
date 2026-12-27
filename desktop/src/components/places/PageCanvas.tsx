@@ -8,6 +8,7 @@
  * - `PageFileViewers` (OverlayHost, always mounted) owns one FileViewer per place that holds a
  *   file, each drawn into a node of its own; the frame of the place on screen takes that node
  *   in. So a page can be left with unsaved edits and they are there when it is opened again.
+ *   One that throws takes down only itself (ErrorBoundary): nothing else is above it.
  * - `usePageCanvas()` is what a page uses: open, close, what is open, and the order ↑ and ↓
  *   walk through.
  * - A link to a file inside what a page shows (a report, an old conversation) fires
@@ -17,18 +18,22 @@
  *   (`auto`) and the agent's (`by`, `cmdId`) go to that chat, as before.
  *
  * Asking for a change needs a chat: the header leads to the one that made the file
- * (`PageFile.from`). There is no message box here.
+ * (`PageFile.from`). Nothing here writes to a chat (`noChat`): the one behind the page has
+ * nothing to do with the file. Escape is the host's (OverlayHost asks `pageFiles.escape`
+ * first), so the order does not depend on what mounted when.
  *
  * @exports PageCanvasFrame, PageFileViewers, usePageCanvas, usePageFileOrder, usePageSession
  */
+import './place.css';
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { PlaceId } from '../layout/navTable';
 import { OverlayLoading } from '../layout/OverlayState';
-import { useEscape } from '../../hooks/useLayer';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import api, { isApiError } from '../../services/api';
-import { pageFiles, usePageFile, type PageFile } from './pageFiles';
+import { isRemote } from '../../services/remoteSession';
+import { pageFiles, sameOutput, usePageFile, type PageFile } from './pageFiles';
 
 const FileViewer = lazy(() => import('../file-viewer/FileViewer'));
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -53,17 +58,20 @@ export function PageFileViewers({ shown }: { shown: PlaceId | null }) {
 }
 
 function Viewer({ place }: { place: PlaceId }) {
-  const { file, ask } = usePageFile(place);
-  const { path, sessionId } = file ?? { path: '', sessionId: undefined };
+  const { file } = usePageFile(place);
+  const { path = '', sessionId, gitStatus, workspaceId, autoDiff, baseRef } = file ?? {};
   // one object per file: the viewer opens a file when this changes
-  const initialFile = useMemo(() => ({ filePath: path, fileName: nameOf(path), sessionId }), [path, sessionId]);
-  const onClose = useCallback(() => pageFiles.answered(place), [place]);
+  const initialFile = useMemo(() => ({ filePath: path, fileName: nameOf(path), sessionId, gitStatus, workspaceId, autoDiff, baseRef }),
+    [path, sessionId, gitStatus, workspaceId, autoDiff, baseRef]);
+  const onClose = useCallback(() => pageFiles.closed(place), [place]);
   const onDirty = useCallback((d: boolean) => pageFiles.setDirty(place, d), [place]);
   if (!file) return null;
   return createPortal(
-    <Suspense fallback={<OverlayLoading />}>
-      <FileViewer variant="panel" initialFile={initialFile} onClose={onClose} closeRequest={ask} onDirtyChange={onDirty} />
-    </Suspense>, nodeOf(place), place);
+    <ErrorBoundary key={path} variant="region">
+      <Suspense fallback={<OverlayLoading />}>
+        <FileViewer variant="panel" noChat initialFile={initialFile} onClose={onClose} onDirtyChange={onDirty} />
+      </Suspense>
+    </ErrorBoundary>, nodeOf(place), place);
 }
 
 interface PageCanvasApi {
@@ -71,13 +79,15 @@ interface PageCanvasApi {
   file: PageFile | null;
   /** The one already open: closed again, so a row is a switch. */
   open: (file: PageFile) => void;
+  /** Whether a row's file, or another file of the same output, is the one open: the row is lit. */
+  isOpen: (file: PageFile) => boolean;
   close: () => void;
   setOrder: (files: PageFile[]) => void;
   setSession: (id: string | null) => void;
 }
 
 const nothing = () => undefined;
-const NONE: PageCanvasApi = { file: null, open: nothing, close: nothing, setOrder: nothing, setSession: nothing };
+const NONE: PageCanvasApi = { file: null, open: nothing, isOpen: () => false, close: nothing, setOrder: nothing, setSession: nothing };
 const PageCanvasContext = createContext<PageCanvasApi>(NONE);
 export const usePageCanvas = () => useContext(PageCanvasContext);
 
@@ -104,42 +114,52 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
   const { t } = useTranslation();
   const { file, side } = usePageFile(place);
   const order = useRef<PageFile[]>([]);
-  const row = useRef<HTMLDivElement>(null);
   const close = useCallback(() => pageFiles.close(place), [place]);
   const open = useCallback((f: PageFile) => {
     const cur = pageFiles.of(place);
-    if (cur.file?.path === f.path && cur.side !== 'folded') close(); else pageFiles.open(place, f);
+    if (!sameOutput(cur.file, f)) pageFiles.open(place, f);
+    else if (cur.side === 'folded') pageFiles.setSide(place, 'split');
+    else close();
   }, [place, close]);
   const setOrder = useCallback((files: PageFile[]) => { order.current = files; }, []);
   const session = useRef<string | null>(null);
   const setSession = useCallback((id: string | null) => { session.current = id; }, []);
-  const page = useMemo<PageCanvasApi>(() => ({ file, open, close, setOrder, setSession }), [file, open, close, setOrder, setSession]);
+  const page = useMemo<PageCanvasApi>(() => ({ file, open, isOpen: (f) => sameOutput(file, f), close, setOrder, setSession }),
+    [file, open, close, setOrder, setSession]);
 
   // a link inside the page (module docstring). Capture on the window: before the chat's listener
-  const asked = useRef(0);
+  const links = useRef(0);
   useEffect(() => {
+    let here = true;
     const onOpen = (e: Event) => {
-      const d = (e as CustomEvent<{ path?: string; sessionId?: string; tabId?: string; auto?: boolean; by?: string; cmdId?: string; page?: true } | null>).detail;
+      const d = (e as CustomEvent<Partial<PageFile> & { tabId?: string; auto?: boolean; by?: string; cmdId?: string; page?: true } | null>).detail;
       if (!d?.path || d.tabId || d.auto || d.by || d.cmdId) return;
       d.page = true;
-      const wanted = d.path, own = d.sessionId, sid = own ?? session.current ?? undefined, mine = ++asked.current;
+      const { path: wanted, sessionId: own, gitStatus, workspaceId, autoDiff, baseRef } = d as PageFile;
+      const sid = own ?? session.current ?? undefined;
+      // a chat on another machine names that machine's files (useCanvasHost says the same)
+      if (isRemote(sid)) { toast(t('swarmOut.hiveTab.noLocalOpen')); return; }
+      // the last thing chosen wins, whatever answers first; nothing opens once the page is left
+      const link = ++links.current, { turn } = pageFiles.of(place);
+      const late = () => !here || link !== links.current || turn !== pageFiles.of(place).turn;
       void api.get<{ resolved_path: string; session_product?: boolean }>('/workspace/file/resolve', { params: { path: wanted, ...(sid && !own ? { session_id: sid } : {}) } })
         .then(({ data }) => {
-          // a later click wins, whatever answers first
-          if (mine === asked.current) pageFiles.open(place, { path: data.resolved_path, sessionId: own ?? (data.session_product ? sid : undefined) });
-        }, (err: unknown) => { if (mine === asked.current) toast(isApiError(err) && err.statusCode < 500 && err.statusCode !== 404 ? err.message : t('ui.useCanvasHost.fileNotFound', { path: wanted })); });
+          if (late()) return;
+          const sessionId = own ?? (data.session_product ? sid : undefined);
+          pageFiles.open(place, { path: data.resolved_path, gitStatus, workspaceId, autoDiff, baseRef, ...(sessionId && { sessionId }) });
+        }, (err: unknown) => {
+          if (late()) return;
+          toast(!isApiError(err) || err.statusCode === 404 ? t('ui.useCanvasHost.fileNotFound', { path: wanted }) : err.message);
+        });
     };
     window.addEventListener('swarm:open-file', onOpen, true);
-    return () => window.removeEventListener('swarm:open-file', onOpen, true);
+    return () => { here = false; window.removeEventListener('swarm:open-file', onOpen, true); };
   }, [place, t]);
 
-  // Escape closes the file first, the page only after it (the page's own layer is under this one)
-  useEscape(!!file && side === 'split', close, row);
-
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!file || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey
+    if (!file || side === 'folded' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey
       || e.defaultPrevented || usesArrows(e.target as Element)) return;
-    const at = order.current.findIndex((f) => f.path === file.path || f.parts?.some((p) => p.path === file.path));
+    const at = order.current.findIndex((f) => sameOutput(file, f));
     const to = order.current[at + (e.key === 'ArrowDown' ? 1 : -1)];
     if (at < 0 || !to) return;
     e.preventDefault();
@@ -147,13 +167,15 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
   };
 
   const slot = useCallback((el: HTMLDivElement | null) => { if (el) el.appendChild(nodeOf(place)); }, [place]);
-  // the viewer's node outlives this frame: taken out before React removes what holds it
-  useLayoutEffect(() => () => { nodes.get(place)?.remove(); }, [place]);
+  // the viewer's node outlives this frame: taken out before React removes what holds it. The
+  // question about unsaved edits does not: it is asked where the file can be seen
+  useLayoutEffect(() => () => { nodes.get(place)?.remove(); pageFiles.settle(place, false); }, [place]);
 
   return (
     <PageCanvasContext.Provider value={page}>
-      <div ref={row} className="app-row page-row" data-file={file ? side : undefined}>
-        <div className="page-row-page" onKeyDown={onKeyDown}>{children}</div>
+      <div className="app-row page-row" data-file={file ? side : undefined}>
+        {/* takes the focus of a click on a row (WebKit gives a clicked button none), so ↑ ↓ go on from it */}
+        <div className="page-row-page" tabIndex={-1} onKeyDown={onKeyDown}>{children}</div>
         {file && (side === 'folded' ? (
           <button type="button" className="canvas-rail page-file-rail" onClick={() => pageFiles.setSide(place, 'split')} data-testid="page-file-rail"
             title={t('ui.PageCanvas.beside')}>
@@ -162,11 +184,29 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
         ) : (
           <section className="page-file" aria-label={file.title ?? nameOf(file.path)}>
             <PageFileHead place={place} file={file} onClose={close} />
+            <Unsaved place={place} />
             <div ref={slot} className="min-h-0 flex-1" data-testid="page-file" />
           </section>
         ))}
       </div>
     </PageCanvasContext.Provider>
+  );
+}
+
+/** Asked before unsaved edits are given up for another file or for closing this one. */
+function Unsaved({ place }: { place: PlaceId }) {
+  const { t } = useTranslation();
+  const { file, held } = usePageFile(place);
+  if (held === undefined || !file) return null;
+  return (
+    <div role="alert" className="mx-2 mb-2 flex flex-none flex-wrap items-center gap-2 rounded-lg px-3 py-1.5 text-small text-[var(--color-text)]"
+      style={{ background: 'color-mix(in srgb, var(--color-status-warning) 14%, transparent)' }} data-testid="page-file-unsaved">
+      <span className="min-w-0 flex-1">{t('ui.FileViewerPanel.unsavedIn')}<b>{file.title ?? nameOf(file.path)}</b></span>
+      <button type="button" className="btn-sm btn-ghost" onClick={() => pageFiles.settle(place, false)} data-testid="page-file-keep">{t('ui.FileViewerPanel.keepEditing')}</button>
+      <button type="button" className="btn-sm btn-warning" onClick={() => pageFiles.settle(place, true)} data-testid="page-file-discard">
+        {held ? t('ui.FileViewerPanel.discardAndOpen', { name: held.title ?? nameOf(held.path) }) : t('ui.PageCanvas.discard')}
+      </button>
+    </div>
   );
 }
 

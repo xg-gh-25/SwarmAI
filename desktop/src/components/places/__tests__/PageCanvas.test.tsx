@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useMemo, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PlacePage } from '../kit';
 import { PageCanvasFrame, PageFileViewers, usePageCanvas, usePageFileOrder } from '../PageCanvas';
 import { pageFiles, type PageFile } from '../pageFiles';
 
@@ -16,16 +17,18 @@ vi.mock('../../../services/api', () => ({ default: { get }, isApiError: (e: unkn
 
 let mounts = 0;
 vi.mock('../../file-viewer/FileViewer', () => ({
-  default: function Viewer({ initialFile, closeRequest, onClose, onDirtyChange }: {
-    initialFile: { filePath: string }; closeRequest: number; onClose: () => void; onDirtyChange: (d: boolean) => void;
+  default: function Viewer({ initialFile, noChat, onClose, onDirtyChange }: {
+    initialFile: { filePath: string; baseRef?: string }; noChat?: boolean; onClose: () => void; onDirtyChange: (d: boolean) => void;
   }) {
+    if (initialFile.filePath === 'broken.md') throw new Error('a renderer that throws');
     const [text, setText] = useState('');
     useEffect(() => { mounts += 1; }, []);
     useEffect(() => { setText(''); }, [initialFile]);
     return (
-      <div data-testid="viewer" data-path={initialFile.filePath} data-asked={closeRequest}>
+      <div data-testid="viewer" data-path={initialFile.filePath} data-chat={!noChat} data-base={initialFile.baseRef}>
         <input data-testid="edit" value={text} onChange={(e) => { setText(e.target.value); onDirtyChange(e.target.value !== ''); }} />
         <button data-testid="let-go" onClick={() => { onDirtyChange(false); onClose(); }} />
+        <button data-testid="save" onClick={() => onDirtyChange(false)} />
       </div>
     );
   },
@@ -36,13 +39,13 @@ const B: PageFile = { path: 'Knowledge/b.md', title: 'B' };
 
 let pageMounts = 0;
 function Page({ files = [A, B] }: { files?: PageFile[] }) {
-  const { file, open } = usePageCanvas();
+  const { isOpen, open } = usePageCanvas();
   useEffect(() => { pageMounts += 1; }, []);
   usePageFileOrder(useMemo(() => files, [files]));
-  return <>{files.map((f) => <button key={f.path} data-testid={`row-${f.title}`} aria-pressed={file?.path === f.path} onClick={() => open(f)}>{f.title}</button>)}<input data-testid="search" /></>;
+  return <>{files.map((f) => <button key={f.path} data-testid={`row-${f.title}`} aria-pressed={isOpen(f)} onClick={() => open(f)}>{f.title}</button>)}<input data-testid="search" /></>;
 }
 function App({ shown = true }: { shown?: boolean }) {
-  return <><PageFileViewers shown={shown ? 'outputs' : null} />{shown && <PageCanvasFrame place="outputs"><Page /></PageCanvasFrame>}</>;
+  return <><PageFileViewers shown={shown ? 'outputs' : null} />{shown && <PageCanvasFrame place="outputs"><PlacePage testid="page"><Page /></PlacePage></PageCanvasFrame>}</>;
 }
 const click = (id: string) => fireEvent.click(screen.getByTestId(id));
 const path = () => screen.queryByTestId('viewer')?.dataset.path;
@@ -80,31 +83,106 @@ describe('a file beside its page', () => {
     expect(path()).toBe(B.path);
   });
 
-  it('Escape closes the file and leaves the page', async () => {
+  it('another file of the same output is still that output: its row stays lit and closes it', async () => {
     render(<App />);
     click('row-A');
     await screen.findByTestId('viewer');
-    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.change(screen.getByTestId('page-file-parts'), { target: { value: 'Knowledge/a2.md' } });
+    expect(screen.getByTestId('row-A').getAttribute('aria-pressed')).toBe('true');
+    click('row-A');
     expect(screen.queryByTestId('viewer')).toBeNull();
-    expect(screen.getByTestId('row-A')).toBeTruthy();
   });
 
-  it('unsaved edits: another file waits for the editor\'s own question', async () => {
+  it('Escape: full width first, then the file, then nothing here', async () => {
     render(<App />);
     click('row-A');
     await screen.findByTestId('viewer');
-    fireEvent.change(screen.getByTestId('edit'), { target: { value: 'mine' } });
+    click('page-file-full');
+    act(() => { expect(pageFiles.escape('outputs')).toBe(true); });
+    expect(pageFiles.of('outputs').side).toBe('split');
+    act(() => { expect(pageFiles.escape('outputs')).toBe(true); });
+    expect(screen.queryByTestId('viewer')).toBeNull();
+    expect(pageFiles.escape('outputs')).toBe(false);
+  });
+
+  const typeIn = (value: string) => fireEvent.change(screen.getByTestId('edit'), { target: { value } });
+
+  it('unsaved edits: another file waits until they are given up', async () => {
+    render(<App />);
+    click('row-A');
+    await screen.findByTestId('viewer');
+    typeIn('mine');
     click('row-B');
     expect(path()).toBe(A.path);
     expect((screen.getByTestId('edit') as HTMLInputElement).value).toBe('mine');
-    expect(screen.getByTestId('viewer').dataset.asked).toBe('1');
-    click('let-go');
+    click('page-file-keep');
+    expect(screen.queryByTestId('page-file-unsaved')).toBeNull();
+    // what was not wanted then does not come back later
+    click('save');
+    click('page-file-close');
+    expect(screen.queryByTestId('viewer')).toBeNull();
+    click('row-A');
+    await screen.findByTestId('viewer');
+    typeIn('again');
+    click('row-B');
+    click('page-file-discard');
     expect(path()).toBe(B.path);
-    fireEvent.change(screen.getByTestId('edit'), { target: { value: 'more' } });
+    typeIn('more');
     click('page-file-close');
     expect(path()).toBe(B.path);
-    click('let-go');
+    click('page-file-discard');
     expect(screen.queryByTestId('viewer')).toBeNull();
+  });
+
+  it('unsaved edits saved while it asks: what was asked for goes ahead', async () => {
+    render(<App />);
+    click('row-A');
+    await screen.findByTestId('viewer');
+    typeIn('mine');
+    click('row-B');
+    click('save');
+    expect(path()).toBe(B.path);
+  });
+
+  it('left while it asks: the question goes, the edits stay', async () => {
+    const { rerender } = render(<App />);
+    click('row-A');
+    await screen.findByTestId('viewer');
+    typeIn('mine');
+    click('row-B');
+    rerender(<App shown={false} />);
+    rerender(<App />);
+    expect(screen.queryByTestId('page-file-unsaved')).toBeNull();
+    expect((screen.getByTestId('edit') as HTMLInputElement).value).toBe('mine');
+  });
+
+  it('a file whose view throws leaves the page, and the next file, working', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(<App />);
+    act(() => pageFiles.open('outputs', { path: 'broken.md' }));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('viewer')).toBeNull();
+    click('row-B');
+    expect((await screen.findByTestId('viewer')).dataset.path).toBe(B.path);
+  });
+
+  it('nothing in it writes to a chat', async () => {
+    render(<App />);
+    click('row-A');
+    expect((await screen.findByTestId('viewer')).dataset.chat).toBe('false');
+  });
+
+  it('closing it brings back the scroll the page had', async () => {
+    render(<App />);
+    const scroller = screen.getByTestId('page').querySelector('.pl-work')!;
+    scroller.scrollTop = 400;
+    fireEvent.scroll(scroller);
+    click('row-A');
+    await screen.findByTestId('viewer');
+    scroller.scrollTop = 20;
+    fireEvent.scroll(scroller);
+    click('row-A');
+    expect(scroller.scrollTop).toBe(400);
   });
 
   it('the page left and opened again: the same viewer, with what was being written', async () => {
@@ -126,6 +204,9 @@ describe('a file beside its page', () => {
     await screen.findByTestId('viewer');
     click('page-file-fold');
     expect(pageFiles.of('outputs').side).toBe('folded');
+    // the arrows scroll the page then: nothing is opened by them
+    fireEvent.keyDown(screen.getByTestId('row-A'), { key: 'ArrowDown' });
+    expect(pageFiles.of('outputs')).toMatchObject({ side: 'folded', file: { path: A.path } });
     click('row-A');
     expect(pageFiles.of('outputs').side).toBe('split');
     expect(path()).toBe(A.path);
@@ -155,5 +236,29 @@ describe('a file beside its page', () => {
     await act(async () => { answer['two.md'](0); });
     await act(async () => { answer['one.md'](0); });
     expect(path()).toBe('two.md');
+  });
+
+  it('a link answered after a row was chosen, or after the page was left, opens nothing', async () => {
+    let answer: () => void = () => undefined;
+    get.mockImplementation(() => new Promise((r) => { answer = () => r({ data: { resolved_path: 'late.md' } }); }));
+    const link = () => act(() => { document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: 'late.md' } })); });
+    const { rerender } = render(<App />);
+    link();
+    click('row-B');
+    await act(async () => answer());
+    expect(path()).toBe(B.path);
+    link();
+    rerender(<App shown={false} />);
+    await act(async () => answer());
+    expect(pageFiles.of('outputs').file?.path).toBe(B.path);
+  });
+
+  it('a link keeps what it says about the file, and what the page knew of it', async () => {
+    get.mockResolvedValue({ data: { resolved_path: A.path } });
+    render(<App />);
+    click('row-A');
+    await act(async () => { document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: 'a.md', baseRef: 'abc^' } })); });
+    expect((await screen.findByTestId('viewer')).dataset.base).toBe('abc^');
+    expect(screen.getByTestId('page-file-parts')).toBeTruthy();
   });
 });

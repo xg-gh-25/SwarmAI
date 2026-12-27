@@ -124,14 +124,14 @@ describe('PollinateOverlay', () => {
     expect(onDispatch.mock.calls[0][0]).toContain(DECK.path);
   });
 
-  it('Open in Canvas sends the main output and closes the overlay', async () => {
+  it('Open in Canvas opens the main output, and the page stays', async () => {
     const close = vi.fn();
     const seen: string[] = [];
     const onOpen = (e: Event) => seen.push((e as CustomEvent).detail.path);
     document.addEventListener('swarm:open-file', onOpen);
     renderQ(<PollinateContent onDispatch={() => true} close={close} />);
     fireEvent.click(within(await screen.findByTestId(`pollinate-card-${DECK.path}`)).getByTestId('pollinate-card-canvas'));
-    expect(close).toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
     expect(seen).toEqual([DECK.mainOutput]);
     document.removeEventListener('swarm:open-file', onOpen);
   });

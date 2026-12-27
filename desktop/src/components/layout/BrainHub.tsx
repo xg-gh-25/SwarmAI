@@ -234,12 +234,10 @@ function BrainDetailShell(
   // same count as the map's You: the Brain's own waiting items (its Runs are Pipelines')
   const needs = summary ? brainPending(summary) : 0;
 
-  // close THIS overlay BEFORE dispatching swarm:open-file so the Canvas isn't
-  // rendered under the host (the swarmws z-index precedent)
+  // the page's frame takes it and shows the file beside the page (places/PageCanvas)
   const shellOpenFile = useCallback((workspaceRelPath: string) => {
-    onRequestClose?.();
     document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: workspaceRelPath } }));
-  }, [onRequestClose]);
+  }, []);
   const sendResume = () => {
     const ok = onDispatch ? onDispatch(buildResumeSetupPrompt(name), { autoSend: true }) : false;
     if (ok) onRequestClose?.();
@@ -470,14 +468,12 @@ function BrainView(
   const { data: learned = null } = useBrainKnowledge(name, 'week');
   const error = detailErr ? String((detailErr as { message?: string })?.message ?? detailErr) : null;
 
-  // Open a doc/tree file in the app-level CANVAS (workspace-relative paths). Close
-  // THIS overlay BEFORE the dispatch so the FileViewer is never rendered under it.
+  // a doc or tree file (workspace-relative path), shown beside the page (places/PageCanvas)
   const openFile = useCallback((workspaceRelPath: string) => {
-    onRequestClose?.();
     document.dispatchEvent(new CustomEvent('swarm:open-file', {
       detail: { path: workspaceRelPath },
     }));
-  }, [onRequestClose]);
+  }, []);
 
   if (error) return <div className="p-4 text-[var(--color-status-error)] text-body">{t('ui.BrainHub.loadBrainFailed', { error })}</div>;
   if (!detail) return <div className="p-4 text-[var(--color-text-muted)] text-body">{t('ui.BrainHub.loadingName', { name })}</div>;

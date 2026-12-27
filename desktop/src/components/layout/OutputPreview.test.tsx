@@ -56,10 +56,10 @@ describe('OutputPreview', () => {
     expect(screen.getByTestId('output-preview')).toHaveTextContent('index.html');
   });
 
-  it('Open in Canvas leaves the page, then opens the file beside the chat', () => {
+  it('Open in Canvas opens the file, and the page stays', () => {
     const { onDispatch, resumeSession } = show();
     fireEvent.click(screen.getByTestId('output-canvas'));
-    expect(steps).toEqual(['close', `open ${NAV.main.path}`]);
+    expect(steps).toEqual([`open ${NAV.main.path}`]);
     expect(onDispatch).not.toHaveBeenCalled();
     expect(resumeSession).not.toHaveBeenCalled();
   });

@@ -39,6 +39,7 @@ import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { OverlayCrumbsContext, type Crumb } from './overlayCrumbs';
 import { PageCanvasFrame, PageFileViewers } from '../places/PageCanvas';
+import { pageFiles } from '../places/pageFiles';
 
 /** The page, and the viewers of the files opened beside pages: those outlive the page, so
  *  unsaved edits are still there when it is opened again. */
@@ -54,6 +55,7 @@ function Page() {
   const queryClient = useContext(QueryClientContext);
   const spec = getOverlaySpec(id);
   const isOpen = id != null && spec != null;
+  const placeId = placeOf(id);
   const pageRef = useRef<HTMLDivElement>(null);
   const bar = pageBar.use();
   // the bar's place for the shown surface's own controls (state, so a surface that mounted
@@ -78,14 +80,14 @@ function Page() {
   // does a field that uses it (a rename, a search box). Focus moves into the page when it
   // opens or changes, and back to where it was on close; Tab is not trapped, because the
   // left nav beside it stays usable.
-  useEscape(isOpen, closeOverlay, pageRef);
+  // the file beside the page goes before the page
+  useEscape(isOpen, () => { if (!placeId || !pageFiles.escape(placeId)) closeOverlay(); }, pageRef);
   useLayerFocus(isOpen, pageRef, { trap: false, resetKey: id ?? '' });
 
   if (!isOpen) return null;
 
   // an id with no row (tests) falls back to itself as its title
   const surface = surfaceOf(id);
-  const placeId = placeOf(id);
   const place = placeId ? PLACES[placeId] : undefined;
   // a file opened on this page is shown beside it (places/PageCanvas)
   const framed = (content: ReactNode) => (placeId && place?.files ? <PageCanvasFrame place={placeId}>{content}</PageCanvasFrame> : content);

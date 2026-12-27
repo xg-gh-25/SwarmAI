@@ -4271,6 +4271,7 @@
       "summaryLine": "Brain {{ready}}/{{total}} 已就绪"
     },
     "PageCanvas": {
+      "discard": "不要这些修改，关上",
       "parts": "这份成果的文件",
       "toChat": "回到做它的会话：{{name}}",
       "full": "占满整行",

@@ -54,10 +54,8 @@ const ROWS_FIRST = 12;
 const ROWS_PAGE = 20;
 const COMPACT_PX = 720;
 
-/** Open a workspace file in the current tab's Canvas: close the overlay first so the
- *  Canvas is not under it, then the swarm:open-file event the other overlays send. */
-export function openInCanvas(path: string, close: () => void): void {
-  close();
+/** Open a workspace file beside the page (places/PageCanvas takes the event). */
+export function openInCanvas(path: string): void {
   document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path } }));
 }
 
@@ -410,7 +408,7 @@ export function PollinateContent({ onDispatch, close, onContinue }: PollinateCon
   const rest = filtered.filter((w) => !w.inProgress);
   const reload = useCallback(() => { void invalidateOverlay(qc, 'pollinate'); }, [qc]);
 
-  const canvas = (w: PollinateWork) => (w.inWorkspace && w.mainOutput ? () => openInCanvas(w.mainOutput!, close) : null);
+  const canvas = (w: PollinateWork) => (w.inWorkspace && w.mainOutput ? () => openInCanvas(w.mainOutput!) : null);
   const continueInChat = (w: PollinateWork) => {
     if (onDispatch(t('ui.PollinateOverlay.continuePrompt', { kind: t(`ui.PollinateOverlay.kind_${w.kind}`, { defaultValue: w.kind }), path: w.path, title: w.title }))) {
       requestAnimationFrame(() => requestAnimationFrame(() => close()));
@@ -503,7 +501,7 @@ export function PollinateContent({ onDispatch, close, onContinue }: PollinateCon
       </div>
       {openPath && (
         <PollinateWorkCard path={openPath} order={order} onSelect={setOpenPath} onClose={() => setOpenPath(null)}
-          onCanvas={(p) => openInCanvas(p, close)}
+          onCanvas={(p) => openInCanvas(p)}
           onSession={(sid, w) => openSession(sid, w)}
           onContinueInChat={(w) => continueInChat(w)} />
       )}

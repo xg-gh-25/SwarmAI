@@ -34,7 +34,7 @@ import { MenuButton } from '../inbox/parts';
 const SWARMWS: WorkspaceLocation = { key: 'swarmws', label: 'SwarmWS', kind: 'default', path: '' };
 export const SWARMWS_FOOT = 'Knowledge · Projects · Attachments';
 
-function SwarmWsInner({ loc, close }: { loc: WorkspaceLocation; close: () => void }) {
+function SwarmWsInner({ loc }: { loc: WorkspaceLocation }) {
   const qc = useQueryClient();
   const { treeData, isLoading, error, refreshTree } = useTreeData();
   const [refreshing, setRefreshing] = useState(false);
@@ -68,7 +68,7 @@ function SwarmWsInner({ loc, close }: { loc: WorkspaceLocation; close: () => voi
         <WorkspaceExplorer
           embedded
           onFileDoubleClick={(file: FileTreeItem) => {
-            close();   // close first so the Canvas is not drawn under the overlay
+            // shown beside the page (places/PageCanvas takes the event)
             document.dispatchEvent(new CustomEvent('swarm:open-file', {
               detail: { path: file.path, gitStatus: file.gitStatus, workspaceId: file.workspaceId },
             }));
@@ -120,7 +120,7 @@ export function fitTabs(widths: number[], room: number, current: number): number
   return shown.sort((a, b) => a - b);
 }
 
-export default function WorkspaceOverlay({ close }: { close: () => void }) {
+export default function WorkspaceOverlay() {
   const { t } = useTranslation();
   const locs = useQuery(overlayQuery.workspaceLocations());
   const list: WorkspaceLocation[] = locs.data?.length ? locs.data : [SWARMWS];
@@ -241,8 +241,8 @@ export default function WorkspaceOverlay({ close }: { close: () => void }) {
         {!waiting && !listFailed && list.filter((l) => visited.has(l.key) || l.key === current.key).map((l) => (
           <div key={l.key} data-location-pane={l.key} hidden={l.key !== current.key} className="h-full">
             {l.kind === 'default'
-              ? <ExplorerProvider><SwarmWsInner loc={l} close={close} /></ExplorerProvider>
-              : <RepoPane loc={l} active={l.key === current.key} close={close} />}
+              ? <ExplorerProvider><SwarmWsInner loc={l} /></ExplorerProvider>
+              : <RepoPane loc={l} active={l.key === current.key} />}
           </div>
         ))}
       </div>

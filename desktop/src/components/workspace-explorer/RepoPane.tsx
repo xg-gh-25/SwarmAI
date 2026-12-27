@@ -67,12 +67,12 @@ export function flattenRows(
   return out;
 }
 
-function openInCanvas(abs: string, gitStatus: GitStatus | undefined, close: () => void) {
-  close();   // the overlay closes first so the Canvas is not drawn under it
+/** Beside the page (places/PageCanvas takes the event). */
+function openInCanvas(abs: string, gitStatus: GitStatus | undefined) {
   document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: abs, gitStatus } }));
 }
 
-export function RepoPane({ loc, active, close }: { loc: WorkspaceLocation; active: boolean; close: () => void }) {
+export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const treeQ = useQuery(overlayQuery.workspaceRepoTree(loc.key));
@@ -163,7 +163,7 @@ export function RepoPane({ loc, active, close }: { loc: WorkspaceLocation; activ
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (row.node.type === 'directory') toggle(row.node);
-      else openInCanvas(abs(row.node.path), row.node.gitStatus, close);
+      else openInCanvas(abs(row.node.path), row.node.gitStatus);
     }
   };
 
@@ -212,7 +212,7 @@ export function RepoPane({ loc, active, close }: { loc: WorkspaceLocation; activ
             <div key={n.path} role="treeitem" aria-expanded={dir ? r.open : undefined} aria-selected={selected === n.path}
               data-row-index={i} data-testid={`repo-row-${n.path}`}
               onClick={() => { setSelected(n.path); if (dir) toggle(n); }}
-              onDoubleClick={() => { if (!dir) openInCanvas(abs(n.path), n.gitStatus, close); }}
+              onDoubleClick={() => { if (!dir) openInCanvas(abs(n.path), n.gitStatus); }}
               onContextMenu={(e) => { e.preventDefault(); setSelected(n.path); setMenu({ x: e.clientX, y: e.clientY, node: n }); }}
               style={{ paddingLeft: 10 + r.depth * 16 }}
               className={clsx('group relative flex items-center gap-1.5 h-7 pr-2.5 border-l-[3px] cursor-default text-body',
@@ -235,7 +235,7 @@ export function RepoPane({ loc, active, close }: { loc: WorkspaceLocation; activ
               {!dir && (
                 <span className="hidden group-hover:flex items-center gap-1">
                   <button type="button" className="btn-sm btn-secondary" data-testid="repo-row-open"
-                    onClick={(e) => { e.stopPropagation(); openInCanvas(abs(n.path), n.gitStatus, close); }}>{t('ui.RepoPane.open')}</button>
+                    onClick={(e) => { e.stopPropagation(); openInCanvas(abs(n.path), n.gitStatus); }}>{t('ui.RepoPane.open')}</button>
                   <button type="button" className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]" title={t('ui.RepoPane.copyPath')}
                     onClick={(e) => { e.stopPropagation(); void copyPathNow(abs(n.path)); }}>
                     <span className="material-symbols-outlined icon-sm">content_copy</span>
@@ -261,7 +261,7 @@ export function RepoPane({ loc, active, close }: { loc: WorkspaceLocation; activ
           className="fixed z-50 min-w-[160px] py-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg text-small">
           {menu.node.type === 'file' && (
             <button type="button" role="menuitem" className="w-full text-left px-3 py-1.5 hover:bg-[var(--color-hover)]"
-              onClick={() => { const n = menu.node; setMenu(null); openInCanvas(abs(n.path), n.gitStatus, close); }}>{t('ui.RepoPane.openInCanvas')}</button>
+              onClick={() => { const n = menu.node; setMenu(null); openInCanvas(abs(n.path), n.gitStatus); }}>{t('ui.RepoPane.openInCanvas')}</button>
           )}
           <button type="button" role="menuitem" className="w-full text-left px-3 py-1.5 hover:bg-[var(--color-hover)]"
             onClick={() => { const n = menu.node; setMenu(null); void copyPathNow(abs(n.path)); }}>{t('ui.RepoPane.copyPath')}</button>

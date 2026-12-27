@@ -466,7 +466,7 @@ describe('BrainHub — Brain detail: fixed [Overview | Browse] sub-tabs (run_6c6
     expect(screen.queryByTestId('nav-item-identity')).toBeNull();
   });
 
-  it('AC4: clicking a tree file closes the overlay THEN opens it in Canvas (workspace-relative)', async () => {
+  it('AC4: a tree file opens by its workspace path, and the page stays', async () => {
     const onClose = vi.fn();
     const openFile = vi.fn();
     document.addEventListener('swarm:open-file', openFile as EventListener);
@@ -477,8 +477,8 @@ describe('BrainHub — Brain detail: fixed [Overview | Browse] sub-tabs (run_6c6
     // files are part of the Brain (DDD) tab
     await screen.findByTestId('library-tree-mock');
     fireEvent.click(screen.getByTestId('tree-file-click'));
-    expect(onClose).toHaveBeenCalled();
     await waitFor(() => expect(openFile).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
     const evt = openFile.mock.calls[0][0] as CustomEvent<{ path: string }>;
     expect(evt.detail.path).toBe('Projects/SwarmAI/2-understanding/TECH.md');
     document.removeEventListener('swarm:open-file', openFile as EventListener);

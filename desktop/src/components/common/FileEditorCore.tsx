@@ -137,6 +137,8 @@ export interface FileEditorCoreProps {
   onClose: () => void;
   gitStatus?: GitStatus;
   onAttachToChat?: (item: FileTreeItem) => void;
+  /** No chat belongs to this view (a file beside a page): no comments, no review, no quote. */
+  noChat?: boolean;
   isAttached?: boolean;
   readonly?: boolean;
   committedContent?: string;
@@ -570,6 +572,7 @@ export default function FileEditorCore({
   onClose,
   gitStatus,
   onAttachToChat,
+  noChat,
   isAttached,
   readonly,
   committedContent,
@@ -1580,7 +1583,7 @@ export default function FileEditorCore({
   }, [searchMatches.length]);
 
   // File actions shared by the modal header and the panel's floating bar.
-  const reviewBtn = (
+  const reviewBtn = noChat ? null : (
     <button
       onClick={() => {
         // The review gutter lives in the editable view (round 2, G2): turning Review
@@ -1893,7 +1896,7 @@ export default function FileEditorCore({
             view and the markdown preview. Portaled to <body>: the Canvas column has
             `contain: layout`, which makes it the containing block of a fixed
             descendant, so a fixed toolbar rendered in place landed off-card. */}
-        {selectionText && selectionPopoverPos && !showSelectionComment && createPortal(
+        {!noChat && selectionText && selectionPopoverPos && !showSelectionComment && createPortal(
           <div
             className="fixed z-[999] flex items-center gap-1 p-1 rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
             style={{ top: selectionPopoverPos.top, left: selectionPopoverPos.left }}
