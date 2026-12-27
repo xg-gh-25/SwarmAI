@@ -199,9 +199,9 @@ class SandboxError(RuntimeError):
 
 
 #: The tab limit every replay's own backend reports (``FEATURE_MAP_MAX_TABS``): the
-#: ceiling a quiet machine gives (three chat tabs + Swarm Out + the channel slot), kept
+#: ceiling a quiet machine gives (six chat tabs + Swarm Out + the channel slot), kept
 #: equal to ``ResourceMonitor._MAX_TABS_CEILING`` (tests/test_replay_tab_limit.py).
-REPLAY_MAX_TABS = 5
+REPLAY_MAX_TABS = 8
 
 
 #: The caller-key header a SwarmAI backend refuses a write without

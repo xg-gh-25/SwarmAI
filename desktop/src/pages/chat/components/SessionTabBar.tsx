@@ -1,6 +1,7 @@
 import { useRef, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenTab } from '../types';
+import { MAX_CHAT_TABS, normalTabs } from '../swarmOut';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
 import { SessionTab } from './SessionTab';
 import type { TabTaskState } from '../useTaskStates';
@@ -128,7 +129,8 @@ export function SessionTabBar({
     return () => { el.removeEventListener('scroll', update); el.removeEventListener('wheel', wheel); ro?.disconnect(); };
   }, [tabs]);
 
-  const limit = t('chat.tabLimitReached', 'System resources are limited. Close a tab or free memory to open another.');
+  // why no more tabs: every one there can be is open, or free memory allows no more
+  const limit = normalTabs(tabs).length >= MAX_CHAT_TABS ? t('chat.tabsFull', { count: MAX_CHAT_TABS }) : t('chat.tabLimitReached');
   const fresh = t('chat.newSession', 'New Session');
   return (
     // The "+" is a sibling of the tablist (WAI-ARIA keeps tablist children tabs-only) and

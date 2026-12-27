@@ -35,17 +35,17 @@ def _reference_formula(available_mb: float) -> int:
     Mirrors ``ResourceMonitor.compute_max_tabs()``:
     headroom = total_mb * 0.90 - used_mb
     raw = floor(headroom / cost)
-    result = max(3, min(raw, 5))
+    result = max(3, min(raw, 8))
 
     Cost: 1200MB per session (_DEFAULT_SPAWN_COST_MB — no adaptive samples).
-    Floor: 3 (1 chat + 1 Swarm Out + 1 channel). Ceiling: 5 (3 chat + 1 Swarm Out
+    Floor: 3 (1 chat + 1 Swarm Out + 1 channel). Ceiling: 8 (6 chat + 1 Swarm Out
     + 1 channel). Dynamic formula auto-gates on smaller machines.
     _make_system_memory sets total=16GB, so headroom = 16384*0.90 - (16384 - available_mb).
     Simplified: headroom = available_mb - 16384*0.10 = available_mb - 1638.4
     """
     headroom_mb = available_mb - 16384 * 0.10  # 16GB * 10% overhead
     raw = int(headroom_mb / 1200)
-    return max(3, min(raw, 5))
+    return max(3, min(raw, 8))
 
 
 def _make_system_memory(available_mb: float) -> SystemMemory:
@@ -115,7 +115,7 @@ class TestComputeMaxTabsBoundaryValues:
         "available_mb, expected_tabs",
         [
             # headroom = available_mb - 16384 * 0.10 = available_mb - 1638.4
-            # raw = floor(headroom / 1200), result = max(3, min(raw, 5))
+            # raw = floor(headroom / 1200), result = max(3, min(raw, 8))
             (512, 3),      # headroom=-1126.4 → raw=-1 → floor 3
             (1024, 3),     # headroom=-614.4 → raw=-1 → 3
             (1639, 3),     # headroom=0.6 → raw=0 → 3
@@ -125,11 +125,11 @@ class TestComputeMaxTabsBoundaryValues:
             (6439, 4),     # headroom=4800.6 → raw=4 → 4
             (7639, 5),     # headroom=6000.6 → raw=5 → 5
             (8192, 5),     # headroom=6553.6 → raw=5 → 5
-            (16384, 5),    # headroom=14745.6 → raw=12 → min(...,5)=5
+            (16384, 8),    # headroom=14745.6 → raw=12 → min(...,8)=8
         ],
         ids=[
             "512MB→3", "1024MB→3", "1639MB→3", "2839MB→3", "4039MB→3",
-            "5239MB→3", "6439MB→4", "7639MB→5", "8192MB→5", "16384MB→5",
+            "5239MB→3", "6439MB→4", "7639MB→5", "8192MB→5", "16384MB→8",
         ],
     )
     def test_compute_max_tabs_boundary_values(
@@ -406,8 +406,10 @@ class TestAPIMethodConsistency:
             mock_rm.system_memory.return_value = mock_mem
             mock_rm.compute_max_tabs.return_value = expected_max_tabs
 
-            response = await get_max_tabs()
+            with patch("core.session_registry.session_router", MagicMock(alive_count=4)):
+                response = await get_max_tabs()
 
+        mock_rm.compute_max_tabs.assert_called_once_with(4)    # the running sessions count
         assert response.max_tabs == expected_max_tabs, (
             f"available_mb={available_mb}: endpoint max_tabs={response.max_tabs}, "
             f"expected={expected_max_tabs}"
@@ -421,6 +423,24 @@ class TestAPIMethodConsistency:
             f"available_mb={available_mb}: endpoint memory_pressure="
             f"{response.memory_pressure}, expected={expected_pressure}"
         )
+
+
+class TestRunningSessionsKeepTheirPlace:
+    """Free memory says how many MORE sessions fit; the ones running are on top."""
+
+    def test_opening_tabs_does_not_lower_the_limit(self):
+        # a 16GB machine with room for 5 sessions in all; each running one takes its 1200MB
+        for alive in range(0, 6):
+            monitor = ResourceMonitor()
+            mem = _make_system_memory(7700 - 1200 * alive)
+            with patch.object(monitor, "system_memory", return_value=mem):
+                assert monitor.compute_max_tabs(alive) == 5, alive
+
+    def test_no_room_keeps_what_runs_and_offers_no_more(self):
+        monitor = ResourceMonitor()
+        with patch.object(monitor, "system_memory", return_value=_make_system_memory(500)):
+            assert monitor.compute_max_tabs(6) == 6
+            assert monitor.compute_max_tabs(12) == ResourceMonitor._MAX_TABS_CEILING
 
 
 # ---------------------------------------------------------------------------

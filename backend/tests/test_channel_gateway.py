@@ -72,7 +72,7 @@ class TestSlotIsolation:
             assert result >= 3, f"compute_max_tabs returned {result}, expected >= 3"
 
     def test_compute_max_tabs_normal_memory(self):
-        """Normal memory: compute_max_tabs returns expected range [3, 5]."""
+        """Normal memory: compute_max_tabs returns expected range [3, 8]."""
         from core.resource_monitor import ResourceMonitor
 
         rm = ResourceMonitor()
@@ -84,7 +84,7 @@ class TestSlotIsolation:
                 pressure_level="nominal",
             )
             result = rm.compute_max_tabs()
-            assert 3 <= result <= 5
+            assert 3 <= result <= 8
 
     def test_session_unit_has_is_channel_session_flag(self):
         """SessionUnit must have is_channel_session attribute."""

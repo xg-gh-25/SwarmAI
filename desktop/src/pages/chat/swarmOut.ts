@@ -28,6 +28,11 @@ export function isSwarmOutTab(tabId: string | null | undefined): boolean {
   return tabId === SWARM_OUT_TAB_ID;
 }
 
+/** The most chat tabs of the user's own there can be; below it free memory decides
+ *  (backend ResourceMonitor.compute_max_tabs, whose ceiling adds Swarm Out and the
+ *  channel slot). */
+export const MAX_CHAT_TABS = 6;
+
 /** The user's own chat tabs: every chat slot except the one Swarm Out holds. */
 export function normalChatMax(chatMax: number): number {
   return Math.max(1, chatMax - 1);

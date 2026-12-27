@@ -37,7 +37,7 @@ import api from '../services/api';
 import { messageStoreRegistry } from '../stores/MessageStore';
 import { tabNoticeStore } from '../stores/tabNoticeStore';
 import {
-  SWARM_OUT_TAB_ID, SWARM_OUT_TITLE, hiveTabId, hiveTabOf, isHiveTab, isSwarmOutTab, normalChatMax, normalTabs,
+  SWARM_OUT_TAB_ID, SWARM_OUT_TITLE, hiveTabId, hiveTabOf, isHiveTab, isSwarmOutTab, MAX_CHAT_TABS, normalChatMax, normalTabs,
 } from '../pages/chat/swarmOut';
 import { isRemoteId, setRemote } from '../services/remoteSession';
 
@@ -48,9 +48,9 @@ import { isRemoteId, setRemote } from '../services/remoteSession';
 /**
  * Hard ceiling for tab restore — all saved tabs up to this count are restored
  * from open_tabs.json regardless of current system resources. Mirrors the backend
- * ResourceMonitor._MAX_TABS_CEILING (3 chat + the Swarm Out tab + 1 channel).
+ * ResourceMonitor._MAX_TABS_CEILING (MAX_CHAT_TABS + the Swarm Out tab + 1 channel).
  */
-export const MAX_TABS_HARD_CEILING = 5;
+export const MAX_TABS_HARD_CEILING = MAX_CHAT_TABS + 2;
 
 /**
  * Fallback max tabs value used when the `GET /api/system/max-tabs` call fails:

@@ -10,7 +10,8 @@
  *
  * Key exports:
  * - `useSystemToasts` — returns stable named raisers:
- *   - `tabLimitReached()`      — new tab refused: tab cap under memory pressure
+ *   - `tabLimitReached(full)`  — new tab refused: all of MAX_CHAT_TABS open (full), or
+ *                                free memory allows no more
  *   - `allTabsBusy()`          — no tab free to open a session / dispatch in
  *   - `promptCannotLand(msg)`  — a prompt could not be placed in any tab (msg
  *                                explains which tab blocked it and what to do)
@@ -20,9 +21,10 @@
 import i18next from 'i18next';
 import { useMemo } from 'react';
 import { useToast } from '../contexts/ToastContext';
+import { MAX_CHAT_TABS } from '../pages/chat/swarmOut';
 
 export interface SystemToasts {
-  tabLimitReached: () => void;
+  tabLimitReached: (full: boolean) => void;
   allTabsBusy: () => void;
   promptCannotLand: (message: string) => void;
   todoHandedOff: (queued: boolean) => void;
@@ -32,9 +34,9 @@ export interface SystemToasts {
 export function useSystemToasts(): SystemToasts {
   const { addToast } = useToast();
   return useMemo(() => ({
-    tabLimitReached: () => addToast({
+    tabLimitReached: (full) => addToast({
       severity: 'info',
-      message: i18next.t('ui.useSystemToasts.tabLimitReached'),
+      message: full ? i18next.t('chat.tabsFull', { count: MAX_CHAT_TABS }) : i18next.t('ui.useSystemToasts.tabLimitReached'),
       autoDismiss: true,
     }),
     allTabsBusy: () => addToast({

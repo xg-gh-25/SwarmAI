@@ -97,7 +97,7 @@ backend/
 ├── main.py                    # FastAPI entry, startup lifespan, health endpoint
 ├── config.py                  # App paths, version, Bedrock model map; env Settings (config_settings.py)
 ├── core/                      # session management, prompt building, lifecycle, DDD, evolution
-│   ├── session_router.py      # Multi-session routing, dynamic slot management (1-4 tabs via RAM)
+│   ├── session_router.py      # Multi-session routing, dynamic slot management (session starts gated by RAM)
 │   ├── session_unit.py        # 5 states: COLD, IDLE, STREAMING, WAITING_INPUT, DEAD (flow: COLD→STREAMING→IDLE, STREAMING↔WAITING_INPUT)
 │   ├── streaming_orchestrator.py # SDK response streaming, SSE event formatting, liveness
 │   ├── prompt_builder.py      # System prompt assembly from 11 context files + MCP tier loading
@@ -105,7 +105,7 @@ backend/
 │   ├── lifecycle_manager.py   # 24h idle TTL, orphan reaper, hook enqueue chokepoint
 │   ├── session_healing.py     # HealthSensor + HealingLoop — invisible auto-respawn
 │   ├── security_hooks.py      # The PreToolUse gate family (the "OS disposes" layer)
-│   ├── resource_monitor.py    # RAM-adaptive compute_max_tabs() [1,4], spawn_budget()
+│   ├── resource_monitor.py    # RAM-adaptive compute_max_tabs() [3,8], spawn_budget()
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl
@@ -200,7 +200,7 @@ Tab state uses `useUnifiedTabState` hook with `useRef<Map<string, UnifiedTab>>` 
 - `tabMapRef`: Authoritative store (mutations don't re-render)
 - `renderCounter`: Bumped to trigger `useMemo` re-derivation of `openTabs`, `tabStatuses`, `activeTab`
 - `restoreFromFile()`: Loads tabs from `~/.swarm-ai/open_tabs.json` on startup
-- Dynamic tab limit: `ResourceMonitor.compute_max_tabs()` returns [2,4] based on available RAM (floor 2 = 1 chat + 1 channel)
+- Dynamic tab limit: `ResourceMonitor.compute_max_tabs()` returns [3,8] from the running sessions plus what free RAM still fits (floor 3 = 1 chat + Swarm Out + 1 channel; ceiling 8 = 6 chats + the same two)
 - Messages loaded lazily from backend API when tab becomes active
 - Per-tab `MessageStore` is a **single-writer** (all writes go through the store, never raw
   `setMessages`), SSE-streamed, fully isolated — cross-tab message bleed is structurally

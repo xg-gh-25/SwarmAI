@@ -16,11 +16,13 @@ import { useSystemToasts } from '../useSystemToasts';
 describe('useSystemToasts', () => {
   it('raises the named system-level toasts', () => {
     const { result } = renderHook(() => useSystemToasts());
-    result.current.tabLimitReached();
+    result.current.tabLimitReached(false);
+    result.current.tabLimitReached(true);
     result.current.allTabsBusy();
     result.current.promptCannotLand('The current tab is busy');
     expect(addToast.mock.calls.map((c) => [c[0].severity, c[0].message])).toEqual([
       ['info', expect.stringContaining('Memory usage is high')],
+      ['info', 'All 6 chat tabs are open. Close one to open another.'],
       ['warning', 'Could not open a new tab — all tabs are busy.'],
       ['warning', 'The current tab is busy'],
     ]);

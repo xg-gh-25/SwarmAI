@@ -94,7 +94,7 @@ describe('Dynamic Tab Scaling — Property-Based Tests', () => {
 
           // Step 1: Set high limit so we can freely add tabs during setup
           vi.mocked(api.get).mockResolvedValue({
-            data: { max_tabs: 7, chat_max: 6, memory_pressure: 'ok' },
+            data: { max_tabs: MAX_TABS_HARD_CEILING + 2, chat_max: MAX_TABS_HARD_CEILING + 1, memory_pressure: 'ok' },
           });
           await act(async () => {
             await result.current.fetchMaxTabs();
@@ -166,7 +166,7 @@ describe('Dynamic Tab Scaling — Property-Based Tests', () => {
 
           // Step 1: Set high limit to allow unrestricted tab creation during setup
           vi.mocked(api.get).mockResolvedValue({
-            data: { max_tabs: 7, chat_max: 6, memory_pressure: 'ok' },
+            data: { max_tabs: MAX_TABS_HARD_CEILING + 2, chat_max: MAX_TABS_HARD_CEILING + 1, memory_pressure: 'ok' },
           });
           await act(async () => {
             await result.current.fetchMaxTabs();

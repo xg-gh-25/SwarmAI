@@ -237,6 +237,14 @@ describe('SessionTabBar', () => {
       expect(plus.getAttribute('title')).toMatch(/limit|resources/i); // tooltip copy present
     });
 
+    it('says which limit it is: memory with fewer than six chats open, the count at six', () => {
+      const six = Array.from({ length: 6 }, (_, i) => ({ ...defaultProps.tabs[0], id: `t${i}` }));
+      const { rerender } = render(<SessionTabBar {...defaultProps} tabs={six.slice(0, 5)} onNewTab={vi.fn()} isNewTabDisabled />);
+      expect(screen.getByRole('button', { name: /^System resources are limited/ })).toBeInTheDocument();
+      rerender(<SessionTabBar {...defaultProps} tabs={six} onNewTab={vi.fn()} isNewTabDisabled />);
+      expect(screen.getByRole('button', { name: /^All 6 chat tabs are open/ })).toBeInTheDocument();
+    });
+
     it('enabled "+" is not aria-disabled', () => {
       render(<SessionTabBar {...defaultProps} onNewTab={vi.fn()} />);
       const plus = screen.getByRole('button', { name: /new session/i });

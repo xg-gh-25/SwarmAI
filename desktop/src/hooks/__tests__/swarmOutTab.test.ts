@@ -145,7 +145,7 @@ describe('Swarm Out tab — restore from open_tabs.json', () => {
   });
 
   it('a saved Swarm Out past the user-tab cap keeps its session (it is taken before the cap)', async () => {
-    const many = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => saved(id));
+    const many = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((id) => saved(id));
     vi.mocked(tabPersistenceService.load).mockResolvedValue({ tabs: [...many, saved(SWARM_OUT_TAB_ID)], activeTabId: 'a' });
     const { result } = renderHook(() => useUnifiedTabState(AGENT));
     await act(async () => { await result.current.restoreFromFile(); });

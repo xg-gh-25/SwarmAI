@@ -449,6 +449,7 @@
     "resuming": "Resuming session...",
     "stopWaiting": "Stop waiting",
     "stopWaitingTitle": "Stop waiting and return to idle",
+    "tabsFull": "All {{count}} chat tabs are open. Close one to open another.",
     "tabLimitReached": "System resources are limited. Close a tab or free memory to open another.",
     "waitingBackendOffline": "SwarmAI is offline — waiting to reconnect...",
     "waitingForResponse": "Waiting for response...",

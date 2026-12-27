@@ -67,7 +67,7 @@ def _replay_env(sandbox: Path, **extra: str) -> dict[str, str]:
 
 def test_launcher_sets_the_fixed_limit_after_the_target_env(sandbox):
     env = _replay_env(sandbox, FEATURE_MAP_MAX_TABS="3")   # a target cannot lower it
-    assert REPLAY_MAX_TABS == ResourceMonitor._MAX_TABS_CEILING == 5   # the two move together
+    assert REPLAY_MAX_TABS == ResourceMonitor._MAX_TABS_CEILING == 8   # the two move together
     assert env["FEATURE_MAP_MAX_TABS"] == str(REPLAY_MAX_TABS)
     assert env["FEATURE_MAP_SANDBOX"] == str(sandbox)
 
@@ -86,7 +86,7 @@ def test_normal_backend_follows_ram(tmp_path, monkeypatch):
                          "SWARM_DATA_DIR": str(tmp_path / "person" / ".swarm-ai")})
     assert replay_max_tabs() is None
     assert _limit(LOW) == ResourceMonitor._MIN_TABS_FLOOR == 3
-    assert _limit(HIGH) == ResourceMonitor._MAX_TABS_CEILING == 5
+    assert _limit(HIGH) == ResourceMonitor._MAX_TABS_CEILING == 8
 
 
 # ── a normal daemon cannot switch it on ─────────────────────────────

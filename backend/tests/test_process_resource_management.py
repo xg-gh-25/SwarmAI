@@ -269,7 +269,7 @@ class TestP3ComputeMaxTabsFormulaPreservation:
 
 
 class TestCeilingAutoDegradeOnLowMemory:
-    """The _MAX_TABS_CEILING (5) must NOT be the thing that protects small machines.
+    """The _MAX_TABS_CEILING must NOT be the thing that protects small machines.
 
     Safety on low-memory machines lives in the RAM formula
     (headroom / cost_mb), NOT the ceiling: on a memory-tight 16GB machine
@@ -285,7 +285,7 @@ class TestCeilingAutoDegradeOnLowMemory:
         total_bytes = 16 * 1024**3  # 16GB machine
         # Memory-tight: available ≈ 6000MB → effective_used = total - available
         # ≈ 10384MB. headroom_to_90% = 16384*0.9 - 10384 ≈ 4361MB.
-        # raw = floor(4361 / 1200) = 3 → max(3, min(3, ceiling=5)) = 3 < 5.
+        # raw = floor(4361 / 1200) = 3 → max(3, min(3, ceiling)) = 3 < ceiling.
         # (effective_used = total - available drives the formula, not
         # percent_used — see SystemMemory.effective_used.)
         total_mb = total_bytes / (1024 * 1024)

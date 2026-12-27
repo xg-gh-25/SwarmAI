@@ -221,7 +221,6 @@ class ResourceMonitor:
     # cost were wrong — that was worst-case tree/launch-spike guesswork; the
     # real OOM cause was retry storms + kill/respawn churn, since fixed.)
     # Adaptive samples take over after the first lifecycle tick.
-    # On 16GB: headroom ~2GB / 1200 = 1 → max_tabs=2.
     _DEFAULT_SPAWN_COST_MB: float = 1200.0
     _MAX_SPAWN_SAMPLES: int = 20  # Rolling window for spawn cost estimation
     # Adaptive estimate must never drop below this — early samples
@@ -236,15 +235,14 @@ class ResourceMonitor:
     _MIN_SPAWN_COST_MB: float = 600.0
 
     # ── Dynamic tab limit constants ─────────────────────────────
-    # Ceiling: 5 = 3 chat + 1 Swarm Out + 1 channel. Floor: 3 = 1 chat + 1 Swarm Out
+    # Ceiling: 8 = 6 chat + 1 Swarm Out + 1 channel. Floor: 3 = 1 chat + 1 Swarm Out
     # + 1 channel — the slots every machine gets, whatever its free RAM; the other
     # chat tabs are allocated by the RAM formula below, up to the ceiling. Both are UX
     # counts: backend admission is gated by spawn_budget (real RAM, R6a), not here.
     # How many of them may stream at once is not a count either: a new turn waits
     # only under critical memory pressure (session_unit.stream_admission_blocked).
-    # On smaller machines the RAM formula gates below the ceiling anyway (a 16GB
-    # machine caps at 3-4 depending on load).
-    _MAX_TABS_CEILING: int = 5
+    # Free memory decides below the ceiling, so a smaller or busier machine offers fewer.
+    _MAX_TABS_CEILING: int = 8
     _MIN_TABS_FLOOR: int = 3
     _MEMORY_THRESHOLD_PCT: float = 90.0  # Never push machine past 90% used
     # Concurrent penalty: each alive session inflates the estimated spawn
@@ -400,17 +398,20 @@ class ResourceMonitor:
 
     # ── Dynamic tab limit ───────────────────────────────────────
 
-    def compute_max_tabs(self) -> int:
-        """Compute dynamic tab limit: how many tabs can open without
+    def compute_max_tabs(self, alive_count: int = 0) -> int:
+        """Compute dynamic tab limit: how many tabs can be open in all without
         pushing machine memory past 90%.
 
-        Formula: ``max(2, min(floor(headroom / cost), ceiling))``
+        Formula: ``max(floor, min(alive_count + floor(headroom / cost), ceiling))``.
+        *alive_count*: the sessions already running. Their memory is in the used
+        figure, so the headroom only says how many MORE fit; without them the limit
+        would fall with every tab opened.
 
         Uses adaptive spawn cost from lifecycle_manager samples when
         available (75th percentile of actual tree RSS, floored at
         ``_MIN_SPAWN_COST_MB``), falls back to ``_DEFAULT_SPAWN_COST_MB``.
 
-        Returns [_MIN_TABS_FLOOR, _MAX_TABS_CEILING] = [3, 5]. Always allows at
+        Returns [_MIN_TABS_FLOOR, _MAX_TABS_CEILING] = [3, 8]. Always allows at
         least 3 (1 chat + 1 Swarm Out + 1 channel).
 
         In a Feature Map replay's own backend the fixed limit its launcher set
@@ -429,7 +430,7 @@ class ResourceMonitor:
         headroom_mb = total_mb * (self._MEMORY_THRESHOLD_PCT / 100.0) - used_mb
         # Use adaptive estimate when available — learned from real RSS data.
         cost_mb = self._estimated_spawn_cost_mb()
-        raw = int(headroom_mb / cost_mb)
+        raw = alive_count + max(0, int(headroom_mb / cost_mb))
         # Floor: 1 chat + 1 Swarm Out + 1 dedicated channel slot, whatever the RAM.
         # Without it, channel messages could starve when memory is tight.
         result = max(self._MIN_TABS_FLOOR, min(raw, self._MAX_TABS_CEILING))
@@ -446,9 +447,9 @@ class ResourceMonitor:
                                  or self._last_max_tabs_result is None) else logger.debug
         log_fn(
             "compute_max_tabs: used=%.0fMB/%.0fMB (%.1f%%) headroom_to_90%%=%.0fMB "
-            "cost=%.0fMB raw=%d result=%d pressure=%s",
+            "cost=%.0fMB alive=%d raw=%d result=%d pressure=%s",
             used_mb, total_mb, mem.percent_used,
-            headroom_mb, cost_mb, raw, result, mem.pressure_level,
+            headroom_mb, cost_mb, alive_count, raw, result, mem.pressure_level,
         )
         self._last_max_tabs_result = result
         return result

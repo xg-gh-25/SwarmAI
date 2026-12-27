@@ -70,7 +70,7 @@ import { invalidateOverlay, prefetchNav } from '../components/layout/overlayQuer
 // them via the ctx bridge (setOverlayCtxBridge below).
 import { type ResumeTabInfo } from './chat/resumeTarget';
 import { classifyWorkLanding, type LandingVerdict } from './chat/landPromptInTab';
-import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalChatMax, normalTabs } from './chat/swarmOut';
+import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, MAX_CHAT_TABS, normalChatMax, normalTabs } from './chat/swarmOut';
 import { conductorDraft, handOffTodo } from './chat/todoHandOff';
 import { swarmOutService } from '../services/swarmOut';
 import { isDesktop } from '../services/tauri';
@@ -1007,8 +1007,9 @@ export default function ChatPage() {
   const handleNewSession = useCallback(() => {
     if (!selectedAgentId) return;
     // The pinned Swarm Out tab has its own slot; only the user's tabs count.
-    if (normalTabs(tabMapRef.current.values()).length >= normalChatMax(maxTabsInfo.chatMax)) {
-      systemToasts.tabLimitReached();
+    const mine = normalTabs(tabMapRef.current.values()).length;
+    if (mine >= normalChatMax(maxTabsInfo.chatMax)) {
+      systemToasts.tabLimitReached(mine >= MAX_CHAT_TABS);
       return;
     }
     // Save current React state into the active tab's map entry before switching.

@@ -889,11 +889,13 @@ async def get_max_tabs() -> MaxTabsResponse:
     (``replay_max_tabs``), so the tab limit a replay sees never depends on the host
     (whether a session may start still follows real memory: spawn_budget).
     """
+    from core import session_registry
     from core.resource_monitor import ResourceMonitor, replay_max_tabs, resource_monitor
     try:
         resource_monitor.invalidate_cache()
         mem = resource_monitor.system_memory()
-        max_tabs = resource_monitor.compute_max_tabs()
+        sessions = session_registry.session_router
+        max_tabs = resource_monitor.compute_max_tabs(sessions.alive_count if sessions else 0)
         return MaxTabsResponse(
             max_tabs=max_tabs,
             chat_max=max(1, max_tabs - 1),

@@ -22,13 +22,14 @@ export async function openRestored(page: Page) {
 }
 
 /** The "+" that opens a tab. At the tab limit it is renamed ("System resources are
- *  limited…") and marked aria-disabled, so it is found by either name: a plain
+ *  limited…", or "All 6 chat tabs are open…") and marked aria-disabled, so it is found
+ *  by any of them: a plain
  *  `name: 'New Session'` would then match a tab's own "Close New Session" button. */
 export const newTabButton = (page: Page) =>
-  page.getByRole('button', { name: /^(New Session|System resources are limited)/ });
+  page.getByRole('button', { name: /^(New Session|System resources are limited|All 6 chat tabs are open)/ });
 
 /** Leave one empty tab, active, and no other of the user's tabs. Every tab holds a slot
- *  of the tab limit, and the limit follows the machine's free memory (3 to 5 slots, two
+ *  of the tab limit, and the limit follows the machine's free memory (3 to 8 slots, two
  *  of them Swarm Out and the channel slot): a tab left from start-up or an earlier walk
  *  takes the slot a walk's second tab needs, so whether that walk passes would depend on
  *  the memory free at that moment. The tab left is a fresh one: a tab with an earlier

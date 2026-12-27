@@ -449,6 +449,7 @@
     "resuming": "正在恢复会话...",
     "stopWaiting": "停止等待",
     "stopWaitingTitle": "停止等待，回到空闲",
+    "tabsFull": "{{count}} 个会话标签都已打开。关闭一个再打开新的。",
     "tabLimitReached": "系统资源有限。关闭一个标签页或释放内存后再打开新的。",
     "waitingBackendOffline": "SwarmAI 离线，等待重新连接...",
     "waitingForResponse": "等待回复...",
