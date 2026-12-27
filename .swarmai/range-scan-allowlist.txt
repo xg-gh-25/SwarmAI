@@ -268,3 +268,6 @@ ddbff9cb70b78500  # 0e7359689 .swarmai/range-scan-allowlist.txt:262: the same ma
 39eb913a900ff0e5  # backend/tests/test_tool_output_redaction.py:30: a fake STS-style session token (FAKE/ExAmPlE pieces) in the credential-masking test fixture, no secret
 9dc800bcccede790  # backend/tests/test_tool_output_redaction.py:30: the same fake fixture line, read as a secret keyword
 f4a77174c4037334  # backend/tests/test_tool_output_redaction.py:255: made-up passwords the masking test must mask, no secret
+9a2205b11dfb7201  # 21902a6a1 desktop/src/components/swarm-out/runParts.test.ts:87: a made-up commit id in a test fixture, no secret
+183d1886a4727b20  # 21902a6a1 desktop/src/components/swarm-out/runPopup.test.tsx:63: a made-up commit id in a test fixture, no secret
+66177a9dd4d8b936  # 21902a6a1 desktop/src/components/swarm-out/runPopup.test.tsx:709: a made-up path on a Hive in a test fixture, nobody's home folder
