@@ -18,7 +18,11 @@ def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
                    measures: tuple[str, ...] = (), brains: tuple[str, ...] = ("Alpha", "Beta"),
                    runtime_more: str = "") -> Path:
     """A workspace with Brains (Projects/<b>/2-understanding/PRODUCT.md) and Bots/<BOT>.
-    *runtime_more*: more ``runtime`` keys, as YAML lines (each indented two spaces)."""
+    *runtime_more*: more ``runtime`` keys, as YAML lines (each indented two spaces).
+    The queue of the person's own messages is in memory: it starts empty, or a wake would
+    read what an earlier test left there, with the real model."""
+    from core.bots import loops
+    loops.clear()
     ws = tmp_path / "ws"
     for b in brains:
         d = ws / "Projects" / b / "2-understanding"
@@ -129,7 +133,9 @@ def install_recall(monkeypatch, by_brain: dict[str, list[FakeUnit]]) -> list[tup
 
 
 def install_reader(monkeypatch, answer: dict) -> list[str]:
-    """The reader's model call answering *answer* for every thread; returns the prompts."""
+    """The reader's model calls: *answer* for every thread, and nothing found in the person's
+    own messages (a test that reads those sets ``reader._ask_own`` itself, after this);
+    returns the threads' prompts."""
     from core.bots import reader
     prompts: list[str] = []
 
@@ -137,6 +143,7 @@ def install_reader(monkeypatch, answer: dict) -> list[str]:
         prompts.append(prompt)
         return dict(answer)
     monkeypatch.setattr(reader, "_ask", ask)
+    monkeypatch.setattr(reader, "_ask_own", lambda prompt, schema: {})
     return prompts
 
 
