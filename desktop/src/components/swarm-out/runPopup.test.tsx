@@ -723,6 +723,15 @@ describe('what came of it', () => {
     expect(screen.getByTestId('swarm-out-review-left').textContent).toContain('the session');
   });
 
+  it('what the Hive left reads as waiting only while the run is open', async () => {
+    const left = { result: result({ report: REPORT }) };
+    show(run(left));
+    expect((await screen.findByTestId('swarm-out-review-left')).textContent).toMatch(/^Still open/);
+    cleanup();
+    show(run({ ...MERGED, ...left }));
+    expect((await screen.findByTestId('swarm-out-review-left')).textContent).toMatch(/^Not done when the Hive handed over/);
+  });
+
   it('a long reply is whole, and its Hive paths are no links', async () => {
     const words = Array.from({ length: 900 }, (_, i) => `w${i}x`).join(' ');
     show(run({ result: result({ report: `${words} /home/hive/x.md` }) }));

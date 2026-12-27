@@ -22,7 +22,7 @@ import { baseName, dirOf, firstFile, sumOf, type ChangedFile, type RepoChanges }
 import { resultErrorLabel } from './live';
 import { PopSection, LINK, muted } from './popParts';
 import { acceptanceClauses, splitReport } from './runReport';
-import { stageOf } from './runReview';
+import { DONE_STAGES, stageOf } from './runReview';
 import { isDiscarded } from './stage';
 import { TONE_VAR } from './tone';
 
@@ -77,7 +77,8 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
       {report.full && <Report key={report.full} parts={report} quiet={!!why} />}
       {nothing && <div className={`text-body ${muted}`}>{t('swarmOut.detail.noReply')}</div>}
       {report.left.length > 0 && (
-        <PopSection title={t('swarmOut.pop.left')} testId="swarm-out-review-left">
+        // the Hive's list from when it handed over: once the run has ended it is a record, not work waiting
+        <PopSection title={t(DONE_STAGES.includes(stage) ? 'swarmOut.pop.leftThen' : 'swarmOut.pop.left')} testId="swarm-out-review-left">
           <ul className="m-0 list-none p-0 text-body">
             {report.left.map((line, i) => {
               const { what, waits } = splitLeft(line);

@@ -25,6 +25,7 @@ export function PopSection({ title, note, action, children, testId }: {
   );
 }
 
+/** Drawn as a key cap: a bare letter next to a label reads as a count (O as 0). */
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="ml-0.5 font-mono text-meta font-normal opacity-65" data-testid="swarm-out-command-key">{children}</kbd>;
+  return <kbd className="ml-1 rounded border border-current px-1 font-mono text-meta font-normal opacity-65" data-testid="swarm-out-command-key">{children}</kbd>;
 }

@@ -2226,6 +2226,7 @@
       "more": "Show the whole reply",
       "less": "Show less",
       "left": "Still open",
+      "leftThen": "Not done when the Hive handed over",
       "doneWhen": "Done when",
       "back": "Back to the result",
       "facts": "The facts seen then",
