@@ -39,17 +39,24 @@ vi.mock('./TerminalTab', () => ({
   ),
 }));
 
-import { TerminalProvider } from '../../contexts/TerminalContext';
+import { TerminalProvider, useTerminal } from '../../contexts/TerminalContext';
 import TerminalPanel from './TerminalPanel';
 import { terminalStore } from '../../stores/TerminalStore';
 import { terminalLocation } from '../../stores/terminalLocation';
 
 /** Render the panel and let the reveal's working-repo read settle (the auto-open
  *  waits for it). */
+/** Toggles the panel as the nav's terminal key does. */
+function Toggle() {
+  const { togglePanel } = useTerminal();
+  return <button type="button" data-testid="toggle" onClick={togglePanel} />;
+}
+
 const renderPanel = async () => {
   const r = render(
     <TerminalProvider>
       <TerminalPanel />
+      <Toggle />
     </TerminalProvider>,
   );
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -218,8 +225,8 @@ describe('TerminalPanel', () => {
     expect(terminalStore.count()).toBe(1);
     expect(terminalStore.list()[0].id).toBe(originalId);
 
-    // Reopen via the toggle event → panelOpen=true. Same tab, NO new spawn.
-    fireEvent(window, new Event('swarm:toggle-terminal'));
+    // Reopen → panelOpen=true. Same tab, NO new spawn.
+    fireEvent.click(screen.getByTestId('toggle'));       // the nav's terminal key
     await flush();
     expect(screen.getByTestId('terminal-panel').style.display).toBe('flex');
     expect(terminalStore.count()).toBe(1);
@@ -333,7 +340,7 @@ describe('TerminalPanel locations (docs/design/terminal-locations.md)', () => {
     const NEW = { path: '/r/other', name: 'other' };
     workingRepoMock.mockResolvedValue(NEW);            // a newer run since
     await renderPanel();
-    fireEvent(window, new Event('swarm:toggle-terminal'));
+    fireEvent.click(screen.getByTestId('toggle'));       // the nav's terminal key
     await flush();
     expect(terminalStore.list().map((t) => t.cwd)).toEqual([NEW.path]);
   });

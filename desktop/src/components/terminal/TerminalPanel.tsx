@@ -309,11 +309,9 @@ export default function TerminalPanel() {
   return (
     <div
       data-testid="terminal-panel"
-      // Two layers (docs/design/terminal-locations.md "Layout"): a recessed chrome
-      // gutter that the resize handle lives in, and the terminal as a raised card
-      // inset in it — the same depth Canvas uses, so the terminal reads as its own
-      // surface, not as more chat.
-      className="flex flex-col flex-shrink-0 bg-[var(--color-bg-chrome)] border-t border-[var(--color-border)] px-2.5 pb-2.5"
+      // A sheet of its own under the chat or the page (`app-raised`, index.css "The
+      // shell"), as wide as they are; the gap above it is the resize handle.
+      className="app-raised terminal-panel flex flex-col flex-shrink-0"
       // display:none when collapsed (NOT unmount): xterm scrollback + live PTYs
       // survive collapse/reopen, and the element leaves the flow so chat reclaims
       // the full height.
@@ -533,7 +531,7 @@ export default function TerminalPanel() {
               {isShown && tab.status === 'exited' && (
                 <div
                   data-testid={`terminal-exited-${tab.id}`}
-                  className="absolute left-0 right-0 bottom-0 flex items-center gap-3 px-3 h-7 text-[11.5px] bg-[var(--color-bg-chrome)] border-t border-[var(--color-border)] text-[var(--color-text-muted)]"
+                  className="absolute left-0 right-0 bottom-0 flex items-center gap-3 px-5 h-8 text-[11.5px] bg-[var(--color-card)] border-t border-[var(--color-border)] text-[var(--color-text-muted)]"
                 >
                   <span>{typeof tab.exitCode === 'number' && tab.exitCode >= 0
                     ? t('ui.TerminalPanel.exitedCode', { code: tab.exitCode })

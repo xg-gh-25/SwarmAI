@@ -196,8 +196,9 @@ function verifyLayoutStructure(): {
     (c) => c.tagName === 'DIV' && c.getAttribute('data-testid') === 'workspace-explorer',
   );
 
-  // Main Chat Panel is now the SECOND child (main element with flex-1).
-  const mainChatPanel = children.find((c) => c.tagName === 'MAIN') as HTMLElement | undefined;
+  // Main Chat Panel is the SECOND column's first part; the terminal is under it there, so
+  // it never stands under the nav.
+  const mainChatPanel = children[1]?.firstElementChild as HTMLElement | undefined;
   const hasMainChatPanel = mainChatPanel?.classList.contains('app-main') ?? false;
 
   // Correct ordering (2-col): LeftSidebar -> MainChatPanel, no explorer column.
@@ -593,7 +594,9 @@ describe('ThreeColumnLayout - Property-Based Tests', () => {
           // The explorer column DIV that used to sit between them is gone (overlay now).
           expect(children[0].tagName).toBe('ASIDE');
           const lastChild = children[children.length - 1];
-          expect(lastChild.tagName).toBe('MAIN');
+          expect(children).toHaveLength(2);
+          expect(lastChild.firstElementChild?.tagName).toBe('MAIN');
+          expect(lastChild.lastElementChild?.getAttribute('data-testid')).toBe('terminal-panel');
           // no explorer column in the main row
           const hasExplorerColumn = children.some(
             (c) => c.getAttribute('data-testid') === 'workspace-explorer',

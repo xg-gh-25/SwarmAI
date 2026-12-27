@@ -18,12 +18,13 @@
  *
  * `data-strand` marks what the light strand is drawn between (SwarmFlow), in order.
  */
-import { useEffect, type CSSProperties } from 'react';
+import { useEffect, useSyncExternalStore, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { LAYOUT_CONSTANTS, useLayout } from '../../contexts/LayoutContext';
 import { useOverlay } from '../../contexts/OverlayContext';
 import { useTerminal } from '../../contexts/TerminalContext';
+import { terminalStore } from '../../stores/TerminalStore';
 import { goChats, goSwarmOut, useMainPlace } from '../../stores/mainPlaceStore';
 import { openExternal } from '../../utils/openExternal';
 import { closeOpenOverlays } from './useExclusiveOverlay';
@@ -42,6 +43,7 @@ export function LeftNav() {
   const { setSettingsTab } = useLayout();
   const { activeOverlay, openOverlay, closeOverlay, agentId } = useOverlay();
   const { panelOpen: terminalOpen, togglePanel: toggleTerminal } = useTerminal();
+  const shells = useSyncExternalStore((cb) => terminalStore.subscribe(cb), () => terminalStore.count());
   const main = useMainPlace();
   const qc = useQueryClient();
   const botsWaiting = useBotsWaitingCount();
@@ -119,6 +121,7 @@ export function LeftNav() {
         <button type="button" className="nav-foot-btn" title={t('nav.terminalShortcut')} onClick={toggleTerminal}
           aria-pressed={terminalOpen} data-testid="nav-terminal">
           <NavSvgIcon name="terminal" />
+          {shells > 0 && <span className="nav-foot-count" data-testid="terminal-badge" aria-label={t('nav.shellsOpen', { count: shells })}>{shells}</span>}
         </button>
       </div>
     </aside>

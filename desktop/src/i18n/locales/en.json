@@ -63,9 +63,9 @@
   "nav": {
     "swarmcore": "SwarmCore",
     "channels": "Channels",
-    "terminal": "Terminal",
+    "shellsOpen_one": "{{count}} shell open",
+    "shellsOpen_other": "{{count}} shells open",
     "terminalShortcut": "Terminal ({{mod}}`)",
-    "toggleTerminal": "Toggle terminal ({{mod}}`)",
     "hint": {
       "send": "send",
       "newline": "newline",

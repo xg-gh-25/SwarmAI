@@ -91,7 +91,7 @@ function mix(fg: string, bg: string, weight: number): string {
  *  Output text is the app's text colour eased toward the card (XG 2026-10-23: full
  *  --color-text on the dark card glared); the cursor keeps the accent. */
 function themeFor(dark: boolean): ITheme {
-  const css = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
+  const css = typeof document === 'undefined' ? null : getComputedStyle(document.querySelector('.terminal-card') ?? document.documentElement);
   const v = (name: string, fallback: string) => css?.getPropertyValue(name).trim() || fallback;
   // The card the terminal sits in (TerminalPanel .terminal-card), so the text area
   // and the card are one surface.

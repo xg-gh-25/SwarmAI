@@ -29,10 +29,6 @@ import { terminalLocation } from '../stores/terminalLocation';
 
 const PANEL_OPEN_KEY = 'terminalPanelOpen';
 
-/** Window event the BottomBar (outside this provider) dispatches to toggle the
- *  panel (a window event, so the bar needs no context from this provider). */
-export const TERMINAL_TOGGLE_EVENT = 'swarm:toggle-terminal';
-
 /** Window event: reveal the panel at the current location (terminalLocation) —
  *  the BottomBar location chip and the ⌘⇧` switch. TerminalPanel handles it. */
 export const TERMINAL_GOTO_EVENT = 'swarm:terminal-goto';
@@ -89,12 +85,6 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   }, [panelOpen, setPanelOpen]);
 
   // Let the decoupled BottomBar button toggle the panel via a window event.
-  useEffect(() => {
-    const onToggle = () => togglePanel();
-    window.addEventListener(TERMINAL_TOGGLE_EVENT, onToggle);
-    return () => window.removeEventListener(TERMINAL_TOGGLE_EVENT, onToggle);
-  }, [togglePanel]);
-
   const openTerminal = useCallback(
     (opts: OpenTerminalOptions): string => {
       const tab = terminalStore.openTerminal(opts);

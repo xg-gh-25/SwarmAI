@@ -903,6 +903,8 @@ body {
   border-radius: 14px;
   color: var(--color-text-muted);
 }
+/* shells open in the terminal */
+.nav-foot-count { margin-left: 4px; font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .nav-foot-btn:hover,
 .nav-foot-btn[aria-pressed="true"] { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 .nav-row:focus-visible,
@@ -1472,15 +1474,13 @@ body {
   background: var(--color-card);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
-/* The terminal panel's raised card (TerminalPanel): the same depth as the Canvas
-   content card, inset in the recessed --color-bg-chrome gutter below the chat, so
-   chat, Canvas and terminal are three distinct surfaces. The xterm surface uses
-   the card colour (TerminalTab themeFor). */
+/* The terminal (TerminalPanel): a rounded sheet under the chat or the page, on their
+   margins. The xterm surface uses the card colour (TerminalTab themeFor). */
+.terminal-panel { margin: 0 10px 4px 4px; }
 .terminal-card {
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: 20px;
   background: var(--color-card);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-sheet);
   overflow: hidden;
 }
 /* The selected row of either Canvas list (Artifacts, Changes): a primary tint on the

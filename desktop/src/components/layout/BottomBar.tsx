@@ -2,7 +2,7 @@
  * BottomBar -- thin status bar spanning full app width below all 3 columns.
  *
  * Displays:
- * - Left: connection status dot, agent name, workspace name, app version, terminal toggle
+ * - Left: connection status dot, agent name, workspace name, where a terminal opens, app version
  * - Right: keyboard shortcut hints with badge styling
  *
  * Uses raw useContext (not useHealth) to avoid crashes when HealthProvider
@@ -15,8 +15,7 @@ import { modKeyLabel } from '../../utils/platform';
 import { HealthContext } from '../../contexts/HealthContext';
 import { useSessionMeta } from '../../contexts/LayoutContext';
 import { isDesktop } from '../../services/tauri';
-import { terminalStore } from '../../stores/TerminalStore';
-import { TERMINAL_TOGGLE_EVENT, TERMINAL_GOTO_EVENT } from '../../contexts/TerminalContext';
+import { TERMINAL_GOTO_EVENT } from '../../contexts/TerminalContext';
 import { terminalLocation } from '../../stores/terminalLocation';
 
 // ── Main Component ──────────────────────────────────────────────────────────
@@ -52,15 +51,6 @@ export function BottomBar({ composer = true }: { composer?: boolean }) {
     }
   }, []);
 
-  // Integrated-terminal count — subscribe directly to the module-level store
-  // (no provider dependence; BottomBar is a sibling of TerminalProvider).
-  const terminalCount = useSyncExternalStore(
-    (cb) => terminalStore.subscribe(cb),
-    () => terminalStore.count(),
-  );
-  const toggleTerminal = useCallback(() => {
-    window.dispatchEvent(new CustomEvent(TERMINAL_TOGGLE_EVENT));
-  }, []);
   // Where a terminal opens for the chat in front (terminalLocation); clicking the
   // chip reveals the panel there.
   const termLoc = useSyncExternalStore(
@@ -116,24 +106,6 @@ export function BottomBar({ composer = true }: { composer?: boolean }) {
         {appVersion && (
           <span className="opacity-60">v{appVersion}</span>
         )}
-        {/* Integrated terminal toggle + open-count badge (⌘`/Ctrl-` also toggles). */}
-        <button
-          onClick={toggleTerminal}
-          className="flex items-center gap-1 h-6 px-2 -mx-1 rounded-md hover:bg-[var(--color-hover)] hover:opacity-100 opacity-80 transition-opacity cursor-pointer text-[var(--color-text-muted)]"
-          title={t('nav.toggleTerminal')}
-          data-testid="terminal-toggle"
-        >
-          <span className="text-[11px]">{mod}</span>
-          <span>{t('nav.terminal')}</span>
-          {terminalCount > 0 && (
-            <span
-              className="ml-0.5 px-1 rounded-[7px] bg-[var(--color-accent,#2f81f7)] text-white text-[8px] font-semibold leading-[1.4]"
-              data-testid="terminal-badge"
-            >
-              {terminalCount}
-            </span>
-          )}
-        </button>
       </div>
 
       {/* Spacer */}

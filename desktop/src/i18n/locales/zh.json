@@ -63,9 +63,9 @@
   "nav": {
     "swarmcore": "SwarmCore",
     "channels": "渠道管理",
-    "terminal": "终端",
+    "shellsOpen_one": "{{count}} 个终端开着",
+    "shellsOpen_other": "{{count}} 个终端开着",
     "terminalShortcut": "终端（{{mod}}`）",
-    "toggleTerminal": "打开或收起终端（{{mod}}`）",
     "hint": {
       "send": "发送",
       "newline": "换行",

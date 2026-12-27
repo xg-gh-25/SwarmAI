@@ -16,6 +16,7 @@ import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import { TerminalProvider } from '../../contexts/TerminalContext';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { GO_CHATS_EVENT, GO_SWARM_OUT_EVENT, publishMainPlace } from '../../stores/mainPlaceStore';
+import { terminalStore } from '../../stores/TerminalStore';
 import { LeftNav } from './LeftNav';
 import { PLACES, type PlaceId } from './navTable';
 
@@ -123,9 +124,17 @@ describe('LeftNav', () => {
     expect(screen.getByTestId('nav-bots-badge').textContent).toBe('99+');
   });
 
+  it('the terminal key says how many shells are open', () => {
+    const count = vi.spyOn(terminalStore, 'count').mockReturnValue(2);
+    show();
+    expect(screen.getByTestId('terminal-badge')).toHaveTextContent('2');
+    count.mockRestore();
+  });
+
   it('the terminal key shows and hides the terminal', () => {
     show();
     const key = screen.getByTestId('nav-terminal');
+    expect(screen.queryByTestId('terminal-badge')).toBeNull();
     expect(key).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(key);
     expect(key).toHaveAttribute('aria-pressed', 'true');

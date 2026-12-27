@@ -327,9 +327,10 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
           {/* Canvas (FileViewerPanel) moved INTO ChatPage (below ChatHeader) so
               it belongs to the current tab — see ChatPage's useCanvasHost. It is
               NO LONGER a layout-level sibling here. */}
-          <MainChatPanel>{children}</MainChatPanel>
-        </div>
-
+          {/* The terminal stands under the chat or the page, never under the nav: opening it
+              must not move the keys of the nav. */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <MainChatPanel>{children}</MainChatPanel>
         {/* Integrated terminal panel — flex sibling BELOW chat, ABOVE the status
             bar (Gate-1 C3: shrinks chat by its height, never overlays). ALWAYS
             mounted; it self-hides via display:none when collapsed (see
@@ -337,7 +338,9 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
             collapse/reopen preserves xterm scrollback + live PTYs instead of
             unmount → term.dispose() → history loss. The Ctrl/Cmd-` hotkey / ▾
             button flip panelOpen, which drives the self-hide. */}
-        <ErrorBoundary variant="region"><TerminalPanel /></ErrorBoundary>
+            <ErrorBoundary variant="region"><TerminalPanel /></ErrorBoundary>
+          </div>
+        </div>
 
         {/* SwarmWS lives in the OverlayHost registry (overlaySurfaces.tsx). Its
             ExplorerProvider is mounted by the Workspace overlay itself, so the tree
