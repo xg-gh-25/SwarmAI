@@ -846,7 +846,8 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         # *blocked*: the model could not be reached (``model_gate.kind_of``)
         base.pop("blocked", None)       # a review's, when this step failed for its own reason
         if model_gate.note(blocked):
-            base["blocked"], reason = blocked, model_gate.words(blocked)
+            base["blocked"] = blocked
+            _, reason = ended("failed", reason)
         # the day's digest and the reminders need no model: they still go out (alone) when
         # a step failed, and the reminders are settled from that message
         ctx.notify, ctx.watched = [], []

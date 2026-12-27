@@ -52,6 +52,8 @@ def world(monkeypatch):
     for name in ("_checked", "_reconnected", "_held", "_running", "_again"):
         monkeypatch.setattr(triggers, name, {})
     w = {"probe": "", "lost": False, "probes": 0}
+    CLOCK.now = 0.0
+    monkeypatch.setattr(model_gate, "time", CLOCK)
 
     def probe():
         w["probes"] += 1
@@ -72,7 +74,19 @@ def _setup(tmp_path, monkeypatch, *threads):
     return ws, adapter, prompts
 
 
+class _Clock:
+    """The gate's clock, which ``_tick`` moves with the made-up loop time."""
+    now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+CLOCK = _Clock()
+
+
 async def _tick(now: float) -> None:
+    CLOCK.now = float(now)
     await triggers._tick(now, False, triggers.datetime.now)
     while triggers._running:
         await asyncio.gather(*list(triggers._running.values()))
@@ -281,7 +295,6 @@ def test_an_outage_met_reading_the_persons_own_messages_drops_none_of_them(
         world["probe"] = ""
         monkeypatch.setattr(reader, "_ask_own", lambda p, s: {
             "commitments": [], "ask_kind": "none", "asked": "", "done": []})
-        monkeypatch.setattr(model_gate, "_state", {**model_gate._state, "ask_at": 0.0})
         await _tick(2400)
         assert queue.pending(BOT, ["inbox"]) == [] and "blocked" not in _wakes()[-1]
     asyncio.run(go())
@@ -337,3 +350,25 @@ def test_a_failure_of_its_own_is_never_hidden_behind_the_outage(tmp_path, monkey
     [wake] = _wakes()
     assert "input could not be read" in wake["reason"] and "blocked" not in wake
     assert ledger.summary(BOT)["failure_streak"] == 1 and "inbox" not in ledger.summary(BOT)["cursors"]
+
+
+def test_an_outage_found_reading_never_hides_an_input_that_could_not_be_read(tmp_path, monkeypatch, world):
+    from core.bots import inputs, record_hashes, store
+    ws, _adapter, _ = _setup(tmp_path, monkeypatch)
+
+    class Broken(bf.FakeAdapter):
+        async def pending(self, bot_id, cursor):
+            raise RuntimeError("the calendar did not answer")
+    monkeypatch.setitem(inputs._ADAPTERS, "calendar", Broken())
+    path = ws / "Bots" / BOT / "bot.yaml"
+    path.write_text(path.read_text().replace("inputs: [inbox]", "inputs: [inbox, calendar]"))
+    record_hashes.confirm(BOT)
+    store.accept(ws, BOT, inputs=["inbox", "calendar"])
+
+    def refuse(prompt, schema):
+        raise region_error()
+    monkeypatch.setattr(reader, "_ask", refuse)
+    asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws, today=TODAY))
+    [wake] = _wakes()
+    assert "input could not be read" in wake["reason"] and "blocked" not in wake
+    assert model_gate.blocked() == "region", "the outage is known all the same"

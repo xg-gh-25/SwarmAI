@@ -844,7 +844,7 @@ async def _tick(now: float, hosted: bool, clock: Callable[[], datetime]) -> None
     from core.bots import model_gate
     await _reconnect(now, hosted)
     try:
-        back = await model_gate.came_back(now)
+        back = await model_gate.came_back()
     except Exception:  # noqa: BLE001 — asked again at a later tick
         logger.warning("bots: whether the model answers could not be asked", exc_info=True)
         back = False

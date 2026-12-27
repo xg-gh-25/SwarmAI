@@ -117,7 +117,7 @@ def hold() -> bool:
 
 async def came_back(now: Optional[float] = None) -> bool:
     """Whether the model answers again since a wake was held (once; module docstring).
-    *now*: the monotonic time."""
+    *now*: the monotonic time, the gate's own clock (an event loop's may differ from it)."""
     from core import executors
     at = time.monotonic() if now is None else now
     if _sign_in_lost():
