@@ -25,7 +25,7 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``[{tool, path}]`` (each file the session read), ``sessions`` (the research session
   ids), ``actions`` ``[{action, thread, verdict, reason, result}]``, ``measures``
   ``{measure: number | null}``, ``cursors`` ``{input: cursor}`` (kept from a wake that did
-  not fail, or that failed only on ``input_errors``), ``dm`` — the wake's one message to the person
+  not fail, or that failed only on ``input_errors`` or ``blocked``), ``dm`` — the wake's one message to the person
   (``executor.send_wake_message``): ``{built, delivered, why, result, threads, told,
   digest, reminders?, report_week?, report_snapshot?}`` with ``told`` ``{thread: facts sha}``
   (each thread it told, and the facts it told it with), ``digest`` ``{kind: morning |
@@ -34,6 +34,9 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   report whole, the week and the table it carried (``report.history``),
   ``input_errors`` ``{input: error type}`` (an input whose ``pending`` failed: the wake is
   ``failed``, and only the inputs it read have a cursor in it, which is kept),
+  ``blocked`` (why the model could not be reached, ``core.bots.model_gate``: the wake is
+  ``failed`` but says nothing about the Bot, so the failure streak and the week's report
+  skip it; its work waits),
   ``ran_at`` (the place it ran: ``local``, or the machine of a Bot whose home is another
   one) and ``research_at`` ``[{group, ran_at, location?, dispatch_id?, fell_back?, why?,
   tried?}]`` (where each group's research ran: here, a place it was delegated to, or here
@@ -205,7 +208,7 @@ def _trigger(value: dict) -> dict:
 
 def _keeps_cursors(record: dict) -> bool:
     """Whether the summary takes this wake's cursors (``_summary``)."""
-    return (record.get("outcome") != "failed" or bool(record.get("input_errors"))) \
+    return (record.get("outcome") != "failed" or bool(record.get("input_errors") or record.get("blocked"))) \
         and isinstance(record.get("cursors"), dict)
 
 
@@ -460,8 +463,8 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
             since: Optional[str] = None) -> dict:
     """What the page, the pre-check and Needs You read: the last wakes (newest first),
     each measure's series, the failure streak (failed wakes in a row, counting only those
-    after *since*: the person resuming the Bot starts it again; a wake killed by a stop is
-    neither counted nor ends it), the wake a stop killed (``interrupted``: its ``started``
+    after *since*: the person resuming the Bot starts it again; a wake killed by a stop, or
+    one the model could not be reached for (``blocked``), is neither counted nor ends it), the wake a stop killed (``interrupted``: its ``started``
     record, or None), open items and
     escalations, the saved input cursors, the last measured values, what the delivered
     messages told (``told``: thread -> facts sha), the last digest delivered and when the
@@ -523,8 +526,8 @@ def _summary(records: list[dict], since: Optional[str]) -> dict:
     wakes = [r for r in records if r["kind"] == "wake"]
     streak = 0
     for r in reversed(wakes):
-        if _killed(r):
-            continue        # killed, not failed: neither counted nor the streak's end
+        if _killed(r) or r.get("blocked"):
+            continue        # killed, or the model out of reach: neither counted nor the streak's end
         if r.get("outcome") != "failed" or (since and str(r.get("at") or "") <= since):
             break
         streak += 1
@@ -540,9 +543,9 @@ def _summary(records: list[dict], since: Optional[str]) -> dict:
         if r.get("measures"):
             last_measures = dict(r["measures"])
         # a failed wake's cursors are not kept (it sees the same threads again), except the
-        # wake that failed only because an input could not be read: the inputs it did read
-        # keep theirs (the broken one has none in the record)
-        if (r.get("outcome") != "failed" or r.get("input_errors")) and isinstance(r.get("cursors"), dict):
+        # wake that failed only because an input or the model could not be reached: what it
+        # did handle keeps its cursor (an input it left has none in the record)
+        if _keeps_cursors(r):
             cursors.update(r["cursors"])
         dm = r.get("dm")
         if isinstance(dm, dict) and dm.get("delivered"):

@@ -30,7 +30,7 @@ export function placeLabel(place: string | null | undefined, t: T): string {
 /** The status codes the page translates (core/bots/runner.STATUS_CODES). */
 export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed',
   'no_sop', 'no_method', 'home_checking', 'home_unavailable', 'home_cannot', 'paused', 'connecting',
-  'online', 'working', 'offline', 'no_input'] as const;
+  'online', 'working', 'offline', 'no_input', 'no_model'] as const;
 /** The unmet-need codes of a home check (core/bots/runtime); `personal_channels:<kind>` aside. */
 const KNOWN_UNMET = ['private', 'private_context', 'always_on', 'not_resident', 'no_answer', 'out_of_date',
   'not_found', 'stopped', 'cert_expired', 'disk_full', 'crash_loop', 'cert_unreadable', 'signin_expired', 'cert_missing'];
@@ -87,6 +87,8 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
       return join(t('ui.BotsOverlay.reason_no_input', {
         inputs: strings(p.inputs).map((k) => t(`ui.BotsOverlay.input_${k}`, { defaultValue: k })).join(', ') }),
         failureWords(p, t));
+    case 'no_model':
+      return t(`ui.BotsOverlay.reason_no_model_${String(p.kind ?? '')}`, { defaultValue: bot.status_reason });
     case 'changed':
       return t('ui.BotsOverlay.reason_changed', {
         kinds: strings(p.kinds).map((k) => t(`ui.BotsOverlay.record_${k}`, { defaultValue: k })).join(', ') });

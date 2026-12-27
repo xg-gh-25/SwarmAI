@@ -15,8 +15,9 @@
    ``paused``. Any other Bot is, from the live facts of this backend's one Bot runtime
    (``core.bots.triggers``): ``working`` while a wake of it runs (with how many items it
    took up and how many are left, ``progress``); ``offline`` while an input it reads
-   cannot be read (each with its fix, ``inputs.input_health``) or none of its inputs is
-   set up here; ``connecting`` while an input it reads has not answered since the backend
+   cannot be read (each with its fix, ``inputs.input_health``), none of its inputs is
+   set up here, or the model cannot be reached (``core.bots.model_gate``: such a wake is
+   recorded with ``blocked`` and is no failure of the Bot's); ``connecting`` while an input it reads has not answered since the backend
    started; else ``online``. Failed wakes are a fact under any of these, never a state of
    their own: when its last ``ledger.FAILURE_STREAK`` finished wakes since the person's
    last resume failed, the params carry ``failed`` (the streak) and ``last_reason``
@@ -207,7 +208,7 @@ def _workspace() -> Path:
 STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed",
                 "no_sop", "no_method", "home_checking", "home_unavailable",
                 "home_cannot", "paused", "connecting", "online", "working", "offline",
-                "no_input")
+                "no_input", "no_model")
 
 
 def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition] = None,
@@ -270,7 +271,7 @@ def failure_params(summary: dict, streak: Optional[int] = None) -> dict:
     if streak < ledger.FAILURE_STREAK:
         return {}
     last = next((w for w in summary.get("last_wakes") or ()
-                 if w.get("outcome") == "failed" and not ledger._killed(w)), {})
+                 if w.get("outcome") == "failed" and not ledger._killed(w) and not w.get("blocked")), {})
     return {"failed": streak, "last_reason": str(last.get("reason") or "")[:LAST_REASON_MAX]}
 
 
@@ -343,7 +344,10 @@ def running_status(bot_id: str, summary: Optional[dict], home: Any, paused: bool
     from core.bots import triggers
     if definition is None or getattr(home, "remote", False) or not triggers.running_here():
         return Status(ONLINE, "online" + tail, home, code="online", params=failure)
-    from core.bots import inputs
+    from core.bots import inputs, model_gate
+    no_model = model_gate.status()
+    if no_model is not None:
+        return Status(OFFLINE, model_gate.words(no_model["kind"]), home, code="no_model", params=no_model)
     read, missing = live_kinds(definition, accepted)
     if missing and not read:
         return Status(OFFLINE, "none of its inputs is set up on this machine: "
@@ -617,7 +621,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     import functools
 
     from core import executors
-    from core.bots import executor, research
+    from core.bots import executor, model_gate, research
     from core.bots import review as review_work
     from core.bots.inputs import (PERSONAL_KINDS, REVIEW, BotView, accepted_inputs, adapter_for,
                                   cursor_for, is_structured, work_of)
@@ -734,12 +738,22 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         left_follow = review_work.left_follow_ups(review_found, review_todo)
         if left_follow:
             base[review_work.LEFT_FOLLOW] = left_follow
-    _PROGRESS[bot_id].update(total=len(threads) + len(review_todo), left=len(threads) + len(review_todo),
-                             reviews=len(review_todo))
     open_items = await executors.run_in("bots", loops.normalize_items, summary["open_items"])
     # someone else's message matters only in a thread a waiting loop is about
     activity, unread = loops.relevant(loops.pending(bot_id, defn.inputs), open_items)
     loops.mark_done(bot_id, unread)
+    if threads or review_todo or activity:
+        blocked = await executors.run_in("io", model_gate.blocked)
+        if blocked:
+            # the model cannot be reached: what needs it stays outstanding (no cursor of an
+            # input whose threads are left), and the rest of the wake goes on
+            base["blocked"] = blocked
+            model_gate.hold()
+            for t in threads:
+                cursors.pop(t.input, None)
+            threads, review_todo, activity = [], [], []
+    _PROGRESS[bot_id].update(total=len(threads) + len(review_todo), left=len(threads) + len(review_todo),
+                             reviews=len(review_todo))
     # open loops and tracked items that are due get one reminder a day (no research)
     reminders = await executors.run_in("bots", loops.reminders_due, records, open_items, now)
     if state.measures:
@@ -775,7 +789,10 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
 
     # one change that fails while others are reviewed never fails the wake: it uses up one
     # of its tries, and its own record says why (core.bots.review.wake_failed)
-    review_broke = review_work.wake_failed(review_rows)
+    review_broke = review_work.wake_failed([r for r in review_rows if not r.get("blocked")])
+    out_of_reach = next((r["blocked"] for r in review_rows if r.get("blocked")), None)
+    if out_of_reach:
+        base["blocked"] = out_of_reach
 
     def review_reason() -> str:
         done = sum(1 for r in review_rows if r.get("outcome") != "failed")
@@ -789,6 +806,19 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
 
     def review_failed() -> str:
         return "a review failed: " + "; ".join(review_failures)[:250]
+
+    def ended(outcome: str, reason: str) -> tuple[str, str]:
+        # why the wake failed, when it did. A failure of its own is never hidden behind the
+        # model being out of reach: only a wake with no other one keeps ``blocked``
+        if base.get("blocked"):
+            outcome, reason = "failed", model_gate.words(base["blocked"])
+        if review_broke:
+            outcome, reason = "failed", review_failed()
+        if input_errors:
+            outcome, reason = "failed", _input_failure(input_errors)
+        if review_broke or input_errors:
+            base.pop("blocked", None)
+        return outcome, reason
     if not threads and not activity and not reminders:
         dm = await executor.send_wake_message(ctx) if digest or ctx.weekly or ctx.review_told else None
         # a message counts only once it went out: one that was built and not delivered
@@ -801,10 +831,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if dm and not told:
             reason += f"; the message was not sent ({str(dm.get('why') or 'not delivered')[:120]})"
-        if review_broke:
-            outcome, reason = "failed", review_failed()
-        if input_errors:
-            outcome, reason = "failed", _input_failure(input_errors)
+        outcome, reason = ended(outcome, reason)
         await write("wake", **base, outcome=outcome, reason=reason, **_review_actions(review_rows),
                     measures=measures, measure_notes=measure_notes, cursors=cursors, dm=dm)
         return outcome
@@ -815,7 +842,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     loop_rows: list[dict] = []
     research_at: list[dict] = []
 
-    async def failed(reason: str) -> str:
+    async def failed(reason: str, blocked: str = "") -> str:
+        # *blocked*: the model could not be reached (``model_gate.kind_of``)
+        base.pop("blocked", None)       # a review's, when this step failed for its own reason
+        if model_gate.note(blocked):
+            base["blocked"], reason = blocked, model_gate.words(blocked)
         # the day's digest and the reminders need no model: they still go out (alone) when
         # a step failed, and the reminders are settled from that message
         ctx.notify, ctx.watched = [], []
@@ -833,6 +864,8 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     if activity:
         loop_rows.extend(await executor.run_loop_activity(ctx, activity, records,
                                                           tz=now.tzinfo))
+        if model_gate.blocked() and any(r.get("change") == "not read" for r in loop_rows):
+            base["blocked"] = model_gate.blocked()      # met here first: the rest stays queued
         reminders = await executors.run_in("bots", loops.reminders_due, records, ctx.open_items, now)
     executor.remind_loops(ctx, reminders, now)
     if not threads:
@@ -853,10 +886,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
-        if review_broke:
-            outcome, reason = "failed", review_failed()
-        if input_errors:
-            outcome, reason = "failed", _input_failure(input_errors)
+        outcome, reason = ended(outcome, reason)
         await write("wake", **base, outcome=outcome, reason=reason, **_review_actions(review_rows),
                     loops=loop_rows, measures=measures, measure_notes=measure_notes,
                     cursors=cursors, dm=dm)
@@ -870,7 +900,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             facts = await read_thread(t, catalog)
         except Exception as exc:  # noqa: BLE001 — recorded; the streak counts it
             logger.warning("bots: %s reader failed on %s", bot_id, t.id, exc_info=True)
-            return await failed(f"reading a thread failed ({type(exc).__name__})")
+            return await failed(f"reading a thread failed ({type(exc).__name__})", model_gate.kind_of(exc))
         named = [b for b in research.alias_matches(t, aliases)
                  if b in catalog and b not in facts["projects"]]
         if named:
@@ -923,7 +953,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             except research.ResearchFailed as exc:
                 for key in context:
                     context[key].extend(exc.context.get(key) or [])
-                return await failed(f"research failed: {exc.why}")
+                return await failed(f"research failed: {exc.why}", exc.blocked)
         for key in context:
             context[key].extend(result.context.get(key) or [])
         group_ids = {t.id for t in group.threads}
@@ -940,13 +970,10 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     # ⑤ executor (the wake's message goes out at its end), then the reminders it carried
     rows = await executor.execute_actions(ctx, proposals)
     loop_rows.extend(await executor.settle_reminders(ctx))
-    failed_now = bool(input_errors or review_broke)
-    reason = _input_failure(input_errors) if input_errors else \
-        review_failed() if review_broke else \
-        "; ".join(x for x in (f"{len(threads)} thread(s)", review_reason()) if x)
-    await write("wake", **base, outcome="failed" if failed_now else "done", reason=reason,
+    outcome, reason = ended("done", "; ".join(x for x in (f"{len(threads)} thread(s)", review_reason()) if x))
+    await write("wake", **base, outcome=outcome, reason=reason,
                 threads=thread_rows, facts=ctx.facts, brains=sorted({b for g in groups for b in g.brains}),
                 context=context, notes=sum(len(v) for v in ctx.notes.values()),
                 actions=[*review_rows, *rows], loops=loop_rows, research_at=research_at,
                 measures=measures, measure_notes=measure_notes, cursors=cursors, dm=ctx.dm)
-    return "failed" if failed_now else "done"
+    return outcome

@@ -47,7 +47,9 @@ by the adapter itself for one that reports its sources', ``REPORTS_HEALTH``): a 
 that expired (``SourceAuthError``) or an input that cannot be read is unhealthy with its
 fix, one Needs You item, and wakes nobody for that input; a call that does not answer in
 ``POLL_TIMEOUT_S`` is a hang, unhealthy too. An input that is unhealthy is connected
-again at each check until it answers. Only the inputs some Bot reads are connected, and
+again at each check until it answers. While the model itself cannot be reached (the
+sign-in ended, the region or the network refuses it: ``core.bots.model_gate``) no Bot is
+woken for work that needs it, and every Bot is checked at once when it answers again. Only the inputs some Bot reads are connected, and
 one whose ``configured()`` says it is not set up here (``inputs.source_configured``) is
 not read at all: no server started, and an earlier health report of it is dropped.
 
@@ -428,6 +430,13 @@ def _loop_work(state: Any, now: datetime) -> bool:
     return bool(loops.reminders_due(state.records, open_items, now))
 
 
+def _reminder_due(state: Any, now: datetime) -> bool:
+    """Whether an open loop's reminder is due: the loop work that needs no model. Blocking."""
+    from core.bots import loops
+    return bool(loops.reminders_due(state.records, loops.normalize_items(
+        state.summary.get("open_items") or []), now))
+
+
 def _due(key: tuple[str, str], every: float, now: float, force: bool) -> bool:
     """Whether the check *key* is due (it is marked when it is made, ``_checked``)."""
     last = _checked.get(key)
@@ -475,7 +484,7 @@ async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: boo
     returns the trigger it was woken with, or None. Its state and ledger are read only
     when one of its checks is due."""
     from core import executors
-    from core.bots import inputs
+    from core.bots import inputs, model_gate
     until = _held.get(bot_id)
     if _busy(bot_id) or (until is not None and now < until):
         return None         # its wake reads the same work; a held Bot is not woken
@@ -522,8 +531,18 @@ async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: boo
                                 POLL_TIMEOUT_S)
         if ok and isinstance(count, int) and count > 0:
             reasons.append({"kind": "input", "value": kind})
+    if await executors.run_in("io", model_gate.blocked):
+        # the model cannot be reached: only what needs none wakes the Bot (a structured
+        # input, a reminder due); the rest stays outstanding until ``_tick`` finds it back
+        waits = [r for r in reasons if not inputs.is_structured(inputs.adapter_for(r["value"]))]
+        reasons = [r for r in reasons if r not in waits]
+        if waits or loops_due:
+            await executors.run_in("io", model_gate.hold)
+        if not reasons and loops_due and await executors.run_in("io", _reminder_due, state,
+                                                                clock().astimezone()):
+            reasons.append({"kind": "loops"})
     # any wake does the loop work, so the loops are asked only when no input woke the Bot
-    if not reasons and loops_due:
+    elif not reasons and loops_due:
         if await executors.run_in("io", _loop_work, state, clock().astimezone()):
             reasons.append({"kind": "loops"})
     if not reasons:
@@ -576,6 +595,8 @@ def check_now(kind: Optional[str] = None, *, bot_id: Optional[str] = None) -> Op
     (it checks every Bot itself), it does nothing."""
     if bot_id:
         _held.pop(bot_id, None)        # the person resumed it: no hold of a start stands
+        from core.bots import model_gate
+        model_gate.ask_soon()
     if not _state["ready"]:
         return None
     try:
@@ -820,8 +841,14 @@ async def run_timer_loop(clock: Callable[[], datetime] = datetime.now, hosted: b
 
 
 async def _tick(now: float, hosted: bool, clock: Callable[[], datetime]) -> None:
+    from core.bots import model_gate
     await _reconnect(now, hosted)
-    await check(hosted, now=now, clock=clock)
+    try:
+        back = await model_gate.came_back(now)
+    except Exception:  # noqa: BLE001 — asked again at a later tick
+        logger.warning("bots: whether the model answers could not be asked", exc_info=True)
+        back = False
+    await check(hosted, now=now, force=back, clock=clock)
     if not hosted:
         await refresh_reviews(now)
 

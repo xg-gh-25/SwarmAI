@@ -93,10 +93,12 @@ _ACTIONS_LINE = re.compile(r"^\s*ACTIONS\s*:?\s*$", re.MULTILINE)
 
 class ResearchFailed(Exception):
     """A research run that did not end with a usable ACTIONS block. ``why``; ``context``:
-    what its context held when it had started (recorded in the ledger all the same)."""
+    what its context held when it had started (recorded in the ledger all the same);
+    ``blocked``: why the model could not be reached (``core.bots.model_gate``), or empty."""
 
-    def __init__(self, why: str, context: Optional[dict] = None) -> None:
+    def __init__(self, why: str, context: Optional[dict] = None, blocked: str = "") -> None:
         super().__init__(why)
+        self.blocked = blocked
         self.why = why
         self.context = context or {}
 
@@ -374,6 +376,7 @@ async def run_research(*, bot_id: str, bot_name: str, keeps: str, goal: str, sop
                        group_index: int = 0) -> ResearchResult:
     """Research one group of threads (module docstring). Raises ResearchFailed."""
     from core import executors
+    from core.bots import model_gate
     from core.bots.definition import bot_dir
     from core.project_agent_session import brain_dir
     from core.unattended import READ_TOOLS, ReadScope, UnattendedRefused, run_unattended
@@ -421,7 +424,7 @@ async def run_research(*, bot_id: str, bot_name: str, keeps: str, goal: str, sop
     if run.stopped:
         why = {"question": "it tried to ask a question", "approval": "it needed an approval",
                "error": f"its session stopped with an error: {run.detail}"}[run.stopped]
-        raise ResearchFailed(why, context)
+        raise ResearchFailed(why, context, blocked=model_gate.kind_of(run.code))
     try:
         actions, notes = parse_actions(run.text, {(u["brain"], u["unit"]) for u in units})
     except ResearchFailed as exc:

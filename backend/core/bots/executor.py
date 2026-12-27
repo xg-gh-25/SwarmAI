@@ -634,8 +634,10 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
     ThreadActivity)``, ``loops.pending``), one thread at a time; *records* is the ledger
     as the wake read it. Returns one row per change, and one per thread the reader failed
     on (``not read``, or ``dropped`` after ``loops.READ_ATTEMPTS``). Never raises for a
-    reader failure: the thread stays queued and the next thread is read."""
-    from core.bots import loops
+    reader failure: the thread stays queued and the next thread is read. When the model
+    cannot be reached (``core.bots.model_gate``, noted there) it stops: every thread left
+    stays queued and none uses up an attempt."""
+    from core.bots import loops, model_gate
     from core.bots.inputs import BotMessage, Participant
     from core.bots.reader import read_own_messages
     from core import executors
@@ -682,6 +684,9 @@ async def run_loop_activity(ctx: WakeContext, entries: list, records: list[dict]
             except Exception as exc:  # noqa: BLE001 — this thread stays queued, the rest goes on
                 logger.warning("bots: %s reader failed on own messages of %s", ctx.bot_id, tid,
                                exc_info=True)
+                if model_gate.note(model_gate.kind_of(exc)):
+                    rows.append({"thread": tid, "change": "not read", "why": model_gate.words(model_gate.blocked())})
+                    break
                 dropped = loops.read_failed(ctx.bot_id, [s for s, _a in acts])
                 rows.append({"thread": tid, "change": "dropped" if dropped else "not read",
                              "why": f"reading your own messages failed ({type(exc).__name__})"})

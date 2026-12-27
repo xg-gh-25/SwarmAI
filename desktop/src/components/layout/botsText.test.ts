@@ -38,6 +38,13 @@ describe('statusReason of a Bot that can run', () => {
     expect(say('working', { left: 3, total: 5 })).toBe('Working: 3 of 5 items left.');
     expect(say('offline', { sources: [{ kind: 'code_review', source: 'crux', fix: 'run mwinit -f', why: 'expired' }] }))
       .toBe('An input it needs cannot be read: crux (run mwinit -f).');
+    for (const lang of ['en', 'zh']) {
+      await i18n.changeLanguage(lang);
+      for (const kind of ['credentials', 'region', 'connection']) {
+        expect(say('no_model', { kind })).not.toMatch(/fallback|reason_no_model/);
+      }
+    }
+    await i18n.changeLanguage('en');
     expect(say('offline', { sources: [{ kind: 'inbox', source: '', fix: '', why: '' }] }))
       .toContain('check its sign-in and settings');
     expect(say('no_input', { inputs: ['calendar'] })).toContain('None of its inputs is set up');

@@ -97,7 +97,7 @@ def weekly_report(bot_id: str, records: Optional[list[dict]] = None,
     reviews = {"reviewed": 0, "published": 0, "kept": 0}
     measures: dict[str, dict] = {}
     for w in wakes:
-        if w.get("outcome") in outcomes:
+        if w.get("outcome") in outcomes and not w.get("blocked"):
             outcomes[w["outcome"]] += 1
         threads.update(str(t.get("thread")) for t in w.get("threads") or [] if isinstance(t, dict))
         for a in w.get("actions") or []:

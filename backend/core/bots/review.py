@@ -139,6 +139,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote, urlsplit
 
+from core.bots import model_gate
 from core.bots.inputs import BotThread, ReviewComment
 
 logger = logging.getLogger(__name__)
@@ -225,16 +226,19 @@ _REVIEW_LINE = re.compile(r"^\s*REVIEW\s*:?\s*$", re.MULTILINE)
 
 class ReviewFailed(Exception):
     """A review that could not be finished; ``why`` is recorded. ``unreadable``: the change
-    can never be read as it is (the source's ``ItemUnreadable``), so it is given up at once."""
+    can never be read as it is (the source's ``ItemUnreadable``), so it is given up at once.
+    ``blocked``: the model could not be reached (``core.bots.model_gate``): no try is used."""
 
-    def __init__(self, why: str, *, unreadable: bool = False) -> None:
+    def __init__(self, why: str, *, unreadable: bool = False, blocked: str = "") -> None:
         super().__init__(why)
         self.why = why
         self.unreadable = unreadable
+        self.blocked = blocked
 
     def fields(self) -> dict:
         """What a failed record and row carry."""
-        return {"reason": self.why[:300], **({"unreadable": True} if self.unreadable else {})}
+        return {"reason": self.why[:300], **({"unreadable": True} if self.unreadable else {}),
+                **({"blocked": self.blocked} if self.blocked else {})}
 
 
 # ── which threads ────────────────────────────────────────────────────────────
@@ -271,7 +275,7 @@ def failed_tries(records: list[dict], thread_id: Any, since: Optional[str] = Non
     working = {r.get("wake") for r in reviews if r.get("stage") == "done" and r.get("outcome") == "done"}
     mine = [r for r in reviews
             if r.get("thread") == thread_id and r.get("stage") == "done" and r.get("outcome") == "failed"
-            and not (since and str(r.get("at") or "") <= since)]
+            and not r.get("blocked") and not (since and str(r.get("at") or "") <= since)]
     if any(r.get("unreadable") for r in mine):
         return REVIEW_TRIES           # it can never be read as it is: no try is left
     return sum(1 for r in mine if r.get("wake") in working)
@@ -293,7 +297,7 @@ def given_up(rows: list[dict], records: list[dict], since: Optional[str] = None)
     again, and the person is told. One that can never be read as it is (``unreadable``) is
     given up at once, whatever else the wake did."""
     broke = wake_failed(rows)
-    return [r for r in rows if r.get("outcome") == "failed"
+    return [r for r in rows if r.get("outcome") == "failed" and not r.get("blocked")
             and (r.get("unreadable") or not broke
                  and failed_tries(records, r.get("thread"), since) + 1 >= REVIEW_TRIES)]
 
@@ -1235,7 +1239,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     if run.stopped:
         why = {"question": "it tried to ask a question", "approval": "it needed an approval",
                "error": f"its session stopped with an error: {run.detail}"}[run.stopped]
-        raise ReviewFailed(why)
+        raise ReviewFailed(why, blocked=model_gate.note(model_gate.kind_of(run.code)))
     return run, context, files, own, settled
 
 
@@ -1283,6 +1287,8 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
         rows.append(row)
         if row.get("outcome") == "failed":
             failures.append(f"{thread.id}: {row.get('reason')}")
+        if row.get("blocked"):
+            break           # no review can run now: the rest stay outstanding
     for row in given_up(rows, records, since):
         row["given_up"] = True
         thread = ctx.threads[row["thread"]]
