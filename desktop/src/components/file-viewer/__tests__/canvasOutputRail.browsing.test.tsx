@@ -39,6 +39,8 @@ const mkFile = (name: string, firstSeen = 1000): ReferencedFile => ({
   count: 1,
 });
 
+const row = (file: string) => document.querySelectorAll(`[data-testid="canvas-output-row"][data-file="${file}"]`);
+
 beforeEach(() => { mockFiles = []; });
 
 describe('CanvasOutputRail — browsing row + empty guard', () => {
@@ -57,6 +59,15 @@ describe('CanvasOutputRail — browsing row + empty guard', () => {
     expect(screen.getByTestId('canvas-browsing-row')).toBeTruthy();
   });
 
+  it('brings the Browsing row into view when a file is opened (the list shows about five rows)', () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = function scroll(this: Element) { into(this.getAttribute('data-testid')); };
+    const { rerender } = render(<CanvasOutputRail files={{ written: mockFiles }} selectedPath="/a/one.html" />);
+    rerender(<CanvasOutputRail files={{ written: mockFiles }} selectedPath="/a/two.html" />);
+    expect(into.mock.calls).toEqual([['canvas-browsing-item'], ['canvas-browsing-item']]);
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
   it('always labels the Browsing row (even with NO written outputs — a lone row needs context)', () => {
     mockFiles = [];
     render(<CanvasOutputRail files={{ written: mockFiles }} selectedPath="/some/where/deck.html" />);
@@ -67,7 +78,7 @@ describe('CanvasOutputRail — browsing row + empty guard', () => {
   it('injects the browsed file as a Browsing row when it is NOT a written output', () => {
     mockFiles = [mkFile('written.ts')];
     render(<CanvasOutputRail files={{ written: mockFiles }} selectedPath="/some/where/deck.html" />);
-    expect(screen.getByText('written.ts')).toBeTruthy();     // written row
+    expect(row('written.ts')).toHaveLength(1);     // written row
     expect(screen.getByText('deck.html')).toBeTruthy();       // browsing row
     expect(screen.getByTestId('canvas-browsing-row')).toBeTruthy();
   });
@@ -77,14 +88,14 @@ describe('CanvasOutputRail — browsing row + empty guard', () => {
     render(<CanvasOutputRail files={{ written: mockFiles }} selectedPath="src/written.ts" />);
     expect(screen.queryByTestId('canvas-browsing-row')).toBeNull();
     // only one row for written.ts
-    expect(screen.getAllByText('written.ts')).toHaveLength(1);
+    expect(row('written.ts')).toHaveLength(1);
   });
 
   it('does NOT duplicate: a selectedPath matching a written row by resolved absolutePath is not re-injected', () => {
     mockFiles = [mkFile('written.ts')]; // absolutePath = /ws/src/written.ts
     render(<CanvasOutputRail files={{ written: mockFiles }} selectedPath="/ws/src/written.ts" />);
     expect(screen.queryByTestId('canvas-browsing-row')).toBeNull();
-    expect(screen.getAllByText('written.ts')).toHaveLength(1);
+    expect(row('written.ts')).toHaveLength(1);
   });
 
   it('does NOT inflate onCounts with the browsing row (counts stay written-only)', () => {

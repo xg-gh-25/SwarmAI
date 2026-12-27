@@ -140,6 +140,35 @@ def test_artifact_rows_join_the_product_catalog(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_file_has_one_title_on_the_outputs_page_and_in_the_canvas(tmp_path, monkeypatch):
+    """Both lists name a file from the same fields: a deliverable's own title, and none for
+    another role on either side (the lists then show its name)."""
+    from core.product_registry import ProductRegistry
+    from routers import artifacts
+    ws = tmp_path / "ws"
+    files = {"Knowledge/Reports/nav/index.html": "<title>导航重设计</title>",
+             "Knowledge/Reports/weekly.md": "no heading",
+             "Knowledge/Notes/n.md": "# A note's own heading"}
+    for rel, text in files.items():
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_text(text, encoding="utf-8")
+    ProductRegistry(ws).register_batch([str(ws / rel) for rel in files])
+
+    async def where():
+        return str(ws)
+    monkeypatch.setattr(artifacts, "_get_workspace_path", where)
+    monkeypatch.setattr(artifacts, "_schedule_backfill", lambda _ws: None)
+    page = {p.path: (p.role, p.title, p.displayLabel) for p in await artifacts.get_products("default")}
+    canvas = {r["path"]: (r["role"], r["title"], r["displayLabel"]) for r in cs.artifact_rows(
+        [{"path": rel, "absolutePath": str(ws / rel), "kind": "content", "firstAt": "t", "lastAt": "t"}
+         for rel in files], str(ws))}
+    assert canvas == page
+    assert {rel: page[rel][1] for rel in files} == {
+        "Knowledge/Reports/nav/index.html": "导航重设计", "Knowledge/Reports/weekly.md": None,
+        "Knowledge/Notes/n.md": None}
+
+
+@pytest.mark.asyncio
 async def test_list_session_blocks_reads_only_this_sessions_sent_rows(tmp_path):
     import aiosqlite
     from database.sqlite import SQLiteMessagesTable

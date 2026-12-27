@@ -412,6 +412,14 @@ def display_label(product, workspace_path: str, cache: dict) -> str:
     return label
 
 
+def product_title(role: object, abs_path: str) -> Optional[str]:
+    """What a product calls itself (core/file_title), the one rule of every list that names
+    products (the Outputs page, a session's Canvas): read for a Deliverable, None for any
+    other role, whose lists show the file's name. Blocking (one short read, cached)."""
+    from core.file_title import title_of
+    return title_of(abs_path) if getattr(role, "value", role) == Role.DELIVERABLES.value else None
+
+
 class ProductRegistry:
     """Workspace-level product store. Reads are lock-free; every mutation is
     flock-serialized + atomically written."""

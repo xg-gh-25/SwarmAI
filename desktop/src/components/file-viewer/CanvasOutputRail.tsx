@@ -14,6 +14,9 @@
  * NOTHING from pages/chat/components/RightSidebar/ (R29: the Radar sidebar is
  * owned by a parallel session; Canvas must not touch it).
  *
+ * A row says the name the Outputs page gives the file (useOutputNames → layout/outcomes);
+ * its path is on hover and in Copy path, and `data-file` holds the file name.
+ *
  * Click → dispatch swarm:open-file so the file opens in the same Canvas panel.
  * Rows open on the file's CONTENT (autoDiff:false, run_d3cc1f2c); the diff is a
  * per-file "Show Changes" toggle in FileEditorCore, not the open default.
@@ -25,6 +28,7 @@
  * browsing never leaves a big empty band obscuring the file surface below.
  *
  * @exports CanvasOutputRail
+ * @exports hoverText — a row's hover text: its name, then its path
  * @exports clockOf — a row's first-seen time as shown (HH:MM today, M/D before)
  * @exports onOutputListKey — ↑/↓ on the focused list opens the previous / next row
  * @exports outputRowOpenDetail, railOrder — re-exported from hooks/railSsot (the
@@ -40,6 +44,9 @@ export { outputRowOpenDetail, railOrder } from '../../hooks/railSsot';
 import { OPEN_FILE_EVENT } from '../common/MarkdownRenderer';
 import { CopyPathButton } from '../common/CopyPathButton';
 import { FileTypeIcon } from '../common/FileTypeIcon';
+import { MiddleCut } from './MiddleCut';
+import { useOutputNames } from './useOutputNames';
+import { baseName, type FileName } from '../layout/outcomes';
 
 // run_4de279ca: isBookkeepingPath + BOOKKEEPING_DIRS REMOVED. The backend git
 // verdict (`kind`, needs_human_review) is the SOLE surfacing authority — this
@@ -58,25 +65,31 @@ const BADGE_STYLE: Record<ChangeStatus, { label: string; color: string }> = {
   upd: { label: 'M', color: 'var(--color-git-modified)' },
 };
 
-/** Directory portion of a path (everything before the basename), for the dim
- *  right-aligned locator. Empty string when the path has no directory.
- *  Paths here are always POSIX workspace paths (`/Users/.../file`); a Windows
- *  drive-root like `C:\x` would yield `C:` as the "dir", but that input class
- *  cannot occur in this macOS/Linux app — not defended (adversarial MED,
- *  run_09431085; cosmetic-only + non-triggering, so no dead guard added). */
-function dirOf(path: string): string {
-  const norm = path.replace(/\\/g, '/');
-  const i = norm.lastIndexOf('/');
-  return i > 0 ? norm.slice(0, i) : '';
+/** A row's hover text: its whole name (a narrow list cuts it), then its path. */
+export const hoverText = (name: string, path: string) => `${name}\n${path}`;
+
+/** What tells a row from another of the same name (outcomes.nameFiles), at its right. */
+function Apart({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <span className="ml-auto min-w-0 max-w-[40%] shrink-0 flex text-[11px] text-[var(--color-text-faint,var(--color-text-muted))]" data-testid="canvas-row-apart">
+      <MiddleCut text={text} />
+    </span>
+  );
 }
 
 const OutputRow = memo(function OutputRow({
   file,
+  name,
+  apart,
   badge,
   selected,
   fresh,
 }: {
   file: ReferencedFile;
+  /** What the row says (two strings, so an unchanged row keeps its memo). */
+  name: string;
+  apart?: string;
   badge: ChangeStatus | undefined;
   /** True when this row's file is the one shown in Region B below → accent left-bar. */
   selected: boolean;
@@ -99,9 +112,8 @@ const OutputRow = memo(function OutputRow({
   }, [file.path, file.absolutePath, file.baseRef, file.sessionId, badge, file.deleted]);
 
   const style = badge ? BADGE_STYLE[badge] : null;
-  const dir = dirOf(file.path);
 
-  // Row = [file icon] [name] [A/M chip] [dir · right-aligned] [copy · hover] [time]
+  // Row = [file icon] [name] [A/M chip] [what tells it apart] [copy · hover] [time]
   // — 12px, ~26px row. Selected = `.canvas-row-sel` (index.css, shared with the
   // Changes list): the content card's surface + a 3px primary bar + bold name, so the
   // row reads as the thing the card below shows. Other rows: muted text, name in text
@@ -125,19 +137,20 @@ const OutputRow = memo(function OutputRow({
           : file.deleted ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]'
       }`}
       onClick={handleClick}
-      title={file.deleted ? t('ui.CanvasOutputRail.deletedPath', { path: file.path }) : file.path}
+      title={hoverText(name, file.deleted ? t('ui.CanvasOutputRail.deletedPath', { path: file.path }) : file.path)}
       data-selected={selected || undefined}
       data-deleted={file.deleted || undefined}
       data-testid="canvas-output-row"
+      data-file={file.fileName}
     >
       <FileTypeIcon name={file.fileName} testId="canvas-output-icon" />
       <span
-        className={`shrink-0 truncate ${
+        className={`min-w-0 truncate ${
           file.deleted ? 'line-through text-[var(--color-text-muted)]' :
           selected ? 'text-[var(--color-text)] font-semibold' : 'text-[var(--color-text)]'
         }`}
       >
-        {file.fileName}
+        {name}
       </span>
       {style && (
         <span
@@ -149,16 +162,12 @@ const OutputRow = memo(function OutputRow({
           {style.label}
         </span>
       )}
-      {dir && (
-        <span className="ml-auto min-w-0 truncate text-[11px] text-[var(--color-text-faint,var(--color-text-muted))]">
-          {dir}
-        </span>
-      )}
+      <Apart text={apart} />
       {/* Copy path: always shown on the selected row, on hover elsewhere (§2b). */}
       <CopyPathButton
         path={file.absolutePath || file.path}
         testId="canvas-row-copy"
-        className={`${dir ? '' : 'ml-auto '}${selected ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 '}p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] shrink-0 inline-flex`}
+        className={`${apart ? '' : 'ml-auto '}${selected ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 '}p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] shrink-0 inline-flex`}
       />
       {time && (
         <span
@@ -260,15 +269,8 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
   // So compare against BOTH `f.path` (display) AND `f.absolutePath` (resolved) — a
   // browsed file that IS also a written output must NOT double-render. Uses the
   // existing fields; no fragile path normalizer.
-  const browsingFile = useMemo((): { path: string; fileName: string } | null => {
-    if (!selectedPath) return null;
-    const isWritten = outputs.some(
-      (f) => f.path === selectedPath || f.absolutePath === selectedPath,
-    );
-    if (isWritten) return null;
-    const fileName = selectedPath.replace(/\\/g, '/').split('/').pop() || selectedPath;
-    return { path: selectedPath, fileName };
-  }, [selectedPath, outputs]);
+  // (useOutputNames holds that comparison: the row's name and the header's are one answer.)
+  const { rows: names, browsing } = useOutputNames(outputs, selectedPath);
 
   // Publish counts to the header. Effect (not render-time call) so we never
   // setState-in-render a parent. neu/upd from the git badge map.
@@ -283,11 +285,11 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
     onCounts({ total: outputs.length, neu, upd });
   }, [outputs, onCounts]);
 
-  if (ordered.length === 0 && !browsingFile) {
+  if (ordered.length === 0 && !browsing) {
     // Empty state: a friendly reminder + a pure-CSS bee (🐝 Swarm identity)
     // flying a gentle loop. When the first output lands it flies out (the rail
     // re-renders into the list). Zero-dependency — see index.css .canvas-bee*.
-    // Guarded on `!browsingFile`: when the user is browsing a chat-opened file
+    // Guarded on `!browsing`: when the user is browsing a chat-opened file
     // (not a written output), we show a Browsing row instead of the big empty
     // band that would otherwise obscure the file surface below (run_5b330415).
     return (
@@ -309,6 +311,8 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
     <OutputRow
       key={file.path}
       file={file}
+      name={names.get(file)?.name ?? file.fileName}
+      apart={names.get(file)?.apart}
       badge={file.change}
       selected={selectedPath === file.path}
       fresh={file.firstSeen > mountedAtRef.current}
@@ -343,12 +347,8 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
         </li>
       )}
       {activityOpen && activity.map(renderRow)}
-      {browsingFile && (
-        <BrowsingRow
-          path={browsingFile.path}
-          fileName={browsingFile.fileName}
-          onStop={onStopBrowsing}
-        />
+      {browsing && selectedPath && (
+        <BrowsingRow path={selectedPath} {...browsing} onStop={onStopBrowsing} />
       )}
     </ul>
   );
@@ -356,17 +356,17 @@ export const CanvasOutputRail = memo(function CanvasOutputRail({ files: grouped,
 
 /**
  * BrowsingRow — the file the user is currently VIEWING that is NOT one of this
- * session's written outputs (opened via a chat file-link). Visually distinct from
+ * session's written outputs (opened via a chat file-link or the Canvas search). Visually distinct from
  * an output row (eye icon, no NEW/UPD badge, always shown selected). Click
  * re-dispatches open-file (idempotent — keeps it open); copy-path yields the path.
  */
 const BrowsingRow = memo(function BrowsingRow({
   path,
-  fileName,
+  name,
+  apart,
   onStop,
-}: {
+}: FileName & {
   path: string;
-  fileName: string;
   onStop?: () => void;
 }) {
   const { t } = useTranslation();
@@ -376,10 +376,12 @@ const BrowsingRow = memo(function BrowsingRow({
     );
   }, [path]);
 
-  const dir = dirOf(path);
+  // The list shows about five rows and this one is its last: a file just opened is in view.
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => { rowRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [path]);
 
   return (
-    <li className="list-none flex flex-col" data-testid="canvas-browsing-item">
+    <li ref={rowRef} className="list-none flex flex-col" data-testid="canvas-browsing-item">
       {/* Always label the browsing row — a lone unlabeled row (browsing with no
           written outputs, the common case) reads as noise; the label gives it
           context (adversarial F2). Nested inside the listitem so the <ul> stays
@@ -393,28 +395,25 @@ const BrowsingRow = memo(function BrowsingRow({
       <div
         className="group canvas-row-sel flex h-[26px] items-center gap-1.5 pl-2.5 pr-2 cursor-pointer rounded-md text-[12px] transition-colors"
         onClick={handleClick}
-        title={path}
+        title={hoverText(name, path)}
         data-selected
         data-testid="canvas-browsing-row"
+        data-file={baseName(path)}
       >
         <span className="material-symbols-outlined icon-xs shrink-0 text-[var(--color-text-muted)]" aria-hidden="true">visibility</span>
-        <span className="shrink-0 truncate text-[var(--color-text)] font-semibold">{fileName}</span>
-        {dir && (
-          <span className="ml-auto min-w-0 truncate text-[11px] text-[var(--color-text-faint,var(--color-text-muted))]">
-            {dir}
-          </span>
-        )}
+        <span className="min-w-0 truncate text-[var(--color-text)] font-semibold">{name}</span>
+        <Apart text={apart} />
         <CopyPathButton
           path={path}
           testId="canvas-row-copy"
-          className={`${dir ? '' : 'ml-auto '}p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] shrink-0 inline-flex`}
+          className={`${apart ? '' : 'ml-auto '}p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] shrink-0 inline-flex`}
         />
         {onStop && (
           <button
             onClick={(e) => { e.stopPropagation(); onStop(); }}
-            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-all shrink-0"
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 rounded hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-all shrink-0"
             title={t('ui.CanvasOutputRail.stopBrowsing')}
-            aria-label={t('ui.CanvasOutputRail.stopBrowsingName', { name: fileName })}
+            aria-label={t('ui.CanvasOutputRail.stopBrowsingName', { name })}
             data-testid="canvas-browsing-close"
           >
             <span className="material-symbols-outlined icon-sm">close</span>

@@ -27,7 +27,7 @@ import { radarService, type Product } from '../../services/radar';
 import { useRuns } from '../swarm-out/live';
 import { OutputPreview } from './OutputPreview';
 import { relativeTime } from '../places/time';
-import { OUTCOME_KINDS, dayKey, fileBadge, friendlyTitle, groupOutcomes, type Outcome, type OutcomeKind } from './outcomes';
+import { OUTCOME_KINDS, byNewest, dayKey, dayName, fileBadge, fileMatches, fileTitle, groupOutcomes, type Outcome, type OutcomeKind } from './outcomes';
 
 const SEARCH_DEBOUNCE_MS = 200;
 const SEARCH_SHOWN = 100;
@@ -125,22 +125,13 @@ export function ArtifactsContent({ close, onDispatch = NO_DISPATCH, resumeSessio
   // files, not outcomes: a search or the starred ones, across every role and time
   const flat = search !== '' || starredOnly;
   const files = useMemo(() => (flat ? all.filter((p) => (!starredOnly || p.starred)
-    && (!search || `${p.path} ${friendlyTitle(p.path)} ${p.title ?? ''} ${p.displayLabel ?? ''}`.toLowerCase().includes(search)))
-    .sort((a, b) => (Date.parse(b.lastTouched) || 0) - (Date.parse(a.lastTouched) || 0)) : []), [all, flat, search, starredOnly]);
+    && (!search || fileMatches(p, search))).sort(byNewest) : []), [all, flat, search, starredOnly]);
 
   const shown = outcomes.filter((o) => filter === 'all' || o.kind === filter);
   const isRecent = (o: Outcome) => nowMs - (Date.parse(o.at) || 0) < WINDOW_DAYS * DAY_MS;
   const recent = shown.filter(isRecent);
   const rest = shown.length - recent.length;
   const listed = older || recent.length === 0 ? shown : recent;
-  const dayName = (key: string): string => {
-    if (!key) return t('ui.ArtifactsOverlay.noDate');
-    if (key === dayKey(new Date(nowMs).toISOString())) return t('ui.ArtifactsOverlay.today');
-    if (key === dayKey(new Date(nowMs - DAY_MS).toISOString())) return t('ui.ArtifactsOverlay.yesterday');
-    const d = new Date(`${key}T12:00:00`);
-    return d.toLocaleDateString(i18n.language, { weekday: 'long', month: 'short', day: 'numeric',
-      ...(d.getFullYear() === new Date(nowMs).getFullYear() ? {} : { year: 'numeric' }) });
-  };
   const days: { key: string; items: Outcome[] }[] = [];
   for (const o of listed) {
     const key = dayKey(o.at);
@@ -191,7 +182,7 @@ export function ArtifactsContent({ close, onDispatch = NO_DISPATCH, resumeSessio
           <>
             {days.map((d) => (
               <section key={d.key || 'none'} data-testid={`artifacts-day-${d.key || 'none'}`}>
-                <h3 className="px-2 pb-1.5 pt-5 text-small font-semibold text-[var(--color-text-muted)]">{dayName(d.key)}</h3>
+                <h3 className="px-2 pb-1.5 pt-5 text-small font-semibold text-[var(--color-text-muted)]">{dayName(d.key, nowMs, t, i18n.language, true)}</h3>
                 {d.items.map((o) => (
                   <OutcomeRow key={o.key} o={o} shown={picked?.o.key === o.key ? picked.file.path : undefined} narrow={!!picked}
                     unfolded={unfolded.has(o.key)} onOpen={(p) => open(p, o)} onStar={toggleStar}
@@ -295,14 +286,13 @@ function OutcomeRow({ o, shown, narrow, unfolded, onOpen, onStar, onUnfold }: {
 function FileRow({ p, on, right, onOpen, onStar }: {
   p: Product; on?: boolean; right: string; onOpen: (p: Product) => void; onStar: (p: Product) => void;
 }) {
-  const label = p.role === 'Pipeline' && p.displayLabel ? p.displayLabel : p.title || friendlyTitle(p.path);
   return (
     <div className={`${ROW} ${on ? ROW_ON : ''}`} data-testid="artifacts-file">
       <button type="button" aria-pressed={!!on} onClick={() => onOpen(p)} title={p.path} data-testid="artifacts-open"
         className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <Badge path={p.path} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-body leading-tight text-[var(--color-text)]">{label}</span>
+          <span className="block truncate text-body leading-tight text-[var(--color-text)]">{fileTitle(p)}</span>
           <span className="mt-0.5 block truncate text-small leading-tight text-[var(--color-text-dim)]" dir="rtl">
             <bdi>{p.path.slice(0, Math.max(0, p.path.lastIndexOf('/')))}</bdi>
           </span>

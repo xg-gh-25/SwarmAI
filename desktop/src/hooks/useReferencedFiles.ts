@@ -95,6 +95,10 @@ export interface ReferencedFile {
   /** Product catalog role (core/product_registry): Deliverables | Knowledge |
    *  Pipeline | Activity | Other. The rail folds Activity rows. */
   role?: string;
+  /** The catalog's label and the document's own title: what `fileTitle`
+   *  (components/layout/outcomes) names the row from, as on the Outputs page. */
+  displayLabel?: string;
+  title?: string | null;
 }
 
 /** The rail's git badge: NEW = not in the repo's HEAD, UPD = in it. */
@@ -137,6 +141,8 @@ export function toReferencedFile(a: SessionArtifact, sessionId?: string): Refere
     sessionId,
     deleted: a.deleted || !a.exists,
     role: a.role,
+    displayLabel: a.displayLabel,
+    title: a.title,
     change: a.inHead === true ? 'upd' : a.inHead === false ? 'new' : undefined,
   };
 }

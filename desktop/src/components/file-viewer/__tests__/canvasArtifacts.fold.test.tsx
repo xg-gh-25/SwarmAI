@@ -23,7 +23,7 @@ const FILES = [
   row('Projects/P/designs/plan.md', 'Knowledge', 2),
   row('Knowledge/Signals/s.md', 'Activity', 1),
 ];
-const names = () => screen.queryAllByText(/\.md$/).map((e) => e.textContent);
+const names = () => screen.queryAllByTestId('canvas-output-row').map((e) => e.dataset.file);
 
 describe('Artifacts rail — Activity folds', () => {
   it('Activity rows are folded under one toggle after the others, and open on click', () => {

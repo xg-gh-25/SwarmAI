@@ -4,8 +4,8 @@ Never shows another session's work, and is the same live, after a reload or a re
 
 - **Artifacts** ← core/session_outputs (the session's attribution record, written as
   its turns run), each row joined with the workspace product catalog
-  (ProductRegistry.lookup: role, label, favorite — the same answer the left-nav
-  Artifacts overlay gives for that file) and with whether the file is in its repo's
+  (ProductRegistry.lookup and product_title: role, label, favorite, the document's own
+  title — the same answer the Outputs page gives for that file) and with whether the file is in its repo's
   HEAD (``inHead``: the rail's NEW / UPD badge; one ``git ls-tree`` per repo), kept when
   the product rule keeps it or it is one of the session's pipeline run documents. A
   session recorded before that store existed is imported once from its
@@ -107,12 +107,12 @@ def artifact_rows(rows: list[dict], workspace: Optional[str],
     session worktree that was landed and removed is judged on the landed file
     (session_landings.landed_path, design 2026-10-25-landings-consumers.md D1); it
     keeps its recorded path and opens through the read routes, which map it. Blocking."""
+    from core.product_registry import ProductRegistry, product_title
     rows = rows[:MAX_FILES]
     real = {r["absolutePath"]: _landed(r["absolutePath"], session_id) for r in rows}
     facts: dict[str, dict] = {}
     if workspace and rows:
         try:
-            from core.product_registry import ProductRegistry
             facts = ProductRegistry(workspace).lookup([r["absolutePath"] for r in rows])
         except Exception:  # noqa: BLE001 — the catalog is a label aid; rows still list
             logger.warning("canvas_session: product lookup failed", exc_info=True)
@@ -127,6 +127,7 @@ def artifact_rows(rows: list[dict], workspace: Optional[str],
         out.append({**r, "role": f.get("role", "Other"), "product": bool(f.get("product")),
                     "starred": bool(f.get("starred")),
                     "displayLabel": f.get("displayLabel") or os.path.basename(r["path"]),
+                    "title": product_title(f.get("role"), real[r["absolutePath"]]),
                     "exists": os.path.exists(real[r["absolutePath"]]),
                     "inHead": heads.get(real[r["absolutePath"]]),
                     "writes": r.get("writes", 1)})

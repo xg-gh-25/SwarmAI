@@ -83,8 +83,8 @@ describe('Layer-4 E2E — swarm:file-changed → resident store → rail rows (A
     // Resident store captured both (the count the ChatHeader pill reads)…
     expect(screen.getByTestId('output-count').textContent).toBe('2');
     // …and the REAL rail rendered those exact rows from the resident files prop.
-    expect(screen.getByText('alpha.py')).toBeInTheDocument();
-    expect(screen.getByText('beta.py')).toBeInTheDocument();
+    expect(document.querySelector('[data-file="alpha.py"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-file="beta.py"]')).toBeInTheDocument();
   });
 
   it('a background-tab (different tabId) write does NOT leak into this tab rail', async () => {

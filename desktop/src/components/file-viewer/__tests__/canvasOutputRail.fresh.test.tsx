@@ -40,7 +40,7 @@ describe('CanvasOutputRail — land-pulse freshness', () => {
     const past = Date.now() - 10_000;
     mockFiles = [mkFile('old.ts', past)];
     render(<CanvasOutputRail files={{ written: mockFiles }} />);
-    const row = screen.getByText('old.ts').closest('[data-testid="canvas-output-row"]')!;
+    const row = document.querySelector('[data-testid="canvas-output-row"][data-file="old.ts"]')!;
     expect(row.className).not.toContain('canvas-output-fresh');
   });
 
@@ -49,7 +49,7 @@ describe('CanvasOutputRail — land-pulse freshness', () => {
     const future = Date.now() + 60_000;
     mockFiles = [mkFile('brand-new.ts', future)];
     render(<CanvasOutputRail files={{ written: mockFiles }} />);
-    const row = screen.getByText('brand-new.ts').closest('[data-testid="canvas-output-row"]')!;
+    const row = document.querySelector('[data-testid="canvas-output-row"][data-file="brand-new.ts"]')!;
     expect(row.className).toContain('canvas-output-fresh');
   });
 });

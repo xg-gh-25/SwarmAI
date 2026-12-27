@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Optional
 
 from core import artifact_thumbs, executors
-from core.file_title import title_of
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -70,7 +69,7 @@ class ProductResponse(BaseModel):
     lastTouched: str
     displayLabel: str    # Run-3 AC8: human label — task name for Pipeline rows, basename otherwise
     starred: bool        # run_2b7230be: user favorite (persisted in products.json)
-    title: str | None = None   # what the document calls itself (core/file_title); None: only its name
+    title: str | None = None   # what the document calls itself (product_registry.product_title); None: only its name
 
 
 # ── loading-B: day-one backfill runs in the BACKGROUND, never on the read path ──
@@ -136,7 +135,7 @@ async def get_products(
     is not empty day-one (AC7). FAIL-SAFE: any error → [] (never 500) — an empty
     Artifacts list is a benign degrade; a 500 breaks the overlay.
     """
-    from core.product_registry import ProductRegistry
+    from core.product_registry import ProductRegistry, product_title
 
     try:
         workspace_path = await _get_workspace_path()
@@ -153,8 +152,7 @@ async def get_products(
         # background backfill without blocking this read.
         reg = ProductRegistry(workspace_path)
         found = reg.list_products()
-        titles = {p.path: title_of(os.path.join(workspace_path, p.path)) for p in found
-                  if getattr(p.role, "value", p.role) == "Deliverables"}
+        titles = {p.path: product_title(p.role, os.path.join(workspace_path, p.path)) for p in found}
         return found, titles, (not reg.has_backfilled())
 
     try:

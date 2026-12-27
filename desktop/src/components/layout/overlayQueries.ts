@@ -181,6 +181,8 @@ export const overlayQuery = {
     queryKey: ['workspace-products'] as const,
     queryFn: () => radarService.fetchProducts(ARTIFACTS_WORKSPACE),
     staleTime: OVERLAY_STALE_MS,
+    // the backend is on this machine: a browser that reports no network must not hold the read
+    networkMode: 'always' as const,
   }),
   contextLite: <T,>() => ({
     queryKey: ['cm-brain-context-health-lite'] as const,

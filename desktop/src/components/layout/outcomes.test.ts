@@ -3,7 +3,7 @@
  * together, which one leads the row, its kind, its name, its order. Pure functions.
  */
 import { describe, it, expect } from 'vitest';
-import { baseName, dayKey, fileBadge, friendlyTitle, groupOutcomes, outcomeKey, outputNames } from './outcomes';
+import { baseName, dayKey, dayName, fileBadge, fileMatches, fileTitle, friendlyTitle, groupOutcomes, madeIn, nameFiles, outcomeKey, outputNames } from './outcomes';
 import type { Product } from '../../services/radar';
 
 const RUN = 'so_0123456789ab';
@@ -136,6 +136,7 @@ describe('friendlyTitle', () => {
     ['v1.2-deck.html', 'V1.2 deck'],                    // only the last extension goes
     ['2026-09-30.md', '2026-09-30.md'],                 // nothing but a date: the name itself, never empty
     ['Projects/P/assets/my_talk/', 'My talk'],
+    ['Projects/P/assets/release-v1.2/', 'Release v1.2'],  // a folder has no extension
   ])('%s → %s', (name, title) => {
     expect(friendlyTitle(name)).toBe(title);
   });
@@ -165,5 +166,70 @@ describe('what an outcome is called', () => {
     expect(groupOutcomes([{ ...page, title: null }, shot])[0].title).toBe('Nav');
     const evidence = { ...file(`Knowledge/Reports/${RUN}/index.html`), title: 'Page' };
     expect(groupOutcomes([evidence], () => 'The run')[0].title).toBe('The run');
+  });
+});
+
+describe('fileTitle: what a file is called in every list', () => {
+  const name = (path: string, extra: Partial<Product> = {}) => fileTitle({ ...file(path), ...extra });
+  it('its own title, else its file name in words', () => {
+    expect(name('Knowledge/Reports/2026-12-27-weekly-review.md', { title: '周报' })).toBe('周报');
+    expect(name('Knowledge/Reports/2026-12-27-weekly-review.md', { title: null })).toBe('Weekly review');
+  });
+  it('a pipeline report by its task, another run document by its name', () => {
+    const run = 'Projects/A/.artifacts/runs/run_1/';
+    expect(name(`${run}REPORT.md`, { role: 'Pipeline', displayLabel: 'Fix the data root', title: 'Report of run_1' })).toBe('Fix the data root');
+    expect(name(`${run}DESIGN_SPEC.md`, { role: 'Pipeline', displayLabel: 'DESIGN_SPEC.md' })).toBe('DESIGN SPEC');
+  });
+  it('a page called index by its folder, never by a run\'s id', () => {
+    expect(name('Projects/A/deliverables/2026-12-27-nav-redesign/index.html')).toBe('Nav redesign');
+    expect(name(`Knowledge/JobResults/${RUN}/index.html`)).toBe('Index');
+    expect(name('index.html')).toBe('Index');
+    expect(name('Projects/A/deliverables/v1.2/index.html')).toBe('V1.2');
+    expect(groupOutcomes([file('Projects/A/deliverables/v1.2/index.html')])[0].title).toBe('V1.2');
+  });
+  it('a file that is an outcome by itself has the outcome\'s name', () => {
+    for (const p of ['Projects/A/deliverables/2026-12-27-nav/index.html', 'Knowledge/Reports/index.html', 'Knowledge/Reports/v1.2-notes.md',
+      `Knowledge/JobResults/${RUN}/market-scan.md`]) expect(groupOutcomes([file(p)])[0].title).toBe(name(p));
+  });
+});
+
+describe('nameFiles: two files of one name', () => {
+  const names = (...paths: string[]) => nameFiles(paths.map((p) => file(p))).map((n) => (n.apart ? `${n.name} (${n.apart})` : n.name));
+  it('nothing is added to a name no other file has', () => {
+    expect(names('a/x/one.md', 'a/x/two.md')).toEqual(['One', 'Two']);
+  });
+  it('the nearest folders that differ', () => {
+    expect(names('Projects/A/Reports/weekly.md', 'Projects/A/Designs/weekly.md')).toEqual(['Weekly (Reports)', 'Weekly (Designs)']);
+    expect(names('Projects/A/Reports/weekly.md', 'Projects/B/Reports/weekly.md')).toEqual(['Weekly (A/Reports)', 'Weekly (B/Reports)']);
+    expect(names('x/weekly.md', 'a/x/weekly.md')).toEqual(['Weekly (x)', 'Weekly (a/x)']);
+  });
+  it('the file name in one folder, both when both are needed', () => {
+    expect(names('a/weekly.md', 'a/weekly.html')).toEqual(['Weekly (weekly.md)', 'Weekly (weekly.html)']);
+    expect(names('a/weekly.md', 'a/weekly.html', 'b/weekly.md')).toEqual(['Weekly (a/weekly.md)', 'Weekly (a/weekly.html)', 'Weekly (b)']);
+    expect(names('weekly.md', 'a/weekly.md')).toEqual(['Weekly (weekly.md)', 'Weekly (a)']);
+  });
+  it('one title in two files is one name, whatever the files are called', () => {
+    const got = nameFiles([{ ...file('a/one.html'), title: 'Plan' }, { ...file('b/two.html'), title: 'plan' }]);
+    expect(got.map((n) => n.apart)).toEqual(['a', 'b']);
+  });
+});
+
+describe('where, when and whether it matches', () => {
+  it('its Brain and its run', () => {
+    expect(madeIn(`Projects/AIDLC/deliverables/${RUN}/a.md`)).toEqual({ brain: 'AIDLC', run: RUN });
+    expect(madeIn('Knowledge/Reports/a.md')).toEqual({ brain: null, run: null });
+  });
+  it('a search finds every name a file goes by, and its path', () => {
+    const f = { ...file('Projects/A/deliverables/2026-12-27-nav-redesign/index.html'), title: '导航' };
+    for (const q of ['导航', 'nav-redesign', 'index.html', 'projects/a']) expect(fileMatches(f, q)).toBe(true);
+    expect(fileMatches({ ...f, title: null }, 'nav redesign')).toBe(true);   // the words a list shows
+    expect(fileMatches(f, 'weekly')).toBe(false);
+  });
+  it('a day in words, with the year only when it is another one', () => {
+    const now = new Date(2026, 8, 30, 12).getTime();
+    const say = (k: string, weekday?: boolean) => dayName(k, now, (key) => key.split('.').pop()!, 'en', weekday);
+    expect(['2026-09-30', '2026-09-29', '2026-09-05', '2025-09-05', ''].map((k) => say(k)))
+      .toEqual(['today', 'yesterday', 'Sep 5', 'Sep 5, 2025', 'noDate']);
+    expect(say('2026-09-05', true)).toBe('Saturday, Sep 5');
   });
 });

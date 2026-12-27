@@ -13,7 +13,7 @@
 import { memo, useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import FileViewer from './FileViewer';
 import type { FileViewerProps } from './FileViewer';
-import { CanvasOutputRail } from './CanvasOutputRail';
+import { CanvasOutputRail, hoverText } from './CanvasOutputRail';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { outputRowOpenDetail, railOrder } from '../../hooks/railSsot';
 import { OPEN_FILE_EVENT } from '../common/MarkdownRenderer';
@@ -23,6 +23,8 @@ import type { CanvasCollapse, CanvasTabId } from '../../hooks/useCanvasHost';
 import { CanvasRuns, CanvasRunsTab } from './CanvasRuns';
 import { CanvasBeside, CanvasShown, type LeftState } from './CanvasBeside';
 import type { CanvasSide } from './canvasSplit';
+import { useCanvasSearch } from './useCanvasSearch';
+import { useQuestionNames, useShownFileName } from './useOutputNames';
 import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
@@ -218,6 +220,13 @@ function FileViewerPanelImpl({
   // The file shown in Region B — drives the accent left-bar on its output row.
   const selectedPath = props.initialFile?.filePath;
 
+  // What the folded header calls it: the name of its row in the list.
+  const shownName = useShownFileName(referencedFiles, selectedPath);
+  const [unsavedName, pendingName] = useQuestionNames(referencedFiles, selectedPath, props.pendingOpen?.filePath);
+  // The header's search over this session's outputs and the earlier ones.
+  const search = useCanvasSearch({ files: referencedFiles, tabId: railTabId, canvasTab,
+    visible: isOpen && !railed, sessionId: props.runsSessionId });
+
   // Whether that file has unsaved edits (FileViewer reports it): the folded header
   // shows a dot by its name.
   const [localDirty, setLocalDirty] = useState(false);
@@ -304,7 +313,8 @@ function FileViewerPanelImpl({
             <div className="flex items-center gap-2 px-2 h-[34px] text-[11px] text-[var(--color-text-muted)]">
               {/* Caret — folds ONLY the output list (panel keeps full width). */}
               <button
-                onClick={toggleOutputs}
+                // the search stands in the list's place: the arrow ends it and does what it says
+                onClick={() => { search.dismiss(); toggleOutputs(); }}
                 className="icon-btn shrink-0 hover:bg-[var(--color-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors"
                 title={outputsCollapsed ? t('ui.FileViewerPanel.showList') : t('ui.FileViewerPanel.hideList')}
                 aria-label={outputsCollapsed ? t('ui.FileViewerPanel.showList') : t('ui.FileViewerPanel.hideList')}
@@ -315,8 +325,9 @@ function FileViewerPanelImpl({
               </button>
               {/* Tabs: Artifacts (this session's files) | Changes (code repos' local state)
                   | Runs (the runs this session dispatched, while it has any). */}
-              <div className="flex items-center min-w-0 flex-1">
-                <div role="tablist" aria-label={t('ui.FileViewerPanel.canvasTabs')} className="inline-flex p-[2px] rounded-lg bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]">
+              {/* Narrow, this part gives way (it scrolls): nothing is drawn over the buttons. */}
+              <div className="flex items-center min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">
+                <div role="tablist" aria-label={t('ui.FileViewerPanel.canvasTabs')} className="inline-flex shrink-0 whitespace-nowrap p-[2px] rounded-lg bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]">
                   {([
                     ['artifacts', t('ui.FileViewerPanel.tabArtifacts')],
                     ['changes', t('ui.FileViewerPanel.tabChanges')],
@@ -343,21 +354,23 @@ function FileViewerPanelImpl({
                 {canvasTab === 'changes' && <ChangesRefresh />}
                 {/* List folded: the header says which file the card shows. */}
                 {outputsCollapsed && canvasTab === 'artifacts' && props.initialFile && (
-                  <span className="ml-2 inline-flex items-center gap-1.5 min-w-0 text-[12px] font-semibold text-[var(--color-text)]"
-                    title={props.initialFile.filePath} data-testid="canvas-current-file">
+                  <span className="ml-2 inline-flex items-center gap-1.5 min-w-0 overflow-hidden text-[12px] font-semibold text-[var(--color-text)]"
+                    title={hoverText(shownName, props.initialFile.filePath)} data-testid="canvas-current-file">
                     <FileTypeIcon name={props.initialFile.fileName} />
-                    <span className="truncate">{props.initialFile.fileName}</span>
-                    {fileDirty && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"
-                        title={t('ui.FileViewerPanel.unsavedChanges')} aria-label={t('ui.FileViewerPanel.unsavedChanges')} data-testid="canvas-current-dirty" />
-                    )}
+                    <span className="truncate">{shownName}</span>
                   </span>
                 )}
               </div>
+              {/* outside the part that gives way: it shows however narrow the Canvas is */}
+              {outputsCollapsed && canvasTab === 'artifacts' && props.initialFile && fileDirty && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"
+                  title={t('ui.FileViewerPanel.unsavedChanges')} aria-label={t('ui.FileViewerPanel.unsavedChanges')} data-testid="canvas-current-dirty" />
+              )}
               {/* Pin — acts on the whole Canvas (both tabs): pinned, it does not
                   change by itself (no auto-surface, no tab switch). It replaced the
                   separate mute, which suppressed exactly the same thing. */}
               <div className="flex items-center gap-0.5 shrink-0" data-testid="canvas-content-controls">
+                {search.button}
                 <button
                   onClick={onTogglePin}
                   // Idle vs active are MUTUALLY EXCLUSIVE in one color slot (NOT two
@@ -400,18 +413,20 @@ function FileViewerPanelImpl({
                 </button>
               </div>
             </div>
+            {/* The search stands in the list's place while it is open. */}
+            {search.panel}
             {/* Output list — the caret folds ONLY the list (panel keeps full
                 width; space goes to the Region-B file). Kept MOUNTED-but-hidden
                 when collapsed (not unmounted) so the panel-local counts (onCounts→
                 setCounts) stay live — the bar's "N files · M new" summary keeps
                 updating while folded. */}
             <div
-              className={outputsCollapsed || canvasTab !== 'artifacts' ? 'hidden' : 'max-h-[140px] overflow-y-auto px-2 pb-1.5'}
+              className={outputsCollapsed || search.panel || canvasTab !== 'artifacts' ? 'hidden' : 'max-h-[140px] overflow-y-auto px-2 pb-1.5'}
               data-testid="canvas-outputs-list"
             >
               <CanvasOutputRail files={referencedFiles} onCounts={setCounts} selectedPath={selectedPath} onStopBrowsing={stopBrowsing} />
             </div>
-            {canvasTab === 'changes' && !outputsCollapsed && (
+            {canvasTab === 'changes' && !outputsCollapsed && !search.panel && (
               <div className="max-h-[140px] overflow-y-auto px-2 pb-1.5" data-testid="canvas-changes-list">
                 <ChangesNav selected={changesSel} onSelect={setChangesSel} />
               </div>
@@ -421,19 +436,19 @@ function FileViewerPanelImpl({
         {/* A user open held back by unsaved edits (super-canvas-fixing.md C1). */}
         {railTabId !== undefined && props.pendingOpen && props.onResolvePending && (
           <div
-            className="mx-2 mb-1.5 flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] border border-[color-mix(in_srgb,var(--color-warning)_45%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-warning)_10%,var(--color-card))] text-[var(--color-text)]"
+            className="mx-2 mb-1.5 flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] border border-[color-mix(in_srgb,var(--color-warning)_45%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-warning)_10%,var(--color-card))] text-[var(--color-text)]"
             role="alert"
             data-testid="canvas-pending-open"
           >
             <span className="material-symbols-outlined icon-sm text-[var(--color-warning)] shrink-0" aria-hidden="true">warning</span>
-            <span className="min-w-0 flex-1 truncate" title={props.initialFile?.filePath}>
-              {t('ui.FileViewerPanel.unsavedIn')}<b>{props.initialFile?.fileName}</b>
+            <span className="min-w-0 flex-[1_1_180px] truncate" title={hoverText(unsavedName, props.initialFile?.filePath ?? '')}>
+              {t('ui.FileViewerPanel.unsavedIn')}<b>{unsavedName}</b>
             </span>
             <button type="button" className="btn-sm btn-ghost shrink-0" onClick={() => props.onResolvePending!(false)}
               data-testid="canvas-pending-keep">{t('ui.FileViewerPanel.keepEditing')}</button>
-            <button type="button" className="btn-sm btn-warning shrink-0" onClick={() => props.onResolvePending!(true)}
-              title={props.pendingOpen.filePath} data-testid="canvas-pending-discard">
-              {t('ui.FileViewerPanel.discardAndOpen', { name: props.pendingOpen.fileName })}
+            <button type="button" className="btn-sm btn-warning min-w-0 max-w-full" onClick={() => props.onResolvePending!(true)}
+              title={hoverText(pendingName, props.pendingOpen.filePath)} data-testid="canvas-pending-discard">
+              <span className="truncate">{t('ui.FileViewerPanel.discardAndOpen', { name: pendingName })}</span>
             </button>
           </div>
         )}

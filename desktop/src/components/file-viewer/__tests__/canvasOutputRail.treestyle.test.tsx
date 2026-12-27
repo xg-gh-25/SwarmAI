@@ -9,8 +9,8 @@
  *  - the "NEW" / "UPD" WORDS are gone
  *  - the accent stays header-only; the list rows use the green/yellow git
  *    SEMANTIC colors (added=green, modified=yellow), never --color-primary
- *  - display path = file.path (relative, from unified resolve); copy uses
- *    absolutePath — NO new path-shortening logic (asserted by the copy path).
+ *  - the path is on hover only (file.path, relative, from unified resolve); copy uses
+ *    absolutePath. The row's name: canvasOutputRail.names.test.tsx.
  *
  * Locks the LOGIC/markup; the exact pixel metrics are visual (verified on the
  * real machine). We mock the two data hooks so we own firstSeen + badges.
@@ -48,7 +48,7 @@ describe('CanvasOutputRail — tree-list row style', () => {
   it('renders a file-type icon for each output row', () => {
     mockFiles = [mkFile('foo.ts')];
     render(<CanvasOutputRail files={{ written: mockFiles }} />);
-    const row = screen.getByText('foo.ts').closest('[data-testid="canvas-output-row"]')!;
+    const row = document.querySelector('[data-testid="canvas-output-row"][data-file="foo.ts"]')!;
     // A material-symbols file icon element must be present in the row.
     const icon = row.querySelector('[data-testid="canvas-output-icon"]');
     expect(icon).toBeTruthy();
@@ -75,11 +75,11 @@ describe('CanvasOutputRail — tree-list row style', () => {
     expect(chip.textContent).toBe('A');
   });
 
-  it('displays the relative file.path locator, not a re-shortened path', () => {
+  it('has the relative file.path on hover, and no folder in the row', () => {
     mockFiles = [mkFile('foo.ts')];
     render(<CanvasOutputRail files={{ written: mockFiles }} />);
-    // dir locator = dirname of file.path (relative) — proves no new path logic.
-    expect(screen.getByText('src/components')).toBeTruthy();
+    expect(screen.getByTestId('canvas-output-row')).toHaveAttribute('title', 'Foo\nsrc/components/foo.ts');
+    expect(screen.queryByText('src/components')).toBeNull();
   });
 
   it('exposes list semantics (role=list wrapping role=listitem rows) for a11y', () => {

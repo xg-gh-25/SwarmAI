@@ -388,6 +388,16 @@ features:
       - desktop/src/components/file-viewer/CanvasChanges.tsx
       - desktop/src/components/layout/FeatureChecks.tsx
     spec: specs/canvas-feature-checks-w3nq.spec.ts
+  - id: canvas-search-r8md
+    title: The Canvas search opens an output of an earlier chat, under the name the Outputs page gives it
+    reach: Open the Canvas of a chat, click the magnifier in its header, type part of an earlier output's name and press Enter
+    expect: The earlier outputs are listed newest first with their readable name, where they were made and the day; typing narrows them; Enter shows the file in this Canvas as Browsing with its path on hover and adds nothing to this chat's outputs; Escape closes the search and gives the focus back
+    target: app
+    owns:
+      - desktop/src/components/file-viewer/CanvasOutputSearch.tsx
+      - desktop/src/components/file-viewer/useCanvasSearch.tsx
+      - .swarmai/features/fixtures/earlier_output/
+    spec: specs/canvas-search-r8md.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

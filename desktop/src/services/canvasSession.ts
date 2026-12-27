@@ -42,6 +42,8 @@ export interface SessionArtifact {
   product: boolean;
   starred: boolean;
   displayLabel: string;
+  /** What the document calls itself, as on the Outputs page; null: only its name. */
+  title?: string | null;
   firstAt: string;
   lastAt: string;
   /** How many writes of the session touched it. */
