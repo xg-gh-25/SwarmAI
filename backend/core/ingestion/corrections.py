@@ -127,8 +127,10 @@ class Corrector(BedrockJudge):
     """The model the corrections are asked of: the current Opus of the model registry
     (``model_registry.opus_models``; only it made few enough mistakes in the trial)."""
 
-    max_tokens = 12000
-    read_timeout = 300
+    # room for a batch that touches dozens of entries: at 12000 one in 218 was cut three times
+    # and given up
+    max_tokens = 32000
+    read_timeout = 600
 
     def __init__(self) -> None:
         from model_registry import opus_models

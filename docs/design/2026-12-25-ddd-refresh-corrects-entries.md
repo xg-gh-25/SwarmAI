@@ -154,7 +154,7 @@ status: approved
 
 ## 附录：试验 D 的提问原文（Opus，175 条里 159 条通过代码核对）
 
-一批 10 条新知识一次调用；先给这批提交的说明和改动（`s4_code._bounded` 截过的，放在 `<source-data>` 里），再给相关旧条目（`relations_v2.candidates` 找出，写成 `- <id> | <首行>`、`(recorded from <日期>)`、其余正文），最后是下面的规则。`temperature` 不传（Opus 不接受），`max_tokens` 12000，读超时 300 秒。最后两句“Why 要一致”和“还有一句成立就不整条退场”是独立审查之后补的，`decided_by_person` 是实现验收时补的，试验时都没有。
+一批 10 条新知识一次调用；先给这批提交的说明和改动（`s4_code._bounded` 截过的，放在 `<source-data>` 里），再给相关旧条目（`relations_v2.candidates` 找出，写成 `- <id> | <首行>`、`(recorded from <日期>)`、其余正文），最后是下面的规则。`temperature` 不传（Opus 不接受），`max_tokens` 12000，读超时 300 秒（正式清理时有一批被截断，实现已放宽到 32000 和 600 秒）。最后两句“Why 要一致”和“还有一句成立就不整条退场”是独立审查之后补的，`decided_by_person` 是实现验收时补的，试验时都没有。
 
 ```text
 You keep a knowledge base true. The commits above were merged; every entry below is older than them. Find the entries that these commits made false, and correct each so that, read whole, it is true now. Most entries need nothing: answer only those.
