@@ -51,6 +51,7 @@ import {
   GUTTER_VIRTUALIZE_MIN_LINES,
 } from './gutterVirtualization';
 import { CanvasShown } from '../file-viewer/CanvasBeside';
+import { SendOut } from '../file-viewer/SendOut';
 import { SaveConflict } from './saveConflict';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
 import { dispatchInjectChatInput, type InjectOutcome } from '../../pages/chat/injectChatInput';
@@ -1798,14 +1799,14 @@ export default function FileEditorCore({
   // ── Panel bar (Super Canvas, docs/design/super-canvas.md commit 3) ──
   // The panel has no header or footer: the controls FLOAT over the bottom of the
   // content — a raised group on the left (one Preview / Source / Changes control,
-  // Review, Open, Attach) and Save on the right, shown only while there are unsaved
+  // Review, Open, Send out) and Save on the right, shown only while there are unsaved
   // edits. Every scroll layer of the content gets the same `floatPad` bottom padding
   // (textarea, highlight and search overlays, previews, diff), so the last lines
   // scroll clear of the bar and the synced layers keep one scroll height. The
   // gutter needs none: it positions from scrollTop. Reload is in the group (the
   // editor also reloads on an agent write, on window focus and when the window is
-  // shown again; an edit made elsewhere can still need it). Copy path is here too
-  // (frequent action, canvas-file-types.md §2b). No Close (the list is the selector).
+  // shown again; an edit made elsewhere can still need it). Copy path and attach are in
+  // the send-out menu (file-viewer/SendOut). No Close (the list is the selector).
   const floatPad = iconOnly ? { paddingBottom: PANEL_FLOAT_PAD } : undefined;
   const hasPreview = !!previewKind;
   const view: 'preview' | 'source' | 'changes' = showDiff ? 'changes' : previewOn ? 'preview' : 'source';
@@ -1864,8 +1865,7 @@ export default function FileEditorCore({
         {reloadBtn}
         {reviewBtn}
         {openExternalBtn}
-        {copyPathBtn}
-        {attachBtn}
+        <SendOut filePath={filePath} fileName={fileName} unsaved={hasUnsavedEdits} />
         {syncDisabled && (
           <span
             className="px-1.5 text-[11px] text-[var(--color-warning,#d97706)] whitespace-nowrap"

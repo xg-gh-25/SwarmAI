@@ -123,3 +123,37 @@ def test_gate0_hole_stays_closed_etc_passwd_never_in_allowset(tmp_path):
     with pytest.raises(HTTPException) as ei:
         _resolve_file_path("/etc/passwd", ws, allowed_external=allow)
     assert ei.value.status_code == 400
+
+
+def test_raw_serves_a_surfaced_file_to_its_session_only(tmp_path, isolated_home, monkeypatch):
+    """GET /workspace/file/raw (the Canvas saves a copy from it) reads outside home exactly
+    what GET /workspace/file reads: a file this session surfaced, for this session."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from core import session_registry as sr
+    from routers import workspace_api
+
+    ws = tmp_path / "SwarmWS"
+    ws.mkdir()
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    (ext / "report.md").write_bytes(b"# r\r\n")
+    (ext / "other.md").write_text("not surfaced")
+
+    async def root():
+        return str(ws)
+
+    monkeypatch.setattr(workspace_api, "_get_workspace_path", root)
+    monkeypatch.setitem(sr.surfaced_paths, "sess-raw", {str((ext / "report.md").resolve())})
+    app = FastAPI()
+    app.include_router(workspace_api.router, prefix="/api")
+    client = TestClient(app)
+
+    def raw(name, **more):
+        return client.get("/api/workspace/file/raw", params={"path": str(ext / name), **more})
+
+    assert raw("report.md", session_id="sess-raw").content == b"# r\r\n"
+    assert raw("report.md").status_code == 400
+    assert raw("report.md", session_id="sess-else").status_code == 400
+    assert raw("other.md", session_id="sess-raw").status_code == 400

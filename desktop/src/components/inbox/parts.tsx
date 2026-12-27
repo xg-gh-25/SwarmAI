@@ -27,6 +27,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import type { TFunction } from 'i18next';
 import { channelKey, type ChannelKey } from '../../services/inbox';
 import { useEscape } from '../../hooks/useLayer';
+import { menuItems, moveInMenu } from '../../utils/menuKeys';
 
 /** The avatar colours: theme roles, picked by a stable hash of the name. */
 const HUES = ['--color-primary', '--color-zone-cognitive', '--color-zone-work', '--color-status-warning', '--color-zone-system'];
@@ -116,7 +117,6 @@ export function MenuButton({ label, icon, items, disabled, testid, title, labelC
   const startAt = useRef<'first' | 'last'>('first');
   const menuId = useId();
 
-  const entries = () => Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
   const close = (refocus: boolean) => {
     setOpen(false);
     if (refocus) btnRef.current?.focus();
@@ -125,8 +125,8 @@ export function MenuButton({ label, icon, items, disabled, testid, title, labelC
 
   useEffect(() => {
     if (!open) return;
-    const all = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
-    if (all?.length) all[startAt.current === 'last' ? all.length - 1 : 0].focus();
+    const all = menuItems(listRef.current);
+    if (all.length) all[startAt.current === 'last' ? all.length - 1 : 0].focus();
     const onDown = (e: MouseEvent) => {
       if (wrapRef.current && e.target instanceof Node && !wrapRef.current.contains(e.target)) setOpen(false);
     };
@@ -148,14 +148,7 @@ export function MenuButton({ label, icon, items, disabled, testid, title, labelC
     // Enter alone still choose the focused item.
     const printable = e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (printable || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) { e.preventDefault(); return; }
-    const all = entries();
-    const i = all.indexOf(document.activeElement as HTMLButtonElement);
-    const n = all.length;
-    const next = e.key === 'ArrowDown' ? (i + 1) % n : e.key === 'ArrowUp' ? (i - 1 + n) % n
-      : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
-    if (next < 0 || !n) return;
-    e.preventDefault();
-    all[next]?.focus();
+    moveInMenu(e, menuItems(listRef.current));
   };
 
   return (

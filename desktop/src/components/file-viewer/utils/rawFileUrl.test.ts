@@ -21,7 +21,10 @@ vi.mock('../../../services/tauri', () => ({
   getApiBaseUrl: () => getApiBaseUrl(),
 }));
 
-import { rawFileUrl } from './rawFileUrl';
+const get = vi.fn();
+vi.mock('../../../services/api', () => ({ default: { get: (...a: unknown[]) => get(...a) } }));
+
+import { contentFileUrl, rawFileUrl } from './rawFileUrl';
 
 beforeEach(() => {
   getApiBaseUrl.mockReset();
@@ -63,15 +66,23 @@ describe('rawFileUrl', () => {
     expect(url.split('path=')[1]).not.toContain('&');
   });
 
-  it('carries only the path param (no session_id — /raw does not honor it)', () => {
-    // The `/raw` endpoint takes ONLY `path`; there is intentionally no session_id
-    // surface here (see rawFileUrl docstring § SCOPE). Guards against a future
-    // re-introduction of an inert param.
+  it('carries the session only when one is given: a file outside home is served through it', () => {
     getApiBaseUrl.mockReturnValue('http://localhost:18321');
-    const url = rawFileUrl('deck.pdf');
-    expect(url).toBe(
-      `http://localhost:18321/api/workspace/file/raw?path=${encodeURIComponent('deck.pdf')}`,
-    );
-    expect(url).not.toContain('session_id');
+    expect(rawFileUrl('deck.pdf')).not.toContain('session_id');
+    expect(rawFileUrl('/tmp/deck.pdf', 's 1')).toBe('http://localhost:18321/api/workspace/file/raw?path=%2Ftmp%2Fdeck.pdf&session_id=s%201');
+  });
+});
+
+describe('contentFileUrl (what the system browser opens)', () => {
+  it('on a Hive\'s page, with no content origin, it is a whole URL a browser can open', async () => {
+    getApiBaseUrl.mockReturnValue('');
+    get.mockResolvedValueOnce({ data: { url: null } });
+    expect(new URL(await contentFileUrl('a.html')).href).toBe(`${window.location.origin}/api/workspace/file/raw?path=a.html`);
+  });
+
+  it('a page outside home falls back to the raw file through its session', async () => {
+    getApiBaseUrl.mockReturnValue('http://localhost:18321');
+    get.mockRejectedValueOnce(new Error('400'));
+    expect(await contentFileUrl('/tmp/a.html', 's1')).toBe('http://localhost:18321/api/workspace/file/raw?path=%2Ftmp%2Fa.html&session_id=s1');
   });
 });

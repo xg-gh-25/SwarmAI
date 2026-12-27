@@ -3,7 +3,7 @@
  * (docs/design/2026-12-27-canvas-review-in-place.md §2).
  *
  * `ViewerBarHost` lays a renderer out above the bar and puts what every file has there
- * (refresh, attach, copy path). A renderer adds its own controls (zoom, pages, source) with
+ * (refresh, send out). A renderer adds its own controls (zoom, pages, source) with
  * `BarControls`, wherever it is in its tree. The Markdown / text editor draws the same bar
  * itself (FileEditorCore), with the same classes: `.canvas-bar` in index.css also says what
  * a narrow bar drops (labels) and that it then wraps.

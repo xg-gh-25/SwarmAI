@@ -80,6 +80,20 @@ def _shortcut_ok(value: object) -> bool:
     *mods, key = [p.lower() for p in value.split("+")]
     return all(m in _SHORTCUT_MODIFIERS for m in mods) and key not in _SHORTCUT_MODIFIERS
 
+#: the Canvas's send-out destinations: how many, and how long a name and its sentence may be
+#: (desktop file-viewer/sendOutDestinations.ts holds the same limits for its form)
+_DESTINATIONS_MAX = 20
+_DESTINATION_FIELDS = {"name": 40, "how": 500}
+
+
+def _destinations_ok(value: object) -> bool:
+    return (isinstance(value, list) and len(value) <= _DESTINATIONS_MAX
+            and all(isinstance(d, dict) and d.keys() == _DESTINATION_FIELDS.keys()
+                    and all(isinstance(d[k], str) and d[k].strip() and len(d[k]) <= limit
+                            for k, limit in _DESTINATION_FIELDS.items())
+                    for d in value))
+
+
 # Expected types for known config keys — derived from DEFAULT_CONFIG values.
 # Used for lightweight type validation on PUT. Keys with None defaults accept any type.
 _EXPECTED_TYPES: dict[str, type | None] = {
@@ -444,6 +458,11 @@ async def update_app_configuration(request: Request):
     # ui_language: the app's language, mirrored by the desktop (i18n/syncUiLanguage.ts)
     if "ui_language" in updates and updates["ui_language"] not in ("", "zh", "en"):
         raise HTTPException(status_code=422, detail="ui_language must be zh, en or empty")
+
+    if "send_out_destinations" in updates and not _destinations_ok(updates["send_out_destinations"]):
+        raise HTTPException(status_code=422, detail=(
+            f"send_out_destinations must be at most {_DESTINATIONS_MAX} entries, each with a name "
+            f"(up to {_DESTINATION_FIELDS['name']} characters) and how (up to {_DESTINATION_FIELDS['how']})"))
 
     # Validation: thinking_mode must be one of the valid values
     _VALID_THINKING_MODES = {"adaptive", "enabled", "disabled"}

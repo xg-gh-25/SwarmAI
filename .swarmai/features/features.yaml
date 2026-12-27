@@ -414,6 +414,17 @@ features:
     owns:
       - desktop/src/components/common/blockEdit/
     spec: specs/canvas-edit-in-place-t8bk.spec.ts
+  - id: canvas-send-out-k7yd
+    title: A finished document is handed to Swarm from its send-out menu, and nothing is sent
+    reach: Open a Markdown output in the Canvas, press Send out at the end of its bar, then Export to Word
+    expect: The menu opens whole inside the window with the keyboard in it and Escape gives the focus back; Export to Word puts the request in the message box after what was typed there, focused, and sends nothing
+    target: app
+    owns:
+      - desktop/src/components/file-viewer/SendOut.tsx
+      - desktop/src/components/file-viewer/utils/formattedCopy.tsx
+      - desktop/src/components/file-viewer/utils/saveCopy.ts
+      - desktop/src/components/file-viewer/utils/sendOutDestinations.ts
+    spec: specs/canvas-send-out-k7yd.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

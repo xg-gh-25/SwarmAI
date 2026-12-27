@@ -1589,26 +1589,27 @@ async def get_workspace_file_meta(
 @router.get("/workspace/file/raw")
 async def get_workspace_file_raw(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
+    session_id: Optional[str] = Query(None, description="The session that surfaced a file outside home"),
+    download: bool = Query(False, description="As a file to save, of any size, not a page to show"),
 ):
     """Serve a file as raw binary with proper Content-Type.
 
     Used by the markdown preview to render local images directly via
-    ``<img src="http://localhost:{port}/api/workspace/file/raw?path=...">``.
-    Accepts both absolute and workspace-relative paths.
+    ``<img src="http://localhost:{port}/api/workspace/file/raw?path=...">``, and by the
+    Canvas to save a copy of the shown file. Accepts both absolute and workspace-relative
+    paths, and with *session_id* exactly the files GET /workspace/file reads for it.
     """
-    expanded_path = await _get_workspace_path()
-    workspace_root = Path(expanded_path)
-    path = await _landed_session_path(path, None)
-    target, _is_ext = _resolve_file_path(path, workspace_root, map_landed=True)
+    target = await readable_path(path, session_id)
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
-    return raw_response(target, target.name)
+    return raw_response(target, target.name, download=download)
 
 
-def raw_response(target: Path, name: str) -> FileResponse:
+def raw_response(target: Path, name: str, *, download: bool = False) -> FileResponse:
     """The bytes of *target* as the file *name*: its type, and the headers every raw route
-    sends (this one, and a version's in routers/canvas_review)."""
+    sends (this one, and a version's in routers/canvas_review). *download*: sent as an
+    attachment, which no browser runs as a page, so the size cap below does not apply."""
     mime_type, _ = mimetypes.guess_type(name)
     mime_type = mime_type or "application/octet-stream"
     # FileResponse streams the file in chunks and answers Range requests, so no size
@@ -1616,7 +1617,7 @@ def raw_response(target: Path, name: str) -> FileResponse:
     # as a page; a type it only shows (image, audio, video, PDF) has none, or a long
     # film or a large PDF cannot open in the viewer at all.
     file_size = target.stat().st_size
-    if file_size > MAX_PREVIEW_SIZE and not _inert(mime_type):
+    if file_size > MAX_PREVIEW_SIZE and not download and not _inert(mime_type):
         raise HTTPException(status_code=413, detail="File too large")
     # A file opened from here as a page (the browser, a frame without its own sandbox)
     # never gets this origin: it is an opaque origin and cannot call the API with the
@@ -1626,7 +1627,7 @@ def raw_response(target: Path, name: str) -> FileResponse:
     headers = {"X-Content-Type-Options": "nosniff"}
     if not _inert(mime_type):
         headers["Content-Security-Policy"] = _SANDBOX_CSP
-    return FileResponse(target, media_type=mime_type, headers=headers)
+    return FileResponse(target, media_type=mime_type, headers=headers, filename=name if download else None)
 
 
 _SANDBOX_CSP = "sandbox allow-scripts allow-popups"

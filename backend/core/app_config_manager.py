@@ -120,6 +120,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # the language the person uses the desktop app in ("zh" / "en"), set by the app:
     # what the Inbox writes its own sentences in (core/inbox/runner._user_profile)
     "ui_language": "",
+    # Where the person sends finished files, added in the Canvas's send-out menu:
+    # [{"name", "how"}], both the person's own words. The app writes them into the message
+    # box as text and nothing runs them (desktop file-viewer/SendOut.tsx).
+    "send_out_destinations": [],
     "sandbox_enabled_default": False,
     "sandbox_auto_allow_bash": True,
     "sandbox_excluded_commands": "docker,ps,pgrep,pkill,top,open,screencapture,osascript,launchctl",

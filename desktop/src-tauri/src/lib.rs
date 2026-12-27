@@ -10,6 +10,8 @@ use terminal::TerminalState;
 
 /// One-tap screen capture command (app-level, not a plugin). See screen_capture.rs.
 mod screen_capture;
+/// Save a copy of a Canvas file into a folder the person picks. See save_copy.rs.
+mod save_copy;
 #[cfg(desktop)]
 mod voice;
 mod voice_policy;
@@ -3424,6 +3426,8 @@ pub fn run() {
             terminal::pty_get_all_pids,
             // One-tap screen capture (app-level — see screen_capture.rs)
             screen_capture::screen_capture_current_display,
+            // A copy of a Canvas file, into a folder picked in its own dialog (see save_copy.rs)
+            save_copy::save_copy,
             // Deep links: the pending swarmai:// URL, take-once (see deliver_deep_link)
             take_deep_link,
             backend_newer_than_app,

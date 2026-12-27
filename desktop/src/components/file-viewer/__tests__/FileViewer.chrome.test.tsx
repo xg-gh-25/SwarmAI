@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useEffect } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import FileViewer from '../FileViewer';
 
 // Stub the heavy editor + renderers to leaf nodes.
@@ -105,7 +105,9 @@ describe('FileViewer — chrome dedup (v6)', () => {
   it('no attach where there is no chat to attach to (a file beside a page)', async () => {
     render(<FileViewer {...base('data.csv')} noChat />);
     await waitFor(() => expect(screen.getByTestId('bar-refresh')).toBeTruthy());
-    expect(screen.queryByTestId('bar-attach')).toBeNull();
+    fireEvent.click(screen.getByTestId('send-out'));
+    expect(screen.getByTestId('send-out-path')).toBeTruthy();
+    expect(screen.queryByTestId('send-out-attach')).toBeNull();
   });
 
   it('an image has the bar', async () => {

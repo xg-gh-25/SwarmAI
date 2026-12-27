@@ -49,17 +49,16 @@ const base = (fileName: string) => ({
 beforeEach(() => vi.clearAllMocks());
 
 describe('FileViewer — non-text file-op cluster', () => {
-  it('html file (panel): the bar shows attach + refresh + copy-path; attach dispatches swarm:attach-file', async () => {
+  it('html file (panel): the bar shows refresh + send out; its attach dispatches swarm:attach-file', async () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('swarm:attach-file', listener);
     try {
       render(<FileViewer {...base('deck.html')} />);
       await waitFor(() => expect(screen.getByTestId('bar-refresh')).toBeTruthy());
-      // Copy path is a frequent action: shown in the panel too (§2b).
-      expect(screen.getByTestId('bar-copy-path')).toBeTruthy();
-      const attach = screen.getByTestId('bar-attach');
-      fireEvent.click(attach);
+      fireEvent.click(screen.getByTestId('send-out'));
+      expect(screen.getByTestId('send-out-path')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('send-out-attach'));
       expect(events).toHaveLength(1);
       expect(events[0].detail).toMatchObject({ path: '/ws/out/deck.html', name: 'deck.html', type: 'file' });
     } finally {
@@ -69,13 +68,13 @@ describe('FileViewer — non-text file-op cluster', () => {
 
   it('html file: opening it does not read its text, the page comes from the raw URL', async () => {
     render(<FileViewer {...base('deck.html')} />);
-    await waitFor(() => expect(screen.getByTestId('bar-attach')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/workspace/file/meta']);
   });
 
   it('html file (panel): no close anywhere (no file header, no status-bar close)', async () => {
     render(<FileViewer {...base('deck.html')} />);
-    await waitFor(() => expect(screen.getByTestId('bar-attach')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
     expect(screen.queryByTestId('bar-close')).toBeNull();
     expect(screen.queryByLabelText('Close file')).toBeNull();
   });
@@ -83,7 +82,7 @@ describe('FileViewer — non-text file-op cluster', () => {
   it('text file: no second bar (FileEditorCore draws its own)', async () => {
     render(<FileViewer {...base('app.ts')} />);
     await waitFor(() => expect(screen.getByTestId('file-editor-core-stub')).toBeTruthy());
-    expect(screen.queryByTestId('bar-copy-path')).toBeNull();
+    expect(screen.queryByTestId('viewer-bar')).toBeNull();
   });
 
   it('when onAttachToChat prop IS provided, attach calls it instead of dispatching the event', async () => {
@@ -93,13 +92,23 @@ describe('FileViewer — non-text file-op cluster', () => {
     window.addEventListener('swarm:attach-file', listener);
     try {
       render(<FileViewer {...base('deck.html')} onAttachToChat={onAttachToChat} />);
-      await waitFor(() => expect(screen.getByTestId('bar-attach')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('bar-attach'));
+      await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
+      fireEvent.click(screen.getByTestId('send-out'));
+      fireEvent.click(screen.getByTestId('send-out-attach'));
       expect(onAttachToChat).toHaveBeenCalledTimes(1);
       expect(events).toHaveLength(0); // prop wins, no event fallback
     } finally {
       window.removeEventListener('swarm:attach-file', listener);
     }
+  });
+
+  it('a view that is only looked at (the Outputs page) sends out without a chat, and has no refresh', async () => {
+    render(<FileViewer {...base('deck.html')} readOnly />);
+    await waitFor(() => expect(screen.getByTestId('send-out')).toBeTruthy());
+    expect(screen.queryByTestId('bar-refresh')).toBeNull();
+    fireEvent.click(screen.getByTestId('send-out'));
+    expect(screen.getByTestId('send-out-copy')).toBeTruthy();
+    for (const id of ['send-out-attach', 'send-out-word', 'send-out-mail', 'send-out-add']) expect(screen.queryByTestId(id)).toBeNull();
   });
 
   it('text file (panel, no onAttachToChat): the editor still gets attach, which dispatches swarm:attach-file (C3)', async () => {

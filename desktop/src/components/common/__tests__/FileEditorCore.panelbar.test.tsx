@@ -5,7 +5,7 @@
  * Panel (the Canvas): no header and no footer. The controls FLOAT over the bottom
  * of the content (absolutely positioned, not a strip in the layout), and every
  * content scroll layer gets PANEL_FLOAT_PAD bottom padding so the last lines scroll
- * clear of them. The floating group — a single Preview / Source / Changes view switch, Review, Attach — and a
+ * clear of them. The floating group — a single Preview / Source / Changes view switch, Review, Send out — and a
  * Save button that exists only while there are unsaved edits. No Reload, Copy path,
  * mode toggle or Close. Modal: the labelled header and footer are unchanged and
  * there is no panel strip.
@@ -15,6 +15,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import FileEditorCore, { PANEL_FLOAT_PAD } from '../FileEditorCore';
+import { SendOutView } from '../../file-viewer/SendOut';
 
 vi.mock('../../../services/api', () => ({
   default: { get: vi.fn().mockResolvedValue({ data: {} }), put: vi.fn(), post: vi.fn() },
@@ -35,18 +36,31 @@ const checked = () => screen.getAllByRole('radio').find((r) => r.getAttribute('a
 
 describe('panel chrome', () => {
   it('has no header or footer controls, only the bottom strip', () => {
-    render(<FileEditorCore {...md} variant="panel" committedContent="# old\n" />);
+    const attach = vi.fn();
+    render(<SendOutView.Provider value={{ attach }}><FileEditorCore {...md} variant="panel" committedContent="# old\n" /></SendOutView.Provider>);
     expect(screen.getByTestId('editor-panel-bar')).toBeTruthy();
     for (const id of ['show-changes-toggle', 'preview-toggle', 'mode-toggle', 'file-editor-cancel']) {
       expect(screen.queryByTestId(id)).toBeNull();
     }
     expect(screen.queryByLabelText('Close')).toBeNull();
     expect(screen.getByTestId('review-mode-toggle')).toBeTruthy();
-    expect(screen.getByTestId('attach-to-chat-btn')).toBeTruthy();
     // Refresh is in the floating group (super-canvas-fixing.md C2).
     expect(screen.getByTestId('editor-panel-bar').contains(screen.getByTestId('file-editor-reload'))).toBe(true);
-    // Copy path is back in the group (canvas-file-types.md §2b).
-    expect(screen.getByTestId('editor-panel-bar').contains(screen.getByTestId('copy-path-btn'))).toBe(true);
+    // Attach and copy path are entries of its send-out menu.
+    expect(screen.getByTestId('editor-panel-bar').contains(screen.getByTestId('send-out'))).toBe(true);
+    expect(screen.queryByTestId('attach-to-chat-btn')).toBeNull();
+    expect(screen.queryByTestId('copy-path-btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('send-out'));
+    fireEvent.click(screen.getByTestId('send-out-attach'));
+    expect(attach).toHaveBeenCalledWith('docs/a.md', 'a.md');
+  });
+
+  it('the send-out menu says an edit is not saved yet, until it is', () => {
+    render(<FileEditorCore {...ts} variant="panel" />);
+    fireEvent.click(screen.getByTestId('send-out'));
+    expect(screen.queryByTestId('send-out-unsaved')).toBeNull();
+    fireEvent.change(screen.getByTestId('file-editor-textarea'), { target: { value: 'edited' } });
+    expect(screen.getByTestId('send-out-unsaved')).toBeTruthy();
   });
 
   it('Refresh with unsaved edits asks first (Discard & Reload), never silently overwrites', () => {

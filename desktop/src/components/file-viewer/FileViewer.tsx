@@ -22,6 +22,7 @@ import {
   useState,
   useEffect,
   useCallback,
+  useMemo,
   useRef,
   lazy,
   Suspense,
@@ -36,7 +37,7 @@ import type { FileTab } from './hooks/useFileViewerTabs';
 import type { CanvasFileViewReport } from '../../utils/uiContext';
 import FileViewerTabBar from './FileViewerTabBar';
 import { BarButton, ViewerBarHost } from './ViewerBar';
-import { CopyPathButton } from '../common/CopyPathButton';
+import { SendOut, SendOutView } from './SendOut';
 import FileEditorCore from '../common/FileEditorCore';
 import { SaveConflict } from '../common/saveConflict';
 import api from '../../services/api';
@@ -104,7 +105,7 @@ export interface FileViewerProps {
    *  row), so the editor does not also close the file. Referentially stable. */
   onEscape?: () => boolean;
   /** A place to look at the file, not to work on it (the Outputs page): no edits, and its
-   *  bar has only the view's own controls. */
+   *  bar has the view's own controls and what sends the file out without a chat. */
   readOnly?: boolean;
   /** No chat belongs to this view: nothing in it writes to one (comments, review, attach). */
   noChat?: boolean;
@@ -947,6 +948,10 @@ function FileViewerImpl({
   const activeDirty = !!activeTab?.isDirty;
   useEffect(() => { onDirtyChange?.(activeDirty); }, [activeDirty, onDirtyChange]);
 
+  // The Outputs page is no chat either: its message box is behind it.
+  const sentFrom = initialFile?.filePath === activePath ? initialFile?.sessionId : undefined;
+  const sendOutView = useMemo(() => ({ sessionId: sentFrom, noChat: noChat || readOnly, attach: attachFile }), [sentFrom, noChat, readOnly, attachFile]);
+
   // Every type has the one bar; the text editor draws it itself (its Save, its comments).
   const withBar = (content: ReactNode) => {
     if (!activeTab || loadingContent || contentError || hasOwnBar) return content;
@@ -954,14 +959,13 @@ function FileViewerImpl({
     return (
       <ViewerBarHost
         info={[found?.path === activePath && found?.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
-        common={readOnly ? undefined : (
+        common={
           <>
             {/* a renderer reloads on an agent write, not on an edit made elsewhere */}
-            <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />
-            {!noChat && <BarButton icon="attach_file" title={t('ui.FileEditorCore.attachToChat')} onClick={() => attachFile(filePath, fileName)} testId="bar-attach" />}
-            <CopyPathButton path={filePath} testId="bar-copy-path" className="canvas-bar-btn" />
+            {!readOnly && <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />}
+            <SendOut key={filePath} filePath={filePath} fileName={fileName} />
           </>
-        )}
+        }
       >
         {content}
       </ViewerBarHost>
@@ -984,11 +988,11 @@ function FileViewerImpl({
 
       {/* Panel: no file header (Super Canvas, docs/design/super-canvas.md). The
           Canvas list says which file is shown, the editor's own controls float at
-          its bottom, and a non-editor file's refresh / attach are in its bar. */}
+          its bottom, and a non-editor file's refresh / send out are in its bar. */}
 
       {/* Renderer area */}
       <div className="flex-1 min-h-0 overflow-hidden">
-        {withBar(renderActiveContent())}
+        <SendOutView.Provider value={sendOutView}>{withBar(renderActiveContent())}</SendOutView.Provider>
       </div>
 
     </div>

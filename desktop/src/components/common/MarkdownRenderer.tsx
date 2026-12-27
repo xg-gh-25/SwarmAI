@@ -1103,7 +1103,8 @@ const baseMarkdownComponents: Record<string, React.ComponentType<any>> = {
 // remarkPlugins array - stable reference
 // remarkBreaks converts single line breaks to <br>, preserving newlines in output
 // remarkMath parses $inline$ and $$block$$ math expressions
-// Exported for blockEdit/markdownBlocks, which must parse a document as it is drawn here.
+// Exported for blockEdit/markdownBlocks and file-viewer/utils/formattedCopy, which must parse
+// a document as it is drawn here.
 export const remarkPlugins: PluggableList = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarTextMath: false }]];
 
 // rehypePlugins: rehype-katex renders the parsed math (`$$…$$`, a ```math fence) with

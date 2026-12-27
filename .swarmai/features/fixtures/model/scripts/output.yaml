@@ -1,0 +1,3 @@
+# A turn that names the document it wrote; the walk puts the file there.
+steps:
+  - text: "The plan is ready: `Knowledge/Reports/send-out-walk.md`"

@@ -13,7 +13,7 @@ import { join, relative } from 'node:path';
 
 const SRC = join(__dirname, '..', '..');
 const ALLOWED = new Set(['utils/clipboard.ts']);
-const DIRECT = /navigator\.clipboard\s*\??\.\s*writeText|execCommand\(\s*['"]copy/;
+const DIRECT = /navigator\.clipboard\s*\??\.\s*write(?:Text)?\b|execCommand\(\s*['"]copy/;
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

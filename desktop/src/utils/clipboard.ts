@@ -61,3 +61,57 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Copy formatted text: `html` for a mail, a Word file or a web editor, `text` for a plain
+ * field. Returns whether the formatted copy was made; it never falls back to plain text
+ * alone, which would be another thing than what was asked for.
+ *
+ * Call it while the click is being handled, with nothing awaited before it: WebKit (the
+ * packaged app's webview) lets a page write the clipboard only then. The `copy` event is
+ * first because it works in that webview, which refuses the Clipboard API, and in a page
+ * served over plain http, which has none.
+ */
+export async function copyRichToClipboard(html: string, text: string): Promise<boolean> {
+  if (copyByEvent(html, text)) return true;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      'text/html': new Blob([html], { type: 'text/html' }),
+      'text/plain': new Blob([text], { type: 'text/plain' }),
+    })]);
+    return true;
+  } catch (e) {
+    console.warn('[clipboard] formatted copy failed:', e);
+    return false;
+  }
+}
+
+function copyByEvent(html: string, text: string): boolean {
+  const back = document.activeElement;
+  // WebKit fires no copy event when nothing is selected
+  const holder = document.createElement('textarea');
+  holder.value = text || ' ';
+  holder.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(holder);
+  let set = false;
+  const onCopy = (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.clipboardData.setData('text/html', html);
+    e.clipboardData.setData('text/plain', text);
+    set = true;
+  };
+  document.addEventListener('copy', onCopy, true);
+  try {
+    holder.focus({ preventScroll: true });
+    holder.select();
+    return document.execCommand('copy') && set;
+  } catch {
+    return false;
+  } finally {
+    document.removeEventListener('copy', onCopy, true);
+    holder.remove();
+    if (back instanceof HTMLElement) back.focus({ preventScroll: true });
+  }
+}

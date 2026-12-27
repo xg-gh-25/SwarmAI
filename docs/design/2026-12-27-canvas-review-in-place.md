@@ -159,6 +159,24 @@ folder (remembers the last), open in the browser or default app. Handed to Swarm
 into the chat box and not sent: export to Word, mail draft, and destinations the user adds
 (a name and one sentence). The product names no destination of its own.
 
+As built (`file-viewer/SendOut.tsx`):
+
+- What goes out is the file on disk; an unsaved edit is said in the menu, not included.
+- The formatted copy is written by a `copy` event inside the click: the packaged app's
+  webview refuses the Clipboard API. Its HTML is built from an allowed list (no script,
+  style sheet, class or colour, no picture with an address); a script-drawn part of a page
+  is not in it.
+- The desktop shell shows the folder dialog and writes the copy (`src-tauri/src/save_copy.rs`);
+  the page has no permission to write files. The file is created, never written over. In a
+  browser it is a download.
+- `GET /workspace/file/raw` takes `session_id` and then reads what `GET /workspace/file` reads
+  for that session, so a listed file outside home can be saved too; with `download` it has no
+  size limit and is sent as an attachment.
+- Attaching has no message of its own: the message box shows the file, or why it refused it.
+- Destinations are `send_out_destinations` in the app's settings (`PUT /settings`, the
+  person's only).
+- A view without a chat (a file beside a page, the Outputs page) has the first group only.
+
 ## 8. The Canvas is the session's whole work surface
 
 Three tabs stay: Outputs, Changes and **Hive Runs** (`CanvasRuns`), the last with the same

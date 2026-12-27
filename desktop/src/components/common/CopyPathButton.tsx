@@ -11,7 +11,7 @@
  *   resolved): a warning toast that shows the path, so it can still be read.
  * - The click never reaches the row / card it sits in (stopPropagation).
  *
- * @exports CopyPathButton, copyPathNow, COPIED_MS
+ * @exports CopyPathButton, copyPathNow, absolutePathOf, COPIED_MS
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../../services/api';
@@ -25,7 +25,8 @@ export const COPIED_MS = 1500;
 
 const isAbsolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
-async function absolutePathOf(path: string): Promise<string | null> {
+/** The path another program on this machine can use, null when it cannot be told. */
+export async function absolutePathOf(path: string): Promise<string | null> {
   if (!isDesktop() || isAbsolute(path)) return path;
   try {
     const { data } = await api.get<{ absolute_path?: string }>('/workspace/file/meta', { params: { path } });

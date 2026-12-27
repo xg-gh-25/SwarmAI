@@ -45,3 +45,12 @@ def test_large_page_type_keeps_the_cap(tmp_path, monkeypatch):
     c = _client(tmp_path, monkeypatch)
     for name in ("big.html", "big.svg"):
         assert c.get("/api/workspace/file/raw", params={"path": name}).status_code == 413, name
+
+
+def test_a_download_has_no_cap_and_never_opens_as_a_page(tmp_path, monkeypatch):
+    (tmp_path / "big.html").write_text("<p>" + "x" * 64 + "</p>")
+    c = _client(tmp_path, monkeypatch)
+    r = c.get("/api/workspace/file/raw", params={"path": "big.html", "download": 1})
+    assert r.status_code == 200 and len(r.content) == 71
+    assert r.headers["content-disposition"].startswith("attachment")
+    assert "sandbox" in r.headers["content-security-policy"]

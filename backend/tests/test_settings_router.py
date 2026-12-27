@@ -604,3 +604,25 @@ class TestUiLanguage:
         assert client.put("/api/settings", json={"ui_language": "zh"}).json()["ui_language"] == "zh"
         assert client.put("/api/settings", json={"ui_language": "fr"}).status_code == 422
         assert client.get("/api/settings").json()["ui_language"] == "zh"
+
+
+class TestSendOutDestinations:
+    """send_out_destinations: what the Canvas's send-out menu puts into the message box as the
+    person's words. Plain text of a bounded size; any other shape is refused, not stored."""
+
+    WIKI = {"name": "Wiki", "how": "Put it on the team page"}
+
+    def test_kept_read_back_and_removed(self, client: TestClient):
+        assert client.get("/api/settings").json()["send_out_destinations"] == []
+        assert client.put("/api/settings", json={"send_out_destinations": [self.WIKI]}).status_code == 200
+        assert client.get("/api/settings").json()["send_out_destinations"] == [self.WIKI]
+        assert client.put("/api/settings", json={"send_out_destinations": []}).json()["send_out_destinations"] == []
+
+    @pytest.mark.parametrize("bad", [
+        "Wiki", ["Wiki"], [{"name": "Wiki"}], [{**WIKI, "run": "rm"}], [{**WIKI, "how": 3}],
+        [{**WIKI, "name": "  "}], [{**WIKI, "name": "x" * 41}], [{**WIKI, "how": "x" * 501}], [WIKI] * 21, None,
+    ])
+    def test_another_shape_is_refused(self, client: TestClient, bad):
+        client.put("/api/settings", json={"send_out_destinations": [self.WIKI]})
+        assert client.put("/api/settings", json={"send_out_destinations": bad}).status_code == 422
+        assert client.get("/api/settings").json()["send_out_destinations"] == [self.WIKI]

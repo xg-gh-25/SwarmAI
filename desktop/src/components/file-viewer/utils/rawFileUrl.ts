@@ -15,20 +15,16 @@
  *
  * @param filePath workspace-relative or absolute file path to stream.
  *
- * ⚠️ SCOPE (known gap, NOT closed here): `/raw` rejects any absolute path outside
- * `$HOME` with HTTP 400 (workspace_api.py `_resolve_file_path`), and — unlike
- * `GET /workspace/file`, which threads `allowed_external` via a `session_id` param
- * (workspace_api.py:926) — `/raw` + `/meta` take NO `session_id`. So an EXTERNAL
- * Canvas-surfaced file (outside `$HOME`) is not streamable by these renderers today;
- * closing that needs a backend change (thread `allowed_external` into `/raw`+`/meta`),
- * tracked separately. The common case — files under `~` (incl. `~/.swarm-ai/SwarmWS`
- * and `~/Desktop`) — is fully served, which is what this fix restores.
+ * A file outside `$HOME` is served only for the session that surfaced it: pass its
+ * `sessionId` (the same gate as `GET /workspace/file`). The media renderers do not pass one
+ * yet, so such an image, PDF or page still does not show in the Canvas itself.
  */
 import { getApiBaseUrl } from '../../../services/tauri';
 import api from '../../../services/api';
 
-export function rawFileUrl(filePath: string): string {
-  return `${getApiBaseUrl()}/api/workspace/file/raw?path=${encodeURIComponent(filePath)}`;
+export function rawFileUrl(filePath: string, sessionId?: string): string {
+  return `${getApiBaseUrl()}/api/workspace/file/raw?path=${encodeURIComponent(filePath)}${
+    sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ''}`;
 }
 
 /**
@@ -37,13 +33,14 @@ export function rawFileUrl(filePath: string): string {
  * core/content_origin.py), so a page opened there cannot call the daemon's routes as
  * the App. Falls back to the raw URL when that origin is off (dev, Hive) or the lookup
  * fails; the raw route sandboxes HTML/SVG with a CSP, so the fallback is opaque too.
+ * Always a whole URL: on a Hive's page the raw one is relative, which openExternal refuses.
  */
-export async function contentFileUrl(filePath: string): Promise<string> {
+export async function contentFileUrl(filePath: string, sessionId?: string): Promise<string> {
   try {
     const r = await api.get<{ url: string | null }>('/workspace/content-url', { params: { path: filePath } });
     if (r.data?.url) return r.data.url;
   } catch {
     /* fall back below */
   }
-  return rawFileUrl(filePath);
+  return new URL(rawFileUrl(filePath, sessionId), window.location.href).href;
 }

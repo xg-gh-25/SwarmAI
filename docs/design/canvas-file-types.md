@@ -96,7 +96,8 @@ Fix — one component, placed where the path is needed:
   open path uses; nothing is copied until it is absolute. Every copy-path in the
   viewer uses it (the five above).
 - Placement (frequent action → always visible):
-  - the editor's floating group gets Copy path (it was removed in commit 3);
+  - the editor's floating group gets Copy path (it was removed in commit 3; since
+    2026-12-27 it is an entry of the bar's send-out menu, for every file type);
   - the status bar of non-editor renderers gets it back in the panel;
   - list rows: always visible on the SELECTED row, hover on the others;
   - Changes file rows get the same button (the worktree file's absolute path).
