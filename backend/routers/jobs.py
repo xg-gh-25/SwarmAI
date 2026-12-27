@@ -45,6 +45,7 @@ class JobStatusResponse(BaseModel):
 class RunJobRequest(BaseModel):
     job_id: str
     dry_run: bool = False
+    background: bool = False    # start it and answer at once, for a job that takes long
 
 
 class RunJobResponse(BaseModel):
@@ -95,7 +96,7 @@ async def run_job(req: RunJobRequest):
     """Force-run a specific job immediately. 409 when it is already running: no second run."""
     try:
         from jobs.scheduler import (
-            JobAlreadyRunning, load_jobs, run_job as run_job_now, shutdown_count,
+            JobAlreadyRunning, load_jobs, run_job as run_job_now, shutdown_count, start_job,
         )
 
         job = next((j for j in load_jobs() if j.id == req.job_id), None)
@@ -115,6 +116,13 @@ async def run_job(req: RunJobRequest):
         # never the event loop (on the loop, Run now froze /health for the whole job),
         # and not a 'nav' thread every overlay read waits on.
         try:
+            if req.background:
+                await executors.run_nav_action(start_job, job.id)
+                return RunJobResponse(
+                    job_id=job.id, status="started",
+                    summary=("It runs in the SwarmAI backend and goes on when this command or session "
+                             "ends; its result is in `jobs.scheduler --status` and Jobs & Runs. "
+                             "Do not start it again."))
             result = await executors.run_nav_action(run_job_now, job.id, shutdown_count())
         except JobAlreadyRunning:
             raise HTTPException(status_code=409, detail=f"Job '{req.job_id}' is already running")

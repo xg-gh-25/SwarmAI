@@ -800,3 +800,45 @@ def test_the_cli_in_a_process_of_its_own_and_a_running_job_keep_each_others_reco
     release.set()
     tick.join(WAIT)
     assert {k: v.total_runs for k, v in sched.load_state().jobs.items()} == {"cli-job": 1, "mine": 1}
+
+
+# ── a long job outlives who started it ───────────────────────────────────────
+
+def test_a_job_started_in_the_background_runs_though_it_is_not_due(rig):
+    rig.jobs = [_job("long", schedule="0 6 1 * *", long_running=True)]
+    started, release = rig.blocks("long")
+    sched.start_job("long")             # returns while it runs
+    assert started.wait(WAIT)
+    with pytest.raises(sched.JobAlreadyRunning):
+        sched.start_job("long")
+    release.set()
+    _until(lambda: "long" not in sched._queued and "long" not in sched._running, "the job ends")
+    assert rig.runs == ["long"]
+
+
+@pytest.mark.parametrize("code, err, long, ended, here", [
+    (0, "", True, 0, []),                               # the backend has it
+    (1, "HTTP 409: already running", True, 1, []),
+    (1, "HTTP 403: no caller", True, None, ["j"]),      # a plain terminal: run here
+    (2, "cannot reach the daemon", True, None, ["j"]),
+    (0, "", False, None, ["j"]),                        # a short job is run and answered here
+])
+def test_run_now_of_a_long_job_is_the_backends(rig, monkeypatch, code, err, long, ended, here):
+    from core import daemon_api
+    rig.jobs = [_job("j", long_running=long)]
+    asked = []
+
+    def api(argv):
+        asked.append(json.loads(argv[3]))
+        print('{"status": "started"}' if not code else err, file=sys.stdout if not code else sys.stderr)
+        return code
+    monkeypatch.setattr(daemon_api, "main", api)
+    monkeypatch.setattr(sys, "argv", ["scheduler", "--run-now", "j"])
+    if ended is None:
+        sched.main()
+    else:
+        with pytest.raises(SystemExit) as e:
+            sched.main()
+        assert e.value.code == ended
+    assert rig.runs == here
+    assert asked == ([{"job_id": "j", "background": True}] if long else [])

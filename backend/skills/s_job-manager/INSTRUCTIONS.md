@@ -20,6 +20,9 @@ credential itself (a write without one is refused): exit 0 on success, 1 with
 # Force-run a specific job (HTTP 409: it is already running, no second run was started)
 "$SWARM_BACKEND_BIN" api POST /api/jobs/run --json '{"job_id":"weekly-maintenance"}'
 
+# A job that takes minutes: start it in the backend and return at once
+"$SWARM_BACKEND_BIN" api POST /api/jobs/run --json '{"job_id":"weekly-maintenance","background":true}'
+
 # Scheduler status overview
 "$SWARM_BACKEND_BIN" api GET /api/jobs/status | "$SWARM_BACKEND_BIN" py -m json.tool
 ```

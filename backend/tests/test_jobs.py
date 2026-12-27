@@ -589,6 +589,21 @@ class TestJobsAPI:
         response = client.post("/api/jobs/run", json={"job_id": "nonexistent"})
         assert response.status_code == 404
 
+    def test_run_in_the_background_answers_before_the_job_ends(self, client, monkeypatch):
+        from types import SimpleNamespace as NS
+
+        from jobs import scheduler
+        started = []
+        monkeypatch.setattr(scheduler, "load_jobs", lambda: [NS(id="j", enabled=True)])
+        monkeypatch.setattr(scheduler, "start_job", started.append)
+        got = client.post("/api/jobs/run", json={"job_id": "j", "background": True})
+        assert got.status_code == 200 and got.json()["status"] == "started" and started == ["j"]
+
+        def busy(_job_id):
+            raise scheduler.JobAlreadyRunning("j")
+        monkeypatch.setattr(scheduler, "start_job", busy)
+        assert client.post("/api/jobs/run", json={"job_id": "j", "background": True}).status_code == 409
+
     def test_run_dry_run(self, client):
         response = client.post("/api/jobs/run", json={"job_id": "weekly-maintenance", "dry_run": True})
         assert response.status_code == 200

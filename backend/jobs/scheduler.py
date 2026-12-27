@@ -15,7 +15,8 @@ its own; all go through ``_run``):
 - a job's record is written as soon as that job ended, and the write replaces only that
   record (``_record_end``): nothing saves a whole snapshot of the state;
 - one job never runs twice at once in this process: a tick skips a job that is running or
-  waiting for the long worker, Run now refuses it (``JobAlreadyRunning``). A due job is
+  waiting for the long worker, Run now refuses it (``JobAlreadyRunning``). ``--run-now`` of
+  a long job is handed to the running backend, so it outlives the command. A due job is
   checked again when its turn comes, so one that ran meanwhile does not run again;
 - an ``after:`` job runs once for a run of its parent (a slow one for the newest run), and an
   ``on:`` job once for an event, by what its record and the event say it answered, never by
@@ -593,10 +594,20 @@ def run_job(job_id: str, shutdowns: "int | None" = None) -> "JobResult | None":
     return _run(job_id, shutdown_count() if shutdowns is None else shutdowns)
 
 
-def _run_long(job_id: str, shutdowns: int) -> None:
-    """The long worker's body: one job, if it is still due when its turn comes."""
+def start_job(job_id: str) -> None:
+    """Run a job now on the long worker, without waiting for it: for a caller that may be
+    gone before a long job ends. ``JobAlreadyRunning`` when it runs or waits there."""
+    with _runs_lock:
+        busy = job_id in _running or job_id in _queued
+    if busy or not _hand_to_long_worker(job_id, shutdown_count(), only_if_due=False):
+        raise JobAlreadyRunning(job_id)
+
+
+def _run_long(job_id: str, shutdowns: int, only_if_due: bool = True) -> None:
+    """The long worker's body: one job, if it is still due when its turn comes (one started
+    by hand, ``start_job``, runs whatever its schedule says)."""
     try:
-        _run(job_id, shutdowns, only_if_due=True)
+        _run(job_id, shutdowns, only_if_due=only_if_due)
     except JobAlreadyRunning:
         logger.info(f"Job '{job_id}' is already running (Run now): not started again")
     except Exception:  # noqa: BLE001 — nobody reads the worker's future
@@ -606,17 +617,20 @@ def _run_long(job_id: str, shutdowns: int) -> None:
             _queued.discard(job_id)
 
 
-def _hand_to_long_worker(job_id: str, shutdowns: int) -> None:
+def _hand_to_long_worker(job_id: str, shutdowns: int, only_if_due: bool = True) -> bool:
+    """Whether the worker took it (not when it has it already, or at a shutdown)."""
     with _runs_lock:
         if job_id in _queued or shutdowns != shutdown_count():
-            return
+            return False
         _queued.add(job_id)
     try:
-        _long_worker.submit(_run_long, job_id, shutdowns)
+        _long_worker.submit(_run_long, job_id, shutdowns, only_if_due)
+        return True
     except RuntimeError as e:   # the interpreter is exiting
         logger.warning(f"Job '{job_id}' not started: {e}")
         with _runs_lock:
             _queued.discard(job_id)
+        return False
 
 
 def run_scheduler(dry_run: bool = False, force_job: str | None = None,
@@ -869,6 +883,30 @@ def validate_config() -> None:
         print("\n✅ All configuration valid")
 
 
+def _start_in_the_backend(job_id: str) -> "int | None":
+    """``--run-now`` of a long job: the running backend runs it, and this command returns at
+    once. Run here, it was a child of the session that asked for it: an automatic run ended
+    after ten minutes of waiting and its half-done, paid-for job was killed with it. The
+    exit code, or None to run it here (a short job, no backend, no credential to ask it)."""
+    import contextlib
+    import io
+    job = next((j for j in load_jobs() if j.id == job_id), None)
+    if job is None or not job.enabled or not job.long_running:
+        return None
+    from core.daemon_api import main as api
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = api(["POST", "/api/jobs/run", "--json",
+                    json.dumps({"job_id": job_id, "background": True})])
+    if code == 0:
+        print(out.getvalue().strip())
+        return 0
+    if "HTTP 409" in err.getvalue():
+        logger.error(f"Job '{job_id}' is already running")
+        return 1
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Swarm Job Scheduler")
     parser.add_argument("--dry-run", action="store_true", help="Show what would run")
@@ -891,6 +929,10 @@ def main():
     elif args.validate:
         validate_config()
     else:
+        if args.run_now and not args.dry_run:
+            code = _start_in_the_backend(args.run_now)
+            if code is not None:
+                sys.exit(code)
         run_scheduler(dry_run=args.dry_run, force_job=args.run_now, one_shot=True)
 
 
