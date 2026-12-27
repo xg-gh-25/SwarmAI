@@ -247,7 +247,7 @@ async def _hives() -> "list[dict]":
 
 #: the SSH machine options shown (routers/hive ``_SSH_SHOWN``'s person-set ones) and their
 #: defaults when the machine was added (``SshMachineAdd``)
-_SSH_OPTIONS = {"general_tasks": True, "reaches_private": True, "bot_private_context": False}
+_SSH_OPTIONS = {"general_tasks": True, "reaches_private": True}
 
 
 async def _ssh_machines() -> "list[dict]":

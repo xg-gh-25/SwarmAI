@@ -38,7 +38,7 @@ const base = {
   version: '2.7.0', instance_type: 'x86_64 · 4 vCPU · 15 GB', error_message: null, tunnel_error: '',
   cert_valid_until: now + 6 * 3600, free_gb: 40, restarts: 0, blocked: null, reachable: true, status: 'running',
   config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true, mounts: ['/workplace'],
-    mounts_auto: true, cert_renew_hint: 'mwinit -o', identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
+    mounts_auto: true, identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
 };
 const MACHINES = [
   { ...base, id: 'm1', name: 'ok-box' },
@@ -73,7 +73,7 @@ describe("an SSH machine's certificate and restart", () => {
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(4));
     expect(row('soon-box').dataset.tone).toBe('attention');
     const note = within(row('soon-box')).getByTestId('so-ssh-cert-soon').textContent ?? '';
-    expect(note).toContain('mwinit -o');
+    expect(note).toContain('renew it on the machine');
     expect(within(row('soon-box')).getByTestId('so-ssh-renew-go')).toBeTruthy();
     expect(row('ok-box').dataset.tone).toBe('ok');
     expect(within(row('ok-box')).queryByTestId('so-ssh-cert-soon')).toBeNull();

@@ -112,7 +112,7 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 {"ssh_host": "<machine>.example.test",
  "remote_port": 18321, "local_port": 28431, "source_profile": "swarmai",
  "reaches_private": true, "general_tasks": true,
- "mounts": ["/apollo:ro", "/workplace"], "cert_renew_hint": "mwinit -o"}
+ "mounts": ["/apollo:ro", "/workplace"]}
 ```
 
 `offers(needs)`：每台 `status = running`、账户可管理（同 EC2 的 `_manageable`）的 SSH 机器给一个 offer，层是 `TIER_WARM`。
@@ -121,7 +121,7 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 | `blocked` | 什么时候 |
 |---|---|
 | `unreachable` | 隧道建不起来（Host 这边 SSH 认证失败、机器关了、网络断了），或 `admission-state` 没回答；面板显示 ssh 最后一行错误 |
-| `cert_expired` | 机器报告的 SSH 证书最晚到期时间已过（§5.2）；面板显示到期时间和 `cert_renew_hint` |
+| `cert_expired` | 机器报告的 SSH 证书最晚到期时间已过（§5.2）；面板显示到期时间（2026-12-27 起不再有续证书命令的设置：能自动续的由内部工具包声明，其余在机器上续） |
 | `out_of_date` | 版本没有 `REQUIRED_CAPS`（同 EC2，`swarm_out.py:1386-1420`） |
 | `saturated` | 机器忙（同 EC2） |
 | `not_general` | 任务不需要私有网络、也没点名到它，而人把这台机器的 `general_tasks` 关了（D8，默认开） |

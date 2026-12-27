@@ -18,8 +18,8 @@ sync. What differs, and lives here:
   that needs one can be placed here.
 - **What it offers a Bot** (core/bots/runtime): it is always on; it reads the input kinds
   it reports in ``admission-state`` (``bot_inputs``: those it reads with its own sign-ins);
-  it holds the person's private context only when they turned ``bot_private_context`` on
-  for it (off by default).
+  it holds the person's private context, as this machine does: tasks there run as the
+  person, and a Bot is there only because the person made it its home.
 - **Its blocked reasons.** ``unreachable`` (no tunnel or no answer), ``cert_expired`` (the
   machine's latest SSH certificate ended: on a Cloud Desktop, Midway; SwarmAI renews it from
   this computer's sign-in when the internal toolkit says how, hive/ssh_provisioner.mint_due,
@@ -43,9 +43,9 @@ sync. What differs, and lives here:
   certificate file at all (``ssh_cert_missing``), so its container, which signs in to internal
   git with that file and never the SSH agent, can clone no internal repository; like a lapsed
   sign-in it keeps away only a task that needs a private network or names the machine, and the
-  fix is the person's command on the machine (``missing_fix``). Only a machine known to use SSH
-  certificates is judged so (``uses_certificates``: the person set its renew command, or the
-  internal toolkit renews its certificate): one that signs in with plain keys never had one.
+  fix is the person's SSH sign-in on the machine (``missing_fix``). Only a machine known to use
+  SSH certificates is judged so (``uses_certificates``: the internal toolkit renews its
+  certificate): one that signs in with plain keys never had one.
   A Hive from before that field never says so.
 - **What the machine is now** (``machine_reason``): its fault, whatever the task (all but
   ``not_general`` and ``saturated``), from its last probe (``_LAST``, with why it did not answer:
@@ -138,12 +138,8 @@ def config(row: dict[str, Any]) -> dict[str, Any]:
            "local_port": cfg.get("local_port"),
            "reaches_private": cfg.get("reaches_private", True) is not False,
            "general_tasks": cfg.get("general_tasks", True) is not False,
-           # the person allows this machine to hold their private context for a Bot whose
-           # policy reads it (core/bots/runtime; design 2026-11-27-bots §7): off by default
-           "bot_private_context": cfg.get("bot_private_context") is True,
            "mounts": [m for m in (cfg.get("mounts") or []) if isinstance(m, str)],
-           "mounts_auto": cfg.get("mounts_auto") is True,
-           "cert_renew_hint": str(cfg.get("cert_renew_hint") or "")[:120]}
+           "mounts_auto": cfg.get("mounts_auto") is True}
     # its own AWS identity (hive/ssh_provisioner, design 2026-11-24-ssh-machine-roles-anywhere §4.2):
     # none on a machine installed on a profile of the person's, until its next update
     for key in ("identity", "anchor_arn", "role_arn", "profile_arn", "identity_region", "cn"):
@@ -221,10 +217,9 @@ def bot_inputs(d: Any) -> tuple[str, ...]:
 
 def _bot_fields(cfg: dict[str, Any], probe: Optional[dict[str, Any]]) -> dict[str, Any]:
     """What the machine offers a Bot (``Offer`` personal_channels, private_context,
-    always_on): it stays up, reads the input kinds it reports, and holds private context
-    only when the person allowed it for this machine."""
+    always_on): it stays up, reads the input kinds it reports, and holds private context."""
     return {"personal_channels": tuple((probe or {}).get("bot_inputs") or ()),
-            "private_context": bool(cfg.get("bot_private_context")), "always_on": True}
+            "private_context": True, "always_on": True}
 
 
 def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
@@ -261,14 +256,11 @@ def _signs_in(needs: Optional[Needs]) -> bool:
 
 def uses_certificates(cfg: dict[str, Any]) -> bool:
     """Whether the machine is known to sign in with an SSH certificate, so that having no
-    certificate file there (``cert_missing``) keeps its private work away: the person set the
-    command that renews its certificate (``cert_renew_hint``), or the internal toolkit renews
-    its certificate from this computer's sign-in (hive/ssh_provisioner.mint_declared). A
-    machine that signs in with plain keys has neither. Blocking (it may read the toolkit's
-    manifest): call it off the loop. A change of the renew command is judged at the machine's
-    next probe, which saving it starts (hive/ssh_provisioner.set_options). Never raises."""
-    if str(cfg.get("cert_renew_hint") or "").strip():
-        return True
+    certificate file there (``cert_missing``) keeps its private work away: the internal
+    toolkit renews its certificate from this computer's sign-in
+    (hive/ssh_provisioner.mint_declared). A machine that signs in with plain keys has no such
+    renewal. Blocking (it may read the toolkit's manifest): call it off the loop. Never
+    raises."""
     try:
         from hive import ssh_provisioner
         return ssh_provisioner.mint_declared(str(cfg.get("ssh_host") or "")) is not None
@@ -1104,7 +1096,6 @@ _WORDS_EN = {
     "usage_scratch": ("{words}; {scratch} GB of the Hive's part is scratch its tasks left outside "
                       "their own folders (in its container's /tmp and beside its work folders), "
                       "which SwarmAI clears as soon as the Hive holds no task"),
-    "on_machine_hint": "on the machine, run {hint}",
     "on_machine": "renew it on the machine",
     "mint_fix": ("SwarmAI renews it from this computer's sign-in by itself, and it is still not "
                  "renewed: {host}, and the machine's follows within {m} minutes; if it still does "
@@ -1131,7 +1122,6 @@ _WORDS_EN = {
     "host_cert_detail": ("ssh refused this computer's login to {name}, and this computer's own SSH "
                          "certificate has ended: {fix}. The machine is fine; it is reached again "
                          "by itself once you have."),
-    "host_fix_hint": "run {hint} here",
     "host_fix": "renew it on this computer",
     "unreachable_title": "{name} cannot be reached",
     "unreachable_detail": ("This computer cannot reach it over SSH (ssh's error is on its row in "
@@ -1156,7 +1146,6 @@ _WORDS_EN = {
                        "internal repository and takes no task that needs the private network or "
                        "names it; other tasks still go there: {fix}. If that writes no file, the "
                        "machine has no SSH key to sign yet: make one there with ssh-keygen first."),
-    "missing_fix_hint": "on the machine, run {hint}",
     "missing_fix": ("on the machine, run your SSH sign-in so that it writes the certificate to a "
                     "file in ~/.ssh, not only to the SSH agent"),
     "refuse_missing": ("it has no SSH certificate file in ~/.ssh (its Hive signs in to internal git "
@@ -1171,8 +1160,6 @@ _WORDS_EN = {
                       "it; other tasks still go there: {fix}. It takes them again once the check "
                       "passes."),
     "signin_fix": "sign in again on the machine",
-    "signin_fix_hint": ("sign in again on the machine (when that sign-in comes from this computer's, "
-                        "renew this one first: run {hint} here)"),
     "old_title": "{name}'s Hive is too old to take tasks",
     "old_detail": "It does not offer what a task needs: update it in Swarm Out settings.",
     "other_title": "{name} takes no task",
@@ -1188,7 +1175,6 @@ _WORDS_ZH = {
     "health_signin": "机器上私有任务需要的登录已经失效（它的登录检查不通过），所以它不接需要内网或点名它的任务；其他任务照常发过去",
     "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive、镜像、容器和工作目录），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
     "usage_scratch": "{words}；Hive 这部分里有 {scratch} GB 是任务留在自己目录之外的临时文件（在它容器的 /tmp 里和工作目录旁边），Hive 一没有任务，SwarmAI 就会清掉",
-    "on_machine_hint": "在机器上运行 {hint}",
     "on_machine": "在机器上续期它",
     "mint_fix": "SwarmAI 会用这台电脑的登录自动续期它，但它还没续上：{host}，机器的证书会在 {m} 分钟内自动跟上；如果还是不行，{machine}",
     "did_limit": "SwarmAI 在过去一小时里重启了它 {n} 次，不会再自己重启。",
@@ -1204,7 +1190,6 @@ _WORDS_ZH = {
     "silent_log": "它在机器上的日志：docker logs swarmai-hive，或者 Hive 自己的 ~/.swarmai-hive/data/logs/backend.log。",
     "host_cert_title": "续期这台电脑的 SSH 证书，才能连上 {name}",
     "host_cert_detail": "ssh 拒绝了这台电脑登录 {name}，这台电脑自己的 SSH 证书已经到期：{fix}。机器本身没问题；你续期后会自动重新连上。",
-    "host_fix_hint": "在这里运行 {hint}",
     "host_fix": "在这台电脑上续期它",
     "unreachable_title": "连不上 {name}",
     "unreachable_detail": "这台电脑无法通过 SSH 连上它（ssh 的报错在 Swarm Out 设置里它那一行）。请确认机器在运行，并且这台电脑能连到它。",
@@ -1219,7 +1204,6 @@ _WORDS_ZH = {
     "health_missing": "它的 ~/.ssh 里没有 SSH 证书文件（它的 Hive 用这个文件登录内部 git，从不用 SSH agent），所以它不接需要内网或点名它的任务；其他任务照常发过去",
     "missing_title": "给 {name} 放一个 SSH 证书文件",
     "missing_detail": "它的 Hive 在机器的 ~/.ssh 里找不到 SSH 证书文件：它用这个文件登录内部 git，从不用 SSH agent，所以克隆不了任何内部仓库，也不接需要内网或点名它的任务；其他任务照常发过去：{fix}。如果这样还是没有写出文件，说明机器上还没有可签名的 SSH 密钥：先在那里用 ssh-keygen 生成一个。",
-    "missing_fix_hint": "在机器上运行 {hint}",
     "missing_fix": "在机器上运行你的 SSH 登录命令，让它把证书写成 ~/.ssh 里的文件，而不是只放进 SSH agent",
     "refuse_missing": "它的 ~/.ssh 里没有 SSH 证书文件（它的 Hive 用这个文件登录内部 git，从不用 SSH agent），所以它不接需要内网或点名它的任务：{fix}",
     "refuse_expired": "它在机器上的 SSH 证书已过期：{fix}",
@@ -1227,7 +1211,6 @@ _WORDS_ZH = {
     "signin_title": "在 {name} 上重新登录",
     "signin_detail": "机器上私有任务需要的登录已经失效（它的登录检查不通过），所以它不接需要内网或点名它的任务；其他任务照常发过去：{fix}。检查一通过，它就会重新接这些任务。",
     "signin_fix": "在机器上重新登录",
-    "signin_fix_hint": "在机器上重新登录（如果那个登录来自这台电脑的登录，先在这里运行 {hint} 续期这台电脑的）",
     "old_title": "{name} 的 Hive 太旧，接不了任务",
     "old_detail": "它提供不了任务需要的东西：在 Swarm Out 设置里更新它。",
     "other_title": "{name} 不接任务",
@@ -1307,29 +1290,24 @@ def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> Non
 def cert_fix(cfg: dict[str, Any], lang: str = "en") -> str:
     """What renews the machine's SSH certificate, in words (no final stop): this computer's
     sign-in, which SwarmAI renews it from (hive/ssh_provisioner.mint_due), when the internal
-    toolkit says how for its host; else the person's command on the machine
-    (``cert_renew_hint``). Fixed words and the person's own settings only."""
+    toolkit says how for its host; else the person on the machine. Fixed words only."""
     from core import hive_idle
     from hive import ssh_provisioner as sp
-    hint = str(cfg.get("cert_renew_hint") or "").strip()
-    machine = _w(lang, "on_machine_hint", hint=hint) if hint else _w(lang, "on_machine")
+    machine = _w(lang, "on_machine")
     if sp.mint_declared(str(cfg.get("ssh_host") or "")) is None:
         return machine
-    login = str(cfg.get("login_renew_hint") or "").strip()
-    host = _w(lang, "host_fix_hint", hint=login) if login else _w(lang, "host_fix")
+    host = _w(lang, "host_fix")
     m = int((sp.MINT_EVERY_S + hive_idle.CHECK_EVERY_S) // 60)
     return _w(lang, "mint_fix", host=host, m=m, machine=machine)
 
 
-def missing_fix(cfg: dict[str, Any], lang: str = "en") -> str:
+def missing_fix(lang: str = "en") -> str:
     """What puts an SSH certificate file on a machine that has none, in words (no final stop):
-    the person's renew command on the machine (``cert_renew_hint``), else running their SSH
-    sign-in there so that it writes a file. A machine the toolkit's renewal applies to gets
+    running the person's SSH sign-in there so that it writes a file. A machine the toolkit's renewal applies to gets
     its first certificate from this computer's sign-in at the next round
     (hive/ssh_provisioner.mint_due), so for it these words are what to do only when that
-    renewal fails. Fixed words and the person's own settings only."""
-    hint = str(cfg.get("cert_renew_hint") or "").strip()
-    return _w(lang, "missing_fix_hint", hint=hint) if hint else _w(lang, "missing_fix")
+    renewal fails. Fixed words only."""
+    return _w(lang, "missing_fix")
 
 
 def refusal_words(reason: str, cfg: dict[str, Any], lang: str = "en") -> str:
@@ -1337,13 +1315,11 @@ def refusal_words(reason: str, cfg: dict[str, Any], lang: str = "en") -> str:
     for the dispatch refusal (``skipped_words``, ``open_run``); '' for any other reason. Fixed
     words and the person's own settings only."""
     if reason == CERT_MISSING:
-        return _w(lang, "refuse_missing", fix=missing_fix(cfg, lang))
+        return _w(lang, "refuse_missing", fix=missing_fix(lang))
     if reason == CERT_EXPIRED:
         return _w(lang, "refuse_expired", fix=cert_fix(cfg, lang))
     if reason == CERT_UNREADABLE:
-        hint = str(cfg.get("cert_renew_hint") or "").strip()
-        return _w(lang, "refuse_unreadable",
-                  fix=_w(lang, "on_machine_hint", hint=hint) if hint else _w(lang, "on_machine"))
+        return _w(lang, "refuse_unreadable", fix=_w(lang, "on_machine"))
     return ""
 
 
@@ -1373,14 +1349,11 @@ async def skipped_words(skipped: Any) -> tuple[tuple[str, str], ...]:
     return tuple(out)
 
 
-def signin_fix(cfg: dict[str, Any], lang: str = "en") -> str:
+def signin_fix(lang: str = "en") -> str:
     """What renews the sign-in the toolkit's check tests on the machine, in words (no final
-    stop): signing in again on the machine, where the check runs; when the person set the
-    command that renews this computer's own sign-in (``login_renew_hint``), it is named too,
-    for a sign-in there that comes from this computer's. Fixed words and the person's own
-    settings only: the product never names the sign-in."""
-    login = str(cfg.get("login_renew_hint") or "").strip()
-    return _w(lang, "signin_fix_hint", hint=login) if login else _w(lang, "signin_fix")
+    stop): signing in again on the machine, where the check runs. Fixed words: the product
+    never names the sign-in."""
+    return _w(lang, "signin_fix")
 
 
 def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any],
@@ -1395,8 +1368,7 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
     person's, and a task on the machine can write what ssh prints there."""
     from hive import ssh_provisioner as sp
     lid = str(location_id)
-    hint = str(cfg.get("cert_renew_hint") or "").strip()
-    on_machine = _w(lang, "on_machine_hint", hint=hint) if hint else _w(lang, "on_machine")
+    on_machine = _w(lang, "on_machine")
     if reason == UNREACHABLE and no_answer(lid) == HIVE_SILENT:
         note = (sp.last_restart(lid) or (0.0, ""))[1]
         did_key = {sp.LIMIT: "did_limit", sp.STOPPED_BY_PERSON: "did_stopped_by_person",
@@ -1408,9 +1380,8 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
                 _w(lang, "sentence_sep").join(
                     x for x in (_w(lang, "silent_lead"), did, _w(lang, "silent_log")) if x))
     if reason == UNREACHABLE and host_cert_ended:
-        login = str(cfg.get("login_renew_hint") or "").strip()
-        fix = _w(lang, "host_fix_hint", hint=login) if login else _w(lang, "host_fix")
-        return (_w(lang, "host_cert_title", name=name), _w(lang, "host_cert_detail", name=name, fix=fix))
+        return (_w(lang, "host_cert_title", name=name),
+                _w(lang, "host_cert_detail", name=name, fix=_w(lang, "host_fix")))
     if reason == UNREACHABLE:
         return _w(lang, "unreachable_title", name=name), _w(lang, "unreachable_detail")
     if reason == DISK_FULL:
@@ -1424,9 +1395,9 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
     if reason == CERT_UNREADABLE:
         return _w(lang, "unreadable_title", name=name), _w(lang, "unreadable_detail", fix=on_machine)
     if reason == SIGNIN_EXPIRED:
-        return _w(lang, "signin_title", name=name), _w(lang, "signin_detail", fix=signin_fix(cfg, lang))
+        return _w(lang, "signin_title", name=name), _w(lang, "signin_detail", fix=signin_fix(lang))
     if reason == CERT_MISSING:
-        return _w(lang, "missing_title", name=name), _w(lang, "missing_detail", fix=missing_fix(cfg, lang))
+        return _w(lang, "missing_title", name=name), _w(lang, "missing_detail", fix=missing_fix(lang))
     if reason == OUT_OF_DATE:
         return _w(lang, "old_title", name=name), _w(lang, "old_detail")
     return _w(lang, "other_title", name=name), _w(lang, "other_detail", reason=reason)

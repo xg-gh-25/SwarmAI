@@ -278,14 +278,13 @@ def aws_mismatch(mp, tmp):
     return _aws(mp, aws_account.MISMATCH)
 
 
-def _ssh(monkeypatch, reasons, *, waiting=0, cert_soon=False, hint="", login_hint="",
-         note="", host_cert_ended=False):
+def _ssh(monkeypatch, reasons, *, waiting=0, cert_soon=False, note="", host_cert_ended=False):
     import time
     from core import aws_account, hive_ssh_mode, swarm_out
     from core.carriers import ssh, ssh_tunnel
     from hive import ssh_provisioner as sp
     rows = [{"id": f"m{i}", "name": f"box{i}",
-             "config": {"cert_renew_hint": hint, "login_renew_hint": login_hint}}
+             "config": {}}
             for i in range(len(reasons))]
     monkeypatch.setattr(aws_account, "is_hive_mode", lambda: False)
     monkeypatch.setattr(aa, "_ssh_machine_rows", lambda: rows)
@@ -319,32 +318,17 @@ def ssh_blocked(mp, tmp):
                      ssh.CERT_UNREADABLE, ssh.OUT_OF_DATE, "weird"], waiting=1)
 
 
-def ssh_blocked_hint(mp, tmp):
-    from core.carriers import ssh
-    return _ssh(mp, [ssh.CERT_EXPIRED, ssh.CERT_UNREADABLE], hint="mwinit -o")
-
-
 def ssh_signin(mp, tmp):
     from core.carriers import ssh
     return _ssh(mp, [ssh.SIGNIN_EXPIRED], waiting=1)
 
 
-def ssh_signin_hint(mp, tmp):
-    from core.carriers import ssh
-    return _ssh(mp, [ssh.SIGNIN_EXPIRED], login_hint="mwinit -s")
-
-
 def ssh_cert_missing(mp, tmp):
     from core.carriers import ssh
-    return _ssh(mp, [ssh.CERT_MISSING, ssh.CERT_MISSING], waiting=1, hint="mwinit -o")
+    return _ssh(mp, [ssh.CERT_MISSING, ssh.CERT_MISSING], waiting=1)
 
 
 def ssh_host_cert(mp, tmp):
-    from core.carriers import ssh
-    return _ssh(mp, [ssh.UNREACHABLE], host_cert_ended=True, login_hint="mwinit -s")
-
-
-def ssh_host_cert_no_hint(mp, tmp):
     from core.carriers import ssh
     return _ssh(mp, [ssh.UNREACHABLE], host_cert_ended=True)
 
@@ -361,7 +345,7 @@ def ssh_hive_silent(mp, tmp):
 
 def ssh_cert_soon(mp, tmp):
     return (_ssh(mp, [None], waiting=1, cert_soon=True)
-            + _ssh(mp, [None], waiting=2, cert_soon=True, hint="mwinit -o"))
+            + _ssh(mp, [None], waiting=2, cert_soon=True))
 
 
 def _inbox_row(**kw):

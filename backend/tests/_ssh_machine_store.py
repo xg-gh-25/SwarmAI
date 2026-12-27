@@ -66,7 +66,7 @@ def ssh_config(local_port: int = 28411, **over) -> dict:
     cfg = {"ssh_host": "dev-dsk-test.example.com", "remote_port": 18321, "local_port": local_port,
            "identity": "rolesanywhere", "aws_profile": "swarmai-hive-dev-dsk", "reaches_private": True,
            "general_tasks": True,
-           "mounts": ["/apollo:ro", "/workplace"], "cert_renew_hint": "mwinit -o"}
+           "mounts": ["/apollo:ro", "/workplace"]}
     cfg.update(over)
     return cfg
 

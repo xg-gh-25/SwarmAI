@@ -187,14 +187,6 @@ class ElasticUnreachable(ElasticRefused):
     not an outcome. The row is left as it was, with why, and the next round tries again."""
 
 
-#: what AWS answers for credentials that ran out (a fresh fetch fixes them)
-_EXPIRED_CODES = ("ExpiredToken", "ExpiredTokenException", "RequestExpired")
-#: core.aws_account.AccountError kinds a later try may not meet (a sign-in that expired, a
-#: credential process or STS that did not answer); every other kind (a profile gone, a bad
-#: record, credentials of another account, ada not installed) is a lasting setup error: an
-#: outcome, which fails the row and counts the repair
-_TRANSIENT_ACCOUNT_KINDS = ("needs_login", "ada_timeout", "ada_failed", "no_credentials", "resolve_failed",
-                            "verify_failed", "unverified")
 #: in every reason an ElasticUnreachable gives (the row's error_message): how a later round
 #: that reached the account knows the row's message is stale (``_clear_unreachable``)
 UNREACHABLE_NOTE = "AWS could not be reached now"
@@ -203,7 +195,7 @@ UNREACHABLE_NOTE = "AWS could not be reached now"
 def _unreachable_cause(exc: BaseException) -> Optional[BaseException]:
     """The exception in *exc*'s explicit chain (``__cause__``: ``raise ... from``) that says
     the account or AWS could not be reached now, or None: an account that cannot be resolved
-    now (an AccountError of ``_TRANSIENT_ACCOUNT_KINDS``, NeedsLogin included), credentials
+    now (``aws_account.unreached``: a lapsed sign-in included), credentials
     that cannot be had or ran out, an AWS endpoint or the public registry that does not
     answer. An ElasticUnreachable counts, though one below it is preferred (it names the
     cause). The implicit ``__context__`` is not followed: an exception raised while handling
@@ -217,9 +209,7 @@ def _unreachable_cause(exc: BaseException) -> Optional[BaseException]:
         seen.add(id(cur))
         if isinstance(cur, ElasticUnreachable):
             found = found or cur
-        elif (isinstance(cur, aws_account.AccountError) and cur.kind in _TRANSIENT_ACCOUNT_KINDS) \
-                or isinstance(cur, httpx.TransportError) or aws_account.credentials_unavailable(cur) \
-                or aws_account.endpoint_unreachable(cur) or ac._error_code(cur) in _EXPIRED_CODES:
+        elif isinstance(cur, httpx.TransportError) or aws_account.unreached(cur):
             return cur
         cur = cur.__cause__
     return found

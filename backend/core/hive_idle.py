@@ -259,7 +259,7 @@ async def _claim(prov, hive: dict[str, Any]) -> bool:
 async def _stop(prov, hive_id: str, name: str) -> None:
     try:
         await prov.stop(hive_id, claimed=True)
-    except Exception as e:  # noqa: BLE001 — stop recorded it on the Hive (error + why)
+    except Exception as e:  # noqa: BLE001 — stop recorded it (error + why; AWS not reached: still running)
         logger.warning("hive_idle: stopping %s failed (%s)", name, type(e).__name__)
 
 
@@ -766,6 +766,11 @@ async def _bring_up(hive_id: str) -> None:
                 await prov.start(hive_id)
             except Exception as e:  # noqa: BLE001 — start recorded it, or another start holds it
                 logger.info("hive_idle: start of %s: %s", row["name"], type(e).__name__)
+                from core import aws_account
+                if aws_account.unreached(e):
+                    # the Hive is as it was (stopped): asking again in seconds finds the same
+                    raise WakeError(f"Hive {row['name']} was not started: "
+                                    f"{aws_account.unreached_words(e)}") from None
                 await asyncio.sleep(WAKE_POLL_S)
             continue
         if status in ("stopping", "starting", "installing", "updating"):

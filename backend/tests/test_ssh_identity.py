@@ -443,7 +443,7 @@ def _old_machine(world, name="old-box") -> str:
     store.add(world["db"], hid, name, carrier="ssh", status="running", version=VERSION,
               carrier_config={"ssh_host": f"{name}.example.com", "remote_port": 18321, "local_port": 28433,
                               "source_profile": "swarmai", "reaches_private": True, "general_tasks": True,
-                              "mounts": [], "mounts_auto": False, "cert_renew_hint": ""})
+                              "mounts": [], "mounts_auto": False})
     world["aws"].trust[f"SwarmAI-Hive-{name}"] = {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Principal": {"AWS": ADMIN}, "Action": ["sts:AssumeRole", "sts:TagSession"]}]}
     return hid

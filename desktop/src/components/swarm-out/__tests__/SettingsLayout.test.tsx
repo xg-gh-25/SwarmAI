@@ -58,7 +58,7 @@ const now = Date.now() / 1000;
 const SSH = { id: 'm1', name: 'dev-box', status: 'running', reachable: true, cert_valid_until: now + 3600, version: '2.6.0',
   instance_type: 'ssh', error_message: null, tunnel_error: '',
   config: { ssh_host: 'dev.example.com', reaches_private: true, general_tasks: true, mounts: [], mounts_auto: true,
-    cert_renew_hint: '', identity: 'rolesanywhere', not_after: now + 86400, renew_error: null } };
+    identity: 'rolesanywhere', not_after: now + 86400, renew_error: null } };
 
 beforeEach(async () => {
   forgetSettingsForTests();
@@ -169,7 +169,7 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     expect(screen.queryByTestId('so-machine-add')).toBeNull();
   });
 
-  it('an opened Hive drawer holds what it changes, its spec, the Host key and delete; no More', async () => {
+  it('an opened Hive drawer holds what it changes, its version, the Host key and delete; no More', async () => {
     render(<SwarmOutSettings />);
     await loaded();
     const row = screen.getAllByTestId('so-hive-row')[0];
@@ -178,7 +178,7 @@ describe('the Settings tab answers first, then lists what runs work', () => {
     expect(within(detail).getByTestId('so-hive-idle-row')).toBeInTheDocument();
     expect(within(detail).getByTestId('so-hive-login')).toBeInTheDocument();
     expect(within(row).queryByTestId('so-hive-more')).toBeNull();
-    for (const id of ['so-hive-spec', 'hive-access-rotate', 'so-hive-delete']) {
+    for (const id of ['so-hive-version', 'hive-access-rotate', 'so-hive-delete']) {
       expect(within(detail).getByTestId(id)).toBeInTheDocument();
     }
     // the address is the card's command bar, not a drawer row

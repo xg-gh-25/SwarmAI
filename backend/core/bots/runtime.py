@@ -13,7 +13,7 @@ Bot's needs and never moves it anywhere else:
 - **Offers** say what each place can meet: this machine (``local_offer``: every input,
   private context, the private network, not always on); the carriers' own offers for the
   others (core/carriers: an SSH machine is always on, reads the inputs it reports and
-  holds private context only when the person allowed it for that machine; an EC2 Hive is
+  holds private context; an EC2 Hive is
   always on only when its own idle stop is; Elastic Workers offer none of them).
 - **The check** (``check``, pure): the declared place's offer against the needs. Every
   need it cannot meet is named in words for the Bot page ("Elastic Workers cannot read
@@ -164,8 +164,7 @@ def words(code: str, place: str) -> str:
         tail = ": it has no sign-ins of its own for it" if kind == SSH else ""
         return f"{label} cannot read {what}{tail}"
     if code == "private_context":
-        tail = " (allow it for this machine in Swarm Out settings)" if kind == SSH else ""
-        return f"{label} may not hold your private context{tail}"
+        return f"{label} may not hold your private context"
     if code == "always_on":
         return f"{label} is not always on"
     if code == NOT_RESIDENT:

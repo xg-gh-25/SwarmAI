@@ -14,13 +14,13 @@ Questions answered:
   read says nothing;
 - placement and dispatch: a task that needs a private network (an internal repository) skips
   the machine with ``cert_missing`` and goes elsewhere, and when nothing else can take it the
-  refusal says why and names the fix (the person's renew command); a general task still goes
+  refusal says why and names the fix (the person's SSH sign-in there); a general task still goes
   there; ``open_run`` refuses a private or named task before anything is sent;
 - what the person sees: the machine's row, the fleet and ``hives`` say ``cert_missing``; it is
   a review-tier Needs You item whose words name the fix; the dispatch hint still offers it for
   general runs; a Bot that needs the private network is not homed there.
 
-Hosts and commands are made up (example.com); the renew command is the test store's.
+Hosts and commands are made up (example.com).
 """
 from __future__ import annotations
 
@@ -157,7 +157,7 @@ def test_an_internal_repository_skips_the_machine_and_the_refusal_names_the_fix(
     assert isinstance(err, so.SwarmOutRefused)
     said = str(err)
     assert "dev-dsk: cert_missing (it has no SSH certificate file in ~/.ssh" in said
-    assert "never the SSH agent" in said and "on the machine, run mwinit -o" in said
+    assert "never the SSH agent" in said and "run your SSH sign-in" in said
     assert recorded and any("no SSH certificate file" in r for r in recorded[0][2])
     # another machine that reaches the private network takes it
     other = Offer(ssh.SSH, "s2", "lab-box", TIER_WARM, reaches_private=True)
@@ -179,6 +179,7 @@ def test_open_run_refuses_a_private_or_named_task_and_sends_a_general_one(tmp_pa
     from core.carriers import ssh, ssh_tunnel
     from core.carriers.base import LocationUnavailable
     _machine(tmp_path, monkeypatch, NO_FILE)
+    monkeypatch.setattr("hive.ssh_provisioner.mint_declared", lambda host: object())
 
     async def up(*a, **k):
         return "http://127.0.0.1:28411"
@@ -191,7 +192,7 @@ def test_open_run_refuses_a_private_or_named_task_and_sends_a_general_one(tmp_pa
         with pytest.raises(LocationUnavailable) as e:
             asyncio.run(ssh.SshLocation("s1").open_run("so_aaaaaaaaaaaa", 1, needs=needs))
         assert e.value.why == ssh.CERT_MISSING
-        assert "no SSH certificate file" in str(e.value) and "run mwinit -o" in str(e.value)
+        assert "no SSH certificate file" in str(e.value) and "run your SSH sign-in" in str(e.value)
         assert "nothing was sent" in str(e.value)
     for needs in (Needs(), None):
         assert asyncio.run(ssh.SshLocation("s1").open_run("so_aaaaaaaaaaaa", 1, needs=needs)).location_id == "s1"
@@ -207,7 +208,7 @@ def test_an_ended_certificate_still_keeps_every_task_away(tmp_path, monkeypatch,
     assert ssh.blocked(ended, cfg, Needs()) == ssh.CERT_EXPIRED
     words = asyncio.run(ssh.skipped_words((("nobody", ssh.CERT_EXPIRED),)))
     assert words == (("nobody", ssh.CERT_EXPIRED),), "a machine not known keeps the code alone"
-    assert "has expired" in ssh.refusal_words(ssh.CERT_EXPIRED, cfg) and "mwinit -o" in ssh.refusal_words(
+    assert "has expired" in ssh.refusal_words(ssh.CERT_EXPIRED, cfg) and "renew it on the machine" in ssh.refusal_words(
         ssh.CERT_EXPIRED, cfg)
 
 
@@ -245,17 +246,14 @@ def test_the_needs_you_words_and_tier(monkeypatch):
     from core import attention_authority as aa
     from core.carriers import ssh
     from tests.attention_text_cases import _ssh
-    title, detail = ssh.attention_words("m1", "box", ssh.CERT_MISSING, {"cert_renew_hint": "mwinit -o"})
+    title, detail = ssh.attention_words("m1", "box", ssh.CERT_MISSING, {})
     assert title == "Put an SSH certificate file on box"
     assert "never the SSH agent" in detail and "other tasks still go there" in detail
-    assert "on the machine, run mwinit -o" in detail
-    _, plain = ssh.attention_words("m1", "box", ssh.CERT_MISSING, {})
-    assert "writes the certificate to a file in ~/.ssh" in plain
-    zh_title, zh_detail = ssh.attention_words("m1", "box", ssh.CERT_MISSING, {"cert_renew_hint": "mwinit -o"},
-                                              lang="zh")
-    assert "box" in zh_title and "mwinit -o" in zh_detail
+    assert "writes the certificate to a file in ~/.ssh" in detail
+    zh_title, zh_detail = ssh.attention_words("m1", "box", ssh.CERT_MISSING, {}, lang="zh")
+    assert "box" in zh_title and "SSH 登录命令" in zh_detail
     assert aa._ssh_swarm_fix("m1", ssh.CERT_MISSING) is False, "the person's sign-in is theirs to run"
-    (item,) = _ssh(monkeypatch, [ssh.CERT_MISSING], waiting=2, hint="mwinit -o")
+    (item,) = _ssh(monkeypatch, [ssh.CERT_MISSING], waiting=2)
     assert item.tier == "review" and item.title == "Put an SSH certificate file on box0"
 
 
@@ -309,34 +307,28 @@ class _Answering:
 
 def test_only_a_machine_that_uses_certificates_is_judged_missing(tmp_path, monkeypatch, looks):
     """A machine that signs in with plain keys never had a certificate file: it keeps its private
-    work (no renew command set, no toolkit renewal for its host). One with a renew command set
-    loses it."""
+    work. One whose certificate the internal toolkit renews loses it."""
     from core import swarm_out
     from core.carriers import ssh, ssh_tunnel
     db = store.make(tmp_path, monkeypatch)
-    store.add(db, "s1", "plain-box", carrier="ssh", carrier_config=store.ssh_config(28411, cert_renew_hint=""))
+    store.add(db, "s1", "plain-box", carrier="ssh", carrier_config=store.ssh_config(28411, ssh_host="plain.example.org"))
     store.add(db, "s2", "dev-dsk", carrier="ssh", carrier_config=store.ssh_config(28412))
     monkeypatch.setattr(swarm_out, "_client", lambda rec, timeout=None: _Answering())
     monkeypatch.setattr(ssh_tunnel, "alive", lambda lid, port: True)
     monkeypatch.setattr(ssh, "look_soon", lambda *a, **k: None)
-    monkeypatch.setattr("hive.ssh_provisioner.mint_declared", lambda host: None)
-    assert ssh.uses_certificates({"cert_renew_hint": "", "ssh_host": "h"}) is False
-    assert ssh.uses_certificates({"cert_renew_hint": "mwinit -o", "ssh_host": "h"}) is True
+    monkeypatch.setattr("hive.ssh_provisioner.mint_declared",
+                        lambda host: object() if host.startswith("dev-dsk") else None)
     plain = asyncio.run(ssh.SshLocation("s1", "plain-box").admission())
     assert plain["cert_missing"] is False and ssh.machine_reason("s1") is None
     cert = asyncio.run(ssh.SshLocation("s2", "dev-dsk").admission())
     assert cert["cert_missing"] is True and ssh.machine_reason("s2") == ssh.CERT_MISSING
-    # the toolkit renews this host's certificate: judged so without a renew command
-    monkeypatch.setattr("hive.ssh_provisioner.mint_declared", lambda host: object())
-    assert ssh.uses_certificates({"cert_renew_hint": "", "ssh_host": "h"}) is True
-    assert asyncio.run(ssh.SshLocation("s1", "plain-box").admission())["cert_missing"] is True
 
 
 def test_open_run_sends_a_private_task_to_a_machine_that_uses_plain_keys(tmp_path, monkeypatch, looks):
     from core import swarm_out
     from core.carriers import ssh, ssh_tunnel
     db = store.make(tmp_path, monkeypatch)
-    store.add(db, "s1", "plain-box", carrier="ssh", carrier_config=store.ssh_config(28411, cert_renew_hint=""))
+    store.add(db, "s1", "plain-box", carrier="ssh", carrier_config=store.ssh_config(28411, ssh_host="plain.example.org"))
     monkeypatch.setattr("hive.accounts.swarmai_account", lambda: {"account_id": store.ACCOUNT, "region": "us-east-1"})
     monkeypatch.setattr("hive.ssh_provisioner.mint_declared", lambda host: None)
 
@@ -350,11 +342,11 @@ def test_open_run_sends_a_private_task_to_a_machine_that_uses_plain_keys(tmp_pat
     assert asyncio.run(ssh.SshLocation("s1").open_run("so_aaaaaaaaaaaa", 1, needs=PRIVATE)).location_id == "s1"
 
 
-# ── review round 2: a real toolkit manifest, and a renew command saved ──────────────────────
+# ── review round 2: a real toolkit manifest, read whole ──────────────────────
 
 def test_a_toolkit_that_renews_the_hosts_certificate_makes_it_judged(monkeypatch):
     """The toolkit's ``[ssh_machine]`` declaration, read from its manifest: a machine its
-    ``hosts`` cover uses certificates without a renew command; another host does not."""
+    ``hosts`` cover uses certificates; another host does not."""
     from core import internal_toolkit as tk
     from core.carriers import ssh
     from hive import ssh_provisioner as sp
@@ -363,21 +355,8 @@ def test_a_toolkit_that_renews_the_hosts_certificate_makes_it_judged(monkeypatch
     (tk.toolkit_dir() / tk.MANIFEST).write_text(
         '[ssh_machine]\ncert_mint = "example-cli renew"\nhosts = ["dev-dsk-*.example.com"]\n', encoding="utf-8")
     try:
-        assert ssh.uses_certificates({"cert_renew_hint": "", "ssh_host": "dev-dsk-test.example.com"}) is True
-        assert ssh.uses_certificates({"cert_renew_hint": "", "ssh_host": "box.example.org"}) is False
+        assert ssh.uses_certificates({"ssh_host": "dev-dsk-test.example.com"}) is True
+        assert ssh.uses_certificates({"ssh_host": "box.example.org"}) is False
     finally:
         (tk.toolkit_dir() / tk.MANIFEST).unlink()
-    assert ssh.uses_certificates({"cert_renew_hint": "", "ssh_host": "dev-dsk-test.example.com"}) is False
-
-
-def test_saving_a_renew_command_probes_the_machine_again(tmp_path, monkeypatch, looks):
-    from core.carriers import ssh
-    from hive import ssh_provisioner as sp
-    db = store.make(tmp_path, monkeypatch)
-    store.add(db, "s1", "plain-box", carrier="ssh", carrier_config=store.ssh_config(28411, cert_renew_hint=""))
-    probed: list = []
-    monkeypatch.setattr(ssh, "probe_soon", lambda lid, name: probed.append(lid))
-    asyncio.run(sp.set_options("s1", general_tasks=True))
-    assert probed == [], "another setting says nothing about certificates"
-    asyncio.run(sp.set_options("s1", cert_renew_hint="example-cli renew"))
-    assert probed == ["s1"]
+    assert ssh.uses_certificates({"ssh_host": "dev-dsk-test.example.com"}) is False

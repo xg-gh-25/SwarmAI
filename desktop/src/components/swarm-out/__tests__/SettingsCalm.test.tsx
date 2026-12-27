@@ -71,8 +71,8 @@ const HIVE = {
 const ssh = (id: string, name: string, host: string, over: Record<string, unknown> = {}) => ({
   id, name, alias: null, status: 'running', reachable: true, cert_valid_until: now + 8 * 3600, version: '2.6.0',
   instance_type: 'x86_64 · 4 vCPU · 15 GB', error_message: null, tunnel_error: '', free_gb: 40, blocked: null,
-  config: { ssh_host: host, reaches_private: true, general_tasks: true, bot_private_context: false, mounts: ['/workplace'],
-    mounts_auto: true, cert_renew_hint: 'renew-cert', identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
+  config: { ssh_host: host, reaches_private: true, general_tasks: true, mounts: ['/workplace'],
+    mounts_auto: true, identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
   ...over,
 });
 const BOX1 = ssh('m1', 'dev-box-1', 'dev-box-1.example.com', { alias: 'Box 1' });
@@ -160,7 +160,7 @@ describe('the calm Settings view', () => {
     expect(within(screen.getByTestId('so-hive-row')).queryByTestId('so-attention')).toBeNull();
   });
 
-  it('the drawer holds the short task switches, the identity line, folders, spec and remove; no More', async () => {
+  it('the drawer holds the two task switches, the version and remove, and nothing that only reports', async () => {
     render(<SwarmOutSettings />);
     await loaded();
     const card = sshCard('dev-box-1');
@@ -169,19 +169,17 @@ describe('the calm Settings view', () => {
     const label = (id: string) => within(drawer).getByTestId(id).closest('label')!;
     expect(label('so-ssh-private')).toHaveTextContent(/^Private network tasks$/);
     expect(label('so-ssh-general')).toHaveTextContent(/^Tasks without the private network$/);
-    expect(label('so-ssh-bot-private-context')).toHaveTextContent(/^A Bot may keep private context here$/);
     // the long explanation moved to the title
     expect(label('so-ssh-private').getAttribute('title')).toBe(i18n.t('swarmOut.ssh.reachesPrivate'));
     fireEvent.click(within(drawer).getByTestId('so-ssh-private'));
     await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { reaches_private: false }));
     fireEvent.click(within(drawer).getByTestId('so-ssh-general'));
     await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { general_tasks: false }));
-    fireEvent.click(within(drawer).getByTestId('so-ssh-bot-private-context'));
-    await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { bot_private_context: true }));
-    expect(within(drawer).getByTestId('so-ssh-aws-identity').textContent)
-      .toMatch(/^Its own AWS identity, the certificate renews by itself, until \d{1,2}\/\d{1,2}$/);
-    expect(within(drawer).getByTestId('so-ssh-mounts')).toHaveTextContent('/workplace');
-    expect(within(drawer).getByTestId('so-ssh-spec')).toHaveTextContent('2.6.0');
+    expect(within(drawer).getAllByRole('checkbox')).toHaveLength(2);
+    expect(within(drawer).getByTestId('so-ssh-version')).toHaveTextContent('2.6.0');
+    for (const id of ['so-ssh-aws-identity', 'so-ssh-mounts', 'so-ssh-spec', 'so-hive-pids-line']) {
+      expect(within(drawer).queryByTestId(id)).toBeNull();
+    }
     expect(within(drawer).getByTestId('so-ssh-delete')).toBeInTheDocument();
     expect(within(card).queryByTestId('so-ssh-more')).toBeNull();
     expect(screen.queryByText('More')).toBeNull();

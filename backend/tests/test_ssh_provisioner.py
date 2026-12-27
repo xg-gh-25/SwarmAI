@@ -155,7 +155,7 @@ def _install(world, machine: Machine) -> str:
 
     async def go():
         row = await sp.add("dev-dsk-alice-1a-0123abcd.us-west-2.example.test",
-                           mounts=("/apollo:ro", "/workplace"), cert_renew_hint="mwinit -o")
+                           mounts=("/apollo:ro", "/workplace"))
         await asyncio.gather(*list(sp._TASKS))
         return row["id"]
     return asyncio.run(go())
@@ -490,7 +490,7 @@ def _install_named(world, machine: Machine, name: str) -> str:
     world["monkeypatch"].setattr(sp, "_run", machine.run)
 
     async def go():
-        row = await sp.add("other-box.example.com", name=name, cert_renew_hint="mwinit -o")
+        row = await sp.add("other-box.example.com", name=name)
         await asyncio.gather(*list(sp._TASKS))
         return row["id"]
     return asyncio.run(go())
@@ -545,8 +545,8 @@ def test_follow_host_tries_again_after_a_lost_claim(world, monkeypatch):
 
 def test_settings_refuse_what_may_not_reach_the_machine():
     """The settings an SSH machine is added with: a mount is one normal absolute path
-    (optionally ':ro'), never the root or a docker socket; the hint is of its fixed shape."""
-    ok = dict(ssh_host="dev-dsk.example.com", mounts=["/apollo:ro", "/workplace"], cert_renew_hint="mwinit -o")
+    (optionally ':ro'), never the root or a docker socket."""
+    ok = dict(ssh_host="dev-dsk.example.com", mounts=["/apollo:ro", "/workplace"])
     sp.check_settings(**ok)
     for fine in ("/var/lib/thing", "/runner", "/tmpfs", "/tmp/cache", "/home/alice/tmp"):
         sp.check_settings(**dict(ok, mounts=[fine]))
@@ -555,9 +555,6 @@ def test_settings_refuse_what_may_not_reach_the_machine():
                 "/var/run", "/run", "/var", "/tmp", "/tmp:ro"):
         with pytest.raises(ValueError):
             sp.check_settings(**dict(ok, mounts=[bad]))
-    for bad in ("two\nlines", "`id`", "$(id)", "a\\b", "x" * 121):
-        with pytest.raises(ValueError):
-            sp.check_settings(**dict(ok, cert_renew_hint=bad))
 
 
 def test_install_and_update_clean_the_hives_build_cache(world):

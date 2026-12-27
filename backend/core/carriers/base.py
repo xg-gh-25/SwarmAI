@@ -94,7 +94,7 @@ class Offer:
     #: what the location offers a Bot (core/bots/runtime; design 2026-11-27-bots §7): the
     #: input kinds it reads with the person's own sign-ins (an SSH machine: the ones it
     #: reports, ``bot_inputs``), whether it may hold the person's private context (an SSH
-    #: machine: its ``bot_private_context`` setting) and whether it stays up while this
+    #: machine does) and whether it stays up while this
     #: machine is off (an SSH machine; an EC2 Hive whose own idle stop is always on).
     #: A Swarm Out task needs none of them, so they never change where a task goes.
     personal_channels: tuple[str, ...] = ()

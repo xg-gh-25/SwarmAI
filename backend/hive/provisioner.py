@@ -782,16 +782,25 @@ class HiveProvisioner:
 
     async def _lifecycle_session(self, instance_id: str, account_row: dict, region: str,
                                  purpose: str):
-        """The session for stop/start, after their status gate: an account that cannot be
-        reached ends the Hive in 'error' saying why (as a failed stop/start does), never
-        stuck in 'stopping'/'starting'."""
-        from hive.accounts import ACCOUNT_ERRORS
-        try:
-            return await self._session(account_row, region, purpose)
-        except ACCOUNT_ERRORS as e:
-            await self._update_instance(instance_id, status="error",
-                                        error_message=str(e)[:300])
-            raise
+        """The session for stop/start, after their status gate; what a failure does to the
+        Hive is the caller's (``_lifecycle_failed``)."""
+        return await self._session(account_row, region, purpose)
+
+    async def _lifecycle_failed(self, instance_id: str, what: str, exc: BaseException,
+                                before: dict[str, Any]) -> None:
+        """Put a claimed Hive ('stopping' / 'starting') out of its claim after *exc*. This
+        computer not reaching AWS (``aws_account.unreached``: its sign-in lapsed, it is
+        offline) says nothing about the Hive: it goes back to what it was (*before*: status
+        and message) and a later try finds it there. Anything else is an outcome: 'error',
+        saying why."""
+        from core import aws_account
+        if aws_account.unreached(exc):
+            logger.warning("Hive %s: %s not done, %s (%s)", instance_id, what.lower(),
+                           aws_account.unreached_words(exc), type(exc).__name__)
+            await self._update_instance(instance_id, **before)
+            return
+        await self._update_instance(instance_id, status="error",
+                                    error_message=f"{what} failed: {str(exc)[:300]}")
 
     # ── DB helpers ─────────────────────────────────────────────────
 
@@ -1945,8 +1954,8 @@ class HiveProvisioner:
         """Stop a Hive the restart route claimed (claim_stop), then start it: the owner
         agent's restart (scripts.swarm_out restart-hive), run in the background so the
         start never depends on the caller still waiting. A failed stop is not followed by
-        a start (stop leaves the Hive in error with the reason); start records its own
-        outcome (running, or error with the reason)."""
+        a start (stop leaves the Hive in error with the reason, or running when AWS was not
+        reached); start records its own outcome (running, or error with the reason)."""
         try:
             await self.stop(instance_id, claimed=True)
         except Exception as e:  # noqa: BLE001 — stop recorded it on the Hive; nothing to start
@@ -1961,7 +1970,9 @@ class HiveProvisioner:
     async def stop(self, instance_id: str, claimed: bool = False) -> None:
         """Stop a running Hive (EC2 stop). Its CloudFront distribution stays enabled
         (_ensure_cloudfront_enabled). ``claimed``: the caller already moved it to
-        'stopping' (claim_stop)."""
+        'stopping' (claim_stop). AWS not reached leaves it 'running', which it is: the idle
+        stop tries again at its next round (stopping a stopped instance changes nothing)."""
+        before = {"status": "running"}
         if not claimed:
             await self.claim_stop(instance_id)
 
@@ -1974,9 +1985,8 @@ class HiveProvisioner:
                 raise ValueError("No EC2 instance ID")
         except Exception as e:
             # claimed but never reached EC2: 'stopping' would stay forever (nothing resets
-            # it and start takes only stopped or error), so say why on the Hive
-            await self._update_instance(instance_id, status="error",
-                                        error_message=f"Stop failed: {str(e)[:300]}")
+            # it and start takes only stopped or error)
+            await self._lifecycle_failed(instance_id, "Stop", e, before)
             raise
 
         def _stop():
@@ -1990,10 +2000,7 @@ class HiveProvisioner:
             await executors.run_in("hive_lifecycle", _stop)
         except Exception as e:
             # U1/PE-3: Rollback status on failure — prevent zombie 'stopping' state
-            await self._update_instance(
-                instance_id, status="error",
-                error_message=f"Stop failed: {str(e)[:300]}",
-            )
+            await self._lifecycle_failed(instance_id, "Stop", e, before)
             raise
         await self._update_instance(instance_id, status="stopped")
 
@@ -2004,11 +2011,16 @@ class HiveProvisioner:
 
         Also the non-destructive recovery for an errored Hive whose instance still exists
         (a failed stop/start/health check): start_instances on a running instance is a
-        no-op, then the same health check runs."""
+        no-op, then the same health check runs.
+
+        AWS not reached before the start was asked for leaves the Hive as it was (stopped,
+        or its earlier error)."""
         # H1: Atomic status gate — prevents concurrent start calls
         async with aiosqlite.connect(str(self.db_path)) as conn:
             await conn.execute("PRAGMA busy_timeout = 3000")
             await conn.execute("PRAGMA foreign_keys = ON")
+            was = await (await conn.execute(
+                "SELECT status, error_message FROM hive_instances WHERE id = ?", (instance_id,))).fetchone()
             cursor = await conn.execute(
                 "UPDATE hive_instances SET status = 'starting', error_message = NULL, "
                 "claim_boot = ?, updated_at = datetime('now') "
@@ -2020,6 +2032,8 @@ class HiveProvisioner:
             if cursor.rowcount == 0:
                 raise RuntimeError(f"Instance {instance_id} is not in 'stopped' state")
             claims.claimed(instance_id)
+        before = {"status": was[0], "error_message": was[1]}
+        asked = False   # AWS took the start: from then on the instance may be running
 
         try:
             instance = await self._get_instance(instance_id)
@@ -2031,13 +2045,14 @@ class HiveProvisioner:
                 raise ValueError("No EC2 instance ID")
         except Exception as e:
             # claimed but never reached EC2: 'starting' would stay forever, as in stop()
-            await self._update_instance(instance_id, status="error",
-                                        error_message=f"Start failed: {str(e)[:300]}")
+            await self._lifecycle_failed(instance_id, "Start", e, before)
             raise
 
         def _start():
+            nonlocal asked
             ec2 = session.client("ec2", region_name=region)
             ec2.start_instances(InstanceIds=[ec2_id])
+            asked = True
             ec2.get_waiter("instance_running").wait(InstanceIds=[ec2_id])
 
         from core import executors
@@ -2046,11 +2061,13 @@ class HiveProvisioner:
             # its thread up to minutes, on hive_lifecycle, never the default executor
             await executors.run_in("hive_lifecycle", _start)
         except Exception as e:
-            # U1/PE-3: Rollback status on failure — prevent zombie 'starting' state
-            await self._update_instance(
-                instance_id, status="error",
-                error_message=f"Start failed: {str(e)[:300]}",
-            )
+            # U1/PE-3: Rollback status on failure — prevent zombie 'starting' state. Once AWS
+            # took the start, 'stopped' could be untrue (and never stopped when idle): 'error'
+            if asked:
+                await self._update_instance(instance_id, status="error",
+                                            error_message=f"Start failed: {str(e)[:300]}")
+            else:
+                await self._lifecycle_failed(instance_id, "Start", e, before)
             raise
         await self._update_instance(instance_id, status="installing")
         # a distribution an older version disabled at stop: enabled while the health

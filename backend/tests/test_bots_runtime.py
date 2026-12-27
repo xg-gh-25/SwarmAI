@@ -93,7 +93,7 @@ def test_offers_per_place(tmp_path, monkeypatch):
     db = hive_store.make(tmp_path, monkeypatch)
     hive_store.add(db, "s1", "dev-dsk", carrier="ssh", carrier_config=hive_store.ssh_config(28411))
     hive_store.add(db, "s2", "lab-box", carrier="ssh",
-                   carrier_config=hive_store.ssh_config(28412, bot_private_context=True))
+                   carrier_config=hive_store.ssh_config(28412))
     monkeypatch.setattr("hive.accounts.swarmai_account", lambda: {"account_id": hive_store.ACCOUNT})
     good = {"streaming": 0, "saturated": False, "memory_percent": 20.0, "capable": True,
             "cert_valid_until": None}
@@ -103,11 +103,9 @@ def test_offers_per_place(tmp_path, monkeypatch):
         return probes[self.id]
     monkeypatch.setattr(ssh.SshLocation, "admission", admission)
     offers = {o.location_id: o for o in asyncio.run(ssh.SshCarrier().offers(Needs()))}
-    assert offers["s1"].personal_channels == ("inbox",) and offers["s1"].private_context is False
+    assert offers["s1"].personal_channels == ("inbox",) and offers["s1"].private_context is True
     assert offers["s2"].personal_channels == () and offers["s2"].private_context is True
     assert offers["s1"].always_on and offers["s2"].always_on
-    # the private context setting is off unless the person turned it on for that machine
-    assert ssh.config({"carrier_config": hive_store.ssh_config()})["bot_private_context"] is False
     # what the machine reports: only kinds this Host knows
     assert ssh.bot_inputs({"bot_inputs": ["inbox", "fax", 3]}) == ("inbox",)   # unknown kinds drop
     assert ssh.bot_inputs({"bot_inputs": ["inbox", "calendar"]}) == ("calendar", "inbox")
@@ -150,16 +148,16 @@ def test_cloud_desktop_home_needs_inputs_and_sync():
     assert not got.accepted and "personal_channels:inbox" in got.unmet
     assert "Cloud Desktop dev cannot read your Inbox (your Slack and mail, read as you): it has no " \
            "sign-ins of its own for it" in got.reasons
-    # sign-ins there, but private context not allowed on that machine
+    # sign-ins there, but a place that holds no private context
     signed = _ssh()
     got = runtime.check(home, needs_personal, [signed], _hosting(signed))
     assert not got.accepted and got.unmet == ("private_context",)
-    assert "allow it for this machine in Swarm Out settings" in got.reasons[0]
+    assert "may not hold your private context" in got.reasons[0]
     # both: accepted there, and it runs there
     allowed = _ssh(private_context=True)
     got = runtime.check(home, needs_personal, [allowed], _hosting(allowed))
     assert got.accepted and got.remote and got.runs_at == home and got.location_id == "id-dev"
-    # a Bot that reads nothing personal needs no sync setting
+    # a Bot that reads nothing personal needs none of it
     got = runtime.check(home, INBOX, [signed], _hosting(signed))
     assert got.accepted
     # a machine that does not answer, or too old to keep a Bot, cannot be accepted now

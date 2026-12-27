@@ -25,12 +25,13 @@
  *    its one action; the Brains summary (HiveBrains summary); and every setting in a drawer,
  *    closed by default: the tasks it takes, how long it keeps running
  *    (PUT /hive/instances/{id}/idle-stop, only idleStopSettable; restart), who can sign in
- *    (HiveAccess), its AWS identity, processes, folders, spec, the app key and remove/delete;
+ *    (HiveAccess), the app key, its version and remove/delete: what the person decides, and
+ *    nothing that only reports (a healthy machine's processes, folders, identity);
  *  ④ "Add a machine": two options in place. An EC2 Hive shows the defaults for a new machine
  *    (instance type, idle stop, region; "change defaults" opens their form there) and its
  *    monthly cost before anything is created, and each confirm creates exactly one
  *    (POST /aws-account/hives with the click's own request id). There is no target count;
- *  ⑤ Hives in other accounts (desktop only), then what SwarmAI does by itself, folded.
+ *  ⑤ Hives in other accounts (desktop only).
  * Restart is stop then start (the person's routes): the one way out of a Hive that hangs
  * while it holds a run, which the agent's restart refuses.
  */
@@ -327,14 +328,6 @@ function residentTone(h: HiveInstance, fleet: SwarmOutFleet | null, t: (k: strin
 type T = (k: string, o?: Record<string, unknown>) => string;
 const num = (n: number) => n.toLocaleString();
 
-/** A running Hive's process table in one line: processes, zombies, PIDs in use of the limit
- *  (backend core/hive_pids.summary). */
-export function pidsLine(p: HivePids, t: T): string {
-  return p.limit != null
-    ? t('swarmOut.pids.line', { processes: num(p.processes), zombies: num(p.zombies), used: num(p.in_use), limit: num(p.limit) })
-    : t('swarmOut.pids.lineNoLimit', { processes: num(p.processes), zombies: num(p.zombies), used: num(p.in_use) });
-}
-
 /** Why a degraded Hive takes no new task, with its numbers and what Swarm does about it;
  *  '' when it is not degraded. */
 export function pidsDegradedText(p: HivePids, t: T): string {
@@ -425,21 +418,12 @@ const clock = (s: number) => {
 /** One shell word: kept as it is when it holds only safe characters, else single-quoted. */
 const shellWord = (s: string) => (/^[A-Za-z0-9@%_+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-/** The command that renews an SSH machine's certificate from this computer's terminal: ssh to
- *  the machine with a terminal (`-t`: the renewal asks for a PIN or a code) and run the
- *  machine's own renew command (`cert_renew_hint`, the person's setting: whatever their
- *  organisation uses). With no renew command set, a shell on the machine. It is typed into
- *  the terminal and not run: the person reads it and presses Enter. */
-export function renewCommand(host: string, hint: string | null | undefined): string {
-  const h = (hint ?? '').trim();
-  return h ? `ssh -t ${shellWord(host)} ${shellWord(h)}` : `ssh ${shellWord(host)}`;
-}
+/** The command that opens a shell on an SSH machine from this computer's terminal: where its
+ *  certificate is renewed too, with whatever sign-in the person's organisation uses there. */
+export const sshCommand = (host: string): string => `ssh ${shellWord(host)}`;
 
 /** How long the rows are read again every few seconds after a renewal was started here. */
 const RENEW_WATCH_MS = 10 * 60_000;
-
-/** "11/25", local: the day a long-lived certificate ends. */
-const dayMonth = (s: number) => { const d = new Date(s * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
 
 /** CPU and memory from an SSH machine's description from its install ("x86_64 · 4 vCPU ·
  *  15 GB" → "4 vCPU · 15 GB"); the whole description when it names neither; null for none. */
@@ -468,12 +452,12 @@ function StripRow({ text, textTestId, children }: { text: React.ReactNode; textT
  *  running a Hive in a container that the Host installed. Each is a MachineCard in the page's
  *  one machine list: its `ssh <host>` command bar (copy; on the desktop, typed into a new
  *  terminal of the App), its facts, and a strip only when it needs something, with the one
- *  thing to do (renew its certificate, update it, look at ssh's error). An ended or ending
- *  certificate is renewed from its strip: one button types `ssh -t <host> <renew command>` into
- *  the App's terminal (a shell on the machine when it has no renew command, which can be set
- *  right there; the command copied where there is no terminal), and the cards are read every
- *  few seconds until the new certificate shows (RENEW_WATCH_MS at most). Its drawer: the tasks
- *  it takes, its own AWS identity, its processes, folders, spec and remove. Adding one asks
+ *  thing to do (renew its certificate, update it, look at ssh's error). No sign-in command is
+ *  set here: the internal toolkit renews a machine's certificate by itself where it knows how
+ *  (backend hive/ssh_provisioner.mint_due); an ended one opens a shell on the machine (the
+ *  command copied where there is no terminal), and the cards are read every few seconds until
+ *  the new certificate shows (RENEW_WATCH_MS at most). Its drawer: the tasks it takes, its AWS
+ *  identity when it could not renew itself, its version and remove. Adding one asks
  *  only for the SSH host, and says that tasks there run with the person's identity.
  *  `adding` given: the page's "Add a machine" opens the form; not given, the section offers its
  *  own add. It starts from what it read last and tells the page (`onMachines`); a running
@@ -500,8 +484,6 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
   // machines whose renewal was started here (id -> when): read again until it shows
   const [renewing, setRenewing] = useState<Record<string, number>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  // the renew command being set for a machine that has none (id -> the text typed)
-  const [hintFor, setHintFor] = useState<{ id: string; text: string } | null>(null);
 
   const load = useCallback(async () => {
     try { const got = await hiveService.listSsh(); last.machines = got; setMachines(got); setFailed(false); } catch { setFailed(true); }
@@ -514,28 +496,12 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
   const unknown = (machines ?? []).some((m) => m.status === 'running' && m.reachable == null);
   const isExpired = (m: SshMachine) => typeof m.cert_valid_until === 'number' && m.cert_valid_until * 1000 <= now;
   // a renewal started here and not seen yet: the machine's next probe (within about half a
-  // minute) shows the new certificate, so the cards are read every few seconds for a while;
-  // the login renewal (this computer's certificate) is kept under its own key: the two
-  // renewals never show each other's "started"
-  const loginKey = (id: string) => `${id}:login`;
+  // a renewal started here and not seen yet: the machine's next probe (within about half a
+  // minute) shows the new certificate, so the cards are read every few seconds for a while
   // a renewal counts as started for RENEW_WATCH_MS: a certificate that ends again later
   // (hours after a renewal that worked) shows its renew button, never an old "started"
   const startedHere = (key: string) => renewing[key] != null && now - renewing[key] < RENEW_WATCH_MS;
-  const watching = (machines ?? []).some((m) =>
-    (startedHere(m.id) && (isExpired(m) || m.blocked === 'cert_missing'))
-    || (startedHere(loginKey(m.id)) && hostCertEnded(m, now)));
-  // the command that renews this computer's login certificate, being set for a machine
-  const [loginHintFor, setLoginHintFor] = useState<{ id: string; text: string } | null>(null);
-  const startLoginRenew = (m: SshMachine) => {
-    const command = (m.config.login_renew_hint ?? '').trim();
-    if (!command) return;
-    if (!isDesktop()) {               // no terminal here: the command to run, copied
-      void copyToClipboard(command).then((ok) => { if (ok) { setCopiedId(m.id); window.setTimeout(() => setCopiedId(null), 1500); } });
-      return;
-    }
-    runInTerminal(command, t('swarmOut.ssh.thisComputer'));   // on this computer, never over ssh
-    setRenewing((r) => ({ ...r, [loginKey(m.id)]: Date.now() }));
-  };
+  const watching = (machines ?? []).some((m) => startedHere(m.id) && (isExpired(m) || m.blocked === 'cert_missing'));
   useEffect(() => {
     if (!changing && !unknown && !watching) return undefined;
     const timer = setInterval(() => { void load(); }, unknown || watching ? 3000 : 10000);
@@ -553,7 +519,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
   }, [ending]);
   const startRenew = (m: SshMachine) => {
     if (!m.config.ssh_host) return;
-    const command = renewCommand(m.config.ssh_host, m.config.cert_renew_hint);
+    const command = sshCommand(m.config.ssh_host);
     if (!isDesktop()) {               // no terminal here: the command to run, copied
       void copyToClipboard(command).then((ok) => { if (ok) { setCopiedId(m.id); window.setTimeout(() => setCopiedId(null), 1500); } });
       return;
@@ -620,7 +586,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
           pidsBad && 'error',
           unreachable && 'error',
         ]);
-        const command = m.config.ssh_host ? renewCommand(m.config.ssh_host, null) : null;
+        const command = m.config.ssh_host ? sshCommand(m.config.ssh_host) : null;
         const spec = cpuMem(m.instance_type);
         const certTime = typeof m.cert_valid_until === 'number' ? clock(m.cert_valid_until) : null;
         return (
@@ -635,7 +601,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                     {t('swarmOut.page.connectInTerminal')} ↗</button>
                 )}
               </>}>
-                {/* renewCommand(host, null) is `ssh <host>`: its first word takes the agent colour */}
+                {/* `ssh <host>`: its first word takes the agent colour */}
                 <span data-testid="so-ssh-command"><span style={{ color: AGENT_COLOR }}>{command.slice(0, 3)}</span>{command.slice(3)}</span>
               </CommandBar>
             )}
@@ -657,95 +623,37 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                   </StripRow>
                 </Strip>
               )}
-              {/* this computer cannot log in (its certificate ended), or will soon: renew it here */}
-              {(hostEnded || hostSoon) && (() => {
-                const hint = (m.config.login_renew_hint ?? '').trim();
-                const started = startedHere(loginKey(m.id));
-                // no renew command: nothing to run yet, so the field to set it is the action
-                // (open, never a button that does nothing); the button comes once one is saved
-                const editing = loginHintFor?.id === m.id || !hint;
-                const typed = loginHintFor?.id === m.id ? loginHintFor.text : '';
-                return (
-                  <Strip tone={hostEnded ? 'error' : 'attention'} testId="so-ssh-host-cert">
-                    <StripRow textTestId="so-ssh-host-cert-note"
-                      text={hostEnded ? t('swarmOut.ssh.hostCertEnded', { time: clock(hostEnd as number) })
-                        : t('swarmOut.ssh.hostCertEnds', { time: clock(hostEnd as number) })}>
-                      {hint && (
-                        <button type="button" className={started ? plainBtn : primaryBtn}
-                          data-testid="so-ssh-host-renew" title={hint} onClick={() => startLoginRenew(m)}>
-                          {!isDesktop() ? (copiedId === m.id ? t('swarmOut.setup.copied') : t('swarmOut.ssh.renewCopy'))
-                            : t('swarmOut.ssh.renewInTerminal')}
-                        </button>
-                      )}
-                      {started && hostEnded && (
-                        <button type="button" className={primaryBtn} data-testid="so-ssh-host-check" onClick={() => void load()}>
-                          {t('swarmOut.ssh.checkAgain')}</button>
-                      )}
-                      {hint && !editing && (
-                        <button type="button" className={`text-small ${link}`} data-testid="so-ssh-login-hint-set"
-                          onClick={() => setLoginHintFor({ id: m.id, text: hint })}>
-                          {t('swarmOut.ssh.loginHintChange')}</button>
-                      )}
-                    </StripRow>
-                    {started && hostEnded && <div className={`text-small ${muted}`} data-testid="so-ssh-host-renew-started">{t('swarmOut.ssh.hostRenewStarted')}</div>}
-                    {editing && (
-                      <div className="flex flex-col gap-1.5 max-w-[520px] text-small" data-testid="so-ssh-login-hint-form">
-                        {!hint && <div className={muted} data-testid="so-ssh-login-hint-needed">{t('swarmOut.ssh.loginHintNeeded')}</div>}
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input className={`${input} flex-1 min-w-[180px] font-mono`} value={typed} maxLength={120} autoFocus={loginHintFor?.id === m.id}
-                            placeholder={t('swarmOut.ssh.loginHintPlaceholder')} aria-label={t('swarmOut.ssh.loginHintLabel')} data-testid="so-ssh-login-hint"
-                            onChange={(ev) => setLoginHintFor({ id: m.id, text: ev.target.value })} />
-                          <button type="button" className={primaryBtn} disabled={busy || !typed.trim()} data-testid="so-ssh-login-hint-save"
-                            onClick={() => void act(async () => { await hiveService.setSshOptions(m.id, { login_renew_hint: typed.trim() }); setLoginHintFor(null); })}>
-                            {t('swarmOut.ssh.hintSave')}</button>
-                          {hint && <button type="button" className={link} onClick={() => setLoginHintFor(null)}>{t('swarmOut.setup.cancel')}</button>}
-                        </div>
-                      </div>
-                    )}
-                  </Strip>
-                );
-              })()}
+              {/* this computer cannot log in (its certificate ended), or will soon: it is renewed on
+                  this computer, and the list, read again while the machine is away, shows it back */}
+              {(hostEnded || hostSoon) && (
+                <Strip tone={hostEnded ? 'error' : 'attention'} testId="so-ssh-host-cert">
+                  <StripRow textTestId="so-ssh-host-cert-note" text={t(hostEnded ? 'swarmOut.ssh.hostCertEnded' : 'swarmOut.ssh.hostCertEnds', { time: clock(hostEnd as number) })} />
+                </Strip>
+              )}
               {/* its own certificate ended, ends within a few hours (with the time left), or is
                   missing as a file: renewed the same way, from here */}
               {(expired || missing || soon) && (() => {
-                const hint = (m.config.cert_renew_hint ?? '').trim();
                 const started = startedHere(m.id);
                 const end = m.cert_valid_until as number;
                 const left = !expired && !missing ? timeLeft(end, now, t) : '';
                 return (
                   <Strip tone={expired ? 'error' : 'attention'} testId="so-ssh-renew-box">
                     <StripRow textTestId={expired ? 'so-ssh-renew' : missing ? 'so-ssh-cert-missing' : 'so-ssh-cert-soon'}
-                      text={expired ? (hint ? t('swarmOut.ssh.renewWith', { hint }) : t('swarmOut.ssh.renew'))
-                        : missing ? (hint ? t('swarmOut.ssh.certMissingWith', { hint }) : t('swarmOut.ssh.certMissingRenew'))
-                          : hint ? t('swarmOut.ssh.certEndsWith', { time: clock(end), left, hint }) : t('swarmOut.ssh.certEnds', { time: clock(end), left })}>
+                      text={expired ? t('swarmOut.ssh.renew') : missing ? t('swarmOut.ssh.certMissingRenew')
+                        : t('swarmOut.ssh.certEnds', { time: clock(end), left })}>
                       {m.config.ssh_host && <>
                         <button type="button" className={started ? plainBtn : primaryBtn}
-                          data-testid="so-ssh-renew-go" title={renewCommand(m.config.ssh_host, hint)} onClick={() => startRenew(m)}>
+                          data-testid="so-ssh-renew-go" title={sshCommand(m.config.ssh_host)} onClick={() => startRenew(m)}>
                           {!isDesktop() ? (copiedId === m.id ? t('swarmOut.setup.copied') : t('swarmOut.ssh.renewCopy'))
-                            : hint ? t('swarmOut.ssh.renewInTerminal') : t('swarmOut.ssh.openTerminal')}
+                            : t('swarmOut.ssh.openTerminal')}
                         </button>
                         {started && (
                           <button type="button" className={primaryBtn} data-testid="so-ssh-renew-check" onClick={() => void load()}>
                             {t('swarmOut.ssh.checkAgain')}</button>
                         )}
-                        {!hint && hintFor?.id !== m.id && (
-                          <button type="button" className={`text-small ${link}`} data-testid="so-ssh-hint-set"
-                            onClick={() => setHintFor({ id: m.id, text: '' })}>{t('swarmOut.ssh.hintSet')}</button>
-                        )}
                       </>}
                     </StripRow>
-                    {started && <div className={`text-small ${muted}`} data-testid="so-ssh-renew-started">{hint ? t('swarmOut.ssh.renewStarted') : missing ? t('swarmOut.ssh.renewStartedMissing') : t('swarmOut.ssh.renewStartedShell')}</div>}
-                    {hintFor?.id === m.id && (
-                      <div className="flex flex-wrap items-center gap-2 max-w-[520px] text-small" data-testid="so-ssh-hint-form">
-                        <input className={`${input} flex-1 min-w-[180px] font-mono`} value={hintFor.text} maxLength={120} autoFocus
-                          placeholder={t('swarmOut.ssh.hintPlaceholder')} aria-label={t('swarmOut.ssh.hintLabel')} data-testid="so-ssh-hint"
-                          onChange={(ev) => setHintFor({ id: m.id, text: ev.target.value })} />
-                        <button type="button" className={primaryBtn} disabled={busy || !hintFor.text.trim()} data-testid="so-ssh-hint-save"
-                          onClick={() => void act(async () => { await hiveService.setSshOptions(m.id, { cert_renew_hint: hintFor.text.trim() }); setHintFor(null); })}>
-                          {t('swarmOut.ssh.hintSave')}</button>
-                        <button type="button" className={link} onClick={() => setHintFor(null)}>{t('swarmOut.setup.cancel')}</button>
-                      </div>
-                    )}
+                    {started && <div className={`text-small ${muted}`} data-testid="so-ssh-renew-started">{missing ? t('swarmOut.ssh.renewStartedMissing') : t('swarmOut.ssh.renewStartedShell')}</div>}
                   </Strip>
                 );
               })()}
@@ -811,41 +719,23 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                         onChange={(ev) => void act(() => hiveService.setSshOptions(m.id, { general_tasks: ev.target.checked }))} />
                       {t('swarmOut.page.taskGeneral')}
                     </label>
-                    <label className="inline-flex items-center gap-2" title={t('swarmOut.ssh.botPrivateContext')}>
-                      <input type="checkbox" checked={m.config.bot_private_context === true} disabled={busy} data-testid="so-ssh-bot-private-context"
-                        onChange={(ev) => void act(() => hiveService.setSshOptions(m.id, { bot_private_context: ev.target.checked }))} />
-                      {t('swarmOut.page.taskBotContext')}
-                    </label>
                   </div>
                 </Field>
-                <Field label={t('swarmOut.page.identity')}>
-                  <div className="flex flex-col gap-1">
-                    <span data-testid="so-ssh-aws-identity"
-                      style={typeof m.config.not_after === 'number' && m.config.not_after * 1000 <= now ? { color: TONE_VAR.error } : undefined}>
-                      {m.config.identity !== 'rolesanywhere'
-                        ? (m.status === 'running' ? t('swarmOut.ssh.identityMoving') : t('swarmOut.ssh.identityPending'))
-                        : typeof m.config.not_after !== 'number' ? t('swarmOut.ssh.identityPending')
-                          : m.config.not_after * 1000 <= now ? t('swarmOut.ssh.identityExpired')
-                            : t('swarmOut.ssh.identityUntil', { date: dayMonth(m.config.not_after) })}
+                {/* its own AWS identity renews itself: said only when it did not */}
+                {(m.config.renew_error || (typeof m.config.not_after === 'number' && m.config.not_after * 1000 <= now)) && (
+                  <Field label={t('swarmOut.page.identity')}>
+                    <span className="flex flex-col gap-1">
+                      {typeof m.config.not_after === 'number' && m.config.not_after * 1000 <= now && (
+                        <span style={{ color: TONE_VAR.error }} data-testid="so-ssh-aws-identity">{t('swarmOut.ssh.identityExpired')}</span>
+                      )}
+                      {m.config.renew_error && (
+                        <span className="break-words" style={{ color: TONE_VAR.attention }} data-testid="so-ssh-renew-error">{t('swarmOut.ssh.renewFailed', { why: m.config.renew_error })}</span>
+                      )}
                     </span>
-                    {m.config.renew_error && (
-                      <span className="break-words" style={{ color: TONE_VAR.attention }} data-testid="so-ssh-renew-error">{t('swarmOut.ssh.renewFailed', { why: m.config.renew_error })}</span>
-                    )}
-                  </div>
-                </Field>
-                {m.status === 'running' && m.pids && (
-                  <Field label={t('swarmOut.pids.label')} testId="so-hive-pids">
-                    <span className={pidsBad ? undefined : muted} data-testid="so-hive-pids-line">{pidsLine(m.pids, t)}</span>
                   </Field>
                 )}
-                <Field label={t('swarmOut.page.folders')}>
-                  <span className="break-words" data-testid="so-ssh-mounts">
-                    {(m.config.mounts ?? []).length ? (m.config.mounts ?? []).join('  ')
-                      : m.config.mounts_auto && m.status !== 'running' ? t('swarmOut.ssh.mountsPending') : t('swarmOut.ssh.mountsNone')}
-                  </span>
-                </Field>
-                <Field label={t('swarmOut.page.spec')}>
-                  <span data-testid="so-ssh-spec">{[m.instance_type !== 'ssh' ? m.instance_type : null, m.version].filter(Boolean).join(' · ') || '—'}</span>
+                <Field label={t('swarmOut.settings.version')}>
+                  <span data-testid="so-ssh-version">{[m.version, t('swarmOut.settings.autoUpdate')].filter(Boolean).join(' · ')}</span>
                 </Field>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button type="button" className={danger} disabled={busy} data-testid="so-ssh-delete"
@@ -1315,15 +1205,10 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
                       </span>
                     </Field>
                     <Field label={t('swarmOut.page.access')} testId="so-hive-login"><HiveAccess instance={h} extras={false} /></Field>
-                    {h.status === 'running' && pids && (
-                      <Field label={t('swarmOut.pids.label')} testId="so-hive-pids">
-                        <span className={pidsBad ? undefined : muted} data-testid="so-hive-pids-line">{pidsLine(pids, t)}</span>
-                      </Field>
-                    )}
-                    <Field label={t('swarmOut.page.spec')}>
-                      <span data-testid="so-hive-spec">{[h.instanceType, h.region, h.version, t('swarmOut.settings.autoUpdate')].filter(Boolean).join(' · ')}</span>
+                    {h.status === 'running' && <Field label={t('swarmOut.page.appKey')}><HiveRotateKey instance={h} /></Field>}
+                    <Field label={t('swarmOut.settings.version')}>
+                      <span data-testid="so-hive-version">{[h.version, t('swarmOut.settings.autoUpdate')].filter(Boolean).join(' · ')}</span>
                     </Field>
-                    <Field label={t('swarmOut.page.appKey')}><HiveRotateKey instance={h} /></Field>
                     <div className="flex flex-wrap items-center gap-3 pt-1">
                       <button type="button" className={danger} disabled={busy} data-testid="so-hive-delete"
                         onClick={() => setConfirm({ id: h.id, what: 'delete' })}>{t('swarmOut.page.deleteHive')}</button>
@@ -1447,13 +1332,6 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
           </div>
         </section>
       )}
-
-      <details className={`text-small ${muted}`} data-testid="so-set-auto">
-        <summary className="cursor-pointer select-none">{t('swarmOut.settings.byItself')}</summary>
-        <ul className="mt-1.5 mb-0 pl-[18px] text-[var(--color-text-secondary)]">
-          {(['dispatch', 'idle', 'update', 'restart', 'elastic'] as const).map((k) => <li key={k}>{t(`swarmOut.settings.auto.${k}`)}</li>)}
-        </ul>
-      </details>
 
       {deployLegacy && (
         <DeployHiveDialog accounts={legacy.deployable} onClose={() => { setDeployLegacy(false); closeAdd(); }}

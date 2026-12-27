@@ -156,7 +156,7 @@ const ec2 = (over: Record<string, unknown> = {}) => ({
 const ssh = (over: Record<string, unknown> = {}) => ({
   id: 's1', name: RAW, status: 'stopped', version: '2.5.5', instance_type: null, error_message: null,
   config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true, mounts: [], mounts_auto: true,
-    cert_renew_hint: null, identity: 'rolesanywhere', not_after: null, renew_error: null },
+    identity: 'rolesanywhere', not_after: null, renew_error: null },
   reachable: null, cert_valid_until: null, tunnel_error: '', alias: null, ...over,
 });
 

@@ -90,33 +90,6 @@ def test_the_list_returns_this_computers_certificate_end(machine, monkeypatch):
     assert asyncio.run(route.ssh_machines())["host_cert_valid_until"] is None
 
 
-def test_login_renew_hint_is_stored_and_shown(machine, monkeypatch):
-    from routers import hive as route
-    monkeypatch.setattr(route, "_require_desktop", lambda: None)
-    monkeypatch.setattr("core.carriers.ssh.probe_soon", lambda *a: None)
-    before = asyncio.run(route.ssh_machines())["machines"][0]["config"]["cert_renew_hint"]
-    got = asyncio.run(route.ssh_options("s1", route.SshMachineOptions(login_renew_hint="mwinit"), None))
-    assert got["config"]["login_renew_hint"] == "mwinit"
-    assert got["config"]["cert_renew_hint"] == before, "the machine's own renew command is untouched"
-    item = asyncio.run(route.ssh_machines())["machines"][0]
-    assert item["config"]["login_renew_hint"] == "mwinit"
-
-
-@pytest.mark.parametrize("bad", ["mwinit\nrm -rf ~", "echo $(id)", "a`b`", "x\\y", "m" * 121])
-def test_a_bad_login_renew_hint_is_refused(machine, monkeypatch, bad):
-    from fastapi import HTTPException
-    from hive import ssh_provisioner
-    from routers import hive as route
-    monkeypatch.setattr(route, "_require_desktop", lambda: None)
-    with pytest.raises((ValueError, HTTPException)):
-        if len(bad) > 120:
-            route.SshMachineOptions(login_renew_hint=bad)
-        else:
-            asyncio.run(ssh_provisioner.set_options("s1", login_renew_hint=bad))
-    item = asyncio.run(route.ssh_machines())["machines"][0]
-    assert not item["config"].get("login_renew_hint")
-
-
 def test_stopping_a_tunnel_forgets_its_failed_build(machine):
     from core.carriers import ssh_tunnel
     ssh_tunnel._FAILED["s1"] = 1.0

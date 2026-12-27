@@ -25,9 +25,8 @@ vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 vi.mock('../../../services/tauri', () => ({ isDesktop: () => true }));
 vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: vi.fn(async () => ({ hive: null })) } }));
 
-import { SshMachinesSection, forgetSettingsForTests, sshTone, timeLeft } from '../SwarmOutSettings';
+import { SshMachinesSection, forgetSettingsForTests, timeLeft } from '../SwarmOutSettings';
 import { FleetPills } from '../FleetPills';
-import type { SshMachine } from '../../../services/hive';
 import type { SwarmOutFleetHive } from '../../../services/swarmOut';
 import i18n from '../../../i18n';
 
@@ -36,7 +35,7 @@ const base = {
   version: '2.7.0', instance_type: 'x86_64 · 4 vCPU · 15 GB', error_message: null, tunnel_error: '',
   cert_valid_until: now + 8 * 3600, free_gb: 40, restarts: 0, blocked: null, reachable: true, status: 'running',
   config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true, mounts: ['/workplace'],
-    mounts_auto: true, cert_renew_hint: 'mwinit -o', identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
+    mounts_auto: true, identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
 };
 const MACHINES = [
   { ...base, id: 'm1', name: 'ok-box' },
@@ -60,22 +59,15 @@ describe('an SSH machine without a certificate file', () => {
     expect(row('no-cert-box').textContent).toContain(i18n.t('swarmOut.ssh.certMissing'));
     const note = within(row('no-cert-box')).getByTestId('so-ssh-cert-missing').textContent ?? '';
     expect(note).toContain('needs the private network (an internal repository) or names it');
-    expect(note).toContain('mwinit -o');
+    expect(note).toContain('to a file in ~/.ssh');
     expect(within(row('no-cert-box')).getByTestId('so-ssh-renew-go').getAttribute('title'))
-      .toBe("ssh -t dev-dsk.example.com 'mwinit -o'");
+      .toBe('ssh dev-dsk.example.com');
     fireEvent.click(within(row('no-cert-box')).getByTestId('so-ssh-toggle'));
     const detail = within(row('no-cert-box')).getByTestId('so-ssh-blocked').textContent ?? '';
     expect(detail).toContain('never the SSH agent');
     expect(detail).toContain('other tasks still go there');
     expect(row('ok-box').dataset.tone).toBe('ok');
     expect(within(row('ok-box')).queryByTestId('so-ssh-renew-box')).toBeNull();
-  });
-
-  it('without a renew command, says to make the sign-in write a file', () => {
-    const t = (k: string, o?: Record<string, unknown>) => i18n.t(k, o);
-    const m = { ...MACHINES[1], config: { ...base.config, cert_renew_hint: '' } } as unknown as SshMachine;
-    expect(sshTone(m, Date.now(), t)).toEqual({ tone: 'attention', word: i18n.t('swarmOut.ssh.certMissing') });
-    expect(i18n.t('swarmOut.ssh.certMissingRenew')).toContain('to a file in ~/.ssh');
   });
 
   it('its place in the header is amber with the same word', async () => {
@@ -98,7 +90,6 @@ describe('a certificate that ends within a few hours', () => {
     expect(row('soon-box').dataset.tone).toBe('attention');
     const note = within(row('soon-box')).getByTestId('so-ssh-cert-soon').textContent ?? '';
     expect(note).toMatch(/in 2 h (9|10) min/);
-    expect(note).toContain('mwinit -o');
   });
 
   it('moves the time left on while the page stays open', async () => {

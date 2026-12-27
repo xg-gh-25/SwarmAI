@@ -1529,6 +1529,7 @@ def _make_provisioner_and_mocks():
     # Mock the atomic lock DB connection
     mock_cursor = MagicMock()
     mock_cursor.rowcount = 1
+    mock_cursor.fetchone = AsyncMock(return_value=("stopped", None))
     mock_conn = AsyncMock()
     mock_conn.execute = AsyncMock(return_value=mock_cursor)
     mock_conn.commit = AsyncMock()

@@ -773,6 +773,9 @@ async def stop_instance(instance_id: str):
             raise HTTPException(status_code=409, detail=str(e))
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
+        from core import aws_account
+        if aws_account.unreached(e):     # the Hive is as it was; what to fix is on this computer
+            raise HTTPException(status_code=503, detail=aws_account.unreached_words(e)) from None
         raise HTTPException(status_code=500, detail=str(e))
     return {"status": "stopped"}
 
@@ -796,6 +799,9 @@ async def start_instance(instance_id: str):
             raise HTTPException(status_code=409, detail=str(e))
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
+        from core import aws_account
+        if aws_account.unreached(e):     # the Hive is as it was; what to fix is on this computer
+            raise HTTPException(status_code=503, detail=aws_account.unreached_words(e)) from None
         raise HTTPException(status_code=500, detail=str(e))
     return {"status": "running"}
 
@@ -1426,7 +1432,6 @@ class SshMachineAdd(BaseModel):
     name: Optional[str] = Field(default=None, max_length=41)
     # left out: the machine's own top-level directories, found at each install and update
     mounts: Optional[list[str]] = Field(default=None, max_length=12)
-    cert_renew_hint: str = Field(default="", max_length=120)
     reaches_private: bool = True
     general_tasks: bool = True
     remote_port: int = 18321
@@ -1435,18 +1440,13 @@ class SshMachineAdd(BaseModel):
 class SshMachineOptions(BaseModel):
     general_tasks: Optional[bool] = None
     reaches_private: Optional[bool] = None
-    cert_renew_hint: Optional[str] = Field(default=None, max_length=120)
-    login_renew_hint: Optional[str] = Field(default=None, max_length=120)
-    # a Bot whose policy reads the person's private context may run here (off by default)
-    bot_private_context: Optional[bool] = None
 
 
 #: the settings shown for a machine (never its Hive password)
 #: and its own AWS identity: ``identity`` (none until it has one), its certificate's end
 #: ``not_after`` and why its last renewal failed (``renew_error``)
 _SSH_SHOWN = ("ssh_host", "remote_port", "local_port", "reaches_private", "general_tasks", "mounts",
-              "mounts_auto", "cert_renew_hint", "login_renew_hint", "identity", "not_after",
-              "renew_error", "bot_private_context")
+              "mounts_auto", "identity", "not_after", "renew_error")
 
 
 async def _ssh_rows() -> list[dict]:
@@ -1537,7 +1537,7 @@ async def ssh_add(body: SshMachineAdd):
     try:
         return await ssh_provisioner.add(body.ssh_host, body.name,
                                          None if body.mounts is None else tuple(body.mounts),
-                                         body.cert_renew_hint, body.reaches_private, body.general_tasks,
+                                         body.reaches_private, body.general_tasks,
                                          body.remote_port)
     except Exception as exc:  # noqa: BLE001 — mapped, or raised again
         raise _ssh_error(exc) from None
@@ -1581,9 +1581,7 @@ async def ssh_options(machine_id: str, body: SshMachineOptions, request: Request
                                        "changing whether an SSH machine reaches the private network")
     from hive import ssh_provisioner
     try:
-        cfg = await ssh_provisioner.set_options(machine_id, body.general_tasks, body.reaches_private,
-                                                body.cert_renew_hint, body.login_renew_hint,
-                                                body.bot_private_context)
+        cfg = await ssh_provisioner.set_options(machine_id, body.general_tasks, body.reaches_private)
     except ssh_provisioner.SshInstallError:
         raise HTTPException(status_code=404, detail="SSH machine not found") from None
     except Exception as exc:  # noqa: BLE001

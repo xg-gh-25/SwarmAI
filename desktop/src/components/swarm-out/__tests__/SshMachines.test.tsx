@@ -6,12 +6,11 @@
  * (running, certificate expired with a renew line that names no command, unreachable with
  * ssh's error, an install error with its retry); (2) does adding one ask for the host only and
  * send only it, after saying that tasks there run as the person (the AWS profile and the
- * directories are found on the machine); (3) does an opened drawer show the identity and the
- * directories it uses, and do its private-network and general-tasks switches and delete reach
- * the backend; (4) can an expired certificate be renewed from here: the button types
- * `ssh -t <host> <renew command>` into the terminal (a shell on the machine when it has no renew
- * command; the command copied where there is no terminal), the rows are read again until the
- * new certificate shows, and a renew command can be set for a machine that has none?
+ * directories are found on the machine); (3) does an opened drawer hold the switches, the
+ * version and delete, and the machine's AWS identity only when it could not renew itself;
+ * (4) does an expired certificate open a shell on the machine (`ssh <host>`, copied where there
+ * is no terminal), with no command to set, and are the rows read again until the new
+ * certificate shows?
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -31,14 +30,14 @@ vi.mock('../../../services/tauri', () => ({ isDesktop: () => desktop.on }));
 const copied = vi.fn(async (_: string) => true);
 vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: (s: string) => copied(s) }));
 
-import { SshMachinesSection, forgetSettingsForTests, renewCommand } from '../SwarmOutSettings';
+import { SshMachinesSection, forgetSettingsForTests, sshCommand } from '../SwarmOutSettings';
 import { TERMINAL_RUN_EVENT } from '../../common/settingsEvents';
 
 const now = Date.now() / 1000;
 const base = {
   version: '2.5.5', instance_type: 'x86_64 · 4 vCPU · 15 GB', error_message: null, tunnel_error: '',
   config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true,
-    mounts: ['/apollo:ro', '/workplace'], mounts_auto: true, cert_renew_hint: '',
+    mounts: ['/apollo:ro', '/workplace'], mounts_auto: true,
     identity: 'rolesanywhere' as string | null, not_after: now + 20 * 86400 as number | null, renew_error: null as string | null },
 };
 const MACHINES = [
@@ -48,7 +47,7 @@ const MACHINES = [
   { ...base, id: 'm4', name: 'broken-box', status: 'error', reachable: null, cert_valid_until: null, error_message: 'image: docker did not build',
     config: { ...base.config, identity: null, not_after: null } },
   { ...base, id: 'm5', name: 'old-box', status: 'running', reachable: true, cert_valid_until: null,
-    config: { ...base.config, identity: null, not_after: null, renew_error: null } },
+    config: { ...base.config, not_after: now - 60, renew_error: 'AccessDenied' } },
 ];
 
 beforeEach(() => {
@@ -86,17 +85,14 @@ describe('SSH machines section', () => {
     fireEvent.click(within(row('broken-box')).getByTestId('so-ssh-retry'));
     await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('m4'));
 
-    // what the machine uses, found on it; its switches and delete reach the backend
+    // its switches and delete reach the backend; its AWS identity renews itself, so it is said
+    // only where it ended or could not be renewed
     fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-toggle'));
-    // its own AWS identity: the certificate's end, renewed by itself; a machine installed on a
-    // profile of the person's says it moves at its next update; one not installed, at install
-    expect(within(row('ok-box')).getByTestId('so-ssh-aws-identity').textContent).toMatch(/renews by itself/);
-    fireEvent.click(within(row('broken-box')).getByTestId('so-ssh-toggle'));
-    expect(within(row('broken-box')).getByTestId('so-ssh-aws-identity').textContent).toMatch(/set up at install/);
+    expect(within(row('ok-box')).queryByTestId('so-ssh-aws-identity')).toBeNull();
+    expect(within(row('ok-box')).getByTestId('so-ssh-version')).toHaveTextContent('2.5.5');
     fireEvent.click(within(row('old-box')).getByTestId('so-ssh-toggle'));
-    expect(within(row('old-box')).getByTestId('so-ssh-aws-identity').textContent).toMatch(/next update/);
-    expect(within(row('ok-box')).getByTestId('so-ssh-mounts').textContent).toContain('/apollo:ro');
-    expect(within(row('ok-box')).getByTestId('so-ssh-mounts').textContent).toContain('/workplace');
+    expect(within(row('old-box')).getByTestId('so-ssh-aws-identity')).toHaveTextContent(/expired/);
+    expect(within(row('old-box')).getByTestId('so-ssh-renew-error')).toHaveTextContent('AccessDenied');
     fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-private'));
     await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m1', { reaches_private: false }));
     fireEvent.click(within(row('ok-box')).getByTestId('so-ssh-general'));
@@ -120,15 +116,13 @@ describe('SSH machines section', () => {
 });
 
 describe('renewing an expired certificate from here', () => {
-  it('builds the ssh command: the renew command quoted as one word, a shell without one', () => {
-    expect(renewCommand('dev-dsk.example.com', 'mwinit -o')).toBe("ssh -t dev-dsk.example.com 'mwinit -o'");
-    expect(renewCommand('me@box', '')).toBe('ssh me@box');
-    expect(renewCommand('box', null)).toBe('ssh box');
-    expect(renewCommand('box', "echo 'hi'")).toBe("ssh -t box 'echo '\\''hi'\\'''");
+  it('builds the ssh command, an unusual host quoted as one word', () => {
+    expect(sshCommand('me@box')).toBe('ssh me@box');
+    expect(sshCommand('a b')).toBe("ssh 'a b'");
   });
 
   it('types the command into the terminal, then reads the rows again until the new certificate shows', async () => {
-    const expired = { ...MACHINES[1], config: { ...base.config, cert_renew_hint: 'mwinit -o' } };
+    const expired = MACHINES[1];
     mocks.list.mockResolvedValue([expired]);
     const runs: Array<{ command: string; title: string }> = [];
     const onRun = (e: Event) => runs.push((e as CustomEvent).detail);
@@ -136,10 +130,10 @@ describe('renewing an expired certificate from here', () => {
     try {
       render(<SshMachinesSection onError={vi.fn()} />);
       const go = await screen.findByTestId('so-ssh-renew-go');
-      expect(screen.getByTestId('so-ssh-renew').textContent).toContain('mwinit -o');
+      expect(within(screen.getByTestId('so-ssh-renew-box')).queryAllByRole('textbox')).toHaveLength(0);
       expect(screen.queryByTestId('so-ssh-renew-check')).toBeNull();
       fireEvent.click(go);
-      expect(runs).toEqual([{ command: "ssh -t dev-dsk.example.com 'mwinit -o'", title: 'expired-box' }]);
+      expect(runs).toEqual([{ command: 'ssh dev-dsk.example.com', title: 'expired-box' }]);
       expect(screen.getByTestId('so-ssh-renew-started')).toBeTruthy();
       // watched: read again by itself, and once the machine has the new certificate it is ok
       const calls = mocks.list.mock.calls.length;
@@ -147,26 +141,6 @@ describe('renewing an expired certificate from here', () => {
       await waitFor(() => expect(mocks.list.mock.calls.length).toBeGreaterThan(calls), { timeout: 4500 });
       await waitFor(() => expect(row('expired-box').dataset.tone).toBe('ok'));
       expect(screen.queryByTestId('so-ssh-renew-go')).toBeNull();
-    } finally {
-      window.removeEventListener(TERMINAL_RUN_EVENT, onRun);
-    }
-  });
-
-  it('with no renew command: a shell on the machine, and the renew command can be set', async () => {
-    const runs: string[] = [];
-    const onRun = (e: Event) => runs.push((e as CustomEvent).detail.command);
-    window.addEventListener(TERMINAL_RUN_EVENT, onRun);
-    try {
-      render(<SshMachinesSection onError={vi.fn()} />);
-      const box = await waitFor(() => within(row('expired-box')).getByTestId('so-ssh-renew-box'));
-      fireEvent.click(within(box).getByTestId('so-ssh-renew-go'));
-      expect(runs).toEqual(['ssh dev-dsk.example.com']);
-      fireEvent.click(within(box).getByTestId('so-ssh-renew-check'));
-      fireEvent.click(within(box).getByTestId('so-ssh-hint-set'));
-      expect((screen.getByTestId('so-ssh-hint-save') as HTMLButtonElement).disabled).toBe(true);
-      fireEvent.change(screen.getByTestId('so-ssh-hint'), { target: { value: ' mwinit -o ' } });
-      fireEvent.click(screen.getByTestId('so-ssh-hint-save'));
-      await waitFor(() => expect(mocks.options).toHaveBeenCalledWith('m2', { cert_renew_hint: 'mwinit -o' }));
     } finally {
       window.removeEventListener(TERMINAL_RUN_EVENT, onRun);
     }

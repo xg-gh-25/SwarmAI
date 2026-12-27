@@ -477,34 +477,18 @@
    "title": "box6 takes no task"
   }
  ],
- "ssh_blocked_hint": [
-  {
-   "detail": "Its SSH certificate on the machine has expired, so it takes no task: on the machine, run mwinit -o.",
-   "id": "ssh_machine:m0",
-   "message": "Open Swarm Out → Settings: renew box0's SSH certificate.\n\nWhat to do: Its SSH certificate on the machine has expired, so it takes no task: on the machine, run mwinit -o.\n\nReferences: SSH machine box0",
-   "summary": "SSH machine box0",
-   "title": "Renew box0's SSH certificate"
-  },
-  {
-   "detail": "A certificate file in ~/.ssh on the machine is empty or damaged (a renewal on a full disk leaves it so) and no valid one is left, so it takes no task: on the machine, run mwinit -o.",
-   "id": "ssh_machine:m1",
-   "message": "Open Swarm Out → Settings: box1's SSH certificate cannot be read.\n\nWhat to do: A certificate file in ~/.ssh on the machine is empty or damaged (a renewal on a full disk leaves it so) and no valid one is left, so it takes no task: on the machine, run mwinit -o.\n\nReferences: SSH machine box1",
-   "summary": "SSH machine box1",
-   "title": "box1's SSH certificate cannot be read"
-  }
- ],
  "ssh_cert_missing": [
   {
-   "detail": "Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.",
+   "detail": "Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run your SSH sign-in so that it writes the certificate to a file in ~/.ssh, not only to the SSH agent. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.",
    "id": "ssh_machine:m0",
-   "message": "Open Swarm Out → Settings: put an SSH certificate file on box0.\n\nWhat to do: Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.\n\nReferences: SSH machine box0",
+   "message": "Open Swarm Out → Settings: put an SSH certificate file on box0.\n\nWhat to do: Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run your SSH sign-in so that it writes the certificate to a file in ~/.ssh, not only to the SSH agent. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.\n\nReferences: SSH machine box0",
    "summary": "SSH machine box0",
    "title": "Put an SSH certificate file on box0"
   },
   {
-   "detail": "Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.",
+   "detail": "Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run your SSH sign-in so that it writes the certificate to a file in ~/.ssh, not only to the SSH agent. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.",
    "id": "ssh_machine:m1",
-   "message": "Open Swarm Out → Settings: put an SSH certificate file on box1.\n\nWhat to do: Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run mwinit -o. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.\n\nReferences: SSH machine box1",
+   "message": "Open Swarm Out → Settings: put an SSH certificate file on box1.\n\nWhat to do: Its Hive finds no SSH certificate file in ~/.ssh on the machine: it signs in to internal git with that file, never the SSH agent, so it can clone no internal repository and takes no task that needs the private network or names it; other tasks still go there: on the machine, run your SSH sign-in so that it writes the certificate to a file in ~/.ssh, not only to the SSH agent. If that writes no file, the machine has no SSH key to sign yet: make one there with ssh-keygen first.\n\nReferences: SSH machine box1",
    "summary": "SSH machine box1",
    "title": "Put an SSH certificate file on box1"
   }
@@ -518,9 +502,9 @@
    "title": "Renew box0's SSH certificate within 10 minutes"
   },
   {
-   "detail": "Its SSH certificate on the machine ends in 10 minutes, and 2 tasks there would lose git and sign-in access: on the machine, run mwinit -o.",
+   "detail": "Its SSH certificate on the machine ends in 10 minutes, and 2 tasks there would lose git and sign-in access: renew it on the machine.",
    "id": "ssh_machine:m0:cert_soon",
-   "message": "Open Swarm Out → Settings: renew box0's SSH certificate within 10 minutes.\n\nWhat to do: Its SSH certificate on the machine ends in 10 minutes, and 2 tasks there would lose git and sign-in access: on the machine, run mwinit -o.\n\nReferences: SSH machine box0",
+   "message": "Open Swarm Out → Settings: renew box0's SSH certificate within 10 minutes.\n\nWhat to do: Its SSH certificate on the machine ends in 10 minutes, and 2 tasks there would lose git and sign-in access: renew it on the machine.\n\nReferences: SSH machine box0",
    "summary": "SSH machine box0",
    "title": "Renew box0's SSH certificate within 10 minutes"
   }
@@ -592,15 +576,6 @@
  ],
  "ssh_host_cert": [
   {
-   "detail": "ssh refused this computer's login to box0, and this computer's own SSH certificate has ended: run mwinit -s here. The machine is fine; it is reached again by itself once you have.",
-   "id": "ssh_machine:m0",
-   "message": "Open Swarm Out → Settings: renew this computer's SSH certificate to reach box0.\n\nWhat to do: ssh refused this computer's login to box0, and this computer's own SSH certificate has ended: run mwinit -s here. The machine is fine; it is reached again by itself once you have.\n\nReferences: SSH machine box0",
-   "summary": "SSH machine box0",
-   "title": "Renew this computer's SSH certificate to reach box0"
-  }
- ],
- "ssh_host_cert_no_hint": [
-  {
    "detail": "ssh refused this computer's login to box0, and this computer's own SSH certificate has ended: renew it on this computer. The machine is fine; it is reached again by itself once you have.",
    "id": "ssh_machine:m0",
    "message": "Open Swarm Out → Settings: renew this computer's SSH certificate to reach box0.\n\nWhat to do: ssh refused this computer's login to box0, and this computer's own SSH certificate has ended: renew it on this computer. The machine is fine; it is reached again by itself once you have.\n\nReferences: SSH machine box0",
@@ -613,15 +588,6 @@
    "detail": "The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine. It takes them again once the check passes.",
    "id": "ssh_machine:m0",
    "message": "Open Swarm Out → Settings: sign in again on box0.\n\nWhat to do: The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine. It takes them again once the check passes.\n\nReferences: SSH machine box0",
-   "summary": "SSH machine box0",
-   "title": "Sign in again on box0"
-  }
- ],
- "ssh_signin_hint": [
-  {
-   "detail": "The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine (when that sign-in comes from this computer's, renew this one first: run mwinit -s here). It takes them again once the check passes.",
-   "id": "ssh_machine:m0",
-   "message": "Open Swarm Out → Settings: sign in again on box0.\n\nWhat to do: The sign-in its private tasks need has lapsed on the machine (its sign-in check fails), so it takes no task that needs the private network or names it; other tasks still go there: sign in again on the machine (when that sign-in comes from this computer's, renew this one first: run mwinit -s here). It takes them again once the check passes.\n\nReferences: SSH machine box0",
    "summary": "SSH machine box0",
    "title": "Sign in again on box0"
   }

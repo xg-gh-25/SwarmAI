@@ -54,7 +54,7 @@ export function FleetPills({ fleet, failed, align = 'right' }: {
           data-testid="so-fleet-pill" data-tone={p.tone} data-carrier={h.carrier ?? 'ec2'}>
           <span aria-hidden className="w-[7px] h-[7px] rounded-full flex-none" style={{ background: TONE_VAR[p.tone] }} />
           <span className="truncate" data-testid="so-fleet-pill-name">{name}</span>
-          <span className="opacity-60">{t(carrierLabelKey(h.carrier))}</span>
+          {name !== t(carrierLabelKey(h.carrier)) && <span className="opacity-60">{t(carrierLabelKey(h.carrier))}</span>}
           <span className="sr-only">{p.tip}</span>
         </button></span>
       ))}

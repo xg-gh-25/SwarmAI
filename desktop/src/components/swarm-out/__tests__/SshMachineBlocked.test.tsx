@@ -35,7 +35,7 @@ const base = {
   version: '2.7.0', instance_type: 'x86_64 · 4 vCPU · 15 GB', error_message: null, tunnel_error: '',
   cert_valid_until: now + 6 * 3600, free_gb: 40, restarts: 0, blocked: null,
   config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true, mounts: ['/workplace'],
-    mounts_auto: true, cert_renew_hint: '', identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
+    mounts_auto: true, identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
 };
 const MACHINES = [
   { ...base, id: 'm1', name: 'ok-box', status: 'running', reachable: true },

@@ -37,7 +37,7 @@ vi.mock('../../../services/settings', () => ({
 }));
 vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 
-import { SshMachinesSection, SwarmOutSettings, forgetSettingsForTests, pidsLine } from '../SwarmOutSettings';
+import { SshMachinesSection, SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
 import { FleetPills } from '../FleetPills';
 import type { HivePids, SwarmOutFleetHive } from '../../../services/swarmOut';
 import i18n from '../../../i18n';
@@ -54,7 +54,7 @@ const base = {
   version: '2.7.0', instance_type: 'x86_64', error_message: null, tunnel_error: '', cert_valid_until: now + 6 * 3600,
   free_gb: 40, restarts: 0, blocked: null, reachable: true, status: 'running',
   config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true, mounts: [], mounts_auto: true,
-    cert_renew_hint: '', identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
+    identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
 };
 
 beforeEach(async () => {
@@ -76,13 +76,12 @@ afterAll(async () => { await i18n.changeLanguage('en'); });
 const sshRow = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => r.textContent?.includes(name))!;
 
 describe("a Hive's process table on its row", () => {
-  it('an SSH machine says its numbers, and one heading for PID exhaustion is red with what Swarm does', async () => {
+  it('a healthy SSH machine says nothing of processes, and one heading for PID exhaustion is red with what Swarm does', async () => {
     render(<SshMachinesSection onError={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));
     expect(sshRow('ok-box').dataset.tone).toBe('ok');
     fireEvent.click(within(sshRow('ok-box')).getByTestId('so-ssh-toggle'));
-    expect(within(sshRow('ok-box')).getByTestId('so-hive-pids-line').textContent)
-      .toBe('450 processes · 2 ended but not cleared · 900 of 32,768 process slots in use');
+    expect(sshRow('ok-box').textContent).not.toMatch(/processes/);
     expect(within(sshRow('ok-box')).queryByTestId('so-hive-pids-degraded')).toBeNull();
 
     expect(sshRow('leak-box').dataset.tone).toBe('error');
@@ -119,9 +118,6 @@ describe("a Hive's process table on its row", () => {
     expect(within(row).getByTestId('so-attention')).toBeInTheDocument();
     expect(within(row).getByTestId('so-hive-pids-degraded').textContent)
       .toContain('13,400 of 32,768 in use, gone in about 2.5 h at this rate');
-    expect(within(row).queryByTestId('so-hive-pids-line')).toBeNull();          // the numbers: in the drawer
-    fireEvent.click(within(row).getByTestId('so-hive-toggle'));
-    expect(within(row).getByTestId('so-hive-pids-line').textContent).toContain('12,568 ended but not cleared');
   });
 
   it('its place in the header is red with the same word', async () => {
@@ -135,12 +131,5 @@ describe("a Hive's process table on its row", () => {
     expect(places.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
     const pills = screen.getAllByTestId('so-fleet-pill');
     expect(pills.map((p) => p.getAttribute('title'))).toEqual(['running out of process slots', 'running out of process slots']);
-  });
-
-  it('reads in Chinese too', async () => {
-    await i18n.changeLanguage('zh');
-    const t = (k: string, o?: Record<string, unknown>) => i18n.t(k, o) as string;
-    expect(pidsLine(steady, t)).toBe('450 个进程 · 2 个已结束但没清掉 · 进程名额已用 900 / 32,768');
-    expect(pidsLine({ ...steady, limit: null }, t)).toContain('上限未知');
   });
 });

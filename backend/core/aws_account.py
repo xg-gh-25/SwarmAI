@@ -1162,6 +1162,36 @@ def credentials_unavailable(exc: BaseException) -> bool:
                             CredentialRetrievalError, TokenRetrievalError))
 
 
+#: AccountError kinds a later try may not meet (a sign-in that expired, a credential process
+#: or STS that did not answer); every other kind (a profile gone, a bad record, credentials of
+#: another account, ada not installed) is a lasting setup error
+_TRANSIENT_KINDS = ("needs_login", "ada_timeout", "ada_failed", "no_credentials", "resolve_failed",
+                    "verify_failed", "unverified")
+#: what AWS answers for credentials that ran out (a fresh fetch fixes them)
+_EXPIRED_CODES = ("ExpiredToken", "ExpiredTokenException", "RequestExpired")
+
+
+def unreached(exc: BaseException) -> bool:
+    """Whether *exc* itself says this computer could not reach AWS now: its sign-in lapsed or
+    its account cannot be resolved for the moment, no credentials could be had or they ran
+    out, or the endpoint does not answer (offline). It says nothing about the resource the
+    call was for, and a later try may work. It does not follow ``__cause__``: the caller
+    walks a chain."""
+    if isinstance(exc, AccountError):
+        return exc.kind in _TRANSIENT_KINDS
+    code = ((getattr(exc, "response", None) or {}).get("Error") or {}).get("Code") \
+        if isinstance(getattr(exc, "response", None), dict) else None
+    return credentials_unavailable(exc) or endpoint_unreachable(exc) or code in _EXPIRED_CODES
+
+
+def unreached_words(exc: BaseException) -> str:
+    """Why AWS was not reached (``unreached``), in fixed words safe to show anywhere: they name
+    this computer, never the resource, and never a sign-in tool's own text."""
+    if isinstance(exc, NeedsLogin) or getattr(exc, "kind", None) == "needs_login":
+        return "this computer's AWS sign-in has expired: sign in again on the AWS account"
+    return "this computer could not reach AWS now"
+
+
 def client_error_message(exc: BaseException) -> str | None:
     """The service's own message when *exc* itself is a botocore ``ClientError`` (what an
     AWS API answered, e.g. a Bedrock ``ValidationException``'s text); None for any other

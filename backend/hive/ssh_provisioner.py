@@ -156,7 +156,6 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MOUNT_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,200}(:ro)?$")
 VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,31}$")
 _ARN_RE = re.compile(r"^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:\d{12}:[A-Za-z0-9+=,.@_/:-]{1,200}$")
-_HINT_RE = re.compile(r"^[^\n\r`$\\]{0,120}$")
 
 
 class SshInstallError(RuntimeError):
@@ -307,7 +306,7 @@ async def release_update_claim(machine_id: str) -> None:
 
 # -- settings ------------------------------------------------------------------------------
 
-def check_settings(ssh_host: Any, mounts: Any = None, cert_renew_hint: Any = "", remote_port: Any = 18321) -> None:
+def check_settings(ssh_host: Any, mounts: Any = None, remote_port: Any = 18321) -> None:
     """ValueError for anything that may not reach the machine's shell or its config file.
     *mounts* None means the install finds them on the machine."""
     if not ssh_tunnel.valid_host(ssh_host):
@@ -315,8 +314,6 @@ def check_settings(ssh_host: Any, mounts: Any = None, cert_renew_hint: Any = "",
     if mounts is not None and (not isinstance(mounts, (list, tuple)) or not all(_mount_ok(m) for m in mounts)):
         raise ValueError("each mount is an absolute path, optionally ending in :ro "
                          "(not the root, not a docker socket)")
-    if not isinstance(cert_renew_hint, str) or not _HINT_RE.fullmatch(cert_renew_hint):
-        raise ValueError("the certificate hint is one short line of plain text")
     if not ssh_tunnel.valid_port(remote_port):
         raise ValueError("the machine's port must be between 1024 and 65535")
 
@@ -1632,7 +1629,7 @@ def _keep(coro, name: str) -> None:
 
 
 async def add(ssh_host: str, name: Optional[str] = None, mounts: Optional[tuple] = None,
-              cert_renew_hint: str = "", reaches_private: bool = True, general_tasks: bool = True,
+              reaches_private: bool = True, general_tasks: bool = True,
               remote_port: int = 18321) -> dict[str, Any]:
     """Record a new SSH machine (``provisioning``) and install it in the background.
     ValueError for unusable settings; LookupError when the SwarmAI account is not connected;
@@ -1643,7 +1640,7 @@ async def add(ssh_host: str, name: Optional[str] = None, mounts: Optional[tuple]
 
     import aiosqlite
     from hive import accounts
-    check_settings(ssh_host, None if mounts is None else list(mounts), cert_renew_hint, remote_port)
+    check_settings(ssh_host, None if mounts is None else list(mounts), remote_port)
     name = name or default_name(ssh_host)
     if not NAME_RE.fullmatch(name):
         raise ValueError("a name is lower-case letters, digits and hyphens, starting with a letter")
@@ -1652,8 +1649,7 @@ async def add(ssh_host: str, name: Optional[str] = None, mounts: Optional[tuple]
     await accounts.ensure_swarmai_row(Path(_db_path()))
     cfg = {"ssh_host": ssh_host, "remote_port": int(remote_port), "local_port": await _free_local_port(),
            "reaches_private": bool(reaches_private),
-           "general_tasks": bool(general_tasks), "mounts": list(mounts or ()), "mounts_auto": mounts is None,
-           "cert_renew_hint": cert_renew_hint}
+           "general_tasks": bool(general_tasks), "mounts": list(mounts or ()), "mounts_auto": mounts is None}
     from core.boot_id import BOOT_ID
     now = _iso()
     row = {"id": str(uuid.uuid4()), "name": name, "account_ref": accounts.SWARMAI_ROW_ID,
@@ -2359,33 +2355,11 @@ async def remove(machine_id: str) -> dict[str, Any]:
 
 
 async def set_options(machine_id: str, general_tasks: Optional[bool] = None,
-                      reaches_private: Optional[bool] = None, cert_renew_hint: Optional[str] = None,
-                      login_renew_hint: Optional[str] = None,
-                      bot_private_context: Optional[bool] = None) -> dict[str, Any]:
-    """Change the settings that take effect without a reinstall. *login_renew_hint*: the
-    command that renews THIS computer's certificate for logging in to the machine (typed
-    into the App's terminal here, never sent over ssh); *cert_renew_hint* renews the
-    machine's own certificate, on the machine. *bot_private_context*: the person allows a
-    Bot whose policy reads their private context to run here (core/bots/runtime)."""
+                      reaches_private: Optional[bool] = None) -> dict[str, Any]:
+    """Change the settings that take effect without a reinstall: which tasks it takes."""
     keys: dict[str, Any] = {}
     if general_tasks is not None:
         keys["general_tasks"] = bool(general_tasks)
     if reaches_private is not None:
         keys["reaches_private"] = bool(reaches_private)
-    if bot_private_context is not None:
-        keys["bot_private_context"] = bool(bot_private_context)
-    if cert_renew_hint is not None:
-        if not _HINT_RE.fullmatch(cert_renew_hint):
-            raise ValueError("the certificate hint is one short line of plain text")
-        keys["cert_renew_hint"] = cert_renew_hint
-    if login_renew_hint is not None:
-        if not _HINT_RE.fullmatch(login_renew_hint):
-            raise ValueError("the renew command is one short line of plain text")
-        keys["login_renew_hint"] = login_renew_hint
-    out = await _merge_config(machine_id, **keys)
-    if cert_renew_hint is not None:
-        # whether the machine uses SSH certificates is judged at its probe (core/carriers/ssh
-        # uses_certificates): its row says the new answer within seconds, not a round later
-        from core.carriers import ssh
-        ssh.probe_soon(machine_id, machine_id)
-    return out
+    return await _merge_config(machine_id, **keys)

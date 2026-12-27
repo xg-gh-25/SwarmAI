@@ -311,11 +311,8 @@ def test_the_needs_you_words_for_a_lapsed_sign_in():
     assert title == "Sign in again on box"
     assert "names it" in detail and "other tasks still go there" in detail
     assert detail.endswith("sign in again on the machine. It takes them again once the check passes.")
-    _, with_hint = ssh.attention_words("m1", "box", ssh.SIGNIN_EXPIRED, {"login_renew_hint": "mwinit -s"})
-    assert "run mwinit -s here" in with_hint
-    zh_title, zh_detail = ssh.attention_words("m1", "box", ssh.SIGNIN_EXPIRED, {"login_renew_hint": "mwinit -s"},
-                                              lang="zh")
-    assert zh_title == "在 box 上重新登录" and "mwinit -s" in zh_detail
+    zh_title, zh_detail = ssh.attention_words("m1", "box", ssh.SIGNIN_EXPIRED, {}, lang="zh")
+    assert zh_title == "在 box 上重新登录" and "在机器上重新登录" in zh_detail
     assert aa._ssh_swarm_fix("m1", ssh.SIGNIN_EXPIRED) is False, "the person's sign-in is theirs to renew"
 
 

@@ -245,16 +245,16 @@ def test_the_round_renews_after_the_probes_that_read_the_end(monkeypatch):
 
 def test_an_ended_certificate_points_to_this_computers_sign_in_when_it_is_renewed_from_it(world):
     ssh = world["ssh"]
-    cfg = dict(store.ssh_config(28411), login_renew_hint="mwinit -f")
+    cfg = store.ssh_config(28411)
     _, detail = ssh.attention_words("s1", "dev-dsk", ssh.CERT_EXPIRED, cfg)
-    assert "renews it from this computer's sign-in" in detail and "run mwinit -f here" in detail
-    assert "on the machine, run mwinit -o" in detail                  # still the last resort
+    assert "renews it from this computer's sign-in" in detail and "renew it on this computer" in detail
+    assert "renew it on the machine" in detail                        # still the last resort
     _, zh = ssh.attention_words("s1", "dev-dsk", ssh.CERT_EXPIRED, cfg, lang="zh")
-    assert "这台电脑的登录" in zh and "在这里运行 mwinit -f" in zh
+    assert "这台电脑的登录" in zh and "在这台电脑上续期它" in zh
     _declare(str(world["sock"]), '["other-*.example.org"]')
     _, detail = ssh.attention_words("s1", "dev-dsk", ssh.CERT_EXPIRED, cfg)
     assert detail == ("Its SSH certificate on the machine has expired, so it takes no task: "
-                      "on the machine, run mwinit -o.")
+                      "renew it on the machine.")
 
 
 def test_a_machine_with_no_certificate_file_gets_its_first_one_the_same_way(world):
