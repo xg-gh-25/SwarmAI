@@ -67,7 +67,8 @@ export function BarButton({ icon, label, title, on, onClick, disabled, testId }:
   return (
     <button
       type="button"
-      onClick={onClick}
+      // WebKit gives a clicked button no focus, so the next key (a PDF's arrows) would go nowhere
+      onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onClick(); }}
       disabled={disabled}
       title={title}
       aria-label={title}

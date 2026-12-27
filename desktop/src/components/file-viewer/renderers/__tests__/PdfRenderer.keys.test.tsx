@@ -47,4 +47,20 @@ describe('arrow keys', () => {
     fireEvent.keyDown(screen.getByTitle(/next page/i), { key: 'ArrowRight' });
     expect(screen.getByText('Page 2 / 5')).toBeTruthy();
   });
+
+  it('go on after a click in the bar, also on the last page', () => {
+    show();
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    // WebKit gives a clicked button no focus, and neither does fireEvent
+    fireEvent.click(screen.getByTitle(/zoom in/i));
+    press('ArrowRight');
+    expect(screen.getByText('Page 2 / 5')).toBeTruthy();
+    press('ArrowRight'); press('ArrowRight');
+    fireEvent.click(screen.getByTitle(/next page/i));
+    expect(screen.getByText('Page 5 / 5')).toBeTruthy();
+    // the button is off now, and a browser takes the focus from it
+    expect(document.activeElement).toBe(screen.getByTestId('pdf-viewer'));
+    press('ArrowLeft');
+    expect(screen.getByText('Page 4 / 5')).toBeTruthy();
+  });
 });

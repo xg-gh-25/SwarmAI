@@ -54,6 +54,7 @@ const PdfRenderer = memo(function PdfRenderer({
   const [zoomPct, setZoomPct] = useState<number>(DEFAULT_ZOOM_PCT);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Decode base64 content to Uint8Array for react-pdf (memoized to prevent re-load on every render)
@@ -128,6 +129,12 @@ const PdfRenderer = memo(function PdfRenderer({
 
   const prevPage = useCallback(() => goToPage(currentPage - 1), [currentPage, goToPage]);
   const nextPage = useCallback(() => goToPage(currentPage + 1), [currentPage, goToPage]);
+  // From the bar. On the first and last page the clicked button goes off and loses the focus:
+  // the document takes it, so the arrow keys still turn the page.
+  const turn = (by: 1 | -1) => {
+    goToPage(currentPage + by);
+    if (currentPage + by <= 1 || currentPage + by >= numPages) rootRef.current?.focus({ preventScroll: true });
+  };
 
   const handleFitWidth = useCallback(() => {
     setZoomMode('fit-width');
@@ -188,13 +195,13 @@ const PdfRenderer = memo(function PdfRenderer({
   return (
     // Focusable by script and click only. The bar's buttons are drawn outside this element but
     // are its children for React, so the arrow keys work from them too.
-    <div className="flex flex-col h-full outline-none" tabIndex={-1} onKeyDown={handleKeyDown} data-testid="pdf-viewer">
+    <div ref={rootRef} className="flex flex-col h-full outline-none" tabIndex={-1} onKeyDown={handleKeyDown} data-testid="pdf-viewer">
       <BarControls>
-        <BarButton icon="chevron_left" title={t('ui.PdfRenderer.previousPage')} onClick={prevPage} disabled={currentPage <= 1} />
+        <BarButton icon="chevron_left" title={t('ui.PdfRenderer.previousPage')} onClick={() => turn(-1)} disabled={currentPage <= 1} />
         <span className="canvas-bar-num">
           {loading ? '…' : t('ui.PdfRenderer.pageOf', { page: currentPage, total: numPages })}
         </span>
-        <BarButton icon="chevron_right" title={t('ui.PdfRenderer.nextPage')} onClick={nextPage} disabled={currentPage >= numPages} />
+        <BarButton icon="chevron_right" title={t('ui.PdfRenderer.nextPage')} onClick={() => turn(1)} disabled={currentPage >= numPages} />
         <BarRule />
         <BarButton icon="width_normal" title={t('ui.PdfRenderer.fitWidth')} on={zoomMode === 'fit-width'} onClick={handleFitWidth} />
         <BarButton icon="fit_page" title={t('ui.PdfRenderer.fitPage')} on={zoomMode === 'fit-page'} onClick={handleFitPage} />

@@ -1388,6 +1388,15 @@ export default function FileEditorCore({
     return () => document.removeEventListener('keydown', handleKeyDown, true);
   }, [showDiff, previewOn, shown]);
 
+  // Folded away, the text moves: the selection's toolbar would come back where it was.
+  // A comment being written is kept.
+  useEffect(() => {
+    if (shown || showSelectionComment) return;
+    setSelectionText('');
+    setSelectionPopoverPos(null);
+    setSelectionLines(null);
+  }, [shown, showSelectionComment]);
+
   const handleCancel = useCallback(() => {
     if (hasUnsavedEdits) {
       setShowUnsavedWarning(true);

@@ -98,6 +98,10 @@ export function CanvasBeside({
   useLayoutEffect(() => {
     const row = rootRef.current?.parentElement;
     if (!row || side !== 'full') return undefined;
+    // The focus does not stay in a message box that is no longer shown: Escape there would
+    // stop Swarm's turn instead of leaving the full row.
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && row.contains(at) && !rootRef.current?.contains(at)) at.blur();
     row.setAttribute('data-canvas-full', '');
     return () => row.removeAttribute('data-canvas-full');
   }, [side]);

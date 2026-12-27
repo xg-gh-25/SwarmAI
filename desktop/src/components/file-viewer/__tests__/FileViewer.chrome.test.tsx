@@ -15,6 +15,7 @@
  * content-load effect resolves synchronously enough for the bar.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useEffect } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import FileViewer from '../FileViewer';
 
@@ -25,8 +26,15 @@ vi.mock('../../common/FileEditorCore', () => ({
 vi.mock('../FileViewerTabBar', () => ({
   default: () => <div data-testid="file-viewer-tabbar-stub" />,
 }));
+// Reports its size as the real one does, from an effect.
+const { CsvStub } = vi.hoisted(() => ({
+  CsvStub: ({ onStatusInfo }: { onStatusInfo?: (i: { rowColCount: string }) => void }) => {
+    useEffect(() => { onStatusInfo?.({ rowColCount: '4 rows' }); }, [onStatusInfo]);
+    return <div data-testid="csv-renderer-stub" />;
+  },
+}));
 // Lazy renderers — stub the CSV one (the Gate-1 edge case).
-vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div data-testid="csv-renderer-stub" /> }));
+vi.mock('../renderers/CsvRenderer', () => ({ default: CsvStub }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div data-testid="image-renderer-stub" /> }));
 vi.mock('../renderers/PdfRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/HtmlRenderer', () => ({ default: () => <div /> }));
@@ -82,6 +90,16 @@ describe('FileViewer — chrome dedup (v6)', () => {
     await waitFor(() => expect(screen.getByTestId('viewer-bar')).toBeTruthy());
     // and it did NOT route to FileEditorCore
     expect(screen.queryByTestId('file-editor-core-stub')).toBeNull();
+  });
+
+  it('the bar keeps what the renderer found when a read file is shown again', async () => {
+    const { rerender } = render(<FileViewer {...base('data.csv')} />);
+    await waitFor(() => expect(screen.getByTestId('viewer-bar-info').textContent).toContain('4 rows'));
+    rerender(<FileViewer {...base('pic.png')} />);
+    await waitFor(() => expect(screen.getByTestId('image-renderer-stub')).toBeTruthy());
+    expect(screen.getByTestId('viewer-bar-info').textContent).not.toContain('4 rows');
+    rerender(<FileViewer {...base('data.csv')} />);
+    await waitFor(() => expect(screen.getByTestId('viewer-bar-info').textContent).toContain('4 rows'));
   });
 
   it('an image has the bar', async () => {

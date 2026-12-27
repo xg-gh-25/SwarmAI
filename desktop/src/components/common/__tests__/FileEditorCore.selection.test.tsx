@@ -20,6 +20,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import FileEditorCore from '../FileEditorCore';
+import { CanvasShown } from '../../file-viewer/CanvasBeside';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../../pages/chat/injectChatInput';
 
 vi.mock('../../../services/api', () => ({
@@ -73,6 +74,17 @@ describe('G3/G4 — selection toolbar', () => {
     expect(container.contains(bar)).toBe(false);
     fireEvent.click(screen.getByTestId('selection-comment-btn'));
     expect(screen.getByTestId('selection-comment-popover')).toBeTruthy();
+  });
+
+  it('folding the Canvas puts the toolbar away for good: unfolded, the text is elsewhere', () => {
+    const at = (shown: boolean) => <CanvasShown.Provider value={shown}><FileEditorCore {...md} /></CanvasShown.Provider>;
+    const { rerender } = render(at(true));
+    fireEvent.click(screen.getByTestId('editor-view-source'));
+    selectInTextarea(9, 19);
+    expect(screen.getByTestId('selection-toolbar')).toBeTruthy();
+    rerender(at(false));
+    rerender(at(true));
+    expect(screen.queryByTestId('selection-toolbar')).toBeNull();
   });
 
   it('Attach to chat appends a quote with path and line range, focused, not sent', () => {

@@ -44,8 +44,9 @@ import { UI_COMMAND_RESULT_EVENT, type UiCommandResultDetail } from '../utils/ui
 import { isHiveTab } from '../pages/chat/swarmOut';
 import { OPEN_CANVAS_RUNS_EVENT, type OpenCanvasRunsDetail } from '../utils/canvasRuns';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../pages/chat/injectChatInput';
-import { EXPLORER_ATTACH_FILE } from '../constants/explorerEvents';
+import { EXPLORER_ASK_ABOUT_FILE, EXPLORER_ATTACH_FILE } from '../constants/explorerEvents';
 import { isRemote } from '../services/remoteSession';
+import { ATTACH_TERMINAL_EVENT } from '../stores/TerminalStore';
 import i18n from '../i18n';
 
 export interface CanvasFile {
@@ -69,6 +70,9 @@ export interface CanvasFile {
    *  file it never replaces. Set by the swarm:open-file handler from detail.auto. */
   auto?: boolean;
 }
+
+/** The events that attach something to the message box (their handlers are in ChatPage). */
+const ATTACHES = [EXPLORER_ATTACH_FILE, EXPLORER_ASK_ABOUT_FILE, ATTACH_TERMINAL_EVENT];
 
 interface CanvasTabState {
   file: CanvasFile | null;
@@ -445,7 +449,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
 
   const isOpen = !!(slice.file || slice.manuallyOpen);
 
-  // What lands in the message box for the person to finish (an attached file, a filled or
+  // What lands in the message box for the person to finish (an attachment, a filled or
   // appended text) shows the chat: behind a full row they would not see it. A message that
   // was sent needs nothing; the strip says that Swarm works.
   useEffect(() => {
@@ -455,10 +459,10 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       const { outcome } = (e as CustomEvent<InjectChatInputDetail>).detail ?? {};
       if (outcome === 'filled' || outcome === 'appended') show();
     });
-    window.addEventListener(EXPLORER_ATTACH_FILE, show);
+    for (const name of ATTACHES) window.addEventListener(name, show);
     window.addEventListener(INJECT_CHAT_INPUT, onInject);
     return () => {
-      window.removeEventListener(EXPLORER_ATTACH_FILE, show);
+      for (const name of ATTACHES) window.removeEventListener(name, show);
       window.removeEventListener(INJECT_CHAT_INPUT, onInject);
     };
   }, [slice.full, patch]);

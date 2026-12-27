@@ -94,9 +94,11 @@ describe('T4 + command semantics', () => {
     expect(await inject('sent')).toBe(true);
     expect(await inject('appended')).toBe(false);
     expect(await inject('filled')).toBe(false);
-    act(() => result.current.setCollapse({ full: true }));
-    act(() => { window.dispatchEvent(new CustomEvent('swarm:attach-file', { detail: { path: 'a.md' } })); });
-    expect(result.current.collapse.full).toBe(false);
+    for (const name of ['swarm:attach-file', 'swarm:ask-about-file', 'swarm:attach-terminal']) {
+      act(() => result.current.setCollapse({ full: true }));
+      act(() => { window.dispatchEvent(new CustomEvent(name, { detail: { path: 'a.md' } })); });
+      expect(result.current.collapse.full, name).toBe(false);
+    }
   });
 
   it('canvas-tab-* picks the tab and says when it is not visible yet', () => {

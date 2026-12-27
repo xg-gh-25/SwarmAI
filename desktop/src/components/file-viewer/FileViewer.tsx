@@ -228,7 +228,9 @@ function FileViewerImpl({
   >({}); // React 19 requires initial value
 
   /* ---- What the bar says about the file: its size, and what its renderer found ---- */
-  const [fileInfo, setFileInfo] = useState<{ size: number; about?: string }>({ size: 0 });
+  const [fileInfo, setFileInfo] = useState<{ size: number }>({ size: 0 });
+  // Kept with its file: a cached file's renderer reports before the size is set again.
+  const [found, setFound] = useState<{ path: string; about?: string } | null>(null);
 
   /* ---- Content loading state for the active tab ---- */
   const [loadingContent, setLoadingContent] = useState(false);
@@ -744,8 +746,8 @@ function FileViewerImpl({
   /* -------------------------------------------------------------- */
 
   const handleStatusInfo = useCallback((info: { dimensions?: string; rowColCount?: string }) => {
-    setFileInfo((prev) => ({ ...prev, about: info.dimensions ?? info.rowColCount }));
-  }, []);
+    if (activePath) setFound({ path: activePath, about: info.dimensions ?? info.rowColCount });
+  }, [activePath]);
 
   /* -------------------------------------------------------------- */
   /*  Render the appropriate component for the active tab            */
@@ -940,7 +942,7 @@ function FileViewerImpl({
     const { filePath, fileName } = activeTab;
     return (
       <ViewerBarHost
-        info={[fileInfo.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
+        info={[found?.path === activePath && found?.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
         common={readOnly ? undefined : (
           <>
             {/* a renderer reloads on an agent write, not on an edit made elsewhere */}

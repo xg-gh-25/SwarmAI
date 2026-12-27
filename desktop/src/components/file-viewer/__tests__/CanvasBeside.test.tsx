@@ -174,6 +174,16 @@ describe('full row', () => {
     expect(sides).toEqual([]);
   });
 
+  it('takes the focus off the message box it hides', () => {
+    show(<><Row /><input data-testid="terminal" /></>);
+    const row = screen.getByTestId('row');
+    const box = row.insertBefore(document.createElement('textarea'), row.firstChild);
+    box.focus();
+    fireEvent.doubleClick(grip());
+    expect(document.activeElement).not.toBe(box);
+    box.remove();
+  });
+
   it('double click and Enter switch it, Escape leaves it', () => {
     show(<Row />);
     fireEvent.doubleClick(grip());
