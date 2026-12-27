@@ -238,6 +238,9 @@ export async function sendMessage(d: TurnControlDeps): Promise<void> {
   const hasAttachments = currentAttachments.some((a) => !a.error && !a.isLoading);
   const agentId = d.agentId();
   if ((!hasText && !hasAttachments) || !agentId) return;
+  // A file still being read is part of this message: sent now, it would be left out and
+  // gone from the composer. The draft stays; Send works once the file is in.
+  if (currentAttachments.some((a) => a.isLoading)) return;
 
   const tabs = d.tabs();
   const guardTab = tabs.get(d.activeTabId() ?? '');

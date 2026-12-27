@@ -220,6 +220,19 @@ describe('sendMessage (normal path)', () => {
   });
 });
 
+describe('a file still being read', () => {
+  it.each([['idle', {}], ['busy', { sessionId: 'S', isStreaming: true }]])('%s: Send waits for it, the draft stays', async (_n, over) => {
+    const file = { ...termAtt('x'), type: 'pdf', isLoading: true } as UnifiedAttachment;
+    const h = setup({ tabs: [tab('A', over)], attachments: [termAtt('$ pwd'), file] });
+    await sendMessage(h.d); await flush();
+    expect(h.posts).toHaveLength(0);
+    expect(h.d.composer.clear).not.toHaveBeenCalled();
+    file.isLoading = false;
+    const p = sendMessage(h.d); h.attachmentsRead(); await p; await flush();
+    expect(h.posts).toHaveLength(1);
+  });
+});
+
 describe('sendMessage while busy (the server queues it)', () => {
   const busy = () => setup({ tabs: [tab('A', { sessionId: 'S', isStreaming: true })], attachments: [termAtt('$ pwd')] });
 

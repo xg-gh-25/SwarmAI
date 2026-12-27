@@ -777,7 +777,8 @@ export function ChatInput({
   }, [onSend, isExpanded, onExpandedChange, applyTransition]);
 
   const hasAttachments = attachments.some((a) => !a.error && !a.isLoading);
-  const canSend = (inputValue.trim() || hasAttachments) && selectedAgentId;
+  // not while a file is still being read: it would be left out (turnControls.sendMessage)
+  const canSend = (inputValue.trim() || hasAttachments) && selectedAgentId && !attachments.some((a) => a.isLoading);
 
   return (
     // `chat-gutter` + `chat-column` (index.css) give the composer the same width and
