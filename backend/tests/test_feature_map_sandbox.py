@@ -182,6 +182,23 @@ def test_package_caches_are_the_tools_own_folders_per_platform(tmp_path):
     assert cache_dirs(home, "darwin", {"UV_CACHE_DIR": "/mine"})["UV_CACHE_DIR"] == "/mine"
 
 
+def test_a_version_manager_finds_its_settings_under_the_sandbox_home(tmp_path, monkeypatch):
+    """Its command looks the real tool up in the person's home; with none to be found, mise's
+    npm started itself again without end. Only the managers they have are named, and never
+    for another user's replay."""
+    from core.feature_map.sandbox import allowed_env, tool_homes
+    home, box = tmp_path / "me", tmp_path / "box"
+    (home / ".config" / "mise").mkdir(parents=True)
+    (home / ".pyenv").mkdir()
+    assert tool_homes(home, {}) == {"MISE_CONFIG_DIR": str(home / ".config/mise"), "PYENV_ROOT": str(home / ".pyenv")}
+    assert tool_homes(home, {"PYENV_ROOT": "/mine", "XDG_CONFIG_HOME": str(tmp_path)}) == {"PYENV_ROOT": "/mine"}
+    monkeypatch.delenv("MISE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    env = allowed_env(box, home)
+    assert env["HOME"] == str(box / "home") and env["MISE_CONFIG_DIR"] == str(home / ".config/mise")
+    assert "MISE_CONFIG_DIR" not in allowed_env(box, home, own_caches=False)
+
+
 def test_ports_come_from_below_the_ephemeral_range_and_differ():
     from core.feature_map.sandbox import PORT_RANGE, _free_port
     low, high = PORT_RANGE

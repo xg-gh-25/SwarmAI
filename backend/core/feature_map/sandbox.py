@@ -158,6 +158,40 @@ def cache_dirs(real_home: Path, platform: str | None = None,
     return out
 
 
+# where a tool version manager keeps its settings and the tools it installed: the command
+# on PATH is then its own small program, which looks the real one up there. Under the
+# sandbox HOME it finds nothing; mise's `npm` then starts itself again without end, and the
+# prepare step hangs until its cap. Relative to the real home; "XDG:" as above.
+_TOOL_HOMES = {
+    "MISE_CONFIG_DIR": "XDG:XDG_CONFIG_HOME:.config:mise",
+    "MISE_DATA_DIR": "XDG:XDG_DATA_HOME:.local/share:mise",
+    "ASDF_DATA_DIR": ".asdf",
+    "PYENV_ROOT": ".pyenv",
+    "RBENV_ROOT": ".rbenv",
+    "NODENV_ROOT": ".nodenv",
+    "VOLTA_HOME": ".volta",
+    "RUSTUP_HOME": ".rustup",
+}
+
+
+def tool_homes(real_home: Path, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """{variable: folder} of the version managers the person has (``_TOOL_HOMES``): what
+    they set themselves, else the default folder when it exists."""
+    environ = os.environ if environ is None else environ
+    out = {}
+    for var, rel in _TOOL_HOMES.items():
+        if rel.startswith("XDG:"):
+            _, base_var, base, name = rel.split(":")
+            folder = Path(environ.get(base_var) or real_home / base) / name
+        else:
+            folder = real_home / rel
+        if environ.get(var):
+            out[var] = environ[var]
+        elif folder.is_dir():
+            out[var] = str(folder)
+    return out
+
+
 class SandboxError(RuntimeError):
     def __init__(self, reason: str, detail: str = ""):
         self.reason, self.detail = reason, detail
@@ -209,7 +243,7 @@ def make_env_files(sandbox: Path, person_key: str | None = None) -> None:
 def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None = None,
                 *, own_caches: bool = True, person_key: str | None = None) -> dict[str, str]:
     """The services' environment: the allowlist, a sandbox HOME, empty AWS files,
-    the real package caches, then *extra* (the target's own ``env``), then the replay's
+    the real package caches and version managers' folders, then *extra* (the target's own ``env``), then the replay's
     fixed ``FEATURE_MAP_MAX_TABS`` and, with *person_key*, ``FEATURE_MAP_PERSON_KEY`` and
     ``SWARM_CALLER_KEY`` set to it (a target cannot change them). It writes nothing:
     the folders and the empty file are ``make_env_files``'s. *own_caches* False (another
@@ -225,6 +259,8 @@ def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None 
                 "AWS_SHARED_CREDENTIALS_FILE": str(empty), "AWS_EC2_METADATA_DISABLED": "true",
                 "FEATURE_MAP_SANDBOX": str(sandbox), "CI": "1"})
     env.update(cache_dirs(real_home) if own_caches else cache_dirs(real_home, environ={}))
+    if own_caches:          # another user cannot read the person's home, nor run their tools
+        env.update(tool_homes(real_home))
     env.setdefault("LANG", "C.UTF-8")
     env.update(dict(extra or {}))
     env["FEATURE_MAP_MAX_TABS"] = str(REPLAY_MAX_TABS)
