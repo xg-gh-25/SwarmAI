@@ -108,6 +108,8 @@ export interface FileViewerProps {
   readOnly?: boolean;
   /** No chat belongs to this view: nothing in it writes to one (comments, review, attach). */
   noChat?: boolean;
+  /** The owning chat tab runs a turn (FileEditorCore's prop of the same name). */
+  turnRunning?: boolean;
 }
 
 function formatFileSize(bytes: number): string {
@@ -179,6 +181,7 @@ function FileViewerImpl({
   onEscape,
   readOnly = false,
   noChat = false,
+  turnRunning,
 }: FileViewerProps) {
   const { t } = useTranslation();
   const {
@@ -295,6 +298,9 @@ function FileViewerImpl({
         prevInitialFileRef.current = undefined;
         dropAll();
       }
+      // Read again when it comes back, as after another file: the editor that just went may
+      // still be saving into this entry, and a new editor's text would not be the entry's.
+      if (single) for (const p of Object.keys(contentCache.current)) delete contentCache.current[p];
       return;
     }
     if (prevInitialFileRef.current === initialFile.filePath) return;
@@ -609,10 +615,14 @@ function FileViewerImpl({
   /*  Save handler for text-editable files                           */
   /* -------------------------------------------------------------- */
 
+  // The entry the mounted editor was given, held by its save: an editor that is being taken
+  // away saves what is left in it, and by then the cache may hold another file's entry only.
+  // Looked up then, the revision would be "no file", which passes for a deleted one.
+  const shown = activeTab ? contentCache.current[activeTab.filePath] : undefined;
   const handleSave = useCallback(
     async (content: string, opts?: { overwrite?: boolean }) => {
       if (!activeTab) return;
-      const cached = contentCache.current[activeTab.filePath];
+      const cached = shown;
       const expected = opts?.overwrite ? cached?.conflictRevision ?? cached?.revision : cached?.revision;
       let response;
       try {
@@ -647,7 +657,7 @@ function FileViewerImpl({
       }
       markDirty(activeTab.id, false);
     },
-    [activeTab, markDirty],
+    [activeTab, shown, markDirty],
   );
 
   const activePath = activeTab?.filePath;
@@ -822,6 +832,7 @@ function FileViewerImpl({
           closeSignal={closeSignal}
           onViewChange={onViewChange}
           onEscape={onEscape}
+          turnRunning={turnRunning}
         />
       );
     }

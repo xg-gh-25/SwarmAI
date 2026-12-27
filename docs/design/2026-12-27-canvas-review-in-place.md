@@ -81,6 +81,13 @@ outputs (the Outputs page's own list).
   leaving it saves; there is an Undo.
 - Markdown: the whole top-level block becomes its own source text, written back by its line
   range; every other byte stays (CRLF too).
+  Built (`desktop/src/components/common/blockEdit/`): the preview stands still while a block
+  is open; on leaving, the block is looked up in the text as it is then, and only a block
+  that is certainly there unchanged is written, else the conflict question is asked. The
+  double-clicked word is selected in the box and the selection bar stays until something is
+  typed or the selection moves.
+  Delete is offered only where the source says exactly what is selected. Front matter is
+  edited in Edit.
 - HTML: only when the clicked block maps to one text node of the source outside script,
   style and attributes, with the same decoded text; the new text is escaped. Anything a
   script drew becomes a comment. "Occurs exactly once" is not a safe test: strings inside

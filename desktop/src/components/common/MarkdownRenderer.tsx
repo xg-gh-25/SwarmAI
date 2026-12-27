@@ -18,6 +18,7 @@
  * @exports parseOpenFileTarget — split a link/path into URL-decoded path + validated baseRef
  * @exports buildOpenFileDetail — build the OPEN_FILE_EVENT detail for a link/path
  * @exports resolveImageSrc — local-only image src resolver (remote images dropped)
+ * @exports remarkPlugins — the Markdown syntax this renderer reads
  */
 /* eslint-disable react-refresh/only-export-components */
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from 'react';
@@ -1102,7 +1103,8 @@ const baseMarkdownComponents: Record<string, React.ComponentType<any>> = {
 // remarkPlugins array - stable reference
 // remarkBreaks converts single line breaks to <br>, preserving newlines in output
 // remarkMath parses $inline$ and $$block$$ math expressions
-const remarkPlugins: PluggableList = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarTextMath: false }]];
+// Exported for blockEdit/markdownBlocks, which must parse a document as it is drawn here.
+export const remarkPlugins: PluggableList = [remarkGfm, remarkBreaks, [remarkMath, { singleDollarTextMath: false }]];
 
 // rehypePlugins: rehype-katex renders the parsed math (`$$…$$`, a ```math fence) with
 // KaTeX (strict: false keeps it quiet about Unicode text in math mode). It loads only for

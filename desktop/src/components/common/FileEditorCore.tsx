@@ -34,6 +34,9 @@ import api from '../../services/api';
 import { useDialogLayer, useEscape } from '../../hooks/useLayer';
 import { CopyPathButton, copyPathNow } from './CopyPathButton';
 import { previewKindOf, canDrawPreview, PreviewBody } from './filePreviews';
+import { FLOATS, useBlockEdit } from './blockEdit/useBlockEdit';
+import { BlockEditSurface } from './blockEdit/BlockEditSurface';
+import { BlockEditBar } from './blockEdit/BlockEditBar';
 import { openInSystemApp } from '../../utils/openExternal';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
 import { detectLanguage, isDirtyState, findAllMatches } from './FileEditorModal';
@@ -181,6 +184,9 @@ export interface FileEditorCoreProps {
   onViewChange?: (v: CanvasFileViewReport) => void;
   /** Escape on the editor's own surface goes here first: true when it was used. */
   onEscape?: () => boolean;
+  /** The chat this file is open beside runs a turn, so Swarm may be writing the file: no
+   *  direct edits in the preview until it is done. */
+  turnRunning?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -589,6 +595,7 @@ export default function FileEditorCore({
   closeSignal,
   onViewChange,
   onEscape,
+  turnRunning,
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
   const toast = useContext(ToastContext);
@@ -736,7 +743,6 @@ export default function FileEditorCore({
   }, []);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
-  useEffect(() => { onDirtyChangeRef.current?.(hasUnsavedEdits); }, [hasUnsavedEdits]);
 
   // ── Auto-refresh via SSE file_changed event + diff highlight ──
   // A file the agent is writing can change many times a second. Events for this
@@ -833,6 +839,60 @@ export default function FileEditorCore({
   // L3: Review mode — inline comments (used for both normal review and diff review)
   // filePath key enables sessionStorage persistence across tab switches (U10).
   const review = useReviewMode(content, filePath);
+
+  // Direct edits in the Markdown preview (blockEdit/useBlockEdit): which text to write is
+  // decided there; the text, the save and the conflict question stay this editor's.
+  const takeText = (text: string) => {
+    contentRef.current = text; // `save` and a read from disk look here before the next render
+    hasUnsavedEditsRef.current = isDirtyState(text, savedContent ?? initialContent);
+    setContent(text);
+    onContentChange?.(text);
+  };
+  // Asked because a direct edit's block is not there any more: the person's own version.
+  // It becomes the text only when they choose it; until then the newer one stays.
+  const refusedEditRef = useRef<string | null>(null);
+  // The file left the panel while an edit was on its way: nothing is left to ask in, so a
+  // refusal is said where the person is.
+  const goneRef = useRef(false);
+  const askedRef = useRef<'conflict' | 'gone' | null>(null); // asked, and not answered yet
+  const sayNotSaved = (about: 'conflict' | 'gone') => {
+    const reason = `${fileName}: ${about === 'gone' ? t('ui.FileEditorCore.goneTitle') : t('ui.FileEditorCore.conflictTitle')}`;
+    toast?.addToast({ severity: 'error', message: t('ui.FileEditorCore.saveFailed', { reason }) });
+  };
+  const sayNotSavedRef = useRef(sayNotSaved);
+  sayNotSavedRef.current = sayNotSaved;
+  useLayoutEffect(() => {
+    goneRef.current = false;
+    return () => {
+      goneRef.current = true;
+      if (askedRef.current) sayNotSavedRef.current(askedRef.current);
+    };
+  }, []);
+  const askWhichStays = (about: 'conflict' | 'gone') => {
+    if (goneRef.current) { sayNotSaved(about); return; }
+    askedRef.current = about;
+    setUnsavedAsk(about);
+    setShowUnsavedWarning(true);
+  };
+  const direct = useBlockEdit({
+    on: variant === 'panel' && previewKind === 'markdown' && previewOn && !showDiff && !review.isReviewMode,
+    why: readonly ? 'readonly' : turnRunning ? 'running' : null,
+    content, contentRef, rendered: previewContent, saved: !hasUnsavedEdits, viewRef: previewRef,
+    write: (text) => { takeText(text); void save(false); },
+    ask: (mine) => { refusedEditRef.current = mine; askWhichStays('conflict'); },
+    placeToolbar: (top) => {
+      if (top !== null) setSelectionPopoverPos((pos) => pos && { ...pos, top });
+      else { setSelectionText(''); setSelectionPopoverPos(null); }
+    },
+    moveToolbar: () => moveToolbar(),
+  });
+  const directDirtyRef = useRef(false);
+  directDirtyRef.current = direct.dirty;
+  // No read from disk while it asks: "save mine anyway" covers the version it is about, and
+  // one that came after it is refused by its revision.
+  hasUnsavedEditsRef.current = hasUnsavedEdits || direct.asking;
+  const unsavedForParent = hasUnsavedEdits || direct.dirty;
+  useEffect(() => { onDirtyChangeRef.current?.(unsavedForParent); }, [unsavedForParent]);
   const contentLinesForReview = useMemo(() => (review.isReviewMode ? content.split('\n') : []), [review.isReviewMode, content]);
 
   // Diff-line comment tracking
@@ -1062,6 +1122,7 @@ export default function FileEditorCore({
   // Selection in the markdown preview (round 2, G3): the window selection inside the
   // preview, placed under its rect. A collapsed selection clears the toolbar unless
   // the comment popover is open (same rule as the textarea).
+  const onDirectSelect = direct.onSelect;
   const handlePreviewSelect = useCallback(() => {
     const sel = window.getSelection();
     const box = previewRef.current;
@@ -1071,14 +1132,16 @@ export default function FileEditorCore({
       const r = range.getBoundingClientRect();
       const sc = clientToCssScale();
       lastSelectionRef.current = { kind: 'preview', range: range.cloneRange() };
+      onDirectSelect(range);
       setSelectionText(text);
       setSelectionLines(null);
       setSelectionPopoverPos({ top: r.bottom * sc + 4, left: Math.max(8, Math.min(r.left * sc, layoutViewportWidth() - 240)), selTop: r.top * sc, selBottom: r.bottom * sc });
     } else if (!showSelectionComment) {
+      onDirectSelect(null);
       setSelectionText('');
       setSelectionPopoverPos(null);
     }
-  }, [showSelectionComment]);
+  }, [showSelectionComment, onDirectSelect]);
 
   // Attach the selection to the chat (round 2, G4): a quote appended to what the
   // user typed, focused, not sent.
@@ -1096,6 +1159,30 @@ export default function FileEditorCore({
   }, [selectionText, selectionLines, filePath]);
 
   // --- Handlers ---
+
+  // The selection toolbar stays inside the window at its right end, however many buttons it
+  // has: only it knows how wide it is.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  /** With its text when the preview scrolls, and out of sight with it: it can delete that text. */
+  const moveToolbar = () => {
+    const bar = toolbarRef.current;
+    const mark = lastSelectionRef.current;
+    const view = previewRef.current;
+    if (!bar || !view || mark?.kind !== 'preview' || typeof mark.range.getBoundingClientRect !== 'function') return;
+    const r = mark.range.getBoundingClientRect();
+    if (!r.width && !r.height) return; // under an open box
+    const frame = view.getBoundingClientRect();
+    bar.style.top = `${r.bottom * clientToCssScale() + 4}px`;
+    bar.style.visibility = r.bottom < frame.top || r.top > frame.bottom ? 'hidden' : '';
+  };
+  useLayoutEffect(() => {
+    const bar = toolbarRef.current;
+    if (!bar || !selectionPopoverPos) return;
+    const width = layoutViewportWidth();
+    bar.style.maxWidth = `${width - 16}px`;
+    bar.style.left = `${Math.max(8, Math.min(selectionPopoverPos.left, width - bar.offsetWidth - 8))}px`;
+    moveToolbar();
+  });
 
   // The mark lives exactly as long as the selection-comment popover (send, cancel,
   // click-outside and the Redo path all end by closing it).
@@ -1183,7 +1270,8 @@ export default function FileEditorCore({
       }
       // Typed while the save was on its way: the parent has just been told the file is
       // clean, and the unsaved state itself did not change, so nothing else would say so.
-      if (contentRef.current !== text) onDirtyChangeRef.current?.(true);
+      // (Or typed in a block's box that was opened meanwhile.)
+      if (contentRef.current !== text || directDirtyRef.current) onDirtyChangeRef.current?.(true);
 
       savingRef.current = false; // what follows is not the save
       // L2: Auto-diff feedback — fetch diff after save and notify parent
@@ -1208,8 +1296,7 @@ export default function FileEditorCore({
       }
     } catch (error) {
       if (error instanceof SaveConflict) {
-        setUnsavedAsk(error.gone ? 'gone' : 'conflict');
-        setShowUnsavedWarning(true);
+        askWhichStays(error.gone ? 'gone' : 'conflict');
       } else {
         // the api layer puts the backend's own reason, or a translated one, in `message`
         const reason = (error as { message?: string })?.message || String(error);
@@ -1221,13 +1308,19 @@ export default function FileEditorCore({
       saveAgainRef.current = false;
       setIsSaving(false);
     }
-  }, [onSave, onClose, variant, filePath, fileName, onSaveWithDiff, toast, t]);
+  }, [onSave, onClose, variant, filePath, fileName, onSaveWithDiff, toast, t]); // eslint-disable-line react-hooks/exhaustive-deps -- askWhichStays reads only fileName, toast and t
   const handleSave = useCallback(() => save(false), [save]);
   const handleOverwrite = useCallback(() => {
+    askedRef.current = null;
     setShowUnsavedWarning(false);
     setUnsavedAsk('close');
+    if (refusedEditRef.current !== null) {
+      takeText(refusedEditRef.current);
+      refusedEditRef.current = null;
+      direct.drop();
+    }
     return save(true);
-  }, [save]);
+  }, [save, direct.drop]); // eslint-disable-line react-hooks/exhaustive-deps -- takeText only sets this editor's text
 
   const handleSearchClose = useCallback(() => {
     setShowSearch(false);
@@ -1424,12 +1517,17 @@ export default function FileEditorCore({
   }, [savedContent, initialContent, onClose, onContentChange]);
 
   const handleContinueEditing = useCallback(() => {
+    askedRef.current = null;
     setShowUnsavedWarning(false);
     setUnsavedAsk('close');
+    refusedEditRef.current = null;
   }, []);
   // WebKit focuses no button on a click, so after the Save button there is nothing to go
   // back to but the text itself.
   useDialogLayer(showUnsavedWarning, unsavedRef, handleContinueEditing, { first: true, fallback: () => textareaRef.current });
+  // After the question gave the focus back: to the block's box, when that is what asked.
+  const backToBox = direct.backToBox;
+  useEffect(() => { if (!showUnsavedWarning) backToBox(); }, [showUnsavedWarning, backToBox]);
   // A comment box that closed leaves the caret where the text is, unless the person put it
   // elsewhere (another field, the chat after Send now).
   const commentOpen = review.activePopoverLine !== null || showSelectionComment || activeDiffPopoverIndex !== null;
@@ -1473,10 +1571,13 @@ export default function FileEditorCore({
   /** Discard unsaved edits AND reload from disk (Reload button's confirm path).
    *  Distinct from handleDiscardChanges (Close's path), which reverts + closes. */
   const handleDiscardAndReload = useCallback(async () => {
+    askedRef.current = null;
     setShowUnsavedWarning(false);
     setUnsavedAsk('close');
+    refusedEditRef.current = null;
+    direct.forget();
     await doReload();
-  }, [doReload]);
+  }, [doReload, direct.forget]); // eslint-disable-line react-hooks/exhaustive-deps -- forget is stable
 
   // --- Computed ---
 
@@ -1710,7 +1811,7 @@ export default function FileEditorCore({
   const view: 'preview' | 'source' | 'changes' = showDiff ? 'changes' : previewOn ? 'preview' : 'source';
   // What the user actually sees: a preview too large to draw shows the raw source.
   const shownView: CanvasFileView = showDiff ? 'changes'
-    : previewOn && previewKind && canDrawPreview(previewKind, content) ? 'preview' : 'edit';
+    : previewOn && previewKind && canDrawPreview(previewKind, direct.shown) ? 'preview' : 'edit';
   const reviewOn = review.isReviewMode;
   useEffect(() => {
     onViewChange?.({ path: filePath, view: shownView, review: reviewOn });
@@ -1917,15 +2018,28 @@ export default function FileEditorCore({
             descendant, so a fixed toolbar rendered in place landed off-card. */}
         {shown && !noChat && selectionText && selectionPopoverPos && !showSelectionComment && createPortal(
           <div
-            className="fixed z-[999] flex items-center gap-1 p-1 rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
+            ref={toolbarRef}
+            className="fixed z-[999] flex flex-wrap items-center gap-1 p-1 w-max rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
             style={{ top: selectionPopoverPos.top, left: selectionPopoverPos.left }}
             onMouseDown={(e) => e.preventDefault()}
             data-testid="selection-toolbar"
           >
-            <button className="btn-sm btn-primary" onClick={() => { commentOpenScrollRef.current = textareaRef.current?.scrollTop ?? 0; setCommentMark(lastSelectionRef.current); setShowSelectionComment(true); }} data-testid="selection-comment-btn">
+            <button className="btn-sm btn-primary" onClick={() => { direct.drop(); commentOpenScrollRef.current = textareaRef.current?.scrollTop ?? 0; setCommentMark(lastSelectionRef.current); setShowSelectionComment(true); }} data-testid="selection-comment-btn">
               <span className="material-symbols-outlined icon-xs">comment</span>
               {t('ui.FileEditorCore.comment')}
             </button>
+            {direct.canEdit && (
+              <button className="btn-sm btn-ghost" onClick={direct.editPicked} title={t('ui.BlockEdit.editTitle')} data-testid="selection-edit-btn">
+                <span className="material-symbols-outlined icon-xs">edit</span>
+                {t('common.button.edit')}
+              </button>
+            )}
+            {direct.canDelete && (
+              <button className="btn-sm btn-ghost" onClick={direct.deletePicked} data-testid="selection-delete-btn">
+                <span className="material-symbols-outlined icon-xs">delete</span>
+                {t('common.button.delete')}
+              </button>
+            )}
             <button className="btn-sm btn-ghost" onClick={handleAttachSelection} data-testid="selection-attach-btn">
               <span className="material-symbols-outlined icon-xs">attach_file</span>
               {t('ui.FileEditorCore.attachToChat')}
@@ -1984,20 +2098,24 @@ export default function FileEditorCore({
               />
             </div>
           ) : previewOn && previewKind ? (
-            canDrawPreview(previewKind, content) ? (
+            // the text that is drawn: a reload under an open box must not take the box away
+            canDrawPreview(previewKind, direct.shown) ? (
               <div
                 ref={previewRef}
                 className="flex-1 relative overflow-auto p-6 bg-[var(--color-background)]"
-                style={floatPad}
+                style={floatPad && { ...floatPad, scrollPaddingBottom: FLOATS }}
                 onMouseUp={handlePreviewSelect}
                 onKeyUp={handlePreviewSelect}
+                {...direct.view}
                 data-testid={`${previewKind}-preview-box`}
               >
-                <PreviewBody
-                  kind={previewKind}
-                  content={previewContent}
-                  basePath={filePath.includes('/') ? filePath.replace(/\/[^/]*$/, '') : ''}
-                />
+                <BlockEditSurface edit={direct} markdown={previewKind === 'markdown'}>
+                  <PreviewBody
+                    kind={previewKind}
+                    content={direct.shown}
+                    basePath={filePath.includes('/') ? filePath.replace(/\/[^/]*$/, '') : ''}
+                  />
+                </BlockEditSurface>
               </div>
             ) : (
               // Large-file guard (one for every kind): drawing a huge preview would
@@ -2007,6 +2125,7 @@ export default function FileEditorCore({
               <div
                 className="flex-1 relative overflow-auto bg-[var(--color-background)]"
                 style={floatPad}
+                onDoubleClick={previewKind === 'markdown' ? direct.sayTooLarge : undefined}
                 data-testid="large-preview-fallback"
               >
                 <div className="flex items-center gap-2 px-4 py-2 text-xs border-b border-[var(--color-border)] bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0">
@@ -2234,6 +2353,7 @@ export default function FileEditorCore({
         )}
 
 
+        {iconOnly && <BlockEditBar {...direct.bar} />}
         {iconOnly && panelBar}
 
         {/* Footer — modal only (the panel's Save floats in panelBar). */}

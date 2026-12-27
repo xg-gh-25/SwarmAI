@@ -3255,6 +3255,7 @@ export default function ChatPage() {
             collapse={canvas.collapse}
             setCollapse={canvas.setCollapse}
             isOpen={canvas.isOpen}
+            turnRunning={isStreaming}
             onRevealCanvas={canvas.reveal}
             // the chat's strip while the Canvas has the row (primitives: the memo holds)
             chatState={pendingQuestion || pendingPermissionRequestId ? 'waiting' : isStreaming ? 'working' : 'idle'}

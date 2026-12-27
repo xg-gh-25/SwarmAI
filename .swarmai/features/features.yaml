@@ -398,6 +398,14 @@ features:
       - desktop/src/components/file-viewer/useCanvasSearch.tsx
       - .swarmai/features/fixtures/earlier_output/
     spec: specs/canvas-search-r8md.spec.ts
+  - id: canvas-edit-in-place-t8bk
+    title: A word in a Markdown document is fixed where it is read, and undone
+    reach: Open a Markdown file from Outputs, Workspace, and double click a paragraph in the Canvas preview
+    expect: The paragraph becomes its own source text; a click elsewhere saves exactly that change to the file (its line ends kept), the preview shows it, and Undo puts the old text back
+    target: app
+    owns:
+      - desktop/src/components/common/blockEdit/
+    spec: specs/canvas-edit-in-place-t8bk.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many
