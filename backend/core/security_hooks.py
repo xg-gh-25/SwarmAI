@@ -3734,8 +3734,8 @@ def _store_file_plan(command: str, _depth: int = 0) -> "tuple[str | None, str, l
                     if files is None:
                         return (f"{t} is too large to save file by file before this command "
                                 f"(over {_TREE_SAVE_MAX_FILES} files or "
-                                f"{_TREE_SAVE_MAX_BYTES // (1024 * 1024)} MB). Remove what "
-                                "you mean by its own path, or move the folder to the Trash.",
+                                f"{_TREE_SAVE_MAX_BYTES // (1024 * 1024)} MB). Remove or "
+                                "move it in parts, each by its own path.",
                                 "irreplaceable_store", [])
                     saves += files
                 elif os.path.isfile(t):
