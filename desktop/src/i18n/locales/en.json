@@ -1270,8 +1270,12 @@
       "noLocalFile": "A file on this machine cannot be sent to a Hive session. Attach it as an upload instead.",
       "noTerminal": "This machine's terminal output cannot be sent to a Hive session.",
       "denyOnly": "This command is too long or hides characters: it can only be denied here.",
-      "closed": "This run was discarded or expired: its session is closed.",
-      "readOnly": "This run is accepted: its session is read-only."
+      "closed": "This run's session is closed: the run was discarded or expired, or its machine closed and none of its conversation is kept here.",
+      "readOnly": "This run is accepted: its session is read-only.",
+      "ended": "This run's machine closed after it handed its work back. This is the conversation kept here; to go on, use \"Send back to the Hive\" on the run.",
+      "continued": "This run went on in a new session after it was sent back. Open it from the run's card.",
+      "unreachable": "This Hive does not answer now. This is the conversation kept on this machine.",
+      "tryAgain": "Try again"
     },
     "execution": {
       "differs": "Ran differently from how it was dispatched: {{why}}",
@@ -1438,7 +1442,7 @@
         },
         "open": {
           "name": "Open Hive session",
-          "does": "Open the whole conversation in the Hive tab and talk to it there"
+          "does": "Read the whole conversation in the Hive tab; while its machine is up, talk to it there"
         },
         "openReadOnly": {
           "name": "Open Hive session (read only)",

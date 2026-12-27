@@ -97,15 +97,17 @@ function inOrder<T>(call: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Start (or join) the Host relay of a Hive session; answers the session's state
- *  entry as the streaming-state poll carries it (snake_case: convert it with
- *  chatService.toStreamingStateEntry). */
-export async function startRelay(sid: string): Promise<Record<string, unknown> | null> {
+/** Start (or join) the Host relay of a Hive session. `state`: the session's state entry
+ *  as the streaming-state poll carries it (snake_case: convert it with
+ *  chatService.toStreamingStateEntry). `ended`: its machine closed for good after handing
+ *  its work back; there is no relay, and the proxy reads the conversation from the copy
+ *  this machine keeps. `continued`: a correction went on in another session. */
+export async function startRelay(sid: string): Promise<{ state: Record<string, unknown> | null; ended: boolean; continued: boolean }> {
   const url = relayUrl(sid);
   return inOrder(async () => {
-    const r = await api.post<{ session_id: string; state: Record<string, unknown> | null }>(
+    const r = await api.post<{ session_id: string; state: Record<string, unknown> | null; ended?: boolean; continued?: boolean }>(
       url, { client_id: RELAY_CLIENT_ID }, { headers: { ...REMOTE_WRITE_HEADERS } });
-    return r.data?.state ?? null;
+    return { state: r.data?.state ?? null, ended: r.data?.ended === true, continued: r.data?.continued === true };
   });
 }
 

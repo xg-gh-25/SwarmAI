@@ -34,7 +34,7 @@
  *            3.1, 3.2, 3.3, 3.4, 3.5, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6
  */
 
-import React, { Suspense, lazy, useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useContext, Suspense, lazy, useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import clsx from 'clsx';
 import type { Message, ContentBlock } from '../../../types';
 import type { ContextWarning } from '../../../hooks/useChatStreamingLifecycle';
@@ -252,6 +252,8 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   readOnly,
 }) => {
   const { t } = useTranslation();
+  /** The tab takes no message (ChatPage: a Hive session that is read-only): nothing to send. */
+  const tabReadOnly = useContext(ReadOnlyContext);
   const [copied, setCopied] = useState(false);
   // the dispatch whose big card an id in the reply opened (RefName), and whether it is there yet
   const [refRun, setRefRun] = useState<{ id: string; shown: boolean } | null>(null);
@@ -582,7 +584,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
           sessionId={sessionId}
           outcomeAt={message.isError ? undefined : view.failure?.at}
           inert={!!readOnly || !!isStreaming}
-          onContinue={isLastAssistant ? onContinue : undefined}
+          onContinue={isLastAssistant && !tabReadOnly ? onContinue : undefined}
         />
       </div>,
     );
@@ -633,7 +635,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 
       {/* Next steps — the reply's trailing ```next-steps block as clickable chips.
           Only on the latest successful answer (older or interrupted suggestions are stale). */}
-      {!readOnly && ending && !failed && isLastAssistant && <NextSteps steps={view.nextSteps} />}
+      {!readOnly && !tabReadOnly && ending && !failed && isLastAssistant && <NextSteps steps={view.nextSteps} />}
 
       {/* Action buttons — appear on hover below content, hidden until the turn ends
           (stream done and no background agent of this turn still running). Hidden

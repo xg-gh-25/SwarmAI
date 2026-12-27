@@ -29,6 +29,10 @@ type Call = { method: string; url: string; data?: unknown };
 const calls: Call[] = [];
 let savedTabs: unknown = null;
 let relayStatus = 200;
+/** the run's machine closed after it handed its work back (the relay says so) */
+let relayEnded = false;
+/** the opened session's stored messages */
+let messages: unknown[] = [];
 
 const run = (id: string, sid: string, title: string, over: Record<string, unknown> = {}) => ({
   dispatch_id: id, hive_id: 'h1', hive: 'hive-a', session_id: sid, title, origin: 'chat',
@@ -47,9 +51,9 @@ function answer(method: string, url: string): unknown {
     ? { state: 'stopped', stage: 'accepted', actions: [{ key: 'open_session', primary: false, variant: 'read_only' }] } : {})], asks: [], errors: [] };
   if (/^\/swarm-out\/remote\/S\d\/relay$/.test(url)) {
     if (relayStatus !== 200) throw Object.assign(new Error('relay'), { response: { status: relayStatus } });
-    return { session_id: url.split('/')[3], state: null };
+    return { session_id: url.split('/')[3], state: null, ...(relayEnded ? { ended: true } : {}) };
   }
-  if (url.startsWith('/swarm-out/remote/')) return url.includes('/messages') ? [] : {};
+  if (url.startsWith('/swarm-out/remote/')) return url.includes('/messages') ? messages : {};
   throw Object.assign(new Error('not stubbed'), { response: { status: 404 } });
 }
 
@@ -75,6 +79,7 @@ import ThreeColumnLayout from '../../components/layout/ThreeColumnLayout';
 import ChatPage from '../ChatPage';
 import { SWARM_OUT_TAB_ID, hiveTabId } from '../chat/swarmOut';
 import { isRemote, setRemote } from '../../services/remoteSession';
+import { sessionWorkStore } from '../../stores/sessionWorkStore';
 
 function mount() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -118,7 +123,7 @@ async function openRun(title: string) {
 }
 
 beforeEach(() => {
-  calls.length = 0; toasts.length = 0; savedTabs = null; relayStatus = 200; setRemote(null); secondAccepted = false;
+  calls.length = 0; toasts.length = 0; savedTabs = null; relayStatus = 200; relayEnded = false; messages = []; setRemote(null); sessionWorkStore.reset(); secondAccepted = false;
 });
 
 describe('ChatPage — the Hive tab', () => {
@@ -152,7 +157,9 @@ describe('ChatPage — the Hive tab', () => {
     fireEvent.click(screen.getByTestId('nav-swarm-out'));
     await openRun('Second run');
     await settle();
-    expect(relayCalls('post', 'S2')).toHaveLength(1);
+    // asked again (the Host joins it to the relay it holds): its machine may have closed
+    expect(relayCalls('post', 'S2')).toHaveLength(2);
+    expect(relayCalls('delete', 'S2')).toHaveLength(0);
     expect(hiveTabs()).toHaveLength(1);
   }, 30_000);
 
@@ -227,6 +234,74 @@ describe('ChatPage — the Hive tab', () => {
     await openRun('First run');
     await settle();
     expect(screen.queryByTestId('hive-tab-read-only')).toBeNull();      // an open run takes messages
+  }, 30_000);
+
+  it('a run whose machine closed shows a line instead of the input, and says how to go on', async () => {
+    relayEnded = true;
+    messages = [
+      { id: 'u', session_id: 'S1', role: 'user', created_at: '2026-12-27T10:00:00', content: [{ type: 'text', text: 'do it' }] },
+      { id: 'a', session_id: 'S1', role: 'assistant', created_at: '2026-12-27T10:00:01', content: [
+        { type: 'text', text: 'All done here.\n\n```next-steps\nPush the branch\n```' }, { type: 'turn_outcome', ended: 'completed' }] },
+    ];
+    mount();
+    await openSwarmOut();
+    await openRun('First run');
+    await settle();
+    expect(screen.getByText('All done here.')).toBeTruthy();
+    expect(screen.queryByTestId('next-steps')).toBeNull();           // nothing can be sent
+    expect(hiveTabs()).toHaveLength(1);
+    expect(screen.getByTestId('hive-tab-read-only').dataset.why).toBe('ended');
+    expect(calls.some((c) => c.url.startsWith('/swarm-out/remote/S1/') && c.url.includes('/messages'))).toBe(true);
+    // another run, still up, takes messages
+    relayEnded = false;
+    fireEvent.click(screen.getByTestId('nav-swarm-out'));
+    await openRun('Second run');
+    await settle();
+    expect(screen.queryByTestId('hive-tab-read-only')).toBeNull();
+    expect(screen.getByTestId('next-steps')).toBeTruthy();
+  }, 30_000);
+
+  it('opening the run again after its machine closed turns the open tab read-only', async () => {
+    mount();
+    await openSwarmOut();
+    await openRun('First run');
+    await settle();
+    expect(screen.queryByTestId('hive-tab-read-only')).toBeNull();
+    relayEnded = true;
+    fireEvent.click(screen.getByTestId('nav-swarm-out'));
+    await openRun('First run');
+    await settle();
+    expect(hiveTabs()).toHaveLength(1);
+    expect(screen.getByTestId('hive-tab-read-only').dataset.why).toBe('ended');
+  }, 30_000);
+
+  it('a run that hands its work back while its tab is open turns the tab read-only', async () => {
+    mount();
+    await openSwarmOut();
+    await openRun('First run');
+    await settle();
+    expect(screen.queryByTestId('hive-tab-read-only')).toBeNull();
+    relayEnded = true;
+    act(() => sessionWorkStore.apply('S1', { tasks: [], unreachable: true, at: Date.now() }));   // the relay lost its Hive
+    await settle();
+    expect(screen.getByTestId('hive-tab-read-only').dataset.why).toBe('ended');
+  }, 30_000);
+
+  it('a Hive that does not answer keeps the tab, says so, and Try again brings the input back', async () => {
+    relayStatus = 502;
+    mount();
+    await openSwarmOut();
+    await openRun('First run');
+    await settle();
+    expect(hiveTabs()).toHaveLength(1);
+    expect(screen.getByTestId('hive-tab-read-only').dataset.why).toBe('unreachable');
+    relayStatus = 200;
+    const reads = () => calls.filter((c) => c.url.startsWith('/swarm-out/remote/S1/') && c.url.includes('/messages')).length;
+    const before = reads();
+    await act(async () => { fireEvent.click(screen.getByTestId('hive-tab-retry')); });
+    await settle();
+    expect(screen.queryByTestId('hive-tab-read-only')).toBeNull();
+    expect(reads()).toBe(before + 1);
   }, 30_000);
 
   it('a link to Swarm Out settings (from Settings or Usage) switches to the Swarm Out tab on its settings view', async () => {

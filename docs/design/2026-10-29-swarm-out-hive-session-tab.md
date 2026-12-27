@@ -2,7 +2,7 @@
 title: "Swarm Out：Hive 会话 tab——在 App 里直接打开、实时看、照常交互一个派出去的 run"
 date: 2026-10-29
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-27
 status: draft r3（r1 经 correctness + security 审查，r2 经 concurrency 审查；两轮 finding 按原因并入本版，见 §8。审查到此为止，余下由测试先红后绿验证）
 project: SwarmAI
 supersedes: docs/design/2026-10-27-swarm-out.md §5.8（远程 session 浮层）
@@ -130,6 +130,15 @@ HTTP 类请求（发送、回答、审批、停止、读消息……）是无状
 - **本机后端重启**（`swarm:backend-recovered`，`ChatPage.tsx:756-800`）：对 Hive tab **不做**
   `resendTabOnRecovery`（消息可能已经经代理到了 Hive，再发会重复 turn）；**重新 `POST …/relay`**（幂等；新的
   daemon 没有中继，前端会收到本机 hub 正确的 `resync` 但之后没有事件）；merge 照常（读消息走代理）。
+
+- **机器已关或连不上时读本机存的对话**（2026-12-27）：Elastic Workers 的一轮交回结果后机器就关了，再给它发
+  请求会启动一台空机器，所以 carrier 一律拒绝（`RunEnded`）；EC2 Hive 也可能停着。这时
+  `GET …/messages` 由 Host 用自己存的记录回答（`hive_records.conversation`：每一轮、按顺序；工具只有
+  命令和成败，没有输出），分页和合并规则与 Hive 相同，不碰那台机器。登记为在运行、实际没应答的 Hive 也这样。`POST …/relay` 回 `ended: true`（发回修改后已在新一轮
+  会话里继续的，另带 `continued: true`；没存
+  下任何对话则 410，照"已关闭"关掉 tab）；连不上是 502。tab 把输入框换成一行说明：机器已关就指向
+  「发回 Hive 修改」（它会开新的一轮），连不上就给「重试」。对已关的机器写入一律 409。
+  被丢弃的 run 仍然打不开（410）。只读时回复末尾的 next steps 不显示。
 
 ## 5. 前端传输层：只给 HTTP 请求换前缀
 

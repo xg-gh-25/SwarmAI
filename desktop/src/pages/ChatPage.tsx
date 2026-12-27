@@ -16,7 +16,7 @@
  *
  * @module ChatPage
  */
-import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, useSyncExternalStore, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -85,7 +85,9 @@ import type { CloseAsk } from './chat/components/CloseTabDialog';
 // Shown only when a close is held: its own chunk, off the startup bundle.
 const CloseTabDialog = lazy(() => import('./chat/components/CloseTabDialog').then((m) => ({ default: m.CloseTabDialog })));
 import { isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
+import { sessionWorkStore } from '../stores/sessionWorkStore';
 import { RemoteContentContext } from './chat/remoteContentContext';
+import { ReadOnlyContext } from './chat/readOnlyContext';
 import { GO_CHATS_EVENT, GO_SWARM_OUT_EVENT, publishMainPlace } from '../stores/mainPlaceStore';
 import { PLACES, placeOf } from '../components/layout/navTable';
 import { PAGE_HOME_EVENT } from '../components/layout/pageBar';
@@ -146,6 +148,8 @@ export function buildDispatchPrompt(todo: ToDo): string {
  *  turns fill several screens; the backend caps a page at 100. "Older history
  *  remains" comes from the backend's X-Has-More header, never from a count. */
 const INITIAL_TURNS = 20;
+/** How often a Hive tab whose Hive does not answer asks again. */
+const HIVE_ASK_AGAIN_MS = 20_000;
 /** Turns per "load older" page while scrolling up. */
 const OLDER_TURNS = 20;
 
@@ -269,6 +273,13 @@ export default function ChatPage() {
   // anything sent to it; design 2026-10-31-swarm-out-run-review §3.4). Its tab shows a
   // line instead of the input.
   const [readOnlyHiveSid, setReadOnlyHiveSid] = useState<string | null>(null);
+  // The Hive session whose machine cannot be asked: closed for good after it handed its
+  // work back (`ended`; `continued`: a correction went on in another session), or not
+  // answering now (`unreachable`). What the tab shows is the copy this machine keeps, so a
+  // line says so instead of the input.
+  const [offHive, setOffHive] = useState<{ sid: string; why: 'ended' | 'continued' | 'unreachable' } | null>(null);
+  const offHiveRef = useRef(offHive);
+  offHiveRef.current = offHive;
 
   // LayoutContext — attachment state removed (now in useUnifiedAttachments)
 
@@ -1706,7 +1717,14 @@ export default function ChatPage() {
    *  the await: a 404 (not a session this Host dispatched) closes that tab only, never
    *  one opened since. */
   const startHiveRelay = useCallback((tabId: string, sid: string) => {
-    startRelay(sid).catch((err) => {
+    startRelay(sid).then((r) => {
+      if (tabMapRef.current.get(tabId)?.sessionId === sid) {
+        const wasAway = offHiveRef.current?.sid === sid && offHiveRef.current.why === 'unreachable';
+        setOffHive(r.ended ? { sid, why: r.continued ? 'continued' : 'ended' } : null);
+        // back again: the kept copy gives way to the Hive's own answer
+        if (wasAway && activeTabIdRef.current === tabId) void loadSessionMessages(sid);
+      }
+    }).catch((err) => {
       // The api client answers an ApiError (statusCode); a raw axios error has response.status.
       const e = err as { statusCode?: number; response?: { status?: number } };
       const status = e?.statusCode ?? e?.response?.status;
@@ -1719,9 +1737,27 @@ export default function ChatPage() {
         document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t(key) } }));
         return;
       }
+      // the Host answers 502 only while no relay of the session is connected
+      if (status === 502 && tabMapRef.current.get(tabId)?.sessionId === sid) {
+        setOffHive({ sid, why: 'unreachable' });
+      }
       console.warn('[ChatPage] Hive relay start failed:', err);
     });
-  }, [doCloseTab, tabMapRef, t]);
+  }, [doCloseTab, tabMapRef, activeTabIdRef, loadSessionMessages, t]);
+  // The relay lost its Hive, or it never answered: ask why, and again until it is known. A
+  // round that ended (the run handed its work back while its tab is open) turns the tab
+  // read-only; a Hive that is back gets its input back.
+  const activeRelayDown = useSyncExternalStore(sessionWorkStore.subscribe,
+    () => !!activeHiveSid && sessionWorkStore.get().bySession.get(activeHiveSid)?.unreachable === true);
+  const activeOff = offHive !== null && offHive.sid === activeHiveSid ? offHive.why : null;
+  const askHive = activeOff === 'unreachable' || (activeOff === null && activeRelayDown);
+  useEffect(() => {
+    if (!askHive || !activeHiveSid || !activeTabId) return undefined;
+    const ask = () => startHiveRelay(activeTabId, activeHiveSid);
+    if (activeRelayDown) ask();
+    const timer = setInterval(ask, HIVE_ASK_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [askHive, activeRelayDown, activeHiveSid, activeTabId, startHiveRelay]);
   // For the mount-only restore effect, which must call the current one.
   const startHiveRelayRef = useRef(startHiveRelay);
   startHiveRelayRef.current = startHiveRelay;
@@ -1738,6 +1774,7 @@ export default function ChatPage() {
     if (old && old.sessionId === sid) {
       setReadOnlyHiveSid(readOnly ? sid : null);
       void handleTabSelect(old.id);
+      startHiveRelay(old.id, sid);     // its machine may have closed since the tab opened
       return;
     }
     if (old) {
@@ -2885,7 +2922,10 @@ export default function ChatPage() {
   }, [onSwarmOut, chatsWorking, swarmOutWaits, strip]);
   // ...and the system's notification when one changes while the person is in another app.
   useStateNotifications(taskStates, health.status);
-  const inputReadOnly = isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId;
+  const hiveOff = isHiveTab(activeTabId) && offHive !== null && offHive.sid === sessionId ? offHive : null;
+  const inputReadOnly = hiveOff !== null || (isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId);
+  /** An accepted run says so even when its machine closed: nothing more is done to it. */
+  const readOnlyLine = hiveOff && hiveOff.why !== 'ended' ? hiveOff.why : readOnlyHiveSid === sessionId ? 'readOnly' : 'ended';
   const inputDisabled = health.status === 'disconnected' || isLimited('/chat') || isWaitingForBusy || isRefreshing;
 
   // Render
@@ -3060,6 +3100,7 @@ export default function ChatPage() {
                   // A Hive tab's content comes from the Hive: its paths do not open
                   // here and an over-long command cannot be approved (design §7, §6.4).
                   <RemoteContentContext.Provider key={tab.id} value={isHiveTab(tab.id)}>
+                  <ReadOnlyContext.Provider value={isHiveTab(tab.id) && inputReadOnly}>
                   <TabView
                     key={tab.id}
                     tabId={tab.id}
@@ -3089,6 +3130,7 @@ export default function ChatPage() {
                     onContinue={handleContinue}
                     onRetryQueueTimeout={handleRetryQueueTimeout}
                   />
+                  </ReadOnlyContext.Provider>
                   </RemoteContentContext.Provider>
                 );
               })}
@@ -3117,7 +3159,14 @@ export default function ChatPage() {
               {/* Input Area — an accepted Swarm Out run's Hive session is read-only */}
               {inputReadOnly ? (
                 <div className="chat-column py-3 text-[12.5px] text-[var(--color-text-muted)] text-center border-t border-[var(--color-border)]"
-                  data-testid="hive-tab-read-only">{t('swarmOut.hiveTab.readOnly')}</div>
+                  data-testid="hive-tab-read-only" data-why={readOnlyLine}>
+                  {t(`swarmOut.hiveTab.${readOnlyLine}`)}
+                  {readOnlyLine === 'unreachable' && activeTabId && sessionId && (
+                    <button type="button" className="btn-sm btn-secondary ml-3" data-testid="hive-tab-retry"
+                      onClick={() => startHiveRelay(activeTabId, sessionId)}>
+                      {t('swarmOut.hiveTab.tryAgain')}</button>
+                  )}
+                </div>
               ) : <ChatInput
                 inputValue={inputValue}
                 onInputChange={setInputValue}

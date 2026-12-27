@@ -12,6 +12,13 @@ session-tab.md §6):
   only a few response headers come back, a Hive error is passed as its status with a
   generic message, SSE events are cleaned (``clean_event``).
 
+A run whose machine is gone or cannot be reached (an elastic round ends once it handed its
+work back; an EC2 Hive may be stopped) is still readable: the message list then comes from
+the conversation this machine keeps of the run (``core/hive_records.conversation``), and
+the relay answers ``ended`` when the machine is closed for good, so the tab shows a line
+instead of the input (``continued``: a correction went on in a later round's session).
+Nothing is sent to a closed machine.
+
 Every route: desktop mode only, and a write (POST / DELETE) needs
 ``Content-Type: application/json``; who may call each route is in
 ``core/swarm_out_ops`` (rows ``remote.*``), checked from the caller credential by
@@ -24,7 +31,7 @@ import asyncio
 import json
 import logging
 import os
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -75,9 +82,70 @@ def _client_id(body: Any) -> str:
     return cid
 
 
-async def _target(sid: str, write: bool) -> Any:
-    """The connection to a session this Host dispatched (its current round, through its
-    carrier's ``connect``: the running Hive's record on EC2), unless the run is closed to
+class _OutOfReach(HTTPException):
+    """The session's machine cannot be asked: ``ended``, it is closed for good (an elastic
+    round over; 409: asking again changes nothing); else it may answer again (502).
+    ``row``: the dispatch."""
+
+    @classmethod
+    def of(cls, row: dict[str, Any], exc: Exception) -> "_OutOfReach":
+        from core.carriers.agentcore import RunEnded       # the carrier loads with its first run
+        return cls(row, isinstance(exc, RunEnded))
+
+    def __init__(self, row: dict[str, Any], ended: bool) -> None:
+        super().__init__(409 if ended else 502, ENDED if ended else "the session's Hive is not reachable")
+        self.row, self.ended = row, ended
+
+
+ENDED = ("this run's machine closed after it handed its work back: nothing can be sent to it; "
+         "send the run back from its card to continue")
+
+
+#: what stands in front of a Hive that does not answer says (CloudFront before an EC2 Hive)
+_NOT_ANSWERING = (502, 503, 504)
+
+
+def _relay_up(sid: str) -> bool:
+    """The session's events still come through: a request that failed was a hiccup, and what
+    the tab holds is newer and fuller than the copy kept here."""
+    return bool((swarm_out_relay.manager().state_entry(sid) or {}).get("relay_connected"))
+
+
+async def _kept_page(row: dict[str, Any], sid: str, query: dict[str, str]) -> Optional[JSONResponse]:
+    """The message list as the Hive answers it (routers/chat ``get_session_messages``),
+    from the conversation kept here; None when none is kept."""
+    from core import hive_records, permission_prompt
+    from core.history_page import page_by_turns
+    from routers.chat import _merge_consecutive_assistant_messages
+    try:
+        rows = await asyncio.to_thread(hive_records.conversation, str(row.get("dispatch_id") or ""))
+    except ValueError:                       # not a dispatch id: nothing can be kept under it
+        rows = []
+    if not rows:
+        return None
+    rows = [{**r, "session_id": sid} for r in rows]
+
+    async def fetch(n: Optional[int], cursor: Optional[str]) -> list[dict[str, Any]]:
+        end = next((i for i, r in enumerate(rows) if r.get("id") == cursor), 0) if cursor else len(rows)
+        return rows[max(0, end - n) if n else 0:end]
+
+    def number(key: str) -> Optional[int]:
+        v = query.get(key) or ""
+        return int(v) if v.isdecimal() and int(v) > 0 else None
+    cursor, turns = query.get("before_id"), number("turns")
+    if turns:
+        page, more = await page_by_turns(fetch, turns, cursor)
+    else:
+        page = await fetch(number("limit"), cursor)
+        more = bool(page) and page[0] is not rows[0]
+    data = _merge_consecutive_assistant_messages(page)
+    permission_prompt.annotate(data, set())  # nothing waits any more: an open prompt reads "expired"
+    return JSONResponse(data, headers={"X-Has-More": "1" if more else "0"})
+
+
+async def _target(sid: str, write: bool) -> tuple[dict[str, Any], Any]:
+    """The dispatch and the connection to a session this Host sent (through its carrier's
+    ``connect``: the running Hive's record on EC2), unless the run is closed to
     this request (core/swarm_out_remote.closed_for: discarded runs to every request,
     accepted runs to writes)."""
     try:
@@ -89,21 +157,31 @@ async def _target(sid: str, write: bool) -> Any:
         raise HTTPException(status_code=closed.status, detail=str(closed))
     try:
         handle = registry.handle_of(row)
-        return await registry.carrier(handle.carrier).connect(handle)
-    except swarm_out.SwarmOutError:
-        raise HTTPException(status_code=502, detail="the session's Hive is not reachable")
+        return row, await registry.carrier(handle.carrier).connect(handle)
+    except swarm_out.SwarmOutError as e:
+        raise _OutOfReach.of(row, e) from None
 
 
 @router.post("/{sid}/relay")
 async def start_relay(sid: str, request: Request) -> dict[str, Any]:
     client_id = _client_id(await _json(request))
-    inst = await _target(sid, write=False)
     try:
-        entry = await swarm_out_relay.manager().acquire(sid, client_id, inst)
-    except RemoteError as e:
-        raise HTTPException(status_code=e.status, detail=str(e))
-    except (httpx.HTTPError, swarm_out.SwarmOutError):     # an elastic round that ended among them
-        raise HTTPException(status_code=502, detail="the session's Hive is not reachable")
+        row, inst = await _target(sid, write=False)
+        try:
+            entry = await swarm_out_relay.manager().acquire(sid, client_id, inst)
+        except RemoteError as e:
+            raise HTTPException(status_code=e.status, detail=str(e))
+        except (httpx.HTTPError, swarm_out.SwarmOutError) as e:     # a round that ended meanwhile
+            raise _OutOfReach.of(row, e) from None
+    except _OutOfReach as e:
+        if not e.ended:
+            if not _relay_up(sid):
+                raise
+            return {"session_id": sid, "state": swarm_out_relay.manager().state_entry(sid)}
+        if await _kept_page(e.row, sid, {"limit": "1"}) is None:   # nothing left to show
+            raise HTTPException(status_code=410, detail=str(e.detail))
+        now = await asyncio.to_thread(swarm_out._with_rounds, e.row)
+        return {"session_id": sid, "state": None, "ended": True, "continued": now.get("session_id") != sid}
     return {"session_id": sid, "state": entry}
 
 
@@ -131,13 +209,27 @@ async def proxy(sid: str, path: str, request: Request):
         body = build_body(route, await _json(request), sid) if route.body else None
     except RemoteError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
-    inst = await _target(sid, write=request.method != "GET")
+
+    async def out_of_reach(e: _OutOfReach) -> JSONResponse:
+        """The kept conversation for the message list (not while the session is followed
+        live); anything else is refused."""
+        reads = route.template == "chat/sessions/{sid}/messages" and (e.ended or not _relay_up(sid))
+        kept = await _kept_page(e.row, sid, query) if reads else None
+        if kept is None:
+            raise e
+        return kept
+    try:
+        row, inst = await _target(sid, write=request.method != "GET")
+    except _OutOfReach as e:
+        return await out_of_reach(e)
 
     if not route.stream:
         try:
             async with registry.client_for(inst) as client:
                 async with client.stream(request.method, upstream, params=query or None,
                                          json=body if route.body else None) as r:
+                    if r.status_code in _NOT_ANSWERING:
+                        raise swarm_out.SwarmOutError(f"the Hive answered {r.status_code}")
                     if r.status_code >= 300:
                         return _status_error(r.status_code)
                     content = await read_capped(r, MAX_BODY_BYTES)
@@ -145,21 +237,22 @@ async def proxy(sid: str, path: str, request: Request):
                     status = r.status_code
         except RemoteError as e:
             return JSONResponse({"detail": str(e)}, status_code=e.status)
-        except (httpx.HTTPError, swarm_out.SwarmOutError):  # an elastic round that ended among them
-            raise HTTPException(status_code=502, detail="the session's Hive is not reachable")
+        except (httpx.HTTPError, swarm_out.SwarmOutError) as e:
+            # a Hive listed as running that does not answer, or a round that ended meanwhile
+            return await out_of_reach(_OutOfReach.of(row, e))
         return Response(content=content, status_code=status, headers=headers)
 
     try:
         # an elastic round that ended refuses here, before anything is sent
         client = registry.client_for(inst, httpx.Timeout(swarm_out.HTTP_TIMEOUT_S, read=STREAM_READ_TIMEOUT_S))
-    except swarm_out.SwarmOutError:
-        raise HTTPException(status_code=502, detail="the session's Hive is not reachable")
+    except swarm_out.SwarmOutError as e:
+        raise _OutOfReach.of(row, e) from None
     try:
         upstream_req = client.build_request(request.method, upstream, json=body)
         r = await client.send(upstream_req, stream=True)
-    except (httpx.HTTPError, swarm_out.SwarmOutError):
+    except (httpx.HTTPError, swarm_out.SwarmOutError) as e:
         await client.aclose()
-        raise HTTPException(status_code=502, detail="the session's Hive is not reachable")
+        raise _OutOfReach.of(row, e) from None
     if r.status_code != 200:
         await r.aclose()
         await client.aclose()

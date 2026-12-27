@@ -249,7 +249,7 @@ describe('the local terminal', () => {
 describe('the relay', () => {
   it('starts and stops with this window id and the write headers', async () => {
     post.mockResolvedValueOnce({ data: { session_id: SID, state: { state: 'streaming' } } } as never);
-    expect(await startRelay(SID)).toEqual({ state: 'streaming' });
+    expect(await startRelay(SID)).toEqual({ state: { state: 'streaming' }, ended: false, continued: false });
     expect(post).toHaveBeenCalledWith(`${PREFIX}/relay`, { client_id: relayClientId() }, { headers: WRITE_HEADERS });
     await stopRelay(SID);
     expect(del).toHaveBeenCalledWith(`${PREFIX}/relay`, { data: { client_id: relayClientId() }, headers: WRITE_HEADERS });
@@ -282,7 +282,7 @@ describe('the relay', () => {
     del.mockRejectedValueOnce(new Error('down'));
     post.mockResolvedValueOnce({ data: { session_id: SID, state: null } } as never);
     await expect(stopRelay(SID)).rejects.toThrow('down');
-    expect(await startRelay(SID)).toBeNull();
+    expect(await startRelay(SID)).toEqual({ state: null, ended: false, continued: false });
   });
 
   it('builds no URL from an id the proxy would refuse', async () => {

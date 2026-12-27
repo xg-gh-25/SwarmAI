@@ -188,8 +188,13 @@ export function DispatchCard({ block, sessionId }: {
     );
   }
 
-  const canOpen = block.ok && isRemoteId(block.sessionId) && !!bridge.openHiveSession;
-  const open = () => bridge.openHiveSession?.(block.sessionId as string, `${block.title} · ${block.hive ?? ''}`);
+  // the listed run's session, which a correction may have moved to a new round, and only
+  // while its commands include opening it (a discarded run's do not); before the run is
+  // listed, the session the dispatch named
+  const sid = run?.session_id ?? block.sessionId;
+  const opens = run?.actions?.find((a) => a.key === 'open_session');
+  const canOpen = block.ok && isRemoteId(sid) && !!bridge.openHiveSession && (!run?.actions || !!opens);
+  const open = () => bridge.openHiveSession?.(sid as string, `${block.title} · ${block.hive ?? ''}`, opens?.variant === 'read_only');
   // the mode of the Project Agent; how this task runs (and its profile) is its own row
   const agent = [block.mode].filter((x): x is string => !!x);
   const hiveLoad = hiveLoadLabel(t, block.hiveOpen, block.hiveCapacity);

@@ -130,9 +130,25 @@ describe('a dispatch that went out', () => {
   it('opens its Hive session, and Swarm Out', () => {
     render(view([bash('b1'), tr('b1'), OK]));
     fireEvent.click(screen.getByTestId('dispatch-open'));
-    expect(openHiveSession).toHaveBeenCalledWith(SID, 'SwarmAI weekly report · explorer');
+    expect(openHiveSession).toHaveBeenCalledWith(SID, 'SwarmAI weekly report · explorer', false);
     fireEvent.click(screen.getByTestId('dispatch-view'));
     expect(showSwarmOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the session the listed run is on now, and offers no open once the run cannot be opened', async () => {
+    const listed = (over: Record<string, unknown>) => ({ runs: [{ dispatch_id: 'so_b150abc3fd86', hive_id: 'h1', hive: 'explorer',
+      session_id: 'round-2', title: 't', origin: 'swarm-out', sent_at: '2026-10-30T05:25:50Z', state: 'running', ...over }], asks: [], errors: [] });
+    runs.mockResolvedValue(listed({ stage: 'running', actions: [{ key: 'open_session', primary: false }] }) as never);
+    const first = render(view([bash('b1'), tr('b1'), OK]));
+    await screen.findByTestId('dispatch-live');
+    fireEvent.click(screen.getByTestId('dispatch-open'));
+    expect(openHiveSession).toHaveBeenCalledWith('round-2', 'SwarmAI weekly report · explorer', false);
+    first.unmount();
+    _resetDispatchPoll();
+    runs.mockResolvedValue(listed({ stage: 'closed', state: 'stopped', actions: [] }) as never);
+    render(view([bash('b1'), tr('b1'), OK]));
+    await screen.findByTestId('dispatch-live');
+    expect(screen.queryByTestId('dispatch-open')).toBeNull();
   });
 
   it('every card on screen shares one runs poll', async () => {

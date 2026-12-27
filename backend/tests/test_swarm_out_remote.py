@@ -456,3 +456,134 @@ async def test_a_local_send_under_a_hive_sessions_id_is_refused(hive, async_clie
     monkeypatch.setattr(session_manager, "get_session", stored)
     r = await async_client.post("/api/chat/stream", json={"agent_id": "default", "message": "hi", "session_id": SID})
     assert r.status_code == 200 and seen[-1] == SID
+
+
+# ── a run whose machine cannot be asked: the conversation kept here ──
+
+KEPT_ID = "so_00000000aaaa"
+
+
+def _keep(tmp_path, monkeypatch, *rounds):
+    """Kept records of KEPT_ID, one list of rows per round (the newest is the current one)."""
+    from core import hive_records
+    monkeypatch.setattr(hive_records, "_host_root", lambda: tmp_path)
+    top = tmp_path / KEPT_ID
+    for n, rows in enumerate(rounds, 1):
+        d = top if n == len(rounds) else top / hive_records.ROUNDS_DIR / str(n)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "000001-turn.json").write_text(json.dumps({"first_turn": True, "rows": rows}))
+        (d / hive_records.MANIFEST).write_text(json.dumps(
+            {"seq": 1, "kind": "turn", "file": "000001-turn.json", "size": 9, "sha256": "0" * 64}) + "\n")
+    (top / hive_records.ROUND_MARK).write_text(json.dumps({"round": len(rounds)}))
+
+
+def _row(i, role, *blocks):
+    return {"id": i, "role": role, "created_at": f"2026-12-27T10:00:{len(i):02d}", "content": list(blocks)}
+
+
+def _text(s):
+    return {"type": "text", "text": s}
+
+
+@pytest.fixture
+def away(hive, monkeypatch):
+    """The session's machine cannot be asked: ``away(exc)`` sets what its carrier raises."""
+    hive.rows[0]["dispatch_id"] = KEPT_ID
+
+    def set_to(exc):
+        class Carrier:
+            async def connect(self, handle):
+                raise exc
+        monkeypatch.setattr(remote_router.registry, "carrier", lambda name: Carrier())
+    return set_to
+
+
+ROUND_1 = [_row("a", "user", _text("do it")), _row("bb", "assistant", _text("one")),
+           _row("ccc", "assistant", {"type": "cmd_permission_request", "requestId": "r1"}, _text("two"))]
+ROUND_2 = [_row("dddd", "user", _text("change it")), _row("eeeee", "assistant", _text("changed"))]
+
+
+def test_a_closed_machines_conversation_is_read_from_the_kept_copy(hive, api, away, tmp_path, monkeypatch):
+    from core.carriers.agentcore import RunEnded
+    away(RunEnded("ended"))
+    _keep(tmp_path, monkeypatch, ROUND_1, ROUND_2)
+    r = api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5")
+    assert r.status_code == 200 and r.headers["x-has-more"] == "0"
+    # every round, the earlier first; one reply is one bubble; the open prompt no longer waits
+    assert [(m["id"], m["session_id"]) for m in r.json()] == [("a", SID), ("bb", SID), ("dddd", SID), ("eeeee", SID)]
+    reply = r.json()[1]["content"]
+    assert [b.get("text") or b.get("decision") for b in reply] == ["one", "expired", "two"]
+    # paged by turns, like the Hive's own answer
+    r = api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=1")
+    assert [m["id"] for m in r.json()] == ["dddd", "eeeee"] and r.headers["x-has-more"] == "1"
+    r = api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=1&before_id=dddd")
+    assert [m["id"] for m in r.json()] == ["a", "bb"] and r.headers["x-has-more"] == "0"
+    # the relay says the machine is closed; a message to it is refused and says how to go on
+    r = api.post(f"{BASE}/relay", json={"client_id": "c1"})
+    assert r.status_code == 200 and r.json() == {"session_id": SID, "state": None, "ended": True, "continued": False}
+    # the correction runs in a later round's session: not "send it back", it went on
+    monkeypatch.setattr(swarm_out, "_with_rounds", lambda row: {**row, "session_id": "sess-2"})
+    assert api.post(f"{BASE}/relay", json={"client_id": "c1"}).json()["continued"] is True
+    r = api.post(f"{BASE}/chat/stream", json={"message": "hi", "session_id": SID})
+    assert r.status_code == 409 and "send the run back" in r.json()["detail"]
+    assert hive.seen == []
+
+
+def test_a_closed_machine_with_nothing_kept_is_a_closed_run(hive, api, away, tmp_path, monkeypatch):
+    from core import hive_records
+    from core.carriers.agentcore import RunEnded
+    away(RunEnded("ended"))
+    monkeypatch.setattr(hive_records, "_host_root", lambda: tmp_path)
+    assert api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5").status_code == 409
+    assert api.post(f"{BASE}/relay", json={"client_id": "c1"}).status_code == 410
+
+
+def test_a_hive_that_does_not_answer_shows_the_kept_copy_and_may_come_back(hive, api, away, tmp_path, monkeypatch):
+    away(swarm_out.SwarmOutError("the Hive is stopped"))
+    _keep(tmp_path, monkeypatch, ROUND_1)
+    assert [m["id"] for m in api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5").json()] == ["a", "bb"]
+    assert api.post(f"{BASE}/relay", json={"client_id": "c1"}).status_code == 502
+    assert api.get(f"{BASE}/chat/sessions/{SID}/context-usage").status_code == 502
+
+
+@pytest.mark.parametrize("how", ["timeout", "gateway", "ended"])
+def test_a_request_that_fails_on_the_way_reads_the_kept_copy_too(hive, api, tmp_path, monkeypatch, how):
+    """The carrier knows its machine as running, and the request itself does not get through."""
+    from core.carriers.agentcore import RunEnded
+    ended = how == "ended"
+    hive.rows[0]["dispatch_id"] = KEPT_ID
+    _keep(tmp_path, monkeypatch, ROUND_1)
+
+    def fail(request):
+        if how == "gateway":
+            return httpx.Response(504)       # CloudFront, before an EC2 Hive that is down
+        raise RunEnded("ended") if ended else httpx.ConnectTimeout("no answer")
+    monkeypatch.setattr(hive, "handler", fail)
+    assert [m["id"] for m in api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5").json()] == ["a", "bb"]
+    assert api.get(f"{BASE}/chat/sessions/{SID}/context-usage").status_code == (409 if ended else 502)
+    r = api.post(f"{BASE}/relay", json={"client_id": "c1"})
+    assert (r.status_code, r.json().get("ended")) == ((200, True) if ended else (502, None))
+    assert api.post(f"{BASE}/chat/stream", json={"message": "hi", "session_id": SID}).status_code \
+        == {"ended": 409, "timeout": 502, "gateway": 504}[how]
+
+
+def test_a_hiccup_while_the_session_is_followed_live_changes_nothing(hive, api, away, tmp_path, monkeypatch):
+    """The relay is connected: the kept copy would replace a fuller, newer conversation."""
+    away(swarm_out.SwarmOutError("S3 did not answer"))
+    _keep(tmp_path, monkeypatch, ROUND_1)
+
+    class Up:
+        def state_entry(self, sid):
+            return {"activity": "streaming", "relay_connected": True}
+    monkeypatch.setattr(remote_router.swarm_out_relay, "manager", lambda: Up())
+    assert api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5").status_code == 502
+    r = api.post(f"{BASE}/relay", json={"client_id": "c1"})
+    assert r.status_code == 200 and r.json()["state"]["activity"] == "streaming"
+
+
+def test_a_discarded_runs_kept_copy_is_not_opened(hive, api, away, tmp_path, monkeypatch):
+    from core.carriers.agentcore import RunEnded
+    away(RunEnded("ended"))
+    _keep(tmp_path, monkeypatch, ROUND_1)
+    monkeypatch.setattr(remote_router, "closed_for", lambda row, write: swarm_out_remote.RemoteError(410, "closed"))
+    assert api.get(f"{BASE}/chat/sessions/{SID}/messages?turns=5").status_code == 410

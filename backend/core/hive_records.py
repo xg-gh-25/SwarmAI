@@ -817,7 +817,11 @@ def kept_bundles(dispatch_id: str, key: str) -> list[dict]:
 
 
 def _read_local(dispatch_id: str, e: dict) -> Any:
-    path = _entry_path(local_dir(dispatch_id), e)
+    return _read_in(local_dir(dispatch_id), e)
+
+
+def _read_in(d: Path, e: dict) -> Any:
+    path = _entry_path(d, e)
     if path is None:
         return None
     try:
@@ -829,7 +833,19 @@ def _read_local(dispatch_id: str, e: dict) -> Any:
 def turn_rows(dispatch_id: str) -> tuple[list[dict], bool, bool]:
     """(rows of the kept turns in order, whether the record starts at the session's first
     turn, whether older turns were left out to stay within TURN_READ_BYTES)."""
-    turns = [e for e in local_entries(dispatch_id) if e.get("kind") == "turn"]
+    return _turn_rows_in(local_dir(dispatch_id), TURN_READ_BYTES)
+
+
+def conversation(dispatch_id: str) -> list[dict]:
+    """The rows of every kept turn of the dispatch, its earlier rounds' first
+    (``round_dirs``): what a person reads of a run whose session cannot be asked any more
+    (routers/swarm_out_remote). [] when none is kept. Blocking."""
+    return [r for _n, d in reversed(round_dirs(dispatch_id)) for r in _turn_rows_in(d, None)[0]]
+
+
+def _turn_rows_in(d: Path, cap: Optional[int]) -> tuple[list[dict], bool, bool]:
+    """``turn_rows`` of one record directory; *cap* None reads every turn."""
+    turns = [e for e in _read_manifest(d) if e.get("kind") == "turn"]
     chunks: list[list[dict]] = []
     answers: dict[str, dict] = {}
     decisions: dict[str, dict] = {}
@@ -837,11 +853,11 @@ def turn_rows(dispatch_id: str) -> tuple[list[dict], bool, bool]:
     partial = False
     for e in reversed(turns):
         size = e.get("size") if isinstance(e.get("size"), int) else 0
-        if used + size > TURN_READ_BYTES and chunks:
+        if cap is not None and used + size > cap and chunks:
             partial = True
             break
         used += size
-        body = _read_local(dispatch_id, e)
+        body = _read_in(d, e)
         if isinstance(body, dict) and isinstance(body.get("rows"), list):
             chunks.append([r for r in body["rows"] if isinstance(r, dict)])
             for a in body.get("answers") if isinstance(body.get("answers"), list) else []:
@@ -850,7 +866,7 @@ def turn_rows(dispatch_id: str) -> tuple[list[dict], bool, bool]:
                 elif isinstance(a, dict) and isinstance(a.get("requestId"), str) \
                         and a.get("decision") in _PERMISSION_DECISIONS:
                     decisions.setdefault(a["requestId"], a)
-    first = _read_local(dispatch_id, turns[0]) if turns else None
+    first = _read_in(d, turns[0]) if turns else None
     complete = isinstance(first, dict) and first.get("first_turn") is True
     rows = [r for c in reversed(chunks) for r in c]
     # a question answered, or a permission decided, after its turn was sealed: what was
