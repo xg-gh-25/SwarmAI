@@ -22,7 +22,8 @@ for word) and ``commits`` (``sha``, ``committed_at``); and ``refused``, each wit
 
 ``--apply`` goes through every stored answer again against the entries, the stores and the
 repositories as they are now: an entry changed since is skipped and listed with its reason.
-Corrected entries are written by the CDF worker of the running SwarmAI backend; ``--wait``
+``--skip`` leaves out changes of the list you do not want (their ``id``, comma-separated, or
+``@<file>`` with one per line). Corrected entries are written by the CDF worker of the running SwarmAI backend; ``--wait``
 is how many seconds to wait for it (default 900). What is not written by then is finished by
 the backend, and running ``--apply`` again reports it.
 
@@ -48,11 +49,20 @@ def main(argv=None) -> int:
                     help="last (default), earliest, or a commit id")
     ap.add_argument("--dry-run", action="store_true", help="judge and check only; write nothing")
     ap.add_argument("--apply", metavar="RUN", help="carry out this dry run from its stored answers")
+    ap.add_argument("--skip", metavar="IDS", help="with --apply: changes to leave out, by id (a,b or @file)")
     ap.add_argument("--out", type=Path, help="also copy the report file here")
     ap.add_argument("--wait", type=float, default=900.0, help="seconds to wait for the worker (900)")
     a = ap.parse_args(argv)
     if a.apply and (a.dry_run or a.start != "last"):
         ap.error("--apply takes a dry run as it is: no --from, no --dry-run")
+
+    if a.skip and not a.apply:
+        ap.error("--skip goes with --apply")
+    try:
+        skip = (Path(a.skip[1:]).read_text(encoding="utf-8").split() if (a.skip or "").startswith("@")
+                else [s for s in (a.skip or "").split(",") if s.strip()])
+    except OSError as exc:
+        ap.error(f"--skip: {exc}")
 
     from config import get_swarmws
     from core.ingestion import corrections
@@ -61,7 +71,8 @@ def main(argv=None) -> int:
         ap.error(f"{a.project} is no project that governs a repository of this machine")
     try:
         if a.apply:
-            report = corrections.apply_run(a.apply, workspace=workspace, project=a.project, wait_s=a.wait)
+            report = corrections.apply_run(a.apply, workspace=workspace, project=a.project, wait_s=a.wait,
+                                          skip=[s.strip() for s in skip])
         else:
             report = corrections.run(a.project, workspace=workspace, start=a.start, dry_run=a.dry_run,
                                      wait_s=a.wait)

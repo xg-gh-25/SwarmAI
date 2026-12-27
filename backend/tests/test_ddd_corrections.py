@@ -81,7 +81,7 @@ class Rig:
         """A commit made *hours* ago; pushed to the remote's main branch, or only made in the
         person's checkout."""
         where = self.repos[repo].mate if push else self.repos[repo].mine
-        name = f"f{len(list(where.glob('*.txt')))}.txt"
+        name = f"f{len(list(where.glob('*.py')))}.py"
         (where / name).write_text(change)
         _git(where, "add", "-A")
         _git(where, "commit", "-q", "-m", message, author=author, date=_ago(hours))
@@ -404,6 +404,35 @@ def test_2_a_correction_of_a_persons_decision_stays_one_when_it_is_judged(rig, m
     before = rig.text()
     report = rig.finish(rig.run(Model([fix(rig.entry("at most 20"))])))
     assert report["refused_by_reason"] == {"user_decided": 1} and rig.text() == before
+
+
+def _document(rig, message, *, hours):
+    mate = rig.repos["app"].mate
+    (mate / f"notes{hours}.md").write_text(message)
+    _git(mate, "add", "-A")
+    _git(mate, "commit", "-q", "-m", message, author=MATE, date=_ago(hours))
+    _git(mate, "push", "-q", "origin", "main")
+    _git(rig.repos["app"].mine, "fetch", "-q", "origin")
+    return _git(mate, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("entry_from, reason", [("code", "only_documents"), ("document", None)])
+def test_2_a_document_alone_corrects_only_what_came_from_a_document(rig, entry_from, reason):
+    first = "Show at most 20 runs in the list"
+    rig.read(rig.commit(first, hours=100) if entry_from == "code" else _document(rig, first, hours=100), unit())
+    rig.read(_document(rig, NO_LIMIT, hours=50))
+    report = rig.finish(rig.run(Model([fix(rig.entry("at most 20"))])))
+    assert report["refused_by_reason"] == ({reason: 1} if reason else {}) and report["corrected"] == (not reason)
+
+
+def test_a_change_the_reader_of_the_list_leaves_out_is_not_written(rig, capsys):
+    from core.ingestion import corrections
+    old_and_new(rig)
+    listed = rig.run(Model([fix(rig.entry("at most 20"))]), dry_run=True)
+    before = rig.text()
+    report = corrections.apply_run(listed["run_id"], workspace=rig.workspace, project="P",
+                                   skip=[listed["changes"][0]["id"]])
+    assert report["refused_by_reason"] == {"skipped": 1} and report["corrected"] == 0 and rig.text() == before
 
 
 def test_2_of_a_line_that_says_more_than_the_name_only_the_names_are_taken(tmp_path):

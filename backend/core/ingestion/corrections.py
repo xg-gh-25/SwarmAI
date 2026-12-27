@@ -45,6 +45,7 @@ Public: ``run``, ``apply_run``, ``projects``, ``Corrector``, ``Busy``, ``Correct
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import re
@@ -317,6 +318,33 @@ def _said(record: str) -> str:
     return squash(record.partition("\n\n")[2])
 
 
+#: a file a person reads: what it says of the code is written beside the code, and often later
+_DOCUMENTS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".html", ".htm", ".pdf", ".docx",
+              ".png", ".jpg", ".jpeg", ".gif", ".svg")
+
+
+@functools.lru_cache(maxsize=4096)
+def _only_documents(repository: str, sha: str) -> bool:
+    """Whether the commit changed nothing but documents (False when git cannot say)."""
+    from .sources.commit_coverage import _git
+    named = (_git(Path(repository), "show", "--format=", "--name-only", "-m", "--first-parent", sha) or "").split("\n")
+    files = [n.strip().strip('"').lower() for n in named if n.strip()]
+    return bool(files) and all(n.endswith(_DOCUMENTS) for n in files)
+
+
+def _from_documents(conn: sqlite3.Connection, cand: str | None) -> bool:
+    """Whether the entry itself came from commits that changed only documents."""
+    from .commit_origin import split_locator
+    row = conn.execute("SELECT evidence_root_ids FROM ingestion_inbox WHERE id=?", (cand,)).fetchone() \
+        or conn.execute("SELECT json_extract(record,'$.evidence_root_ids') FROM ingestion_eval_log "
+                        "WHERE unit_id=?", (f"{cand}.unit",)).fetchone()
+    ids = [str(r) for r in _json(row[0], [])] if row else []
+    roots = conn.execute(f"SELECT root_kind, locator FROM evidence_roots WHERE root_id IN "
+                         f"({','.join('?' * len(ids))})", ids).fetchall() if ids else []
+    parts = [split_locator(str(locator)) for kind, locator in roots if kind == "commit"]
+    return bool(parts) and len(parts) == len(roots) and all(p and _only_documents(*p) for p in parts)
+
+
 # ── the entries as the run leaves them ────────────────────────────────────────
 
 class _Working:
@@ -395,6 +423,11 @@ class _Working:
         why = refusal(current, cited)
         if why:
             return why
+        # a document tells how the code was when it was written: alone it corrects what came
+        # from a document, never what came from the code or a session
+        if all(_only_documents(c.repository, c.sha) for c in cited) and not _from_documents(
+                self.conn, self.entries[anchor].cand):
+            return "only_documents"
         earlier = self.changes.get(anchor)
         if earlier and min(c.at for c in cited) < max(when(c["committed_at"]) for c in earlier["commits"]):
             return "older_than_entry"         # than what an earlier answer made of it
@@ -784,8 +817,15 @@ def _judge(conn: sqlite3.Connection, workspace: Path, run: Mapping[str, Any], co
 
 
 def _settle_plan(conn: sqlite3.Connection, run: Mapping[str, Any], working: _Working,
-                 bound: set[str]) -> None:
-    """The one step from judged to applying (module doc, 4)."""
+                 bound: set[str], skip: frozenset[str] = frozenset()) -> None:
+    """The one step from judged to applying (module doc, 4). *skip*: the ids of the changes
+    whoever read the dry run's list left out; they are refused as ``skipped``."""
+    for anchor in [a for a, c in working.changes.items() if c["id"] in skip]:
+        left = working.changes.pop(anchor)
+        working.refused.append({
+            "entry": left["id"], "path": left["path"], "line": left["line"], "reason": "skipped",
+            "because": left["because"], "gone": left["gone"], "edits": [], "before": left["before"],
+            "commits": left["commits"]})
     now, run_id = _now(), run["run_id"]
     with _transaction(conn):
         conn.executemany(
@@ -935,11 +975,11 @@ def _finish(conn: sqlite3.Connection, run: Mapping[str, Any], wait_s: float,
 
 
 def _apply(conn: sqlite3.Connection, workspace: Path, run_id: str, wait_s: float,
-           stop: Callable[[], bool]) -> dict[str, Any]:
+           stop: Callable[[], bool], skip: frozenset[str] = frozenset()) -> dict[str, Any]:
     run = _run_row(conn, run_id)
     if run["state"] in ("judging", "judged"):
         _refresh_for(conn, workspace, run)
-        _settle_plan(conn, run, _replay(conn, workspace, run), _bound(workspace, run["project"]))
+        _settle_plan(conn, run, _replay(conn, workspace, run), _bound(workspace, run["project"]), skip)
     _write(conn, workspace, run)
     _finish(conn, run, wait_s, stop)
     return _report(conn, run_id)
@@ -1026,9 +1066,11 @@ def run(project: str, *, workspace: Path, corrector: Any | None = None, start: s
         return _apply(conn, workspace, run_id, wait_s, stop)
 
 
-def apply_run(run_id: str, *, workspace: Path, project: str, wait_s: float = 0.0) -> dict[str, Any]:
+def apply_run(run_id: str, *, workspace: Path, project: str, wait_s: float = 0.0,
+              skip: Sequence[str] = ()) -> dict[str, Any]:
     """Carry out a judged dry run from its stored answers (or go on with one that was
-    stopped while it was carried out); no model is asked."""
+    stopped while it was carried out); no model is asked. *skip*: ids of listed changes to
+    leave out (``_settle_plan``)."""
     from .store import connect_rw
     with _only_one(), contextlib.closing(connect_rw()) as conn:
         found = _run_row(conn, run_id)
@@ -1041,4 +1083,4 @@ def apply_run(run_id: str, *, workspace: Path, project: str, wait_s: float = 0.0
         pending = new_knowledge_pending(conn, found["project"]) if found["state"] == "judged" else 0
         if pending:
             return {"status": "waiting", "project": found["project"], "pending": pending}
-        return _apply(conn, workspace, run_id, wait_s, lambda: False)
+        return _apply(conn, workspace, run_id, wait_s, lambda: False, frozenset(skip))
