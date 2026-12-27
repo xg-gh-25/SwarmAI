@@ -1,0 +1,189 @@
+---
+title: Canvas — read, comment, edit and finish in one place
+created: 2026-12-27
+updated: 2026-12-27
+status: active
+---
+# Canvas: read, comment, edit and finish in one place
+
+Accepted by the person on 2026-12-27, with the clickable mockup next to this file
+(`2026-12-27-canvas-review-in-place-mock.html`, opens offline; the steps are on top).
+
+## Why
+
+People leave the Canvas because it only works fully for Markdown. In one month a user's
+sessions listed 87 Markdown and 62 HTML outputs; every batch of comments sent from the
+Canvas (27) was on Markdown, none on HTML, because HTML cannot be commented on. A quarter
+of 138 comments were one-glance edits ("remove", a name), each costing a whole turn. After
+a round nothing says what changed, and there is no version to go back to.
+
+Speed is not the problem (production build, WebKit: Markdown of 40–400 KB opens in
+42–56 ms, a key press costs 5–24 ms), so nothing here is a performance rewrite.
+
+## One rule
+
+One bottom bar, one kind of comment, one line of versions, the same for every file type.
+
+## 1. Reading: drag to any width
+
+- The grip between chat and Canvas is the main control. Chat may go down to 300 px, Canvas
+  to 320 px (the 480 px chat reserve goes). Dragged past the left end, the chat folds to a
+  strip and the Canvas has the row; past the right end, the Canvas folds to its strip. Both
+  drag back out. A double click switches between full row and the last width. The width is
+  remembered. The content rescales while dragging, at most one layout per frame.
+- "Expand" becomes "full row", the same state as dragging to the end; Esc leaves it. The
+  folded chat strip says what Swarm does: working, or **waiting for you** (amber).
+- Tone: one sheet, no line. The chat keeps its own colour. The Canvas half is one small step
+  from it toward the window's colour, same hue, melting in at the grip; the file card is one
+  step further. Each strip keeps the tone of its side.
+- The grip is neutral, never blue.
+
+## 2. One bottom bar
+
+The floating ink group at the bottom left, for every type: `Preview · Edit · Changes |
+Comment · zoom or page · version · send out`, and at the right the comment count and Send.
+The HTML corner buttons and the PDF, image and table toolbars move into it. When narrow it
+keeps the icons only, then wraps. The list stays on top as it is; rows show the readable
+output name the Outputs page uses, the path on hover. A search in the header opens earlier
+outputs (the Outputs page's own list).
+
+## 3. Comments
+
+| Type | How | Anchor |
+|---|---|---|
+| Markdown, text | select text, or click a block in comment mode | quote + source lines |
+| HTML | select text, or click a block in comment mode | quote + element path |
+| Image | drag a box | box, and a crop for the agent |
+| PDF, table (later) | select / box; click a cell | page + box + text; row + column + value |
+
+- Outside comment mode a page behaves as always.
+- HTML: the in-app preview asks for the page with one extra parameter; the backend appends a
+  small script. Both sides talk by `postMessage`: page → Canvas: selection, clicked block,
+  scroll, Esc; Canvas → page: comment mode, scroll to, mark blocks. The sandbox is not
+  loosened. The Canvas accepts messages only from that frame's window and treats them as
+  data: at most one pending comment comes of them, never a send. A page whose own policy
+  blocks inline script gets a whole-page comment only.
+- Comments on several files go out as one message.
+- Word previews run no script on purpose; they get whole-file comments.
+
+## 4. After a round
+
+- Every comment says "changed here" or "no visible change". A program decides: the sent
+  version and the version after the turn that read the batch are compared at the anchor,
+  mapped through the diff between them (never "the same line number"). HTML compares text
+  and source, never size.
+- Changes are drawn on the preview (old text struck through, step through them, take one
+  back). An HTML preview keeps its scroll position and `#hash` over a rewrite.
+
+## 5. Direct edits
+
+- Selection bar: Comment · Edit · Delete · Ask. A double click edits a block in place;
+  leaving it saves; there is an Undo.
+- Markdown: the whole top-level block becomes its own source text, written back by its line
+  range; every other byte stays (CRLF too).
+- HTML: only when the clicked block maps to one text node of the source outside script,
+  style and attributes, with the same decoded text; the new text is escaped. Anything a
+  script drew becomes a comment. "Occurs exactly once" is not a safe test: strings inside
+  scripts occur once too.
+- Not while this chat's turn runs. Every save checks the revision it was read at; a file that
+  changed on disk is never overwritten. Files outside the workspace stay read-only.
+
+## 6. Backend contract (versions and comments)
+
+### Every save checks its revision
+`GET /api/workspace/file` returns `revision` for every text file. `PUT /api/workspace/file`
+refuses with 409 when the body's `expected_revision` is a string and the file's current
+revision differs, returns the new `revision`, and keeps the file's newline style. A caller
+that sends none is served as before.
+
+### Versions (`core/output_versions.py`)
+A version is a whole copy of one listed output, kept in the app data dir.
+
+- **When:** before a batch of comments goes out; before and after a person's save; at the end
+  of every turn, for each file the session lists (`core/session_outputs`) whose content
+  differs from its newest version. The turn-end pass compares content; it never relies on
+  `file_changed` events, which miss files written by a program the agent ran. It runs on the
+  `canvas_session` pool, stats before it hashes, and adds nothing to the send or stream path.
+- **Store:** built on `core/preserve.py` (atomic entry, digest, restore that saves the current
+  file first), as its own kind with its own caps: 20 per file, 30 days, 500 MB in all, at most
+  20 MB a file, pruned on every write. Versions never count against, nor evict, the safety
+  copies `preserve` keeps. Code in a git repository is not versioned.
+- **Number:** `n` grows by one per file and is not reused after pruning.
+
+```
+GET  /api/canvas/session/{sid}/versions?path=<abs>
+     → {versions: [{id, n, by: "swarm"|"person", why, at, size, revision, current}]}  newest first
+GET  /api/canvas/versions/{id}/content → {content, encoding}      415 when not text
+GET  /api/canvas/versions/{id}/raw     → the bytes, same headers and CSP as /workspace/file/raw
+POST /api/canvas/versions/{id}/restore {expected_revision} → {revision, version}
+     409 when the file changed; the same write rules as PUT /workspace/file
+```
+
+`why` is `{kind: "created"|"turn"|"comments"|"edit"|"restore", count?, n?}`, never a sentence:
+the app words it in the user's language.
+
+### Comments (`core/canvas_comments.py`)
+One JSON file per session next to its outputs record; deleted with the session.
+
+```
+GET    /api/canvas/session/{sid}/comments → {comments: [Comment]}
+POST   /api/canvas/session/{sid}/comments {comment} → {comment}       create or change a pending one
+DELETE /api/canvas/session/{sid}/comments/{id}
+POST   /api/canvas/session/{sid}/comments/sent {ids, client_id} → {comments}
+POST   /api/canvas/session/{sid}/comments/clear → drops the settled ones
+
+Comment = {id, path, text, state: "pending"|"sent"|"changed"|"unchanged", created_at,
+  anchor: {kind: "text"|"block"|"region"|"cell"|"file", quote?, line_start?, line_end?,
+           element_path?, page?, box?: [x, y, w, h] as fractions, row?, column?},
+  batch?: {client_id, sent_at, version_id}, settled_at?}
+```
+
+- `sent` is called once the message really left (not while it sits in a draft). It takes a
+  version of each file first. `client_id` is the chat message's own id.
+- A batch settles at the end of the turn that read its message. A text file's comment is
+  compared as in section 4. A comment the backend cannot compare (HTML, a region) stays
+  `sent` with `settled_at` set and the app decides from the two versions.
+- At most 500 comments a session, 4,000 characters of text and of quote each.
+
+## 7. Send out
+
+Done here: copy with formatting, copy path, attach to the next message, save a copy to a
+folder (remembers the last), open in the browser or default app. Handed to Swarm, written
+into the chat box and not sent: export to Word, mail draft, and destinations the user adds
+(a name and one sentence). The product names no destination of its own.
+
+## Not done
+
+Drawing PowerPoint pages; direct edits of CSV, Excel, Word; files of a Hive session; moving
+layout by dragging; several people's comments; a second chat box; widening by itself.
+
+## Order
+
+| Part | What | Waits for |
+|---|---|---|
+| 1 | Bugs: PDF steals the arrow keys, the comment box has no focus, line numbers drift on wrapped lines, HTML read twice, saves overwrite blindly | – |
+| 2 | Markdown direct edit | 1 |
+| 3 | Dragging, full row, tone, one bar, names, search | 1 |
+| 4 | Section 6: versions and comments | – |
+| 5 | HTML comments, several files in one message, staying in place, image boxes | 3, 4 |
+| 6 | Changes on the preview, each comment's outcome, taking back, versions menu | 4, 5 |
+| 7 | HTML text edit | 5, 6 |
+| 8 | Send out | 3 |
+| 9 | PDF and table comments, if they prove needed | 5 |
+
+## What must hold at the end
+
+1. With a PDF open, arrow keys in the chat box move the caret. The comment box takes typing
+   at once. A line number clicked on a wrapped file comments on that line.
+2. For each type: a comment goes out with its quote and place; it stays when nobody received
+   it; a pending one survives a restart.
+3. A page that forges messages gets at most one pending comment and sends nothing; the
+   sandbox attribute is unchanged.
+4. After a rewrite an HTML preview is where it was. A line inserted above a comment does not
+   make it "changed".
+5. A Markdown block edit leaves every other byte alone. Text a script drew is never written.
+   No save overwrites a file that changed on disk.
+6. A file written by a script the agent ran has a version. A restore can itself be undone.
+   Pruning takes the oldest and never a safety copy.
+7. The grip goes end to end and back with nothing overflowing, the width survives a restart,
+   and Canvas changes do not re-render a streaming message list.
