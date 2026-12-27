@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import FileViewer from '../FileViewer';
+import api from '../../../services/api';
 
 vi.mock('../../common/FileEditorCore', () => ({
   default: ({ onAttachToChat }: { onAttachToChat?: (i: { path: string; name: string }) => void }) => (
@@ -64,6 +65,12 @@ describe('FileViewer — non-text file-op cluster', () => {
     } finally {
       window.removeEventListener('swarm:attach-file', listener);
     }
+  });
+
+  it('html file: opening it does not read its text, the page comes from the raw URL', async () => {
+    render(<FileViewer {...base('deck.html')} />);
+    await waitFor(() => expect(screen.getByTestId('statusbar-attach')).toBeTruthy());
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/workspace/file/meta']);
   });
 
   it('html file (panel): no close anywhere (no file header, no status-bar close)', async () => {

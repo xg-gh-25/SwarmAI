@@ -9,14 +9,11 @@
  *
  * Pure logic + constants only — no React, no DOM.
  */
-
-/** Editor line height in px — matches the textarea's leading-6 (24px). */
-export const GUTTER_LINE_HEIGHT = 24;
+import { lineAt, type LineLayout } from './lineLayout';
 
 /**
  * Above this line count, gutters virtualize (render only the visible window).
- * Below it, they render every line — the un-virtualized path is byte-for-byte
- * unchanged, so normal-sized files (the common case) have zero behavior change.
+ * Below it, they render every line.
  *
  * NOTE: 2000 is a CONSERVATIVE SAFE value (virtualize early rather than late),
  * not an empirically measured cutover point. The real "gutter starts to jank at
@@ -35,23 +32,20 @@ export const GUTTER_OVERSCAN = 40;
 export const GUTTER_FALLBACK_VIEWPORT_PX = 1_200;
 
 /**
- * Compute the visible line-number window [start, end) for a virtualized gutter.
- * Pure — exported for testing. `end` is exclusive. Falls back to a default
- * viewport height when `viewportHeight` is 0 so the first paint is never empty.
+ * Compute the visible line-number window [start, end) for a virtualized gutter: 0-based,
+ * `end` exclusive. A wrapped line takes several rows, so the first line is found in
+ * *layout*; as many lines as the viewport has rows is then always enough. Falls back to a
+ * default viewport height when `viewportHeight` is 0 so the first paint is never empty.
  */
 export function computeGutterWindow(
-  lineCount: number,
+  layout: LineLayout,
   scrollTop: number,
   viewportHeight: number,
 ): { start: number; end: number } {
+  const lineCount = layout.rowsBefore.length - 1;
   const vh = viewportHeight > 0 ? viewportHeight : GUTTER_FALLBACK_VIEWPORT_PX;
-  const visible = Math.ceil(vh / GUTTER_LINE_HEIGHT) + GUTTER_OVERSCAN * 2;
-  // Clamp start into [0, lineCount] BEFORE computing end. Without the upper
-  // clamp, a scrollTop past the file's end (defensive: shouldn't happen since
-  // the textarea bounds scroll, but a stale scrollTop during a shrink can) makes
-  // start > end → Array.from({length: end-start}) gets a negative length.
-  const rawStart = Math.floor(scrollTop / GUTTER_LINE_HEIGHT) - GUTTER_OVERSCAN;
-  const start = Math.min(Math.max(0, rawStart), lineCount);
+  const visible = Math.ceil(vh / layout.lineHeight) + GUTTER_OVERSCAN * 2;
+  const start = Math.max(0, lineAt(layout, scrollTop) - 1 - GUTTER_OVERSCAN);
   const end = Math.min(lineCount, start + visible);
   return { start, end };
 }

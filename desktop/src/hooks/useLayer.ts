@@ -161,7 +161,7 @@ export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject
  *  for a dialog that draws its own frame instead of using ``Modal``. Give the element
  *  ``tabIndex={-1}``, ``role="dialog"``, ``aria-modal`` and a label. */
 export function useDialogLayer(open: boolean, ref: RefObject<HTMLElement | null>, onEscape: () => void,
-  opts: { first?: boolean; trap?: boolean } = {}) {
+  opts: { first?: boolean; trap?: boolean; fallback?: () => HTMLElement | null } = {}) {
   useEscape(open, onEscape, ref);
   useLayerFocus(open, ref, opts);
 }

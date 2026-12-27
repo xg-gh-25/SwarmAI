@@ -13,16 +13,13 @@ import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import CommentPopover from './CommentPopover';
 import { computeGutterWindow, GUTTER_VIRTUALIZE_MIN_LINES } from './gutterVirtualization';
+import { lineBoxHeight, lineTop, textHeight, type LineLayout } from './lineLayout';
 import type { ReviewComment } from '../../hooks/useReviewMode';
 import type { InjectOutcome } from '../../pages/chat/injectChatInput';
 
-/** Line height must match the editor textarea (leading-6 = 24px). */
-const LINE_HEIGHT = 24;
-/** Top padding of the textarea (p-4 = 16px). */
-const EDITOR_PADDING_TOP = 16;
-
 interface ReviewModeGutterProps {
-  lineCount: number;
+  /** Where each line of the text beside the gutter sits. */
+  layout: LineLayout;
   scrollTop: number;
   comments: ReviewComment[];
   activePopoverLine: number | null;
@@ -46,7 +43,7 @@ interface ReviewModeGutterProps {
 }
 
 export default function ReviewModeGutter({
-  lineCount,
+  layout,
   scrollTop,
   comments,
   activePopoverLine,
@@ -64,10 +61,11 @@ export default function ReviewModeGutter({
 }: ReviewModeGutterProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
+  const lineCount = layout.rowsBefore.length - 1;
   const gutterWidth = `${Math.max(3, String(lineCount).length) + 1}ch`;
   const virtualize = lineCount > GUTTER_VIRTUALIZE_MIN_LINES;
   const { start: winStart, end: winEnd } = virtualize
-    ? computeGutterWindow(lineCount, scrollTop, viewportHeight)
+    ? computeGutterWindow(layout, scrollTop, viewportHeight)
     : { start: 0, end: lineCount };
 
   const handleLineClick = useCallback(
@@ -90,7 +88,7 @@ export default function ReviewModeGutter({
   // Compute popover top offset relative to container
   const popoverLine = activePopoverLine ?? activeComment?.lineStart;
   const popoverTopOffset = popoverLine != null
-    ? (popoverLine - 1) * LINE_HEIGHT + EDITOR_PADDING_TOP - scrollTop
+    ? lineTop(layout, popoverLine) + layout.paddingTop - scrollTop
     : 0;
 
   return (
@@ -104,11 +102,9 @@ export default function ReviewModeGutter({
         className="relative"
         style={{ transform: `translateY(-${scrollTop}px)` }}
       >
-        {/* Sizer consistent with LineGutter: lineCount*24 + 32 (p-4 top+bottom).
-            See LineGutter's sizer comment — inert while numbers are absolute,
-            kept consistent to avoid a latent clip on refactor. */}
+        {/* Sizer consistent with LineGutter: the whole text's height. */}
         {virtualize && (
-          <div data-testid="review-gutter-sizer" style={{ height: `${lineCount * LINE_HEIGHT + 32}px` }} />
+          <div data-testid="review-gutter-sizer" style={{ height: `${textHeight(layout)}px` }} />
         )}
         <div
           data-testid="review-gutter-line-numbers"
@@ -117,7 +113,7 @@ export default function ReviewModeGutter({
               ? 'absolute left-0 right-0 font-mono text-xs leading-6 text-right pr-2'
               : 'font-mono text-xs leading-6 text-right pr-2 pt-4'
           }
-          style={virtualize ? { top: `${winStart * LINE_HEIGHT + EDITOR_PADDING_TOP}px` } : undefined}
+          style={virtualize ? { top: `${lineTop(layout, winStart + 1) + layout.paddingTop}px` } : undefined}
         >
         {Array.from({ length: winEnd - winStart }, (_, i) => {
           const lineNum = winStart + i + 1;
@@ -129,7 +125,7 @@ export default function ReviewModeGutter({
           return (
             <div
               key={lineNum}
-              style={virtualize ? { height: `${LINE_HEIGHT}px` } : undefined}
+              style={{ height: `${lineBoxHeight(layout, lineNum)}px` }}
               className={`relative cursor-pointer transition-colors ${
                 isPopoverTarget
                   ? 'bg-[var(--color-primary)]/15 text-[var(--color-primary)]'
@@ -151,9 +147,9 @@ export default function ReviewModeGutter({
               aria-label={hasComment ? t('ui.ReviewModeGutter.editComment', { line: lineNum }) : t('ui.ReviewModeGutter.addComment', { line: lineNum })}
             >
               {applied ? (
-                <span className="absolute left-0.5 top-1/2 -translate-y-1/2 text-[11px]">✅</span>
+                <span className="absolute left-0.5 top-0 text-[11px]">✅</span>
               ) : hasComment ? (
-                <span className="absolute left-0.5 top-1/2 -translate-y-1/2 text-[11px]">💬</span>
+                <span className="absolute left-0.5 top-0 text-[11px]">💬</span>
               ) : null}
               <span className={hasComment || applied ? 'pl-3' : ''}>{lineNum}</span>
             </div>
@@ -194,6 +190,7 @@ export default function ReviewModeGutter({
             else onCancelPopover();
           } : undefined}
           topOffset={popoverTopOffset}
+          lineHeight={lineBoxHeight(layout, activePopoverLine)}
           anchorRef={containerRef}
         />
       )}

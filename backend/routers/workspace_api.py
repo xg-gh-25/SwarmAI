@@ -38,6 +38,7 @@ import mimetypes
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -52,6 +53,7 @@ from core import workspace_locations as wl
 from core.context_directory_loader import CONTEXT_FILES
 from core.swarm_workspace_manager import SYSTEM_MANAGED_FOLDERS, swarm_workspace_manager
 from database import db
+from utils.newlines import keep_newlines, to_lf
 from utils.text_sniff import is_text_on_disk
 from utils.diff_parser import parse_unified_diff, format_human_summary
 from schemas.workspace_config import WorkspaceConfigResponse
@@ -1154,7 +1156,10 @@ async def get_workspace_file(
     try:
         # Offload the blocking read off the event loop (a large file blocks all
         # concurrent HTTP otherwise — the file's established pattern, cf :632/:682).
-        content = await asyncio.to_thread(target.read_text, encoding="utf-8")
+        # The bytes are read once: the revision must be of the text that was served, or a
+        # write landing between two reads would let the next save overwrite it unseen.
+        body = await asyncio.to_thread(target.read_bytes)
+        content = to_lf(body.decode("utf-8"))
     except UnicodeDecodeError:
         # Binary fallback: base64 encode
         logger.info("Binary file fallback for %s (size=%d, not valid UTF-8)", path, file_size)
@@ -1195,7 +1200,7 @@ async def get_workspace_file(
         "name": target.name,
         "readonly": is_readonly,
         "encoding": "utf-8",
-        "revision": _cdf_revision(target),
+        "revision": hashlib.sha256(body).hexdigest(),
     }
 
 
@@ -1817,6 +1822,25 @@ async def get_workspace_file_committed(
     return {"content": content, "in_head": True}
 
 
+#: PUT's answer when the file is not the one the edit was made on
+CHANGED_ON_DISK = "changed_on_disk"
+_SAVE_LOCK = threading.Lock()
+
+
+class _ChangedOnDisk(Exception):
+    pass
+
+
+def _with_own_newlines(target: Path, content: str) -> bytes:
+    """*content* (the editor's text, ``\\n`` only) as bytes with the line ends the file
+    on disk has. Blocking."""
+    try:
+        old = target.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return content.encode("utf-8")
+    return keep_newlines(old, content).encode("utf-8")
+
+
 @router.put("/workspace/file")
 async def put_workspace_file(
     http: Request,
@@ -1828,7 +1852,12 @@ async def put_workspace_file(
 
     Accepts both absolute paths and workspace-relative paths so the file
     editor can save any file the user has open.
-    Expects ``{ "content": "<utf-8 text>" }`` in the request body.
+    Expects ``{ "content": "<utf-8 text>", "expected_revision": "<sha256>" }``: the
+    revision GET returned for the text being edited ("" for a file that did not exist).
+    When the file on disk is another one, nothing is written and the answer is 409
+    ``changed_on_disk``; a caller that sends no ``expected_revision`` is not checked
+    (governed files always are). The file keeps its own line ends. Returns the new
+    ``revision``.
     """
     if isinstance(location, str):
         raise HTTPException(status_code=422, detail="Workspace repo locations are read-only")
@@ -1862,23 +1891,21 @@ async def put_workspace_file(
     # retain the existing editor behavior.
     from core.ingestion.api import StaleRevision, apply_user_edit
     from core.memory_guard import MemoryGuardError
+    expected = body.get("expected_revision")
     if _cdf_is_governed(target):
-        expected = body.get("expected_revision")
         if not isinstance(expected, str):
             raise HTTPException(
                 status_code=409,
                 detail="This governed file must be reloaded before saving (expected_revision missing).",
             )
         try:
+            new_bytes = await asyncio.to_thread(_with_own_newlines, target, body["content"])
             revision = await asyncio.to_thread(
-                apply_user_edit, target, body["content"].encode("utf-8"),
+                apply_user_edit, target, new_bytes,
                 expected_revision=expected, actor=actor,
             )
         except StaleRevision:
-            raise HTTPException(
-                status_code=409,
-                detail="This governed file changed on disk. Reload it before saving.",
-            )
+            raise HTTPException(status_code=409, detail=CHANGED_ON_DISK)
         except MemoryGuardError as exc:
             # the person's own text, with the phrase to reword (never a 500 with no reason)
             raise HTTPException(status_code=422, detail=str(exc))
@@ -1894,19 +1921,27 @@ async def put_workspace_file(
 
     # mkdir + write_text are blocking FS I/O — off the event loop in one worker
     # thread (run_6ea3cb12).
-    def _write():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body["content"], encoding="utf-8")
+    def _write() -> str:
+        # check and write in one step under one lock: two saves cannot both pass the check
+        with _SAVE_LOCK:
+            if isinstance(expected, str) and _cdf_revision(target) != expected:
+                raise _ChangedOnDisk
+            data = _with_own_newlines(target, body["content"])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            return hashlib.sha256(data).hexdigest()
 
     try:
-        await asyncio.to_thread(_write)
+        revision = await asyncio.to_thread(_write)
+    except _ChangedOnDisk:
+        raise HTTPException(status_code=409, detail=CHANGED_ON_DISK)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Failed to write file: {exc}")
 
     # Only invalidate tree cache for workspace-internal writes
     if not is_external:
         _invalidate_tree_cache()
-    return {"success": True, "path": path}
+    return {"success": True, "path": path, "revision": revision}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

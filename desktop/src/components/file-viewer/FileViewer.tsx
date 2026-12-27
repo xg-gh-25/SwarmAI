@@ -37,6 +37,7 @@ import type { CanvasFileViewReport } from '../../utils/uiContext';
 import FileViewerTabBar from './FileViewerTabBar';
 import FileViewerStatusBar from './FileViewerStatusBar';
 import FileEditorCore from '../common/FileEditorCore';
+import { SaveConflict } from '../common/saveConflict';
 import api from '../../services/api';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
 
@@ -144,6 +145,12 @@ function errorStatus(err: unknown): number | undefined {
     (err as { response?: { status?: number } })?.response?.status;
 }
 
+/** PUT /workspace/file's answer when the file is not the one the edit was made on. */
+function isChangedOnDisk(err: unknown): boolean {
+  const { detail, message } = err as { detail?: string; message?: string };
+  return (detail ?? message) === 'changed_on_disk';
+}
+
 /** Shown when the file is gone from its path (404): moved or deleted on disk. */
 const FILE_GONE_MESSAGE = 'This file is no longer available — it may have been moved or deleted.';
 
@@ -193,8 +200,10 @@ function FileViewerImpl({
         size: number;
         mimeType?: string;
         readonly?: boolean;
-        /** Last revision read from disk; sent back on governed saves. */
+        /** Revision of the text the editor holds; a save is refused when the disk moved on. */
         revision?: string;
+        /** What was on disk when a save was refused: what "save mine anyway" writes over. */
+        conflictRevision?: string;
         /** Shown as the info card although its route has a renderer: a text route
          *  whose file is not text (the server's 415), or an image this system
          *  cannot draw (canvas-file-types.md P0 / P2). */
@@ -321,8 +330,8 @@ function FileViewerImpl({
       setContentError(null);
 
       try {
-        if (isBinaryType(tab.viewType) && tab.viewType !== 'unsupported') {
-          // Media (image/pdf/video/audio) STREAM from /workspace/file/raw inside
+        if ((isBinaryType(tab.viewType) && tab.viewType !== 'unsupported') || tab.viewType === 'html-preview') {
+          // Media (image/pdf/video/audio) and the HTML page STREAM from /workspace/file/raw inside
           // their renderers (Cycle C, run_b454ce39) — we no longer pull the whole
           // file as base64-in-JSON (+33% over the wire, a decoded copy pinned in
           // this cache until tab close). Fetch metadata ONLY for the status bar;
@@ -391,7 +400,7 @@ function FileViewerImpl({
             setStatusBarInfo({ fileSize: 0 });
           }
         } else {
-          // Text / markdown / svg / html / csv — text fetch. When THIS tab is the
+          // Text / markdown / svg / csv — text fetch. When THIS tab is the
           // opened file AND it carries a sessionId (run_c014a4f3, an EXTERNAL
           // Canvas-surfaced row), pass session_id so the render gate allows the
           // outside-$HOME path (read-only). Internal files omit it → home-only guard.
@@ -599,40 +608,57 @@ function FileViewerImpl({
   /* -------------------------------------------------------------- */
 
   const handleSave = useCallback(
-    async (content: string) => {
+    async (content: string, opts?: { overwrite?: boolean }) => {
       if (!activeTab) return;
       const cached = contentCache.current[activeTab.filePath];
+      const expected = opts?.overwrite ? cached?.conflictRevision ?? cached?.revision : cached?.revision;
       let response;
       try {
         response = await api.put<{ revision?: string }>(
           '/workspace/file',
-          { content, expected_revision: cached?.revision ?? '' },
+          { content, expected_revision: expected ?? '' },
           { params: { path: activeTab.filePath } },
         );
       } catch (error) {
-        const status =
-          (error as { statusCode?: number })?.statusCode ??
-          (error as { response?: { status?: number } })?.response?.status;
-        if (status === 409 && cached) {
-          try {
-            const fresh = await api.get<FileResponse>('/workspace/file', {
-              params: { path: activeTab.filePath, text_only: 1 },
-            });
-            cached.revision = fresh.data.revision;
-          } catch { /* keep the original conflict */ }
+        if (errorStatus(error) !== 409 || !isChangedOnDisk(error)) throw error;
+        // `revision` stays: only an explicit "save mine anyway" may write over what is
+        // there now, never the next press of Save. "" is the revision of no file.
+        let gone = false;
+        let found: string | undefined;
+        try {
+          found = (await api.get<FileResponse>('/workspace/file', {
+            params: { path: activeTab.filePath, text_only: 1 },
+          })).data.revision;
+        } catch (readError) {
+          gone = errorStatus(readError) === 404;
+          if (gone) found = '';
         }
-        throw error;
+        if (cached) cached.conflictRevision = found;
+        throw new SaveConflict(gone);
       }
       // Update cache with new content and the server-confirmed revision.
       if (cached) {
         cached.content = content;
         cached.size = new TextEncoder().encode(content).length;
         cached.revision = response.data.revision ?? cached.revision;
+        cached.conflictRevision = undefined;
       }
       markDirty(activeTab.id, false);
     },
     [activeTab, markDirty],
   );
+
+  const activePath = activeTab?.filePath;
+  // Text and revision move together: an entry with one version's text and another's
+  // revision would let a later save of the old text pass the check.
+  const handleDiskRead = useCallback((content: string, revision: string | undefined) => {
+    const cached = activePath ? contentCache.current[activePath] : undefined;
+    if (!cached) return;
+    cached.content = content;
+    cached.size = new TextEncoder().encode(content).length;
+    cached.revision = revision;
+    cached.conflictRevision = undefined;
+  }, [activePath]);
 
   /* -------------------------------------------------------------- */
   /*  Close handler (called by tab bar and editor)                   */
@@ -782,6 +808,7 @@ function FileViewerImpl({
           committedContent={cached.committedContent}
           baselinePending={cached.baselinePending}
           onSave={handleSave}
+          onDiskRead={handleDiskRead}
           onClose={handleCloseActive}
           gitStatus={gitStatus}
           onAttachToChat={attachForEditor}
@@ -846,7 +873,13 @@ function FileViewerImpl({
           />
         )}
         {viewType === 'pdf' && <PdfRenderer key={rKey} {...rendererProps} />}
-        {viewType === 'html-preview' && <HtmlRenderer key={rKey} {...rendererProps} />}
+        {viewType === 'html-preview' && (
+          <HtmlRenderer
+            key={rKey}
+            {...rendererProps}
+            sessionId={initialFile && initialFile.filePath === filePath ? initialFile.sessionId : undefined}
+          />
+        )}
         {viewType === 'video' && <VideoRenderer key={rKey} {...rendererProps} />}
         {viewType === 'audio' && <AudioRenderer key={rKey} {...rendererProps} />}
         {viewType === 'csv' && <CsvRenderer key={rKey} {...rendererProps} />}

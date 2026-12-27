@@ -199,12 +199,14 @@ export function CommentBox({
   // A layer above the editor: Escape cancels the comment, wherever focus is inside it.
   useEscape(true, onCancel, boxRef);
 
+  // Once placed: until then the box is hidden, and a hidden element takes no focus.
+  const placed = placement !== null;
   useEffect(() => {
     const el = inputRef.current;
-    if (!el) return;
+    if (!el || !placed) return;
     el.focus();
     if (initialText) el.select();
-  }, [initialText]);
+  }, [initialText, placed]);
 
   // The input grows with what is typed (up to its max height, then it scrolls).
   useLayoutEffect(() => {

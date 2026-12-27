@@ -17,6 +17,7 @@ import FileEditorCore from '../FileEditorCore';
 import { loadHighlighter } from '../../../utils/lazyLibs';
 import { HIGHLIGHT_MAX_CHARS, HIGHLIGHT_DEBOUNCE_MS } from '../FileEditorCore';
 import { computeGutterWindow, GUTTER_VIRTUALIZE_MIN_LINES } from '../gutterVirtualization';
+import { uniformLayout } from '../lineLayout';
 import ReviewModeGutter from '../ReviewModeGutter';
 
 function renderCore(props: Partial<React.ComponentProps<typeof FileEditorCore>> = {}) {
@@ -126,8 +127,8 @@ describe('G — virtualized line gutter (large-file DOM explosion fix)', () => {
     const content = Array.from({ length: 20_000 }, (_, i) => `L${i}`).join('\n');
     renderCore({ initialContent: content });
     const gutter = screen.getByTestId('gutter-line-numbers');
-    // The virtualized container declares full height = lineCount * 24px via a
-    // spacer/sizer element, so the scrollbar is correct even though only a
+    // jsdom measures nothing, so every line is one 24px row. The virtualized container
+    // declares the full height via a spacer/sizer element, so the scrollbar is correct even though only a
     // window of divs is mounted.
     const sizer = gutter.parentElement?.querySelector('[data-testid="gutter-sizer"]');
     expect(sizer).not.toBeNull();
@@ -140,7 +141,7 @@ describe('computeGutterWindow — pure window math (Gate-2 coverage gap fix)', (
   const LH = 24;
 
   it('at scrollTop=0 with a real viewport, starts at line 0', () => {
-    const { start, end } = computeGutterWindow(20_000, 0, 1200);
+    const { start, end } = computeGutterWindow(uniformLayout(20_000), 0, 1200);
     expect(start).toBe(0);
     // visible = ceil(1200/24) + 40*2 = 50 + 80 = 130
     expect(end).toBe(130);
@@ -148,32 +149,32 @@ describe('computeGutterWindow — pure window math (Gate-2 coverage gap fix)', (
 
   it('mid-scroll: window follows scrollTop (start clamps overscan below 0-floor)', () => {
     // scrollTop = 10_000px → line ~416; start = 416 - 40 = 376
-    const { start, end } = computeGutterWindow(20_000, 10_000, 1200);
+    const { start, end } = computeGutterWindow(uniformLayout(20_000), 10_000, 1200);
     expect(start).toBe(Math.floor(10_000 / LH) - 40);
     expect(end).toBe(start + 130);
     expect(end).toBeLessThanOrEqual(20_000);
   });
 
   it('start never goes negative (overscan clamp at top)', () => {
-    const { start } = computeGutterWindow(20_000, 100, 1200);
+    const { start } = computeGutterWindow(uniformLayout(20_000), 100, 1200);
     expect(start).toBe(0); // floor(100/24)=4, 4-40<0 → clamped to 0
   });
 
   it('end clamps to lineCount when scrolled past EOF', () => {
-    const { start, end } = computeGutterWindow(2_100, 1_000_000, 1200);
+    const { start, end } = computeGutterWindow(uniformLayout(2_100), 1_000_000, 1200);
     expect(end).toBe(2_100);
     expect(start).toBeLessThanOrEqual(2_100);
   });
 
   it('viewportHeight=0 uses the fallback (never an empty window)', () => {
-    const { start, end } = computeGutterWindow(20_000, 0, 0);
+    const { start, end } = computeGutterWindow(uniformLayout(20_000), 0, 0);
     expect(start).toBe(0);
     expect(end).toBeGreaterThan(0); // fallback 1200 → 130 lines
   });
 
   it('larger viewport renders a larger window', () => {
-    const small = computeGutterWindow(20_000, 0, 600);
-    const large = computeGutterWindow(20_000, 0, 2400);
+    const small = computeGutterWindow(uniformLayout(20_000), 0, 600);
+    const large = computeGutterWindow(uniformLayout(20_000), 0, 2400);
     expect(large.end).toBeGreaterThan(small.end);
   });
 });
@@ -183,7 +184,7 @@ describe('ReviewModeGutter virtualization (Gate-2: review-mode large-file path)'
     const content = Array.from({ length: 20_000 }, (_, i) => `line ${i}`).join('\n');
     render(
       <ReviewModeGutter
-        lineCount={20_000}
+        layout={uniformLayout(20_000)}
         scrollTop={0}
         viewportHeight={1200}
         comments={[]}
@@ -206,7 +207,7 @@ describe('ReviewModeGutter virtualization (Gate-2: review-mode large-file path)'
   it('renders all line numbers for a small file (unchanged path)', () => {
     render(
       <ReviewModeGutter
-        lineCount={5}
+        layout={uniformLayout(5)}
         scrollTop={0}
         comments={[]}
         activePopoverLine={null}

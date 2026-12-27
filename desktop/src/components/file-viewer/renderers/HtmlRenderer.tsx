@@ -10,7 +10,9 @@
  *     "Open in browser" FALLBACK (opens the file on the daemon's read-only content
  *     origin in the system browser, contentFileUrl) covers reports that fetch files
  *     next to them (blocked by the sandbox).
- *   - Source: raw HTML in a syntax-highlighted <pre><code> block.
+ *   - Source: raw HTML in a syntax-highlighted <pre><code> block. The text is read when
+ *     Source is first shown: the page itself comes from the raw endpoint, so reading it
+ *     on open would load every file twice.
  *   - Toggle button top-right switches [Source] / [Rendered]. Size via onStatusInfo.
  *
  * FIT-WIDTH (run_732236aa): agent HTML reports use fixed-width containers
@@ -40,6 +42,7 @@
  */
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import api from '../../../services/api';
 import { openExternal } from '../../../utils/openExternal';
 import { rawFileUrl, contentFileUrl } from '../utils/rawFileUrl';
 
@@ -51,10 +54,11 @@ const LOGICAL_WIDTH = 1200;
 interface RendererProps {
   filePath: string;
   fileName: string;
-  content: string | null;
   encoding: 'utf-8' | 'base64';
   mimeType: string;
   fileSize: number;
+  /** The chat session a file outside home was surfaced in (it is readable through it). */
+  sessionId?: string;
   onStatusInfo?: (info: { dimensions?: string; pageInfo?: string; rowColCount?: string; customInfo?: string }) => void;
 }
 
@@ -100,12 +104,13 @@ function highlightHtml(html: string): string {
 export default function HtmlRenderer({
   filePath,
   fileName,
-  content,
   fileSize,
+  sessionId,
   onStatusInfo,
 }: RendererProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
+  const [source, setSource] = useState<{ text?: string; failed?: boolean }>({});
   // Fit-width: default ON. Fit scales a sizer down to the panel width; Actual = 100%.
   const [fitMode, setFitMode] = useState(true);
   // Wrapper (measured) + the computed scale and the explicit sizer height (H/s).
@@ -160,6 +165,19 @@ export default function HtmlRenderer({
     return () => ro.disconnect();
   }, [mode]);
 
+  const wantSource = mode === 'source' && source.text === undefined && !source.failed;
+  useEffect(() => {
+    if (!wantSource) return undefined;
+    let live = true;
+    api.get<{ content: string }>('/workspace/file', {
+      params: { path: filePath, text_only: 1, ...(sessionId ? { session_id: sessionId } : {}) },
+    }).then(
+      (r) => { if (live) setSource({ text: r.data.content }); },
+      () => { if (live) setSource({ failed: true }); },
+    );
+    return () => { live = false; };
+  }, [wantSource, filePath, sessionId]);
+
   // The backend raw endpoint URL for this file. Serves Content-Type: text/html
   // with NO Content-Disposition:attachment (verified live) → a browser/WebView
   // navigates + renders it as a normal document. Reuse the dynamic api base
@@ -175,14 +193,6 @@ export default function HtmlRenderer({
   const openInBrowser = () => {
     void contentFileUrl(filePath).then(openExternal);
   };
-
-  if (!content) {
-    return (
-      <div className="flex items-center justify-center h-full text-sm text-[var(--color-text-muted)]">
-        {t('ui.HtmlRenderer.noContent')}
-      </div>
-    );
-  }
 
   return (
     // `contain: paint` (run_2daacd0f, 6th-recurrence Canvas-open chat-input lag) gives
@@ -217,7 +227,10 @@ export default function HtmlRenderer({
           </button>
         )}
         <button
-          onClick={() => setMode((prev) => (prev === 'rendered' ? 'source' : 'rendered'))}
+          onClick={() => {
+            if (source.failed) setSource({}); // opening Source again tries again
+            setMode((prev) => (prev === 'rendered' ? 'source' : 'rendered'));
+          }}
           className="btn-sm btn-secondary shadow-sm transition-colors"
           title={mode === 'rendered' ? t('ui.HtmlRenderer.showSourceTitle') : t('ui.HtmlRenderer.showRenderedTitle')}
         >
@@ -289,6 +302,11 @@ export default function HtmlRenderer({
             {t('ui.HtmlRenderer.openInBrowser')}
           </button>
         </div>
+      ) : !source.text ? (
+        <div className="flex-1 flex items-center justify-center text-sm text-[var(--color-text-muted)]">
+          {source.failed ? t('ui.HtmlRenderer.sourceFailed')
+            : source.text === '' ? t('ui.HtmlRenderer.noContent') : t('common.loading')}
+        </div>
       ) : (
         <div className="flex-1 overflow-auto min-h-0 p-4">
           <pre
@@ -299,7 +317,7 @@ export default function HtmlRenderer({
               className="language-html hljs"
               dangerouslySetInnerHTML={{
                 __html: highlightHtml(
-                  content
+                  source.text
                     .replace(/&/g, '&amp;')
                     .replace(/</g, '&lt;')
                     .replace(/>/g, '&gt;'),

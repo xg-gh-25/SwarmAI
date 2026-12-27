@@ -40,13 +40,14 @@ import { detectLanguage, isDirtyState, findAllMatches } from './FileEditorModal'
 import type { SearchMatch } from './FileEditorModal';
 import { useReviewMode } from '../../hooks/useReviewMode';
 import type { DiffContext, ReviewComment } from '../../hooks/useReviewMode';
+import { lineBoxHeight, lineTop, textHeight, useLineLayout, type LineLayout } from './lineLayout';
 import ReviewModeGutter from './ReviewModeGutter';
 import ReviewCommentsTray from './ReviewCommentsTray';
 import {
   computeGutterWindow,
-  GUTTER_LINE_HEIGHT,
   GUTTER_VIRTUALIZE_MIN_LINES,
 } from './gutterVirtualization';
+import { SaveConflict } from './saveConflict';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
 import { dispatchInjectChatInput, type InjectOutcome } from '../../pages/chat/injectChatInput';
 import { ToastContext } from '../../contexts/ToastContext';
@@ -93,6 +94,25 @@ export function changedLineSegments(content: string, changed: Set<number>): Arra
   return out;
 }
 
+/** The text cut at its search hits, in order; `match` is the hit's index. */
+export function matchParts(content: string, matches: SearchMatch[]): Array<{ text: string; match?: number }> {
+  const lineStart: number[] = [0];
+  for (let i = content.indexOf('\n'); i !== -1; i = content.indexOf('\n', i + 1)) lineStart.push(i + 1);
+  const out: Array<{ text: string; match?: number }> = [];
+  let cursor = 0;
+  matches.forEach((m, match) => {
+    const at = lineStart[m.lineIndex] + m.startOffset;
+    if (at > cursor) out.push({ text: content.slice(cursor, at) });
+    out.push({ text: content.slice(at, at + m.length), match });
+    cursor = at + m.length;
+  });
+  return out;
+}
+
+/** The boxes drawn over the text end with their last mark, so they need room below it to
+ *  scroll as far as the text does (more px than any panel is high). */
+const OVERLAY_STYLE: React.CSSProperties = { scrollBehavior: 'auto', tabSize: 4, paddingBottom: 4000 };
+
 /** 1-based numbers of the lines that differ between two versions, by position. */
 export function changedLineSet(before: string, after: string): Set<number> {
   const a = before.split('\n');
@@ -108,7 +128,12 @@ export interface FileEditorCoreProps {
   fileName: string;
   workspaceId: string;
   initialContent?: string;
-  onSave: (content: string) => Promise<void>;
+  /** Rejects with `SaveConflict` when the file on disk is not the one being edited;
+   *  `overwrite` then writes over exactly the version that was found there. */
+  onSave: (content: string, opts?: { overwrite?: boolean }) => Promise<void>;
+  /** The editor took the text on disk (a reload): that text and its revision, which the
+   *  next save is checked against. */
+  onDiskRead?: (content: string, revision: string | undefined) => void;
   onClose: () => void;
   gitStatus?: GitStatus;
   onAttachToChat?: (item: FileTreeItem) => void;
@@ -193,82 +218,40 @@ function BreadcrumbBar({ filePath }: { filePath: string }) {
 /*  LineGutter                                                          */
 /* ------------------------------------------------------------------ */
 
-function LineGutter({ lineCount, scrollTop, activeLineNumber, viewportHeight = 0 }: {
-  lineCount: number;
+/** Line numbers beside the text. Above GUTTER_VIRTUALIZE_MIN_LINES only the visible window
+ *  is rendered, offset by its first line, over a sizer as tall as the whole text. */
+function LineGutter({ layout, scrollTop, activeLineNumber, viewportHeight = 0 }: {
+  /** Where each line of the text sits (a wrapped line takes several rows). */
+  layout: LineLayout;
   scrollTop: number;
   activeLineNumber?: number;
   viewportHeight?: number;
 }) {
+  const lineCount = layout.rowsBefore.length - 1;
   const gutterWidth = `${Math.max(3, String(lineCount).length) + 1}ch`;
   const virtualize = lineCount > GUTTER_VIRTUALIZE_MIN_LINES;
-
-  // Small files: unchanged full render (zero regression).
-  if (!virtualize) {
-    return (
-      <div
-        className="shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-background)] overflow-hidden"
-        style={{ width: gutterWidth }}
-      >
-        <div
-          data-testid="gutter-line-numbers"
-          className="font-mono text-xs leading-6 text-right pr-2 pt-4"
-          style={{ transform: `translateY(-${scrollTop}px)` }}
-        >
-          {Array.from({ length: lineCount }, (_, i) => {
-            const lineNum = i + 1;
-            const isActive = lineNum === activeLineNumber;
-            return (
-              <div
-                key={lineNum}
-                className={isActive
-                  ? 'text-[var(--color-text)] bg-[var(--color-hover)]'
-                  : 'text-[var(--color-text-muted)]'
-                }
-              >
-                {lineNum}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  // Large files: render only the visible window, sized by a full-height spacer
-  // so the scrollbar reflects the whole file. The window is offset by its
-  // start line, then shifted with the shared translateY(-scrollTop) so it
-  // stays aligned with the textarea exactly like the un-virtualized path.
-  const { start, end } = computeGutterWindow(lineCount, scrollTop, viewportHeight);
+  const { start, end } = virtualize
+    ? computeGutterWindow(layout, scrollTop, viewportHeight)
+    : { start: 0, end: lineCount };
   return (
     <div
       className="shrink-0 select-none border-r border-[var(--color-border)] bg-[var(--color-background)] overflow-hidden"
       style={{ width: gutterWidth }}
     >
-      <div
-        className="relative"
-        style={{ transform: `translateY(-${scrollTop}px)` }}
-      >
-        {/* Full-height sizer reserves the file's full scroll height so the
-            translated (overflow-hidden) gutter box is tall enough that no line
-            number is clipped at max scroll. lineCount*24 + 32 = content + p-4
-            top+bottom padding, matching the textarea's scrollable height. Kept
-            consistent with ReviewModeGutter's sizer. (The visible numbers are
-            position:absolute, so this only matters if they ever become in-flow
-            — but consistency prevents a latent clip on future refactor.) */}
-        <div data-testid="gutter-sizer" style={{ height: `${lineCount * GUTTER_LINE_HEIGHT + 32}px` }} />
+      <div className="relative" style={{ transform: `translateY(-${scrollTop}px)` }}>
+        {virtualize && <div data-testid="gutter-sizer" style={{ height: `${textHeight(layout)}px` }} />}
         <div
           data-testid="gutter-line-numbers"
-          className="absolute left-0 right-0 font-mono text-xs leading-6 text-right pr-2"
-          style={{ top: `${start * GUTTER_LINE_HEIGHT + 16 /* pt-4 */}px` }}
+          className={clsx('font-mono text-xs leading-6 text-right pr-2', virtualize ? 'absolute left-0 right-0' : 'pt-4')}
+          style={virtualize ? { top: `${lineTop(layout, start + 1) + layout.paddingTop}px` } : undefined}
         >
           {Array.from({ length: end - start }, (_, i) => {
             const lineNum = start + i + 1;
-            const isActive = lineNum === activeLineNumber;
             return (
               <div
                 key={lineNum}
-                style={{ height: `${GUTTER_LINE_HEIGHT}px` }}
-                className={isActive
+                style={{ height: `${lineBoxHeight(layout, lineNum)}px` }}
+                className={lineNum === activeLineNumber
                   ? 'text-[var(--color-text)] bg-[var(--color-hover)]'
                   : 'text-[var(--color-text-muted)]'
                 }
@@ -356,9 +339,6 @@ function SelectionCommentPopover({
 /*  DiffView                                                            */
 /* ------------------------------------------------------------------ */
 
-/** LINE_HEIGHT must match the editor textarea (leading-6 = 24px). */
-const DIFF_LINE_HEIGHT = 24;
-
 interface DiffViewProps {
   lines: DiffLine[];
   /** Currently active popover diff-line index (0-based). */
@@ -408,6 +388,10 @@ function DiffView({
 
   // Active line for popover
   const activeLine = activePopoverIndex != null ? lines[activePopoverIndex] : null;
+  // Its row as drawn: a long line wraps, so an index says nothing about where it is.
+  const activeRow = activePopoverIndex != null
+    ? scrollRef.current?.children[activePopoverIndex] as HTMLElement | undefined
+    : undefined;
 
   return (
     <pre
@@ -466,8 +450,8 @@ function DiffView({
               : undefined
           }
           lineText={activeLine.content}
-          topOffset={activePopoverIndex * DIFF_LINE_HEIGHT - diffScrollTop}
-          lineHeight={DIFF_LINE_HEIGHT}
+          topOffset={(activeRow?.offsetTop ?? 0) - diffScrollTop}
+          lineHeight={activeRow?.offsetHeight}
           anchorRef={scrollRef as unknown as React.RefObject<HTMLDivElement>}
           anchorEdge="left"
         />
@@ -582,6 +566,7 @@ export default function FileEditorCore({
   workspaceId,
   initialContent = '',
   onSave,
+  onDiskRead,
   onClose,
   gitStatus,
   onAttachToChat,
@@ -599,6 +584,7 @@ export default function FileEditorCore({
   onViewChange,
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
+  const toast = useContext(ToastContext);
   // The file's rendered preview, if it has one — the ONE table in ./filePreviews
   // (md / svg / ipynb / mermaid; canvas-file-types.md P3).
   const previewKind = previewKindOf(fileName);
@@ -614,9 +600,10 @@ export default function FileEditorCore({
   const [savedContent, setSavedContent] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
-  // True when the unsaved-warning modal was opened by the Reload button (vs Close).
-  // Distinguishes the modal's forward action: reload-from-disk vs revert-and-close.
-  const [reloadPending, setReloadPending] = useState(false);
+  // What the unsaved-changes question is about: closing, the Reload button, or a save
+  // refused because the file on disk is a newer one, or is gone.
+  const [unsavedAsk, setUnsavedAsk] = useState<'close' | 'reload' | 'conflict' | 'gone'>('close');
+  const refused = unsavedAsk === 'conflict' || unsavedAsk === 'gone';
   const [showDiff, setShowDiff] = useState(initialShowDiff ?? false);
   // md/svg default to PREVIEW (view), not the raw edit textarea — a user opening
   // a doc in Canvas sees rendered content first. Guards: (1) a file opened with
@@ -643,7 +630,6 @@ export default function FileEditorCore({
   // surface is kept here and frozen into `commentMark` when Comment is clicked.
   const lastSelectionRef = useRef<CommentMark | null>(null);
   const [commentMark, setCommentMark] = useState<CommentMark | null>(null);
-  const commentMarkRef = useRef<HTMLPreElement>(null);
   const [attachFeedback, setAttachFeedback] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   // Viewport height of the scroll area — drives the virtualized gutter's window.
@@ -670,6 +656,7 @@ export default function FileEditorCore({
   }, []);
   const rootRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const currentMatchRef = useRef<HTMLElement>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
 
   // Track the scroll-area viewport height for the virtualized gutter. Seed on
@@ -733,6 +720,12 @@ export default function FileEditorCore({
   hasUnsavedEditsRef.current = hasUnsavedEdits;
   const onContentChangeRef = useRef(onContentChange);
   onContentChangeRef.current = onContentChange;
+  const onDiskReadRef = useRef(onDiskRead);
+  onDiskReadRef.current = onDiskRead;
+  const tookFromDisk = useCallback((text: string, revision: string | undefined) => {
+    setSavedContent(text);
+    onDiskReadRef.current?.(text, revision);
+  }, []);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   useEffect(() => { onDirtyChangeRef.current?.(hasUnsavedEdits); }, [hasUnsavedEdits]);
@@ -758,17 +751,17 @@ export default function FileEditorCore({
       inFlight = true;
       const mine = ++seq;
       try {
-        const resp = await api.get<{ content: string }>('/workspace/file', {
-          params: { path: filePath },
+        const resp = await api.get<{ content: string; revision?: string }>('/workspace/file', {
+          params: { path: filePath, text_only: 1 },
         });
         const freshContent = resp.data.content;
         // Re-check after the await: the user may have typed while the read was in
         // flight, and those edits must not be overwritten by the disk copy.
         if (!alive || mine !== seq || hasUnsavedEditsRef.current) return;
+        tookFromDisk(freshContent, resp.data.revision);
         if (freshContent !== contentRef.current) {
           setHighlightedLines(changedLineSet(contentRef.current || '', freshContent));
           setContent(freshContent);
-          setSavedContent(freshContent);
           onContentChangeRef.current?.(freshContent);
           clearTimeout(highlightTimerRef.current);
           highlightTimerRef.current = setTimeout(() => setHighlightedLines(new Set()), 5000);
@@ -795,7 +788,7 @@ export default function FileEditorCore({
     // D1 (run_5d9178bf): subscribe via the single fileChangedBroker.
     const unsub = subscribeFileChanged(handler);
     return () => { alive = false; unsub(); clearTimeout(timer); clearTimeout(highlightTimerRef.current); };
-  }, [filePath]);
+  }, [filePath, tookFromDisk]);
 
   // ── Visibility-based refetch: reload when app/tab becomes visible if >3s idle ──
   useEffect(() => {
@@ -804,13 +797,13 @@ export default function FileEditorCore({
       if (Date.now() - lastFetchRef.current < 3000) return;
       if (hasUnsavedEditsRef.current) return;
       try {
-        const resp = await api.get<{ content: string }>('/workspace/file', { params: { path: filePath } });
+        const resp = await api.get<{ content: string; revision?: string }>('/workspace/file', { params: { path: filePath, text_only: 1 } });
         const fresh = resp.data.content;
         if (hasUnsavedEditsRef.current) return;   // typed during the read: keep the edits
+        tookFromDisk(fresh, resp.data.revision);
         if (fresh !== contentRef.current) {
           setHighlightedLines(changedLineSet(contentRef.current || '', fresh));
           setContent(fresh);
-          setSavedContent(fresh);
           onContentChangeRef.current?.(fresh);
           clearTimeout(highlightTimerRef.current);
           highlightTimerRef.current = setTimeout(() => setHighlightedLines(new Set()), 5000);
@@ -827,7 +820,7 @@ export default function FileEditorCore({
       window.removeEventListener('focus', handleVisibility);
       clearTimeout(highlightTimerRef.current);
     };
-  }, [filePath]);
+  }, [filePath, tookFromDisk]);
 
   // L3: Review mode — inline comments (used for both normal review and diff review)
   // filePath key enables sessionStorage persistence across tab switches (U10).
@@ -927,7 +920,6 @@ export default function FileEditorCore({
   // happened is said whenever the chat may not show it: a kept draft, the full-screen
   // editor (the chat is behind it), or no chat input at all (a read-only tab), in
   // which case the caller keeps the comments.
-  const toast = useContext(ToastContext);
   const deliverReview = useCallback((text: string): InjectOutcome => {
     const outcome = dispatchInjectChatInput({ text, focus: true, autoSend: true, append: true });
     if (outcome === 'none') {
@@ -1113,17 +1105,19 @@ export default function FileEditorCore({
     return () => hl.registry.delete(COMMENT_HIGHLIGHT);
   }, [commentMark]);
 
-  // Source: the mark overlay must start at the textarea's current scroll position.
-  useLayoutEffect(() => {
-    if (commentMark?.kind === 'source' && commentMarkRef.current && textareaRef.current) {
-      commentMarkRef.current.scrollTop = textareaRef.current.scrollTop;
-    }
-  }, [commentMark]);
+  // The marks drawn over the text (changed lines, search hits, the selection under
+  // comment): each is a box like the textarea's with the whole text in it, so its rows
+  // wrap alike, and it scrolls with the textarea from the moment it appears.
+  const overlaysRef = useRef(new Set<HTMLElement>());
+  const overlayRef = useCallback((el: HTMLElement | null) => {
+    if (!el) return undefined;
+    overlaysRef.current.add(el);
+    el.scrollTop = textareaRef.current?.scrollTop ?? 0;
+    return () => { overlaysRef.current.delete(el); };
+  }, []);
 
   const handleScroll = useCallback(() => {
-    if (commentMarkRef.current && textareaRef.current) {
-      commentMarkRef.current.scrollTop = textareaRef.current.scrollTop;
-    }
+    for (const el of overlaysRef.current) el.scrollTop = textareaRef.current?.scrollTop ?? 0;
     if (textareaRef.current && highlightRef.current) {
       const top = textareaRef.current.scrollTop;
       highlightRef.current.scrollTop = top;
@@ -1160,14 +1154,30 @@ export default function FileEditorCore({
     }
   }, [closeSignal, onClose]);
 
-  const handleSave = useCallback(async () => {
+  // One save at a time: a second one sent before the first is answered would carry the
+  // same revision and be refused over the person's own text. It runs after the first, with
+  // the text as it is then.
+  const savingRef = useRef(false);
+  const saveAgainRef = useRef(false);
+  const save = useCallback(async (overwrite: boolean) => {
+    if (savingRef.current) { saveAgainRef.current = true; return; }
+    savingRef.current = true;
     setIsSaving(true);
+    let text = contentRef.current;
     try {
-      await onSave(content);
-      // Track saved content separately so hasUnsavedEdits resets,
-      // but originalContent (committed/HEAD baseline) stays intact for Show Changes.
-      setSavedContent(content);
+      for (let first = true; first || (saveAgainRef.current && contentRef.current !== text); first = false) {
+        saveAgainRef.current = false;
+        text = contentRef.current;
+        await (first && overwrite ? onSave(text, { overwrite: true }) : onSave(text));
+        // Track saved content separately so hasUnsavedEdits resets,
+        // but originalContent (committed/HEAD baseline) stays intact for Show Changes.
+        setSavedContent(text);
+      }
+      // Typed while the save was on its way: the parent has just been told the file is
+      // clean, and the unsaved state itself did not change, so nothing else would say so.
+      if (contentRef.current !== text) onDirtyChangeRef.current?.(true);
 
+      savingRef.current = false; // what follows is not the save
       // L2: Auto-diff feedback — fetch diff after save and notify parent
       if (onSaveWithDiff) {
         try {
@@ -1183,24 +1193,33 @@ export default function FileEditorCore({
         }
       }
 
-      // In modal mode: close after save (legacy behavior)
+      // In modal mode: close after save (legacy behavior), unless there is more to save.
       // In panel mode: stay open so user can see Swarm's response
-      if (variant === 'modal') {
+      if (variant === 'modal' && contentRef.current === text) {
         onClose();
       }
     } catch (error) {
-      const status =
-        (error as { statusCode?: number })?.statusCode ??
-        (error as { response?: { status?: number } })?.response?.status;
-      if (status === 409) {
-        setReloadPending(true);
+      if (error instanceof SaveConflict) {
+        setUnsavedAsk(error.gone ? 'gone' : 'conflict');
         setShowUnsavedWarning(true);
+      } else {
+        // the api layer puts the backend's own reason, or a translated one, in `message`
+        const reason = (error as { message?: string })?.message || String(error);
+        toast?.addToast({ severity: 'error', message: t('ui.FileEditorCore.saveFailed', { reason }) });
       }
       console.error('Failed to save file:', error);
     } finally {
+      savingRef.current = false;
+      saveAgainRef.current = false;
       setIsSaving(false);
     }
-  }, [content, onSave, onClose, variant, filePath, fileName, onSaveWithDiff]);
+  }, [onSave, onClose, variant, filePath, fileName, onSaveWithDiff, toast, t]);
+  const handleSave = useCallback(() => save(false), [save]);
+  const handleOverwrite = useCallback(() => {
+    setShowUnsavedWarning(false);
+    setUnsavedAsk('close');
+    return save(true);
+  }, [save]);
 
   const handleSearchClose = useCallback(() => {
     setShowSearch(false);
@@ -1209,17 +1228,16 @@ export default function FileEditorCore({
     textareaRef.current?.focus();
   }, []);
 
-  // --- Reset state when content changes (e.g. file switch in panel mode) ---
-  // Only when the file the state was set up for changes. The state's initial values
-  // already equal what this resets, and React runs this effect after the editor is
-  // painted, so running it on mount overwrote an edit made in that gap (the tab then
-  // never turned dirty). Comparing values also keeps StrictMode's second run a no-op.
-  const resetForRef = useRef({ initialContent, filePath, fileName, initialShowDiff });
+  // --- Reset state when another file is shown in this editor ---
+  // Only another file: `initialContent` changing under the same file is the parent handing
+  // back what this editor saved or reloaded, sometimes later than the person typed on.
+  // The first run is skipped by the same comparison: the state's initial values already
+  // equal what this resets, and React runs it after the paint, over an edit made in that gap.
+  const resetForRef = useRef({ filePath, fileName, initialShowDiff });
   useEffect(() => {
     const last = resetForRef.current;
-    if (last.initialContent === initialContent && last.filePath === filePath
-      && last.fileName === fileName && last.initialShowDiff === initialShowDiff) return;
-    resetForRef.current = { initialContent, filePath, fileName, initialShowDiff };
+    if (last.filePath === filePath && last.fileName === fileName && last.initialShowDiff === initialShowDiff) return;
+    resetForRef.current = { filePath, fileName, initialShowDiff };
     setContent(initialContent);
     setOriginalContent(committedContent ?? initialContent);
     setSavedContent(null);
@@ -1249,7 +1267,7 @@ export default function FileEditorCore({
     // this adds no extra fires but removes a latent stale-closure (Gate-2 MED).
     // committedContent is NOT a dep: it can land after the content (C5) and must not
     // reset what the user is doing; the effect below takes it on its own.
-  }, [initialContent, filePath, fileName, initialShowDiff, review.resetReviewMode]); // eslint-disable-line react-hooks/exhaustive-deps -- review object stable
+  }, [filePath, fileName, initialShowDiff, review.resetReviewMode]); // eslint-disable-line react-hooks/exhaustive-deps -- review object stable
 
   // The committed baseline landing after the content: it only changes what Changes
   // compares against, never the text, the view or the unsaved state.
@@ -1285,12 +1303,10 @@ export default function FileEditorCore({
     clearTimeout(highlightDebounceRef.current);
     highlightDebounceRef.current = setTimeout(() => {
       if (!highlightRef.current) return;
-      const escaped = content
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
       try {
-        const highlighted = hljs.highlight(escaped, { language }).value;
+        // highlight() escapes the text itself: escaped twice, `<` was drawn as `&lt;`
+        // and every later character of its row stood beside the one being edited.
+        const highlighted = hljs.highlight(content, { language }).value;
         highlightRef.current.innerHTML = highlighted + '\n';
       } catch {
         highlightRef.current.textContent = content + '\n';
@@ -1323,6 +1339,9 @@ export default function FileEditorCore({
   useEscape(variant === 'modal', handleEscape, rootRef);
   const handleRootKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (variant === 'modal' || e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    // React also hands over keys pressed in what this editor draws outside itself (the
+    // comment box, the unsaved question): those are layers and answer Escape themselves.
+    if (!rootRef.current?.contains(e.target as Node)) return;
     e.preventDefault();
     handleEscape();
   }, [variant, handleEscape]);
@@ -1334,7 +1353,7 @@ export default function FileEditorCore({
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's' && !showDiff && !readonly && isFocusWithinEditor(e)) {
         e.preventDefault();
-        handleSave();
+        if (!e.repeat) handleSave();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -1387,16 +1406,33 @@ export default function FileEditorCore({
 
   const handleContinueEditing = useCallback(() => {
     setShowUnsavedWarning(false);
-    setReloadPending(false);
+    setUnsavedAsk('close');
   }, []);
-  useDialogLayer(showUnsavedWarning, unsavedRef, handleContinueEditing, { first: true });
+  // WebKit focuses no button on a click, so after the Save button there is nothing to go
+  // back to but the text itself.
+  useDialogLayer(showUnsavedWarning, unsavedRef, handleContinueEditing, { first: true, fallback: () => textareaRef.current });
+  // A comment box that closed leaves the caret where the text is, unless the person put it
+  // elsewhere (another field, the chat after Send now).
+  const commentOpen = review.activePopoverLine !== null || showSelectionComment || activeDiffPopoverIndex !== null;
+  const commentWasOpen = useRef(false);
+  useEffect(() => {
+    if (commentWasOpen.current && !commentOpen && document.activeElement === document.body) {
+      const ta = textareaRef.current;
+      // the comment is done with its selection; left in place, the closing key's own keyup
+      // would select it again and bring its toolbar back
+      ta?.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
+      (ta ?? rootRef.current)?.focus({ preventScroll: true });
+    }
+    commentWasOpen.current = commentOpen;
+  }, [commentOpen]);
 
   /** Refetch the file from disk and apply it (with changed-line highlight).
    *  Shared by the Reload button and its unsaved-edits confirm path. */
   const doReload = useCallback(async () => {
     try {
-      const resp = await api.get<{ content: string }>('/workspace/file', { params: { path: filePath } });
+      const resp = await api.get<{ content: string; revision?: string }>('/workspace/file', { params: { path: filePath, text_only: 1 } });
       const fresh = resp.data.content;
+      tookFromDisk(fresh, resp.data.revision);
       if (fresh !== contentRef.current) {
         const oldLines = (contentRef.current || '').split('\n');
         const newLines = fresh.split('\n');
@@ -1405,7 +1441,6 @@ export default function FileEditorCore({
           if (oldLines[i] !== newLines[i]) changed.add(i + 1);
         }
         setContent(fresh);
-        setSavedContent(fresh);
         onContentChange?.(fresh);
         if (changed.size > 0) {
           setHighlightedLines(changed);
@@ -1414,22 +1449,20 @@ export default function FileEditorCore({
         }
       }
     } catch { /* file gone — ignore */ }
-  }, [filePath, onContentChange]);
+  }, [filePath, onContentChange, tookFromDisk]);
 
   /** Discard unsaved edits AND reload from disk (Reload button's confirm path).
    *  Distinct from handleDiscardChanges (Close's path), which reverts + closes. */
   const handleDiscardAndReload = useCallback(async () => {
     setShowUnsavedWarning(false);
-    setReloadPending(false);
+    setUnsavedAsk('close');
     await doReload();
   }, [doReload]);
 
   // --- Computed ---
 
-  // Memoized: split of a large string is O(n) and this component re-renders on
-  // every scroll/select/keystroke — an un-memoized split re-walked the full 17MB
-  // string per frame (run_f71e5920, Gate-1). Recompute only when content changes.
-  const lineCount = useMemo(() => content.split('\n').length, [content]);
+  // Where each line sits, for everything placed beside the text by line number.
+  const layout = useLineLayout(textareaRef, content, showDiff || previewOn);
 
   // True when the file is too large for synchronous highlight/diff/search — those
   // features degrade silently, so the UI surfaces this flag as an explicit notice
@@ -1470,14 +1503,11 @@ export default function FileEditorCore({
       const sc = clientToCssScale();
       const cr = ta.getBoundingClientRect();
       const rect = { top: cr.top * sc, bottom: cr.bottom * sc, left: cr.left * sc, right: cr.right * sc, width: cr.width * sc };
-      const computedStyle = window.getComputedStyle(ta);
-      const lineHeight = parseFloat(computedStyle.lineHeight) || 24;
-      const paddingTop = parseFloat(computedStyle.paddingTop) || 16;
-      const endPos = ta.selectionEnd;
-      const linesBeforeEnd = content.slice(0, endPos).split('\n').length;
-      const linesBeforeStart = content.slice(0, ta.selectionStart).split('\n').length;
-      const top = rect.top + paddingTop + (linesBeforeEnd * lineHeight) - ta.scrollTop;
-      const selTop = rect.top + paddingTop + ((linesBeforeStart - 1) * lineHeight) - ta.scrollTop;
+      const endLine = content.slice(0, ta.selectionEnd).split('\n').length;
+      const startLine = content.slice(0, ta.selectionStart).split('\n').length;
+      const textTop = rect.top + layout.paddingTop - ta.scrollTop;
+      const top = textTop + lineTop(layout, endLine) + lineBoxHeight(layout, endLine);
+      const selTop = textTop + lineTop(layout, startLine);
       const left = rect.left + Math.min(rect.width * 0.4, 200); // 40% of width, max 200px
       const shownTop = Math.max(rect.top + 8, Math.min(top, rect.bottom - 40));
       setSelectionPopoverPos({
@@ -1494,7 +1524,7 @@ export default function FileEditorCore({
       setSelectionPopoverPos(null);
       setShowSelectionComment(false);
     }
-  }, [content, showSelectionComment]);
+  }, [content, showSelectionComment, layout]);
 
   const handleAttachToChat = useCallback(() => {
     if (!onAttachToChat || isAttached || attachFeedback) return;
@@ -1524,13 +1554,11 @@ export default function FileEditorCore({
   // press Enter repeatedly to navigate matches.
   const scrollToMatch = useCallback((matchIndex: number) => {
     if (!textareaRef.current || searchMatches.length === 0) return;
-    const match = searchMatches[matchIndex];
-    if (!match) return;
+    if (!searchMatches[matchIndex]) return;
     const ta = textareaRef.current;
-    // Scroll to approximately 1/3 from top of viewport
-    const lineHeight = 24; // leading-6 = 1.5rem = 24px
-    const targetScroll = match.lineIndex * lineHeight - ta.clientHeight / 3;
-    ta.scrollTop = Math.max(0, targetScroll);
+    // About a third from the top. The mark itself says where the match is: the overlay
+    // is laid out like the text, so a match deep in a wrapped line is found too.
+    ta.scrollTop = Math.max(0, (currentMatchRef.current?.offsetTop ?? 0) - ta.clientHeight / 3);
   }, [searchMatches]);
 
   // When currentMatchIndex changes, scroll the viewport to that match.
@@ -1607,7 +1635,7 @@ export default function FileEditorCore({
         // Guard unsaved edits, mirroring the SSE + visibility auto-refresh paths:
         // the warning opens in RELOAD mode, so its confirm reloads from disk.
         if (hasUnsavedEditsRef.current) {
-          setReloadPending(true);
+          setUnsavedAsk('reload');
           setShowUnsavedWarning(true);
           return;
         }
@@ -1756,10 +1784,11 @@ export default function FileEditorCore({
     <>
       <div
         ref={rootRef}
+        tabIndex={-1}
         className={iconOnly
           // Panel: the Canvas content card is the frame; no second card inside it.
-          ? 'relative bg-[var(--color-card)] flex flex-col h-full w-full overflow-hidden'
-          : 'bg-[var(--color-card)] border border-[var(--color-border)] shadow-2xl flex flex-col h-full w-full rounded-xl overflow-hidden'}
+          ? 'relative bg-[var(--color-card)] flex flex-col h-full w-full overflow-hidden outline-none'
+          : 'bg-[var(--color-card)] border border-[var(--color-border)] shadow-2xl flex flex-col h-full w-full rounded-xl overflow-hidden outline-none'}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={handleRootKeyDown}
         data-testid="file-editor-core"
@@ -1971,7 +2000,7 @@ export default function FileEditorCore({
             <>
               {review.isReviewMode ? (
                 <ReviewModeGutter
-                  lineCount={lineCount}
+                  layout={layout}
                   scrollTop={scrollTop}
                   viewportHeight={viewportHeight}
                   comments={review.comments}
@@ -1992,7 +2021,7 @@ export default function FileEditorCore({
                 />
               ) : (
                 <LineGutter
-                  lineCount={lineCount}
+                  layout={layout}
                   scrollTop={scrollTop}
                   activeLineNumber={activeLineNumber}
                   viewportHeight={viewportHeight}
@@ -2021,18 +2050,19 @@ export default function FileEditorCore({
                 {!syncDisabled && highlightedLines.size > 0 && (
                   <>
                     <pre
+                      ref={overlayRef}
                       className={clsx(
-                        'absolute inset-0 m-0 p-4 overflow-hidden',
+                        'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                         'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                         'pointer-events-none z-[1]',
                         '[word-break:break-all]'
                       )}
-                      style={{ tabSize: 4, transform: `translateY(-${scrollTop}px)` }}
+                      style={OVERLAY_STYLE}
                       aria-hidden="true"
                     >
                       {changedLineSegments(content, highlightedLines).map((seg, i) => (
                         seg.changed ? (
-                          <div key={i} className="border-l-3 border-green-500 bg-green-500/10 transition-opacity duration-1000" data-testid="changed-line">
+                          <div key={i} className="shadow-[inset_3px_0_0_var(--color-git-added)] bg-green-500/10 transition-opacity duration-1000" data-testid="changed-line">
                             <span className="invisible">{seg.text || ' '}</span>
                             {'\n'}
                           </div>
@@ -2087,44 +2117,32 @@ export default function FileEditorCore({
                 {/* Search highlight overlay */}
                 {showSearch && searchMatches.length > 0 && (
                   <pre
+                    ref={overlayRef}
                     className={clsx(
                       'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                       'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                       'pointer-events-none z-[1]',
                       '[word-break:break-all]'
                     )}
-                    style={{ scrollBehavior: 'auto', tabSize: 4, ...floatPad }}
+                    style={OVERLAY_STYLE}
                     aria-hidden="true"
+                    data-testid="search-marks"
                   >
-                    {content.split('\n').map((line, lineIdx) => {
-                      const lineMatches = searchMatches.filter((m: SearchMatch) => m.lineIndex === lineIdx);
-                      if (lineMatches.length === 0) return <div key={lineIdx}>{'\n'}</div>;
-                      const parts: React.ReactNode[] = [];
-                      let cursor = 0;
-                      lineMatches.forEach((m: SearchMatch, mi: number) => {
-                        if (m.startOffset > cursor) {
-                          parts.push(<span key={`t${mi}`} className="invisible">{line.slice(cursor, m.startOffset)}</span>);
+                    {matchParts(content, searchMatches).map((part, i) => (part.match === undefined ? (
+                      <span key={i} className="invisible">{part.text}</span>
+                    ) : (
+                      <mark
+                        key={i}
+                        ref={part.match === currentMatchIndex ? currentMatchRef : undefined}
+                        className={part.match === currentMatchIndex
+                          ? 'bg-[var(--color-warning)] text-[var(--color-text)] rounded-sm'
+                          : 'bg-[var(--color-warning)]/30 text-transparent rounded-sm'
                         }
-                        const isCurrentMatch = searchMatches.indexOf(m) === currentMatchIndex;
-                        parts.push(
-                          <mark
-                            key={`m${mi}`}
-                            className={isCurrentMatch
-                              ? 'bg-[var(--color-warning)] text-[var(--color-text)] rounded-sm'
-                              : 'bg-[var(--color-warning)]/30 text-transparent rounded-sm'
-                            }
-                            data-testid={isCurrentMatch ? 'current-search-match' : undefined}
-                          >
-                            {line.slice(m.startOffset, m.startOffset + m.length)}
-                          </mark>
-                        );
-                        cursor = m.startOffset + m.length;
-                      });
-                      if (cursor < line.length) {
-                        parts.push(<span key="tail" className="invisible">{line.slice(cursor)}</span>);
-                      }
-                      return <div key={lineIdx}>{parts}{'\n'}</div>;
-                    })}
+                        data-testid={part.match === currentMatchIndex ? 'current-search-match' : undefined}
+                      >
+                        {part.text}
+                      </mark>
+                    )))}
                   </pre>
                 )}
                 {/* Selection-under-comment overlay: same box and typography as the
@@ -2132,14 +2150,14 @@ export default function FileEditorCore({
                     on large files, like the search overlay (no full-content node). */}
                 {commentMark?.kind === 'source' && !largeContent && commentMark.end > commentMark.start && (
                   <pre
-                    ref={commentMarkRef}
+                    ref={overlayRef}
                     className={clsx(
                       'absolute inset-0 m-0 p-4 overflow-y-scroll overflow-x-hidden',
                       'font-mono text-sm leading-6 whitespace-pre-wrap break-words',
                       'pointer-events-none z-[1]',
                       '[word-break:break-all]'
                     )}
-                    style={{ scrollBehavior: 'auto', tabSize: 4, ...floatPad }}
+                    style={OVERLAY_STYLE}
                     aria-hidden="true"
                     data-testid="comment-selection-mark"
                   >
@@ -2262,16 +2280,23 @@ export default function FileEditorCore({
                 warning
               </span>
               <h3 id="unsaved-warning-title" className="text-lg font-semibold text-[var(--color-text)]">
-                {t('ui.FileEditorCore.unsavedTitle')}
+                {unsavedAsk === 'gone' ? t('ui.FileEditorCore.goneTitle')
+                  : unsavedAsk === 'conflict' ? t('ui.FileEditorCore.conflictTitle') : t('ui.FileEditorCore.unsavedTitle')}
               </h3>
             </div>
             <p className="text-[var(--color-text-muted)] mb-6">
-              {t('ui.FileEditorCore.unsavedBefore')}<strong>{fileName}</strong>{t('ui.FileEditorCore.unsavedAfter')}
-              {reloadPending
-                ? t('ui.FileEditorCore.unsavedReloadQuestion')
-                : t('ui.FileEditorCore.unsavedDiscardQuestion')}
+              {refused ? (
+                <><strong>{fileName}</strong>{unsavedAsk === 'gone' ? t('ui.FileEditorCore.goneBody') : t('ui.FileEditorCore.conflictBody')}</>
+              ) : (
+                <>
+                  {t('ui.FileEditorCore.unsavedBefore')}<strong>{fileName}</strong>{t('ui.FileEditorCore.unsavedAfter')}
+                  {unsavedAsk === 'reload'
+                    ? t('ui.FileEditorCore.unsavedReloadQuestion')
+                    : t('ui.FileEditorCore.unsavedDiscardQuestion')}
+                </>
+              )}
             </p>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button
                 variant="secondary"
                 size="sm"
@@ -2280,14 +2305,21 @@ export default function FileEditorCore({
               >
                 {t('ui.FileEditorCore.continueEditing')}
               </Button>
-              <Button
+              {refused && (
+                <Button variant="secondary" size="sm" onClick={handleOverwrite} data-testid="unsaved-warning-overwrite">
+                  {unsavedAsk === 'gone' ? t('ui.FileEditorCore.goneSave') : t('ui.FileEditorCore.conflictOverwrite')}
+                </Button>
+              )}
+              {unsavedAsk !== 'gone' && <Button
                 variant="danger"
                 size="sm"
-                onClick={reloadPending ? handleDiscardAndReload : handleDiscardChanges}
+                onClick={unsavedAsk === 'close' ? handleDiscardChanges : handleDiscardAndReload}
                 data-testid="unsaved-warning-discard"
               >
-                {reloadPending ? t('ui.FileEditorCore.discardAndReload') : t('ui.FileEditorCore.discardChanges')}
-              </Button>
+                {unsavedAsk === 'conflict' ? t('ui.FileEditorCore.conflictUseDisk')
+                  : unsavedAsk === 'reload' ? t('ui.FileEditorCore.discardAndReload')
+                    : t('ui.FileEditorCore.discardChanges')}
+              </Button>}
             </div>
           </div>
         </div>

@@ -26,7 +26,7 @@ export interface FileEditorModalProps {
   fileName: string;
   workspaceId: string;
   initialContent?: string;
-  onSave: (content: string) => Promise<void>;
+  onSave: (content: string, opts?: { overwrite?: boolean }) => Promise<void>;
   onClose: () => void;
   /** Git status of the file, used to render a status badge in the header. */
   gitStatus?: GitStatus;

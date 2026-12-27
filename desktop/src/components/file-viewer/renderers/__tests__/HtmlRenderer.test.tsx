@@ -83,7 +83,6 @@ vi.mock('../../../../services/tauri', () => ({
 const PROPS = {
   filePath: 'Knowledge/Reports/my report.html', // space → must be encoded
   fileName: 'my report.html',
-  content: '<!DOCTYPE html><html><body><h1>Hello</h1></body></html>',
   encoding: 'utf-8' as const,
   mimeType: 'text/html',
   fileSize: 1234,
@@ -99,6 +98,7 @@ afterEach(() => {
   globalThis.ResizeObserver = origRO;
 });
 
+const SOURCE = '<!DOCTYPE html><html><body><h1>Hello</h1></body></html>';
 const EXPECTED_RAW_URL = `http://localhost:18321/api/workspace/file/raw?path=${encodeURIComponent(PROPS.filePath)}`;
 
 describe('HtmlRenderer renders HTML inline via src=<raw endpoint URL>', () => {
@@ -144,21 +144,45 @@ describe('HtmlRenderer renders HTML inline via src=<raw endpoint URL>', () => {
     expect(calledUrl).not.toContain(' ');
   });
 
-  it('Source toggle shows the raw HTML markup in-app (no iframe path)', () => {
-    const { container } = render(<HtmlRenderer {...PROPS} />);
-    // toggle button carries a title attr; use it to disambiguate from any
-    // "Source" text that may appear elsewhere after toggling
-    fireEvent.click(screen.getByTitle('Show HTML source')); // rendered → source
-    // markup is escaped into a <pre><code> block
-    expect(container.querySelector('pre')).not.toBeNull();
-    expect(container.textContent).toContain('DOCTYPE html');
-    // still no iframe in source mode
-    expect(container.querySelector('iframe')).toBeNull();
+  it('reads nothing on open: the page comes from the raw URL alone', () => {
+    render(<HtmlRenderer {...PROPS} />);
+    expect(mockApiGet).not.toHaveBeenCalled();
   });
 
-  it('shows a graceful message when content is null', () => {
-    render(<HtmlRenderer {...PROPS} content={null} />);
-    expect(screen.getByText(/No HTML content available/i)).toBeInTheDocument();
+  it('Source reads the text once, when first shown, and draws the markup (no iframe)', async () => {
+    mockApiGet.mockResolvedValue({ data: { content: SOURCE } });
+    const { container } = render(<HtmlRenderer {...PROPS} sessionId="s1" />);
+    fireEvent.click(screen.getByTitle('Show HTML source'));
+    await waitFor(() => expect(container.querySelector('pre')).not.toBeNull());
+    expect(container.textContent).toContain('DOCTYPE html');
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(mockApiGet).toHaveBeenCalledWith('/workspace/file', {
+      params: { path: PROPS.filePath, text_only: 1, session_id: 's1' },
+    });
+    fireEvent.click(screen.getByText('Rendered'));
+    fireEvent.click(screen.getByTitle('Show HTML source'));
+    expect(container.querySelector('pre')).not.toBeNull();
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed read is tried again the next time Source is opened', async () => {
+    mockApiGet.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ data: { content: SOURCE } });
+    const { container } = render(<HtmlRenderer {...PROPS} />);
+    fireEvent.click(screen.getByTitle('Show HTML source'));
+    await screen.findByText(/source could not be read/i);
+    fireEvent.click(screen.getByText('Rendered'));
+    fireEvent.click(screen.getByTitle('Show HTML source'));
+    await waitFor(() => expect(container.textContent).toContain('DOCTYPE html'));
+  });
+
+  it.each([
+    ['an empty file', () => mockApiGet.mockResolvedValue({ data: { content: '' } }), /No HTML content available/i],
+    ['a failed read', () => mockApiGet.mockRejectedValue(new Error('down')), /source could not be read/i],
+  ])('Source says so for %s', async (_n, arrange, text) => {
+    arrange();
+    render(<HtmlRenderer {...PROPS} />);
+    fireEvent.click(screen.getByTitle('Show HTML source'));
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 });
 
@@ -235,12 +259,13 @@ describe('HtmlRenderer Fit-width mode', () => {
     expect(lastRO!.disconnect).toHaveBeenCalled();
   });
 
-  it('Source toggle still works from Fit mode (no iframe, shows markup)', () => {
+  it('Source toggle still works from Fit mode (no iframe, shows markup)', async () => {
+    mockApiGet.mockResolvedValue({ data: { content: SOURCE } });
     const { container } = render(<HtmlRenderer {...PROPS} />);
     fireEvent.click(screen.getByTitle('Show HTML source'));
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.querySelector('[data-testid="html-fit-sizer"]')).toBeNull();
-    expect(container.textContent).toContain('DOCTYPE html');
+    await waitFor(() => expect(container.textContent).toContain('DOCTYPE html'));
   });
 
   it('does NOT set state on a same-size resize (change-detecting bail avoids rerender churn)', () => {

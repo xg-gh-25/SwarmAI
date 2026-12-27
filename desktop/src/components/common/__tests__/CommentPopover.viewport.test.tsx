@@ -157,4 +157,16 @@ describe('CommentPopover — next to the line, inside the window', () => {
     render(<CommentPopover lineNumber={2} lineText="alpha beta" onSubmit={noop} onCancel={noop} topOffset={0} anchorRef={anchorAt({ top: 100, right: 300 })} />);
     expect(screen.getByTestId('comment-box-quote').textContent).toBe('alpha beta');
   });
+
+  it('takes the caret once it is on screen: focusing it while still hidden does nothing in a browser', () => {
+    setWindow(1400, 900, 1);
+    setPopoverSize(364, 220);
+    const seen: string[] = [];
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus').mockImplementation(function (this: HTMLTextAreaElement) {
+      seen.push(this.closest<HTMLElement>('[role="dialog"]')!.style.visibility);
+    });
+    render(<CommentPopover lineNumber={2} onSubmit={noop} onCancel={noop} topOffset={0} anchorRef={anchorAt({ top: 100, right: 300 })} />);
+    focus.mockRestore();
+    expect(seen).toEqual(['']);
+  });
 });

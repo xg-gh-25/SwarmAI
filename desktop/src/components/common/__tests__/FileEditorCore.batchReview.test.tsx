@@ -28,6 +28,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import FileEditorCore from '../FileEditorCore';
+import api from '../../../services/api';
 import { ToastContext } from '../../../contexts/ToastContext';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../../pages/chat/injectChatInput';
 
@@ -197,6 +198,33 @@ describe('B5 — a gutter comment sent on its own leaves the batch', () => {
   });
 });
 
+describe('Escape in the comment box', () => {
+  it('cancels the comment and leaves the file open', () => {
+    const onClose = vi.fn();
+    render(<FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={'one\ntwo'} variant="panel"
+      onSave={vi.fn()} onClose={onClose} />);
+    fireEvent.click(screen.getByTestId('review-mode-toggle'));
+    fireEvent.click(within(screen.getByTestId('review-gutter-line-numbers')).getAllByRole('button')[0]);
+    fireEvent.keyDown(screen.getByTestId('comment-input'), { key: 'Escape' });
+    expect(screen.queryByTestId('comment-popover')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    // the caret goes back to the text, so the next key works there
+    expect(document.activeElement).toBe(screen.getByTestId('file-editor-textarea'));
+  });
+});
+
+describe('Escape in a comment on a selection', () => {
+  it('ends with the selection: the toolbar does not come back', () => {
+    render(<FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={'one\ntwo'} variant="panel"
+      onSave={vi.fn()} onClose={vi.fn()} />);
+    selectInTextarea(0, 3);
+    fireEvent.click(screen.getByTestId('selection-comment-btn'));
+    fireEvent.keyDown(screen.getByTestId('selection-comment-input'), { key: 'Escape' });
+    fireEvent.keyUp(screen.getByTestId('file-editor-textarea'), { key: 'Escape' }); // the same key
+    expect(screen.queryByTestId('selection-comment-btn')).toBeNull();
+  });
+});
+
 describe('B5b — a selection comment opened from the gutter', () => {
   it('Send now sends it with its own multi-line quote and removes that comment', () => {
     render(<FileEditorCore {...md} />);
@@ -301,18 +329,22 @@ describe('B6b — gutter Send now with nothing listening', () => {
 });
 
 describe('B8b — only the content changed', () => {
-  it('a pending preview mark whose text is gone is dropped without any new comment', () => {
+  it('a pending preview mark whose text is gone is dropped without any new comment', async () => {
     const set = vi.fn();
     const del = vi.fn();
     class FakeHighlight { ranges: Range[]; constructor(...r: Range[]) { this.ranges = r; } }
     vi.stubGlobal('CSS', { highlights: { set, delete: del } });
     vi.stubGlobal('Highlight', FakeHighlight);
-    const { rerender } = render(<FileEditorCore {...md} />);
+    render(<FileEditorCore {...md} />);
     selectInPreview('alpha');
     comment('first');
     set.mockClear();
     del.mockClear();
-    rerender(<FileEditorCore {...md} initialContent={md.initialContent.replace('alpha beta', 'omega')} />);
+    // the agent rewrites the file: the editor reads it again
+    vi.mocked(api.get).mockResolvedValue({ data: { content: md.initialContent.replace('alpha beta', 'omega') } });
+    window.dispatchEvent(new CustomEvent('swarm:file-changed', { detail: { path: md.filePath } }));
+    await screen.findByText(/omega/, {}, { timeout: 4000 });
+    vi.mocked(api.get).mockResolvedValue({ data: {} });
     const lastSet = set.mock.calls.filter(([n]) => n === 'swarm-comment-pending').pop();
     const dropped = del.mock.calls.some(([n]) => n === 'swarm-comment-pending')
       || (lastSet && (lastSet[1] as FakeHighlight).ranges.length === 0);

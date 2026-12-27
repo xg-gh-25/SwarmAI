@@ -6,7 +6,7 @@
  * and reports page info via onStatusInfo.
  */
 
-import { useState, useCallback, useMemo, useRef, useEffect, memo } from 'react';
+import { useState, useCallback, useMemo, useRef, memo } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { useTranslation } from 'react-i18next';
 import { rawFileUrl } from '../utils/rawFileUrl';
@@ -164,19 +164,13 @@ const PdfRenderer = memo(function PdfRenderer({
     return `${zoomPct}%`;
   }, [zoomMode, zoomPct]);
 
-  // Keyboard navigation
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        prevPage();
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        nextPage();
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+  // Left / right turn the page while focus is in this viewer. A window listener took the
+  // arrows from the message box beside it; up / down are left to scrolling.
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    if (e.key === 'ArrowLeft') prevPage(); else nextPage();
   }, [prevPage, nextPage]);
 
   // --- No content ---
@@ -209,7 +203,9 @@ const PdfRenderer = memo(function PdfRenderer({
   const bufferPage = currentPage < numPages ? currentPage + 1 : null;
 
   return (
-    <div className="flex flex-col h-full">
+    // Focusable by script and click only: WebKit focuses no button on a click, so a click in
+    // the toolbar lands here and the arrow keys go on working.
+    <div className="flex flex-col h-full outline-none" tabIndex={-1} onKeyDown={handleKeyDown} data-testid="pdf-viewer">
       {/* Toolbar */}
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--color-border)] bg-[var(--color-bg)] shrink-0">
         {/* Page navigation */}
@@ -290,7 +286,10 @@ const PdfRenderer = memo(function PdfRenderer({
       {/* PDF content area */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto flex flex-col items-center py-4 px-6 bg-[var(--color-bg)]"
+        tabIndex={0}
+        role="region"
+        aria-label={fileName}
+        className="outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-primary)] flex-1 overflow-auto flex flex-col items-center py-4 px-6 bg-[var(--color-bg)]"
       >
         {loading && (
           <div className="flex items-center gap-2 text-[var(--color-text-muted)] py-12">
