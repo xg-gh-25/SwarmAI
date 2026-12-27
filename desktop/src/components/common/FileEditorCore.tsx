@@ -18,7 +18,6 @@
  */
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useContext } from 'react';
-import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { useHighlighter } from '../../utils/lazyLibs';
@@ -43,20 +42,24 @@ import { detectLanguage, isDirtyState, findAllMatches } from './FileEditorModal'
 import type { SearchMatch } from './FileEditorModal';
 import { useReviewMode } from '../../hooks/useReviewMode';
 import type { DiffContext, ReviewComment } from '../../hooks/useReviewMode';
+import { quoted } from '../../utils/reviewMessage';
 import { lineBoxHeight, lineTop, textHeight, useLineLayout, type LineLayout } from './lineLayout';
 import ReviewModeGutter from './ReviewModeGutter';
 import ReviewCommentsTray from './ReviewCommentsTray';
+import SessionCommentsTray, { useSayOutcome, useSendComments } from './SessionCommentsTray';
+import SelectionToolbar from './SelectionToolbar';
 import {
   computeGutterWindow,
   GUTTER_VIRTUALIZE_MIN_LINES,
 } from './gutterVirtualization';
 import { CanvasShown } from '../file-viewer/CanvasBeside';
 import { SendOut } from '../file-viewer/SendOut';
+import { CanvasChat, useCommentSession } from '../file-viewer/canvasChat';
 import { SaveConflict } from './saveConflict';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
 import { dispatchInjectChatInput, type InjectOutcome } from '../../pages/chat/injectChatInput';
 import { ToastContext } from '../../contexts/ToastContext';
-import { clientToCssScale, layoutViewportWidth } from '../../utils/layoutViewport';
+import { rectToCssScale, layoutViewportWidth } from '../../utils/layoutViewport';
 
 // HIGHLIGHT_MAX_CHARS / shouldProcessSync live in ./editorLimits (shared with the
 // preview table, ./filePreviews, which FileEditorCore imports — no import cycle).
@@ -633,7 +636,7 @@ export default function FileEditorCore({
   const [activeLineNumber, setActiveLineNumber] = useState<number | undefined>(undefined);
   const [selectionText, setSelectionText] = useState('');
   // Where the selection toolbar / comment popover sit, in layout CSS px (what
-  // `style.top/left` are in). Producers scale client-px rects by clientToCssScale(),
+  // `style.top/left` are in). Producers scale rects by rectToCssScale(),
   // so the popover lands on the selection at any app zoom.
   const [selectionPopoverPos, setSelectionPopoverPos] = useState<SelectionPos | null>(null);
   const [showSelectionComment, setShowSelectionComment] = useState(false);
@@ -837,9 +840,12 @@ export default function FileEditorCore({
     };
   }, [filePath, tookFromDisk]);
 
-  // L3: Review mode — inline comments (used for both normal review and diff review)
-  // filePath key enables sessionStorage persistence across tab switches (U10).
-  const review = useReviewMode(content, filePath);
+  // L3: Review mode — inline comments (used for both normal review and diff review). They
+  // are in the chat session's one list; before the tab's first message, in the hook.
+  const commentSession = useCommentSession();
+  const chatTab = useContext(CanvasChat)?.tabId;
+  const review = useReviewMode(content, filePath, { session: noChat ? null : commentSession, tabId: chatTab });
+  const sendComments = useSendComments(commentSession, variant === 'modal');
 
   // Direct edits in the Markdown preview (blockEdit/useBlockEdit): which text to write is
   // decided there; the text, the save and the conflict question stay this editor's.
@@ -989,17 +995,9 @@ export default function FileEditorCore({
   // happened is said whenever the chat may not show it: a kept draft, the full-screen
   // editor (the chat is behind it), or no chat input at all (a read-only tab), in
   // which case the caller keeps the comments.
-  const deliverReview = useCallback((text: string): InjectOutcome => {
-    const outcome = dispatchInjectChatInput({ text, focus: true, autoSend: true, append: true });
-    if (outcome === 'none') {
-      toast?.addToast({ severity: 'warning', message: t('ui.ReviewCommentsTray.noChat'), autoDismiss: true });
-    } else if (outcome === 'appended') {
-      toast?.addToast({ severity: 'info', message: t('ui.ReviewCommentsTray.appendedToDraft') });
-    } else if (variant === 'modal') {
-      toast?.addToast({ severity: 'success', message: t('ui.ReviewCommentsTray.sent') });
-    }
-    return outcome;
-  }, [toast, t, variant]);
+  const sayOutcome = useSayOutcome(variant === 'modal');
+  const deliverReview = useCallback((text: string): InjectOutcome =>
+    sayOutcome(dispatchInjectChatInput({ text, focus: true, autoSend: true, append: true })), [sayOutcome]);
 
   const handleSendReviewComment = useCallback(
     (comment: string, selectedTextOverride?: string): InjectOutcome => {
@@ -1039,7 +1037,7 @@ export default function FileEditorCore({
     if (commentMark?.kind === 'preview' && typeof commentMark.range.getBoundingClientRect === 'function') {
       const r = commentMark.range.getBoundingClientRect();
       if (r.width || r.height) {
-        const sc = clientToCssScale();
+        const sc = rectToCssScale();
         return { top: r.top * sc, bottom: r.bottom * sc, left: pos.left };
       }
     }
@@ -1049,6 +1047,14 @@ export default function FileEditorCore({
     return { top: pos.selTop - shift, bottom: pos.selBottom - shift, left: pos.left };
   }, [selectionPopoverPos, commentMark]);
 
+  const closeSelection = useCallback(() => {
+    setSelectionText('');
+    setSelectionPopoverPos(null);
+    setSelectionLines(null);
+    setShowSelectionComment(false);
+    window.getSelection()?.removeAllRanges();
+  }, []);
+
   const handleAddSelectionComment = useCallback(
     (text: string) => {
       const added = review.addSelectionComment(selectionText, text, selectionLines);
@@ -1057,13 +1063,9 @@ export default function FileEditorCore({
         pendingRangesRef.current.set(added.id, mark.range);
         setPendingRangesVersion((v) => v + 1);
       }
-      setSelectionText('');
-      setSelectionPopoverPos(null);
-      setSelectionLines(null);
-      setShowSelectionComment(false);
-      window.getSelection()?.removeAllRanges();
+      closeSelection();
     },
-    [review, selectionText, selectionLines, commentMark],
+    [review, selectionText, selectionLines, commentMark, closeSelection],
   );
 
   const handleSendAllComments = useCallback(() => {
@@ -1097,7 +1099,9 @@ export default function FileEditorCore({
     setPendingRangesVersion((v) => v + 1);
   }, [filePath]);
 
-  const reviewTray = (
+  const reviewTray = commentSession ? (
+    <SessionCommentsTray chatHidden={variant === 'modal'} />
+  ) : (
     <ReviewCommentsTray
       comments={review.comments}
       onUpdate={review.updateComment}
@@ -1106,6 +1110,24 @@ export default function FileEditorCore({
       onSendAll={handleSendAllComments}
     />
   );
+
+  // Send now in a session: the comment joins the list and goes alone, so it is followed like
+  // any other; 'appended' or nothing listening leaves it in the list.
+  const handleSelectionSendNow = (text: string) => {
+    if (!commentSession) {
+      if (handleSendReviewComment(text) === 'none') handleAddSelectionComment(text);
+      return;
+    }
+    const added = review.addSelectionComment(selectionText, text, selectionLines);
+    closeSelection();
+    sendComments([added.id]);
+  };
+  const handleGutterSendNow = (text: string, lineNumber: number, existing?: ReviewComment): InjectOutcome | 'handled' => {
+    if (!commentSession) return handleSendSingleComment(text, lineNumber, existing);
+    const id = existing ? review.updateComment(existing.id, text) : review.addComment(lineNumber, lineNumber, text).id;
+    if (id) sendComments([id]);
+    return 'handled';
+  };
 
   // Send now from a gutter line: the text it is about is the open comment's own (a
   // selection comment spans its quote), else the clicked line.
@@ -1131,7 +1153,7 @@ export default function FileEditorCore({
     if (sel && text.trim() && box && sel.anchorNode && box.contains(sel.anchorNode)) {
       const range = sel.getRangeAt(0);
       const r = range.getBoundingClientRect();
-      const sc = clientToCssScale();
+      const sc = rectToCssScale();
       lastSelectionRef.current = { kind: 'preview', range: range.cloneRange() };
       onDirectSelect(range);
       setSelectionText(text);
@@ -1151,8 +1173,7 @@ export default function FileEditorCore({
     const where = selectionLines
       ? (selectionLines[0] === selectionLines[1] ? ` line ${selectionLines[0]}` : ` lines ${selectionLines[0]}-${selectionLines[1]}`)
       : '';
-    const quote = selectionText.replace(/\s+$/, '').split('\n').map((l) => `> ${l}`).join('\n');
-    dispatchInjectChatInput({ text: `From \`${filePath}\`${where}:\n${quote}\n`, focus: true, append: true });
+    dispatchInjectChatInput({ text: `From \`${filePath}\`${where}:${quoted(selectionText)}\n`, focus: true, append: true });
     setSelectionText('');
     setSelectionPopoverPos(null);
     setSelectionLines(null);
@@ -1173,7 +1194,7 @@ export default function FileEditorCore({
     const r = mark.range.getBoundingClientRect();
     if (!r.width && !r.height) return; // under an open box
     const frame = view.getBoundingClientRect();
-    bar.style.top = `${r.bottom * clientToCssScale() + 4}px`;
+    bar.style.top = `${r.bottom * rectToCssScale() + 4}px`;
     bar.style.visibility = r.bottom < frame.top || r.top > frame.bottom ? 'hidden' : '';
   };
   useLayoutEffect(() => {
@@ -1621,7 +1642,7 @@ export default function FileEditorCore({
       ]);
       // Position floating button near end of selection using textarea geometry
       // The rect is client px; padding, line height and scrollTop are CSS px.
-      const sc = clientToCssScale();
+      const sc = rectToCssScale();
       const cr = ta.getBoundingClientRect();
       const rect = { top: cr.top * sc, bottom: cr.bottom * sc, left: cr.left * sc, right: cr.right * sc, width: cr.width * sc };
       const endLine = content.slice(0, ta.selectionEnd).split('\n').length;
@@ -1882,7 +1903,9 @@ export default function FileEditorCore({
         )}
       </div>
       <span className="canvas-bar-space" />
-      {review.comments.length > 0 && (
+      {commentSession ? !noChat && (
+        <SessionCommentsTray className="canvas-bar-comments editor-float-group pointer-events-auto" />
+      ) : review.comments.length > 0 && (
         <div className="editor-float-group pointer-events-auto">{reviewTray}</div>
       )}
       {hasUnsavedEdits && !readonly && (
@@ -2013,46 +2036,24 @@ export default function FileEditorCore({
         )}
 
         {/* Selection toolbar + comment popover (round 2, G3/G4) — one for the source
-            view and the markdown preview. Portaled to <body>: the Canvas column has
-            `contain: layout`, which makes it the containing block of a fixed
-            descendant, so a fixed toolbar rendered in place landed off-card. */}
-        {shown && !noChat && selectionText && selectionPopoverPos && !showSelectionComment && createPortal(
-          <div
-            ref={toolbarRef}
-            className="fixed z-[999] flex flex-wrap items-center gap-1 p-1 w-max rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
-            style={{ top: selectionPopoverPos.top, left: selectionPopoverPos.left }}
-            onMouseDown={(e) => e.preventDefault()}
-            data-testid="selection-toolbar"
-          >
-            <button className="btn-sm btn-primary" onClick={() => { direct.drop(); commentOpenScrollRef.current = textareaRef.current?.scrollTop ?? 0; setCommentMark(lastSelectionRef.current); setShowSelectionComment(true); }} data-testid="selection-comment-btn">
-              <span className="material-symbols-outlined icon-xs">comment</span>
-              {t('ui.FileEditorCore.comment')}
-            </button>
-            {direct.canEdit && (
-              <button className="btn-sm btn-ghost" onClick={direct.editPicked} title={t('ui.BlockEdit.editTitle')} data-testid="selection-edit-btn">
-                <span className="material-symbols-outlined icon-xs">edit</span>
-                {t('common.button.edit')}
-              </button>
-            )}
-            {direct.canDelete && (
-              <button className="btn-sm btn-ghost" onClick={direct.deletePicked} data-testid="selection-delete-btn">
-                <span className="material-symbols-outlined icon-xs">delete</span>
-                {t('common.button.delete')}
-              </button>
-            )}
-            <button className="btn-sm btn-ghost" onClick={handleAttachSelection} data-testid="selection-attach-btn">
-              <span className="material-symbols-outlined icon-xs">attach_file</span>
-              {t('ui.FileEditorCore.attachToChat')}
-            </button>
-          </div>,
-          document.body,
+            view and the markdown preview. */}
+        {shown && !noChat && selectionText && selectionPopoverPos && !showSelectionComment && (
+          <SelectionToolbar
+            boxRef={toolbarRef}
+            top={selectionPopoverPos.top}
+            left={selectionPopoverPos.left}
+            onComment={() => { direct.drop(); commentOpenScrollRef.current = textareaRef.current?.scrollTop ?? 0; setCommentMark(lastSelectionRef.current); setShowSelectionComment(true); }}
+            onEdit={direct.canEdit ? direct.editPicked : undefined}
+            onDelete={direct.canDelete ? direct.deletePicked : undefined}
+            onAttach={handleAttachSelection}
+          />
         )}
         {showSelectionComment && selectionText && selectionPopoverPos && (
           <SelectionCommentPopover
             getTarget={getSelectionTarget}
             quote={selectionText}
             onAdd={handleAddSelectionComment}
-            onSendNow={(text) => { if (handleSendReviewComment(text) === 'none') handleAddSelectionComment(text); }}
+            onSendNow={handleSelectionSendNow}
             onCancel={() => { setShowSelectionComment(false); setSelectionPopoverPos(null); }}
           />
         )}
@@ -2156,7 +2157,7 @@ export default function FileEditorCore({
                     review.setEditingCommentId(null);
                   }}
                   getCommentForLine={review.getCommentForLine}
-                  onSendSingle={handleSendSingleComment}
+                  onSendSingle={handleGutterSendNow}
                   isCommentApplied={review.isCommentApplied}
                   getLineText={(n) => contentLinesForReview[n - 1] ?? ''}
                 />
@@ -2242,7 +2243,7 @@ export default function FileEditorCore({
                           lastSelectionRef.current = null; // nothing selected on screen to mark
                           setShowSelectionComment(true);
                           const rootRect = rootRef.current?.getBoundingClientRect();
-                          const sc = clientToCssScale();
+                          const sc = rectToCssScale();
                           const top = (rootRect?.top ?? 0) * sc + 50;
                           setSelectionPopoverPos({ top, left: (rootRect?.left ?? 0) * sc + 100, selTop: top, selBottom: top });
                           setHighlightedLines(new Set());

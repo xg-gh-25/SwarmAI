@@ -1,30 +1,37 @@
 /**
- * ReviewCommentsTray — the Canvas file's pending review comments, sent as one batch.
+ * ReviewCommentsTray — review comments that are not sent yet, sent as one batch.
  *
- * Every way of commenting on a file (a gutter line, a diff line, a selection in the
- * source view or the markdown preview) adds to one list (`useReviewMode`). This tray
- * shows it while it is not empty: a count that opens the list (each comment whole,
- * with the text it was made on, editable and removable) and one Send that hands all
- * of them to the chat as a single message, so the agent revises once.
+ * Every way of commenting on a file adds to one list: a chat session's, over all its files
+ * (SessionCommentsTray), or before a tab's first message the file's own (`useReviewMode`).
+ * This tray shows it while it is not empty: a count that opens the list (each comment whole,
+ * under its file, with the text it was made on, editable and removable) and one Send that
+ * hands all of them to the chat as a single message, so the agent revises once. Comments
+ * whose message has not left yet are only counted.
  *
- * The list is a layer: Escape and a click outside close it. Clear all asks once
+ * The list is a layer: Escape and a press outside (in a framed page too) close it. Clear all asks once
  * (a second click clears).
  *
  * Key exports:
  * - `ReviewCommentsTray` (default) — count + list + Send
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
-import { useEscape } from '../../hooks/useLayer';
-import { hasLines, type ReviewComment } from '../../hooks/useReviewMode';
-import { clientToCssScale } from '../../utils/layoutViewport';
+import { useEscape, useFrameFocus } from '../../hooks/useLayer';
+import { hasLines, type ReviewComment } from '../../utils/reviewMessage';
+import { rectToCssScale } from '../../utils/layoutViewport';
 import { COMMENT_POPOVER_CLASS, COMMENT_TEXTAREA_CLASS, placedStyle, usePopoverPlacement, type PopoverTarget } from './CommentPopover';
 
+/** A comment of a list over several files says which one it is on; they come file by file.
+ *  `mark`: its number on the page. */
+export type TrayComment = ReviewComment & { file?: string; mark?: number };
+
 interface ReviewCommentsTrayProps {
-  comments: ReviewComment[];
+  comments: TrayComment[];
+  /** How many are in a message that has not left yet. */
+  going?: number;
   onUpdate: (id: string, text: string) => void;
   onRemove: (id: string) => void;
   onClearAll: () => void;
@@ -34,8 +41,12 @@ interface ReviewCommentsTrayProps {
 function useLocationLabel() {
   const { t } = useTranslation();
   return (c: ReviewComment): string => {
-    const where = !hasLines(c)
-      ? t('ui.ReviewCommentsTray.previewSelection')
+    const inPage = [
+      c.page && t('ui.ReviewCommentsTray.page', { page: c.page }),
+      t(c.block ? 'ui.ReviewCommentsTray.element' : 'ui.ReviewCommentsTray.previewSelection'),
+    ].filter(Boolean).join(' · ');
+    const where = c.wholeFile ? t('ui.ReviewCommentsTray.wholeFile') : !hasLines(c)
+      ? inPage
       : c.lineStart === c.lineEnd
         ? t('ui.ReviewCommentsTray.line', { line: c.lineStart })
         : t('ui.ReviewCommentsTray.lines', { start: c.lineStart, end: c.lineEnd });
@@ -47,15 +58,24 @@ function CommentItem({
   comment,
   onUpdate,
   onRemove,
+  editors,
 }: {
-  comment: ReviewComment;
+  comment: TrayComment;
   onUpdate: (id: string, text: string) => void;
   onRemove: (id: string) => void;
+  /** The comments whose words are being changed. */
+  editors: React.RefObject<Set<string>>;
 }) {
   const { t } = useTranslation();
   const label = useLocationLabel();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.text);
+  useEffect(() => {
+    if (!editing) return undefined;
+    const open = editors.current;
+    open.add(comment.id);
+    return () => { open.delete(comment.id); };
+  }, [editing, editors, comment.id]);
   const quote = comment.quote ?? comment.diffContext?.content ?? comment.originalLineContent;
 
   const save = () => {
@@ -67,7 +87,14 @@ function CommentItem({
   return (
     <li className="px-3 py-2 border-b border-[var(--color-border)] last:border-b-0" data-testid="review-tray-item">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-[var(--color-text-muted)]">{label(comment)}</span>
+        <span className="text-[11px] text-[var(--color-text-muted)]">
+          {comment.mark && (
+            <span className="mr-1.5 inline-block min-w-[16px] h-4 px-1 rounded-full bg-[#b45309] text-white text-center text-[10px] leading-4 font-semibold" data-testid="review-tray-mark">
+              {comment.mark}
+            </span>
+          )}
+          {label(comment)}
+        </span>
         {!editing && (
           <span className="flex items-center gap-0.5">
             <button
@@ -137,18 +164,22 @@ function TrayList({
 }: {
   chipRef: React.RefObject<HTMLButtonElement | null>;
   onClose: () => void;
-} & Omit<ReviewCommentsTrayProps, 'onSendAll'>) {
+} & Omit<ReviewCommentsTrayProps, 'onSendAll' | 'going'>) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  useEscape(true, onClose, listRef);
+  // a framed page can take the focus or report an Escape by itself: typed words stay
+  const editors = useRef(new Set<string>());
+  const idle = () => editors.current.size === 0;
+  useEscape(true, onClose, listRef, { fromPage: idle });
+  useFrameFocus(() => { if (idle()) onClose(); });
 
   // Above the count chip (the tray sits at the bottom of the panel).
   const getTarget = useCallback((): PopoverTarget | null => {
     const chip = chipRef.current;
     if (!chip) return null;
     const r = chip.getBoundingClientRect();
-    const s = clientToCssScale();
+    const s = rectToCssScale();
     return { top: r.top * s, bottom: r.bottom * s, left: r.left * s, prefer: 'above' };
   }, [chipRef]);
   const placement = usePopoverPlacement(listRef, getTarget);
@@ -191,8 +222,15 @@ function TrayList({
         </button>
       </div>
       <ul>
-        {comments.map((c) => (
-          <CommentItem key={c.id} comment={c} onUpdate={onUpdate} onRemove={onRemove} />
+        {comments.map((c, i) => (
+          <Fragment key={c.id}>
+            {c.file && c.file !== comments[i - 1]?.file && (
+              <li className="px-3 pt-2 text-[11.5px] font-semibold text-[var(--color-text)] truncate" title={c.file} data-testid="review-tray-file">
+                {c.file.split('/').pop()}
+              </li>
+            )}
+            <CommentItem comment={c} onUpdate={onUpdate} onRemove={onRemove} editors={editors} />
+          </Fragment>
         ))}
       </ul>
     </div>,
@@ -200,7 +238,7 @@ function TrayList({
   );
 }
 
-export default function ReviewCommentsTray({ comments, onUpdate, onRemove, onClearAll, onSendAll }: ReviewCommentsTrayProps) {
+export default function ReviewCommentsTray({ comments, going = 0, onUpdate, onRemove, onClearAll, onSendAll }: ReviewCommentsTrayProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const chipRef = useRef<HTMLButtonElement>(null);
@@ -209,24 +247,33 @@ export default function ReviewCommentsTray({ comments, onUpdate, onRemove, onCle
   // Nothing left to show → nothing to keep open.
   useEffect(() => { if (comments.length === 0) setOpen(false); }, [comments.length]);
 
-  if (comments.length === 0) return null;
+  if (comments.length + going === 0) return null;
+  const onTheWay = going > 0 && (
+    <span className="canvas-bar-num" title={t('ui.ReviewCommentsTray.goingTitle')} data-testid="review-tray-going">
+      {t('ui.ReviewCommentsTray.going', { count: going })}
+    </span>
+  );
+  if (comments.length === 0) return <div className="flex items-center" data-testid="review-tray">{onTheWay}</div>;
 
   return (
     <div className="flex items-center gap-1" data-testid="review-tray">
+      {onTheWay}
       <button
         ref={chipRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         className={clsx(
-          'btn-sm btn-ghost text-amber-600 dark:text-amber-400',
+          'btn-sm btn-ghost review-count',
           open && 'bg-amber-500/15',
         )}
         data-testid="review-tray-count"
         title={t('ui.ReviewCommentsTray.showList')}
+        aria-label={t('ui.ReviewCommentsTray.count', { count: comments.length })}
       >
         <span className="material-symbols-outlined icon-xs">comment</span>
-        {t('ui.ReviewCommentsTray.count', { count: comments.length })}
+        <span className="canvas-bar-long">{t('ui.ReviewCommentsTray.count', { count: comments.length })}</span>
+        <span className="canvas-bar-short" aria-hidden="true">{comments.length}</span>
       </button>
       <button
         type="button"
@@ -234,9 +281,10 @@ export default function ReviewCommentsTray({ comments, onUpdate, onRemove, onCle
         onClick={() => { setOpen(false); onSendAll(); }}
         data-testid="review-tray-send"
         title={t('ui.ReviewCommentsTray.sendTitle', { count: comments.length })}
+        aria-label={t('ui.ReviewCommentsTray.send')}
       >
         <span className="material-symbols-outlined icon-xs">send</span>
-        {t('ui.ReviewCommentsTray.send')}
+        <span className="canvas-bar-long">{t('ui.ReviewCommentsTray.send')}</span>
       </button>
       {open && (
         <TrayList

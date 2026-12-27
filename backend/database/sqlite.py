@@ -940,6 +940,20 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
                 row = await cursor.fetchone()
                 return (row[0], bool(row[1])) if row else (None, False)
 
+    async def send_state(self, session_id: str, client_id: str) -> str:
+        """Where the user message *client_id* is: ``left`` (it entered the conversation),
+        ``waiting`` (queued, or written into a running turn and not read yet) or ``none`` (no
+        such message: never accepted, cancelled, or handed back)."""
+        async with self._get_connection() as conn:
+            async with conn.execute(
+                f"SELECT MAX(sent IS NULL OR sent != 0) FROM {self.table_name} "
+                f"WHERE session_id = ? AND role = 'user' AND json_valid(metadata) "
+                f"AND json_extract(metadata, '$.client_id') = ?",
+                (session_id, client_id),
+            ) as cursor:
+                row = await cursor.fetchone()
+        return "none" if row is None or row[0] is None else "left" if row[0] else "waiting"
+
     async def append_to_turn_row(self, session_id: str, client_id: str, blocks: list) -> bool:
         """Append ``blocks`` to the newest row of a turn (``metadata.client_id``).
         False when the turn has no row yet. One statement: durable at once."""

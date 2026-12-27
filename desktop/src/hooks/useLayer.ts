@@ -9,8 +9,10 @@
  *   overlay closes without closing the overlay, and a field inside the layer that takes
  *   Escape for itself (a rename, a search box) keeps it.
  * - ``useDialogLayer``: both, for a dialog that draws its own frame.
+ * - A framed page keeps its keys and presses to itself. ``pressEscape`` is the Escape it
+ *   reports, and ``useFrameFocus`` the press in it: the focus that went into it.
  *
- * @exports useLayerFocus, useEscape, useDialogLayer, focusables
+ * @exports useLayerFocus, useEscape, pressEscape, useFrameFocus, useDialogLayer, focusables
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
@@ -116,9 +118,12 @@ export function useLayerFocus(open: boolean, ref: RefObject<HTMLElement | null>,
  *    the mouse while focus stays in the terminal, which would otherwise take the key
  *    for the shell): the layer takes it first, in the capture phase, and stops it.
  *  - `lasting`: a state the person works beside (a panel given the whole row), not a layer
- *    over what they do: a key pressed in another control stays that control's.
+ *    over what they do: a key pressed in another control stays that control's, and it is
+ *    under every layer, also one that was open before it.
+ *  - `fromPage`: whether the Escape a framed page reports (``pressEscape``) may close it. The
+ *    page's scripts can forge one, so only a layer that works beside the page takes it.
  *  A key that ends an input-method composition is not an Escape for the layer. */
-type EscapeEntry = { current: () => void; ref?: RefObject<HTMLElement | null>; lasting?: boolean };
+type EscapeEntry = { current: () => void; ref?: RefObject<HTMLElement | null>; lasting?: boolean; fromPage?: () => boolean };
 const escapeStack: EscapeEntry[] = [];
 const isEscape = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229;
 const focusInside = (top: EscapeEntry, e: KeyboardEvent) =>
@@ -141,13 +146,14 @@ function onEscapeBubble(e: KeyboardEvent) {
  *  with a file open): effects of what is inside run first, so it goes on the stack before
  *  them, in the layout phase. */
 export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject<HTMLElement | null>,
-  { lasting, below = false }: { lasting?: boolean; below?: boolean } = {}) {
+  { lasting, fromPage, below = false }: { lasting?: boolean; fromPage?: () => boolean; below?: boolean } = {}) {
   // the stack calls the handler of the latest render, not the one it was added with
-  const latest = useRef<EscapeEntry>({ current: onEscape, ref, lasting });
-  useLayoutEffect(() => { latest.current.current = onEscape; latest.current.ref = ref; });
+  const latest = useRef<EscapeEntry>({ current: onEscape, ref, lasting, fromPage });
+  useLayoutEffect(() => { Object.assign(latest.current, { current: onEscape, ref, fromPage }); });
   const enter = () => {
     const entry = latest.current;
-    escapeStack.push(entry);
+    if (entry.lasting) escapeStack.splice(escapeStack.filter((e) => e.lasting).length, 0, entry);
+    else escapeStack.push(entry);
     if (escapeStack.length === 1) {
       window.addEventListener('keydown', onEscapeCapture, true);
       window.addEventListener('keydown', onEscapeBubble);
@@ -163,6 +169,28 @@ export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject
   };
   useLayoutEffect(() => (active && below ? enter() : undefined), [active, below]);
   useEffect(() => (active && !below ? enter() : undefined), [active, below]);
+}
+
+/** Escape as a framed page reports it: for the topmost layer, when that takes it. False when
+ *  nothing is open. */
+export function pressEscape(): boolean {
+  const top = escapeStack[escapeStack.length - 1];
+  if (top?.fromPage?.()) top.current();
+  return !!top;
+}
+
+/** `onTaken` when the focus went into a framed page, which is all the app sees of a press
+ *  there: a layer that closes on a press outside it closes on this too. */
+export function useFrameFocus(onTaken: () => void) {
+  const latest = useRef(onTaken);
+  useLayoutEffect(() => { latest.current = onTaken; });
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // the active element is the frame once the blur is over
+    const onBlur = () => { clearTimeout(t); t = setTimeout(() => { if (document.activeElement?.tagName === 'IFRAME') latest.current(); }, 0); };
+    window.addEventListener('blur', onBlur);
+    return () => { clearTimeout(t); window.removeEventListener('blur', onBlur); };
+  }, []);
 }
 
 /** A dialog: Escape on the stack (the dialog's own controls first) and focus managed,

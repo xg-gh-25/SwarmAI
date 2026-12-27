@@ -1,0 +1,529 @@
+/*
+ * The Canvas's side of an HTML page: appended to the page when the app's preview asks for it
+ * (core/canvas_page.py; docs/design/2026-12-27-canvas-review-in-place.md section 3).
+ *
+ * The page runs in a sandbox of its own origin, so the app and it can only post messages.
+ * This script says what the person selected or clicked, where the page is scrolled to, and
+ * which page of a deck shows; it does what the app asks: comment mode, marks, a place to go
+ * back to. Everything it says is data for the app: the page's own scripts could say it too
+ * (the app's side: desktop/src/components/file-viewer/htmlPage.ts).
+ *
+ * It speaks only to the app: the window that frames the page must have one of the origins in
+ * `data-app`, or any website that frames a local page could read it through this script.
+ * `n` is the load's own number from the page's address, so a page the frame moved on to is
+ * not taken for this one.
+ *
+ * Outside comment mode it only listens. It changes nothing in the page's own elements: marks
+ * are drawn in one layer added beside <body>, and only while there is something to draw.
+ */
+(function () {
+  'use strict';
+  var me = document.currentScript;
+  var up = window.parent;
+  if (!me || up === window) return;
+  var nonce = (/[?&]canvas=([A-Za-z0-9]{8,64})(?:&|$)/.exec(location.search) || [])[1];
+  var from = location.ancestorOrigins && location.ancestorOrigins[0];
+  if (!from) { try { from = new URL(document.referrer).origin; } catch (e) { from = ''; } }
+  // "null" is every sandboxed frame's origin, so it names nobody
+  var ok = !!from && from !== 'null' && (me.getAttribute('data-app') || '').split(' ').some(function (o) {
+    return (o === 'self' ? location.origin : o) === from;
+  });
+  me.remove();
+  if (!nonce || !ok) return;
+
+  var root = document.documentElement;
+  var MAX_TEXT = 4000, MAX_BLOCK_TEXT = 500, MAX_PATH = 2000;
+
+  function say(t, m) {
+    var out = { swarmCanvas: 1, n: nonce, t: t };
+    for (var k in m) out[k] = m[k];
+    up.postMessage(out, '*');
+  }
+
+  /* ---- where things are ---- */
+
+  // fractions of the viewport: the app scales and zooms the frame, and only it knows how
+  function rectOf(what) {
+    var r = what.getBoundingClientRect(), w = innerWidth || 1, h = innerHeight || 1;
+    return [r.left / w, r.top / h, r.width / w, r.height / h];
+  }
+
+  function visible(el) {
+    if (el.checkVisibility) return el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    var s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0' && el.getClientRects().length > 0;
+  }
+
+  var WHOLE = /^(IMG|VIDEO|AUDIO|CANVAS|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME|OBJECT|EMBED)$/;
+
+  // the nearest element that is a block of its own: not a <b> inside a sentence, not a line
+  // of a drawing
+  function blockOf(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    while (el && el.ownerSVGElement) el = el.ownerSVGElement;
+    while (el && el !== document.body && el !== root) {
+      if (WHOLE.test(el.tagName) || el.localName === 'svg') return el;
+      var d = getComputedStyle(el).display;
+      if (d !== 'inline' && d !== 'contents') return el;
+      el = el.parentElement;
+    }
+    return document.body || root;
+  }
+
+  // a click beside everything picks nothing, not the whole page; unless the text is right there
+  function pickable(el) {
+    return (el !== document.body && el !== root)
+      || [].some.call(el.childNodes, function (n) { return n.nodeType === 3 && n.data.trim(); });
+  }
+
+  function only(selector, el) {
+    var found = document.querySelectorAll(selector);
+    return found.length === 1 && found[0] === el;
+  }
+
+  function pathOf(el) {
+    var parts = [];
+    for (; el && el !== document.body && el !== root; el = el.parentElement) {
+      var slide = el.getAttribute('data-slide-id');
+      var id = slide ? '[data-slide-id="' + CSS.escape(slide) + '"]' : el.id ? '#' + CSS.escape(el.id) : '';
+      if (id && only(id, el)) { parts.unshift(id); el = null; break; }
+      var n = 1;
+      for (var s = el.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === el.localName) n++;
+      parts.unshift(CSS.escape(el.localName) + ':nth-of-type(' + n + ')');
+    }
+    if (el) parts.unshift('body');
+    var path = parts.join(' > ');
+    return path.length <= MAX_PATH ? path : '';
+  }
+
+  function find(path) {
+    try { return path ? document.querySelector(path) : null; } catch (e) { return null; }
+  }
+
+  function wordsOf(el) {
+    var t = (el.innerText || '').trim() || el.getAttribute('alt') || el.getAttribute('aria-label')
+      || el.getAttribute('title') || el.getAttribute('placeholder') || '';
+    return t.replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+  }
+
+  // never half a character: a high surrogate at the end goes too
+  function cut(t, max) { return t.length > max ? t.slice(0, max - 1).replace(/[\ud800-\udbff]$/, '') + '\u2026' : t; }
+
+  /* ---- decks: one page at a time, or one under the other ---- */
+
+  function slides() {
+    var stage = document.querySelector('deck-stage');
+    if (stage) {
+      var own = [].filter.call(stage.children, function (c) { return !/^(TEMPLATE|SCRIPT|STYLE)$/.test(c.tagName); });
+      if (own.length) return own;
+    }
+    var kinds = ['[data-slide-id]', '.slides > section', 'section.slide, article.slide, div.slide'];
+    for (var i = 0; i < kinds.length; i++) {
+      var found = document.querySelectorAll(kinds[i]);
+      var first = found[0];
+      var row = [].filter.call(found, function (el) { return el.parentElement === first.parentElement; });
+      if (row.length > 1) return row;
+    }
+    return [];
+  }
+
+  function current(list) {
+    var best = -1, most = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].hasAttribute('data-deck-active')) return i;
+      if (!visible(list[i])) continue;
+      var r = list[i].getBoundingClientRect();
+      var area = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0))
+        * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      if (area > most) { most = area; best = i; }
+    }
+    return best;
+  }
+
+  function press(key, code) {
+    var e = new KeyboardEvent('keydown', { key: key, code: key, bubbles: true, cancelable: true });
+    try { Object.defineProperty(e, 'keyCode', { value: code }); Object.defineProperty(e, 'which', { value: code }); } catch (x) { /* read only */ }
+    (document.activeElement || document.body || root).dispatchEvent(e);
+  }
+
+  var turning = 0;
+  function turnTo(i) {
+    var list = slides();
+    if (!list[i] || i === current(list)) return;
+    var stage = list[i].closest('deck-stage');
+    clearTimeout(turning);
+    if (stage && typeof stage.goTo === 'function') stage.goTo(i);
+    else if (visible(list[i])) list[i].scrollIntoView({ block: 'start', inline: 'start', behavior: 'instant' });
+    else {
+      // it shows one slide at a time: its own keys turn it, one by one
+      var tries = Math.abs(i - current(list)) * 2 + 2;
+      (function step() {
+        var at = current(slides());
+        if (at === i || tries-- <= 0) { report(); return; }
+        if (i > at) press('ArrowRight', 39); else press('ArrowLeft', 37);
+        turning = setTimeout(step, 90);
+      })();
+    }
+    report();
+  }
+
+  function pageOf(el, list) {
+    for (var i = 0; i < list.length; i++) if (list[i].contains(el)) return i + 1;
+    return current(list) + 1;
+  }
+
+  /* ---- what the person points at ---- */
+
+  // an element or a range. `picked`: the last one the app was told of; `target`: the one its
+  // box or toolbar is about, followed as the page moves. While a box is open (`boxed`) they
+  // differ when the app did not take a pick: its box holds typed words.
+  var target = null, picked = null, boxed = false;
+  var hadSelection = false, spoken = null;
+  function pick(what) { picked = what; if (!boxed) target = what; draw(); }
+
+  function about(what, el, text) {
+    var list = slides();
+    var m = { text: text, path: pathOf(el), rect: rectOf(what) };
+    if (list.length) m.page = pageOf(el, list);
+    return m;
+  }
+
+  function readSelection() {
+    var s = getSelection();
+    var text = s && !s.isCollapsed && s.rangeCount ? s.toString().trim() : '';
+    if (!text) { dropSelection(); return; }
+    var range = s.getRangeAt(0).cloneRange();
+    pick(range);
+    spoken = range;
+    hadSelection = true;
+    say('select', about(range, blockOf(range.commonAncestorContainer), cut(text, MAX_TEXT)));
+  }
+  function dropSelection() {
+    if (!hadSelection) return;
+    hadSelection = false;
+    spoken = null;
+    if (!boxed && target && !target.nodeType) target = null;
+    say('select', { text: '' });
+  }
+  // A key that leaves the selection as the app was told does not say it again: the person may
+  // have put the toolbar away. A press on a number is about its comment, not the selection.
+  function sameSelection() {
+    var s = getSelection(), r = s && s.rangeCount ? s.getRangeAt(0) : null;
+    return !!r && !!spoken && r.startContainer === spoken.startContainer && r.startOffset === spoken.startOffset
+      && r.endContainer === spoken.endContainer && r.endOffset === spoken.endOffset;
+  }
+  function selected(e) {
+    if (!e.isTrusted || mode || (layer && e.target === layer) || (e.type === 'keyup' && sameSelection())) return;
+    setTimeout(readSelection, 0);
+  }
+  addEventListener('mouseup', selected, true);
+  addEventListener('keyup', selected, true);
+  document.addEventListener('selectionchange', function () {
+    var s = getSelection();
+    if (!s || s.isCollapsed) dropSelection();
+  });
+
+  /* ---- comment mode ---- */
+
+  var mode = false, hovered = null, sheet = null, at = null;
+
+  function setMode(on) {
+    if (on === mode) return;
+    mode = on;
+    hovered = null;
+    try {
+      if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync('html, html * { cursor: crosshair !important }'); }
+      document.adoptedStyleSheets = on ? document.adoptedStyleSheets.concat(sheet)
+        : document.adoptedStyleSheets.filter(function (x) { return x !== sheet; });
+    } catch (e) { /* no crosshair then */ }
+    draw();
+  }
+
+  // the page gets none of a click made to comment on it
+  ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu',
+    'touchstart', 'touchend', 'dragstart'].forEach(function (type) {
+    addEventListener(type, function (e) {
+      if (!mode || (layer && e.target === layer)) return;
+      e.stopImmediatePropagation();
+      if (e.cancelable && !/^touch/.test(type)) e.preventDefault();
+      if (!e.isTrusted) return;
+      // the press that was stopped would have brought the keys here: the app counts on it
+      if (type === 'pointerdown') { touched = true; window.focus(); }
+      if (type === 'click') commentOn(blockOf(e.target));
+    }, { capture: true, passive: false });
+  });
+  function commentOn(el) {
+    if (!pickable(el)) return;
+    var mine = marks.filter(function (m) { return m.block && elementOf(m) === el; })[0];
+    at = el;
+    pick(el);
+    if (mine) say('mark', { id: mine.id, rect: rectOf(el) });
+    else say('block', about(el, el, cut(wordsOf(el), MAX_BLOCK_TEXT)));
+  }
+
+  // the next block with words or a picture of its own, down (1) or up (-1) the page; from
+  // nowhere, the first one on the screen
+  function nextBlock(from, step) {
+    var walk = document.createTreeWalker(document.body || root, 5);     // elements and texts
+    if (from) walk.currentNode = from;
+    for (var n; (n = step > 0 ? walk.nextNode() : walk.previousNode());) {
+      var el = n.nodeType === 3 ? (n.data.trim() ? blockOf(n) : null) : WHOLE.test(n.tagName) || n.localName === 'svg' ? n : null;
+      // going down, the words after a badge or a picture belong to the block it is in: been there
+      if (!el || el === from || (step > 0 && from && el.contains(from)) || !pickable(el) || !visible(el) || /^(SCRIPT|STYLE)$/.test(el.tagName)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || (!from && (r.bottom <= 0 || r.top >= innerHeight))) continue;
+      return el;
+    }
+    return null;
+  }
+  addEventListener('mousemove', function (e) {
+    if (!mode) return;
+    var el = e.target === layer ? null : blockOf(e.target);
+    if (el && !pickable(el)) el = null;
+    if (el !== hovered) { hovered = el; draw(); }
+  }, true);
+  // the pointer left for the app
+  function away() { if (hovered) { hovered = null; draw(); } }
+  addEventListener('mouseout', function (e) { if (!e.relatedTarget) away(); }, true);
+  addEventListener('blur', away);
+
+  addEventListener('keydown', function (e) {
+    if (!mode || !e.isTrusted || e.isComposing) return;
+    var step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (e.key !== 'Escape') {
+      // without a mouse: up and down move the outline, Enter comments on what it is on
+      if ((!step && !(e.key === 'Enter' && hovered)) || e.target === layer || e.ctrlKey || e.metaKey || e.altKey) return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    touched = true;
+    if (e.key === 'Escape') say('esc');
+    else if (!step) commentOn(hovered);
+    else {
+      var el = nextBlock(hovered || (at && at.isConnected ? at : null), step);
+      if (!el) return;
+      hovered = at = el;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      draw();
+    }
+  }, true);
+  // outside comment mode the page has the first say
+  addEventListener('keydown', function (e) {
+    if (!mode && e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) say('esc');
+  });
+
+  /* ---- marks: one layer over the page, drawn only while there is something to draw ---- */
+
+  var marks = [], layer = null, paper = null, scale = 1, label = '', ticking = 0, drawing = 0;
+
+  function plain(t) { return t.replace(/\s+/g, '').toLowerCase(); }
+
+  // the element a mark is about, while it still says what was commented on
+  function elementOf(m) {
+    if (m.el && m.el.isConnected) return m.el;
+    var el = find(m.path);
+    if (el && m.quote && plain(wordsOf(el)).indexOf(plain(m.quote.replace(/\u2026$/, '')).slice(0, 60)) < 0) el = null;
+    m.el = el;
+    return el;
+  }
+
+  // the part of an element that shows, past every box that clips it
+  function shownBox(el) {
+    var r = el.getBoundingClientRect();
+    var b = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+    for (var p = el.parentElement; p && p !== document.body && p !== root; p = p.parentElement) {
+      if (getComputedStyle(p).overflow === 'visible') continue;
+      var c = p.getBoundingClientRect();
+      b.l = Math.max(b.l, c.left); b.t = Math.max(b.t, c.top); b.r = Math.min(b.r, c.right); b.b = Math.min(b.b, c.bottom);
+    }
+    return b.r - b.l > 1 && b.b - b.t > 1 && visible(el) ? b : null;
+  }
+
+  // The numbers stay the same elements while they show: one that is replaced under a press
+  // or with the keys on it would lose both.
+  var parts = {}, aimed = null;
+  function put(el, css) {
+    if (el.swarmCss !== css) { el.swarmCss = css; el.style.cssText = css; }
+    if (!el.parentNode) paper.appendChild(el);
+  }
+  function boxCss(b, css) {
+    return 'position:absolute;box-sizing:border-box;border-radius:4px;left:' + b.l + 'px;top:' + b.t
+      + 'px;width:' + (b.r - b.l) + 'px;height:' + (b.b - b.t) + 'px;' + css;
+  }
+  function partOf(id) {
+    var part = parts[id];
+    if (part) return part;
+    part = parts[id] = { box: document.createElement('div'), pin: document.createElement('button') };
+    part.pin.type = 'button';
+    part.pin.addEventListener('click', function (e) {
+      if (!e.isTrusted) return;
+      at = part.el;
+      pick(part.el);
+      say('mark', { id: id, rect: rectOf(part.el) });
+    });
+    return part;
+  }
+
+  function draw() {
+    if (!drawing) drawing = requestAnimationFrame(function () { drawing = 0; drawNow(); });
+  }
+  function drawNow() {
+    // what a click would pick, or what the open box is about
+    var aim = target && target.nodeType ? target : mode ? hovered : null;
+    var any = marks.length > 0 || aim;
+    if (!any && !layer) return;
+    if (!layer) {
+      layer = document.createElement('swarm-canvas-marks');
+      layer.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;display:block!important;'
+        + 'pointer-events:none!important;z-index:2147483647!important;overflow:hidden!important';
+      paper = layer.attachShadow({ mode: 'closed' });
+    }
+    if (!any) layer.remove();
+    else if (!layer.isConnected) root.appendChild(layer);
+    var px = 1 / scale;                                  // one pixel on the person's screen
+    var size = 20 * px, corners = {}, live = {};
+    var shown = marks.map(function (m, i) {
+      var el = elementOf(m), b = el && shownBox(el);
+      var corner = b && Math.round(b.r) + ' ' + Math.round(b.t);
+      if (b) corners[corner] = (corners[corner] || 0) + 1;
+      return b && { m: m, n: i + 1, el: el, b: b, corner: corner };
+    }).filter(Boolean);
+    shown.forEach(function (s) {
+      var part = partOf(s.m.id), b = s.b;
+      live[s.m.id] = true;
+      part.el = s.el;
+      put(part.box, boxCss(b, 'border:' + 2 * px + 'px solid #d97706;background:rgba(245,158,11,.12);box-shadow:0 0 0 ' + px + 'px rgba(255,255,255,.8);'));
+      var text = String(s.n), name = label + ' ' + s.n;
+      if (part.pin.textContent !== text) part.pin.textContent = text;
+      if (part.pin.getAttribute('aria-label') !== name) part.pin.setAttribute('aria-label', name);
+      // several at one corner stand side by side, the last one on it
+      var right = Math.min(b.r - size / 2, innerWidth - size) - --corners[s.corner] * (size + 2 * px);
+      put(part.pin, 'all:initial;position:absolute;z-index:1;box-sizing:border-box;pointer-events:auto;cursor:pointer;text-align:center;'
+        + 'background:#b45309;color:#fff;border-radius:' + size + 'px;border:' + 1.5 * px + 'px solid #fff;font:600 ' + 11 * px + 'px/' + 17 * px
+        + 'px system-ui,sans-serif;min-width:' + size + 'px;height:' + size + 'px;left:'
+        + Math.max(0, right) + 'px;top:' + Math.max(0, b.t - size / 2) + 'px;');
+    });
+    for (var id in parts) if (!live[id]) { parts[id].box.remove(); parts[id].pin.remove(); delete parts[id]; }
+    var h = aim && aim.isConnected && shownBox(aim);
+    if (h) put(aimed = aimed || document.createElement('div'), boxCss(h, 'border:' + 2 * px + 'px solid #2563eb;background:rgba(37,99,235,.08);box-shadow:0 0 0 ' + px + 'px rgba(255,255,255,.8);'));
+    else if (aimed) aimed.remove();
+    // what moves without a scroll or a resize (a picture that loads, a section that opens)
+    clearTimeout(ticking);
+    if (any) ticking = setTimeout(draw, 500);
+  }
+
+  /* ---- the place: scroll, #hash, page; said when it changes, and put back when asked ---- */
+
+  // `heard`: the app answered the greeting, first with the place to go back to if there is one
+  // `touched`: the person moves the page themselves, so nothing is put back any more; `back`: it
+  // is where it was, while it is still held there
+  var scrolled = [], told = '', reporting = 0, puttingBack = 0, heard = false, touched = false, back = false;
+
+  function place() {
+    var list = slides();
+    var m = { x: Math.round(scrollX), y: Math.round(scrollY), hash: location.hash.slice(0, 500), inner: [] };
+    scrolled = scrolled.filter(function (el) { return el.isConnected; });
+    scrolled.forEach(function (el) {
+      if (el.scrollTop || el.scrollLeft) m.inner.push({ path: pathOf(el), x: Math.round(el.scrollLeft), y: Math.round(el.scrollTop) });
+    });
+    if (list.length) { m.pages = list.length; m.page = current(list) + 1; }
+    if (target && (target.nodeType ? target.isConnected : target.startContainer.isConnected)) m.rect = rectOf(target);
+    return m;
+  }
+  function report() {
+    if (reporting) return;
+    reporting = requestAnimationFrame(function () {
+      reporting = 0;
+      if ((puttingBack && !back && !touched) || !heard) return;     // not where the person was yet
+      var m = place(), s = JSON.stringify(m);
+      if (s !== told) { told = s; say('place', m); }
+    });
+  }
+  function moved() { report(); if (marks.length || hovered || target) draw(); }
+  addEventListener('scroll', function (e) {
+    var el = e.target;
+    if (el && el.nodeType === 1 && el !== root && el !== document.body && scrolled.indexOf(el) < 0) {
+      scrolled.push(el);
+      if (scrolled.length > 8) scrolled.shift();
+    }
+    moved();
+  }, true);
+  ['resize', 'hashchange', 'popstate', 'load'].forEach(function (type) { addEventListener(type, moved); });
+  document.addEventListener('slidechange', moved);
+  // a deck without an event of its own turns on a key or a click, some with a transition
+  function later() { moved(); setTimeout(moved, 400); }
+  addEventListener('keyup', later, true);
+  addEventListener('click', later, true);
+
+  function near(x, y, p) { return Math.abs(x - p.x) < 2 && Math.abs(y - p.y) < 2; }
+  function putBack(p) {
+    var until = Date.now() + 3000, turned = 0, still = 0, byPage = false;
+    var touch = function (e) { if (e.isTrusted) touched = true; };
+    var hands = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    hands.forEach(function (t) { addEventListener(t, touch, { capture: true, passive: true }); });
+    clearTimeout(puttingBack);
+    touched = false;
+    (function again() {
+      var loaded = document.readyState === 'complete', at = near(scrollX, scrollY, p), inner = true;
+      if (!at && !byPage && !touched) scrollTo({ left: p.x, top: p.y, behavior: 'instant' });
+      (p.inner || []).forEach(function (i) {
+        var el = find(i.path);
+        if (!el) { inner = false; return; }
+        if (scrolled.indexOf(el) < 0) scrolled.push(el);
+        if (near(el.scrollLeft, el.scrollTop, i) || byPage) return;
+        inner = false;
+        if (!touched) el.scrollTo({ left: i.x, top: i.y, behavior: 'instant' });
+      });
+      // A deck's page is what the person was on. One that shows a page at a time is turned (it
+      // may set itself up late, and start on its first page then); in one that scrolls, the
+      // place says which page it is, unless a slide before it changed its height.
+      var list = slides(), want = Math.min(p.page || 0, list.length || 1e9) - 1;
+      var off = want >= 0 && current(list) !== want, over = Date.now() >= until;
+      if (off && list.length && !touched && (Date.now() - turned > 500 || over)) {
+        var shows = visible(list[want]);
+        if (!shows || (at && inner && loaded) || over) { turned = Date.now(); byPage = shows; turnTo(want); }
+      }
+      // a page grows while it loads: keep at it until it is long enough, and stays there
+      back = (byPage || (at && inner)) && !off;
+      if (back) report();
+      still = back && loaded ? still + 1 : 0;
+      if (!touched && !over && still < 5) {
+        puttingBack = setTimeout(again, 60);
+        return;
+      }
+      puttingBack = 0;
+      hands.forEach(function (t) { removeEventListener(t, touch, { capture: true }); });
+      report();
+    })();
+  }
+
+  /* ---- what the app asks ---- */
+
+  addEventListener('message', function (e) {
+    var m = e.data;
+    if (e.source !== up || !m || m.swarmCanvas !== 1 || m.n !== nonce) return;
+    heard = true;
+    if (m.t === 'mode') setMode(!!m.on);
+    else if (m.t === 'marks') {
+      marks = m.items || [];
+      label = m.label || '';
+      scale = m.scale > 0 ? m.scale : 1;
+      draw();
+      report();
+    } else if (m.t === 'put') putBack(m.place);
+    else if (m.t === 'page') { touched = true; turnTo(m.page - 1); }
+    else if (m.t === 'box') {
+      // the app's box opens on what was picked (after a new load: on its element), or closes;
+      // `added`: with a comment, so the selection has done its work
+      boxed = !!m.on;
+      target = m.on ? picked || find(m.path) : null;
+      draw();
+      report();
+      if (m.added) { hadSelection = false; getSelection().removeAllRanges(); }
+    }
+  });
+
+  addEventListener('pagehide', function () { say('gone'); });
+  addEventListener('pageshow', function (e) { if (e.persisted) say('hello', place()); });
+  say('hello', place());
+})();

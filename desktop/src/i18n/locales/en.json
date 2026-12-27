@@ -3896,7 +3896,13 @@
       "lines": "Lines {{start}}-{{end}}",
       "diff_added": "added",
       "diff_removed": "removed",
-      "diff_unchanged": "unchanged"
+      "diff_unchanged": "unchanged",
+      "page": "Page {{page}}",
+      "element": "A part of the page",
+      "wholeFile": "Whole file",
+      "going_one": "{{count}} going out",
+      "going_other": "{{count}} going out",
+      "goingTitle": "In a message that has not left yet. If it does not go, they come back here."
     },
     "ReviewModeGutter": {
       "applied": "Applied: {{text}}",
@@ -4088,7 +4094,18 @@
       "source": "Source",
       "rendered": "Rendered",
       "openInBrowserTitle": "Open the fully-rendered page in your system browser",
-      "openInBrowser": "Open in browser"
+      "openInBrowser": "Open in browser",
+      "commentTitle": "Comment: click a part of the page, or go to it with ↑ ↓ and press Enter",
+      "noCommentYetTitle": "Comments start with this chat's first message",
+      "noCommentHiveTitle": "Comments are kept on this machine, and this chat is on a Hive",
+      "leaveCommentTitle": "Stop commenting (Esc)",
+      "commentOnElement": "Comment on this part",
+      "commentOnFile": "Comment on the whole file",
+      "commentOnFileTitle": "Comment on the whole file (parts of this page cannot be picked)",
+      "openComment": "Open comment",
+      "previousPage": "Previous page",
+      "nextPage": "Next page",
+      "goToPage": "Go to a page, 1 to {{total}}"
     },
     "ImageRenderer": {
       "fitTitle": "Fit to panel",

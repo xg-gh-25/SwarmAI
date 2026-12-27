@@ -230,7 +230,11 @@ def test_the_life_of_a_comment(client, ws):
     assert set(c) == {"id", "path", "text", "state", "created_at", "anchor"}
     assert c["state"] == "pending" and c["anchor"] == {"kind": "text", "line_start": 1}
     assert _post(client, f, "other", id="c1").json()["comment"]["text"] == "other"
-    assert client.get(BASE).json() == {"comments": [{**c, "text": "other"}]}
+    assert client.get(BASE).json() == {"comments": [{**c, "text": "other"}], "root": str(ws)}
+    from datetime import datetime
+    assert client.post(BASE + "/sent", json={"ids": ["c1"], "client_id": "m1"}).status_code == 409   # no such message
+    assert client.get(BASE).json()["comments"] == [{**c, "text": "other"}]
+    _message(datetime.now(), "m1", False)
     sent = client.post(BASE + "/sent", json={"ids": ["c1"], "client_id": "m1"}).json()["comments"]
     v = _versions(client, f).json()["versions"][0]
     assert sent[0]["state"] == "sent" and v["n"] == 2 and v["current"]
@@ -256,7 +260,17 @@ def test_a_comment_out_of_bounds_is_refused(client, ws, change):
     f = _listed(ws / "Out" / "a.md", "one\n")
     body = {"path": str(f), "text": "x", "anchor": {"kind": "file"}, **change}
     assert client.post(BASE, json={"comment": body}).status_code == 400    # the app's answer to bad input
-    assert client.get(BASE).json() == {"comments": []}
+    assert client.get(BASE).json()["comments"] == []
+
+
+def test_half_a_character_is_refused_and_the_list_stays_readable(client, ws):
+    """JSON can spell half an emoji; it can be neither stored nor sent."""
+    _listed(ws / "Out" / "a.md", "one\n")
+    body = '{"comment": {"path": "Out/a.md", "text": "%s", "anchor": {"kind": "text", "quote": "%s"}}}'
+    for text, quote in (("\\ud83d", "q"), ("t", "\\ud83d")):
+        r = client.post(BASE, content=body % (text, quote), headers={"content-type": "application/json"})
+        assert r.status_code == 400, r.text
+    assert client.get(BASE).json()["comments"] == []
 
 
 def test_limits_accept_what_is_within_them(client, ws):
@@ -297,7 +311,7 @@ def test_only_the_person_changes_comments(client, ws):
         assert client.post(BASE + "/sent", json={"ids": ["c1"], "client_id": "m"}, headers=headers).status_code == 403
         assert client.post(BASE + "/clear", headers=headers).status_code == 403
         assert client.delete(BASE + "/c1", headers=headers).status_code == 403
-        assert client.get(BASE, headers=headers).json() == {"comments": [c]}
+        assert client.get(BASE, headers=headers).json()["comments"] == [c]
 
 
 def _message(at, client_id, answer="done", sent=1):
@@ -365,6 +379,7 @@ def test_a_batch_whose_message_is_read_while_it_is_recorded(client, ws, monkeypa
     from core import canvas_turn
     monkeypatch.setattr(ov, "save_for_comments", late)
     monkeypatch.setattr(canvas_turn, "read_at", _later(read))
+    _message(datetime.now(), client_id, False)
     got = client.post(BASE + "/sent", json={"ids": ["c1"], "client_id": client_id}).json()["comments"]
     assert ov.find(got[0]["batch"]["version_id"]).content.read_text() == "one\n"
 
@@ -403,3 +418,23 @@ def test_deleting_the_session_takes_its_comments_and_leaves_the_versions(client,
     assert client.delete(f"/api/chat/sessions/{SID}").status_code == 204
     assert cc.read(SID) == [] and session_outputs.read(SID)["rows"] == []
     assert len(ov.history(str(f))) == 1
+
+
+def test_where_a_message_is(client, ws):
+    """What decides whether the comments a message carries were sent (the app asks after a
+    queue, or after it was closed)."""
+    import uuid
+    from datetime import datetime
+    gone, waits, left = (f"{k}-{uuid.uuid4()}" for k in ("gone", "waits", "left"))
+    _message(datetime.now(), waits, sent=0)
+    _message(datetime.now(), left)
+    url = f"/api/canvas/session/{SID}/messages/"
+    assert [client.get(url + c).json()["state"] for c in (gone, waits, left)] == ["none", "waiting", "left"]
+    assert client.get(url.replace(SID, "nope") + left).status_code == 404
+
+
+def test_a_comment_on_a_diff_line_keeps_its_side(client, ws):
+    f = _listed(ws / "Out" / "a.md", "one\n")
+    anchor = {"kind": "block", "quote": "gone", "diff": "removed", "old_line": 3, "heading": "Two"}
+    assert _post(client, f, anchor=anchor).json()["comment"]["anchor"] == anchor
+    assert _post(client, f, anchor={**anchor, "diff": "moved"}).status_code == 400

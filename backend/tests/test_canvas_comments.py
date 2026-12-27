@@ -10,6 +10,7 @@ Questions:
   above, inside, at the edges; CRLF; a file gone; HTML, regions, cells and files with no
   version left to the app);
 - are the limits, the states and repeated requests kept, and an unreadable file set aside;
+- are the comments of a message that was cancelled or handed back pending again;
 - does a turn's end version what a program wrote, after ``turn_end``, without delaying or
   failing the turn; does a batch settle at the end of the turn that READ its message, not
   of the one it waited behind, not of one in which the model said nothing?
@@ -19,6 +20,9 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from unittest.mock import AsyncMock
+
+from types import SimpleNamespace
 
 import pytest
 
@@ -155,6 +159,59 @@ def test_the_limit_counts_new_comments_only(monkeypatch):
     with pytest.raises(cc.CommentRefused):
         cc.put("s1", "/a", "3", {"kind": "file"})
     assert cc.put("s1", "/a", "still editable", {"kind": "file"}, "a")["text"] == "still editable"
+
+
+def test_the_oldest_settled_comment_makes_room(ws, monkeypatch):
+    f = ws / "a.md"
+    f.write_text("one\n")
+    first = _sent("s1", f, {"kind": "file"})
+    _settle("s1", "m1")
+    monkeypatch.setattr(cc, "MAX_COMMENTS", 2)
+    cc.put("s1", "/a", "1", {"kind": "file"}, "a")
+    cc.put("s1", "/a", "2", {"kind": "file"}, "b")
+    assert [c["id"] for c in cc.read("s1")] == ["a", "b"] and first not in ("a", "b")
+    with pytest.raises(cc.CommentRefused):                     # nothing that is not done goes
+        cc.put("s1", "/a", "3", {"kind": "file"})
+
+
+@pytest.mark.asyncio
+async def test_a_message_taken_back_makes_its_comments_pending(ws, monkeypatch):
+    """Cancelled in the queue, or handed back to the app: no turn will ever settle them."""
+    from core import canvas_turn, send_requests, session_pending
+    from core.session_router import SessionRouter
+    from routers import chat
+    f = ws / "a.md"
+    f.write_text("one\n")
+    ids = {m: _sent("s1", f, {"kind": "file"}, m) for m in ("cancelled", "handed-back", "read", "other")}
+    _settle("s1", "read")
+    before = {c["id"]: c for c in cc.read("s1")}
+    monkeypatch.setattr(session_pending, "message_to_give_back", AsyncMock(return_value=None))
+    monkeypatch.setattr("core.session_state.publish", lambda *_a: None)
+    monkeypatch.setattr(chat, "_get_router", lambda: SimpleNamespace(cancel_message=AsyncMock(return_value="cancelled")))
+    monkeypatch.setattr(send_requests, "release", AsyncMock())
+    await chat.cancel_pending_message("s1", "cancelled")
+    await SessionRouter.__new__(SessionRouter)._hand_back_send("handed-back", "s1", "a1", "hi", None, None)
+    await canvas_turn.taken_back("s1", "read")                 # settled: it was read
+    after = {c["id"]: c for c in cc.read("s1")}
+    for m in ("cancelled", "handed-back"):
+        assert after[ids[m]]["state"] == "pending" and "batch" not in after[ids[m]]
+    assert [after[ids[m]] for m in ("read", "other")] == [before[ids[m]] for m in ("read", "other")]
+    await canvas_turn.taken_back("nobody", "m")                # no file is made for it
+    assert not list(session_outputs.store_dir().glob("nobody*"))
+
+
+@pytest.mark.asyncio
+async def test_a_turn_end_takes_back_what_no_message_carries(ws, monkeypatch):
+    """Its message was removed and nobody said so (the file could not be written then)."""
+    from datetime import datetime
+    from database import db
+    f = ws / "a.md"
+    f.write_text("one\n")
+    lost, queued = (_sent("s1", f, {"kind": "file"}, m) for m in ("lost", "queued"))
+    monkeypatch.setattr(type(db.messages), "delivered_client_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(type(db.messages), "send_state", AsyncMock(side_effect=lambda _s, c: "none" if c == "lost" else "waiting"))
+    await canvas_turn._after_turn("s1", datetime.now(), True, ())
+    assert (_state("s1", lost), _state("s1", queued)) == (("pending", False), ("sent", False))
 
 
 def test_an_unreadable_file_is_kept_aside_and_a_deleted_session_leaves_none(ws):

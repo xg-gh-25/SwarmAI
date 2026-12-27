@@ -110,6 +110,7 @@ backend/
 │   ├── output_versions.py     # Versions of those files; canvas_turn makes them at a turn's end
 │   ├── canvas_comments.py     # A session's review comments, and whether each place changed
 │   ├── artifact_thumbs.py     # An output's picture (GET /api/artifacts/thumb); an HTML output runs with no network
+│   ├── canvas_page.py         # The script the Canvas adds to an HTML page (templates/canvas/page.js)
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl

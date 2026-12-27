@@ -29,7 +29,7 @@ vi.mock('../FileViewerTabBar', () => ({ default: () => <div /> }));
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div data-testid="csv-renderer-stub" /> }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/PdfRenderer', () => ({ default: () => <div /> }));
-vi.mock('../renderers/HtmlRenderer', () => ({ default: () => <div /> }));
+vi.mock('../renderers/HtmlRenderer', () => ({ default: ({ reload }: { reload: number }) => <div data-testid="html-renderer-stub" data-reload={reload} /> }));
 vi.mock('../renderers/VideoRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/AudioRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/UnsupportedRenderer', () => ({ default: () => <div /> }));
@@ -64,6 +64,27 @@ describe('FileViewer — swarm:file-changed cache invalidation', () => {
     const before = contentFetchCount('/ws/data.csv');
     fireFileChanged('/ws/data.csv');
     await waitFor(() => expect(contentFetchCount('/ws/data.csv')).toBeGreaterThan(before));
+  });
+
+  it('an HTML page stays up when it is rewritten or refreshed: the same element, told to load again', async () => {
+    const { container } = render(
+      <FileViewer initialFile={{ filePath: '/ws/a.html', fileName: 'a.html' }} onClose={vi.fn()} variant="panel" />,
+    );
+    const page = () => container.querySelector<HTMLElement>('[data-testid="html-renderer-stub"]');
+    await waitFor(() => expect(page()).toBeTruthy());
+    const first = page()!;
+    const gone: Node[] = [];
+    const watch = new MutationObserver((l) => l.forEach((m) => gone.push(...m.removedNodes)));
+    watch.observe(container, { childList: true, subtree: true });
+    const metas = () => getMock.mock.calls.filter((c) => c[0] === '/workspace/file/meta').length;
+    fireFileChanged('/ws/a.html');
+    await waitFor(() => expect(first.dataset.reload).toBe('1'));
+    fireEvent.click(container.querySelector('[data-testid="bar-refresh"]')!);
+    await waitFor(() => expect(metas()).toBe(3));                  // its size is read again each time
+    expect(page()).toBe(first);
+    expect(first.dataset.reload).toBe('2');
+    expect(gone.some((n) => n.contains(first))).toBe(false);       // never taken down for a spinner
+    watch.disconnect();
   });
 
   it('does NOT re-fetch a text file on file-changed (FileEditorCore owns that refresh)', async () => {

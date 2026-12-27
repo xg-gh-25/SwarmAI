@@ -17,9 +17,11 @@ import { useTranslation } from 'react-i18next';
 
 const Slot = createContext<HTMLElement | null>(null);
 
-export function ViewerBarHost({ common, info, children }: {
+export function ViewerBarHost({ common, comments, info, children }: {
   /** Controls every file has; none on a page that only looks at it. */
   common?: ReactNode;
+  /** The chat's comments that are not sent yet, at the right. */
+  comments?: ReactNode;
   /** A few words about the file ("1920 × 1080 · 340 KB"). */
   info?: string;
   children: ReactNode;
@@ -38,6 +40,8 @@ export function ViewerBarHost({ common, info, children }: {
             {common}
             {info && <span className="canvas-bar-info" data-testid="viewer-bar-info">{info}</span>}
           </div>
+          <span className="canvas-bar-space" />
+          {comments}
         </div>
       </div>
     </div>

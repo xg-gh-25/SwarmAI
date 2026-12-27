@@ -1,118 +1,125 @@
 /**
- * useReviewMode — State management for L3 inline review comments.
+ * useReviewMode — the comments of the editor's file, and its Review mode (the gutter whose
+ * lines take a comment).
  *
- * Manages review mode toggle, comment CRUD operations, and formats
- * structured feedback messages for injection into chat input.
+ * Comments are a batch: every entry point (a gutter line, a diff line, a text selection in
+ * the source view or the markdown preview) adds to the same list, sent as ONE message.
  *
- * Comments are a batch: every entry point (a gutter line, a diff line, a text
- * selection in the source view or the markdown preview) adds to the same list, and
- * the Canvas sends the whole list as ONE message (`formatFeedback`), so the agent
- * revises once for all of them.
- *
- * Comments are persisted to sessionStorage keyed by filePath so they
- * survive tab switches within the same browser session (U10 fix).
+ * Where the list is kept:
+ * - with a chat session: in the session's one list of all files (services/canvasComments,
+ *   kept by the backend). This hook shows the part of it that is about this file;
+ * - before a tab's first message there is no session: in this hook, and in sessionStorage by
+ *   tab and file so it survives a switch of file or tab. When the tab gets its session, what
+ *   was not sent moves to the session's list.
  *
  * Key exports:
- * - `useReviewMode(content, filePath?)` — Hook returning review state + actions
- * - `ReviewComment`                     — Comment data interface
+ * - `useReviewMode(content, filePath?, chat?)` — Hook returning review state + actions
+ * - `ReviewComment`                     — Comment data interface (utils/reviewMessage)
  */
 
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import { findNearestHeading } from '../utils/sectionDetect';
+import { formatReview, hasLines, type DiffContext, type ReviewComment } from '../utils/reviewMessage';
+import {
+  addCanvasComment, clearCanvasComments, removeCanvasComment, sameFile, toAnchor, toReview, updateCanvasComment, useCanvasComments,
+} from '../services/canvasComments';
+
+export { hasLines };
+export type { DiffContext, ReviewComment };
 
 // ── sessionStorage persistence (survives tab switch, cleared on window close) ──
 const STORAGE_PREFIX = 'swarm:review-comments:';
 
-function loadComments(filePath: string | undefined): ReviewComment[] {
-  if (!filePath) return [];
+function loadComments(place: string | undefined): ReviewComment[] {
+  if (!place) return [];
   try {
-    const raw = sessionStorage.getItem(STORAGE_PREFIX + filePath);
+    const raw = sessionStorage.getItem(STORAGE_PREFIX + place);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-function saveComments(filePath: string | undefined, comments: ReviewComment[]): void {
-  if (!filePath) return;
+function saveComments(place: string | undefined, comments: ReviewComment[]): void {
+  if (!place) return;
   try {
     if (comments.length === 0) {
-      sessionStorage.removeItem(STORAGE_PREFIX + filePath);
+      sessionStorage.removeItem(STORAGE_PREFIX + place);
     } else {
-      sessionStorage.setItem(STORAGE_PREFIX + filePath, JSON.stringify(comments));
+      sessionStorage.setItem(STORAGE_PREFIX + place, JSON.stringify(comments));
     }
   } catch {
     // sessionStorage full or unavailable — degrade silently
   }
 }
 
-/** Diff context captured when a comment is made on a diff line. */
-export interface DiffContext {
-  type: 'added' | 'removed' | 'unchanged';
-  oldLineNumber?: number;
-  newLineNumber?: number;
-  /** The actual line content from the diff. */
-  content: string;
-}
-
-export interface ReviewComment {
-  id: string;
-  /** 1-based line number where the comment starts; 0 when the place has no line
-   *  (a selection in the markdown preview, which has no line map — `quote` says where). */
-  lineStart: number;
-  /** 1-based line number where the comment ends (same as lineStart for single-line); 0 with lineStart. */
-  lineEnd: number;
-  /** The user's comment text. */
-  text: string;
-  /** Auto-detected section heading above this line. */
-  sectionHeading: string | null;
-  /** Timestamp when the comment was created. */
-  timestamp: number;
-  /** When comment was made on a diff line, captures the diff context. */
-  diffContext?: DiffContext;
-  /** Snapshot of the target line content at comment creation time. */
-  originalLineContent?: string;
-  /** The text the person selected, for a comment made on a selection. */
-  quote?: string;
-}
-
-/** Whether a comment is anchored to source lines (gutter/diff/source selection). */
-export function hasLines(c: ReviewComment): boolean {
-  return c.lineStart >= 1;
-}
-
 function generateId(): string {
   return `rc-${crypto.randomUUID()}`;
 }
 
-export function useReviewMode(content: string, filePath?: string) {
+const NO_COMMENTS: ReviewComment[] = [];
+
+/** The tab `tabId` got its session: what was written on any of its files before its first
+ *  message, and not sent, moves to the session's list. */
+export function moveTabComments(session: string, tabId: string): void {
+  const prefix = `${STORAGE_PREFIX}${tabId}:`;
+  for (const key of Object.keys(sessionStorage).filter((k) => k.startsWith(prefix))) {
+    const waiting = loadComments(key.slice(STORAGE_PREFIX.length));
+    sessionStorage.removeItem(key);
+    waiting.forEach((c) => addCanvasComment(session, key.slice(prefix.length), c.text, toAnchor(c)));
+  }
+}
+
+/** The chat this file is shown in: its session's list keeps the comments (null: none yet). */
+export interface ReviewChat { session: string | null; tabId?: string }
+
+export function useReviewMode(content: string, filePath?: string, chat?: ReviewChat) {
+  const session = chat?.session ?? null;
+  const place = filePath && chat?.tabId ? `${chat.tabId}:${filePath}` : filePath;
   const [isReviewMode, setIsReviewMode] = useState(false);
-  const [comments, setComments] = useState<ReviewComment[]>(() => loadComments(filePath));
+  // With the place they belong to: a render after a switch still holds the previous one's.
+  const [held, setHeld] = useState<{ place?: string; list: ReviewComment[] }>(() => ({ place, list: loadComments(place) }));
+  const local = held.place === place ? held.list : NO_COMMENTS;
+  const setLocal = useCallback((change: (prev: ReviewComment[]) => ReviewComment[]) => {
+    setHeld((h) => ({ place, list: change(h.place === place ? h.list : loadComments(place)) }));
+  }, [place]);
   const [activePopoverLine, setActivePopoverLine] = useState<number | null>(null);
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
 
-  // Track filePath to reload comments when switching files
-  const prevFilePathRef = useRef(filePath);
+  // Another file (or tab): the comments made on it earlier. The previous ones are stored.
   useEffect(() => {
-    if (filePath !== prevFilePathRef.current) {
-      // File changed — save current comments for old file, load for new
-      saveComments(prevFilePathRef.current, comments);
-      prevFilePathRef.current = filePath;
-      const restored = loadComments(filePath);
-      setComments(restored);
-      if (restored.length > 0) {
-        setIsReviewMode(true);  // Re-enter review mode if comments exist
-      }
-    }
-   
-  // excluded: we read current comments at file-switch time only. Including it would
-  // cause infinite loop (comment mutation → save → re-render → effect → save → ...).
-  }, [filePath]); // eslint-disable-line react-hooks/exhaustive-deps -- comments intentionally excluded
+    if (held.place === place) return;
+    const restored = loadComments(place);
+    setHeld({ place, list: restored });
+    if (restored.length > 0) setIsReviewMode(true);  // Re-enter review mode if comments exist
+  }, [place, held.place]);
 
   // Sync to sessionStorage on every comment mutation
+  useEffect(() => { saveComments(held.place, held.list); }, [held]);
+
+  // The tab got its session: what was written before its first message, and not sent, moves
+  // to the session's list. Read from the store of this very tab and file.
   useEffect(() => {
-    saveComments(filePath, comments);
-  }, [comments, filePath]);
+    if (!session || !filePath) return;
+    const waiting = loadComments(place);
+    if (waiting.length === 0) return;
+    saveComments(place, []);
+    setHeld({ place, list: [] });
+    waiting.forEach((c) => addCanvasComment(session, filePath, c.text, toAnchor(c)));
+  }, [session, place, filePath]);
+  useEffect(() => { if (session && chat?.tabId) moveTabComments(session, chat.tabId); }, [session, chat?.tabId]);
+
+  const listed = useCanvasComments(session).pending;
+  const comments = useMemo(
+    () => (session && filePath ? listed.filter((c) => sameFile(c.path, filePath)).map(toReview) : local),
+    [session, filePath, listed, local],
+  );
+  /** Into the list; the comment as the list has it (its id is the list's). */
+  const add = useCallback((c: ReviewComment): ReviewComment => {
+    if (session && filePath) return toReview(addCanvasComment(session, filePath, c.text, toAnchor(c)));
+    setLocal((prev) => [...prev, c]);
+    return c;
+  }, [session, filePath, setLocal]);
 
   const contentLines = useMemo(() => content.split('\n'), [content]);
 
@@ -131,11 +138,12 @@ export function useReviewMode(content: string, filePath?: string) {
         diffContext,
         originalLineContent,
       };
-      setComments((prev) => [...prev, comment]);
+      const added = add(comment);
       setActivePopoverLine(null);
       setEditingCommentId(null);
+      return added;
     },
-    [contentLines],
+    [contentLines, add],
   );
 
   /** Add a comment on a selection. `lines` is the selection's source lines, or null
@@ -153,35 +161,37 @@ export function useReviewMode(content: string, filePath?: string) {
         originalLineContent: lines ? contentLines[lineStart - 1] ?? '' : undefined,
         quote,
       };
-      setComments((prev) => [...prev, comment]);
-      return comment;
+      return add(comment);
     },
-    [contentLines],
+    [contentLines, add],
   );
 
+  /** The id of the comment that has the new words; null when none does (it went out as it is). */
   const updateComment = useCallback(
-    (id: string, text: string) => {
-      setComments((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, text } : c)),
-      );
+    (id: string, text: string): string | null => {
       setEditingCommentId(null);
       setActivePopoverLine(null);
+      if (session) return updateCanvasComment(session, id, text);
+      setLocal((prev) => prev.map((c) => (c.id === id ? { ...c, text } : c)));
+      return id;
     },
-    [],
+    [session, setLocal],
   );
 
   const removeComment = useCallback((id: string) => {
-    setComments((prev) => prev.filter((c) => c.id !== id));
+    if (session) removeCanvasComment(session, id);
+    else setLocal((prev) => prev.filter((c) => c.id !== id));
     setEditingCommentId(null);
     setActivePopoverLine(null);
-  }, []);
+  }, [session, setLocal]);
 
   const clearComments = useCallback(() => {
-    setComments([]);
+    if (session) clearCanvasComments(session);
+    else setLocal(() => []);
     setActivePopoverLine(null);
     setEditingCommentId(null);
     // useEffect sync handles sessionStorage cleanup via comments=[]
-  }, []);
+  }, [session, setLocal]);
 
   /** Get the comment for a specific line (if any). */
   const getCommentForLine = useCallback(
@@ -192,50 +202,9 @@ export function useReviewMode(content: string, filePath?: string) {
     [comments],
   );
 
-  /** Format all comments as ONE structured message for chat injection: comments on
-   *  lines in line order, then preview-selection comments in the order they were made.
-   *  Each comment is shown whole, with the text it was made on. */
+  /** This file's comments as ONE structured message for chat injection. */
   const formatFeedback = useCallback(
-    (fileRef: string): string => {
-      if (comments.length === 0) return '';
-
-      const hasDiffComments = comments.some((c) => c.diffContext);
-      const ordered = [...comments].sort((a, b) => {
-        const ka = hasLines(a) ? a.lineStart : Number.MAX_SAFE_INTEGER;
-        const kb = hasLines(b) ? b.lineStart : Number.MAX_SAFE_INTEGER;
-        return ka - kb || a.timestamp - b.timestamp;
-      });
-
-      const lines = ordered.map((c, i) => {
-        const tags: string[] = [];
-        if (hasLines(c)) {
-          tags.push(`§${c.sectionHeading || 'top'}`);
-          tags.push(c.lineStart === c.lineEnd ? `Line ${c.lineStart}` : `Lines ${c.lineStart}-${c.lineEnd}`);
-        } else {
-          tags.push('preview selection');
-        }
-        if (c.diffContext) tags.push(c.diffContext.type);
-
-        let entry = `${i + 1}. [${tags.join(', ')}] ${c.text}`;
-
-        if (c.quote) {
-          const quoted = c.quote.replace(/\s+$/, '').split('\n').map((l) => `   > ${l}`).join('\n');
-          entry += `\n${quoted}`;
-        } else if (c.diffContext) {
-          const prefix = c.diffContext.type === 'added' ? '+' : c.diffContext.type === 'removed' ? '-' : ' ';
-          entry += `\n   \`${prefix} ${c.diffContext.content}\``;
-        } else if (c.originalLineContent?.trim()) {
-          // A gutter comment: the line it was made on, so a stale line number still points somewhere.
-          entry += `\n   > ${c.originalLineContent}`;
-        }
-        return entry;
-      });
-
-      const header = hasDiffComments
-        ? `📋 Review feedback on \`${fileRef}\` (from diff view)`
-        : `📋 Review feedback on \`${fileRef}\``;
-      return `${header}:\n\n${lines.join('\n')}\n\nPlease address each point and update the ${hasDiffComments ? 'code' : 'doc'}.`;
-    },
+    (fileRef: string): string => formatReview([{ path: fileRef, comments }]),
     [comments],
   );
 
@@ -251,8 +220,8 @@ export function useReviewMode(content: string, filePath?: string) {
   }, []);
 
   /** Reset review UI state on file switch.  Does NOT clear comments —
-   *  the hook's internal file-change effect handles saving/restoring
-   *  comments via sessionStorage.  Clearing here would race with the
+   *  they are the session's, or the hook's own file-change effect saves and restores
+   *  them via sessionStorage.  Clearing here would race with the
    *  restore and wipe the user's work. */
   const resetReviewMode = useCallback(() => {
     setIsReviewMode(false);
@@ -263,10 +232,14 @@ export function useReviewMode(content: string, filePath?: string) {
   /** Check if a comment has been "applied" — its target line content changed. */
   const isCommentApplied = useCallback(
     (comment: ReviewComment): boolean => {
-      if (!hasLines(comment) || !comment.originalLineContent) return false;
+      if (!hasLines(comment)) return false;
       const currentLine = contentLines[comment.lineStart - 1];
       // If line no longer exists or content differs → applied
-      return currentLine === undefined || currentLine !== comment.originalLineContent;
+      if (comment.originalLineContent) return currentLine === undefined || currentLine !== comment.originalLineContent;
+      // a selection kept by the session has its text, not its whole first line
+      // (its beginning, when it is long: canvasComments cuts it)
+      const quote = comment.quote?.replace(/…$/, '');
+      return !!quote && !contentLines.slice(comment.lineStart - 1, comment.lineEnd).join('\n').includes(quote);
     },
     [contentLines],
   );

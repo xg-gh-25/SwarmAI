@@ -3896,7 +3896,13 @@
       "lines": "第 {{start}}-{{end}} 行",
       "diff_added": "新增",
       "diff_removed": "删除",
-      "diff_unchanged": "未改"
+      "diff_unchanged": "未改",
+      "page": "第 {{page}} 页",
+      "element": "页面中的一处",
+      "wholeFile": "整个文件",
+      "going_one": "{{count}} 条正在发出",
+      "going_other": "{{count}} 条正在发出",
+      "goingTitle": "所在的消息还没发出。如果没发成，会回到这里。"
     },
     "ReviewModeGutter": {
       "applied": "已应用：{{text}}",
@@ -4088,7 +4094,18 @@
       "source": "源码",
       "rendered": "渲染",
       "openInBrowserTitle": "在系统浏览器中打开完整渲染的页面",
-      "openInBrowser": "在浏览器中打开"
+      "openInBrowser": "在浏览器中打开",
+      "commentTitle": "评论：点击页面的一处，或用 ↑ ↓ 选中后按 Enter",
+      "noCommentYetTitle": "发出这个对话的第一条消息后，就可以评论",
+      "noCommentHiveTitle": "评论保存在本机，而这个对话在 Hive 上",
+      "leaveCommentTitle": "结束评论（Esc）",
+      "commentOnElement": "评论这一处",
+      "commentOnFile": "评论整个文件",
+      "commentOnFileTitle": "评论整个文件（这个页面不能单独选一处）",
+      "openComment": "打开评论",
+      "previousPage": "上一页",
+      "nextPage": "下一页",
+      "goToPage": "跳到第几页，1 到 {{total}}"
     },
     "ImageRenderer": {
       "fitTitle": "适配面板",

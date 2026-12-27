@@ -107,7 +107,8 @@ export function supportsFieldSizing(): boolean {
 interface ChatInputProps {
   inputValue: string;
   onInputChange: (value: string) => void;
-  onSend: () => void;
+  /** `clientId`: the id the message gets, when its sender follows it (InjectChatInputDetail). */
+  onSend: (clientId?: string) => void;
   onStop: () => void;
   isStreaming: boolean;
   selectedAgentId: string | null;
@@ -297,16 +298,21 @@ export function ChatInput({
   // added after it, nothing sent). The outcome is written back on the event detail.
   // Auto-send uses a two-phase approach: set pendingAutoSend flag, then fire
   // onSend in a separate effect AFTER React has flushed the input state update.
-  const [pendingAutoSend, setPendingAutoSend] = useState(false);
+  const [pendingAutoSend, setPendingAutoSend] = useState<{ clientId?: string } | null>(null);
 
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<InjectChatInputDetail>).detail;
-      const { text: injected, focus, autoSend, append } = detail ?? { text: '' };
+      const { text: injected, focus, autoSend, append, replaces, clientId } = detail ?? { text: '' };
       if (injected) {
         const current = inputValueRef.current;
         const keepsDraft = !!append && !!current.trim();
-        const text = keepsDraft ? `${current.replace(/\s+$/, '')}\n\n${injected}` : injected;
+        let text = injected;
+        if (keepsDraft) {
+          const [first, ...more] = (replaces ?? []).filter((r) => current.includes(r));
+          text = first === undefined ? `${current.replace(/\s+$/, '')}\n\n${injected}`
+            : more.reduce((s, r) => s.replace(r, ''), current).replace(first, () => injected);
+        }
         onInputChange(text);
         // Sync to per-tab draft storage so the injected text survives tab switches
         const tabId = activeTabIdRef?.current;
@@ -317,7 +323,7 @@ export function ChatInput({
         // Tell the sender what happened (InjectChatInputDetail.outcome).
         if (detail) detail.outcome = autoSend && !keepsDraft ? 'sent' : keepsDraft ? 'appended' : 'filled';
         if (autoSend && !keepsDraft) {
-          setPendingAutoSend(true);
+          setPendingAutoSend({ clientId });
         } else if (focus || autoSend) {
           requestAnimationFrame(() => textareaRef.current?.focus());
         }
@@ -330,8 +336,8 @@ export function ChatInput({
   // Phase 2: fire onSend after React has committed the input state update
   useEffect(() => {
     if (pendingAutoSend) {
-      setPendingAutoSend(false);
-      onSend();
+      setPendingAutoSend(null);
+      onSend(pendingAutoSend.clientId);
     }
   }, [pendingAutoSend, onSend]);
 

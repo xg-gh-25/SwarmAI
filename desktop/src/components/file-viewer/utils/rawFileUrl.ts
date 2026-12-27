@@ -28,6 +28,15 @@ export function rawFileUrl(filePath: string, sessionId?: string): string {
 }
 
 /**
+ * An HTML page for the Canvas preview: the raw URL, asking for the page's side of the
+ * comments (backend core/canvas_page). `nonce` is this load's own number, which the page's
+ * script repeats in every message (../htmlPage); `hash` is where in the page to open it.
+ */
+export function canvasPageUrl(filePath: string, nonce: string, hash = ''): string {
+  return `${rawFileUrl(filePath)}&canvas=${nonce}${hash}`;
+}
+
+/**
  * The URL to open a file in the SYSTEM BROWSER: the daemon's read-only content origin
  * (a second port with no API, serving the file and its directory — backend
  * core/content_origin.py), so a page opened there cannot call the daemon's routes as

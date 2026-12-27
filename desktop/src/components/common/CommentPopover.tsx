@@ -16,8 +16,8 @@
  *
  * Coordinates: every target handed to the placement is in layout CSS px (what
  * `style.top/left` are in). The app zooms with CSS `zoom` on <html>, under which
- * `getBoundingClientRect()` stays in unzoomed client px, so a rect read for a target
- * is multiplied by `clientToCssScale()` first (utils/layoutViewport.ts).
+ * a `getBoundingClientRect()` is in CSS px in some engines and in client px in others, so a
+ * rect read for a target is multiplied by `rectToCssScale()` first (utils/layoutViewport.ts).
  *
  * Key exports:
  * - `CommentPopover` (default) — the box for a gutter or diff line
@@ -29,10 +29,11 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { useEscape } from '../../hooks/useLayer';
+import { useEscape, useFrameFocus } from '../../hooks/useLayer';
+import { usePressGuard } from '../../hooks/usePressGuard';
 import {
   APP_ZOOM_EVENT,
-  clientToCssScale,
+  rectToCssScale,
   layoutViewportHeight,
   layoutViewportWidth,
 } from '../../utils/layoutViewport';
@@ -172,6 +173,10 @@ export interface CommentBoxProps {
   onCancel: () => void;
   /** Key hint under the actions. */
   hint: string;
+  /** The input, for a caller that asks what is typed or gives it the keys back. */
+  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** What the box is placed by is not trusted: a page's script says where (usePressGuard). */
+  placedByPage?: boolean;
   testIds: { root: string; input: string; primary: string; sendNow?: string; delete?: string };
 }
 
@@ -188,16 +193,19 @@ export function CommentBox({
   onDelete,
   onCancel,
   hint,
+  inputRef: callersRef,
+  placedByPage,
   testIds,
 }: CommentBoxProps) {
   const { t } = useTranslation();
   const [text, setText] = useState(initialText);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const ownRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = callersRef ?? ownRef;
   const boxRef = useRef<HTMLDivElement>(null);
   const placement = usePopoverPlacement(boxRef, getTarget);
 
   // A layer above the editor: Escape cancels the comment, wherever focus is inside it.
-  useEscape(true, onCancel, boxRef);
+  useEscape(true, onCancel, boxRef, { fromPage: () => (inputRef.current?.value ?? '') === initialText });
 
   // Once placed: until then the box is hidden, and a hidden element takes no focus.
   const placed = placement !== null;
@@ -206,7 +214,7 @@ export function CommentBox({
     if (!el || !placed) return;
     el.focus();
     if (initialText) el.select();
-  }, [initialText, placed]);
+  }, [initialText, placed, inputRef]);
 
   // The input grows with what is typed (up to its max height, then it scrolls).
   useLayoutEffect(() => {
@@ -214,8 +222,12 @@ export function CommentBox({
     if (!el) return;
     el.style.height = 'auto';
     if (el.scrollHeight) el.style.height = `${el.scrollHeight + 2}px`;
-  }, [text]);
+  }, [text, inputRef]);
 
+  const { press, seen } = usePressGuard(!!placedByPage, placement && `${placement.top} ${placement.left}`);
+
+  // A press in a framed page is one outside the box, but typed words are not dropped for it.
+  useFrameFocus(() => { if ((inputRef.current?.value ?? '') === initialText) onCancel(); });
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) onCancel();
@@ -261,7 +273,7 @@ export function CommentBox({
       <textarea
         ref={inputRef}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => { seen(); setText(e.target.value); }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
         }}
@@ -272,11 +284,11 @@ export function CommentBox({
       />
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-[var(--color-text-dim)] truncate">{hint}</span>
+        <span className="text-[11px] text-[var(--color-text-dim)] min-w-0">{hint}</span>
         <div className="flex items-center gap-1.5 shrink-0">
           {onDelete && (
             <button
-              onClick={onDelete}
+              onClick={press(onDelete)}
               className="btn-sm btn-ghost text-red-400 hover:text-red-300 hover:bg-red-500/10"
               data-testid={testIds.delete}
             >
@@ -288,7 +300,7 @@ export function CommentBox({
           </button>
           {onSendNow && (
             <button
-              onClick={() => { if (trimmed) onSendNow(trimmed); }}
+              onClick={press(() => { if (trimmed) onSendNow(trimmed); })}
               disabled={!trimmed}
               className="btn-sm btn-soft disabled:opacity-40 disabled:cursor-not-allowed"
               data-testid={testIds.sendNow}
@@ -299,7 +311,7 @@ export function CommentBox({
             </button>
           )}
           <button
-            onClick={submit}
+            onClick={press(submit)}
             disabled={!trimmed}
             className="btn-sm btn-primary disabled:opacity-40 disabled:cursor-not-allowed"
             data-testid={testIds.primary}
@@ -353,12 +365,12 @@ export default function CommentPopover({
   anchorEdge = 'right',
 }: CommentPopoverProps) {
   const { t } = useTranslation();
-  // The line: its top is the anchor's top + `topOffset`. The anchor rect is client
-  // px, `topOffset` is CSS px (line height × index), so the rect is scaled first.
+  // The line: its top is the anchor's top + `topOffset`. `topOffset` is
+  // CSS px (line height × index), so the anchor rect is scaled to CSS px first.
   const getTarget = useCallback((): PopoverTarget | null => {
     if (!anchorRef?.current) return null;
     const rect = anchorRef.current.getBoundingClientRect();
-    const s = clientToCssScale();
+    const s = rectToCssScale();
     const top = rect.top * s + topOffset;
     const left = anchorEdge === 'right' ? rect.right * s + 4 : rect.left * s + 8;
     return { top, bottom: top + lineHeight, left };

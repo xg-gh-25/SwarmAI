@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { BlockEditValue, OpenBox } from './blockEditContext';
 import { FROM, TO, linesOf, locate, mapSelection, plainCut, replaceLines, wordNear, type LineRange, type Span } from './markdownBlocks';
-import { clientToCssScale } from '../../../utils/layoutViewport';
+import { clientToCssScale, rectToCssScale } from '../../../utils/layoutViewport';
 
 export interface BlockEditNote {
   id: number;
@@ -132,7 +132,7 @@ export function useBlockEdit(options: Options) {
     after.current = null;
     if (todo.scrollTop !== undefined) view.scrollTop = todo.scrollTop;
     else if (todo.anchor?.el.isConnected) {
-      view.scrollTop += (todo.anchor.el.getBoundingClientRect().top - todo.anchor.top) * clientToCssScale();
+      view.scrollTop += (todo.anchor.el.getBoundingClientRect().top - todo.anchor.top) * rectToCssScale();
     }
     if (todo.focus) blockAt(todo.line)?.focus({ preventScroll: true });
   });
@@ -176,7 +176,7 @@ export function useBlockEdit(options: Options) {
     const view = viewRef.current;
     const b = boxRef.current;
     if (!view || !b) return;
-    const sc = clientToCssScale();
+    const sc = rectToCssScale();
     const frame = view.getBoundingClientRect();
     const lowest = frame.bottom - FLOATS / sc;
     const start = view.scrollTop;
@@ -201,7 +201,7 @@ export function useBlockEdit(options: Options) {
     // the toolbar is about the word the box was opened on, not about where the caret is now
     latest.current.placeToolbar(null);
     if (!view || !caret) return;
-    const sc = clientToCssScale();
+    const sc = rectToCssScale();
     const frame = view.getBoundingClientRect();
     const under = caret.bottom - (frame.bottom - FLOATS / sc);
     const over = frame.top + 4 - caret.top;
@@ -330,7 +330,7 @@ export function useBlockEdit(options: Options) {
     const sel = window.getSelection();
     const range = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
     const word = range && range.intersectsNode(el) ? read(range) : null;
-    open(el, { select: word?.el === el ? word.select : undefined, clientY: e.clientY });
+    open(el, { select: word?.el === el ? word.select : undefined, clientY: e.clientY * clientToCssScale() / rectToCssScale() }); // in the unit rects are in
   }, [on, why, open, read, say, viewRef]);
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {

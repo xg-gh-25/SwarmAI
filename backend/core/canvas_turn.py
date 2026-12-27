@@ -13,7 +13,8 @@ task, on the single-worker ``canvas_session`` pool:
    does. Such a turn, and one before it, are settled by the next one that ran;
 2. a version of each listed file whose content changed (core/output_versions), marked as
    the answer to those comments;
-3. the outcome of those comments (core/canvas_comments).
+3. the outcome of those comments (core/canvas_comments). A batch whose message is not there
+   (any more) is taken back: no turn will ever read it.
 
 Each file, each repository asked and each comparison is a job of its own, so a Canvas
 refresh or a person's save waits for one of them at most.
@@ -23,7 +24,7 @@ file may hold the agent's work by then, so the batch is about what the file was 
 message was READ (``read_at``, output_versions.version_at), whatever runs now; and when no
 turn is left to settle it, ``comments_left`` does at once.
 
-Public: ``turn_ended``, ``read_at``, ``comments_left``.
+Public: ``turn_ended``, ``read_at``, ``comments_left``, ``taken_back``, ``gone``.
 """
 from __future__ import annotations
 
@@ -74,6 +75,25 @@ async def comments_left(session_id: str, client_id: str) -> None:
         await _settle(session_id, [client_id])
 
 
+async def taken_back(session_id: str, client_id: str) -> None:
+    """The message *client_id* was removed before any turn read it (a cancel, a hand-back
+    to the app): its comments are pending again. Never raises."""
+    from core import canvas_comments
+    try:
+        await pooled(canvas_comments.take_back, session_id, client_id)
+    except Exception:  # noqa: BLE001 — the message is gone either way
+        logger.warning("canvas_turn: comments of %s not taken back", session_id, exc_info=True)
+
+
+async def gone(session_id: str, client_id: str) -> bool:
+    """There is no message *client_id*: its comments are pending again, and True."""
+    from database import db
+    if await db.messages.send_state(session_id, client_id) != "none":
+        return False
+    await taken_back(session_id, client_id)
+    return True
+
+
 async def _settle(session_id: str, read: list) -> None:
     from core import canvas_comments
     hunks = {vid: await pooled(canvas_comments.changed_lines, vid)
@@ -97,6 +117,8 @@ async def _after_turn(session_id: str, ended: datetime, wrote: bool, after: tupl
                 # the messages table keeps local time
                 read = await db.messages.delivered_client_ids(session_id, waiting, ended.isoformat())
                 counts = await pooled(canvas_comments.counts, session_id, read)
+                for client_id in set(waiting) - set(read):
+                    await gone(session_id, client_id)
     except Exception:  # noqa: BLE001 — the next turn's end settles them
         logger.warning("canvas_turn: comments of %s not read", session_id, exc_info=True)
         read = []

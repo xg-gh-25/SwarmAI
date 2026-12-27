@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import CommentPopover from './CommentPopover';
 import { computeGutterWindow, GUTTER_VIRTUALIZE_MIN_LINES } from './gutterVirtualization';
 import { lineBoxHeight, lineTop, textHeight, type LineLayout } from './lineLayout';
-import type { ReviewComment } from '../../hooks/useReviewMode';
+import type { ReviewComment } from '../../utils/reviewMessage';
 import type { InjectOutcome } from '../../pages/chat/injectChatInput';
 
 interface ReviewModeGutterProps {
@@ -32,8 +32,9 @@ interface ReviewModeGutterProps {
   getCommentForLine: (lineNumber: number) => ReviewComment | undefined;
   /** Send a single comment immediately to the agent (it does not stay in the pending
    *  batch). `existing` is the comment open in the box, if any. Returns what the chat
-   *  did with it: 'none' (no chat listened) keeps the comment. */
-  onSendSingle?: (text: string, lineNumber: number, existing?: ReviewComment) => InjectOutcome;
+   *  did with it: 'none' (no chat listened) keeps the comment; 'handled': the list already
+   *  says where the comment is. */
+  onSendSingle?: (text: string, lineNumber: number, existing?: ReviewComment) => InjectOutcome | 'handled';
   /** Check if a comment has been applied (target lines changed). */
   isCommentApplied?: (comment: ReviewComment) => boolean;
   /** Scroll-area viewport height (px) — drives the virtualized line window. */
@@ -183,7 +184,8 @@ export default function ReviewModeGutter({
             // Nothing listened: it stays (or joins the batch), so the text is not lost.
             const existing = isEditingExisting ? activeComment : undefined;
             const outcome = onSendSingle(text, activePopoverLine, existing);
-            if (outcome === 'none') {
+            if (outcome === 'handled') onCancelPopover();
+            else if (outcome === 'none') {
               if (existing) onUpdateComment(existing.id, text);
               else onAddComment(activePopoverLine, activePopoverLine, text);
             } else if (existing) onRemoveComment(existing.id);

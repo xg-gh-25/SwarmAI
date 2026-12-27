@@ -290,6 +290,14 @@ describe('useReviewMode', () => {
       expect(result.current.isCommentApplied(result.current.comments[0])).toBe(false);
     });
 
+    it('a selection longer than the list keeps is not taken for a changed one', () => {
+      const long = 'x'.repeat(5000);
+      const { result } = renderHook(({ content }) => useReviewMode(content, 'a.md', { session: 's1' }), { initialProps: { content: long } });
+      act(() => { result.current.addSelectionComment(long, 'too long', [1, 1]); });
+      expect(result.current.comments[0].quote).toHaveLength(4000);
+      expect(result.current.isCommentApplied(result.current.comments[0])).toBe(false);
+    });
+
     it('formats range comments with Lines X-Y', () => {
       const { result } = renderHook(() => useReviewMode(SAMPLE_CONTENT));
       act(() => result.current.addComment(4, 6, 'range issue'));

@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { useRef, type ReactNode } from 'react';
-import { useEscape, useLayerFocus } from '../useLayer';
+import { pressEscape, useEscape, useFrameFocus, useLayerFocus } from '../useLayer';
 
 afterEach(cleanup);
 
@@ -21,6 +21,54 @@ function Layer({ onEscape, children, withRef = true, testId = 'layer' }: {
   useEscape(true, onEscape, withRef ? ref : undefined);
   return <div ref={ref} data-testid={testId}>{children}</div>;
 }
+
+describe('a framed page keeps its keys and presses', () => {
+  function State({ on, onEscape }: { on: boolean; onEscape: () => void }) {
+    useEscape(on, onEscape, undefined, { lasting: true, fromPage: () => true });
+    return null;
+  }
+  function Beside({ onEscape, busy = false }: { onEscape: () => void; busy?: boolean }) {
+    useEscape(true, onEscape, undefined, { fromPage: () => !busy });
+    return null;
+  }
+
+  it('a layer that does not work beside the page is not closed by it, nor is what is under it', () => {
+    const [dialog, full] = [vi.fn(), vi.fn()];
+    const { rerender } = render(<><State on onEscape={full} /><Layer onEscape={dialog} /></>);
+    expect(pressEscape()).toBe(true);
+    rerender(<><State on onEscape={full} /><Beside busy onEscape={dialog} /></>);
+    expect(pressEscape()).toBe(true);
+    expect([dialog.mock.calls.length, full.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('the Escape it reports goes to what is on top; a lasting state is under every layer, whenever it came', () => {
+    expect(pressEscape()).toBe(false);
+    const layer = vi.fn();
+    const full = vi.fn();
+    const ui = (on: boolean, open: boolean) => <>{open && <Beside onEscape={layer} />}<State on={on} onEscape={full} /></>;
+    const { rerender } = render(ui(false, true));
+    rerender(ui(true, true));                                    // the full row came after the layer
+    expect(pressEscape()).toBe(true);
+    expect([layer.mock.calls.length, full.mock.calls.length]).toEqual([1, 0]);
+    rerender(ui(true, false));
+    pressEscape();
+    expect(full).toHaveBeenCalledTimes(1);
+  });
+
+  it('the focus that goes into it is told, one that leaves the window is not', () => {
+    vi.useFakeTimers();
+    const taken = vi.fn();
+    const Taker = () => { useFrameFocus(taken); return <iframe title="page" data-testid="frame" />; };
+    render(<Taker />);
+    const blur = () => { window.dispatchEvent(new Event('blur')); vi.advanceTimersByTime(1); };
+    blur();
+    expect(taken).not.toHaveBeenCalled();
+    screen.getByTestId('frame').focus();
+    blur();
+    expect(taken).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+});
 
 describe('useEscape: the control under focus first, then the top layer', () => {
   it('a field inside the layer that takes Escape keeps it: the layer stays open', () => {

@@ -117,7 +117,7 @@ export function CanvasBeside({
 
   const split = useCallback(() => { if (!wasDrag()) onSide('split'); }, [onSide, wasDrag]);
   // Not Escape pressed elsewhere: beside a full row the terminal is still at work.
-  useEscape(side === 'full', () => onSide('split'), rootRef, { lasting: true });
+  useEscape(side === 'full', () => onSide('split'), rootRef, { lasting: true, fromPage: () => true });
 
   const onKeyDown = (e: KeyboardEvent) => {
     const step = e.key === 'ArrowLeft' ? SPLIT.KEY_STEP : e.key === 'ArrowRight' ? -SPLIT.KEY_STEP : 0;

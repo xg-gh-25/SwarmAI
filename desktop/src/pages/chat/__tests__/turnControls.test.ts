@@ -21,9 +21,11 @@ beforeEach(() => refreshCanvasChanges.mockClear());
 import {
   sendMessage, sendWhileBusy, answerQuestion, decidePermission, stopTurn, stopBackground,
   remoteSendRefusal, type TurnControlDeps, type TurnStore,
+  sendFollowed,
 } from '../turnControls';
 import type { ChatRequest, ContentBlock, Message, UnifiedAttachment } from '../../../types';
 import type { UnifiedTab } from '../../../hooks/useUnifiedTabState';
+import { subscribeChatSends, type ChatSend } from '../../../services/chatSends';
 
 function fakeStore(initial: Message[] = []): TurnStore & { messages: Message[]; ended: number } {
   const st = {
@@ -267,6 +269,37 @@ describe('sendMessage while busy (the server queues it)', () => {
     onError();
     expect(h2.stores.A.messages[0].sendState).toBe('failed');
     expect(h2.tabs.get('A')!._unsentRequests!.has('local-1')).toBe(true);
+  });
+
+  it.each([
+    ['queued', { queued: true }, { kind: 'accepted', clientId: 'local-1', waiting: true }],
+    ['written into the running turn', { steer: true }, { kind: 'accepted', clientId: 'local-1', waiting: true }],
+    ['run at once', {}, { kind: 'accepted', clientId: 'local-1', waiting: false }],
+    ['never accepted', null, { kind: 'failed', clientId: 'local-1' }],
+  ])('says what became of the message (services/chatSends): %s', async (_n, receipt, want) => {
+    const heard: ChatSend[] = [];
+    const off = subscribeChatSends((e) => heard.push(e));
+    const h = busy();
+    const p = sendMessage(h.d); h.attachmentsRead(); await p; await flush();
+    expect(heard[0]).toMatchObject({ kind: 'sending', clientId: 'local-1', sessionId: 'S' });
+    const [onEvent, onError] = h.posts[0].handlers as [(e: unknown) => void, () => void];
+    if (receipt) onEvent({ type: 'accepted', ...receipt });
+    onError();                                                   // the request ends either way
+    expect(heard.slice(1)).toEqual([want]);
+    off();
+  });
+
+  it('a send that is followed: it has the id, or is told that no message was made', async () => {
+    const heard: ChatSend[] = [];
+    const off = subscribeChatSends((e) => heard.push(e));
+    const h = busy();
+    let p = sendFollowed(h.d, 'local-7'); h.attachmentsRead(); await p; await flush();
+    expect(heard).toMatchObject([{ kind: 'sending', clientId: 'local-7' }]);
+    heard.length = 0;
+    h.tabs.get('A')!._preparingSend = 1;                         // another one is being prepared
+    p = sendFollowed(h.d, 'local-8'); await p;
+    expect(heard).toEqual([{ kind: 'cancelled', clientId: 'local-8' }]);
+    off();
   });
 
   it('T10a: `accepted` steer: Waiting (decided locally until the server speaks), not queued', async () => {

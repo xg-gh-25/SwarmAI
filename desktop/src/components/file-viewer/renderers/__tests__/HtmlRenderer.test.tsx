@@ -112,7 +112,9 @@ describe('HtmlRenderer renders HTML inline via src=<raw endpoint URL>', () => {
     const iframe = container.querySelector('iframe');
     expect(iframe).not.toBeNull();
     // Real navigation: src points at the raw endpoint (dynamic base + encoded path)…
-    expect(iframe!.getAttribute('src')).toBe(EXPECTED_RAW_URL);
+    // …asking for the page's side of the comments (backend core/canvas_page).
+    expect(iframe!.getAttribute('src')).toMatch(/&canvas=[0-9a-f]{24}$/);
+    expect(iframe!.getAttribute('src')!.replace(/&canvas=.*/, '')).toBe(EXPECTED_RAW_URL);
     // …and it is NOT the old srcDoc string-injection path (the blank-frame trigger).
     expect(iframe!.hasAttribute('srcdoc')).toBe(false);
     // encodeURIComponent escaped the space in the path.

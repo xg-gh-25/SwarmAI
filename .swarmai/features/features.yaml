@@ -459,6 +459,22 @@ features:
       - desktop/src/components/file-viewer/utils/saveCopy.ts
       - desktop/src/components/file-viewer/utils/sendOutDestinations.ts
     spec: specs/canvas-send-out-k7yd.spec.ts
+  - id: canvas-comments-one-message-v3hd
+    title: Comments on an HTML page and on a Markdown file go out as one message
+    reach: Open an HTML output in the Canvas, turn on Comment in its bar and click a block; open a Markdown output and comment on a selection; press Send in the bar
+    expect: The comment box opens under the block and the page gets none of the click; both comments are counted in every file's bar and are there after a reload; a page loaded again keeps its scroll position and hash; Send makes one message with both comments, each with its file, place and quote, and empties the list
+    target: app
+    owns:
+      - backend/core/canvas_page.py
+      - backend/core/canvas_comments.py
+      - backend/routers/canvas_review.py
+      - backend/templates/canvas/
+      - desktop/src/components/common/SelectionToolbar.tsx
+      - desktop/src/components/common/SessionCommentsTray.tsx
+      - desktop/src/components/file-viewer/htmlPage.ts
+      - desktop/src/components/file-viewer/renderers/HtmlRenderer.tsx
+      - desktop/src/services/canvasComments.ts
+    spec: specs/canvas-comments-one-message-v3hd.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

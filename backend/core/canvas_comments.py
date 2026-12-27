@@ -21,7 +21,7 @@ the person has not sent yet). At most ``MAX_COMMENTS`` a session.
 Everything here blocks; callers run it on the single-worker ``canvas_session`` pool.
 
 Public: ``CommentRefused``, ``read``, ``put``, ``remove``, ``sendable``, ``mark_sent``,
-``waiting``, ``counts``, ``to_compare``, ``changed_lines``, ``settle``, ``clear``, ``forget``, ``MAX_COMMENTS``, ``MAX_TEXT``.
+``take_back``, ``waiting``, ``counts``, ``to_compare``, ``changed_lines``, ``settle``, ``clear``, ``forget``, ``MAX_COMMENTS``, ``MAX_TEXT``.
 """
 from __future__ import annotations
 
@@ -139,6 +139,10 @@ def put(session_id: str, path: str, text: str, anchor: dict, comment_id: Optiona
                 raise CommentRefused(409, "This comment was sent already")
             old.update(path=path, text=text, anchor=anchor)
             return dict(old)
+        if len(comments) >= MAX_COMMENTS:       # the oldest that is done makes room
+            done = next((c for c in comments if c.get("settled_at")), None)
+            if done is not None:
+                comments.remove(done)
         if len(comments) >= MAX_COMMENTS:
             raise CommentRefused(409, f"A session holds at most {MAX_COMMENTS} comments")
         new = {"id": comment_id or secrets.token_hex(8), "path": path, "text": text,
@@ -186,6 +190,19 @@ def mark_sent(session_id: str, ids: Iterable[str], client_id: str, versions: dic
                 c.update(state="sent", batch={"client_id": client_id, "sent_at": at,
                                               "version_id": versions.get(c["path"])})
         return [dict(c) for c in chosen]
+
+
+def take_back(session_id: str, client_id: str) -> None:
+    """The message *client_id* never entered the conversation after all (cancelled in the
+    queue, or handed back to the app): its comments are pending again."""
+    p = _path(session_id)
+    if p is None or not p.exists():
+        return
+    with _Edit(session_id) as comments:
+        for c in _open(comments):
+            if c["batch"]["client_id"] == client_id:
+                c["state"] = "pending"
+                del c["batch"]
 
 
 def clear(session_id: str) -> list:

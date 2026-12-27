@@ -1548,8 +1548,20 @@ body {
 .canvas-bar-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .canvas-bar-num, .canvas-bar-info { padding: 0 6px; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--color-text-muted); }
 .canvas-bar-glyph { display: none; }
+.canvas-bar-short { display: none; }
 .canvas-bar-glyph::before { content: attr(data-glyph); }
 @container (max-width: 560px) { .canvas-bar-info { display: none; } }
+/* a file with controls of its own, and one with comments beside them, has less room for words */
+@container (max-width: 560px) { .canvas-bar-slot .canvas-bar-word { display: none; } }
+@container (max-width: 500px) {
+  .canvas-bar-long { display: none; }
+  .canvas-bar-short { display: inline; }
+}
+@container (max-width: 720px) {
+  .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-word { display: none; }
+  .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-glyph { display: inline-block; }
+  .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-info { display: none; }
+}
 @container (max-width: 460px) {
   .canvas-bar-word { display: none; }
   .canvas-bar-glyph { display: inline-block; }
@@ -1557,6 +1569,10 @@ body {
   .canvas-bar-row > .editor-float-group:first-child { margin-right: auto; }
   .canvas-bar-space { display: none; }
 }
+/* How many comments wait: amber on what it is on (the group is the other theme's colour). */
+.review-count { color: #b45309; }
+.dark .review-count, .editor-float-group .review-count { color: #fbbf24; }
+.dark .editor-float-group .review-count { color: #92400e; }
 /* The selected view (Preview / Source / Changes): a paper chip on the ink group. */
 .editor-view-on {
   background: var(--fg-paper);

@@ -5,7 +5,8 @@
  * Pinned here:
  * - App zoom: the anchor rect is client px while `style.top/left` are CSS px, so at
  *   zoom > 1 an unscaled rect put the box zoom-times too far right and down. The
- *   target is scaled by clientToCssScale() and the placement uses the layout viewport.
+ *   target is scaled by rectToCssScale() and the placement uses the layout viewport. An
+ *   engine whose rects are CSS px already (WebKit 26.0) says so by <html>'s own rect.
  * - Below the line when it fits, above it when it does not; never covering the line.
  * - Never under the macOS title bar (the top 28 px of the window) or past an edge.
  * - Growth after opening: the input grows with the text, so the box is re-placed by
@@ -90,6 +91,20 @@ describe('CommentPopover — next to the line, inside the window', () => {
     expect(box.left).toBeCloseTo(404, 3); // 600/1.5 + 4, not 604
     expect(box.top).toBeCloseTo(140 + LINE + 6, 3); // under the line, CSS px
     expect(box.maxHeight).toBeCloseTo(600 - 8 - (140 + LINE + 6), 3); // the room below
+  });
+
+  it('an engine whose rects are CSS px already: the anchor is not scaled a second time', () => {
+    setWindow(1500, 900, 1.5);
+    setPopoverSize(364, 220);
+    const root = vi.spyOn(html, 'getBoundingClientRect').mockReturnValue({ width: 1000 } as DOMRect);   // the layout width
+    render(<CommentPopover lineNumber={3} onSubmit={noop} onCancel={noop} topOffset={40} anchorRef={anchorAt({ top: 100, right: 400 })} />);
+    expect(popoverBox().left).toBeCloseTo(404, 3);
+    expect(popoverBox().top).toBeCloseTo(140 + LINE + 6, 3);
+    cleanup();
+    root.mockReturnValue({ width: 1500 } as DOMRect);             // and one whose rects are client px
+    render(<CommentPopover lineNumber={3} onSubmit={noop} onCancel={noop} topOffset={40} anchorRef={anchorAt({ top: 150, right: 600 })} />);
+    expect(popoverBox().left).toBeCloseTo(404, 3);
+    root.mockRestore();
   });
 
   it('a line near the bottom-right: the box goes above the line and stays inside the layout viewport', () => {

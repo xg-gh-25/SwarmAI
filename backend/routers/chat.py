@@ -1715,6 +1715,8 @@ async def cancel_pending_message(session_id: str, client_id: str):
         raise HTTPException(status_code=410, detail="That message is gone: it was cancelled before.")
     if result == "failed":
         raise HTTPException(status_code=503, detail="The message could not be cancelled. Try again.")
+    from core import canvas_turn
+    await canvas_turn.taken_back(session_id, client_id)   # the Canvas comments in it
     session_state.publish(_get_router(), session_id)
     return {"status": "cancelled", "clientId": client_id, **(back or {})}
 

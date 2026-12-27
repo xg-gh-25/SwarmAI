@@ -13,6 +13,7 @@ import type { TFunction } from 'i18next';
 import type { UnifiedTab } from '../../hooks/useUnifiedTabState';
 import type { MessageStore } from '../../stores/MessageStore';
 import type { Message, UnifiedAttachment } from '../../types';
+import { noteChatSend } from '../../services/chatSends';
 import { tf } from './tf';
 
 export interface CancelMessageDeps {
@@ -54,6 +55,7 @@ export async function cancelMessage(d: CancelMessageDeps, tabId: string, message
     }
     return;
   }
+  noteChatSend({ kind: 'cancelled', clientId: cid });
   // every tab showing this session (a restored layout may hold two)
   let sent: { text: string; attachments: UnifiedAttachment[] } | undefined;
   const isIt = (m: Message) => m.id === messageId || (m.metadata?.client_id as string | undefined) === cid;

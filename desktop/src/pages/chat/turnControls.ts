@@ -25,6 +25,7 @@ import { canContinueTurn, shouldQueueSend } from '../../hooks/streaming-guards';
 import { terminalContextOf } from '../../utils/terminalAttachment';
 import { refreshCanvasChanges } from '../../services/canvasSession';
 import { isRemote } from '../../services/remoteSession';
+import { noteChatSend, noteRequest } from '../../services/chatSends';
 import i18n from '../../i18n';
 
 /** The part of a MessageStore the controllers use. */
@@ -167,9 +168,11 @@ export async function sendWhileBusy(d: TurnControlDeps, tabId: string, text: str
   };
   if (!tab._unsentRequests) tab._unsentRequests = new Map();
   tab._unsentRequests.set(clientId, request);
+  noteRequest(request);
   let acceptedHere = false;
   const sentAt = Date.now();
   const settle = () => {
+    if (!acceptedHere) noteChatSend({ kind: 'failed', clientId });
     const t = d.tabs().get(tabId);
     if (!t) return;
     if (!acceptedHere) {
@@ -187,10 +190,11 @@ export async function sendWhileBusy(d: TurnControlDeps, tabId: string, text: str
     (ev) => {
       if (ev.type !== 'accepted') return;   // a turn it started renders from the subscription
       acceptedHere = true;
+      const rc = ev as { queued?: boolean; steer?: boolean; queuedReason?: Message['queuedReason'] };
+      noteChatSend({ kind: 'accepted', clientId, waiting: !!(rc.queued || rc.steer) });
       const t = d.tabs().get(tabId);
       if (!t) return;
       t._unsentRequests?.delete(clientId);
-      const rc = ev as { queued?: boolean; steer?: boolean; queuedReason?: Message['queuedReason'] };
       const st = d.stores.get(tabId);
       if (rc.queued) {
         t._queuedLocal?.set(clientId, Date.now());
@@ -264,8 +268,7 @@ export async function sendMessage(d: TurnControlDeps): Promise<void> {
   // takes over this tab's stream handlers; the queued turn arrives as its own
   // (drained) turn on the session subscription.
   if (guardTab?.sessionId && shouldQueueSend(guardTab)) {
-    void sendWhileBusy(d, guardTab.id, messageText, currentAttachments);
-    return;
+    return sendWhileBusy(d, guardTab.id, messageText, currentAttachments);
   }
 
   // The send belongs to the tab it started in, whatever is active after the await.
@@ -402,6 +405,15 @@ export async function sendMessage(d: TurnControlDeps): Promise<void> {
     _pendingResendAssistantId: undefined,
     _pendingResendAttempts: 0,
   });
+}
+
+/** The composer's Send for a sender that follows its message by `clientId`
+ *  (InjectChatInputDetail.clientId): told, too, when no message was made of it (another send is
+ *  being prepared, a stop, an attachment that cannot be read), whose text is in the draft. */
+export async function sendFollowed(d: TurnControlDeps, clientId: string): Promise<void> {
+  let used = false;
+  await sendMessage({ ...d, newClientId: () => { used = true; return clientId; } });
+  if (!used) noteChatSend({ kind: 'cancelled', clientId });
 }
 
 /** Continue a turn that waits for an AskUserQuestion answer (the active tab's). */

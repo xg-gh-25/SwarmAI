@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Message, ContentBlock, Agent, ChatSession, UnifiedAttachment } from '../types';
 import { newClientId } from '../services/clientId';
+import { forgetCanvasComments } from '../services/canvasComments';
 import { chatService } from '../services/chat';
 import { messageStoreRegistry } from '../stores/MessageStore';
 import { agentsService } from '../services/agents';
@@ -58,7 +59,7 @@ import { resetTabToNewSession as resetTabById } from './chat/resetTab';
 import { tabNoticeStore, type NoticeTarget } from '../stores/tabNoticeStore';
 import { terminalLocation } from '../stores/terminalLocation';
 import { ATTACH_TERMINAL_EVENT } from '../stores/TerminalStore';
-import { sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground, withComposerText, type TurnControlDeps } from './chat/turnControls';
+import { sendFollowed, sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground, withComposerText, type TurnControlDeps } from './chat/turnControls';
 // parseWorkPacket still used by ChatPage's dispatch (linked_context → work packet);
 import { parseWorkPacket } from '../components/layout/todoWorkPacket';
 import { setOverlayCtxBridge } from '../components/layout/overlayRegistry';
@@ -1863,6 +1864,7 @@ export default function ChatPage() {
   deleteSessionNowRef.current = async (id: string) => {
     await chatService.deleteSession(id);
     forgetChat(queryClient, id);
+    forgetCanvasComments(id);
     refetchSessions();
     if (sessionId === id) {
       handleNewChat();
@@ -2580,8 +2582,9 @@ export default function ChatPage() {
   };
 
   // Handle send message (Req 7.1): stable identity, the latest deps via the ref
-  const handleSendMessage = useCallback(async () => {
-    await sendMessage(turnDepsRef.current!);
+  const handleSendMessage = useCallback(async (clientId?: string) => {
+    const deps = turnDepsRef.current!;
+    await (clientId ? sendFollowed(deps, clientId) : sendMessage(deps));
   }, []);
 
   // Wire handleSendMessage ref for voice conversation mode (avoids circular dep)
@@ -3221,7 +3224,9 @@ export default function ChatPage() {
             canvasTab={canvas.canvasTab}
             onCanvasTabChange={canvas.setCanvasTab}
             // the Runs tab lists the runs this tab's session dispatched (a primitive)
-            runsSessionId={sessionId ?? null}
+            // the active tab's own: while a switch loads its history, `sessionId` is still
+            // the previous tab's, and a comment on a file is kept with this session
+            runsSessionId={(activeTabId ? getTabState(activeTabId)?.sessionId : sessionId) ?? null}
             fileDirty={canvas.fileDirty}
             onFileDirtyChange={canvas.setFileDirty}
             onViewChange={canvas.setFileView}

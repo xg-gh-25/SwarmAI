@@ -39,6 +39,7 @@ import FileViewerTabBar from './FileViewerTabBar';
 import { BarButton, ViewerBarHost } from './ViewerBar';
 import { SendOut, SendOutView } from './SendOut';
 import FileEditorCore from '../common/FileEditorCore';
+import SessionCommentsTray from '../common/SessionCommentsTray';
 import { SaveConflict } from '../common/saveConflict';
 import api from '../../services/api';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
@@ -220,6 +221,8 @@ function FileViewerImpl({
          *  whose file is not text (the server's 415), or an image this system
          *  cannot draw (canvas-file-types.md P0 / P2). */
         asCard?: boolean;
+        /** The file was written again: read its size again, and keep showing it. */
+        stale?: boolean;
         /** The committed baseline is still loading (it loads after the content). */
         baselinePending?: boolean;
         committedContent?: string;
@@ -328,7 +331,8 @@ function FileViewerImpl({
     if (!activeTab) return;
 
     // Already cached
-    if (contentCache.current[activeTab.filePath]) {
+    const shownNow = contentCache.current[activeTab.filePath];
+    if (shownNow && !shownNow.stale) {
       const cached = contentCache.current[activeTab.filePath];
       setFileInfo({ size: cached.size });
       setContentError(null);
@@ -338,7 +342,8 @@ function FileViewerImpl({
     let cancelled = false;
 
     async function fetchFileContent(tab: FileTab) {
-      setLoadingContent(true);
+      // an HTML page that was written again stays up: it loads itself again, in place
+      setLoadingContent(!shownNow);
       setContentError(null);
 
       try {
@@ -528,6 +533,15 @@ function FileViewerImpl({
     // deleting the cache ref alone is invisible to React's deps.
   }, [activeTab?.filePath, activeTab?.viewType, refetchNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** The active HTML page is read again without being taken down; false for another type. */
+  const activeType = activeTab?.viewType;
+  const markStale = useCallback((path: string): boolean => {
+    const entry = contentCache.current[path];
+    if (activeType !== 'html-preview' || !entry) return false;
+    entry.stale = true;
+    return true;
+  }, [activeType]);
+
   /* -------------------------------------------------------------- */
   /*  Auto-refresh on rewrite (bug #1, run_a400d951)                 */
   /* -------------------------------------------------------------- */
@@ -598,6 +612,7 @@ function FileViewerImpl({
         if (isActive) {
           activeMatched = true;
           if (activeIsEditorCoreType) continue; // keep it — FileEditorCore refreshes in place
+          if (markStale(cachedPath)) continue; // HtmlRenderer reloads in place
         }
         delete contentCache.current[cachedPath];
       }
@@ -610,7 +625,7 @@ function FileViewerImpl({
     // D1 (run_5d9178bf): subscribe via the single fileChangedBroker (was a raw
     // window listener). handler signature unchanged — broker forwards the event.
     return subscribeFileChanged(handler);
-  }, [activeTab?.filePath, activeTab?.viewType, t]);
+  }, [activeTab?.filePath, activeTab?.viewType, markStale, t]);
 
   /* -------------------------------------------------------------- */
   /*  Save handler for text-editable files                           */
@@ -698,14 +713,15 @@ function FileViewerImpl({
    *  from the STABLE filePath, so bumping refetchNonce alone only re-runs the /meta
    *  fetch effect — the renderer's URL is unchanged and would NOT re-request. So we
    *  ALSO drop the active tab's contentCache entry and let the reload token (=nonce)
-   *  change the renderer's React key, forcing a remount + re-fetch. FileEditorCore
+   *  change the renderer's React key, forcing a remount + re-fetch (an HTML page stays
+   *  mounted and loads again where it was, HtmlRenderer's `reload`). FileEditorCore
    *  types (text/md/svg) have their own Reload button + self-refresh listener and are
    *  keyed on filePath only (unaffected by the token). */
   const handleRefreshActive = useCallback(() => {
     if (!activeTab) return;
-    delete contentCache.current[activeTab.filePath];
+    if (!markStale(activeTab.filePath)) delete contentCache.current[activeTab.filePath];
     setRefetchNonce((n) => n + 1);
-  }, [activeTab]);
+  }, [activeTab, markStale]);
 
   /** Attach a file to the chat: the caller's handler when given (modal / single-
    *  instance), else the decoupled swarm:attach-file window event ChatPage listens
@@ -876,7 +892,11 @@ function FileViewerImpl({
         {viewType === 'pdf' && <PdfRenderer key={rKey} {...rendererProps} />}
         {viewType === 'html-preview' && (
           <HtmlRenderer
-            key={rKey}
+            // not rKey: a rewrite must not take its place, its comment mode or an open box;
+            // but another chat's view of the same page has its own
+            key={`${tabScopeKey ?? ''}:${filePath}`}
+            reload={refetchNonce}
+            onEscape={onEscape}
             {...rendererProps}
             sessionId={initialFile && initialFile.filePath === filePath ? initialFile.sessionId : undefined}
           />
@@ -959,6 +979,7 @@ function FileViewerImpl({
     return (
       <ViewerBarHost
         info={[found?.path === activePath && found?.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
+        comments={readOnly || noChat ? undefined : <SessionCommentsTray className="canvas-bar-comments editor-float-group" />}
         common={
           <>
             {/* a renderer reloads on an agent write, not on an edit made elsewhere */}

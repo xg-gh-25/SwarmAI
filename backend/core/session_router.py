@@ -3875,6 +3875,8 @@ class SessionRouter:
                              session_id, user_message_id, exc)
         if client_id:
             await send_requests.release(client_id)
+            from . import canvas_turn
+            await canvas_turn.taken_back(session_id, client_id)   # the Canvas comments in it
         payload = {"sessionId": session_id, "agentId": agent_id, "userMessage": user_message,
                    "content": content, "clientId": client_id}
         tail = (terminal_context or {}).get("buffer_tail")

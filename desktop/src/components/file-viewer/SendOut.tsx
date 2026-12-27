@@ -29,7 +29,7 @@ import type { ToastOptions } from '../../types';
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { dispatchInjectChatInput } from '../../pages/chat/injectChatInput';
 import { copyRichToClipboard } from '../../utils/clipboard';
-import { clientToCssScale } from '../../utils/layoutViewport';
+import { rectToCssScale } from '../../utils/layoutViewport';
 import { menuItems, moveInMenu } from '../../utils/menuKeys';
 import { openExternal, openInSystemApp, revealInFolder } from '../../utils/openExternal';
 import { fileManagerName } from '../../utils/platform';
@@ -77,7 +77,7 @@ function Popover({ boxRef, buttonRef, menu, label, noteId, onKeyDown, children }
 }) {
   const getTarget = useCallback((): PopoverTarget | null => {
     const r = buttonRef.current?.getBoundingClientRect();
-    const s = clientToCssScale();
+    const s = rectToCssScale();
     return r ? { top: r.top * s, bottom: r.bottom * s, left: r.left * s, prefer: 'above' } : null;
   }, [buttonRef]);
   const placement = usePopoverPlacement(boxRef, getTarget);

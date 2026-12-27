@@ -265,6 +265,22 @@ describe('swarm:inject-chat-input append', () => {
   it('with no chat input mounted, nothing listens: the outcome is none', () => {
     expect(dispatchInjectChatInput({ text: 'x', autoSend: true, append: true })).toBe('none');
   });
+  it('`replaces`: the earlier text in the draft is exchanged, not added a second time', () => {
+    const onInputChange = vi.fn();
+    renderWithProviders(<ChatInput {...createDefaultChatInputProps({ inputValue: 'my words\n\nold list $&\n\nmore', onInputChange })} />);
+    dispatchInjectChatInput({ text: 'new $1 list', append: true, autoSend: true, replaces: ['gone', 'old list $&'] });
+    expect(onInputChange).toHaveBeenLastCalledWith('my words\n\nnew $1 list\n\nmore');
+    dispatchInjectChatInput({ text: 'new list', append: true, autoSend: true, replaces: ['taken out by the person'] });
+    expect(onInputChange).toHaveBeenLastCalledWith('my words\n\nold list $&\n\nmore\n\nnew list');
+    dispatchInjectChatInput({ text: 'one list', append: true, autoSend: true, replaces: ['old list $&', 'more'] });
+    expect(onInputChange).toHaveBeenLastCalledWith('my words\n\none list\n\n');
+  });
+  it('the sent message gets the id its sender follows it by', () => {
+    const onSend = vi.fn();
+    renderWithProviders(<ChatInput {...createDefaultChatInputProps({ inputValue: '', onSend })} />);
+    act(() => { dispatchInjectChatInput({ text: 'x', append: true, autoSend: true, clientId: 'local-7' }); });
+    expect(onSend.mock.calls).toEqual([['local-7']]);
+  });
   it('autoSend + append onto an empty box sends', () => {
     const onSend = vi.fn();
     renderWithProviders(<ChatInput {...createDefaultChatInputProps({ inputValue: '  ', onSend })} />);

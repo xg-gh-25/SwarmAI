@@ -13,8 +13,18 @@
  *   - Source: raw HTML in a syntax-highlighted <pre><code> block. The text is read when
  *     Source is first shown: the page itself comes from the raw endpoint, so reading it
  *     on open would load every file twice.
- *   - The controls (Source / Rendered, Fit / Actual, Open in browser) are in the file's
- *     bar (ViewerBar).
+ *   - The controls (Source / Rendered, Fit / Actual, Open in browser, Comment, a deck's
+ *     pages) are in the file's bar (ViewerBar).
+ *
+ * COMMENTS (docs/design/2026-12-27-canvas-review-in-place.md §3): the page comes with a
+ * small script of ours (canvasPageUrl), and the two talk by messages only (../htmlPage, which
+ * says how far the page is trusted). A selection gets the editor's own toolbar; in comment
+ * mode a click picks a block. Both open the one comment box, and only its buttons put a
+ * comment into the chat session's list (services/canvasComments). A page that never answers
+ * takes a comment on the whole file.
+ *
+ * A rewrite of the file (`reload`) loads the page again under the same component: the scroll
+ * position, the #hash and a deck's page go back, and an open comment box keeps its text.
  *
  * FIT-WIDTH (run_732236aa): agent HTML reports use fixed-width containers
  * (width:1140/1180/1200px, wide tables) that force a HORIZONTAL scrollbar inside
@@ -32,7 +42,8 @@
  *     (normal). Content wider than layoutW still scrolls horizontally → widen the
  *     panel, or use Open-in-browser.
  *   - ACTUAL: no transform, iframe width:100% height:100% (prior behavior — responsive
- *     reports reflow; fixed-width ones scroll as before).
+ *     reports reflow; fixed-width ones scroll as before). The same elements in both, so
+ *     switching does not load the page again.
  *
  * ⚠️ Measurement uses clientWidth/clientHeight (LAYOUT px), NEVER getBoundingClientRect:
  * the app applies a CSS zoom on <html> (useZoom.ts), and gBCR returns POST-zoom px →
@@ -41,12 +52,25 @@
  * uniformly with the app. We transform a plain DIV (WKWebView-proven, MarkdownRenderer),
  * never the <iframe> element itself.
  */
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../../../services/api';
-import { BarButton, BarControls } from '../ViewerBar';
+import { BarButton, BarControls, BarRule } from '../ViewerBar';
+import { CanvasShown } from '../CanvasBeside';
+import { CanvasChat, useCommentSession } from '../canvasChat';
+import { pageNonce, useHtmlPage, type PageAct, type PageRect, type PageSpot } from '../htmlPage';
+import { CommentBox, type PopoverTarget } from '../../common/CommentPopover';
+import SelectionToolbar from '../../common/SelectionToolbar';
+import { useSendComments } from '../../common/SessionCommentsTray';
+import { pressEscape, useEscape } from '../../../hooks/useLayer';
+import { dispatchInjectChatInput } from '../../../pages/chat/injectChatInput';
+import {
+  addCanvasComment, canvasComment, onPage, removeCanvasComment, sameFile, updateCanvasComment, useCanvasComments, type CommentAnchor,
+} from '../../../services/canvasComments';
 import { openExternal } from '../../../utils/openExternal';
-import { rawFileUrl, contentFileUrl } from '../utils/rawFileUrl';
+import { quoted } from '../../../utils/reviewMessage';
+import { rectToCssScale, layoutViewportWidth } from '../../../utils/layoutViewport';
+import { canvasPageUrl, contentFileUrl } from '../utils/rawFileUrl';
 
 /** Minimum layout width the Fit mode lays the iframe out at, before scaling down to a
  *  narrower panel. 1200 covers the observed report containers (1140/1180/1200). A wider
@@ -60,6 +84,52 @@ interface RendererProps {
   mimeType: string;
   /** The chat session a file outside home was surfaced in (it is readable through it). */
   sessionId?: string;
+  /** Changes when the file was written again: the page is loaded again, and stays in place. */
+  reload?: number;
+  /** Escape in the page that the page made no use of: true when the caller used it. */
+  onEscape?: () => boolean;
+}
+
+/** What the comment box is open on: something in the page, or the whole file; with an id,
+ *  the comment being changed. `n`: one box after another. */
+interface OpenBox { n: number; spot: PageSpot | null; kind: 'text' | 'block' | 'file'; id?: string; text?: string }
+
+/** A deck's pages: back, on, and a number to jump to. */
+function DeckPages({ page, pages, onGo }: { page: number; pages: number; onGo: (page: number) => void }) {
+  const { t } = useTranslation();
+  const [typed, setTyped] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  const jump = () => {
+    const n = Math.round(Number(typed));
+    if (!cancelled.current && typed?.trim() && Number.isFinite(n)) onGo(Math.min(pages, Math.max(1, n)));
+    setTyped(null);
+  };
+  return (
+    <>
+      <BarRule />
+      <BarButton icon="chevron_left" title={t('ui.HtmlRenderer.previousPage')} onClick={() => onGo(page - 1)} disabled={page <= 1} testId="deck-prev" />
+      <span className="canvas-bar-num inline-flex items-center gap-1" data-testid="deck-pages">
+        <input
+          value={typed ?? String(page || '')}
+          onChange={(e) => setTyped(e.target.value.replace(/\D/g, '').slice(0, 5))}
+          onFocus={(e) => { cancelled.current = false; e.target.select(); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') jump();
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelled.current = true; e.currentTarget.blur(); }
+          }}
+          onBlur={jump}
+          inputMode="numeric"
+          aria-label={t('ui.HtmlRenderer.goToPage', { total: pages })}
+          title={t('ui.HtmlRenderer.goToPage', { total: pages })}
+          className="h-[18px] rounded bg-[var(--color-hover)] text-center text-[var(--color-text)] outline-none focus:ring-1 focus:ring-[var(--color-border)]"
+          style={{ width: `${Math.max(2, String(pages).length) + 1}ch` }}
+          data-testid="deck-page"
+        />
+        / {pages}
+      </span>
+      <BarButton icon="chevron_right" title={t('ui.HtmlRenderer.nextPage')} onClick={() => onGo(page + 1)} disabled={page >= pages} testId="deck-next" />
+    </>
+  );
 }
 
 /**
@@ -99,6 +169,8 @@ export default function HtmlRenderer({
   filePath,
   fileName,
   sessionId,
+  reload = 0,
+  onEscape,
 }: RendererProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
@@ -153,6 +225,130 @@ export default function HtmlRenderer({
     return () => ro.disconnect();
   }, [mode]);
 
+  /* ---- the page, its place and its comments ---- */
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [load, setLoad] = useState(() => ({ reload, nonce: pageNonce(), hash: '' }));
+  const session = useCommentSession();
+  const chat = useContext(CanvasChat);
+  const shown = useContext(CanvasShown);
+  const send = useSendComments(session);
+  const { pending } = useCanvasComments(session);
+  const [commenting, setCommenting] = useState(false);
+  const [picked, setPicked] = useState<PageSpot | null>(null);
+  const [box, setBox] = useState<OpenBox | null>(null);
+  const boxes = useRef(0);
+  const openBox = (b: Omit<OpenBox, 'n'>) => setBox({ ...b, n: ++boxes.current });
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // What the page says the person did. Untrusted (../htmlPage): it counts only while the keys
+  // are in the page, as after a real click or key there (its script can take them too, so what
+  // it opens, moves or closes never sends, deletes or drops the person's words); a box with typed words in it stays as
+  // it is; and what the page names must be a comment of this file.
+  const onAct = (m: PageAct): boolean => {
+    if (m.t === 'select' && !m.spot) { setPicked(null); return false; }
+    if (!shown || document.activeElement !== frameRef.current) return false;
+    const typed = !!box && (inputRef.current?.value ?? '') !== (box.text ?? '');
+    if (m.t === 'esc') {
+      // the first one goes back to the words, the next one drops them
+      if (typed) inputRef.current?.focus();
+      else if (!pressEscape()) onEscape?.();
+      return false;
+    }
+    if (!session) return false;
+    if (m.t === 'select') { if (!box) setPicked(m.spot); return !box; }
+    if (typed) { inputRef.current?.focus(); return false; }
+    if (m.t === 'block') {
+      if (!commenting) return false;
+      if (box) closeBox(false);
+      openBox({ spot: m.spot, kind: 'block' });
+      return true;
+    }
+    const c = canvasComment(session, m.id);
+    if (!c || !sameFile(c.path, filePath) || c.anchor.kind === 'file') return false;
+    if (box) closeBox(false);
+    openBox({
+      id: c.id, text: c.text, kind: c.anchor.kind === 'text' ? 'text' : 'block',
+      spot: { text: c.anchor.quote ?? '', path: c.anchor.element_path ?? '', rect: m.rect, page: c.anchor.page },
+    });
+    return true;
+  };
+  const page = useHtmlPage(frameRef, load.nonce, onAct);
+  const { link, greeted, say } = page;
+
+  // Written again: load it again where it was. The hash is part of the address, so the page's
+  // own scripts find it as they did; the rest is given back once the page greets.
+  const again = () => setLoad({ reload, nonce: pageNonce(), hash: page.place.current?.hash ?? '' });
+  if (load.reload !== reload) { again(); setSource({}); }
+
+  // A selection belongs to the page that is gone. An open box stays: it holds typed words.
+  useEffect(() => { setPicked(null); }, [load.nonce, mode, link, greeted]);
+  useEffect(() => { if (mode !== 'rendered' || link === 'mute' || !session) setCommenting(false); }, [mode, link, session]);
+  useEscape(commenting && shown, () => setCommenting(false), undefined, { fromPage: () => true });
+
+  const marks = useMemo(() => onPage(pending.filter((c) => sameFile(c.path, filePath)))
+    .map((c) => ({ id: c.id, path: c.anchor.element_path!, quote: c.anchor.quote ?? '', block: c.anchor.kind === 'block' })), [pending, filePath]);
+  const scale = fitMode ? fit.scale : 1;
+  useEffect(() => {
+    if (greeted) say({ t: 'marks', items: marks, scale, label: t('ui.HtmlRenderer.openComment') });
+  }, [greeted, say, marks, scale, t]);
+  useEffect(() => { if (greeted) say({ t: 'mode', on: commenting }); }, [greeted, say, commenting]);
+  // which spot of the page the open box is about: it is outlined, and followed as it moves
+  useEffect(() => { if (greeted && box?.spot) say({ t: 'box', on: true, path: box.spot.path }); }, [greeted, say, box]);
+
+  /** Where a spot of the page is on screen, layout CSS px, never outside the frame. The
+   *  fractions carry neither the Fit scale nor the app zoom: the frame's own box has both. */
+  const onScreen = useCallback((rect: PageRect) => {
+    const f = frameRef.current?.getBoundingClientRect();
+    if (!f) return null;
+    const s = rectToCssScale();
+    const x = (v: number) => Math.min(Math.max(f.left + v * f.width, f.left), f.right) * s;
+    const y = (v: number) => Math.min(Math.max(f.top + v * f.height, f.top), f.bottom) * s;
+    return { top: y(rect[1]), bottom: y(rect[1] + rect[3]), left: x(rect[0]), frameBottom: f.bottom * s };
+  }, []);
+  const boxRect = page.rect ?? box?.spot?.rect ?? null;
+  const getTarget = useCallback((): PopoverTarget | null => {
+    if (box?.spot && boxRect) return onScreen(boxRect);
+    const w = wrapperRef.current?.getBoundingClientRect();
+    if (!w) return null;
+    const s = rectToCssScale();
+    return { top: w.bottom * s, bottom: w.bottom * s, left: w.left * s + 10, prefer: 'above' };
+  }, [box, boxRect, onScreen]);
+
+  const closeBox = (added: boolean) => {
+    say({ t: 'box', on: false, added });
+    setBox(null);
+    setPicked(null);
+    // the keys go back to the page, unless the person put them elsewhere (Send now: the chat)
+    if (document.activeElement?.closest('[role="dialog"]') || document.activeElement === document.body) frameRef.current?.focus();
+  };
+  /** The box's text into the list: a new comment, or the change of one. Its id. */
+  const save = (text: string): string | null => {
+    if (!session || !box) return null;
+    if (box.id) {
+      const id = updateCanvasComment(session, box.id, text);
+      // changed words of a comment that is gone meanwhile are a new comment
+      if (id || text === box.text) return id;
+    }
+    const { spot, kind } = box;
+    const anchor: CommentAnchor = spot
+      ? { kind, quote: spot.text, ...(spot.path && { element_path: spot.path }), ...(spot.page && { page: spot.page }) }
+      : { kind: 'file' };
+    return addCanvasComment(session, filePath, text, anchor).id;
+  };
+  const attach = () => {
+    if (!picked) return;
+    dispatchInjectChatInput({ text: `From \`${filePath}\`:${quoted(picked.text)}\n`, focus: true, append: true });
+    closeBox(true);
+  };
+  const dropPicked = useCallback(() => setPicked(null), []);
+  const pickedRect = page.rect ?? picked?.rect;
+  const inView = !!pickedRect && [0, 1].every((i) => pickedRect[i] < 1 && pickedRect[i] + pickedRect[i + 2] > 0);
+  const toolbarAt = picked && inView && !box && !commenting && shown && mode === 'rendered' ? onScreen(pickedRect) : null;
+  const boxLabel = [
+    t(!box?.spot ? 'ui.HtmlRenderer.commentOnFile' : box.kind === 'text' ? 'ui.FileEditorCore.commentOnSelection' : 'ui.HtmlRenderer.commentOnElement'),
+    box?.spot?.page && t('ui.ReviewCommentsTray.page', { page: box.spot.page }),
+  ].filter(Boolean).join(' · ');
+
   const wantSource = mode === 'source' && source.text === undefined && !source.failed;
   useEffect(() => {
     if (!wantSource) return undefined;
@@ -164,15 +360,15 @@ export default function HtmlRenderer({
       () => { if (live) setSource({ failed: true }); },
     );
     return () => { live = false; };
-  }, [wantSource, filePath, sessionId]);
+  }, [wantSource, filePath, sessionId, reload]);
 
   // The backend raw endpoint URL for this file. Serves Content-Type: text/html
   // with NO Content-Disposition:attachment (verified live) → a browser/WebView
   // navigates + renders it as a normal document. Reuse the dynamic api base
   // (dev=8000 / desktop=dynamic / Hive=same-origin) — never hardcode host/port —
-  // and encode the path (paths contain spaces/CJK). Same URL drives BOTH the inline
-  // iframe (src=) and the open-in-browser fallback.
-  const rawUrl = rawFileUrl(filePath);
+  // and encode the path (paths contain spaces/CJK). The open-in-browser fallback uses
+  // the same endpoint without the page's script.
+  const rawUrl = canvasPageUrl(filePath, load.nonce, load.hash);
 
   // Open the system browser (escape hatch for a report that fetches files next to
   // it, which the opaque-origin iframe sandbox blocks). It opens on the read-only
@@ -193,7 +389,8 @@ export default function HtmlRenderer({
     // purpose: paint containment makes the box a containing block for `position:fixed`
     // descendants, and the column also hosts FileEditorCore's fixed popover/modal — so
     // column-level paint would re-anchor + clip those (a REVIEW finding). This renderer
-    // has NO fixed descendants (its controls are drawn in the bar, outside it), and
+    // has NO fixed descendants (its controls, the selection toolbar and the comment box
+    // are drawn outside it), and
     // its root is already `h-full w-full relative` + the iframe fills it → paint's clip
     // is visually inert. UNVERIFIED by profiling (both documented lag mechanisms are
     // already closed on modern WebKit — user chose to act on the composite hypothesis);
@@ -205,6 +402,7 @@ export default function HtmlRenderer({
           title={mode === 'rendered' ? t('ui.HtmlRenderer.showSourceTitle') : t('ui.HtmlRenderer.showRenderedTitle')}
           onClick={() => {
             if (source.failed) setSource({}); // opening Source again tries again
+            if (mode === 'source') again(); // the frame is a new one: its page goes back to its place
             setMode((prev) => (prev === 'rendered' ? 'source' : 'rendered'));
           }} />
         {mode === 'rendered' && (
@@ -215,7 +413,56 @@ export default function HtmlRenderer({
         )}
         <BarButton icon="open_in_new" label={t('ui.HtmlRenderer.openInBrowser')}
           title={t('ui.HtmlRenderer.openInBrowserTitle')} onClick={openInBrowser} />
+        {mode === 'rendered' && page.pages > 0 && (
+          <DeckPages page={page.page} pages={page.pages} onGo={(n) => say({ t: 'page', page: n })} />
+        )}
+        {mode === 'rendered' && chat && (
+          <>
+            <BarRule />
+            {!session ? (
+              <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} disabled onClick={() => {}} testId="html-comment-off"
+                title={t(chat.sessionId ? 'ui.HtmlRenderer.noCommentHiveTitle' : 'ui.HtmlRenderer.noCommentYetTitle')} />
+            ) : link === 'mute' ? (
+              <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} title={t('ui.HtmlRenderer.commentOnFileTitle')}
+                onClick={() => openBox({ spot: null, kind: 'file' })} testId="html-comment-file" />
+            ) : (
+              <BarButton icon="add_comment" label={t('ui.FileEditorCore.comment')} on={commenting} disabled={link === 'waiting'}
+                title={t(commenting ? 'ui.HtmlRenderer.leaveCommentTitle' : 'ui.HtmlRenderer.commentTitle')}
+                // the keys go to the page: its blocks can be picked with them too
+                onClick={() => { if (!commenting) frameRef.current?.focus(); setCommenting(!commenting); }} testId="html-comment-mode" />
+            )}
+          </>
+        )}
       </BarControls>
+      {toolbarAt && (
+        <SelectionToolbar
+          top={Math.min(toolbarAt.bottom + 4, toolbarAt.frameBottom - 40)}
+          left={Math.max(8, Math.min(toolbarAt.left, layoutViewportWidth() - 240))}
+          onComment={() => openBox({ spot: picked, kind: 'text' })}
+          onAttach={attach}
+          onAway={dropPicked}
+          pageText={picked?.text ?? ''}
+        />
+      )}
+      {box && session && (
+        <CommentBox
+          key={box.n}
+          getTarget={getTarget}
+          label={boxLabel}
+          quote={box.spot?.text}
+          initialText={box.text}
+          placeholder={t('ui.CommentPopover.placeholder')}
+          primaryLabel={box.id ? t('ui.CommentPopover.update') : t('common.button.add')}
+          onPrimary={(text) => { save(text); closeBox(true); }}
+          onSendNow={(text) => { const id = save(text); closeBox(true); if (id) send([id]); }}
+          onDelete={box.id ? () => { removeCanvasComment(session, box.id!); closeBox(true); } : undefined}
+          onCancel={() => closeBox(false)}
+          hint={t(box.id ? 'ui.CommentPopover.keyHint' : 'ui.FileEditorCore.addHint')}
+          inputRef={inputRef}
+          placedByPage={!!box.spot}
+          testIds={{ root: 'html-comment-box', input: 'html-comment-input', primary: 'html-comment-add', sendNow: 'html-comment-send', delete: 'html-comment-delete' }}
+        />
+      )}
 
       {/* Content area */}
       {mode === 'rendered' ? (
@@ -241,34 +488,26 @@ export default function HtmlRenderer({
               dangerous combo is allow-scripts + allow-same-origin together (lets the
               frame drop its own sandbox). Anything needing real network → the
               "Open in browser" fallback (fully-isolated system browser). */}
-          {fitMode ? (
-            <div
-              data-testid="html-fit-sizer"
-              className="absolute top-0 left-0"
-              style={{
-                width: `${fit.frameW}px`,
-                height: `${fit.frameH}px`,
-                transform: `scale(${fit.scale})`,
-                transformOrigin: 'top left',
-              }}
-            >
-              <iframe
-                sandbox="allow-scripts allow-popups"
-                src={rawUrl}
-                className="w-full h-full border-0 bg-white"
-                title={fileName}
-                data-testid="html-preview-iframe"
-              />
-            </div>
-          ) : (
+          <div
+            data-testid={fitMode ? 'html-fit-sizer' : undefined}
+            className="absolute top-0 left-0"
+            style={fitMode ? {
+              width: `${fit.frameW}px`,
+              height: `${fit.frameH}px`,
+              transform: `scale(${fit.scale})`,
+              transformOrigin: 'top left',
+            } : { width: '100%', height: '100%' }}
+          >
             <iframe
+              ref={frameRef}
               sandbox="allow-scripts allow-popups"
               src={rawUrl}
+              onLoad={page.onLoad}
               className="w-full h-full border-0 bg-white"
               title={fileName}
               data-testid="html-preview-iframe"
             />
-          )}
+          </div>
         </div>
       ) : !source.text ? (
         <div className="flex-1 flex items-center justify-center text-sm text-[var(--color-text-muted)]">

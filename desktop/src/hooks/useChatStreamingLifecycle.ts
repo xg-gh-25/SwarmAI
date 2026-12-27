@@ -60,6 +60,7 @@ import { applyCompactionEvent } from '../pages/chat/compaction';
 import { shouldResurfaceQuestion, shouldResurfacePermission, queuedBehindApprovalText, isServerQueuedErrorCode, hostForInjectedTurn, firstSteerOfTurn, segmentKeyOf, computeDrainRetirement, healGraceExpiryVerdict, nextReconcileDelay, type HealGraceVerdict } from './streaming-guards';
 import { errorFieldsFromEvent, liveErrorText } from './errorFields';
 import { chatService } from '../services/chat';
+import { noteChatSend, noteRequest } from '../services/chatSends';
 import { sessionEvents } from '../services/sessionEvents';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { modelWaitStore } from '../stores/modelWaitStore';
@@ -1519,8 +1520,9 @@ export function useChatStreamingLifecycle(
         // stopped send is the user's own end: nothing to retry, forget it.
         const cid = tabState._openSendCid;
         tabState._openSendCid = undefined;
-        if (tabState.userStopped) tabState._unsentRequests?.delete(cid);
-        else if (tabState._unsentRequests?.has(cid)) markUnsent(targetTabId!, cid);
+        if (tabState.userStopped) {
+          if (tabState._unsentRequests?.delete(cid)) noteChatSend({ kind: 'failed', clientId: cid });
+        } else if (tabState._unsentRequests?.has(cid)) markUnsent(targetTabId!, cid);
       }
       if (tabState.localSending === sending) return;
       // AUTHORIZED WRITER (readonly elsewhere)
@@ -1568,12 +1570,14 @@ export function useChatStreamingLifecycle(
       tabState._unsentRequests.set(cid, request);
       tabState._openSendCid = cid;
     }
+    noteRequest(request);
     return request;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads from refs
 
   /** Mark the user bubble of an unaccepted message "Not sent", and keep only the
    *  requests whose bubble can still be retried (a reset / reconcile drops them). */
   const markUnsent = (tabId: string, cid: string) => {
+    noteChatSend({ kind: 'failed', clientId: cid });
     const tabState = tabMapRef.current.get(tabId);
     const store = messageStoreRegistry.get(tabId);
     if (!tabState || !store) return;
@@ -2403,6 +2407,10 @@ export function useChatStreamingLifecycle(
           // The send is the server's: no retry needed, and a bubble marked
           // "Not sent" (an earlier attempt of it) is sent after all.
           const acceptedCid = (event as { clientId?: string | null }).clientId;
+          if (acceptedCid) {
+            const { queued, steer } = event as { queued?: boolean; steer?: boolean };
+            noteChatSend({ kind: 'accepted', clientId: acceptedCid, waiting: !!(queued || steer) });
+          }
           if (capturedTabId && acceptedCid) {
             const tab = tabMapRef.current.get(capturedTabId);
             if (tab) tab._unsentRequests?.delete(acceptedCid);
@@ -3259,6 +3267,10 @@ export function useChatStreamingLifecycle(
             }, 300); // a short pause before the single retry
             return;
           }
+
+          // handed back: the server does not have the message (any more)
+          const handedBack = (event.retryPayload as { clientId?: string } | undefined)?.clientId;
+          if (handedBack) noteChatSend({ kind: 'cancelled', clientId: handedBack });
 
           // SESSION_BUSY: the session is running another turn. The server KEPT
           // the message (its row is pending, `pendingId`; the send's `accepted`

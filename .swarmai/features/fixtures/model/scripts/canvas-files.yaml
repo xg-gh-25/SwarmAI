@@ -1,0 +1,21 @@
+# A turn that leaves two outputs, an HTML page and a Markdown file, for the walk that comments
+# on both. The page is long enough to scroll, and it says </body> inside a script, as real
+# reports with templates in them do. Relative paths: the session works in the workspace.
+steps:
+  - text: "I will write the report and the notes."
+    tool_use:
+      name: Bash
+      input:
+        description: Write the report and the notes
+        command: |-
+          mkdir -p Knowledge/Reports && cat > Knowledge/Reports/walk-report.html <<'EOF'
+          <!doctype html><html><head><meta charset="utf-8"><title>Walk report</title>
+          <style>body{font:18px sans-serif;margin:40px;width:1100px}p{margin:28px 0}</style></head><body>
+          <h1>Quarterly report</h1><p id="lead">Revenue grew by <b>twelve percent</b> in the third quarter.</p>
+          <button id="own" onclick="this.textContent='pressed'">Press</button><div id="rest"></div>
+          <script>document.getElementById('rest').innerHTML = Array.from({length: 60}, (_, i) => '<p>Paragraph ' + i + '</p>').join(''); var tail = '</body>';</script>
+          </body></html>
+          EOF
+          printf '# Walk notes\n\nThe opening paragraph is much too long.\n' > Knowledge/Reports/walk-notes.md
+          echo written
+  - text: "The report is `Knowledge/Reports/walk-report.html` and the notes are `Knowledge/Reports/walk-notes.md`."

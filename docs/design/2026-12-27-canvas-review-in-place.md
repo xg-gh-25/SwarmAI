@@ -63,6 +63,18 @@ outputs (the Outputs page's own list).
   loosened. The Canvas accepts messages only from that frame's window and treats them as
   data: at most one pending comment comes of them, never a send. A page whose own policy
   blocks inline script gets a whole-page comment only.
+- The page's side (`backend/templates/canvas/page.js`, appended by `core/canvas_page.py` when
+  the preview asks with `canvas=<number of this load>`) speaks only to a window that has one of
+  the App's origins: any website can frame a local page, and must learn nothing from it. Every
+  message repeats the load's number, so a page the frame moved on to is neither heard nor told
+  the person's comments. The app's side is `file-viewer/htmlPage.ts`.
+- What the page says counts only while the keys are in it, as after a real click or key there.
+  An open box with typed words stays on its block whatever the page says; an empty one goes to
+  the block clicked next. A press on the box's buttons within 400 ms of the box appearing or
+  being moved does nothing, nor one on "Attach to chat": it was meant for something else.
+- Without a mouse: in comment mode ↑ and ↓ move the outline from block to block, Enter comments.
+  Escape in the page goes to what is on top in the app, when that works beside the page (the
+  comment box, the list, the full row), never to a dialog.
 - Comments on several files go out as one message.
 - Word previews run no script on purpose; they get whole-file comments.
 
@@ -133,24 +145,37 @@ the app words it in the user's language.
 One JSON file per session next to its outputs record; deleted with the session.
 
 ```
-GET    /api/canvas/session/{sid}/comments → {comments: [Comment]}
+GET    /api/canvas/session/{sid}/comments → {comments: [Comment], root: "<the workspace's folder>"}
 POST   /api/canvas/session/{sid}/comments {comment} → {comment}       create or change a pending one
 DELETE /api/canvas/session/{sid}/comments/{id}
 POST   /api/canvas/session/{sid}/comments/sent {ids, client_id} → {comments}
 POST   /api/canvas/session/{sid}/comments/clear → drops the settled ones
+GET    /api/canvas/session/{sid}/messages/{client_id} → {state: "left"|"waiting"|"none"}
 
 Comment = {id, path, text, state: "pending"|"sent"|"changed"|"unchanged", created_at,
   anchor: {kind: "text"|"block"|"region"|"cell"|"file", quote?, line_start?, line_end?,
-           element_path?, page?, box?: [x, y, w, h] as fractions, row?, column?},
+           element_path?, page?, box?: [x, y, w, h] as fractions, row?, column?,
+           heading?, diff?: "added"|"removed"|"unchanged", old_line?},
   batch?: {client_id, sent_at, version_id}, settled_at?}
 ```
 
 - `sent` is called once the message really left (not while it sits in a draft). It takes a
   version of each file first. `client_id` is the chat message's own id.
+- The app keeps one list per session (`services/canvasComments.ts`). A message that waits in the
+  queue, or whose request ended without a receipt, is asked about with `messages/{client_id}`
+  until it left (`sent`) or is gone (pending again), also after a restart; until then its
+  comments are in no other message. Comments put behind a draft stay pending until a message
+  with that text leaves. What the backend did not take yet is kept in the app's local storage.
+- A receipt can be taken back: all chat slots stay busy, the message goes to the queue and is
+  cancelled there, or is handed back to the app. The backend then makes its comments pending
+  again (`canvas_turn.taken_back`); `sent` for a message that is not there answers 409, and the
+  end of a turn takes back any batch whose message is gone.
+- `heading` is the section above the lines, for the message. `diff` is the side of a comment on
+  a diff line; a removed line has `old_line` and no `line_start`, so it is not compared.
 - A batch settles at the end of the turn that read its message. A text file's comment is
   compared as in section 4. A comment the backend cannot compare (HTML, a region) stays
   `sent` with `settled_at` set and the app decides from the two versions.
-- At most 500 comments a session, 4,000 characters of text and of quote each.
+- At most 500 comments a session (the oldest settled one makes room), 4,000 characters of text and of quote each.
 
 ## 7. Send out
 

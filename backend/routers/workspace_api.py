@@ -1591,6 +1591,8 @@ async def get_workspace_file_raw(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
     session_id: Optional[str] = Query(None, description="The session that surfaced a file outside home"),
     download: bool = Query(False, description="As a file to save, of any size, not a page to show"),
+    canvas: Optional[str] = Query(None, max_length=64, description="The Canvas preview's number for this "
+                                                                   "load: an HTML page comes with its script"),
 ):
     """Serve a file as raw binary with proper Content-Type.
 
@@ -1598,12 +1600,26 @@ async def get_workspace_file_raw(
     ``<img src="http://localhost:{port}/api/workspace/file/raw?path=...">``, and by the
     Canvas to save a copy of the shown file. Accepts both absolute and workspace-relative
     paths, and with *session_id* exactly the files GET /workspace/file reads for it.
+
+    ``canvas`` (only the app's own preview sends it) adds one script after the bytes of an
+    HTML page (core/canvas_page); its value is read by that script, never by this route.
+    Without it, and for every other type, the bytes are the file's.
     """
     target = await readable_path(path, session_id)
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
-    return raw_response(target, target.name, download=download)
+    plain = raw_response(target, target.name, download=download)
+    if canvas is None or download or plain.media_type != "text/html":
+        return plain
+    from core.canvas_page import with_script
+    # what raw_response sends, minus what describes the file's own bytes; never cached: the
+    # same address shows the next version after a rewrite; and the address, which holds the
+    # number the app knows the page by, is told to no page it leads to
+    headers = {k: v for k, v in plain.headers.items()
+               if k in ("content-security-policy", "x-content-type-options")}
+    return Response(with_script(await asyncio.to_thread(target.read_bytes)), media_type="text/html",
+                    headers={**headers, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin"})
 
 
 def raw_response(target: Path, name: str, *, download: bool = False) -> FileResponse:

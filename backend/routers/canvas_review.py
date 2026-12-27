@@ -11,6 +11,7 @@ core/canvas_comments).
     DELETE /api/canvas/session/{sid}/comments/{id}
     POST   /api/canvas/session/{sid}/comments/sent         the message with them left
     POST   /api/canvas/session/{sid}/comments/clear        drop the settled ones
+    GET    /api/canvas/session/{sid}/messages/{client_id}  did the message leave
 
 What may be read is GET /workspace/file's rule (``workspace_api.readable_path``) on the
 version's own file: a version outside the home folder needs the ``session_id`` that
@@ -50,6 +51,12 @@ class Anchor(BaseModel):
     box: Optional[list[float]] = Field(None, min_length=4, max_length=4)
     row: Optional[int] = Field(None, ge=0, le=10**9)
     column: Optional[Union[int, str]] = Field(None)
+    #: the section heading above the lines, for the message that carries the comment
+    heading: Optional[str] = Field(None, max_length=200)
+    #: a comment made on a line of a diff: which side it is on. A removed line has no place
+    #: in the file now, so it has ``old_line`` and no ``line_start``.
+    diff: Optional[Literal["added", "removed", "unchanged"]] = None
+    old_line: Optional[int] = Field(None, ge=1, le=10**9)
 
     @model_validator(mode="after")
     def _consistent(self) -> "Anchor":
@@ -204,10 +211,24 @@ async def restore_version(body: RestoreVersion, http: Request,
 
 # ── comments ─────────────────────────────────────────────────────────────────
 
+@router.get("/session/{session_id}/messages/{client_id}")
+async def message_state(session_id: str = Path(..., min_length=1, max_length=128),
+                        client_id: str = Path(..., min_length=1, max_length=128)):
+    """{state: "left" | "waiting" | "none"} of the chat message *client_id*. The app asks for
+    a message that was queued, or whose fate it did not see (it was closed): its comments are
+    ``sent`` once it left and pending again when there is no such message."""
+    from database import db
+    await _known_session(session_id)
+    return {"state": await db.messages.send_state(session_id, client_id)}
+
+
 @router.get("/session/{session_id}/comments")
 async def list_comments(session_id: str = Path(..., min_length=1, max_length=128)):
+    """The session's comments, oldest first, and the workspace's folder: a comment names its
+    file from there or by its whole path."""
     await _known_session(session_id)
-    return {"comments": await _pooled(canvas_comments.read, session_id)}
+    return {"comments": await _pooled(canvas_comments.read, session_id),
+            "root": await workspace_api._get_workspace_path()}
 
 
 @router.post("/session/{session_id}/comments")
@@ -236,7 +257,8 @@ async def comments_sent(body: SentComments, http: Request,
     """These comments left with the chat message ``client_id``. Call it when the send's
     receipt arrived, never before. A version of each file is taken first; when the message was
     read already, they are about the version of that moment. Repeating the request changes
-    nothing. When the turn that read the message is over, they settle now (core/canvas_turn
+    nothing. 409 when there is no such message (any more): it was cancelled, or handed back to
+    the app, while this ran, and the comments stay pending. When the turn that read the message is over, they settle now (core/canvas_turn
     ``comments_left``): read their state from the answer."""
     await _persons_session(http, session_id)
     versions: dict = {}
@@ -257,6 +279,10 @@ async def comments_sent(body: SentComments, http: Request,
         for path, target in targets.items():
             versions[path] = await _pooled(output_versions.version_at, target, read_at)
     sent = await _pooled(canvas_comments.mark_sent, session_id, body.ids, body.client_id, versions)
+    # after the mark: a cancel removes the message first and takes its comments back then, so
+    # one of the two sees the other
+    if await canvas_turn.gone(session_id, body.client_id):
+        raise HTTPException(status_code=409, detail="There is no such message")
     await canvas_turn.comments_left(session_id, body.client_id)
     chosen = {c["id"] for c in sent}
     return {"comments": [c for c in await _pooled(canvas_comments.read, session_id) if c["id"] in chosen]}

@@ -1,0 +1,63 @@
+/**
+ * SessionCommentsTray — in the bar of every file of a chat: how many comments on all its
+ * files are not sent yet, the list of them, and Send, which puts them all into one message
+ * (services/canvasComments). Comments whose message still waits are shown as going out.
+ *
+ * @exports SessionCommentsTray (default), useSendComments, useSayOutcome
+ */
+import { useCallback, useContext, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ToastContext } from '../../contexts/ToastContext';
+import {
+  byFile, clearCanvasComments, onPage, removeCanvasComment, sendCanvasComments, toReview, updateCanvasComment, useCanvasComments,
+} from '../../services/canvasComments';
+import type { InjectOutcome } from '../../pages/chat/injectChatInput';
+import { useCommentSession } from '../file-viewer/canvasChat';
+import ReviewCommentsTray, { type TrayComment } from './ReviewCommentsTray';
+
+/** Say what the chat did with the comments when the person may not see it: kept behind a
+ *  draft, no chat input at all (a read-only tab), or a chat hidden by the full screen. */
+export function useSayOutcome(chatHidden = false): (outcome: InjectOutcome) => InjectOutcome {
+  const { t } = useTranslation();
+  const toast = useContext(ToastContext);
+  return useCallback((outcome) => {
+    if (outcome === 'none') {
+      toast?.addToast({ severity: 'warning', message: t('ui.ReviewCommentsTray.noChat'), autoDismiss: true });
+    } else if (outcome === 'appended') {
+      toast?.addToast({ severity: 'info', message: t('ui.ReviewCommentsTray.appendedToDraft') });
+    } else if (chatHidden) {
+      toast?.addToast({ severity: 'success', message: t('ui.ReviewCommentsTray.sent') });
+    }
+    return outcome;
+  }, [toast, t, chatHidden]);
+}
+
+/** Send the session's pending comments, or only `ids`, and say what happened. */
+export function useSendComments(session: string | null, chatHidden = false): (ids?: string[]) => InjectOutcome {
+  const say = useSayOutcome(chatHidden);
+  return useCallback((ids) => say(session ? sendCanvasComments(session, ids) : 'none'), [session, say]);
+}
+
+export default function SessionCommentsTray({ className, chatHidden }: { className?: string; chatHidden?: boolean }) {
+  const session = useCommentSession();
+  const { pending, going } = useCanvasComments(session);
+  const send = useSendComments(session, chatHidden);
+  const comments = useMemo<TrayComment[]>(
+    () => byFile(pending).flatMap((f) => {
+      const marked = onPage(f.comments);
+      return f.comments.map((c) => ({ ...toReview(c), file: f.path, ...(marked.includes(c) && { mark: marked.indexOf(c) + 1 }) }));
+    }), [pending]);
+  if (!session || pending.length + going.length === 0) return null;
+  return (
+    <div className={className}>
+      <ReviewCommentsTray
+        comments={comments}
+        going={going.length}
+        onUpdate={(id, text) => updateCanvasComment(session, id, text)}
+        onRemove={(id) => removeCanvasComment(session, id)}
+        onClearAll={() => clearCanvasComments(session)}
+        onSendAll={() => send()}
+      />
+    </div>
+  );
+}

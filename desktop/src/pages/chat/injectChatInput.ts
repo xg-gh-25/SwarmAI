@@ -35,6 +35,13 @@ export interface InjectChatInputDetail {
    *  something, the text is appended and focused, not sent, so their draft is
    *  neither wiped nor sent with it (the Canvas review comments use this). */
   append?: boolean;
+  /** With `append`: texts earlier injects may have left in the draft. The first one the draft
+   *  still holds is replaced by `text` and the others leave it, so the same comments are not
+   *  in it twice. */
+  replaces?: string[];
+  /** With `autoSend`: the id the sent message gets (services/clientId), for a sender that
+   *  follows what becomes of it (services/chatSends). */
+  clientId?: string;
   /** Written back by the listener (ChatInput) while the event is dispatched: what it did
    *  with the text. Absent when no chat input is listening (e.g. a read-only tab). */
   outcome?: InjectOutcome;

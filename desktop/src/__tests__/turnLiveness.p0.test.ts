@@ -43,6 +43,7 @@ vi.mock('../contexts/ToastContext', () => ({
 
 import { useChatStreamingLifecycle } from '../hooks/useChatStreamingLifecycle';
 import { messageStoreRegistry } from '../stores/MessageStore';
+import { subscribeChatSends, type ChatSend } from '../services/chatSends';
 import { chatService } from '../services/chat';
 import { testTabMap, createMockDeps, initTestTab, resetTestState } from './helpers/streamingTestUtils';
 
@@ -281,6 +282,45 @@ describe('chat-turn-liveness P0 (frontend)', () => {
     expect(tab._unsentRequests?.has('local-1')).toBe(false);
     expect(store.messages.find((m) => m.id === 'local-1')?.sendState).toBeUndefined();
     expect(tab.localSending).toBe(false);
+  });
+
+  it('what became of the message is told (services/chatSends): sent, or not accepted, stopped or not', () => {
+    vi.spyOn(chatService, 'getStreamingState').mockImplementation(async () => ({}) as never);
+    const heard: ChatSend[] = [];
+    const off = subscribeChatSends((e) => heard.push(e));
+    const hook = renderHook(() => useChatStreamingLifecycle(createMockDeps())).result;
+    const tab = sentTab(hook);
+    messageStoreRegistry.getOrCreate('T', { sessionId: SID });
+    const send = (clientId: string) => act(() => {
+      hook.current.setLocalSending(true, 'T');
+      hook.current.noteSend('T', { agentId: 'a', message: 'hi', sessionId: SID, clientId });
+    });
+    send('local-1');
+    act(() => {
+      hook.current.createStreamHandler('local-1-asst', 'T')({ type: 'accepted', sessionId: SID, clientId: 'local-1', queued: false } as never);
+      hook.current.setLocalSending(false, 'T');
+    });
+    send('local-2');
+    act(() => { hook.current.setLocalSending(false, 'T'); });
+    // accepted, then handed back: no slot came free and it could not be kept
+    send('local-4');
+    act(() => {
+      const on = hook.current.createStreamHandler('local-4-asst', 'T');
+      on({ type: 'accepted', sessionId: SID, clientId: 'local-4', queued: false } as never);
+      on({ type: 'error', code: 'QUEUE_TIMEOUT', message: 'busy', retryPayload: { sessionId: SID, clientId: 'local-4' } } as never);
+      hook.current.setLocalSending(false, 'T');
+    });
+    send('local-3');
+    tab.userStopped = true;
+    act(() => { hook.current.setLocalSending(false, 'T'); });
+    expect(heard).toEqual([
+      { kind: 'sending', clientId: 'local-1', sessionId: SID, text: 'hi' }, { kind: 'accepted', clientId: 'local-1', waiting: false },
+      { kind: 'sending', clientId: 'local-2', sessionId: SID, text: 'hi' }, { kind: 'failed', clientId: 'local-2' },
+      { kind: 'sending', clientId: 'local-4', sessionId: SID, text: 'hi' }, { kind: 'accepted', clientId: 'local-4', waiting: false },
+      { kind: 'cancelled', clientId: 'local-4' },
+      { kind: 'sending', clientId: 'local-3', sessionId: SID, text: 'hi' }, { kind: 'failed', clientId: 'local-3' },
+    ]);
+    off();
   });
 
   it('T7e: a POST that ends with [DONE] but no `accepted` is "Not sent" too', () => {

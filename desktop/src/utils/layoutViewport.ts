@@ -15,6 +15,11 @@
  * by both engines; the computed `zoom` style as a fallback) and divide client px by
  * it, which is right under either clientWidth behaviour.
  *
+ * `getBoundingClientRect()` differs too: Chromium (and WebKit 26.5) give unzoomed client px,
+ * WebKit 26.0 gives the zoomed CSS px themselves (100 for a box at `left:100px`, measured
+ * 2026-12). A rect is therefore scaled by `rectToCssScale()`, which measures <html>'s own rect
+ * against the layout width; pointer coordinates stay client px everywhere.
+ *
  * So a width written to `style.width` (CSS px) must be derived from the layout
  * width, not innerWidth, and a pointer delta or a rect coordinate must be scaled
  * into CSS px before it is used as a CSS length. Use these functions for that.
@@ -24,7 +29,8 @@
  * Public symbols:
  * - `layoutViewportWidth()` — viewport width in layout CSS px
  * - `layoutViewportHeight()` — viewport height in layout CSS px
- * - `clientToCssScale()`    — CSS px per client px (1 / app zoom)
+ * - `clientToCssScale()`    — CSS px per client px (1 / app zoom), for pointer coordinates
+ * - `rectToCssScale()`      — CSS px per px of a `getBoundingClientRect()`
  * - `APP_ZOOM_EVENT`        — window event useZoom fires after a zoom change
  *
  * CSS zoom fires no `resize` event, so anything that sizes itself from the layout
@@ -64,10 +70,21 @@ export function layoutViewportHeight(): number {
 }
 
 /**
- * CSS px per client px: multiply a pointer delta (clientX difference) or a rect
- * coordinate by this to get the CSS px it spans.
+ * CSS px per client px: multiply a pointer delta (clientX difference) by this to get the CSS
+ * px it spans.
  */
 export function clientToCssScale(): number {
   if (typeof window === 'undefined') return 1;
   return 1 / appZoom();
+}
+
+/**
+ * CSS px per px of a rect: multiply a `getBoundingClientRect()` coordinate by this to get
+ * CSS px, whichever of the two units the engine gives. <html> spans the viewport, so its own
+ * rect says which; without one to read (jsdom) a rect is client px.
+ */
+export function rectToCssScale(): number {
+  if (typeof document === 'undefined') return 1;
+  const width = document.documentElement.getBoundingClientRect().width;
+  return width > 0 ? layoutViewportWidth() / width : clientToCssScale();
 }

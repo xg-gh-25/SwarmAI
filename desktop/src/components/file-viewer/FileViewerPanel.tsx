@@ -10,7 +10,7 @@
  * - `canvasCountTitle` — "2 new, 1 modified"
  */
 
-import { memo, useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import FileViewer from './FileViewer';
 import type { FileViewerProps } from './FileViewer';
 import { CanvasOutputRail, hoverText } from './CanvasOutputRail';
@@ -22,6 +22,10 @@ import type { GroupedReferencedFiles } from '../../hooks/useReferencedFiles';
 import type { CanvasCollapse, CanvasTabId } from '../../hooks/useCanvasHost';
 import { CanvasRuns, CanvasRunsTab } from './CanvasRuns';
 import { CanvasBeside, CanvasShown, type LeftState } from './CanvasBeside';
+import { CanvasChat } from './canvasChat';
+import { loadCanvasComments } from '../../services/canvasComments';
+import { moveTabComments } from '../../hooks/useReviewMode';
+import { isRemote } from '../../services/remoteSession';
 import type { CanvasSide } from './canvasSplit';
 import { useCanvasSearch } from './useCanvasSearch';
 import { useQuestionNames, useShownFileName } from './useOutputNames';
@@ -138,6 +142,15 @@ function FileViewerPanelImpl({
   useEffect(() => {
     if (openedFile && !controlledTab) setLocalCanvasTab('artifacts');
   }, [openedFile, controlledTab]);
+
+  // The chat its files belong to: their comments are kept with its session.
+  const chatSession = props.runsSessionId ?? null;
+  const chat = useMemo(() => ({ sessionId: chatSession, tabId: railTabId }), [chatSession, railTabId]);
+  useEffect(() => {
+    if (!chatSession || isRemote(chatSession)) return;
+    void loadCanvasComments(chatSession);
+    if (railTabId) moveTabComments(chatSession, railTabId);
+  }, [chatSession, railTabId]);
 
   // One state for the three shapes of the row. Not open at all is the strip too: a tab with
   // no Canvas keeps its way in.
@@ -457,6 +470,7 @@ function FileViewerPanelImpl({
         <div className={`flex-1 min-w-0 overflow-hidden ${railTabId !== undefined ? 'canvas-content-card' : ''}`}>
           <div className={canvasTab !== 'artifacts' ? 'hidden' : 'h-full'}>
             <CanvasShown.Provider value={rowShown && side !== 'folded' && canvasTab === 'artifacts'}>
+            <CanvasChat.Provider value={chat}>
             <FileViewer
               {...props}
               variant="panel"
@@ -464,6 +478,7 @@ function FileViewerPanelImpl({
               onDirtyChange={reportDirty}
               onEscape={leaveFullRow}
             />
+            </CanvasChat.Provider>
             </CanvasShown.Provider>
           </div>
           {canvasTab === 'changes' && <ChangesDetail selected={changesSel} />}
