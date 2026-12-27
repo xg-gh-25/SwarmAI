@@ -43,10 +43,10 @@ class TestRegisterRuntimeHooks:
                                         "[Swarm Out] A run you dispatched has ended."])
     async def test_every_turn_is_told_its_reply_is_read_alone(self, session_context, prompt):
         """What the CLI gets for a turn's prompt, a short one and SwarmAI's own included:
-        the reminder beside the language one, which it does not replace."""
+        the two reminders beside the language one, which they do not replace."""
         from core.hook_builder import HookRegistry
         from core.runtime_hooks import (
-            _LANGUAGE_REMINDERS, REPLY_READER_REMINDER, register_runtime_hooks)
+            _LANGUAGE_REMINDERS, CLAIM_REMINDER, REPLY_READER_REMINDER, register_runtime_hooks)
 
         registry = HookRegistry()
         register_runtime_hooks(registry, session_context)
@@ -56,6 +56,7 @@ class TestRegisterRuntimeHooks:
                 out = await hook({"hook_event_name": "UserPromptSubmit", "prompt": prompt}, None, None)
                 added.append((out.get("hookSpecificOutput") or {}).get("additionalContext") or "")
         assert "\n".join(added).count(REPLY_READER_REMINDER) == 1
+        assert "\n".join(added).count(CLAIM_REMINDER) == 1
         if prompt.startswith("现在"):
             assert _LANGUAGE_REMINDERS["zh"] in "\n".join(added)
 

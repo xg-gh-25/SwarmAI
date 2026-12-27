@@ -672,14 +672,27 @@ REPLY_READER_REMINDER = (
     "not know is replaced by what it does, or explained where it first appears."
 )
 
+# The same moment is where a cause, a gap or a limit is stated that nothing looked at in the
+# turn shows (AGENT R16b asks for it, and the class kept coming back). Measured on 34 moments
+# the person or a later check corrected (the session as it was, each written again twice, the
+# reminder above there both times): the recorded mistake was avoided in 25 of 68 tries without
+# this text and in 42 with it, mostly by looking first (35 and 51 tries).
+CLAIM_REMINDER = (
+    "Before the reply says why something happens, that something is missing, not done, broken "
+    "or impossible, or that the person has to act, look now at what would prove that wrong: "
+    "the code that runs, the whole history, the record that the work really ran, how much the "
+    "fix would save. What you did not look at is called a guess."
+)
+
 
 def create_reply_reader_reminder():
-    """Factory: a UserPromptSubmit hook that adds ``REPLY_READER_REMINDER`` to every turn,
-    those SwarmAI starts included (a wake's report is read by the same person)."""
+    """Factory: a UserPromptSubmit hook that adds ``REPLY_READER_REMINDER`` and
+    ``CLAIM_REMINDER`` to every turn, those SwarmAI starts included (a wake's report is read
+    by the same person)."""
 
     async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                       "additionalContext": REPLY_READER_REMINDER}}
+                                       "additionalContext": f"{REPLY_READER_REMINDER} {CLAIM_REMINDER}"}}
 
     return _hook
 
