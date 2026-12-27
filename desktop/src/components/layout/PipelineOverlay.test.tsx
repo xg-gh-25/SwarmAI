@@ -109,6 +109,9 @@ const VIEW = (o: Record<string, unknown> = {}) => ({
 });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+// the lists are of the last 30 days: the clock stands the day after these runs
+beforeEach(() => { vi.useFakeTimers({ now: Date.parse('2026-11-01T12:00:00Z'), toFake: ['Date'] }); });
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
   HIVE = { runs: [hiveRun('d1', true), hiveRun('native', false)], asks: [] };
   fetchAnalytics.mockResolvedValue(ANALYTICS);
@@ -350,6 +353,18 @@ describe('PipelineOverlay', () => {
     fireEvent.click(screen.getByTestId('pipeline-section-done'));
     fireEvent.click(screen.getByTestId('pipeline-run-d1'));
     expect(screen.getByTestId('hive-card').textContent).toBe('d1');
+  });
+
+  it('a Hive run that ended before the 30 days is not listed or counted, but a link to it opens it', async () => {
+    const old = hiveRun('d_old', true);
+    HIVE = { runs: [hiveRun('d1', true), { ...old, sent_at: '2026-09-01T09:00:00Z', result: { ...old.result, ended_at: '2026-09-01T09:30:00Z' } }], asks: [] };
+    TARGET = 'd_old';
+    open();
+    await waitFor(() => expect(screen.getByTestId('hive-card').textContent).toBe('d_old'));
+    expect(screen.queryByTestId('pipeline-run-d_old')).toBeNull();
+    await screen.findByTestId('pipeline-brain-filter');
+    expect([...(screen.getByTestId('pipeline-brain-filter') as HTMLSelectElement).options].map((o) => o.textContent).join())
+      .toContain('SwarmAI (4)');
   });
 
   it('opened at a Brain (the Brain map\'s Runs), the list is filtered to that Brain', async () => {

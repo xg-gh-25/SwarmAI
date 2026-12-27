@@ -98,10 +98,12 @@ function jobSchedule(t: T, job: JobRosterRow, roster: JobRosterRow[]): string {
     : '—';
 }
 
-/** Health dot color from a roster row: red = failing, grey = disabled, green = ok. */
+/** Health dot color from a roster row: red = failing (its last run failed or could not
+ *  sign in, which is not counted in consecutiveFailures), grey = disabled or never run,
+ *  green = ok. The same rule as the Failing count (backend routers/jobs status). */
 function healthColor(j: JobRosterRow): string {
   if (!j.enabled) return 'var(--color-text-faint)';
-  if (j.consecutiveFailures > 0 || j.lastStatus === 'failed') return 'var(--color-status-error)';
+  if (j.consecutiveFailures > 0 || j.lastStatus === 'failed' || j.lastStatus === 'auth_failed') return 'var(--color-status-error)';
   if (j.lastStatus === 'never') return 'var(--color-text-faint)';
   return 'var(--color-status-success)';
 }

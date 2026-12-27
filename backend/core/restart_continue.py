@@ -236,13 +236,14 @@ async def _why_not(cut: Cut, users: list[dict], turn: list[dict]) -> Optional[Sk
     """Why *cut* is not continued, or None. *users*: its newest user rows (newest first)."""
     if _person_first(users):
         return Skip("person_first")
+    from core import swarm_hub
     from core.computer_use import is_stopped
     if any(b.get("type") == "turn_stop" for b in _blocks(turn)) \
             or await asyncio.to_thread(is_stopped, cut.session_id):
         return Skip("stopped")
     started_by = next((r for r in users if r.get("sent") != 0
                        and not {"steer", "steered"} & _meta(r).keys()
-                       and _meta(r).get("origin") != "wake"), None)
+                       and (_meta(r).get("origin") != "wake" or swarm_hub.is_own_work(_meta(r)))), None)
     if started_by is None or _meta(started_by).get("origin") == "restart":
         return Skip("continued")
     if (_started_at() - cut.ended_at).total_seconds() > CONTINUE_WITHIN_S:

@@ -10,6 +10,7 @@
  *  - ``fromLocal`` / ``fromHive``: the adapters;
  *  - ``sections``: Waiting for you (to answer > to confirm > stopped, the longest waiting
  *    first), Running, Done (newest first);
+ *  - ``inWindow``: the open runs and those that ended in the last 30 days;
  *  - ``filterRows`` / ``brainChips``: the shared filter (everywhere / this machine / Hive,
  *    and a Brain made from the rows, with counts);
  *  - ``autonomy`` and ``speed``, read by the Eval measures;
@@ -167,6 +168,19 @@ export function allRows(byProject: { project: string; runs: PipelineRunSummary[]
   const local = (byProject ?? []).flatMap((g) => g.runs.map((r) => fromLocal(r, g.project)));
   const remote = (hive ?? []).map((r) => fromHive(r, asks)).filter((r): r is PipelineRow => !!r);
   return [...local, ...remote];
+}
+
+const WINDOW_MS = 30 * 86_400_000;
+
+/** The rows the overlay's "last 30 days" is about: every run still open, and the ones that
+ *  ended (else changed last) within the 30 days before *now*. This machine's runs come
+ *  windowed (GET /pipelines/analytics); Swarm Out's are every run ever dispatched. */
+export function inWindow(rows: PipelineRow[], now: number): PipelineRow[] {
+  return rows.filter((r) => {
+    if (r.stage !== 'done' && !(r.stage === 'stopped' && !r.task)) return true;
+    const t = ms(r.endedAt ?? r.since);
+    return Number.isNaN(t) || t >= now - WINDOW_MS;
+  });
 }
 
 export interface RowFilter { where: 'all' | Where; brain: string | null }

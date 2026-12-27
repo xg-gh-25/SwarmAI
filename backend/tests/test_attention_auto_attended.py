@@ -77,7 +77,8 @@ def env(tmp_path, monkeypatch):
         return hub.pending.get(sid, 0)
     monkeypatch.setattr(session_pending, "count_pending", count_pending)
 
-    async def fake_send(router, text, *, client_id, label):
+    async def fake_send(router, text, *, client_id, label, row_metadata):
+        assert row_metadata["wake"]["kind"] == "needs_you"     # shown as Swarm's own work
         if state["refuse"]:
             raise swarm_hub.HubSendError("not taken")
         state["sent"].append({"text": text, "client_id": client_id})

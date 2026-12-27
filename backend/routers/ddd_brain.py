@@ -927,24 +927,18 @@ async def list_brains() -> dict:
 
     # Two producer legs, run concurrently; neither starts a subprocess (design
     # left-nav-backend-and-visual-system.md B3):
-    # - pending: the attention channel aggregated ONCE (run_cfb460ac) and bucketed
-    #   per brain here. Fail-soft: any error -> every brain pending=0.
+    # - pending: what waits on the person per Brain, from the attention channel's last
+    #   whole read when it is recent, else one read for every Brain
+    #   (attention_authority.person_counts). Fail-soft: any error -> every brain pending=0.
     # - runs: each project's last landing + in-progress state from its runs of the
     #   last 30 days (_run_facts, a cached run_index read). Fail-soft -> no facts.
     async def _pending_leg() -> dict[str, dict[str, int]]:
-        by_brain: dict[str, dict[str, int]] = {}
         try:
-            from core.attention_authority import collect
-
-            agg = await executors.run_nav(collect, _workspace_root())
-            for it in agg.items:
-                if it.brain and it.handler == "person":  # governance (brain=None) and what Swarm
-                    # handles itself are excluded (parity with _pending_count)
-                    src = by_brain.setdefault(it.brain, {})
-                    src[it.source] = src.get(it.source, 0) + 1
+            from core.attention_authority import person_counts
+            return await executors.run_nav(person_counts, _workspace_root())
         except Exception as e:  # never 500 the gallery on an attention-scan hiccup
             logger.warning("attention aggregate failed, brains show pending=0: %s", e)
-        return by_brain
+            return {}
 
     _pending_r, _runs_r, general = await asyncio.gather(
         _timed("pending", _pending_leg()),

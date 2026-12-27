@@ -971,7 +971,8 @@ async def _attended_step(items: list, router: Any, now: datetime) -> Optional[st
     text = attended_text(it, attempt, n, list(att.get("history") or []))
     try:
         sent = await swarm_hub.send(router, text, client_id=f"needs-you-{attempt[4:]}",
-                                    label=f"needs-you-{n}")
+                                    label=f"needs-you-{n}",
+                                    row_metadata=swarm_hub.system_row("needs_you", it.title))
     except swarm_hub.HubSendError as exc:
         logger.warning("attention_auto: the Swarm Out session did not take %s (%s)", it.id, exc)
 

@@ -611,7 +611,31 @@ export interface SwarmOutRuns {
   /** what the machines cost (backend core/machine_cost): the EC2 Hives' on periods and
    *  prices, AgentCore's size and prices. null: unreadable; absent: older backend */
   machines?: SwarmOutMachines | null;
+  /** names what this answer says: sent back as ``known``, the next answer is only what
+   *  changed since (backend core/swarm_out_answer). Absent: older backend, always whole */
+  token?: string;
 }
+
+/** An answer to ``known``: nothing changed, or the rows that did, with every run's id in order. */
+type SwarmOutRunsDelta = { token: string; unchanged: true }
+  | (Omit<SwarmOutRuns, 'runs'> & { since: string; ids: string[]; changed: SwarmOutRun[] });
+
+/** The whole answer from *base* (the one whose token was sent) and what changed since; null
+ *  when they do not fit together (a row neither has): the caller asks for the whole one. A
+ *  row that did not change stays the same object. */
+export function mergeRuns(base: SwarmOutRuns, got: SwarmOutRuns | SwarmOutRunsDelta): SwarmOutRuns | null {
+  if ('unchanged' in got) return got.token === base.token ? base : null;
+  if (!('changed' in got)) return got;
+  if (got.since !== base.token) return null;
+  const { since: _since, ids, changed, ...rest } = got;
+  const by = new Map(base.runs.map((r) => [r.dispatch_id, r]));
+  for (const r of changed) by.set(r.dispatch_id, r);
+  const runs = ids.map((id) => by.get(id));
+  return runs.every((r): r is SwarmOutRun => !!r) ? { ...rest, runs } : null;
+}
+
+/** the last runs answer, what ``known`` stands for */
+let heldRuns: SwarmOutRuns | null = null;
 
 /** One EC2 Hive's record: its on periods ([start, end] ISO times) since ``recorded_since``,
  *  read from EC2 every 10 minutes. ``hourly_usd`` null: no price for its instance type. */
@@ -835,9 +859,18 @@ export const swarmOutService = {
     return data as SwarmOutFleet;
   },
 
+  /** Every dispatched run. The answer is some MB and nearly always the one before, so only
+   *  what changed since the last one is fetched (``mergeRuns``). */
   async runs(): Promise<SwarmOutRuns> {
-    const { data } = await api.get('/swarm-out/runs');
-    return data as SwarmOutRuns;
+    const base = heldRuns;
+    let data: SwarmOutRuns | null = null;
+    if (base?.token) {
+      const got = await api.get('/swarm-out/runs', { params: { known: base.token } });
+      data = mergeRuns(base, got.data as SwarmOutRuns | SwarmOutRunsDelta);
+    }
+    data ??= (await api.get('/swarm-out/runs')).data as SwarmOutRuns;
+    heldRuns = data;
+    return data;
   },
   /** The dispatch plans of a session (``session``), of a lead run (``run``), one plan by
    *  its id (``plan``: a plan card in a chat), or every plan of this person on this Host

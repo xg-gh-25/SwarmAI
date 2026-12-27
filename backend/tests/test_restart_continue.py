@@ -614,6 +614,21 @@ async def test_a_wake_after_a_continuation_does_not_open_a_new_one(world):
     await _quiet(world, sid)
 
 
+@pytest.mark.parametrize("kind", swarm_hub.OWN_WORK_KINDS)
+@pytest.mark.parametrize("continued_before", [False, True])
+@pytest.mark.asyncio
+async def test_work_the_backend_put_in_is_continued_like_a_message(world, kind, continued_before):
+    """A job's or a Needs You item's message is no wake about runs: the turn it started,
+    first in the session or after an earlier continuation, goes on."""
+    before = [("user", [T(rc.MARKER)], {"origin": "restart"}), ("assistant", [T("ok"), out("completed")], None)]
+    sid = await world.session(*(before if continued_before else []),
+                              ("user", [T("[Job work] x")], swarm_hub.system_row(kind, "nightly")),
+                              ("assistant", [TOOL], None), person=False)
+    (world.dir / "open_tabs.json").write_text(json.dumps(
+        {"tabs": [{"id": swarm_hub.SWARM_OUT_TAB_ID, "sessionId": sid}]}))
+    assert await world.start() == 1
+
+
 @pytest.mark.asyncio
 async def test_a_long_continuation_is_still_seen_as_one(world):
     """Its message is further back than the rows a turn is read from."""

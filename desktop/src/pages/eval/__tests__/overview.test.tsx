@@ -1,6 +1,6 @@
 /** Overview answers one decision: the verdict follows the run's release block (an
  *  unknown or missing verdict never reads as releasable) with a one-sentence reason;
- *  the four checks keep their order and a failing one names its cases; "For you"
+ *  the four checks keep their order and a failing one names its cases; "What the checks found"
  *  lists the two follow-up kinds as two groups, each opened for its evidence and
  *  handed to Swarm from there; the five dimensions are one scoreboard. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -93,7 +93,7 @@ describe('Overview', () => {
     expect(needs[0].querySelector('button button, [role="button"] button')).toBeNull();
     expect(needs[0].querySelectorAll('button').length).toBe(2);
     expect(evo).toHaveLength(1);
-    expect(screen.getByText('2 items, most important first')).toBeTruthy();
+    expect(screen.getByText('2 items, most important first · nothing waits on you')).toBeTruthy();
     fireEvent.click(within(needs[0]).getByText(/Look/));
     const panel = await screen.findByTestId('follow-up-detail');
     expect(panel.textContent).toContain('[decision-judge conf=0.9] raw');
@@ -118,12 +118,15 @@ describe('Overview', () => {
     expect(row.textContent).toContain('2 new offline cases fail on the first run');
     expect(row.textContent).not.toContain('case(s)');
     expect(row.textContent).not.toContain('Check the case first');   // the action is in the panel
+    // findings, not a request: Swarm works from them, and the heading says so
+    expect(screen.getByText('What the checks found')).toBeTruthy();
+    expect(screen.getByText(/nothing waits on you/)).toBeTruthy();
   });
 
-  it('says so when nothing needs you', async () => {
+  it('says so when the checks found nothing', async () => {
     routes['GET /eval/health'] = health({ verdict: 'release', reason: 'x', checks: checks() });
     show(<OverviewTab />);
-    expect(await screen.findByTestId('nothing-for-you')).toBeTruthy();
+    expect(await screen.findByTestId('nothing-found')).toBeTruthy();
   });
 
   it('scores each dimension by its release-blocking cases and names the weakest watched signal', async () => {

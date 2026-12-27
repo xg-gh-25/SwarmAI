@@ -7,6 +7,7 @@
  *   Hive run only when it ran a pipeline (a native one stays in Swarm Out)?
  * - are the sections ordered by what waits longest within to answer > to confirm >
  *   stopped, and is a row that asks nothing never "waiting for you"?
+ * - does the 30-day window drop a run that ended before it, and never one still open?
  * - does the filter keep where and Brain, and the Brain chips come from the rows?
  * - do autonomy and speed leave out what a run did not record (never a 0), and are
  *   tokens always in M?
@@ -25,7 +26,7 @@ import type { PipelineRunSummary } from '../../services/pipelines';
 import { waitsOnPerson } from '../swarm-out/runReview';
 import type { SwarmOutRun } from '../../services/swarmOut';
 import {
-  allRows, autonomy, brainChips, brainLanes, evalByBrain, evalDays, evalHalves, evalMeasures, filterRows, steppedIn, fromHive, fromLocal, lineGroups, sections, speed,
+  allRows, autonomy, brainChips, brainLanes, evalByBrain, evalDays, evalHalves, evalMeasures, filterRows, steppedIn, fromHive, fromLocal, inWindow, lineGroups, sections, speed,
   timeGoes, tokenM, trackOf, wilson,
 } from './pipelineRows';
 
@@ -55,6 +56,19 @@ const hive = (o: Record<string, unknown> = {}, res: Record<string, unknown> | nu
 }) as unknown as SwarmOutRun;
 
 describe('pipelineRows', () => {
+  it('the window keeps what ended in the last 30 days and whatever is still open', () => {
+    const at = (d: string) => ({ sent_at: `${d}T09:00:00Z` });
+    const ended = (d: string) => ({ ended_at: `${d}T09:30:00Z` });
+    const rows = [
+      fromHive(hive({ dispatch_id: 'old', ...at('2026-09-01') }, ended('2026-09-01')))!,
+      fromHive(hive({ dispatch_id: 'long', ...at('2026-09-30') }, ended('2026-10-10')))!,       // began before, ended in it
+      fromHive(hive({ dispatch_id: 'quiet', ...at('2026-09-01'), stage: 'stopped', settle: null, actions: [{ key: 'open_session', primary: false }] }, ended('2026-09-01')))!,
+      fromHive(hive({ dispatch_id: 'asks', ...at('2026-09-01'), stage: 'stopped', settle: null, actions: [{ key: 'rerun', primary: true }] }, ended('2026-09-01')))!,
+      fromLocal(run({ id: 'here' }), 'P'),
+    ];
+    expect(inWindow(rows, NOW).map((r) => r.key)).toEqual(['long', 'asks', 'here']);
+  });
+
   it('a local run is the row its state says; a Hive run only when it ran a pipeline', () => {
     const q = fromLocal(run({ status: 'paused', pauseKind: 'decision', needsYou: true, landing: null }), 'P');
     expect([q.stage, q.task, q.outcome, q.where, q.brain]).toEqual(['needs_answer', 'answer', 'running', 'local', 'P']);

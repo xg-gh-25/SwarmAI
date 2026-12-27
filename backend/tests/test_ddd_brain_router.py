@@ -208,6 +208,7 @@ class TestBrainsList:
 
         # Patch BOTH the source module and the ddd_brain-local reference paths.
         monkeypatch.setattr(aa, "collect", counting_collect)
+        monkeypatch.setattr(aa, "_LAST_COUNTS", None)
 
         resp = client.get("/api/ddd/brains")
         assert resp.status_code == 200
@@ -218,6 +219,17 @@ class TestBrainsList:
             f"collect() called {calls['n']}× for {n_projects} projects — "
             f"expected exactly 1 (aggregate-once-then-partition)"
         )
+        # the desktop's own read of the queue is recent: the gallery uses it, no second scan
+        assert client.get("/api/ddd/brains").status_code == 200 and calls["n"] == 1
+        # a read that began before the last one and ends after it changes nothing
+        root, at, _ = aa._LAST_COUNTS
+        monkeypatch.setattr(aa, "_LAST_COUNTS", (root, at + 5, {"newer": {"job": 1}}))
+        real_collect(aa.Path(root))
+        assert aa._LAST_COUNTS[2] == {"newer": {"job": 1}}
+        # an old one is read again
+        root, at, counts = aa._LAST_COUNTS
+        monkeypatch.setattr(aa, "_LAST_COUNTS", (root, at - aa.COUNTS_FRESH_S - 10, counts))
+        assert client.get("/api/ddd/brains").status_code == 200 and calls["n"] == 2
 
     def test_no_recall_heat_number_anywhere(self, client):
         """ref_count is dead → NO heat/crown/recall number in the payload (R30#4)."""

@@ -85,6 +85,18 @@ describe('a wake row', () => {
     expect(line.getAttribute('data-kind')).toBe('hive_silent');
   });
 
+  it("Swarm's own Needs You item and a job's work say what they are, in both languages", () => {
+    const own = (kind: string, title: string) => user('[Needs You] …', { origin: 'wake',
+      wake: { kind, dispatches: [{ id: '', title, stage: null }] } });
+    const { unmount } = render(<MessageBubble message={own('needs_you', 'A health check fails')} />);
+    expect(screen.getByTestId('wake-line').textContent).toContain('its own item from Needs You: 「A health check fails」');
+    unmount();
+    render(<MessageBubble message={own('job', 'nightly sweep')} />);
+    expect(screen.getByTestId('wake-line').textContent).toContain('The scheduled job 「nightly sweep」 handed over work');
+    expect(zh.sessionRuns.wakeNeedsYou).toContain('{{names}}');
+    expect(zh.sessionRuns.wakeJob).toContain('{{names}}');
+  });
+
   it('a wake because a running run had no new events says so', () => {
     render(<MessageBubble message={user(MARKER, { origin: 'wake',
       wake: { kind: 'run_quiet', dispatches: [{ id: 'so_1', title: 'A', stage: 'running' }] } })} />);

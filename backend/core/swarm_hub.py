@@ -37,7 +37,7 @@ here, under one lock.
 
 Public: ``SWARM_OUT_TAB_ID``, ``HUB_FILE``, ``ACCEPT_WAIT_S``, ``HubSendError``,
 ``tab_session``, ``find``, ``pending``, ``adopt``, ``owned``, ``target``, ``send_message``,
-``send``.
+``system_row``, ``send``.
 """
 from __future__ import annotations
 
@@ -270,8 +270,27 @@ async def send_message(router: Any, session_id: Optional[str], text: str, *,
     return receipt
 
 
+#: the kinds of ``system_row``: a piece of work of its own, unlike a wake about dispatched
+#: runs, so a turn it started is continued after a restart (core/restart_continue)
+OWN_WORK_KINDS = ("needs_you", "job")
+
+
+def is_own_work(metadata: Any) -> bool:
+    """*metadata* is a row's of ``system_row``."""
+    wake = metadata.get("wake") if isinstance(metadata, dict) and metadata.get("origin") == "wake" else None
+    return isinstance(wake, dict) and wake.get("kind") in OWN_WORK_KINDS
+
+
+def system_row(kind: str, title: str) -> dict[str, Any]:
+    """The row metadata of work the backend puts into the session by itself: the chat then
+    shows it as one system line naming *title*, not as a message the person typed (desktop
+    WakeLine; the same mark a Swarm Out wake carries). *kind*: ``needs_you`` or ``job``."""
+    return {"origin": "wake", "wake": {"kind": kind, "dispatches": [
+        {"id": "", "title": " ".join(str(title or "").split())[:120], "stage": None}]}}
+
+
 async def send(router: Any, text: str, *, client_id: "str | Callable[[str], str]",
-               label: str) -> dict[str, Any]:
+               label: str, row_metadata: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Send *text* to the Swarm Out session (``find``), starting one when there is none
     and recording it as the hub not yet shown. Returns ``{"session_id", "queued",
     "started", "duplicate"}``; raises HubSendError as ``send_message`` does. *client_id*
@@ -282,10 +301,11 @@ async def send(router: Any, text: str, *, client_id: "str | Callable[[str], str]
     does not name it already (the first send was not taken in time, so it was never
     recorded); a session the record names is one the tab showed and left, never used
     again. The file and session-table reads run in a worker thread, never on the event
-    loop."""
+    loop. *row_metadata*: see ``system_row``."""
     sid, where = await asyncio.to_thread(_find_with_target)
     cid = client_id(where) if callable(client_id) else client_id
-    receipt = await send_message(router, sid, text, client_id=cid, label=label)
+    receipt = await send_message(router, sid, text, client_id=cid, label=label,
+                                 row_metadata=row_metadata)
     got = _session_id(receipt.get("sessionId")) or sid
     if not got:
         raise HubSendError("the router took the message but named no session")

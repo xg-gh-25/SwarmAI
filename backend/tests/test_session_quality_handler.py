@@ -235,39 +235,58 @@ def test_the_trend_gets_one_entry_per_week_and_keeps_twelve(tmp_path):
     assert broken["trend"] == prior["trend"]                       # a failed week adds no point
 
 
-def test_the_default_sampler_asks_the_database_for_the_window_only(monkeypatch):
-    seen = {}
-
-    class _Messages:
-        async def role_counts_by_session(self, role, since=None):
-            seen["since"] = since
-            return {"s1": 2}
-
-        async def list_by_session(self, sid):
-            return [_msg("user", "hi")]
-
-    class _Sessions:
-        async def get(self, sid):
-            return {"title": "T1"}
-
-    class _DB:
-        messages, sessions = _Messages(), _Sessions()
-    monkeypatch.setattr("database.get_database", lambda: _DB())
-    out = sq._default_sampler("2026-10-19T12:00:00")
-    assert seen["since"] == "2026-10-19T12:00:00" and out["sessions"]["s1"]["title"] == "T1"
-
-
-def test_the_database_window_counts_only_recent_messages(tmp_path):
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    """A chat store: the person's session with one of SwarmAI's messages in it, one of theirs
+    from before the window, and a Bot's session. Returns ``put``."""
+    from core.session_router import user_row_metadata
     from database.sqlite import SQLiteDatabase
-
-    db = SQLiteDatabase(str(tmp_path / "t.db"))
+    monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
+    db = SQLiteDatabase(tmp_path / "data.db")
     asyncio.run(db.initialize())
-    for sid, at in (("old", "2026-10-01T10:00:00"), ("new", "2026-10-25T10:00:00")):
-        asyncio.run(db.sessions.put({"id": sid, "title": sid, "created_at": at, "updated_at": at}))
-        asyncio.run(db.messages.put({"id": f"m-{sid}", "session_id": sid, "role": "user", "content": "x",
-                                     "created_at": at, "updated_at": at}))
-    assert asyncio.run(db.messages.role_counts_by_session("user", since="2026-10-19T00:00:00")) == {"new": 1}
-    assert set(asyncio.run(db.messages.role_counts_by_session("user"))) == {"old", "new"}
+    monkeypatch.setattr("database.get_database", lambda: db)
+    n = iter(range(100))
+
+    async def put(sid, role, text, at=RECENT, system=False):
+        if not await db.sessions.get(sid):
+            await db.sessions.put({"id": sid, "agent_id": "default", "title": f"T-{sid}"})
+        i = next(n)
+        meta = user_row_metadata(f"c{i}", "system" if system else "person",
+                                 {"origin": "wake", "wake": {}} if system else None) if role == "user" else None
+        await db.messages.put({"id": f"m{i}", "session_id": sid, "role": role, "metadata": meta,
+                               "content": [_text(text)], "created_at": f"{at[:19]}.{i:06d}"})
+
+    async def fill():
+        await put("mine", "user", "这个端口是多少？")
+        await put("mine", "assistant", "端口是 7421。")
+        await put("mine", "user", "[Swarm Out auto-continue] Runs you dispatched need you", system=True)
+        await put("mine", "assistant", "已经合入。")
+        await put("bot", "user", "Look into the repository.", system=True)
+        await put("bot", "assistant", "看完了，没有问题。")
+        await put("old", "user", "旧问题", at=OLD)
+    asyncio.run(fill())
+    return db
+
+
+def test_only_what_the_person_wrote_is_scored(store, tmp_path):
+    """A Bot's session is not one of the user's, and a message SwarmAI sent into theirs opens
+    no turn (its English text with a Chinese answer is no broken language rule)."""
+    since = (NOW - timedelta(days=7)).astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+    got = sq._default_sampler(since)
+    assert set(got["sessions"]) == {"mine"} and got["sessions"]["mine"]["title"] == "T-mine"
+    result, _p, _s = _run(tmp_path, got["sessions"])
+    assert result["sessions_checked"] == 1 and result["metrics"]["turns"] == 1
+    assert result["checks"]["O1_LANGUAGE"]["checked"] == 1 and result["checks"]["O1_LANGUAGE"]["failed"] == 0
+    walked = {}
+    sq._default_history((NOW - timedelta(days=30)).replace(tzinfo=None).isoformat(), walked.__setitem__)
+    assert set(walked) == {"mine", "old"}                    # the weeks before, by the same rule
+
+
+def test_a_correction_recorded_in_a_bots_session_is_not_the_persons(store, monkeypatch):
+    rows = [{"session_id": s, "at": NOW, "repeats": True} for s in ("mine", "bot", "deleted")]
+    monkeypatch.setattr("core.ingestion.queries.read_corrections", lambda: (rows, NOW))
+    found, start = sq._persons_corrections()
+    assert [r["session_id"] for r in found] == ["mine", "deleted"] and start == NOW   # deleted: unknown, kept
 
 
 def test_degraded_maps_to_valid_JobResult_literal():
@@ -418,6 +437,35 @@ def test_weeks_before_the_first_run_are_backfilled_once(tmp_path):
     assert len(calls) == 1                                     # nothing left to backfill
 
 
+def test_weeks_counted_by_an_older_rule_are_counted_again_once(tmp_path):
+    """Their judge rates stay; a week whose sessions are gone keeps what it said; a count
+    that failed is tried again by the next run."""
+    past = {"w2": _good()}
+    for m in past["w2"]["messages"]:
+        m["created_at"] = _at(4)           # 2026-W43
+    spath, calls = tmp_path / "state.json", []
+    old = [{"week": "2026-W42", "at": "a", "rates": {"O1_LANGUAGE": 0.7}, "metrics": {"turns": 90}},
+           {"week": "2026-W43", "at": "b", "rates": {"O1_LANGUAGE": 0.6, "O4_GOAL": 0.2}, "metrics": {"turns": 80},
+            "judge_prompt_sha": "s"}]
+    spath.write_text(json.dumps({"version": 3, "trend": old}))
+
+    def run(history):
+        return sq.run_session_quality(
+            sampler=lambda since: {"sessions": {"now": _good()}}, scorer=_scorer(), corrections_reader=_reader([]),
+            state_path=spath, now=NOW, history=history, cost_reader=lambda since: [])
+
+    def fails(since, consume):
+        raise OSError("locked")
+    assert run(fails)["version"] == 3
+    state = run(_history_of(past, calls))
+    trend = {t["week"]: t for t in state["trend"]}
+    assert state["version"] == 4 and trend["2026-W42"] == old[0]
+    assert trend["2026-W43"]["rates"] == {"O1_LANGUAGE": 0.0, "O4_GOAL": 0.2}
+    assert trend["2026-W43"]["metrics"]["turns"] == 1 and trend["2026-W43"]["judge_prompt_sha"] == "s"
+    run(_history_of(past, calls))
+    assert len(calls) == 1
+
+
 def test_no_backfill_when_the_sampler_failed_or_none_is_injected(tmp_path):
     calls: list = []
     state = sq.run_session_quality(
@@ -458,6 +506,8 @@ def test_a_turn_is_one_cli_result_with_all_its_models(tmp_path):
     got = asyncio.run(db.turn_cost_rows("2026-10-19T00:00:00"))
     assert got == [("a", "2026-10-20T10:00:00", 1.25), ("a", "2026-10-20T11:00:00", 2.0)]
     assert sq._turn_costs(got, "2026-10-19T00:00:00", None) == [1.25, 2.0]
+    assert sq._turn_costs(got, "2026-10-19T00:00:00", None, {"a"}) == [1.25, 2.0]
+    assert sq._turn_costs(got, "2026-10-19T00:00:00", None, {"mine"}) == []   # a Bot's turns: not the person's
 
 
 def test_the_turn_rows_are_this_hosts_chat_turns_in_the_window(tmp_path):

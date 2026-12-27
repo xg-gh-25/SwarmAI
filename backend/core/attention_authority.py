@@ -80,6 +80,7 @@ from pathlib import Path
 from typing import Any, Optional
 import logging
 import re
+import time
 
 from config import get_app_data_dir
 
@@ -2682,11 +2683,44 @@ def collect(
 
     Read-only. Never writes disk. Fail-soft per source.
     """
+    global _LAST_COUNTS
+    began = time.monotonic()
     token = _COLLECT_LANG.set(_lang())   # one language for the whole read
     try:
-        return _collect(workspace_root, brain)
+        result = _collect(workspace_root, brain)
     finally:
         _COLLECT_LANG.reset(token)
+    last = _LAST_COUNTS
+    # as of when the read began: a slow one that ends after a newer one says less
+    if brain is None and (last is None or last[0] != str(workspace_root) or last[1] <= began):
+        _LAST_COUNTS = (str(workspace_root), began, _person_counts(result))
+    return result
+
+
+#: what the last whole read said waits on the person, per Brain: (workspace, when the read began, counts)
+_LAST_COUNTS: "Optional[tuple[str, float, dict[str, dict[str, int]]]]" = None
+#: the desktop reads the whole queue every 30 seconds, and again after each decision
+#: (hooks/useAttentionQueue), so a count this old is the one its Needs You card shows
+COUNTS_FRESH_S = 60.0
+
+
+def _person_counts(result: AttentionResult) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    for it in result.items:
+        if it.brain and it.handler == HANDLER_PERSON:   # never the OS-level or Swarm's own
+            src = out.setdefault(it.brain, {})
+            src[it.source] = src.get(it.source, 0) + 1
+    return out
+
+
+def person_counts(workspace_root: Path) -> dict[str, dict[str, int]]:
+    """``{brain: {source: items waiting on the person}}``, from the last whole read when it
+    is younger than COUNTS_FRESH_S, else from a new one. A whole read costs 0.7 to 15 s (it
+    grows with the machine's load), and the Brain Hub only needs these numbers."""
+    last = _LAST_COUNTS
+    if last is not None and last[0] == str(workspace_root) and time.monotonic() - last[1] < COUNTS_FRESH_S:
+        return last[2]
+    return _person_counts(collect(workspace_root))
 
 
 def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:

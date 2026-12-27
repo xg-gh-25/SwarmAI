@@ -3458,10 +3458,11 @@ async def list_runs(max_age_s: float = 0) -> dict[str, Any]:
     return data
 
 
-async def runs_body() -> bytes:
+async def runs_body(known: Optional[str] = None) -> bytes:
     """The runs answer (``list_runs``) as GET /runs sends it: JSON without what no reader of
     the route uses (core/swarm_out_answer), encoded once per snapshot, in a thread, and the
-    same bytes for every poll until the snapshot changes. The two fields ``list_runs`` puts
+    same bytes for every poll until the snapshot changes. *known*: the token of the answer
+    the reader holds; it then gets only what changed since (``swarm_out_answer.Answer``). The two fields ``list_runs`` puts
     on the rows as of the answer, a correction being sent and the machine's alias, are part
     of what the bytes are kept for: when one changes, the snapshot is encoded again."""
     from core import swarm_out_answer
@@ -3470,11 +3471,11 @@ async def runs_body() -> bytes:
              for r in data.get("runs") or []]
     kept = _SNAPSHOT.get("body")
     if kept is None or kept["of"] is not data or kept["as_of"] != as_of:
-        task = asyncio.ensure_future(asyncio.to_thread(swarm_out_answer.encode, data, as_of))
+        task = asyncio.ensure_future(asyncio.to_thread(swarm_out_answer.encode_answer, data, as_of))
         kept = _SNAPSHOT["body"] = {"of": data, "as_of": as_of, "task": task}
         task.add_done_callback(lambda t, k=kept: _encoded(t, k))
     # shielded: polls share the one encoding, and one that goes away does not end it
-    return await asyncio.shield(kept["task"])
+    return (await asyncio.shield(kept["task"])).since(known)
 
 
 def _encoded(task: "asyncio.Task", kept: dict[str, Any]) -> None:

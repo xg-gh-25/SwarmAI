@@ -11,6 +11,8 @@ Questions:
    it changes, and is a run that can still change read from disk each time?
 4. does an encoding that failed leave nothing behind, and does the kept-record store stay
    within its bound?
+5. does a reader that names the answer it holds get exactly what changed since, and the
+   whole answer when it is not known any more?
 A re-send from the whole row after a poll: tests/test_elastic_dispatch_e2e.py.
 """
 from __future__ import annotations
@@ -52,14 +54,14 @@ def host(tmp_path, monkeypatch):
     record_cache.clear()
 
 
-def _get():
+def _get(**params):
     """The route's answer, as a client reads it."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers.swarm_out import router
     app = FastAPI()
     app.include_router(router, prefix="/api/swarm-out")
-    r = TestClient(app).get("/api/swarm-out/runs")
+    r = TestClient(app).get("/api/swarm-out/runs", params=params)
     assert r.status_code == 200 and r.headers["content-type"] == "application/json"
     return r
 
@@ -67,12 +69,12 @@ def _get():
 @pytest.fixture
 def encodings(monkeypatch):
     """The threads each encoding ran in."""
-    real, ran = swarm_out_answer.encode, []
+    real, ran = swarm_out_answer.encode_answer, []
 
     def encode(data, as_of):
         ran.append(threading.current_thread())
         return real(data, as_of)
-    monkeypatch.setattr(swarm_out_answer, "encode", encode)
+    monkeypatch.setattr(swarm_out_answer, "encode_answer", encode)
     return ran
 
 
@@ -90,6 +92,7 @@ def test_a_long_log_answers_small_and_the_snapshot_keeps_the_whole_row(host):
         assert row["round_task"] and row["work_checks"]           # what a new round is sent
         assert len(row["project_agent"].pop("policies")) == 20 and row["project_agent"].pop("validations")
         del row["round_task"], row["work_checks"]
+    assert sent.pop("token")
     assert sent == whole                                          # nothing else is left out or changed
     states = {x["stage"] for x in sent["runs"]}
     assert "accepted" in states and len(states) > 1               # settled runs and open ones
@@ -110,16 +113,64 @@ def test_nothing_in_the_desktop_reads_a_field_left_out():
 
 
 def test_a_row_of_an_older_dispatch_and_an_empty_answer():
-    body = swarm_out_answer.encode({"runs": [{"dispatch_id": "so_1", "title": "é"}], "asks": []}, [{}])
-    assert body == '{"runs":[{"dispatch_id":"so_1","title":"é"}],"asks":[]}'.encode()
-    assert swarm_out_answer.encode({"runs": []}, []) == b'{"runs":[]}'
+    got = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "so_1", "title": "é"}], "asks": []}, [{}])
+    assert got.body == f'{{"runs":[{{"dispatch_id":"so_1","title":"é"}}],"token":"{got.token}","asks":[]}}'.encode()
+    empty = swarm_out_answer.encode_answer({"runs": []}, [])
+    assert empty.body == f'{{"runs":[],"token":"{empty.token}"}}'.encode()
 
 
 def test_a_number_that_is_not_one_is_null_and_not_a_failed_poll():
     """As the route answered it before it wrote its own bytes."""
     data = {"runs": [{"dispatch_id": "so_1", "cost": float("nan"), "x": [float("inf"), 1.5]}], "asks": []}
-    assert json.loads(swarm_out_answer.encode(data, [{}])) == {
+    sent = json.loads(swarm_out_answer.encode_answer(data, [{}]).body)
+    assert sent.pop("token") and sent == {
         "runs": [{"dispatch_id": "so_1", "cost": None, "x": [None, 1.5]}], "asks": []}
+
+
+def _merged(base: dict, got: dict) -> dict:
+    """What the desktop makes of an answer to ``known`` (services/swarmOut mergeRuns)."""
+    if got.get("unchanged"):
+        return base
+    by = {r["dispatch_id"]: r for r in base["runs"]} | {r["dispatch_id"]: r for r in got["changed"]}
+    rest = {k: v for k, v in got.items() if k not in ("since", "ids", "changed")}
+    return rest | {"runs": [by[i] for i in got["ids"]]}
+
+
+def test_a_reader_that_names_its_answer_gets_only_what_changed():
+    """A row changed, one new in front, one gone and another field changed: the difference
+    put onto the held answer is the whole new answer. Nothing changed: no rows at all."""
+    def data(*rows, asks=()):
+        return {"runs": [{"dispatch_id": i, "state": s} for i, s in rows], "asks": list(asks)}
+
+    def enc(d):
+        return swarm_out_answer.encode_answer(d, [{} for _ in d["runs"]])
+    old, new = enc(data(("a", 1), ("b", 1), ("c", 1))), enc(data(("n", 1), ("a", 1), ("b", 2), asks=["q"]))
+    delta = json.loads(new.since(old.token))
+    assert [r["dispatch_id"] for r in delta["changed"]] == ["n", "b"] and "runs" not in delta
+    assert _merged(json.loads(old.body), delta) == json.loads(new.body)
+    assert json.loads(new.since(new.token)) == {"token": new.token, "unchanged": True}
+    # the same content encoded again (a new snapshot in which nothing moved) is the same answer
+    assert enc(data(("n", 1), ("a", 1), ("b", 2), asks=["q"])).token == new.token
+    # only what is outside the rows changed: no row is sent, and it is not "unchanged"
+    asked = json.loads(enc(data(("n", 1), ("a", 1), ("b", 2), asks=["r"])).since(new.token))
+    assert asked["changed"] == [] and asked["asks"] == ["r"]
+
+
+def test_a_token_nobody_knows_and_rows_that_cannot_be_named_get_the_whole_answer(monkeypatch):
+    monkeypatch.setattr(swarm_out_answer, "_HELD_MAX", 2)
+    first = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a", "n": 0}]}, [{}])
+    for n in (1, 2):
+        last = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a", "n": n}]}, [{}])
+    assert last.since(first.token) == last.body                   # pushed out by the later ones
+    assert last.since("nonsense") == last.since(None) == last.body
+    twice = swarm_out_answer.encode_answer({"runs": [{"dispatch_id": "a"}, {"dispatch_id": "a"}]}, [{}, {}])
+    assert twice.since(last.token) == twice.body
+
+
+def test_the_route_answers_a_known_token_with_the_difference(host):
+    log.generate(host, 8)
+    whole = _get().json()
+    assert _get(known=whole["token"]).json() == {"token": whole["token"], "unchanged": True}
 
 
 # ── 2. encoded once per snapshot, off the event loop ──
@@ -192,8 +243,8 @@ def test_a_correction_being_sent_and_a_new_alias_show_within_one_snapshot(host, 
 
 def test_a_poll_that_goes_away_does_not_end_the_shared_encoding(host, monkeypatch):
     log.generate(host, 3)
-    go_on, real = threading.Event(), swarm_out_answer.encode
-    monkeypatch.setattr(swarm_out_answer, "encode", lambda d, a: (go_on.wait(10), real(d, a))[1])
+    go_on, real = threading.Event(), swarm_out_answer.encode_answer
+    monkeypatch.setattr(swarm_out_answer, "encode_answer", lambda d, a: (go_on.wait(10), real(d, a))[1])
 
     async def go():
         await swarm_out.refresh_runs()
@@ -209,14 +260,14 @@ def test_a_poll_that_goes_away_does_not_end_the_shared_encoding(host, monkeypatc
 
 def test_an_encoding_that_failed_is_tried_again(host, monkeypatch):
     log.generate(host, 3)
-    real, calls = swarm_out_answer.encode, []
+    real, calls = swarm_out_answer.encode_answer, []
 
     def once(data, as_of):
         calls.append(1)
         if len(calls) == 1:
             raise MemoryError
         return real(data, as_of)
-    monkeypatch.setattr(swarm_out_answer, "encode", once)
+    monkeypatch.setattr(swarm_out_answer, "encode_answer", once)
 
     async def go():
         with pytest.raises(MemoryError):

@@ -68,6 +68,15 @@ describe('JobsRunsOverlay interactions', () => {
     fn(jobsService.runJob).mockResolvedValue({ status: 'success', summary: 'ran' });
   });
 
+  it('a job that could not sign in is red like a failed one, not green', async () => {
+    fn(jobsService.fetchRoster).mockResolvedValue(
+      ['success', 'auth_failed', 'failed'].map((s) => mkRoster({ id: s, name: s, lastStatus: s })));
+    renderQ(<JobsRunsContent onDispatch={() => true} close={() => {}} />);
+    const dots = await screen.findAllByTestId('job-health-dot');
+    expect(dots.map((d) => d.style.background)).toEqual([
+      'var(--color-status-success)', 'var(--color-status-error)', 'var(--color-status-error)']);
+  });
+
   it('a failed roster load is an error with Retry, not "No jobs yet" (OverlayState)', async () => {
     fn(jobsService.fetchRoster).mockReset()
       .mockRejectedValueOnce(new Error('down'))

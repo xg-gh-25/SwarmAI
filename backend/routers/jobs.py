@@ -54,6 +54,11 @@ class RunJobResponse(BaseModel):
     duration_seconds: float = 0.0
 
 
+def _never_ran(js) -> bool:
+    """No run yet: none was due, or each one so far was skipped before it started."""
+    return js.last_status in ("", "never") or (js.last_status == "skipped" and js.last_executed is None)
+
+
 @router.get("/", response_model=list[JobStatusResponse])
 async def list_jobs():
     """List all jobs (system + user) with their current status."""
@@ -74,7 +79,7 @@ async def list_jobs():
                 category=job.category,
                 source="system" if job.category == "system" else "user",
                 last_run=js.last_run.isoformat() if (js and js.last_run) else None,
-                last_status=js.last_status if js else "never",
+                last_status=js.last_status if js and not _never_ran(js) else "never",
                 last_error=js.last_error if js else None,
                 total_runs=js.total_runs if js else 0,
                 consecutive_failures=js.consecutive_failures if js else 0,
@@ -174,15 +179,23 @@ async def unified_status():
         # inert (neither healthy nor failing). brain-push (enabled=False) must
         # not inflate the failing count (same enabled-gap class as run_01d2fd9d).
         active = [j for j in jobs if j.enabled]
-        ok = sum(1 for j in active if state.jobs.get(j.id) and state.jobs[j.id].last_status == "success")
-        err = sum(1 for j in active if state.jobs.get(j.id) and state.jobs[j.id].consecutive_failures > 0)
+        never, err = 0, 0
+        for j in active:
+            js = state.jobs.get(j.id)
+            if js is None or _never_ran(js):
+                never += 1
+            elif js.consecutive_failures > 0 or js.last_status in ("failed", "auth_failed"):
+                # a run that could not sign in is not counted in consecutive_failures
+                # (jobs/executor), but the job did not run: it is failing, not "never run"
+                err += 1
+        ok = len(active) - never - err
 
         result["scheduled_jobs"] = {
             "total": len(jobs),
             "enabled": len(active),
             "healthy": ok,
             "failing": err,
-            "never_run": len(active) - ok - err,
+            "never_run": never,
             "monthly_spend_usd": job_spend["cost_usd"] if job_spend else None,
             # some of the month's job rows have no price: the spend is at least that
             "monthly_spend_partial": bool(job_spend and job_spend["unpriced"]),

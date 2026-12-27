@@ -108,6 +108,24 @@ def test_send_never_steers(hub):
     assert call["input_origin"] == "system" and call["client_id"] == "c"
 
 
+def test_work_the_backend_puts_in_is_marked_as_not_the_persons(hub):
+    """Swarm's own Needs You item and a job's work carry the mark on their row, so the chat
+    shows one system line (desktop WakeLine), and it survives the router's filter."""
+    from core.caller_identity import Caller
+    from core import job_message
+    from core.session_router import user_row_metadata
+    hub["tabs"]("tab-1")
+    hub["known"].add("tab-1")
+    router = FakeRouter()
+    asyncio.run(job_message.send(router, "nightly sweep", "do it", Caller("person", None)))
+    [call] = router.calls
+    row = user_row_metadata("c", call["input_origin"], call["row_metadata"])
+    assert row["origin"] == "wake" and row["wake"] == {
+        "kind": "job", "dispatches": [{"id": "", "title": "nightly sweep", "stage": None}]}
+    long = swarm_hub.system_row("needs_you", "a\n b" + "x" * 300)["wake"]["dispatches"][0]["title"]
+    assert long.startswith("a bx") and len(long) == 120
+
+
 class DupRouter(FakeRouter):
     """Answers every send as the router answers a client id it took before: the first
     send's receipt, naming the session that send went to."""

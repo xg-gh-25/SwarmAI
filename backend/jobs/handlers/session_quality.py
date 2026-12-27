@@ -6,7 +6,10 @@ Runs weekly on the user's own machine and reads only that user's sessions from t
 last ``WINDOW_DAYS`` days. There is no expected answer: it checks whether rules held
 and tasks got done in real use.
 
-- Deterministic checks over every session in the window:
+- Only what the person wrote counts (``_persons_rows``): a session SwarmAI started by
+  itself (a Bot's, an automatic run) is not one of the user's sessions, and a message
+  SwarmAI sent into one is not a question of theirs.
+- Deterministic checks over every such session in the window:
   - O1_LANGUAGE: every turn's reply is in the user's language (R19; the offline cases' own
     ``reply_cjk`` / ``eval_runner.prose_language``);
   - O3_CORRECTIONS: the share of sessions in which the user corrected the agent, from
@@ -43,7 +46,9 @@ judge prompt that scored ``low_details`` and ``normal_details`` (a calibration l
 counts only for it). ``trend`` is one entry per ISO week, sorted, last 12 kept: ``{week,
 at, rates, metrics, repeat_rate, judge_prompt_sha}`` (the sha only on a week whose O4 scored a session); this run replaces this week's entry, so ``trend[-2]`` is the week before
 (core.eval_followups reads it that way). Weeks before the first run are filled once
-from the session store (``backfilled: true``; O1, O3 and metrics only).
+from the session store (``backfilled: true``; O1, O3 and metrics only), and every week
+is counted again that way once when the counting rule changed (``_STATE_VERSION``), its
+judge rates kept.
 Readers: EvalService.get_session_quality (the Online tab), eval_followups, and the
 calibration endpoint (``judge_prompt_sha``).
 
@@ -71,6 +76,8 @@ _RANDOM_SEED = "session-quality-random-v1"   # fixed: the same sessions give the
 _TURN_ANOMALY_HIGH = 20   # more user turns than this is unusual
 _LOW_SCORE_THRESHOLD = 0.6
 _TREND_WEEKS = 12
+#: 4: only the sessions and messages of the person count (before: every user row)
+_STATE_VERSION = 4
 _EXAMPLES = 3
 _TITLE_MAX, _SNIPPET_MAX, _REASON_MAX = 80, 160, 240
 CHECKS = ("O1_LANGUAGE", "O3_CORRECTIONS", "O4_GOAL", "O5_TOOLS")
@@ -139,7 +146,8 @@ def split_turns(messages: list[dict], since: str, until: str | None = None) -> l
     """``[{user, blocks, start, end}]``: each user message created in ``[since,
     until)`` with the assistant blocks that follow it, up to the next user message;
     ``start`` is the user message's time and ``end`` the last assistant message's
-    (None when nothing answered)."""
+    (None when nothing answered). A message marked ``by_person: False`` (``_mark_persons``)
+    opens no turn."""
     turns: list[dict] = []
     current: dict | None = None
     for m in messages:
@@ -147,6 +155,8 @@ def split_turns(messages: list[dict], since: str, until: str | None = None) -> l
         at = str(m.get("created_at") or "")
         if role == "user":
             current = None
+            if m.get("by_person") is False:
+                continue        # SwarmAI's own message: what follows answers it, not the user
             if at >= since and (until is None or at < until):
                 current = {"user": _text_of(_as_blocks(m.get("content"))), "blocks": [],
                            "start": at, "end": None}
@@ -383,19 +393,34 @@ def _backfill(missing, history, corrections, cost_rows) -> list[dict]:
     history(missing[0][1].isoformat(), consume)
     out = []
     for label, start, end, det, rep in weeks:
-        costs = _turn_costs(cost_rows, start.isoformat(), end.isoformat())
+        costs = _turn_costs(cost_rows, start.isoformat(), end.isoformat(), set(det.turn_counts))
         out.append(_trend_entry(label, None, {c: t.out() for c, t in det.tallies.items()},
                                 det.metrics(costs), backfilled=True,
                                 repeat_rate=(rep or {}).get("rate")))
     return out
 
 
-def _turn_costs(rows: list[tuple[str, str, float]], since: str, until: str | None) -> list[float]:
+def _recounted(old: dict | None, new: dict) -> dict:
+    """The trend entry of a week counted again (*new*), with the judge's rates it already had
+    (they are not computed again). A week whose sessions the store no longer holds keeps
+    what it said."""
+    if old is None:
+        return new
+    if not new["metrics"].get("turns"):
+        return old
+    judged = {c: r for c, r in (old.get("rates") or {}).items() if c in ("O4_GOAL", "O5_TOOLS")}
+    return {**old, **new, "at": old.get("at"), "rates": {**new["rates"], **judged}}
+
+
+def _turn_costs(rows: list[tuple[str, str, float]], since: str, until: str | None,
+                sessions: "set[str] | None" = None) -> list[float]:
     """The cost of each turn in ``[since, until)`` from the usage ledger's turn rows
     ``(session_id, timestamp, cost_usd)`` (``turn_cost_rows``: each turn's own cost, its
-    local start time). A turn with no cost is left out."""
+    local start time), of *sessions* only when given. A turn with no cost is left out."""
     out: list[float] = []
-    for _sid, ts, cost in rows:
+    for sid, ts, cost in rows:
+        if sessions is not None and sid not in sessions:
+            continue
         try:
             c = float(cost)
         except (TypeError, ValueError):
@@ -447,7 +472,7 @@ def run_session_quality(
     # messages.created_at is local time without a zone; corrections carry epoch seconds
     since = start.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
     if corrections_reader is None:
-        from core.ingestion.queries import read_corrections as corrections_reader
+        corrections_reader = _persons_corrections
     state_path = state_path or (get_swarmws() / ".context" / ".session-quality-state.json")
     if sampler is None:
         sampler = _default_sampler
@@ -465,8 +490,11 @@ def run_session_quality(
     corrections = _read_corrections(corrections_reader)
     covered = corrections[1] is not None and corrections[1] <= start.timestamp()
     repeat_corrections = _repeats(corrections[0], start.timestamp(), None, covered)
-    trend = [t for t in ((_read_state(state_path) or {}).get("trend") or []) if isinstance(t, dict)]
-    missing = _missing_weeks(trend, now_local) if history else []
+    stored = _read_state(state_path) or {}
+    trend = [t for t in (stored.get("trend") or []) if isinstance(t, dict)]
+    # weeks counted by an older rule are counted again, or the trend shows the rule's change
+    recount = stored.get("version") != _STATE_VERSION
+    missing = _missing_weeks([] if recount else trend, now_local) if history else []
     oldest = missing[0][1].isoformat() if missing else since
     cost_rows: list = []
     if cost_reader:
@@ -480,15 +508,18 @@ def run_session_quality(
     scored = score_window(sample.get("sessions") or {}, since,
                           {sid for ts, sid, _r in corrections[0] if ts >= start.timestamp()}
                           if covered else None, scorer,
-                          costs=_turn_costs(cost_rows, since, None))
-    state = {"version": 3, "last_run": now.isoformat(), "window_days": WINDOW_DAYS, **scored,
+                          costs=_turn_costs(cost_rows, since, None, set(sample.get("sessions") or {})))
+    state = {"version": _STATE_VERSION, "last_run": now.isoformat(), "window_days": WINDOW_DAYS, **scored,
              "repeat_corrections": repeat_corrections,
              "judge_prompt_sha": JUDGE_PROMPT_SHA, "sampler_error": sampler_error}
+    recounted = not (recount and trend and history)        # nothing to count again
     if not sampler_error:
         if missing:
             try:
                 for entry in _backfill(missing, history, corrections, cost_rows):
-                    trend = _with_trend(trend, entry)
+                    trend = _with_trend(trend, _recounted(
+                        next((t for t in trend if t.get("week") == entry["week"]), None), entry))
+                recounted = True
             except Exception as exc:  # noqa: BLE001 — a failed backfill only leaves weeks empty
                 logger.error("session_quality: weekly backfill failed (%s)", exc)
         trend = _with_trend(trend, _trend_entry(_week_label(now_local), now.isoformat(),
@@ -497,6 +528,8 @@ def run_session_quality(
                                                 judge_prompt_sha=(JUDGE_PROMPT_SHA
                                                                   if scored["checks"]["O4_GOAL"]["checked"]
                                                                   else None)))
+    if not recounted:       # it failed, or no session was read: the next run tries again
+        state["version"] = stored.get("version")
     state["trend"] = trend
     if not dry_run:
         try:
@@ -507,9 +540,55 @@ def run_session_quality(
     return state
 
 
+def _persons_corrections() -> tuple:
+    """``core.ingestion.queries.read_corrections`` without what the review recorded in a
+    session the person never wrote in (``cognition_level.persons_corrections``)."""
+    import sqlite3
+    from contextlib import closing
+
+    from core.ingestion.cognition_level import persons_corrections
+    from core.ingestion.queries import read_corrections
+    from database import get_database
+
+    found, start = read_corrections()
+    try:
+        with closing(sqlite3.connect(f"file:{get_database().db_path}?mode=ro", uri=True)) as conn:
+            return persons_corrections(conn, found), start
+    except sqlite3.Error as exc:        # the count then says nothing, never a wrong share
+        logger.error("session_quality: whose corrections they are was not read (%s)", type(exc).__name__)
+        return [], None
+
+
+def _persons_rows(since: str) -> dict[str, set[str]]:
+    """``{session: ids of its user rows at or after *since* that the person sent}``
+    (``core.person_rows``, the rule the north star counts by). SwarmAI stores its own
+    prompt as a user row when it starts a Bot's or an automatic session, and sends messages
+    into the person's own: neither is a question the user asked, nor one they could have
+    corrected. A session the person never wrote in is not in it."""
+    import sqlite3
+    from contextlib import closing
+
+    from core import person_rows
+    from database import get_database
+
+    out: dict[str, set[str]] = {}
+    with closing(sqlite3.connect(f"file:{get_database().db_path}?mode=ro", uri=True)) as conn:
+        for row in person_rows.read(conn, "created_at >= ?", (since,)):
+            if row.by_person:
+                out.setdefault(row.session_id, set()).add(row.id)
+    return out
+
+
+def _mark_persons(messages: list[dict], since: str, persons: set[str]) -> list[dict]:
+    """*messages* with ``by_person: False`` on each user row since *since* that is not one
+    of *persons* (``_persons_rows``)."""
+    return [{**m, "by_person": False} if m.get("role") == "user" and str(m.get("created_at") or "") >= since
+            and str(m.get("id")) not in persons else m for m in messages]
+
+
 def _default_sampler(since: str) -> dict:
-    """The sessions with a user message at or after ``since``: one indexed aggregate,
-    then each session's messages and title. A failure is returned as
+    """The sessions the person wrote in at or after ``since`` (``_persons_rows``), each
+    with its messages and title. A failure is returned as
     ``sampler_error``, never as an empty week."""
     import asyncio
 
@@ -517,12 +596,12 @@ def _default_sampler(since: str) -> dict:
 
     async def _gather():
         db = get_database()
-        ids = await db.messages.role_counts_by_session("user", since=since)
+        persons = await asyncio.to_thread(_persons_rows, since)
         sessions = {}
-        for sid in ids:
+        for sid, rows in persons.items():
             row = await db.sessions.get(sid) or {}
             sessions[sid] = {"title": row.get("title") or "",
-                             "messages": await db.messages.list_by_session(sid)}
+                             "messages": _mark_persons(await db.messages.list_by_session(sid), since, rows)}
         return {"sessions": sessions}
 
     try:
@@ -533,7 +612,7 @@ def _default_sampler(since: str) -> dict:
 
 
 def _default_history(since: str, consume: Callable[[str, dict], None]) -> None:
-    """Every session with a user message at or after ``since``, one at a time
+    """Every session the person wrote in at or after ``since``, one at a time
     (its messages are dropped before the next is read)."""
     import asyncio
 
@@ -541,8 +620,10 @@ def _default_history(since: str, consume: Callable[[str, dict], None]) -> None:
 
     async def _walk():
         db = get_database()
-        for sid in await db.messages.role_counts_by_session("user", since=since):
-            consume(sid, {"title": "", "messages": await db.messages.list_by_session(sid)})
+        persons = await asyncio.to_thread(_persons_rows, since)
+        for sid, rows in persons.items():
+            consume(sid, {"title": "", "messages": _mark_persons(await db.messages.list_by_session(sid),
+                                                                 since, rows)})
 
     asyncio.run(_walk())
 

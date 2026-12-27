@@ -141,7 +141,8 @@ async def send(router: Any, job: str, text: str, caller: Caller) -> dict[str, An
         # the id is built from the same read that picks the session (swarm_hub.send)
         sent = await swarm_hub.send(router, message(job, text, caller),
                                     client_id=lambda where: client_id(job, text, where),
-                                    label="job-message")
+                                    label="job-message",
+                                    row_metadata=swarm_hub.system_row("job", job))
     except BaseException:
         if held is not None:
             held[0].remove(held[1])

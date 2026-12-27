@@ -570,6 +570,21 @@ class TestJobsAPI:
         assert data["scheduled_jobs"].get("total", 0) >= 5
         assert data["overview"]["total_components"] > 0
 
+    def test_the_counts_put_a_job_that_could_not_sign_in_under_failing(self, client, monkeypatch):
+        """Its failure is not in consecutive_failures; it was counted as "never run"."""
+        from types import SimpleNamespace as NS
+        states = {"ok": ("success", 0), "part": ("partial", 0), "skip": ("skipped", 0), "bad": ("failed", 2),
+                  "auth": ("auth_failed", 0), "new": ("never", 0), "held": ("skipped", 0)}
+        jobs = [NS(id=i, enabled=True) for i in (*states, "unseen")] + [NS(id="off", enabled=False)]
+        state = NS(jobs={i: NS(last_status=s, consecutive_failures=n,
+                                    last_executed=None if i in ("new", "held") else 1)
+                              for i, (s, n) in states.items()})
+        monkeypatch.setattr("jobs.scheduler.load_jobs", lambda: jobs)
+        monkeypatch.setattr("jobs.scheduler.load_state", lambda: state)
+        got = client.get("/api/jobs/status").json()["scheduled_jobs"]
+        assert {k: got[k] for k in ("total", "enabled", "healthy", "failing", "never_run")} == {
+            "total": 9, "enabled": 8, "healthy": 3, "failing": 2, "never_run": 3}
+
     def test_run_nonexistent_job(self, client):
         response = client.post("/api/jobs/run", json={"job_id": "nonexistent"})
         assert response.status_code == 404

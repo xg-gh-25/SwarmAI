@@ -10,6 +10,10 @@
  * this Host's own record) and that Swarm takes over: centred, between two thin rules in
  * the agent's colour. The message text the agent read is on hover.
  *
+ * The same mark is on the work the backend puts into the Swarm Out session by itself: an
+ * item of Needs You that is Swarm's own, or what a scheduled job hands over (core/swarm_hub
+ * ``system_row``); its line names the item or the job.
+ *
  * Text a run's dispatcher wrote (a title) is plain text, never translated.
  *
  * RestartLine — the system message that continued this session after SwarmAI restarted
@@ -89,10 +93,13 @@ export function WakeLine({ message, wake }: { message: Message; wake: WakeInfo }
   const silent = wake.kind === 'hive_silent';
   // woken because the runs read as running but their Hive reported no new event for a while
   const quiet = wake.kind === 'run_quiet';
-  const text = !names ? tf(t, 'sessionRuns.wakeNone', 'A run this session dispatched needs Swarm · Swarm takes over')
+  // work the backend put into the Swarm Out session by itself (core/swarm_hub system_row)
+  const own = !names ? null : wake.kind === 'needs_you' ? tf(t, 'sessionRuns.wakeNeedsYou', 'Swarm works on its own item from Needs You: {{names}}', { names })
+    : wake.kind === 'job' ? tf(t, 'sessionRuns.wakeJob', 'The scheduled job {{names}} handed over work · Swarm takes over', { names }) : null;
+  const text = own ?? (!names ? tf(t, 'sessionRuns.wakeNone', 'A run this session dispatched needs Swarm · Swarm takes over')
     : silent ? tf(t, 'sessionRuns.wakeSilent', "{{names}}: its Hive is not answering · Swarm checks why", { names })
       : quiet ? tf(t, 'sessionRuns.wakeQuiet', '{{names}}: no new events for a while · Swarm checks why', { names })
       : back ? tf(t, 'sessionRuns.wakeDone', '{{names}} came back · Swarm takes over: review the diff → land → judge', { names })
-        : tf(t, 'sessionRuns.wakeChanged', '{{names}} changed · Swarm takes over', { names });
+        : tf(t, 'sessionRuns.wakeChanged', '{{names}} changed · Swarm takes over', { names }));
   return <SystemLine message={message} text={text} testId="wake-line" kind={wake.kind} />;
 }

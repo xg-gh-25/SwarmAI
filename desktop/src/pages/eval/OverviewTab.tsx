@@ -1,8 +1,8 @@
 /**
- * Overview — one question: can this version be used, and what needs me.
+ * Overview — one question: can this version be used, and what did the checks find.
  *
  * Order (most important first): the verdict (the one thing that stands out) with a
- * sentence saying why and the four release checks as one line; "For you", the
+ * sentence saying why and the four release checks as one line; "What the checks found", the
  * follow-ups as a short list (problems with the evaluation itself, then signals about
  * the agent's behaviour), each one line with its evidence behind "Look"; the five
  * dimensions as one scoreboard; where the results come from, as a footer.
@@ -57,8 +57,8 @@ export function OverviewTab() {
       {h.release && <div className="text-body text-[var(--color-text-muted)] mt-1.5" title={h.release.reason} data-testid="overview-lede">{releaseLede(h.release.checks, lang)}</div>}
       {h.release && <ReleaseChecks checks={h.release.checks} lang={lang} onHistory={() => go('cases', 'history')} />}
 
-      <Zone title={t('For you', '要你处理')} sub={total ? t(`${total} item${total > 1 ? 's' : ''}, most important first`, `${total} 件，重要的在前`) : undefined}>
-        {total === 0 && <div className="text-small text-[var(--color-text-dim)] py-3 border-t border-[var(--color-border)]" data-testid="nothing-for-you">
+      <Zone title={t('What the checks found', '检查发现的问题')} sub={total ? t(`${total} item${total > 1 ? 's' : ''}, most important first · nothing waits on you`, `${total} 件，重要的在前 · 没有要等你的`) : undefined}>
+        {total === 0 && <div className="text-small text-[var(--color-text-dim)] py-3 border-t border-[var(--color-border)]" data-testid="nothing-found">
           {t('Nothing. The checks ran, the cases are sound and no behaviour signal stands out.', '没有。检查都跑了，题目没有问题，也没有突出的行为信号。')}</div>}
         {needs.length > 0 && <Kind label={t('The evaluation itself', '评测本身')} />}
         {needs.map((f, i) => <FollowUpRow key={`n${i}`} f={f} lang={lang} onLook={() => setOpen(f)} />)}
@@ -84,7 +84,7 @@ export function OverviewTab() {
         </span>
       </div>
 
-      <SidePanel open={!!open} onClose={() => setOpen(null)} testId="follow-up-panel" label={t('Follow-up', '要处理的事')}>
+      <SidePanel open={!!open} onClose={() => setOpen(null)} testId="follow-up-panel" label={t('Finding', '发现的问题')}>
         {open && <FollowUpDetail f={open} lang={lang} onDone={() => setOpen(null)} />}
       </SidePanel>
     </div>

@@ -38,7 +38,7 @@ import { RunOverlay } from '../swarm-out/RunOverlay';
 import { PipelineRunCard } from './PipelineRunCard';
 import { PipelineEval } from './PipelineEval';
 import { PipelineLine } from './PipelineLine';
-import { allRows, brainChips, filterRows, sections, waitingCounts, type PipelineRow, type RowFilter } from './pipelineRows';
+import { allRows, brainChips, filterRows, inWindow, sections, waitingCounts, type PipelineRow, type RowFilter } from './pipelineRows';
 
 export interface PipelineContentProps {
   /** Hand a prompt to a chat tab (land+activate a tab, THEN inject). Returns true
@@ -81,8 +81,11 @@ export function PipelineContent({ close, onContinue }: PipelineContentProps) {
 
   const rows = useMemo(() => allRows(analytics?.byProject, hive.data?.runs, hive.data?.asks ?? []),
     [analytics, hive.data]);
-  const shown = useMemo(() => filterRows(rows, filter), [rows, filter]);
-  const chips = useMemo(() => brainChips(filterRows(rows, { ...filter, brain: null })), [rows, filter]);
+  // what the lists, counts and filters are about; ``rows`` still holds an older run, so a
+  // link to one opens its card
+  const recent = useMemo(() => inWindow(rows, now), [rows, now]);
+  const shown = useMemo(() => filterRows(recent, filter), [recent, filter]);
+  const chips = useMemo(() => brainChips(filterRows(recent, { ...filter, brain: null })), [recent, filter]);
   const s = useMemo(() => sections(shown), [shown]);
   const waiting = useMemo(() => waitingCounts(shown).waiting, [shown]);
   const reload = useCallback(() => { void qc.invalidateQueries({ queryKey: analyticsQ.queryKey }); hive.reload(); },

@@ -332,7 +332,7 @@ def test_the_report_shows_evolution_in_its_own_section():
 
     item = {"severity": "low", "rule": 4, "what": {"en": "Low <i>", "zh": "低"}, "why": "", "action": {"en": "a"}}
     html = _render_follow_ups([dict(item, kind="evolution")])
-    assert "Evolution suggestion" in html and "Nothing needs handling" in html and "Low &lt;i&gt;" in html
+    assert "Evolution suggestion" in html and "Nothing stands out" in html and "Low &lt;i&gt;" in html
     assert "Evolution suggestion" not in _render_follow_ups([dict(item, kind="eval")])
 
 

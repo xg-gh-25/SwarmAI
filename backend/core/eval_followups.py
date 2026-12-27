@@ -1,4 +1,4 @@
-"""eval_followups — the eval's "what needs your attention" list (design
+"""eval_followups — the eval's list of what its checks found (design
 docs/design/2026-10-26-eval-as-product.md §3.4).
 
 One function, ``build_follow_ups``, used by the HTML report's first section and the
@@ -7,9 +7,10 @@ reads run records, the golden set and the online-scoring state, never a model.
 
 Each item is ``{kind, severity, rule, what: {en, zh}, why, action: {en, zh}, case_ids}``;
 ``severity`` is high / medium / low, and the list is sorted by it. An empty list
-means nothing needs handling. ``kind`` splits the list in two (design §8 item 2):
+means nothing stands out. Nothing on it waits on the person (AGENT.md § Escalation, Needs
+You admission): it is what Swarm works from, and is shown as findings, not as a request. ``kind`` splits the list in two (design §8 item 2):
 ``eval`` is a problem with the evaluation itself (a check broke, a run did not
-measure, a case looks wrong, a line is overdue) and goes under "Needs you";
+measure, a case looks wrong, a line is overdue);
 ``evolution`` is a signal about the agent's behaviour (it got worse, the user
 corrected it, a judge scored a session low) and goes under Evolution Suggestion,
 the input of the improve loop. Nothing here changes a rule or writes a case.
@@ -335,15 +336,15 @@ def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list
     if isinstance(repeats, int) and isinstance(total, int) and repeats > 0:
         out.append(_item("medium", 8, f"{repeats} of this week's {_cases_en(total, 'correction')} repeated an earlier one",
                          f"本周 {total} 次纠正里，有 {repeats} 次是同一个错误又犯了",
-                         "", "A lesson that was recorded did not hold: decide whether it needs a rule or a gate.",
-                         "记下来的教训没守住：决定要改规则，还是加一道检查。", kind=EVOLUTION))
+                         "", "A lesson that was recorded did not hold: the step where the mistake is made has to change.",
+                         "记下来的教训没守住：要改的是犯错的那个环节。", kind=EVOLUTION))
     low = [d for d in state.get("low_details") or [] if isinstance(d, Mapping)]
     if low:
         out.append(_item("low", 4, f"{_cases_en(len(low), 'session')} the judge scored low this week",
                          f"本周有 {len(low)} 个会话被 judge 打了低分",
                          "; ".join(_session_label(d) for d in low[:3]) if include_session_text else "",
-                         "Open them; decide whether one deserves a case or a rule change.",
-                         "打开看看，决定要不要据此写一条 case 或改规则。", kind=EVOLUTION))
+                         "The first sessions to read when a rule or a case is changed.",
+                         "要改规则或加 case 时，先看这几个会话。", kind=EVOLUTION))
     return out
 
 
@@ -363,8 +364,8 @@ def _standing(checks: Mapping[str, Any], worse: set, include_session_text: bool)
             if failed > 0:
                 out.append(_item("medium", 8, f"You corrected the agent in {failed} of {_cases_en(checked, 'session')} this week",
                                  f"本周 {checked} 个会话里，你在 {failed} 个纠正过它", sessions,
-                                 "Each correction is where you said it was wrong: decide whether it needs a rule or a case.",
-                                 "每次纠正都是你说过“不对”的地方：决定要改规则，还是加一条 case。",
+                                 "Each one is where you said it was wrong: they show which rule or step failed.",
+                                 "每次都是你说过“不对”的地方：看得出是哪条规则或哪一步没守住。",
                                  kind=EVOLUTION))
         elif cid == "O1_LANGUAGE" and rate >= _STANDING_RATE:
             out.append(_item("low", 8, f"“{_check_name(cid, 'en')}” is kept in {1 - rate:.0%} ({checked - failed}/{checked})",

@@ -55,7 +55,7 @@ export function GuideTab() {
             [t('Evaluate', '评估'), t('score against the golden standard; attribute at session, trajectory and step level', '按黄金标准打分，会话 / 轨迹 / 步骤三级归因'), <L to="cases">{t('Cases', '考题')}</L>],
             [t('Release', '发布'), t('release only past the bar', '过线才放行'), <L to="overview">{t('Overview · four checks', 'Overview · 四道关')}</L>],
             [t('Observe', '观测'), t('sample and score real use; watch for silent drift', '对真实使用采样打分，盯住静默漂移'), <L to="online">{t('Live sessions', '真实会话')}</L>],
-            [t('Improve', '回流'), t('failures go back into the golden standard, which gets harder each turn', '失败样本回到黄金标准，标准越滚越硬'), <L to="overview">{t('Overview · For you', '概览 · 要你处理')}</L>],
+            [t('Improve', '回流'), t('failures go back into the golden standard, which gets harder each turn', '失败样本回到黄金标准，标准越滚越硬'), <L to="overview">{t('Overview · What the checks found', '概览 · 检查发现的问题')}</L>],
           ].map(([a, b, c], i) => <div key={i}><b className="text-[var(--color-text)] mr-2">{a}</b><span className="text-[var(--color-text-muted)]">{b}</span> · {c}</div>)}
         </div>
       </div>
@@ -63,8 +63,8 @@ export function GuideTab() {
         '圆心是"黄金标准"：黄金测试集加五维判据，是你对"什么算好"的共识。定义产出它，评估取用它，回流回灌它。')}</P>
       <P>{t('There are two flywheels: the big one goes round all six steps and moves a version, slow and across a release; the small one sits between evaluate and release, the rework when a bar is missed: score, locate, change one thing, score again, until it passes.',
         '其实有两个飞轮：大飞轮是六环走一圈、升一个版本，慢，跨越上线；小飞轮只在"评估 → 发布"之间，是不过线时的返工：打分、定位、改一处、再打分，转到过线为止。')}</P>
-      <Here>{t('In SwarmAI a person stays in the improvement loop: what the evaluation finds is listed in Overview under For you and never turns into a case or a rule change by itself. Generated cases were too poor; fewer, better cases win.',
-        'SwarmAI 的回流有人在环里：评测发现的问题列在概览的“要你处理”里，不会自动变成 case 或改规则，去向由人决定。自动生成的 case 质量太差，宁缺毋滥。')}</Here>
+      <Here>{t('In SwarmAI a person stays in the improvement loop: what the evaluation finds is listed in Overview under What the checks found and never turns into a case or a rule change by itself. Generated cases were too poor; fewer, better cases win.',
+        'SwarmAI 的回流有人在环里：评测发现的问题列在概览的“检查发现的问题”里，不会自动变成 case 或改规则，去向由人决定。自动生成的 case 质量太差，宁缺毋滥。')}</Here>
     </> },
     { id: 'g-dims', title: t('Five dimensions: each asks one thing', '五个维度：每一维问一件事'), body: <>
       <Two items={[
