@@ -152,6 +152,24 @@ folder (remembers the last), open in the browser or default app. Handed to Swarm
 into the chat box and not sent: export to Word, mail draft, and destinations the user adds
 (a name and one sentence). The product names no destination of its own.
 
+## 8. The Canvas is the session's whole work surface
+
+Three tabs stay: Outputs, Changes and **Hive Runs** (`CanvasRuns`), the last with the same
+rule for when it shows, the same count and the same amber as before. Added, from a month of
+one user's messages:
+
+- **Mark up a screenshot.** 104 messages carried one, at least 54 about what is wrong on a
+  running screen. An image in the chat opens in the Canvas and takes boxes, like any image.
+- **Comment on a changed line** in the Changes tab, into the same pending list.
+- **Files a Hive run brought back** are listed as outputs of the session that dispatched it.
+- **An outline and find** in a Markdown preview (a third of the documents have more than ten
+  headings; find works only in Edit today).
+- **Page number of an HTML deck** in the bar, a jump, and the page in every comment.
+
+Not now: opening a running web page in the Canvas. Many pages refuse to be framed, their
+sign-in does not carry over, and an element of another origin cannot be named. Screenshots
+come first.
+
 ## Not done
 
 Drawing PowerPoint pages; direct edits of CSV, Excel, Word; files of a Hive session; moving
@@ -170,6 +188,9 @@ layout by dragging; several people's comments; a second chat box; widening by it
 | 7 | HTML text edit | 5, 6 |
 | 8 | Send out | 3 |
 | 9 | PDF and table comments, if they prove needed | 5 |
+| 10 | Files a Hive run brought back listed as outputs | – |
+
+Outline and find belong to part 3; screenshots, changed lines and deck pages to part 5.
 
 ## What must hold at the end
 
@@ -187,3 +208,5 @@ layout by dragging; several people's comments; a second chat box; widening by it
    Pruning takes the oldest and never a safety copy.
 7. The grip goes end to end and back with nothing overflowing, the width survives a restart,
    and Canvas changes do not re-render a streaming message list.
+8. In a session that dispatched to a Hive the Hive Runs tab, its count and its amber are as
+   they were before this work; in one that did not, there is no such tab.

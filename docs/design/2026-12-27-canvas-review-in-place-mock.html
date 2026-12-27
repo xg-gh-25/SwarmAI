@@ -219,6 +219,16 @@ body[data-step="2"] .canvas-panel::before{--cvb:color-mix(in srgb,var(--color-bg
 .cv{background:none!important}
 .m-fold::before{background:var(--cvb)!important}
 .mk{gap:4px}.mk .sp{width:4px}
+
+.run{background:color-mix(in srgb,var(--color-text) 4%,transparent);border:1px solid var(--color-border);border-radius:14px;padding:14px 16px;display:grid;gap:7px}
+.rt{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}.rt i{width:8px;height:8px;border-radius:50%;background:#2f81f7;animation:pul 1s infinite alternate}
+.rb{color:var(--color-text-secondary);font-size:12.5px;line-height:1.55}.rm{font-size:12px;color:var(--color-text-muted)}.rm b{color:var(--color-text);font-weight:600}
+.st5{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;font-size:11px;color:var(--color-text-muted)}.st5 span{border-top:3px solid var(--color-border);padding-top:5px}.st5 .d{border-color:#2f81f788}.st5 .n{border-color:#2f81f7;color:var(--color-text)}
+.dl{display:grid;grid-template-columns:40px 1fr auto;gap:10px;font:12.5px/1.9 ui-monospace,Menlo,monospace;padding:0 8px;cursor:pointer;border-radius:4px;align-items:center}.dl:hover{outline:1px solid var(--color-waits)}.dl>span:first-child{color:var(--color-text-dim);text-align:right}.dl .num{grid-row:auto}.dl.a{background:#2da44e26}.dl.m{background:#cf3a3a22}
+.shot{aspect-ratio:16/9!important;width:min(100%,1050px)!important;background:#14171d!important;padding:4%!important}.sh{height:4.5%;background:#2b303a;border-radius:5px;margin-bottom:3%}.sg{display:grid;grid-template-columns:repeat(3,1fr);gap:3%;height:44%;margin-bottom:4%}.sg i{background:#222731;border-radius:12px}
+
+.shot{display:flex!important;flex-direction:column;gap:22px}.shot .sh{height:22px!important;margin:0!important;flex:none}.shot .sg{flex:1;height:auto!important;margin:0!important;align-items:start}.shot .sg i{height:100%}.shot .sg i[style]{height:58%!important}
+.dl>span:nth-child(2){white-space:pre;overflow:hidden;text-overflow:ellipsis}
 </style></head>
   <body class="font-sans antialiased">
     <div id="root"><div class="flex flex-col h-full overflow-hidden bg-[var(--color-bg-chrome)]"><div class="h-7 flex-shrink-0 select-none cursor-default flex items-center" data-tauri-drag-region="true" data-testid="top-bar"><div class="w-20 flex-shrink-0"></div><div class="flex-1"></div><button type="button" class="flex items-center gap-2 pr-5 text-meta text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] cursor-pointer" aria-label="Token 用量 — 打开用量视图" data-testid="top-bar-usage" title="Today: $0.00
@@ -321,6 +331,7 @@ const F={
  html:{t:'Bots 总览样稿',b:'HTM',c:'var(--color-icon-html)',loc:'Mockups',tm:'20:38',n:3,file:'2026-12-27-bots-redesign/index.html'},
  md:{t:'Bots 重设计',b:'MD',c:'var(--color-icon-markdown)',loc:'Designs',tm:'20:36',n:3,file:'2026-12-27-bots-redesign.md'},
  csv:{t:'7 天用量',b:'CSV',c:'var(--color-status-success)',loc:'Reports',tm:'20:39',n:1,file:'2026-12-27-bots-usage.csv'},
+ shot:{t:'你贴的截图',b:'IMG',c:'var(--color-icon-image)',loc:'这次对话',tm:'20:43',n:1,file:'pasted-1.png'},
  pdf:{t:'评审意见',b:'PDF',c:'var(--color-error)',loc:'Reports',tm:'20:41',n:1,file:'2026-12-27-review.pdf'}};
 const S={w:571,fold:false,file:'html',view:'preview',wide:false,cm:false,list:true,panel:false,tab:'out',busy:false,di:0,see:null,pinned:false};
 let seq=0;
@@ -330,9 +341,11 @@ function rootOf(k){
   if(k==='md'){r=el('div','md',MD);}
   if(k==='csv'){r=el('div');r.innerHTML='<table class="tb">'+CSV.map((row,i)=>'<tr>'+(i?`<td class="nr">${i}</td>`:'<th class="nr">#</th>')+row.map((c,j)=>i?`<td data-k="${i}-${j}" class="${j?'num2':''}">${c}</td>`:`<th data-k="0-${j}">${c}</th>`).join('')+'</tr>').join('')+'</table>';}
   if(k==='pdf'){r=el('div','pdf',PDF.map((p,i)=>`<div class="pp" data-p="${i+1}">${p}<div class="no">${i+1}</div></div>`).join(''));$$('.pp>*:not(.no)',r).forEach((e,i)=>e.dataset.k='x'+i);}
+  if(k==='shot'){r=el('div','pdf','<div class="pp shot" data-p="1"><div class="sh" style="width:38%"></div><div class="sg"><i></i><i></i><i style="height:58%"></i></div><div class="sh" style="width:70%"></div><div class="sh" style="width:54%"></div></div>');}
   return r;
 }
 function reset(){
+  delete F.code;
   for(const k in F){const f=F[k];f.tm=f.tm0||(f.tm0=f.tm);f.root=rootOf(k);f.com=[];f.ch=[];f.scroll=0;f.isNew=false;f.n=(k==='html'||k==='md')?3:1;
     f.vers=[];
     if(f.n===3){
@@ -345,7 +358,7 @@ function reset(){
   Object.assign(S,{w:571,fold:false,file:'html',view:'preview',wide:false,cm:false,list:true,panel:false,tab:'out',busy:false,di:0,see:null,wait:false});
   $$('.mk-msg').forEach(e=>e.remove()); const t=$('[data-testid=chat-input]'); if(t)t.value='';
 }
-const f=()=>F[S.file];
+const f=()=>F[S.file];const IMG=()=>S.file==='pdf'||S.file==='shot';
 const pend=()=>Object.keys(F).flatMap(k=>F[k].com.filter(c=>c.st==='p').map(c=>({...c,k})));
 function snap(k,who,what){const x=F[k];const c=x.root.cloneNode(true);$$('.was,.pin',c).forEach(e=>e.remove());$$('.mark',c).forEach(e=>e.classList.remove('mark','cur-d'));
   const last=x.vers.at(-1); if(who==='你'&&last.who==='你'){const m=last.what.match(/(\d+)/);last.what=what||`直接改了 ${(m?+m[1]:1)+1} 处`;last.at=now();last.h=c.innerHTML;return}
@@ -363,19 +376,27 @@ function draw(){
   const x=f(),P=pend();
   const v=$('.view',col);if(v&&S.keep===S.file)x.scroll=v.scrollTop;S.keep=S.file;
   col.innerHTML='';col.classList.toggle('cm',S.cm);
-  const nOut=Object.keys(F).length;
+  const nOut=Object.values(F).filter(y=>!y.hide).length;
   const h=el('div','cv-h');
   h.append(ibtn('expand_more',S.list?'收起列表':'展开列表',()=>{S.list=!S.list;draw()},S.list?'':'transform:rotate(-90deg)'));
-  const seg=el('div','seg');[['out','产出',nOut],['ch','改动',2]].forEach(([id,l,n])=>{const b=el('button','',l+`<i>${n}</i>`);b.setAttribute('aria-selected',S.tab===id);b.onclick=()=>{S.tab=id;draw()};seg.append(b)});h.append(seg);
+  const seg=el('div','seg');[['out','产出',nOut],['ch','改动',2],['runs','Hive Runs',1]].forEach(([id,l,n])=>{const b=el('button','',l+`<i>${n}</i>`);b.setAttribute('aria-selected',S.tab===id);b.onclick=()=>{S.tab=id;draw()};seg.append(b)});h.append(seg);
   if(!S.list&&S.tab==='out'){const b=el('button','cur',`${badge(x)}<span class="t">${x.t}</span>${ms('expand_more',1)}`);b.onclick=e=>fileMenu(b);h.append(b)}
   h.append(el('div','grow'));
   const pin=ibtn('keep','固定：新产出不会自己替换正在看的文件',()=>{S.pinned=!S.pinned;draw()});pin.setAttribute('aria-pressed',S.pinned);const se=ibtn('search','打开以前的产出或别的文件',()=>oldMenu(se));h.append(se,pin,el('div','vr'));
   h.append(ibtn(S.wide?'close_fullscreen':'open_in_full',S.wide?'和对话并排':'占满整行看，对话折到左边',()=>{S.wide=!S.wide;if(S.wide)S.list=false;draw()}));
   h.append(ibtn('right_panel_close','把 Canvas 收到侧边',()=>{S.fold=true;S.wide=false;draw()}));
   col.append(h);
-  if(S.list&&S.tab==='out'){const l=el('div','rows');for(const k in F){const y=F[k];const p=y.com.filter(c=>c.st==='p').length;const r=el('div','row'+(k===S.file?' on':''),`${badge(y)}<span class="t">${y.t}</span>${p?`<span class="chip w">${p} 条没发</span>`:y.isNew?`<span class="chip g">刚改过</span>`:''}<span class="loc">${y.loc}</span><span class="tm">${y.tm}</span>`);r.title=y.file;r.onclick=()=>open(k);l.append(r)}col.append(l)}
+  if(S.list&&S.tab==='out'){const l=el('div','rows');for(const k in F){const y=F[k];if(y.hide)continue;const p=y.com.filter(c=>c.st==='p').length;const r=el('div','row'+(k===S.file?' on':''),`${badge(y)}<span class="t">${y.t}</span>${p?`<span class="chip w">${p} 条没发</span>`:y.isNew?`<span class="chip g">刚改过</span>`:''}<span class="loc">${y.loc}</span><span class="tm">${y.tm}</span>`);r.title=y.file;r.onclick=()=>open(k);l.append(r)}col.append(l)}
   const body=el('div','body'),card=el('div','card');body.append(card);col.append(body);
-  if(S.tab==='ch'){card.append(el('div','changes','<div style="color:var(--color-text-muted);padding-bottom:6px">这次对话改过的代码文件（和现在一样）</div><div class="cf"><b style="color:#d29922">M</b> BotsPage.tsx <span style="margin-left:auto;color:var(--color-text-muted)">desktop/src</span></div><div class="cf"><b style="color:#2da44e">A</b> BotRoster.tsx <span style="margin-left:auto;color:var(--color-text-muted)">desktop/src</span></div>'));return}
+  if(S.tab==='runs'){const w=el('div','changes',`<div style="font-weight:600;padding:4px 2px 10px">1 件在跑，Swarm 在跟 · 完成后它来审、落地、判定，不需要你</div>
+   <div class="run"><div class="rt"><i></i>Canvas 后端：版本和批注的存储</div><div class="rb">给 Canvas 的产出存版本，存没发出的批注，一轮结束后判断每条批注那里变没变。</div><div class="rm"><b>SwarmAI</b> · Elastic Workers · 14 分钟</div><div class="st5"><span class="d">派出</span><span class="n">在做</span><span>审</span><span>落地</span><span>完成</span></div><div class="rm">正在写代码 · 跑到第 3 组测试</div></div>
+   <div style="color:var(--color-text-muted);padding:16px 2px 6px;font-size:12px">最近完成</div><div class="run"><div class="rt">✓ 外部 Bot 方案对比</div><div class="rb">带回一份文档，已列进「产出」，和别的产出一样能批注。</div></div>`);
+    $$('.run',w)[1].onclick=()=>open('md');$$('.run',w)[1].style.cursor='pointer';card.append(w);return}
+  if(S.tab==='ch'){const w=el('div','changes diff');w.innerHTML='<div class="cf" style="border:0"><b style="color:#d29922">M</b> BotRoster.tsx <span style="margin-left:auto;color:var(--color-text-muted)">点一行就能批注</span></div>'+[['','12','export function BotRoster({ bots }: Props) {'],['-','13',"  const list = bots.sort((a, b) => b.waiting - a.waiting);"],['+','13',"  const list = GROUPS.flatMap((g) => bots.filter((b) => b.group === g));"],['','14','  return ('],['+','15','    <nav aria-label="Bots">'],['','16','      {list.map((b) => <Row key={b.id} bot={b} />)}']].map(([s,n,c],i)=>`<div class="dl ${s==='+'?'a':s==='-'?'m':''}" data-k="d${i}"><span>${n}</span><span>${s||' '} ${esc(c)}</span></div>`).join('');
+    F.code=F.code||{t:'BotRoster.tsx',b:'TS',c:'var(--color-icon-typescript)',loc:'desktop/src',tm:'20:44',n:1,file:'BotRoster.tsx',com:[],ch:[],vers:[{n:1}],hide:true};F.code.root=w;
+    $$('.dl',w).forEach(d=>{const c=F.code.com.find(q=>q.key===d.dataset.k);if(c)d.append(el('span','num '+(CL[c.st]||''),numOf(c)));d.onclick=()=>{S.file='code';comment(d,d.children[1].textContent.trim())}});
+    card.append(w);const all=pend();if(all.length){const b=el('div','bar');b.append(el('span','sp'));const s=el('button','send',ms('send',1)+`发送 ${all.length} 条`);s.onclick=()=>{S.file='html';S.tab='out';send()};b.append(s);card.append(b)}return}
+  if(0){card.append(el('div','changes','<div style="color:var(--color-text-muted);padding-bottom:6px">这次对话改过的代码文件（和现在一样）</div><div class="cf"><b style="color:#d29922">M</b> BotsPage.tsx <span style="margin-left:auto;color:var(--color-text-muted)">desktop/src</span></div><div class="cf"><b style="color:#2da44e">A</b> BotRoster.tsx <span style="margin-left:auto;color:var(--color-text-muted)">desktop/src</span></div>'));return}
   if(S.see){const o=el('div','old',`${ms('history',1)}正在看第 ${S.see} 版 <span class="grow"></span>`);const a=el('button','b s','还原到这一版'),b=el('button','b p','回到最新');
     a.onclick=()=>{const ver=x.vers.find(q=>q.n===S.see);x.root.innerHTML=ver.h;x.ch=[];x.com=[];S.see=null;snap(S.file,'你',`还原到第 ${ver.n} 版`);draw();toast(`已还原到第 ${ver.n} 版，之前的版本都还在`)};b.onclick=()=>{S.see=null;draw()};o.append(a,b);card.append(o)}
   const view=el('div','view');card.append(view);
@@ -412,14 +433,14 @@ function show(view){
     if(S.file==='csv'&&!S.cm){const td=e.target.closest('td[data-k]');$$('.sel',r).forEach(q=>q.classList.remove('sel'));if(td){td.classList.add('sel');selBar(td.getBoundingClientRect(),td.textContent,td)}return}
     if(S.cm&&!drag){const a=e.target.closest('[data-k]');if(a)comment(a,a.cloneNode(true).textContent.trim().slice(0,70))}
   };
-  view.ondblclick=e=>{if(S.cm||S.see||S.file==='pdf'||S.file==='csv')return;const a=e.target.closest('[data-k]');if(a&&!a.querySelector('[data-k]'))edit(a)};
+  view.ondblclick=e=>{if(S.cm||S.see||IMG()||S.file==='csv')return;const a=e.target.closest('[data-k]');if(a&&!a.querySelector('[data-k]'))edit(a)};
   view.onmousemove=e=>{if(!S.cm)return;$$('.hov',r).forEach(q=>q.classList.remove('hov'));const a=e.target.closest('[data-k]');if(a&&!drag)a.classList.add('hov')};
   view.onmouseup=e=>{if(S.see||drag)return;setTimeout(()=>{const s=getSelection();if(!s.isCollapsed&&s.toString().trim()&&view.contains(s.anchorNode)&&!document.activeElement?.isContentEditable){const rg=s.getRangeAt(0);selBar(rg.getBoundingClientRect(),s.toString(),null,rg.cloneRange())}},0)};
-  if(S.file==='pdf')$$('.pp',r).forEach(p=>p.onmousedown=e=>{if(!S.cm||e.target.closest('.pin'))return;const b=p.getBoundingClientRect(),x0=e.clientX,y0=e.clientY;let bx=null;
+  if(IMG())$$('.pp',r).forEach(p=>p.onmousedown=e=>{if(!S.cm||e.target.closest('.pin'))return;const b=p.getBoundingClientRect(),x0=e.clientX,y0=e.clientY;let bx=null;
     const mv=m=>{if(!bx&&Math.hypot(m.clientX-x0,m.clientY-y0)<8)return;if(!bx){bx=el('div','box');p.append(bx);drag=true}bx.style.left=(Math.min(x0,m.clientX)-b.left)/b.width*100+'%';bx.style.top=(Math.min(y0,m.clientY)-b.top)/b.height*100+'%';bx.style.width=Math.abs(m.clientX-x0)/b.width*100+'%';bx.style.height=Math.abs(m.clientY-y0)/b.height*100+'%';m.preventDefault()};
-    const up=()=>{document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);if(bx){bx.dataset.k='b'+(++seq);comment(bx,`第 ${p.dataset.p} 页，框选的一块`,bx);setTimeout(()=>drag=false,60)}};
+    const up=()=>{document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);if(bx){bx.dataset.k='b'+(++seq);comment(bx,S.file==='shot'?'截图里框的一块':`第 ${p.dataset.p} 页，框选的一块`,bx);setTimeout(()=>drag=false,60)}};
     document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up);e.preventDefault()});
-  if(S.file==='pdf')view.onscroll=()=>{const c=$('.pgn',col);if(c)c.textContent=page(view)+' / '+PDF.length};
+  if(IMG())view.onscroll=()=>{const c=$('.pgn',col);if(c)c.textContent=page(view)+' / '+PDF.length};
 }
 let drag=false;
 const page=v=>{let n=1;$$('.pp',v).forEach(p=>{if(p.getBoundingClientRect().top<v.getBoundingClientRect().top+v.clientHeight*.5)n=+p.dataset.p});return n};
@@ -438,8 +459,8 @@ function mdLines(r){const o=[];$$('h1,h2,p,li,tr',r).forEach(e=>{const t=e.clone
 function bar(card){
   const x=f(),b=el('div','bar'),k=el('div','ink');
   const vw=[['preview','预览'],['source','编辑'],['changes','改动']];
-  if(S.file!=='pdf')vw.forEach(([id,l])=>{const n=x.ch.length;const q=el('button',S.view===id?'on':'',l+(id==='changes'&&n?`<span class="n">${n}</span>`:''));q.dataset.v=id;if(id==='changes'&&!n){q.disabled=true;q.title='这一版和上一版没有不同'}q.onclick=()=>{S.view=id;S.cm=false;S.di=0;draw();if(id==='changes')goto(0)};k.append(q)});
-  if(S.file!=='pdf')k.append(el('span','vr'));
+  if(!IMG())vw.forEach(([id,l])=>{const n=x.ch.length;const q=el('button',S.view===id?'on':'',l+(id==='changes'&&n?`<span class="n">${n}</span>`:''));q.dataset.v=id;if(id==='changes'&&!n){q.disabled=true;q.title='这一版和上一版没有不同'}q.onclick=()=>{S.view=id;S.cm=false;S.di=0;draw();if(id==='changes')goto(0)};k.append(q)});
+  if(!IMG())k.append(el('span','vr'));
   if(S.view==='changes'&&!S.see){
     const n=x.ch.length;const a=el('button','',ms('keyboard_arrow_up',1)),c=el('button','',ms('keyboard_arrow_down',1));a.title='上一处';c.title='下一处';a.onclick=()=>goto((S.di+n-1)%n);c.onclick=()=>goto((S.di+1)%n);
     k.append(a,el('span','txt di',`${S.di+1} / ${n}`),c);const r=el('button','','退回这一处');r.dataset.a='back';r.onclick=revert;k.append(r);
@@ -447,7 +468,7 @@ function bar(card){
   }else if(S.view!=='source'){
     const c=el('button',S.cm?'hot':'',ms('add_comment',1)+`<span class="lb">${S.cm?'点哪里批哪里':'批注'}</span>`);c.dataset.a='cm';c.title='点一处就能批注（C）';c.onclick=()=>{S.cm=!S.cm;draw()};k.append(c);
     if(S.file==='html'){const z=el('button','zm','46%');z.append(el('span','ms s',S.wide?'close_fullscreen':'open_in_full'));z.title=S.wide?'和对话并排':'字太小？占满整行看';z.onclick=()=>{S.wide=!S.wide;if(S.wide)S.list=false;draw()};k.append(z)}
-    if(S.file==='pdf')k.append(el('span','txt pgn','1 / '+PDF.length));
+    if(IMG())S.file==='pdf'&&k.append(el('span','txt pgn','1 / '+PDF.length));
   }
   const vb=el('button','',`<span class="lv">第 ${S.see||x.n} 版</span>${ms('expand_more',1)}`);vb.dataset.a='ver';vb.onclick=()=>verMenu(vb);if(S.view!=='changes'){k.append(vb)}
   const o=el('button','',ms('ios_share',1));o.title='送出去';o.setAttribute('aria-label','送出去');o.dataset.a='out';o.onclick=()=>outMenu(o);if(S.view!=='changes')k.append(o);
@@ -464,14 +485,14 @@ function selBar(r,text,cell,range){
   closeAll();const b=el('div','m-sel');const add=(i,l,fn)=>{const q=el('button','',ms(i)+l);q.onmousedown=e=>e.preventDefault();q.onclick=()=>{b.remove();fn()};b.append(q)};
   const anchor=()=>{if(cell)return cell;const s=el('span','hl');s.dataset.k='s'+(++seq);try{range.surroundContents(s);return s}catch{const n=range.startContainer;return (n.nodeType===3?n.parentElement:n).closest('[data-k]')}};
   add('add_comment','批注',()=>{const a=anchor();comment(a,text.trim().slice(0,80),a.classList.contains('hl')?a:null)});
-  if(S.file!=='pdf'&&S.file!=='csv'){add('edit','直接改',()=>{const a=cell||(range.startContainer.nodeType===3?range.startContainer.parentElement:range.startContainer).closest('[data-k]');edit(a)});
+  if(!IMG()&&S.file!=='csv'){add('edit','直接改',()=>{const a=cell||(range.startContainer.nodeType===3?range.startContainer.parentElement:range.startContainer).closest('[data-k]');edit(a)});
     add('delete','删掉',()=>{const x=f(),h=x.root.innerHTML;if(cell)cell.textContent='';else{const p=(range.startContainer.nodeType===3?range.startContainer.parentElement:range.startContainer).closest('[data-k]');range.deleteContents();if(p&&!p.textContent.trim())p.remove()}getSelection().removeAllRanges();snap(S.file,'你');draw();toast('已删掉并保存','撤销',()=>{x.root.innerHTML=h;snap(S.file,'你','撤销了刚才的删除');draw()})})}
   add('format_quote','问 Swarm',()=>{S.wide=false;draw();const t=$('[data-testid=chat-input]');t.value=`关于《${f().t}》里的「${text.trim().slice(0,60)}」：`;t.focus()});
   place(b,r,6);
 }
 function comment(a,quote,temp){
   closeAll();$$('.hov').forEach(q=>q.classList.remove('hov'));const x=f();const old=x.com.find(c=>c.key===a.dataset.k&&c.st==='p');
-  const p=el('div','m-pop',`<div class="q">${esc(quote||'这一块')}</div><textarea placeholder="这里要怎么改？"></textarea><div class="f">${S.file==='pdf'||S.file==='csv'||a.querySelector('[data-k]')?'':'<button class="b" data-e>'+'直接改字'+'</button>'}<span style="flex:1"></span>${old?'<button class="b" data-d>删除</button>':'<button class="b" data-x>取消</button>'}<button class="b p" data-ok>${old?'改好了':'添加'}</button></div>`);
+  const p=el('div','m-pop',`<div class="q">${esc(quote||'这一块')}</div><textarea placeholder="这里要怎么改？"></textarea><div class="f">${IMG()||S.file==='csv'||a.querySelector('[data-k]')?'':'<button class="b" data-e>'+'直接改字'+'</button>'}<span style="flex:1"></span>${old?'<button class="b" data-d>删除</button>':'<button class="b" data-x>取消</button>'}<button class="b p" data-ok>${old?'改好了':'添加'}</button></div>`);
   place(p,a.getBoundingClientRect());const t=$('textarea',p);if(old)t.value=old.x;t.focus();
   const drop=()=>{p.remove();if(temp&&!x.com.some(c=>c.key===a.dataset.k)){if(temp.classList.contains('box'))temp.remove();else temp.replaceWith(...temp.childNodes)}};
   const ok=()=>{const v=t.value.trim();if(!v)return t.focus();if(old)old.x=v;else x.com.push({id:++seq,key:a.dataset.k,q:quote||'这一块',x:v,st:'p'});p.remove();draw()};
@@ -534,7 +555,7 @@ function menu(at,items){closeAll();const m=el('div','m-menu');items.forEach(i=>{
 function verMenu(b){const x=f();menu(b,[...x.vers].reverse().map(v=>({l:`第 ${v.n} 版　${v.who}：${v.what}`,r:v.at,on:v.n===(S.see||x.n),f:()=>{S.see=v.n===x.n?null:v.n;S.view='preview';S.cm=false;draw()}})))}
 function toChat(t){S.wide=false;draw();const i=$('[data-testid=chat-input]');i.value=t;i.focus();toast('写进对话框了，看一眼再发')}
 function outMenu(b){const x=f(),n=`《${x.t}》第 ${x.n} 版`;menu(b,[
-  {i:'content_copy',l:S.file==='csv'?'复制表格':S.file==='pdf'?'复制文字':'复制内容（带格式）',f:()=>toast('已复制，可以直接贴进文档或邮件')},
+  {i:'content_copy',l:S.file==='csv'?'复制表格':IMG()?'复制文字':'复制内容（带格式）',f:()=>toast('已复制，可以直接贴进文档或邮件')},
   {i:'link',l:'复制文件路径',f:()=>toast('已复制路径')},
   {i:'attach_file',l:'附到下一条消息',f:()=>toast('已附到对话框')},'-',
   {i:'drive_file_move',l:'存一份到…',r:'上次：桌面/Deck',f:()=>toast('存好了：桌面/Deck/'+x.file.split('/').pop())},
@@ -543,7 +564,7 @@ function outMenu(b){const x=f(),n=`《${x.t}》第 ${x.n} 版`;menu(b,[
   {i:'description',l:'导出 Word',f:()=>toChat(`把${n}导出成 Word`)},
   {i:'mail',l:'写成邮件草稿',f:()=>toChat(`把${n}写成一封邮件草稿，收件人：`)},
   {i:'add',l:'加一个常用去处…',f:()=>toast('起个名字，写一句怎么送，以后就在这里')}])}
-function fileMenu(b){menu(b,[...Object.keys(F).map(k=>({l:`${badge(F[k])} ${F[k].t}`,r:F[k].com.filter(c=>c.st==='p').length?F[k].com.filter(c=>c.st==='p').length+' 条没发':F[k].tm,on:k===S.file,f:()=>open(k)})),'-',{i:'search',l:'打开以前的产出或别的文件…',f:()=>oldMenu(b)}])}
+function fileMenu(b){menu(b,[...Object.keys(F).filter(k=>!F[k].hide).map(k=>({l:`${badge(F[k])} ${F[k].t}`,r:F[k].com.filter(c=>c.st==='p').length?F[k].com.filter(c=>c.st==='p').length+' 条没发':F[k].tm,on:k===S.file,f:()=>open(k)})),'-',{i:'search',l:'打开以前的产出或别的文件…',f:()=>oldMenu(b)}])}
 function oldMenu(b){menu(b,['以前的产出',{l:badge(F.html)+' 导航重设计样稿',r:'今天',f:()=>toast('在这里打开，不用离开对话')},{l:badge(F.md)+' 12 月复盘',r:'昨天',f:()=>toast('在这里打开，不用离开对话')},{l:badge(F.html)+' Hive Run 弹窗样稿',r:'今天',f:()=>toast('在这里打开，不用离开对话')}])}
 let tt;function toast(t,a,fn){$$('.m-toast').forEach(e=>e.remove());const e=el('div','m-toast',`<span>${t}</span>`);if(a){const b=el('button','',a);b.onclick=()=>{e.remove();fn()};e.append(b)}document.body.append(e);const cr=$('.card',col)?.getBoundingClientRect();if(cr){e.style.left=cr.left+cr.width/2+'px';e.style.bottom=innerHeight-cr.bottom+56+'px'}clearTimeout(tt);tt=setTimeout(()=>e.remove(),4200)}
 function open(k,keepPanel){const v=$('.view',col);if(v&&S.keep===S.file)f().scroll=v.scrollTop;S.file=k;S.view='preview';S.see=null;S.tab='out';S.di=0;S.keep=null;if(!keepPanel&&!S.wide)S.panel=false;closeAll();draw()}
@@ -567,9 +588,12 @@ const SC=[
  ['看改了哪里',()=>{S.wide=true;S.list=false;three();S.panel=true;const st=setTimeout;send0();S.view='changes';st(()=>goto(0),120)}],
  ['直接改',()=>{S.file='md';S.list=true;setTimeout(()=>{const a=$('[data-k=li4]',F.md.root);a.scrollIntoView({block:'center'});const t=a.firstChild,r=document.createRange();const i=t.data.indexOf('【待填】');r.setStart(t,i);r.setEnd(t,i+4);const s=getSelection();s.removeAllRanges();s.addRange(r);selBar(r.getBoundingClientRect(),'【待填】',null,r.cloneRange())},150)}],
  ['表格',()=>{S.file='csv';setTimeout(()=>{const a=$('[data-k="1-4"]',F.csv.root);a.classList.add('sel');selBar(a.getBoundingClientRect(),a.textContent,a)},150)}],
+ ['截图上圈',()=>{S.file='shot';S.wide=true;S.list=false;S.cm=true;S.panel=true;const p=$('.pp',F.shot.root),b=el('div','box');b.dataset.k='b1';Object.assign(b.style,{left:'64%',top:'14%',width:'34%',height:'42%'});p.append(b);F.shot.com.push({id:++seq,key:'b1',q:'截图里框的一块',x:'这一列比左边矮，对齐',st:'p'})}],
  ['PDF',()=>{S.file='pdf';S.wide=true;S.list=false;S.cm=true;S.panel=true;const p=$('.pp',F.pdf.root),b=el('div','box');b.dataset.k='b0';p.append(b);setTimeout(()=>{const q=p.querySelectorAll('p')[1];Object.assign(b.style,{left:q.offsetLeft-12+'px',top:q.offsetTop-8+'px',width:q.offsetWidth+24+'px',height:q.offsetHeight+16+'px'});pins()},120);F.pdf.com.push({id:++seq,key:'b0',q:'第 1 页，框选的一块',x:'这条照做：总览的数字改成只数今天要动手的',st:'p'})}],
  ['历史版本',()=>{S.wide=true;S.list=false;setTimeout(()=>$('[data-a=ver]',col).click(),150)}],
  ['送出去',()=>{S.file='md';setTimeout(()=>$('[data-a=out]',col).click(),150)}],
+ ['Hive Runs',()=>{S.w=700;S.tab='runs'}],
+ ['批注代码',()=>{S.w=820;S.tab='ch'}],
  ['Swarm 在等你',()=>{S.wide=true;S.list=false;S.wait=true;say('sw','<p style="margin:0">旧数据归到新 Bot 之前要先备份。备份保留 30 天，可以吗？</p>')}]];
 function send0(){const o=window.setTimeout;window.setTimeout=(fn,t)=>t===2200?(fn(),0):o(fn,t);send();window.setTimeout=o}
 const mk=$('.mk');const sb=SC.map(([l,fn],i)=>{const b=el('button','',`${i+1} ${l}`);b.onclick=()=>{document.body.classList.remove('now');nw();closeAll();$$('.m-toast').forEach(e=>e.remove());getSelection().removeAllRanges();reset();S.keep=null;fn();draw();sb.forEach(q=>q.setAttribute('aria-pressed',q===b))};return b});
