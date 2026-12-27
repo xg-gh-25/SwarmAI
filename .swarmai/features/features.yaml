@@ -358,6 +358,18 @@ features:
       - desktop/src/components/swarm-out/RunSide.tsx
       - desktop/src/components/swarm-out/RunRecord.tsx
       - desktop/src/components/swarm-out/useTakeBack.ts
+      - desktop/src/components/swarm-out/runState.ts
+      - desktop/src/components/swarm-out/RunStateBar.tsx
+      - desktop/src/components/swarm-out/RunActions.tsx
+      - desktop/src/components/swarm-out/runReport.ts
+      - desktop/src/components/swarm-out/runProgress.ts
+      - desktop/src/components/swarm-out/runText.ts
+      - desktop/src/components/swarm-out/changedFiles.ts
+      - desktop/src/components/swarm-out/useCorrection.ts
+      - desktop/src/components/swarm-out/runDrafts.ts
+      - desktop/src/components/swarm-out/useRunOwner.ts
+      - desktop/src/components/swarm-out/popParts.tsx
+      - desktop/src/components/common/DiffRow.tsx
     spec: specs/run-popup-changes-n5xw.spec.ts
   - id: canvas-feature-checks-w3nq
     title: A native session's Feature Map replays show in its Canvas Changes tab
