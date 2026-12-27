@@ -609,7 +609,7 @@ def test_a_model_not_reached_ends_the_run_at_once(cdf_env, monkeypatch):
         return _ask(prompt, schema)
     res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
     assert res["status"] == "auth_failed" and len(calls) == 2 and len(searched) == 1
-    assert res["error"].startswith("NeedsLogin")
+    assert res["error"].startswith("NeedsLogin") and res["unreached"] is True
 
 
 def test_words_of_a_sign_in_in_an_error_are_no_sign_in_failure(cdf_env):

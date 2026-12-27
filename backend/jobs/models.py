@@ -187,6 +187,7 @@ class JobResult(BaseModel):
     tokens_used: int = 0
     duration_seconds: float = 0.0
     error: str | None = None
+    unreached: bool = False    # auth_failed because the model could not be reached (offline too): no streak
     broken_off: bool = False   # the backend shut down before or under the run: it does not count
 
 

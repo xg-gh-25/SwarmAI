@@ -378,6 +378,7 @@ def execute_job(
                 output_path=audit.get("output_path"),
                 duration_seconds=duration,
                 error=audit.get("error"),
+                unreached=bool(audit.get("unreached")),
             )
 
         elif job.type == "brain_setup_resume":
@@ -2134,8 +2135,12 @@ def _update_job_state(state: SchedulerState, job_id: str, result: JobResult) -> 
         # reason and, once the streak crosses the threshold, write a streak alert so
         # it surfaces in the briefing + the BLOCKING Need-You queue (see
         # attention_authority._collect_jobs) — instead of disappearing entirely.
-        js.consecutive_auth_failures += 1
         js.last_error = (result.error or result.summary or "")[:500] or None
+        if result.unreached:
+            # nothing answered (the sign-in's own item says so, or the network is down): no
+            # word against the job, so its hourly retries go on until the model is reached
+            return
+        js.consecutive_auth_failures += 1
         if js.consecutive_auth_failures == _FAILURE_ALERT_THRESHOLD:
             _write_failure_streak_alert(
                 job_id, js.consecutive_auth_failures, result, is_auth=True

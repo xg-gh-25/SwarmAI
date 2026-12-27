@@ -741,7 +741,7 @@ def run_brain_mistake_audit(config: dict | None = None, *, ask: Callable[[str, d
         # no report: the month's report on disk (if any) stays; a model not reached is
         # retried by the scheduler, any other failure at the job's next scheduled run
         first = ask.unreached or ask.failures[0]
-        return {"status": "auth_failed" if ask.unreached else "failed",
+        return {"status": "auth_failed" if ask.unreached else "failed", "unreached": bool(ask.unreached),
                 "summary": f"{month}: {len(ask.failures)} model calls failed, no report written",
                 "error": f"{type(first).__name__}: {first}"[:300], "output_path": None}
     table = _table(rows)

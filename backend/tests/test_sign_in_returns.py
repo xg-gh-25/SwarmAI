@@ -106,8 +106,22 @@ def test_the_fast_retries_are_not_used_up_while_the_account_cannot_answer(monkey
     old = datetime.now(timezone.utc) - timedelta(hours=2)
     monkeypatch.setattr(aws_account, "answers", lambda: False)
     assert not is_job_due(*_job(1, old))
+    monkeypatch.setattr(aws_account, "get_chat_via", lambda config=None: "bedrock_key")
+    assert is_job_due(*_job(1, old)), "a key does not go through the account"
+    monkeypatch.setattr(aws_account, "get_chat_via", lambda config=None: "aws")
     monkeypatch.setattr(aws_account, "answers", lambda: True)
     assert is_job_due(*_job(1, old))
+
+
+def test_a_run_that_reached_nothing_uses_up_no_retry():
+    from jobs.executor import _update_job_state
+    from jobs.models import JobResult
+    from jobs.scheduler import is_job_due
+    old = datetime.now(timezone.utc) - timedelta(hours=2)
+    job, state = _job(0, None)
+    for _ in range(5):          # a monthly job, hours offline with credentials still cached
+        _update_job_state(state, "m", JobResult(job_id="m", timestamp=old, status="auth_failed", unreached=True))
+    assert state.jobs["m"].consecutive_auth_failures == 0 and is_job_due(job, state)
 
 
 def test_a_key_aws_refuses_is_no_network_failure(account, monkeypatch):
@@ -205,7 +219,7 @@ def test_a_job_sign_in_failure_is_swarms_only_when_the_sign_in_works(monkeypatch
                          last_status="auth_failed")
     monkeypatch.setattr(sch, "load_state", lambda: SimpleNamespace(jobs={"j": js}))
     monkeypatch.setattr(sch, "load_jobs", lambda: [])
-    monkeypatch.setattr(aws_account, "answers", lambda: not lost)
+    monkeypatch.setattr(aws_account, "sign_in_lost", lambda: lost)
     monkeypatch.setattr(aa, "_background_failures", lambda: failures)
     items = aa._collect_jobs()
     assert bool(items) is shown
@@ -213,6 +227,25 @@ def test_a_job_sign_in_failure_is_swarms_only_when_the_sign_in_works(monkeypatch
         assert items[0].id == "job:j" and aa.handler_of(items[0]) == aa.HANDLER_AGENT
         monkeypatch.setattr(aws_account, "signed_in_at", lambda: NOW + timedelta(minutes=1))
         assert not aa._collect_jobs(), "it is about to run again: no fault yet"
+
+
+@pytest.mark.parametrize("kind, works", [("unreachable", False), ("ada_timeout", False), ("ada_failed", True)])
+def test_a_job_is_hidden_offline_and_not_for_a_failure_nothing_else_shows(account, monkeypatch, kind, works):
+    monkeypatch.setattr(aa, "_background_failures", lambda: [])
+    account["rec"].update(state=aws_account.UNVERIFIED, error_kind=kind)
+    assert aa._sign_in_works() is works
+    account["rec"].update(state=aws_account.NEEDS_LOGIN)
+    assert aa._sign_in_works() is False
+    monkeypatch.setattr(aws_account, "get_chat_via", lambda config=None: "bedrock_key")
+    assert aa._sign_in_works() is True
+
+
+def test_an_endpoint_not_reached_under_a_sign_in_error_is_offline(account):
+    from botocore.exceptions import EndpointConnectionError
+    exc = aws_account.AccountError("sso_failed", "x")
+    exc.__cause__ = EndpointConnectionError(endpoint_url="x")
+    _check(account, exc)
+    assert account["rec"]["error_kind"] == "unreachable"
 
 
 def test_collect_merges(monkeypatch, tmp_path):

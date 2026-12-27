@@ -872,12 +872,14 @@ def _collect_run_work() -> list[AttentionItem]:
 
 
 def _sign_in_works() -> bool:
-    """Whether nothing is known against the sign-in the model runs on: the account in use
-    answers (not when it has ended or cannot be asked; a Bedrock API key does not go
-    through it), and no background call was refused for its credentials. What is known
-    against it has its own item (``_collect_aws_account``, ``_credentials_item``)."""
+    """Whether a job's sign-in failure is a fault of its own: not while the account's
+    sign-in has ended or a background call was refused for its credentials (each has its
+    own item: ``_collect_aws_account``, ``_credentials_item``), nor offline, which passes.
+    A Bedrock API key does not go through the account. Any other failure of the account
+    has no item, so the job's stays."""
     from core import aws_account
-    if aws_account.get_chat_via() != "bedrock_key" and not aws_account.answers():
+    if aws_account.get_chat_via() != "bedrock_key" and (
+            aws_account.sign_in_lost() or aws_account.unanswered()):
         return False
     return not _background_failures()
 

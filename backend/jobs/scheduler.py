@@ -444,8 +444,8 @@ def _account_answers() -> bool:
     asked (offline). A retry then only uses up the streak, and a monthly job whose three
     are gone waits for the next month."""
     try:
-        from core.aws_account import answers
-        return answers()
+        from core.aws_account import model_calls_can_sign
+        return model_calls_can_sign()
     except Exception as e:  # noqa: BLE001 — retried as before
         logger.warning(f"The account's state could not be read ({type(e).__name__})")
         return True

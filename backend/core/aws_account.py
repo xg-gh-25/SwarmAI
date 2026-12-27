@@ -519,19 +519,32 @@ def resolve(force: bool = False) -> Creds:
             state = {"needs_login": NEEDS_LOGIN, "account_mismatch": MISMATCH}.get(
                 exc.kind, UNVERIFIED)
             lost = {"login_lost": True} if state in (NEEDS_LOGIN, MISMATCH) else {}
-            _update_record(state=state, state_detail=exc.message, error_kind=exc.kind, **lost)
+            _update_record(state=state, state_detail=exc.message, **lost,
+                           error_kind="unreachable" if state == UNVERIFIED and _offline(exc) else exc.kind)
             raise
         except Exception as exc:  # noqa: BLE001 — STS / network: a key that cannot be pinned is not served
             _cache = None
             _update_record(state=UNVERIFIED,
                            state_detail=f"{type(exc).__name__}: {_redact(str(exc))}",
-                           error_kind="unreachable" if endpoint_unreachable(exc) else "verify_failed")
+                           error_kind="unreachable" if _offline(exc) else "verify_failed")
             raise AccountError("verify_failed", f"could not verify: {type(exc).__name__}")
         # every success says so, also when the key was verified before a failed attempt
         _update_record(state=CONNECTED, state_detail=None, error_kind=None, **_back(get_record()))
         _cache = creds
         _note_issued(key, creds)
         return creds
+
+
+def _offline(exc: BaseException) -> bool:
+    """Whether *exc*, or an error it was raised from, is an endpoint not reached."""
+    seen: set[int] = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        if endpoint_unreachable(current):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _back(rec: Optional[dict]) -> dict:
@@ -1241,6 +1254,18 @@ def answers() -> bool:
     """Whether the account in use answered at its last resolution (no network; True without
     one: nothing is known against the credentials then)."""
     return not active() or (get_record() or {}).get("state") == CONNECTED
+
+
+def model_calls_can_sign() -> bool:
+    """``answers`` for what calls the model: a Bedrock API key does not go through the
+    account, whatever its state."""
+    return get_chat_via() == "bedrock_key" or answers()
+
+
+def unanswered() -> bool:
+    """Whether nothing answered the account's last resolution (``_NO_ANSWER``: offline)."""
+    rec = get_record() or {}
+    return active() and rec.get("state") == UNVERIFIED and rec.get("error_kind") in _NO_ANSWER
 
 
 def failure_outdated(at: Any) -> bool:
