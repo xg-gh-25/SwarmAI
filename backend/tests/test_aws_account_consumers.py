@@ -474,7 +474,7 @@ def test_the_move_writes_no_secret_to_config_json(cfg, tmp_path):
     assert on_disk["use_bedrock"] is True and "anthropic_api_key" not in on_disk
 
 
-def test_model_names_are_translated_for_bedrock_whatever_the_old_flag_says():
+def test_model_names_are_translated_for_bedrock_whatever_the_old_flag_says(cfg):
     """Every spawn runs on Bedrock, so a stale use_bedrock=false must not send a bare
     model name (the CLI would hand it to Bedrock, which refuses it)."""
     from unittest.mock import MagicMock
