@@ -25,7 +25,8 @@ vi.mock('../file-viewer/FileViewer', () => ({
   default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div>,
 }));
 
-import { ArtifactsContent, relativeTime } from './ArtifactsOverlay';
+import { ArtifactsContent } from './ArtifactsOverlay';
+import { relativeTime } from '../places/time';
 
 // noon, local time: the day headings are the reader's own days
 const NOW = new Date(2026, 8, 30, 12, 0).getTime();

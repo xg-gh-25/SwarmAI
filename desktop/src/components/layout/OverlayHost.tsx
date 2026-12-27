@@ -38,8 +38,16 @@ import { overlayTiming, timingOpen, timingMounted, timingClose } from './overlay
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { OverlayCrumbsContext, type Crumb } from './overlayCrumbs';
+import { PageCanvasFrame, PageFileViewers } from '../places/PageCanvas';
 
+/** The page, and the viewers of the files opened beside pages: those outlive the page, so
+ *  unsaved edits are still there when it is opened again. */
 export function OverlayHost() {
+  const { activeOverlay } = useOverlay();
+  return <><PageFileViewers shown={placeOf(activeOverlay)} /><Page /></>;
+}
+
+function Page() {
   const { t } = useTranslation();
   const { activeOverlay: id, openOverlay, closeOverlay, agentId } = useOverlay();
   // optional: the host also renders without a QueryClientProvider (its own tests)
@@ -79,6 +87,8 @@ export function OverlayHost() {
   const surface = surfaceOf(id);
   const placeId = placeOf(id);
   const place = placeId ? PLACES[placeId] : undefined;
+  // a file opened on this page is shown beside it (places/PageCanvas)
+  const framed = (content: ReactNode) => (placeId && place?.files ? <PageCanvasFrame place={placeId}>{content}</PageCanvasFrame> : content);
   const parent = surface?.parent;
   const title = place ? t(place.labelKey) : id;
   const tabs = !parent ? place?.tabs : undefined;
@@ -127,9 +137,10 @@ export function OverlayHost() {
       <div className="flex min-h-0 flex-1">
         {place?.rail && <SettingsRail active={id} />}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Keyed by surface, so opening another one starts clean. The Suspense boundary is
+          {/* Keyed by surface, so opening another one starts clean; surfaces that are parts of
+              one page (spec.page) keep it. The Suspense boundary is
               required: every surface's content is a lazy chunk (overlayChunks). */}
-          <ErrorBoundary key={id} variant="panel">
+          <ErrorBoundary key={spec.page ?? id} variant="panel">
             <Suspense fallback={(
               <div className="flex flex-1 items-center justify-center text-body text-[var(--color-text-muted)]" data-testid="page-loading">
                 {t('ui.OverlayHost.loading')}
@@ -139,7 +150,7 @@ export function OverlayHost() {
                   ref-backed handlers (the module bridge: stable, never stale) */}
               <OverlayCrumbsContext.Provider value={setCrumbs}>
                 <HeaderSlotContext.Provider value={slot}>
-                  {spec.render({ close: closeOverlay, agentId, ...getOverlayCtxBridge() })}
+                  {framed(spec.render({ close: closeOverlay, agentId, ...getOverlayCtxBridge() }))}
                 </HeaderSlotContext.Provider>
               </OverlayCrumbsContext.Provider>
               {overlayTiming.enabled && <ContentMountMark id={id} />}

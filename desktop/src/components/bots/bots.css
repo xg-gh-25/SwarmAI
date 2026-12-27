@@ -1,9 +1,10 @@
 /* The Bots page (docs/design/2026-12-27-bots-redesign.md): the roster on the left, one Bot
    on the right, each Bot laid out for what the person does there. Everything is scoped under
-   .bots-page; sizes above the app's type scale (index.css) live only here, because a page that
-   opens on one thing needs one thing larger than the rest. Colours come from the theme; the
-   six mark hues are this page's own. */
-.bots-page {
+   .bots-page, what other pages share (components/places) under .place-page too; sizes above
+   the app's type scale (index.css) live here and in place.css only, because a page that opens
+   on one thing needs one thing larger than the rest. Colours come from the theme; the six
+   mark hues are this page's own. */
+:is(.bots-page, .place-page) {
   --bt-line: color-mix(in srgb, var(--color-text) 8%, transparent);
   --bt-tint: color-mix(in srgb, var(--color-text) 6%, transparent);
   /* status and link colours as text: mixed with the text colour, they stay readable on both themes */
@@ -16,12 +17,12 @@
   gap: 6px;
   position: relative;
 }
-.bots-page button { cursor: pointer; }
-.bots-page button:disabled { cursor: default; }
-.bots-page :is(.btn-sm, .btn-md, .btn-lg) { height: 30px; padding: 0 13px; border-radius: 15px; font-size: 13px; }
-.bots-page .btn-secondary { border-color: transparent; background: color-mix(in srgb, var(--color-text) 9%, transparent); }
-.bots-page .btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
-.bots-page :is(.bt-row, .bt-link-row, .bt-foot button, .bt-chip):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+:is(.bots-page, .place-page) button { cursor: pointer; }
+:is(.bots-page, .place-page) button:disabled { cursor: default; }
+:is(.bots-page, .place-page) :is(.btn-sm, .btn-md, .btn-lg) { height: 30px; padding: 0 13px; border-radius: 15px; font-size: 13px; }
+:is(.bots-page, .place-page) .btn-secondary { border-color: transparent; background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+:is(.bots-page, .place-page) .btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
+:is(.bots-page, .place-page) :is(.bt-row, .bt-link-row, .bt-foot button, .bt-chip):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
 
 /* ── the roster: every Bot, always in sight, always in the same place ── */
 .bt-roster {

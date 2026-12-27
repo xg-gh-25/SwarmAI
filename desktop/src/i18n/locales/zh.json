@@ -4270,6 +4270,14 @@
       "syncedAt": " · 同步于 {{time}}",
       "summaryLine": "Brain {{ready}}/{{total}} 已就绪"
     },
+    "PageCanvas": {
+      "parts": "这份成果的文件",
+      "toChat": "回到做它的会话：{{name}}",
+      "full": "占满整行",
+      "beside": "回到页面旁边",
+      "fold": "收到右边",
+      "close": "关上文件（Esc）"
+    },
     "PdfRenderer": {
       "noContent": "没有可显示的 PDF 内容",
       "renderFailed": "PDF 显示失败",

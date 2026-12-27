@@ -100,6 +100,9 @@ export interface OverlaySpec {
   id: OverlayId;
   /** The CONTENT only — the host puts the page around it. */
   render: (ctx: OverlayRenderCtx) => ReactNode;
+  /** Ids with the same `page` are parts of one page: going from one to another keeps it
+   *  (its state, its scroll, its file). They render the same component. */
+  page?: string;
 }
 
 const _registry = new Map<OverlayId, OverlaySpec>();

@@ -49,7 +49,7 @@ import type {
 import { DddCard, Ontology } from './DddCard';
 import { CodeGraph } from '../code-intel/CodeGraph';
 import { getCodeIntelGraphs, getCodeIntelSummary, triggerReindex, type CodeIntelSummary } from '../../services/codeIntel';
-import { relativeTime } from './ArtifactsOverlay';
+import { relativeTime } from '../places/time';
 import { LibraryTree } from './LibraryTree';
 import { docSignalMap, weeklyReportModel, type WeeklyReportModel } from './dddOverview';
 import { OverlayError } from './OverlayState';

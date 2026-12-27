@@ -665,8 +665,9 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   useEffect(() => {
     let mounted = true;
     const handleOpenFile = async (e: Event) => {
-      const { path: filePath, autoDiff, gitStatus, workspaceId, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by } = (e as CustomEvent<{ path: string; autoDiff?: boolean; gitStatus?: GitStatus; workspaceId?: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
-      if (!filePath) return;
+      const { path: filePath, autoDiff, gitStatus, workspaceId, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page } = (e as CustomEvent<{ page?: true; path: string; autoDiff?: boolean; gitStatus?: GitStatus; workspaceId?: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
+      // a page is open and shows it beside itself (places/PageCanvas): no chat's Canvas changes
+      if (!filePath || page) return;
       // Landing tab = the event's STAMPED origin tab if present, else the live active
       // tab. Two distinct origin cases:
       //  · USER CLICK (run_a9806ea0): dispatches {path} with NO tabId → fire is

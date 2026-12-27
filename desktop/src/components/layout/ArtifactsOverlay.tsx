@@ -13,7 +13,7 @@
  * Data: GET /artifacts/products (products.json) through the shared overlay query; a run's
  * title comes from the Swarm Out runs. Local state only.
  *
- * @exports ArtifactsContent, relativeTime
+ * @exports ArtifactsContent
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +26,7 @@ import { OverlayError, OverlayLoading } from './OverlayState';
 import { radarService, type Product } from '../../services/radar';
 import { useRuns } from '../swarm-out/live';
 import { OutputPreview } from './OutputPreview';
+import { relativeTime } from '../places/time';
 import { OUTCOME_KINDS, dayKey, fileBadge, friendlyTitle, groupOutcomes, type Outcome, type OutcomeKind } from './outcomes';
 
 const SEARCH_DEBOUNCE_MS = 200;
@@ -37,19 +38,6 @@ const DAY_MS = 86_400_000;
  *  every POLL_MS, for at most POLL_MAX_MS: a workspace with no output does not poll forever. */
 const BACKFILL_POLL_MS = 2500;
 const BACKFILL_POLL_MAX_MS = 45_000;
-
-/** Relative "time ago" ("5m", "3h", "2d", then the date). Unparseable → ''. Pure. */
-export function relativeTime(iso: string, now: number = Date.now()): string {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return '';
-  const min = Math.floor((now - ts) / 60000);
-  if (min < 1) return 'now';
-  if (min < 60) return `${min}m`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h`;
-  const day = Math.floor(hr / 24);
-  return day < 7 ? `${day}d` : dayKey(iso);
-}
 
 const clock = (iso: string): string => {
   const d = new Date(iso);

@@ -4270,6 +4270,14 @@
       "syncedAt": " · synced {{time}}",
       "summaryLine": "Brains {{ready}}/{{total}} ready"
     },
+    "PageCanvas": {
+      "parts": "Files of this output",
+      "toChat": "Go to the chat it was made in: {{name}}",
+      "full": "Use the whole width",
+      "beside": "Beside the page again",
+      "fold": "Fold to the side",
+      "close": "Close the file (Esc)"
+    },
     "PdfRenderer": {
       "noContent": "No PDF content available",
       "renderFailed": "Failed to render PDF",

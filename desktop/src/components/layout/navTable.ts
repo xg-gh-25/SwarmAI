@@ -38,15 +38,17 @@ export interface Place {
   tabs?: OverlayId[];
   /** Its pages are a grouped list on the left (settingsPages) instead of tabs. */
   rail?: true;
+  /** A file opened on its pages is shown beside them (places/PageCanvas). */
+  files?: true;
 }
 
 export const PLACES: Record<PlaceId, Place> = {
-  'needs-you': { tint: 'var(--color-waits)', glyph: 'notifications', labelKey: 'ui.navTable.needYou', home: 'needs-you', tabs: ['needs-you', 'todo'] },
-  chats: { tint: 'var(--color-zone-system)', glyph: 'history', labelKey: 'ui.navTable.history', home: 'history' },
-  outputs: { tint: 'var(--color-primary)', glyph: 'dashboard', labelKey: 'ui.navTable.outputs', home: 'artifacts', tabs: ['artifacts', 'pollinate', 'swarmws'] },
+  'needs-you': { tint: 'var(--color-waits)', glyph: 'notifications', labelKey: 'ui.navTable.needYou', home: 'needs-you', tabs: ['needs-you', 'todo'], files: true },
+  chats: { tint: 'var(--color-zone-system)', glyph: 'history', labelKey: 'ui.navTable.history', home: 'history', files: true },
+  outputs: { tint: 'var(--color-primary)', glyph: 'dashboard', labelKey: 'ui.navTable.outputs', home: 'artifacts', tabs: ['artifacts', 'pollinate', 'swarmws'], files: true },
   'swarm-out': { tint: 'var(--color-zone-work)', glyph: 'hive', labelKey: 'ui.navTable.swarmOut' },
   bots: { tint: 'var(--line-judge)', glyph: 'smart_toy', labelKey: 'ui.navTable.bots', home: 'bots' },
-  brain: { tint: 'var(--color-zone-cognitive)', glyph: 'hub', labelKey: 'ui.navTable.brain', home: 'brain-hub', tabs: ['brain-hub', 'context', 'library', 'learning', 'health'] },
+  brain: { tint: 'var(--color-zone-cognitive)', glyph: 'hub', labelKey: 'ui.navTable.brain', home: 'brain-hub', tabs: ['brain-hub', 'context', 'library', 'learning', 'health'], files: true },
   settings: { tint: 'var(--color-zone-system)', glyph: 'settings', labelKey: 'ui.navTable.settings', home: 'settings', rail: true },
 };
 
