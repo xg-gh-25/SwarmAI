@@ -1,13 +1,10 @@
-"""Tests for the recall-metrics visibility ENDPOINTS (unified-recall Run 3).
-
-  - GET /api/recall/metrics — read-only aggregation over the recall_metrics TABLE;
-  - GET /api/ddd/brains/{name}/recall — Brain Hub overlay recall (empty-ok contract).
+"""Tests for the recall-metrics visibility ENDPOINT (unified-recall Run 3):
+GET /api/recall/metrics — read-only aggregation over the recall_metrics TABLE.
 
 The endpoint tests pin:
   - the response shape {generated_at, contexts:[{context,domain,count,p50_ms,p95_ms}]};
   - READ-ONLY: hitting /api/recall/metrics does NOT drain core.recall_metrics' in-memory
     rings (no double-drain of the flush loop's samples — the endpoint reads the TABLE);
-  - BrainHub recall degrades to empty (never 500) and empty q short-circuits.
 """
 import pytest
 from fastapi import FastAPI
@@ -36,7 +33,6 @@ def metrics_client(tmp_path, monkeypatch):
     return TestClient(app), db
 
 
-from tests._brain_workspace import hermetic_workspace  # noqa: E402,F401 — pytest fixture
 
 class TestMetricsEndpoint:
     def test_returns_shape_and_percentiles(self, metrics_client):
@@ -89,49 +85,3 @@ class TestMetricsEndpoint:
         client.get("/api/recall/metrics")
         remaining = recall_metrics.drain_samples()
         assert len(remaining) == 2, "endpoint must not drain the in-memory rings"
-
-
-@pytest.mark.usefixtures("hermetic_workspace")
-class TestBrainRecallRoute:
-    """Runs against the hermetic two-brain workspace (not the live tree, which
-    conftest isolates away — every SwarmAI lookup used to 404 here)."""
-
-    @pytest.fixture
-    def brain_client(self):
-        from routers.ddd_brain import router
-        app = FastAPI()
-        app.include_router(router, prefix="/api/ddd")
-        return TestClient(app)
-
-    def test_empty_query_short_circuits(self, brain_client):
-        # SwarmAI is a brain in the hermetic workspace.
-        resp = brain_client.get("/api/ddd/brains/SwarmAI/recall?q=")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["count"] == 0 and body["hits"] == []
-
-    def test_unknown_brain_404(self, brain_client):
-        resp = brain_client.get("/api/ddd/brains/NoSuchBrainXYZ/recall?q=pipeline")
-        assert resp.status_code == 404
-
-    def test_recall_returns_hits_shape_and_records_metric(self, brain_client):
-        """A real recall over SwarmAI returns the overlay hit shape AND records a
-        brainhub_overlay metric sample (visible to the flush loop)."""
-        from core import recall_metrics
-        recall_metrics.reset_for_test()
-        resp = brain_client.get("/api/ddd/brains/SwarmAI/recall?q=pipeline")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert "hits" in body and "count" in body
-        for h in body["hits"]:
-            assert set(h.keys()) >= {"domain", "title", "source", "content"}
-        # The route recorded exactly one brainhub_overlay sample (empty-ok: even 0 hits
-        # records a sample, because a non-empty q ran a real recall).
-        samples = recall_metrics.drain_samples()
-        bh = [s for s in samples if s["context"] == "brainhub_overlay"]
-        assert len(bh) == 1, "a non-empty brain recall records one brainhub_overlay metric"
-
-    def test_no_match_query_degrades_to_empty_not_500(self, brain_client):
-        resp = brain_client.get("/api/ddd/brains/SwarmAI/recall?q=zzzznomatchqueryxyz")
-        assert resp.status_code == 200
-        assert resp.json()["hits"] == []

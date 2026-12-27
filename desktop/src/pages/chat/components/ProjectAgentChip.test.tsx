@@ -6,7 +6,7 @@
  *   event and the HTTP route share it), and drop a value that names no Brain?
  * - is nothing shown when the session works under no Brain?
  * - does the chip name the Brain, tell guidance from an enforced pin, and open that
- *   Brain in Brain Hub (the General Brain: Brain Hub itself)?
+ *   Brain's page (the built-in General Brain's too)?
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
@@ -56,10 +56,10 @@ describe('ProjectAgentChip', () => {
     expect(title).toContain('code-change');
   });
 
-  it('opens Brain Hub itself for the General Brain', () => {
+  it('opens the page of the General Brain', () => {
     render(<ProjectAgentChip fact={{ brain: 'General', pinned: true, mode: 'research' }} />);
     const chip = screen.getByTestId('project-agent-chip');
     expect(chip).toHaveTextContent('General Brain');
-    expect(brainHubOpens(() => fireEvent.click(chip))).toEqual([null]);
+    expect(brainHubOpens(() => fireEvent.click(chip))).toEqual([{ brain: 'General' }]);
   });
 });

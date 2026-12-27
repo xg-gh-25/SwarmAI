@@ -48,7 +48,7 @@ export const PLACES: Record<PlaceId, Place> = {
   outputs: { tint: 'var(--color-primary)', glyph: 'dashboard', labelKey: 'ui.navTable.outputs', home: 'artifacts', tabs: ['artifacts', 'pollinate', 'swarmws'], files: true },
   'swarm-out': { tint: 'var(--color-zone-work)', glyph: 'hive', labelKey: 'ui.navTable.swarmOut' },
   bots: { tint: 'var(--line-judge)', glyph: 'smart_toy', labelKey: 'ui.navTable.bots', home: 'bots' },
-  brain: { tint: 'var(--color-zone-cognitive)', glyph: 'hub', labelKey: 'ui.navTable.brain', home: 'brain-hub', tabs: ['brain-hub', 'context', 'library', 'learning', 'health'], files: true },
+  brain: { tint: 'var(--color-zone-cognitive)', glyph: 'hub', labelKey: 'ui.navTable.brain', home: 'brain-hub', files: true },
   settings: { tint: 'var(--color-zone-system)', glyph: 'settings', labelKey: 'ui.navTable.settings', home: 'settings', rail: true },
 };
 
@@ -59,10 +59,6 @@ export interface Surface {
   /** The surface this one is opened from: the header shows the way back to it instead of
    *  the place's tabs (New Brain → All Brains). */
   parent?: OverlayId;
-  /** Choosing its tab while it is shown brings it to its own first page: the header fires
-   *  its `swarm:show-<id>` event with no target, which the surface reads as "go home"
-   *  (Brain Hub → its gallery). Only for ids in ALL_SHOW_EVENTS. */
-  tabGoesHome?: true;
 }
 
 export const SURFACES: Record<OverlayId, Surface> = {
@@ -75,7 +71,7 @@ export const SURFACES: Record<OverlayId, Surface> = {
   pipeline: { place: 'swarm-out', labelKey: 'ui.navTable.pipeline' },
   bots: { place: 'bots', labelKey: 'ui.navTable.bots' },
   jobs: { place: 'bots', labelKey: 'ui.navTable.jobsRuns' },
-  'brain-hub': { place: 'brain', labelKey: 'ui.navTable.brainHub', tabGoesHome: true },
+  'brain-hub': { place: 'brain', labelKey: 'ui.navTable.brainHub' },
   'new-brain': { place: 'brain', labelKey: 'ui.navTable.newBrain', parent: 'brain-hub' },
   context: { place: 'brain', labelKey: 'ui.navTable.memory' },
   library: { place: 'brain', labelKey: 'ui.navTable.library' },

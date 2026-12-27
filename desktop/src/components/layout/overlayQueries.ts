@@ -33,7 +33,7 @@ import { askSummary } from '../../services/chatSummaries';
 import { searchService } from '../../services/search';
 import { agentsService } from '../../services/agents';
 import { radarService } from '../../services/radar';
-import { brainsWithPinnedQuery } from '../../services/ddd';
+import { brainsWithPinnedQuery, getBrainRecent, getOneBrainRecent, searchBrains } from '../../services/ddd';
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
 import { inboxService, type InboxBot, type LaneName, type SendsFilter } from '../../services/inbox';
@@ -343,6 +343,25 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).reviewSources(),
     staleTime: 0,
   }),
+  /** The Brain page: what was decided and corrected this week, one Brain's last decisions,
+   *  and the search (everything, or one Brain). Keys start ['overlay', 'brain'], so a
+   *  withdrawal reads them again together (invalidateOverlay(qc, 'brain')). */
+  brainRecent: () => ({
+    queryKey: ['overlay', 'brain', 'recent'] as const,
+    queryFn: getBrainRecent,
+    staleTime: OVERLAY_STALE_MS,
+  }),
+  brainRecentOf: (brain: string) => ({
+    queryKey: ['overlay', 'brain', 'recent', brain] as const,
+    queryFn: () => getOneBrainRecent(brain),
+    staleTime: OVERLAY_STALE_MS,
+  }),
+  brainSearch: (words: string, brain?: string) => ({
+    queryKey: ['overlay', 'brain', 'search', brain ?? null, words] as const,
+    queryFn: () => searchBrains(words, brain),
+    staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
   needsYou: () => ({
     queryKey: ['overlay', 'needs-you'] as const,
     queryFn: () => attentionService.fetchAttention(),
@@ -361,7 +380,7 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   artifacts: () => [overlayQuery.artifactsProducts()],
   context: () => [overlayQuery.contextLite()],
   library: () => [overlayQuery.libraryNative(), overlayQuery.libraryRecent(), overlayQuery.libraryMounts()],
-  'brain-hub': () => [brainsWithPinnedQuery()],
+  'brain-hub': () => [brainsWithPinnedQuery(), overlayQuery.brainRecent()],
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS), overlayQuery.needsYou()],
   pollinate: () => [overlayQuery.pollinateWorks()],
   pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],

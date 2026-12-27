@@ -270,6 +270,8 @@ export interface GeneralBrain {
   shadowed: boolean;
   /** entries CDF wrote into Knowledge/Library in the last 7 days (absent: old daemon) */
   learnedWeek?: number;
+  /** entries CDF wrote there that are in its files now (absent: old daemon) */
+  entries?: number;
 }
 
 export interface BrainsList { brains: BrainSummary[]; pinned: string[]; general: GeneralBrain | null }
@@ -375,47 +377,51 @@ export async function getBrainSpecDoc(name: string, repo: string, path: string):
   return resp.data.text ?? '';
 }
 
-/** One recall hit from the Brain Hub search box (mirrors the backend hit shape
- *  assembled in ddd_brain.py::brain_recall). `source` is a workspace-relative
- *  path (Projects/<name>/…) — directly openable via swarm:open-file. */
-export interface RecallHit {
-  domain: string;
+/** One entry as the Brain page's search and its week answer it (backend core/brain_find):
+ *  whole, its text without the title. Plain text; bold and code as in Markdown. */
+export interface BrainHit {
   title: string;
-  source: string;
-  content: string;
+  text: string;
+  /** one of the seven types, or '' for a paragraph of a document */
+  type: string;
+  store: 'brain' | 'memory' | 'corrections' | 'library' | 'repository' | 'code';
+  /** the Brain that holds it; null for the stores that belong to none */
+  brain: string | null;
+  doc: string;
+  section: string;
+  /** workspace-relative; null for what is not a file of the workspace (a mounted folder, code) */
+  path: string | null;
+  line: number | null;
+  date: string | null;
+  archived: boolean;
+  /** what a withdrawal names; null: it cannot be withdrawn on its own */
+  anchor: string | null;
 }
 
-/** GET /api/ddd/brains/{name}/recall?q= — the Brain Hub's search box (the endpoint
- *  docstring names it verbatim). Fail-soft by contract: any backend failure returns
- *  empty hits, never a 500. A blank/whitespace query short-circuits to [] WITHOUT a
- *  network call — the debounced input fires per keystroke, and the endpoint already
- *  returns empty for blank q, so the call would be pure waste. */
-export async function brainRecall(name: string, q: string): Promise<RecallHit[]> {
-  if (!q.trim()) return [];
-  const resp = await api.get<{ query: string; count: number; hits?: RecallHit[] }>(
-    `/ddd/brains/${encodeURIComponent(name)}/recall`,
-    { params: { q } },
-  );
-  return resp.data.hits ?? [];
+/** `unread`: the stores that could not be searched */
+export interface BrainSearch { query: string; items: BrainHit[]; unread: string[] }
+
+/** GET /ddd/brain/search?q= — everything Swarm knows, or with `brain` what that Brain holds. */
+export async function searchBrains(q: string, brain?: string): Promise<BrainSearch> {
+  return (await api.get<BrainSearch>('/ddd/brain/search', { params: { q, ...(brain ? { brain } : {}) } })).data;
 }
 
-/** Aggregate a brain's ② knowledge entries into a per-type count for the DddCard
- *  type-mix bar. The CONSUMER computes this (DddCard never touches sections) — it's
- *  the data-plumbing fix for the 7-type×3-layer bar (Gate-1: entries live on
- *  detail.sections[].entries, not on DetailHealth). Returns undefined when there
- *  are no entries, so the card omits the bar entirely (no vanity empty bar). */
-export function aggregateTypeCounts(sections: BrainSection[]): Record<EntryType, number> | undefined {
-  const counts: Record<EntryType, number> = {
-    guideline: 0, pitfall: 0, decision: 0, model: 0, process: 0, principle: 0, correction: 0,
-  };
-  let total = 0;
-  for (const s of sections) {
-    for (const e of s.entries) {
-      counts[e.entryType] = (counts[e.entryType] ?? 0) + 1;
-      total += 1;
-    }
-  }
-  return total > 0 ? counts : undefined;
+/** The decisions and corrections of the last seven days, newest first. */
+export interface BrainRecent { decisions: BrainHit[]; corrections: BrainHit[] }
+
+/** GET /ddd/brain/recent */
+export async function getBrainRecent(): Promise<BrainRecent> {
+  const { data } = await api.get<Partial<BrainRecent>>('/ddd/brain/recent');
+  return { decisions: data.decisions ?? [], corrections: data.corrections ?? [] };
+}
+
+/** One Brain's last decisions, whenever made, and the entries each document got this week. */
+export interface OneBrainRecent { decisions: BrainHit[]; week_by_doc: Record<string, number> }
+
+/** GET /ddd/brain/recent?brain= */
+export async function getOneBrainRecent(brain: string): Promise<OneBrainRecent> {
+  const { data } = await api.get<Partial<OneBrainRecent>>('/ddd/brain/recent', { params: { brain } });
+  return { decisions: data.decisions ?? [], week_by_doc: data.week_by_doc ?? {} };
 }
 
 /** GET /api/ddd/brains/{name}/knowledge — what the Brain learned in the range. */

@@ -82,7 +82,7 @@ export function CodeGraph({ project, repo, limit = 300, onClose, inline = false 
   const { t } = useTranslation();
   // Outer container: fullscreen overlay by default; parent-filling when embedded.
   // The `bg-[#0d1117]` is shared; only the positioning differs (Gate-1 B1: the
-  // inline parent — BrainHub's flex-1 content pane — has a definite height, so
+  // inline parent — the Brain page's code graph frame — has a definite height, so
   // h-full + the ResizeObserver measure non-zero).
   const outerCls = inline ? 'relative h-full w-full bg-[#0d1117]' : 'fixed inset-0 z-50 bg-[#0d1117]';
   const centerCls = `${outerCls} flex items-center justify-center`;

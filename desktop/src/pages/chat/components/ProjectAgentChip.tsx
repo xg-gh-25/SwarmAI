@@ -10,8 +10,7 @@
  *     the agent reads it as guidance, nothing enforces it;
  *   - pinned (a session dispatched to a Hive): its hooks enforce the contract (the
  *     Brain's gates, the actions kept for the person), under the pinned mode.
- * Renders nothing when the session works under no Brain. Clicking opens the Brain in
- * Brain Hub (the General Brain has no project entry, so it opens Brain Hub itself).
+ * Renders nothing when the session works under no Brain. Clicking opens that Brain's page.
  */
 
 import { useTranslation } from 'react-i18next';
@@ -35,10 +34,7 @@ export function ProjectAgentChip({ fact }: ProjectAgentChipProps) {
     : tf(t, 'ui.ProjectAgentChip.title',
         "This session works for {{brain}}: its Project Agent contract was given to the agent as guidance (not enforced here). Click to open the Brain.",
         { brain: name });
-  const open = () => {
-    if (general) window.dispatchEvent(new CustomEvent('swarm:show-brain-hub'));
-    else openOverlayAt('brain-hub', fact.brain);
-  };
+  const open = () => openOverlayAt('brain-hub', fact.brain);
   return (
     <button
       type="button"

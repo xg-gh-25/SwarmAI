@@ -4,7 +4,7 @@ The backend half of the Brain Hub "lens" (design 2026-07-28), grown across four
 Runs. Every endpoint is a READ projection over existing state that introduces NO
 stored metric (R30#4: every count is computed live per request).
 
-Four read handlers:
+The read handlers:
 
   GET  /api/ddd/brains                     → Gallery: one summary card per DDD (with
                                              learnedWeek, what each Brain learned in
@@ -14,6 +14,9 @@ Four read handlers:
   GET  /api/ddd/brains/{name}/knowledge    → What the Brain learned: CDF-written
                                              entries by layer and type (core/brain_knowledge).
   GET  /api/ddd/brains/{name}/distribution → Distribute: the last output + its freshness.
+  GET  /api/ddd/brain/search               → the Brain page's search: every Brain, memory,
+                                             corrections, Library, or one Brain (core/brain_find).
+  GET  /api/ddd/brain/recent               → what was decided and corrected in the last 7 days.
 
 The only change a person makes to what a Brain learned is the withdrawal route of the
 ingestion router (it deletes the entry); the git-diff review queue, its watermark and
@@ -974,9 +977,10 @@ async def list_brains() -> dict:
     # frontend renders these as the top-row bento (SwarmAI big + 2 small stacked)
     # and the Welcome Top-N; the rest fall into the 3-per-row grid.
     # learnedWeek: what each Brain learned in the last 7 days (core/brain_knowledge), one
-    # pass for every Brain, from the same source as the Brain page; fail-soft to absent
+    # pass for every Brain, from the same source as the Brain page; fail-soft to absent.
+    # The General Brain's entries in all, too: what its week is a share of
     try:
-        from core.brain_knowledge import week_counts
+        from core.brain_knowledge import entry_count, week_counts
         from core.project_agent import GENERAL_BRAIN
         names = [b.get("name") for b in brains if b.get("name")] + ([GENERAL_BRAIN] if general else [])
         weeks = await _timed("learned", executors.run_nav(week_counts, _workspace_root(), names))
@@ -984,6 +988,7 @@ async def list_brains() -> dict:
             b["learnedWeek"] = weeks.get(b.get("name"), 0)
         if general:
             general["learnedWeek"] = weeks.get(GENERAL_BRAIN, 0)
+            general["entries"] = await executors.run_nav(entry_count, _workspace_root(), GENERAL_BRAIN)
     except Exception as e:  # never 500 the gallery on the count
         logger.warning("brains gallery: learned-this-week count failed: %s", e)
     total_ms = (_time.perf_counter() - t_start) * 1000
@@ -1227,57 +1232,63 @@ async def get_spec_doc(name: str, repo: str = "", path: str = "") -> dict:
     return result
 
 
-# The domains a Brain Hub recall fans over: the DDD knowledge for this project plus the
-# library/codeintel it governs. Shares the recall_all BACKEND with session + library
-# recall (thin-unify, NO facade — design §2/§3.6), NOT their policy: this is the OVERLAY
-# contract (empty-ok / degrade-to-empty), never session's never-empty/fallback.
-_BRAINHUB_RECALL_DOMAINS = ("ddd", "library", "codeintel")
+# ── The Brain page's search and its week (core/brain_find) ────────────────────
 
 
-@router.get("/brains/{name}/recall")
-async def brain_recall(name: str, q: str = "") -> dict:
-    """Recall DDD knowledge for one brain — the Brain Hub's search box.
+def _brain_name(brain: str) -> Optional[str]:
+    """The Brain *brain* names, in its own spelling (``General``: the built-in one), or None
+    when there is none. Contained: ``_resolve_brain_dir``."""
+    from core.project_agent import GENERAL_BRAIN, is_general_name
+    if is_general_name(brain):
+        return GENERAL_BRAIN
+    project_dir = _resolve_brain_dir(brain)
+    return project_dir.name if project_dir is not None else None
 
-    Overlay contract: empty q → empty hits; ANY failure degrades to empty, never 500
-    (mirrors library_api.library_search). Records a ``brainhub_overlay`` metric so the
-    recall-metrics visibility layer (Run 3) can see Brain Hub latency alongside the
-    session + library contexts. A 404 is still raised for an unknown brain (a real
-    routing error, distinct from an empty-recall result)."""
-    project_dir = _resolve_brain_dir(name)   # containment-checked (Run 2 guard)
-    if project_dir is None:
-        raise HTTPException(status_code=404, detail=f"No such DDD brain: {name}")
-    if not q.strip():
-        return {"query": q, "count": 0, "hits": []}
-    try:
-        import time as _time
-        from core.recall_multi import recall_all
-        _t0 = _time.perf_counter()
-        result = await executors.run_nav(
-            recall_all, q, project=name, domains=_BRAINHUB_RECALL_DOMAINS)
-        _latency_ms = (_time.perf_counter() - _t0) * 1000.0
-        hits: list[dict] = []
-        for domain in _BRAINHUB_RECALL_DOMAINS:
-            for h in (result.buckets.get(domain) or []):
-                source = h.get("source") or h.get("file_path") or h.get("mount_path") or ""
-                hits.append({
-                    "domain": domain,
-                    "title": h.get("heading") or h.get("name") or source or "",
-                    "source": source,
-                    "content": (h.get("content") or "")[:400],
-                })
-        # Recall metric (Run 3): one sample for this overlay search. Fire-and-forget —
-        # never breaks the search (mirrors library_api).
-        try:
-            from core.recall_metrics import record_recall_metric
-            record_recall_metric("brainhub_overlay", _BRAINHUB_RECALL_DOMAINS,
-                                  _latency_ms, hit_count=len(hits))
-        except Exception:  # noqa: BLE001
-            logger.debug("brain_recall: suppressed exception on a fail-safe path", exc_info=True)
-            pass
-        return {"query": q, "count": len(hits), "hits": hits}
-    except Exception as exc:  # noqa: BLE001 — degrade to empty, never 500 the overlay
-        logger.warning("brain recall failed for %s: %s", name, exc)
-        return {"query": q, "count": 0, "hits": [], "error": "recall unavailable"}
+
+@router.get("/brain/search")
+async def search_brains(q: str = "", brain: Optional[str] = None) -> dict:
+    """What Swarm knows about *q*: whole entries of every Brain, memory, the corrections and
+    the Library, best first (``{"query", "items", "unread"}``). With *brain* only what that
+    Brain holds; an unknown one is a 404. An empty *q* answers with nothing. Counted as
+    ``brainhub_overlay`` in the recall metrics."""
+    import time as _time
+    from core import brain_find
+
+    def _work() -> Optional[dict]:
+        name = _brain_name(brain) if brain is not None else None
+        if brain is not None and name is None:
+            return None
+        return brain_find.search(_workspace_root(), q, name)
+
+    t0 = _time.perf_counter()
+    result = await executors.run_nav(_work)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"No such DDD brain: {brain}")
+    if result["query"]:
+        from core.recall_metrics import record_recall_metric
+        record_recall_metric("brainhub_overlay", ("ddd",) if brain else ("ddd", "library", "context_files"),
+                             (_time.perf_counter() - t0) * 1000.0, hit_count=len(result["items"]))
+    return result
+
+
+@router.get("/brain/recent")
+async def recent_in_brains(brain: Optional[str] = None) -> dict:
+    """The decisions and the corrections of the last seven days (``{"decisions",
+    "corrections"}``), newest first, at most 20 of each. With *brain*: that Brain's last
+    decisions, whenever they were made, and what each of its documents got this week
+    (``{"decisions", "week_by_doc"}``); an unknown one is a 404."""
+    from core import brain_find
+
+    def _work() -> Optional[dict]:
+        if brain is None:
+            return brain_find.recent(_workspace_root())
+        name = _brain_name(brain)
+        return brain_find.of_brain(_workspace_root(), name) if name is not None else None
+
+    result = await executors.run_nav(_work)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"No such DDD brain: {brain}")
+    return result
 
 
 # ── Local repositories (design 2026-10-29-code-intel-auto D1) ─────────────────

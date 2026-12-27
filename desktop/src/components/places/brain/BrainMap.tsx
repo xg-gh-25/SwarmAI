@@ -17,8 +17,8 @@
  * Exports: BrainMap, BrainMapTarget, BrainMapProps, MapTone, MapLane
  */
 import { useTranslation } from 'react-i18next';
-import type { SectionKey } from '../../services/ddd';
-import { SECTION_ORDER } from './brainMapModel';
+import type { SectionKey } from '../../../services/ddd';
+import { SECTION_ORDER } from '../../layout/brainMapModel';
 
 export type BrainMapTarget = 'need' | 'agent' | 'reflect' | 'eval' | 'browse' | 'runs';
 /** A part's status dot: healthy, attention, needs you, busy; undefined = no dot. */
@@ -33,7 +33,6 @@ export interface MapLane {
 }
 
 export interface BrainMapProps {
-  version: string;
   counts: Record<SectionKey, string>;
   needs: number;
   /** entries learned in the last 7 days (null: not loaded yet) */
@@ -138,7 +137,7 @@ function Pill({ x, y, label, flow }: { x: number; y: number; label: string; flow
   );
 }
 
-/** A clickable part of the map (keyboard reachable). */
+/** A clickable part of the map (keyboard reachable; its first shape shows the focus: brain.css). */
 function Part({ label, onClick, testid, children }: {
   label: string; onClick: () => void; testid: string; children: React.ReactNode;
 }) {
@@ -153,7 +152,7 @@ function Part({ label, onClick, testid, children }: {
 /** the top of lane *i* */
 function laneY(i: number) { return P.runs.y + 22 + i * (LANE.h + LANE.gap); }
 
-export function BrainMap({ version, counts, needs, reflect, agentLine, evalLine, tones = {}, runs, onOpen, onOpenRun }: BrainMapProps) {
+export function BrainMap({ counts, needs, reflect, agentLine, evalLine, tones = {}, runs, onOpen, onOpenRun }: BrainMapProps) {
   const { t } = useTranslation();
   const k = secPos('knowledge'), g = secPos('gates');
   const lanes = runs?.lanes ?? [];
@@ -196,8 +195,7 @@ export function BrainMap({ version, counts, needs, reflect, agentLine, evalLine,
       {/* the DDD flower */}
       <Part label={t('ui.BrainMap.brainAria')} onClick={() => onOpen('browse')} testid="bm-brain">
         <polygon points={hex(C.x, C.y, HR)} className="fill-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] stroke-[var(--color-primary)]" {...OUTLINE} strokeWidth={2.5} />
-        <text x={C.x} y={C.y - 3} textAnchor="middle" className="text-heading font-semibold fill-[var(--color-text)]">{t('ui.BrainMap.brainTitle')}</text>
-        <text x={C.x} y={C.y + 15} textAnchor="middle" className="text-small fill-[var(--color-primary)]">{version}</text>
+        <text x={C.x} y={C.y + 6} textAnchor="middle" className="text-heading font-semibold fill-[var(--color-text)]">{t('ui.BrainMap.brainTitle')}</text>
       </Part>
       {SECTION_ORDER.map(({ key, labelKey }) => {
         const p = secPos(key);

@@ -45,7 +45,7 @@ export interface OverlayRenderCtx {
   /** Delete a session (ChatPage's delete-confirm flow). */
   deleteSession?: (session: unknown) => void;
   /** Open a dispatched run's Hive session in the Hive tab (ChatPage.openHiveSession):
-   *  a Hive run card outside Swarm Out (a Brain's Runs tab) opens it through this. */
+   *  a Hive run card outside Swarm Out (the Canvas's runs, a chat) opens it through this. */
   openHiveSession?: (sessionId: string, title: string, readOnly?: boolean) => void;
   /** Current agent scope (ChatPage.selectedAgentId) — All Chats' session query key.
    *  Sourced by the host from OverlayContext (REACTIVE), NOT the module bridge: an open

@@ -23,7 +23,7 @@ Read from the files and the records, never from git: a user's own Brains are not
 Per-file parse results are cached by (path, workspace, mtime, size): a file that did not change is
 not parsed again. A file that is not UTF-8 is skipped (logged), never fails the view.
 
-Public: ``brain_files``, ``knowledge``, ``week_counts``, ``LAYERS``.
+Public: ``brain_files``, ``knowledge``, ``week_counts``, ``entry_count``, ``LAYERS``.
 """
 from __future__ import annotations
 
@@ -296,3 +296,8 @@ def week_counts(workspace: Path, names: Iterable[str], now: datetime | None = No
         out[n] = sum(1 for e in es if e["anchor"] not in replaced
                      and (_when(recs.get(e["unit_id"], {}).get("written_at")) or week_from - timedelta(1)) >= week_from)
     return out
+
+
+def entry_count(workspace: Path, name: str) -> int:
+    """How many entries the page of Brain *name* lists in all."""
+    return len(_entries(workspace, name))

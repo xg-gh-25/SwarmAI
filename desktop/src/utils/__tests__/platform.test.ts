@@ -90,11 +90,11 @@ describe('fileManagerName', () => {
 
 describe('the {{mod}} variable in locale strings', () => {
   it('fills the shortcut modifier without the caller passing it', () => {
-    // brainLearned.confirm.shortcut is "{{mod}}↵ to withdraw"; the value comes from
+    // this string is "Save ({{mod}}+S)"; the value comes from
     // i18n's defaultVariables, set once from modKeyLabel() at startup.
-    const text = i18n.t('brainLearned.confirm.shortcut');
+    const text = i18n.t('ui.FileEditorCore.saveShortcut');
     expect(text).not.toContain('{{');
-    expect(text).toContain('↵');
+    expect(text).toContain('+S');
     expect(text).toContain(modKeyLabel());
   });
 });

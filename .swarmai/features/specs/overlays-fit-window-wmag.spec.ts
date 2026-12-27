@@ -205,8 +205,9 @@ async function expectFits(page: Page, root: ReturnType<Page['locator']>, where: 
 /** The wide window of the second pass (the person's own display was 1580 px wide). */
 const WIDE = { width: 1720, height: 1080 };
 
-/** How a person reaches each page: the nav entry, then a tab of its bar or a page of the
- *  Settings list, or a Bot in the Bots list (`also`: its settings). `at` names it in a failure. */
+/** How a person reaches each page: the nav entry, then a tab of its bar, a page of the
+ *  Settings list, a Bot in the Bots list (`also`: its settings) or a cell of the Brain page
+ *  (`also`: one of its Brain's groups). `at` names it in a failure. */
 const PAGES: Array<{ at: string; nav: string; then?: string; also?: string }> = [
   { at: 'Needs You', nav: 'alerts-pill' }, { at: 'Needs You, a ToDo opened', nav: 'alerts-pill', then: 'todo-title' },
   { at: 'All Chats', nav: 'nav-chats' },
@@ -215,9 +216,9 @@ const PAGES: Array<{ at: string; nav: string; then?: string; also?: string }> = 
   { at: 'Bots', nav: 'nav-bots' },
   ...[':jobs', ':add', 'inbox', 'github', 'signals'].map((id) => ({ at: `Bots, ${id}`, nav: 'nav-bots', then: `bots-item-${id.replace(':add', 'add')}` })),
   ...['inbox', 'github', 'signals'].map((id) => ({ at: `Bots, settings of ${id}`, nav: 'nav-bots', then: `bots-item-${id}`, also: 'bots-gear' })),
-  { at: 'All Brains', nav: 'nav-brain' }, { at: 'Memory', nav: 'nav-brain', then: 'page-tab-context' },
-  { at: 'Library', nav: 'nav-brain', then: 'page-tab-library' }, { at: 'Learning', nav: 'nav-brain', then: 'page-tab-learning' },
-  { at: 'Health', nav: 'nav-brain', then: 'page-tab-health' },
+  { at: 'Brain', nav: 'nav-brain' }, { at: 'Brain, SwarmAI', nav: 'nav-brain', then: 'cell-SwarmAI', also: 'brain-more-agent' },
+  { at: 'Brain, General', nav: 'nav-brain', then: 'cell-:general' }, { at: 'Memory', nav: 'nav-brain', then: 'cell-:memory' },
+  { at: 'Library', nav: 'nav-brain', then: 'cell-:library' }, { at: 'Is it getting better', nav: 'nav-brain', then: 'cell-:better' },
   ...['general', 'human-settings', 'channels', 'ai-models', 'aws-account', 'capabilities', 'eval', 'usage', 'backup', 'system', 'about']
     .map((id) => ({ at: `Settings, ${id}`, nav: 'nav-settings', then: `settings-page-${id}` })),
 ];

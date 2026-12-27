@@ -292,8 +292,8 @@ def _compute_autocompact_window_setting(trigger_tokens: int, context_window: int
 # Falls back to the raw event id for anything unlabeled.
 _OVERLAY_LABELS = {
     "swarm:show-swarmws": "Outputs → Workspace",
-    "swarm:show-brain-hub": "Brain → All Brains",
-    "swarm:show-context": "Brain → Memory",
+    "swarm:show-brain-hub": "Brain (the overview, or one Brain)",
+    "swarm:show-context": "Brain → What every reply carries",
     "swarm:show-pipeline": "Swarm Out → Pipelines",
     "swarm:show-artifacts": "Outputs → Artifacts",
     "swarm:show-pollinate": "Outputs → Pollinate",

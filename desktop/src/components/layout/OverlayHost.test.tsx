@@ -231,7 +231,7 @@ describe('OverlayHost — a layer: Escape and focus (hooks/useLayer)', () => {
   });
 });
 
-describe('OverlayHost — the way back to a parent surface and to a surface home (navTable parent / tabGoesHome)', () => {
+describe('OverlayHost — the way back to a parent surface (navTable parent)', () => {
   registerOverlay({ id: 'new-brain', render: () => <div data-testid="new-brain-content" /> });
   registerOverlay({ id: 'brain-hub', render: () => <div data-testid="brain-hub-content" /> });
   function H() {
@@ -239,34 +239,20 @@ describe('OverlayHost — the way back to a parent surface and to a surface home
     return (
       <div>
         <button data-testid="open-nb" onClick={() => openOverlay('new-brain')}>nb</button>
-        <button data-testid="open-hub" onClick={() => openOverlay('brain-hub')}>hub</button>
         <OverlayHost />
       </div>
     );
   }
 
-  it('New Brain shows the way back to All Brains instead of the tabs, and it opens All Brains', () => {
+  it('New Brain shows the way back to the Brain page instead of tabs, and it opens it', () => {
     render(<OverlayProvider><H /></OverlayProvider>);
     act(() => screen.getByTestId('open-nb').click());
     const parent = screen.getByTestId('page-parent');
-    expect(parent.textContent).toContain('All Brains');
+    expect(parent.textContent).toContain('Brain overview');
     expect(screen.queryByTestId('page-tabs')).toBeNull();
     act(() => parent.click());
     expect(screen.getByTestId('brain-hub-content')).toBeInTheDocument();
     expect(screen.queryByTestId('page-parent')).toBeNull();
-  });
-
-  it('the tab of the shown All Brains fires swarm:show-brain-hub with no target (it reads it as go home)', () => {
-    render(<OverlayProvider><H /></OverlayProvider>);
-    act(() => screen.getByTestId('open-hub').click());
-    const seen: unknown[] = [];
-    const on = (e: Event) => seen.push((e as CustomEvent).detail);
-    window.addEventListener('swarm:show-brain-hub', on);
-    act(() => screen.getByTestId('page-tab-brain-hub').click());
-    window.removeEventListener('swarm:show-brain-hub', on);
-    expect(seen).toHaveLength(1);
-    expect((seen[0] as { brain?: string } | null)?.brain).toBeUndefined();
-    expect(screen.getByTestId('brain-hub-content')).toBeInTheDocument();
   });
 });
 

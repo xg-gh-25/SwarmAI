@@ -116,7 +116,7 @@ const SURFACES: Array<{ event: string; testid: string; label: string }> = [
   { event: 'swarm:show-jobs', testid: 'bots-overlay', label: 'Bots, on its jobs' },
   { event: 'swarm:show-pollinate', testid: 'pollinate-overlay', label: 'Pollinate' },
   { event: 'swarm:show-swarmws', testid: 'swarmws-overlay', label: 'SwarmWS' },
-  { event: 'swarm:show-brain-hub', testid: 'brain-hub-overlay', label: 'Brain Hub' },
+  { event: 'swarm:show-brain-hub', testid: 'brain-page', label: 'Brain' },
   { event: 'swarm:show-new-brain', testid: 'new-brain-overlay', label: 'New Brain' },
   // Artifacts (History's twin) — fetches recent artifacts via api.get (mocked
   // reject-safe above → mounts to its error/empty state); the ACT contract is that

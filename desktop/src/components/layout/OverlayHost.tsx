@@ -94,11 +94,7 @@ function Page() {
   const parent = surface?.parent;
   const title = place ? t(place.labelKey) : id;
   const tabs = !parent ? place?.tabs : undefined;
-  const chooseTab = (next: OverlayId) => {
-    if (next !== id) { openOverlay(next); return; }
-    // no target: the surface reads it as "go to your first page" (All Brains → its gallery)
-    if (surface?.tabGoesHome) window.dispatchEvent(new CustomEvent(`swarm:show-${id}`));
-  };
+  const chooseTab = (next: OverlayId) => { if (next !== id) openOverlay(next); };
 
   const head = (
     <>

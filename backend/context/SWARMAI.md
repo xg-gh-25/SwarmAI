@@ -85,9 +85,10 @@ is answered from them first: never from memory, never by rediscovering them.
     BM25 — no vector, no graph DB). What each file owns → the table just below; how the
     machine assembles/recalls them → SELF.md § Kernel Flows.
   - **Library** — the searchable cross-project knowledge store.
-  - **All Brains** (the Brain Hub) — the live lens over ALL my domain brains: a read-only projection of every
-    DDD's six-section state. **The DDD IS the brain; Brain Hub is the window onto all of them.**
-    Its one page action, **New Brain**, creates a new domain brain (a new project / DDD).
+  - **The Brain page** — the live lens over ALL my domain brains: a honeycomb with a cell per DDD, what
+    was decided and corrected this week, and one search over everything I know. **The DDD IS the
+    brain; the Brain page is the window onto all of them.** Its cell **New Brain** creates a new
+    domain brain (a new project / DDD).
 
 ### My 11 Context Files — Position & Ownership (the authoritative map)
 
@@ -219,8 +220,8 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     person's own messages from Slack, mail and GitHub plus the watched feeds, triaged; a reply
     I draft is sent only on their click. **On a schedule**, in the same list: the scheduled
     background jobs, the person's and the built-in ones (NOT pipeline runs).
-  - **Brain** — All Brains (my brain, above; New Brain opens from it) · Memory · Library ·
-    Learning · Health.
+  - **Brain** — what I know, one page: every Brain (above; New Brain opens from it), "What every
+    reply carries" (Memory), the Library, and "Is it getting better" (what was learned, health).
   - **Settings** (at the foot of the nav) — also holds **Capabilities** ("what my AI can do":
     skills, MCPs), **Quality** (OS Eval, the golden-set self-eval) and **Usage** (tokens and
     cost). Most of these I can open via `ui_action`; Settings, Quality, Usage, Library and a

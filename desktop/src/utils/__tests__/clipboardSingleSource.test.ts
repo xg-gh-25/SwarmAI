@@ -2,8 +2,7 @@
  * Guard: every copy in the app goes through utils/clipboard `copyToClipboard`.
  *
  * `navigator.clipboard.writeText` is denied in the Tauri webview, so a component
- * that calls it directly copies nothing in the desktop app (BrainMapView,
- * BrainHub and PollinateOverlay did, 2026-10-27). Method: scan every non-test
+ * that calls it directly copies nothing in the desktop app. Method: scan every non-test
  * source file under desktop/src for a direct `navigator.clipboard` or
  * `execCommand('copy')` call; only utils/clipboard.ts may make one.
  */

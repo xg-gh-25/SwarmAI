@@ -55,7 +55,7 @@ SwarmAI 只有**一个大脑**。这是有意为之，拒绝的是"多脑"：团
 
 ### 1 · Brain 驱动：由 Brain 决定怎么干
 
-每个 Brain 都是同一套六段结构（Identity · Knowledge · Gates · Capabilities · Delivery · Refresher），适用于任何领域，管理 `0..N` 个资产：一个代码仓库、一个数据源、一个文档集，或者什么都没有。Brain Hub 显示每个 Brain 知道什么、这周学到了什么。每个 Brain 带一个 **Project Agent**，是它关于"工作怎么跑"的标准定义。Brain 一旦绑定了仓库，代码图谱会自动建好。
+每个 Brain 都是同一套六段结构（Identity · Knowledge · Gates · Capabilities · Delivery · Refresher），适用于任何领域，管理 `0..N` 个资产：一个代码仓库、一个数据源、一个文档集，或者什么都没有。Brain 页显示每个 Brain 知道什么、这周学到了什么。每个 Brain 带一个 **Project Agent**，是它关于"工作怎么跑"的标准定义。Brain 一旦绑定了仓库，代码图谱会自动建好。
 
 **底下是一套轻量 ontology，不是知识图谱。** 每个 Brain 都建在同一套很小的 ontology（本体）上：**分类 × 关系**，全部是 agent 能直接读的纯文本，不用图数据库，也不用查询语言。*分类*：每条知识属于 7 种类型之一，分在三层——元认知（原则、纠正）、认知（决策、模型）、操作（指南、坑、流程），类型决定它放在哪里、分量多重。*关系*：新知识进来时，由掌握上下文的 agent 声明它和已有知识的关系（全新、相同、补充、替代，或者重复了以前的某次纠正），所以每次改动都是新增、覆盖或撤回。代码图谱把同样的思路用在代码上（符号和调用边），一次改动会波及哪些地方，查一次就知道。这套 ontology 的目的不是存得更多，而是帮 agent 做判断：分类和关系让它找到对的那条知识，gate、审批和审计记录再把判断变成有人负责的行动。详细版：[Ontology 不是知识图谱，是决策层](https://github.com/xg-gh-25/SwarmAI/discussions/99)。
 

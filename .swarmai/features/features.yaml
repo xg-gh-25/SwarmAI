@@ -74,24 +74,17 @@ features:
       - desktop/src/pages/SettingsPage.tsx
     spec: specs/settings-view-ze9a.spec.ts
   - id: brain-hub-bvcc
-    title: Brain shows the two built-in Brains
-    reach: Click Brain in the left nav
-    expect: The SwarmAI Brain and the General Brain are shown, with New Brain
+    title: Brain shows what Swarm knows, and opens one Brain
+    reach: Click Brain in the left nav, then a cell of the honeycomb
+    expect: The overview has a cell for SwarmAI, General, Memory, the Library and New Brain; a cell opens its page with the list of Brains beside it, and the overview at its top leads back
     target: app
     owns:
+      - backend/core/brain_find.py
+      - backend/core/brain_knowledge.py
       - backend/core/ingestion/
       - backend/routers/ddd_brain.py
-      - desktop/src/components/layout/BackToHubButton.tsx
-      - desktop/src/components/layout/BrainHub.tsx
-      - desktop/src/components/layout/BrainHubHome.tsx
-      - desktop/src/components/layout/BrainLearnedView.tsx
-      - desktop/src/components/layout/BrainMap.tsx
-      - desktop/src/components/layout/BrainMapView.tsx
-      - desktop/src/components/layout/DddCard.tsx
-      - desktop/src/components/layout/GeneralBrainView.tsx
       - desktop/src/components/layout/brainMapModel.ts
-      - desktop/src/components/layout/dddLayers.ts
-      - desktop/src/components/layout/dddOverview.ts
+      - desktop/src/components/places/brain/
     spec: specs/brain-hub-bvcc.spec.ts
   - id: capabilities-view-6qa4
     title: Capabilities lists the built-in apps

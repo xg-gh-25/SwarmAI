@@ -3,10 +3,7 @@
  * docs/design/2026-10-29-swarm-out-hive-session-tab.md §4). Provided by
  * SwarmOutDashboard; null outside ChatPage, where run titles stay plain text.
  *
- * Outside Swarm Out (a Brain's Runs tab, inside the Brain Hub overlay) the overlay host
- * provides it through overlaySessionOpener: close the overlay, then open the tab.
- *
- * @exports OpenSessionContext, PanelHiddenContext, useOpenRun, overlaySessionOpener
+ * @exports OpenSessionContext, PanelHiddenContext, useOpenRun
  */
 import { createContext, useContext } from 'react';
 import { isRemoteId } from '../../services/remoteSession';
@@ -36,12 +33,4 @@ export function useOpenRun(r: SwarmOutRun): (() => void) | null {
   if (!action) return null;
   const readOnly = action.variant === 'read_only';
   return () => open(sid, `${r.title} · ${runWhere(r, null).name}`, readOnly);
-}
-
-/** A Hive run card's opener inside an overlay: close the overlay, then open the run's
- *  Hive session in the Hive tab (the tab sits under the overlay). null when ChatPage has
- *  not published the opener: the cards then show no Open, as outside the app shell. */
-export function overlaySessionOpener(close: () => void, open?: OpenSession) {
-  if (!open) return null;
-  return (sessionId: string, title: string, readOnly?: boolean) => { close(); open(sessionId, title, readOnly); };
 }

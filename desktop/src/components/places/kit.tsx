@@ -83,15 +83,20 @@ export function Kinds<K extends string>({ value, onChange, items, label, testid 
 
 export interface QuietGroup {
   key: string; label: string;
-  /** absent: not counted. 0: the group is left out */
-  count?: number;
+  /** absent: not counted. 0: the group is left out. A text is shown as it is ("95%") */
+  count?: number | string;
   /** what it opens in place; without it the chip does `onOpen` */
   body?: () => ReactNode;
   onOpen?: () => void;
 }
 
-export function Quiet({ groups, testid }: { groups: QuietGroup[]; testid: string }) {
-  const [openKey, setOpen] = useState<string | null>(null);
+/** Closed by default; `openKey`/`onOpenKey` when something else on the page opens a group too. */
+export function Quiet({ groups, testid, openKey: held, onOpenKey }: {
+  groups: QuietGroup[]; testid: string; openKey?: string | null; onOpenKey?: (key: string | null) => void;
+}) {
+  const [own, setOwn] = useState<string | null>(null);
+  const openKey = held === undefined ? own : held;
+  const setOpen = onOpenKey ?? setOwn;
   const shown = groups.filter((g) => g.count !== 0);
   const open = shown.find((g) => g.key === openKey && g.body);
   if (!shown.length) return null;

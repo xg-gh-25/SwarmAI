@@ -9,8 +9,7 @@
  * via OverlayShell. Each entry is pure data + a content render fn; the host owns all
  * chrome/geometry.
  */
-import { lazy, useEffect, useMemo, useState } from 'react';
-import { OpenSessionContext, overlaySessionOpener } from '../swarm-out/openSession';
+import { lazy, useEffect, useState } from 'react';
 import { getOverlayCtxBridge, registerOverlay, type DispatchPrompt, type OverlayRenderCtx } from './overlayRegistry';
 import WorkspaceOverlay from '../workspace-explorer/WorkspaceOverlay';
 import { continueInSession } from './continueInSession';
@@ -25,19 +24,15 @@ import { useOverlay } from '../../contexts/OverlayContext';
 // hovered item's code is loaded before the click. OverlayHost wraps spec.render(ctx)
 // in the <Suspense> a lazy component needs. (Measured 2026-10-23: index chunk
 // 3,975 kB before this, see the design doc §12 for after.)
-const CMBrainContent = lazy(() => OVERLAY_CHUNK.context().then((m) => ({ default: m.CMBrainContent })));
-const LibraryContent = lazy(() => OVERLAY_CHUNK.library().then((m) => ({ default: m.LibraryContent })));
 const NewBrainContent = lazy(() => OVERLAY_CHUNK['new-brain']().then((m) => ({ default: m.NewBrainContent })));
 const ChatsPage = lazy(() => OVERLAY_CHUNK.history().then((m) => ({ default: m.ChatsPage })));
 const ArtifactsContent = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ default: m.ArtifactsContent })));
 const NeedsPage = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedsPage })));
 const BotsContent = lazy(() => OVERLAY_CHUNK.bots().then((m) => ({ default: m.BotsContent })));
-const LearningContent = lazy(() => OVERLAY_CHUNK.learning().then((m) => ({ default: m.LearningContent })));
-const HealthContent = lazy(() => OVERLAY_CHUNK.health().then((m) => ({ default: m.HealthContent })));
 const CapabilitiesContent = lazy(() => OVERLAY_CHUNK.capabilities().then((m) => ({ default: m.CapabilitiesContent })));
 const PollinateContent = lazy(() => OVERLAY_CHUNK.pollinate().then((m) => ({ default: m.PollinateContent })));
 const UsageContent = lazy(() => OVERLAY_CHUNK.usage().then((m) => ({ default: m.UsageContent })));
-const BrainHub = lazy(() => OVERLAY_CHUNK['brain-hub']().then((m) => ({ default: m.BrainHub })));
+const BrainPage = lazy(() => OVERLAY_CHUNK['brain-hub']().then((m) => ({ default: m.BrainPage })));
 const SettingsPage = lazy(() => OVERLAY_CHUNK.settings());
 const EvalOverlay = lazy(() => OVERLAY_CHUNK.eval());
 
@@ -69,37 +64,16 @@ export function BotsSurface(props: { close: () => void; onDispatch?: DispatchPro
   return <BotsContent {...props} target={target} />;
 }
 
-/** Brain Hub inside the overlay provider: the General Brain's "Open Library" switches to
- *  the Library overlay the way its nav card does (Library has no show-event); a Hive run
- *  card in a Brain's Runs tab opens its session as Swarm Out's does. */
-function BrainHubSurface({ close, dispatchPrompt, openHiveSession }: { close: () => void;
-  dispatchPrompt?: (msg: string, opts?: { autoSend?: boolean }) => boolean;
-  openHiveSession?: (sessionId: string, title: string, readOnly?: boolean) => void }) {
-  const { openOverlay } = useOverlay();
-  const opener = useMemo(() => overlaySessionOpener(close, openHiveSession), [close, openHiveSession]);
-  return (
-    <OpenSessionContext.Provider value={opener}>
-      <BrainHub onRequestClose={close} onDispatch={dispatchPrompt ?? (() => false)}
-        onOpenLibrary={() => openOverlay('library')} />
-    </OpenSessionContext.Provider>
-  );
+// ── Brain ("what does Swarm know", places/brain/BrainPage) ───────────────────────────
+// One page for five ids: each says which of its views is opened. What every reply carries,
+// the library and "is it getting better" are views of it, not pages.
+for (const id of ['brain-hub', 'context', 'library', 'learning', 'health'] as const) {
+  registerOverlay({
+    id,
+    page: 'brain',
+    render: ({ close, dispatchPrompt }) => <BrainPage id={id} close={close} onDispatch={dispatchPrompt} />,
+  });
 }
-
-// ── brain-hub (M2 pilot) ────────────────────────────────────────────────────────────
-// Was: BrainHubDemoOverlay + useExclusiveOverlay('swarm:show-brain-hub') + a bespoke
-// <Modal fullscreen>. Now: one registry entry; content is the same <BrainHub/>.
-registerOverlay({
-  id: 'brain-hub',
-  render: ({ close, dispatchPrompt, openHiveSession }) => (
-    <div className="flex-1 overflow-hidden" data-testid="brain-hub-overlay">
-      {/* onRequestClose=close: once a prompt of the page is in a chat, the chat is shown.
-          onDispatch (item 3): the Distribute sub-tab injects + auto-sends the
-          `s_ddd-distribute` command via the ChatPage-owned dispatchPrompt bridge —
-          replacing the old clipboard-copy handoff. Same bridge NewBrain/Jobs use. */}
-      <BrainHubSurface close={close} dispatchPrompt={dispatchPrompt} openHiveSession={openHiveSession} />
-    </div>
-  ),
-});
 
 // ── swarmws (Workspace) ───────────────────────────────────────────────────────────────
 // WorkspaceOverlay (design workspace-working-location.md v5): SwarmWS + declared local
@@ -114,20 +88,6 @@ registerOverlay({
   ),
 });
 
-// ── context (C&M Global Brain) ────────────────────────────────────────────────────────
-// Was: CMBrainOverlay + useExclusiveOverlay('swarm:show-context'). Now: CMBrainContent
-// (self-contained, fetches its own data) registered as content; host owns chrome.
-registerOverlay({
-  id: 'context',
-  render: () => <CMBrainContent />,
-});
-
-// ── library (bookshelf) ───────────────────────────────────────────────────────────────
-registerOverlay({
-  id: 'library',
-  render: () => <LibraryContent />,
-});
-
 // ── new-brain (grow a new brain launcher) ────────────────────────────────────────────
 // Needs ctx.dispatchPrompt (ChatPage-owned, via the bridge) to land the manifest in a
 // chat tab. Fresh birth per open is automatic now (host mounts fresh each open).
@@ -139,7 +99,7 @@ registerOverlay({
 });
 
 /** New Brain needs the existing Brain names to refuse a duplicate before dispatch;
- *  it reads the same cached gallery query the Brain Hub uses (no extra fetch when warm). */
+ *  it reads the same cached list the Brain page uses (no extra fetch when warm). */
 function NewBrainWithNames({ close, onDispatch }: {
   close: () => void; onDispatch: (prompt: string, opts?: { autoSend?: boolean }) => boolean;
 }) {
@@ -219,22 +179,6 @@ registerOverlay({
   id: 'jobs',
   render: ({ close, dispatchPrompt }) => <BotsSurface close={close} onDispatch={dispatchPrompt} startOn="jobs" />,
 });
-
-// ── learning, health (BrainLearning) — how the Brain grows, and whether it works ──────
-registerOverlay({
-  id: 'learning',
-  render: ({ close, dispatchPrompt }) => <LearningSurface close={close} dispatchPrompt={dispatchPrompt} />,
-});
-registerOverlay({ id: 'health', render: () => <HealthSurface /> });
-
-function LearningSurface({ close, dispatchPrompt }: { close: () => void; dispatchPrompt?: DispatchPrompt }) {
-  const { openOverlay } = useOverlay();
-  return <LearningContent onDispatch={dispatchPrompt ?? (() => false)} close={close} onOpen={openOverlay} />;
-}
-function HealthSurface() {
-  const { openOverlay } = useOverlay();
-  return <HealthContent onOpen={openOverlay} />;
-}
 
 registerOverlay({
   id: 'pollinate',

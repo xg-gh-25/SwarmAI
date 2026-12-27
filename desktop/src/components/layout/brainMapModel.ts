@@ -1,21 +1,17 @@
 /**
- * brainMapModel — pure builders for the Brain map (Brain Hub detail "Map" view and
- * the Hub map above the card wall). No React, no fetch: every number comes from a
- * record the backend already produced (GET /ddd/brains[/{name}]). A Brain holds
+ * brainMapModel — what a Brain's page says about the Brain, worked out from the records the
+ * backend already produced (GET /ddd/brains[/{name}]). No React, no fetch. A Brain holds
  * knowledge only: Runs, their waits and their autonomy live in Pipelines and Swarm Out
  * (design docs/design/2026-11-01-brain-eval-and-runs.md §2), so nothing here reads a Run.
  *
  * Exports:
- *   SECTION_ORDER        the six DDD sections, map order
- *   sectionCounts        per-section count line from a BrainDetail
- *   needsYouItems        one queue: what waits on you in one Brain (needsCount: its total)
- *   brainPending         a Brain's own waiting items (Need You's count for it)
- *   hubSummary           Brain Hub home totals across all brains
- *   hubNeeds             Brain Hub home: everything waiting on you, all brains
- *   pendingSplit         health.pending split by source (escalations / jobs / other)
- *   brainSignal          the one signal a Hub card shows, and its sort rank
+ *   SECTION_ORDER        the six parts of a Brain, map order
+ *   sectionCounts        the count line of each part, from a BrainDetail
+ *   waitsOf              what of a Brain waits in Needs You, by kind, and its total
+ *   bornText             how far an unfinished setup is, and what comes next
  */
-import type { BrainDetail, BrainSummary, GeneralBrain, SectionKey } from '../../services/ddd';
+import type { TFunction } from 'i18next';
+import type { BrainDetail, BrainSummary, SectionKey } from '../../services/ddd';
 
 /** labelKey: the i18n key of the section's display name (render with t()). */
 export const SECTION_ORDER: { key: SectionKey; labelKey: string }[] = [
@@ -27,169 +23,51 @@ export const SECTION_ORDER: { key: SectionKey; labelKey: string }[] = [
   { key: 'delivery', labelKey: 'ui.brainMapModel.sectionDelivery' },
 ];
 
-/** The short count line under each hex. */
-export function sectionCounts(detail: BrainDetail | null): Record<SectionKey, string> {
+/** The short count line of each part. A part that holds nothing may be complete without. */
+export function sectionCounts(detail: BrainDetail | null, t: TFunction): Record<SectionKey, string> {
   const out = {} as Record<SectionKey, string>;
   for (const { key } of SECTION_ORDER) {
     const s = detail?.sections.find((x) => x.key === key);
-    if (!s) { out[key] = '--'; continue; }
-    if (key === 'knowledge') out[key] = `${s.entries.length} entries`;
-    else if (s.members.length === 0) out[key] = s.completeNotBroken ? 'none (ok)' : 'empty';
-    else out[key] = `${s.members.length} file${s.members.length === 1 ? '' : 's'}`;
+    if (!s) out[key] = '--';
+    else if (key === 'knowledge') out[key] = t('ui.brainMapModel.entries', { count: s.entries.length, n: s.entries.length.toLocaleString() });
+    else if (s.members.length === 0) out[key] = t(s.completeNotBroken ? 'ui.brainMapModel.noneFine' : 'ui.brainMapModel.empty');
+    else out[key] = t('ui.brainMapModel.files', { count: s.members.length });
   }
   return out;
 }
 
-export interface NeedItem {
-  kind: 'other';
-  id: string;
-  title: string;
-  detail: string;
-  /** how many of the Brain's waiting items this row stands for (an escalations row: N) */
-  count: number;
+export interface Waits { escalations: number; jobs: number; other: number; total: number }
+
+/** The attention channel's own split (`bySource`; it holds no Run). A backend without the split
+ *  sends only how many (`pending`): they count as one unnamed kind. */
+export function waitsOf(bySource: Record<string, number> | undefined, pending = 0): Waits {
+  if (!bySource) return { escalations: 0, jobs: 0, other: pending, total: pending };
+  const escalations = bySource.escalation ?? 0, jobs = bySource.job ?? 0;
+  const total = Object.values(bySource).reduce((x, y) => x + y, 0);
+  return { escalations, jobs, other: total - escalations - jobs, total };
 }
 
-/** What waits for a person in this Brain itself, one row per kind the attention channel
- *  holds: escalations, failing jobs, anything else. A Run waiting on you is not the
- *  Brain's (nor a Need You item): it waits in Pipelines / Swarm Out. The rows'
- *  counts add up to the Brain header's count (``brainPending``), so the header, the map's
- *  You and this list agree. The Project Agent never waits on the person: the agent keeps
- *  it current and fixes its problems (design 2026-11-01-project-agent-simple). */
-export function needsYouItems(bySource?: Record<string, number>): NeedItem[] {
-  const items: NeedItem[] = [];
-  if (!bySource) return items;
-  const split = pendingSplit({ health: { pending: 0 } as BrainSummary['health'], pendingBySource: bySource });
-  const rest: [string, number, string, string][] = [
-    ['escalations', split.escalations, `${plural(split.escalations, 'escalation')} to decide`, 'open Need You to answer'],
-    ['jobs', split.jobs, plural(split.jobs, 'failing job'), 'open Need You to triage'],
-    ['other', split.other, plural(split.other, 'other item'), 'open Need You'],
-  ];
-  for (const [id, n, title, detail] of rest) if (n > 0) items.push({ kind: 'other', id, title, detail, count: n });
-  return items;
-}
-
-/** How many waiting items a needs list stands for. */
-export const needsCount = (items: NeedItem[]): number => items.reduce((s, i) => s + i.count, 0);
-
-export interface HubSummary {
-  brains: number;
-  /** items waiting on a person in the Brains themselves (``brainPending``) */
-  needsYou: number;
-  /** brains whose setup is recorded as setting-up */
-  born: number;
-  /** entries CDF wrote in the last 7 days (each Brain's learnedWeek, the General Brain's
-   *  included), summed; null = no Brain reported it (an older daemon) */
-  learned: number | null;
-  learnedBrains: number;
-}
-
-/** How much an open item asks of the person, most first: an escalation is
- *  blocked on them; a failing job waits for a review; a Brain being born is setup.
- *  Only urgent and review carry a warm color on the Hub. */
-export type Severity = 'urgent' | 'review' | 'setup';
-export const SEVERITY_ORDER: Severity[] = ['urgent', 'review', 'setup'];
-
-export interface HubNeed {
-  brain: string;
-  /** escalations / jobs: counted per brain */
-  kind: 'escalations' | 'jobs';
-  id: string;
-  text: string;
-  /** how many items this row stands for (a per-brain count, or 1) */
-  count: number;
-  severity: Severity;
-  /** the built-in General Brain (opened by its own view, never by the name) */
-  builtin?: boolean;
-}
-
-/** health.pending split by source (the attention channel's own split; it holds no Run:
- *  a Run waits in Pipelines / Swarm Out). An old daemon without the split counts
- *  everything as one unnamed bucket. */
-export function pendingSplit(b: Pick<BrainSummary, 'health' | 'pendingBySource'>) {
-  const by = b.pendingBySource;
-  if (!by) return { escalations: 0, jobs: 0, other: b.health?.pending ?? 0 };
-  const escalations = by.escalation ?? 0, jobs = by.job ?? 0;
-  const total = Object.values(by).reduce((x, y) => x + y, 0);
-  return { escalations, jobs, other: total - escalations - jobs };
-}
-
-/** A Brain's own waiting items: the attention channel's count for it. */
-export function brainPending(b: Pick<BrainSummary, 'health' | 'pendingBySource'>): number {
-  const s = pendingSplit(b);
-  return s.escalations + s.jobs + s.other;
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** Every item across all brains that waits for a person in the Brain itself:
- *  escalations, then failing jobs and other items. Each is counted once, from the
- *  attention channel's count per source. */
-export function hubNeeds(brains: BrainSummary[], _general?: GeneralBrain | null): HubNeed[] {
-  const out: HubNeed[] = [];
-  for (const b of brains) {
-    const split = pendingSplit(b);
-    const row = (kind: HubNeed['kind'], count: number, severity: Severity, text: string) =>
-      out.push({ brain: b.name, kind, id: `${b.name}-${kind}`, text, count, severity });
-    if (split.escalations) row('escalations', split.escalations, 'urgent', `${plural(split.escalations, 'escalation')} to decide`);
-    if (split.jobs + split.other) row('jobs', split.jobs + split.other, 'review', `${plural(split.jobs + split.other, 'other item')} in Need You`);
-  }
-  const order: HubNeed['kind'][] = ['escalations', 'jobs'];
-  out.sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind));
-  return out;
-}
-
-export function hubSummary(brains: BrainSummary[], general?: GeneralBrain | null): HubSummary {
-  const reported = [...brains, ...(general ? [general] : [])].filter((b) => typeof b.learnedWeek === 'number');
-  return {
-    brains: brains.length,
-    needsYou: brains.reduce((s, b) => s + brainPending(b), 0),
-    born: brains.filter((b) => b.setupState === 'setting-up').length,
-    learned: reported.length ? reported.reduce((s, b) => s + (b.learnedWeek ?? 0), 0) : null,
-    learnedBrains: reported.filter((b) => (b.learnedWeek ?? 0) > 0).length,
-  };
-}
-
-/** A card's status: an open item's severity, `calm` when nothing waits (the card then
- *  shows no status at all). A Run's state is not the Brain's (Pipelines / Swarm Out). */
-export type BrainSignalTone = Severity | 'calm';
-export interface BrainSignal { tone: BrainSignalTone; text: string; rank: number }
-
-/** The ONE most pressing thing to say about a brain on its Hub card: what blocks on the
- *  person, then what waits for a review, then setup. */
-export function brainSignal(b: BrainSummary): BrainSignal {
-  const split = pendingSplit(b);
-  if (split.escalations) return { tone: 'urgent', rank: 0, text: `${plural(split.escalations, 'escalation')} to decide` };
-  if (split.jobs + split.other) return { tone: 'review', rank: 1, text: `${plural(split.jobs + split.other, 'item')} in Need You` };
-  if (b.projectAgentStatus === 'invalid') return { tone: 'review', rank: 1, text: 'Project Agent has problems' };
-  if (b.setupState === 'setting-up') return { tone: 'setup', rank: 3, text: bornText(b.setupProgress, b.setupParked) };
-  return { tone: 'calm', rank: 5, text: '' };
-}
-
-/** What each P6 check asks for, as the next thing to do (verify_ddd_complete.py names).
- *  A check not listed falls back to its own name without the number. */
+/** What each setup check asks for, as the next thing to do (verify_ddd_complete.py names,
+ *  without the number). A check not listed is said by its own name. */
 const NEXT_STEP: Record<string, string> = {
-  'Identity/Manifest': 'repair the manifest',
-  'Knowledge': 'create the four docs',
-  'Knowledge/structure': 'add the missing sections',
-  'Knowledge/content': 'write the first knowledge',
-  'Knowledge/format': 'fix the entry format',
-  'Knowledge/references': 'fix the broken references',
-  'Gates': 'add the gates folder',
-  'Capabilities': 'add the skills',
-  'Delivery Contract': 'bind the repo',
-  'Project Agent': 'draft the Project Agent',
-  'Refresher/code-intel': 'build the code graph',
+  'Identity/Manifest': 'ui.brainMapModel.next_manifest',
+  Knowledge: 'ui.brainMapModel.next_docs',
+  'Knowledge/structure': 'ui.brainMapModel.next_sections',
+  'Knowledge/content': 'ui.brainMapModel.next_content',
+  'Knowledge/format': 'ui.brainMapModel.next_format',
+  'Knowledge/references': 'ui.brainMapModel.next_references',
+  Gates: 'ui.brainMapModel.next_gates',
+  Capabilities: 'ui.brainMapModel.next_skills',
+  'Delivery Contract': 'ui.brainMapModel.next_repo',
+  'Project Agent': 'ui.brainMapModel.next_agent',
+  'Refresher/code-intel': 'ui.brainMapModel.next_graph',
 };
 
-/** "Being born · next: write the first knowledge (4/9) · 3 learned items waiting" — the next
- *  step first, so a truncated card still shows it; the count is the P6 checks done of
- *  all; *parked* (when any) the units learned in chats that are written once the setup
- *  is finished. */
-export function bornText(p: { done: number; total: number; next?: string | null } | null | undefined,
-  parked?: number | null): string {
-  const waiting = parked && parked > 0 ? ` · ${plural(parked, 'learned item')} waiting` : '';
-  if (!p) return `Being born${waiting}`;
-  const key = p.next ? p.next.replace(/^[^A-Za-z]+/, '').trim() : '';
-  const step = key ? (NEXT_STEP[key] ?? key.replace(/\//g, ' ')) : '';
-  return (step ? `Being born · next: ${step} (${p.done}/${p.total})` : `Being born · ${p.done} of ${p.total} checks`) + waiting;
+/** "Next: write the first knowledge (4 of 9 done). 2 learned items wait until it is finished."
+ *  — `parked`: what was learned in chats meanwhile, written once the setup is finished. */
+export function bornText(p: BrainSummary['setupProgress'], parked: number | null | undefined, t: TFunction): string {
+  const key = p?.next ? p.next.replace(/^[^A-Za-z]+/, '').trim() : '';
+  const step = key && (NEXT_STEP[key] ? t(NEXT_STEP[key]) : key.replace(/\//g, ' '));
+  return [p && (step ? t('ui.brainMapModel.nextStep', { step, done: p.done, total: p.total }) : t('ui.brainMapModel.doneOf', { done: p.done, total: p.total })),
+    parked && parked > 0 ? t('ui.brainMapModel.parked', { count: parked }) : ''].filter(Boolean).join(' ');
 }

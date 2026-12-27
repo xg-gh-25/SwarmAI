@@ -29,8 +29,7 @@ const EXEMPT: Record<string, { count: number; why: string }> = {
   'App.tsx': { count: 1, why: 'opaque full-window "backend unreachable" screen, not a dialog' },
   'components/common/BackendStartupOverlay.tsx': { count: 1, why: 'opaque full-window startup screen' },
   'components/common/ShutdownOverlay.tsx': { count: 1, why: 'spinner + one line, no controls' },
-  'components/layout/BrainHub.tsx': { count: 2, why: 'transparent click-outside catchers, no content' },
-  'components/code-intel/CodeGraph.tsx': { count: 1, why: 'fullscreen branch has no caller; BrainHub renders it inline' },
+  'components/code-intel/CodeGraph.tsx': { count: 1, why: 'fullscreen branch has no caller; the Brain page renders it inline' },
   'pages/eval/ui.tsx': {
     count: 1,
     why: 'drawer inside an OverlayHost card, whose transform makes the card its containing block (below the chat header)',

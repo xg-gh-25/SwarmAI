@@ -1,114 +1,39 @@
-/**
- * brainMapModel tests — the pure builders behind the Brain map.
- * Properties: counts come from the detail as-is; a Brain holds knowledge only, so
- * its needs-you queue, the Hub's queue, its count and its card signal hold the Brain's
- * own waiting items (escalations, jobs, repositories) and never a Run (design
- * 2026-11-01-brain-eval-and-runs §2.1).
- */
-import { describe, it, expect } from 'vitest';
+/** brainMapModel: the counts come from the detail as it is, and what waits is the Brain's own
+ *  items (escalations, jobs, others), never a Run. */
+import { describe, expect, it } from 'vitest';
+import i18n from '../../i18n';
 import type { BrainDetail } from '../../services/ddd';
-import { sectionCounts, needsYouItems, needsCount, hubSummary, hubNeeds, brainSignal, brainPending } from './brainMapModel';
-import type { GeneralBrain } from '../../services/ddd';
+import { bornText, sectionCounts, waitsOf } from './brainMapModel';
 
-const detail = {
-  name: 'P', kind: 'knowledge',
-  sections: [
-    { key: 'knowledge', members: [{ path: 'a', gitStatus: 'clean' }], entries: [{}, {}, {}], completeNotBroken: false },
-    { key: 'gates', members: [], entries: [], completeNotBroken: true },
-    { key: 'delivery', members: [{ path: 'bindings.yaml', gitStatus: 'clean' }], entries: [], completeNotBroken: false },
-  ],
-  health: { escalationPending: 0, recall: { value: null, experimental: true }, recentActivity: 4 },
-} as unknown as BrainDetail;
-describe('brainMapModel', () => {
-  it('sectionCounts reads the detail: entries for Knowledge, files elsewhere, empty-but-complete Gates', () => {
-    const c = sectionCounts(detail);
-    expect(c.knowledge).toBe('3 entries');
-    expect(c.gates).toBe('none (ok)');
-    expect(c.delivery).toBe('1 file');
-    expect(c.identity).toBe('--');
-    expect(sectionCounts(null).knowledge).toBe('--');
+const t = i18n.t.bind(i18n);
+const detail = { sections: [
+  { key: 'knowledge', members: [{ path: 'a' }], entries: [{}, {}, {}], completeNotBroken: false },
+  { key: 'gates', members: [], entries: [], completeNotBroken: true },
+  { key: 'refresher', members: [], entries: [], completeNotBroken: false },
+  { key: 'delivery', members: [{ path: 'bindings.yaml' }], entries: [], completeNotBroken: false }] } as unknown as BrainDetail;
+
+describe('sectionCounts', () => {
+  it('entries for what it knows, files elsewhere; nothing is fine for one part and missing for another', () => {
+    const c = sectionCounts(detail, t);
+    expect([c.knowledge, c.delivery, c.gates, c.identity]).toEqual(['3 entries', '1 file', t('ui.brainMapModel.noneFine'), '--']);
+    expect(c.refresher).toBe(t('ui.brainMapModel.empty'));
+    expect(c.refresher).not.toBe(c.gates);
   });
+  it('makes nothing up before the detail is read', () => { expect(new Set(Object.values(sectionCounts(null, t)))).toEqual(new Set(['--'])); });
+});
 
-  it('needsYouItems: the Brain\'s own waiting items, one counted row per kind', () => {
-    expect(needsYouItems()).toEqual([]);
-    const by = { escalation: 2, job: 1, other_source: 1 };
-    const items = needsYouItems(by);
-    expect(items.map((i) => `${i.id}:${i.count}`)).toEqual(['escalations:2', 'jobs:1', 'other:1']);
-    // the rows add up to the Brain header's count
-    const b = { health: { pending: 4 }, pendingBySource: by } as never;
-    expect(needsCount(items)).toBe(brainPending(b));
-    expect(brainPending(b)).toBe(4);
-  });
-
-  const brain = (name: string, o: Record<string, unknown> = {}, h: Record<string, unknown> = {}) => ({
-    name, kind: 'knowledge', lifecycleStage: 'GROW', sectionsPresent: {},
-    health: { pending: 0, liveRun: false, lastChangeRelative: '--', ...h }, ...o,
-  }) as never;
-
-  it('hubSummary: Need you is the Brains\' own waiting items, never their Runs', () => {
-    const brains = [
-      brain('A', { learnedWeek: 5, setupState: 'setting-up', pendingBySource: { escalation: 2 } },
-        { pending: 2, liveRun: true }),
-      brain('B', { learnedWeek: 0 }),
-      brain('C'),
-    ];
-    expect(hubSummary(brains)).toEqual({ brains: 3, needsYou: 2, born: 1, learned: 5, learnedBrains: 1 });
-    // no brain reports learnedWeek (old daemon) -> UNKNOWN, never 0
-    expect(hubSummary([brain('C')]).learned).toBeNull();
-    // the General Brain's week is in the total
-    const general = { name: 'General', description: null, library: { files: 1, bytes: 1 }, projectAgentStatus: 'ready' as const,
-      shadowed: false, learnedWeek: 2 };
-    expect(hubSummary(brains, general).learned).toBe(7);
-  });
-
-  it('hubNeeds: each brain\'s escalations and jobs; never a Run or a Project Agent', () => {
-    const items = hubNeeds([
-      brain('A', { projectAgentStatus: 'ready', pendingBySource: {} }, { pending: 0, liveRun: true }),
-      brain('B', { projectAgentStatus: 'ready', pendingBySource: { escalation: 2, job: 1 } }, { pending: 3 }),
-      brain('C', { projectAgentStatus: 'invalid' })]);
-    expect(items.map((i) => i.id)).toEqual(['B-escalations', 'B-jobs']);
-    expect(items[0]).toMatchObject({ brain: 'B', kind: 'escalations', text: '2 escalations to decide', count: 2, severity: 'urgent' });
-    expect(items[1]).toMatchObject({ brain: 'B', kind: 'jobs', text: '1 other item in Need You', severity: 'review' });
-    expect(hubSummary([brain('B', { projectAgentStatus: 'invalid' }), brain('C', { projectAgentStatus: 'ready' })]).needsYou).toBe(0);
-  });
-
-  it('brainSignal picks the one most pressing thing of the Brain: blocked > review > setup', () => {
-    // a Run waiting or going is not the Brain's status
-    expect(brainSignal(brain('A', { pendingBySource: {} }, { pending: 0, liveRun: true })))
-      .toMatchObject({ tone: 'calm', text: '' });
-    expect(brainSignal(brain('B2', { pendingBySource: { escalation: 1 } }, { pending: 1 }))).toMatchObject({ tone: 'urgent', text: '1 escalation to decide' });
-    // no split (old daemon): one unnamed bucket
-    expect(brainSignal(brain('B4', {}, { pending: 2 })).text).toBe('2 items in Need You');
-    expect(brainSignal(brain('B', { pendingBySource: { job: 2 } }, { pending: 2 })).tone).toBe('review');
-    expect(brainSignal(brain('D', { setupState: 'setting-up' }))).toMatchObject({ tone: 'setup', text: 'Being born' });
-    expect(brainSignal(brain('D2', { setupState: 'setting-up', setupProgress: { done: 4, total: 7 } })).text)
-      .toBe('Being born · 4 of 7 checks');
-    expect(brainSignal(brain('D3', { setupState: 'setting-up',
-      setupProgress: { done: 4, total: 9, next: '② Knowledge/content' } })).text)
-      .toBe('Being born · next: write the first knowledge (4/9)');
-    expect(brainSignal(brain('D4', { setupState: 'setting-up',
-      setupProgress: { done: 8, total: 9, next: '⑦ Something New' } })).text)
-      .toBe('Being born · next: Something New (8/9)');
-    // what CDF holds until the setup is finished, last (a truncated card keeps the step)
-    expect(brainSignal(brain('D5', { setupState: 'setting-up', setupParked: 3,
-      setupProgress: { done: 4, total: 9, next: '② Knowledge/content' } })).text)
-      .toBe('Being born · next: write the first knowledge (4/9) · 3 learned items waiting');
-    expect(brainSignal(brain('D6', { setupState: 'setting-up', setupParked: 1 })).text)
-      .toBe('Being born · 1 learned item waiting');
-    expect(brainSignal(brain('D7', { setupState: 'setting-up', setupParked: 0 })).text).toBe('Being born');
-    expect(brainSignal(brain('H', { projectAgentStatus: 'invalid' }))).toMatchObject({ tone: 'review', text: 'Project Agent has problems' });
-    expect(brainSignal(brain('F'))).toMatchObject({ tone: 'calm', rank: 5 });
+describe('waitsOf', () => {
+  it('by kind, and the total is their sum', () => {
+    expect(waitsOf({ escalation: 2, job: 1, other_source: 3 }, 6)).toEqual({ escalations: 2, jobs: 1, other: 3, total: 6 });
+    expect(waitsOf(undefined, 0).total).toBe(0);
   });
 });
 
-describe('the built-in General Brain in Need You (F2)', () => {
-  const g = (status: GeneralBrain['projectAgentStatus']): GeneralBrain =>
-    ({ name: 'General', description: null, library: { files: 1, bytes: 1 }, projectAgentStatus: status, shadowed: false });
-
-  it('its Runner Agent is never a Need You row, whatever its state', () => {
-    for (const st of ['ready', 'invalid', null] as const) {
-      expect(hubNeeds([], g(st))).toEqual([]);
-      expect(hubSummary([], g(st)).needsYou).toBe(0);
-    }
+describe('bornText', () => {
+  it('how far the setup is, what comes next, and what waits for it', () => {
+    const s = bornText({ done: 4, total: 9, next: '② Knowledge/content' }, 2, t);
+    expect(s).toContain('4 of 9');
+    expect(s).toMatch(/2 things/);
   });
+  it('nothing to say without either', () => { expect(bornText(null, null, t)).toBe(''); });
 });
