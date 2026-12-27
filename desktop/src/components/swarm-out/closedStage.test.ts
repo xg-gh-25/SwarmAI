@@ -12,7 +12,8 @@ import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
 import type { SwarmOutRun } from '../../services/swarmOut';
-import { CLOSED_WHYS, DONE_STAGES, STAGE_TONE, stageLabel } from './runReview';
+import { CLOSED_WHYS, DONE_STAGES, stageLabel } from './runReview';
+import { STAGE_TONE_KIND } from './stage';
 import { stateLabel } from './live';
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -32,7 +33,7 @@ describe('closed stage', () => {
     expect(DONE_STAGES).toContain('closed');
     expect(DONE_STAGES).not.toContain('discarded' as never);
     expect(DONE_STAGES).not.toContain('expired' as never);
-    expect(STAGE_TONE.closed).toBe('var(--color-text-muted)');
+    expect(STAGE_TONE_KIND.closed).toBe('unknown');
 
     const labels = (['discarded', 'reverted', 'expired', 'hive_gone'] as const).map((w) => stageLabel('closed', w));
     expect(CLOSED_WHYS).toEqual(['discarded', 'reverted', 'expired', 'hive_gone']);

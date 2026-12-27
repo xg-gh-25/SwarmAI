@@ -142,7 +142,7 @@ beforeEach(() => {
 const panel = () => screen.getByTestId('swarm-out-dashboard');
 
 describe('in English, nothing on the panel is Chinese', () => {
-  it('the run view, and a run’s big card on every tab and box', async () => {
+  it('the run view, and a run’s pop-up on every record, page and box', async () => {
     render(<SwarmOutDashboard now={NOW} />);
     await screen.findAllByTestId('so-run-card');
     await screen.findAllByTestId('so-fleet-pill');
@@ -151,10 +151,16 @@ describe('in English, nothing on the panel is Chinese', () => {
     fireEvent.click(rich);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
     await within(overlay).findByTestId('swarm-out-review-report');
-    for (const tab of ['autonomy', 'process', 'cost', 'lessons', 'deliverable']) {
+    expect(cjkIn(overlay.outerHTML)).toEqual([]);
+    for (const tab of ['autonomy', 'process', 'cost', 'lessons']) {
       fireEvent.click(within(overlay).getByTestId(`swarm-out-review-tab-${tab}`));
       expect(cjkIn(overlay.outerHTML)).toEqual([]);
     }
+    fireEvent.click(within(overlay).getByTestId('swarm-out-review-record-back'));
+    fireEvent.click(within(overlay).getByTestId('swarm-out-review-open-changes'));
+    expect(within(overlay).getByTestId('swarm-out-review-page')).toBeTruthy();
+    expect(cjkIn(overlay.outerHTML)).toEqual([]);
+    fireEvent.click(within(overlay).getByTestId('swarm-out-review-back'));
     fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-rerun'));
     expect(cjkIn(overlay.outerHTML)).toEqual([]);
     fireEvent.click(within(overlay).getByTestId('swarm-out-review-cancel'));
@@ -162,7 +168,7 @@ describe('in English, nothing on the panel is Chinese', () => {
     expect(cjkIn(overlay.outerHTML)).toEqual([]);
     fireEvent.click(within(overlay).getByTestId('swarm-out-review-cancel'));
     fireEvent.keyDown(window, { key: 'j' });                             // the stopped run
-    expect(within(overlay).getByTestId('swarm-out-review-stage').textContent).toContain('Stopped · ended with an error');
+    expect(within(overlay).getByTestId('swarm-out-review-stage').textContent).toContain('ended with an error');
     expect(cjkIn(overlay.outerHTML)).toEqual([]);
   });
 

@@ -6,11 +6,9 @@
  *  - sections: does "waiting for you" hold needs-your-answer > awaiting > stopped, the
  *    longest waiting first; does a settled run leave it; do the Brain chips come from
  *    the rows (no fixed Brain);
- *  - the command panel: does it render exactly the backend's actions (primary first,
- *    discard last, nothing else), and does each command call its route (accept on the
- *    result shown, landed by hand, stop, re-run with the text, discard with the note);
- *  - do re-run and discard open a big box in place (at least 6 rows for a correction),
- *    and does a single-key shortcut never fire while typing in it;
+ *  - the commands: does the pop-up offer exactly the backend's actions, and does each call
+ *    its route (accept on the result shown, landed by hand, stop, a correction with its
+ *    text, discard with the note); a single key never fires while typing;
  *  - the list: Open session on every row that may open (none on a discarded one), Stop
  *    on a running one, a click opens the card, J walks the runs waiting for you, and a
  *    settled run moves the card on;
@@ -23,9 +21,9 @@
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { renderHook } from '@testing-library/react';
-import { createElement, useState, type ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { swarmOutService, type SwarmOutAction, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
-import { CommandPanel, RunOverlay, type PanelMode } from './RunOverlay';
+import { RunOverlay } from './RunOverlay';
 import { RunList } from './RunList';
 import { OpenSessionContext, PanelHiddenContext, useOpenRun } from './openSession';
 import { brainChips, clock, sections, stageLabel, unsealedCommits, waitsOnPerson } from './runReview';
@@ -81,6 +79,9 @@ function run(id: string, stage: SwarmOutRun['stage'], over: Partial<SwarmOutRun>
 }
 
 beforeEach(() => { vi.clearAllMocks(); svc.result.mockImplementation(() => new Promise(() => {})); });
+/** The result is read and on screen: only then can it be accepted. */
+const readable = () => svc.result.mockResolvedValue({ record: { result: run('x1', 'awaiting').result } } as never);
+const canAccept = () => waitFor(() => expect((screen.getByTestId('swarm-out-cmd-accept') as HTMLButtonElement).disabled).toBe(false));
 
 // ── sections ────────────────────────────────────────────────────────────────
 
@@ -177,84 +178,42 @@ describe('waits on the person: the tab and the panel read one judgment', () => {
   });
 });
 
-// ── the command panel ───────────────────────────────────────────────────────
+// ── the commands ────────────────────────────────────────────────────────────
 
-/** The panel with its mode held as the card holds it. */
-function Panel({ r, onDone }: { r: SwarmOutRun; onDone: (closed: boolean) => void }) {
-  const [mode, setMode] = useState<PanelMode>('list');
-  return <CommandPanel r={r} full={null} mode={mode} setMode={setMode} onDone={onDone} onShowDeliverable={() => {}} />;
-}
-const panel = (r: SwarmOutRun, onDone = vi.fn(), open: ((s: string, t: string, ro?: boolean) => void) | null = vi.fn()) => {
-  render(<OpenSessionContext.Provider value={open}><Panel r={r} onDone={onDone} /></OpenSessionContext.Provider>);
-  return onDone;
+const panel = (r: SwarmOutRun, onSettled = vi.fn(), open: ((s: string, t: string, ro?: boolean) => void) | null = vi.fn()) => {
+  render(<OpenSessionContext.Provider value={open}><RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
+    onSelect={vi.fn()} onSettled={onSettled} onClose={vi.fn()} onReload={vi.fn()} /></OpenSessionContext.Provider>);
+  return onSettled;
 };
-const shown = () => screen.getAllByTestId(/^swarm-out-cmd-/).map((b) => `${b.dataset.primary ? '*' : ''}${b.getAttribute('data-testid')!.replace('swarm-out-cmd-', '')}`);
+const shown = () => screen.queryAllByTestId(/^swarm-out-cmd-/).map((b) => b.dataset.testid!.replace('swarm-out-cmd-', '')).sort();
 
-describe('the command panel', () => {
-  it.each(Object.keys(ACTIONS).filter((k) => ACTIONS[k].length))('renders exactly the %s actions, primary first, discard last', (stage) => {
+describe('the commands', () => {
+  it.each(Object.keys(ACTIONS))('offers exactly the %s actions', (stage) => {
     panel(run('x1', stage as SwarmOutRun['stage']));
-    const want = ACTIONS[stage].filter((a) => a.variant !== 'hint');       // a hint is not a button
-    const order = [...want.filter((a) => a.primary), ...want.filter((a) => !a.primary && a.key !== 'discard'), ...want.filter((a) => a.key === 'discard')];
-    expect(shown()).toEqual(order.map((a) => `${a.primary ? '*' : ''}${a.key}`));
-  });
-
-  it('waiting on an answer, the panel points to the card instead of offering an Answer button', () => {
-    panel(run('x1', 'needs_answer'));
-    expect(screen.queryByTestId('swarm-out-cmd-answer')).toBeNull();
-    expect(screen.getByTestId('swarm-out-command-hint').textContent).toContain('card on the left');
-  });
-
-  it('with no wait card here, the hint says where to answer instead', () => {
-    render(<CommandPanel r={run('x1', 'needs_answer')} full={null} mode="list" setMode={vi.fn()} onDone={vi.fn()}
-      onShowDeliverable={vi.fn()} hasWaits={false} />);
-    expect(screen.getByTestId('swarm-out-command-hint').textContent).not.toContain('card on the left');
+    expect(shown()).toEqual(ACTIONS[stage].filter((a) => a.variant !== 'hint').map((a) => a.key as string).sort());   // a hint is not a button
   });
 
   it('a Swarm Run child says whose it is, and offers the person no take or correction (I12)', () => {
-    panel(run('x1', 'awaiting', { parent_run: 'run_0123456789ab', wp: 'W1',
-      actions: [A('open_session'), A('discard')] }));
+    panel(run('x1', 'awaiting', { parent_run: 'run_0123456789ab', wp: 'W1', actions: [A('open_session'), A('discard')] }));
     expect(screen.getByTestId('swarm-out-child-of').textContent).toContain('part of Swarm Run “run_0123456789ab”');   // its id until its title is read
-    expect(shown()).toEqual(['open_session', 'discard']);
+    expect(shown()).toEqual(['discard', 'open_session']);
     expect(stageLabel('accepted', 'swarm_run')).toBe('Handled by the Swarm Run');
   });
 
-  it('a button holds only its name and key; what it does is a line apart', () => {
+  it('a button holds only its name and key; what it does is on its hover', () => {
     panel(run('x1', 'awaiting'));
-    const accept = screen.getByTestId('swarm-out-cmd-accept');
-    expect(accept.textContent).toBe('AcceptA');
-    expect(accept.textContent).not.toContain('settled');
-    expect(screen.getAllByTestId('swarm-out-command-help').map((h) => h.textContent).join(' ')).toContain('this run is settled');
+    expect(screen.getByTestId('swarm-out-cmd-accept').textContent).toBe('AcceptA');
+    expect(screen.getByTestId('swarm-out-cmd-accept').title).toContain('the run is done');
     expect(screen.getByTestId('swarm-out-cmd-discard').textContent).toBe('Discard…⇧D');
   });
 
-  it.each([['answer_sent', 'Answered, waiting for the Hive'], ['answer_refused', 'Answer not used']])(
-    'the state line says %s', (reason, text) => {
-      panel(run('x1', reason === 'answer_sent' ? 'running' : 'needs_answer', { state_reason: reason,
-        actions: reason === 'answer_sent' ? [A('open_session'), A('discard')] : [A('open_session', true), A('discard')] }));
-      expect(screen.getByTestId('swarm-out-review-stage').textContent).toContain(text);
-    });
-
-  it.each([['discard', 'swarm-out-review-discard'], ['rerun', 'swarm-out-review-rerun']])(
-    '%s confirms in the one sheet: Cancel and the confirm side by side', (key, id) => {
-      panel(run('x1', 'awaiting'));
-      fireEvent.click(screen.getByTestId(`swarm-out-cmd-${key}`));
-      const sheet = screen.getByTestId('confirm-sheet');
-      expect(sheet.getAttribute('data-for')).toBe(id);
-      const row = screen.getByTestId('swarm-out-review-cancel').parentElement!;
-      expect(row.contains(screen.getByTestId('swarm-out-review-submit'))).toBe(true);
-      expect((screen.getByTestId('swarm-out-review-box') as HTMLTextAreaElement).rows).toBeGreaterThanOrEqual(4);
-    });
-
-  it('a discarded run offers nothing', () => {
-    panel(run('x1', 'closed', { why: 'discarded' }));
-    expect(screen.queryAllByTestId(/^swarm-out-cmd-/)).toHaveLength(0);
-  });
-
   it('accept passes on the result shown and moves on', async () => {
-    const done = panel(run('x1', 'awaiting'));
+    readable();
+    const settled = panel(run('x1', 'awaiting'));
+    await canAccept();
     fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
     await waitFor(() => expect(svc.accept).toHaveBeenCalledWith('x1', ENDED));
-    expect(done).toHaveBeenCalledWith(true);
+    expect(settled).toHaveBeenCalledWith('x1');
   });
 
   it('commits that cannot be taken as they are: "I merged it by hand" says why and asks once more', async () => {
@@ -268,88 +227,35 @@ describe('the command panel', () => {
     await waitFor(() => expect(svc.manualLanded).toHaveBeenCalledWith('x1'));
   });
 
-  it('re-run sits with accept; only open session is under "Also"', () => {
-    panel(run('x1', 'awaiting'));
-    const also = screen.getByText('Also').parentElement!;
-    expect(within(also).queryByTestId('swarm-out-cmd-rerun')).toBeNull();
-    expect(within(also).getByTestId('swarm-out-cmd-open_session')).toBeTruthy();
-  });
-
   it('⌘↩ pressed twice sends the correction once', async () => {
     let finish: () => void = () => {};
     svc.rerun.mockImplementationOnce(() => new Promise<undefined>((r) => { finish = () => r(undefined); }));
-    panel(run('x1', 'awaiting'));
+    const settled = panel(run('x1', 'awaiting'));
     fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
     const box = screen.getByTestId('swarm-out-review-box');
-    fireEvent.change(box, { target: { value: 'again' } });
+    expect((screen.getByTestId('swarm-out-review-submit') as HTMLButtonElement).disabled).toBe(true);   // nothing to send yet
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+    expect(svc.rerun).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: 'Count by day too' } });
     fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
     fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
     await act(async () => { finish(); });
     expect(svc.rerun).toHaveBeenCalledTimes(1);
-  });
-
-  it('accept that lands commits shows the review of each repository in the panel', () => {
-    panel(run('x1', 'awaiting', { actions: [A('accept', true, 'land'), A('rerun'), A('discard')] }));
-    fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
-    expect(screen.getByTestId('swarm-out-review-land')).toBeTruthy();
-    expect(svc.accept).not.toHaveBeenCalled();
-  });
-
-  it('a landing the commits refuse leads to "I landed them by hand"', async () => {
-    const base = run('x1', 'awaiting').result!;
-    const full = { ...base, work: { ...base.work, repos: [{ dir: 'Hive/work/x/repos/a', url: 'https://github.com/acme/a.git',
-      files: [], commits: [], bundle: { key: 'k', sha256: 's', available: true } }] } } as never;
-    svc.returnPrepare.mockRejectedValue({ detail: 'the commits do not apply onto main (a conflict)' });
-    function WithFull() {
-      const [mode, setMode] = useState<PanelMode>('list');
-      return <CommandPanel r={run('x1', 'awaiting', { actions: [A('accept', true, 'land'), A('rerun'), A('discard')] })}
-        full={full} fullRead mode={mode} setMode={setMode} onDone={vi.fn()} onShowDeliverable={() => {}} />;
-    }
-    render(<OpenSessionContext.Provider value={vi.fn()}><WithFull /></OpenSessionContext.Provider>);
-    fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
-    fireEvent.click(await screen.findByTestId('swarm-out-return-by-hand'));
-    expect(screen.getByTestId('swarm-out-review-manual')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('swarm-out-review-submit'));
-    await waitFor(() => expect(svc.manualLanded).toHaveBeenCalledWith('x1'));
-  });
-
-  it('with another repository still to land, a refused one offers no "by hand" (it would count for both)', async () => {
-    const base = run('x1', 'awaiting').result!;
-    const repo = (d: string) => ({ dir: d, url: `https://github.com/acme/${d}.git`, files: [], commits: [],
-      bundle: { key: d, sha256: 's', available: true } });
-    const full = { ...base, work: { ...base.work, repos: [repo('a'), repo('b')] } } as never;
-    svc.returnPrepare.mockRejectedValue({ detail: 'the commits do not apply onto main (a conflict)' });
-    function WithFull() {
-      const [mode, setMode] = useState<PanelMode>('land');
-      return <CommandPanel r={run('x1', 'awaiting', { actions: [A('accept', true, 'land'), A('rerun'), A('discard')] })}
-        full={full} fullRead mode={mode} setMode={setMode} onDone={vi.fn()} onShowDeliverable={() => {}} />;
-    }
-    render(<OpenSessionContext.Provider value={vi.fn()}><WithFull /></OpenSessionContext.Provider>);
-    await waitFor(() => expect(screen.getAllByTestId('swarm-out-return-error')).toHaveLength(2));
-    expect(screen.queryByTestId('swarm-out-return-by-hand')).toBeNull();
-  });
-
-  it('re-run opens a big box in place and sends the text into the session', async () => {
-    const done = panel(run('x1', 'awaiting'));
-    fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
-    const box = screen.getByTestId('swarm-out-review-box') as HTMLTextAreaElement;
-    expect(Number(box.getAttribute('rows'))).toBeGreaterThanOrEqual(6);
-    expect((screen.getByTestId('swarm-out-review-submit') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(box, { target: { value: 'Count by day too' } });
-    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
-    await waitFor(() => expect(svc.rerun).toHaveBeenCalledWith('x1', 'Count by day too'));
-    expect(done).toHaveBeenCalledWith(false);      // the run goes on: the card stays
+    expect(svc.rerun).toHaveBeenCalledWith('x1', 'Count by day too');
+    expect(settled).not.toHaveBeenCalled();                              // the run goes on: it stays
   });
 
   it('discard asks first, says what it removes, takes an optional note', async () => {
-    const done = panel(run('x1', 'stopped', { settle: { code: 'unsealed', why_not: ['code'], settled: null } }));
+    const settled = panel(run('x1', 'stopped', { settle: { code: 'unsealed', why_not: ['code'], settled: null } }));
     fireEvent.click(screen.getByTestId('swarm-out-cmd-discard'));
     expect(svc.discard).not.toHaveBeenCalled();
     expect(screen.getByTestId('swarm-out-review-discard').textContent).toContain('never came back');
+    const row = screen.getByTestId('swarm-out-review-cancel').parentElement!;
+    expect(row.contains(screen.getByTestId('swarm-out-review-submit'))).toBe(true);
     fireEvent.change(screen.getByTestId('swarm-out-review-box'), { target: { value: 'not needed' } });
     fireEvent.click(screen.getByTestId('swarm-out-review-submit'));
     await waitFor(() => expect(svc.discard).toHaveBeenCalledWith('x1', 'not needed'));
-    expect(done).toHaveBeenCalledWith(true);
+    expect(settled).toHaveBeenCalledWith('x1');
   });
 
   it('discard warns of unsealed commits on an answer task too: its settle code is none, its repositories hold them', () => {
@@ -389,6 +295,7 @@ describe('the command panel', () => {
   });
 
   it('a single key gives its command, but never while typing', async () => {
+    readable();
     panel(run('x1', 'awaiting'));
     fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
     const box = screen.getByTestId('swarm-out-review-box');
@@ -397,29 +304,23 @@ describe('the command panel', () => {
     expect(svc.accept).not.toHaveBeenCalled();
     expect(screen.queryByTestId('swarm-out-review-discard')).toBeNull();
     fireEvent.click(screen.getByTestId('swarm-out-review-cancel'));
-    fireEvent.keyDown(window, { key: 'a' });
+    await canAccept();
+    fireEvent.keyDown(document.body, { key: 'a' });
     await waitFor(() => expect(svc.accept).toHaveBeenCalledWith('x1', ENDED));
   });
 
-  it('no single key fires while the cursor is in any field (an answer box on the card)', () => {
-    render(<><input data-testid="other-field" /><OpenSessionContext.Provider value={vi.fn()}>
-      <Panel r={run('x1', 'awaiting')} onDone={vi.fn()} /></OpenSessionContext.Provider></>);
-    fireEvent.keyDown(screen.getByTestId('other-field'), { key: 'a' });
-    fireEvent.keyDown(screen.getByTestId('other-field'), { key: 'D', shiftKey: true });
-    expect(svc.accept).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('swarm-out-review-discard')).toBeNull();
-  });
-
-  it('stop stops and keeps the card', async () => {
-    const done = panel(run('x1', 'running'));
+  it('stop stops and stays', async () => {
+    const settled = panel(run('x1', 'running'));
     fireEvent.click(screen.getByTestId('swarm-out-cmd-stop'));
     await waitFor(() => expect(svc.stop).toHaveBeenCalledWith('x1'));
-    expect(done).toHaveBeenCalledWith(false);
+    expect(settled).not.toHaveBeenCalled();
   });
 
   it('a refused command says why', async () => {
     svc.accept.mockRejectedValueOnce({ response: { data: { detail: 'this run is closed' } } });
+    readable();
     panel(run('x1', 'awaiting'));
+    await canAccept();
     fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
     expect((await screen.findByTestId('swarm-out-review-error')).textContent).toContain('this run is closed');
   });
@@ -450,16 +351,19 @@ describe('the run list', () => {
   });
 
   it('a click opens the card; J walks the runs waiting for you; a settled run moves the card on', async () => {
+    readable();
     list([run('a1', 'awaiting'), run('a2', 'awaiting'), run('r1', 'running')]);
     fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
     expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
     fireEvent.keyDown(window, { key: 'j' });
     expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 2 / 2');
+    await canAccept();
     fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-accept'));
     await waitFor(() => expect(svc.accept).toHaveBeenCalledTimes(1));
     // the accepted run leaves the order: one left
     await waitFor(() => expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 1'));
+    await canAccept();
     fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
     await waitFor(() => expect(svc.accept).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull());   // nothing left: closed
@@ -472,7 +376,7 @@ describe('the run list', () => {
     fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-rerun'));
     const box = within(overlay).getByTestId('swarm-out-review-box') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'half written' } });
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-stage'));   // focus off the box
+    fireEvent.click(within(overlay).getByTestId('swarm-out-review-state'));   // focus off the box
     fireEvent.keyDown(window, { key: 'j' });
     fireEvent.mouseDown(overlay);
     expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
@@ -497,7 +401,6 @@ describe('the run list', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
     expect((within(overlay).getByPlaceholderText(/Enter your custom answer/) as HTMLInputElement).value).toBe('80');
-    // the card is above the tabs, not inside what came back
     expect(within(overlay).getByTestId('swarm-out-review-waits')).toBeTruthy()
   });
 
@@ -521,9 +424,7 @@ describe('the run list', () => {
       <RunList runs={[run('q2', 'needs_answer')]} asks={[]} now={NOW} onReload={vi.fn()} /></OpenSessionContext.Provider>);
     fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
     const lone = await screen.findByTestId('swarm-out-review-overlay');
-    fireEvent.click(within(lone).getByTestId('swarm-out-review-tab-cost'));
-    fireEvent.keyDown(within(lone).getByRole('dialog'), { key: 'w' });
-    expect(within(lone).getByTestId('swarm-out-review-tab-deliverable').getAttribute('aria-selected')).toBe('true');
+    expect(within(lone).getByTestId('swarm-out-review-answer-elsewhere').textContent).toContain('Swarm Out');
   });
 
   it('closing the card puts focus back on the row that opened it', async () => {
@@ -625,7 +526,9 @@ describe('the big card', () => {
     work: { ...run('x1', 'awaiting').result!.work, files: [{ path: '/hive/r.md', kind: 'content', local: 'Projects/P/deliverables/hive/x/r.md' }] } });
 
   it('opened from the history, settling a record closes the card and drops it from J / K', async () => {
+    readable();
     const p = card(run('x1', 'awaiting'), { walk: 'records', order: ['x0', 'x1', 'x2'] });
+    await canAccept();
     fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
     await waitFor(() => expect(p.onClose).toHaveBeenCalled());
     expect(p.onSettled).toHaveBeenCalledWith('x1');

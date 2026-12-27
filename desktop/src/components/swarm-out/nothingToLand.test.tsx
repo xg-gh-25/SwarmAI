@@ -51,7 +51,7 @@ const card = (r: SwarmOutRun) => render(<RunOverlay runs={[r]} asks={[]} order={
   onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
 
 const states = () => within(screen.getByTestId('swarm-out-card-track')).getAllByTestId('swarm-out-card-station')
-  .map((s) => [s.dataset.station, s.dataset.state]);
+  .map((s) => `${s.dataset.station}:${s.dataset.state}`);
 
 describe('a commits run with nothing back', () => {
   it('the card of a commits run with nothing back never shows LAND passed or awaiting acceptance', () => {
@@ -59,13 +59,11 @@ describe('a commits run with nothing back', () => {
     // no live session answers for it: it is the person's to re-run or discard
     expect(dispatchTrack(r)).toEqual({ at: 'return', kind: 'you' });
     const view = card(r);
-    expect(states()).toEqual([['sent', 'passed'], ['on_hive', 'passed'], ['return', 'here'], ['land', 'ahead'],
-      ['judge', 'ahead']]);
+    expect(states()).toEqual(['sent:done', 'hive:done', 'return:on', 'review:ahead', 'land:ahead', 'judge:ahead']);
     const text = document.body.textContent ?? '';
     expect(text).not.toContain('Awaiting acceptance');
     expect(text).not.toContain("waiting for the agent's verdict");
     expect(screen.getByTestId('swarm-out-review-stage').textContent).toContain('nothing came back to land');
-    expect(screen.getByTestId('swarm-out-review-why-not').textContent).toContain('nothing came back to land');
     // re-run leads, discard is there, nothing to accept
     expect(screen.getByTestId('swarm-out-cmd-rerun').dataset.primary).toBe('true');
     expect(screen.queryByTestId('swarm-out-cmd-accept')).toBeNull();
@@ -78,7 +76,6 @@ describe('a commits run with nothing back', () => {
       settle: { code: 'none', why_not: [], settled: { at: '2026-12-01T00:40:00Z', outcome: 'abandoned' } } as SwarmOutRun['settle'] });
     expect(dispatchTrack(closed)).toEqual({ at: 'return', kind: 'done' });
     card(closed);
-    expect(states()).toEqual([['sent', 'passed'], ['on_hive', 'passed'], ['return', 'passed'], ['land', 'ahead'],
-      ['judge', 'ahead']]);
+    expect(states()).toEqual(['sent:done', 'hive:done', 'review:done', 'judge:done'])   // sent back once before;
   });
 });

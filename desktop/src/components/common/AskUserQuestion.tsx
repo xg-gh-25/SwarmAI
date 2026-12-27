@@ -4,7 +4,7 @@
  *
  * - Waiting: "Swarm needs your decision", each question with its tag, its options as
  *   ActOption boxes (multi-select ones square), "Other (custom answer)" with a text
- *   field, and Submit on the right of the footer.
+ *   field, and Submit (⌘↩) on the right of the footer.
  * - Answered (the block carries `answers`): one grey line per question that keeps the
  *   decision: the question, then what was chosen (a multi-select answer split back
  *   into its picks, a custom answer as typed). No form, no Submit.
@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AskUserQuestion as AskUserQuestionType } from '../../types';
+import { modKeyLabel } from '../../utils/platform';
 import { ActDone, ActFrame, ActOption } from './ActCard';
 
 interface AskUserQuestionProps {
@@ -30,6 +31,9 @@ interface AskUserQuestionProps {
   /** Whether something is picked or typed and not yet submitted (a host card, such as
    *  Swarm Out's run card, keeps it from a step away). */
   onDirty?: (dirty: boolean) => void;
+  /** Submit is not the page's solid button: someone else answers this unless the person
+   *  steps in (Swarm Out's run pop-up). */
+  quiet?: boolean;
 }
 
 export default function AskUserQuestion({
@@ -39,6 +43,7 @@ export default function AskUserQuestion({
   disabled = false,
   answers: submittedAnswers,
   onDirty,
+  quiet = false,
 }: AskUserQuestionProps) {
   const { t } = useTranslation();
   // Defensive: questions may arrive as undefined/non-array from malformed
@@ -49,7 +54,7 @@ export default function AskUserQuestion({
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [showCustom, setShowCustom] = useState<Record<string, boolean>>({});
   const dirty = Object.values(answers).some((v) => v.length > 0)
-    || Object.values(customInputs).some((v) => !!v.trim());
+    || Object.entries(customInputs).some(([q, v]) => !!showCustom[q] && !!v.trim());
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty?.(false), [onDirty]);
 
@@ -125,10 +130,12 @@ export default function AskUserQuestion({
 
   const meta = questions.length === 1 ? questions[0].header : undefined;
   return (
+    <div onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !disabled && isComplete) { e.preventDefault(); handleSubmit(); } }}>
     <ActFrame testId="ask-question" promptId={toolUseId} icon="help" title={t('chat.ask.title', 'Swarm needs your decision')} meta={meta}
       footer={(
-        <button type="button" onClick={handleSubmit} disabled={disabled || !isComplete} className="btn-sm btn-primary">
+        <button type="button" onClick={handleSubmit} disabled={disabled || !isComplete} className={`btn-sm ${quiet ? 'btn-soft' : 'btn-primary'}`}>
           {questions.length > 1 ? t('chat.ask.submitMany', 'Submit Answers') : t('chat.ask.submit', 'Submit Answer')}
+          <span aria-hidden className="ml-1 text-[11px] opacity-70">{modKeyLabel()}↩</span>
         </button>
       )}>
       {questions.map((q, qIndex) => (
@@ -166,5 +173,6 @@ export default function AskUserQuestion({
         </div>
       ))}
     </ActFrame>
+    </div>
   );
 }

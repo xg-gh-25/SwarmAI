@@ -101,9 +101,9 @@ export interface SwarmOutRun {
   /** The person has something to do on it now (an open ask, a wait that is theirs);
    *  null: no live session answers for the run, the older rules apply. */
   needs_person?: boolean | null;
-  /** Its live session was woken three times about this same state and moved nothing
-   *  (backend core/swarm_out_wake.exhausted): it waits on the person here, with
-   *  ``needs_person`` true. Needs You does not repeat it. */
+  /** Swarm woke the session that answers for it again and again about this same state and
+   *  nothing moved (backend core/swarm_out_wake.exhausted); it is woken once a day from
+   *  then on. ``needs_person`` says apart whether it waits on the person. */
   stuck?: boolean;
   /** A Swarm Run's child (design docs/design/2026-10-31-swarm-run.md): the lead run it
    *  belongs to and the work package it carries. Its lead run takes or corrects it: the
@@ -519,6 +519,33 @@ export interface SwarmOutHostAnswer {
   why: string | null;
 }
 
+/** The session that answers for a run, now (GET /swarm-out/runs/{id}/owner). */
+export interface SwarmOutOwner {
+  session_id: string;
+  title: string | null;
+  /** it is the Swarm Out tab's own session */
+  hub: boolean;
+  /** a turn or a background task of it is going */
+  busy: boolean;
+  /** it stopped at a question or an approval only the person answers */
+  waiting_input: boolean;
+  /** the first line of the last text it wrote (about anything it does, not this run) */
+  said: string | null;
+  said_at: string | null;
+  /** SwarmAI handed the run to it because the session before it had gone quiet */
+  handed_over: { at: string | null; from_session: string | null } | null;
+}
+
+/** One repository's commits as this machine keeps them, once they were taken back. */
+export interface SwarmOutReviewState {
+  url: string;
+  key: string;
+  tip: string;
+  /** the paths to read with care (the repository's protected paths) */
+  protected_files: string[];
+  status: SwarmOutReturn['status'];
+}
+
 /** The whole kept record of one run (GET /swarm-out/runs/{id}/result). */
 export interface SwarmOutResultRecord {
   dispatch_id: string;
@@ -529,6 +556,8 @@ export interface SwarmOutResultRecord {
   /** every decision on the run, oldest first (an older backend sends none) */
   decisions?: SwarmOutDecision[];
   ask_person?: SwarmOutAskPerson | null;
+  /** the repositories already taken back (an older backend sends none) */
+  reviews?: SwarmOutReviewState[];
 }
 
 export interface SwarmOutQuestion {
@@ -894,6 +923,13 @@ export const swarmOutService = {
   async result(dispatchId: string): Promise<SwarmOutResultRecord> {
     const { data } = await api.get(`/swarm-out/runs/${encodeURIComponent(dispatchId)}/result`);
     return data as SwarmOutResultRecord;
+  },
+
+  /** The session that answers for the run, now; null when none does (or it is gone). An
+   *  older backend has no such route (404). */
+  async owner(dispatchId: string): Promise<SwarmOutOwner | null> {
+    const { data } = await api.get(runPath(dispatchId, 'owner'));
+    return (data as { owner?: SwarmOutOwner | null })?.owner ?? null;
   },
 
   /** Check one run's Hive now. */

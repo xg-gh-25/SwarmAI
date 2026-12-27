@@ -30,9 +30,8 @@
 import i18n from '../../i18n';
 import type { SwarmOutAction, SwarmOutAsk, SwarmOutCommand, SwarmOutRepoFact, SwarmOutResult, SwarmOutRun, SwarmOutStage } from '../../services/swarmOut';
 import { judgeState, type JudgeState } from './judge';
-import { brainLabel, checkStatus, interventionsOf, runJudge } from './live';
-import { TONE_VAR } from './tone';
-import { CLOSED_WHYS, STAGE_TONE_KIND, stageOf, stageWord } from './stage';
+import { brainLabel, interventionsOf, runJudge } from './live';
+import { CLOSED_WHYS, stageOf, stageWord } from './stage';
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -42,13 +41,6 @@ const ms = (iso: string | null | undefined): number => {
 };
 
 export { stageOf, CLOSED_WHYS };
-
-/** Each stage's colour in the big card's header (./stage's tone); a closed run (whatever
- *  closed it) is muted. */
-export const STAGE_TONE: Record<SwarmOutStage, string> = {
-  ...(Object.fromEntries(Object.entries(STAGE_TONE_KIND).map(([s, k]) => [s, TONE_VAR[k]])) as Record<SwarmOutStage, string>),
-  closed: 'var(--color-text-muted)',
-};
 
 /** A stage in the person's words (./stage ``stageWord``, with the app's i18n). */
 export function stageLabel(stage: SwarmOutStage, why?: string | null): string {
@@ -350,50 +342,6 @@ function hasUnsealed(repos: SwarmOutRepoFact[] | null | undefined): boolean {
 export function unsealedCommits(r: SwarmOutRun): boolean {
   return r.settle?.code === 'unsealed' || hasUnsealed(r.result?.work?.repos ?? []);
 }
-
-/** The machine's checks on what came back, for the card's amber strip: each one ✓ or
- *  △, never a gate (no command waits on them). *full*: the run's whole record; only it
- *  says which files are here (/runs counts files, without paths), so the files check
- *  waits for it. */
-export function machineChecks(r: SwarmOutRun, full?: SwarmOutResult | null): { key: string; ok: boolean; text: string }[] {
-  const res = r.result;
-  if (!res) return [];
-  const out: { key: string; ok: boolean; text: string }[] = [];
-  const t = (k: string, o?: Record<string, unknown>) => i18n.t(`swarmOut.review.check.${k}`, o);
-  out.push({ key: 'ended', ok: res.ended === 'completed', text: res.ended === 'completed' ? t('ended') : t('notEnded', { how: res.ended }) });
-  const checks = res.checks ?? [];
-  if (checks.length) {
-    // by what the Host can say of each: not seen, errored, already failing on the base,
-    // ran with no result
-    const of = (st: string) => checks.filter((c) => checkStatus(c.status) === st).map((c) => c.id).join(', ');
-    const missed = (['not_seen', 'errored', 'pre_existing', 'unknown', 'no_build_dir'] as const)
-      .map((st) => [st, of(st)] as const).filter(([, list]) => list)
-      .map(([st, list]) => i18n.t(`swarmOut.review.check.checks_${st}`, { list }));
-    // a check the change cannot affect was decided on the Hive, and one of a repository
-    // the task did not carry was decided at dispatch: not missed, named, never △
-    const skipped = of('not_affected');
-    const uncarried = of('not_carried');
-    const parts = missed.length ? missed : of('ran') ? [t('checksRan')] : [];
-    if (skipped) parts.push(t('checks_not_affected', { list: skipped }));
-    if (uncarried) parts.push(t('checks_not_carried', { list: uncarried }));
-    out.push({ key: 'checks', ok: missed.length === 0, text: parts.join(' · ') });
-  }
-  // a file "came back" only when it is here or was sent back (local / not_placed); the
-  // rest were written on the Hive and stayed there (an answer that also wrote files)
-  const files = full?.work.files ?? [];
-  const back = files.filter((f) => f.local || f.not_placed).length;
-  if (back) out.push({ key: 'files', ok: !files.some((f) => f.not_placed), text: t('files', { count: back }) });
-  else if (files.length) out.push({ key: 'files', ok: true, text: t('filesOnHive', { count: files.length }) });
-  const repos = res.work.repos ?? [];
-  if (repos.some((x) => x.commits_total > 0)) {
-    const sealed = !hasUnsealed(repos);
-    out.push({ key: 'bundle', ok: sealed, text: sealed ? t('bundleSealed') : t('bundleUnsealed') });
-  }
-  if (res.execution_check) out.push({ key: 'execution', ok: res.execution_check.state === 'matches', text: res.execution_check.state === 'matches' ? t('executionMatches') : t('executionDiffers') });
-  out.push({ key: 'unanswered', ok: res.work.human.unanswered === 0, text: res.work.human.unanswered === 0 ? t('noneUnanswered') : t('unanswered', { count: res.work.human.unanswered }) });
-  return out;
-}
-
 
 /** Where a run its dispatching agent is taking through the funnel stands, in a word
  *  (the row's state word; design 2026-11-02-hive-run-decision-record §3.1). Null when

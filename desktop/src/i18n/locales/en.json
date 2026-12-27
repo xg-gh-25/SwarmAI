@@ -1050,7 +1050,6 @@
       "noReply": "No reply text",
       "moreFiles_one": "{{count}} more file",
       "moreFiles_other": "{{count}} more files",
-      "commitsTotal": " …{{count}} in all",
       "bundleError": "Can't fetch these commits: {{error}}",
       "toolCalls_one": "{{count}} tool call: {{list}}",
       "toolCalls_other": "{{count}} tool calls: {{list}}",
@@ -1080,21 +1079,6 @@
       "why": "Tasks sent from here run in your AWS account and keep going when this Mac is closed; what needs your call shows up here. Once the account is connected, SwarmAI prepares Elastic Workers by itself: no machine to build.",
       "connect": "Connect an AWS account",
       "once": "Sign in right here. The model uses the same account; you connect it once."
-    },
-    "return": {
-      "landed": "Landed on {{into}} ({{head}}). Next, build and test it the way this repository does.",
-      "nothing": "No change to land",
-      "fetching": "Fetching…",
-      "prepare": "Fetch the change and review",
-      "summary": "{{commits}}, {{files}}, onto {{branch}}",
-      "dirty": "This repository has uncommitted changes here; landing is refused if they touch the same files",
-      "protected_one": "Changes {{count}} protected path (code built or run on this machine, or the agent's own rules); read it with care:",
-      "protected_other": "Changes {{count}} protected paths (code built or run on this machine, or the agent's own rules); read them with care:",
-      "commitsNote": "Commits (the Hive's own descriptions, for reference only)",
-      "fullDiff": "Full diff: ",
-      "land": "Approve landing",
-      "byHand": "I landed them by hand",
-      "retake": "Fetch again"
     },
     "resize": {
       "label": "Resize Swarm Out chat",
@@ -1338,7 +1322,7 @@
         "full": "Fully autonomous",
         "steppedIn_one": "Stepped in {{count}}×",
         "steppedIn_other": "Stepped in {{count}}×",
-        "judgeHead": "Pipeline run · Autonomy Judge: {{state}} (any hard constraint at BLOCK blocks the run; no combined score)",
+        "judgeHead": "How autonomous it was: {{state}} (one hard requirement not met fails the whole; no combined score)",
         "dim": "Dimension",
         "role": "Role",
         "verdict": "Verdict",
@@ -1350,11 +1334,11 @@
         "answered": "Questions answered",
         "said": "Said in the session",
         "unanswered": "Left unanswered",
-        "steps": "Failed steps {{failed}} / {{total}} · the Judge scores pipeline runs only; for other runs, who stepped in is shown here",
+        "steps": "Failed steps {{failed}} / {{total}}",
         "host": "answered by the agent"
       },
       "hostAnswers": {
-        "title": "Answered for you by the agent that answers for this run ({{count}})",
+        "title": "Answered for you by the session that answers for this run ({{count}})",
         "noText": "(the card's text was not kept)",
         "why": "why: {{why}}",
         "class": {
@@ -1410,12 +1394,12 @@
         "ask_person": "the agent handed it to you",
         "reverted": "reverted",
         "hive_stopped": "its Hive is stopped and its result was not fetched",
-        "nothing_to_land": "nothing came back to land: re-run it with a correction, or discard it"
+        "nothing_to_land": "nothing came back to land: send it back to the Hive, or discard it"
       },
       "end": {
         "completed": "Ended: completed",
         "turn_limit": "Ended: hit the turn limit",
-        "stopped_by_agent": "Ended: the agent stopped it",
+        "stopped_by_agent": "Ended: the session that answers for it stopped it",
         "stopped_by_person": "Ended: you stopped it",
         "crashed": "Ended: it crashed",
         "carrier_expired": "Ended: the Elastic Workers session reached its time limit",
@@ -1435,104 +1419,60 @@
         "accept": {
           "verdict": {
             "name": "Accept",
-            "does": "It meets the acceptance bar: this run is settled"
+            "does": "It meets the bar: the run is done"
           },
           "land": {
-            "name": "Accept",
-            "does": "Land the commits on this machine's main: this run is settled"
+            "name": "Merge into main here",
+            "does": "Read the changes, then merge them into main on this machine"
           },
           "manual": {
-            "name": "I merged it by hand, accept",
-            "does": "The commits could not be taken as they are: you merged them yourself"
+            "name": "I merged it by hand…",
+            "does": "The commits could not be merged as they are; you merged them yourself"
           }
         },
         "rerun": {
-          "name": "Re-run with correction…",
-          "does": "Say what to change: it goes back into the same session"
+          "name": "Send back to the Hive…",
+          "does": "Say what to change; it goes back into the same session"
         },
         "stop": {
           "name": "Stop",
-          "does": "Stop at this step; the session and workspace stay, so you can re-run later"
+          "does": "Stop at this step; the session and its workspace stay, so it can go on later"
         },
         "open": {
-          "name": "Open session",
+          "name": "Open Hive session",
           "does": "Open the whole conversation in the Hive tab and talk to it there"
         },
         "openReadOnly": {
-          "name": "Open session (read-only)",
+          "name": "Open Hive session (read only)",
           "does": "Read the whole conversation; nothing can be sent to it"
         },
         "discard": {
-          "name": "Discard",
-          "does": "You don't want this run: it cannot run again and its session closes"
+          "name": "Discard…",
+          "does": "You do not want this run: it cannot run again and its session closes"
         },
         "answer": {
           "name": "Answer",
-          "does": "The question is on the left, under what came back"
+          "does": "Go to its question"
         },
         "keep": {
           "name": "Keep it",
-          "does": "What landed stays; the run settles"
+          "does": "The merged change stays; the run is done"
         },
         "revert": {
-          "name": "Revert it",
-          "does": "The agent undoes what landed, then the run settles"
+          "name": "Revert…",
+          "does": "The session reverts the merged change, then the run ends"
         }
       },
       "check": {
-        "ended": "Finished",
-        "notEnded": "Ended: {{how}}",
-        "checksRan": "Checks ran",
-        "files_one": "{{count}} file came back",
-        "files_other": "{{count}} files came back",
-        "bundleSealed": "Commits came back",
-        "bundleUnsealed": "Commits only on the Hive (this machine cannot fetch them)",
-        "executionMatches": "Ran the way it was sent",
-        "executionDiffers": "Ran differently from how it was sent",
-        "noneUnanswered": "No unanswered questions",
-        "unanswered_one": "{{count}} left unanswered",
-        "unanswered_other": "{{count}} left unanswered",
-        "filesOnHive_one": "{{count}} file written on the Hive",
-        "filesOnHive_other": "{{count}} files written on the Hive",
-        "checks_not_seen": "Not seen: {{list}}",
-        "checks_not_affected": "Not affected by the change: {{list}}",
-        "checks_not_carried": "In a repository the task did not carry: {{list}}",
-        "checks_errored": "Errored: {{list}}",
-        "checks_pre_existing": "Already failing on the base: {{list}}",
-        "checks_unknown": "No result: {{list}}",
-        "checks_no_build_dir": "Not run, no build directory: {{list}}",
         "inferred": "inferred from command text",
         "fromRecord": "as recorded on the Hive"
-      },
-      "sending": {
-        "title": "Sending the correction",
-        "starting": "starting…",
-        "failed": "The correction was not sent: {{error}}",
-        "kept": "What you wrote is kept: Re-run with correction sends it again."
-      },
-      "rerunBox": {
-        "title": "Re-run with correction",
-        "label": "Written to the agent on the Hive, sent as is",
-        "placeholder": "What is missing or wrong, and what to do instead…",
-        "note": "Sent into the same session; the workspace is still there; the earlier verdict no longer counts",
-        "submit": "Send and re-run"
-      },
-      "discardBox": {
-        "title": "Discard this run?",
-        "consequence": "After this it cannot run again or be re-run, and its Hive session will not open. Its Hive workspace is removed (files that came back and commits already landed are kept).",
-        "consequenceUnsealed": "After this it cannot run again or be re-run, and its Hive session will not open. Its Hive workspace is removed, and with it the commits that exist only there (they never came back to this machine).",
-        "label": "Why you don't want it (optional; it counts toward the repeat-correction rate)",
-        "placeholder": "Optional",
-        "submit": "Confirm discard"
       },
       "tab": {
         "deliverable": "What came back",
         "autonomy": "Autonomy",
         "process": "Process",
         "cost": "Cost",
-        "lessons": "Lessons",
-        "decisions": "Decisions",
-        "timings": "How it was sent"
+        "lessons": "Lessons"
       },
       "section": {
         "you": "Waiting for you",
@@ -1545,12 +1485,7 @@
       "failed": "Did not go through: {{error}}",
       "noResult": "No result yet",
       "noLessons": "No lessons from this run",
-      "landNothing": "No commits came back to land here: re-run, or discard",
-      "landDone": "Done",
       "nothingToDo": "Nothing to do on this run",
-      "doneAgo": "done {{ago}} ago",
-      "turns_one": "{{count}} turn",
-      "turns_other": "{{count}} turns",
       "position": "Waiting for you {{n}} / {{total}}",
       "previous": "Previous run waiting for you",
       "next": "Next run waiting for you",
@@ -1562,27 +1497,12 @@
       "moreRunning_other": "{{count}} more running",
       "fold": "· Hide",
       "unfold": "· Show",
-      "cleanupSoon": "Cleared in 3 days",
-      "answerElsewhere": "Its question is answered in the Swarm Out tab.",
+      "cleanupSoon": "Cleared within 3 days",
       "openSwarmOut": "Open Swarm Out",
-      "cleanupSoonLong": "Its records are cleared within 3 days: after that its commits can no longer land.",
-      "manualWhy": "Its commits did not come back, or they do not merge as they are, so they cannot be landed from here. Merge them yourself, then confirm.",
-      "manualConfirm": "I merged it by hand: accept",
       "retry": "Try again",
-      "landNoUrl": "No address to fetch these commits from: merge them by hand.",
-      "doneJustNow": "done just now",
-      "reply": "Final reply",
       "deliverables_one": "{{count}} deliverable",
       "deliverables_other": "{{count}} deliverables",
       "onHive": "on the Hive, not brought back",
-      "repoFile": {
-        "open": "Show the change (read only)",
-        "opening": "Opening…",
-        "binary": "Binary file: no diff to show",
-        "tooLarge": "Too large to show here",
-        "failed": "Can't show this change: {{error}}"
-      },
-      "refresh": "Refresh",
       "withKey": "{{label}} ({{key}})",
       "notPlaced": "came back, but could not be put in the Brain here",
       "notSealed": {
@@ -1605,9 +1525,6 @@
       "positionRecords": "Record {{n}} / {{total}}",
       "previousRecord": "Previous record",
       "nextRecord": "Next record",
-      "hint": {
-        "answer": "Answer it on the card on the left (pick, then submit); the run goes on."
-      },
       "stateReason": {
         "answer_sent": "Answered, waiting for the Hive",
         "answer_refused": "Answer not used",
@@ -1619,12 +1536,6 @@
         "judging": "Agent judging",
         "reverting": "Agent reverting",
         "answering": "Agent answering"
-      },
-      "askBox": {
-        "label": "A note for the agent (optional)",
-        "placeholder": "e.g. keep it, but preload the language pack when idle",
-        "keep": "Keep",
-        "revert": "Revert"
       },
       "swarmRun": {
         "title": "Swarm Run · {{title}}",
@@ -1643,40 +1554,17 @@
         "stopAllFailed": "Not everything stopped; try again",
         "unreadable": "The lead run cannot be read now.",
         "childOf": "part of Swarm Run “{{run}}”",
-        "takenByLead": "Taken or corrected by the lead run; it is woken when you stop or discard this one."
+        "takenByLead": "Taken or corrected by the main task; it is woken when you stop or discard this one."
       },
       "handled": "Handled by the Swarm Run",
-      "card": {
-        "sentAs": "Sent as",
-        "sourceRef": "Works on {{ref}}",
-        "doneWhen": "Done when",
-        "checks": "Machine checks",
-        "checksNote": "what came back, never a verdict",
-        "checkedLater": "checked when it comes back",
-        "readAgo": "read {{ago}}",
-        "sentIn": "{{at}} delivered · dispatch took {{n}}s",
-        "steps_one": "{{count}} step",
-        "steps_other": "{{count}} steps",
-        "state": {
-          "run": "Nothing needed from you",
-          "judge": "The dispatching agent has it",
-          "you": "Your turn",
-          "stop": "Stopped",
-          "done": "Settled"
-        },
-        "stateSub": {
-          "run": "It comes back here when it finishes.",
-          "judge": "It reviews, lands and judges; what it cannot decide comes to you.",
-          "stop": "Re-run it with a correction, or discard it."
-        }
-      },
       "attempts": {
         "title": "Attempts at this package",
         "n": "attempt {{n}}",
         "sent": "sent {{at}}",
         "span": "{{from}} – {{to}}"
       },
-      "positionPlan": "{{plan}} · {{wp}} · {{n}} / {{total}}"
+      "positionPlan": "{{plan}} · {{wp}} · {{n}} / {{total}}",
+      "refresh": "Refresh"
     },
     "wait": {
       "done": "Answered",
@@ -1702,66 +1590,53 @@
         "other": "the Hive did not say why",
         "not_host_class": "only a person can answer this (it reaches beyond the Hive)"
       },
-      "doneByAgent": "Answered by the agent that answers for this run",
-      "agentAnswers": "The agent that answers for this run answers this itself; you can answer first."
+      "doneByAgent": "Answered by the session that answers for this run",
+      "agentAnswers": "The session that answers for this run answers this one itself; you can answer first."
     },
     "funnel": {
       "by": {
-        "agent": "agent",
+        "agent": "session",
         "person": "you",
-        "product": "product"
+        "product": "SwarmAI"
       },
-      "gate": {
-        "review": "Reviewed",
-        "land": "Landed",
-        "judge": "Judged"
-      },
-      "hand": {
-        "agent": "Landed by hand by the agent: {{ref}}",
-        "person": "Landed by hand by you"
-      },
-      "yours": "the agent could not judge it: your call",
-      "reviewed": "Reviewed before landing (agent, CI and git configuration): {{files}}",
-      "reruns_one": "re-ran once before",
-      "reruns_other": "re-ran {{count}} times before",
+      "reviewed": "Reviewed before merging (agent, CI and git configuration): {{files}}",
       "ask": {
-        "title": "Yours to decide",
-        "where": "Landed in",
-        "judgment": "Agent's judgment",
-        "why": "Why it could not decide",
-        "revert": "Revert does",
+        "where": "Merged as",
+        "judgment": "The session's judgment",
+        "why": "Why it asks you",
+        "revert": "What reverting does",
         "onHost": "this machine",
-        "revertCommits": "the agent reverts the commit on this machine's branch, then the run settles",
-        "revertFiles": "the agent moves the files out of the Brain, then the run settles"
+        "revertCommits": "The session reverts these commits, then the run ends",
+        "revertFiles": "The session moves these files out of the Brain, then the run ends"
       },
       "decision": {
-        "dispatch": "Dispatched",
-        "answer_wait": "Answered a wait",
+        "dispatch": "Sent",
+        "answer_wait": "Answered a question",
         "said": "Wrote in the session",
         "review": "Took back to review",
-        "rerun": "Re-ran with a correction",
+        "rerun": "Sent back",
         "stop": "Stopped",
-        "land": "Landed",
-        "accept": "Accepted it",
+        "land": "Merged",
+        "accept": "Judged done",
         "take_over": "Took it over",
         "discard": "Discarded",
-        "escalate": "Handed a wait over",
+        "escalate": "Handed a question over",
         "ask_person": "Handed to you",
         "keep": "Kept it",
         "revert": "Asked to revert",
-        "reverted": "Reverted it",
+        "reverted": "Reverted",
         "place_files": "Placed files in the Brain",
         "settle": "Settled",
         "settle_without_files": "Settled without the missing files",
         "adopt": "Took the run over"
       },
       "group": {
-        "run": "Dispatched and running",
+        "run": "Sent and running",
         "review": "Review",
-        "land": "Landing on this machine",
+        "land": "Merging here",
         "judge": "Judgment"
       },
-      "none": "No decisions recorded for this run."
+      "none": "No decisions recorded yet."
     },
     "track": {
       "sent": "SENT",
@@ -1914,7 +1789,7 @@
       "agentAt": "agent on it",
       "waitsYou": "Waiting for you",
       "openCard": "Open card",
-      "stuck": "Its agent was woken three times about this and moved nothing. Tell its session what to do, or act on the run here.",
+      "stuck": "Swarm tried several times and nothing has moved. It tries again once a day; you can also act on it here.",
       "openSession": "Open session",
       "fleetTitle": "Where tasks run",
       "fleetSettings": "Open Swarm Out settings",
@@ -2221,6 +2096,277 @@
         "upstreamClosed": "{{wp}}'s upstream {{wps}} discarded",
         "waits": "{{wps}} waits for {{ups}}",
         "waitsMany": "{{count}} wait for {{ups}}"
+      }
+    },
+    "pop": {
+      "state": {
+        "cleanupCommits": "This run's records are cleared within 3 days; commits not merged by then are lost",
+        "cleanupResult": "This run's records are cleared within 3 days; what it handed back is lost",
+        "doneLanded": "Done, merged into main on this machine",
+        "done": "Done",
+        "keep": "Your decision: keep the merged change, or revert it",
+        "question": "A question waits for your answer; the run goes on once you answer",
+        "land": "Waiting for you to merge it",
+        "verdict": "Waiting for you to accept it",
+        "stopped": "Stopped; your decision",
+        "decide": "Your decision how it goes on",
+        "stuck": "Swarm tried several times; nothing has moved yet",
+        "unreachable": "This Hive cannot be read right now",
+        "runningStep": "The Hive is {{stage}}, step {{n}} of {{total}}",
+        "runningStage": "The Hive is {{stage}}",
+        "running": "The Hive is running",
+        "ownerAsks": "{{who}} waits for your answer",
+        "nobody": "No session follows this run",
+        "busy": "Nothing for you to do: {{who}} is working; next, it {{what}}",
+        "idle": "Nothing for you to do: next, {{who}} {{what}}; SwarmAI wakes it",
+        "handedOver": "Nothing for you to do: the session before had gone quiet, and the Swarm Out session took over"
+      },
+      "who": {
+        "dispatcher": "the session that sent it",
+        "hub": "the Swarm Out session"
+      },
+      "next": {
+        "review": "reviews it",
+        "land": "checks and merges it",
+        "judge": "judges it",
+        "revert": "reverts it",
+        "answer": "answers the question",
+        "decide": "decides how it goes on"
+      },
+      "doing": {
+        "evaluate": "sizing up the task",
+        "think": "thinking it through",
+        "plan": "planning",
+        "build": "writing code",
+        "review": "reviewing",
+        "test": "testing",
+        "deliver": "delivering",
+        "reflect": "looking back"
+      },
+      "stage": {
+        "evaluate": "Evaluate",
+        "think": "Think",
+        "plan": "Plan",
+        "build": "Build",
+        "review": "Review",
+        "test": "Test",
+        "deliver": "Deliver",
+        "reflect": "Reflect"
+      },
+      "stuckSub": "It tries again once a day; you can also act on it here",
+      "nobodySub": "You can act on it here",
+      "lastRead": "As last read; the session that answers for it checks",
+      "lastReadAlone": "As last read",
+      "handedSub": "The session before was woken 3 times and moved nothing; the new one goes on from there: it {{what}}",
+      "waited": "Waiting for {{dur}}",
+      "said": "The session just said: “{{text}}”",
+      "quote": "“{{text}}”",
+      "missing": "Still missing: {{list}}",
+      "doneBy": {
+        "agent": "The session judged at {{at}} that it meets the bar; nothing for you to do",
+        "person": "You accepted it at {{at}}",
+        "other": "Done at {{at}}"
+      },
+      "openOwner": "Open this session",
+      "openHub": "Open the Swarm Out session",
+      "sending": {
+        "title": "Sending the correction",
+        "starting": "starting…",
+        "failed": "Not sent: {{error}}.",
+        "kept": "What you wrote is kept: “Send back to the Hive” sends it again.",
+        "step": {
+          "startHive": "Start {{name}}",
+          "choose": "Choose a Hive",
+          "check": "Check {{name}}",
+          "model": "Set the model",
+          "brains": "Read the Hive's Brains",
+          "settings": "Sync your settings",
+          "withdraw": "Withdraw your settings",
+          "toolkit": "Sync the toolkit",
+          "sync": "Sync {{name}}",
+          "prepare": "Prepare the workspace",
+          "session": "Start the session",
+          "round": "Open a new round",
+          "earlier": "Take back the earlier rounds' commits",
+          "pack": "Pack {{name}}",
+          "correction": "Send the correction",
+          "ship": "Send {{name}}"
+        }
+      },
+      "ago": {
+        "now": "just now",
+        "s": "{{n}} s ago",
+        "m": "{{n}} min ago",
+        "h": "{{n}} h ago",
+        "d": "{{n}} d ago"
+      },
+      "dur": {
+        "s": "{{n}} s",
+        "m": "{{n}} min",
+        "h": "{{n}} h",
+        "hm": "{{h}} h {{m}} min",
+        "d": "{{n}} d",
+        "dh": "{{d}} d {{h}} h"
+      },
+      "runningFor": "running for {{dur}}",
+      "took": "took {{dur}}",
+      "tookAtLeast": "took ≥ {{dur}}",
+      "stages": "Steps on the Hive",
+      "task": "Task",
+      "sourceRef": "Works on {{ref}}",
+      "why": "Why it counts as done",
+      "whyBy": {
+        "agent": "the session's judgment",
+        "person": "your judgment",
+        "product": "SwarmAI's record"
+      },
+      "result": "Result",
+      "resultBy": "the Hive's reply",
+      "more": "Show the whole reply",
+      "less": "Show less",
+      "left": "Still open",
+      "doneWhen": "Done when",
+      "back": "Back to the result",
+      "facts": "The facts seen then",
+      "changes": {
+        "title": "Changes",
+        "open": "Read them one by one",
+        "commits_one": "{{count}} commit",
+        "commits_other": "{{count}} commits",
+        "files_one": "{{count}} file",
+        "files_other": "{{count}} files",
+        "care": "read with care",
+        "careFirst_one": "Read this one first",
+        "careFirst_other": "Read these {{count}} first",
+        "code_one": "Code, {{count}} file",
+        "code_other": "Code, {{count}} files",
+        "tests_one": "Tests, {{count}} file",
+        "tests_other": "Tests, {{count}} files",
+        "none": "Pick a file to see its change",
+        "binary": "A binary file: no difference to show",
+        "tooLarge": "Too large to show here",
+        "notTaken": "This repository's commits are not on this machine yet, so there is no difference to show",
+        "failed": "This change cannot be shown: {{error}}",
+        "same": "The content is the same",
+        "gap_one": "Show {{count}} line",
+        "gap_other": "Show {{count}} lines",
+        "fullDiff": "The whole difference: "
+      },
+      "land": {
+        "go": "Merge into main here",
+        "going": "Merging…",
+        "fetching": "Fetching the commits…",
+        "all": "Merged into main on this machine",
+        "done": "Merged into {{into}} ({{head}}). Next, build and test it the way this repository does.",
+        "nothing": "No change to merge",
+        "partly_one": "{{count}} repository was not merged; its reason is under its name",
+        "partly_other": "{{count}} repositories were not merged; each reason is under its name",
+        "ownerBusy": "The session is working; merging now takes the version the Hive handed back",
+        "changed": "The commits to merge are no longer the ones you saw; fetch them again and look once more",
+        "retake": "Fetch again",
+        "byHand": "I merged them by hand",
+        "noUrl": "No address to fetch these commits from; merge them by hand",
+        "dirty": "This repository has uncommitted changes here; merging is refused if they touch the same files",
+        "mapped": "These commits built on {{from}}, which {{branch}} here rewrote; they were moved onto {{to}}, the commit that makes the same change. What you see and merge is the moved version",
+        "differs": "The two bases differ in: {{files}}",
+        "rewritten": "These commits build on {{from}}, which {{branch}} here rewrote with a different change, so they cannot be merged as they are. They are kept on this machine: merge them by hand, or discard the run",
+        "replayRefused": "These commits build on {{from}}, which {{branch}} here rewrote as {{to}}, and they do not apply onto it (a conflict, a merge, or too many commits). They are kept on this machine: merge them by hand, or discard the run",
+        "unseen": "Its change was not shown yet, so it was not merged; look at its files, then merge",
+        "already": "Merged already",
+        "handOnly": "These commits do not build on {{branch}} here, so they cannot be merged as they are. They are kept on this machine: merge them by hand, or discard the run",
+        "busyHere": "Another merge into this repository is running; merge again in a moment",
+        "newer": "The result was just updated: refresh at the top right, then fetch again",
+        "conflict": "It conflicts with the branch here, so it cannot be merged as it is: merge it by hand, or send it back to the Hive",
+        "failed": "It did not go through: {{error}}",
+        "notMerged": "It was not merged; the reason is above the list of files"
+      },
+      "progress": "Progress",
+      "step": {
+        "sent": "Sent",
+        "sentIn": "delivered in {{dur}}",
+        "hiveRuns": "Running on the Hive",
+        "hiveAsks": "Waiting on the Hive for an answer",
+        "hiveStopped": "Stopped on the Hive",
+        "hiveDone": "Finished on the Hive",
+        "return": "Back on this machine",
+        "nothingBack": "no commits came back",
+        "review": "Review and fixes",
+        "reviewHanded": "Another session took over the review",
+        "land": "Merge into main",
+        "judge": "Judgment",
+        "going": "under way",
+        "yours": "yours",
+        "reverting": "reverting",
+        "reruns_one": "sent back {{count}} time",
+        "reruns_other": "sent back {{count}} times",
+        "byHandAgent": "merged by hand by the session",
+        "byHandPerson": "merged by hand by you",
+        "judging": "Judgment",
+        "closed": "Ended"
+      },
+      "checks": {
+        "title": "Automatic checks",
+        "n_one": "{{count}}",
+        "n_other": "{{count}}",
+        "ran": "Ran",
+        "not_affected": "Not affected",
+        "not_carried": "Repository not carried",
+        "errored": "Errored",
+        "not_seen": "Not seen",
+        "unknown": "No result",
+        "no_build_dir": "Not run, no build directory",
+        "pre_existing": "Already failing before the change"
+      },
+      "record": {
+        "title": "Records",
+        "autonomy": "Decisions",
+        "process": "Process",
+        "cost": "Cost",
+        "lessons": "Lessons",
+        "timings": "How it was sent",
+        "steps_one": "{{count}} step",
+        "steps_other": "{{count}} steps"
+      },
+      "answerElsewhere": "Its question is answered in Swarm Out",
+      "stopNote": "Stopping keeps the session and its workspace; it can go on later.",
+      "addNote": "Add a note",
+      "reviewAndMerge": "Review and merge…",
+      "box": {
+        "rerun": {
+          "title": "Send back to the Hive",
+          "says": "Sent as is into the same Hive session; it goes on in the same workspace.",
+          "placeholder": "What is wrong, and what to change",
+          "confirm": "Send"
+        },
+        "discard": {
+          "title": "Discard this run?",
+          "says": "It cannot run again and its Hive session no longer opens. Code already merged is not affected.",
+          "saysUnsealed": "It cannot run again and its Hive session no longer opens. The commits that never came back to this machine are deleted with it.",
+          "placeholder": "Why you do not want it (optional)",
+          "confirm": "Discard"
+        },
+        "manual": {
+          "title": "Merged by hand?",
+          "says": "Its commits did not come back, or do not apply to the branch here, so they cannot be merged from here. Confirm once you merged them yourself.",
+          "confirm": "I merged them by hand"
+        },
+        "keep": {
+          "title": "Keep it, with a note for the session",
+          "says": "The merged change stays; the run is done.",
+          "placeholder": "e.g. keep it, but preload the language pack when idle",
+          "confirm": "Keep it"
+        },
+        "revert": {
+          "title": "Revert the merged change?",
+          "says": "The session reverts it, then the run ends.",
+          "placeholder": "Why (optional)",
+          "confirm": "Revert"
+        }
+      },
+      "handedFirst": "The session before was woken 3 times and moved nothing; the new one goes on from there: it {{what}}",
+      "ownerFailed": {
+        "gone": "This session is gone",
+        "notNow": "It did not open; try again"
       }
     }
   },
@@ -4847,7 +4993,6 @@
     },
     "FileViewer": {
       "noFileOpen": "No file open",
-      "versionsNote": "The Hive's change, read only: before and after (nothing here is a file on this machine)",
       "tooLarge": "File too large to preview here. Open it in a local app instead.",
       "fileDeleted": "This file was deleted."
     },
@@ -6414,12 +6559,6 @@
     "verdictOther_one": "{{count}} running",
     "verdictOther_other": "{{count}} running",
     "verdictNoneAll": "Nothing running"
-  },
-  "swarmOutReturnMapped": {
-    "baseMapped": "These commits built on {{from}}, which this machine's {{branch}} rewrote; they were replayed onto {{to}}, the commit that makes the same change. Review and land the replayed commits.",
-    "baseDiffers": "The two bases differ in: {{files}}",
-    "baseRewritten": "These commits build on {{from}}, which this machine's {{branch}} rewrote with a different change: no commit of {{branch}} makes the same change, so they cannot land as they are. They are kept on this machine: land the change by hand, or discard the run.",
-    "replayRefused": "These commits build on {{from}}, which this machine's {{branch}} rewrote as {{to}}, and they do not replay onto it (a conflict, a merge, or too many commits). They are kept on this machine: land the change by hand, or discard the run."
   },
   "ship": {
     "question": "Push {{name}} automatically when a change lands?",

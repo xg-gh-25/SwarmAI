@@ -109,7 +109,7 @@ describe('SwarmOutWaitCard', () => {
 describe('SwarmOutWaitCard — who answers (design 2026-10-31-hive-approvals)', () => {
   it('a wait the agent that answers for the run answers says so, and the person can still answer it', () => {
     render(<SwarmOutWaitCard wait={{ ...decision, approval_class: 'decision' }} onAnswered={vi.fn()} />);
-    expect(screen.getByTestId('swarm-out-wait-agent').textContent).toContain('agent that answers for this run');
+    expect(screen.getByTestId('swarm-out-wait-agent').textContent).toContain('session that answers for this run');
     expect(screen.getByTestId('swarm-out-wait-submit')).toBeTruthy();
   });
 
@@ -120,6 +120,6 @@ describe('SwarmOutWaitCard — who answers (design 2026-10-31-hive-approvals)', 
 
   it('a wait the agent answered reads as the agent\'s answer', () => {
     render(<SwarmOutWaitCard wait={{ ...decision, phase: 'taken', chosen: 'A — One deadline', answered_by: 'host' }} onAnswered={vi.fn()} />);
-    expect(screen.getByTestId('swarm-out-wait-done').textContent).toContain('Answered by the agent');
+    expect(screen.getByTestId('swarm-out-wait-done').textContent).toContain('Answered by the session');
   });
 });

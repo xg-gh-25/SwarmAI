@@ -39,7 +39,7 @@ function errText(e: unknown, fallback: string): string {
 /** the classes the agent that answers for the run answers itself (backend core/approval_class) */
 const HOST_CLASSES = new Set(['question', 'decision', 'hive_local', 'run_authorization']);
 
-export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, source }: {
+export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, source, quiet = false, mine = false, held = false }: {
   wait: SwarmOutAsk;
   /** an answer was written: reload the runs */
   onAnswered: () => void;
@@ -49,7 +49,14 @@ export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, sou
   onOpenSession?: () => void;
   /** the line above the card naming where it comes from (the run view's own list) */
   source?: React.ReactNode;
+  /** its submit is not the page's solid button: the wait is not the person's now */
+  quiet?: boolean;
+  /** the run waits on the person: no session is said to answer it */
+  mine?: boolean;
+  /** an answer is half given here or in another card: the session does not open over it */
+  held?: boolean;
 }) {
+  const main = quiet ? 'btn-soft' : 'btn-primary';
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -113,7 +120,7 @@ export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, sou
     return wrap(
       <ActFrame testId="swarm-out-wait-refused" icon="error" title={titleOf(wait, t)} meta={when(wait.asked_at)}
         footer={onOpenSession && (
-          <button type="button" className="btn-sm btn-secondary" onClick={onOpenSession} data-testid="swarm-out-wait-open">{t('swarmOut.wait.openSession')} ↗</button>
+          <button type="button" className="btn-sm btn-secondary" disabled={held} onClick={onOpenSession} data-testid="swarm-out-wait-open">{t('swarmOut.wait.openSession')} ↗</button>
         )}>
         <div className="whitespace-pre-wrap">{asked}</div>
         {wait.chosen && <div className="text-[12.5px] text-[var(--color-text-secondary)]">→ {chosenText(wait.chosen)}</div>}
@@ -125,7 +132,7 @@ export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, sou
 
   // ── waiting ─────────────────────────────────────────────────────────────────────
   // a wait the agent that answers for the run answers: it is handling it; the person may answer first
-  const agentNote = HOST_CLASSES.has(wait.approval_class ?? '') && (
+  const agentNote = !mine && HOST_CLASSES.has(wait.approval_class ?? '') && (
     <div className="mb-1 text-[12px] text-[var(--color-text-muted)]" data-testid="swarm-out-wait-agent">{t('swarmOut.wait.agentAnswers')}</div>
   );
   const wrapWaiting = (node: React.ReactNode) => wrap(<>{agentNote}{node}</>);
@@ -137,7 +144,7 @@ export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, sou
     const omitted = (wait.omitted?.questions ?? 0) + (wait.omitted?.options ?? 0);
     return wrapWaiting(
       <>
-        <AskUserQuestion questions={questions} toolUseId={wait.request_id} disabled={busy} onDirty={onDirty}
+        <AskUserQuestion questions={questions} toolUseId={wait.request_id} disabled={busy} onDirty={onDirty} quiet={quiet}
           onSubmit={(_id, answers) => { void send({ answers }, Object.values(answers).join(' · ')); }} />
         {omitted > 0 && (
           <div className="text-[12px] text-[var(--color-text-muted)]" data-testid="swarm-out-ask-omitted">{t('swarmOut.ask.omitted', { count: omitted })}</div>
@@ -155,7 +162,7 @@ export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, sou
             <button type="button" className="btn-sm btn-secondary" disabled={busy}
               onClick={() => { void send({ decision: 'deny' }, t('swarmOut.wait.denied')); }}>{t('swarmOut.ask.deny')}</button>
             {!wait.truncated && (
-              <button type="button" className="btn-sm btn-primary" disabled={busy}
+              <button type="button" className={`btn-sm ${main}`} disabled={busy}
                 onClick={() => { void send({ decision: 'approve' }, t('swarmOut.wait.approved')); }}>{t('swarmOut.ask.approve')}</button>
             )}
           </>
@@ -182,7 +189,7 @@ export function SwarmOutWaitCard({ wait, onAnswered, onDirty, onOpenSession, sou
       <ActFrame testId="swarm-out-wait-decision" icon="help" title={t('swarmOut.ask.decisionTitle')}
         meta={`${t('swarmOut.wait.decisionMeta')} · ${when(wait.asked_at)}`}
         footer={!wait.truncated && (
-          <button type="button" className="btn-sm btn-primary" disabled={busy || pick === null} onClick={submit}
+          <button type="button" className={`btn-sm ${main}`} disabled={busy || pick === null} onClick={submit}
             data-testid="swarm-out-wait-submit">
             {t('swarmOut.wait.submit')} <span className="opacity-70 text-[11px]">{modKeyLabel()}↩</span>
           </button>

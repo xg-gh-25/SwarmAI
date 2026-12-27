@@ -14,8 +14,8 @@
  *    never sent are one muted line at the end (RunGroup.UnsentPlans) that opens in place.
  *    There is no separate "needs you" list: a run that needs the person says so on its own
  *    card (an amber border and pill, and the question itself to answer there, or "Open
- *    card" for what is decided on the run's big card; a run whose agent was woken three
- *    times about it and moved nothing, ``stuck``, says so there). A question whose session
+ *    card" for what is decided in the run's pop-up). A run Swarm tried again and again
+ *    without anything moving (``stuck``) says so on its card, whoever has it. A question whose session
  *    is none of the listed runs sits at the top. Nothing else on the board is amber.
  *  - Recently done: the pieces of work that ended in the last 72 hours, grouped by the
  *    local day they ended, the newest day first (runGroups.doneDays). Each day has one
@@ -74,7 +74,7 @@ import { useOpenRun } from './openSession';
 import { RunOverlay } from './RunOverlay';
 import { actionOf, asksOf, boardParts, clock, stageLabel, stageOf, taskTag } from './runReview';
 import { SwarmOutWaitCard } from './SwarmOutWaitCard';
-import { EndLine } from './runCard';
+import { EndLine } from './EndLine';
 import { TONE_VAR } from './tone';
 import { CHIP_COLOR, DISPATCH_STATIONS, dispatchTrack, type ChipKind } from './track';
 import { waitingUnasked } from './useSwarmOutActivity';
@@ -388,12 +388,15 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
       ) : you ? (
         <div className="mt-3 flex items-center gap-2 px-3 py-2.5 rounded-lg text-body"
           style={{ background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }} data-testid="so-card-decide">
-          {/* a run its agent was woken about three times and moved nothing: said once, plainly */}
+          {/* a run Swarm tried again and again and nothing moved: said once, plainly */}
           <span className="flex-1 min-w-0" data-testid={r.stuck ? 'so-card-stuck' : undefined}>{r.stuck ? t('swarmOut.board.stuck')
             : r.why ? stageLabel(stageOf(r), r.why) : (tag?.text ?? t('swarmOut.board.waitsYou'))}</span>
           <button type="button" className="btn-sm font-semibold text-white" style={{ background: TONE_VAR.attention }}
             onClick={(e) => { e.stopPropagation(); onOpen(); }}>{t('swarmOut.board.openCard')}</button>
         </div>
+      ) : r.stuck ? (
+        // woken again and again and nothing moved: it is not on the way to anything now
+        <p className="m-0 mt-3 text-body" data-testid="so-card-stuck">{t('swarmOut.board.stuck')}</p>
       ) : <NowLine r={r} now={now} asks={asks} attempt={head?.attempt} />}
     </div>
   );

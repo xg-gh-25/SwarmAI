@@ -3,17 +3,14 @@
  * docs/design/2026-11-02-hive-run-decision-record.md §3.1, §5 R8).
  *
  * Questions:
- *  - does the card's title carry one funnel line: the gates passed and the current one,
- *    with who and when, the landed commit, and amber only when the person is asked;
- *  - is the Autonomy tab a Decisions tab that groups the record by gate as it happened,
- *    one row per decision, its observed facts one click away;
- *  - does an open ask-person show its card above the tabs (question, where it landed,
- *    the agent's judgment, why) with only keep and revert, a multi-line note, and the
+ *  - does the Decisions record group the entries by gate as they happened, one row per
+ *    decision, its observed facts one click away;
+ *  - does an open ask-person show its card first (question, where it was merged, the
+ *    session's judgment, why) with only keep and revert, a multi-line note, and the
  *    person's answer reaching its route;
  *  - in the list: does a run the agent is working through the funnel stay out of
  *    "waiting for you" and say where it is, does an open ask wait for you, and does the
- *    autonomy label count only the person's decisions;
- *  - is the acceptance strip free of amber.
+ *    autonomy label count only the person's decisions.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -89,52 +86,7 @@ const card = (r: SwarmOutRun) => render(<RunOverlay runs={[r]} asks={[]} order={
 
 beforeEach(() => { vi.clearAllMocks(); svc.result.mockImplementation(() => new Promise(() => {})); });
 
-describe('the funnel on the card', () => {
-  it('one line under the title: the gates passed, who and when, the landed commit', () => {
-    card(run());
-    const line = screen.getByTestId('swarm-out-funnel');
-    const gates = within(line).getAllByTestId('swarm-out-funnel-gate');
-    expect(gates.map((g) => g.dataset.gate)).toEqual(['review', 'land', 'judge']);
-    expect(gates.every((g) => g.dataset.state === 'done')).toBe(true);
-    expect(gates[1].textContent).toContain('e9c1b37');
-    expect(gates[1].textContent).not.toContain('e9c1b37a1');                // short commit
-    expect(line.textContent).toContain('re-ran once before');
-  });
-
-  it('a run landed by hand says who landed it, and the agent\'s commit (en and zh)', async () => {
-    const hand = () => run({ funnel: { gates: [
-      { key: 'review', state: 'done', by: 'agent', at: '2026-11-02T09:52:00Z', ref: null },
-      { key: 'land', state: 'done', by: 'agent', at: '2026-11-02T09:55:00Z', ref: '7c0ffee1aabbccddeeff0011', hand: true },
-      { key: 'judge', state: 'done', by: null, at: null, ref: null },
-    ], current: null, ask: null, reruns: 0 } });
-    const { unmount } = card(hand());
-    const land = within(screen.getByTestId('swarm-out-funnel')).getAllByTestId('swarm-out-funnel-gate')[1];
-    expect(land.textContent).toContain('Landed by hand by the agent: 7c0ffee');
-    // the commit is shortened: the full hash continues "1aab…"; checking only "7c0ffee1" would
-    // also match the landing time that follows it (17:55 in UTC+8)
-    expect(land.textContent).not.toContain('7c0ffee1a');
-    unmount();
-    await i18n.changeLanguage('zh');
-    try {
-      const { unmount: u2 } = card(hand());
-      const zh = within(screen.getByTestId('swarm-out-funnel')).getAllByTestId('swarm-out-funnel-gate')[1];
-      expect(zh.textContent).toContain('agent 手工落地：7c0ffee');
-      u2();
-    } finally {
-      await i18n.changeLanguage('en');
-    }
-    // the person-only manual-landed route: by you, no commit
-    card(run({ funnel: { gates: [
-      { key: 'land', state: 'done', by: 'person', at: '2026-11-02T09:55:00Z', ref: null, hand: true },
-    ], current: null, ask: null, reruns: 0 } }));
-    expect(screen.getByTestId('swarm-out-funnel-gate').textContent).toContain('Landed by hand by you');
-  });
-
-  it('nothing while the run is on its Hive', () => {
-    card(run({ stage: 'running', funnel: { gates: [], current: null, ask: null, reruns: 0 } }));
-    expect(screen.queryByTestId('swarm-out-funnel')).toBeNull();
-  });
-
+describe('the decisions on the run', () => {
   it('the Decisions tab groups the record by gate as it happened, the facts one click away', async () => {
     svc.result.mockResolvedValue({ dispatch_id: 'so_aaaaaaaaaaaa', record: null, host_answers: [], decisions: DECISIONS } as never);
     card(run());
@@ -148,7 +100,7 @@ describe('the funnel on the card', () => {
     expect(rows.map((r) => r.dataset.decision)).toEqual(['dispatch', 'rerun', 'review', 'land', 'accept']);
     expect(rows[3].textContent).toContain('protected path reviewed');
     expect(screen.queryByTestId('swarm-out-decision-observed')).toBeNull();
-    fireEvent.click(rows[3]);
+    fireEvent.click(within(rows[3]).getByTestId('swarm-out-decision-facts'));
     expect(screen.getByTestId('swarm-out-decision-observed').textContent).toContain('e9c1b37');
   });
 });
@@ -163,11 +115,11 @@ describe('a landing of person-only files', () => {
     const shown = await screen.findAllByTestId('swarm-out-decision-reviewed');
     expect(shown).toHaveLength(1);
     expect(shown[0].closest('[data-testid="swarm-out-decision"]')?.getAttribute('data-decision')).toBe('land');
-    expect(shown[0].textContent).toContain('Reviewed before landing');
+    expect(shown[0].textContent).toContain('Reviewed before merging');
     expect(shown[0].textContent).toContain('.github/workflows/ci.yml, .swarmai/pipeline.toml');
     await i18n.changeLanguage('zh');
     try {
-      await waitFor(() => expect(screen.getByTestId('swarm-out-decision-reviewed').textContent).toContain('落地前已逐个审阅'));
+      await waitFor(() => expect(screen.getByTestId('swarm-out-decision-reviewed').textContent).toContain('合入前已逐个审阅'));
     } finally {
       await i18n.changeLanguage('en');
     }
@@ -182,8 +134,6 @@ describe('a landed result handed to the person', () => {
     expect(screen.getByTestId('swarm-out-ask-where').textContent).toContain('4be20a1');
     expect(screen.getByTestId('swarm-out-ask-judgment').textContent).toContain('Meets the acceptance');
     expect(screen.getByTestId('swarm-out-ask-why').textContent).toContain('a tradeoff');
-    const gates = screen.getAllByTestId('swarm-out-funnel-gate');
-    expect(gates[2].dataset.state).toBe('person');
     const cmds = screen.getAllByTestId(/^swarm-out-cmd-/).map((b) => b.getAttribute('data-testid'));
     expect(cmds).toContain('swarm-out-cmd-keep');
     expect(cmds).toContain('swarm-out-cmd-revert');
@@ -201,11 +151,6 @@ describe('a landed result handed to the person', () => {
     await waitFor(() => expect(svc.answerAsk).toHaveBeenCalledWith('so_aaaaaaaaaaaa', 'revert', 'too big for the first screen'));
   });
 
-  it('the acceptance strip is not amber', () => {
-    card(asking());
-    const strip = screen.getByTestId('swarm-out-review-acceptance');
-    expect(strip.getAttribute('style') ?? '').not.toContain('warning');
-  });
 });
 
 describe('the list', () => {

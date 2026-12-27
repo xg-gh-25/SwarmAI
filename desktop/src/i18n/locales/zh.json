@@ -1050,7 +1050,6 @@
       "noReply": "没有回复文字",
       "moreFiles_one": "还有 {{count}} 个文件",
       "moreFiles_other": "还有 {{count}} 个文件",
-      "commitsTotal": " …共 {{count}} 个",
       "bundleError": "取不回这些 commit：{{error}}",
       "toolCalls_one": "{{count}} 次工具调用：{{list}}",
       "toolCalls_other": "{{count}} 次工具调用：{{list}}",
@@ -1080,21 +1079,6 @@
       "why": "从这里派出的任务跑在你的 AWS 账户里，合上 Mac 也会继续；要你拍板的事会出现在这里。连上账户后，SwarmAI 会自己准备好 Elastic Workers，不用你建机器。",
       "connect": "连接 AWS 账户",
       "once": "就在这里登录。模型也用这个账户，只需要连一次。"
-    },
-    "return": {
-      "landed": "已落到 {{into}}（{{head}}）。接下来按这个仓库自己的规则 build、测试。",
-      "nothing": "没有可落地的改动",
-      "fetching": "正在取回…",
-      "prepare": "取回改动并审阅",
-      "summary": "{{commits}}，{{files}}，落到 {{branch}}",
-      "dirty": "本机这个仓库有未提交的改动；改到同样的文件时，落地会被拒绝",
-      "protected_one": "改到了 {{count}} 个受保护的路径（会在本机构建、执行的代码，或 agent 自己的规则），请仔细看：",
-      "protected_other": "改到了 {{count}} 个受保护的路径（会在本机构建、执行的代码，或 agent 自己的规则），请仔细看：",
-      "commitsNote": "commit（Hive 写的说明，只作参考）",
-      "fullDiff": "看完整 diff：",
-      "land": "批准落地",
-      "byHand": "我已手动落地",
-      "retake": "重新取回"
     },
     "resize": {
       "label": "调整 Swarm Out 对话宽度",
@@ -1133,18 +1117,18 @@
       "partial": "（Hive 停掉时那个 turn 的没计入）"
     },
     "lessons": {
-      "notSupported": "教训：这台 Hive 还不能交回教训（需要更新 Hive）",
-      "notFetched": "教训：这次没取回来，下次检查再试",
+      "notSupported": "经验：这台 Hive 还不能交回经验（需要更新 Hive）",
+      "notFetched": "经验：这次没取回来，下次检查再试",
       "written": "写进 Brain {{count}} 条",
       "rejected": "没写入 {{count}} 条",
       "skipped": "{{count}} 条不是这个 Brain 的，没收",
       "refused": "{{count}} 条没过本机的检查",
-      "line": "教训：交回 {{count}} 条，{{parts}}",
+      "line": "经验：交回 {{count}} 条，{{parts}}",
       "withExtra": "{{line}}（{{extra}}）",
       "judging": "处理中 {{count}} 条",
-      "waiting": "教训：{{count}} 条还没存进本机的 Brain（刚才写不进去，下次检查再试）",
+      "waiting": "经验：{{count}} 条还没存进本机的 Brain（刚才写不进去，下次检查再试）",
       "morePending": "另有 {{count}} 条还没存进本机的 Brain",
-      "noneForBrain": "教训：交回 {{count}} 条，都不是这个 Brain 的"
+      "noneForBrain": "经验：交回 {{count}} 条，都不是这个 Brain 的"
     },
     "state": {
       "waiting": "在等你",
@@ -1288,8 +1272,8 @@
       "noLocalFile": "本机的文件不能发给 Hive 会话，请改用上传附件。",
       "noTerminal": "本机终端的输出不能发给 Hive 会话。",
       "denyOnly": "这条命令太长或含有隐藏字符，这里只能拒绝。",
-      "closed": "这一单已丢弃或已过期，会话打不开。",
-      "readOnly": "这一单已接受，会话只读。"
+      "closed": "这条任务已丢弃或已过期，会话打不开。",
+      "readOnly": "这条任务已接受，会话只读。"
     },
     "execution": {
       "differs": "执行方式和派发时定的不同：{{why}}",
@@ -1338,7 +1322,7 @@
         "full": "全自主",
         "steppedIn_one": "介入 {{count}} 次",
         "steppedIn_other": "介入 {{count}} 次",
-        "judgeHead": "pipeline run · Autonomy Judge：{{state}}（任一硬约束 BLOCK 整体 BLOCK，不做综合分）",
+        "judgeHead": "自主程度的评定：{{state}}（硬性要求有一条不过，整体就不过；不算综合分）",
         "dim": "维度",
         "role": "地位",
         "verdict": "结论",
@@ -1350,11 +1334,11 @@
         "answered": "回答问题",
         "said": "会话里说的话",
         "unanswered": "没答就过期",
-        "steps": "失败步骤 {{failed}} / {{total}} · Judge 只给 pipeline run 打分；其他 run 看这里的介入明细",
+        "steps": "失败步骤 {{failed}} / {{total}}",
         "host": "agent 代答"
       },
       "hostAnswers": {
-        "title": "负责这一单的 agent 替你答的（{{count}}）",
+        "title": "负责这条任务的会话替你答的（{{count}}）",
         "noText": "（没有留下卡片原文）",
         "why": "理由：{{why}}",
         "class": {
@@ -1410,12 +1394,12 @@
         "ask_person": "agent 交给你定",
         "reverted": "已撤回",
         "hive_stopped": "Hive 已停，结果还没取回",
-        "nothing_to_land": "没有可落地的提交回来：修正重跑，或丢弃"
+        "nothing_to_land": "没有带回可合入的提交：发回修改，或丢弃"
       },
       "end": {
         "completed": "结束：正常完成",
         "turn_limit": "结束：到了轮次上限",
-        "stopped_by_agent": "结束：agent 停下了它",
+        "stopped_by_agent": "结束：负责的会话停下了它",
         "stopped_by_person": "结束：你停下了它",
         "crashed": "结束：出错中断",
         "carrier_expired": "结束：Elastic Workers 会话到了时长上限",
@@ -1429,110 +1413,66 @@
         "nothing_back": "没有可落地的提交回来",
         "code": "代码还没落地",
         "files": "文件还没进 Brain",
-        "lessons": "教训还没到"
+        "lessons": "经验还没到"
       },
       "cmd": {
         "accept": {
           "verdict": {
             "name": "接受",
-            "does": "达到验收标准，这一单了结"
+            "does": "达到完成标准，这条任务完成"
           },
           "land": {
-            "name": "接受",
-            "does": "把提交落地到本机 main，这一单了结"
+            "name": "合入本机 main",
+            "does": "看过改动后，合入本机 main"
           },
           "manual": {
-            "name": "我已手工合进去，接受",
-            "does": "提交没法直接合，你自己合进去了"
+            "name": "我已手工合入…",
+            "does": "提交没法直接合入，你自己合好了"
           }
         },
         "rerun": {
-          "name": "修正重跑…",
+          "name": "发回 Hive 修改…",
           "does": "写清哪里要改，发回同一个会话接着做"
         },
         "stop": {
           "name": "停止",
-          "does": "停在这一步；会话和工作区都在，之后可以修正重跑"
+          "does": "停在这一步；会话和工作区都保留，可以接着做"
         },
         "open": {
-          "name": "打开会话",
+          "name": "打开 Hive 会话",
           "does": "在 Hive tab 看完整对话，直接跟它说"
         },
         "openReadOnly": {
-          "name": "打开会话（只读）",
+          "name": "打开 Hive 会话（只读）",
           "does": "看完整对话，不能再发消息"
         },
         "discard": {
-          "name": "丢弃",
-          "does": "不要这一单了：不能再跑，会话也打不开"
+          "name": "丢弃…",
+          "does": "不要这条任务了：不能再运行，会话也打不开"
         },
         "answer": {
           "name": "回答",
-          "does": "问题在左边交付物里"
+          "does": "到它的问题那里"
         },
         "keep": {
           "name": "留着",
-          "does": "已经落地的保留，结单"
+          "does": "已经合入的改动留着，这条任务完成"
         },
         "revert": {
-          "name": "撤回",
-          "does": "agent 撤回已经落地的，然后结单"
+          "name": "撤回…",
+          "does": "会话撤回已经合入的改动，然后这条任务结束"
         }
       },
       "check": {
-        "ended": "做完了",
-        "notEnded": "结束方式：{{how}}",
-        "checksRan": "检查都跑了",
-        "files_one": "交回 {{count}} 个文件",
-        "files_other": "交回 {{count}} 个文件",
-        "bundleSealed": "提交已带回",
-        "bundleUnsealed": "提交只在 Hive 上（本机取不回来）",
-        "executionMatches": "执行方式和派的一致",
-        "executionDiffers": "执行方式和派的不一致",
-        "noneUnanswered": "没有没答的问题",
-        "unanswered_one": "{{count}} 个没答",
-        "unanswered_other": "{{count}} 个没答",
-        "filesOnHive_one": "Hive 上写了 {{count}} 个文件",
-        "filesOnHive_other": "Hive 上写了 {{count}} 个文件",
-        "checks_not_seen": "没看到：{{list}}",
-        "checks_not_affected": "改动不涉及：{{list}}",
-        "checks_not_carried": "所在仓库没随任务带上：{{list}}",
-        "checks_errored": "报错：{{list}}",
-        "checks_pre_existing": "基线上就已失败：{{list}}",
-        "checks_unknown": "跑了但没有结果：{{list}}",
-        "checks_no_build_dir": "没有构建目录，没跑：{{list}}",
         "inferred": "按命令文本推断",
         "fromRecord": "Hive 自己的记录"
-      },
-      "sending": {
-        "title": "正在发送修正",
-        "starting": "准备中…",
-        "failed": "修正没有发出：{{error}}",
-        "kept": "你写的内容已保留：再点修正重跑即可重发。"
-      },
-      "rerunBox": {
-        "title": "修正重跑",
-        "label": "写给 Hive 上的 agent，原样发过去",
-        "placeholder": "哪里不对、漏了什么、要它怎么改……",
-        "note": "原样发进同一个会话；工作区还在；旧的验收结论作废",
-        "submit": "发送并重跑"
-      },
-      "discardBox": {
-        "title": "丢弃这一单？",
-        "consequence": "丢弃后：不能再跑、不能修正重跑、Hive 会话打不开；Hive 上的工作区删掉（交回的文件和已落地的提交不受影响）。",
-        "consequenceUnsealed": "丢弃后：不能再跑、不能修正重跑、Hive 会话打不开；Hive 上的工作区删掉，只在那里的提交（没带回本机）也一起删。",
-        "label": "为什么不要了（可不写；写了会算进“重复纠正率”）",
-        "placeholder": "可不写",
-        "submit": "确认丢弃"
       },
       "tab": {
         "deliverable": "交付物",
         "autonomy": "自主度",
         "process": "过程",
         "cost": "花费",
-        "lessons": "教训",
-        "decisions": "决定",
-        "timings": "派发过程"
+        "lessons": "教训"
       },
       "section": {
         "you": "等你",
@@ -1544,16 +1484,11 @@
       "cancel": "取消",
       "failed": "没成功：{{error}}",
       "noResult": "还没有结果",
-      "noLessons": "这一单没有教训",
-      "landNothing": "没有可落地的提交带回来：修正重跑，或丢弃",
-      "landDone": "完成",
-      "nothingToDo": "这一单没有要做的事",
-      "doneAgo": "{{ago}} 前做完",
-      "turns_one": "{{count}} 轮",
-      "turns_other": "{{count}} 轮",
-      "position": "等你的第 {{n}} / {{total}} 单",
-      "previous": "上一单等你的",
-      "next": "下一单等你的",
+      "noLessons": "这条任务没有交回经验",
+      "nothingToDo": "这条任务没有要做的事",
+      "position": "等你的第 {{n}} / {{total}} 条",
+      "previous": "上一条等你的",
+      "next": "下一条等你的",
       "close": "关闭",
       "acceptance": "验收标准",
       "stopFailed": "Hive 没停下来，再试一次",
@@ -1562,27 +1497,12 @@
       "moreRunning_other": "另 {{count}} 个在跑",
       "fold": "· 收起",
       "unfold": "· 展开",
-      "cleanupSoon": "3 天后清理",
-      "answerElsewhere": "它的问题在 Swarm Out tab 里回答。",
+      "cleanupSoon": "3 天内清理",
       "openSwarmOut": "打开 Swarm Out",
-      "cleanupSoonLong": "3 天内清理这一单的记录，之后提交就落不了地了。",
-      "manualWhy": "提交没有带回来，或者合不进当前分支，没法从这里落地。你自己合进去后再确认。",
-      "manualConfirm": "我已手工合进去：接受",
       "retry": "再试一次",
-      "landNoUrl": "没有可以取回这些提交的地址：请手工合并。",
-      "doneJustNow": "刚做完",
-      "reply": "最后的回复",
       "deliverables_one": "{{count}} 个交付物",
       "deliverables_other": "{{count}} 个交付物",
       "onHive": "在 Hive 上，没有带回",
-      "repoFile": {
-        "open": "查看改动（只读）",
-        "opening": "正在打开…",
-        "binary": "二进制文件：没有可显示的差异",
-        "tooLarge": "太大，这里不显示",
-        "failed": "无法显示这个改动：{{error}}"
-      },
-      "refresh": "刷新",
       "withKey": "{{label}}（{{key}}）",
       "notPlaced": "带回了，但没能放进本机的 Brain 目录",
       "notSealed": {
@@ -1596,18 +1516,15 @@
         "secret": "没有带回：可能含有密钥的路径",
         "not_returnable": "没有带回：不是能带回的路径",
         "error": "没有带回：在 Hive 上保存失败",
-        "over_budget": "没有带回：这单的输出文件已占满它在运行记录里的份额",
+        "over_budget": "没有带回：这条任务的输出文件已占满它在运行记录里的份额",
         "other": "没有带回"
       },
-      "positionRuns": "第 {{n}} / {{total}} 单",
-      "previousRun": "上一单",
-      "nextRun": "下一单",
+      "positionRuns": "第 {{n}} / {{total}} 条",
+      "previousRun": "上一条",
+      "nextRun": "下一条",
       "positionRecords": "记录 {{n}} / {{total}}",
       "previousRecord": "上一条记录",
       "nextRecord": "下一条记录",
-      "hint": {
-        "answer": "在左边的卡片上回答（先选再提交），这一单就会继续。"
-      },
       "stateReason": {
         "answer_sent": "已回答，等 Hive 接收",
         "answer_refused": "回答没用上",
@@ -1619,12 +1536,6 @@
         "judging": "agent 在判",
         "reverting": "agent 在撤回",
         "answering": "agent 在答"
-      },
-      "askBox": {
-        "label": "想补一句给 agent（可选）",
-        "placeholder": "比如：留着，但把语言包改成空闲时预加载",
-        "keep": "留着",
-        "revert": "撤回"
       },
       "swarmRun": {
         "title": "Swarm Run · {{title}}",
@@ -1643,40 +1554,17 @@
         "stopAllFailed": "有的没停下，再试一次",
         "unreadable": "现在读不到 lead run。",
         "childOf": "属于 Swarm Run「{{run}}」",
-        "takenByLead": "由 lead run 验收或修正；你停止或丢弃它，lead run 会被叫醒处理。"
+        "takenByLead": "由主任务验收或修正；你停止或丢弃它，主任务会被叫醒处理。"
       },
       "handled": "由 Swarm Run 处理",
-      "card": {
-        "sentAs": "派发说明",
-        "sourceRef": "对应对象 {{ref}}",
-        "doneWhen": "完成标准",
-        "checks": "机器检查",
-        "checksNote": "只看带回了什么，不是结论",
-        "checkedLater": "回来后检查",
-        "readAgo": "{{ago}}读取",
-        "sentIn": "{{at}} 送达 · 派发用了 {{n}} 秒",
-        "steps_one": "{{count}} 步",
-        "steps_other": "{{count}} 步",
-        "state": {
-          "run": "你现在不需要做什么",
-          "judge": "派发它的 agent 在处理",
-          "you": "轮到你了",
-          "stop": "已停止",
-          "done": "已了结"
-        },
-        "stateSub": {
-          "run": "跑完会回到这里。",
-          "judge": "它会审查、落地并判断；它判断不了的才会交给你。",
-          "stop": "带修正重跑，或者丢弃。"
-        }
-      },
       "attempts": {
         "title": "这个包的尝试",
         "n": "第 {{n}} 次",
         "sent": "{{at}} 派出",
         "span": "{{from}} – {{to}}"
       },
-      "positionPlan": "{{plan}} · {{wp}} · {{n}} / {{total}}"
+      "positionPlan": "{{plan}} · {{wp}} · {{n}} / {{total}}",
+      "refresh": "刷新"
     },
     "wait": {
       "done": "已回答",
@@ -1684,7 +1572,7 @@
       "taken": "Hive 已收到",
       "gone": "这个回答没有被用上，等待已经在别处了结",
       "refused": "没用上：{{reason}}",
-      "refusedHint": "可以到 Hive 会话里直接回答，或者丢弃这一单。",
+      "refusedHint": "可以到 Hive 会话里直接回答，或者丢弃这条任务。",
       "openSession": "打开会话",
       "submit": "提交选择",
       "decisionMeta": "决定",
@@ -1702,66 +1590,53 @@
         "other": "Hive 没说原因",
         "not_host_class": "这一项只能由人回答（影响到 Hive 之外）"
       },
-      "doneByAgent": "负责这一单的 agent 已答",
-      "agentAnswers": "这一项由负责这一单的 agent 自己回答；你也可以先答。"
+      "doneByAgent": "负责这条任务的会话已答",
+      "agentAnswers": "这一项由负责这条任务的会话自己回答；你也可以先答。"
     },
     "funnel": {
       "by": {
-        "agent": "agent",
+        "agent": "会话",
         "person": "你",
-        "product": "产品"
+        "product": "SwarmAI"
       },
-      "gate": {
-        "review": "审",
-        "land": "落地",
-        "judge": "判"
-      },
-      "hand": {
-        "agent": "agent 手工落地：{{ref}}",
-        "person": "你手工落地"
-      },
-      "yours": "agent 判不了，等你定",
-      "reviewed": "落地前已逐个审阅（agent、CI 与 git 配置）：{{files}}",
-      "reruns_one": "之前打回过 1 次",
-      "reruns_other": "之前打回过 {{count}} 次",
+      "reviewed": "合入前已逐个审阅（agent、CI 与 git 配置）：{{files}}",
       "ask": {
-        "title": "要你定",
-        "where": "已经落在",
-        "judgment": "agent 的判断",
-        "why": "为什么定不了",
+        "where": "已经合入",
+        "judgment": "会话的判断",
+        "why": "为什么问你",
         "revert": "撤回会怎样",
         "onHost": "本机",
-        "revertCommits": "agent 在本机 revert 这个 commit，然后结单",
-        "revertFiles": "agent 把这些文件移出 Brain，然后结单"
+        "revertCommits": "会话撤回这些提交，然后这条任务结束",
+        "revertFiles": "会话把这些文件移出 Brain，然后这条任务结束"
       },
       "decision": {
-        "dispatch": "派发",
-        "answer_wait": "回答等待",
+        "dispatch": "派出",
+        "answer_wait": "回答提问",
         "said": "在会话里说",
         "review": "取回审查",
-        "rerun": "修正重跑",
+        "rerun": "发回修改",
         "stop": "停止",
-        "land": "落地",
-        "accept": "接受",
+        "land": "合入",
+        "accept": "判定完成",
         "take_over": "接手自己做",
         "discard": "丢弃",
-        "escalate": "把等待交给人",
-        "ask_person": "交给你",
+        "escalate": "把提问交给人",
+        "ask_person": "交给你定",
         "keep": "留着",
         "revert": "要求撤回",
         "reverted": "已撤回",
         "place_files": "放进 Brain",
-        "settle": "结单",
-        "settle_without_files": "不等缺的文件，结单",
-        "adopt": "接管这个派发"
+        "settle": "了结",
+        "settle_without_files": "不等缺的文件，了结",
+        "adopt": "接手"
       },
       "group": {
-        "run": "派发和执行",
-        "review": "审",
-        "land": "落到本机",
-        "judge": "判"
+        "run": "派出和运行",
+        "review": "审查",
+        "land": "合入本机",
+        "judge": "判定"
       },
-      "none": "这一单还没有记录到决定。"
+      "none": "还没有记录到决定。"
     },
     "track": {
       "sent": "已派出",
@@ -1914,7 +1789,7 @@
       "agentAt": "agent 在处理",
       "waitsYou": "等你",
       "openCard": "打开卡片",
-      "stuck": "它的 agent 为此被唤醒了三次，什么都没动。告诉它的会话该做什么，或者在这里处理这个任务。",
+      "stuck": "Swarm 试过多次，还没有进展。每天会再试一次，你也可以在这里处理。",
       "openSession": "打开会话",
       "fleetTitle": "在哪里跑",
       "fleetSettings": "打开 Swarm Out 设置",
@@ -2221,6 +2096,277 @@
         "upstreamClosed": "{{wp}} 的上游 {{wps}} 已丢弃",
         "waits": "{{wps}} 等 {{ups}}",
         "waitsMany": "{{count}} 个等 {{ups}}"
+      }
+    },
+    "pop": {
+      "state": {
+        "cleanupCommits": "3 天内会清掉这条任务的记录，没合入的提交会丢",
+        "cleanupResult": "3 天内会清掉这条任务的记录，交回的内容会丢",
+        "doneLanded": "已完成，已合入本机 main",
+        "done": "已完成",
+        "keep": "等你决定：已经合入的改动留着，还是撤回",
+        "question": "等你回答一个问题，答完它会接着做",
+        "land": "等你合入",
+        "verdict": "等你验收",
+        "stopped": "已停止，等你决定",
+        "decide": "等你决定怎么继续",
+        "stuck": "Swarm 试过多次，还没有进展",
+        "unreachable": "暂时读不到这台 Hive",
+        "runningStep": "Hive 正在{{stage}}，第 {{n}} 步，共 {{total}} 步",
+        "runningStage": "Hive 正在{{stage}}",
+        "running": "Hive 正在运行",
+        "ownerAsks": "{{who}}在等你回答",
+        "nobody": "没有会话在跟进这条任务",
+        "busy": "不用你处理：{{who}}正在工作，接下来由它{{what}}",
+        "idle": "不用你处理：接下来由{{who}}{{what}}，SwarmAI 会叫它",
+        "handedOver": "不用你处理：原来的会话没有动静，已转给 Swarm Out 会话接手"
+      },
+      "who": {
+        "dispatcher": "派出它的会话",
+        "hub": "Swarm Out 会话"
+      },
+      "next": {
+        "review": "审查",
+        "land": "合入",
+        "judge": "判断",
+        "revert": "撤回",
+        "answer": "回答",
+        "decide": "决定怎么继续"
+      },
+      "doing": {
+        "evaluate": "评估需求",
+        "think": "思考方案",
+        "plan": "做计划",
+        "build": "写代码",
+        "review": "评审",
+        "test": "测试",
+        "deliver": "交付",
+        "reflect": "复盘"
+      },
+      "stage": {
+        "evaluate": "评估",
+        "think": "思考",
+        "plan": "计划",
+        "build": "构建",
+        "review": "评审",
+        "test": "测试",
+        "deliver": "交付",
+        "reflect": "复盘"
+      },
+      "stuckSub": "每天会再试一次，你也可以在这里处理",
+      "nobodySub": "你可以在这里处理",
+      "lastRead": "上次读到的状态，负责的会话会检查",
+      "lastReadAlone": "上次读到的状态",
+      "handedSub": "提醒过原会话 3 次都没有进展，接手后从{{what}}继续",
+      "waited": "已等 {{dur}}",
+      "said": "会话刚说：“{{text}}”",
+      "quote": "“{{text}}”",
+      "missing": "还差：{{list}}",
+      "doneBy": {
+        "agent": "会话在 {{at}} 判定达到完成标准，没有需要你做的",
+        "person": "你在 {{at}} 确认完成",
+        "other": "{{at}} 完成"
+      },
+      "openOwner": "打开这个会话",
+      "openHub": "打开 Swarm Out 会话",
+      "sending": {
+        "title": "正在发回修改",
+        "starting": "准备中…",
+        "failed": "没有发出去：{{error}}。",
+        "kept": "你写的内容还在，再点「发回 Hive 修改」就能重发。",
+        "step": {
+          "startHive": "启动 {{name}}",
+          "choose": "选一台 Hive",
+          "check": "检查 {{name}}",
+          "model": "设置模型",
+          "brains": "读取 Hive 上的 Brain",
+          "settings": "同步你的设置",
+          "withdraw": "撤下你的设置",
+          "toolkit": "同步工具",
+          "sync": "同步 {{name}}",
+          "prepare": "准备工作区",
+          "session": "启动会话",
+          "round": "开新的一轮",
+          "earlier": "取回前几轮的提交",
+          "pack": "打包 {{name}}",
+          "correction": "发送修改意见",
+          "ship": "发送 {{name}}"
+        }
+      },
+      "ago": {
+        "now": "刚刚",
+        "s": "{{n}} 秒前",
+        "m": "{{n}} 分钟前",
+        "h": "{{n}} 小时前",
+        "d": "{{n}} 天前"
+      },
+      "dur": {
+        "s": "{{n}} 秒",
+        "m": "{{n}} 分钟",
+        "h": "{{n}} 小时",
+        "hm": "{{h}} 小时 {{m}} 分",
+        "d": "{{n}} 天",
+        "dh": "{{d}} 天 {{h}} 小时"
+      },
+      "runningFor": "已运行 {{dur}}",
+      "took": "用时 {{dur}}",
+      "tookAtLeast": "用时 ≥ {{dur}}",
+      "stages": "Hive 上的步骤",
+      "task": "任务",
+      "sourceRef": "对应 {{ref}}",
+      "why": "为什么算完成",
+      "whyBy": {
+        "agent": "会话的判断",
+        "person": "你的判断",
+        "product": "SwarmAI 的记录"
+      },
+      "result": "结果",
+      "resultBy": "Hive 的回复",
+      "more": "展开完整回复",
+      "less": "收起",
+      "left": "还没解决",
+      "doneWhen": "完成标准",
+      "back": "返回结果",
+      "facts": "当时看到的事实",
+      "changes": {
+        "title": "改动",
+        "open": "逐个查看",
+        "commits_one": "{{count}} 个提交",
+        "commits_other": "{{count}} 个提交",
+        "files_one": "{{count}} 个文件",
+        "files_other": "{{count}} 个文件",
+        "care": "需要细看",
+        "careFirst_one": "先看这 {{count}} 个",
+        "careFirst_other": "先看这 {{count}} 个",
+        "code_one": "代码 {{count}} 个文件",
+        "code_other": "代码 {{count}} 个文件",
+        "tests_one": "测试 {{count}} 个文件",
+        "tests_other": "测试 {{count}} 个文件",
+        "none": "选一个文件看它的改动",
+        "binary": "二进制文件，没有可显示的差异",
+        "tooLarge": "文件太大，这里不显示",
+        "notTaken": "这个仓库的提交还没取回本机，看不到差异",
+        "failed": "看不到这个改动：{{error}}",
+        "same": "内容没有变化",
+        "gap_one": "展开 {{count}} 行",
+        "gap_other": "展开 {{count}} 行",
+        "fullDiff": "看完整差异："
+      },
+      "land": {
+        "go": "合入本机 main",
+        "going": "正在合入…",
+        "fetching": "正在取回提交…",
+        "all": "已合入本机 main",
+        "done": "已合入 {{into}}（{{head}}）。接下来按这个仓库自己的规则构建、测试。",
+        "nothing": "没有可合入的改动",
+        "partly_one": "有 {{count}} 个仓库没合入，原因写在仓库名下面",
+        "partly_other": "有 {{count}} 个仓库没合入，原因写在仓库名下面",
+        "ownerBusy": "会话正在工作，现在合入的是 Hive 交回的版本",
+        "changed": "要合入的提交和刚才看到的不一样了，请重新取回再看一遍",
+        "retake": "重新取回",
+        "byHand": "我已手工合入",
+        "noUrl": "没有可以取回这些提交的地址，请手工合入",
+        "dirty": "本机这个仓库有未提交的改动；碰到同样的文件时，合入会被拒绝",
+        "mapped": "这些提交原本基于 {{from}}，本机的 {{branch}} 改写过这段历史；已把它们接到做同样改动的 {{to}} 上，这里看到的和合入的都是接好后的版本",
+        "differs": "两个起点不同的文件：{{files}}",
+        "rewritten": "这些提交基于 {{from}}，本机的 {{branch}} 已经用别的改动改写了它，不能直接合入。提交已保存在本机：请手工合入，或丢弃这条任务",
+        "replayRefused": "这些提交基于 {{from}}，本机的 {{branch}} 已把它改写成 {{to}}，提交接不上去（有冲突、含合并或提交太多）。提交已保存在本机：请手工合入，或丢弃这条任务",
+        "unseen": "还没看到它的改动，所以没有合入。先看它的文件，再合入",
+        "already": "已合入",
+        "handOnly": "这些提交接不上本机的 {{branch}}，不能直接合入。提交已保存在本机：请手工合入，或丢弃这条任务",
+        "busyHere": "另一个合入正在这个仓库里进行，等一会儿再合入",
+        "newer": "结果刚刚更新过：先点右上角的刷新，再重新取回",
+        "conflict": "和本机的分支有冲突，不能直接合入：请手工合入，或发回 Hive 修改",
+        "failed": "没有成功：{{error}}",
+        "notMerged": "没有合入，原因写在文件列表上方"
+      },
+      "progress": "进度",
+      "step": {
+        "sent": "派出",
+        "sentIn": "{{dur}}送达",
+        "hiveRuns": "Hive 上运行",
+        "hiveAsks": "Hive 上等回答",
+        "hiveStopped": "Hive 上停了",
+        "hiveDone": "Hive 上做完",
+        "return": "带回本机",
+        "nothingBack": "没有带回提交",
+        "review": "审查和修正",
+        "reviewHanded": "换会话接手，继续审查",
+        "land": "合入本机 main",
+        "judge": "判定完成",
+        "going": "进行中",
+        "yours": "等你",
+        "reverting": "撤回中",
+        "reruns_one": "发回修改过 {{count}} 次",
+        "reruns_other": "发回修改过 {{count}} 次",
+        "byHandAgent": "会话手工合入",
+        "byHandPerson": "你手工合入",
+        "judging": "判定",
+        "closed": "结束"
+      },
+      "checks": {
+        "title": "自动检查",
+        "n_one": "{{count}} 项",
+        "n_other": "{{count}} 项",
+        "ran": "已跑",
+        "not_affected": "与改动无关",
+        "not_carried": "仓库没带上",
+        "errored": "报错",
+        "not_seen": "没看到记录",
+        "unknown": "跑了，没有结果",
+        "no_build_dir": "没有构建目录，没跑",
+        "pre_existing": "改动前就已失败"
+      },
+      "record": {
+        "title": "记录",
+        "autonomy": "决定",
+        "process": "过程",
+        "cost": "花费",
+        "lessons": "经验",
+        "timings": "派发过程",
+        "steps_one": "{{count}} 步",
+        "steps_other": "{{count}} 步"
+      },
+      "answerElsewhere": "它的问题在 Swarm Out 里回答",
+      "stopNote": "停止后会话和工作区都保留，可以接着做。",
+      "addNote": "补一句",
+      "reviewAndMerge": "查看并合入…",
+      "box": {
+        "rerun": {
+          "title": "发回 Hive 修改",
+          "says": "原样发进同一个 Hive 会话，它在原来的工作区接着做。",
+          "placeholder": "哪里不对、要它怎么改",
+          "confirm": "发送"
+        },
+        "discard": {
+          "title": "丢弃这条任务？",
+          "says": "不能再运行，Hive 会话也打不开。已合入的代码不受影响。",
+          "saysUnsealed": "不能再运行，Hive 会话也打不开。只在 Hive 上、没有带回本机的提交会一起删掉。",
+          "placeholder": "为什么不要了（可以不写）",
+          "confirm": "确认丢弃"
+        },
+        "manual": {
+          "title": "确认已手工合入？",
+          "says": "提交没有带回来，或接不上本机的分支，不能从这里合入。你自己合入之后再确认。",
+          "confirm": "我已手工合入"
+        },
+        "keep": {
+          "title": "留着，补一句给会话",
+          "says": "已经合入的改动留着，这条任务完成。",
+          "placeholder": "比如：留着，但把语言包改成空闲时预加载",
+          "confirm": "留着"
+        },
+        "revert": {
+          "title": "撤回已经合入的改动？",
+          "says": "会话撤回它，然后这条任务结束。",
+          "placeholder": "为什么撤回（可以不写）",
+          "confirm": "撤回"
+        }
+      },
+      "handedFirst": "提醒过原会话 3 次都没有进展，接手后先{{what}}",
+      "ownerFailed": {
+        "gone": "这个会话已不在",
+        "notNow": "没打开，再试一次"
       }
     }
   },
@@ -4847,7 +4993,6 @@
     },
     "FileViewer": {
       "noFileOpen": "没有打开的文件",
-      "versionsNote": "Hive 的改动，只读：改前与改后（都不是本机上的文件）",
       "tooLarge": "文件太大，无法在此预览。请用本地应用打开。",
       "fileDeleted": "此文件已被删除。"
     },
@@ -6414,12 +6559,6 @@
     "verdictRunning_other": "{{count}} 件在跑，Swarm 在跟 · 完成后它来审、落地、判定，不需要你",
     "verdictOther_one": "{{count}} 件在跑",
     "verdictOther_other": "{{count}} 件在跑"
-  },
-  "swarmOutReturnMapped": {
-    "baseMapped": "这些 commit 原本基于 {{from}}，本机的 {{branch}} 已改写了这段历史；已把它们重放到做同样改动的 {{to}} 上。审阅和落地的是重放后的 commit。",
-    "baseDiffers": "两个基点不同的文件：{{files}}",
-    "baseRewritten": "这些 commit 基于 {{from}}，本机的 {{branch}} 已用不同的改动改写了它，{{branch}} 上没有做同样改动的 commit，所以无法原样落地。它们已保存在本机：请手动落地这个改动，或丢弃这次运行。",
-    "replayRefused": "这些 commit 基于 {{from}}，本机的 {{branch}} 已把它改写为 {{to}}，而它们无法重放到其上（有冲突、含合并或 commit 过多）。它们已保存在本机：请手动落地这个改动，或丢弃这次运行。"
   },
   "ship": {
     "question": "改动落地后，自动推送 {{name}}？",

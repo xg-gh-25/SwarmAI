@@ -14,7 +14,7 @@ import { render, screen } from '@testing-library/react';
 import type { SwarmOutRun } from '../../services/swarmOut';
 import { RunOverlay } from './RunOverlay';
 import { DoneRow } from './RunBoard';
-import { EndLine } from './runCard';
+import { EndLine } from './EndLine';
 import { END_REASONS, WHY_NOT } from './stage';
 import i18n from '../../i18n';
 
@@ -44,7 +44,7 @@ function run(over: Partial<SwarmOutRun> = {}): SwarmOutRun {
   } as SwarmOutRun;
 }
 
-const ZH: Record<string, string> = { verdict: '等 agent 判定', files: '文件还没进 Brain', lessons: '教训还没到' };
+const ZH: Record<string, string> = { verdict: '等 agent 判定', files: '文件还没进 Brain', lessons: '经验还没到' };
 
 describe('in English', () => {
   beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -87,7 +87,8 @@ describe('in English', () => {
     unmount();
     render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
       onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
-    expect(screen.getByTestId('swarm-out-review-end').textContent).toContain('completed');
+    // the pop-up: a normal ending is nothing to say; what is missing is
+    expect(screen.queryByTestId('swarm-out-review-end')).toBeNull();
     expect(screen.getByTestId('swarm-out-review-why-not').textContent).toMatch(/lessons/i);
   });
 
@@ -96,10 +97,10 @@ describe('in English', () => {
       result_status: 'pending', end: null, settle: { code: 'none', why_not: ['verdict'], settled: null } });
     render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
       onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
-    const pill = screen.getByTestId('swarm-out-review-pill');
-    expect(pill.dataset.stage).toBe('stopped');
-    expect(pill.textContent).toContain('Stopped');
-    expect(pill.textContent).not.toContain('Running');
+    const bar = screen.getByTestId('swarm-out-review-stage');
+    expect(bar.dataset.stage).toBe('stopped');
+    expect(bar.dataset.row).not.toBe('running');
+    expect(bar.textContent).not.toContain('is running');
     const stage = screen.getByTestId('swarm-out-review-stage').textContent ?? '';
     expect(stage).toMatch(/Hive/);
     expect(stage).not.toContain('hive_stopped');

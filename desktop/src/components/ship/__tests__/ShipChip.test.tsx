@@ -20,7 +20,7 @@ vi.mock('../../../services/ship', () => ({
 }));
 
 import { ShipChip } from '../ShipChip';
-import { DispatchHero } from '../../swarm-out/runCard';
+import { RunSide } from '../../swarm-out/RunSide';
 
 const REPO = '/u/code/SwarmAI';
 const lg = (o: Partial<CiLanding>): CiLanding => ({
@@ -77,31 +77,31 @@ describe('ShipChip', () => {
   });
 });
 
-describe('the Hive run card', () => {
+describe('the Hive run pop-up', () => {
+  const way = (r: SwarmOutRun) => render(<RunSide r={r} res={null} runs={[r]} color="red" owner={null} decisions={null} attempts={[]} records={[]} open={null} onOpen={() => {}} asks={[]}
+    now={Date.parse('2026-12-01T10:00:00Z')} />);
   const run = (o: Partial<SwarmOutRun>): SwarmOutRun => ({
     dispatch_id: 'd_1', hive_id: 'h', hive: 'hive-1', session_id: 's', title: 't', origin: 'o',
     sent_at: '2026-12-01T09:00:00Z', state: 'stopped', state_reason: 'idle',
     repos: [{ url: 'https://github.com/o/swarmai', ref: null, dir: 'swarmai', name: 'swarmai' }], ...o,
   } as SwarmOutRun);
 
-  it('a landed dispatch shows its chip under the track', async () => {
+  it('a landed dispatch shows its chip at its merge step', async () => {
     ciStatus.mockResolvedValue(ciWith([lg({ state: 'red', owner: { kind: 'dispatch', id: 'd_1', session: null } })]));
-    render(<DispatchHero now={Date.parse('2026-12-01T10:00:00Z')}
-      r={run({ settle: { code: 'landed', why_not: [], settled: { at: '2026-12-01T09:50:00Z', outcome: 'passed', released: true } } })} />);
+    way(run({ settle: { code: 'landed', why_not: [], settled: { at: '2026-12-01T09:50:00Z', outcome: 'passed', released: true } } }));
     expect((await screen.findByTestId('swarm-out-card-ship')).textContent).toBe('CI red (owner is on it)');
   });
 
   it('a repository named only by a Windows path is still matched by its folder', async () => {
     ciStatus.mockResolvedValue({ repos: [{ ...ciWith([]).repos[0], key: 'local-x-00000000' }, { ...ciWith([]).repos[0], repo: '/u/other', key: 'local-o-00000000' }] });
     status.mockResolvedValue(st({ last_pass: { at: Date.parse('2026-12-01T10:00:00Z') / 1000, outcome: 'nothing', pushed: null, why: null } }));
-    render(<DispatchHero now={Date.parse('2026-12-01T10:00:00Z')}
-      r={run({ repos: [{ url: 'u', ref: null, dir: 'C:\\work\\SwarmAI' }],
-        settle: { code: 'landed', why_not: [], settled: { at: '2026-12-01T09:50:00Z', outcome: 'passed', released: true } } })} />);
+    way(run({ repos: [{ url: 'u', ref: null, dir: 'C:\\work\\SwarmAI' }],
+        settle: { code: 'landed', why_not: [], settled: { at: '2026-12-01T09:50:00Z', outcome: 'passed', released: true } } }));
     expect((await screen.findByTestId('swarm-out-card-ship')).textContent).toBe('CI green, shipped');
   });
 
   it('a dispatch that has not landed reads nothing', () => {
-    render(<DispatchHero now={Date.now()} r={run({ settle: { code: 'waiting', why_not: [], settled: null } })} />);
+    way(run({ settle: { code: 'waiting', why_not: [], settled: null } }));
     expect(ciStatus).not.toHaveBeenCalled();
     expect(screen.queryByTestId('swarm-out-card-ship')).toBeNull();
   });

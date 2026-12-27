@@ -11,7 +11,12 @@
  *
  * The LCS approach was chosen over `diff-match-patch` to avoid a ~50KB dependency
  * while keeping the implementation simple (~40 lines for the core algorithm).
- * Performance is adequate for files up to ~10K lines.
+ *
+ * The lines both texts start and end with are matched first, so the work grows with what
+ * lies between the changes, not with the file. When that part is still too large for the
+ * LCS table, the shortest edit is searched for instead (Myers): its cost grows with the
+ * number of changed lines. Only when most of a very large part changed is it shown as
+ * replaced whole.
  */
 
 /** A single line in the diff output. */
@@ -78,6 +83,53 @@ function backtrackLCS(
   return result.reverse();
 }
 
+/** The largest LCS table built (rows times columns): about 30 MB and a tenth of a second. */
+const MAX_TABLE_CELLS = 4_000_000;
+/** The most changed lines searched for in a part too large for the table. */
+const MAX_EDITS = 3000;
+
+/**
+ * The matched line pairs of the shortest edit from *a* to *b* (Myers' greedy O(ND) search),
+ * for texts too long for the LCS table. With more than MAX_EDITS changed lines: no pair,
+ * the part reads as replaced whole.
+ */
+function shortestEdit(a: string[], b: string[]): [number, number][] {
+  const n = a.length;
+  const m = b.length;
+  const max = Math.min(n + m, MAX_EDITS);
+  // far[k + max + 1]: the furthest line of *a* reached on diagonal k (a line minus b line)
+  const far = new Int32Array(2 * max + 3);
+  const trail: Int32Array[] = [];
+  const from = (k: number, d: number, v: Int32Array, mid: number) =>
+    (k === -d || (k !== d && v[mid + k - 1] < v[mid + k + 1]) ? k + 1 : k - 1);
+  for (let d = 0; d <= max; d++) {
+    trail.push(far.slice(max + 1 - d - 1, max + 1 + d + 2));   // diagonals -(d+1)..d+1
+    for (let k = -d; k <= d; k += 2) {
+      const prev = from(k, d, far, max + 1);
+      let x = prev === k + 1 ? far[max + 1 + prev] : far[max + 1 + prev] + 1;
+      while (x < n && x - k < m && x - k >= 0 && a[x] === b[x - k]) x++;
+      far[max + 1 + k] = x;
+      if (x >= n && x - k >= m) {
+        const pairs: [number, number][] = [];
+        let i = n;
+        let j = m;
+        for (let e = d; e >= 0; e--) {
+          const v = trail[e];                                   // as it was before step e
+          const at = i - j;
+          const p = from(at, e, v, e + 1);
+          const px = e === 0 ? 0 : v[e + 1 + p];
+          const py = e === 0 ? 0 : px - p;
+          while (i > px && j > py && a[i - 1] === b[j - 1]) { pairs.push([i - 1, j - 1]); i--; j--; }
+          i = px;
+          j = py;
+        }
+        return pairs.reverse();
+      }
+    }
+  }
+  return [];
+}
+
 /**
  * Compute a line-based diff between two text strings.
  *
@@ -90,98 +142,38 @@ function backtrackLCS(
  *
  * Line numbers are 1-based.
  */
-/**
- * Simple sequential diff for large files (>5000 lines).
- * Compares lines one-by-one — O(n) memory, O(n) time.
- * Less accurate than LCS but avoids O(m×n) memory allocation.
- */
-function sequentialDiff(oldLines: string[], newLines: string[]): DiffLine[] {
-  const result: DiffLine[] = [];
-  const maxLen = Math.max(oldLines.length, newLines.length);
-  for (let i = 0; i < maxLen; i++) {
-    const oldLine = i < oldLines.length ? oldLines[i] : undefined;
-    const newLine = i < newLines.length ? newLines[i] : undefined;
-    if (oldLine !== undefined && newLine !== undefined && oldLine === newLine) {
-      result.push({ type: 'unchanged', content: oldLine, oldLineNumber: i + 1, newLineNumber: i + 1 });
-    } else {
-      if (oldLine !== undefined) {
-        result.push({ type: 'removed', content: oldLine, oldLineNumber: i + 1 });
-      }
-      if (newLine !== undefined) {
-        result.push({ type: 'added', content: newLine, newLineNumber: i + 1 });
-      }
-    }
-  }
-  return result;
-}
-
 export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
   const oldLines = oldText.split('\n');
   const newLines = newText.split('\n');
 
-  // For very large files, fall back to sequential comparison to avoid O(m×n) memory
-  if (oldLines.length > 5000 || newLines.length > 5000) {
-    return sequentialDiff(oldLines, newLines);
-  }
-
-  const dp = buildLCSTable(oldLines, newLines);
-  const lcs = backtrackLCS(dp, oldLines, newLines);
+  // the lines both start and end with
+  const most = Math.min(oldLines.length, newLines.length);
+  let head = 0;
+  while (head < most && oldLines[head] === newLines[head]) head++;
+  let tail = 0;
+  while (tail < most - head && oldLines[oldLines.length - 1 - tail] === newLines[newLines.length - 1 - tail]) tail++;
+  const oldMid = oldLines.slice(head, oldLines.length - tail);
+  const newMid = newLines.slice(head, newLines.length - tail);
+  const pairs = oldMid.length * newMid.length <= MAX_TABLE_CELLS
+    ? backtrackLCS(buildLCSTable(oldMid, newMid), oldMid, newMid)
+    : shortestEdit(oldMid, newMid);
 
   const result: DiffLine[] = [];
   let oldIdx = 0;
   let newIdx = 0;
-
-  for (const [lcsOld, lcsNew] of lcs) {
-    // Emit removed lines before this LCS match
-    while (oldIdx < lcsOld) {
-      result.push({
-        type: 'removed',
-        content: oldLines[oldIdx],
-        oldLineNumber: oldIdx + 1,
-      });
-      oldIdx++;
-    }
-
-    // Emit added lines before this LCS match
-    while (newIdx < lcsNew) {
-      result.push({
-        type: 'added',
-        content: newLines[newIdx],
-        newLineNumber: newIdx + 1,
-      });
-      newIdx++;
-    }
-
-    // Emit the unchanged LCS line
-    result.push({
-      type: 'unchanged',
-      content: oldLines[lcsOld],
-      oldLineNumber: oldIdx + 1,
-      newLineNumber: newIdx + 1,
-    });
+  /** what was removed and added before the next matched pair, then the pair itself */
+  const upTo = (oldEnd: number, newEnd: number) => {
+    for (; oldIdx < oldEnd; oldIdx++) result.push({ type: 'removed', content: oldLines[oldIdx], oldLineNumber: oldIdx + 1 });
+    for (; newIdx < newEnd; newIdx++) result.push({ type: 'added', content: newLines[newIdx], newLineNumber: newIdx + 1 });
+  };
+  const same = () => {
+    result.push({ type: 'unchanged', content: oldLines[oldIdx], oldLineNumber: oldIdx + 1, newLineNumber: newIdx + 1 });
     oldIdx++;
     newIdx++;
-  }
-
-  // Emit remaining removed lines after the last LCS match
-  while (oldIdx < oldLines.length) {
-    result.push({
-      type: 'removed',
-      content: oldLines[oldIdx],
-      oldLineNumber: oldIdx + 1,
-    });
-    oldIdx++;
-  }
-
-  // Emit remaining added lines after the last LCS match
-  while (newIdx < newLines.length) {
-    result.push({
-      type: 'added',
-      content: newLines[newIdx],
-      newLineNumber: newIdx + 1,
-    });
-    newIdx++;
-  }
-
+  };
+  while (oldIdx < head) same();
+  for (const [o, n] of pairs) { upTo(head + o, head + n); same(); }
+  upTo(oldLines.length - tail, newLines.length - tail);
+  while (oldIdx < oldLines.length) same();
   return result;
 }

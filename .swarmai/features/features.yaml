@@ -346,6 +346,19 @@ features:
       - desktop/src/components/swarm-out/runGroups.ts
       - desktop/src/components/swarm-out/RunGroup.tsx
     spec: specs/runs-grouped-plan-g7k2.spec.ts
+  - id: run-popup-changes-n5xw
+    title: A finished Hive run is read, changes included, without leaving its pop-up
+    reach: In the Swarm Out tab open History, show every task, click a finished one; then read its changes one by one, go back, press Esc
+    expect: The pop-up says once that it is done and merged, shows the opening of the Hive's reply with the rest one click away, shows each changed file's difference in place, returns to the result and closes; nothing is taken back or merged by looking
+    target: app
+    owns:
+      - desktop/src/components/swarm-out/RunOverlay.tsx
+      - desktop/src/components/swarm-out/RunResult.tsx
+      - desktop/src/components/swarm-out/RunChanges.tsx
+      - desktop/src/components/swarm-out/RunSide.tsx
+      - desktop/src/components/swarm-out/RunRecord.tsx
+      - desktop/src/components/swarm-out/useTakeBack.ts
+    spec: specs/run-popup-changes-n5xw.spec.ts
   - id: canvas-feature-checks-w3nq
     title: A native session's Feature Map replays show in its Canvas Changes tab
     reach: In a chat tab whose session replayed walks, open the Canvas Changes tab and select the repo under Feature checks

@@ -29,6 +29,7 @@ import { gitStatusBadge } from '../../utils/fileUtils';
 import { FileTypeIcon } from './FileTypeIcon';
 import { computeLineDiff } from '../../utils/lineDiff';
 import type { DiffLine } from '../../utils/lineDiff';
+import { DiffRow, diffGutterWidth } from './DiffRow';
 import api from '../../services/api';
 import { useDialogLayer, useEscape } from '../../hooks/useLayer';
 import { CopyPathButton, copyPathNow } from './CopyPathButton';
@@ -150,13 +151,6 @@ export interface FileEditorCoreProps {
    *  not on typing or scrolling. A huge file whose preview falls back to the raw
    *  source reports `edit` (canvas-proprioception §3.2). */
   onViewChange?: (v: CanvasFileViewReport) => void;
-  /** Not a file on this machine (a versions document: FileViewer's `versions`): the
-   *  editor never reads `filePath` from disk (no refresh on a file change or on focus,
-   *  no Reload, no Copy path) and draws no rendered preview of the text. Use with
-   *  `readonly`. */
-  detached?: boolean;
-  /** The read-only banner's text, in place of the System Default one. */
-  readonlyNote?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -399,9 +393,7 @@ function DiffView({
   editingComment,
   bottomPad,
 }: DiffViewProps) {
-  const maxOld = lines.reduce((m, l) => Math.max(m, l.oldLineNumber ?? 0), 0);
-  const maxNew = lines.reduce((m, l) => Math.max(m, l.newLineNumber ?? 0), 0);
-  const gutterW = `${Math.max(3, String(Math.max(maxOld, maxNew)).length)}ch`;
+  const gutterW = diffGutterWidth(lines);
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLPreElement>(null);
   const isInteractive = !!onLineClick;
@@ -426,62 +418,25 @@ function DiffView({
       data-testid="diff-view"
     >
       {lines.map((line, i) => {
-        let bgClass = '';
-        if (line.type === 'added') bgClass = 'bg-[var(--color-git-added)]/15';
-        if (line.type === 'removed') bgClass = 'bg-[var(--color-git-deleted)]/15';
         const hasComment = getCommentForDiffIndex ? !!getCommentForDiffIndex(i) : false;
         const isPopoverTarget = activePopoverIndex === i;
-
         return (
-          <div
+          <DiffRow
             key={i}
+            line={line}
+            gutterWidth={gutterW}
             className={clsx(
-              'flex',
-              bgClass,
               isInteractive && 'cursor-pointer',
               isInteractive && !hasComment && !isPopoverTarget && 'hover:brightness-95 dark:hover:brightness-110',
               isPopoverTarget && 'ring-1 ring-[var(--color-primary)]/40',
               hasComment && !isPopoverTarget && 'ring-1 ring-amber-500/30',
             )}
             onClick={isInteractive ? () => onLineClick!(i) : undefined}
-            role={isInteractive ? 'button' : undefined}
-            aria-label={isInteractive ? t('ui.FileEditorCore.commentOnDiffLine', { line: i + 1 }) : undefined}
-          >
-            {/* Two distinct gutters — OLD (before) is faint, NEW (after) is
-                normal, separated by a 2px divider, so the columns read as
-                "before | after" instead of two duplicated line-number strips
-                (#6 clarity fix). Gutter tint is gated on line.type so an added
-                row doesn't carry a red old-gutter (and vice-versa). */}
-            <span
-              className={clsx(
-                'shrink-0 text-right pr-1 opacity-70 select-none text-[var(--color-text-faint,var(--color-text-muted))]',
-                line.type === 'removed' && 'bg-[var(--color-git-deleted)]/[0.08]',
-              )}
-              style={{ width: gutterW }}
-              title={t('ui.FileEditorCore.lineBefore')}
-            >
-              {line.oldLineNumber ?? ''}
-            </span>
-            <span
-              className={clsx(
-                'shrink-0 text-right pr-1 pl-1 select-none border-r-2 border-[var(--color-border-strong,var(--color-border))] text-[var(--color-text-muted)]',
-                line.type === 'added' && 'bg-[var(--color-git-added)]/[0.08]',
-              )}
-              style={{ width: gutterW }}
-              title={t('ui.FileEditorCore.lineAfter')}
-            >
-              {line.newLineNumber ?? ''}
-            </span>
-            <span className="shrink-0 w-4 text-center select-none text-[var(--color-text-muted)]">
-              {line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}
-            </span>
-            <span className="flex-1 whitespace-pre-wrap break-words px-2">
-              {line.content}
-            </span>
-            {hasComment && (
+            label={isInteractive ? t('ui.FileEditorCore.commentOnDiffLine', { line: i + 1 }) : undefined}
+            tail={hasComment && (
               <span className="shrink-0 pr-2 text-[11px] self-center" title={t('ui.FileEditorCore.hasComment')}>💬</span>
             )}
-          </div>
+          />
         );
       })}
 
@@ -642,14 +597,11 @@ export default function FileEditorCore({
   onDirtyChange,
   closeSignal,
   onViewChange,
-  detached = false,
-  readonlyNote,
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
   // The file's rendered preview, if it has one — the ONE table in ./filePreviews
   // (md / svg / ipynb / mermaid; canvas-file-types.md P3).
-  // A detached document's text is not this machine's (a Hive's change): never drawn.
-  const previewKind = detached ? null : previewKindOf(fileName);
+  const previewKind = previewKindOf(fileName);
   // Whether the initial content is small enough to draw the preview. A huge file
   // must NOT default to preview — it defaults to edit (Gate perf).
   const canPreviewInitial = !!previewKind && canDrawPreview(previewKind, initialContent);
@@ -831,7 +783,7 @@ export default function FileEditorCore({
     };
     const handler = (e: Event) => {
       const changedPath = (e as CustomEvent<{ path: string }>).detail?.path;
-      if (!changedPath || detached) return;
+      if (!changedPath) return;
       // Match: exact path, or absolute path ends with workspace-relative filePath
       const isMatch = changedPath === filePath
         || changedPath.endsWith(`/${filePath}`);
@@ -843,12 +795,12 @@ export default function FileEditorCore({
     // D1 (run_5d9178bf): subscribe via the single fileChangedBroker.
     const unsub = subscribeFileChanged(handler);
     return () => { alive = false; unsub(); clearTimeout(timer); clearTimeout(highlightTimerRef.current); };
-  }, [filePath, detached]);
+  }, [filePath]);
 
   // ── Visibility-based refetch: reload when app/tab becomes visible if >3s idle ──
   useEffect(() => {
     const handleVisibility = async () => {
-      if (document.hidden || detached) return;
+      if (document.hidden) return;
       if (Date.now() - lastFetchRef.current < 3000) return;
       if (hasUnsavedEditsRef.current) return;
       try {
@@ -875,7 +827,7 @@ export default function FileEditorCore({
       window.removeEventListener('focus', handleVisibility);
       clearTimeout(highlightTimerRef.current);
     };
-  }, [filePath, detached]);
+  }, [filePath]);
 
   // L3: Review mode — inline comments (used for both normal review and diff review)
   // filePath key enables sessionStorage persistence across tab switches (U10).
@@ -1442,7 +1394,6 @@ export default function FileEditorCore({
   /** Refetch the file from disk and apply it (with changed-line highlight).
    *  Shared by the Reload button and its unsaved-edits confirm path. */
   const doReload = useCallback(async () => {
-    if (detached) return;
     try {
       const resp = await api.get<{ content: string }>('/workspace/file', { params: { path: filePath } });
       const fresh = resp.data.content;
@@ -1463,7 +1414,7 @@ export default function FileEditorCore({
         }
       }
     } catch { /* file gone — ignore */ }
-  }, [filePath, onContentChange, detached]);
+  }, [filePath, onContentChange]);
 
   /** Discard unsaved edits AND reload from disk (Reload button's confirm path).
    *  Distinct from handleDiscardChanges (Close's path), which reverts + closes. */
@@ -1650,7 +1601,7 @@ export default function FileEditorCore({
       </button>
     );
   })();
-  const reloadBtn = detached ? null : (
+  const reloadBtn = (
     <button
       onClick={async () => {
         // Guard unsaved edits, mirroring the SSE + visibility auto-refresh paths:
@@ -1669,7 +1620,7 @@ export default function FileEditorCore({
       <span className="material-symbols-outlined icon-sm">refresh</span>
     </button>
   );
-  const copyPathBtn = detached ? null : (
+  const copyPathBtn = (
     <CopyPathButton
       path={getAbsolutePath()}
       label={iconOnly ? undefined : t('common.copy.path')}
@@ -1947,7 +1898,7 @@ export default function FileEditorCore({
             className="flex items-center gap-2 px-4 py-2 text-xs border-b border-[var(--color-border)] bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0"
             data-testid="readonly-banner"
           >
-            <span>{readonlyNote ?? t('ui.FileEditorCore.readonlyBanner')}</span>
+            <span>{t('ui.FileEditorCore.readonlyBanner')}</span>
           </div>
         )}
 

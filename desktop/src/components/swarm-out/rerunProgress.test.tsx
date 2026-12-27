@@ -9,8 +9,9 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { swarmOutService, type SwarmOutAction, type SwarmOutRun } from '../../services/swarmOut';
-import { CommandPanel, SENDING_POLL_MS, type PanelMode } from './RunOverlay';
-import { useState } from 'react';
+import { RunOverlay } from './RunOverlay';
+import { SENDING_POLL_MS } from './useCorrection';
+import { clearDrafts } from './runDrafts';
 import i18n from '../../i18n';
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -41,12 +42,12 @@ function stopped(over: Partial<SwarmOutRun> = {}): SwarmOutRun {
   } as SwarmOutRun;
 }
 
-function Panel({ r, onDone }: { r: SwarmOutRun; onDone: (closed: boolean) => void }) {
-  const [mode, setMode] = useState<PanelMode>('list');
-  return <CommandPanel r={r} full={null} mode={mode} setMode={setMode} onDone={onDone} onShowDeliverable={vi.fn()} />;
+function Panel({ r, onReload = vi.fn() }: { r: SwarmOutRun; onReload?: () => void }) {
+  return <RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={Date.parse('2026-12-01T01:00:00Z')}
+    onSelect={vi.fn()} onClose={vi.fn()} onReload={onReload} />;
 }
 
-beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
+beforeEach(() => { clearDrafts(); vi.useFakeTimers(); vi.clearAllMocks(); });
 afterEach(() => { vi.useRealTimers(); });
 
 const typeAndSend = (text: string) => {
@@ -62,7 +63,7 @@ describe('re-run with a correction', () => {
     svc.rerunSending.mockResolvedValue({ started_at: '2026-12-01T01:00:00Z', now: STEP,
       steps: [{ step: 'taking back the earlier rounds\' commits', seconds: 0.4 }], error: null, ended_at: null });
     const onDone = vi.fn();
-    render(<Panel r={stopped()} onDone={onDone} />);
+    render(<Panel r={stopped()} onReload={onDone} />);
     typeAndSend('commit your work and end the turn');
     // at once: no box, the card says it is being sent
     expect(screen.queryByTestId('swarm-out-review-box')).toBeNull();
@@ -73,14 +74,15 @@ describe('re-run with a correction', () => {
     // the step the backend reports
     await act(async () => { await vi.advanceTimersByTimeAsync(SENDING_POLL_MS); });
     expect(svc.rerunSending).toHaveBeenCalledWith('so_b5e646681b31');
-    expect(screen.getByTestId('swarm-out-review-sending-now').textContent).toContain(STEP);
-    expect(screen.getByTestId('swarm-out-review-sending-step').textContent).toContain("taking back the earlier rounds' commits");
+    expect(screen.getByTestId('swarm-out-review-sending-now').textContent).toBe('Open a new round');
+    expect(screen.getByTestId('swarm-out-review-sending-step').textContent).toContain("Take back the earlier rounds' commits");
     expect((screen.getByTestId('swarm-out-cmd-rerun') as HTMLButtonElement).disabled).toBe(true);
     // it fails: the card says why, and what was typed is kept for the next try
     await act(async () => { fail({ response: { data: { detail: 'Elastic Workers refused the start' } } }); });
     const failed = screen.getByTestId('swarm-out-review-sending');
     expect(failed.dataset.state).toBe('failed');
     expect(failed.textContent).toContain('Elastic Workers refused the start');
+    expect(failed.textContent).toContain('What you wrote is kept');
     expect(onDone).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
     expect((screen.getByTestId('swarm-out-review-box') as HTMLTextAreaElement).value).toBe('commit your work and end the turn');
@@ -90,32 +92,33 @@ describe('re-run with a correction', () => {
     let done: () => void = () => {};
     svc.rerun.mockImplementationOnce(() => new Promise<undefined>((r) => { done = () => r(undefined); }));
     const onDone = vi.fn();
-    render(<Panel r={stopped()} onDone={onDone} />);
+    render(<Panel r={stopped()} onReload={onDone} />);
     typeAndSend('again');
     expect(screen.getByTestId('swarm-out-review-sending')).toBeTruthy();
     await act(async () => { done(); });
     expect(screen.queryByTestId('swarm-out-review-sending')).toBeNull();
-    expect(onDone).toHaveBeenCalledWith(false);
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 
   it('a correction sent while the card was closed shows from the runs row, its failure too', () => {
     const view = render(<Panel r={stopped({ sending: { started_at: 'x', now: STEP, steps: [], error: null, ended_at: null } })}
-      onDone={vi.fn()} />);
-    expect(screen.getByTestId('swarm-out-review-sending-now').textContent).toContain(STEP);
+       />);
+    expect(screen.getByTestId('swarm-out-review-sending-now').textContent).toBe('Open a new round');
     view.unmount();
     render(<Panel r={stopped({ sending: { started_at: 'x', now: null, steps: [], error: 'the run is discarded', ended_at: 'y' } })}
-      onDone={vi.fn()} />);
+       />);
     expect(screen.getByTestId('swarm-out-review-sending').textContent).toContain('the run is discarded');
+    expect(screen.getByTestId('swarm-out-review-sending').textContent).not.toContain('kept');   // nothing typed is here
   });
 
   it("a correction's answer after the panel moved to another run stays off that run", async () => {
     let fail: (e: unknown) => void = () => {};
     svc.rerun.mockImplementationOnce(() => new Promise<undefined>((_r, rej) => { fail = rej; }));
     const onDone = vi.fn();
-    const view = render(<Panel r={stopped()} onDone={onDone} />);
+    const view = render(<Panel r={stopped()} onReload={onDone} />);
     typeAndSend('again');
     expect(screen.getByTestId('swarm-out-review-sending')).toBeTruthy();
-    view.rerender(<Panel r={stopped({ dispatch_id: 'so_cccccccccccc' })} onDone={onDone} />);
+    view.rerender(<Panel r={stopped({ dispatch_id: 'so_cccccccccccc' })} onReload={onDone} />);
     expect(screen.queryByTestId('swarm-out-review-sending')).toBeNull();
     expect((screen.getByTestId('swarm-out-cmd-rerun') as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { fail(new Error('refused')); });
@@ -128,13 +131,52 @@ describe('re-run with a correction', () => {
     let done: () => void = () => {};
     svc.rerun.mockImplementationOnce(() => new Promise<undefined>((r) => { done = () => r(undefined); }));
     const onDone = vi.fn();
-    const view = render(<Panel r={stopped()} onDone={onDone} />);
+    const view = render(<Panel r={stopped()} onReload={onDone} />);
     typeAndSend('for run A');
-    view.rerender(<Panel r={stopped({ dispatch_id: 'so_cccccccccccc' })} onDone={onDone} />);
+    view.rerender(<Panel r={stopped({ dispatch_id: 'so_cccccccccccc' })} onReload={onDone} />);
     fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
     fireEvent.change(screen.getByTestId('swarm-out-review-box'), { target: { value: 'for run B' } });
     await act(async () => { done(); });
     expect((screen.getByTestId('swarm-out-review-box') as HTMLTextAreaElement).value).toBe('for run B');
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('what was typed outlives the pop-up, and goes once the Hive took it, wherever it shows', async () => {
+    let done: () => void = () => {};
+    const send = () => svc.rerun.mockImplementationOnce(() => new Promise<undefined>((r) => { done = () => r(undefined); }));
+    const box = () => screen.getByTestId('swarm-out-review-box') as HTMLTextAreaElement;
+    const on = stopped({ sending: { started_at: 'x', now: STEP, steps: [], error: null, ended_at: null } });
+    send();
+    const first = render(<Panel r={stopped()} />);
+    typeAndSend('keep the old name');
+    first.unmount();
+    // opened again while it is on its way: it cannot be sent twice
+    const again = render(<Panel r={on} />);
+    expect((screen.getByTestId('swarm-out-cmd-rerun') as HTMLButtonElement).disabled).toBe(true);
+    again.rerender(<Panel r={stopped()} />);
+    fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
+    expect(box().value).toBe('keep the old name');
+    await act(async () => { done(); });
+    expect(box().value).toBe('');
+    again.unmount();
+    // words typed since are not the ones that went
+    send();
+    const third = render(<Panel r={stopped()} />);
+    typeAndSend('one');
+    third.unmount();
+    render(<Panel r={stopped()} />);
+    fireEvent.click(screen.getByTestId('swarm-out-cmd-rerun'));
+    fireEvent.change(box(), { target: { value: 'one, and two' } });
+    await act(async () => { done(); });
+    expect(box().value).toBe('one, and two');
+  });
+
+  it('once it ended the run\'s row speaks, not the last step read', async () => {
+    const on = stopped({ sending: { started_at: 'x', now: STEP, steps: [], error: null, ended_at: null } });
+    svc.rerunSending.mockResolvedValue(on.sending as never);
+    const view = render(<Panel r={on} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(SENDING_POLL_MS); });
+    view.rerender(<Panel r={stopped({ sending: { started_at: 'x', now: null, steps: [], error: 'the Hive refused', ended_at: 'y' } })} />);
+    expect(screen.getByTestId('swarm-out-review-sending').textContent).toContain('the Hive refused');
   });
 });
