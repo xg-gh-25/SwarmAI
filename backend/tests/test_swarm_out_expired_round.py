@@ -125,12 +125,16 @@ async def test_a_late_result_inside_the_grace_is_taken(run, world, monkeypatch):
     monkeypatch.setattr(sor, "summarize", lambda *a, **k: dict(done))
     kept = await sor.fetch(row)
     assert kept["result"]["ended"] == "completed" and kept.get("round_end") is None
-    # read again past the grace: the result stays the run's, no mark is written
+    r = _runs_row({**row, "state": "stopped"}, kept)
+    assert "lessons" in r["settle"]["why_not"]            # they may still come
+    # read again past the grace: the result stays the run's; its record was never closed, so
+    # its lessons never come and no longer hold it (a run stood open for 14 days)
     row["rounds"] = [dataclasses.replace(h, opened_at=time.time() - PAST_GRACE).to_row()]
     kept = await sor.fetch(row)
-    assert kept["result"]["ended"] == "completed" and kept.get("round_end") is None
+    assert kept["result"]["ended"] == "completed" and kept["round_end"]["round"] == 1
     r = _runs_row(row, kept)
     assert r["why"] != "no_result" and not r["settle"]["result_lost"]
+    assert "lessons" not in r["settle"]["why_not"] and swarm_out_actor.discard_blocker(r) is None
 
 
 async def test_a_mark_of_an_earlier_round_is_ignored(run):

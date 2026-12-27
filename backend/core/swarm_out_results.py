@@ -988,20 +988,20 @@ async def _from_round(row: dict, rec: dict, prev: dict, car: Any, handle: Any) -
 
 def _note_round_end(rec: dict, car: Any, handle: Any, started: float, pulled: dict) -> None:
     """Keep ``round_end`` (``{round, run_ref, checked_at}``) when this read shows that the
-    round's result will never come: the read started after the round could write nothing
+    round will never send anything more: the read started after the round could write nothing
     more (the carrier's ``writes_end_at``: its machine is past its lifetime, its store
     said it wrote its last (a seal before the lifetime, a backend not restarted), or its
     session ended itself before that), read every
-    entry the round listed (``drained``, no error), and the kept result is still not
-    final. Kept once, for that round: nothing written later can exist, and a result that
-    did come is read first by every reader (core/swarm_out_settle ``result_lost``)."""
+    entry the round listed (``drained``, no error), and its record is not closed. A result
+    not final then never comes (core/swarm_out_settle ``result_lost``, which reads a result
+    that did come first), and neither do the lessons of one that is (``evaluate``). Kept
+    once, for that round: nothing written later can exist."""
     writes_end_at = getattr(car, "writes_end_at", None)
     end = writes_end_at(handle) if writes_end_at is not None else None
     if end is None or started < end or not pulled.get("supported") or pulled.get("error") \
             or pulled.get("drained") is not True:
         return
-    res = rec.get("result") if isinstance(rec.get("result"), dict) else None
-    if isinstance(res, dict) and res.get("ended") in ENDED and res.get("provisional") is not True:
+    if (rec.get("records") or {}).get("closed") is True:
         return
     mark = rec.get("round_end") if isinstance(rec.get("round_end"), dict) else None
     if mark and mark.get("round") == handle.round and mark.get("run_ref") == handle.run_ref:
@@ -1268,7 +1268,7 @@ CLOSED_RECHECK_S = 600
 def check_due(row: dict, hive_status: Optional[str], kept: Optional[dict]) -> bool:
     """A stopped run on a running Hive is checked on every poll, and once when it has
     never been checked. A run whose Hive keeps records (core/hive_records) until its
-    record is ``closed`` or its current round's result can no longer come
+    record is ``closed`` or its current round can send nothing more
     (``round_end_of``; then every ``CLOSED_RECHECK_S``), and never after 14 days without
     a new entry. Without records, while it is recent (``RECENT_S`` from sending)."""
     if hive_status != "running" or not row.get("session_id"):

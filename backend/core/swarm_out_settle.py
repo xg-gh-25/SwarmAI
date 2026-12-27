@@ -1008,8 +1008,9 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     # could write nothing more (``result_lost``); nothing else will be pulled for it
     lost = result_lost(row, kept)
     # nothing more is pulled: the Hive is stopped or gone, the round's machine can write
-    # nothing more, or the records backstop passed
-    pulled_out = gone or bool(lost) or row.get("state_reason") == "hive_stopped" or (
+    # nothing more (also when its result did come but its record was never closed: its
+    # lessons never come), or the records backstop passed
+    pulled_out = gone or bool(_round_end(row, kept)) or row.get("state_reason") == "hive_stopped" or (
         recs is not None and recs.get("closed") is not True
         and hive_records.backstop_passed(recs.get("last_at") or row.get("sent_at")))
     closed = recs.get("closed") if recs else None           # None: this run keeps no record
@@ -1232,16 +1233,20 @@ def _note_end(row: dict, rec: dict, kept: Optional[dict]) -> Optional[dict]:
     return out.get("end")
 
 
+def _round_end(row: dict, kept: Optional[dict]) -> Optional[dict]:
+    from core import swarm_out_results
+    return swarm_out_results.round_end_of(row, kept)
+
+
 def result_lost(row: dict, kept: Optional[dict]) -> Optional[dict]:
     """``{"why", "checked_at"}`` when the run's stopped current round will never bring a
     final result: the kept record's ``round_end`` is of that round (its number and
     session; core/swarm_out_results.round_end_of) and the result is not final. None
     otherwise: a result that did come, a later round, or a run not stopped."""
-    from core import swarm_out_results
     res = row.get("result") if isinstance(row.get("result"), dict) else None
     if row.get("state") != "stopped" or _final(res):
         return None
-    mark = swarm_out_results.round_end_of(row, kept)
+    mark = _round_end(row, kept)
     if not mark:
         return None
     return {"why": str(row.get("state_reason") or "ended")[:40], "checked_at": mark.get("checked_at")}

@@ -547,7 +547,8 @@ def _lessons_due() -> str:
     most = int(s2_jobs.MAX_WAIT.total_seconds() // 3600)
     return (f" (its Hive sends them when it reviews the session, about {quiet} minutes after "
             f"the session's last turn and at most {most} hours later; `watch` reports when "
-            "they arrive, then discard again)")
+            "they arrive, then discard again; when an Elastic Workers round ended without "
+            "sending them, they stop counting once its machine is past its lifetime)")
 
 
 def land_blocker(dispatch_id: str) -> Optional[str]:
