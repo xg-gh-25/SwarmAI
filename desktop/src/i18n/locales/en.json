@@ -6286,7 +6286,6 @@
       "daysAgo_other": "{{count}} days ago",
       "selfTag": "Swarm's own Brain",
       "builtIn": "Built in",
-      "lastLanded": "last change landed {{when}}",
       "noDescription": "Nobody has written down what it is yet.",
       "describe": "Write one line",
       "noSuchBrain": "There is no Brain called {{name}}",

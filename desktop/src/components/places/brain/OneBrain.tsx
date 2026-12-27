@@ -31,7 +31,6 @@ import { Parts, partFiles } from './Parts';
 import { ProjectAgent } from './ProjectAgent';
 import { Repositories } from './Repositories';
 import { SearchBrains, searching } from './SearchBrains';
-import { agoText } from './when';
 import { errorText } from './betterParts';
 
 type Fold = 'knowledge' | 'map' | 'agent' | 'eval' | 'distribute' | 'repos';
@@ -126,9 +125,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
   };
   const all = summary?.typeCounts ? entriesOf(summary) : undefined;
   const week = summary?.learnedWeek ?? null;
-  const landed = agoText(summary?.health?.lastChangeRelative, t);
-  const facts = [all != null && t('ui.BrainPage.entries', { count: all, n: all.toLocaleString() }), !!week && t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() }),
-    landed && t('ui.BrainPage.lastLanded', { when: landed })].filter(Boolean).join(t('ui.BrainPage.comma'));
+  const facts = [all != null && t('ui.BrainPage.entries', { count: all, n: all.toLocaleString() }), !!week && t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() })].filter(Boolean).join(t('ui.BrainPage.comma'));
   const settingUp = (detail?.setupState ?? summary?.setupState) === 'setting-up';
   const problem = detail ? !!detail.projectAgent?.problems.length : summary?.projectAgentStatus === 'invalid';
   const aim = `Projects/${name}/aim.json`;

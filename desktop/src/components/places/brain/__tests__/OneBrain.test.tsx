@@ -50,7 +50,7 @@ describe('its head', () => {
     await open();
     expect(screen.getByTestId('place-title')).toHaveTextContent('SwarmAI');
     expect(screen.getByTestId('brain-about')).toHaveTextContent('What SwarmAI is about');
-    expect(screen.getByTestId('brain-status')).toHaveTextContent('700 entries, 40 from this week, last change landed 2 hours ago');
+    expect(screen.getByTestId('brain-status')).toHaveTextContent('700 entries, 40 from this week');
     expect(screen.getByTestId('brain-status')).toHaveTextContent("Swarm's own Brain");
     fireEvent.click(screen.getByTestId('brains-item-AIDLC'));
     expect(screen.getByTestId('brain-status')).not.toHaveTextContent("Swarm's own Brain");

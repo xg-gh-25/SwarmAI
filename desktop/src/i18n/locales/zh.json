@@ -6286,7 +6286,6 @@
       "daysAgo_other": "{{count}} 天前",
       "selfTag": "Swarm 自己的 Brain",
       "builtIn": "内置",
-      "lastLanded": "上次改动 {{when}}落地",
       "noDescription": "还没有写它是什么。",
       "describe": "写一句",
       "noSuchBrain": "没有叫 {{name}} 的 Brain",
