@@ -619,3 +619,34 @@ def test_words_of_a_sign_in_in_an_error_are_no_sign_in_failure(cdf_env):
     def ask(prompt, schema):
         raise ValueError("max_tokens exceeded: security token budget expired")
     assert run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)["status"] == "failed"
+
+
+def test_an_entry_whose_write_record_is_gone_is_dated_by_git_or_by_the_oldest_record(cdf_env, tmp_path):
+    """CDF keeps a write record for about a month: every older entry was "cannot tell", more
+    than half of a month's mistakes."""
+    from core.ingestion.api import connect_rw
+    from jobs.handlers import brain_mistake_audit as audit
+    audit._committed_text.cache_clear()
+    conn = connect_rw()
+    text = "- [pitfall] **Old lesson** Words. <!-- cand:cand-00aa.unit -->"
+    loose = tmp_path / "loose.md"
+    loose.write_text(text + "\n", encoding="utf-8")
+    cand = {"text": text, "path": str(loose)}
+    assert audit._before(conn, cand, "2026-11-20") is None, "no record of anything: nothing tells"
+    conn.execute("INSERT INTO ingestion_writes(op_id,op_kind,unit_id,target_path,step,created_at,updated_at) "
+                 "VALUES ('w9','ingestion_unit','cand-00bb.unit','x','done','2026-11-10T00:00:00+00:00',"
+                 "'2026-11-10T00:00:00+00:00')")
+    assert audit._before(conn, cand, "2026-11-20") is True      # older than the oldest record
+    assert audit._before(conn, cand, "2026-11-05") is None      # before the records: unknown
+    repo = tmp_path / "ws"
+    repo.mkdir()
+    (repo / "T.md").write_text(text + "\n", encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "x", date="2026-11-03T12:00:00")
+    kept = {"text": text, "path": str(repo / "T.md")}
+    assert audit._before(conn, kept, "2026-11-05") is True
+    assert audit._before(conn, kept, "2026-11-02") is False
+    recorded = {"text": text.replace("00aa", "00bb"), "path": str(repo / "T.md")}
+    assert audit._before(conn, recorded, "2026-11-05") is False, "its record decides, not git"
+    conn.close()

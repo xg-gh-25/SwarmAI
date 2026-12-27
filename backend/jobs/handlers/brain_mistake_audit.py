@@ -21,8 +21,10 @@ user made in a session (a CDF unit of type ``correction``) — it answers:
   archives, and the guidance files of the repos the project governs (a table there is one
   entry per row, as a pipeline's experts are handed it: a whole table of review patterns
   was most of what each model call read). The knowledge was
-  there if ANY of them was there before the mistake: by its CDF write time; for a file in
-  git, by its first line being in the version committed before that day; else by the
+  there if ANY of them was there before the mistake: by its CDF write time; for an entry CDF
+  wrote whose record is gone (they are kept for about a month), by the oldest record still
+  kept, which it is older than; for a file in git, by its first line being in the version
+  committed before that day; else by the
   earliest date in its text (a consolidated entry is new; the entries it replaced, now
   in an archive, are not);
 - **was it delivered** (deterministic): a pipeline run's knowledge handout carries the
@@ -283,15 +285,28 @@ def _table_rows(text: str) -> list[str]:
     return [r.strip() for r in rows] + ([around] if around else [])
 
 
-def _written_on(conn: sqlite3.Connection, text: str) -> Optional[str]:
-    """When the entry was written: its CDF write time, else the earliest date in its text."""
+def _recorded_on(conn: sqlite3.Connection, text: str) -> Optional[str]:
+    """The day CDF recorded writing the entry, None when it has no (or no longer a) record."""
     from core.ingestion.units import cand_id
     cand = cand_id(text)            # the entry's own marker, not a cand id its text cites
-    if cand:
-        row = conn.execute("SELECT MIN(updated_at) FROM ingestion_writes WHERE unit_id LIKE ? "
-                           "AND step = 'done'", (cand + "%",)).fetchone()
-        if row and row[0]:
-            return str(row[0])[:10]
+    row = conn.execute("SELECT MIN(updated_at) FROM ingestion_writes WHERE unit_id LIKE ? "
+                       "AND step = 'done'", (cand + "%",)).fetchone() if cand else None
+    return str(row[0])[:10] if row and row[0] else None
+
+
+def _records_kept_from(conn: sqlite3.Connection) -> Optional[str]:
+    """The day of the oldest record of a CDF write still kept: an entry CDF wrote that has
+    none was written before it."""
+    row = conn.execute("SELECT MIN(updated_at) FROM ingestion_writes WHERE op_kind = 'ingestion_unit' "
+                       "AND step = 'done'").fetchone()
+    return str(row[0])[:10] if row and row[0] else None
+
+
+def _written_on(conn: sqlite3.Connection, text: str) -> Optional[str]:
+    """When the entry was written: its CDF write time, else the earliest date in its text."""
+    recorded = _recorded_on(conn, text)
+    if recorded:
+        return recorded
     dates = _DATE.findall(text)
     return min(dates) if dates else None
 
@@ -398,13 +413,22 @@ def _committed_text(path: str, day: str) -> Optional[str]:
 
 
 def _before(conn: sqlite3.Connection, cand: dict, day: str) -> Optional[bool]:
-    """Whether the entry was there before *day*: by its CDF write time; for a file in
-    git (the governed context files, a repo's guidance) by whether its first line is in
-    the version committed before that day; else by the earliest date in its text. None
-    when nothing tells."""
+    """Whether the entry was there before *day*: by its CDF write time; for an entry CDF
+    wrote whose record is gone, when *day* is after the oldest record kept (also when it
+    moved to this file since); else, for a file in git (a Brain in a git workspace, the
+    governed context files, a repo's guidance), by whether its first line is in the version
+    committed before that day; else by the earliest date in its text. None when nothing
+    tells."""
     from core.ingestion.units import cand_id
     text = cand["text"]
-    if not cand_id(text) and cand.get("path"):
+    recorded = _recorded_on(conn, text)
+    if recorded is not None:
+        return recorded < day               # written that day is not "before" it
+    if cand_id(text):
+        kept_from = _records_kept_from(conn)
+        if kept_from is not None and kept_from < day:
+            return True
+    if cand.get("path"):
         committed = _committed_text(str(cand["path"]), day)
         if committed is not None:
             first = " ".join(next((ln for ln in text.splitlines() if ln.strip()), "").split())[:80]
