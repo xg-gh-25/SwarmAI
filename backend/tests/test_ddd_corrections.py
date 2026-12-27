@@ -1359,7 +1359,7 @@ def test_the_newest_opus_is_asked_and_the_flagship_when_the_account_may_not_call
     corrector.extract("q")
     corrector.extract("q")
     assert [m for m, *_ in asked] == [corrector._models[0], corrector._models[1], corrector._models[1]]
-    assert asked[0][1:] == (12000, 300)
+    assert asked[0][1:] == (32000, 600)
 
 
 # ── by hand ───────────────────────────────────────────────────────────────────
