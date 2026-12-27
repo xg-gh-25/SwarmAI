@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -356,7 +357,7 @@ def _chat_ask(heads: dict, knowable: dict | None = None, first: dict | None = No
                                   "first_stated": (first or {}).get(cid, False)})
             return {"items": items}
         need = prompt.split("Needed knowledge: ", 1)[1].split("\n", 1)[0]
-        entries = [line for line in prompt.splitlines() if line.startswith("[")]
+        entries = re.split(r"\n(?=\[\d+\] )", prompt)[1:]        # whole, as the model reads them
         hits = [i for i, e in enumerate(entries) if any(h in e for h in heads.get(need, []))]
         return {"reasoning": "stub", "matches": hits, "stale": []}
     return ask
@@ -650,3 +651,169 @@ def test_an_entry_whose_write_record_is_gone_is_dated_by_git_or_by_the_oldest_re
     recorded = {"text": text.replace("00aa", "00bb"), "path": str(repo / "T.md")}
     assert audit._before(conn, recorded, "2026-11-05") is False, "its record decides, not git"
     conn.close()
+
+
+def test_a_rule_that_is_a_plain_paragraph_is_searched(cdf_env):
+    """AGENT.md's rules are paragraphs ("**R7.** ..."), which the CDF's own cutter leaves
+    out: three quarters of the file was never searched, and a rule in the prompt every turn
+    read as missing or as not delivered."""
+    from core.ingestion.api import connect_rw
+    from jobs.handlers import brain_mistake_audit as audit
+    audit._committed_text.cache_clear()
+    ws = cdf_env["workspace"]
+    _a_record_before_the_month()
+    (ws / ".context/AGENT.md").write_text(
+        "# Agent\n\n## Rules\n\n**R7. Post-task scan** A comment naming a changed mechanism is "
+        "fixed in the same commit.\n\n**R8. Other** Unrelated.\n", encoding="utf-8")
+    _git(ws, "init", "-q")
+    _git(ws, "add", ".context/AGENT.md")
+    _git(ws, "commit", "-q", "-m", "rule", date="2026-11-10T12:00:00")
+    conn = connect_rw()
+    _correction(conn, "cand-c1", "commentscan", session="s1", at="2026-11-20T08:00:00+00:00")
+    conn.commit()
+    conn.close()
+    (row,) = _run(ws, _chat_ask({"commentscan": ["Post-task scan"]}))["rows"]
+    assert row["outcome"] == "送到仍犯" and row["entry_head"].startswith("**R7.")
+    assert row["query"] == "Post-task scan"         # what was searched with, to check a row
+
+
+def test_a_dated_bullet_added_to_an_older_entry_has_its_own_date(cdf_env):
+    """A correction folded into an older class entry was dated by that entry: the correction
+    then read as already known, and delivered, before it was made."""
+    from core.ingestion.api import connect_rw
+    ws = cdf_env["workspace"]
+    _a_record_before_the_month()
+    (ws / ".context/EVOLUTION.md").write_text(
+        "# Evolution\n\n## Corrections Captured\n\n### C93 | 2026-11-01 · Observe first\n"
+        "- **Correction**: read the live source before asserting.\n"
+        "- C220 (2026-11-20): Check the created object against a genuine one\n"
+        "  before reporting success.\n"
+        "- **More tells (2026-11-24)**: a guess about a metric.\n", encoding="utf-8")
+    conn = connect_rw()
+    for cid, title in (("cand-d1", "createdobject"), ("cand-d2", "livesource"), ("cand-d3", "guessmetric")):
+        _correction(conn, cid, title, session=cid, at="2026-11-20T08:00:00+00:00")
+    conn.commit()
+    conn.close()
+    seen = []
+    stub = _chat_ask({"createdobject": ["C220"], "livesource": ["Observe first"],
+                      "guessmetric": ["More tells"]})
+
+    def ask(prompt, schema):
+        seen.append(prompt)
+        return stub(prompt, schema)
+    rows = {r["id"]: r for r in _run(ws, ask)["rows"]}
+    assert rows["cand-d1.unit"]["outcome"] == "事先没有"     # written the day of the mistake
+    assert rows["cand-d2.unit"]["outcome"] == "送到仍犯"     # the entry itself: 11-01
+    assert rows["cand-d3.unit"]["outcome"] == "事先没有"     # added 11-24
+    assert any("C220 (2026-11-20): Check the created object against a genuine one\n  before reporting"
+               in p for p in seen), "a bullet keeps its continuation lines"
+
+
+def test_a_line_after_a_dated_bullet_stays_with_the_entry():
+    from jobs.handlers.brain_mistake_audit import _dated_bullets
+    text = "### E | 2026-11-01\n- C1 (2026-11-05): one\n  more\n- plain bullet\n  its own line\nend"
+    assert _dated_bullets(text) == ["### E | 2026-11-01\n- plain bullet\n  its own line\nend",
+                                    "- C1 (2026-11-05): one\n  more"]
+    plain = "- [pitfall] **A lesson** with a date at its end. (2026-11-05)"
+    assert _dated_bullets(plain) == [plain]
+
+
+def test_an_entry_the_runs_own_documents_name_was_delivered(cdf_env):
+    """The author found it with a search of their own while designing (``knowledge_checked``)
+    or relied on it (``knowledge_refs``); only the handout was read, so it counted as not
+    delivered."""
+    from jobs.handlers import brain_mistake_audit as audit
+    ws = _setup(cdf_env, knowledge_ids=["aaaaaaaa"])
+    run = ws / "Projects/P/.artifacts/runs/run_x"
+    (run / "artifacts/design_spec.json").write_text(json.dumps(
+        {"knowledge_checked": [{"query": "q", "result_ids": ["bbbbbbbb"]}]}), encoding="utf-8")
+    (run / "artifacts/requirements.json").write_text(json.dumps({"knowledge_refs": ["cccccccc"]}),
+                                                     encoding="utf-8")
+    item = {"mode": "pipeline", "run_dir": str(run), "date": "2026-11-20"}
+    got = {i: audit._delivered(None, ws, item, {"id": i, "store": "ddd"})
+           for i in ("aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd")}
+    assert got == {"aaaaaaaa": True, "bbbbbbbb": True, "cccccccc": True, "dddddddd": False}
+    (run / "artifacts/knowledge.md").unlink()
+    assert audit._delivered(None, ws, item, {"id": "dddddddd", "store": "ddd"}) is None, "no handout kept"
+
+
+def test_a_repeat_of_an_entry_withdrawn_since_is_searched_like_any_other(cdf_env):
+    """Its anchor ("withdrawn:...") names no place, so it counted as not delivered, while the
+    consolidation that withdrew it had put its knowledge in an entry in the prompt."""
+    from core.ingestion.api import connect_rw
+    ws = cdf_env["workspace"]
+    _a_record_before_the_month()
+    (ws / ".context/EVOLUTION.md").write_text(
+        "# Evolution\n\n## Corrections Captured\n\n### C93 | 2026-11-01 · Observe first\n"
+        "- **Correction**: read the live source before asserting.\n", encoding="utf-8")
+    conn = connect_rw()
+    for cid, title in (("cand-w1", "livesource"), ("cand-w2", "nothingmatches")):
+        _correction(conn, cid, title, session=cid, at="2026-11-20T08:00:00+00:00",
+                    repeats="withdrawn:user-redact:8b13")
+    conn.commit()
+    conn.close()
+    data = _run(ws, _chat_ask({"livesource": ["Observe first"]},
+                              first={"cand-w1.unit": True, "cand-w2.unit": True}))
+    rows = {r["id"]: r for r in data["rows"]}
+    assert rows["cand-w1.unit"]["outcome"] == "送到仍犯"
+    assert rows["cand-w1.unit"]["entry_head"].startswith("### C93")
+    # nothing states it now, but it was said before: not one "the person stated first"
+    assert rows["cand-w2.unit"]["outcome"] == "事先没有" and not data["first_stated"]
+
+
+def test_a_stale_entry_counts_without_being_one_that_would_have_helped(cdf_env):
+    """An entry that says the opposite could not have prevented the mistake, so a model asked
+    which entries would have leaves it out of ``matches``."""
+    from core.ingestion.api import connect_rw
+    from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    connect_rw().close()
+    ws = _setup(cdf_env)
+
+    def ask(prompt, schema):
+        out = _ask(prompt, schema)
+        if out.get("stale"):
+            out["matches"] = []
+        return out
+    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
+    assert {r["id"]: r["outcome"] for r in data["rows"]}["CF-4"] == "DDD 内容过时"
+
+
+def test_a_report_says_when_the_earlier_one_counted_with_another_rule(cdf_env):
+    from core.ingestion.api import connect_rw
+    from jobs.handlers.brain_mistake_audit import COUNTING, OUTCOMES, run_brain_mistake_audit
+    connect_rw().close()
+    ws = _setup(cdf_env)
+    out = ws / "Knowledge/JobResults"
+    out.mkdir(parents=True, exist_ok=True)
+    table = {c: {o: 0 for o in OUTCOMES} for c in "ABC"}
+    october = out / "2026-10-brain-mistake-audit.json"
+    for counting, said in ((None, True), (COUNTING, False)):
+        october.write_text(json.dumps({"month": "2026-10", "table": table, "rows": [],
+                                       **({"counting": counting} if counting else {})}), encoding="utf-8")
+        res = run_brain_mistake_audit({"workspace": str(ws)}, ask=_ask, now=NOW)
+        assert ("not comparable" in Path(res["output_path"]).read_text(encoding="utf-8")) is said
+    data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
+    assert data["counting"] == COUNTING
+
+
+def test_a_mistake_whose_words_are_gone_is_unjudged(cdf_env):
+    """An older audit kept a long claim as the digest of a file since deleted; the model was
+    asked about the digest, and found an entry about digests that "would have prevented" it."""
+    from core.ingestion.api import connect_rw
+    from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    connect_rw().close()
+    ws = _setup(cdf_env)
+    path = ws / "Projects/P/.artifacts/runs/run_x/run_audit.json"
+    audit = json.loads(path.read_text())
+    audit["details"]["findings"].append({"canonical_id": "CF-9", "claim": {"blob": "7501b7"}})
+    path.write_text(json.dumps(audit))
+    asked = []
+
+    def ask(prompt, schema):
+        asked.append(prompt)
+        return _ask(prompt, schema)
+    res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
+    data = json.loads(Path(res["output_path"]).with_suffix(".json").read_text(encoding="utf-8"))
+    assert data["unjudged"] == 1 and "CF-9" not in {r["id"] for r in data["rows"]}
+    assert not any("CF-9" in p for p in asked)
