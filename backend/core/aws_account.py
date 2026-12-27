@@ -527,7 +527,7 @@ def resolve(force: bool = False) -> Creds:
             _update_record(state=UNVERIFIED,
                            state_detail=f"{type(exc).__name__}: {_redact(str(exc))}",
                            error_kind="unreachable" if _offline(exc) else "verify_failed")
-            raise AccountError("verify_failed", f"could not verify: {type(exc).__name__}")
+            raise AccountError("verify_failed", f"could not verify: {type(exc).__name__}") from exc
         # every success says so, also when the key was verified before a failed attempt
         _update_record(state=CONNECTED, state_detail=None, error_kind=None, **_back(get_record()))
         _cache = creds
@@ -1169,25 +1169,45 @@ _TRANSIENT_KINDS = ("needs_login", "ada_timeout", "ada_failed", "no_credentials"
                     "verify_failed", "unverified")
 #: what AWS answers for credentials that ran out (a fresh fetch fixes them)
 _EXPIRED_CODES = ("ExpiredToken", "ExpiredTokenException", "RequestExpired")
+#: what AWS answers for a key that is gone or not allowed: no later try changes it
+_LASTING_CODES = ("InvalidClientTokenId", "UnrecognizedClientException", "SignatureDoesNotMatch",
+                  "AuthFailure", "AccessDenied", "AccessDeniedException")
+
+
+def _error_code(exc: BaseException | None) -> str | None:
+    response = getattr(exc, "response", None)
+    return ((response.get("Error") or {}).get("Code")) if isinstance(response, dict) else None
+
+
+def _signin_lapsed(exc: BaseException) -> bool:
+    """Whether *exc* itself says a sign-in lapsed: this module's NeedsLogin, or botocore's
+    own words for an SSO sign-in (a profile used directly)."""
+    if getattr(exc, "kind", None) == "needs_login":
+        return True
+    try:
+        from botocore.exceptions import SSOError, TokenRetrievalError
+    except ImportError:  # pragma: no cover - botocore ships with the backend
+        return False
+    return isinstance(exc, (SSOError, TokenRetrievalError))
 
 
 def unreached(exc: BaseException) -> bool:
     """Whether *exc* itself says this computer could not reach AWS now: its sign-in lapsed or
     its account cannot be resolved for the moment, no credentials could be had or they ran
     out, or the endpoint does not answer (offline). It says nothing about the resource the
-    call was for, and a later try may work. It does not follow ``__cause__``: the caller
-    walks a chain."""
+    call was for, and a later try may work. An account that could not be verified because AWS
+    refused its key (``_LASTING_CODES`` in its cause) is not unreached: no later try helps.
+    Beyond that it does not follow ``__cause__``: the caller walks a chain."""
     if isinstance(exc, AccountError):
-        return exc.kind in _TRANSIENT_KINDS
-    code = ((getattr(exc, "response", None) or {}).get("Error") or {}).get("Code") \
-        if isinstance(getattr(exc, "response", None), dict) else None
-    return credentials_unavailable(exc) or endpoint_unreachable(exc) or code in _EXPIRED_CODES
+        return exc.kind in _TRANSIENT_KINDS and _error_code(exc.__cause__) not in _LASTING_CODES
+    return (_signin_lapsed(exc) or credentials_unavailable(exc) or endpoint_unreachable(exc)
+            or _error_code(exc) in _EXPIRED_CODES)
 
 
 def unreached_words(exc: BaseException) -> str:
     """Why AWS was not reached (``unreached``), in fixed words safe to show anywhere: they name
     this computer, never the resource, and never a sign-in tool's own text."""
-    if isinstance(exc, NeedsLogin) or getattr(exc, "kind", None) == "needs_login":
+    if _signin_lapsed(exc):
         return "this computer's AWS sign-in has expired: sign in again on the AWS account"
     return "this computer could not reach AWS now"
 

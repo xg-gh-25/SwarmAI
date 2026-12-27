@@ -577,7 +577,7 @@ async def _recycle_degraded(now: Optional[float] = None) -> list[str]:
                     await prov.release_stop_claim(hid)
                     continue
                 hive_pids.count_recycle(hid, now)
-                _keep(prov.restart(hid), f"hive-pids-restart-{hid[:8]}")
+                _keep(_restart_counted(prov, hid, now), f"hive-pids-restart-{hid[:8]}")
         except RuntimeError:                     # left 'running' meanwhile (an update, a stop)
             continue
         except Exception as e:  # noqa: BLE001 — not started: tried again next round
@@ -587,6 +587,14 @@ async def _recycle_degraded(now: Optional[float] = None) -> list[str]:
                        name)
         started.append(name)
     return started
+
+
+async def _restart_counted(prov, hive_id: str, at: float) -> None:
+    """The restart counted at *at*; one that never reached AWS restarted nothing and is not
+    counted (else a lapsed sign-in would use up the day's restarts)."""
+    from core import hive_pids
+    if await prov.restart(hive_id) is False:
+        hive_pids.uncount_recycle(hive_id, at)
 
 
 async def check_once(now: Optional[float] = None) -> list[str]:
@@ -767,8 +775,8 @@ async def _bring_up(hive_id: str) -> None:
             except Exception as e:  # noqa: BLE001 — start recorded it, or another start holds it
                 logger.info("hive_idle: start of %s: %s", row["name"], type(e).__name__)
                 from core import aws_account
-                if aws_account.unreached(e):
-                    # the Hive is as it was (stopped): asking again in seconds finds the same
+                if aws_account.unreached(e) and (await hive_row(hive_id))["status"] == "stopped":
+                    # the Hive is as it was: asking again in seconds finds the same
                     raise WakeError(f"Hive {row['name']} was not started: "
                                     f"{aws_account.unreached_words(e)}") from None
                 await asyncio.sleep(WAKE_POLL_S)

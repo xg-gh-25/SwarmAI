@@ -774,7 +774,7 @@ async def stop_instance(instance_id: str):
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         from core import aws_account
-        if aws_account.unreached(e):     # the Hive is as it was; what to fix is on this computer
+        if aws_account.unreached(e):     # what to fix is on this computer, not the Hive
             raise HTTPException(status_code=503, detail=aws_account.unreached_words(e)) from None
         raise HTTPException(status_code=500, detail=str(e))
     return {"status": "stopped"}
@@ -800,7 +800,7 @@ async def start_instance(instance_id: str):
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         from core import aws_account
-        if aws_account.unreached(e):     # the Hive is as it was; what to fix is on this computer
+        if aws_account.unreached(e):     # what to fix is on this computer, not the Hive
             raise HTTPException(status_code=503, detail=aws_account.unreached_words(e)) from None
         raise HTTPException(status_code=500, detail=str(e))
     return {"status": "running"}

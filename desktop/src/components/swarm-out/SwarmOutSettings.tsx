@@ -496,7 +496,6 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
   const unknown = (machines ?? []).some((m) => m.status === 'running' && m.reachable == null);
   const isExpired = (m: SshMachine) => typeof m.cert_valid_until === 'number' && m.cert_valid_until * 1000 <= now;
   // a renewal started here and not seen yet: the machine's next probe (within about half a
-  // a renewal started here and not seen yet: the machine's next probe (within about half a
   // minute) shows the new certificate, so the cards are read every few seconds for a while
   // a renewal counts as started for RENEW_WATCH_MS: a certificate that ends again later
   // (hours after a renewal that worked) shows its renew button, never an old "started"

@@ -263,6 +263,12 @@ def count_recycle(hive_id: str, now: Optional[float] = None) -> None:
     forget(hid)
 
 
+def uncount_recycle(hive_id: str, at: float) -> None:
+    """Take back the restart counted at *at*: nothing was restarted."""
+    hid = str(hive_id)
+    _RECYCLED[hid] = [t for t in _RECYCLED.get(hid, ()) if t != at]
+
+
 # -- in words -----------------------------------------------------------------------------------
 
 #: the words of a degraded Hive (``words``), in English and Chinese (core/ui_language: same

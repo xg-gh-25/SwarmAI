@@ -1950,29 +1950,34 @@ class HiveProvisioner:
             await conn.commit()
             return cursor.rowcount == 1
 
-    async def restart(self, instance_id: str) -> None:
+    async def restart(self, instance_id: str) -> bool:
         """Stop a Hive the restart route claimed (claim_stop), then start it: the owner
         agent's restart (scripts.swarm_out restart-hive), run in the background so the
         start never depends on the caller still waiting. A failed stop is not followed by
         a start (stop leaves the Hive in error with the reason, or running when AWS was not
-        reached); start records its own outcome (running, or error with the reason)."""
+        reached); start records its own outcome (running, or error with the reason).
+        False when AWS was not reached for the stop: nothing was restarted."""
         try:
             await self.stop(instance_id, claimed=True)
         except Exception as e:  # noqa: BLE001 — stop recorded it on the Hive; nothing to start
             logger.warning("Hive %s restart: the stop failed (%s); not starting it",
                            instance_id, type(e).__name__)
-            return
+            from core import aws_account
+            return not aws_account.unreached(e)
         try:
             await self.start(instance_id)
         except Exception as e:  # noqa: BLE001 — start recorded it on the Hive
             logger.warning("Hive %s restart: the start failed (%s)", instance_id, type(e).__name__)
+        return True
 
     async def stop(self, instance_id: str, claimed: bool = False) -> None:
         """Stop a running Hive (EC2 stop). Its CloudFront distribution stays enabled
         (_ensure_cloudfront_enabled). ``claimed``: the caller already moved it to
         'stopping' (claim_stop). AWS not reached leaves it 'running', which it is: the idle
-        stop tries again at its next round (stopping a stopped instance changes nothing)."""
+        stop tries again at its next round. Once AWS took the stop, losing the connection
+        while waiting for its end changes nothing: the Hive is 'stopped'."""
         before = {"status": "running"}
+        asked = False   # AWS took the stop: from then on the instance is on its way down
         if not claimed:
             await self.claim_stop(instance_id)
 
@@ -1990,8 +1995,10 @@ class HiveProvisioner:
             raise
 
         def _stop():
+            nonlocal asked
             ec2 = session.client("ec2", region_name=instance["region"])
             ec2.stop_instances(InstanceIds=[ec2_id])
+            asked = True
             ec2.get_waiter("instance_stopped").wait(InstanceIds=[ec2_id])
 
         from core import executors
@@ -1999,9 +2006,14 @@ class HiveProvisioner:
             # the waiter holds its thread up to minutes: hive_lifecycle, never the default executor
             await executors.run_in("hive_lifecycle", _stop)
         except Exception as e:
-            # U1/PE-3: Rollback status on failure — prevent zombie 'stopping' state
-            await self._lifecycle_failed(instance_id, "Stop", e, before)
-            raise
+            # U1/PE-3: Rollback status on failure — prevent zombie 'stopping' state. Never back
+            # to 'running' once AWS took the stop: a stopped instance answers nothing, which
+            # the idle stop reads as busy, and tasks would be sent to it
+            from core import aws_account
+            if not (asked and aws_account.unreached(e)):
+                await self._lifecycle_failed(instance_id, "Stop", e, before)
+                raise
+            logger.info("Hive %s: stop asked; its end was not seen (%s)", instance_id, type(e).__name__)
         await self._update_instance(instance_id, status="stopped")
 
     async def start(self, instance_id: str) -> None:
@@ -2019,6 +2031,7 @@ class HiveProvisioner:
         async with aiosqlite.connect(str(self.db_path)) as conn:
             await conn.execute("PRAGMA busy_timeout = 3000")
             await conn.execute("PRAGMA foreign_keys = ON")
+            await conn.execute("BEGIN IMMEDIATE")   # what it was and the claim, as one step
             was = await (await conn.execute(
                 "SELECT status, error_message FROM hive_instances WHERE id = ?", (instance_id,))).fetchone()
             cursor = await conn.execute(
