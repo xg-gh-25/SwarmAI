@@ -7,7 +7,8 @@
  * still missing and an answer on its way are parts of the second line.
  *
  * ``owner`` undefined: not read yet, or a backend without the route; the sentence then says
- * what the run alone tells. The words a Hive or a session wrote are data, quoted as text.
+ * what the run alone tells. The words a Hive or a session wrote are data, quoted as
+ * plain text (its markdown marks taken off).
  *
  * @exports runPopState, POP_TONE, DONE_ROWS
  */
@@ -70,6 +71,9 @@ function nextOf(r: SwarmOutRun): string {
 /** A name put into a sentence reads as part of it: a capital where it opens one, a space
  *  between Chinese and Latin letters. */
 const spaced = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}`.replace(/(\p{Script=Han})(?=[A-Za-z])/gu, '$1 ');
+
+/** Quoted words without the bold and code marks around them (a name such as __init__ stays). */
+const plain = (s: string): string => s.replace(/\*\*|`/g, '');
 
 export function runPopState(t: T, { r, owner, waits, asks = [], now }: {
   r: SwarmOutRun; owner: SwarmOutOwner | null | undefined;
@@ -157,7 +161,7 @@ export function runPopState(t: T, { r, owner, waits, asks = [], now }: {
       : n < 0 ? p('state.runningStage', { stage: doing(t, live.stage) })
         : p('state.runningStep', { stage: doing(t, live.stage), n: n + 1, total: live.stages.length });
     const now_ = r.state === 'running' ? r.live_now : null;
-    const words = now_?.text ? p('quote', { text: now_.text }) : [now_?.tool, now_?.object].filter(Boolean).join(' ');
+    const words = now_?.text ? p('quote', { text: plain(now_.text) }) : [now_?.tool, now_?.object].filter(Boolean).join(' ');
     return out('running', 'run', title, [words ? { key: 'now', text: [words, agoText(t, now_!.checked_at, now)].filter(Boolean).join(' · ') } : null, ...facts],
       { live: true });
   }
@@ -167,7 +171,7 @@ export function runPopState(t: T, { r, owner, waits, asks = [], now }: {
   if (!followed) return out('nobody', 'off', p('state.nobody'), [{ key: 'here', text: p('nobodySub') }, ...facts]);
   // 11
   const what = p(`next.${nextOf(r)}`);
-  const said = owner?.said ? { key: 'said', text: [p('said', { text: owner.said }), agoText(t, owner.said_at, now)].filter(Boolean).join(' · ') } : null;
+  const said = owner?.said ? { key: 'said', text: [p('said', { text: plain(owner.said) }), agoText(t, owner.said_at, now)].filter(Boolean).join(' · ') } : null;
   if (owner?.handed_over) {
     const next = nextOf(r);
     const handed = next === 'answer' || next === 'decide' ? p('handedFirst', { what }) : p('handedSub', { what: next === 'land' ? p('next.review') : what });

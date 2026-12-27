@@ -688,6 +688,25 @@ describe('a result that is not here yet', () => {
 });
 
 describe('what came of it', () => {
+  it('many files back: the first few, the rest on a click, so what changed stays in reach', async () => {
+    const files = Array.from({ length: 40 }, (_, i) => ({ path: `out/p${i}.png`, local: `/w/p${i}.png` }));
+    show(run({ result: result({}, { repos: [repo()], files }) }));
+    fireEvent.click(await screen.findByTestId('swarm-out-review-files-more'));
+    expect(screen.getAllByTestId('swarm-out-review-file')).toHaveLength(40);
+    expect(screen.queryByTestId('swarm-out-review-files-more')).toBeNull();
+  });
+  it('a discarded run says why, in the words of whoever discarded it', async () => {
+    show(run({ stage: 'closed', why: 'discarded', needs_person: false, actions: [] }), {},
+      { decisions: [{ at: ENDED, by: 'agent', decision: 'accept', why: 'an earlier turn' }, { at: ENDED, by: 'agent', decision: 'discard', why: 'taken over here; nothing is lost' }] });
+    expect((await screen.findByTestId('swarm-out-review-verdict')).textContent).toMatch(/discarded.*nothing is lost/);
+  });
+  it('one cost wherever it shows, and no length of time that was not measured', async () => {
+    const r = run({ result: result({ cost_usd: 30.8, active_s: 0, active_partial: true }) });
+    show(r, {}, { record: { result: { ...r.result!, cost_usd: 30.1, cost_partial: true } } });
+    await waitFor(() => expect(screen.getByTestId('swarm-out-review-side').textContent).toContain('$30.8'));
+    expect(screen.getByRole('dialog').textContent).not.toContain('30.1');
+    expect(screen.getByTestId('swarm-out-review-meta').textContent).not.toMatch(/≥ ?0/);
+  });
   const REPORT = 'All three items are done.\n\n## What changed\n\n- one\n\n```left\nTry it on real data: the session\n```\n\n```next-steps\nMerge it\n```';
 
   it('the opening first; the whole reply in its place; what is left once, no next steps', async () => {
@@ -728,7 +747,7 @@ describe('what came of it', () => {
       live_now: { text: '<img src=x> **bold** [l](http://e.x)', tool: null, object: null, checked_at: ENDED } }));
     expect([...screen.getByTestId('swarm-out-card-stages').children].map((c) => (c as HTMLElement).dataset.state)).toEqual(['done', 'now', 'ahead']);
     const words = screen.getByTestId('swarm-out-review-now');
-    expect(words.textContent).toContain('<img src=x> **bold** [l](http://e.x)');
+    expect(words.textContent).toContain('<img src=x> bold [l](http://e.x)');
     expect(words.querySelector('img, a, strong')).toBeNull();
     expect(screen.getAllByTestId('swarm-out-card-criterion').map((x) => x.textContent)).toEqual(['1tests pass', '2docs updated']);
     expect(screen.getByTestId('swarm-out-card-source-ref').textContent).toBe('Works on github:owner/repo#123');

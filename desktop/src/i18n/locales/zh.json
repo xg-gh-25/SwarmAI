@@ -2215,6 +2215,7 @@
       "task": "任务",
       "sourceRef": "对应 {{ref}}",
       "why": "为什么算完成",
+      "whyDiscarded": "为什么丢弃",
       "whyBy": {
         "agent": "会话的判断",
         "person": "你的判断",

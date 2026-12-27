@@ -93,7 +93,7 @@ describe('one row of the table each', () => {
     const live = { run_id: 'r', stage: 'build', stages: ['evaluate', 'think', 'plan', 'build', 'review', 'test', 'deliver', 'reflect'], at: null };
     const now = { text: '**接下来**补测试', tool: 'Edit', object: 'x.py', checked_at: before(2) };
     expect(at(run({ ...RUNNING, live_stage: live, live_now: now }), owner({ waiting_input: true }))).toMatchObject({ row: 'running', tone: 'run', live: true,
-      title: 'Hive 正在写代码，第 4 步，共 8 步', sub: '“**接下来**补测试” · 2 分钟前' });
+      title: 'Hive 正在写代码，第 4 步，共 8 步', sub: '“接下来补测试” · 2 分钟前' });
     expect(at(run(RUNNING)).title).toBe('Hive 正在运行');
     expect(at(run({ ...RUNNING, live_stage: { ...live, stages: [] } })).title).toBe('Hive 正在写代码');
     expect(at(run({ ...RUNNING, live_now: { ...now, text: null } })).sub).toBe('Edit x.py · 2 分钟前');
@@ -110,6 +110,13 @@ describe('one row of the table each', () => {
     expect(at(run({ needs_person: null, actions: [A('open_session')] }), null)).toMatchObject({ row: 'nobody', tone: 'off', title: '没有会话在跟进这条任务', sub: '你可以在这里处理', opens: false });
   });
 
+  it('what a session or a Hive said is quoted without its markdown marks', () => {
+    const words = JSON.stringify([at(run(), owner({ busy: true, said: '**Tests** are in `a.py`', said_at: before(2) })),
+      at(run({ stage: 'running', state: 'running', live_now: { text: '**Now** the `b.py` tests', tool: null, object: null, checked_at: before(1) } }))]);
+    expect(words).toContain('Tests are in a.py');
+    expect(words).toContain('Now the b.py tests');
+    expect(words).not.toMatch(/\*\*|`/);
+  });
   it('11. a session has it: working or not, what it does next, what it last said', () => {
     expect(at(run(), owner({ busy: true, said: '最后几个相关测试过了。', said_at: before(2) }))).toMatchObject({ row: 'owner', tone: 'agent', live: true, opens: true,
       title: '不用你处理：派出它的会话正在工作，接下来由它审查', sub: '会话刚说：“最后几个相关测试过了。” · 2 分钟前' });

@@ -222,7 +222,7 @@ function Meta({ r, plan, now }: { r: SwarmOutRun; plan: string | null; now: numb
   const going = time.phase === 'running' ? time.min
     : stageOf(r) === 'needs_answer' && r.result?.active_s == null ? Math.max(0, (now - Date.parse(r.sent_at)) / 60000) : null;
   const took = going != null ? t('swarmOut.pop.runningFor', { dur: durText(t, going * 60) })
-    : r.result?.active_s != null ? t(r.result.active_partial ? 'swarmOut.pop.tookAtLeast' : 'swarmOut.pop.took', { dur: durText(t, r.result.active_s) }) : null;
+    : r.result?.active_s ? t(r.result.active_partial ? 'swarmOut.pop.tookAtLeast' : 'swarmOut.pop.took', { dur: durText(t, r.result.active_s) }) : null;
   const cost = r.result?.cost_usd;
   const parts = [brainLabel(r), where.name, took, cost != null ? `${r.result?.cost_partial ? '≥ ' : ''}$${cost.toFixed(1)}` : null].filter(Boolean).join(' · ');
   return (
@@ -366,7 +366,10 @@ function RunBody({ r, runs, asks, answered, attempts, now, fetchKey, dialogRef, 
   const back = useTakeBack({ id, repos: full?.work.repos ?? [], reviews, canLand, fallback: t('swarmOut.live.submitFailed'),
     onLanded: onMerged });
   const repos = useMemo(() => repoChanges(full, reviews, back.taken), [full, reviews, back.taken]);
-  const res = full ?? r.result ?? null;
+  // the row's cost is the usage ledger's (backend core/swarm_out_results.spend_of), the
+  // record's what the Hive last reported: one figure wherever the cost shows
+  const row = r.result;
+  const res = full && row?.cost_usd != null ? { ...full, cost_usd: row.cost_usd, cost_partial: row.cost_partial } : full ?? row ?? null;
   const records = recordsOf(t, r, res, decisions ? decisions.length : null);
   const shownRecord = record && records.some((x) => x.key === record) ? record : null;
   const state = runPopState(t, { r, owner, waits, asks, now });

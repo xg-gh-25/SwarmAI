@@ -2215,6 +2215,7 @@
       "task": "Task",
       "sourceRef": "Works on {{ref}}",
       "why": "Why it counts as done",
+      "whyDiscarded": "Why it was discarded",
       "whyBy": {
         "agent": "the session's judgment",
         "person": "your judgment",

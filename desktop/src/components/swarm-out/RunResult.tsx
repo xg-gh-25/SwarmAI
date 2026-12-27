@@ -1,6 +1,6 @@
 /**
  * The run pop-up's main column (design docs/design/2026-12-27-hive-run-popup.md §4.2): what
- * waits on the person first, then the task, why it counts as done, the result, what is still
+ * waits on the person first, then the task, why it counts as done (or was discarded), the result, what is still
  * open, the files that came back, what changed, and what done looks like. A part with nothing
  * to say is not drawn.
  *
@@ -23,6 +23,7 @@ import { resultErrorLabel } from './live';
 import { PopSection, LINK, muted } from './popParts';
 import { acceptanceClauses, splitReport } from './runReport';
 import { stageOf } from './runReview';
+import { isDiscarded } from './stage';
 import { TONE_VAR } from './tone';
 
 export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, held, onRetry, onReview }: {
@@ -39,8 +40,9 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
 }) {
   const { t } = useTranslation();
   const stage = stageOf(r);
-  const settledWell = stage === 'accepted';
-  const verdict = settledWell ? [...(decisions ?? [])].reverse().find((d) => d.decision === 'accept' || d.decision === 'keep') : undefined;
+  // why it ended as it did, in the words of whoever decided it
+  const deciding = stage === 'accepted' ? ['accept', 'keep'] : isDiscarded(r) ? ['discard'] : [];
+  const verdict = [...(decisions ?? [])].reverse().find((d) => deciding.includes(d.decision));
   const why = verdict?.why?.trim();
   const report = splitReport(full?.report ?? '');
   const files = full?.work.files ?? [];
@@ -52,7 +54,7 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
       {live?.stage && live.stages.length > 0 && <Stages stages={live.stages} now={live.stage} />}
       <Task r={r} />
       {why && (
-        <PopSection title={t('swarmOut.pop.why')} note={t(`swarmOut.pop.whyBy.${verdict!.by}`)} testId="swarm-out-review-verdict">
+        <PopSection title={t(stage === 'accepted' ? 'swarmOut.pop.why' : 'swarmOut.pop.whyDiscarded')} note={t(`swarmOut.pop.whyBy.${verdict!.by}`)} testId="swarm-out-review-verdict">
           <div className="max-w-[46em] whitespace-pre-wrap break-words text-heading leading-[1.7] text-[var(--color-text)]">{why}</div>
         </PopSection>
       )}
@@ -166,12 +168,22 @@ function Report({ parts, quiet }: { parts: ReturnType<typeof splitReport>; quiet
   );
 }
 
+/** How many returned files are listed before the rest is asked for: a run can bring back
+ *  hundreds of pictures, and what changed comes after them. */
+const FIRST_FILES = 5;
+
 /** The files that came back (each opens in the Canvas), and the ones left on the Hive. */
 function Deliverables({ files }: { files: SwarmOutResult['work']['files'] }) {
   const { t } = useTranslation();
+  const [all, setAll] = useState(false);
+  const shown = all || files.length <= FIRST_FILES + 1 ? files : files.slice(0, FIRST_FILES);
   return (
-    <ItemBox testId="swarm-out-review-files" title={t('swarmOut.review.deliverables', { count: files.length })}>
-      {files.map((f, i) => (f.local ? (
+    <ItemBox testId="swarm-out-review-files" title={t('swarmOut.review.deliverables', { count: files.length })}
+      footer={shown.length < files.length && (
+        <button type="button" className={`w-full px-3 py-1.5 text-left ${LINK}`} onClick={() => setAll(true)} data-testid="swarm-out-review-files-more">
+          {t('swarmOut.detail.moreFiles', { count: files.length - shown.length })}</button>
+      )}>
+      {shown.map((f, i) => (f.local ? (
         <FileItemRow key={`${i}:${f.local}`} testId="swarm-out-review-file" file={{ path: baseName(f.local), absolutePath: f.local }} />
       ) : (
         <ItemRow key={`${i}:${f.path ?? ''}`} testId="swarm-out-review-file-hive" data={{ path: f.path ?? '' }}
