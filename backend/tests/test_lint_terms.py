@@ -28,6 +28,7 @@ def test_inclusive_flags():
 
 def test_inclusive_exemptions():
     for text in (f"st.characters({W}_categories=('L','N'))", f"{W}_characters=' -_'",
+                 f'"-protocol_{W}", "file"',
                  f"from an implicit {W} to a {B} model", "inclusive of both endpoints",
                  f"git checkout {M}  # the {M} copy", "en" + S + "d for centuries"):
         assert lt.scan_inclusive_terms(text) == [], text

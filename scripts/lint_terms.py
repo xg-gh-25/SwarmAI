@@ -27,8 +27,9 @@ import sys
 
 # ── inclusive terms (InclusiveTechScanner's set: whitelist, blacklist, master/slave, ...) ──
 # whitelist/blacklist: no left-\b (catch _WHITELIST, getWhitelist); \w* stem (whitelisted);
-# the lookahead exempts the hypothesis API params whitelist_categories / whitelist_characters.
-_RE_WHITELIST = re.compile(r"whitelist(?!_(?:categories|characters))\w*", re.IGNORECASE)
+# exempt are names other programs gave their own options, which cannot be written otherwise:
+# the hypothesis params whitelist_categories / whitelist_characters, ffmpeg's -protocol_whitelist.
+_RE_WHITELIST = re.compile(r"(?<!-protocol_)whitelist(?!_(?:categories|characters))\w*", re.IGNORECASE)
 _RE_BLACKLIST = re.compile(r"blacklist\w*", re.IGNORECASE)
 # master only adjacent to slave (git master / master copy are legitimate); standalone slave
 # with a left word boundary (enslave is not flagged).
