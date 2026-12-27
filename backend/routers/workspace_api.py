@@ -1088,6 +1088,31 @@ async def _allowed_external_for(session_id: str | None) -> "set[str] | None":
     return _allowed_external
 
 
+async def readable_path(path: str, session_id: str | None) -> Path:
+    """The file GET /workspace/file would read for *path* (it may not exist): under the
+    home folder or the workspace, or surfaced by *session_id*. 400 otherwise."""
+    root = Path(await _get_workspace_path())
+    allowed = await _allowed_external_for(session_id)
+    path = await _landed_session_path(path, session_id)
+    return _resolve_file_path(path, root, allowed_external=allowed, map_landed=True)[0]
+
+
+async def restorable_path(http: Request, path: str) -> tuple[Path, str]:
+    """``(file, journal actor)`` for a route that writes back *path*, an absolute path of its
+    own store: what PUT /workspace/file refuses is refused here (403), and so is a file
+    outside the workspace, which the Canvas shows read-only."""
+    from jobs.paths import is_protected_job_file
+    root = Path(await _get_workspace_path()).resolve()
+    target, is_external = _resolve_file_path(path, root)
+    actor = await asyncio.to_thread(write_actor, http, target)
+    if is_external:
+        raise HTTPException(status_code=403, detail="Files outside the workspace are read-only")
+    rel = target.relative_to(root).as_posix()
+    if is_protected_job_file(target) or rel.startswith(".claude/skills/") or _is_readonly_context_file(rel):
+        raise HTTPException(status_code=403, detail="This file is read-only")
+    return target, actor
+
+
 @router.get("/workspace/file")
 async def get_workspace_file(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
@@ -1578,8 +1603,13 @@ async def get_workspace_file_raw(
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
+    return raw_response(target, target.name)
 
-    mime_type, _ = mimetypes.guess_type(target.name)
+
+def raw_response(target: Path, name: str) -> FileResponse:
+    """The bytes of *target* as the file *name*: its type, and the headers every raw route
+    sends (this one, and a version's in routers/canvas_review)."""
+    mime_type, _ = mimetypes.guess_type(name)
     mime_type = mime_type or "application/octet-stream"
     # FileResponse streams the file in chunks and answers Range requests, so no size
     # is ever read into memory here. The 50 MB cap stays for the types a browser runs
@@ -1847,6 +1877,8 @@ async def put_workspace_file(
     path: str = Query(..., description="Absolute or workspace-relative file path"),
     body: dict = None,
     location: Optional[str] = Query(None, include_in_schema=False),
+    session_id: Optional[str] = Query(None, max_length=128, description="The chat session whose "
+                                      "Canvas saves: its listed outputs keep versions"),
 ):
     """Write text content to a file by path.
 
@@ -1887,6 +1919,9 @@ async def put_workspace_file(
         if _is_readonly_context_file(path):
             raise HTTPException(status_code=403, detail="System-default context files are read-only")
 
+    from core import output_versions
+    await output_versions.before_user_save(target, session_id, actor)
+
     # Governed corpus writes are optimistic and journaled. Non-governed files
     # retain the existing editor behavior.
     from core.ingestion.api import StaleRevision, apply_user_edit
@@ -1909,6 +1944,7 @@ async def put_workspace_file(
         except MemoryGuardError as exc:
             # the person's own text, with the phrase to reword (never a 500 with no reason)
             raise HTTPException(status_code=422, detail=str(exc))
+        await output_versions.after_user_save(target, session_id, actor)
         if not is_external:
             _invalidate_tree_cache()
         return {"success": True, "path": path, "revision": revision}
@@ -1937,6 +1973,7 @@ async def put_workspace_file(
         raise HTTPException(status_code=409, detail=CHANGED_ON_DISK)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Failed to write file: {exc}")
+    await output_versions.after_user_save(target, session_id, actor)
 
     # Only invalidate tree cache for workspace-internal writes
     if not is_external:

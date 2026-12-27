@@ -17,6 +17,10 @@ pool (core/executors) and the router SUBMITS the write before it forwards the ev
 the client; a refresh the client sends on that event is queued behind the write, so it
 always sees the row.
 
+Beside each record, core/canvas_comments keeps the session's review comments
+(``<session_id>.comments.json``); core/output_versions keeps the versions of the listed
+files, per file, in a directory of its own.
+
 Kinds recorded = the rail kinds (frontend railSsot.isRailKind): content, knowledge,
 source-final, external-diff, external-nodiff. A ``deleted`` operation marks the row
 (the rail shows it struck through); a later write clears the mark.

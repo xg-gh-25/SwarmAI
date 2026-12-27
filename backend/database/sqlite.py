@@ -901,6 +901,45 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
         await self._report(row_id)
         return True
 
+    async def delivered_client_ids(self, session_id: str, client_ids: Sequence[str],
+                                   until: str) -> list[str]:
+        """Those of *client_ids* whose user message had entered the conversation by *until*
+        (local ISO time, this table's clock): delivered, and at a time not later. A queued
+        message takes the time a turn took it (session_pending.claim_pending_batch), a
+        steered one the time the CLI read it (confirm_steer)."""
+        ids = list(client_ids)
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        async with self._get_connection() as conn:
+            async with conn.execute(
+                f"SELECT DISTINCT json_extract(metadata, '$.client_id') FROM {self.table_name} "
+                f"WHERE session_id = ? AND role = 'user' AND {self._PENDING_EXCLUDE_SQL} "
+                f"AND created_at <= ? AND json_valid(metadata) "
+                f"AND json_extract(metadata, '$.client_id') IN ({marks})",
+                (session_id, until, *ids),
+            ) as cursor:
+                return [row[0] for row in await cursor.fetchall()]
+
+    async def read_at(self, session_id: str, client_id: str) -> tuple[Optional[str], bool]:
+        """``(when, answered)`` of the user message *client_id*: when it entered the
+        conversation (its row's time; None while it waits), and whether the model wrote
+        something after it."""
+        wrote = " OR ".join(f"""a.content LIKE '%"type": "{kind}"%'""" for kind in
+                            ("text", "thinking", "tool_use"))
+        async with self._get_connection() as conn:
+            async with conn.execute(
+                f"SELECT m.created_at, EXISTS (SELECT 1 FROM {self.table_name} a "
+                f"WHERE a.session_id = m.session_id AND a.role = 'assistant' "
+                f"AND a.created_at >= m.created_at AND ({wrote})) FROM {self.table_name} m "
+                f"WHERE m.session_id = ? AND m.role = 'user' AND (m.sent IS NULL OR m.sent != 0) "
+                f"AND json_valid(m.metadata) AND json_extract(m.metadata, '$.client_id') = ? "
+                f"ORDER BY m.created_at LIMIT 1",
+                (session_id, client_id),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return (row[0], bool(row[1])) if row else (None, False)
+
     async def append_to_turn_row(self, session_id: str, client_id: str, blocks: list) -> bool:
         """Append ``blocks`` to the newest row of a turn (``metadata.client_id``).
         False when the turn has no row yet. One statement: durable at once."""

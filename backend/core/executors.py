@@ -131,7 +131,9 @@ _POOL_SPECS: dict[str, int] = {
                       # a start never runs late behind another session's finish (a
                       # late start bakes the turn's own edit into its baseline).
     "canvas_session": 1,  # core/canvas_session Artifacts: the session_outputs writes
-                      # and reads, one writer so a read sees every write queued before it.
+                      # and reads, one writer so a read sees every write queued before it;
+                      # and the stores beside it, core/output_versions and
+                      # core/canvas_comments (a turn's end is one short job per file).
     "canvas_changes": 2,  # core/canvas_session Changes: read-only git over the session's
                       # run worktrees and commits. Apart from canvas_session so an
                       # Artifacts refresh never waits for git, and from turn_changes so

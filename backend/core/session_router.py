@@ -4233,6 +4233,10 @@ class SessionRouter:
                         # a turn that waits for an answer goes on after it: not its end
                         unit = unit_of(sid)
                         if getattr(unit, "state", None) != SessionState.WAITING_INPUT:
+                            # versions of the changed outputs, outcomes of the comments it
+                            # read: scheduled, never raises, nothing waits for it
+                            from . import canvas_turn
+                            canvas_turn.turn_ended(sid, wrote=produced, after=self._STEER_TASKS)
                             from . import placement_nudge
                             placement_nudge.turn_ended(getattr(unit, "_hook_session_context", None), turn_of_unit)
                     if opener is not None and opener.opened and opener.session_id not in ended:

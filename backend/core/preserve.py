@@ -41,6 +41,10 @@ the store is pruned, git refs included: entries older than ``MAX_AGE_DAYS``, pas
 until the copies fit ``MAX_STORE_BYTES``, so a busy store keeps saving the newest
 overwrites instead of refusing them. An entry being restored is never pruned.
 
+Copying a file and putting it back are ``core/saved_copies``, shared with the Canvas
+versions (``core/output_versions``), a store of its own: nothing it does counts against
+or prunes an entry here.
+
 Only the standard library and the ``git`` executable: macOS, Linux, Windows, Hive.
 
 Public: ``PreserveError``, ``Entry``, ``preserve_file``, ``preserve_git_worktree``,
@@ -50,7 +54,6 @@ Public: ``PreserveError``, ``Entry``, ``preserve_file``, ``preserve_git_worktree
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import logging
 import os
@@ -64,6 +67,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+
+from core.saved_copies import SourceChanged, copy_verified, put_back, sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -227,14 +232,6 @@ def prune(now: "float | None" = None, *, protect: "set | frozenset" = frozenset(
 
 # ── files ────────────────────────────────────────────────────────────────────
 
-def _sha256(path: "str | Path") -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _latest_file_entry(entries: list, path: str) -> "dict | None":
     for m in reversed(entries):
         if m.get("kind") == "file" and m.get("target") == path:
@@ -261,7 +258,7 @@ def preserve_file(path: "str | Path", *, why: str = "",
     if st.st_size > MAX_FILE_BYTES:
         raise PreserveError(f"the file is over the {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
     try:
-        digest = _sha256(p)
+        digest = sha256_file(p)
         entries = list_entries()
         last = _latest_file_entry(entries, p)
         if last and last.get("sha256") == digest:
@@ -274,9 +271,7 @@ def preserve_file(path: "str | Path", *, why: str = "",
                                                     "mode": stat.S_IMODE(st.st_mode)})
         tmp = _tmp_dir()
         try:
-            shutil.copyfile(p, tmp / "content")
-            if _sha256(tmp / "content") != digest:
-                raise PreserveError("the file changed while it was being copied")
+            copy_verified(p, tmp / "content", digest)
             made = _write_manifest(tmp, entry, {"why": why[:300]})
             _commit_entry(tmp, entry.id)
         except BaseException:
@@ -284,6 +279,8 @@ def preserve_file(path: "str | Path", *, why: str = "",
             raise
     except PreserveError:
         raise
+    except SourceChanged as exc:
+        raise PreserveError(str(exc)) from exc
     except OSError as exc:
         raise PreserveError(f"copy failed ({exc.strerror or exc})") from exc
     try:
@@ -307,30 +304,18 @@ def _restore_file(m: dict) -> str:
         raise PreserveError(f"entry {m['id']} has no saved content")
     if os.path.lexists(target) and not os.path.isfile(target):
         raise PreserveError(f"{target} is not a regular file now; not overwritten")
-    if os.path.lexists(target) and _sha256(target) == m.get("sha256"):
+    if os.path.lexists(target) and sha256_file(target) == m.get("sha256"):
         return f"{target} already holds the saved content; nothing changed"
-    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-    # the saved bytes are next to the target before anything else can prune the entry
-    tmp = target + f".swarm-restore-{secrets.token_hex(3)}"
     msg = ""
-    try:
-        shutil.copyfile(copy, tmp)
+
+    def save_current() -> None:
+        nonlocal msg
         if os.path.lexists(target):
             current = preserve_file(target, why=f"before restoring {m['id']}",
                                     _protect={m["id"]})
             msg = f"saved the current {target} as {current.id} first; "
-        try:
-            os.chmod(tmp, int(m.get("mode") or 0o644))
-        except OSError:
-            pass
-        os.replace(tmp, target)
-    except BaseException:
-        # never leave the full-size temporary copy next to the person's file
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+
+    put_back(copy, target, mode=int(m.get("mode") or 0o644), before=save_current)
     return msg + f"restored {target} from {m['id']}"
 
 

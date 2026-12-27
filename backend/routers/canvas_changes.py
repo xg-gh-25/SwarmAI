@@ -2,7 +2,8 @@
 (core/canvas_session → core/session_changes); /changes/tree-diff is one file of a
 turn card or of a landing (both are two trees).
 
-Read-only. Everything runs on the "canvas_changes" pool (core/executors): never on
+Read-only (the versions of the listed files and the comments on them:
+routers/canvas_review). Everything runs on the "canvas_changes" pool (core/executors): never on
 'subprocess', whose fail-open safety gates must not wait on it, and never on
 "turn_changes", which a streaming turn's finish waits on. Roots are bound repos only
 (repo_changes.authorized_root). 404 when a diff is not available, 503 when git

@@ -106,6 +106,9 @@ backend/
 │   ├── session_healing.py     # HealthSensor + HealingLoop — invisible auto-respawn
 │   ├── security_hooks.py      # The PreToolUse gate family (the "OS disposes" layer)
 │   ├── resource_monitor.py    # RAM-adaptive compute_max_tabs() [3,8], spawn_budget()
+│   ├── session_outputs.py     # Which files a session produced (the Canvas list); canvas_session joins it
+│   ├── output_versions.py     # Versions of those files; canvas_turn makes them at a turn's end
+│   ├── canvas_comments.py     # A session's review comments, and whether each place changed
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl
@@ -116,6 +119,16 @@ backend/
 ├── jobs/                      # Background job scheduler + handlers
 └── scripts/                   # CLI tools (verify_build.py, ci_eval_gate.py, etc.)
 ```
+
+**Two stores of file copies, never one.** `core/preserve.py` (`<app data>/preserved/`) keeps
+safety copies: irreplaceable, taken before an overwrite or a discard. `core/output_versions.py`
+(`<app data>/output_versions/`) keeps the Canvas versions: a convenience, with smaller limits
+(20 per file, 30 days, 500 MB, 20 MB a file). They share how a copy is made and put back
+(`core/saved_copies.py`) and nothing else, so no limit of one ever removes an entry of the
+other. A session's comments are `<session id>.comments.json` next to its outputs record in
+`<app data>/state/canvas_sessions/`, deleted with the session; versions stay until their limits
+take them (another session may list the same file). Routes: `routers/canvas_review.py`;
+contract: `docs/design/2026-12-27-canvas-review-in-place.md` §6.
 
 ### Frontend Structure
 ```
