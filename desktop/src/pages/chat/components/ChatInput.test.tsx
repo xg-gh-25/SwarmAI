@@ -267,11 +267,17 @@ describe('swarm:inject-chat-input append', () => {
   });
   it('`replaces`: the earlier text in the draft is exchanged, not added a second time', () => {
     const onInputChange = vi.fn();
-    renderWithProviders(<ChatInput {...createDefaultChatInputProps({ inputValue: 'my words\n\nold list $&\n\nmore', onInputChange })} />);
+    const draft = () => { cleanup(); renderWithProviders(<ChatInput {...createDefaultChatInputProps({ inputValue: 'my words\n\nold list $&\n\nmore', onInputChange })} />); };
+    draft();
     dispatchInjectChatInput({ text: 'new $1 list', append: true, autoSend: true, replaces: ['gone', 'old list $&'] });
     expect(onInputChange).toHaveBeenLastCalledWith('my words\n\nnew $1 list\n\nmore');
+    // the next one finds it there, also before the box was drawn again
+    dispatchInjectChatInput({ text: 'newer', append: true, autoSend: true, replaces: ['new $1 list'] });
+    expect(onInputChange).toHaveBeenLastCalledWith('my words\n\nnewer\n\nmore');
+    draft();
     dispatchInjectChatInput({ text: 'new list', append: true, autoSend: true, replaces: ['taken out by the person'] });
     expect(onInputChange).toHaveBeenLastCalledWith('my words\n\nold list $&\n\nmore\n\nnew list');
+    draft();
     dispatchInjectChatInput({ text: 'one list', append: true, autoSend: true, replaces: ['old list $&', 'more'] });
     expect(onInputChange).toHaveBeenLastCalledWith('my words\n\none list\n\n');
   });
@@ -326,5 +332,46 @@ describe('ChatInput — the session Brain chip', () => {
     unmount();
     renderWithProviders(<ChatInput {...createDefaultChatInputProps({ promptMetadata: meta })} />);
     expect(screen.queryByTestId('project-agent-chip')).toBeNull();
+  });
+
+  // Canvas comments on a picture: their crops belong to the text (InjectChatInputDetail.attachments)
+  it('images of the text come in with it, sent or behind a draft; [] takes the old ones out', () => {
+    const crop = { ...createMockAttachment({ base64: 'x' }), commentId: 'c1' };
+    const onInjectedFiles = vi.fn();
+    for (const inputValue of ['', 'my draft']) {
+      cleanup();
+      renderWithProviders(<ChatInput {...createDefaultChatInputProps({ inputValue })} onInjectedFiles={onInjectedFiles} />);
+      act(() => { dispatchInjectChatInput({ text: 'boxes', append: true, autoSend: true, attachments: [crop] }); });
+      expect(onInjectedFiles).toHaveBeenLastCalledWith([crop]);
+    }
+    act(() => { dispatchInjectChatInput({ text: 'no boxes', append: true, attachments: [] }); });
+    expect(onInjectedFiles).toHaveBeenLastCalledWith([]);
+    act(() => { dispatchInjectChatInput({ text: 'a quote', append: true }); });     // knows of none: leaves them
+    expect(onInjectedFiles).toHaveBeenCalledTimes(3);
+  });
+
+  it('a file the person attached is a draft too: comments are added to it, not sent with it', () => {
+    const [onInputChange, onSend] = [vi.fn(), vi.fn()];
+    const own = createMockAttachment({ base64: 'x' });
+    renderWithProviders(<ChatInput {...createDefaultChatInputProps({ attachments: [own], onInputChange, onSend })} onInjectedFiles={vi.fn()} />);
+    let out;
+    act(() => { out = dispatchInjectChatInput({ text: 'boxes', append: true, autoSend: true, attachments: [] }); });
+    expect(out).toBe('appended');
+    expect(onInputChange).toHaveBeenLastCalledWith('boxes');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('nothing at all happens for another tab, or when the images have no way in', () => {
+    const [onInputChange, onInjectedFiles] = [vi.fn(), vi.fn()];
+    const crop = createMockAttachment({ base64: 'x' });
+    const props = createDefaultChatInputProps({ onInputChange, activeTabIdRef: { current: 'B' } });
+    const { unmount } = renderWithProviders(<ChatInput {...props} onInjectedFiles={onInjectedFiles} />);
+    expect(dispatchInjectChatInput({ text: 'boxes', append: true, autoSend: true, attachments: [crop], tabId: 'A' })).toBe('elsewhere');
+    expect(dispatchInjectChatInput({ text: 'boxes', append: true, autoSend: true, attachments: [crop], tabId: 'B', sessionId: 'gone' })).toBe('elsewhere');
+    unmount();
+    renderWithProviders(<ChatInput {...props} />);
+    expect(dispatchInjectChatInput({ text: 'boxes', append: true, autoSend: true, attachments: [crop], tabId: 'B' })).toBe('none');
+    expect(onInputChange).not.toHaveBeenCalled();
+    expect(onInjectedFiles).not.toHaveBeenCalled();
   });
 });

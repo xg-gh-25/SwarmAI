@@ -6,7 +6,7 @@
  * own script), so they are written as quoted data: every line of a quote keeps its `>`, and
  * a path cannot end its code span.
  *
- * @exports formatReview, quoted, hasLines, ReviewComment, DiffContext
+ * @exports formatReview, quoted, hasLines, REGION_MARK, ReviewComment, DiffContext
  */
 
 /** Diff context captured when a comment is made on a diff line. */
@@ -45,6 +45,17 @@ export interface ReviewComment {
   block?: boolean;
   /** The comment is about the whole file. */
   wholeFile?: boolean;
+  /** A box on a picture. */
+  region?: {
+    /** in words: "top left" */
+    place: string;
+    /** in the picture's pixels, with the size they are of; absent when it is not known */
+    pixels?: { left: number; top: number; width: number; height: number; of: [number, number] };
+    /** fractions of the picture */
+    box: [number, number, number, number];
+  };
+  /** The name of the image of the message that shows the box, or why there is none. */
+  crop?: { name: string } | { none: 'limit' | 'unreadable' | 'changed' };
 }
 
 /** Whether a comment is anchored to source lines (gutter/diff/source selection). */
@@ -65,6 +76,28 @@ function codeSpan(line: string): string {
   return `${mark}${pad}${line.split(LINE_BREAK).join(' ')}${pad}${mark}`;
 }
 
+const NO_CROP = {
+  limit: 'no crop of it is attached (too many boxes for one message)',
+  unreadable: 'no crop of it is attached: the picture could not be read',
+  changed: 'no crop of it is attached: the picture has another size now',
+};
+
+/** Every region says this, and nothing else does so by chance often. */
+export const REGION_MARK = '(box, ';
+
+/** "(box, top left: x 120, y 80, 300 × 200 px of the 1920 × 1080 px picture; crop: home-box-1.png)".
+ *  The crop's name is made of letters, digits and dashes (services/canvasComments); as code the
+ *  chat would make a link of it, to a file that is there only once the message was read. */
+function regionOf({ region, crop }: ReviewComment): string {
+  const { place, pixels, box } = region!;
+  const at = pixels
+    ? `x ${pixels.left}, y ${pixels.top}, ${pixels.width} × ${pixels.height} px of the ${pixels.of[0]} × ${pixels.of[1]} px picture`
+    : `x ${percent(box[0])}, y ${percent(box[1])}, ${percent(box[2])} × ${percent(box[3])} of the picture`;
+  const shown = crop && ('name' in crop ? `crop: ${crop.name}` : NO_CROP[crop.none]);
+  return `${REGION_MARK}${place}: ${[at, shown].filter(Boolean).join('; ')})`;
+}
+const percent = (v: number) => `${Math.round(v * 1000) / 10}%`;
+
 function whereOf(c: ReviewComment): string {
   const tags: string[] = [];
   if (hasLines(c)) {
@@ -82,6 +115,8 @@ function whereOf(c: ReviewComment): string {
 }
 
 function entryOf(c: ReviewComment, n: number): string {
+  // the person's words first: a long message shows only its first lines
+  if (c.region) return `${n}. ${c.text}\n   ${regionOf(c)}`;
   const entry = `${n}. [${whereOf(c)}] ${c.text}`;
   if (c.quote) return entry + quoted(c.quote, '   ');
   if (c.diffContext) {
@@ -105,11 +140,17 @@ export function formatReview(files: { path: string; comments: ReviewComment[] }[
   if (some.length === 0) return '';
   const diff = some.some((f) => f.comments.some((c) => c.diffContext));
   const from = diff ? ' (from diff view)' : '';
+  const all = some.flatMap((f) => f.comments);
+  const boxes = all.filter((c) => c.region && c.crop);
+  const crops = boxes.filter((c) => 'name' in c.crop!).length;
+  // one message carries only so many images: the rest is said, so that nobody looks for them
+  const left = boxes.some((c) => 'none' in c.crop! && c.crop.none === 'limit')
+    ? `\n\nOnly the first ${crops === 1 ? 'box has its crop' : `${crops} crops are`} attached; the other boxes are given by their numbers.` : '';
   let n = 0;
   const lists = some.map((f) => ordered(f.comments).map((c) => entryOf(c, ++n)).join('\n'));
   if (some.length === 1) {
-    return `📋 Review feedback on \`${some[0].path}\`${from}:\n\n${lists[0]}\n\nPlease address each point and update the ${diff ? 'code' : 'doc'}.`;
+    return `📋 Review feedback on ${codeSpan(some[0].path)}${from}:\n\n${lists[0]}${left}\n\nPlease address each point${all.every((c) => c.region) ? '' : ` and update the ${diff ? 'code' : 'doc'}`}.`;
   }
-  const groups = some.map((f, i) => `**\`${f.path}\`**\n${lists[i]}`).join('\n\n');
-  return `📋 Review feedback on ${some.length} files${from}:\n\n${groups}\n\nPlease address each point and update the files.`;
+  const groups = some.map((f, i) => `**${codeSpan(f.path)}**\n${lists[i]}`).join('\n\n');
+  return `📋 Review feedback on ${some.length} files${from}:\n\n${groups}${left}\n\nPlease address each point and update the files.`;
 }

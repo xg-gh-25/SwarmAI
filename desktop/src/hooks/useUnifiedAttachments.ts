@@ -52,6 +52,10 @@ export interface UseUnifiedAttachmentsReturn {
   clearAll: () => void;
   /** Restore attachments from a cancelled queued message. */
   restoreAttachments: (attachments: UnifiedAttachment[]) => void;
+  /** The images of the comments whose text was just put into the message box, in the place of
+   *  those an earlier text brought. Beyond MAX_ATTACHMENTS: they belong to the text, and one
+   *  message has room for both (backend MAX_CONTENT_BLOCKS). */
+  setCommentImages: (images: UnifiedAttachment[]) => void;
   /** True while any file is being read/encoded. */
   isProcessing: boolean;
   /** Last error message (null if none). */
@@ -453,6 +457,18 @@ export function useUnifiedAttachments(
     [tabIdRef, updateAttachments],
   );
 
+  // ---- setCommentImages (Canvas comments on a picture) --------------------
+
+  const setCommentImages = useCallback(
+    (images: UnifiedAttachment[]): void => {
+      const tid = tabIdRef.current;
+      if (!tid) return;
+      if (!images.length && !tabMapRef.current.get(tid)?.attachments.some((a) => a.commentId)) return;
+      updateAttachments(tid, (prev) => [...prev.filter((a) => !a.commentId), ...images]);
+    },
+    [tabIdRef, tabMapRef, updateAttachments],
+  );
+
   // ---- Computed values ----------------------------------------------------
 
   const canAddMore = displayAttachments.length < MAX_ATTACHMENTS;
@@ -467,6 +483,7 @@ export function useUnifiedAttachments(
     removeAttachment,
     clearAll,
     restoreAttachments,
+    setCommentImages,
     isProcessing,
     error,
     canAddMore,

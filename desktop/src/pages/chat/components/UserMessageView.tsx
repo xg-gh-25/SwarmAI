@@ -20,17 +20,23 @@
  * ``metadata.steered``. A queued message names what it waits for
  * (``queuedReason`` question / permission), else keeps the plain label.
  *
+ * The message's pictures are under its text; a click opens one in the Canvas, where it takes
+ * comments (services/chatPictures).
+ *
  * Overflow detection uses a ResizeObserver on the text container to
  * re-evaluate clamping when the chat area width changes (e.g., sidebar
  * toggle or window resize), satisfying Requirement 8.1.
  */
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useContext, useMemo } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { tf } from '../tf';
 import type { Message } from '../../../types';
 import MarkdownRenderer from '../../../components/common/MarkdownRenderer';
 import { STOP_TURN_EVENT } from '../turnZones';
+import { ChatTabContext } from '../chatTabContext';
+import { RemoteContentContext } from '../remoteContentContext';
+import { openPicture, picturesOf, type ChatPicture } from '../../../services/chatPictures';
 // A long message is clamped at 5 lines. Tailwind requires static class names, so
 // the threshold is the `line-clamp-5` class itself.
 
@@ -42,6 +48,28 @@ export interface UserMessageViewProps {
   onRetrySend?: () => void;
   /** The tab's session: the Waiting line's Stop link stops its turn. */
   sessionId?: string;
+}
+
+/** One picture of the message. A Hive's is on the Hive: only its name, or what this window
+ *  sent itself, and nothing opens it here. */
+function Picture({ picture }: { picture: ChatPicture }) {
+  const { t } = useTranslation();
+  const tabId = useContext(ChatTabContext);
+  const remote = useContext(RemoteContentContext);
+  const [gone, setGone] = useState(false);
+  const { name, url, sha256 } = picture;
+  const look = 'rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]';
+  const shown = gone || (remote && sha256)
+    ? <span className={clsx(look, 'block px-2 py-1 text-xs text-[var(--color-text-muted)] break-all')}>{name || t('ui.chatPictures.picture')}</span>
+    : <img src={url} alt={name || t('ui.chatPictures.picture')} loading="lazy" decoding="async" onError={() => setGone(true)}
+        className={clsx(look, 'block h-24 max-w-full object-contain')} />;
+  if (gone || remote) return shown;
+  return (
+    <button type="button" className="chat-picture max-w-full" onClick={() => void openPicture(picture, tabId)} data-testid="chat-picture"
+      title={t('ui.chatPictures.open')} aria-label={t('ui.chatPictures.openName', { name: name || t('ui.chatPictures.picture') })}>
+      {shown}
+    </button>
+  );
 }
 
 /**
@@ -106,7 +134,8 @@ export function UserMessageView({ message, onCancelQueued, onRetrySend, sessionI
     (block): block is { type: 'text'; text: string } => block.type === 'text'
   );
 
-  if (textBlocks.length === 0) {
+  const pictures = useMemo(() => picturesOf(message.content), [message.content]);
+  if (textBlocks.length + pictures.length === 0) {
     return null;
   }
 
@@ -139,6 +168,12 @@ export function UserMessageView({ message, onCancelQueued, onRetrySend, sessionI
           >
             <MarkdownRenderer content={combinedText} />
           </div>
+
+          {pictures.length > 0 && (
+            <div className={clsx('flex flex-wrap justify-end gap-1.5', combinedText && 'mt-2')}>
+              {pictures.map((p, i) => <Picture key={`${i}:${p.url}`} picture={p} />)}
+            </div>
+          )}
 
           {isClamped && (
             <div className="flex justify-end">

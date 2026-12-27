@@ -937,6 +937,29 @@ export function resolveImageSrc(src: string | undefined, basePath?: string): str
   return `${apiBase}/api/workspace/file/raw?path=${encodeURIComponent(relativePath)}`;
 }
 
+/** An image of a message. One that is a file of this machine opens in the Canvas on a click,
+ *  where it takes comments, as a link to it would. */
+function ChatImage({ src, alt }: { src?: string; alt?: string }) {
+  const { t } = useTranslation();
+  const path = src?.startsWith('/') && !src.startsWith('//') ? decodePath(src) : null;
+  const open = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: { path, unfold: true } }));
+  };
+  return (
+    <img
+      src={resolveImageSrc(path ?? src)}
+      alt={alt || ''}
+      className={`max-w-full h-auto my-4 rounded-lg border border-[var(--color-border)]${path ? ' chat-picture' : ''}`}
+      loading="lazy"
+      {...(path && {
+        role: 'button', tabIndex: 0, title: t('ui.chatPictures.open'), onClick: open,
+        onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') open(e); },
+      })}
+    />
+  );
+}
 // Memoized markdown components to prevent unnecessary re-renders
 // Using 'any' for props to avoid complex react-markdown type compatibility issues
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1074,14 +1097,7 @@ const baseMarkdownComponents: Record<string, React.ComponentType<any>> = {
   // Images — base version (CHAT path, basePath undefined). MUST route through
   // resolveImageSrc so a remote `![](https://evil/x.png)` is DROPPED (no external fetch).
   // Previously passed `src={src}` raw, which was the exfil bypass (root ⑤, run_5e604f45).
-  img: ({ src, alt }) => (
-    <img
-      src={resolveImageSrc(src)}
-      alt={alt || ''}
-      className="max-w-full h-auto my-4 rounded-lg border border-[var(--color-border)]"
-      loading="lazy"
-    />
-  ),
+  img: ({ src, alt }) => <ChatImage src={src} alt={alt} />,
 
   // Strong/Bold
   strong: ({ children }) => <strong className="font-bold text-[var(--color-text)]">{children}</strong>,

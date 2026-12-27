@@ -55,3 +55,16 @@ describe('useUnifiedAttachments.addTerminalText', () => {
     expect(ref.current.get('A')!.attachments).toHaveLength(0);
   });
 });
+
+describe('useUnifiedAttachments.setCommentImages', () => {
+  it('takes the place of the earlier comments\' images and leaves the person\'s files', () => {
+    const ref = tabs('A');
+    const file = (id: string, commentId?: string) => ({ id, name: id, type: 'image', deliveryStrategy: 'base64_image', size: 1, mediaType: 'image/png', isLoading: false, commentId }) as UnifiedAttachment;
+    ref.current.get('A')!.attachments = [file('own'), file('old', 'c1')];
+    const { result } = renderHook(() => useUnifiedAttachments('A', ref));
+    act(() => { result.current.setCommentImages([file('new', 'c2')]); });
+    expect(result.current.attachments.map((a) => a.id)).toEqual(['own', 'new']);
+    act(() => { result.current.setCommentImages([]); });
+    expect(ref.current.get('A')!.attachments.map((a) => a.id)).toEqual(['own']);
+  });
+});

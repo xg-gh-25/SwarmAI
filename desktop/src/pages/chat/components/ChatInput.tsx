@@ -17,6 +17,8 @@ import { useVoiceRecorder } from '../../../hooks/useVoiceRecorder';
 import { VoiceConversationIndicator } from '../../../components/chat/VoiceConversationIndicator';
 import type { VoiceConversationState } from '../../../hooks/useVoiceConversation';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../injectChatInput';
+import { openAttachment } from '../../../services/chatPictures';
+import { isRemote } from '../../../services/remoteSession';
 import { useEscape } from '../../../hooks/useLayer';
 
 /** The (value, width, expanded) triple that the textarea's wrapped height is a
@@ -115,6 +117,8 @@ interface ChatInputProps {
   attachments: UnifiedAttachment[];
   onAddFiles: (files: File[]) => void;
   onRemoveFile: (id: string) => void;
+  /** The images an injected text brings (InjectChatInputDetail.attachments). */
+  onInjectedFiles?: (files: UnifiedAttachment[]) => void;
   isProcessingFiles: boolean;
   fileError: string | null;
   canAddMore: boolean;
@@ -180,6 +184,7 @@ export function ChatInput({
   attachments,
   onAddFiles,
   onRemoveFile,
+  onInjectedFiles,
   isProcessingFiles,
   fileError,
   canAddMore,
@@ -212,6 +217,8 @@ export function ChatInput({
   // Ref to always have the latest inputValue inside callbacks (avoids stale closure)
   const inputValueRef = useRef(inputValue);
   inputValueRef.current = inputValue;
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
 
   // Cleanup voice error timer on unmount
   useEffect(() => {
@@ -303,17 +310,25 @@ export function ChatInput({
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<InjectChatInputDetail>).detail;
-      const { text: injected, focus, autoSend, append, replaces, clientId } = detail ?? { text: '' };
+      const { text: injected, focus, autoSend, append, replaces, clientId, attachments: brought, tabId: forTab, sessionId: forSession } = detail ?? { text: '' };
+      if ((forTab && activeTabIdRef && activeTabIdRef.current !== forTab) || (forSession && sessionId !== forSession)) {
+        detail.outcome = 'elsewhere';
+        return;
+      }
+      if (brought?.length && !onInjectedFiles) return;            // no way in for them: no half of it
       if (injected) {
+        if (brought) onInjectedFiles?.(brought);
         const current = inputValueRef.current;
-        const keepsDraft = !!append && !!current.trim();
+        const files = !!brought && attachmentsRef.current.some((a) => !a.commentId);
+        const keepsDraft = !!append && (!!current.trim() || files);
         let text = injected;
         if (keepsDraft) {
           const [first, ...more] = (replaces ?? []).filter((r) => current.includes(r));
-          text = first === undefined ? `${current.replace(/\s+$/, '')}\n\n${injected}`
+          text = first === undefined ? [current.replace(/\s+$/, ''), injected].filter(Boolean).join('\n\n')
             : more.reduce((s, r) => s.replace(r, ''), current).replace(first, () => injected);
         }
         onInputChange(text);
+        inputValueRef.current = text;                               // the next inject may come before a render
         // Sync to per-tab draft storage so the injected text survives tab switches
         const tabId = activeTabIdRef?.current;
         if (tabId && inputValueMapRef) {
@@ -324,14 +339,14 @@ export function ChatInput({
         if (detail) detail.outcome = autoSend && !keepsDraft ? 'sent' : keepsDraft ? 'appended' : 'filled';
         if (autoSend && !keepsDraft) {
           setPendingAutoSend({ clientId });
-        } else if (focus || autoSend) {
+        } else if (focus ?? autoSend) {
           requestAnimationFrame(() => textareaRef.current?.focus());
         }
       }
     };
     window.addEventListener(INJECT_CHAT_INPUT, handler);
     return () => window.removeEventListener(INJECT_CHAT_INPUT, handler);
-  }, [onInputChange, activeTabIdRef, inputValueMapRef]);
+  }, [onInputChange, onInjectedFiles, activeTabIdRef, inputValueMapRef, sessionId]);
 
   // Phase 2: fire onSend after React has committed the input state update
   useEffect(() => {
@@ -819,7 +834,11 @@ export function ChatInput({
           )}
 
           {/* File Attachment Preview */}
-          {attachments.length > 0 && <FileAttachmentPreview attachments={attachments} onRemove={onRemoveFile} />}
+          {attachments.length > 0 && (
+            <FileAttachmentPreview attachments={attachments} onRemove={onRemoveFile}
+              // a Hive's chat takes no comments, and nothing on this machine opens for it
+              onOpenPicture={isRemote(sessionId) ? undefined : (a) => openAttachment(a, activeTabIdRef?.current ?? undefined)} />
+          )}
 
           {/* File Error */}
           {fileError && (

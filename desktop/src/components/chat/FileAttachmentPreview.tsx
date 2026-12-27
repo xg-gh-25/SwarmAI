@@ -11,6 +11,7 @@ import { AttachmentPreviewCard } from './AttachmentPreviewCard';
 interface FileAttachmentPreviewProps {
   attachments: UnifiedAttachment[];
   onRemove: (id: string) => void;
+  onOpenPicture?: (attachment: UnifiedAttachment) => void;
 }
 
 /**
@@ -23,7 +24,7 @@ const formatTotalSize = (attachments: UnifiedAttachment[]): string => {
   return `${(total / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-export function FileAttachmentPreview({ attachments, onRemove }: FileAttachmentPreviewProps) {
+export function FileAttachmentPreview({ attachments, onRemove, onOpenPicture }: FileAttachmentPreviewProps) {
   const { t } = useTranslation();
   const [openId, setOpenId] = useState<string | null>(null);
   if (attachments.length === 0) {
@@ -42,6 +43,7 @@ export function FileAttachmentPreview({ attachments, onRemove }: FileAttachmentP
             onRemove={(id) => { if (id === openId) setOpenId(null); onRemove(id); }}
             onToggleOpen={(id) => setOpenId((cur) => (cur === id ? null : id))}
             open={attachment.id === openId}
+            onOpenPicture={onOpenPicture}
           />
         ))}
       </div>

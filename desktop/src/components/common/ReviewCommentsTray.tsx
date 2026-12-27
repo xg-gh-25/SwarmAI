@@ -32,6 +32,8 @@ interface ReviewCommentsTrayProps {
   comments: TrayComment[];
   /** How many are in a message that has not left yet. */
   going?: number;
+  /** The message is being made: its pictures are cut. */
+  busy?: boolean;
   onUpdate: (id: string, text: string) => void;
   onRemove: (id: string) => void;
   onClearAll: () => void;
@@ -45,6 +47,7 @@ function useLocationLabel() {
       c.page && t('ui.ReviewCommentsTray.page', { page: c.page }),
       t(c.block ? 'ui.ReviewCommentsTray.element' : 'ui.ReviewCommentsTray.previewSelection'),
     ].filter(Boolean).join(' · ');
+    if (c.region) return t('ui.ReviewCommentsTray.region');
     const where = c.wholeFile ? t('ui.ReviewCommentsTray.wholeFile') : !hasLines(c)
       ? inPage
       : c.lineStart === c.lineEnd
@@ -164,7 +167,7 @@ function TrayList({
 }: {
   chipRef: React.RefObject<HTMLButtonElement | null>;
   onClose: () => void;
-} & Omit<ReviewCommentsTrayProps, 'onSendAll' | 'going'>) {
+} & Omit<ReviewCommentsTrayProps, 'onSendAll' | 'going' | 'busy'>) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -238,7 +241,7 @@ function TrayList({
   );
 }
 
-export default function ReviewCommentsTray({ comments, going = 0, onUpdate, onRemove, onClearAll, onSendAll }: ReviewCommentsTrayProps) {
+export default function ReviewCommentsTray({ comments, going = 0, busy = false, onUpdate, onRemove, onClearAll, onSendAll }: ReviewCommentsTrayProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const chipRef = useRef<HTMLButtonElement>(null);
@@ -258,6 +261,9 @@ export default function ReviewCommentsTray({ comments, going = 0, onUpdate, onRe
   return (
     <div className="flex items-center gap-1" data-testid="review-tray">
       {onTheWay}
+      <span role="status" className={busy ? 'canvas-bar-num inline-flex items-center gap-1' : 'sr-only'} data-testid="review-tray-busy">
+        {busy && <><span className="material-symbols-outlined icon-xs animate-spin" aria-hidden="true">progress_activity</span>{t('ui.ReviewCommentsTray.preparing')}</>}
+      </span>
       <button
         ref={chipRef}
         type="button"
@@ -277,8 +283,10 @@ export default function ReviewCommentsTray({ comments, going = 0, onUpdate, onRe
       </button>
       <button
         type="button"
-        className="btn-sm btn-primary"
+        className="btn-sm btn-primary disabled:opacity-50 disabled:cursor-default"
         onClick={() => { setOpen(false); onSendAll(); }}
+        disabled={busy}
+        aria-busy={busy}
         data-testid="review-tray-send"
         title={t('ui.ReviewCommentsTray.sendTitle', { count: comments.length })}
         aria-label={t('ui.ReviewCommentsTray.send')}

@@ -87,6 +87,7 @@ const CloseTabDialog = lazy(() => import('./chat/components/CloseTabDialog').the
 import { isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
 import { sessionWorkStore } from '../stores/sessionWorkStore';
 import { RemoteContentContext } from './chat/remoteContentContext';
+import { ChatTabContext } from './chat/chatTabContext';
 import { ReadOnlyContext } from './chat/readOnlyContext';
 import { GO_CHATS_EVENT, GO_SWARM_OUT_EVENT, publishMainPlace } from '../stores/mainPlaceStore';
 import { PLACES, placeOf } from '../components/layout/navTable';
@@ -338,7 +339,7 @@ export default function ChatPage() {
 
   // File attachment — unified hook replaces both useFileAttachment and LayoutContext.attachedFiles
   const { attachments, addFiles, addWorkspaceFiles, addTerminalText, removeAttachment, clearAll: clearAttachments,
-    restoreAttachments,
+    restoreAttachments, setCommentImages,
     isProcessing: isProcessingFiles, error: fileError, canAddMore } = useUnifiedAttachments(
     activeTabId, tabMapRef, selectedAgentId, effectiveBasePath
   );
@@ -3085,6 +3086,7 @@ export default function ChatPage() {
                   // here and an over-long command cannot be approved (design §7, §6.4).
                   <RemoteContentContext.Provider key={tab.id} value={isHiveTab(tab.id)}>
                   <ReadOnlyContext.Provider value={isHiveTab(tab.id) && inputReadOnly}>
+                  <ChatTabContext.Provider value={tab.id}>
                   <TabView
                     key={tab.id}
                     tabId={tab.id}
@@ -3114,6 +3116,7 @@ export default function ChatPage() {
                     onContinue={handleContinue}
                     onRetryQueueTimeout={handleRetryQueueTimeout}
                   />
+                  </ChatTabContext.Provider>
                   </ReadOnlyContext.Provider>
                   </RemoteContentContext.Provider>
                 );
@@ -3169,6 +3172,7 @@ export default function ChatPage() {
                   tabNoticeStore.post(tab, tab?.sessionId, { id: 'capture-failed', severity: 'error', message: msg, autoDismissMs: 8000 });
                 }}
                 onRemoveFile={removeAttachment}
+                onInjectedFiles={setCommentImages}
                 isProcessingFiles={isProcessingFiles}
                 fileError={fileError}
                 canAddMore={canAddMore}

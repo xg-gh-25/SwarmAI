@@ -1,6 +1,8 @@
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import type { UnifiedAttachment } from '../../types';
+import { canOpen } from '../../services/chatPictures';
+import { rawFileUrl } from '../file-viewer/utils/rawFileUrl';
 
 interface AttachmentPreviewCardProps {
   attachment: UnifiedAttachment;
@@ -8,6 +10,8 @@ interface AttachmentPreviewCardProps {
   /** Terminal chips: click shows / hides the full text below the row. */
   onToggleOpen?: (id: string) => void;
   open?: boolean;
+  /** Pictures: a click opens it in the Canvas, to mark it up. Absent where it cannot. */
+  onOpenPicture?: (attachment: UnifiedAttachment) => void;
 }
 
 /**
@@ -37,7 +41,7 @@ const getFileIcon = (type: UnifiedAttachment['type']): string => {
   }
 };
 
-export function AttachmentPreviewCard({ attachment, onRemove, onToggleOpen, open }: AttachmentPreviewCardProps) {
+export function AttachmentPreviewCard({ attachment, onRemove, onToggleOpen, open, onOpenPicture }: AttachmentPreviewCardProps) {
   const { t } = useTranslation();
   const { id, name, type, size, preview, isLoading, error } = attachment;
 
@@ -81,6 +85,7 @@ export function AttachmentPreviewCard({ attachment, onRemove, onToggleOpen, open
     );
   }
 
+  const opens = !!onOpenPicture && canOpen(attachment);
   return (
     <div
       className={clsx(
@@ -90,6 +95,12 @@ export function AttachmentPreviewCard({ attachment, onRemove, onToggleOpen, open
           : 'border-[var(--color-border)] bg-[var(--color-hover)] hover:border-primary/50'
       )}
     >
+      {/* over the card, under its remove button */}
+      {opens && (
+        <button type="button" onClick={() => onOpenPicture(attachment)} data-testid={`attachment-open-${id}`}
+          className="chat-picture absolute inset-0 z-[5]" title={t('ui.chatPictures.open')} aria-label={t('ui.chatPictures.openName', { name })} />
+      )}
+
       {/* Remove button */}
       <button
         onClick={() => onRemove(id)}
@@ -114,7 +125,7 @@ export function AttachmentPreviewCard({ attachment, onRemove, onToggleOpen, open
             </div>
           ) : type === 'image' && preview ? (
             <img
-              src={preview}
+              src={attachment.workspacePath ? rawFileUrl(attachment.workspacePath) : preview}
               alt={name}
               className="max-h-full max-w-full object-contain rounded"
             />

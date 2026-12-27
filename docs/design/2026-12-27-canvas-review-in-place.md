@@ -77,6 +77,16 @@ outputs (the Outputs page's own list).
   comment box, the list, the full row), never to a dialog.
 - Comments on several files go out as one message.
 - Word previews run no script on purpose; they get whole-file comments.
+- Pictures, as built (`renderers/ImageRenderer.tsx`, `utils/pictureBox.ts`, `services/pictureCrop.ts`):
+  a box is kept as fractions of the picture with the picture's size in pixels, and drawn from
+  where the picture is, so it stays on its place at every zoom. A click makes a small box. By
+  keyboard: Enter puts one, the arrows move it, Shift+arrows size it, Enter comments.
+  The message says where the box is in words and in the picture's own pixels, and carries the
+  cut-out part with some room round it, at most 1,568 px long, for the first 8 boxes; the others
+  have their numbers, and a picture that is gone or has another size now is said. The parts are
+  cut when the message is made and are images of that very message; behind a draft they are in
+  the message box with their text, and a message that carries the text without them leaves the
+  comments pending. SVG files are shown as text and take no boxes.
 
 ## 4. After a round
 
@@ -154,9 +164,15 @@ GET    /api/canvas/session/{sid}/messages/{client_id} → {state: "left"|"waitin
 
 Comment = {id, path, text, state: "pending"|"sent"|"changed"|"unchanged", created_at,
   anchor: {kind: "text"|"block"|"region"|"cell"|"file", quote?, line_start?, line_end?,
-           element_path?, page?, box?: [x, y, w, h] as fractions, row?, column?,
+           element_path?, page?, box?: [x, y, w, h] as fractions,
+           size?: [width, height] of the picture in pixels, row?, column?,
            heading?, diff?: "added"|"removed"|"unchanged", old_line?},
   batch?: {client_id, sent_at, version_id}, settled_at?}
+```
+
+```
+GET  /api/canvas/pictures/{sha256} → a picture that was sent in a chat; 404 for any other file
+POST /api/canvas/pictures {name, sha256} | {name, data, media_type} → {path}
 ```
 
 - `sent` is called once the message really left (not while it sits in a draft). It takes a
@@ -210,7 +226,14 @@ one user's messages:
 
 - **Mark up a screenshot.** 104 messages carried one, at least 54 about what is wrong on a
   running screen. An image in the chat opens in the Canvas and takes boxes, like any image.
-- **Comment on a changed line** in the Changes tab, into the same pending list.
+  As built (`services/chatPictures.ts`): a sent message shows its pictures (it only named them
+  before), and a click on one, on one in the message box or on one in an answer opens it. One
+  that is no file yet becomes one under `Attachments/`, where the chat keeps every attachment
+  (`core/message_attachments.keep_in_workspace`): the same name and bytes are one file, so the
+  comment names the path the agent was given.
+- **Comment on a changed line** in the Changes tab, into the same pending list. As built: every
+  line of a diff there has its number (the new one, a removed line's old one), which opens the
+  comment box; ↑ and ↓ go from number to number.
 - **Files a Hive run brought back** are listed as outputs of the session that answers for it:
   the documents placed in the Brain (core/hive_files `list_outputs`), once per session, also in
   one that takes the run over. Commits that landed stay under Changes, as for any repository.

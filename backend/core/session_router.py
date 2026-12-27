@@ -2140,9 +2140,10 @@ async def _convert_unsupported_blocks_to_path_hints(
     """Convert image/document content blocks to path hints.
 
     Saves base64 data to the agent's workspace under
-    ``Attachments/{date}/{filename}`` so files are visible in the
-    Workspace Explorer and persist across sessions.  The user controls
-    cleanup — files are NOT auto-deleted.
+    ``Attachments/{date}/{filename}`` (core/message_attachments
+    ``keep_in_workspace``) so files are visible in the Workspace Explorer and
+    persist across sessions.  The user controls cleanup — files are NOT
+    auto-deleted.
 
     Text blocks are passed through unchanged.
 
@@ -2154,8 +2155,10 @@ async def _convert_unsupported_blocks_to_path_hints(
         A new list with image/document blocks replaced by text path hints.
     """
     import base64
-    from uuid import uuid4 as _uuid4
+    from config import get_swarmws
+    from core.message_attachments import extension_of, keep_in_workspace
 
+    ws_path = Path(get_swarmws())
     converted: list[dict] = []
     for block in content:
         block_type = block.get("type")
@@ -2164,75 +2167,18 @@ async def _convert_unsupported_blocks_to_path_hints(
             data = source.get("data", "")
             media_type = source.get("media_type", "")
 
-            ext_map = {
-                "image/png": ".png",
-                "image/jpeg": ".jpg",
-                "image/gif": ".gif",
-                "image/webp": ".webp",
-                "application/pdf": ".pdf",
-                # Office documents
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-                "application/vnd.ms-powerpoint": ".ppt",
-                "application/msword": ".doc",
-                "application/vnd.ms-excel": ".xls",
-                # Audio/video
-                "audio/mpeg": ".mp3",
-                "audio/mp4": ".m4a",
-                "audio/wav": ".wav",
-                "audio/ogg": ".ogg",
-                "audio/flac": ".flac",
-                "audio/aac": ".aac",
-                "audio/webm": ".weba",
-                "video/mp4": ".mp4",
-                "video/quicktime": ".mov",
-                "video/x-msvideo": ".avi",
-                "video/x-matroska": ".mkv",
-                "video/webm": ".webm",
-                # Text (large text files also come through base64 path now)
-                "text/plain": ".txt",
-                "text/csv": ".csv",
-                "application/csv": ".csv",
-                "text/html": ".html",
-                "text/markdown": ".md",
-                "application/json": ".json",
-                "application/xml": ".xml",
-                "text/xml": ".xml",
-                "application/x-yaml": ".yaml",
-            }
-            ext = ext_map.get(media_type, ".bin")
-
-            # Save to SwarmWS/Attachments/{date}/ for Workspace Explorer visibility
-            from datetime import date as _date
-            from config import get_swarmws
-
-            ws_path = str(get_swarmws())
-            attach_dir = Path(ws_path) / "Attachments" / _date.today().isoformat()
-            attach_dir.mkdir(parents=True, exist_ok=True)
-
-            # Preserve original filename if provided by frontend
-            original_name = block.get("_filename", "")
-            if original_name:
-                safe_name = Path(original_name).name
-                candidate = attach_dir / safe_name
-                if candidate.exists():
-                    stem = candidate.stem
-                    candidate = attach_dir / f"{stem}_{_uuid4().hex[:6]}{ext}"
-                file_path = candidate
-            else:
-                file_path = attach_dir / f"{_uuid4()}{ext}"
-
             try:
-                decoded = base64.b64decode(data)
-                await asyncio.to_thread(file_path.write_bytes, decoded)
+                # Preserve the original filename if the frontend gave one
+                file_path = await asyncio.to_thread(
+                    keep_in_workspace, ws_path, block.get("_filename", ""), media_type,
+                    base64.b64decode(data))
                 logger.warning(
                     "attachment path hint: saved %s block to %s (session %s)",
                     block_type, file_path, session_id or "unknown",
                 )
                 rel_path = file_path.relative_to(ws_path)
                 # Generate file-type-specific guidance for the agent
-                access_hint = _get_access_hint(ext, file_path.name)
+                access_hint = _get_access_hint(extension_of(media_type), file_path.name)
                 converted.append({
                     "type": "text",
                     "text": (

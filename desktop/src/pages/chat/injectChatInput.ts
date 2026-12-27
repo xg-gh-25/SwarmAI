@@ -16,6 +16,8 @@
  * @exports INJECT_CHAT_INPUT, InjectChatInputDetail, InjectOutcome, dispatchInjectChatInput, injectDispatchedPrompt
  */
 
+import type { UnifiedAttachment } from '../../types';
+
 /** The window event name. Byte-identical to the historical literal — do not rename. */
 export const INJECT_CHAT_INPUT = 'swarm:inject-chat-input';
 
@@ -42,14 +44,26 @@ export interface InjectChatInputDetail {
   /** With `autoSend`: the id the sent message gets (services/clientId), for a sender that
    *  follows what becomes of it (services/chatSends). */
   clientId?: string;
+  /** Images that belong to `text` (the crops of comments on a picture): attached to the message
+   *  it is sent with, or to the draft it is added to. They take the place of those an earlier
+   *  text brought (UnifiedAttachment.commentId), as `replaces` does for its words; [] only
+   *  takes them out. A text with this field is added to files the person attached, not sent
+   *  with them. */
+  attachments?: UnifiedAttachment[];
+  /** The chat tab it is for, when it was not dispatched in the click itself: nothing happens
+   *  once another tab is the active one, or the tab shows another session than `sessionId`
+   *  (outcome 'elsewhere'). */
+  tabId?: string;
+  sessionId?: string;
   /** Written back by the listener (ChatInput) while the event is dispatched: what it did
    *  with the text. Absent when no chat input is listening (e.g. a read-only tab). */
   outcome?: InjectOutcome;
 }
 
 /** What became of an injected text: sent to the agent, added after the user's draft
- *  (not sent), filled into the box (not sent), or nothing listened. */
-export type InjectOutcome = 'sent' | 'appended' | 'filled' | 'none';
+ *  (not sent), filled into the box (not sent), nothing listened, or it was for another chat
+ *  than the one shown now (`tabId`). */
+export type InjectOutcome = 'sent' | 'appended' | 'filled' | 'none' | 'elsewhere';
 
 /** Dispatch the typed inject event. The single sanctioned way to fire it — callers
  *  never hand-build the CustomEvent, so the name + shape can't drift. */

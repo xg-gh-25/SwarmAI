@@ -483,6 +483,21 @@ features:
     owns:
       - desktop/src/components/common/previewFind/
     spec: specs/canvas-outline-find-m4xv.spec.ts
+  - id: canvas-picture-comment-n4xs
+    title: A box drawn on a picture goes to the chat with the comment and the cut-out part
+    reach: Open an image output in the Canvas, turn on Comment in its bar, drag a box, write and press Send in the bar
+    expect: The comment box opens under the box; the box keeps its place at another zoom and after a reload; the message shows the comment, where the box is in pixels and the cut-out part of the picture; that picture in the message opens in the Canvas as Browsing and takes comments too
+    target: app
+    owns:
+      - .swarmai/features/fixtures/model/scripts/canvas-picture.yaml
+      - backend/core/message_attachments.py
+      - backend/routers/canvas_review.py
+      - desktop/src/components/file-viewer/renderers/ImageRenderer.tsx
+      - desktop/src/services/canvasComments.ts
+      - desktop/src/services/chatPictures.ts
+      - desktop/src/services/pictureCrop.ts
+      - desktop/src/utils/pictureBox.ts
+    spec: specs/canvas-picture-comment-n4xs.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

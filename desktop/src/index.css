@@ -1581,6 +1581,49 @@ body {
 }
 .canvas-bar-btn.editor-view-on:hover:not(:disabled) { background: var(--fg-paper); color: var(--fg-ink); }
 
+/* A picture in the Canvas: a comment's box and its number keep their size at every zoom. */
+.picture-stage:focus { outline: none; }
+/* over the picture: the ring of its own box would be under it */
+.picture-stage:focus-visible::after { content: ''; position: absolute; inset: 0; pointer-events: none; border: 2px solid #fff; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.6); }
+.picture-box {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid #f5a524;
+  border-radius: 4px;
+  background: #f5a52422;
+  /* seen on a picture of the same colour too */
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.picture-box-new { border-style: dashed; }
+.picture-box-open { border-width: 4px; background: #f5a5244d; }
+.picture-box-n {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px 0 8px 0;
+  background: #b45309;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.picture-box-n:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+/* A line's number in a diff: it takes a comment, and is amber while it has one. */
+.patch-number { cursor: pointer; }
+.patch-number:hover { color: var(--color-text); text-decoration: underline; }
+.patch-number:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.patch-number-on, .patch-number-on:hover { background: #b45309; color: #fff; font-weight: 600; }
+/* A picture in the chat that opens in the Canvas. */
+.chat-picture { cursor: pointer; border-radius: 8px; }
+.chat-picture:hover { filter: brightness(0.94); }
+.chat-picture:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
 /* A folded side: the Canvas (.canvas-rail) or what is left of it (.canvas-strip). The text
    runs along the strip. */
 .canvas-rail,

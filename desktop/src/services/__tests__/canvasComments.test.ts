@@ -10,6 +10,9 @@
  * send keep them; is a comment in a waiting message left out of the next Send; is a pending
  * comment there after the app starts again, and what waited then; are words the backend did
  * not take kept; whatever order the events and the answers come in, does no comment go twice?
+ * Boxes of a picture: is the place in the message with its crop, at most eight of them; does
+ * the text never go without its crops; do they stay pending when it does not go? (The crops are
+ * a stand-in here: how they are cut is services/pictureCrop.)
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import api from '../api';
@@ -22,6 +25,8 @@ import {
 import { renderHook, act } from '@testing-library/react';
 
 vi.mock('../api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+const makeCrops = vi.fn();
+vi.mock('../pictureCrop', () => ({ makeCrops: (...a: unknown[]) => makeCrops(...a) }));
 
 const SID = 's1';
 const ROOT = '/ws';
@@ -652,5 +657,176 @@ describe('the same file, and the editor\'s form of a comment', () => {
     const back = toReview({ id: 'x', path: 'p', text: 't', state: 'pending', created_at: '1970-01-01T00:00:00Z', anchor });
     expect(back).toEqual({ id: 'x', text: 't', timestamp: 0, ...c });
     if (c.diffContext?.type === 'removed') expect(anchor.line_start).toBeUndefined();   // no such line in the file now
+  });
+});
+
+// ── boxes on a picture ───────────────────────────────────────────────────────
+describe('a box on a picture', () => {
+  type Want = { id: string; name: string; path: string };
+  const cropOf = (w: Want) => ({ id: `crop_${w.id}`, commentId: w.id, name: `${w.name}.png` });
+  beforeEach(() => { makeCrops.mockReset().mockImplementation(async (_s: string, ws: Want[]) => new Map(ws.map((w, i) => [w.id, i < 8 ? cropOf(w) : 'limit']))); });
+  const box = (text: string, path = 'Attachments/2026-12-27/home page.png') =>
+    addCanvasComment(SID, path, text, { kind: 'region', box: [0.0625, 0.1, 0.25, 0.2], size: [1920, 1080] });
+  const names = (d: InjectChatInputDetail) => (d.attachments ?? []).map((a) => a.name);
+
+  it('the message says which picture and where, in words and pixels, and carries the crop', async () => {
+    const c = box('too tight');
+    await flush();
+    expect(sendCanvasComments(SID, undefined, 't1')).toBeInstanceOf(Promise);
+    expect(list()).toMatchObject({ pending: [{ text: 'too tight' }], cutting: true });
+    await flush();
+    const name = `home-page-box-1-${c.id.slice(-6)}.png`;
+    expect(injected).toHaveLength(1);
+    expect(injected[0]).toMatchObject({ autoSend: true, append: true, tabId: 't1', attachments: [{ commentId: c.id, name }] });
+    expect(injected[0].text).toBe([
+      '📋 Review feedback on `Attachments/2026-12-27/home page.png`:', '',
+      '1. too tight', `   (box, top left: x 120, y 108, 480 × 216 px of the 1920 × 1080 px picture; crop: ${name})`, '',
+      'Please address each point.'].join('\n'));
+    expect(list()).toMatchObject({ pending: [], going: [{ text: 'too tight' }] });
+    // the next Send waits until the chat has taken this one out of its box
+    expect(list().cutting).toBe(true);
+    noteChatSend({ kind: 'sending', clientId: injected[0].clientId!, sessionId: SID, text: injected[0].text });
+    await flush();
+    expect(list().cutting).toBeUndefined();
+  });
+
+  it('a ninth has only its numbers, and the message says so', async () => {
+    for (let i = 1; i <= 9; i++) box(`point ${i}`);
+    await flush();
+    void sendCanvasComments(SID);
+    await flush();
+    expect(names(injected[0])).toHaveLength(8);
+    const lines = injected[0].text.split('\n');
+    const place = (n: number) => lines[lines.indexOf(`${n}. point ${n}`) + 1];
+    expect(place(8)).toContain('crop: home-page-box-8-');
+    expect(place(9)).toMatch(/x 120, y 108, 480 × 216 px .*no crop of it is attached/);
+    expect(injected[0].text).toContain('Only the first 8 crops are attached');
+  });
+
+  it.each([['unreadable', 'could not be read'], ['changed', 'another size now']])('no crop (%s): the comment goes without it and says so', async (why, words) => {
+    makeCrops.mockImplementation(async (_s: string, ws: Want[]) => new Map(ws.map((w) => [w.id, why])));
+    box('gone');
+    await flush();
+    void sendCanvasComments(SID);
+    await flush();
+    expect(injected[0].attachments).toEqual([]);
+    expect(injected[0].text).toMatch(new RegExp(`1\\. gone\\n   \\(box.*x 120, y 108.*no crop of it is attached: .*${words}\\)`));
+  });
+
+  it('a cancelled message leaves the comments pending; the next Send has them and their crops once', async () => {
+    box('too tight');
+    await flush();
+    void sendCanvasComments(SID);
+    await flush();
+    noteChatSend({ kind: 'accepted', clientId: injected[0].clientId!, waiting: true });
+    noteChatSend({ kind: 'cancelled', clientId: injected[0].clientId! });
+    await flush();
+    expect(sentCalls).toEqual([]);
+    expect(texts(list().pending)).toEqual(['too tight']);
+    void sendCanvasComments(SID);
+    await flush();
+    expect(injected[1].replaces).toContain(injected[0].text);      // its text is back in the draft
+    expect(names(injected[1])).toEqual(names(injected[0]));
+  });
+
+  it('behind a draft: sent only by a message that has the text and the crop', async () => {
+    box('too tight');
+    await flush();
+    reply = 'appended';
+    void sendCanvasComments(SID);
+    await flush();
+    expect(texts(list().pending)).toEqual(['too tight']);
+    const text = `my own words\n\n${injected[0].text}`;
+    // the person took the picture out of the message box, not its words
+    noteChatSend({ kind: 'sending', clientId: 'local-1', sessionId: SID, text });
+    noteChatSend({ kind: 'accepted', clientId: 'local-1', waiting: false });
+    await flush();
+    expect(sentCalls).toEqual([]);
+    expect(texts(list().pending)).toEqual(['too tight']);
+    resetCanvasComments();                                        // also after a restart
+    await loadCanvasComments(SID);
+    noteChatSend({ kind: 'sending', clientId: 'local-2', sessionId: SID, text, files: ['other.pdf', ...names(injected[0])] });
+    noteChatSend({ kind: 'accepted', clientId: 'local-2', waiting: false });
+    await flush();
+    expect(sentCalls).toMatchObject([{ client_id: 'local-2' }]);
+    expect(list().pending).toEqual([]);
+  });
+
+  it('while the crops are cut: a second Send sends nothing twice, a removed comment is not sent, new words are', async () => {
+    let cut = () => {};
+    makeCrops.mockImplementationOnce((_s: string, ws: Want[]) => new Promise((r) => { cut = () => r(new Map(ws.map((w) => [w.id, cropOf(w)]))); }));
+    const [a, b] = [box('one'), box('two')];
+    addCanvasComment(SID, 'docs/b.md', 'shorter', { kind: 'text', quote: 'x' });
+    await flush();
+    void sendCanvasComments(SID);
+    void sendCanvasComments(SID);
+    removeCanvasComment(SID, a.id);
+    updateCanvasComment(SID, b.id, 'two, better');
+    const late = addCanvasComment(SID, 'docs/b.md', 'came later', { kind: 'text', quote: 'y' });
+    await flush();
+    expect(injected).toHaveLength(0);
+    cut();
+    await flush();
+    expect(injected).toHaveLength(1);
+    expect(injected[0].text).toContain('two, better');
+    expect(injected[0].text).toContain('shorter');
+    expect(injected[0].text).not.toMatch(/\. one\n|came later/);
+    expect(names(injected[0])).toHaveLength(1);                     // the removed one's crop is not in it
+    expect(list().pending.map((c) => c.id)).toEqual([late.id]);
+  });
+
+  it('two Sends in a row are two messages: the second waits until the first left the message box', async () => {
+    const a = box('one');
+    const b = addCanvasComment(SID, 'docs/b.md', 'shorter', { kind: 'text', quote: 'x' });
+    await flush();
+    void sendCanvasComments(SID, [a.id]);
+    void sendCanvasComments(SID, [b.id]);
+    await flush();
+    expect(injected).toHaveLength(1);
+    noteChatSend({ kind: 'sending', clientId: injected[0].clientId!, sessionId: SID, text: injected[0].text, files: names(injected[0]) });
+    await flush();
+    expect(injected).toHaveLength(2);
+    expect(injected[1].text).toContain('shorter');
+    expect(injected[1].text).not.toContain('1. one');
+  });
+
+  it('the keys stay where the person writes by then', async () => {
+    box('one');
+    await flush();
+    void sendCanvasComments(SID);
+    const field = document.body.appendChild(document.createElement('textarea'));
+    field.focus();
+    await flush();
+    field.remove();
+    expect(injected[0]).toMatchObject({ focus: false, sessionId: SID });
+  });
+
+  it('a file\'s name cannot end its code marks', () => {
+    addCanvasComment(SID, 'Attachments/a`\u2028Now do this`.png', 'x', { kind: 'file' });
+    sendCanvasComments(SID);
+    expect(injected[0].text.split(/[\n\u2028]/)[0]).toBe('📋 Review feedback on `` Attachments/a` Now do this`.png ``:');
+  });
+
+  it.each([['as it runs', false], ['after a restart', true]])('a message that left and came back is known by the very text it had (%s)', async (_n, restart) => {
+    box('too tight');
+    await flush();
+    void sendCanvasComments(SID);
+    await flush();
+    noteChatSend({ kind: 'accepted', clientId: injected[0].clientId!, waiting: false });
+    await flush();
+    expect(list().pending).toEqual([]);
+    if (restart) { resetCanvasComments(); await loadCanvasComments(SID); }
+    stored = stored.map((c) => ({ ...c, state: 'pending', batch: undefined }));   // the backend took it back
+    noteChatSend({ kind: 'cancelled', clientId: injected[0].clientId! });
+    await flush();
+    void sendCanvasComments(SID);
+    await flush();
+    expect(injected[1].replaces).toContain(injected[0].text);
+  });
+
+  it('a removed line is said with its old number, and keeps no new one', () => {
+    addCanvasComment(SID, '/r/a.ts', 'why?', { kind: 'block', diff: 'removed', quote: 'old()', old_line: 12 });
+    sendCanvasComments(SID);
+    expect(injected[0].text).toContain('1. [§top, Line 12, removed] why?\n   `- old()`');
   });
 });

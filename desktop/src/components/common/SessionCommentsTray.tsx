@@ -12,7 +12,7 @@ import {
   byFile, clearCanvasComments, onPage, removeCanvasComment, sendCanvasComments, toReview, updateCanvasComment, useCanvasComments,
 } from '../../services/canvasComments';
 import type { InjectOutcome } from '../../pages/chat/injectChatInput';
-import { useCommentSession } from '../file-viewer/canvasChat';
+import { CanvasChat, useCommentSession } from '../file-viewer/canvasChat';
 import ReviewCommentsTray, { type TrayComment } from './ReviewCommentsTray';
 
 /** Say what the chat did with the comments when the person may not see it: kept behind a
@@ -23,6 +23,8 @@ export function useSayOutcome(chatHidden = false): (outcome: InjectOutcome) => I
   return useCallback((outcome) => {
     if (outcome === 'none') {
       toast?.addToast({ severity: 'warning', message: t('ui.ReviewCommentsTray.noChat'), autoDismiss: true });
+    } else if (outcome === 'elsewhere') {
+      toast?.addToast({ severity: 'warning', message: t('ui.ReviewCommentsTray.elsewhere') });
     } else if (outcome === 'appended') {
       toast?.addToast({ severity: 'info', message: t('ui.ReviewCommentsTray.appendedToDraft') });
     } else if (chatHidden) {
@@ -33,14 +35,18 @@ export function useSayOutcome(chatHidden = false): (outcome: InjectOutcome) => I
 }
 
 /** Send the session's pending comments, or only `ids`, and say what happened. */
-export function useSendComments(session: string | null, chatHidden = false): (ids?: string[]) => InjectOutcome {
+export function useSendComments(session: string | null, chatHidden = false): (ids?: string[]) => void {
   const say = useSayOutcome(chatHidden);
-  return useCallback((ids) => say(session ? sendCanvasComments(session, ids) : 'none'), [session, say]);
+  const tabId = useContext(CanvasChat)?.tabId;
+  return useCallback((ids) => {
+    const outcome = session ? sendCanvasComments(session, ids, tabId) : 'none';
+    if (typeof outcome === 'string') say(outcome); else void outcome.then(say);
+  }, [session, say, tabId]);
 }
 
 export default function SessionCommentsTray({ className, chatHidden }: { className?: string; chatHidden?: boolean }) {
   const session = useCommentSession();
-  const { pending, going } = useCanvasComments(session);
+  const { pending, going, cutting } = useCanvasComments(session);
   const send = useSendComments(session, chatHidden);
   const comments = useMemo<TrayComment[]>(
     () => byFile(pending).flatMap((f) => {
@@ -53,6 +59,7 @@ export default function SessionCommentsTray({ className, chatHidden }: { classNa
       <ReviewCommentsTray
         comments={comments}
         going={going.length}
+        busy={cutting}
         onUpdate={(id, text) => updateCanvasComment(session, id, text)}
         onRemove={(id) => removeCanvasComment(session, id)}
         onClearAll={() => clearCanvasComments(session)}

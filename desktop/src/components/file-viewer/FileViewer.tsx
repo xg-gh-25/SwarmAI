@@ -342,7 +342,7 @@ function FileViewerImpl({
     let cancelled = false;
 
     async function fetchFileContent(tab: FileTab) {
-      // an HTML page that was written again stays up: it loads itself again, in place
+      // an HTML page or a picture that was written again stays up: it loads itself again, in place
       setLoadingContent(!shownNow);
       setContentError(null);
 
@@ -533,11 +533,11 @@ function FileViewerImpl({
     // deleting the cache ref alone is invisible to React's deps.
   }, [activeTab?.filePath, activeTab?.viewType, refetchNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** The active HTML page is read again without being taken down; false for another type. */
+  /** The active HTML page or picture is read again without being taken down; false for another type. */
   const activeType = activeTab?.viewType;
   const markStale = useCallback((path: string): boolean => {
     const entry = contentCache.current[path];
-    if (activeType !== 'html-preview' || !entry) return false;
+    if ((activeType !== 'html-preview' && activeType !== 'image') || !entry || entry.asCard) return false;
     entry.stale = true;
     return true;
   }, [activeType]);
@@ -879,7 +879,9 @@ function FileViewerImpl({
       <Suspense fallback={<LoadingFallback />}>
         {viewType === 'image' && (
           <ImageRenderer
-            key={rKey}
+            // as the HTML page: a rewrite keeps its zoom, its comment mode and an open box
+            key={`${tabScopeKey ?? ''}:${filePath}`}
+            reload={refetchNonce}
             {...rendererProps}
             // Capability, not platform guessing (P2): heic/tiff draw on macOS
             // WebKit; where the image cannot be decoded, show the info card.

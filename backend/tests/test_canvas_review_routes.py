@@ -6,10 +6,12 @@ session lookup patched; governed files run the real journaled edit (cdf_env).
 Questions: do the shapes and status codes match the contract; are reads held to GET
 /workspace/file's rule and writes to PUT /workspace/file's; is a write without a caller
 refused; does the raw route send what /workspace/file/raw sends; does a session's delete
-take its comments and leave the versions?
+take its comments and leave the versions; does a chat picture become a file of the
+workspace once, and is nothing but a picture served by its reference?
 """
 from __future__ import annotations
 
+import base64
 import os
 from unittest.mock import AsyncMock
 
@@ -438,3 +440,53 @@ def test_a_comment_on_a_diff_line_keeps_its_side(client, ws):
     anchor = {"kind": "block", "quote": "gone", "diff": "removed", "old_line": 3, "heading": "Two"}
     assert _post(client, f, anchor=anchor).json()["comment"]["anchor"] == anchor
     assert _post(client, f, anchor={**anchor, "diff": "moved"}).status_code == 400
+
+
+# ── a box, and pictures of the chat ──────────────────────────────────────────
+_PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(64))
+
+
+def test_a_box_keeps_its_fractions_and_the_pictures_size(client, ws):
+    (ws / "Out" / "a.png").write_bytes(_PNG)
+    anchor = {"kind": "region", "box": [0.1, 0.2, 0.3, 0.4], "size": [1920, 1080]}
+    put = lambda a: client.post(f"/api/canvas/session/{SID}/comments",
+                                json={"comment": {"path": "Out/a.png", "text": "bigger", "anchor": a}})
+    assert put(anchor).json()["comment"]["anchor"] == anchor
+    assert put({**anchor, "size": [0, 5]}).status_code == 400
+    assert put({**anchor, "box": [0.1, 0.2, 1.3, 0.4]}).status_code == 400
+
+
+@pytest.fixture
+def sent(tmp_path, monkeypatch):
+    """Puts bytes where a sent message's attachments are kept; answers with their reference."""
+    from core import message_attachments as ma
+    monkeypatch.setattr("core.session_pending._db_path_override", str(tmp_path / "data" / "data.db"))
+    return lambda raw: ma._write_blob(tmp_path / "data" / "attachments", raw)
+
+
+def test_a_sent_picture_is_shown_and_becomes_one_file(client, ws, sent):
+    sha = sent(_PNG)
+    r = client.get(f"/api/canvas/pictures/{sha}")
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, _PNG, "image/png")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    keep = lambda **b: client.post("/api/canvas/pictures", json={"name": "shot.png", **b})
+    path = keep(sha256=sha).json()["path"]
+    assert path.startswith("Attachments/") and (ws / path).read_bytes() == _PNG
+    assert keep(sha256=sha).json()["path"] == path                      # opened again
+    b64 = base64.b64encode(_PNG).decode()
+    assert keep(data=b64, media_type="image/png").json()["path"] == path   # still in the box
+    assert client.get("/api/workspace/file/raw", params={"path": path}).content == _PNG
+
+
+def test_only_a_picture_is_served_or_kept(client, ws, sent):
+    doc = sent(b"%PDF-1.7 private")
+    assert client.get(f"/api/canvas/pictures/{doc}").status_code == 404
+    assert client.get(f"/api/canvas/pictures/{'0' * 64}").status_code == 404
+    keep = lambda **b: client.post("/api/canvas/pictures", json=b)
+    assert keep(sha256=doc).status_code == 404
+    assert keep(data=base64.b64encode(b"#!/bin/sh").decode(), media_type="text/x-sh", name="x.sh").status_code == 415
+    assert keep(data=base64.b64encode(b"anything").decode(), media_type="image/x", name="x.svg").status_code == 415
+    assert keep(name="x.png").status_code == 400
+    got = keep(data=base64.b64encode(_PNG).decode(), media_type="image/png", name="../run.sh").json()["path"]
+    assert got.startswith("Attachments/") and got.endswith("/run.sh.png")
+    assert TestClient(client.app).post("/api/canvas/pictures", json={"sha256": doc}).status_code == 401

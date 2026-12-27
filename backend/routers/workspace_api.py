@@ -1641,6 +1641,9 @@ def raw_response(target: Path, name: str, *, download: bool = False) -> FileResp
     # ones a browser only shows (a sandboxed top-level PDF does not open); the Canvas
     # iframe has the same sandbox already, and an <img>/<video> ignores the header.
     headers = {"X-Content-Type-Options": "nosniff"}
+    # a picture is written again under the same address (the Canvas, a preview that shows it)
+    if mime_type.startswith("image/"):
+        headers["Cache-Control"] = "no-cache"
     if not _inert(mime_type):
         headers["Content-Security-Policy"] = _SANDBOX_CSP
     return FileResponse(target, media_type=mime_type, headers=headers, filename=name if download else None)

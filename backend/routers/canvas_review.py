@@ -12,6 +12,8 @@ core/canvas_comments).
     POST   /api/canvas/session/{sid}/comments/sent         the message with them left
     POST   /api/canvas/session/{sid}/comments/clear        drop the settled ones
     GET    /api/canvas/session/{sid}/messages/{client_id}  did the message leave
+    GET    /api/canvas/pictures/{sha256}                   a picture sent in a chat
+    POST   /api/canvas/pictures                            a chat picture as a file: its path
 
 What may be read is GET /workspace/file's rule (``workspace_api.readable_path``) on the
 version's own file: a version outside the home folder needs the ``session_id`` that
@@ -24,14 +26,18 @@ agent or a job). Every store call runs on the ``canvas_session`` pool.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
+import mimetypes
 from pathlib import Path as FsPath
 from typing import Literal, Optional, Union
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core import caller_identity, canvas_comments, canvas_turn, output_versions
+from core import caller_identity, canvas_comments, canvas_turn, message_attachments, output_versions
 from routers import workspace_api
 
 logger = logging.getLogger(__name__)
@@ -49,6 +55,8 @@ class Anchor(BaseModel):
     element_path: Optional[str] = Field(None, max_length=2000)
     page: Optional[int] = Field(None, ge=1, le=10**6)
     box: Optional[list[float]] = Field(None, min_length=4, max_length=4)
+    #: the picture's width and height in pixels when the box was drawn: what its pixels are of
+    size: Optional[tuple[int, int]] = None
     row: Optional[int] = Field(None, ge=0, le=10**9)
     column: Optional[Union[int, str]] = Field(None)
     #: the section heading above the lines, for the message that carries the comment
@@ -64,6 +72,8 @@ class Anchor(BaseModel):
             raise ValueError("line_end needs a line_start before it")
         if self.box is not None and not all(0 <= v <= 1 for v in self.box):   # NaN fails too
             raise ValueError("box is [x, y, w, h] as fractions of the page")
+        if self.size is not None and not all(1 <= v <= 10**6 for v in self.size):
+            raise ValueError("size is [width, height] in pixels")
         if isinstance(self.column, str) and len(self.column) > 200:
             raise ValueError("column is too long")
         return self
@@ -293,3 +303,77 @@ async def clear_comments(http: Request, session_id: str = Path(..., min_length=1
     """Drop the settled comments; answers with those left."""
     await _persons_session(http, session_id)
     return {"comments": await _pooled(canvas_comments.clear, session_id)}
+
+
+# ── pictures of the chat ─────────────────────────────────────────────────────
+#: the app's own limit for an attached image (desktop types SIZE_LIMITS.image)
+MAX_PICTURE = 20 * 1024 * 1024
+#: pictures the message box takes whose first bytes are not looked at (picture_type)
+_OTHER_PICTURES = frozenset({"image/svg+xml", "image/bmp", "image/tiff", "image/heic", "image/heif",
+                             "image/avif", "image/x-icon", "image/vnd.microsoft.icon"})
+
+
+class Picture(BaseModel):
+    """A picture of the chat: one that was sent, by its reference (core/message_attachments),
+    or one in the message box, which is only in the app, by its bytes."""
+    model_config = ConfigDict(extra="ignore")
+    name: str = Field("", max_length=255)
+    sha256: Optional[str] = Field(None, pattern=r"^[0-9a-f]{64}$")
+    data: Optional[str] = Field(None, max_length=MAX_PICTURE * 4 // 3 + 4)
+    media_type: str = Field("", max_length=100)
+
+    @model_validator(mode="after")
+    def _one(self) -> "Picture":
+        if (self.sha256 is None) == (self.data is None):
+            raise ValueError("sha256 or data")
+        return self
+
+
+def _sent_picture(sha256: str) -> tuple[FsPath, str]:
+    """The kept file of a sent picture and its type. 404 when it is gone, or no picture:
+    the same store has the documents people attach."""
+    from core.session_pending import _get_db_path
+    found = message_attachments.stored(sha256, message_attachments.attachments_dir(_get_db_path()))
+    if found is not None:
+        with open(found, "rb") as f:
+            kind = message_attachments.picture_type(f.read(16))
+        if kind:
+            return found, kind
+    raise HTTPException(status_code=404, detail="Picture not found")
+
+
+@router.get("/pictures/{sha256}")
+async def chat_picture(sha256: str = Path(..., pattern=r"^[0-9a-f]{64}$")):
+    """A picture that was sent in a chat, for the message that shows it."""
+    found, kind = await asyncio.to_thread(_sent_picture, sha256)
+    return FileResponse(found, media_type=kind, headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.post("/pictures")
+async def keep_picture(body: Picture):
+    """{path} of a chat picture as a file of the workspace, to open it in the Canvas: where
+    the chat keeps its attachments, the file that is there already when there is one."""
+    def run() -> dict:
+        name, kind = FsPath(body.name).name, body.media_type
+        if body.sha256:
+            found, kind = _sent_picture(body.sha256)
+            raw = found.read_bytes()
+        else:
+            try:
+                raw = base64.b64decode(body.data or "", validate=True)
+            except (binascii.Error, ValueError):
+                raise HTTPException(status_code=400, detail="data is not base64")
+            kind = message_attachments.picture_type(raw) or (kind if kind in _OTHER_PICTURES else "")
+        if not raw or not kind.startswith("image/"):
+            raise HTTPException(status_code=415, detail="not a picture")
+        # the name says how the Canvas shows it, so it must be a picture's
+        if name and not (mimetypes.guess_type(name)[0] or "").startswith("image/"):
+            name += message_attachments.extension_of(kind)
+        return {"path": str(message_attachments.keep_in_workspace(root, name, kind, raw).relative_to(root))}
+    root = FsPath(await workspace_api._get_workspace_path())
+    try:
+        return await asyncio.to_thread(run)
+    except OSError:
+        logger.warning("keeping a chat picture failed", exc_info=True)
+        raise HTTPException(status_code=500, detail="The picture could not be kept")

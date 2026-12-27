@@ -222,6 +222,33 @@ describe('sendMessage (normal path)', () => {
   });
 });
 
+describe('what the bubble of a message just sent shows', () => {
+  const pic = { id: 'p', name: 'home-box-1.png', type: 'image', deliveryStrategy: 'base64_image', base64: 'AAAA', preview: 'blob:p', isLoading: false } as UnifiedAttachment;
+  const doc = { id: 'd', name: 'spec.pdf', type: 'pdf', deliveryStrategy: 'base64_document', base64: 'AAAA', isLoading: false } as UnifiedAttachment;
+  const picture = { type: 'image', source: { type: 'url', url: 'blob:p' }, _filename: 'home-box-1.png' };
+  it.each([['sent', {}], ['queued', { isStreaming: true }]])('%s: its text, its pictures by address, the names of its other files', async (_n, over) => {
+    for (const [text, want] of [['look', [{ type: 'text', text: 'look' }, { type: 'text', text: '📎 spec.pdf' }, picture]], ['', [{ type: 'text', text: '[Attachments]' }, picture]]] as const) {
+      const h = setup({ tabs: [tab('A', { sessionId: 'S', ...over })], text, attachments: [pic, doc] });
+      const p = sendMessage(h.d); h.attachmentsRead(); await p; await flush();
+      expect(h.stores.A.messages[0].content).toEqual(want);
+    }
+    const h = setup({ tabs: [tab('A', { sessionId: 'S', ...over })], text: '', attachments: [pic] });
+    const p = sendMessage(h.d); h.attachmentsRead(); await p; await flush();
+    expect(h.stores.A.messages[0].content).toEqual([picture]);
+  });
+
+  it('who follows the message is told which files it has', async () => {
+    const heard: ChatSend[] = [];
+    const off = subscribeChatSends((e) => heard.push(e));
+    const h = setup({ tabs: [tab('A', { sessionId: 'S', isStreaming: true })], attachments: [pic] });
+    const p = sendMessage(h.d);
+    h.attachmentsRead([{ type: 'text', text: 'hello' }, { type: 'image', _filename: pic.name } as unknown as ContentBlock]);
+    await p; await flush();
+    expect(heard[0]).toMatchObject({ kind: 'sending', text: expect.stringContaining('hello'), files: ['home-box-1.png'] });
+    off();
+  });
+});
+
 describe('a file still being read', () => {
   it.each([['idle', {}], ['busy', { sessionId: 'S', isStreaming: true }]])('%s: Send waits for it, the draft stays', async (_n, over) => {
     const file = { ...termAtt('x'), type: 'pdf', isLoading: true } as UnifiedAttachment;

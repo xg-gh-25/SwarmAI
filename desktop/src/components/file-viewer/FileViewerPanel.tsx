@@ -481,7 +481,7 @@ function FileViewerPanelImpl({
             </CanvasChat.Provider>
             </CanvasShown.Provider>
           </div>
-          {canvasTab === 'changes' && <ChangesDetail selected={changesSel} />}
+          {canvasTab === 'changes' && <CanvasChat.Provider value={chat}><ChangesDetail selected={changesSel} /></CanvasChat.Provider>}
           {canvasTab === 'runs' && <CanvasRuns sessionId={props.runsSessionId} />}
         </div>
       </>

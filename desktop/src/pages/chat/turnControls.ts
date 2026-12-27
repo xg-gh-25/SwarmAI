@@ -26,6 +26,7 @@ import { terminalContextOf } from '../../utils/terminalAttachment';
 import { refreshCanvasChanges } from '../../services/canvasSession';
 import { isRemote } from '../../services/remoteSession';
 import { noteChatSend, noteRequest } from '../../services/chatSends';
+import { pictureBlock } from '../../services/chatPictures';
 import i18n from '../../i18n';
 
 /** The part of a MessageStore the controllers use. */
@@ -102,6 +103,17 @@ function continuationHostId(d: TurnControlDeps, tabId: string | undefined, holds
   return host?.id ?? `local-sub-continuation-${Date.now()}`;
 }
 
+/** A message just sent as its bubble shows it: its text, its pictures, and the names of its
+ *  other files. */
+function shownContent(text: string, attachments: UnifiedAttachment[]): ContentBlock[] {
+  const pictures = attachments.map(pictureBlock);
+  const names = attachments.filter((_, i) => !pictures[i]).map((a) => a.name);
+  const shown = pictures.filter((p) => p !== null);
+  const said = text ? [text, ...(names.length ? [`📎 ${names.join(', ')}`] : [])]
+    : names.length || !shown.length ? ['[Attachments]'] : [];
+  return [...said.map((t): ContentBlock => ({ type: 'text', text: t })), ...shown];
+}
+
 /**
  * Send while a turn of the session is in progress: POST the message on its own
  * (no stream handlers of this tab, no stream generation): the backend queues it
@@ -141,8 +153,7 @@ export async function sendWhileBusy(d: TurnControlDeps, tabId: string, text: str
   d.rebindQueue(tabId);
   const clientId = d.newClientId();
   const trimmed = text.trim();
-  const display: ContentBlock[] = [{ type: 'text', text: trimmed || '[Attachments]' }];
-  if (hasAtt && trimmed) display.push({ type: 'text', text: `📎 ${usable.map((a) => a.name).join(', ')}` });
+  const display = shownContent(trimmed, usable);
   const store = d.stores.getOrCreate(tabId, { sessionId: sid });
   store.append({ id: clientId, role: 'user', content: display, timestamp: new Date().toISOString(),
     metadata: { client_id: clientId }, isQueued: true });
@@ -327,11 +338,7 @@ export async function sendMessage(d: TurnControlDeps): Promise<void> {
   // reconnect resend of it (it is part of the message, not one-shot state).
   const sendTerminal = terminalContextOf(currentAttachments);
 
-  const displayText = hasText ? messageText : '[Attachments]';
-  const userMessageContent: ContentBlock[] = [{ type: 'text', text: displayText }];
-  if (hasAttachments && hasText) {
-    userMessageContent.push({ type: 'text', text: `📎 ${currentAttachments.map((a) => a.name).join(', ')}` });
-  }
+  const userMessageContent = shownContent(hasText ? messageText : '', hasAttachments ? currentAttachments : []);
   // The message's own client id: sent to the backend, echoed back, it correlates
   // the optimistic rows with the persisted ones.
   const clientId = d.newClientId();

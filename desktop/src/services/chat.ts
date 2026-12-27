@@ -161,6 +161,8 @@ const toSnakeCaseContent = (content: unknown[]): unknown[] => {
   return content.map((block) => {
     const b = block as Record<string, unknown>;
     const blockType = b.type as string;
+    // the file's name: the agent gets it as a file of that name, and a comment names its crop by it
+    const named = typeof b._filename === 'string' && b._filename ? { _filename: b._filename } : {};
 
     if (blockType === 'text') {
       return { type: 'text', text: b.text };
@@ -174,6 +176,7 @@ const toSnakeCaseContent = (content: unknown[]): unknown[] => {
           media_type: source.media_type,
           data: source.data,
         },
+        ...named,
       };
     }
     if (blockType === 'document') {
@@ -185,6 +188,7 @@ const toSnakeCaseContent = (content: unknown[]): unknown[] => {
           media_type: source.media_type,
           data: source.data,
         },
+        ...named,
       };
     }
     // Pass through other types as-is

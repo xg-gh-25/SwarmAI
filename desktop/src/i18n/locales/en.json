@@ -3539,7 +3539,10 @@
       "notReplayedTitle": "Features this session's commits touched that were not checked again since",
       "featureNotRead": "not read",
       "featureFails_one": "{{count}} feature check of this session failed",
-      "featureFails_other": "{{count}} feature checks of this session failed"
+      "featureFails_other": "{{count}} feature checks of this session failed",
+      "commentOnLine": "Comment on line {{line}}",
+      "openCommentOnLine": "Open the comment on line {{line}}",
+      "linesHint": "Changed lines. Up and down go from number to number, Enter comments on a line"
     },
     "AboutTab": {
       "checking": "Checking...",
@@ -3902,7 +3905,10 @@
       "wholeFile": "Whole file",
       "going_one": "{{count}} going out",
       "going_other": "{{count}} going out",
-      "goingTitle": "In a message that has not left yet. If it does not go, they come back here."
+      "goingTitle": "In a message that has not left yet. If it does not go, they come back here.",
+      "region": "A part of the picture",
+      "preparing": "Preparing pictures…",
+      "elsewhere": "Not sent, because you switched to another chat. The comments are kept."
     },
     "ReviewModeGutter": {
       "applied": "Applied: {{text}}",
@@ -4111,7 +4117,12 @@
       "fitTitle": "Fit to panel",
       "actualSizeTitle": "Actual size (100%)",
       "zoomOut": "Zoom out",
-      "zoomIn": "Zoom in"
+      "zoomIn": "Zoom in",
+      "commentTitle": "Comment: draw a box or click a spot; hold Space and drag to move the picture. With keys: Enter puts a box, arrows move it, Shift+arrows size it, Enter comments",
+      "commentOnBox": "Comment on this part of the picture",
+      "openComment": "Open comment {{n}}: {{text}}",
+      "stage": "Picture. Enter puts a box, arrows move it, Shift and arrows size it, Enter comments on it",
+      "boxAt": "Box at {{x}}, {{y}}, {{w}} by {{h}} pixels"
     },
     "RefreshContextModal": {
       "title": "Refresh Context",
@@ -6637,6 +6648,12 @@
       "noSession": "That conversation is not there any more.",
       "changedMeanwhile": "Changed by someone else while you were editing. {{what}}. Save again to replace it with yours.",
       "sessionUnread": "Could not open that conversation. Try again."
+    },
+    "chatPictures": {
+      "open": "Open in the Canvas to mark it up",
+      "openName": "Open {{name}} in the Canvas to mark it up",
+      "openFailed": "This picture could not be opened.",
+      "picture": "Picture"
     }
   },
   "sessionRuns": {

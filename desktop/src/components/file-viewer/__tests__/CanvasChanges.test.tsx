@@ -37,7 +37,10 @@ vi.mock('../../../services/canvasSession', async (orig) => {
   return real;
 });
 
-import { ChangesCount, ChangesDetail, ChangesNav, ChangesRefresh, diffLineClass, type ChangesSelection } from '../CanvasChanges';
+import { ChangesCount, ChangesDetail, ChangesNav, ChangesRefresh, diffLineClass, diffRows, type ChangesSelection } from '../CanvasChanges';
+import { CanvasChat } from '../canvasChat';
+import api from '../../../services/api';
+import { resetCanvasComments, toReview, type CanvasComment } from '../../../services/canvasComments';
 import { refreshCanvasChanges, resetCanvasSession, setActiveCanvasSession, setCanvasStreaming } from '../../../services/canvasSession';
 
 const SHA = 'a'.repeat(40);
@@ -361,5 +364,124 @@ describe('FileViewerPanel Canvas tabs', () => {
     expect(screen.getByTestId('file-viewer-stub').parentElement?.className).not.toContain('hidden');
     expect(screen.getByTestId('canvas-tab-artifacts').getAttribute('aria-selected')).toBe('true');
     expect(mounts).toBe(1);
+  });
+});
+
+// ── a comment on a changed line (design 2026-12-27-canvas-review-in-place §8) ──
+describe('a comment on a line of a diff', () => {
+  const DIFF = 'diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -10,4 +10,4 @@ f()\n keep\n--- dashes\n-old()\n+++plus\n+new()\n end\n';
+  const post = vi.spyOn(api, 'post');
+  const get = vi.spyOn(api, 'get');
+  beforeEach(() => {
+    localStorage.clear();
+    resetCanvasComments();
+    post.mockReset().mockResolvedValue({ data: {} });
+    get.mockReset().mockResolvedValue({ data: { comments: [] } });
+  });
+  const saved = () => post.mock.calls.map((c) => (c[1] as { comment: CanvasComment }).comment);
+  async function open(sessionId: string | null = 's1', chat = true) {
+    await load({ ...CHANGES, landed: [] });
+    treeDiff.mockResolvedValue(DIFF);
+    const view = render(chat ? <CanvasChat.Provider value={{ sessionId }}><Tab /></CanvasChat.Provider> : <Tab />);
+    fireEvent.click((await screen.findAllByTestId('changes-file'))[0]);
+    await screen.findByTestId('changes-patch');
+    return view;
+  }
+  const number = (i: number) => screen.getAllByTestId('patch-number')[i];
+  const say = (text: string) => {
+    fireEvent.change(screen.getByTestId('patch-comment-input'), { target: { value: text } });
+    fireEvent.click(screen.getByTestId('patch-comment-add'));
+  };
+
+  it('knows each line\'s side and numbers, also of one that looks like a header', () => {
+    expect(diffRows(DIFF).filter((r) => r.type)).toEqual([
+      { text: ' keep', type: 'unchanged', old: 10, now: 10 }, { text: '--- dashes', type: 'removed', old: 11 },
+      { text: '-old()', type: 'removed', old: 12 }, { text: '+++plus', type: 'added', now: 11 },
+      { text: '+new()', type: 'added', now: 12 }, { text: ' end', type: 'unchanged', old: 13, now: 13 },
+    ]);
+    expect(diffRows('@@ -0,0 +1 @@\n+a\n\\ No newline at end of file').map((r) => r.now)).toEqual([undefined, 1, undefined]);
+  });
+
+  it('a removed line: its old number and no new one; an added line: the other way round', async () => {
+    await open();
+    expect(screen.getAllByTestId('patch-number').map((b) => b.textContent)).toEqual(['10', '11', '12', '11', '12', '13']);
+    fireEvent.click(number(2));
+    expect(screen.getByTestId('comment-box-quote').textContent).toBe('old()');
+    say('why is it gone');
+    fireEvent.click(number(4));
+    say('name it');
+    fireEvent.click(number(0));
+    say('both');
+    expect(saved().map((c) => [c.path, c.text, c.anchor])).toEqual([
+      ['/r/swarmai/src/a.ts', 'why is it gone', { kind: 'block', diff: 'removed', quote: 'old()', old_line: 12 }],
+      ['/r/swarmai/src/a.ts', 'name it', { kind: 'block', diff: 'added', quote: 'new()', line_start: 12 }],
+      ['/r/swarmai/src/a.ts', 'both', { kind: 'block', diff: 'unchanged', quote: 'keep', line_start: 10, old_line: 10 }],
+    ]);
+    expect(toReview({ ...saved()[0], created_at: '' } as CanvasComment)).toMatchObject({ lineStart: 12, diffContext: { type: 'removed', oldLineNumber: 12, newLineNumber: undefined } });
+  });
+
+  it('a pending one is marked on its line only, opens there, and is counted with Send below', async () => {
+    await open();
+    expect(screen.queryByTestId('changes-bar')).toBeNull();
+    fireEvent.click(number(4));                                   // the added 12, not the removed 12
+    say('name it');
+    expect(screen.getAllByTestId('patch-number').map((b) => b.className.includes('patch-number-on'))).toEqual([false, false, false, false, true, false]);
+    expect(within(screen.getByTestId('changes-bar')).getByTestId('review-tray-count').getAttribute('aria-label')).toBe('1 comment');
+    expect(within(screen.getByTestId('changes-bar')).getByTestId('review-tray-send')).toBeTruthy();
+    fireEvent.click(number(4));
+    expect((screen.getByTestId('patch-comment-input') as HTMLTextAreaElement).value).toBe('name it');
+  });
+
+  it('by keyboard: one stop, the arrows go from number to number, Escape goes back to it', async () => {
+    await open();
+    expect(screen.getAllByTestId('patch-number').map((b) => b.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+    number(0).focus();
+    fireEvent.keyDown(number(0), { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(number(0));
+    fireEvent.keyDown(number(0), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(number(1));
+    fireEvent.click(number(1));                                   // what Enter on a button does
+    fireEvent.keyDown(screen.getByTestId('patch-comment-input'), { key: 'Escape' });
+    expect(screen.queryByTestId('patch-comment-box')).toBeNull();
+    expect(document.activeElement).toBe(number(1));
+  });
+
+  it('typed words are not dropped by a press on the diff', async () => {
+    await open();
+    fireEvent.click(number(2));
+    fireEvent.change(screen.getByTestId('patch-comment-input'), { target: { value: 'half a' } });
+    fireEvent.mouseDown(screen.getAllByTestId('patch-line')[7]);
+    expect((screen.getByTestId('patch-comment-input') as HTMLTextAreaElement).value).toBe('half a');
+    // and a press in the box itself is its own: it moves the caret
+    expect(fireEvent.mouseDown(screen.getByTestId('patch-comment-input'))).toBe(true);
+  });
+
+  it('typed words on a landing\'s file stay when the turn ends and the tab is read again', async () => {
+    const landed = [{ ...CHANGES.landed[0], files: [file('src/l.ts'), file('src/m.ts')] }];
+    await load({ ...CHANGES, turns: [], landed });
+    treeDiff.mockResolvedValue(DIFF);
+    render(<CanvasChat.Provider value={{ sessionId: 's1' }}><Tab /></CanvasChat.Provider>);
+    fireEvent.click(await screen.findByTestId('changes-landing'));
+    fireEvent.click(screen.getAllByTestId('changes-landing-file')[1]);
+    await screen.findByTestId('changes-patch');
+    fireEvent.click(number(2));
+    fireEvent.change(screen.getByTestId('patch-comment-input'), { target: { value: 'half a' } });
+    await load({ ...CHANGES, landed: structuredClone(landed) });
+    expect((screen.getByTestId('patch-comment-input') as HTMLTextAreaElement).value).toBe('half a');
+  });
+
+  it('a screen reader hears the side and the line, not only a number', async () => {
+    await open();
+    expect(number(2).getAttribute('aria-label')).toBe('Comment on line 12, removed: old()');
+    expect(number(4).getAttribute('aria-label')).toBe('Comment on line 12, added: new()');
+  });
+
+  it('no chat, or no session yet: the numbers are only numbers', async () => {
+    const { unmount } = await open('s1', false);
+    expect(screen.queryAllByTestId('patch-number')).toEqual([]);
+    unmount();
+    await open(null);
+    expect(screen.queryAllByTestId('patch-number')).toEqual([]);
+    expect(screen.getAllByTestId('patch-line')[3].querySelector('[title]')?.getAttribute('title')).toMatch(/first message/);
   });
 });

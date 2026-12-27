@@ -21,6 +21,11 @@
  *   they stay pending. The message that later carries that very text is theirs, whichever
  *   tab sends it; a new Send replaces the text in the draft.
  *
+ * A comment on a box of a picture goes with a crop of the box (services/pictureCrop), made just
+ * before the message is: that Send is answered a moment later. The crops are images of that very
+ * message. Behind a draft they are in the message box with their text, and a message that
+ * carries the text without them leaves the comments pending.
+ *
  * What the backend does not know yet (what is going out, what is in a draft, a comment it did
  * not take) is kept in localStorage, so a restart loses none of it.
  *
@@ -35,8 +40,10 @@ import { useSyncExternalStore } from 'react';
 import api from './api';
 import { newClientId } from './clientId';
 import { subscribeChatSends, type ChatSend } from './chatSends';
+import { makeCrops, type Crop } from './pictureCrop';
 import { dispatchInjectChatInput, type InjectOutcome } from '../pages/chat/injectChatInput';
-import { formatReview, hasLines, type ReviewComment } from '../utils/reviewMessage';
+import { placeOf, toPixels, type Box } from '../utils/pictureBox';
+import { formatReview, hasLines, REGION_MARK, type ReviewComment } from '../utils/reviewMessage';
 import { cutText, wellFormed } from '../utils/wellFormed';
 
 /** The backend's limits (core/canvas_comments MAX_TEXT, routers/canvas_review Anchor). */
@@ -56,6 +63,9 @@ export interface CommentAnchor {
   line_end?: number;
   element_path?: string;
   page?: number;
+  /** `region`: the box, and the size of the picture it was drawn on */
+  box?: Box;
+  size?: [number, number];
   heading?: string;
   diff?: 'added' | 'removed' | 'unchanged';
   old_line?: number;
@@ -72,8 +82,9 @@ export interface CanvasComment {
   settled_at?: string;
 }
 
-/** The comments in a text that may be in the person's draft. */
-interface Draft { ids: string[]; text: string }
+/** The comments in a text that may be in the person's draft. `crops`: the names of the images
+ *  that belong to it. */
+interface Draft { ids: string[]; text: string; crops?: string[] }
 /** Comments that go with one message. `going`: its receipt is not here; `failed`: there is no
  *  such message; kept, because a retry sends the same message again. */
 interface Batch extends Draft { clientId: string; at: number; phase: 'going' | 'waiting' | 'left' | 'failed' }
@@ -85,6 +96,9 @@ interface Kept {
   drafts: Draft[];
   /** changes the backend has not taken: the comment as it is, or null for a removal */
   unsaved: Map<string, CanvasComment | null>;
+  /** the last messages with crops that left, by their id: one that comes back has this text,
+   *  which cannot be made again (what could not be cut is said in it) */
+  said: Map<string, Omit<Draft, 'ids'>>;
 }
 
 interface Session extends Kept {
@@ -99,6 +113,8 @@ interface Session extends Kept {
   saving: Map<string, Promise<void>>;
   /** what this window ever put in localStorage: the rest there is another window's */
   held: Set<string>;
+  /** a Send that still cuts its crops */
+  cutting?: Promise<InjectOutcome>;
   snap: CanvasCommentsState;
 }
 
@@ -107,10 +123,13 @@ export interface CanvasCommentsState {
   pending: CanvasComment[];
   /** in a message that has not left yet */
   going: CanvasComment[];
+  /** a message is being made of them: its pictures are cut */
+  cutting?: true;
 }
 
 const NONE: CanvasCommentsState = { pending: [], going: [] };
 const MAX_DRAFTS = 5;
+const MAX_SAID = 5;
 let sessions = new Map<string, Session>();
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -131,9 +150,9 @@ const isRefusal = (e: unknown) => [400, 403, 404, 409, 413, 422].includes(status
 const KEY = 'swarm:canvas-comments:';
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 function kept(sid: string): Kept {
-  let v: { batches?: unknown; drafts?: unknown; unsaved?: unknown } | null = null;
+  let v: { batches?: unknown; drafts?: unknown; unsaved?: unknown; said?: unknown } | null = null;
   try { v = JSON.parse(localStorage.getItem(KEY + sid) ?? 'null'); } catch { /* unreadable: none */ }
-  return { batches: list(v?.batches), drafts: list(v?.drafts), unsaved: new Map(list(v?.unsaved)) };
+  return { batches: list(v?.batches), drafts: list(v?.drafts), unsaved: new Map(list(v?.unsaved)), said: new Map(list(v?.said)) };
 }
 function keep(sid: string, s: Session) {
   s.batches.forEach((b) => s.held.add(b.clientId));
@@ -146,7 +165,9 @@ function keep(sid: string, s: Session) {
       drafts: [...there.drafts.filter((d) => !s.held.has(d.text)), ...s.drafts],
       unsaved: [...[...there.unsaved].filter(([id]) => !s.held.has(id)), ...s.unsaved],
     };
-    if (v.batches.length || v.drafts.length || v.unsaved.length) localStorage.setItem(KEY + sid, JSON.stringify(v));
+    const said = [...new Map([...there.said, ...s.said])].slice(-MAX_SAID);
+    if (said.length) Object.assign(v, { said });
+    if (Object.values(v).some((x) => x.length)) localStorage.setItem(KEY + sid, JSON.stringify(v));
     else localStorage.removeItem(KEY + sid);
   } catch { /* no storage: a restart forgets what was on its way */ }
 }
@@ -170,7 +191,7 @@ function changed(sid: string) {
   const s = session(sid);
   const out = onTheWay(s);
   const all = s.all.filter((c) => c.state === 'pending');
-  s.snap = { pending: all.filter((c) => !out.has(c.id)), going: all.filter((c) => out.has(c.id)) };
+  s.snap = { pending: all.filter((c) => !out.has(c.id)), going: all.filter((c) => out.has(c.id)), ...(s.cutting && { cutting: true }) };
   keep(sid, s);
   listeners.forEach((l) => l());
   schedule();
@@ -231,15 +252,15 @@ function inDraft(s: Session, d: Draft) { s.drafts = [...s.drafts.filter((x) => x
  *  changed. */
 function notSent(sid: string, b: Batch) {
   b.phase = 'failed';
-  inDraft(session(sid), { ids: b.ids, text: b.text });
+  inDraft(session(sid), { ids: b.ids, text: b.text, crops: b.crops });
   changed(sid);
 }
 
 /** These comments go with the message `clientId`, whatever an earlier unsent one held. */
-function goWith(s: Session, clientId: string, ids: string[], text: string) {
+function goWith(s: Session, clientId: string, { ids, text, crops }: Draft) {
   s.batches.filter((x) => x.phase === 'failed' || x.phase === 'going').forEach((x) => { x.ids = x.ids.filter((id) => !ids.includes(id)); });
   s.drafts.forEach((d) => { d.ids = d.ids.filter((id) => !ids.includes(id)); });
-  s.batches = [...s.batches.filter((x) => x.ids.length), { clientId, ids, text, at: Date.now(), phase: 'going' }];
+  s.batches = [...s.batches.filter((x) => x.ids.length), { clientId, ids, text, at: Date.now(), phase: 'going', ...(crops?.length && { crops }) }];
 }
 
 async function left(sid: string, b: Batch): Promise<void> { b.phase = 'left'; changed(sid); await tell(sid, b); }
@@ -272,6 +293,7 @@ async function tell(sid: string, b: Batch): Promise<void> {
   const by = new Map(now.map((c) => [c.id, c]));
   s.all = s.all.filter((c) => !lost.includes(c.id)).map((c) => by.get(c.id) ?? c);
   s.edits++;
+  if (b.text.includes(REGION_MARK)) s.said = new Map([...s.said, [b.clientId, { text: b.text, crops: b.crops }] as const].slice(-MAX_SAID));
   drop(s, b);
   // an older text of it may be there
   lost.forEach((id) => { s.refused.delete(id); s.unsaved.set(id, null); void save(sid, id); });
@@ -284,7 +306,7 @@ async function cameBack(clientId: string): Promise<void> {
   for (const [sid, s] of sessions) {
     const ids = s.all.filter((c) => c.state === 'sent' && c.batch?.client_id === clientId).map((c) => c.id);
     if (!ids.length) continue;
-    inDraft(s, { ids, text: messageOf(s.all.filter((c) => ids.includes(c.id))) });
+    inDraft(s, { ids, ...(s.said.get(clientId) ?? { text: messageOf(s.all.filter((c) => ids.includes(c.id))) }) });
     await reload(sid);
   }
 }
@@ -440,48 +462,102 @@ export function clearCanvasComments(sid: string): void {
 
 // ── sending ──────────────────────────────────────────────────────────────────
 
-const messageOf = (comments: CanvasComment[]) =>
-  formatReview(byFile(comments).map((f) => ({ path: f.path, comments: f.comments.map(toReview) })));
+const cropFor = (crop: Crop | undefined) => crop && { crop: typeof crop === 'string' ? { none: crop } : { name: crop.name } };
+const messageOf = (comments: CanvasComment[], crops?: Map<string, Crop>) =>
+  formatReview(byFile(comments).map((f) => ({
+    path: f.path, comments: f.comments.map((c) => ({ ...toReview(c), ...cropFor(crops?.get(c.id)) })),
+  })));
+
+const isBox = (c: CanvasComment) => c.anchor.kind === 'region' && !!c.anchor.box;
+/** What to cut out for the boxes among them, in the order the message has them. The name says
+ *  which picture and which box, and is no other's: a file of that name may be there already. */
+const toCut = (comments: CanvasComment[]) => byFile(comments).flatMap((f) => {
+  const stem = (f.path.split(/[\\/]/).pop() ?? '').replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40) || 'picture';
+  return f.comments.filter(isBox).map((c, i) => ({
+    id: c.id, path: f.path, box: c.anchor.box!, size: c.anchor.size, name: `${stem}-box-${i + 1}-${c.id.slice(-6)}`,
+  }));
+});
 
 /** All pending comments (or `ids` of them) into the chat as one message. What the chat did
- *  with it at once; whether it left is learned later. */
-export function sendCanvasComments(sid: string, ids?: string[]): InjectOutcome {
+ *  with it: at once, or once the crops of boxes among them are cut (`tabId`: the chat's tab,
+ *  which may not be the active one any more then). Whether it left is learned later. */
+export function sendCanvasComments(sid: string, ids?: string[], tabId?: string): InjectOutcome | Promise<InjectOutcome> {
   const s = session(sid);
-  const chosen = s.snap.pending.filter((c) => !ids || ids.includes(c.id));
+  const pick = (of = ids) => s.snap.pending.filter((c) => !of || of.includes(c.id));
+  const chosen = pick();
   if (chosen.length === 0) return 'none';
-  const text = messageOf(chosen);
+  if (!s.cutting && !chosen.some(isBox)) return put(sid, chosen);
+  const mine = gen;
+  const before = s.cutting;
+  const run = (async (): Promise<InjectOutcome> => {
+    await before?.catch(() => undefined);
+    // what the Send before took is not sent again; the words of the rest may have changed since
+    const wanted = pick(chosen.map((c) => c.id));
+    const crops = await makeCrops(sid, toCut(wanted));
+    if (mine !== gen || sessions.get(sid) !== s) return 'none';
+    const now = pick(wanted.map((c) => c.id));
+    if (!now.length) return 'sent';
+    // the person may write somewhere else by now: the keys stay there
+    const writing = !!document.activeElement?.closest('textarea, input, [contenteditable="true"]');
+    const outcome = put(sid, now, { crops, tabId, sessionId: sid, focus: !writing });
+    // the message box still holds this one until its request opens: the next Send waits for that
+    if (outcome === 'sent') await handedOver(s.batches[s.batches.length - 1].clientId);
+    return outcome;
+  })().finally(() => { if (s.cutting === run) { s.cutting = undefined; if (sessions.get(sid) === s) changed(sid); } });
+  s.cutting = run;
+  changed(sid);
+  return run;
+}
+
+const HAND_OVER_MS = 5000;
+const handing = new Map<string, () => void>();
+/** The chat took the message out of its box: its request opens, or it says there is none. */
+const handedOver = (clientId: string) => new Promise<void>((done) => {
+  const t = setTimeout(() => handing.get(clientId)?.(), HAND_OVER_MS);
+  handing.set(clientId, () => { clearTimeout(t); handing.delete(clientId); done(); });
+});
+
+type Late = { crops: Map<string, Crop>; tabId?: string; sessionId: string; focus: boolean };
+function put(sid: string, chosen: CanvasComment[], { crops, ...late }: Partial<Late> = {}): InjectOutcome {
+  const s = session(sid);
+  const text = messageOf(chosen, crops);
   const clientId = newClientId();
+  const images = chosen.flatMap((c) => { const x = crops?.get(c.id); return x && typeof x !== 'string' ? [x] : []; });
   const outcome = dispatchInjectChatInput({
-    text, focus: true, autoSend: true, append: true, clientId, replaces: s.drafts.map((d) => d.text),
+    text, focus: true, autoSend: true, append: true, clientId, replaces: s.drafts.map((d) => d.text), attachments: images, ...late,
   });
+  const it: Draft = { ids: chosen.map((c) => c.id), text, ...(images.length && { crops: images.map((a) => a.name) }) };
   // the chat sends after this returns (ChatInput's second phase), so nothing is reported yet
-  if (outcome === 'sent') goWith(s, clientId, chosen.map((c) => c.id), text);
-  else if (outcome === 'appended') inDraft(s, { ids: chosen.map((c) => c.id), text });
+  if (outcome === 'sent') goWith(s, clientId, it);
+  else if (outcome === 'appended') inDraft(s, it);
   changed(sid);
   return outcome;
 }
 
-/** A message opens that no batch is about: the comments whose text it carries go with it. */
-function carried(sid: string, clientId: string, message: string) {
+/** A message opens that no batch is about: the comments whose text it carries go with it. Not
+ *  when the images of that text are not in it: then they are still to be sent. */
+function carried(sid: string, clientId: string, message: string, files: string[] = []) {
   if (!sessions.has(sid) && localStorage.getItem(KEY + sid) === null) return;
   const s = session(sid);
   const unsent = s.batches.filter((b) => b.phase === 'going' || b.phase === 'failed');
-  const found = [...s.drafts, ...unsent].filter((d) => message.includes(d.text));
+  const found = [...s.drafts, ...unsent]
+    .filter((d) => message.includes(d.text) && (d.crops ?? []).every((n) => files.includes(n)));
   if (!found.length) return;
   const taken = new Set(s.batches.filter((b) => !unsent.includes(b)).flatMap((b) => b.ids));
   const ids = [...new Set(found.flatMap((d) => d.ids))]
     .filter((id) => !taken.has(id) && (!s.loaded || s.all.some((c) => c.id === id && c.state === 'pending')));
   s.drafts = s.drafts.filter((d) => !found.includes(d));
-  if (ids.length) goWith(s, clientId, ids, found.length === 1 ? found[0].text : message);
+  if (ids.length) goWith(s, clientId, { ids, text: found.length === 1 ? found[0].text : message, crops: found.flatMap((d) => d.crops ?? []) });
   changed(sid);
 }
 
 function onChatSend(e: ChatSend) {
   if (e.kind === 'sending') open.add(e.clientId); else open.delete(e.clientId);
+  handing.get(e.clientId)?.();
   const [sid, b] = [...sessions].map(([id, s]) => [id, s.batches.find((x) => x.clientId === e.clientId)] as const)
     .find(([, x]) => x) ?? [];
   if (!sid || !b) {
-    if (e.kind === 'sending' && e.sessionId) carried(e.sessionId, e.clientId, e.text);
+    if (e.kind === 'sending' && e.sessionId) carried(e.sessionId, e.clientId, e.text, e.files);
     else if (e.kind === 'cancelled') void cameBack(e.clientId);
   } else if (e.kind === 'accepted') {
     if (e.waiting) { b.phase = 'waiting'; changed(sid); } else void left(sid, b);
@@ -516,7 +592,7 @@ export function byFile(comments: CanvasComment[]): { path: string; comments: Can
 }
 
 /** Of one file's comments, those a page shows a number for, in the order of the numbers. */
-export const onPage = (comments: CanvasComment[]) => comments.filter((c) => !!c.anchor.element_path);
+export const onPage = (comments: CanvasComment[]) => comments.filter((c) => !!c.anchor.element_path || isBox(c));
 
 /** The editor's form of a comment. */
 export function toReview(c: CanvasComment): ReviewComment {
@@ -533,6 +609,9 @@ export function toReview(c: CanvasComment): ReviewComment {
     ...(a.page && { page: a.page }),
     ...(a.kind === 'block' && a.element_path && { block: true }),
     ...(a.kind === 'file' && { wholeFile: true }),
+    ...(isBox(c) && { region: {
+      place: placeOf(a.box!), box: a.box!, ...(a.size && { pixels: { ...toPixels(a.box!, a.size), of: a.size } }),
+    } }),
   };
 }
 

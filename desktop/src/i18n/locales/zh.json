@@ -3539,7 +3539,10 @@
       "notReplayedTitle": "这个会话的提交碰到、之后没有再检查的功能",
       "featureNotRead": "没读到",
       "featureFails_one": "这个会话有 {{count}} 项功能检查失败",
-      "featureFails_other": "这个会话有 {{count}} 项功能检查失败"
+      "featureFails_other": "这个会话有 {{count}} 项功能检查失败",
+      "commentOnLine": "评论第 {{line}} 行",
+      "openCommentOnLine": "打开第 {{line}} 行的评论",
+      "linesHint": "改动的行。上下键在行号之间移动，按 Enter 评论这一行"
     },
     "AboutTab": {
       "checking": "检查中...",
@@ -3902,7 +3905,10 @@
       "wholeFile": "整个文件",
       "going_one": "{{count}} 条正在发出",
       "going_other": "{{count}} 条正在发出",
-      "goingTitle": "所在的消息还没发出。如果没发成，会回到这里。"
+      "goingTitle": "所在的消息还没发出。如果没发成，会回到这里。",
+      "region": "图上的一处",
+      "preparing": "正在准备图片…",
+      "elsewhere": "你换到了别的聊天，所以没有发送。评论都还在。"
     },
     "ReviewModeGutter": {
       "applied": "已应用：{{text}}",
@@ -4111,7 +4117,12 @@
       "fitTitle": "适配面板",
       "actualSizeTitle": "实际大小（100%）",
       "zoomOut": "缩小",
-      "zoomIn": "放大"
+      "zoomIn": "放大",
+      "commentTitle": "评论：拖一个框，或点一处；按住空格拖动可以移动图片。用键盘：Enter 放一个框，方向键移动，Shift+方向键调大小，再按 Enter 写评论",
+      "commentOnBox": "评论图上的这一处",
+      "openComment": "打开评论 {{n}}：{{text}}",
+      "stage": "图片。Enter 放一个框，方向键移动，Shift 加方向键调大小，再按 Enter 写评论",
+      "boxAt": "框在 {{x}}, {{y}}，宽 {{w}}、高 {{h}} 像素"
     },
     "RefreshContextModal": {
       "title": "刷新上下文",
@@ -6637,6 +6648,12 @@
       "noSession": "那个会话已经不在了。",
       "changedMeanwhile": "你编辑的时候，别处也改了它。{{what}}。再点一次保存，就用你的替换。",
       "sessionUnread": "那个会话打不开，请再试一次。"
+    },
+    "chatPictures": {
+      "open": "在 Canvas 里打开，可以圈出来评论",
+      "openName": "在 Canvas 里打开 {{name}}，可以圈出来评论",
+      "openFailed": "这张图打不开。",
+      "picture": "图片"
     }
   },
   "sessionRuns": {

@@ -60,7 +60,7 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
     const img = container.querySelector('img');
     expect(img).not.toBeNull();
     const src = img!.getAttribute('src') ?? '';
-    expect(src).toBe(RAW('Knowledge/Signals/chart.png'));
+    expect(src.replace(/&v=[\d-]+$/, '')).toBe(RAW('Knowledge/Signals/chart.png'));   // v: this read's own number
     // Absolute — reaches the daemon, not tauri://localhost. RED if bare-relative.
     expect(src.startsWith(`${API_BASE}/`)).toBe(true);
     // Must NOT be a base64 data URI.
@@ -130,7 +130,7 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
     fireEvent.click(getByTitle('Zoom in'));
     expect(container.querySelector('.canvas-bar-num')!.textContent).not.toBe('100%');
     rerender(show('b/two.png'));
-    expect(container.querySelector('img')!.getAttribute('src')).toBe(RAW('b/two.png'));
+    expect(container.querySelector('img')!.getAttribute('src')).toContain(RAW('b/two.png'));
     expect(container.querySelector('.canvas-bar-num')).toBeNull(); // fitted again: no percentage
   });
 });

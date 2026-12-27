@@ -698,7 +698,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   useEffect(() => {
     let mounted = true;
     const handleOpenFile = async (e: Event) => {
-      const { path: filePath, autoDiff, gitStatus, workspaceId, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page } = (e as CustomEvent<{ page?: true; path: string; autoDiff?: boolean; gitStatus?: GitStatus; workspaceId?: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
+      const { path: filePath, autoDiff, gitStatus, workspaceId, baseRef, sessionId: openSessionId, tabId: stampedTab, auto, cmdId, by, page, unfold } = (e as CustomEvent<{ page?: true; unfold?: true; path: string; autoDiff?: boolean; gitStatus?: GitStatus; workspaceId?: string; baseRef?: string; sessionId?: string; tabId?: string; auto?: boolean; cmdId?: string; by?: string }>).detail ?? {};
       // a page is open and shows it beside itself (places/PageCanvas): no chat's Canvas changes
       if (!filePath || page) return;
       // Landing tab = the event's STAMPED origin tab if present, else the live active
@@ -836,7 +836,8 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         // An opened file shows in the document card: bring Artifacts forward (one
         // writer, with the file — the panel used to do this in a render effect).
         canvasTab: 'artifacts' as const,
-        ...(fileChanged ? { railed: false } : {}),
+        // a picture of the chat (`unfold`): its click has nothing else to show for it
+        ...(fileChanged || unfold ? { railed: false } : {}),
       };
       put(k, next);
       if (activeTabIdRef.current === landingTab) setSlice(k, next);

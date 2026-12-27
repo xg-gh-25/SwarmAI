@@ -734,6 +734,9 @@ export interface UnifiedAttachment {
   /** type 'terminal' only: the pieces added (oldest first, each with its shell's
    *  cwd), and whether older output was cut. textContent is rendered from them. */
   terminal?: { cwd: string; lines: number; truncated: boolean; pieces?: { cwd: string; text: string }[] };
+  /** The Canvas comment whose box this image shows (services/pictureCrop): it belongs to the
+   *  text of that comment and leaves the message box with it. */
+  commentId?: string;
 }
 
 // ============== Attachment Size Limits ==============

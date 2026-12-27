@@ -22,10 +22,15 @@
  * in FileViewerPanel so both halves agree. No action buttons: committing, pushing or
  * removing is not done from here.
  *
+ * A line's number in a diff opens the comment box (`PatchLines`): the comment joins the chat's
+ * one pending list (services/canvasComments) and its line is marked until it is sent; the
+ * list and Send are in the bar below, as in the file view.
+ *
  * @exports ChangesNav, ChangesDetail, ChangesCount, ChangesRefresh, changesKey,
- *   ChangesSelection, diffLineClass
+ *   ChangesSelection, diffLineClass, diffRows
  */
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
@@ -36,6 +41,14 @@ import {
 import { FC_MARK, FC_TONE, FeatureChecks } from '../layout/FeatureChecks';
 import { FileTypeIcon } from '../common/FileTypeIcon';
 import { CopyPathButton } from '../common/CopyPathButton';
+import { CommentBox, type PopoverTarget } from '../common/CommentPopover';
+import SessionCommentsTray, { useSendComments } from '../common/SessionCommentsTray';
+import {
+  addCanvasComment, removeCanvasComment, sameFile, updateCanvasComment, useCanvasComments, type CanvasComment, type CommentAnchor,
+} from '../../services/canvasComments';
+import { rectToCssScale } from '../../utils/layoutViewport';
+import { cutText } from '../../utils/wellFormed';
+import { CanvasChat, useCommentSession } from './canvasChat';
 
 export type ChangesSelection =
   | { kind: 'file'; turn: string; root: string; path: string }   // root: a turn spans repos
@@ -305,17 +318,186 @@ export function diffLineClass(line: string): string {
   return '';
 }
 
+/** One line of a patch as it is shown. A line of the file has its side and its numbers: an
+ *  added one is only in the new file, a removed one only in the old. */
+export interface PatchRow { text: string; type?: 'added' | 'removed' | 'unchanged'; old?: number; now?: number }
+
+/** The lines of one file's patch. The hunk's own counts say what is a line of the file, so a
+ *  removed `-- x` (written `--- x`) is not taken for a header. */
+export function diffRows(diff: string): PatchRow[] {
+  let [old, now, oldLeft, nowLeft] = [0, 0, 0, 0];
+  return diff.split('\n').filter((l) => !l.startsWith('diff --git') && !l.startsWith('index ')).map((text): PatchRow => {
+    if (oldLeft > 0 || nowLeft > 0) {
+      const mark = text[0] ?? ' ';
+      if (mark === '+' && nowLeft > 0) { nowLeft--; return { text, type: 'added', now: now++ }; }
+      if (mark === '-' && oldLeft > 0) { oldLeft--; return { text, type: 'removed', old: old++ }; }
+      if (mark === ' ') { oldLeft--; nowLeft--; return { text, type: 'unchanged', old: old++, now: now++ }; }
+    }
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    if (hunk) {
+      [old, oldLeft, now, nowLeft] = [Number(hunk[1]), Number(hunk[2] ?? 1), Number(hunk[3]), Number(hunk[4] ?? 1)];
+    }
+    return { text };
+  });
+}
+
+const ROW_LOOK = {
+  added: diffLineClass('+'), removed: diffLineClass('-'), unchanged: '',
+};
+
+/** A comment that was made on this line of this diff: the same side, number and text (another
+ *  turn's diff of the file may have another line there). */
+function isOn(c: CanvasComment, row: PatchRow): boolean {
+  const a = c.anchor;
+  const text = row.text.slice(1);
+  const quote = a.quote ?? '';
+  return !!row.type && a.diff === row.type && a.line_start === row.now && a.old_line === row.old
+    && (quote === text || (quote.length > 3000 && text.startsWith(quote)));
+}
+
+const NUMBER = 'sticky left-0 shrink-0 w-[4.6ch] pr-1.5 text-right tabular-nums select-none bg-[var(--color-card)] text-[var(--color-text-dim)]';
+
+const PatchLine = memo(function PatchLine({ row, i, can, why, comment, first }: {
+  row: PatchRow; i: number;
+  /** its number takes a comment */
+  can: boolean;
+  /** why it does not, in a chat */
+  why?: string;
+  comment?: string; first: boolean;
+}) {
+  const { t } = useTranslation();
+  const n = row.now ?? row.old;
+  const side = row.type && t(`ui.ReviewCommentsTray.diff_${row.type}`);
+  const label = `${t(comment === undefined ? 'ui.CanvasChanges.commentOnLine' : 'ui.CanvasChanges.openCommentOnLine', { line: n })}, ${side}: ${cutText(row.text.slice(1).trim(), 80)}`;
+  return (
+    <div className={clsx('flex', row.type ? ROW_LOOK[row.type] : diffLineClass(row.text))} data-testid="patch-line">
+      {n !== undefined && can ? (
+        <button type="button" data-line={i} tabIndex={first ? 0 : -1} title={comment ?? label} aria-label={label}
+          className={clsx(NUMBER, 'patch-number', comment !== undefined && 'patch-number-on')} data-testid="patch-number">{n}</button>
+      ) : <span className={NUMBER} title={n === undefined ? undefined : why}>{n}</span>}
+      <span className="px-1.5 whitespace-pre">{row.text || ' '}</span>
+    </div>
+  );
+});
+
 type PatchState = { diff: string; truncated: boolean } | { error: string } | null;
 
-function PatchView({ state, gone }: { state: PatchState; gone: string }) {
+function PatchView({ state, gone, path }: { state: PatchState; gone: string; path: string }) {
   const { t } = useTranslation();
   if (!state) return <div className="py-2 text-[12px] text-[var(--color-text-muted)]">{t('ui.CanvasChanges.loadingDiff')}</div>;
   if ('error' in state) return <div className="py-2 text-[12px] text-[var(--color-text-muted)]">{state.error || gone}</div>;
-  const lines = state.diff.split('\n').filter((l) => !l.startsWith('diff --git') && !l.startsWith('index '));
+  return <PatchLines diff={state.diff} truncated={state.truncated} path={path} />;
+}
+
+/** The diff, and the comments on its lines. One stop for the Tab key: ↑ and ↓ go from number
+ *  to number, Enter comments. */
+function PatchLines({ diff, truncated, path }: { diff: string; truncated: boolean; path: string }) {
+  const { t } = useTranslation();
+  const rows = useMemo(() => diffRows(diff), [diff]);
+  const chat = useContext(CanvasChat);
+  const session = useCommentSession();
+  const send = useSendComments(session);
+  const { pending } = useCanvasComments(session);
+  const mine = useMemo(() => pending.filter((c) => c.anchor.diff && sameFile(c.path, path)), [pending, path]);
+  const on = (row: PatchRow) => (mine.length ? mine.find((c) => isOn(c, row)) : undefined);
+  const [stop, setStop] = useState(() => rows.findIndex((r) => r.type));
+  /** the line the comment box is open on; with an id, the comment being changed */
+  const [open, setOpen] = useState<{ i: number; id?: string; text?: string } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const numberOf = useCallback((i: number) => box.current?.querySelector<HTMLElement>(`[data-line="${i}"]`) ?? null, []);
+  const at = open?.i;
+  const getTarget = useCallback((): PopoverTarget | null => {
+    const r = at === undefined ? undefined : numberOf(at)?.getBoundingClientRect();
+    const s = rectToCssScale();
+    return r ? { top: r.top * s, bottom: r.bottom * s, left: r.left * s + 8 } : null;
+  }, [at, numberOf]);
+
+  const pick = (e: React.MouseEvent) => {
+    const i = Number((e.target as Element).closest('[data-line]')?.getAttribute('data-line') ?? NaN);
+    if (!session || Number.isNaN(i)) return;
+    const c = on(rows[i]);
+    setStop(i);
+    setOpen({ i, ...(c && { id: c.id, text: c.text }) });
+  };
+  const step = (e: React.KeyboardEvent) => {
+    const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (!by || !(e.target as Element).matches('[data-line]')) return;
+    e.preventDefault();
+    let i = Number((e.target as Element).getAttribute('data-line')) + by;
+    while (rows[i] && !rows[i].type) i += by;
+    if (!rows[i]) return;
+    setStop(i);
+    numberOf(i)?.focus();
+  };
+  // a press on the diff is one outside the comment box, but typed words are not dropped for it
+  const keepWords = (e: React.MouseEvent) => {
+    // the comment box is drawn elsewhere, but its presses come through here too
+    if (!open || !box.current?.contains(e.target as Node) || (inputRef.current?.value ?? '') === (open.text ?? '')) return;
+    e.stopPropagation();
+    e.preventDefault();
+    inputRef.current?.focus();
+  };
+  const close = () => {
+    setOpen(null);
+    if (open && (document.activeElement?.closest('[role="dialog"]') || document.activeElement === document.body)) numberOf(open.i)?.focus({ preventScroll: true });
+  };
+  const save = (text: string): string | null => {
+    if (!session || !open) return null;
+    if (open.id) {
+      const id = updateCanvasComment(session, open.id, text);
+      if (id || text === open.text) return id;
+    }
+    const row = rows[open.i];
+    const anchor: CommentAnchor = {
+      kind: 'block', diff: row.type, quote: row.text.slice(1),
+      ...(row.now !== undefined && { line_start: row.now }), ...(row.old !== undefined && { old_line: row.old }),
+    };
+    return addCanvasComment(session, path, text, anchor).id;
+  };
+  const why = chat && !session ? t(chat.sessionId ? 'ui.HtmlRenderer.noCommentHiveTitle' : 'ui.HtmlRenderer.noCommentYetTitle') : undefined;
+  const row = open && rows[open.i];
   return (
-    <div data-testid="changes-patch" className="mt-2 rounded-lg border border-[var(--color-border)] overflow-auto font-mono text-[11.5px] leading-[1.55]">
-      {lines.map((l, i) => <div key={i} className={`px-2.5 whitespace-pre ${diffLineClass(l)}`}>{l || ' '}</div>)}
-      {state.truncated && <div className="px-2.5 py-1 text-[var(--color-text-dim)]">{t('ui.CanvasChanges.diffTruncated')}</div>}
+    <div ref={box} data-testid="changes-patch" {...(session && { role: 'group', 'aria-label': t('ui.CanvasChanges.linesHint') })} onClick={pick} onKeyDown={step} onMouseDown={keepWords}
+      className="mt-2 rounded-lg border border-[var(--color-border)] overflow-auto font-mono text-[11.5px] leading-[1.55]">
+      {/* as wide as its longest line, so a line's colour goes on to the end when it is scrolled */}
+      <div className="w-max min-w-full">
+        {rows.map((r, i) => <PatchLine key={i} row={r} i={i} can={!!session} why={why} comment={on(r)?.text} first={i === stop} />)}
+      </div>
+      {truncated && <div className="px-2.5 py-1 text-[var(--color-text-dim)]">{t('ui.CanvasChanges.diffTruncated')}</div>}
+      {open && row?.type && session && (
+        <CommentBox
+          key={open.i}
+          getTarget={getTarget}
+          label={`${t('ui.CommentPopover.commentOnLine', { line: row.now ?? row.old })} · ${t(`ui.ReviewCommentsTray.diff_${row.type}`)}`}
+          quote={row.text.slice(1)}
+          initialText={open.text}
+          placeholder={t('ui.CommentPopover.placeholder')}
+          primaryLabel={open.id ? t('ui.CommentPopover.update') : t('common.button.add')}
+          onPrimary={(text) => { save(text); close(); }}
+          onSendNow={(text) => { const id = save(text); close(); if (id) send([id]); }}
+          onDelete={open.id ? () => { removeCanvasComment(session, open.id!); close(); } : undefined}
+          onCancel={close}
+          hint={t(open.id ? 'ui.CommentPopover.keyHint' : 'ui.FileEditorCore.addHint')}
+          inputRef={inputRef}
+          testIds={{ root: 'patch-comment-box', input: 'patch-comment-input', primary: 'patch-comment-add', sendNow: 'patch-comment-send', delete: 'patch-comment-delete' }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The comments that wait, and Send: the same as in a file's bar. */
+function ChangesBar() {
+  const session = useCommentSession();
+  const { pending, going } = useCanvasComments(session);
+  if (!session || pending.length + going.length === 0) return null;
+  return (
+    <div className="canvas-bar editor-float-ink shrink-0" data-testid="changes-bar">
+      <div className="canvas-bar-row px-2.5 py-2">
+        <span className="canvas-bar-space" />
+        <SessionCommentsTray className="canvas-bar-comments editor-float-group" />
+      </div>
     </div>
   );
 }
@@ -352,13 +534,12 @@ function FileDiff({ f }: { f: ChangedFile }) {
       </div>
     );
   }
-  return <PatchView state={state} gone={t('ui.CanvasChanges.diffGone')} />;
+  return <PatchView state={state} gone={t('ui.CanvasChanges.diffGone')} path={f.absolutePath || `${f.gitRoot}/${f.path}`} />;
 }
 
 function LandingDetail({ landing }: { landing: SessionLanding }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<string | null>(landing.files.length === 1 ? landing.files[0].path : null);
-  useEffect(() => { setOpen(landing.files.length === 1 ? landing.files[0].path : null); }, [landing]);
   return (
     <div>
       <ul className="px-2 pb-2 text-[12px] text-[var(--color-text-secondary)]">
@@ -413,6 +594,15 @@ function FeatureChecksDetail({ fc }: { fc: SessionFeatureCheck }) {
 }
 
 export function ChangesDetail({ selected }: { selected: ChangesSelection }) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1"><ChangesView selected={selected} /></div>
+      <ChangesBar />
+    </div>
+  );
+}
+
+function ChangesView({ selected }: { selected: ChangesSelection }) {
   const { t } = useTranslation();
   const c = useChanges();
   const turn = selected?.kind === 'file' ? c?.turns.find((t) => t.id === selected.turn) : undefined;
@@ -449,7 +639,8 @@ export function ChangesDetail({ selected }: { selected: ChangesSelection }) {
       </div>
       <div className="flex-1 overflow-auto px-2 py-2">
         {file && <FileDiff f={file} />}
-        {landing && <LandingDetail landing={landing} />}
+        {/* the landing, not its object: a refresh makes a new one, and a comment may be half written */}
+        {landing && <LandingDetail key={`${landing.gitRoot}@${landing.new}`} landing={landing} />}
       </div>
     </div>
   );
