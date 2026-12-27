@@ -88,7 +88,7 @@ EXTRACTED_AFTER_DAYS = 14
 UNSETTLED_DAYS = 14
 KEEP_RUNS_DAYS = 180
 
-# The question of the trial (design, appendix), word for word.
+# The question of the trial (design, appendix), word for word, and ``decided_by_person``.
 PROMPT = """You keep a knowledge base true. The commits above were merged; every entry below is older than them. Find the entries that these commits made false, and correct each so that, read whole, it is true now. Most entries need nothing: answer only those.
 
 For each such entry, one item:
@@ -96,17 +96,18 @@ For each such entry, one item:
 - because: one to three passages copied word for word from the commits' messages or diffs (each a contiguous run of at least six words, without the diff's leading + or -) that together show it is false now. If the commits do not say it in so many words, leave the entry out.
 - gone: true when the thing the entry is about no longer exists or can no longer happen (a removed mechanism, a pitfall that a change made impossible), so that a reader would be misled by keeping it. Then give no edits.
 - edits: otherwise, every statement of the entry that is false now, its title included. quote: the shortest whole clause or sentence, copied word for word from the entry. now: what is true instead, saying only what the passages in because show, no more; empty to drop it. After all edits the title, the text and the reason (Why) must agree with each other. As long as one piece of the entry's advice still holds, use edits, never gone.
+- decided_by_person: true when the entry itself says that a person or group of people (the user, an owner, a customer, a manager, someone by name) decided, asked for, required, preferred or forbade what it says. False when it only mentions people, for example what a user sees or clicks.
 
 Leave the entry out when it is merely less detailed or less complete than the commits, when it still holds beside a new case, when it speaks of another component, repository, page, version or older system than the one changed, when it tells the past or the reason a decision was taken then, or when the commit only plans or intends the change. When unsure, leave it out: a wrong correction costs more than a missed one."""
 
 SCHEMA: dict[str, Any] = {
     "type": "object", "required": ["corrections"],
     "properties": {"corrections": {"type": "array", "items": {
-        "type": "object", "required": ["entry", "because", "gone", "edits"],
+        "type": "object", "required": ["entry", "because", "gone", "edits", "decided_by_person"],
         "properties": {
             "entry": {"type": "string", "description": "<id> | <first line>, as shown"},
             "because": {"type": "array", "items": {"type": "string"}},
-            "gone": {"type": "boolean"},
+            "gone": {"type": "boolean"}, "decided_by_person": {"type": "boolean"},
             "edits": {"type": "array", "items": {
                 "type": "object", "required": ["quote", "now"],
                 "properties": {"quote": {"type": "string"}, "now": {"type": "string"}}}}}}}}}
@@ -387,6 +388,8 @@ class _Working:
         if why:
             return why
         current = self.standing(anchor)
+        if answer.get("decided_by_person") is not False:      # not said counts as yes
+            current = replace(current, own_only=True)
         why = refusal(current, cited)
         if why:
             return why
@@ -412,7 +415,8 @@ class _Working:
             "commits": before + [c for c in map(_fact, cited) if c not in before],
             "because": ([] if gone or not earlier else earlier["because"]) + because,
             "before": entry.text, "after": None if gone else fields.line(),
-            "span_hash": entry.span_hash, "own_only": current.own_only, "fields": asdict(fields)}
+            "span_hash": entry.span_hash, "fields": asdict(fields),
+            "own_only": current.own_only or bool(earlier and earlier["own_only"])}
         from .provenance import check_unit
         unit, why = check_unit(_payload(self.project, change))
         if unit is None:
@@ -452,12 +456,12 @@ def _kept(answers: Sequence[Mapping[str, Any]], shown: Sequence[relations_v2.Ent
     said = {root: _said(record) for root, record in records.items()}
     out = []
     for answer in answers:
-        kept = {key: answer.get(key) for key in ("entry", "because", "gone", "edits")}
+        kept = {key: answer.get(key) for key in ("entry", "because", "gone", "edits", "decided_by_person")}
         if _unsafe(kept):
             cited, why = _rests_on(kept, commits, said)
             entry, _ = relations_v2.resolve(str(answer.get("entry") or ""), list(shown))
             kept = {"entry": entry.shown() if entry else "", "because": [], "gone": bool(answer.get("gone")),
-                    "edits": [], "withheld": {"cited": [c.root_id for c in cited], "why": why}}
+                    "decided_by_person": answer.get("decided_by_person"), "edits": [], "withheld": {"cited": [c.root_id for c in cited], "why": why}}
         out.append(kept)
     return out
 

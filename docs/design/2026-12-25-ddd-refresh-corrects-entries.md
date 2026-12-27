@@ -1,7 +1,7 @@
 ---
 title: DDD 刷新用已合并的提交修正旧条目
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-27
 status: approved
 ---
 
@@ -62,10 +62,10 @@ status: approved
 
 - 依据能在所引提交里逐字找到；
 - 要改的句子在条目里恰好出现一次；
-- 不是原样重复，也不是在原句上单纯补充；
+- 不是原样重复；全部修改都只是在原句上补充的，不算修正（有一句真改了，其余的补充一起保留）；
 - 提交在绑定仓库上游的主分支上；
 - 条目属于本项目 DDD，由机器写入（带 `cand:` 或 `source:bootstrap`），写入后没被人改过；
-- 条目不是依据用户原话；内容写明是用户决定的，只有用户自己的提交能改；
+- 条目不是依据用户原话；内容写明是某个人决定的，只有用户自己的提交能改（是不是，由模型随修正一起回答；写有用户名字、引用用户原话的一律算。实现时先用过一张“user、owner、用户……”的词表，约三成条目只是提到人就被锁住，所以改掉）；
 - **所引的那个提交**晚于条目时间（不是同批里最晚的提交）。条目时间查不到就不改（先查 `evidence_roots`，再查保留 180 天的 `ingestion_eval_log`）；
 - 新文字压成一行，不含标记，通过现有的密钥和注入检查。
 
@@ -154,7 +154,7 @@ status: approved
 
 ## 附录：试验 D 的提问原文（Opus，175 条里 159 条通过代码核对）
 
-一批 10 条新知识一次调用；先给这批提交的说明和改动（`s4_code._bounded` 截过的，放在 `<source-data>` 里），再给相关旧条目（`relations_v2.candidates` 找出，写成 `- <id> | <首行>`、`(recorded from <日期>)`、其余正文），最后是下面的规则。`temperature` 不传（Opus 不接受），`max_tokens` 12000，读超时 300 秒。最后两句“Why 要一致”和“还有一句成立就不整条退场”是独立审查之后补的，试验时没有。
+一批 10 条新知识一次调用；先给这批提交的说明和改动（`s4_code._bounded` 截过的，放在 `<source-data>` 里），再给相关旧条目（`relations_v2.candidates` 找出，写成 `- <id> | <首行>`、`(recorded from <日期>)`、其余正文），最后是下面的规则。`temperature` 不传（Opus 不接受），`max_tokens` 12000，读超时 300 秒。最后两句“Why 要一致”和“还有一句成立就不整条退场”是独立审查之后补的，`decided_by_person` 是实现验收时补的，试验时都没有。
 
 ```text
 You keep a knowledge base true. The commits above were merged; every entry below is older than them. Find the entries that these commits made false, and correct each so that, read whole, it is true now. Most entries need nothing: answer only those.
@@ -164,9 +164,10 @@ For each such entry, one item:
 - because: one to three passages copied word for word from the commits' messages or diffs (each a contiguous run of at least six words, without the diff's leading + or -) that together show it is false now. If the commits do not say it in so many words, leave the entry out.
 - gone: true when the thing the entry is about no longer exists or can no longer happen (a removed mechanism, a pitfall that a change made impossible), so that a reader would be misled by keeping it. Then give no edits.
 - edits: otherwise, every statement of the entry that is false now, its title included. quote: the shortest whole clause or sentence, copied word for word from the entry. now: what is true instead, saying only what the passages in because show, no more; empty to drop it. After all edits the title, the text and the reason (Why) must agree with each other. As long as one piece of the entry's advice still holds, use edits, never gone.
+- decided_by_person: true when the entry itself says that a person or group of people (the user, an owner, a customer, a manager, someone by name) decided, asked for, required, preferred or forbade what it says. False when it only mentions people, for example what a user sees or clicks.
 
 Leave the entry out when it is merely less detailed or less complete than the commits, when it still holds beside a new case, when it speaks of another component, repository, page, version or older system than the one changed, when it tells the past or the reason a decision was taken then, or when the commit only plans or intends the change. When unsure, leave it out: a wrong correction costs more than a missed one.
 ```
 
-返回结构：`corrections[]`，每项 `entry`（`<id> | <首行>`）、`because[]`、`gone`、`edits[]`（`quote`、`now`）。
+返回结构：`corrections[]`，每项 `entry`（`<id> | <首行>`）、`because[]`、`gone`、`edits[]`（`quote`、`now`）、`decided_by_person`（没回答按“是”处理）。
 代码核对时，引文比较先去掉空白和标点（`re.sub(r"[\W_]+", "", s.lower())`），diff 每行开头的 `+`、`-` 也先去掉；`because` 每段去掉后不足 20 个字符的不算依据。

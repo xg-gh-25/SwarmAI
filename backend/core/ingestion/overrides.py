@@ -102,7 +102,7 @@ import re
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -492,7 +492,10 @@ def check_correction(conn: sqlite3.Connection, *, workspace: Path, project: str 
         return no("not_found")
     if entry.span_hash != corrects.span_hash:
         return no("changed")
-    why = refusal(standing(conn, workspace, project, entry), commits)
+    allowed = standing(conn, workspace, project, entry)
+    if corrects.own_only:                  # as it was read when the correction was made
+        allowed = replace(allowed, own_only=True)
+    why = refusal(allowed, commits)
     return no(why) if why else Checked(targets=[entry.anchor])
 
 

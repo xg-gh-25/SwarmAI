@@ -9,7 +9,8 @@ and the run again before an entry is retired without a successor.
   has in its file (``span_hash``);
 - ``standing`` — what an entry allows, from the stores: only an entry a machine wrote and
   nobody changed since may be corrected, never one resting on the person's words; one that
-  may be a person's decision (it speaks of them) only by the person's own commits; and when what it says was true
+  names or quotes the person only by the person's own commits (``own_only``, which the
+  caller also sets for an entry the model reads as a person's decision); and when what it says was true
   (its ``said``), since only a later commit may correct it. An entry nothing is recorded about
   has no time and is left alone;
 - ``refusal`` — why these commits may not correct that entry, or None;
@@ -20,7 +21,7 @@ same renderer (``ddd_entry_lifecycle.render_ddd_unit``); one that does not come 
 is not corrected, so what an edit does not quote stays as it was, letter for letter.
 
 Public: ``DocEntry``, ``doc_entries``, ``Fields``, ``Standing``, ``standing``, ``refusal``,
-``edited``, ``said_of``, ``says_a_person_decided``, ``squash``, ``USER_REASONS``.
+``edited``, ``said_of``, ``names_the_person``, ``squash``, ``USER_REASONS``.
 """
 from __future__ import annotations
 
@@ -149,18 +150,14 @@ class Fields:
 
 # ── what it allows ────────────────────────────────────────────────────────────
 
-# Whether an entry is a person's decision. Nothing records it apart from the words CDF itself
-# confirmed (``unit_basis``), and no list of the ways to say "they decided" is ever whole. So
-# an entry that speaks of a person at all counts, whatever it says of them: the word for one,
-# in the singular or plural, alone or in a compound, or their name. Too much is caught on
-# purpose: a yes only means that a teammate's commit leaves the entry alone and the run says
-# where it is. A decision told without any such word is not known for one.
+# Whether an entry is a person's decision is a question of meaning: the model that proposes a
+# correction answers it for each entry (``corrections.SCHEMA``: ``decided_by_person``). What
+# code knows for certain is added to that, never taken from it: the person's name, their own
+# words quoted by a session, words CDF recorded as theirs (``standing``). A word such as "user"
+# says nothing about who decided: a third of a project's entries only describe what one sees.
 # scripts written without spaces: a letter of these next to a word does not make it another
 _CJK = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
 _LETTER = rf"[^\W{_CJK}]"
-_PERSON = (rf"(?<!{_LETTER})(?:(?:user|person|owner|human|operator|maintainer|customer|stakeholder)s?|people"
-           rf"|usuari[oa]s?|utilisat(?:eur|rice)s?|(?:be)?nutzer\w*|anwender\w*)(?!{_LETTER})|пользовател"
-           r"|用户|用戶|使用者|本人|客户|客戶|顾客|顧客|所有者|负责人|負責人|维护者|維護者|老板|老闆|ユーザ|사용자")
 
 
 def _named(name: str) -> str:
@@ -173,7 +170,7 @@ def _named(name: str) -> str:
 
 @functools.lru_cache(maxsize=32)
 def _persons(names: tuple[str, ...]) -> re.Pattern[str]:
-    return re.compile("|".join([_PERSON, *map(_named, names)]), re.IGNORECASE)
+    return re.compile("|".join(map(_named, names)) or r"(?!)", re.IGNORECASE)
 
 
 #: the sources that write down what was said in a session: what they quote in 「」 is the
@@ -181,8 +178,8 @@ def _persons(names: tuple[str, ...]) -> re.Pattern[str]:
 _SESSION_SOURCES = frozenset({"S1", "S2", "S7"})
 
 
-def says_a_person_decided(text: str, names: Sequence[str] = (), *, source: str = "") -> bool:
-    """Whether an entry may be a person's decision: it speaks of them, or quotes them."""
+def names_the_person(text: str, names: Sequence[str] = (), *, source: str = "") -> bool:
+    """Whether an entry names the person, or quotes them."""
     return (source in _SESSION_SOURCES and "「" in text) or bool(_persons(tuple(names)).search(text))
 
 
@@ -204,8 +201,11 @@ def read_person_names(workspace: Path, repos: Sequence[Path]) -> list[str]:
         text = (Path(workspace) / ".context" / "USER.md").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         text = ""
-    found += re.findall(r"^- \*\*(?:Name|What to call you):\*\*[ \t]*(\S.*)$", text, re.MULTILINE)
-    names = {n.strip() for name in found for n in [name, *re.split(r"[\s,(/)]+", name)]}
+    # a line may say more than the name ("Ada — call her **Lady A**"): of its words, the ones
+    # written as names are taken, or every entry with "call" in it would speak of the person
+    said = re.findall(r"^- \*\*(?:Name|What to call you):\*\*[ \t]*(\S.*)$", text, re.MULTILINE)
+    words = [w for line in [*found, *said] for w in re.split(r"[\s,;:()/*_`\"'“”—–]+", line)]
+    names = {n.strip() for n in found} | {w for w in words if w != w.lower() or not w.isascii()}
     # a login that only repeats a name in small letters may be a common word ("will", "mark")
     names |= {n for n in logins if len(n) >= 4 and n not in {m.lower() for m in names}}
     return sorted(n for n in names if len(n) >= 2 and not n.isdigit())
@@ -274,8 +274,14 @@ def _written_line(unit_id: str, claim: Mapping[str, Any]) -> str:
     """The entry line the writer wrote for the unit, rendered from its record; "" when it
     cannot be."""
     from .writer import render_unit
+    claim = dict(claim)
+    if claim.get("kind") == "gap":
+        # an open issue, as the writer wrote one while they were kept in the documents
+        # (until docs/design/2026-11-30-cdf-gaps-out-of-ddd.md)
+        claim.update(kind="cognition", type="guideline", how=claim.get("proposed_next"),
+                     applicability=f"gap kind: {claim.get('gap_kind') or 'unknown'}")
     try:
-        block = render_unit({"destination": {"store": "DDD"}}, unit_id, dict(claim))
+        block = render_unit({"destination": {"store": "DDD"}}, unit_id, claim)
     except (TypeError, ValueError, AttributeError):
         return ""
     return block.split("\n", 1)[0]
@@ -303,7 +309,7 @@ def standing(conn: sqlite3.Connection, workspace: Path, project: str, entry: Doc
     """What *entry* allows (module doc). Raises ``sqlite3.Error`` when the store cannot be
     read: nothing is decided on a guess."""
     fields = Fields.of(entry.text)
-    own_only = says_a_person_decided(entry.text, person_names(conn, project), source=entry.source)
+    own_only = names_the_person(entry.text, person_names(conn, project), source=entry.source)
     if entry.twin:
         return Standing("ambiguous")
     if entry.cand is None:
@@ -371,10 +377,13 @@ _MARKUP = ("<!--", "-->", "**")
 def edited(fields: Fields, edits: Sequence[Mapping[str, Any]]) -> tuple[Fields | None, str | None]:
     """*fields* with each edit's ``quote`` replaced by its ``now`` (empty: dropped), or (None,
     why not): a quote that is not exactly once in the entry, inside one field; new text that
-    says the same or only adds to it; markup; two quotes that overlap; nothing left of the
+    says the same; markup; two quotes that overlap; nothing left of the
     title or the statement."""
     if not edits:
         return None, "no_edit"
+    # an answer that only adds to what the entry says shows nothing false in it; one that
+    # replaces a sentence may narrow another on the way ("…, unless B")
+    adds = 0
     line = fields.line()
     spans: dict[str, list[tuple[int, int, str]]] = {}
     for edit in edits:
@@ -388,10 +397,11 @@ def edited(fields: Fields, edits: Sequence[Mapping[str, Any]]) -> tuple[Fields |
             return None, "markup"
         if now and squash(now) == squash(quote):
             return None, "same_text"
-        if now and squash(quote) in squash(now):
-            return None, "only_adds"
+        adds += bool(now) and squash(quote) in squash(now)
         start = getattr(fields, name).index(quote)
         spans.setdefault(name, []).append((start, start + len(quote), now))
+    if adds == len(edits):
+        return None, "only_adds"
     changed: dict[str, str] = {}
     for name, parts in spans.items():
         text, end = getattr(fields, name), len(getattr(fields, name)) + 1
