@@ -59,6 +59,9 @@ from jobs import bedrock
 FEATURE = "inbox.triage"           # the usage ledger's name for these calls
 MODEL_LANES = (Lane.REPLY, Lane.AWARE, Lane.TREND, Lane.SKIP)  # PROPOSED is only for submitted drafts
 TEXT_LIMIT = 4000                  # characters of one candidate's text in the prompt
+#: a code host's notification reasons about its own build runs: they belong to the
+#: repository's CI, which reports there, and would bury what people wrote. Never shown
+BUILD_REASONS = frozenset({"ci_activity"})
 CONTEXT_MESSAGES = 3               # earlier messages of the same thread shown with a candidate
 CONTEXT_LIMIT = 1000               # characters of each of those
 MAX_BATCH = 40                     # candidates per model call (~7,000 characters each at most)
@@ -94,7 +97,7 @@ def rule_lane(msg: Message, me: Identity, category: SourceCategory,
 
     Order matters when a message carries several flags: a feed is always TREND; a bot,
     no-reply sender or calendar invite is SKIP even when it addresses the person (it expects
-    no answer); a direct message or mention is REPLY even in list mail or a watched channel
+    no answer), and so is a build run's notice (``BUILD_REASONS``, not sent to the model); a direct message or mention is REPLY even in list mail or a watched channel
     (an explicit ask is never dropped below AWARE); bulk mail, watched channels and any other
     conversation message are AWARE with no floor, for the model to judge. A sender in
     *quiet* (the person said this sender never waits on a reply) is AWARE with no floor; the
@@ -105,6 +108,8 @@ def rule_lane(msg: Message, me: Identity, category: SourceCategory,
         return RuleVerdict(Lane.TREND, None)
     if msg.is_bot or msg.is_invite:
         return RuleVerdict(Lane.SKIP, None)
+    if msg.extra.get("reason") in BUILD_REASONS:
+        return RuleVerdict(Lane.SKIP, Lane.SKIP)
     if (msg.author_id or "").strip().lower() in quiet:
         return RuleVerdict(Lane.AWARE, None)
     if msg.is_direct or msg.mentions_me:

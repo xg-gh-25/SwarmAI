@@ -107,6 +107,11 @@ class ItemOut(BaseModel):
     # why triage could not lower it: "replied_recently" = the person replied to this author
     # on this channel in the last 30 days, so a direct message or mention stays in 等你回复
     floor_reason: str = ""
+    # AWARE items that need an action, by due date: late | week | later ("" asks nothing);
+    # `batch`: notices with the same value are one thing to do (core.inbox.agenda)
+    when: str = ""
+    batch: str = ""
+    confidence: Optional[int] = None  # PROPOSED items: how sure their producer is, 0-10
 
 
 class TargetOut(BaseModel):
@@ -211,6 +216,15 @@ class TrendSummaryOut(BaseModel):
     points: list[TrendPoint] = Field(default_factory=list)
     feeds: int = 0
     watched_repos: int = 0
+    day: str = ""                 # the day `points` were picked, YYYY-MM-DD local
+    read_from: int = 0            # how many feed items arrived in the last 24 h
+    earlier: list[TrendDay] = Field(default_factory=list)   # the days before, newest first
+
+
+class TrendDay(BaseModel):
+    """One earlier day's pick of the feeds."""
+    day: str                      # YYYY-MM-DD, local
+    points: list[TrendPoint] = Field(default_factory=list)
 
 
 class SourceLatency(BaseModel):

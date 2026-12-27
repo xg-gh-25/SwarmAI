@@ -10,8 +10,8 @@ person's, written only by the Bots page.
 A Bot can only be put together from these. Anything else needs code first (see "When
 it cannot be built").
 
-- **Inputs** (what it reads): `inbox` (every conversation source the person connected:
-  Slack, mail, GitHub, feeds), `calendar` (the person's Outlook calendar, read through
+- **Inputs** (what it reads): `inbox` (the person's work channels: Slack and mail; never
+  GitHub or the feeds, which have their own Bots), `calendar` (the person's Outlook calendar, read through
   their Outlook mail source; structured facts only: times, attendees' ids, response
   status) and `code_review` (the changes waiting for the person's review, read with their
   own login from each review source this machine has: one revision of one change at a

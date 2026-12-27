@@ -335,8 +335,9 @@ class InboxAdapter:
             replied[key] = replied.get(key, False) or bool(facts.get("bot_draft"))
             misrouted += facts.get("lane") == "aware"
         latency = await store.latency_overall(MEASURE_DAYS)
-        bot_sends = [s for s in await db.inbox_sent_with_drafts(since)
-                     if str(s["model"] or "").startswith(drafting.BOT_MAKER_PREFIX)
+        mine = {r["id"] for r in await db.inbox_list_sources() if owner_of(r["kind"]) == INBOX}
+        bot_sends = [s for s in await db.inbox_sent_with_drafts(since) if s["source_id"] in mine
+                     and str(s["model"] or "").startswith(drafting.BOT_MAKER_PREFIX)
                      and s["origin"] == "click"]
 
         def share(n: int, of: int) -> Optional[float]:

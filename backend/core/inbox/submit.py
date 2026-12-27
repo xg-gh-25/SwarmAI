@@ -62,6 +62,7 @@ class SubmitRequest:
     ask: str = ""            # one sentence: what the person is asked to decide
     author: str = ""
     url: str = ""
+    confidence: Optional[int] = None   # how sure the producer is, 0-10
     external_id: str = ""    # the producer's id of this proposal (kept in the producer's own
     #                          namespace); default: one proposal per thread
 
@@ -131,6 +132,9 @@ async def submit(req: SubmitRequest) -> dict:
     """Store a proposed reply as a PROPOSED item. Returns ``{item_id, created}``."""
     from database import db
     _check_producer(req.producer)
+    if req.confidence is not None and (isinstance(req.confidence, bool) or not isinstance(req.confidence, int)
+                                       or not 0 <= req.confidence <= 10):
+        raise SubmitRefused("confidence is a whole number from 0 to 10")
     row = await _source_row(req.source_id, req.thread_ref)
     source_id = row["id"]
     try:
@@ -166,7 +170,8 @@ async def submit(req: SubmitRequest) -> dict:
         url=req.url or (first.url if first else ""), title=req.title or (first.title if first else ""))
     item_row = store.message_to_item_row(source_id, msg, Lane.PROPOSED, None,
                                          origin=f"submit:{req.producer}", reason=req.ask[:300],
-                                         producer=req.producer, triaged=True)
+                                         producer=req.producer, triaged=True,
+                                         confidence=req.confidence)
     stored = await db.inbox_insert_items([item_row])
     item_id, created = stored[msg.external_id]
     if not created:
@@ -232,6 +237,7 @@ The JSON object (UTF-8):
   producer      who submits: letters, digits, '.', '_' or '-' (shown in the Inbox)
 plain submit (a proposed reply, sent only on the person's click):
   draft, title, text, ask, author, url, external_id   (all optional)
+  confidence    how sure the producer is, 0-10 (optional)
 --sent (a record of a reply already sent by the job; nothing is sent):
   external_msg_id (required), text (required), url, to_label, title, sent_at, external_id
 Prints one JSON line; exit 0 stored, 1 refused (reason on stderr), 2 usage."""
@@ -276,7 +282,8 @@ async def _run(sent: bool, data: dict) -> dict:
         return await submit(SubmitRequest(
             *common, draft=_str(data, "draft"), title=_str(data, "title"),
             text=_str(data, "text"), ask=_str(data, "ask"), author=_str(data, "author"),
-            url=_str(data, "url"), external_id=_str(data, "external_id")))
+            url=_str(data, "url"), confidence=data.get("confidence"),
+            external_id=_str(data, "external_id")))
     finally:
         await close_all_pools()
 

@@ -399,6 +399,7 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
             can_send = category is SourceCategory.CONVERSATION and bool(await source.can_send())
             await send.reconcile_unknown(row, source)
             result = await source.pull(row.get("cursor"))
+            await _check_proposed(row, source)
         await ingest(row, me, category, list(result.messages))
         health = (SourceHealth.OK if category is SourceCategory.FEED or can_send
                   else SourceHealth.READ_ONLY).value
@@ -481,6 +482,56 @@ def clamp_lane(rule: Lane, floor: Optional[Lane], answer: Lane) -> Lane:
     return answer
 
 
+#: how often the thread of an open proposed reply is looked at again, and how many a pull
+PROPOSED_CHECK_EVERY = timedelta(hours=6)
+PROPOSED_CHECKS_PER_PULL = 5
+#: item id -> when its thread was last looked at (this process)
+_proposed_checked: dict[str, datetime] = {}
+
+
+async def _check_proposed(row: dict, source) -> int:
+    """Withdraw the proposed replies of *row* whose thread was closed meanwhile (an optional
+    ``thread_state(ref)`` of the source says so): nobody reads an answer there any more, and
+    the person should not decide about it. The item is dismissed with meta
+    ``thread_closed``, no owner feedback; one with no title gets its thread's. A thread that
+    cannot be read is looked at again later. Returns how many were withdrawn."""
+    from database import db
+    look = getattr(source, "thread_state", None)
+    if not callable(look):
+        return 0
+    now, withdrawn, looked = store.now(), 0, 0
+    items = await db.inbox_open_proposed(row["id"])
+    for gone in set(_proposed_checked) - {i["id"] for i in items}:
+        _proposed_checked.pop(gone, None)
+    for item in items:
+        last = _proposed_checked.get(item["id"])
+        if last is not None and now - last < PROPOSED_CHECK_EVERY:
+            continue
+        if looked >= PROPOSED_CHECKS_PER_PULL:
+            break
+        looked += 1
+        _proposed_checked[item["id"]] = now
+        try:
+            state = await look(store.ref_from_json(item["thread_ref"]))
+        except (SourceAuthError, RateLimited):
+            raise
+        except Exception as exc:  # noqa: BLE001 — looked at again later
+            logger.info("inbox: the thread of a proposed reply could not be read (%s)", type(exc).__name__)
+            continue
+        if state is None:
+            continue
+        if state.get("closed"):
+            meta = {**json.loads(item["meta"] or "{}"), "thread_closed": store.ts(now)}
+            withdrawn += bool(await db.inbox_update_item(
+                item["id"], store.ts(now), expect_state="open", state="dismissed",
+                meta=json.dumps(meta, ensure_ascii=False)))
+        elif not item["title"] and state.get("title"):
+            await db.inbox_update_item(item["id"], store.ts(now), title=str(state["title"])[:500])
+    if withdrawn:
+        logger.info("inbox: %d proposed repl(ies) withdrawn, their threads are closed", withdrawn)
+    return withdrawn
+
+
 async def ingest(row: dict, me, category: SourceCategory, messages: list[Message]) -> dict:
     """Store and triage one pull's messages. Returns counts for the log and tests."""
     from database import db
@@ -503,7 +554,7 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
             continue
         kept.append((msg, verdict.lane, verdict.floor))
     stored = await db.inbox_insert_items(
-        [store.message_to_item_row(sid, m, lane, floor) for m, lane, floor in kept]
+        [store.message_to_item_row(sid, m, lane, floor, triaged=floor is Lane.SKIP) for m, lane, floor in kept]
         + [store.message_to_item_row(sid, m, Lane.SKIP, None, triaged=True, product_notice=True)
            for m in notices])
     candidates: list[Candidate] = []
@@ -513,6 +564,8 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
         item_id, inserted = stored[msg.external_id]
         context = tuple(by_thread.get(msg.thread.key(), [])[-3:])
         by_thread.setdefault(msg.thread.key(), []).append(msg)
+        if floor is Lane.SKIP:
+            continue        # the rules are sure (triage.BUILD_REASONS): no model call
         if inserted and item_id not in seen:
             seen.add(item_id)
             candidates.append(Candidate(id=item_id, source_kind=msg.thread.source_kind,
@@ -543,6 +596,11 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     if category is SourceCategory.CONVERSATION and for_inbox and (own or kept):
         from core.inbox.open_loops import hand_off
         handed = await hand_off(sid, me, own, [m for m, _l, _f in kept])
+    elif category is SourceCategory.CONVERSATION and kept:
+        # another Bot's source: only that someone wrote, so a loop kept from before the
+        # sources were split still closes when it is answered; it opens none
+        from core.inbox.open_loops import hand_off
+        await hand_off(sid, me, [], [m for m, _l, _f in kept])
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
     new_items = sum(1 for _i, ins in stored.values() if ins)
     if for_inbox and (new_items or closed or triaged or handed):

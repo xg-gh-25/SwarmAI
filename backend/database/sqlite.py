@@ -4814,7 +4814,7 @@ class SQLiteDatabase(BaseDatabase):
                                    "interval_s", "cursor", "me", "can_send", "health", "fix",
                                    "last_pull_at", "last_attempt_at", "last_error", "failing_s"))
     _INBOX_ITEM_SET = frozenset(("lane", "priority", "reason", "state", "snooze_until",
-                                 "triaged_at", "meta"))
+                                 "triaged_at", "meta", "title"))
     #: origin: only a resend of a failed automatic send changes it, to ``click``
     _INBOX_SEND_SET = frozenset(("status", "external_msg_id", "url", "error", "sent_at", "origin"))
     INBOX_BUTTON_COLS = ("id", "secret_sha", "bot_id", "item_id", "draft_id", "text_sha",
@@ -5498,6 +5498,28 @@ class SQLiteDatabase(BaseDatabase):
                 "INSERT INTO inbox_trend_summaries (id, day, generated_at, points) VALUES (?, ?, ?, ?)",
                 (row["id"], row["day"], row["generated_at"], row["points"]))
             await conn.commit()
+
+    async def inbox_trend_summaries(self, limit: int) -> list[dict]:
+        """The newest *limit* days' summaries, newest first."""
+        return await self._inbox_fetch(
+            "SELECT id, day, generated_at, points FROM inbox_trend_summaries "
+            "ORDER BY day DESC, generated_at DESC LIMIT ?", (limit,), ("id", "day", "generated_at", "points"))
+
+    async def inbox_count_since(self, lane: str, since: str, owner: Optional[str] = None) -> int:
+        """How many items of a lane were received since ``since``."""
+        owned, params = self._inbox_owned(owner)
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            row = await (await conn.execute(
+                f"SELECT COUNT(*) FROM inbox_items WHERE lane = ? AND received_at >= ?{owned}",
+                (lane, since, *params))).fetchone()
+        return int(row[0])
+
+    async def inbox_open_proposed(self, source_id: str) -> list[dict]:
+        """The open proposed replies of a source, oldest first."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? "
+            "AND lane = 'proposed' AND state = 'open' ORDER BY received_at, id",
+            (source_id,), self.INBOX_ITEM_COLS)
 
     async def inbox_latest_trend_summary(self) -> Optional[dict]:
         rows = await self._inbox_fetch(

@@ -525,6 +525,25 @@ class GitHubSource:
         )
         return Thread(ref=ref, messages=messages, target=target)
 
+    async def thread_state(self, ref: ThreadRef) -> Optional[dict]:
+        """``{"closed", "title"}`` of an issue, pull request or discussion now; None when the
+        reference names none or it is not found (what a proposed reply is checked against,
+        ``core.inbox.runner``)."""
+        repo, number, kind = self._parts(ref)
+        if number is None or kind == "none":
+            return None
+        if kind == "discussion":
+            query = ("query($id:ID!){node(id:$id){... on Discussion{title closed locked}}}")
+            data = await self._api("discussion_comments", "graphql", method="POST",
+                                   body={"query": query, "variables": {"id": str(ref.data.get("discussion_id") or "")}})
+            found = ((data or {}).get("data") or {}).get("node")
+        else:
+            found = await self._api("issue", f"repos/{repo}/issues/{number}")
+        if not isinstance(found, dict) or not found:
+            return None
+        closed = bool(found.get("closed")) or found.get("state") == "closed" or bool(found.get("locked"))
+        return {"closed": closed, "title": str(found.get("title") or "")}
+
     # -- reply -----------------------------------------------------------------------
 
     async def reply(self, ref: ThreadRef, text: str) -> SendReceipt:

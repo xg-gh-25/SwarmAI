@@ -129,8 +129,8 @@ async def test_only_an_inbox_channels_pull_reaches_the_inbox_bot(world, monkeypa
     from database import db
     checks, handed = [], []
 
-    async def hand_off(sid, *a):
-        handed.append(sid)
+    async def hand_off(sid, me, own, others):
+        handed.append(bool(own))
         return 0
     monkeypatch.setattr(triggers, "check_now", checks.append)
     monkeypatch.setattr(open_loops, "hand_off", hand_off)
@@ -139,9 +139,11 @@ async def test_only_an_inbox_channels_pull_reaches_the_inbox_bot(world, monkeypa
         return 0
     monkeypatch.setattr(runner, "_triage", no_triage)
     row = await db.inbox_get_source(f"{kind}-1")
-    got = await runner.ingest(row, fx.ME, SourceCategory.CONVERSATION, [fx.msg("new", thread=77)])
+    got = await runner.ingest(row, fx.ME, SourceCategory.CONVERSATION, [fx.msg("new", thread=77),
+                                                                          fx.msg("mine", thread=77, author="U_ME")])
     assert got["stored"] == 1
-    assert (checks == ["inbox"], bool(handed)) == (told, told)
+    # another Bot's source tells only that someone wrote, never what the person wrote
+    assert (checks == ["inbox"], handed) == (told, [told])
 
 
 async def test_the_inbox_bot_is_made_for_a_work_channel_only(monkeypatch):
@@ -238,10 +240,10 @@ async def test_the_page_offers_the_inbox_for_a_work_channel_only(monkeypatch):
     assert "inbox" not in await bots_router._ready_kinds()
     await fx.add_source("slack-1", "slack")
     assert "inbox" in await bots_router._ready_kinds()
-    assert await bots_router._reply_threads() == []
+    assert await bots_router._reply_threads() == frozenset()
     await _item("slack-1", "e1", "reply", 1)
     await _item("github-1", "e2", "reply", 2)
-    assert [s for s, _k in await bots_router._reply_threads()] == ["slack-1"]
+    assert len(await bots_router._reply_threads()) == 1
 
 
 def test_the_sources_page_says_a_work_channel_only_feeds_the_inbox_bot():

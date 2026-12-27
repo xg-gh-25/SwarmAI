@@ -182,6 +182,19 @@ def _changed_fact(bot_id: str, status) -> Optional[bool]:
         return None
 
 
+def _review_keys(bot_id: str, defn) -> Optional[frozenset]:
+    """What waits for the person on a review Bot's page (``review_table.waiting``), as
+    attention keys; none for any other Bot, None when its table cannot be computed."""
+    if "code_review" not in defn.inputs:
+        return _NO_REPLIES
+    from core.bots import review_table
+    try:
+        return frozenset(review_table.waiting(_review_table(bot_id, review_table.DAYS)["rows"]))
+    except Exception as exc:  # noqa: BLE001 — unknown, never a smaller count
+        logger.info("bots: the reviewed changes of %s cannot be read (%s)", bot_id, type(exc).__name__)
+        return None
+
+
 def _card(bot_id: str, checking: frozenset = frozenset(),
           reply_keys: Optional[frozenset] = _NO_REPLIES) -> dict:
     """One Bot's card. *checking*: the Bots whose home check is running now; *reply_keys*:
@@ -225,7 +238,7 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
         proposals = None
     facts = cards.card_facts(
         bot_id, defn, got["rows"], open_escalations=summary["open_escalations"],
-        inbox_reply_keys=reply_keys if bot_id == INBOX_BOT else _NO_REPLIES,
+        inbox_reply_keys=reply_keys if bot_id == INBOX_BOT else _review_keys(bot_id, defn),
         proposals=proposals, draft=draft, changed=None if draft else _changed_fact(bot_id, status))
     return {"id": bot_id, "name": defn.name or bot_id, "keeps": defn.keeps,
             "status": CANT_RUN if status.code == "home_unavailable" else status.state,
@@ -310,31 +323,29 @@ async def _check_homes(bot_ids: list[str]) -> frozenset:
                      if not task.done() and task.get_loop() is loop)
 
 
-def _reply_keys(reply_threads: Optional[list]) -> Optional[frozenset]:
-    """The attention keys of the Inbox's reply-waiting threads (None: unread)."""
-    if reply_threads is None:
-        return None
-    from core.inbox.bot_input import thread_id
-    return frozenset(f"reply:{thread_id(s, k)}" for s, k in reply_threads)
-
-
-def _list(checking: frozenset = frozenset(), reply_threads: Optional[list] = None) -> list[dict]:
+def _list(checking: frozenset = frozenset(), reply_threads: Optional[frozenset] = None) -> list[dict]:
     """Every Bot's card; *reply_threads*: the Inbox's reply-waiting threads, read once for
     the list (None: they could not be read)."""
     from core.bots.definition import list_bots
-    keys = _reply_keys(reply_threads)
-    return [_card(b, checking, keys) for b in list_bots(_workspace())]
+    return [_card(b, checking, reply_threads) for b in list_bots(_workspace())]
 
 
-async def _reply_threads() -> Optional[list]:
-    """The Inbox Bot's threads waiting on the person's reply, or None when they cannot be read."""
+async def _reply_threads() -> Optional[frozenset]:
+    """The attention keys of what waits for the person in the Inbox (cards.attention): a
+    thread that waits on their reply, and what they must do within the week
+    (``core.inbox.agenda``: notices that are one thing to do count once). None when they
+    cannot be read."""
+    from core.inbox.agenda import week_keys
+    from core.inbox.bot_input import thread_id
     from core.inbox.owners import INBOX
     from database import db
     try:
-        return await db.inbox_reply_threads(INBOX)
+        threads = await db.inbox_reply_threads(INBOX)
+        due = week_keys(await db.inbox_open_waiting_items(owner=INBOX))
     except Exception as exc:  # noqa: BLE001 — unreadable: the Inbox Bot's count is unknown
-        logger.info("bots: the Inbox's reply threads cannot be read (%s)", type(exc).__name__)
+        logger.info("bots: what waits in the Inbox cannot be read (%s)", type(exc).__name__)
         return None
+    return frozenset(f"reply:{thread_id(s, k)}" for s, k in threads) | due
 
 
 #: the input kinds in the order the page offers them (as the Sources page lists them)
@@ -519,7 +530,7 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
     except record_hashes.RecordsUnchecked:
         changed = []
     return {
-        **_card(bot_id, checking, _reply_keys(reply_threads)),
+        **_card(bot_id, checking, reply_threads),
         # the inputs the page can add with one click: every kind whose source is connected
         # and that a wake does not read (taken away earlier, or named in bot.yaml but never
         # accepted); "add" calls POST /{id}/inputs/{kind}
@@ -576,18 +587,25 @@ async def list_bots_route() -> list[dict]:
     bots = await _nav(list_bots, _workspace())
     checking = await _check_homes(bots)
     # the Inbox's reply threads: once for the list, only when there is an Inbox Bot
-    replies = await _reply_threads() if INBOX_BOT in bots else []
+    replies = await _reply_threads() if INBOX_BOT in bots else frozenset()
     return await _nav(_list, checking, replies)
 
 
 @router.get("/roster")
 async def bots_roster() -> dict:
-    """What the Bots page lists (``core.bots.roster``): ``{"bots": [...]}``, the person's
-    Bots (their cards, ``kind: bot``) and then the channel Bots, each with its ``group``."""
+    """What the Bots page lists (``core.bots.roster``): ``{"bots": [...], "channels_readable"}``,
+    the person's Bots (their cards, ``kind: bot``) and then the channel Bots, each with its
+    ``group``. ``channels_readable`` false: the Inbox's store could not be read, so the
+    channel Bots are missing, not absent."""
     from core.bots import roster
     mine = [{**card, "kind": "bot", "group": roster.WORK, "waiting": card.get("attention_count"),
              "fresh": 0} for card in await list_bots_route()]
-    return {"bots": [*mine, *await roster.channel_bots()]}
+    try:
+        channels, readable = await roster.channel_bots(), True
+    except Exception as exc:  # noqa: BLE001 — the person's own Bots still list
+        logger.warning("bots: the channel Bots cannot be read (%s)", type(exc).__name__)
+        channels, readable = [], False
+    return {"bots": [*mine, *channels], "channels_readable": readable}
 
 
 @router.get("/attention-count")
@@ -601,7 +619,7 @@ async def bots_attention_count() -> dict:
     from core.bots.definition import list_bots
     from core.bots.templates import INBOX_BOT
     bots = await _nav(list_bots, _workspace())
-    replies = await _reply_threads() if INBOX_BOT in bots else []
+    replies = await _reply_threads() if INBOX_BOT in bots else frozenset()
     rows = await _nav(_list, frozenset(), replies)
     return {"bots": [{"id": r.get("id"), "attention_count": r.get("attention_count"),
                       "draft": bool(r.get("draft"))} for r in rows]}
@@ -705,7 +723,7 @@ async def get_bot(bot_id: str) -> dict:
     from core.bots.templates import INBOX_BOT
     checking = await _check_homes([bot_id])
     # the Inbox Bot's count reads the Inbox's reply threads, as the list does
-    replies = await _reply_threads() if bot_id == INBOX_BOT else []
+    replies = await _reply_threads() if bot_id == INBOX_BOT else frozenset()
     return await _nav(_detail, bot_id, checking, await _ready_kinds(), replies)
 
 
@@ -1077,8 +1095,8 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
     from core.bots.templates import INBOX_BOT
     checking = await _check_homes([bot_id])
     # the card answered is the list's card: the Inbox Bot's count reads the Inbox's replies
-    replies = await _reply_threads() if bot_id == INBOX_BOT else []
-    return await _nav(_card, bot_id, checking, _reply_keys(replies))
+    replies = await _reply_threads() if bot_id == INBOX_BOT else frozenset()
+    return await _nav(_card, bot_id, checking, replies)
 
 
 async def _catch_up(bot_id: str) -> None:

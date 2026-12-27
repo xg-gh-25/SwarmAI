@@ -78,6 +78,7 @@ from schemas.inbox import (
     SourceRefusalBody,
     SourceRefusalOut,
     TargetOut,
+    TrendDay,
     TrendPoint,
     TrendSummaryOut,
 )
@@ -402,6 +403,10 @@ def _enabled_feed_count() -> int:
                if isinstance(f, dict) and f.get("enabled", True) is not False)
 
 
+#: how many earlier days' picks the External Signals page shows under today's
+EARLIER_DAYS = 2
+
+
 @router.get("/trends/summary", response_model=TrendSummaryOut)
 async def trend_summary() -> TrendSummaryOut:
     from database import db
@@ -412,9 +417,13 @@ async def trend_summary() -> TrendSummaryOut:
         repos = json.loads(s["config"] or "{}").get("watched_repos")
         if s["enabled"] and isinstance(repos, list):
             watched += len(repos)
-    points = [TrendPoint(**p) for p in json.loads(latest["points"])] if latest else []
+    days = [(d["day"], [TrendPoint(**p) for p in json.loads(d["points"])])
+            for d in await db.inbox_trend_summaries(1 + EARLIER_DAYS)]
+    read_from = await db.inbox_count_since("trend", store.ts(store.now() - timedelta(hours=24)), "signals")
     return TrendSummaryOut(generated_at=latest["generated_at"] if latest else None,
-                           points=points, feeds=feeds, watched_repos=watched)
+                           points=days[0][1] if days else [], day=days[0][0] if days else "",
+                           feeds=feeds, watched_repos=watched, read_from=read_from,
+                           earlier=[TrendDay(day=day, points=points) for day, points in days[1:]])
 
 
 async def _sources_out() -> list[SourceOut]:

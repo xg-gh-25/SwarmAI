@@ -8,7 +8,7 @@ comments proposed for them) and External Signals (the feeds). It is there once t
 connected a source of it, reads on its sources' own interval, runs no wake, and never
 sends a message by itself. Its row:
 
-- ``status``: ``offline`` when a source of it cannot be read (``status_params.sources``,
+- ``status``: ``offline`` when a source of it needs a sign-in or has not been readable for long (``status_params.sources``,
   each with its fix, as a Bot's), ``paused`` when every one is switched off, ``connecting``
   before the first read, else ``online``;
 - ``waiting``: what a person has to decide there (threads awaiting a reply, proposed
@@ -21,14 +21,26 @@ Public: ``WORK``, ``EXTERNAL``, ``channel_bots``.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from core.inbox.owners import GITHUB, SIGNALS, owner_of
 
 WORK = "work"
 EXTERNAL = "external"
 _CHANNELS = (GITHUB, SIGNALS)
-_FAILING = ("auth_failed", "error")
+#: a feed that could not be read for this long is said to be failing (one failed read of any
+#: source is not: it is tried again at the next one)
+FEED_STALLED = timedelta(days=1)
+
+
+def _failing(row: dict) -> bool:
+    from core.inbox import health, store
+    if row["health"] == "auth_failed":
+        return True
+    if row["category"] == "conversation":
+        return health.stalled_since(row) is not None
+    last = store.parse_ts(row["last_pull_at"] or row["created_at"])
+    return row["health"] == "error" and last is not None and store.now() - last > FEED_STALLED
 
 
 def _status(rows: list[dict]) -> tuple[str, str, dict]:
@@ -37,7 +49,7 @@ def _status(rows: list[dict]) -> tuple[str, str, dict]:
     if not on:
         return "paused", "paused", {}
     broken = [{"kind": r["kind"], "source": "", "fix": r["fix"] or "", "why": r["last_error"] or ""}
-              for r in on if r["health"] in _FAILING]
+              for r in on if _failing(r)]
     if broken:
         return "offline", "offline", {"sources": broken}
     if not any(r["last_pull_at"] for r in on):

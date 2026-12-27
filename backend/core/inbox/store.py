@@ -81,6 +81,7 @@ import importlib
 import json
 import logging
 import pkgutil
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional, TypeVar
@@ -95,6 +96,7 @@ from core.inbox.models import (
     SourceHealth,
     ThreadRef,
 )
+from core.inbox import agenda
 from core.inbox.mojibake import undo_latin1
 from core.inbox.owners import INBOX, owner_of
 from core.inbox.sources import base as sources_base
@@ -338,7 +340,8 @@ def _recipients(extra: dict) -> Optional[list[str]]:
 def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optional[Lane],
                         *, origin: str = "pull", state: ItemState = ItemState.OPEN,
                         reason: str = "", producer: Optional[str] = None,
-                        triaged: bool = False, product_notice: bool = False) -> dict:
+                        triaged: bool = False, product_notice: bool = False,
+                        confidence: Optional[int] = None) -> dict:
     """A new ``inbox_items`` row for one message. Only facts the UI shows are kept: the
     excerpt is the first 2,000 characters (drafts and sends fetch the thread again).
     ``product_notice``: written by the product's own Slack delivery bot (meta
@@ -356,6 +359,8 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
         meta["recipients"] = recipients
     if producer:
         meta["producer"] = producer
+    if confidence is not None:
+        meta["confidence"] = confidence     # a proposed reply's, 0-10 (core.inbox.submit)
     if product_notice:
         meta["product_notice"] = True
     return {
@@ -450,7 +455,25 @@ def item_out(row: dict) -> dict:
         "needs_action": bool(meta.get("needs_action")), "due": _due(meta.get("due")),
         "thread_count": max(1, int(row.get("thread_count") or 1)),
         "floor_reason": str(meta.get("floor_reason") or ""),
+        "when": agenda.when(row), "batch": agenda.batch(row),
+        "confidence": _confidence(row, meta),
     }
+
+
+#: a proposal's confidence as a producer wrote it into its question before submissions had a
+#: field for it ("... 7/10 ...")
+_CONFIDENCE_TEXT = re.compile(r"(?<!\d)(10|\d)/10(?!\d)")
+
+
+def _confidence(row: dict, meta: dict) -> Optional[int]:
+    """How sure the producer of a proposed reply is, 0-10; None when it did not say."""
+    if row["lane"] != Lane.PROPOSED.value:
+        return None
+    value = meta.get("confidence")
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    found = _CONFIDENCE_TEXT.search(row["reason"] or "")
+    return int(found.group(1)) if found else None
 
 
 def _due(value: Any) -> Optional[str]:

@@ -11,8 +11,11 @@ database. A fact passed as None could not be read.
 **attention_count** is the number of things the person has to do now, counted as a set of
 keys, one namespace per kind of action:
 
-- ``reply:<thread>``: an Inbox thread that waits on the person's reply (the Inbox Bot only:
-  every other Bot gets an empty set, which is "not applicable", not "unread");
+- ``reply:<thread>`` and ``due:<batch>`` (the Inbox Bot only): a thread that waits on the
+  person's reply, and something they must do within the week (``core.inbox.agenda``);
+- ``approve:<change>`` and ``unfixed:<comment>`` (a review Bot only): what waits on its page
+  (``review_table.waiting``). Any other Bot gets an empty set, which is "not applicable",
+  not "unread";
 - ``escalation:<subject>``: an open escalation, keyed on what it is about
   (``ledger.escalation_subject``: several open ones that ask the person to decide about one
   thread, as an older version recorded once per rewording, are one thing to do), except one

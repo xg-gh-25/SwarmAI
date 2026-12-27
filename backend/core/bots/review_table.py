@@ -515,6 +515,21 @@ def items(records: list[dict], kept: Optional[dict] = None, *,
     return out
 
 
+def waiting(table: list[dict]) -> list[str]:
+    """What waits for the person among the rows of ``rows``, one key each: a change they can
+    approve now, and each blocking comment still open on a change that was merged with it
+    (the Work page's first two groups: desktop BotReviewTable.groupsOf) that they made no
+    choice about. A finding only shown to them is not something to do, so it has none."""
+    keys = [f"approve:{r['key']}" for r in table if r.get("can_approve")]
+    for r in table:
+        if r.get("advice") != "fix_after_merge":
+            continue
+        keys += [f"unfixed:{f['item']}" for f in r["findings"]
+                 if f.get("kind") == "blocking" and f.get("item") and not f.get("choice")
+                 and f.get("state") not in ("fixed", "kept")]
+    return keys
+
+
 def rows(records: list[dict], kept: Optional[dict] = None, *, days: int = DAYS,
          now: Optional[datetime] = None, stale_s: float = 900.0) -> dict:
     """The table (module docstring) from a Bot's ledger *records* and the stored live
