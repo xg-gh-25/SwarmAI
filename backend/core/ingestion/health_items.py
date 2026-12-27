@@ -100,7 +100,9 @@ DEST_ASK = (
     "share, and fix it where that cause is in this workspace (for example a Brain's own rules or "
     "skills that lead entries to this destination). When the cause is in the product's extraction "
     "standard (what SwarmAI's after-session review is told to write), change nothing there: "
-    "report not_resolved and name that cause. Never withdraw, delete or edit an entry: that is "
+    "report not_resolved and name that cause. When the cause is already fixed and only samples "
+    "from before the fix keep the share low, report resolved with clears_at: the time enough of "
+    "them are over 7 days old. Never withdraw, delete or edit an entry: that is "
     "the person's. The share moves only as new entries are judged, over the next week; this item "
     "clears by itself at the first health pass that sees the destination at or above its target."
 )
@@ -222,7 +224,9 @@ def message(detail: dict) -> tuple[str, list[tuple[str, str]], list[str]]:
     ask = (f"Cognitive Distillation's health check {cid} ({name}) fails. {fix} Then start a re-check "
            "(`\"$SWARM_BACKEND_BIN\" api POST /api/ingestion/cognition-health/recheck`), read the check "
            "once it finishes (`\"$SWARM_BACKEND_BIN\" api GET /api/ingestion/cognition-health`) and "
-           "report resolved only when it passes. This item clears by itself at the first health pass "
+           "report resolved when it passes. When the cause is fixed and only failures from before "
+           "the fix, still inside the period the check counts, keep it failing, report resolved with "
+           "clears_at: the time enough of them have left that period. This item clears by itself at the first health pass "
            "that sees the check pass. Never withdraw or delete an entry to make a check pass: that is "
            "the person's.")
     facts = [("What it measures", measures), ("Its value", _values(detail.get("value") or {})),

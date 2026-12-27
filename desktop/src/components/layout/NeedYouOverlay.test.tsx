@@ -23,6 +23,7 @@ vi.mock('react-i18next', () => {
     (node, part) => (node as Record<string, unknown> | undefined)?.[part], en) as string | undefined;
   return {
     useTranslation: () => ({
+      i18n: { language: 'en' },
       t: (key: string, o?: Record<string, unknown>) => {
         const raw = (typeof o?.count === 'number' ? look(`${key}_${o.count === 1 ? 'one' : 'other'}`) : undefined)
           ?? look(key) ?? (o?.defaultValue as string | undefined) ?? key;
@@ -147,6 +148,17 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     expect(screen.queryByTestId('needs-you-card')).toBeNull();
     expect(screen.queryByTestId('need-you-tab-count')).toBeNull();
     expect(screen.getByTestId('needs-you-swarm-row')).toHaveTextContent('Evening scan');
+  });
+
+  it('a fixed item whose count is behind says when it clears, not that it is done', async () => {
+    const waits = { ...AGENT, auto: { state: 'resolved', at: null, note: 'fixed', sessionId: null, attempts: 2,
+      reason: null, clearsAt: '2027-01-01T14:36:00+00:00' } };
+    fetchAttention.mockResolvedValue({ items: [waits], counts: { blocking: 1, review: 0, person: 0, agent: 1 } });
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
+    const state = await screen.findByTestId('needs-you-auto');
+    expect(state).toHaveAttribute('data-state', 'resolved');
+    expect(state).toHaveTextContent(/Fixed, clears by \w+ \d/);
+    expect(state).not.toHaveTextContent(en.needYou.auto.resolved);
   });
 
   it('Swarm’s rows are read-only: each says its state, none has a button, nothing hands them over', async () => {

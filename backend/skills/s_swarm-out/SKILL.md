@@ -146,7 +146,9 @@ a choice only they can make) goes to them through its normal prompt in this conv
 End with the one report command the message gives (`api POST /api/attention/auto/report`,
 with its attempt id): `resolved`, `not_resolved` with a note, or `needs_person` with a note
 and the reason (`intent`, `irreversible`, `privacy` or `account`) only when the person alone
-can decide it. The item comes back a bounded number of times when it is not resolved, with
+can decide it. When the cause is fixed but the item counts a past period and so clears only
+later, report `resolved` with `clears_at` (when, with its UTC offset) and a note: it is not
+sent again before then. The item comes back a bounded number of times when it is not resolved, with
 the earlier reports; it reaches the person only with one of those four reasons, so never
 name one to be done with an item.
 

@@ -61,6 +61,8 @@ export interface AttentionAuto {
   /** Attempts made in the Swarm Out session. */
   attempts: number;
   reason: PersonReason | null;
+  /** Resolved, and the item clears only by then (it counts a past period); not sent again before. */
+  clearsAt: string | null;
 }
 
 const AUTO_STATES = new Set<AttentionAuto['state']>(['queued', 'running', 'resolved', 'not_resolved', 'person']);
@@ -69,7 +71,7 @@ const REASONS = new Set<PersonReason>(['intent', 'irreversible', 'privacy', 'acc
 function normalizeAuto(raw: unknown): AttentionAuto | null {
   if (!raw || typeof raw !== 'object') return null;
   const a = raw as { state?: unknown; at?: unknown; note?: unknown; session_id?: unknown;
-    attempts?: unknown; reason?: unknown };
+    attempts?: unknown; reason?: unknown; clears_at?: unknown };
   if (typeof a.state !== 'string' || !AUTO_STATES.has(a.state as AttentionAuto['state'])) return null;
   return {
     state: a.state as AttentionAuto['state'],
@@ -78,6 +80,7 @@ function normalizeAuto(raw: unknown): AttentionAuto | null {
     sessionId: typeof a.session_id === 'string' && a.session_id ? a.session_id : null,
     attempts: typeof a.attempts === 'number' && a.attempts > 0 ? Math.floor(a.attempts) : 0,
     reason: typeof a.reason === 'string' && REASONS.has(a.reason as PersonReason) ? a.reason as PersonReason : null,
+    clearsAt: typeof a.clears_at === 'string' && a.clears_at ? a.clears_at : null,
   };
 }
 

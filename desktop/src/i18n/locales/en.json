@@ -2461,6 +2461,7 @@
       "queued": "Next up",
       "running": "Swarm is on it",
       "resolved": "Done",
+      "clears": "Fixed, clears by {{when}}",
       "not_resolved": "Not resolved",
       "person": "Swarm needs you",
       "attempts_one": "{{count}} attempt",

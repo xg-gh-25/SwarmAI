@@ -130,17 +130,23 @@ export function autoStateOf(it: AttentionEntry): string {
 export function AutoState({ it, showPerson = false, testid = 'needs-you-auto' }: {
   it: AttentionEntry; showPerson?: boolean; testid?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const raw = autoStateOf(it);
   const state = raw === 'person' && !showPerson ? 'queued' : raw;
   const when = agoText(t, it.auto?.at ?? null);
+  // fixed, and only the count behind it is still red: say when it clears, not that it is over
+  const clears = state === 'resolved' && it.auto?.clearsAt ? new Date(it.auto.clearsAt) : null;
+  const clearsText = clears && !Number.isNaN(clears.getTime())
+    ? t('needYou.auto.clears', { when: clears.toLocaleString(i18n.language,
+      { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
+    : null;
   return (
     <span className="inline-flex items-center whitespace-nowrap text-small font-semibold" data-testid={testid}
       data-state={state} style={{ color: STATE_COLOR[state] }}>
       {state === 'running' && (
         <span aria-hidden className="so-live mr-1.5 inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-zone-cognitive)' }} />
       )}
-      {state === 'resolved' ? `✓ ${t('needYou.auto.resolved')}` : t(`needYou.auto.${state}`)}
+      {clearsText ? `✓ ${clearsText}` : state === 'resolved' ? `✓ ${t('needYou.auto.resolved')}` : t(`needYou.auto.${state}`)}
       {it.auto && it.auto.attempts > 0 && state !== 'resolved' && (
         <span className="font-normal"> · {t('needYou.auto.attempts', { count: it.auto.attempts })}</span>
       )}

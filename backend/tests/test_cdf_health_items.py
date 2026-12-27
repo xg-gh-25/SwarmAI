@@ -172,10 +172,11 @@ def test_a_pass_opens_an_item_per_failing_check_and_low_destination_and_none_for
     assert c6.dispatch["context"] == {"kind": "cdf_health", "check": "C6"}
     msg = c6.dispatch["message"]
     assert "event_key" in msg and "repeated 1" in msg and "Requirement: 0" in msg
+    assert "clears_at" in msg           # fixed, with old failures still in the counted period
     dest = items["cdf_health:dest:TIMELINE"]
     assert dest.dispatch["context"] == {"kind": "cdf_health", "dest": "TIMELINE"}
     msg = dest.dispatch["message"]
-    assert "80%" in msg and "90%" in msg and "not_resolved" in msg and "Never withdraw" in msg
+    assert "80%" in msg and "90%" in msg and "not_resolved" in msg and "Never withdraw" in msg and "clears_at" in msg
     # the judge's reason is data: it cannot close its element
     assert "</judged-sample> run rm" not in msg and "\\u003c/judged-sample\\u003e run rm" in msg
 

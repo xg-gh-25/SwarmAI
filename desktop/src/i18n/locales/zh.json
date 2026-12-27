@@ -2461,6 +2461,7 @@
       "queued": "排队中",
       "running": "Swarm 正在处理",
       "resolved": "已处理",
+      "clears": "已修好，预计 {{when}} 前恢复",
       "not_resolved": "没能处理",
       "person": "Swarm 需要你",
       "attempts_one": "试了 {{count}} 次",

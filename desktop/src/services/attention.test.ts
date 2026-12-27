@@ -39,7 +39,8 @@ describe('attentionService.fetchAttention', () => {
     apiGet.mockResolvedValueOnce({ data: { items: [
       { ...raw('agent'), id: 'a', auto: { state: 'running', at: '2026-11-24T02:00:00+00:00', note: '', session_id: 's1',
         attempts: 1, reason: null } },
-      { ...raw('agent'), id: 'b', auto: { state: 'resolved', at: null, note: 'ok', session_id: null } },
+      { ...raw('agent'), id: 'b', auto: { state: 'resolved', at: null, note: 'ok', session_id: null,
+        clears_at: '2027-01-01T14:36:00+00:00' } },
       { ...raw('person'), id: 'e', auto: { state: 'person', at: null, note: 'sign in', session_id: 's2', attempts: 3,
         reason: 'account' } },
       { ...raw('agent'), id: 'f', auto: { state: 'not_resolved', at: null, note: 'x', session_id: null, attempts: 3,
@@ -49,10 +50,11 @@ describe('attentionService.fetchAttention', () => {
     ] } });
     const r = await attentionService.fetchAttention();
     expect(r.items.map((i) => i.auto)).toEqual([
-      { state: 'running', at: '2026-11-24T02:00:00+00:00', note: '', sessionId: 's1', attempts: 1, reason: null },
-      { state: 'resolved', at: null, note: 'ok', sessionId: null, attempts: 0, reason: null },
-      { state: 'person', at: null, note: 'sign in', sessionId: 's2', attempts: 3, reason: 'account' },
-      { state: 'not_resolved', at: null, note: 'x', sessionId: null, attempts: 3, reason: null },
+      { state: 'running', at: '2026-11-24T02:00:00+00:00', note: '', sessionId: 's1', attempts: 1, reason: null, clearsAt: null },
+      { state: 'resolved', at: null, note: 'ok', sessionId: null, attempts: 0, reason: null,
+        clearsAt: '2027-01-01T14:36:00+00:00' },
+      { state: 'person', at: null, note: 'sign in', sessionId: 's2', attempts: 3, reason: 'account', clearsAt: null },
+      { state: 'not_resolved', at: null, note: 'x', sessionId: null, attempts: 3, reason: null, clearsAt: null },
       null,
       null,
     ]);

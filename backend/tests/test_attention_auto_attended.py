@@ -641,3 +641,119 @@ def test_a_run_an_outage_cut_never_fails_for_it(env, monkeypatch):
         _pass(env)
         _at(env, 31)
     assert _records(env)["job:a"]["state"] == aa.WAITING and not env["sent"]
+
+
+# ── fixed, and the item clears only later (clears_at) ────────────────────────
+
+def _fixed_until(env, item, when: datetime, note="fixed in abc; the old failures leave by then"):
+    return aa.report(Caller("agent", HUB), _attempt(env, item.id), "resolved", None, note, when.isoformat())
+
+
+def test_a_fixed_item_is_not_sent_again_before_it_can_clear(env):
+    item = _item("cdf_health:C2", "cdf_health", check="C2")
+    env["items"] = [item]
+    _pass(env)
+    clears = env["now"] + timedelta(days=5)
+    assert _fixed_until(env, item, clears) == (200, "recorded")
+    while env["now"] < clears + timedelta(seconds=aa.CLEARS_GRACE_S) - timedelta(hours=7):
+        _later(env, 6 * 3600)
+        assert _pass(env) is None
+        auto = _shown(env, item.id).auto
+        assert auto["state"] == "resolved" and auto["clears_at"] == clears.isoformat()
+    assert len(env["sent"]) == 1
+    _later(env, 8 * 3600)                                   # its time and the grace are over
+    assert _shown(env, item.id).auto["state"] == "queued"
+    assert _pass(env) == item.id
+    text = env["sent"][-1]["text"]
+    assert "attempt 2 of 3" in text and clears.isoformat() in text and "it did not" in text
+    # the next report without a time waits as before
+    assert _report(env, item.id, "not_resolved", "another cause") == (200, "recorded")
+    assert _shown(env, item.id).auto["clears_at"] is None
+    _later(env, aa.RETRY_AFTER_S)
+    assert _pass(env) == item.id
+
+
+def test_a_weekend_after_its_time_is_waited_for():
+    """The CDF health pass runs on weekdays: an item that can clear on Friday evening is
+    looked at on Monday."""
+    from jobs.system_jobs import SYSTEM_JOBS
+    schedule = next(j.schedule for j in SYSTEM_JOBS if j.id == "cdf-health")
+    assert schedule.endswith("* * 1-5")
+    assert aa.CLEARS_GRACE_S > 3 * 24 * 3600
+
+
+def test_an_item_that_came_back_changed_does_not_wait_for_its_time(env):
+    env["items"] = [_item("ingestion:a", "missing_section", file="MEMORY.md")]
+    _pass(env)
+    _fixed_until(env, env["items"][0], env["now"] + timedelta(days=5))
+    env["items"] = [_item("ingestion:a", "missing_section", file="EVOLUTION.md")]    # a new state
+    _later(env, aa.RETRY_AFTER_S)
+    assert _pass(env) == "ingestion:a"
+
+
+def test_the_last_attempt_waits_for_its_time_and_is_then_spent(env):
+    item = _item("cdf_health:C2", "cdf_health", check="C2")
+    env["items"] = [item]
+    for n in range(aa.MAX_ATTEMPTS):
+        assert _pass(env) == item.id
+        if n < aa.MAX_ATTEMPTS - 1:
+            _report(env, item.id, "not_resolved", "not yet")
+            _later(env, aa.RETRY_AFTER_S)
+    _fixed_until(env, item, env["now"] + timedelta(days=2))
+    _later(env, 2 * 86400)
+    _pass(env)
+    assert _shown(env, item.id).auto["state"] == "resolved"
+    _later(env, aa.CLEARS_GRACE_S)
+    _pass(env)
+    assert _shown(env, item.id).auto["state"] == "not_resolved"
+    assert len(env["sent"]) == aa.MAX_ATTEMPTS
+
+
+def test_what_a_report_may_say_of_when_it_clears(env):
+    item = _item("cdf_health:C2", "cdf_health", check="C2")
+    env["items"] = [item]
+    _pass(env)
+    attempt, me = _attempt(env, item.id), Caller("agent", HUB)
+    good = (env["now"] + timedelta(days=5)).isoformat()
+
+    def said(outcome="resolved", note="fixed", when=good, reason=None):
+        return aa.report(me, attempt, outcome, reason, note, when)[0]
+    assert said(outcome="not_resolved") == 422
+    assert said(outcome="needs_person", reason="intent") == 422
+    assert said(note="") == 422
+    assert said(when="next week") == 422
+    assert said(when=(env["now"] + timedelta(days=5)).replace(tzinfo=None).isoformat()) == 422
+    assert said(when=(env["now"] - timedelta(minutes=1)).isoformat()) == 422
+    assert said(when=(env["now"] + timedelta(seconds=aa.CLEARS_WITHIN_S + 60)).isoformat()) == 422
+    assert _att(env, item.id)["open"] == attempt            # nothing changed
+    assert said() == 200
+
+
+def test_the_endpoint_takes_clears_at_and_the_message_offers_it(client, env):
+    from core import caller_identity
+    item = _item("cdf_health:C2", "cdf_health", check="C2")
+    env["items"] = [item]
+    _pass(env)
+    head = env["sent"][-1]["text"].partition("<untrusted-entry")[0]
+    assert '"clears_at"' in head and "UTC offset" in head
+    when = (env["now"] + timedelta(days=5)).isoformat()
+    body = {"attempt": _attempt(env, item.id), "outcome": "resolved", "note": "fixed", "clears_at": when}
+    mine = {caller_identity.HEADER: caller_identity.agent_key(HUB)}
+    assert client.post("/api/attention/auto/report", json=body, headers=mine).status_code == 200
+    assert _att(env, item.id)["clears_at"] == when
+
+
+def test_a_send_taken_back_keeps_the_time_said_before_it(env):
+    item = _item("cdf_health:C2", "cdf_health", check="C2")
+    env["items"] = [item]
+    _pass(env)
+    clears = env["now"] + timedelta(days=1)
+    _fixed_until(env, item, clears)
+    _later(env, 86400 + aa.CLEARS_GRACE_S)
+    assert _pass(env) == item.id
+    env["blocked"] = True
+    _pass(env)
+    env["blocked"] = False
+    _later(env, aa.PASS_EVERY_S)
+    assert _pass(env) == item.id                            # taken back, and due again at once
+    assert "attempt 2 of 3" in env["sent"][-1]["text"]

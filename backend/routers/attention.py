@@ -54,6 +54,7 @@ class AttemptReport(BaseModel):
     outcome: str = Field(..., max_length=20)
     reason: Optional[str] = Field(None, max_length=20)
     note: str = Field("", max_length=4000)
+    clears_at: Optional[str] = Field(None, max_length=40)
 
 
 @router.post("/auto/report")
@@ -62,10 +63,11 @@ async def report_attempt(body: AttemptReport, request: Request):
     session the attempt was sent to may report it (403 for anyone else, the person
     included: the person decides an item in its card, never by answering for Swarm), and
     only on that attempt (404 when it is not open). ``needs_person`` names one of the four
-    person reasons (422 otherwise)."""
+    person reasons (422 otherwise); ``resolved`` may carry ``clears_at``, the time a fixed
+    item clears by when it counts a past period (it is not sent again before then)."""
     from core import attention_auto, caller_identity
     status, message = attention_auto.report(caller_identity.of_request(request), body.attempt,
-                                            body.outcome, body.reason, body.note)
+                                            body.outcome, body.reason, body.note, body.clears_at)
     if status != 200:
         raise HTTPException(status_code=status, detail=message)
     return {"status": "recorded"}

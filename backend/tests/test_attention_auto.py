@@ -324,7 +324,7 @@ def test_records_show_on_attention_items(env, monkeypatch, tmp_path):
     result = authority.collect(tmp_path)
     got = result.to_dict()["items"][0]
     assert got["auto"] == {"state": "running", "at": now, "note": "", "session_id": "s9",
-                           "attempts": 0, "reason": None}
+                           "attempts": 0, "reason": None, "clears_at": None}
     assert got["handler"] == authority.HANDLER_AGENT
     assert result.counts[authority.HANDLER_AGENT] == 1 and result.counts[authority.HANDLER_PERSON] == 0
 

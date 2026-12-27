@@ -646,7 +646,8 @@ class AttentionItem:
     since: Optional[str] = None    # ISO time it started waiting, when the source knows it
     # How Swarm carries an agent item (core.attention_auto.apply_records): state
     # queued|running|resolved|not_resolved|person, at, note, session_id, attempts,
-    # reason (the person reason an item handed over names). None: a person item Swarm
+    # reason (the person reason an item handed over names), clears_at (fixed, and said to
+    # clear by then). None: a person item Swarm
     # never had.
     auto: Optional[dict[str, Any]] = None
 

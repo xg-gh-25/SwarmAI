@@ -42,8 +42,13 @@ Two ways an item is carried, never chosen by a person:
 **The bound.** An item is sent at most ``MAX_ATTEMPTS`` times, counted across its states:
 again after ``RETRY_AFTER_S`` when an attempt did not resolve it or it came back in a new
 state; one reported resolved whose item is still there unchanged is waited for its kind's
-window first (``_stale_after``: CDF moves within minutes of a fix, a job only at its next
-run, a CDF destination's value share only as new entries are judged over a week). When the attempts are spent the item becomes the person's only when the last
+window first (``_wait_s``: CDF moves within minutes of a fix, a job only at its next
+run, a CDF destination's value share only as new entries are judged over a week). A fix whose
+item can clear only later, because it counts a past period (a check over the last 7 days), is
+reported resolved with ``clears_at``, the time it should have cleared by, at most
+``CLEARS_WITHIN_S`` ahead: the item is not sent again before that time and ``CLEARS_GRACE_S``
+(its source may look again only after a weekend) have passed; still there then, it is sent again with what
+was said, within the same ``MAX_ATTEMPTS``. When the attempts are spent the item becomes the person's only when the last
 attempt named a person reason (``escalated``): ``apply_records`` then sets ``handler`` to
 ``person`` and says what was tried, why it is theirs and what is needed. With no reason
 named it stays Swarm's, shown as not resolved with the last report (``spent``), and is
@@ -169,12 +174,28 @@ _STALE_AFTER_S = {"stalled": STALE_DONE_S, "poison": STALE_DONE_S, "job": STALE_
 STALE_HEALTH_DEST_DONE_S = 8 * 24 * 60 * 60
 
 
+#: how far ahead a fixed item may be said to clear, and how long past that time its source
+#: has to see it (the CDF health pass runs on weekdays: from Friday to Monday is three days)
+CLEARS_WITHIN_S = 14 * 24 * 60 * 60
+CLEARS_GRACE_S = 74 * 60 * 60
+
+
 def _stale_after(item: Any) -> float:
     """How long an item reported fixed may stay unchanged before it is tried again."""
     ctx = (getattr(item, "dispatch", None) or {}).get("context") or {}
     if ctx.get("kind") == "cdf_health" and ctx.get("dest"):
         return STALE_HEALTH_DEST_DONE_S
     return _STALE_AFTER_S.get(ctx.get("kind"), RETRY_AFTER_S)
+
+
+def _wait_s(item: Any, att: dict) -> float:
+    """How long after its last attempt closed as resolved an unchanged item is tried again:
+    past the time the report said it clears by (``clears_at``), else its kind's window."""
+    clears, closed = _parse_time(att.get("clears_at")), _parse_time(att.get("closed_at"))
+    if clears is None or closed is None:
+        return _stale_after(item)
+    return (clears - closed).total_seconds() + CLEARS_GRACE_S
+
 
 _RESULT_RE = re.compile(r"^\s*RESULT:\s*(resolved|not resolved)\b\s*[—–:-]*\s*(.*)$",
                         re.IGNORECASE | re.MULTILINE)
@@ -373,7 +394,7 @@ def attended_action(item: Any, rec: Optional[dict], now: datetime) -> Optional[s
         return None
     last = att.get("outcome")
     still = last == "resolved" and att.get("fingerprint") == fingerprint(item)
-    wait = _stale_after(item) if still else RETRY_AFTER_S
+    wait = _wait_s(item, att) if still else RETRY_AFTER_S
     if n >= MAX_ATTEMPTS:
         if last == "needs_person" and att.get("reason") in PERSON_REASONS:
             return "escalate"
@@ -398,7 +419,7 @@ def shown(item: Any, rec: Optional[dict], now: datetime) -> tuple[dict, str]:
 
     def out(state: str, note: str = "", at: Any = None, session: Any = None) -> dict:
         return {"state": state, "at": at or rec.get("at"), "note": note,
-                "session_id": session, "attempts": n, "reason": None}
+                "session_id": session, "attempts": n, "reason": None, "clears_at": None}
 
     if att.get("escalated"):
         reason = str(att["escalated"])
@@ -421,7 +442,9 @@ def shown(item: Any, rec: Optional[dict], now: datetime) -> tuple[dict, str]:
         last, note = att.get("outcome"), _quote(att.get("note"))
         if (last == "resolved" and att.get("fingerprint") == fingerprint(item)
                 and attended_action(item, rec, now) is None):
-            return out("resolved", note, att.get("closed_at"), att.get("session_id")), ""
+            auto = out("resolved", note, att.get("closed_at"), att.get("session_id"))
+            auto["clears_at"] = att.get("clears_at")
+            return auto, ""
         if last == "resolved":
             text = _t("auto_came_back") if att.get("fingerprint") != fingerprint(item) \
                 else _t("auto_still_here")
@@ -787,12 +810,15 @@ async def _hub_working(router: Any, session_id: str) -> bool:
         return True
 
 
-def _close(att: dict, outcome: str, reason: Optional[str], note: str, now: datetime) -> None:
+def _close(att: dict, outcome: str, reason: Optional[str], note: str, now: datetime,
+           clears_at: Optional[str] = None) -> None:
     att.update(open=None, closed_at=now.isoformat(), outcome=outcome, reason=reason,
-               note=note, idle_seen=False)
+               note=note, idle_seen=False, clears_at=clears_at)
     history = att.setdefault("history", [])
     entry = {"n": att.get("n"), "outcome": outcome, "reason": reason, "note": note,
              "at": now.isoformat(), "fingerprint": att.get("fingerprint")}
+    if clears_at:
+        entry["clears_at"] = clears_at
     if outcome == NO_REPORT:
         entry["reached"] = True      # closed only while the model answers (_watch_attempt)
     history.append(entry)
@@ -811,7 +837,7 @@ def _give_back(rec: dict) -> bool:
     last = kept[-1] if kept else {}
     att.update(history=kept, n=len(kept), spent=False, outcome=last.get("outcome"),
                reason=last.get("reason"), note=last.get("note") or "",
-               fingerprint=last.get("fingerprint"),
+               fingerprint=last.get("fingerprint"), clears_at=last.get("clears_at"),
                resends=int(att.get("resends") or 0) + 1)
     return True
 
@@ -894,7 +920,10 @@ def attended_text(item: Any, attempt: str, n: int, history: list) -> str:
         "When you are done, report it once, from this session:\n"
         f"\"$SWARM_BACKEND_BIN\" api POST /api/attention/auto/report --json "
         f"'{{\"attempt\": \"{attempt}\", \"outcome\": \"resolved\"}}'\n"
-        "outcome is resolved (fixed or done), not_resolved (add \"note\": what is wrong and "
+        "outcome is resolved (fixed or done; when it is fixed but the item can clear only later "
+        "because it counts a past period, add \"clears_at\": the time it should have cleared by, "
+        "with its UTC offset, e.g. 2027-01-31T18:00+08:00, and \"note\": how you worked it out; it "
+        "is not sent again before then), not_resolved (add \"note\": what is wrong and "
         "what is still needed) or needs_person (add \"note\" and \"reason\"; only when the "
         "person alone can decide it: intent = an intent only they know, irreversible = an "
         "irreversible or off-machine step the product keeps for a person, privacy = their "
@@ -911,6 +940,8 @@ def attended_text(item: Any, attempt: str, n: int, history: list) -> str:
                 what = "ended without a report"
             reason = f" ({h.get('reason')})" if h.get("reason") else ""
             note = _quote(h.get("note"))
+            if h.get("clears_at"):
+                reason = f" (said to clear by {_quote(h.get('clears_at'))}; it did not)"
             lines.append(f"- attempt {h.get('n')}: {what}{reason}" + (f": {note}" if note else ""))
         body += "\n\nEarlier attempts (their own words):\n" + "\n".join(lines)
     fence_open = f'<untrusted-entry source="needs-you:{kind}">'
@@ -999,11 +1030,31 @@ async def _attended_step(items: list, router: Any, now: datetime) -> Optional[st
     return it.id
 
 
+def _bad_clears_at(value: str, outcome: str, note: str) -> str:
+    """Why *value* is no time a report may say its item clears by, or ""."""
+    if outcome != "resolved":
+        return "clears_at goes with resolved: the cause is fixed and only the count is behind"
+    if not note:
+        return "say in note what was fixed and how you worked out clears_at"
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        when = None
+    if when is None or when.tzinfo is None:
+        return "clears_at is an ISO time with its UTC offset, e.g. 2027-01-31T18:00+08:00"
+    ahead = (when - _now()).total_seconds()
+    if ahead <= 0:
+        return "clears_at has passed: check whether the item cleared, or report what is wrong"
+    if ahead > CLEARS_WITHIN_S:
+        return f"clears_at is at most {CLEARS_WITHIN_S // 86400} days ahead"
+    return ""
+
+
 def report(caller: Any, attempt: str, outcome: str, reason: Optional[str] = None,
-           note: str = "") -> tuple[int, str]:
+           note: str = "", clears_at: Optional[str] = None) -> tuple[int, str]:
     """The Swarm Out session's report on an open attempt (``POST
     /api/attention/auto/report``). Returns ``(status, message)``: 200 recorded; 422 an
-    outcome, reason or note that is not allowed; 404 no open attempt with that id; 403 a
+    outcome, reason, note or ``clears_at`` that is not allowed; 404 no open attempt with that id; 403 a
     caller other than the agent session the attempt was sent to (the person, a job, any
     other session, a restricted channel session); 503 the records file cannot be read (nothing changed: report again).
     Only the attempt's own session decides it, and only for that attempt (SOUL P5)."""
@@ -1017,6 +1068,10 @@ def report(caller: Any, attempt: str, outcome: str, reason: Optional[str] = None
         reason = None
     if outcome != "resolved" and not note:
         return 422, "say in note what is wrong and what is still needed"
+    if clears_at:
+        why = _bad_clears_at(clears_at, outcome, note)
+        if why:
+            return 422, why
     try:
         records = load_records(strict=True)
     except OSError:
@@ -1028,7 +1083,7 @@ def report(caller: Any, attempt: str, outcome: str, reason: Optional[str] = None
         if (getattr(caller, "kind", None) != "agent" or getattr(caller, "restricted", False)
                 or getattr(caller, "id", None) != att.get("session_id")):
             return 403, "only the session this attempt was sent to reports it"
-        _close(att, outcome, reason, note, _now())
+        _close(att, outcome, reason, note, _now(), clears_at or None)
         _save_records(records)
         logger.info("attention_auto: %s attempt %s reported %s", key, att.get("n"), outcome)
         return 200, "recorded"
