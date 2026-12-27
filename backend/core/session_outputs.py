@@ -5,6 +5,8 @@ The ONE record of "session S wrote file F", written by the backend AS THE TURN R
 single source: live rows and a reloaded / restarted session come from the same file.
 It records attribution only. WHAT a file is (product role, label, favorite) stays with
 the workspace product catalog (core/product_registry); canvas_session joins the two.
+The files a Hive run brought back are recorded for the session that answers for the run
+(core/hive_files ``list_outputs``).
 
 Store: ``<app data>/state/canvas_sessions/<session_id>.json`` (outside SwarmWS, so the
 workspace watcher never sees its writes), one small file per session:

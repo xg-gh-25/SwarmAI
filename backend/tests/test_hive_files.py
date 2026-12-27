@@ -418,3 +418,60 @@ def test_a_deliverable_the_host_could_never_keep_is_named_not_sent(hive_ws, monk
     assert _files(hive_ws) == []
     (body,) = _turn_bodies(hive_ws)
     assert {x["listed"]: x["why"] for x in body["not_sealed"]} == {big: "too_large"}
+
+
+# ── the files in the Canvas of the session that answers for the run ───────────
+
+@pytest.fixture
+def canvas(tmp_path, monkeypatch, host, hive_ws):
+    """``rows(session)``: the session's Canvas outputs; every session in ``there`` exists."""
+    from types import SimpleNamespace
+
+    from core import attention_authority, canvas_session, session_outputs
+    ws = _host_ws(tmp_path, monkeypatch)
+    there = {"chat-1", "chat-2"}
+    monkeypatch.setattr(attention_authority, "session_person", lambda s: (s in there, ""))
+    monkeypatch.setattr(session_outputs, "store_dir", lambda: tmp_path / "canvas")
+    row = {**ROW, "sent_at": "2026-10-30T03:00:00Z", "dispatched_from": "chat-1"}
+
+    def back(text, i="a"):
+        from core import hive_records as hr
+        hr.seal_turn(hive_ws, SID, _rows_listing(_write(hive_ws / "Knowledge" / "Reports" / "r.md", text), i=i))
+        asyncio.run(hr.pull(row, {"id": "h"}))
+    return SimpleNamespace(row=row, there=there, back=back, raw=session_outputs.read,
+                           rows=lambda s: canvas_session._artifacts(s, str(ws), None))
+
+
+def test_a_returned_file_is_an_output_of_the_session_that_sent_the_run(canvas):
+    canvas.back("v1")
+    (r,) = canvas.rows("chat-1")                                  # past the product rule too
+    assert r["absolutePath"].endswith(f"deliverables/hive/2026-10-30-{DID}/Knowledge/Reports/r.md")
+    assert r["exists"] and r["writes"] == 1
+    canvas.back("v2", i="b")                                      # a later round: the same row, newer
+    (again,) = canvas.rows("chat-1")
+    assert again["writes"] == 2 and again["lastAt"] > r["lastAt"]
+
+
+def test_a_stop_before_the_file_was_listed_is_made_up_for(canvas, monkeypatch):
+    from core import hive_files, hive_records as hr
+    real = hive_files.list_outputs
+    monkeypatch.setattr(hive_files, "list_outputs", lambda row: None)
+    canvas.back("v1")
+    assert canvas.rows("chat-1") == []
+    monkeypatch.setattr(hive_files, "list_outputs", real)
+    asyncio.run(hr.pull(canvas.row, {"id": "h"}))
+    asyncio.run(hr.pull(canvas.row, {"id": "h"}))
+    assert [r["writes"] for r in canvas.rows("chat-1")] == [1]
+
+
+def test_a_session_that_takes_the_run_over_has_its_files(canvas):
+    from core import swarm_out_actor
+    canvas.back("v1")
+    swarm_out_actor.adopt(DID, "chat-2", "chat-1", "agent", "it goes on here")
+    assert len(canvas.rows("chat-2")) == len(canvas.rows("chat-1")) == 1
+
+
+def test_a_deleted_session_gets_no_record_back(canvas):
+    canvas.there.clear()
+    canvas.back("v1")
+    assert canvas.raw("chat-1")["rows"] == []

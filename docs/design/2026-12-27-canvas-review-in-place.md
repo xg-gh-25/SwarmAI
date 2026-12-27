@@ -161,7 +161,9 @@ one user's messages:
 - **Mark up a screenshot.** 104 messages carried one, at least 54 about what is wrong on a
   running screen. An image in the chat opens in the Canvas and takes boxes, like any image.
 - **Comment on a changed line** in the Changes tab, into the same pending list.
-- **Files a Hive run brought back** are listed as outputs of the session that dispatched it.
+- **Files a Hive run brought back** are listed as outputs of the session that answers for it:
+  the documents placed in the Brain (core/hive_files `list_outputs`), once per session, also in
+  one that takes the run over. Commits that landed stay under Changes, as for any repository.
 - **An outline and find** in a Markdown preview (a third of the documents have more than ten
   headings; find works only in Edit today).
 - **Page number of an HTML deck** in the bar, a jump, and the page in every comment.

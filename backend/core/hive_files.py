@@ -56,6 +56,8 @@ came, its placement decides), any other one unless the file came back after it.
 - ``seal_files(workspace, session, staged)`` — Hive: seal what was read; never raises
 - ``destination(workspace, row)``           — host: (Brain dir, the run's folder under it)
 - ``place_pending(row, record_dir)``        — host: place every kept entry not placed yet
+- ``list_outputs(row)``                     — host: list the placed ones in the Canvas of
+  the session that answers for the run
 - ``placed(dispatch_id)``                   — host: where each one went, or why not
 - ``returned(dispatch_id)``                 — host: the placed ones with their record's sha256
 - ``note_not_sealed(record_dir)`` / ``not_sealed(dispatch_id)`` — host: why a listed file
@@ -554,19 +556,56 @@ def place_pending(row: dict, record_dir: Path) -> dict[str, dict]:
                 done[str(e["seq"])] = info
                 changed = True
             if changed:
-                tmp = d / f".{PLACED}.{secrets.token_hex(6)}.tmp"
-                tmp.write_text(json.dumps(done, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-                os.replace(tmp, d / PLACED)
+                _save_placed(d, done)
                 if fresh and row.get("dispatch_id"):
                     # landing a run's files on this host is the product's own decision
                     # (design 2026-11-02-hive-run-decision-record §3)
                     from core import swarm_out_record
                     swarm_out_record.append_quietly(row["dispatch_id"], "product", "place_files",
                                                     f"{len(fresh)} file(s) placed in the Brain")
-            return done
+        list_outputs(row)
+        return done
     except Exception as exc:  # noqa: BLE001 — the record's state never breaks the pull
         logger.warning("hive_files: placing for %s failed (%s)", row.get("dispatch_id"), type(exc).__name__)
         return {}
+
+
+def _save_placed(d: Path, done: dict[str, dict]) -> None:
+    tmp = d / f".{PLACED}.{secrets.token_hex(6)}.tmp"
+    tmp.write_text(json.dumps(done, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, d / PLACED)
+
+
+def list_outputs(row: dict) -> None:
+    """List the run's placed files in the Canvas outputs of the session that answers for it
+    (``swarm_run.owner_of``; core/session_outputs), each once per session: ``placed.json``
+    keeps in ``shown`` who has it. Called after every placement, so a stop in between is made
+    up for at the next pull, and when another session takes the run over (it gets them too;
+    the one that had them keeps them). A session that was deleted gets no new record. The
+    open Canvas reads them at the end of the turn the run's result wakes. Never raises."""
+    from core import attention_authority, executors, hive_records, session_outputs, swarm_run
+    from core.project_registry import get_swarmws
+    try:
+        d = hive_records.local_dir(row.get("dispatch_id"))
+        owner = swarm_run.owner_of(row)
+        if not owner or not d.is_dir():
+            return
+        with hive_records._Lock(d, ".placed.lock"):
+            done = _load(d)
+            new = [v for v in done.values() if v.get("local") and owner not in (v.get("shown") or [])]
+            if not new or not attention_authority.session_person(owner)[0]:
+                return
+            ws = Path(get_swarmws())
+            events = [{"path": v["local"], "absolutePath": str(ws / v["local"]), "kind": "content",
+                       "operation": "written"} for v in new]
+            # the pool every write of that record goes through (session_outputs' ordering contract)
+            executors.get_pool("canvas_session").submit(session_outputs.record, owner, events).result()
+            for v in new:
+                v["shown"] = [*(v.get("shown") or []), owner]
+            _save_placed(d, done)
+    except Exception as exc:  # noqa: BLE001 — a missing Canvas row never breaks the run
+        logger.warning("hive_files: listing the files of %s failed (%s)", row.get("dispatch_id"),
+                       type(exc).__name__)
 
 
 def _load(d: Path) -> dict[str, dict]:

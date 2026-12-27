@@ -310,8 +310,8 @@ def run_person(row: dict[str, Any]) -> str:
 
 def adopt(dispatch_id: str, session: str, previous: Optional[str], by: str, why: str) -> None:
     """*session* answers for the run from now on (``swarm_run.set_owner``), kept as one
-    ``adopt`` entry of its decision record (who, why, the session it came from). The
-    caller checked who may (``adopt_blocker``, ``hand_over``)."""
+    ``adopt`` entry of its decision record (who, why, the session it came from), and has
+    the files it brought back in its Canvas. The caller checked who may (``adopt_blocker``, ``hand_over``)."""
     from core import swarm_out_record, swarm_run
     if not session or session == "None":
         raise ActorError("no session to hand the run to")
@@ -319,6 +319,8 @@ def adopt(dispatch_id: str, session: str, previous: Optional[str], by: str, why:
     swarm_out_record.append_quietly(dispatch_id, by, "adopt", why, session if by == "agent" else None,
                                     "adopt", facts={**swarm_out_record.observed(dispatch_id),
                                                     "from_session": previous})
+    from core import hive_files
+    hive_files.list_outputs({"dispatch_id": dispatch_id})
 
 
 #: the reason a hand-over records on each run it moves: the person started a new session
