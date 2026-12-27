@@ -36,6 +36,7 @@ import { radarService } from '../../services/radar';
 import { brainsWithPinnedQuery, getBrainRecent, getOneBrainRecent, searchBrains } from '../../services/ddd';
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
+import { ingestionService, type HealthWindow, type IngestionWindow } from '../../services/ingestion';
 import { inboxService, type InboxBot, type LaneName, type SendsFilter } from '../../services/inbox';
 
 /** The Bots service loads on demand (its own chunk), with the Bots page that uses it and
@@ -194,6 +195,38 @@ export const overlayQuery = {
   libraryRecent: <T,>() => ({ queryKey: ['library-recent'] as const, queryFn: getJson<T>('/library/recent'), staleTime: OVERLAY_STALE_MS }),
   libraryMounts: <T,>() => ({ queryKey: ['library-mounts'] as const, queryFn: getJson<T>('/library/mounts'), staleTime: OVERLAY_STALE_MS }),
   libraryHealth: <T,>() => ({ queryKey: ['library-health'] as const, queryFn: getJson<T>('/library/health'), staleTime: OVERLAY_STALE_MS }),
+  /** What a search of the Library finds, the way recall does. */
+  librarySearch: <T,>(words: string) => ({
+    queryKey: ['library-search', words] as const, queryFn: getJson<T>(`/library/search?q=${encodeURIComponent(words)}`), staleTime: OVERLAY_STALE_MS,
+  }),
+  // What every reply carries (places/brain/MemoryView). `source`: memory | evolution | rules
+  brainEntries: <T,>(source: string) => ({
+    queryKey: ['brain-entries', source] as const, queryFn: getJson<T>(`/eval/brain-graph?source=${source}`), staleTime: OVERLAY_STALE_MS,
+  }),
+  brainArchives: <T,>(source: string) => ({
+    queryKey: ['brain-archives', source] as const, queryFn: getJson<T>(`/eval/archive-list?source=${source}`), staleTime: OVERLAY_STALE_MS,
+  }),
+  brainArchiveSearch: <T,>(source: string, words: string) => ({
+    queryKey: ['brain-archive-search', source, words] as const,
+    queryFn: getJson<T>(`/eval/archive-search?source=${source}&q=${encodeURIComponent(words)}`), staleTime: OVERLAY_STALE_MS,
+  }),
+  recallKnowledge: <T,>() => ({ queryKey: ['recall-knowledge'] as const, queryFn: getJson<T>('/recall/knowledge'), staleTime: OVERLAY_STALE_MS }),
+  // Is it getting better (places/brain/BetterView). Under 'ingestion': a withdrawal or a
+  // verdict makes all of them stale at once
+  cognitionLevel: () => ({ queryKey: ['ingestion', 'cognition-level'] as const, queryFn: () => ingestionService.cognitionLevel(), staleTime: OVERLAY_STALE_MS }),
+  cognitionHealth: (window: HealthWindow) => ({
+    queryKey: ['ingestion', 'cognition-health', window] as const, queryFn: () => ingestionService.cognitionHealth(window), staleTime: OVERLAY_STALE_MS,
+  }),
+  learned: (window: IngestionWindow) => ({ queryKey: ['ingestion', 'landed', window] as const, queryFn: () => ingestionService.landed(window), staleTime: OVERLAY_STALE_MS }),
+  learnedStore: () => ({ queryKey: ['ingestion', 'health'] as const, queryFn: () => ingestionService.health(), staleTime: OVERLAY_STALE_MS }),
+  learnedFlow: (window: IngestionWindow) => ({ queryKey: ['ingestion', 'flow', window] as const, queryFn: () => ingestionService.flow(window), staleTime: OVERLAY_STALE_MS }),
+  learnedStats: (days: number) => ({ queryKey: ['ingestion', 'stats', days] as const, queryFn: () => ingestionService.stats(days), staleTime: OVERLAY_STALE_MS }),
+  /** for useInfiniteQuery: a long record comes in parts */
+  learnedDetail: (id: string) => ({
+    queryKey: ['ingestion', 'detail', id] as const, queryFn: ({ pageParam }: { pageParam: number }) => ingestionService.detail(id, pageParam),
+    initialPageParam: 0, getNextPageParam: (last: Awaited<ReturnType<typeof ingestionService.detail>>) => (last.hasMore ? last.nextOffset ?? undefined : undefined),
+    staleTime: OVERLAY_STALE_MS,
+  }),
   /** Need You's queue (GET /attention). ONE cache for the overlay, the Welcome
    *  card and the AlertsPill (useAttentionQueue adds a 30s refetchInterval). */
   // Workspace: each location has its own keys (design workspace-working-location.md §4).
@@ -378,8 +411,10 @@ export interface PrefetchCtx { agentId?: string | null }
 export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOptions[]>> = {
   history: ({ agentId }) => (agentId ? [overlayQuery.historySessions(agentId), overlayQuery.agents()] : []),
   artifacts: () => [overlayQuery.artifactsProducts()],
-  context: () => [overlayQuery.contextLite()],
+  context: () => [overlayQuery.brainEntries('evolution'), overlayQuery.brainEntries('memory'), overlayQuery.brainEntries('rules'), overlayQuery.contextLite()],
   library: () => [overlayQuery.libraryNative(), overlayQuery.libraryRecent(), overlayQuery.libraryMounts()],
+  health: () => [overlayQuery.cognitionLevel(), overlayQuery.cognitionHealth('7d')],
+  learning: () => [overlayQuery.cognitionLevel(), overlayQuery.cognitionHealth('7d')],
   'brain-hub': () => [brainsWithPinnedQuery(), overlayQuery.brainRecent()],
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS), overlayQuery.needsYou()],
   pollinate: () => [overlayQuery.pollinateWorks()],

@@ -16,14 +16,9 @@ import { ingestionService } from '../../../services/ingestion';
 import { isApiError } from '../../../services/api';
 import { modKeyLabel } from '../../../utils/platform';
 import { say, useBrainPage } from './brainPageApi';
+import { errorText } from './betterParts';
 
 export interface Withdrawable { title: string; doc: string; anchor: string | null; brain: string | null; path: string | null; line?: number | null }
-
-/** The server's own words when it sent some. */
-export function errorText(e: unknown): string {
-  if (isApiError(e)) return e.response.detail || e.message;
-  return (e as { message?: string })?.message ?? String(e);
-}
 
 /** The next entry's button, else the one before, else what shows more of the list, else the
  *  page's title. */
@@ -36,8 +31,9 @@ function neighbour(from: HTMLElement | null): HTMLElement | null {
     ?? entry?.closest('.place-page')?.querySelector<HTMLElement>('[data-testid="place-title"]') ?? null;
 }
 
-/** The button, and the question it opens under it. Goes in a `.bt-acts` row. */
-export function NotRight({ entry }: { entry: Withdrawable }) {
+/** The button, and the question it opens under it. `onGone`: the entry stays where it is and is
+ *  marked, so the focus goes to its own line; without it, it leaves its list. */
+export function NotRight({ entry, onGone, testid = 'entry-wrong' }: { entry: Withdrawable; onGone?: () => void; testid?: string }) {
   const { t } = useTranslation();
   const { toChat, withdrawn } = useBrainPage();
   const [asking, setAsking] = useState(false);
@@ -58,25 +54,30 @@ export function NotRight({ entry }: { entry: Withdrawable }) {
   // its own layer: the button that was clicked is disabled while it is sent, and a browser then
   // leaves the focus nowhere, where Escape would close the page
   useEscape(asking, leave, question);
+  /** Still at this entry; whoever went on meanwhile is left where they are. */
+  const here = () => document.activeElement === document.body || !!button.current?.closest('.pl-entry')?.contains(document.activeElement);
   const withdraw = async () => {
     if (!anchor || busy) return;
     setBusy(true); setError('');
     try {
       await ingestionService.redact(anchor, reason.trim().replace(/\s+/g, ' ') || t('ui.BrainPage.defaultReason'));
     } catch (e) {
-      setError(isApiError(e) && e.statusCode === 409 ? t('ui.BrainPage.withdrawStale') : t('ui.BrainPage.withdrawFailed', { error: errorText(e) }));
+      const why = isApiError(e) && e.statusCode === 409 ? t('ui.BrainPage.withdrawStale') : t('ui.BrainPage.withdrawFailed', { error: errorText(e) });
+      if (!question.current) { say(why, 'warning'); return; }       // the entry was closed meanwhile
+      setError(why);
       setBusy(false);
-      question.current?.querySelector('textarea')?.focus();
+      if (here()) question.current.querySelector('textarea')?.focus();
       return;
     }
-    neighbour(button.current)?.focus({ preventScroll: true });
+    if (here()) (onGone ? button.current?.closest('.pl-entry')?.querySelector('button') : neighbour(button.current))?.focus({ preventScroll: true });
+    onGone?.();
     say(t('ui.BrainPage.withdrew', { title: entry.title, doc: entry.doc }));
     withdrawn(anchor, entry.brain);
   };
 
   return (
     <>
-      <button ref={button} type="button" className="btn-sm btn-ghost" aria-expanded={anchor ? asking : undefined} data-testid="entry-wrong"
+      <button ref={button} type="button" className="btn-sm btn-ghost" aria-expanded={anchor ? asking : undefined} data-testid={testid}
         onClick={() => (asking ? leave() : ask())}>{t('ui.BrainPage.notRight')}</button>
       {asking && (
         <div ref={question} className="br-ask" data-testid="withdraw-ask">

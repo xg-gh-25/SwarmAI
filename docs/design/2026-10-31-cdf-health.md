@@ -42,7 +42,7 @@ anything: removing an entry stays with the person or with the agent's own cleanu
 | `GET /api/ingestion/cognition-health?window=7d\|30d` | routers/cognition_health.py | navigation executor, read-only |
 | `POST /api/ingestion/cognition-health/recheck` | takes the lease, then starts one pass in a background thread; 409 if one is running; loopback + `X-Swarm-User-Action: recheck` | daemon |
 | `PUT /api/ingestion/cognition-health/verdicts/{unit_id}` | the person's verdict on a sampled entry; loopback + `X-Swarm-User-Action: verdict`, like the redaction route | daemon |
-| `CdfHealth.tsx` | the tab | desktop |
+| `places/brain/BetterView.tsx` (`betterUseful`, `betterFixes`, `betterChecks`) | the page | desktop |
 
 **Why a separate database.** The judge observes the CDF store; it must not change its schema
 (a v12 migration would make a rollback to an older binary fail on `unsupported ingestion
@@ -206,7 +206,7 @@ field from an entry or the model is secret-redacted before it is stored.
 
 ## 9. Verification plan
 
-**Reader before writer.** The tab (`CdfHealth.tsx`) and the GET model are written against §8
+**Reader before writer.** The page (`places/brain/BetterView.tsx`) and the GET model are written against §8
 before the job writes snapshots; a fixture snapshot drives the frontend test.
 
 **Final test set** (the invariants that must hold at the end):

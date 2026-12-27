@@ -1,6 +1,6 @@
 /**
  * LibraryTree — an expandable, virtualized file tree scoped to `Knowledge/`,
- * rendered inside the Library overlay's Browse tab.
+ * the library "by topic" (places/brain/libraryTopics) and the files of a Brain (places/brain/AllKnowledge).
  *
  * WHY a focused component (not the WorkspaceExplorer's VirtualizedTree): that
  * tree is coupled to ExplorerContext (useTreeData/useSelection), EXPLORER_SECTIONS
@@ -20,15 +20,17 @@
  * per-directory lazy-load via `expandDirectory` (depth-truncated dirs arrive as
  * `children === null`).
  *
- * File open reuses the EXISTING `swarm:open-file` document event → useCanvasHost
- * resolves + opens it in Canvas. Directories toggle-expand; ONLY `type==='file'`
- * nodes dispatch open-file (the handler is file-oriented — a directory path would
- * render an empty Canvas, so we never dispatch one).
+ * Opening a file is the page's (`onFileOpen`): it shows it beside itself. Directories
+ * toggle-expand and are never handed over; the row of `openPath` is lit.
+ *
+ * Keyboard: Tab stops at one row; ↑ ↓ Home End go from row to row, → opens a folder or goes
+ * into it, ← closes it or goes to the folder it is in, Enter does what a click does. While a
+ * file is shown beside the page, going to another file shows that one.
  *
  * @exports LibraryTree
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { List } from 'react-window';
+import { List, useListRef } from 'react-window';
 import { useTranslation } from 'react-i18next';
 import type { TreeNode } from '../../types';
 import { workspaceService } from '../../services/workspace';
@@ -130,6 +132,9 @@ function setChildrenAt(nodes: TreeNode[], targetPath: string, children: TreeNode
 /** Props for a react-window row — the flat rows + the two callbacks. */
 interface RowProps {
   rows: FlatRow[];
+  openPath?: string;
+  /** the row Tab stops at */
+  stop?: string;
   onToggle: (node: TreeNode) => void;
   onOpen: (node: TreeNode) => void;
 }
@@ -142,7 +147,7 @@ function LibraryRow(props: {
   index: number;
   style: React.CSSProperties;
 } & RowProps) {
-  const { index, style, rows, onToggle, onOpen } = props;
+  const { index, style, rows, openPath, stop, onToggle, onOpen } = props;
   const row = rows[index];
   if (!row) return null;
   const { node, depth, isExpanded, dimmed } = row;
@@ -155,7 +160,7 @@ function LibraryRow(props: {
       node={node}
       depth={depth}
       isExpanded={isExpanded}
-      isSelected={false}
+      isSelected={node.type === 'file' && node.path === openPath}
       isMatched={false}
       // directory → toggle expand; file → open in Canvas. Both single-click AND
       // double-click activate (Library favors single-click browse; TreeNodeRow's
@@ -165,6 +170,7 @@ function LibraryRow(props: {
       onContextMenu={() => { /* no context menu in Library browse */ }}
       onDoubleClick={activate}
       style={style}
+      tabStop={node.path === stop}
       forceDim={dimmed}
     />
   );
@@ -177,12 +183,12 @@ interface LibraryTreeProps {
    *  per-subtree root, so a single-segment root is found in getTree while a nested
    *  root is fetched directly). */
   rootPath?: string;
-  /** Optional file-open handler (run_a75197d9). DEFAULT (omitted) = dispatch the
-   *  `swarm:open-file` document event directly (the Library bookshelf behavior,
-   *  unchanged). A caller that must run side-effects first — e.g. Brain Hub closes
-   *  its host overlay BEFORE the file opens in Canvas so the FileViewer isn't
-   *  rendered UNDER the overlay — passes this and takes over the dispatch. */
-  onFileOpen?: (path: string) => void;
+  /** Opens a file (never called for a directory). */
+  onFileOpen: (path: string) => void;
+  /** The file shown beside the page: its row is lit. */
+  openPath?: string;
+  /** The files on show, top to bottom, whenever they change (for ↑ ↓). */
+  onListed?: (paths: string[]) => void;
   /** Show ALL files including infra/noise (run_cfb460ac). DEFAULT false = the
    *  Library bookshelf behavior (isNoiseNode hides .db/.lock/dotfiles/-archive.md).
    *  true = Brain Hub full-tree browse: the REAL complete tree, infra files kept
@@ -216,7 +222,7 @@ interface LibraryTreeProps {
  * Brain-Hub DDD detail (Projects/<name> root), with the noise filter (isNoiseNode)
  * hiding infra junk so a project root shows only real browsable content.
  */
-export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, showAllFiles = false, maxWidth, minWidth, hugContent = false }: LibraryTreeProps = {}) {
+export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, onListed, showAllFiles = false, maxWidth, minWidth, hugContent = false }: LibraryTreeProps) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<TreeNode[] | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -311,22 +317,51 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, showAllFile
       void workspaceService
         .expandDirectory(path, 2)
         .then((children) => { setRoots((prev) => (prev ? setChildrenAt(prev, path, children) : prev)); })
-        .catch(() => { /* leave expanded+empty; a retry re-fires on next toggle */ })
+        .catch(() => {
+          // closed again, so the next click tries again; an open folder with nothing in it would say it is empty
+          setExpanded((prev) => { const next = new Set(prev); next.delete(path); return next; });
+          document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('ui.LibraryTree.loadFailed', { name: node.name }), severity: 'warning' } }));
+        })
         .finally(() => { loadingDirs.current.delete(path); });
     }
-  }, [expanded]);
+  }, [expanded, t]);
 
   const onOpen = useCallback((node: TreeNode) => {
-    // File-only: the swarm:open-file handler resolves + opens in Canvas. A
-    // directory path would render an empty Canvas, so directories never dispatch.
-    if (node.type !== 'file') return;
-    if (onFileOpen) { onFileOpen(node.path); return; }   // caller takes over (e.g. close-overlay-first)
-    document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: node.path } }));
+    if (node.type === 'file') onFileOpen(node.path);
   }, [onFileOpen]);
 
   const rows = useMemo(() => (roots ? flatten(roots, expanded, showAllFiles) : []), [roots, expanded, showAllFiles]);
 
-  const rowProps = useMemo<RowProps>(() => ({ rows, onToggle, onOpen }), [rows, onToggle, onOpen]);
+  useEffect(() => { onListed?.(rows.filter((r) => r.node.type === 'file').map((r) => r.node.path)); }, [rows, onListed]);
+
+  // one row is Tab's stop: where the person last was, else the open file, else the first
+  const [last, setLast] = useState<string | null>(null);
+  const list = useListRef(null);
+  const at = Math.max(0, [last, openPath].map((p) => rows.findIndex((r) => r.node.path === p)).find((i) => i >= 0) ?? 0);
+  const stop = rows[at]?.node.path;
+  const go = (index: number) => {
+    const to = rows[index];
+    if (!to) return;
+    setLast(to.node.path);
+    list.current?.scrollToRow({ index, align: 'auto' });
+    // the row may only be drawn once the list has scrolled to it
+    requestAnimationFrame(() => containerRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus());
+    if (openPath && to.node.type === 'file' && to.node.path !== openPath) onOpen(to.node);
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const row = rows[at];
+    if (!row || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || (e.target as Element).getAttribute('role') !== 'treeitem') return;
+    const into = () => { if (row.node.type !== 'directory') return; if (row.isExpanded) { if (rows[at + 1]?.depth > row.depth) go(at + 1); } else onToggle(row.node); };
+    const out = () => { if (row.isExpanded) onToggle(row.node); else for (let i = at - 1; i >= 0; i -= 1) if (rows[i].depth < row.depth) { go(i); return; } };
+    const act = { ArrowDown: () => go(at + 1), ArrowUp: () => go(at - 1), Home: () => go(0), End: () => go(rows.length - 1), ArrowRight: into, ArrowLeft: out }[e.key];
+    if (!act) return;
+    e.preventDefault();
+    act();
+  };
+  const toggleRow = useCallback((node: TreeNode) => { setLast(node.path); onToggle(node); }, [onToggle]);
+  const openRow = useCallback((node: TreeNode) => { setLast(node.path); onOpen(node); }, [onOpen]);
+
+  const rowProps = useMemo<RowProps>(() => ({ rows, openPath, stop, onToggle: toggleRow, onOpen: openRow }), [rows, openPath, stop, toggleRow, openRow]);
 
   // List height. Default (bookshelf) = the full measured available height (the tree
   // owns the panel). hugContent (Brain Hub) = min(measuredAvailable, contentHeight):
@@ -351,7 +386,7 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, showAllFile
   const containerClass = hugActive ? '' : 'flex-1 min-h-0';
 
   return (
-    <div ref={containerRef} data-testid="library-tree" className={containerClass} style={Object.keys(containerStyle).length ? containerStyle : undefined}>
+    <div ref={containerRef} data-testid="library-tree" data-own-arrows onKeyDown={onKeyDown} className={containerClass} style={Object.keys(containerStyle).length ? containerStyle : undefined}>
       {error ? (
         <OverlayError
           testid="library-tree-error"
@@ -372,6 +407,7 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, showAllFile
         </div>
       ) : (
         <List
+          listRef={list}
           style={{ height: listHeight, width: '100%', overflow: 'auto' }}
           rowCount={rows.length}
           rowHeight={ROW_HEIGHT}

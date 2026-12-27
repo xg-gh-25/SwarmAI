@@ -11,28 +11,30 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { clearOnEscape, Ic, Mark } from '../../bots/kit';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { useEscape } from '../../../hooks/useLayer';
 import { BETTER, HOME, LIBRARY, MEMORY, type BrainRow, type ViewKey } from './brainRows';
 import { MORE, NEW, type OwnCell } from './Honeycomb';
+import { SOURCES, type EntryGraph } from './memoryData';
 
 /** From this many Brains the list has a search. */
 const SEARCH_FROM = 10;
 const BRAIN_HUE = 1;
 
-interface PromptFiles { token_block?: { per_file: Array<{ name: string; health_counts?: { entries: number } | null }> } | null }
 interface LibraryWeek { this_week?: number; count?: number }
+
+const total = (all: UseQueryResult<EntryGraph>[]) => all.reduce((n, q) => n + (q.data?.total ?? 0), 0);
 
 /** The three that go with the person. They are there at once; what each says comes when its
  *  own page's first read did (already read once the app runs: warmPlaces). */
 export function useOwnCells(): OwnCell[] {
   const { t } = useTranslation();
-  const prompt = useQuery(overlayQuery.contextLite<PromptFiles>()).data?.token_block?.per_file;
+  // counted as its own view counts them
+  const kept = useQueries({ queries: SOURCES.map((s) => overlayQuery.brainEntries<EntryGraph>(s)), combine: total });
   const library = useQuery(overlayQuery.libraryRecent<LibraryWeek>()).data;
   return useMemo(() => {
-    const kept = (prompt ?? []).reduce((n, f) => n + (f.health_counts?.entries ?? 0), 0);
     const files = library?.this_week ?? library?.count ?? 0;
     return [
       { key: LIBRARY, name: t('ui.BrainPage.library'), icon: 'menu_book', hue: 0,
@@ -41,7 +43,7 @@ export function useOwnCells(): OwnCell[] {
         says: kept > 0 ? t('ui.BrainPage.entries', { count: kept, n: kept.toLocaleString() }) : t('ui.BrainPage.memoryIs') },
       { key: BETTER, name: t('ui.BrainPage.better'), icon: 'trending_up', hue: 3, says: t('ui.BrainPage.betterIs') },
     ];
-  }, [prompt, library, t]);
+  }, [kept, library, t]);
 }
 
 function Row({ row, icon, hue, current, onOpen, overview }: {

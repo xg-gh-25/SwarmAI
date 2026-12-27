@@ -1,5 +1,5 @@
 {
- "_about": "Shared by backend/tests/test_north_star.py and desktop/src/components/layout/CognitionLevel.test.tsx: for each case, eight weeks (four of before_week, four of now_week; `lengths` their [judged, corrected] per session-length band) give this trend (core.ingestion.cognition_level.trend) and the prompt headline and the UI both say this verdict.",
+ "_about": "Shared by backend/tests/test_north_star.py and desktop/src/components/layout/cognitionLevelText.test.ts: for each case, eight weeks (four of before_week, four of now_week; `lengths` their [judged, corrected] per session-length band) give this trend (core.ingestion.cognition_level.trend) and the prompt headline and the UI both say this verdict.",
  "cases": [
   {
    "name": "a 5-point move at 36 sessions a week is noise",

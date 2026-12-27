@@ -235,7 +235,8 @@ def search_archive(query: str, source: ArchiveSource, limit: int = 30) -> dict:
       • active MEMORY/USER/EVOLUTION (never indexed) can't appear, AND
       • Knowledge/ library hits (same index, different prefix) are excluded, AND
       • the two archive families are separated by the requested `source`.
-    Zero LLM/embedding (pure FTS5 — PRI11). Empty-but-valid on no index / no query.
+    Zero LLM/embedding (pure FTS5 — PRI11). Empty-but-valid on no index / no query; a
+    search that failed carries ``error``, so its reader never takes it for "nothing found".
     """
     if not query or not query.strip():
         return {"results": [], "q": query, "source": source}
@@ -269,9 +270,12 @@ def search_archive(query: str, source: ArchiveSource, limit: int = 30) -> dict:
                 })
                 if len(results) >= limit:
                     break
-    except Exception:
+    except Exception as e:
+        out = {"results": [], "q": query, "source": source}
+        if "no such table" in str(e):
+            return out      # nothing was indexed yet
         import logging as _logging
-        _logging.getLogger(__name__).debug("search_archive: suppressed exception on a fail-safe path", exc_info=True)
-        return {"results": [], "q": query, "source": source}
+        _logging.getLogger(__name__).warning("search_archive failed", exc_info=True)
+        return {**out, "error": "the archives could not be searched"}
 
     return {"results": results, "q": query, "source": source}

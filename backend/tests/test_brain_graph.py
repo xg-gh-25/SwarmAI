@@ -1,11 +1,14 @@
-"""Tests for core/brain_graph — the entries of MEMORY.md and EVOLUTION.md for the
-C&M overlay's 记忆 tab: type counts (nodes: only types that have entries, in display
-order), every entry with its date, newest first (entries, and per type in drill).
+"""Tests for core/brain_graph — the entries of MEMORY.md, EVOLUTION.md and STEERING.md for the
+page of what every reply carries: type counts (nodes: only types that have entries, in display
+order), every entry with its date, its text and what withdraws it, newest first.
 """
 from __future__ import annotations
 
+import pytest
+
 from core.brain_graph import (
     EVOLUTION_DISPLAY_ORDER, MEMORY_DISPLAY_ORDER, build_brain_graph, build_evolution_graph,
+    build_rules_graph,
 )
 from core.ddd_entry_lifecycle import VALID_TYPES
 
@@ -30,13 +33,6 @@ def test_nodes_are_only_types_with_entries_in_display_order():
     assert g["total"] == 3
 
 
-def test_drill_keeps_every_display_type_key():
-    # an absent type is an empty list (a client reading drill[type] never KeyErrors)
-    g = build_brain_graph(SAMPLE)
-    assert list(g["drill"]) == list(MEMORY_DISPLAY_ORDER)
-    assert g["drill"]["decision"] == []
-
-
 def test_entries_carry_type_and_date_and_are_newest_first():
     g = build_brain_graph(SAMPLE)
     assert [(e["title"], e["type"], e["date"]) for e in g["entries"]] == [
@@ -44,7 +40,7 @@ def test_entries_carry_type_and_date_and_are_newest_first():
         ("P-one", "principle", "2026-08-01"),
         ("P-two", "principle", "2026-07-01"),
     ]
-    assert all({"title", "meta", "type", "date"} <= set(e) for e in g["entries"])
+    assert all({"title", "meta", "type", "date", "text", "anchor"} <= set(e) for e in g["entries"])
 
 
 def test_date_is_the_trailing_stamp_not_an_earlier_date_in_the_text():
@@ -80,16 +76,6 @@ def test_equal_dates_keep_document_order():
     assert [e["title"] for e in build_brain_graph(body)["entries"]] == ["T0", "T1", "T2", "T3"]
 
 
-def test_drill_returns_all_entries_of_a_type_newest_first():
-    # no cap: 15 entries of one type → all 15, newest first
-    body = "## Guidelines\n" + "".join(
-        f"- [guideline] **G{i:02d}** — g (2026-08-{i + 1:02d})\n" for i in range(15))
-    g = build_brain_graph(body)
-    drill = g["drill"]["guideline"]
-    assert len(drill) == 15
-    assert drill[0]["title"] == "G14" and drill[-1]["title"] == "G00"
-
-
 def test_total_equals_sum_of_node_counts():
     g = build_brain_graph(SAMPLE)
     assert g["total"] == sum(n["count"] for n in g["nodes"]) == len(g["entries"])
@@ -98,7 +84,6 @@ def test_total_equals_sum_of_node_counts():
 def test_empty_content_safe():
     g = build_brain_graph("")
     assert g["nodes"] == [] and g["entries"] == [] and g["total"] == 0
-    assert g["drill"] == {t: [] for t in MEMORY_DISPLAY_ORDER}
 
 
 def test_memory_display_order_is_exactly_the_seven_valid_types():
@@ -223,4 +208,190 @@ def test_evolution_nodes_follow_display_order():
 def test_evolution_empty_safe():
     g = build_evolution_graph("")
     assert g["nodes"] == [] and g["entries"] == [] and g["total"] == 0
-    assert list(g["drill"]) == list(EVOLUTION_DISPLAY_ORDER)
+
+
+# ── What an entry says, and what withdraws it ───────────────────────────────
+MARK = "<!-- cand:cand-{}.unit -->"
+
+
+def test_a_memory_entry_carries_its_text_and_the_anchor_of_its_own_marker():
+    body = ("## Decisions\n"
+            f"- [decision] **Ship on green** Push only what passed. **Why:** a red main stops everyone. {MARK.format('aa1')}\n"
+            "  <!-- source:S7 -->\n"
+            "- [decision] **Written by hand** — no marker here (2026-01-01)\n"
+            "  and a second line\n")
+    g = build_brain_graph(body)
+    by = {e["title"]: e for e in g["entries"]}
+    kept = by["Ship on green"]
+    assert kept["text"] == "Push only what passed. **Why:** a red main stops everyone."
+    assert kept["anchor"] == ".context/MEMORY.md#Decisions#cand:cand-aa1.unit"
+    hand = by["Written by hand"]
+    assert hand["text"] == "no marker here (2026-01-01)\n  and a second line"
+    assert hand["anchor"] is None
+
+
+def test_the_anchor_is_the_one_a_withdrawal_resolves():
+    # governed_edit.withdraw finds the entry by the identity units.parse_text gives it
+    from core.ingestion.units import parse_text
+    body = f"## Pitfalls\n- [pitfall] **Trap** — x {MARK.format('bb2')}\n"
+    (unit,) = parse_text(body, "MEMORY.md", rel=".context/MEMORY.md")
+    assert build_brain_graph(body)["entries"][0]["anchor"] == unit.anchor
+
+
+def test_an_evolution_entry_says_its_block_without_the_title_twice():
+    body = ("## Corrections Captured\n"
+            "### C201 | 2026-12-01\n"
+            f"- **Correction**: **Ask once** Then act. **Why:** asked three times. {MARK.format('cc3')}\n\n"
+            "### C202 | 2026-12-02\n"
+            "- **Correction**: **Read the design first: the reference is named in the task** I guessed.\n")
+    by = {e["id"]: e for e in build_evolution_graph(body)["entries"]}
+    assert by["C201"]["text"] == "Then act. **Why:** asked three times."
+    assert by["C201"]["anchor"] == ".context/EVOLUTION.md#Corrections Captured#cand:cand-cc3.unit"
+    # its title is only the start of its sentence: the sentence stays whole
+    assert by["C202"]["label"] == "Read the design first"
+    assert by["C202"]["text"].startswith("**Read the design first: the reference is named")
+    assert by["C202"]["anchor"] is None
+
+
+def test_an_entry_folded_into_a_class_never_lends_it_its_anchor():
+    # withdrawing by the folded unit's marker would take out only its line
+    body = ("## Corrections Captured\n"
+            "### C081 | 2026-12-01 · CLASS: reply language\n"
+            "**Holds:** C079\n"
+            f"- C079 (2026-11-01): an older one {MARK.format('dd4')}\n")
+    (e,) = build_evolution_graph(body)["entries"]
+    assert e["anchor"] is None
+
+
+STEERING = """<!-- YOUR FILE.
+     - An example in a comment is no rule
+-->
+# Steering
+
+> **What this file is:** guidance.
+
+## Standing Rules
+
+_(Permanent rules that apply every session.)_
+
+- Always answer in the language I write in,
+  whatever the tools print
+- When I say ship:
+  - commit
+  - push
+Never deploy on a Friday.
+
+## 系统追加（自动提取）
+- [guideline] **Short messages** Draft the short form first. (2026-12-02) <!-- cand:cand-ee5.unit -->
+
+---
+"""
+
+
+def test_rules_are_what_the_person_wrote_and_what_was_kept_from_their_words():
+    g = build_rules_graph(STEERING)
+    assert g["nodes"] == [{"type": "rule", "count": 4}] and g["total"] == 4
+    kept, *own = g["entries"]            # dated first, then the file's order
+    assert (kept["title"], kept["text"], kept["meta"]) == (
+        "Short messages", "Draft the short form first. (2026-12-02)", "系统追加（自动提取）")
+    assert kept["anchor"] == ".context/STEERING.md#系统追加（自动提取）#cand:cand-ee5.unit"
+    assert [(e["title"], e["text"], e["anchor"]) for e in own[:2]] == [
+        ("Always answer in the language I write in, whatever the tools print", "", None),
+        ("When I say ship:", "- commit\n- push", None),
+    ]
+    assert own[2]["title"] == "Never deploy on a Friday."
+
+
+def test_every_rule_of_the_person_is_there_with_its_whole_first_line():
+    g = build_rules_graph("""# Steering
+> The file about itself.
+_Edit anytime._
+
+## Standing Rules
+- **Never** commit to main without asking
+- _Never_ push to _main_
+- **Tests first.** A failing one before the fix. (2026-11-03)
+
+#1 rule: be brief
+
+> Always answer in English
+
+_No emoji._
+
+_(Nothing set.)_
+---
+_Standing rules stay until you remove them._
+""")
+    assert [(e["title"], e["text"], e["date"]) for e in g["entries"]] == [
+        ("Tests first.", "A failing one before the fix. (2026-11-03)", "2026-11-03"),
+        ("**Never** commit to main without asking", "", None),
+        ("_Never_ push to _main_", "", None), ("#1 rule: be brief", "", None),
+        ("Always answer in English", "", None), ("_No emoji._", "", None)]
+
+
+def test_a_comment_after_a_kept_rule_is_not_its_text():
+    g = build_rules_graph("## Standing Rules\n- [guideline] **Short** Two lines. <!-- cand:cand-1.unit -->\n"
+                          "<!--\nExamples:\n- an example\n-->\n")
+    assert [(e["title"], e["text"]) for e in g["entries"]] == [("Short", "Two lines.")]
+    # what stands behind the comment is the person's own
+    g = build_rules_graph("## Standing Rules\n- [guideline] **Short** Two lines. <!-- cand:cand-1.unit -->\n"
+                          "<!--\nan example\n-->\nMy other rule\n- **Never** push\n")
+    assert [e["title"] for e in g["entries"]] == ["Short", "My other rule", "**Never** push"]
+
+
+def test_a_list_after_an_empty_line_belongs_to_the_rule_above_it():
+    g = build_rules_graph("## Standing Rules\n- When I say ship:\n\n  - commit\n  - push\n\n- Next\n")
+    assert [(e["title"], e["text"]) for e in g["entries"]] == [("When I say ship:", "- commit\n- push"), ("Next", "")]
+
+
+@pytest.mark.parametrize("build, content", [
+    (build_brain_graph, "## Pitfalls\n- [pitfall] **First** a <!-- cand:cand-1.unit -->\n"
+                        "- [pitfall] **Second** b <!-- cand:cand-1.unit -->\n"
+                        "- [pitfall] **Third** c <!-- cand:cand-3.unit -->\n"),
+    (build_rules_graph, "## Standing Rules\n- [guideline] **First** a <!-- cand:cand-1.unit -->\n"
+                        "- [guideline] **Second** b <!-- cand:cand-1.unit -->\n"
+                        "- [guideline] **Third** c <!-- cand:cand-3.unit -->\n"),
+    (build_evolution_graph, "## Corrections Captured\n### C001 | 2026-01-01\n- **Correction**: **First** a <!-- cand:cand-1.unit -->\n"
+                            "### C002 | 2026-01-01\n- **Correction**: **Second** b <!-- cand:cand-1.unit -->\n"
+                            "### C003 | 2026-01-01\n- **Correction**: **Third** c <!-- cand:cand-3.unit -->\n"),
+])
+def test_a_copied_marker_withdraws_neither_entry(build, content):
+    # the withdrawal takes the first entry with the marker: asked on the second, it would
+    # take out the other one
+    anchors = [(e["anchor"] or "").rsplit(":", 1)[-1] for e in build(content)["entries"]]
+    assert anchors == ["", "", "cand-3.unit"]
+
+
+def test_the_shipped_files_hold_no_entry_yet():
+    # their guidance to the reader is no entry, on the first day of an install
+    from pathlib import Path
+    seeds = Path(__file__).resolve().parents[1] / "context"
+    for name, build in (("STEERING", build_rules_graph), ("MEMORY", build_brain_graph),
+                        ("EVOLUTION", build_evolution_graph)):
+        assert build((seeds / f"{name}.md").read_text(encoding="utf-8"))["entries"] == [], name
+
+
+def test_the_route_serves_each_file(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import config
+    from routers.eval import router
+    ctx = tmp_path / ".context"
+    ctx.mkdir()
+    (ctx / "MEMORY.md").write_text("## Pitfalls\n- [pitfall] **M** x\n", encoding="utf-8")
+    (ctx / "EVOLUTION.md").write_text("### C001 | 2026-01-01\n- **Correction**: **E** x\n", encoding="utf-8")
+    (ctx / "STEERING.md").write_text("## Standing Rules\n- S\n", encoding="utf-8")
+    monkeypatch.setattr(config, "get_swarmws", lambda: tmp_path)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    client = TestClient(app)
+    path = next(r.path for r in app.routes if r.path.endswith("/brain-graph"))
+    got = {s: client.get(path, params={"source": s}).json()["entries"][0]["type"]
+           for s in ("memory", "evolution", "rules")}
+    assert got == {"memory": "pitfall", "evolution": "correction", "rules": "rule"}
+    # a file that is not there is empty, not an error
+    (ctx / "STEERING.md").unlink()
+    assert client.get(path, params={"source": "rules"}).json() == {"nodes": [], "entries": [], "total": 0}
+    # one that cannot be read is an error, never "no entries"
+    (ctx / "MEMORY.md").write_bytes(b"## Pitfalls\n- [pitfall] **M** \xff\n")
+    assert client.get(path).status_code == 503

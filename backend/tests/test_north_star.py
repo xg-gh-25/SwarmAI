@@ -110,7 +110,7 @@ WORDING = json.loads((Path(__file__).parent / "fixtures" / "north_star_trend_wor
 @pytest.mark.parametrize("case", WORDING["cases"], ids=[c["name"] for c in WORDING["cases"]])
 def test_the_headline_says_the_shared_verdict(parts, monkeypatch, case):
     """The headline words the backend's one trend with the verdict the UI also shows
-    (CognitionLevel.test.tsx reads the same cases): better / worse only outside the 95%
+    (cognitionLevelText.test.ts reads the same cases): better / worse only outside the 95%
     interval, otherwise no visible change within ±the interval; no band of its own."""
     from core.ingestion import cognition_level as cl
     weeks = [{"week": f"2026-W{39 + i}", **w} for i, w in enumerate([case["before_week"]] * 4 + [case["now_week"]] * 4)]

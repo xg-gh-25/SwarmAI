@@ -68,6 +68,8 @@ export interface TreeNodeRowProps {
    *  (.db/.lock/-archive.md) but muted, WITHOUT widening the shared HIDDEN_PATTERNS
    *  set that the Workspace Explorer also consumes. Default undefined = unchanged. */
   forceDim?: boolean;
+  /** The row Tab stops at; without it, the selected one. */
+  tabStop?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -207,6 +209,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
   style,
   sectionAccentBg,
   forceDim,
+  tabStop = isSelected,
 }) {
   const { t } = useTranslation();
   const isDirectory = node.type === 'directory';
@@ -356,7 +359,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
       aria-level={depth + 1}
       aria-expanded={isDirectory ? isExpanded : undefined}
       aria-selected={isSelected}
-      tabIndex={isSelected ? 0 : -1}
+      tabIndex={tabStop ? 0 : -1}
       className={`tree-node-row text-small${isDragOver ? ' drag-over' : ''}`}
       draggable
       onDragStart={handleDragStart}

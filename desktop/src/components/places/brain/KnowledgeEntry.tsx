@@ -17,7 +17,7 @@ import { Entry } from '../kit';
 import type { PageFile } from '../pageFiles';
 import { GENERAL, type ViewKey } from './brainRows';
 import { useBrainPage, useOpenDoc } from './brainPageApi';
-import { FoundWords, Prose } from './Prose';
+import { FoundWords, inALine, Prose } from './Prose';
 import { NotRight } from './Withdraw';
 import { whenText } from './when';
 
@@ -59,7 +59,7 @@ export function KnowledgeEntry({ hit, words, within, preview, note }: {
   return (
     <Entry testid="brain-entry" open={open} onToggle={() => setOpen(!open)}
       title={<><FoundWords text={hit.title} words={words} />
-        {preview && !open && hit.text && <span className="br-preview"><FoundWords text={hit.text.replace(/\*\*|`/g, '')} words={words} /></span>}</>}
+        {preview && !open && hit.text && <span className="br-preview"><FoundWords text={inALine(hit.text)} words={words} /></span>}</>}
       side={<>{typeName(hit.type, t) && within ? <span>{typeName(hit.type, t)}</span> : null}{!within && <span className="br-where">{storeName(hit, t)}</span>}{day && <span>{day}</span>}</>}>
       {hit.text ? <Prose text={hit.text} words={words} /> : <p className="pl-quiet">{t('ui.BrainPage.noMore')}</p>}
       <p className="pl-quiet br-written">{where}{note}</p>

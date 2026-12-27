@@ -16,7 +16,7 @@ import { NewBrainContent } from '../NewBrainOverlay';
 import { __resetOverlayDraftsForTest } from '../../../hooks/useOverlayDraft';
 
 // Native file-picker mock. NewBrainOverlay dynamic-imports @tauri-apps/plugin-dialog
-// (mirrors LibraryOverlay.AddFolderButton) — mock `open` so the picker buttons are
+// (mirrors places/brain/libraryMounts) — mock `open` so the picker buttons are
 // testable without a real Tauri webview. Each test overrides mockOpen's impl.
 const mockOpen = vi.fn();
 vi.mock('@tauri-apps/plugin-dialog', () => ({

@@ -1,6 +1,6 @@
 /**
- * The Library Recent tab's pure helpers (LibraryOverlay): a file's readable name, the
- * feed's source, and grouping by local day.
+ * What is new in the library (places/brain/libraryFresh), the pure helpers: a file's readable name,
+ * the feed's source, and grouping by local day.
  *
  * Exports: RecentSource, RecentItem, readableName, sourceOf, sourceCounts, groupByDay, pad
  */
@@ -14,9 +14,12 @@ export interface RecentItem { path: string; category: string; mtime: number; siz
 export const pad = (n: number) => String(n).padStart(2, '0');
 
 /** A file's readable name: the basename without its extension, a leading date, a CDF
- *  unit suffix (`-cand-<hex>-unit`), with dashes and underscores as spaces. */
+ *  unit suffix (`-cand-<hex>-unit`), with dashes and underscores as spaces; of `index.html`, its folder's. */
 export function readableName(path: string): string {
-  const base = path.split('/').pop() ?? path;
+  const parts = path.split('/');
+  let base = parts.pop() ?? path;
+  // a page in a folder of its own is known by the folder
+  if (/^index\.[a-z]+$/i.test(base) && parts.length) base = parts.pop()!;
   const stem = base.includes('.') && !base.startsWith('.') ? base.slice(0, base.lastIndexOf('.')) : base;
   if (/^\d{4}-\d{2}-\d{2}$/.test(stem)) return stem;   // a day's log is named by its date
   const name = stem

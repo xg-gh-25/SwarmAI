@@ -238,7 +238,7 @@ _LIFECYCLE = (r"open gaps?\b|\(open gap\)|clos\w* (?:an? |the |its |every )?(?:o
     ("backend/core/hive_lessons.py", r"kinds ``cognition`` and ``gap``|cognition and gap units"),
     ("backend/core/run_protocol/reflect.py", _LIFECYCLE),
     ("backend/core/run_protocol/cli_commands.py", _LIFECYCLE),
-    ("desktop/src/components/layout/CdfGuideline.tsx", r"'Gap'|缺口|lessons and gaps"),
+    ("desktop/src/components/places/brain/betterHow.tsx", r"'Gap'|缺口|lessons and gaps"),
 ])
 def test_no_text_describes_the_gap_lifecycle(rel, banned) -> None:
     text = (REPO / rel).read_text(encoding="utf-8")

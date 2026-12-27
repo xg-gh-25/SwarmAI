@@ -86,6 +86,63 @@ features:
       - desktop/src/components/layout/brainMapModel.ts
       - desktop/src/components/places/brain/
     spec: specs/brain-hub-bvcc.spec.ts
+  - id: memory-view-h7mq
+    title: Memory shows what every reply carries, and an entry's file opens beside it
+    reach: Click Brain in the left nav, then the cell of what every reply carries
+    expect: The entries can be read there; one opens in place, its file beside the page, and Escape closes the file first; the files are listed with their size
+    target: app
+    owns:
+      - backend/core/brain_graph.py
+      - desktop/src/components/places/brain/MemoryView.tsx
+      - desktop/src/components/places/brain/betterParts.tsx
+      - desktop/src/components/places/brain/memoryData.ts
+      - desktop/src/components/places/brain/memoryEntries.tsx
+      - desktop/src/components/places/brain/memoryEntryText.tsx
+      - desktop/src/components/places/brain/memoryFiles.tsx
+      - desktop/src/components/places/brain/memoryHow.tsx
+      - desktop/src/components/places/brain/memorySearch.tsx
+    spec: specs/memory-view-h7mq.spec.ts
+  - id: library-view-p3vd
+    title: Library finds and shows what was written down
+    reach: Click Brain in the left nav, then the Library's cell
+    expect: What is new this week; a search shows what it finds instead, Escape brings the week back; the folders by topic, and a folder can be added
+    target: app
+    owns:
+      - desktop/src/components/layout/libraryRecent.ts
+      - desktop/src/components/places/brain/LibraryView.tsx
+      - desktop/src/components/places/brain/betterParts.tsx
+      - desktop/src/components/places/brain/libraryData.ts
+      - desktop/src/components/places/brain/libraryFresh.tsx
+      - desktop/src/components/places/brain/libraryHow.tsx
+      - desktop/src/components/places/brain/libraryMounts.tsx
+      - desktop/src/components/places/brain/librarySearch.tsx
+      - desktop/src/components/places/brain/libraryTopics.tsx
+    spec: specs/library-view-p3vd.spec.ts
+  - id: better-view-t9kc
+    title: Learning and Health answer whether it is getting better
+    reach: Click Brain in the left nav, then the cell that asks whether it is getting better
+    expect: On a fresh install it says it is too early to tell, with no number; what was learned and how it learns open under it
+    target: app
+    owns:
+      - desktop/src/components/layout/cdfText.ts
+      - desktop/src/components/layout/cognitionLevelText.ts
+      - desktop/src/components/places/brain/BetterView.tsx
+      - desktop/src/components/places/brain/betterAudit.tsx
+      - desktop/src/components/places/brain/betterCauses.tsx
+      - desktop/src/components/places/brain/betterChecks.tsx
+      - desktop/src/components/places/brain/betterFixes.tsx
+      - desktop/src/components/places/brain/betterHow.tsx
+      - desktop/src/components/places/brain/betterLearned.tsx
+      - desktop/src/components/places/brain/betterLearnedData.ts
+      - desktop/src/components/places/brain/betterLevel.tsx
+      - desktop/src/components/places/brain/betterParts.tsx
+      - desktop/src/components/places/brain/betterRecall.tsx
+      - desktop/src/components/places/brain/betterRecallData.ts
+      - desktop/src/components/places/brain/betterTrace.tsx
+      - desktop/src/components/places/brain/betterUnitText.ts
+      - desktop/src/components/places/brain/betterUnits.tsx
+      - desktop/src/components/places/brain/betterUseful.tsx
+    spec: specs/better-view-t9kc.spec.ts
   - id: capabilities-view-6qa4
     title: Capabilities lists the built-in apps
     reach: Click Settings in the left nav, then Capabilities
@@ -123,27 +180,14 @@ features:
       - backend/routers/settings.py
       - desktop/src/components/common/CredentialBanner.tsx
       - desktop/src/components/layout/ArtifactsOverlay.tsx
-      - desktop/src/components/layout/BrainLearning.tsx
       - desktop/src/components/layout/OutputPreview.tsx
       - desktop/src/components/layout/outcomes.ts
-      - desktop/src/components/layout/CMBrainOverlay.tsx
       - desktop/src/components/layout/needYouParts.tsx
-      - desktop/src/components/layout/CdfFlowDetails.tsx
-      - desktop/src/components/layout/CdfGuideline.tsx
-      - desktop/src/components/layout/CdfHealth.tsx
-      - desktop/src/components/layout/CdfUnitFeed.tsx
-      - desktop/src/components/layout/CognitionLevel.tsx
-      - desktop/src/components/layout/CognitiveDistillationFlow.tsx
       - desktop/src/components/places/chats/
-      - desktop/src/components/layout/LibraryOverlay.tsx
-      - desktop/src/components/layout/LibraryTree.tsx
-      - desktop/src/components/layout/libraryRecent.ts
       - desktop/src/components/layout/NeedsYouRow.tsx
       - desktop/src/components/layout/NewBrainOverlay.tsx
       - desktop/src/components/layout/PollinateOverlay.tsx
       - desktop/src/components/layout/UsageOverlay.tsx
-      - desktop/src/components/layout/cdfText.ts
-      - desktop/src/components/layout/cognitionLevelText.ts
       - desktop/src/components/settings/
       - desktop/src/pages/SettingsPage.tsx
       - desktop/src/pages/eval/

@@ -317,9 +317,10 @@ def _bm25_query_weights(query: str) -> dict[str, float]:
 # fragments for SwarmAI's own DDD today. The cap MUST exceed one recall's fragment
 # working set, or the LRU evicts fragments from run N before run N+1 can reuse them
 # → the cache thrashes and delivers ~0 speedup (an early 512 cap did exactly that:
-# 8% instead of 65%). 16384 holds several recalls' worth with headroom for a
-# growing corpus; each entry is a small token list, so the memory cost is modest
-# (a few MB worst case). If a future corpus pushes a single recall's working set
+# 8% instead of 65%; 16384 did it again to the Brain page's search, which scores
+# every Brain, memory and the corrections at once: ~33K fragments, 1.7 s a search
+# instead of 0.6). 65536 holds two of those; each entry is a small token list
+# (33K of them measured at ~13 MB). If a future corpus pushes a single recall's working set
 # near this cap, RAISE it (it is a memory bound, never a correctness or
 # recall-completeness bound — eviction only recomputes).
 #
@@ -335,7 +336,7 @@ def _bm25_query_weights(query: str) -> dict[str, float]:
 # same place. It stores only tokenized text and is content-addressed (a caller can
 # only get tokens back by already supplying the identical source text), so there is
 # no cross-session READ path — the concern is in-memory retention, not an in-band leak.
-_DOC_TOKEN_CACHE_MAX = 16384
+_DOC_TOKEN_CACHE_MAX = 65536
 _DOC_TOKEN_CACHE: "OrderedDict[str, list[str]]" = OrderedDict()
 
 

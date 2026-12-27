@@ -12,7 +12,7 @@ import { useDistribution } from '../../../services/ddd';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { say, useBrainPage, useOpenDoc } from './brainPageApi';
-import { errorText } from './Withdraw';
+import { errorText } from './betterParts';
 
 /** Where each kind of package goes (label: an i18n key; how it is installed: a command). */
 const TARGETS = {

@@ -172,14 +172,14 @@ five, before and after).
 
 ## 6. Verification
 
-Tests `backend/tests/test_cognition_level.py` and `desktop/.../CognitionLevel.test.tsx`:
+Tests `backend/tests/test_cognition_level.py` and `desktop/.../places/brain/__tests__/BetterView.test.tsx`:
 week composition (record, covered, back-fill, minimum), back-fill scope (only uncovered,
 once, failure left, only the person's messages, escaped), back-fill horizon, marks only for
 changes, audit selection (newest month, previous, baseline), route model, placement under the
 queue. Each guard mutation-checked. The trend
 (r3): `test_the_trend_is_called_only_outside_its_interval` (the interval, its width at 0%,
 the 10-judged minimum), and the shared wording in `test_north_star.py` and
-`CognitionLevel.test.tsx` over one case file. r4: `test_person_rows.py` (every prompt SwarmAI
+`cognitionLevelText.test.ts` over one case file. r4: `test_person_rows.py` (every prompt SwarmAI
 sends, from what builds it; the record over the text; the button prompts; the mark), and in
 `test_cognition_level.py` a Bot-only session, a mixed session, old verdicts, a change in
 length alone in both directions, and the stored rows to the headline end to end.

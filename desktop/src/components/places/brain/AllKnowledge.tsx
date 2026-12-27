@@ -15,7 +15,7 @@ import { Kinds } from '../kit';
 import { useBrainPage, useOpenDoc } from './brainPageApi';
 import { KnowledgeEntries, typeName } from './KnowledgeEntry';
 import { whenText } from './when';
-import { errorText } from './Withdraw';
+import { errorText } from './betterParts';
 
 const TYPES = ['decision', 'correction', 'principle', 'model', 'guideline', 'pitfall', 'process'];
 const SOURCES = new Set(['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7']);

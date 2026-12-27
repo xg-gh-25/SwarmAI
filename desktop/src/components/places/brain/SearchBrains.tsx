@@ -14,7 +14,7 @@ import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { usePageFileOrder } from '../PageCanvas';
 import type { ViewKey } from './brainRows';
 import { docsOf, KnowledgeEntries } from './KnowledgeEntry';
-import { errorText } from './Withdraw';
+import { errorText } from './betterParts';
 
 const PAUSE_MS = 350;
 /** From two characters on: the search has no word of one, in any script. */

@@ -102,6 +102,22 @@ def test_search_filters_to_requested_family_prefix(monkeypatch):
         assert all("Knowledge/" not in r["source_file"] for r in res["results"])
 
 
+def test_a_search_that_failed_says_so_and_no_index_yet_is_empty(monkeypatch):
+    import sqlite3
+    import core.vec_db as vec_db
+
+    def _fails(message):
+        def _open():
+            raise sqlite3.OperationalError(message)
+        return _open
+
+    monkeypatch.setattr(vec_db, "open_vec_db", _fails("database is locked"))
+    out = search_archive("x", "memory")
+    assert out["results"] == [] and out["error"]
+    monkeypatch.setattr(vec_db, "open_vec_db", _fails("no such table: knowledge_fts"))
+    assert "error" not in search_archive("x", "memory")
+
+
 # ── Run C: list_archive_files — FILE-level summaries (not per-entry) ────────
 def test_list_archive_files_memory_returns_file_summaries(tmp_path: Path):
     from core.archive_browse import list_archive_files

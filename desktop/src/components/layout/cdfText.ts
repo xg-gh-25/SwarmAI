@@ -1,6 +1,5 @@
 /**
- * Small text helpers shared by the Cognition flow view (CognitiveDistillationFlow,
- * CdfUnitFeed, CdfFlowDetails): bold-in-sentence interpolation, number, byte and file
+ * Small text helpers shared by what was learned (places/brain/better*): bold-in-sentence interpolation, number, byte and file
  * name formatting, and what a landed window wrote per place.
  */
 import { Fragment, createElement, type ReactNode } from 'react';

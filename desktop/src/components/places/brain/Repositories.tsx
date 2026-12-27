@@ -17,7 +17,7 @@ import { RepoShip } from '../../ship/RepoShip';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { relativeTime } from '../time';
 import { agoText } from './when';
-import { errorText } from './Withdraw';
+import { errorText } from './betterParts';
 
 export function Repositories({ name, hasGraph, hasDocs }: { name: string; hasGraph: boolean; hasDocs: boolean }) {
   return (

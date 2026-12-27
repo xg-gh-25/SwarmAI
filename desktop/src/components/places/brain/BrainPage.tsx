@@ -23,7 +23,7 @@ import { useBrainsWithPinned } from '../../../services/ddd';
 import { takeOverlayTarget } from '../../../utils/overlayTarget';
 import { ErrorBoundary } from '../../common/ErrorBoundary';
 import type { OverlayId } from '../../layout/overlayIds';
-import { invalidateOverlay } from '../../layout/overlayQueries';
+import { invalidateOverlay, overlayQuery } from '../../layout/overlayQueries';
 import type { DispatchPrompt } from '../../layout/overlayRegistry';
 import { OverlayLoading } from '../../layout/OverlayState';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
@@ -39,7 +39,7 @@ import { MORE, NEW } from './Honeycomb';
 import { LibraryView } from './LibraryView';
 import { MemoryView } from './MemoryView';
 import { OneBrain } from './OneBrain';
-import { errorText } from './Withdraw';
+import { errorText } from './betterParts';
 
 export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () => void; onDispatch?: DispatchPrompt }) {
   const { t } = useTranslation();
@@ -116,6 +116,8 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
       void invalidateOverlay(qc, 'brain');
       void qc.invalidateQueries({ queryKey: ['brains-with-pinned'] });
       if (brain) { void qc.invalidateQueries({ queryKey: ['brain-knowledge', brain] }); void qc.invalidateQueries({ queryKey: ['brain-detail', brain] }); }
+      // what every reply carries, and what was learned, are other views of the same entries
+      for (const key of ['ingestion', 'brain-entries', overlayQuery.contextLite().queryKey[0]]) void qc.invalidateQueries({ queryKey: [key] });
     },
   }), [go, gone, drafts, onDispatch, close, qc, t]);
 

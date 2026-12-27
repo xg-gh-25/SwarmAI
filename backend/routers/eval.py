@@ -535,35 +535,35 @@ async def get_brain_trend(source: str = "memory"):
 
 @router.get("/brain-graph")
 async def get_brain_graph(source: str = "memory"):
-    """Type counts + entries of MEMORY.md OR EVOLUTION.md for the C&M 记忆 tab.
+    """The entries of MEMORY.md, EVOLUTION.md or STEERING.md, whole, with their type counts.
 
     ``source=memory`` (default): the 7-type ontology from parse_entries(MEMORY.md).
     ``source=evolution``: EVOLUTION.md's ``###`` blocks by kind (correction,
-    competence, …). ``{nodes, drill, entries, total}`` (core/brain_graph): nodes are
-    the types that have entries, in display-priority order (the frontend renders them
-    in order, never re-sorts); every entry carries its date and the lists are newest
-    first. Empty-but-valid when the file is absent.
+    competence, …). ``source=rules``: the person's standing rules in STEERING.md.
+    ``{nodes, entries, total}`` (core/brain_graph): nodes are the types that have entries,
+    in display-priority order (the frontend renders them in order, never re-sorts); every
+    entry carries its date, its text and, when it can be withdrawn, its anchor; newest
+    first. Empty-but-valid when the file is absent; one that cannot be read is an error (503),
+    never "no entries".
     """
     from pathlib import Path
     from config import get_swarmws
-    from core.brain_graph import build_brain_graph, build_evolution_graph
+    from core import brain_graph as bg
 
-    src = source if source in _ARCHIVE_SOURCES else "memory"
-    is_evo = src == "evolution"
-    fname = "EVOLUTION.md" if is_evo else "MEMORY.md"
+    rel, build = {
+        "evolution": (bg.EVOLUTION_PATH, bg.build_evolution_graph),
+        "rules": (bg.STEERING_PATH, bg.build_rules_graph),
+    }.get(source, (bg.MEMORY_PATH, bg.build_brain_graph))
+    file_path = Path(str(get_swarmws())) / rel
 
-    ws_path = str(get_swarmws())
+    def _read() -> dict:
+        return build(file_path.read_text(encoding="utf-8") if file_path.is_file() else "")
 
-    file_path = Path(ws_path) / ".context" / fname
-
-    def _read() -> str:
-        try:
-            return file_path.read_text(encoding="utf-8") if file_path.is_file() else ""
-        except OSError:
-            return ""
-
-    content = await executors.run_nav(_read)  # read off the event loop
-    return build_evolution_graph(content) if is_evo else build_brain_graph(content)
+    try:
+        return await executors.run_nav(_read)  # the read and the parse, off the event loop
+    except (OSError, UnicodeDecodeError) as e:
+        logger.warning("brain-graph: %s could not be read: %s", rel, e)
+        raise HTTPException(status_code=503, detail=f"{file_path.name} could not be read") from e
 
 
 # ─── Archive browse + recall (Run B, run_8f852625) ──────────────────────────

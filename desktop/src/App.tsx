@@ -227,7 +227,7 @@ function PostUpdateToast() {
 /**
  * SwarmToastBridge — the ONE document `swarm:toast` → ToastContext bridge.
  *
- * Several decoupled surfaces (useCanvasHost's 404 notice, LibraryOverlay, NewBrainOverlay)
+ * Several decoupled surfaces (useCanvasHost's 404 notice, the Library, NewBrainOverlay)
  * dispatch a `document` CustomEvent `swarm:toast` instead of threading `useToast()` down —
  * a decoupled-producer pattern. But NOTHING was listening (the toast system is React-Context
  * only), so every `swarm:toast` was a DEAD event and its notice never rendered (Gate-2 HIGH,

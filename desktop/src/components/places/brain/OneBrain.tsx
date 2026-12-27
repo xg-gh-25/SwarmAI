@@ -32,7 +32,7 @@ import { ProjectAgent } from './ProjectAgent';
 import { Repositories } from './Repositories';
 import { SearchBrains, searching } from './SearchBrains';
 import { agoText } from './when';
-import { errorText } from './Withdraw';
+import { errorText } from './betterParts';
 
 type Fold = 'knowledge' | 'map' | 'agent' | 'eval' | 'distribute' | 'repos';
 

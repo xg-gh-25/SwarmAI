@@ -467,7 +467,7 @@ export async function getDistribution(name: string): Promise<DistributionState> 
 // Brain Hub used raw api.get().then() in useEffect, so switching Overview↔Browse↔
 // Review or re-opening the same brain refetched every time (the slow-reopen). These
 // useQuery hooks cache per brain name (staleTime 30s) so a re-open inside the window
-// is served from cache — 0 network calls. Mirrors LibraryOverlay's useQuery pattern.
+// is served from cache — 0 network calls.
 // `enabled: !!name` so a null/empty name never fires. All three share the same
 // caching contract; the underlying fetchers above stay usable for non-React callers.
 

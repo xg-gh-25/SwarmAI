@@ -24,7 +24,7 @@ import { placeOf, PLACES } from './navTable';
 import { OVERLAY_IDS } from './overlayIds';
 import { registeredOverlayIds } from './overlayRegistry';
 import { ALL_SHOW_EVENTS } from './useExclusiveOverlay';
-import { CdfGuideline } from './CdfGuideline';
+import { BetterHow } from '../places/brain/betterHow';
 import i18n from '../../i18n';
 
 vi.mock('../../services/pty', () => ({
@@ -115,18 +115,18 @@ describe('Inbox design tokens and naming', () => {
     }
   });
 
-  it('the CDF queue stage is labelled Queue / 待写入, not INBOX', async () => {
+  it('the queue stage is labelled Queue / 待写入, not INBOX', async () => {
     const guide = () => (
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><CdfGuideline /></QueryClientProvider>);
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><BetterHow /></QueryClientProvider>);
     const { unmount } = render(guide());
-    const diagram = screen.getByTestId('cdf-guide-diagram');
+    const diagram = screen.getByTestId('better-how-diagram');
     expect(diagram.textContent).toContain('Queue');
     expect(diagram.textContent).not.toContain('INBOX');
     unmount();
     await i18n.changeLanguage('zh');
     try {
       render(guide());
-      expect(screen.getByTestId('cdf-guide-diagram').textContent).toContain('待写入');
+      expect(screen.getByTestId('better-how-diagram').textContent).toContain('待写入');
     } finally {
       await i18n.changeLanguage('en');
     }

@@ -3,7 +3,7 @@
  *
  * Pins THREE contracts the Brain-Hub DDD-tree reuse depends on:
  *  1. DEFAULT (no rootPath) = the Library bookshelf: getTree(2) + find the top-level
- *     'Knowledge' node. Byte-identical behavior — LibraryOverlay passes no prop.
+ *     'Knowledge' node. The library's topics pass no root.
  *  2. NESTED rootPath ('Projects/<name>') = expandDirectory(rootPath, 2) for the
  *     initial children (the backend tree endpoint has no per-subtree root).
  *  3. NOISE FILTER: infra junk (.artifacts, *.db, *.lock, *-archive.md, __pycache__,
@@ -13,7 +13,7 @@
  * react-window is real; workspaceService is mocked at the boundary.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 import type { TreeNode } from '../../types';
 
 vi.mock('../../services/workspace', () => ({
@@ -46,6 +46,8 @@ const PROJECT_CHILDREN: TreeNode[] = [
   { name: 'TECH.md.lock', path: 'Projects/SwarmAI/TECH.md.lock', type: 'file' },
 ];
 
+const noop = () => undefined;
+
 beforeEach(() => {
   getTree.mockResolvedValue(KNOWLEDGE_TREE);
   expandDirectory.mockResolvedValue(PROJECT_CHILDREN);
@@ -54,7 +56,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('LibraryTree — rootPath + noise filter', () => {
   it('DEFAULT (no rootPath) = Library bookshelf: getTree + Knowledge node (regression)', async () => {
-    render(<LibraryTree />);
+    render(<LibraryTree onFileOpen={noop} />);
     await waitFor(() => expect(screen.getByText('Notes')).toBeInTheDocument());
     expect(getTree).toHaveBeenCalled();
     expect(expandDirectory).not.toHaveBeenCalled();   // single-segment root never fetches directly
@@ -62,7 +64,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
   });
 
   it('NESTED rootPath (Projects/SwarmAI) loads children via expandDirectory, not getTree-node', async () => {
-    render(<LibraryTree rootPath="Projects/SwarmAI" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" />);
     await waitFor(() => expect(screen.getByText('2-understanding')).toBeInTheDocument());
     expect(expandDirectory).toHaveBeenCalledWith('Projects/SwarmAI', expect.any(Number));
     expect(screen.getByText('3-gates')).toBeInTheDocument();
@@ -70,7 +72,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
   });
 
   it('NOISE FILTER: .artifacts / *.db / *.db-wal / *-archive.md / dotfiles / *.lock never render', async () => {
-    render(<LibraryTree rootPath="Projects/SwarmAI" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     expect(screen.queryByText('.artifacts')).toBeNull();
     expect(screen.queryByText('code_intel.db')).toBeNull();
@@ -81,7 +83,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
   });
 
   it('AC2: DEFAULT (no showAllFiles) still filters noise — Library bookshelf unchanged (no regression)', async () => {
-    render(<LibraryTree rootPath="Projects/SwarmAI" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     // The infra files stay HIDDEN by default (Library must not regress).
     expect(screen.queryByText('code_intel.db')).toBeNull();
@@ -90,7 +92,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
   });
 
   it('AC1: showAllFiles=true SHOWS infra files (real complete tree) rendered DIMMED, not hidden', async () => {
-    render(<LibraryTree rootPath="Projects/SwarmAI" showAllFiles />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" showAllFiles />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     // Every previously-hidden infra file is now VISIBLE (nothing hidden — user's ask).
     expect(screen.getByText('code_intel.db')).toBeInTheDocument();
@@ -108,14 +110,14 @@ describe('LibraryTree — rootPath + noise filter', () => {
   });
 
   it('AC3: maxWidth bounds the tree column (not full-width)', async () => {
-    render(<LibraryTree rootPath="Projects/SwarmAI" maxWidth="420px" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" maxWidth="420px" />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     expect((screen.getByTestId('library-tree') as HTMLElement).style.maxWidth).toBe('420px');
   });
 
   it('empty/aria copy derives from the root leaf (not hardcoded "Knowledge")', async () => {
     expandDirectory.mockResolvedValue([]);   // genuinely empty project root
-    render(<LibraryTree rootPath="Projects/SwarmAI" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" />);
     await waitFor(() => expect(screen.getByTestId('library-tree-empty')).toBeInTheDocument());
     expect(screen.getByTestId('library-tree-empty').textContent).toContain('SwarmAI');
     expect(screen.getByTestId('library-tree-empty').textContent).toContain('is empty');
@@ -128,7 +130,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
       { name: '.artifacts', path: 'Projects/X/.artifacts', type: 'directory', children: null },
       { name: 'code_intel.db', path: 'Projects/X/code_intel.db', type: 'file' },
     ]);
-    render(<LibraryTree rootPath="Projects/X" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/X" />);
     await waitFor(() => expect(screen.getByTestId('library-tree-empty')).toBeInTheDocument());
     const txt = screen.getByTestId('library-tree-empty').textContent ?? '';
     expect(txt).toContain('nothing to browse');
@@ -140,7 +142,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
   it('hugContent: List height = content height (rows×32) when SHORT — so a sibling below hugs the tree', async () => {
     // 3 visible rows (2-understanding, 3-gates, AGENTS.md; noise filtered).
     // jsdom clientHeight=0 → measure fallback 400; content = 3×32 = 96 → min(400,96)=96.
-    render(<LibraryTree rootPath="Projects/SwarmAI" hugContent />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" hugContent />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     // react-window v2 List puts its `style` (incl height) on the role="tree" element.
     const list = screen.getByRole('tree') as HTMLElement;
@@ -152,7 +154,7 @@ describe('LibraryTree — rootPath + noise filter', () => {
   });
 
   it('DEFAULT (no hugContent) fills available height — List height = measured (regression)', async () => {
-    render(<LibraryTree rootPath="Projects/SwarmAI" showAllFiles />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" showAllFiles />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     const list = screen.getByRole('tree') as HTMLElement;
     // jsdom fallback 400 (fills), NOT shrunk to content — bookshelf behavior unchanged.
@@ -167,10 +169,93 @@ describe('LibraryTree — rootPath + noise filter', () => {
     // plain values to prove BOTH props are threaded onto the container style. The
     // production caller passes maxWidth="min(38%, 560px)" — valid in a real browser;
     // the threading (not the specific value) is what this pins.
-    render(<LibraryTree rootPath="Projects/SwarmAI" hugContent maxWidth="560px" minWidth="320px" />);
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" hugContent maxWidth="560px" minWidth="320px" />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
     const box = screen.getByTestId('library-tree') as HTMLElement;
     expect(box.style.maxWidth).toBe('560px');
     expect(box.style.minWidth).toBe('320px');
+  });
+});
+
+describe('LibraryTree — opening a file', () => {
+  it('a file is handed to the page, a directory only unfolds; the files on show are told in order', async () => {
+    expandDirectory.mockResolvedValue([{ name: 'n.md', path: 'Knowledge/Notes/n.md', type: 'file' }]);
+    const opened = vi.fn(), listed = vi.fn();
+    render(<LibraryTree onFileOpen={opened} onListed={listed} />);
+    const folder = await screen.findByText('Notes');
+    expect(listed).toHaveBeenLastCalledWith(['Knowledge/readme.md']);
+    act(() => folder.click());
+    await screen.findByText('n.md');
+    expect(opened).not.toHaveBeenCalled();
+    expect(listed).toHaveBeenLastCalledWith(['Knowledge/Notes/n.md', 'Knowledge/readme.md']);
+    act(() => screen.getByText('readme.md').click());
+    expect(opened.mock.calls).toEqual([['Knowledge/readme.md']]);
+  });
+
+  it('the file that is open is the one lit row', async () => {
+    render(<LibraryTree onFileOpen={noop} openPath="Knowledge/readme.md" />);
+    await screen.findByText('readme.md');
+    expect(screen.getAllByRole('treeitem', { selected: true }).map((r) => r.textContent)).toEqual([expect.stringContaining('readme.md')]);
+  });
+
+  it('a failed read says so and can be tried again', async () => {
+    getTree.mockRejectedValueOnce(new Error('boom'));
+    render(<LibraryTree onFileOpen={noop} />);
+    const again = await screen.findByTestId('library-tree-retry');
+    act(() => again.click());
+    expect(await screen.findByText('readme.md')).toBeInTheDocument();
+  });
+
+  it('a folder that could not be read is closed again and said, never shown as empty', async () => {
+    const said = vi.fn();
+    document.addEventListener('swarm:toast', said);
+    expandDirectory.mockRejectedValueOnce(new Error('x'));
+    render(<LibraryTree onFileOpen={noop} />);
+    const folder = await screen.findByText('Notes');
+    await act(async () => { folder.click(); });
+    document.removeEventListener('swarm:toast', said);
+    expect(said).toHaveBeenCalledTimes(1);
+    expect(folder.closest('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('LibraryTree — by keyboard', () => {
+  const stop = () => screen.getAllByRole('treeitem').filter((r) => r.tabIndex === 0).map((r) => r.textContent);
+  const press = async (key: string) => { await act(async () => { fireEvent.keyDown(document.activeElement!, { key }); await new Promise((ok) => { requestAnimationFrame(ok); }); }); };
+  const focused = () => document.activeElement?.textContent;
+
+  it('Tab stops at one row; the arrows go through the rows and open and close folders; Enter opens a file', async () => {
+    expandDirectory.mockResolvedValue([{ name: 'n.md', path: 'Knowledge/Notes/n.md', type: 'file' }]);
+    const opened = vi.fn();
+    render(<LibraryTree onFileOpen={opened} />);
+    await screen.findByText('Notes');
+    expect(stop()).toEqual([expect.stringContaining('Notes')]);
+    act(() => screen.getAllByRole('treeitem')[0].focus());
+    await press('ArrowRight');
+    expect(await screen.findByText('n.md')).toBeInTheDocument();
+    await press('ArrowRight');
+    expect(focused()).toContain('n.md');
+    await press('End');
+    expect(focused()).toContain('readme.md');
+    expect(stop()).toEqual([expect.stringContaining('readme.md')]);
+    await press('ArrowUp');
+    // nothing is open beside the page: going there opens nothing
+    expect(opened).not.toHaveBeenCalled();
+    await press('Enter');
+    expect(opened.mock.calls).toEqual([['Knowledge/Notes/n.md']]);
+    await press('ArrowLeft');
+    expect(focused()).toContain('Notes');
+    await press('ArrowLeft');
+    expect(screen.queryByText('n.md')).toBeNull();
+  });
+
+  it('with a file open beside the page, going to another shows that one', async () => {
+    const opened = vi.fn();
+    getTree.mockResolvedValue([{ name: 'Knowledge', path: 'Knowledge', type: 'directory', children: ['a.md', 'b.md'].map((name) => ({ name, path: `Knowledge/${name}`, type: 'file' })) }]);
+    render(<LibraryTree onFileOpen={opened} openPath="Knowledge/a.md" />);
+    await screen.findByText('a.md');
+    act(() => screen.getAllByRole('treeitem')[0].focus());
+    await press('ArrowDown');
+    expect(opened.mock.calls).toEqual([['Knowledge/b.md']]);
   });
 });
