@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><title>Hive 任务弹窗 · 重新设计样稿</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* 颜色取自产品 desktop/src/index.css 的深色 / 浅色两套 */
+:root{--bg:#111318;--card:#1a1f2b;--hover:#252d3a;--chrome:#161a21;--border:#272d38;--text:#e6edf3;--sec:#b0bac5;--muted:#8b939e;--dim:#69727e;
+--ok:#22c55e;--run:#4c8dff;--err:#ef4444;--you:#f59e0b;--agent:#a395f2;--page:#07090c;--onok:#05210f;--shadow:0 0 0 1px #4a5366,0 28px 90px rgba(0,0,0,.75)}
+:root.light{--bg:#f8fafc;--card:#fff;--hover:#f1f5f9;--chrome:#eef1f5;--border:#dce1e8;--text:#1e293b;--sec:#475569;--muted:#64748b;--dim:#7c8aa0;
+--ok:#16a34a;--run:#2b6cee;--err:#dc2626;--you:#b45309;--agent:#6d5bd0;--page:#cfd6df;--onok:#fff;--shadow:0 0 0 1px rgba(15,23,42,.16),0 24px 64px rgba(15,23,42,.3)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--sec);font:13px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--run);outline-offset:2px}
+.mono{font-family:"SF Mono",ui-monospace,Menlo,monospace}
+/* 样稿自己的切换条 */
+.sw{display:flex;flex-wrap:wrap;gap:4px;align-items:center;max-width:1120px;margin:14px auto 12px;padding:0 4px}
+.sw button{padding:5px 12px;border-radius:7px;color:var(--muted)}.sw button.on{background:var(--card);color:var(--text);font-weight:600}
+.sw .r{margin-left:auto}
+.src{max-width:1120px;margin:0 auto 10px;padding:0 16px;font-size:12px;color:var(--muted)}
+/* 弹窗 */
+.pop{max-width:1120px;height:780px;margin:0 auto;background:var(--bg);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.head{display:flex;gap:16px;padding:18px 24px 14px;align-items:flex-start}
+.head h1{margin:0;font-size:18px;line-height:1.35;font-weight:600;color:var(--text)}
+.head .m{margin-top:3px;font-size:12.5px;color:var(--muted)}
+.head .t{margin-left:auto;display:flex;gap:2px;align-items:center;color:var(--muted);font-size:12px;white-space:nowrap}
+.ib{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-size:15px}.ib:hover{background:var(--hover);color:var(--text)}
+/* 状态：全弹窗只说一次 */
+.st{margin:0 24px;padding:12px 16px;border-radius:10px;display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:2px 12px;align-items:center;background:color-mix(in srgb,var(--c) 10%,transparent)}
+.st i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+.st.live i{animation:p 1.8s ease-in-out infinite}@keyframes p{50%{opacity:.35}}@media(prefers-reduced-motion:reduce){.st.live i{animation:none}}
+.st b{font-size:14.5px;font-weight:600;color:var(--text)}
+.st .s{grid-column:2;color:var(--sec)}
+.st .a{grid-row:1/3;grid-column:3}
+.body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 256px;margin-top:4px}
+.main{overflow:auto;padding:20px 28px 28px 24px}
+.side{overflow:auto;padding:20px 24px 24px 20px;border-left:1px solid var(--border)}
+.z+.z{margin-top:26px}
+h2{margin:0 0 8px;font-size:12.5px;font-weight:600;color:var(--muted);display:flex;gap:10px;align-items:baseline}
+h2 span{font-weight:400;color:var(--dim);font-size:12px}
+h2 button{margin-left:auto;font-weight:400;color:var(--run)}
+.lead{font-size:15px;line-height:1.7;color:var(--text);max-width:46em}
+.lead + .lead{margin-top:8px}
+.link{color:var(--run)}.link:hover{text-decoration:underline}
+.full{display:none;margin-top:12px;padding:14px 18px;border-radius:10px;background:var(--card);line-height:1.7}.full.on{display:block}
+.full h3{margin:14px 0 4px;font-size:13.5px;color:var(--text)}.full h3:first-child{margin-top:0}.full ol,.full ul{margin:0;padding-left:20px}
+ul.ln{margin:0;padding:0;list-style:none}
+ul.ln li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;padding:5px 0;line-height:1.55}
+ul.ln .k{color:var(--dim)}ul.ln .w{color:var(--muted);font-size:12px;white-space:nowrap}
+.warn{color:var(--you)}.good{color:var(--ok)}.bad{color:var(--err)}
+/* 改动 */
+.fl{border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.fr{display:flex;width:100%;gap:10px;align-items:baseline;padding:7px 14px}
+.fr + .fr,.fl details + details,.fl .fr + details{border-top:1px solid var(--border)}
+.fr:hover{background:var(--hover)}.fr .n{color:var(--text)}.fr .p{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fr .d{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{font-size:11.5px;color:var(--you);white-space:nowrap}
+/* 进度 */
+.tl{margin:0;padding:0;list-style:none}
+.tl li{position:relative;padding:0 0 13px 22px;color:var(--muted);line-height:1.4}
+.tl li::before{content:"";position:absolute;left:2px;top:4px;width:9px;height:9px;border-radius:50%;background:var(--dim)}
+.tl li::after{content:"";position:absolute;left:6px;top:16px;bottom:-1px;width:1px;background:var(--border)}.tl li:last-child::after{display:none}
+.tl li.on{color:var(--text);font-weight:600}.tl li.on::before{background:var(--c);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 20%,transparent)}
+.tl li.no{color:var(--dim)}.tl li.no::before{background:none;border:1.5px solid var(--dim)}
+.tl small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px}.kv span:nth-child(odd){color:var(--muted)}.kv span:nth-child(even){color:var(--sec);text-align:right}
+.rec{display:flex;flex-direction:column}.rec button{display:flex;padding:4px 0;color:var(--sec)}.rec button:hover{color:var(--text)}.rec em{margin-left:auto;font-style:normal;color:var(--muted)}
+/* 底部操作 */
+.foot{border-top:1px solid var(--border);background:var(--chrome);padding:12px 24px}
+.fa{display:flex;gap:8px;align-items:center}.fa .sp{flex:1;color:var(--muted);font-size:12.5px;padding:0 10px}
+.b{padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);white-space:nowrap}.b:hover{background:var(--hover)}
+.b.p{background:var(--ok);border-color:var(--ok);color:var(--onok);font-weight:600}.b.p:hover{filter:brightness(1.08)}
+.b.r{background:none;color:var(--err);border-color:color-mix(in srgb,var(--err) 45%,var(--border))}
+.b.x{background:none;border-color:transparent;color:var(--err);padding-left:0}
+.b[disabled]{opacity:.45;cursor:default}
+kbd{font:11px ui-monospace,Menlo,monospace;opacity:.65;margin-left:6px}
+textarea{width:100%;min-height:84px;margin:6px 0 10px;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;resize:vertical}
+/* 要你决定 */
+.q{border:1px solid color-mix(in srgb,var(--you) 50%,var(--border));border-radius:12px;padding:16px 18px}
+.q .t{font-size:16px;font-weight:600;color:var(--text);line-height:1.5}
+.q dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;margin:12px 0 0}.q dt{color:var(--muted)}.q dd{margin:0}
+.op{display:grid;grid-template-columns:18px 1fr;gap:2px 10px;width:100%;padding:10px 12px;margin-top:8px;border:1px solid var(--border);border-radius:9px}.op:hover{background:var(--hover)}
+.op::before{content:"";width:14px;height:14px;margin-top:3px;border-radius:50%;border:1.5px solid var(--dim)}.op.on{border-color:var(--run)}.op.on::before{border:4.5px solid var(--run)}
+.op b{color:var(--text);font-weight:600}.op span{grid-column:2;color:var(--muted)}
+/* 改动页 */
+.rv{flex:1;min-height:0;display:grid;grid-template-columns:360px minmax(0,1fr);border-top:1px solid var(--border);margin-top:14px}
+.rv .l{overflow:auto;border-right:1px solid var(--border);padding:8px 0}.rv .g{padding:12px 16px 4px;font-size:12px;color:var(--muted);font-weight:600}
+.rv .fr{padding:5px 16px;border:0!important}.rv .fr.on{background:var(--hover)}.rv .fr .n{overflow-wrap:anywhere}
+.rv .r{overflow:auto;padding:12px 0}.rv .r .h{padding:0 18px 10px;color:var(--text)}.rv .r .h small{color:var(--muted);font-size:12px;margin-left:8px}
+.df{font:12px/1.6 "SF Mono",ui-monospace,Menlo,monospace;min-width:max-content}
+.df div{padding:0 18px;white-space:pre}.df .a{background:color-mix(in srgb,var(--ok) 13%,transparent)}.df .d{background:color-mix(in srgb,var(--err) 13%,transparent)}.df .c{color:var(--dim);padding:6px 18px}
+.dtab{display:flex;gap:18px;margin-bottom:12px}.dtab button{padding:3px 0;color:var(--muted);border-bottom:2px solid transparent}.dtab button.on{color:var(--text);font-weight:600;border-color:var(--text)}
+.dec{display:grid;grid-template-columns:92px 74px 64px minmax(0,1fr);gap:6px 12px;max-width:56em}.dec span:nth-child(4n+1){color:var(--muted)}.dec span:nth-child(4n+3){color:var(--text);font-weight:600}
+/* 说明 */
+.nt{max-width:1120px;margin:34px auto 60px;padding:0 16px;font-size:13.5px;line-height:1.7}
+.nt h4{margin:26px 0 8px;font-size:15px;color:var(--text)}
+.nt table{width:100%;border-collapse:collapse}.nt td,.nt th{padding:8px 12px 8px 0;border-top:1px solid var(--border);text-align:left;vertical-align:top}.nt th{color:var(--text);font-weight:600}
+.nt img{max-width:100%;border-radius:10px;border:1px solid var(--border);margin-top:8px}
+@media(max-width:860px){.pop{height:auto}.body,.rv{grid-template-columns:1fr}.side{border-left:0;border-top:1px solid var(--border)}.fa{flex-wrap:wrap}}
+</style></head><body>
+<div class="sw" id="sw"></div><div class="src" id="src"></div>
+<div class="pop" role="dialog" aria-modal="true" id="pop"></div>
+<div class="nt">
+<h4>每种状态：谁在处理、你能做什么</h4>
+<table><tr><th style="width:22%">状态</th><th style="width:16%">要你处理吗</th><th>弹窗第一句</th><th style="width:33%">按钮（最多一个实心）</th></tr>
+<tr><td>Hive 上运行中</td><td>不用</td><td>在做哪一步、最新一句进展</td><td>停止 · 打开 Hive 会话 · 丢弃</td></tr>
+<tr><td>已带回，会话在处理</td><td>不用</td><td>会话正在审查、修正还是合入</td><td>打开负责它的会话 · 发回 Hive 修改 · 丢弃</td></tr>
+<tr><td>已带回，会话没动静</td><td>不用</td><td>已转给 Swarm Out 会话接手</td><td>同上</td></tr>
+<tr><td>Hive 停了、没交回结果</td><td>不用</td><td>为什么停、会话准备怎么办</td><td>发回 Hive 修改 · 打开 Hive 会话 · 丢弃</td></tr>
+<tr><td>Hive 有只有你能答的问题</td><td><b class="warn">要</b></td><td>问题本身</td><td><b>提交回答</b> · 停止 · 打开 Hive 会话</td></tr>
+<tr><td>已合入，会话判断不了</td><td><b class="warn">要</b></td><td>留着还是撤回</td><td><b>留着</b> · 撤回 · 打开 Hive 会话</td></tr>
+<tr><td>已完成 / 已丢弃</td><td>不用</td><td>什么时候、由谁判定，理由是什么</td><td>打开 Hive 会话（只读）</td></tr></table>
+<p>你随时可以在「改动」里自己合入，不必等会话。</p>
+<h4>旧弹窗里的内容去了哪里</h4>
+<table><tr><th style="width:44%">旧弹窗</th><th>新弹窗</th></tr>
+<tr><td>同一个状态出现 6 处：标题旁标签、五站进度条、Reviewed → Landed、Now、Not settled yet、橙色提示</td><td>顶部一句话；时间线只记时间</td></tr>
+<tr><td>Hive 的最终回复排在 36 行文件清单之后，要一直往下翻</td><td>开头那段直接作为「结果」，全文就地展开</td></tr>
+<tr><td>右栏 300px 里的文件清单，路径被截断；点文件会关掉弹窗</td><td>「改动」占满弹窗：左边文件，右边差异，不离开弹窗</td></tr>
+<tr><td>先点 Accept，再点 Approve landing，下面还有一个点不动的 Done</td><td>一个按钮：合入本机 main</td></tr>
+<tr><td>决定、过程、花费、经验、派发过程五个标签页</td><td>右下「记录」，点开在主区查看</td></tr>
+<tr><td>介入次数</td><td>「记录 · 决定」里；打开查看不再算介入</td></tr>
+<tr><td>同一个包的多次尝试、推送与 CI 状态、所属的 Swarm Run、即将清理提醒、J / K 切换</td><td>都保留：前两项进时间线，其余进标题行</td></tr></table>
+
+</div>
+<script>
+const FILES=[["backend/context/SELF.md", 3, 1], ["backend/core/ingestion/api_v2.py", 1, 1], ["backend/core/ingestion/commit_mainline.py", 205, 0], ["backend/core/ingestion/contracts_v2.py", 44, 3], ["backend/core/ingestion/corrections.py", 1038, 0], ["backend/core/ingestion/entry_correction.py", 406, 0], ["backend/core/ingestion/governed_edit.py", 128, 25], ["backend/core/ingestion/overrides.py", 208, 8], ["backend/core/ingestion/pipeline_v2.py", 46, 0], ["backend/core/ingestion/provenance.py", 6, 0], ["backend/core/ingestion/queries.py", 9, 2], ["backend/core/ingestion/sources/extract_llm.py", 3, 2], ["backend/core/ingestion/store.py", 77, 10], ["backend/core/ingestion/worker.py", 5, 1], ["backend/core/ingestion/writer.py", 13, 2], ["backend/core/upstream_start.py", 21, 0], ["backend/jobs/executor.py", 11, 5], ["backend/jobs/handlers/ddd_corrections.py", 98, 0], ["backend/jobs/handlers/ddd_refresh.py", 9, 4], ["backend/jobs/models.py", 1, 0], ["backend/jobs/system_jobs.py", 15, 0], ["backend/model_registry.py", 9, 0], ["backend/scripts/ddd_corrections.py", 82, 0], ["backend/tests/test_brain_driven.py", 2, 2], ["backend/tests/test_cdf_backlog_discard.py", 3, 3], ["backend/tests/test_cdf_c1_split.py", 2, 2], ["backend/tests/test_cdf_engine_core.py", 1, 1], ["backend/tests/test_cdf_llm_usage.py", 1, 1], ["backend/tests/test_cdf_race_settlement.py", 2, 2], ["backend/tests/test_cdf_s2_jobs.py", 1, 1], ["backend/tests/test_cdf_store_and_routing_fixes.py", 3, 3], ["backend/tests/test_cdf_v2_provenance.py", 1, 1], ["backend/tests/test_ddd_corrections.py", 1413, 0], ["backend/tests/test_ddd_meta_shape.py", 1, 1], ["backend/tests/test_governed_edit_withdraw_many.py", 59, 0], ["backend/tests/test_job_runs_concurrent.py", 1, 1]];
+const DIFFS={"backend/context/SELF.md": ["@@ -95,7 +95,9 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu", "   carry a unit bound for a file read every turn), then the writer; DDD units are written only by the writer", "   (`writer._render_ddd`), so no source writes a project doc directly. Nothing decays: an", "   entry leaves a main file only by an override the deciding context declares (S7/S3,", "-  `ingestion/overrides`) or a withdrawal (`governed_edit.withdraw`), recorded outside the", "+  `ingestion/overrides`), a commit on the repository's main branch that made a machine-written", "+  one untrue (`ingestion/corrections`: its sentences corrected, or the entry retired; never the", "+  person's words) or a withdrawal (`governed_edit.withdraw`), recorded outside the", "   file (`queries.brain_changes`). There is no human-review queue.", " - **Autonomous pipeline** (`s_autonomous-pipeline`) — the mode for a risky code change (I", "   choose it and say why; small changes are native; the user can choose either, AGENT R1):", ""], "backend/scripts/ddd_corrections.py": ["@@ -0,0 +1,82 @@", "+\"\"\"ddd_corrections — correct or retire the DDD entries that merged commits made untrue, by hand.", "+", "+The daily job (``ddd-corrections``) does this for the commits that came since it was", "+installed. This is the same run for one project from a start you choose: the one-time", "+cleanup of what earlier refreshes left standing.", "+", "+Look first (asks the model, writes no knowledge and moves no progress), then carry out what", "+it stored, without paying for the answers again:", "+", "+    \"$SWARM_BACKEND_BIN\" py -m scripts.ddd_corrections --project <P> --from earliest --dry-run", "+    \"$SWARM_BACKEND_BIN\" py -m scripts.ddd_corrections --project <P> --apply <run id>", "+", "+``--from``: ``last`` (default: what no run is done with yet, since the job came to this", "+install), ``earliest`` (from the project's first commit the refresh read), or the id of a", "+commit the refresh read (from its time on). Commits an earlier run is done with are not", "+judged again. Without ``--dry-run`` the run judges and writes in one go.", "+", "+The dry run writes ``<app data>/state/ddd_corrections/<run id>.json`` (``--out`` for a copy", "+elsewhere): ``changes``, each with the entry's place (``path``, ``line``) and ``id``, its text", "+``before`` and ``after`` (null and ``gone: true``: it is retired), ``because`` (the passages, word", "+for word) and ``commits`` (``sha``, ``committed_at``); and ``refused``, each with its ``reason``.", "+", "+``--apply`` goes through every stored answer again against the entries, the stores and the", "+repositories as they are now: an entry changed since is skipped and listed with its reason.", "+Corrected entries are written by the CDF worker of the running SwarmAI backend; ``--wait``", "+is how many seconds to wait for it (default 900). What is not written by then is finished by", "+the backend, and running ``--apply`` again reports it.", "+", "+A run that was stopped goes on where it was when the same command is run again.", "+Output: one JSON object on stdout (the report without its lists, and ``file``, where they", "+are); exit 0, 1 when the run failed or another one is going (``detail``), 2 on bad use,", "+3 when the refresh's own new knowledge is still being written (try again later).", "+\"\"\"", "+from __future__ import annotations", "+", "+import argparse", "+import json", "+import shutil", "+import sys", "+from pathlib import Path", "+", "+", "+def main(argv=None) -> int:", "+    ap = argparse.ArgumentParser(prog=\"ddd_corrections\", description=__doc__.split(\"\\n\")[0],", "+                                 allow_abbrev=False)", "+    ap.add_argument(\"--project\", required=True, help=\"the project (its folder under Projects/)\")", "+    ap.add_argument(\"--from\", dest=\"start\", default=\"last\", metavar=\"START\",", "+                    help=\"last (default), earliest, or a commit id\")", "+    ap.add_argument(\"--dry-run\", action=\"store_true\", help=\"judge and check only; write nothing\")", "+    ap.add_argument(\"--apply\", metavar=\"RUN\", help=\"carry out this dry run from its stored answers\")", "+    ap.add_argument(\"--out\", type=Path, help=\"also copy the report file here\")", "+    ap.add_argument(\"--wait\", type=float, default=900.0, help=\"seconds to wait for the worker (900)\")", "+    a = ap.parse_args(argv)", "+    if a.apply and (a.dry_run or a.start != \"last\"):", "+        ap.error(\"--apply takes a dry run as it is: no --from, no --dry-run\")", "+", "+    from config import get_swarmws", "+    from core.ingestion import corrections", "+    workspace = Path(get_swarmws())", "+    if a.project not in corrections.projects(workspace):", "+        ap.error(f\"{a.project} is no project that governs a repository of this machine\")"], "backend/jobs/handlers/ddd_refresh.py": ["@@ -86,6 +86,14 @@ def _git_output(repo: Path, *args: str) -> str:", "     return done.stdout", " ", " ", "+def show_commit(repo: Path, sha: str) -> str:", "+    \"\"\"One commit's whole record, as S4 reads it (header, message, diff).\"\"\"", "+    # no colour and short submodules whatever the person's git config says: s4_code finds", "+    # each file's diff by its first line", "+    return _git_output(repo, \"show\", \"--format=fuller\", \"--no-ext-diff\", \"--no-color\",", "+                       \"--submodule=short\", sha)", "+", "+", " def _recent_commits(repo: Path, since: str | None = FIRST_SCAN, *, tips: Sequence[str] = (\"HEAD\",),", "                     known: Sequence[str] = (),", "                     shown: Callable[[str], str] = str) -> list[dict[str, Any]]:", "@@ -94,11 +102,8 @@ def _recent_commits(repo: Path, since: str | None = FIRST_SCAN, *, tips: Sequenc", "     its own *since*. *shown* is applied to each patch as it is read.\"\"\"", "     listed = _git_output(repo, \"log\", \"--format=%H\", *([f\"--since={since}\"] if since else []),", "                          *tips, *([\"--not\", *known] if known else []), \"--\")", "-    # no colour and short submodules whatever the person's git config says: s4_code finds", "-    # each file's diff by its first line", "     return [{\"sha\": sha, \"repository\": str(repo),", "-             \"record\": shown(_git_output(repo, \"show\", \"--format=fuller\", \"--no-ext-diff\",", "-                                         \"--no-color\", \"--submodule=short\", sha))}", "+             \"record\": shown(show_commit(repo, sha))}", "             for sha in (line.strip() for line in listed.splitlines()) if sha]", " ", " ", ""]};
+
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const base=p=>p.split('/').pop(),dir=p=>p.split('/').slice(0,-1).join('/');
+const CARE=['backend/context/SELF.md','backend/scripts/ddd_corrections.py'];
+const CAREWHY={'backend/context/SELF.md':'Swarm 自己的规则','backend/scripts/ddd_corrections.py':'会在本机运行'};
+const grp=()=>({care:FILES.filter(f=>CARE.includes(f[0])),code:FILES.filter(f=>!CARE.includes(f[0])&&!f[0].includes('/tests/')),test:FILES.filter(f=>f[0].includes('/tests/'))});
+const row=(f,on)=>`<button class="fr ${on?'on':''}" data-file="${f[0]}"><span class="n">${base(f[0])}</span>${CAREWHY[f[0]]?`<span class="tag">${CAREWHY[f[0]]}</span>`:`<span class="p">${on===undefined?dir(f[0]):''}</span>`}<span class="d">+${f[1]} −${f[2]}</span></button>`;
+const sum=a=>`+${a.reduce((n,f)=>n+f[1],0)} −${a.reduce((n,f)=>n+f[2],0)}`;
+const DDD={
+ title:'DDD 刷新：用已合并的提交修正机器写的旧条目',
+ meta:'SwarmAI · Elastic Workers · 用时 2 小时 45 分 · $34.6',
+ task:'新增每天一次的后台步骤：找出被新提交推翻的旧知识条目，核对依据后逐句改正；附一个只试跑、不写入的手动入口。',
+ lead:['设计 §3 已全部实现，提交 de894fe71 在任务分支上，没有推送。没有调用真模型，也没有改动任何真实知识库数据。'],
+ full:`<h3>验证</h3><ul><li>13 项检查里 9 项通过；4 项前端检查不受影响，没有跑。</li><li>受影响的现有测试：最后一轮 684 个全过。另有 1 个用例失败，在改动前的代码上也失败，没有修。</li><li>界面功能回放 29 项都没跑：这台机器缺少回放需要的网络规则。</li></ul><h3>和设计不同的地方</h3><ol><li>进度按“项目 + 提交”逐条记，不用一个游标，否则晚合入的旧分支会被漏掉。</li><li>还没进主分支的提交最多等 30 天。</li><li>每日任务只管升级后读到的提交，更早的留给手动清理，免得第一天就自动花掉约 100 美元。</li><li>条目只要出现“用户”、owner 或你的名字，同事的提交就改不了它；本机 7,251 条里约 32% 属于这种。</li></ol><p style="margin:12px 0 0;color:var(--muted)">（样稿节选；产品里显示回复全文）</p>`,
+ left:[['真实数据试跑、抽查 50 条、正式清理','负责它的会话'],['条目里看不出是你的决定时，同事的提交可能改掉它','需要另做设计'],['同事用你的邮箱提交，会被当成你本人','已接受的限制']],
+ done:['只由已合并到上游主分支的提交触发','设计 §8 的 7 项验证各有测试，撤掉实现时变红','试跑不写入知识库、不推进进度','受影响的现有测试全部通过'],
+ files:true,checks:[['已跑','9 项'],['与改动无关','4 项']],
+ rec:[['决定',2],['过程','296 步'],['花费','$34.6'],['经验',1],['派发过程','99 秒']],
+ dec:[['12-25 18:34','会话','派出','方案已定稿，涉及知识库写入和授权规则，所以在 Hive 上走 pipeline'],['12-25 22:35','会话','取回审查','合入前审查']]};
+const V={
+ agent:{...DDD,name:'会话在处理',src:'截图里的这条任务，真实数据。状态按 13:05 核实的情况写：派出它的会话 12:58 恢复，正在修正并跑测试。',
+  st:{c:'--agent',live:1,b:'不用你处理：派出它的会话正在修正，测试通过后合入',s:'审查时发现几处要改，正在本机跑测试 · 刚刚更新',a:'打开这个会话'},
+  tl:[['派出','12-25 18:34'],['Hive 上做完','12-25 21:19'],['带回本机','12-25 22:35'],['审查和修正','进行中','on'],['合入本机 main','','no'],['判定完成','','no']],
+  foot:['x:丢弃…:⇧D','sp:','b:打开 Hive 会话:O','b:发回 Hive 修改…:R']},
+ stuck:{...DDD,name:'会话没动静',src:'同一条任务今天 12:58 之前的情况：会话停了一天半。旧弹窗在这时让你来处理；新设计由系统自己换会话接手。',
+  st:{c:'--agent',live:1,b:'不用你处理：原来的会话没有动静，已转给 Swarm Out 会话接手',s:'提醒过原会话 3 次都没有进展 · 接手后从审查继续',a:'打开 Swarm Out 会话'},
+  tl:[['派出','12-25 18:34'],['Hive 上做完','12-25 21:19'],['带回本机','12-25 22:35'],['换会话接手，继续审查','进行中','on'],['合入本机 main','','no'],['判定完成','','no']],
+  foot:['x:丢弃…:⇧D','sp:','b:打开 Hive 会话:O','b:发回 Hive 修改…:R']},
+ run:{...DDD,name:'运行中',src:'示例：现在没有正在运行的任务，用同一条任务演示。',meta:'SwarmAI · Elastic Workers · 已运行 41 分钟',lead:null,left:null,files:false,checks:null,
+  st:{c:'--run',live:1,b:'Hive 正在写代码，第 4 步，共 8 步',s:'“修正流程和手动入口已写完，接下来补中断恢复的测试。” · 40 秒前'},
+  steps:['评估','思考','计划','构建','评审','测试','交付','复盘'],
+  tl:[['派出','18:34 · 99 秒送达'],['Hive 上运行','41 分钟','on'],['带回本机','','no'],['审查和修正','','no'],['合入本机 main','','no'],['判定完成','','no']],
+  rec:[['决定',1],['派发过程','99 秒']],dec:[DDD.dec[0]],
+  foot:['x:丢弃…:⇧D','sp:停止后会话和工作区都保留，可以接着做。','b:打开 Hive 会话:O','r:停止:S']},
+ ask:{...DDD,name:'Hive 在问你',src:'示例：现在没有待回答的问题。',meta:'SwarmAI · Elastic Workers · 已运行 1 小时 12 分',lead:null,left:null,files:false,checks:null,
+  st:{c:'--you',b:'等你回答一个问题，答完它会接着做',s:'已等 6 分钟'},
+  q:{t:'以前刷新留下的旧提交，要不要也自动修正？',ops:[['只管今后的提交（会话建议）','更早的由你手动清理，先试跑再写入'],['从最早的提交开始','第一天会自动花掉约 100 美元']]},
+  tl:[['派出','18:34'],['Hive 上等回答','6 分钟','on'],['带回本机','','no'],['审查和修正','','no'],['合入本机 main','','no'],['判定完成','','no']],
+  rec:[['决定',1],['派发过程','99 秒']],dec:[DDD.dec[0]],
+  foot:['x:丢弃…:⇧D','sp:','b:打开 Hive 会话:O','r:停止:S','p:提交回答:⌘↩:dis']},
+ keep:{...DDD,name:'留着还是撤回',src:'示例：会话已经合入，但有一点它判断不了。历史 735 条里还没有出现过。',
+  st:{c:'--you',b:'等你决定：已经合入的改动留着，还是撤回',s:'已等 12 分钟'},
+  k:{t:'条目里看不出是你的决定时，同事的提交可能改掉它。先接受这个限制吗？',dl:[['会话的判断','可以留着。每次修改都有记录，能撤回；根治要另做设计'],['为什么问你','这是你能接受多大误改风险的取舍，代码和文档里没有答案'],['撤回会怎样','会话撤回这 1 个提交，每日修正停用，其他功能不受影响']]},
+  tl:[['派出','12-25 18:34'],['Hive 上做完','12-25 21:19'],['带回本机','12-25 22:35'],['审查和修正','完成'],['合入本机 main','完成'],['判定','等你','on']],
+  foot:['sp:','b:打开 Hive 会话:O','r:撤回…:','p:留着:']},
+ done:{name:'已完成',src:'真实数据：另一条已完成的任务。735 条里有 734 条是已完成或已丢弃，这是最常打开的样子。',
+  title:'数据库升级不再互相打断，启动失败会自动退出重启',meta:'SwarmAI · Elastic Workers · 用时 48 分钟 · $15.9',
+  st:{c:'--ok',b:'已完成，已合入本机 main',s:'会话在 12-25 11:04 判定达到完成标准，没有需要你做的'},
+  task:'两个线程同时升级知识库会让 Hive 启动失败并退回旧版本；改成一次只升级一次，启动失败时进程退出、由系统重启。',
+  why:'Whole diff read. On this Mac: 88 of its tests pass, including real backends whose start fails and exits; three processes upgrading a copy of the real 285 MB store migrated it once with no row lost; five feature replays pass. One hole found and fixed on top: a store that is there but cannot be opened read as missing.',
+  lead:['All three items are done and committed (not pushed), plus one small extra fix. All 13 repository checks pass. The Windows lock and rename handling, and the SSH changes against a real docker, are not tested; this machine has neither.'],
+  full:'<h3>What changed</h3><ol><li><b>One migration at a time</b>: creating, migrating or isolating ingestion.db now happens under one lock per store.</li><li><b>A failed start exits</b>: the process now ends with code 3 right after the failure.</li><li><b>Rollback message</b>: if the store is too new for the old version, the error says so and says to update again.</li></ol><p style="margin:12px 0 0;color:var(--muted)">（样稿节选；产品里显示回复全文）</p>',
+  done:['Concurrent openers of an old or missing store both succeed with one migration and one complete backup','A backend whose startup fails exits non-zero within seconds','A rollback onto a too-new store says how to go on','The tests pass, each failing when its change is reverted'],
+  sumfiles:'15 个文件 · +1346 −110',checks:[['已跑','13 项']],
+  tl:[['派出','12-25 10:00'],['Hive 上做完','12-25 10:48'],['带回本机','12-25 10:56'],['合入本机 main','12-25 11:03'],['判定完成','12-25 11:04']],
+  rec:[['决定',4],['过程','178 步'],['花费','$15.9'],['派发过程','']],
+  dec:[['12-25 10:00','会话','派出','原因已从日志证实，方案已定；三处小改动，提交前审查并发'],['12-25 10:56','会话','取回审查','合入前审查'],['12-25 11:03','会话','合入','读完全部差异；测试、三进程升级真实库副本、五项功能回放在本机通过'],['12-25 11:04','会话','判定完成','见「为什么算完成」']],
+  foot:['sp:','b:打开 Hive 会话（只读）:O']}
+};
+let cur='agent',view='main',panel=null,file=CARE[0],open=false,rec=null,msg='';
+const $=s=>document.querySelector(s);
+const btn=(s)=>{const[k,l,h='',d]=s.split(':');return k==='sp'?`<span class="sp">${l}</span>`:`<button class="b ${k==='b'?'':k}" data-act="${l}" ${d?'disabled':''}>${l}${h?`<kbd>${h}</kbd>`:''}</button>`};
+function main(v){let h='';
+ if(rec)return `<div class="z"><h2>记录<button data-back>← 返回结果</button></h2><div class="dtab">${v.rec.map(r=>`<button class="${r[0]===rec?'on':''}" data-rec="${r[0]}">${r[0]}</button>`).join('')}</div>${rec==='决定'?`<div class="dec">${v.dec.map(d=>d.map(x=>`<span>${x}</span>`).join('')).join('')}</div>`:`<div style="color:var(--muted)">沿用现在「${rec}」标签页的内容。</div>`}</div>`;
+ if(v.q)h+=`<div class="z q"><div class="t">${v.q.t}</div>${v.q.ops.map((o,i)=>`<button class="op" data-op="${i}"><b>${o[0]}</b><span>${o[1]}</span></button>`).join('')}</div>`;
+ if(v.k)h+=`<div class="z q"><div class="t">${v.k.t}</div><dl>${v.k.dl.map(d=>`<dt>${d[0]}</dt><dd>${d[1]}</dd>`).join('')}</dl></div>`;
+ if(v.steps)h+=`<div class="z"><h2>Hive 上的步骤</h2><div style="display:flex;flex-wrap:wrap;gap:6px 16px">${v.steps.map((s,i)=>`<span style="color:var(${i<3?'--muted':i===3?'--run':'--dim'});font-weight:${i===3?600:400}">${i<3?'✓ ':i===3?'● ':''}${s}</span>`).join('')}</div></div>`;
+ h+=`<div class="z"><h2>任务</h2><div style="max-width:50em">${v.task}</div></div>`;
+ if(v.why)h+=`<div class="z"><h2>为什么算完成 <span>会话的判断</span></h2><div class="lead">${v.why}</div></div>`;
+ if(v.lead)h+=`<div class="z"><h2>结果 <span>Hive 的回复</span></h2>${v.lead.map(x=>`<div class="lead" ${v.why?'style="font-size:13.5px;color:var(--sec)"':''}>${x}</div>`).join('')}<button class="link" data-full style="margin-top:6px">${open?'收起':'展开完整回复'}</button><div class="full ${open?'on':''}">${v.full}</div></div>`;
+ if(v.left)h+=`<div class="z"><h2>还没解决</h2><ul class="ln">${v.left.map(x=>`<li><span class="k">·</span><span>${x[0]}</span><span class="w">${x[1]}</span></li>`).join('')}</ul></div>`;
+ if(v.files){const g=grp();h+=`<div class="z"><h2>改动 <span>1 个提交 · 36 个文件 · +3928 −82</span><button data-review>逐个查看</button></h2><div class="fl">${g.care.map(f=>row(f)).join('')}<details><summary class="fr" style="cursor:pointer"><span class="n">代码 ${g.code.length} 个文件</span><span class="d">${sum(g.code)}</span></summary>${g.code.map(f=>row(f)).join('')}</details><details><summary class="fr" style="cursor:pointer"><span class="n">测试 ${g.test.length} 个文件</span><span class="d">${sum(g.test)}</span></summary>${g.test.map(f=>row(f)).join('')}</details></div></div>`}
+ if(v.sumfiles)h+=`<div class="z"><h2>改动 <span>4 个提交 · ${v.sumfiles}</span></h2></div>`;
+ h+=`<div class="z"><h2>完成标准</h2><ul class="ln">${v.done.map((x,i)=>`<li><span class="k">${i+1}</span><span>${x}</span></li>`).join('')}</ul></div>`;
+ return h}
+const side=v=>`<div class="z"><h2>进度</h2><ol class="tl" style="--c:var(${v.st.c})">${v.tl.map(x=>`<li class="${x[2]||''}">${x[0]}${x[1]?`<small>${x[1]}</small>`:''}</li>`).join('')}</ol></div>${v.checks?`<div class="z"><h2>自动检查</h2><div class="kv">${v.checks.map(c=>`<span>${c[0]}</span><span>${c[1]}</span>`).join('')}</div></div>`:''}<div class="z"><h2>记录</h2><div class="rec">${v.rec.map(r=>`<button data-rec="${r[0]}">${r[0]}<em>${r[1]}</em></button>`).join('')}</div></div>`;
+function foot(v){
+ if(panel==='send')return `<label for="tx" style="color:var(--text);font-weight:600">发回 Hive 修改</label><textarea id="tx" placeholder="哪里不对、要它怎么改"></textarea><div class="fa"><span class="sp" style="padding:0">原样发进同一个 Hive 会话，它在原来的工作区接着做。</span>${btn('b:取消:Esc')}${btn('p:发送:⌘↩')}</div>`;
+ if(panel==='drop')return `<div class="fa"><span class="sp" style="padding:0"><b class="bad">丢弃这条任务？</b> 不能再运行，Hive 会话也打不开。已合入的代码不受影响。</span>${btn('b:取消:Esc')}${btn('r:确认丢弃:⌘↩')}</div>`;
+ if(msg)return `<div class="fa"><span class="sp" style="padding:0;color:var(--text)">${msg}</span>${btn('b:重置样稿:')}</div>`;
+ if(view==='review'){const busy=cur==='agent'||cur==='stuck';return `<div class="fa">${btn('b:← 返回结果:Esc')}<span class="sp">${cur==='keep'?'已经合入。':busy?'<span class="warn">会话正在改这份代码，现在合入的是修正前的版本。</span>':''}</span>${cur==='keep'?'':btn('b:发回 Hive 修改…:R')+btn((busy?'b':'p')+':合入本机 main:A')}</div>`}
+ return `<div class="fa">${v.foot.map(btn).join('')}</div>`}
+function review(){const g=grp(),d=DIFFS[file],f=FILES.find(x=>x[0]===file);const L=(t,a)=>`<div class="g">${t}</div>${a.map(x=>row(x,x[0]===file)).join('')}`;
+ return `<div class="rv"><div class="l">${L('先看这 2 个',g.care)}${L('代码 '+g.code.length,g.code)}${L('测试 '+g.test.length,g.test)}</div><div class="r"><div class="h"><span class="mono">${file}</span><small>+${f[1]} −${f[2]}</small></div>${d?`<div class="df">${d.map(l=>`<div class="${l[0]==='+'?'a':l[0]==='-'?'d':l.startsWith('@@')?'c':''}">${esc(l)||' '}</div>`).join('')}</div>`:'<div style="padding:0 18px;color:var(--muted)">样稿只放了 3 个文件的真实差异：SELF.md、scripts/ddd_corrections.py、ddd_refresh.py。</div>'}</div></div>`}
+function draw(){const v=V[cur];
+ $('#sw').innerHTML=Object.entries(V).map(([k,x])=>`<button class="${k===cur?'on':''}" data-v="${k}">${x.name}</button>`).join('')+`<button class="r" data-theme>切换深浅色</button>`;
+ $('#src').textContent=v.src;
+ $('#pop').innerHTML=`<div class="head"><div><h1>${v.title}</h1><div class="m">${v.meta}</div></div><div class="t"><button class="ib" title="上一条 K">‹</button><button class="ib" title="下一条 J">›</button><button class="ib" title="刷新">↻</button><button class="ib" title="关闭 Esc">✕</button></div></div>
+ <div class="st ${v.st.live?'live':''}" style="--c:var(${v.st.c})"><i></i><b>${v.st.b}</b><div class="s">${v.st.s}</div>${v.st.a?`<button class="b a" data-act="${v.st.a}">${v.st.a}</button>`:''}</div>
+ ${view==='review'?review():`<div class="body"><div class="main">${main(v)}</div><div class="side">${side(v)}</div></div>`}<div class="foot">${foot(v)}</div>`;
+ if(panel==='send')$('#tx').focus()}
+const reset=()=>{view='main';panel=null;open=false;rec=null;msg=''};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.v){cur=d.v;reset();location.hash=cur;draw()}
+ else if('theme'in d)document.documentElement.classList.toggle('light');
+ else if('full'in d){open=!open;draw()}
+ else if(d.rec){rec=d.rec;view='main';draw()}
+ else if('back'in d){rec=null;draw()}
+ else if('review'in d){view='review';draw()}
+ else if(d.file){file=d.file;const s=$('.rv .l')?.scrollTop;view='review';draw();if(s)$('.rv .l').scrollTop=s}
+ else if(d.op){document.querySelectorAll('.op').forEach(o=>o.classList.toggle('on',o===b));document.querySelector('[data-act="提交回答"]').disabled=false}
+ else if(d.act){const a=d.act;
+  if(a==='发回 Hive 修改…')panel='send';else if(a==='丢弃…')panel='drop';else if(a==='取消')panel=null;else if(a==='← 返回结果'){view='main'}
+  else if(a==='重置样稿')reset();
+  else{panel=null;msg={'发送':'已发回 Hive，它在原来的工作区接着做。','确认丢弃':'已丢弃。','合入本机 main':'已合入本机 main。','提交回答':'已回答，等 Hive 接收。','留着':'已留着，这条任务完成。','撤回…':'会话正在撤回。','停止':'已停止，会话和工作区都保留。'}[a]||`产品里会${a}。`}
+  draw()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(panel)panel=null;else if(view==='review')view='main';else if(rec)rec=null;draw()}});
+if(V[location.hash.slice(1)])cur=location.hash.slice(1);draw();
+</script></body></html>
