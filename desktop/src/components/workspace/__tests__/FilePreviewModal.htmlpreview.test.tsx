@@ -55,9 +55,9 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('FilePreviewModal HTML preview — data: URL (WKWebView blank-frame fix)', () => {
   it('renders the html-preview iframe with a data:text/html src encoding the content, NOT srcDoc', async () => {
-    const { container } = renderModal();
+    renderModal();
     const iframe = await waitFor(() => {
-      const el = container.querySelector('iframe');
+      const el = document.querySelector('iframe');
       expect(el).not.toBeNull();
       return el!;
     });
@@ -69,9 +69,9 @@ describe('FilePreviewModal HTML preview — data: URL (WKWebView blank-frame fix
   });
 
   it('iframe sandbox has NEITHER allow-same-origin NOR allow-scripts (opaque + script-inert)', async () => {
-    const { container } = renderModal();
+    renderModal();
     const iframe = await waitFor(() => {
-      const el = container.querySelector('iframe');
+      const el = document.querySelector('iframe');
       expect(el).not.toBeNull();
       return el!;
     });

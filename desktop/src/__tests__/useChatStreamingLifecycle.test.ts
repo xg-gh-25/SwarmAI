@@ -3127,17 +3127,17 @@ describe('TabStatusIndicator component', () => {
   const wait = (type: 'question' | 'permission' | 'run'): TaskState => ({ kind: 'waits_for_you', what: { type, id: 'x', title: 'X' } });
 
   it.each<[string, TaskState, string, string]>([
-    ['running: a pulsing accent dot', { kind: 'running' }, '', 'bg-[var(--color-primary)]'],
-    ['a question: an amber ?', wait('question'), '?', 'var(--color-status-warning)'],
-    ['an approval: the amber warning icon', wait('permission'), 'warning', 'var(--color-status-warning)'],
+    ['running: a turning ring', { kind: 'running' }, '', 'state-spin'],
+    ['a question: the disc that asks', wait('question'), '?', 'state-disc--ask'],
+    ['an approval: the same, it waits for the person too', wait('permission'), '?', 'state-disc--ask'],
     ['background: the running colour', { kind: 'background', items: [{ type: 'agent', id: 'a', title: 'A' }] }, '1', 'var(--color-status-running)'],
     ['something left: quiet, but not the bare tab of a finished turn', { kind: 'left', items: ['Push it'] }, '', 'var(--color-text-muted)'],
-    ['an error: a red !', { kind: 'stopped_early', why: 'error', offerContinue: true }, '!', 'var(--color-status-error)'],
+    ['an error: the disc that stopped', { kind: 'stopped_early', why: 'error', offerContinue: true }, '!', 'state-disc--stop'],
     ['the person\'s own Stop: no alarm', { kind: 'stopped_early', why: 'you', offerContinue: true }, 'stop', 'var(--color-text-muted)'],
-  ])('%s, labelled', (_name, state, body, colour) => {
+  ])('%s, labelled', (_name, state, body, look) => {
     const el = mark(state);
     expect(el?.textContent).toBe(body);
-    expect(el?.className).toContain(colour);
+    expect(el?.className).toContain(look);
     expect(el?.getAttribute('role')).toBe('img');
     expect(el?.getAttribute('aria-label')).toBeTruthy();
   });
