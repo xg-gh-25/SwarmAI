@@ -201,6 +201,9 @@ EVENT_SPECS: dict[str, EventSpec] = {
                                 # rows red on the run's base (base_result fail) and
                                 # passing on the change: a fail-to-pass test
                                 "n_fail_to_pass": int,
+                                # whether a test fails without the checks the change
+                                # adds (validation_report.settle_mutation)
+                                "mutation": dict,
                                 # the Brain's checks a row named: {id: result}
                                 "checks": dict}),
     # the Feature Map facts a TEST is decided from (core/feature_map/pipeline.py):

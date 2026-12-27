@@ -100,6 +100,10 @@ _TEMPLATES: dict[str, dict[str, Any]] = {
              "reason": "fails the same way on the run's base (pipeline-v1 base-tree)"}],
         "tests_changed": ["<TEST_FILE>"],
         "rationale": "why these commands show the change is right",
+        # what scripts/mutation_check printed for the checks the change adds, each taken
+        # out once (a list for several commands); or "no_mutation": why there is none. Left
+        # empty it says nothing, so a copied example is no answer
+        "mutation": {},
         # optional: judgment calls made while building or testing ([] when none)
         "decisions": [{"id": "D1", "question": "a choice the work had to make",
                        "choice": "what was chosen", "reason": "why"}]}]},

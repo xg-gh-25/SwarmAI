@@ -474,7 +474,8 @@ class Rig:
             cmd["reason"] = "the test failed"
         return {"reports": [{"repo": "repo", "commands": [cmd],
                              "tests_changed": ["backend/tests/test_x.py"],
-                             "rationale": "test_x fails before the change"}]}
+                             "rationale": "test_x fails before the change",
+                             "no_mutation": "adds no check"}]}
 
     def tested_tree(self, stage: str = "test") -> str | None:
         """The code tree of this run's latest *stage* validation report (S6-1)."""

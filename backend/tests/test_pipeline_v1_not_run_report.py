@@ -23,7 +23,8 @@ def _audit(commands: list[dict]):
     events = [{"kind": "run_create", "at": "2026-10-22T00:00:00+00:00", "payload": {}},
               {"kind": "validation_report", "at": "2026-10-22T00:00:20+00:00",
                "payload": {"stage": "test", "repo": "repo", "code_tree": "1" * 40,
-                           "n_pass": n["pass"], "n_fail": n["fail"], "n_not_run": n["not_run"]}}]
+                           "n_pass": n["pass"], "n_fail": n["fail"], "n_not_run": n["not_run"],
+                           "mutation": {"result": "none"}}}]
     return build(run_id="run_x", projection=projection, events=events, repos_isolated=1,
                  contract=contract, open_checks={}, findings=[],
                  audit_through="COMPLETED", commits={"repo": "a" * 40},

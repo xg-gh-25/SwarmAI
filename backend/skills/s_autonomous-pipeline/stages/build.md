@@ -1,14 +1,14 @@
 # BUILD
 
-Input: the DESIGN_SPEC tasks and exit criteria (direct: the requirement given at create, no DESIGN_SPEC).
+Input: the DESIGN_SPEC tasks and exit criteria (direct: the requirement given at create).
 
 Write and test the change your own way, in the run's worktree, with the repo's own commands: run only the tests of what you change and of its direct callers; the wider checks run once, in TEST. A dependency installed in editable form from the main checkout (an editable Python install, an npm/yarn link) can make the worktree's code load the main checkout's copy: start the tests from the worktree's own source directory or install the environment there, and give that directory as `cwd`.
 
-End BUILD with your validation report on stdin: `"$SWARM_BACKEND_BIN" pipeline-v1 stage-complete --project <P> --run-id <R> --artifact -` with `{"reports": [{"repo", "commands": [{"command", "cwd", "result": "pass|fail|not_run|pre_existing", "reason", "base_result"}], "tests_changed", "rationale", "risk"}]}`, one report per repo. Every result but `pass` needs a reason. `pre_existing`: the command fails the same way on the run's base; check it there with `"$SWARM_BACKEND_BIN" pipeline-v1 base-tree --project <P> --run-id <R> --repo <name>`, and run the command in the base directory it prints. Like `not_run` it does not stop the stage; the REPORT lists it apart. Optional `base_result`: its result there (`fail` there, `pass` here: a fail-to-pass test; a bugfix run without one: an audit line, never a block). A judgment call made while building (a deviation from the plan, a choice it left open) goes in the report's optional `decisions` list, in the shape PLAN uses; the REPORT lists it under Decisions. Add `"risk": ["security"]` when the change touches authentication, permissions, input validation, credentials, network, file paths or shell commands: it dispatches the security review (nothing else infers it). The pipeline reruns nothing: review judges whether the report is enough.
+Each check the change adds (a refusal, a permission, a lock, a limit) needs a test that fails without it. With the tests green, take each out: `"$SWARM_BACKEND_BIN" py -m scripts.mutation_check <spec.json> -- <test command>`; `missed`: write that test. What it printed is the report's `mutation` (a list for several commands), or `no_mutation` with the reason ("adds no check"). Neither, or missed: an audit line, no block.
+
+End BUILD with your validation report on stdin: `"$SWARM_BACKEND_BIN" pipeline-v1 stage-complete --project <P> --run-id <R> --artifact -`: one report per repo, shaped as `"$SWARM_BACKEND_BIN" pipeline-v1 template validation_report` prints. A `result` is `pass`, `fail`, `not_run` or `pre_existing`; each but `pass` needs a reason. `pre_existing`: the command fails the same way on the run's base (run it in the directory `"$SWARM_BACKEND_BIN" pipeline-v1 base-tree --project <P> --run-id <R> --repo <name>` prints); like `not_run` it does not stop the stage. Optional `base_result`: its result there (`fail` there, `pass` here: a fail-to-pass test, which a bugfix needs). A judgment call made while building goes in the optional `decisions` list, in the shape PLAN uses. Add `"risk": ["security"]` when the change touches authentication, permissions, input validation, credentials, network, file paths or shell commands: it dispatches the security review (nothing else infers it). Review judges the report.
 
 Required check: BX-3 (a change exists, and every repo has a BUILD report on its current code tree).
-
-A valid example of this stage's document: `"$SWARM_BACKEND_BIN" pipeline-v1 template validation_report`.
 
 ## Using the person's Hives (a Swarm Run, optional)
 

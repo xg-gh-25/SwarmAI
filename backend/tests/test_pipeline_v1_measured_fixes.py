@@ -240,7 +240,8 @@ def test_base_result_counts_fail_to_pass_rows():
 def _bugfix_audit(profile: str, n_fail_to_pass: int | None):
     from core.run_protocol.audit import build
     payload = {"stage": "test", "repo": "repo", "code_tree": "1" * 40,
-               "n_pass": 1, "n_fail": 0, "n_not_run": 0}
+               "n_pass": 1, "n_fail": 0, "n_not_run": 0,
+               "mutation": {"result": "none"}}
     if n_fail_to_pass:
         payload["n_fail_to_pass"] = n_fail_to_pass
     events = [{"kind": "run_create", "at": "2026-10-22T00:00:00+00:00", "payload": {}},

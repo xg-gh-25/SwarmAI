@@ -32,7 +32,8 @@ def _built(open_checks):
     contract = {"run_id": "run_x", "mode": "isolated", "expected_repos": ["repo"]}
     report = {"kind": "validation_report", "at": "2026-10-22T00:00:20+00:00",
               "payload": {"stage": "test", "repo": "repo", "code_tree": "1" * 40,
-                          "n_pass": 2, "n_fail": 0, "n_not_run": 0}}
+                          "n_pass": 2, "n_fail": 0, "n_not_run": 0,
+               "mutation": {"result": "none"}}}
     events = [{"kind": "run_create", "at": "2026-10-22T00:00:00+00:00", "payload": {}},
               report, {"kind": "land", "at": "2026-10-22T00:00:30+00:00", "payload": {}}]
     return audit.build(run_id="run_x", projection=projection, events=events,

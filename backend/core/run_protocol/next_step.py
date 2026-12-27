@@ -426,7 +426,10 @@ def _next_step(engine, *, previous_stage: str | None = None,
                         "TEST), then pass your report on stdin: "
                         '{"reports": [{"repo", "commands": [{"command", "cwd", "result": '
                         '"pass|fail|not_run|pre_existing", "reason"}], "tests_changed", '
-                        '"rationale"}]}'
+                        '"rationale", "mutation"}]}. mutation: take each check the change adds '
+                        "(a refusal, a validation, a permission, a lock, a limit) out once with "
+                        "scripts/mutation_check and give what it printed; no such check: "
+                        'no_mutation with the reason'
                         if stage in _CODE_STAGES else
                         "run the final verification on this tree yourself (do not change "
                         "code in TEST), then pass the report on stdin in the same shape"))

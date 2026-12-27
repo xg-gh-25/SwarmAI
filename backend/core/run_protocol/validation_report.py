@@ -14,7 +14,10 @@ The pipeline does not run or observe tests. BUILD and TEST end with
      "rationale": "why these tests show the change is right",
      "risk": ["security"],                      # optional (§3.5.2): dispatches security
      "decisions": [{"id": "D1", "question": "...", "choice": "...",
-                    "reason": "..."}]}           # optional: judgment calls made here
+                    "reason": "..."}],           # optional: judgment calls made here
+     "mutation": {...},                         # optional: what scripts/mutation_check
+                                                # printed (a list for several commands)
+     "no_mutation": "adds no check"}            # or why there is none
 
 ``decisions`` (optional, an empty list is fine) are the agent's judgment calls made while
 building or testing, in the shape DESIGN_SPEC uses (``schemas.decision_issues`` checks
@@ -25,6 +28,16 @@ both). The event payload carries them inline, so the REPORT reads them from the 
 ``base_result`` is ``fail`` and whose ``result`` is ``pass`` is a fail-to-pass test: it
 shows the change fixes what was broken. The event counts them (``n_fail_to_pass``); a
 bugfix run's audit says when there is none, never a refusal.
+
+``mutation`` says whether a test fails when each check the change adds (a refusal, a
+validation, a permission, a lock, a limit) is taken out: a check with no such test can be
+deleted, or never work, and everything stays green. It is what ``scripts/mutation_check``
+printed, or ``no_mutation`` with the reason. ``settle_mutation`` turns it into the summary
+the report keeps, for its reviewers: ``{"result": "caught", "n", "names", "files"}``, or
+``{"result": "missed" | "unproven" | "none", "why"}``. The event carries the result and
+the count only, no words of the agent (an event line is short, and the audit prints it).
+The audit says when a repo's reports say nothing, missed or unproven (``mutation_lines``);
+nothing is refused for it, a malformed value included.
 
 ``validation`` names one of the checks of the Brain's kind of work recorded at create
 (design 2026-11-09-project-agent-contract §3.2): the event payload's ``checks`` keeps
@@ -39,13 +52,16 @@ the agent supplied. The log records only that this report was submitted on this 
 whether its content is true is for review to judge.
 
 Public: ``parse``, ``event_payload``, ``read``, ``latest``, ``report_lines``, ``reports_reviewed``,
-``fail_to_pass_rows``, ``fail_to_pass``, ``STAGES``, ``RESULTS``, ``BASE_RESULTS``, ``RISKS``,
+``fail_to_pass_rows``, ``fail_to_pass``, ``settle_mutation``, ``mutation_lines``, ``STAGES``, ``RESULTS``, ``BASE_RESULTS``, ``RISKS``,
 ``ReportError``.
 """
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Mapping, Sequence
+
+logger = logging.getLogger(__name__)
 
 # review: a fix's tests, reported for a ``reported_test`` proof (S6-2)
 STAGES = frozenset({"build", "review", "test"})
@@ -58,7 +74,9 @@ MAX_TESTS = 200
 MAX_COMMAND_CHARS = 2_000
 MAX_REASON_CHARS = 1_000
 MAX_RATIONALE_CHARS = 6_000
-_KEYS = {"repo", "commands", "tests_changed", "rationale", "risk", "decisions"}
+MAX_MUTATIONS = 50
+_KEYS = {"repo", "commands", "tests_changed", "rationale", "risk", "decisions", "mutation",
+         "no_mutation"}
 # what a report may declare about its change (§3.5.2); each name dispatches a reviewer
 RISKS = ("security",)
 _COMMAND_KEYS = {"command", "cwd", "result", "reason", "validation", "base_result"}
@@ -143,7 +161,79 @@ def _one(row: Any, i: int, expected: Sequence[str]) -> dict[str, Any]:
             out["decisions"] = [{key: entry[key].strip()
                                  for key in ("id", "question", "choice", "reason")}
                                 for entry in row["decisions"]]
+    # judged by settle_mutation, which knows the change; never a refusal of the report
+    for key in ("mutation", "no_mutation"):
+        if row.get(key):
+            out[key] = row[key]
     return out
+
+
+def _plain(value: Any, limit: int) -> str:
+    """The agent's words on one line, storable whatever they hold (a lone surrogate is
+    valid JSON and no UTF-8)."""
+    return " ".join(str(value).encode("utf-8", "replace").decode("utf-8").split())[:limit]
+
+
+def settle_mutation(report: dict[str, Any], changed: Sequence[str], root: "str | None") -> None:
+    """Replace what the report says of its mutation check by one summary under
+    ``mutation`` (see the module docstring); nothing when it says nothing of a change that
+    has code. *changed*: the paths the run changed in this repo; *root*: its worktree.
+    Never raises: whatever was given, the report stands."""
+    from core.doc_paths import is_doc_path, is_test_path
+    raw, reason = report.pop("mutation", None), report.pop("no_mutation", None)
+    if raw is None:
+        if not reason and all(is_doc_path(p) or is_test_path(p) for p in changed):
+            reason = "no code changed"
+        if reason:
+            report["mutation"] = {"result": "none", "why": _plain(reason, MAX_REASON_CHARS)}
+        return
+    tests = {*report["tests_changed"], *(path for path in changed if is_test_path(path))}
+    try:
+        report["mutation"] = _judged(raw if isinstance(raw, list) else [raw], changed, tests, root)
+    except Exception:  # noqa: BLE001 -- the agent's JSON, any shape: a problem of its own, never the report's
+        logger.warning("validation report: a mutation result could not be read", exc_info=True)
+        report["mutation"] = {"result": "unproven", "why": "the mutation result could not be read"}
+
+
+def _judged(results: Sequence[Any], changed: Sequence[str], tests: "set[str]",
+            root: "str | None") -> dict[str, Any]:
+    from core.run_protocol.findings import mutation_summary
+    caught, names, files = 0, [], set()
+    for result in results:
+        summary, wrong = mutation_summary(result, changed, tests=tests, root=root)
+        if summary is None:
+            rows = result.get("mutations") if isinstance(result, Mapping) else None
+            missed = isinstance(rows, list) and any(
+                isinstance(row, Mapping) and row.get("status") == "missed" for row in rows)
+            return {"result": "missed" if missed else "unproven", "why": _plain(wrong, MAX_REASON_CHARS)}
+        caught += summary["caught"]
+        files |= set(summary["files"])
+        names += [_plain(m.get("name") or m.get("file"), 200) for m in result["mutations"]]
+    return {"result": "caught", "n": caught, "names": names[:MAX_MUTATIONS],
+            "files": [_plain(f, MAX_COMMAND_CHARS) for f in sorted(files)]}
+
+
+#: what the audit says of a repo's new checks, per result; None: no report says anything
+MUTATION_OPEN = {
+    None: "the report does not say whether a test fails when the checks this change adds are taken out",
+    "missed": "a check this change adds can be taken out with every test green",
+    "unproven": "the mutation check in the report proves nothing about the checks this change adds",
+}
+
+
+def mutation_lines(events: Sequence[Mapping[str, Any]]) -> list[str]:
+    """What is open about the new checks of each repo with a report. The last result
+    decides, but a later "none" does not take back a check already reported missed."""
+    said: dict[str, "str | None"] = {}
+    for event in events:
+        payload = event.get("payload") or {}
+        if event.get("kind") == "validation_report":
+            repo = str(payload.get("repo"))
+            result = (payload.get("mutation") or {}).get("result")
+            if result != "none" or said.get(repo) is None:
+                said[repo] = result or said.get(repo)
+    return [(f"{repo}: " if len(said) > 1 else "") + MUTATION_OPEN[result]
+            for repo, result in sorted(said.items()) if result in MUTATION_OPEN]
 
 
 def parse(artifact: Any, expected_repos: Sequence[str]) -> list[dict[str, Any]]:
@@ -220,6 +310,9 @@ def event_payload(stage: str, report: Mapping[str, Any], code_tree: str,
             # inline, so the REPORT's Decisions section is a function of the log alone
             **({"decisions": [dict(d) for d in report["decisions"]]}
                if report.get("decisions") else {}),
+            # and the audit's lines on the new checks: no words of the agent
+            **({"mutation": {k: report["mutation"][k] for k in ("result", "n")
+                             if k in report["mutation"]}} if report.get("mutation") else {}),
             # inline too: the REPORT's Brain checks lines read the log alone
             **({"checks": named} if named else {}),
             "report_json": json.dumps(
@@ -273,8 +366,11 @@ def report_lines(events: Sequence[Mapping[str, Any]], *, mode: str | None = None
     for stage in ("build", "test"):
         for repo, event in sorted(latest(events, stage).items()):
             p = event["payload"]
+            mutation = p.get("mutation") or {}
             lines.append(f"- {stage} · {repo} @ {str(p['code_tree'])[:12]}: "
-                         f"{p['n_pass']} pass, {p['n_fail']} fail, {p['n_not_run']} not run")
+                         f"{p['n_pass']} pass, {p['n_fail']} fail, {p['n_not_run']} not run"
+                         + (f"; {mutation['n']} new check(s) taken out, each caught by a test"
+                            if mutation.get("result") == "caught" else ""))
     if mode and checks:
         results: dict[str, str] = {}
         for event in latest(events, "test").values():

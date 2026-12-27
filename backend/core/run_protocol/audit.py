@@ -560,6 +560,10 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
         bugfix = False                  # an unknown or removed profile: nothing to say
     fail_to_pass = _fail_to_pass(event_rows) if bugfix else None
     no_fail_to_pass = bugfix and not fail_to_pass
+    # whether a test fails without the checks a code change adds: said by its reports, a
+    # line when not, never a block
+    from core.run_protocol.validation_report import mutation_lines as _mutation_lines
+    new_checks = _mutation_lines(event_rows)
     # a PLAN the schema refused until its attempts ran out: the run had no DESIGN_SPEC;
     # one line in the Quality cell, never a block
     refused = ([PLAN_REFUSED] if (projection.get("stages") or {}).get("plan") == "degraded"
@@ -573,7 +577,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
         quality_verdict = "N/A"
     elif landing == "human_override" or passed < required or closed < total \
             or open_checks or not_run or red_at_base or carried or unreviewed \
-            or no_fail_to_pass or refused:
+            or no_fail_to_pass or refused or new_checks:
         quality_verdict = "WARN"
     else:
         quality_verdict = "PASS"
@@ -589,7 +593,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                + (["tests not run again after main moved"] if carried else [])
                + (["landed a difference no review saw"] if unreviewed else [])
                + ([NO_FAIL_TO_PASS] if no_fail_to_pass else [])
-               + refused + no_mutation}
+               + new_checks + refused + no_mutation}
 
     # Interventions (design 2026-11-01-brain-eval-and-runs §3; core.run_interventions):
     # the person's answers and rescues (a person's landing). Accepting a finding is review,

@@ -2780,6 +2780,9 @@ class RunEngine:
         check_ids = [c["id"] for c in self.brain_checks()]
         self.report_warnings = validation_report.unknown_checks(reports, check_ids, self.brain_mode())
         for report in reports:
+            validation_report.settle_mutation(report, changed.get(report["repo"]) or [],
+                                              roots.get(report["repo"]))
+        for report in reports:
             self.store.append_new(
                 writer=self.authority.writer("cli"), kind="validation_report", at=_now(),
                 ordinal=NEXT, payload=validation_report.event_payload(

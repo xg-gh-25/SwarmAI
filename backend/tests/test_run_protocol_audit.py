@@ -26,7 +26,8 @@ def _facts(events=None, landing="landed", push=True):
     # passes commands and fails none
     report = {"kind": "validation_report", "at": "2026-10-22T00:00:20+00:00",
               "payload": {"stage": "test", "repo": "repo", "code_tree": "1" * 40,
-                          "n_pass": 2, "n_fail": 0, "n_not_run": 0}}
+                          "n_pass": 2, "n_fail": 0, "n_not_run": 0,
+               "mutation": {"result": "none"}}}
     events = [{"kind": "run_create", "at": "2026-10-22T00:00:00+00:00", "payload": {}},
               *events, report, {"kind": "land", "at": "2026-10-22T00:00:30+00:00", "payload": {}}]
     return build(run_id="run_x", projection=projection, events=events, 
