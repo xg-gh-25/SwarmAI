@@ -2241,7 +2241,7 @@ class RunEngine:
             return self._prepare_land_request(action=action, note=note)
 
     def _prepare_land_request(self, *, action: str, note: str | None = None) -> dict[str, Any]:
-        from core.run_protocol import audit as audit_protocol, findings as finding_protocol, landing, tree
+        from core.run_protocol import audit as audit_protocol, landing, tree
         if not lifecycle.caps(self.contract["profile"]).lands_code:
             raise EngineError(RESEARCH_LANDS_NOTHING)
         state = self.projection()
@@ -2285,7 +2285,7 @@ class RunEngine:
                 **self._audit_facts(),
                 run_id=self.run_id,
                 projection=lifecycle.fold(prior, self.authority), events=prior,
-                findings=finding_protocol.fold(prior, self.authority),
+                findings=self._findings_whole(prior),
                 test_reports=self._test_reports(prior),
                 contract=self.contract, open_checks=open_checks, audit_through="DELIVER")
             guards = ("LG-3", "LG-4") if action == "land_skip_tests" else (
@@ -3888,14 +3888,29 @@ class RunEngine:
             return [{"dispatch_id": c.get("dispatch_id"), "wp": c.get("wp"), "outcome": "unread",
                      "lead_run": []} for c in recorded]
 
+    def _findings_whole(self, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """The run's findings for its audit, a claim or fix the log moved to a blob read
+        back: the audit outlives the blobs, and one that kept only the digest lost the
+        words for good (33 findings of 23 runs did)."""
+        out = finding_protocol.fold(list(rows), self.authority)
+        for row in out:
+            for key in ("claim", "fix"):
+                value = row.get(key)
+                if isinstance(value, Mapping) and isinstance(value.get("blob"), str):
+                    try:
+                        row[key] = self.store.read_blob(value["blob"]).decode("utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        logger.warning("run %s: the %s of %s is missing from the audit area",
+                                       self.run_id, key, row.get("canonical_id"))
+        return out
+
     def build_audit(self, *, through: str, commits: Mapping[str, str] | None = None,
                     persist: bool = True,
                     event_rows: Sequence[Mapping[str, Any]] | None = None,
                     open_checks: Mapping[str, str] | None = None) -> dict[str, Any]:
         from core.run_protocol import audit as audit_protocol
-        from core.run_protocol import findings as finding_protocol
         rows = list(event_rows) if event_rows is not None else self.store.read_events()
-        projected_findings = finding_protocol.fold(rows, self.authority)
+        projected_findings = self._findings_whole(rows)
         value = audit_protocol.build(
             **self._audit_facts(),
             run_id=self.run_id, projection=lifecycle.fold(rows, self.authority),

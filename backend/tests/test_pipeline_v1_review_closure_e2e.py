@@ -22,13 +22,14 @@ TEST_CMD = "python -m pytest backend/tests/test_x.py"
 FILLER = "".join(f"\n\ndef f{i}():\n    return {i}\n" for i in range(15))
 MOD = "# the old note\ndef add(a, b):\n    return b + a\n" + FILLER
 FIXED = MOD.replace("b + a", "a + b").replace("the old note", "the new note")
+LONG = "the note is stale: " + "it names the old order " * 60 + "to its end"     # over the log's inline limit
 FINDINGS = [
     {"severity": "HIGH", "kind": "behavior", "file": "backend/core/mod.py", "line": 3,
      "claim": "operands swapped", "fix": "restore order"},
     {"severity": "MEDIUM", "kind": "absence", "file": "backend/tests/test_x.py", "line": 1,
      "claim": "no test of the order", "fix": "add one"},
     {"severity": "LOW", "kind": "docs", "file": "backend/core/mod.py", "line": 30,
-     "claim": "the note is stale", "fix": "rewrite it"},
+     "claim": LONG, "fix": "rewrite it"},
     {"severity": "MEDIUM", "kind": "security_policy", "file": "docs/guide.md", "line": 3,
      "claim": "the guide asks for a token in the URL", "fix": "drop it"},
 ]
@@ -104,3 +105,7 @@ def test_every_fixed_finding_audits_closed(rig):
     assert (quality["findings_closed"], quality["findings_total"]) == (4, 4), quality
     assert quality["findings_confirmed"] == 2, quality     # the two test-proven ones
     assert audit["details"]["unclosed_high"] == [], audit["details"]
+    # the log keeps a long claim in a file that goes with the run's records; the audit
+    # stays, so it holds the words
+    claims = {f["canonical_id"]: f["claim"] for f in audit["details"]["findings"]}
+    assert claims[ids["docs"]] == LONG and claims[ids["behavior"]] == "operands swapped"
