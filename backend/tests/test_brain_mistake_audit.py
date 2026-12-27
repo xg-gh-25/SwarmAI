@@ -588,15 +588,19 @@ def test_table_rows_keep_every_line_but_the_header():
     text = "## P\n\nintro\n| a | b |\n|---|:-:|\n| 1 | x |\n| 2 | y |\nafter"
     assert _table_rows(text) == ["| 1 | x |", "| 2 | y |", "## P\n\nintro\nafter"]
     assert _table_rows("no | table\nhere") == ["no | table\nhere"]
+    blank = "|a|b|\n|---|---|\n|1|2|\n| | |\n|3|4|"
+    assert _table_rows(blank) == ["|1|2|", "| | |", "|3|4|"], "a blank row is no header line"
 
 
-def test_a_model_not_reached_ends_the_run_at_once(cdf_env):
+def test_a_model_not_reached_ends_the_run_at_once(cdf_env, monkeypatch):
     """Every call after the first that could not reach the model would be thrown away with
     the report it could not end in."""
     from core.aws_account import NeedsLogin
     from jobs.handlers.brain_mistake_audit import run_brain_mistake_audit
+    from jobs.handlers import brain_mistake_audit as audit
     ws = _setup(cdf_env)
-    calls = []
+    calls, searched, find = [], [], audit._candidates
+    monkeypatch.setattr(audit, "_candidates", lambda *a, **k: searched.append(1) or find(*a, **k))
 
     def ask(prompt, schema):
         calls.append(1)
@@ -604,7 +608,8 @@ def test_a_model_not_reached_ends_the_run_at_once(cdf_env):
             raise NeedsLogin("expired")
         return _ask(prompt, schema)
     res = run_brain_mistake_audit({"workspace": str(ws)}, ask=ask, now=NOW)
-    assert res["status"] == "auth_failed" and len(calls) == 2
+    assert res["status"] == "auth_failed" and len(calls) == 2 and len(searched) == 1
+    assert res["error"].startswith("NeedsLogin")
 
 
 def test_words_of_a_sign_in_in_an_error_are_no_sign_in_failure(cdf_env):

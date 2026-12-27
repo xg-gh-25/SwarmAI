@@ -424,10 +424,10 @@ def _auth_retry_spaced(last_run) -> bool:
     return (datetime.now(timezone.utc) - last_run).total_seconds() >= AUTH_RETRY_SPACING_S
 
 
-def job_state_signed_in_since(js) -> bool:
+def signed_in_since(js) -> bool:
     """Whether the job's last run failed for the sign-in, and the sign-in came back after it
     (``core.aws_account.signed_in_at``)."""
-    if js is None or js.last_status != "auth_failed" or js.last_run is None:
+    if js is None or getattr(js, "last_status", None) != "auth_failed" or js.last_run is None:
         return False
     try:
         from core.aws_account import signed_in_at
@@ -437,6 +437,18 @@ def job_state_signed_in_since(js) -> bool:
         return False
     last = js.last_run if js.last_run.tzinfo else js.last_run.replace(tzinfo=timezone.utc)
     return back is not None and back > last
+
+
+def _account_answers() -> bool:
+    """Whether a fast retry can help: not while the account in use has ended or cannot be
+    asked (offline). A retry then only uses up the streak, and a monthly job whose three
+    are gone waits for the next month."""
+    try:
+        from core.aws_account import answers
+        return answers()
+    except Exception as e:  # noqa: BLE001 — retried as before
+        logger.warning(f"The account's state could not be read ({type(e).__name__})")
+        return True
 
 
 def is_job_due(job: Job, state: SchedulerState) -> bool:
@@ -462,7 +474,7 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
     # An auth-failed job runs again as soon as the sign-in is back, however many times it
     # failed meanwhile: its next cron time may be a month away. Once per return: a run that
     # fails again is later than it.
-    if job_state_signed_in_since(state.jobs.get(job.id)):
+    if signed_in_since(state.jobs.get(job.id)):
         return True
 
     # Fast-retry auth_failed jobs on the next scheduler tick — but ONLY while the
@@ -483,6 +495,7 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
         and job_state.last_status == "auth_failed"
         and (job_state.consecutive_auth_failures or 0) < _FAILURE_ALERT_THRESHOLD
         and _auth_retry_spaced(job_state.last_run)
+        and _account_answers()
     ):
         return True
 

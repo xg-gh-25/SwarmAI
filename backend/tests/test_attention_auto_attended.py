@@ -482,6 +482,9 @@ def test_attempts_an_earlier_version_lost_to_an_outage_are_given_back_once(env):
             "n": 3, "open": None, "spent": True, "outcome": aa.NO_REPORT, "closed_at": T0.isoformat(),
             "fingerprint": aa.fingerprint(it), "history": old}}}))
     _at(env, 60)
+    env["blocked"] = True
+    assert _pass(env) is None and not env["sent"], "given back, and sent once the model was asked"
+    env["blocked"] = False
     assert _pass(env) == it.id
     assert _att(env, it.id)["n"] == 2 and "half done" in env["sent"][0]["text"]
     for _ in range(20):         # from here the count is real, and ends
@@ -497,6 +500,7 @@ def test_a_digest_the_model_was_not_reached_for_keeps_its_tries(env, monkeypatch
 
     def digest(item):
         env["unattended"].append(item.id)
+        env["blocked"] = down["v"]      # the outage begins during the run
         if down["v"]:
             raise JudgeCredentialsError("judge_unavailable:aws_credentials: NeedsLogin")
         return aa.DONE, "learned"
@@ -507,6 +511,7 @@ def test_a_digest_the_model_was_not_reached_for_keeps_its_tries(env, monkeypatch
         assert (rec["state"], rec["tries"]) == (aa.WAITING, 1)
         assert env["collect"](None).items[0].auto["state"] == "queued"
         _at(env, 31)
+        env["blocked"] = False
     down["v"] = False
     _pass(env)
     assert _records(env)["job_digest:r.md"]["state"] == aa.DONE
@@ -535,7 +540,103 @@ def test_the_model_is_not_asked_when_nothing_waits(env, monkeypatch):
 def test_an_expired_sign_in_is_asked_again_at_each_pass(env, monkeypatch):
     from core import aws_account
     asked = []
-    monkeypatch.setattr(aws_account, "sign_in_lost", lambda: True)
+    monkeypatch.setattr(aws_account, "answers", lambda: False)
     monkeypatch.setattr(aws_account, "auth_check", lambda: asked.append(1) or "expired")
     _pass(env)
     assert asked == [1]
+
+
+def test_a_session_that_goes_on_while_the_model_is_asked_keeps_its_attempt(env, monkeypatch):
+    """The busy view was read before the probe: the same item was sent a second time while
+    its session worked on it, and the first one's report was refused."""
+    env["items"] = [_item("repeat_class:C1", "repeat_class")]
+    _pass(env)
+    env["blocked"] = True
+    _pass(env)
+
+    async def back():
+        env["hub"].busy = {HUB}         # the session starts again during the probe
+        return False
+    monkeypatch.setattr(aa, "_model_blocked", back)
+    _pass(env)
+    assert _att(env, "repeat_class:C1")["open"] and len(env["sent"]) == 1
+
+
+@pytest.mark.parametrize("module", ["model_wait", "restart_continue"])
+def test_a_turn_that_goes_on_by_itself_keeps_its_attempt(env, monkeypatch, module):
+    from core import model_wait, restart_continue
+    env["items"] = [_item("repeat_class:C1", "repeat_class")]
+    _pass(env)
+    env["blocked"] = True
+    _pass(env)
+    env["blocked"] = False
+    if module == "model_wait":
+        monkeypatch.setattr(model_wait.waits(), "_waits", {HUB: object()})
+    else:
+        monkeypatch.setattr(restart_continue, "_WAITING", {HUB: object()})
+    _pass(env)
+    assert _att(env, "repeat_class:C1")["open"] and len(env["sent"]) == 1
+
+
+def test_a_run_a_restart_cut_is_not_followed_by_a_message_before_the_model_was_asked(env):
+    it = _item("job:a", "job", job_id="a")
+    env["items"], env["blocked"] = [it], True
+    env["path"].write_text(json.dumps({it.id: {
+        "fingerprint": aa.fingerprint(it), "state": aa.RUNNING, "kind": "job", "note": "",
+        "at": T0.isoformat(), "context": it.dispatch["context"]}}))
+    assert _pass(env) is None and not env["sent"]
+    assert _pass(env) is None and not env["sent"]
+    env["blocked"] = False
+    assert _pass(env) == it.id
+
+
+def test_an_attempt_taken_back_does_not_pass_off_the_new_problem_as_resolved(env):
+    env["items"] = [_item("cdf_health:dest:X", "cdf_health", dest="X", v=1)]
+    _pass(env)
+    assert _report(env, "cdf_health:dest:X", "resolved")[0] == 200
+    env["items"] = [_item("cdf_health:dest:X", "cdf_health", dest="X", v=2)]     # it came back
+    _at(env, 40)
+    assert _pass(env)
+    env["blocked"] = True
+    _pass(env)
+    env["blocked"] = False
+    assert _pass(env) == "cdf_health:dest:X" and len(env["sent"]) == 3
+
+
+def test_an_outage_seen_before_a_report_does_not_reach_the_next_attempt(env):
+    env["items"] = [_item("repeat_class:C1", "repeat_class")]
+    _pass(env)
+    env["blocked"] = True
+    _pass(env)
+    assert _report(env, "repeat_class:C1", "not_resolved", note="x")[0] == 200
+    env["blocked"] = False
+    _at(env, 40)
+    _pass(env)
+    _pass(env)          # idle once: it needs two passes to close, and is not taken back
+    att = _att(env, "repeat_class:C1")
+    assert att["open"] and att["n"] == 2 and len(env["sent"]) == 2
+
+
+def test_a_run_refused_time_and_again_while_the_model_answers_has_failed(env):
+    env["items"] = [_item("job:a", "job", job_id="a")]
+    env["unattended_outcome"] = (aa.WAITING, "")
+    for n in range(aa.MAX_ATTEMPTS):
+        _pass(env)
+        _at(env, 31)
+    assert _records(env)["job:a"]["state"] == aa.FAILED
+    assert _pass(env) == "job:a" and len(env["sent"]) == 1, "the attended path takes it"
+
+
+def test_a_run_an_outage_cut_never_fails_for_it(env, monkeypatch):
+    env["items"] = [_item("job:a", "job", job_id="a")]
+    env["unattended_outcome"] = (aa.WAITING, "")
+    answers = []
+
+    async def probe():          # it answers before each run and is gone after it
+        answers.append(1)
+        return len(answers) % 2 == 0
+    monkeypatch.setattr(aa, "_model_blocked", probe)
+    for _ in range(8):
+        _pass(env)
+        _at(env, 31)
+    assert _records(env)["job:a"]["state"] == aa.WAITING and not env["sent"]

@@ -871,12 +871,15 @@ def _collect_run_work() -> list[AttentionItem]:
     return items
 
 
-def _sign_in_broken() -> bool:
-    """Whether the sign-in the model runs on is known not to work, which has its own item:
-    the account's has ended (``_collect_aws_account``), or background calls were refused
-    for their credentials (``_credentials_item``)."""
+def _sign_in_works() -> bool:
+    """Whether nothing is known against the sign-in the model runs on: the account in use
+    answers (not when it has ended or cannot be asked; a Bedrock API key does not go
+    through it), and no background call was refused for its credentials. What is known
+    against it has its own item (``_collect_aws_account``, ``_credentials_item``)."""
     from core import aws_account
-    return aws_account.sign_in_lost() or bool(_background_failures())
+    if aws_account.get_chat_via() != "bedrock_key" and not aws_account.answers():
+        return False
+    return not _background_failures()
 
 
 def _collect_jobs() -> list[AttentionItem]:
@@ -897,7 +900,7 @@ def _collect_jobs() -> list[AttentionItem]:
     """
     items: list[AttentionItem] = []
     try:
-        from jobs.scheduler import load_jobs, load_state
+        from jobs.scheduler import load_jobs, load_state, signed_in_since
 
         state = load_state()
         jobs_by_id = {j.id: j for j in load_jobs()}
@@ -930,7 +933,8 @@ def _collect_jobs() -> list[AttentionItem]:
                                     "consecutive_failures": fails},
                     },
                 ))
-            elif auth_fails >= _JOB_FAILURE_STREAK_THRESHOLD and not _sign_in_broken():
+            elif (auth_fails >= _JOB_FAILURE_STREAK_THRESHOLD and _sign_in_works()
+                  and not signed_in_since(js)):     # it runs again by itself: not a fault yet
                 items.append(AttentionItem(
                     id=f"job:{job_id}",
                     source="job",
@@ -2311,7 +2315,8 @@ def _one_sign_in(items: list[AttentionItem]) -> list[AttentionItem]:
     """One item for one sign-in: what the same act of the person ends is shown once.
 
     - The account's sign-in item (``aws_account:*``) covers background cognition's
-      credentials item, its consequence, unless what refuses the calls is their region.
+      credentials item, its consequence, unless what refuses the calls is their region or
+      a Bedrock API key (its item asks for a new key, on another settings page).
     - An Inbox channel or a Bot's input whose fix names the command that renews the
       account's sign-in (``mwinit -f``) waits for that command. With the account's
       sign-in expired they belong to its item; else (the account still holds valid
@@ -2330,11 +2335,12 @@ def _one_sign_in(items: list[AttentionItem]) -> list[AttentionItem]:
     expired = account is not None and account.id == f"aws_account:{aws_account.NEEDS_LOGIN}"
     kept = account if expired or not waiting else waiting[0]
     others = [it for it in waiting if it is not kept]
-    if account is not None:
-        others += [it for it in items if it.id == "ingestion:needs_account" and not ctx_of(it).get("region")]
-    if account is not None and kept is not account:   # another account's credentials: two acts
-        others = [it for it in others if it.id != "ingestion:needs_account"]
-        items = [it for it in items if it.id != "ingestion:needs_account" or ctx_of(it).get("region")]
+    consequence = [it for it in items if account is not None and it.id == "ingestion:needs_account"
+                   and ctx_of(it).get("settings_tab") == "aws-account" and not ctx_of(it).get("region")]
+    if kept is account:
+        others += consequence
+    else:       # another account's credentials: the command ends the one, not the other
+        items = [it for it in items if it not in consequence]
     if kept is None or not others:
         return items
     names = _t("list_sep").join(dict.fromkeys(_waiting_name(it) for it in others))

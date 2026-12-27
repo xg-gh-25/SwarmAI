@@ -265,7 +265,7 @@ def _candidates(ws: Path, item: dict, query: str, top: int = 3) -> list[dict]:
 
 
 _ROW = re.compile(r"^\s*\|.*\|\s*$")
-_RULE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")       # the line under a table's header
+_RULE = re.compile(r"^\s*\|(?:\s*:?-+:?\s*\|)+\s*$")       # the line under a table's header
 
 
 def _table_rows(text: str) -> list[str]:
@@ -471,23 +471,22 @@ class _Tracked:
         self._ask = ask
         self._answered = 0
         self._failed: list[BaseException] = []
+        #: the first call that could not reach the model: the run ends without a report
+        self.unreached: Optional[BaseException] = None
         self.unusable: list[BaseException] = []
 
     def __call__(self, prompt: str, schema: dict) -> dict:
-        if self.unreached:
-            raise self._failed[0]       # nothing asked now could end in a report
+        if self.unreached is not None:
+            raise self.unreached        # nothing asked now could end in a report
         try:
             answer = self._ask(prompt, schema)
         except Exception as exc:
             (self.unusable if _unusable(exc) else self._failed).append(exc)
+            if _unreached(exc):
+                self.unreached = exc
             raise
         self._answered += 1
         return answer
-
-    @property
-    def unreached(self) -> bool:
-        """Whether a call could not reach the model: the run ends without a report."""
-        return any(_unreached(e) for e in self._failed)
 
     @property
     def failures(self) -> list[BaseException]:
@@ -695,6 +694,8 @@ def run_brain_mistake_audit(config: dict | None = None, *, ask: Callable[[str, d
         first_stated: list[dict] = []
         unjudged = 0
         for m in mistakes:
+            if ask.unreached is not None:
+                break
             j = judged.get(m["id"])
             if j is None:
                 unjudged += 1
@@ -739,7 +740,7 @@ def run_brain_mistake_audit(config: dict | None = None, *, ask: Callable[[str, d
     if ask.failures:
         # no report: the month's report on disk (if any) stays; a model not reached is
         # retried by the scheduler, any other failure at the job's next scheduled run
-        first = ask.failures[0]
+        first = ask.unreached or ask.failures[0]
         return {"status": "auth_failed" if ask.unreached else "failed",
                 "summary": f"{month}: {len(ask.failures)} model calls failed, no report written",
                 "error": f"{type(first).__name__}: {first}"[:300], "output_path": None}

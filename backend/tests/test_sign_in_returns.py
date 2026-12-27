@@ -65,14 +65,18 @@ def test_the_return_of_an_ended_sign_in_is_kept_and_a_network_failure_is_none(ac
     assert _check(account) == "valid" and aws_account.signed_in_at() == first
 
 
-def test_a_failure_before_the_account_answered_again_is_outdated(account):
+def test_a_failure_before_the_account_answered_again_is_outdated(account, monkeypatch):
     account["rec"]["connected_since"] = NOW.isoformat()
     assert aws_account.failure_outdated(NOW - timedelta(minutes=1))
     assert not aws_account.failure_outdated(NOW + timedelta(minutes=1))
     account["rec"].update(state=aws_account.UNVERIFIED, error_kind="ada_timeout")
     assert aws_account.failure_outdated(NOW + timedelta(minutes=1)), "offline: not the person's"
-    account["rec"].update(error_kind="ada_not_found")
-    assert not aws_account.failure_outdated(NOW), "a broken setup is the person's"
+    for kind in ("ada_not_found", "no_credentials", "verify_failed", "ada_failed", None):
+        account["rec"].update(error_kind=kind)
+        assert not aws_account.failure_outdated(NOW), "it may be the person's to fix"
+    account["rec"].update(state=aws_account.CONNECTED)
+    monkeypatch.setattr(aws_account, "get_chat_via", lambda config=None: "bedrock_key")
+    assert not aws_account.failure_outdated(NOW - timedelta(minutes=1)), "a key has no part in it"
     account["rec"].update(state=aws_account.NEEDS_LOGIN)
     assert not aws_account.failure_outdated(NOW - timedelta(days=9))
 
@@ -94,6 +98,38 @@ def test_a_monthly_job_runs_again_when_the_sign_in_is_back_not_next_month(monkey
     assert not is_job_due(*_job(0, back - timedelta(hours=1), status="failed"))
     monkeypatch.setattr(aws_account, "signed_in_at", lambda: None)
     assert not is_job_due(*_job(3, back - timedelta(hours=1)))
+
+
+def test_the_fast_retries_are_not_used_up_while_the_account_cannot_answer(monkeypatch):
+    from jobs.scheduler import is_job_due
+    monkeypatch.setattr(aws_account, "signed_in_at", lambda: None)
+    old = datetime.now(timezone.utc) - timedelta(hours=2)
+    monkeypatch.setattr(aws_account, "answers", lambda: False)
+    assert not is_job_due(*_job(1, old))
+    monkeypatch.setattr(aws_account, "answers", lambda: True)
+    assert is_job_due(*_job(1, old))
+
+
+def test_a_key_aws_refuses_is_no_network_failure(account, monkeypatch):
+    from botocore.exceptions import ClientError, EndpointConnectionError
+    for exc, kind in ((ClientError({"Error": {"Code": "InvalidClientTokenId"}}, "GetCallerIdentity"), "verify_failed"),
+                      (EndpointConnectionError(endpoint_url="x"), "unreachable")):
+        def sts(c, r, exc=exc):
+            raise exc
+        monkeypatch.setattr(aws_account, "_sts_identity", sts)
+        aws_account._verified.clear()
+        assert _check(account) == "unknown" and account["rec"]["error_kind"] == kind
+
+
+def test_a_changed_sign_in_method_keeps_that_the_sign_in_had_ended(monkeypatch):
+    old = {"source": "ada", "account_id": "1", "derived": True, "state": aws_account.NEEDS_LOGIN}
+    new = {"source": "profile", "account_id": "1", "derived": True, "profile": "p", "state": aws_account.UNVERIFIED}
+    saved = []
+    monkeypatch.setattr(aws_account, "get_record", lambda: dict(old))
+    monkeypatch.setattr(aws_account, "derive_from_legacy", lambda config: (dict(new), None))
+    monkeypatch.setattr(aws_account, "save_record", saved.append)
+    aws_account.rederive({"auth_method": "sso"})
+    assert saved[0]["login_lost"] is True
 
 
 def test_an_expired_inbox_channel_is_read_again_at_once(monkeypatch):
@@ -120,7 +156,8 @@ MAIL = lambda: _it("inbox:mail", "inbox", "inbox_auth", summary="Mail · mail-1"
 CRUX = lambda: _it("bot-input:cr:crux", "bot", "bot_input_health", fix="run mwinit -f",  # noqa: E731
                    input="code_review", signin=True)
 GH = lambda: _it("inbox:gh", "inbox", "inbox_auth", summary="GitHub · gh-1", fix="gh auth login")  # noqa: E731
-CDF = lambda **c: _it("ingestion:needs_account", "ingestion", "aws_account", tier="review", **c)  # noqa: E731
+CDF = lambda **c: _it("ingestion:needs_account", "ingestion", "aws_account", tier="review",  # noqa: E731
+                      **{"settings_tab": "aws-account", **c})  # noqa: E731
 LOGIN = lambda: _it("aws_account:needs_login", "aws_account", "aws_account")  # noqa: E731
 OTHER = lambda: _it("aws_account:account_mismatch", "aws_account", "aws_account")  # noqa: E731
 
@@ -130,6 +167,7 @@ OTHER = lambda: _it("aws_account:account_mismatch", "aws_account", "aws_account"
     ([MAIL(), CRUX(), GH()], ["inbox:mail", "inbox:gh"]),
     ([MAIL()], ["inbox:mail"]),
     ([CDF()], ["ingestion:needs_account"]),
+    ([CDF(settings_tab="ai-models"), LOGIN()], ["ingestion:needs_account", "aws_account:needs_login"]),
     ([CDF(region=True), LOGIN()], ["ingestion:needs_account", "aws_account:needs_login"]),
     ([CDF(), OTHER(), MAIL(), CRUX()], ["aws_account:account_mismatch", "inbox:mail"]),
     ([], []),
@@ -163,15 +201,18 @@ def test_the_expired_account_says_the_command_to_run(account, monkeypatch):
 def test_a_job_sign_in_failure_is_swarms_only_when_the_sign_in_works(monkeypatch, lost, failures, shown):
     import jobs.scheduler as sch
     from types import SimpleNamespace
-    js = SimpleNamespace(consecutive_failures=0, consecutive_auth_failures=3, last_error="e", last_run=None)
+    js = SimpleNamespace(consecutive_failures=0, consecutive_auth_failures=3, last_error="e", last_run=NOW,
+                         last_status="auth_failed")
     monkeypatch.setattr(sch, "load_state", lambda: SimpleNamespace(jobs={"j": js}))
     monkeypatch.setattr(sch, "load_jobs", lambda: [])
-    monkeypatch.setattr(aws_account, "sign_in_lost", lambda: lost)
+    monkeypatch.setattr(aws_account, "answers", lambda: not lost)
     monkeypatch.setattr(aa, "_background_failures", lambda: failures)
     items = aa._collect_jobs()
     assert bool(items) is shown
     if items:
         assert items[0].id == "job:j" and aa.handler_of(items[0]) == aa.HANDLER_AGENT
+        monkeypatch.setattr(aws_account, "signed_in_at", lambda: NOW + timedelta(minutes=1))
+        assert not aa._collect_jobs(), "it is about to run again: no fault yet"
 
 
 def test_collect_merges(monkeypatch, tmp_path):

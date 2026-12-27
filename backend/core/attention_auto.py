@@ -57,7 +57,8 @@ sign-in, no network) says nothing about the item, as for a chat turn and for CDF
 (``core.ingestion.unreachable``, ``core.model_wait``). While something waits to be carried,
 a pass first asks the model for one token (``model_wait.probe_model``); with no answer it
 starts and sends nothing. An unattended run or a digest that could not reach the model is
-``WAITING``: it counts no try and starts again once the model answers. An attended
+``WAITING``: it counts no try and starts again once the model answers (one refused time
+and again while the model answers this backend is a failed run after all: ``_waited``). An attended
 attempt whose session is seen idle during an outage is marked ``unreached``; once the
 model answers it is taken back (``_take_back``) and the item is sent again under the same
 number. A close without a report therefore always says the model could be reached
@@ -583,7 +584,10 @@ async def run_pass(workspace_root: Path) -> Optional[str]:
     router = _router()
     working = await _working_hubs(router)
     await _recheck_sign_in()
-    blocked = await _model_blocked() if _waits_for_model(items, working) else False
+    asked = _waits_for_model(items, working)
+    blocked = await _model_blocked() if asked else False
+    if asked:
+        working = await _working_hubs(router)   # a session may have gone on meanwhile
 
     try:
         records = load_records(strict=True)
@@ -621,7 +625,9 @@ async def run_pass(workspace_root: Path) -> Optional[str]:
     if changed:
         _save_records(records)
 
-    if blocked:
+    if blocked or not asked:
+        # nothing was waiting when the pass began: what it made due (a lost run, attempts
+        # given back) starts at the next one, once the model was asked
         return None
     started = None if _running() else _start_unattended(items, records, now)
     sent = await _attended_step(items, router, now)
@@ -629,11 +635,12 @@ async def run_pass(workspace_root: Path) -> Optional[str]:
 
 
 async def _recheck_sign_in() -> None:
-    """Ask again for the credentials of an account whose sign-in had ended: the record's
-    state follows (``aws_account.resolve``), so what waits for it goes on. Never raises."""
+    """Ask again for the credentials of an account that did not answer (its sign-in had
+    ended, or it was offline): the record's state follows (``aws_account.resolve``), so what
+    waits for it goes on (``jobs.scheduler.is_job_due``). Never raises."""
     from core import aws_account, executors
     try:
-        if aws_account.sign_in_lost():
+        if not aws_account.answers():
             await executors.run_in("aws_account", aws_account.auth_check)
     except Exception as exc:  # noqa: BLE001 — read again at the next pass
         logger.warning("attention_auto: the sign-in could not be checked (%s)", type(exc).__name__)
@@ -725,6 +732,8 @@ def _start_unattended(items: list, records: dict, now: datetime) -> Optional[str
             new["tries"] = tries
         if rec is not None and rec.get("attended"):
             new["attended"] = rec["attended"]
+        if rec is not None and rec.get("state") == WAITING and rec.get("waits"):
+            new["waits"] = rec["waits"]
         records[it.id] = new
         _save_records(records)
         _current_key = it.id
@@ -743,7 +752,8 @@ def _router() -> Any:
 
 async def _working_hubs(router: Any) -> Optional[dict[str, bool]]:
     """For each session an open attempt was sent to: whether it is still working on it
-    (a turn open or claimed, background work, or a message queued in it). None when there
+    (a turn open or claimed, background work, a message queued in it, or a turn that goes
+    on by itself: core/model_wait, core/restart_continue). None when there
     is no router to ask (no attempt is closed on what cannot be seen); a session whose
     queue cannot be read counts as working."""
     if router is None:
@@ -763,7 +773,10 @@ async def _hub_working(router: Any, session_id: str) -> bool:
         unit = router.get_unit(session_id)
         if unit is not None and getattr(unit, "has_background_work", False) is True:
             return True
-        from core import session_pending
+        from core import model_wait, restart_continue, session_pending
+        # it goes on by itself: once the model answers, or after a restart
+        if model_wait.waits().waiting(session_id) or restart_continue.waiting(session_id):
+            return True
         return await session_pending.count_pending(session_id) > 0
     except Exception as exc:  # noqa: BLE001 — not seen idle: the attempt stays open
         logger.warning("attention_auto: could not tell whether %s works (%s)",
@@ -776,7 +789,7 @@ def _close(att: dict, outcome: str, reason: Optional[str], note: str, now: datet
                note=note, idle_seen=False)
     history = att.setdefault("history", [])
     entry = {"n": att.get("n"), "outcome": outcome, "reason": reason, "note": note,
-             "at": now.isoformat()}
+             "at": now.isoformat(), "fingerprint": att.get("fingerprint")}
     if outcome == NO_REPORT:
         entry["reached"] = True      # closed only while the model answers (_watch_attempt)
     history.append(entry)
@@ -795,6 +808,7 @@ def _give_back(rec: dict) -> bool:
     last = kept[-1] if kept else {}
     att.update(history=kept, n=len(kept), spent=False, outcome=last.get("outcome"),
                reason=last.get("reason"), note=last.get("note") or "",
+               fingerprint=last.get("fingerprint"),
                resends=int(att.get("resends") or 0) + 1)
     return True
 
@@ -803,7 +817,12 @@ def _take_back(att: dict) -> None:
     """An open attempt whose session could not reach the model: it is not counted, and the
     item is due again as before it was sent (``resends`` gives the next send its own id,
     or the router would take it for the one it already had)."""
+    history = att.get("history") or []
+    before = history[-1] if history and isinstance(history[-1], dict) else {}
     att.update(open=None, idle_seen=False, unreached=False, n=max(0, int(att.get("n") or 1) - 1),
+               # of the attempt before it, whose outcome the record holds: a "resolved" is
+               # still for the state it was said of
+               fingerprint=before.get("fingerprint"),
                resends=int(att.get("resends") or 0) + 1)
 
 
@@ -968,7 +987,7 @@ async def _attended_step(items: list, router: Any, now: datetime) -> Optional[st
                      at=now.isoformat(), note="", session_id=None)
         a = r.setdefault("attended", {})
         a.update(n=n, open=attempt, session_id=sent["session_id"], sent_at=_now().isoformat(),
-                 fingerprint=fp, context=ctx, idle_seen=False, not_taken=None)
+                 fingerprint=fp, context=ctx, idle_seen=False, unreached=False, not_taken=None)
         r.setdefault("context", ctx)
     _mutate(it.id, opened)
     logger.info("attention_auto: sent %s to the Swarm Out session (attempt %d%s)", it.id, n,
@@ -1034,8 +1053,26 @@ async def _run_item(item: Any, fp: str) -> None:
         else:
             logger.warning("attention_auto: %s could not be carried out", key, exc_info=True)
             state, note = FAILED, f"The automatic run could not be carried out ({type(exc).__name__})."
-    _update(key, fp, state=state, note=note)
+    if state == WAITING:
+        state, note, waits = await _waited(key)
+        _update(key, fp, state=state, note=note, waits=waits)
+    else:
+        _update(key, fp, state=state, note=note)
     logger.info("attention_auto: %s %s", key, state)
+
+
+async def _waited(key: str) -> tuple[str, str, int]:
+    """``(state, note, waits)`` of a run that did not reach the model. In an outage it
+    waits. While the model answers this backend all the same (the run takes another path to
+    it: another model, one the account may not use), that is counted, and after
+    ``MAX_ATTEMPTS`` in a row the run failed: the attended path takes the item."""
+    waits = int((load_records().get(key) or {}).get("waits") or 0)
+    if await _model_blocked():
+        return WAITING, "", 0
+    if waits + 1 >= MAX_ATTEMPTS:
+        return FAILED, ("The automatic run could not reach its model, while the model answers "
+                        "SwarmAI itself."), 0
+    return WAITING, "", waits + 1
 
 
 # ── the unattended run: CDF's door for a digest, else a session ──────────────

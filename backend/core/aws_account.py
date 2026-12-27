@@ -524,7 +524,8 @@ def resolve(force: bool = False) -> Creds:
         except Exception as exc:  # noqa: BLE001 — STS / network: a key that cannot be pinned is not served
             _cache = None
             _update_record(state=UNVERIFIED,
-                           state_detail=f"{type(exc).__name__}: {_redact(str(exc))}")
+                           state_detail=f"{type(exc).__name__}: {_redact(str(exc))}",
+                           error_kind="unreachable" if endpoint_unreachable(exc) else "verify_failed")
             raise AccountError("verify_failed", f"could not verify: {type(exc).__name__}")
         # every success says so, also when the key was verified before a failed attempt
         _update_record(state=CONNECTED, state_detail=None, error_kind=None, **_back(get_record()))
@@ -1038,6 +1039,9 @@ def rederive(config: Any) -> Optional[dict]:
             return old
         if (old or {}).get("account_id") and not rec.get("account_id"):
             return old
+        # the way in changed, not whether it had ended: its return is still to be told
+        if old and (old.get("login_lost") or old.get("state") in (NEEDS_LOGIN, MISMATCH)):
+            rec["login_lost"] = True
         save_record(rec)
     logger.info("aws_account: record re-derived after a sign-in change (source=%s)",
                 rec.get("source"))
@@ -1227,15 +1231,28 @@ def signed_in_at() -> Optional[datetime]:
     return _parse_time((get_record() or {}).get("signed_in_at")) if active() else None
 
 
+#: resolution failures that say only that nothing answered: offline, or a command that hung.
+#: Every other one (a key AWS refuses, a role taken away, no credentials) may be the
+#: person's to fix, so it never silences what asks them.
+_NO_ANSWER = {"ada_timeout", "login_timeout", "unreachable"}
+
+
+def answers() -> bool:
+    """Whether the account in use answered at its last resolution (no network; True without
+    one: nothing is known against the credentials then)."""
+    return not active() or (get_record() or {}).get("state") == CONNECTED
+
+
 def failure_outdated(at: Any) -> bool:
     """Whether a credentials failure of time *at* says nothing about now: the account in use
-    has answered again since, or cannot be checked just now (offline), which is not the
-    person's to fix. False without an account in use, or when its setup is broken."""
-    if not active():
+    has answered again since, or cannot be asked just now (``_NO_ANSWER``), which is not the
+    person's to fix. False when the model is not called with the account (none in use, a
+    Bedrock API key) and for any other failure."""
+    if not active() or get_chat_via() == "bedrock_key":
         return False
     rec = get_record() or {}
     if rec.get("state") == UNVERIFIED:
-        return rec.get("error_kind") not in _BROKEN_SETUP
+        return rec.get("error_kind") in _NO_ANSWER
     since, when = _parse_time(rec.get("connected_since")), _parse_time(at)
     return rec.get("state") == CONNECTED and since is not None and when is not None and when < since
 
