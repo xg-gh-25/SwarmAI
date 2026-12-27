@@ -947,7 +947,7 @@ function FileViewerImpl({
           <>
             {/* a renderer reloads on an agent write, not on an edit made elsewhere */}
             <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />
-            <BarButton icon="attach_file" title={t('ui.FileEditorCore.attachToChat')} onClick={() => attachFile(filePath, fileName)} testId="bar-attach" />
+            {!noChat && <BarButton icon="attach_file" title={t('ui.FileEditorCore.attachToChat')} onClick={() => attachFile(filePath, fileName)} testId="bar-attach" />}
             <CopyPathButton path={filePath} testId="bar-copy-path" className="canvas-bar-btn" />
           </>
         )}

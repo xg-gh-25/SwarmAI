@@ -102,6 +102,12 @@ describe('FileViewer — chrome dedup (v6)', () => {
     await waitFor(() => expect(screen.getByTestId('viewer-bar-info').textContent).toContain('4 rows'));
   });
 
+  it('no attach where there is no chat to attach to (a file beside a page)', async () => {
+    render(<FileViewer {...base('data.csv')} noChat />);
+    await waitFor(() => expect(screen.getByTestId('bar-refresh')).toBeTruthy());
+    expect(screen.queryByTestId('bar-attach')).toBeNull();
+  });
+
   it('an image has the bar', async () => {
     render(<FileViewer {...base('pic.png')} />);
     await waitFor(() => expect(screen.getByTestId('viewer-bar')).toBeTruthy());
