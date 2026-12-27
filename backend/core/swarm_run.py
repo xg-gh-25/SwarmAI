@@ -19,6 +19,11 @@ child may be dispatched:
   dispatched it (``dispatched_from``). Every check of "is this run yours" reads this.
 - ``adopted(dispatch_id)`` / ``set_owner(...)``: the adoptions, one small file
   (``state/swarm-out/owners.json``), read through a cache keyed by its stat.
+- ``handed_over(key)``: the owner entry of a run (or a session plan) that SwarmAI itself
+  moved to the Swarm Out session because its owner did not move (``by: product``, with the
+  session it came ``from``; core/swarm_out_wake). What the session that took it over and
+  the one that lost it are told (core/swarm_out_follow), and what lets the latter take it
+  back (core/swarm_out_actor ``adopt_blocker``), both read this.
 - ``check_child_dispatch(parent_run, wp, session, rows)``: refuses a child dispatch that
   is not the lead run's owner's, for a run that has ended, or that would send the same
   work package a fourth time (design §6 point 4: at most ``MAX_WP_DISPATCHES``; the
@@ -242,6 +247,13 @@ def adopted(dispatch_id: Any) -> Optional[str]:
     return e["session"] if e else None
 
 
+def handed_over(key: Any) -> Optional[dict]:
+    """The owner entry ``{session, from, by, at}`` of the run (or session plan) *key* when
+    SwarmAI moved it to the Swarm Out session by itself (module doc), else None."""
+    e = _owners().get(key) if isinstance(key, str) else None
+    return e if e and e.get("by") == "product" and isinstance(e.get("from"), str) and e["from"] else None
+
+
 class OwnerChanged(ValueError):
     """The run's owner changed since the caller checked it; the message is safe to show."""
 
@@ -250,7 +262,10 @@ def set_owner(dispatch_id: str, session: str, previous: Optional[str], by: str, 
     """Record that *session* answers for *dispatch_id* from now on (core/swarm_out_actor
     checks who may). *previous*: the owner the caller checked; when the file names
     another adopter by now (two adoptions at once), OwnerChanged and nothing is written.
-    Written whole to a fresh name renamed into place, under the lock."""
+    What SwarmAI moved (``handed_over``) and the person then moves on with the Swarm Out tab
+    (*by* ``person``: its New session) stays so marked, only its session changes: the next
+    Swarm Out session needs the same history, and the session it came from can still be
+    told and take it back. Written whole to a fresh name renamed into place, under the lock."""
     import json
     import os
     import secrets
@@ -261,10 +276,13 @@ def set_owner(dispatch_id: str, session: str, previous: Optional[str], by: str, 
         except (OSError, ValueError):
             d = {}
         d = d if isinstance(d, dict) else {}
-        cur = d.get(dispatch_id).get("session") if isinstance(d.get(dispatch_id), dict) else None
+        was = d.get(dispatch_id) if isinstance(d.get(dispatch_id), dict) else {}
+        cur = was.get("session")
         if cur is not None and cur != previous:
             raise OwnerChanged("another session took this run over a moment ago")
-        d[dispatch_id] = {"session": session, "from": previous, "by": by, "at": at}
+        kept = by == "person" and was.get("by") == "product" and was.get("from") not in (None, session)
+        d[dispatch_id] = {**was, "session": session} if kept else \
+            {"session": session, "from": previous, "by": by, "at": at}
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.parent / f".{p.name}.{secrets.token_hex(6)}.tmp"
         tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")

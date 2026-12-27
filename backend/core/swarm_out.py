@@ -3511,12 +3511,20 @@ async def _with_aliases(rows: list) -> None:
 
 def stamp_needs_person(rows: list, asks: list) -> None:
     """Each Project Agent row's ``needs_person`` (core/swarm_out_record.needs_person: the
-    one rule for the panel's "waiting for you" and the tab's count), and ``stuck`` on a run
-    whose live session was woken MAX_REWAKES times about this same state and moved nothing
-    (core/swarm_out_wake.exhausted): it waits on the person here, on its own surface, and
-    Needs You does not repeat it (AGENT.md § Escalation, Needs You admission). Blocking
-    (file reads)."""
-    from core import swarm_out_record, swarm_out_wake, swarm_run
+    one rule for the panel's "waiting for you" and the tab's count), and what a run whose
+    live session was woken MAX_REWAKES times about this same state and moved nothing
+    (core/swarm_out_wake.exhausted) shows. It is woken once a day from then on, so it is
+    Swarm's, not the person's:
+
+    - its session is the Swarm Out session: ``stuck`` alone (nobody else can take it over);
+    - it cannot move there (another person's run, or nobody knows whose), or its records go
+      within days (``cleanup_soon``: commits not landed go with them): ``stuck`` and
+      ``needs_person``, on its own surface; Needs You does not repeat it (AGENT.md
+      § Escalation, Needs You admission);
+    - any other: nothing. Its session is working, or loses the run on the next wake pass.
+
+    Blocking (file reads)."""
+    from core import swarm_out_actor, swarm_out_record, swarm_out_wake, swarm_run
     known: dict[Any, bool] = {}
 
     def alive(r: dict[str, Any]) -> bool:
@@ -3528,9 +3536,14 @@ def stamp_needs_person(rows: list, asks: list) -> None:
     for r in rows:
         if isinstance(r, dict) and isinstance(r.get("project_agent"), dict):
             r["needs_person"] = swarm_out_record.needs_person(r, asks, alive)
-    for r, _e in swarm_out_wake.exhausted({"runs": rows, "asks": asks}):
-        if isinstance(r.get("project_agent"), dict):
+    woken_out = [r for r, _e in swarm_out_wake.exhausted({"runs": rows, "asks": asks})
+                 if isinstance(r.get("project_agent"), dict)]
+    hub = swarm_out_wake.hub_session() if woken_out else None
+    for r in woken_out:
+        if r.get("cleanup_soon") or swarm_out_actor.run_person(r) != "":
             r["needs_person"], r["stuck"] = True, True
+        elif hub and swarm_run.owner_of(r) == hub:
+            r["stuck"] = True
 
 
 async def _compute_runs() -> dict[str, Any]:
@@ -4245,7 +4258,7 @@ def _add_round(dispatch_id: str, handle: RunHandle, session_id: Optional[str]) -
 
 async def run_result(dispatch_id: str) -> dict[str, Any]:
     """The whole kept record of one run (with the reply), for the panel only."""
-    from core import swarm_out_actor, swarm_out_record, swarm_out_results, swarm_out_settle
+    from core import hive_return, swarm_out_actor, swarm_out_record, swarm_out_results, swarm_out_settle
     await asyncio.to_thread(_log_row_of, dispatch_id)
     rec = await asyncio.to_thread(swarm_out_results.load, dispatch_id)
     # the waits the dispatching agent answered itself (design 2026-10-31-hive-approvals H8)
@@ -4253,7 +4266,9 @@ async def run_result(dispatch_id: str) -> dict[str, Any]:
     # every decision on the run, oldest first (design 2026-11-02-hive-run-decision-record §3)
     settle_rec = await asyncio.to_thread(swarm_out_settle.load, dispatch_id)
     return {"dispatch_id": dispatch_id, "record": _shown_checks(rec), "host_answers": answers,
-            "decisions": swarm_out_record.entries(settle_rec), "ask_person": swarm_out_record.ask(settle_rec)}
+            "decisions": swarm_out_record.entries(settle_rec), "ask_person": swarm_out_record.ask(settle_rec),
+            # the protected files of each repository already taken back (never fetched for this)
+            "reviews": await asyncio.to_thread(hive_return.reviews, dispatch_id)}
 
 
 def _shown_checks(rec: Any) -> Any:

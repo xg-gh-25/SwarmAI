@@ -309,7 +309,7 @@ def test_a_handover_moves_an_unfinished_plan_with_a_dropped_package(plans, monke
     log.append({"dispatch_id": "so_000000000001", "plan": doc["plan"], "wp": "W1", "stage": "closed"})
     _discard(records, "so_000000000001")
     assert sp.plan_view(doc["plan"])["done"] is True
-    assert sp.hand_over(SID, "s-next0001", "") == [doc["plan"]]
+    assert sp.hand_over(SID, "s-next0001", "", by="person") == [doc["plan"]]
     assert sp.owner(sp.load(doc["plan"])) == "s-next0001"
 
 

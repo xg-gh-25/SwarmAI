@@ -15,9 +15,10 @@ snapshot every time it is read.
   no row). Only this module writes them, under ``_LOCK``; the CLI calls the routes.
 - Owner: ``state/swarm-out/owners.json`` keyed by the plan id, the same entries and lock as
   a run's adoption (core/swarm_run ``set_owner``, ``_OWNERS_LOCK``); no entry: the session
-  that wrote it. ``hand_over`` moves every open plan of the old session to the new one,
-  ``adopt_plan`` takes a plan with an adopted run only when the plan's owner session is
-  gone (core/swarm_out_actor).
+  that wrote it. ``hand_over`` moves every open plan of the old session to the new one (or,
+  with ``only``, the plan of a run SwarmAI moves itself), ``adopt_plan`` takes a plan with
+  an adopted run only when the plan's owner session is gone, or when SwarmAI had moved the
+  plan away from the adopting session (core/swarm_out_actor).
 - ``check_dispatch``: what ``core/swarm_out.dispatch_spec`` asks before a dispatch that
   names a plan goes out: the caller owns the plan, the package is in it, the dispatch
   carries the package's work as the plan has it (its frozen fields), and the counters
@@ -861,19 +862,22 @@ def is_open(doc: dict[str, Any], log: Optional[list[dict]] = None) -> bool:
     return not v["done"] or (not doc.get("finished_at") and any(i.get("dropped") for i in v["packages"]))
 
 
-def hand_over(from_session: str, to_session: str, person: str, log: Optional[list[dict]] = None) -> list[str]:
+def hand_over(from_session: str, to_session: str, person: str, log: Optional[list[dict]] = None, *,
+              by: str, only: Optional[str] = None) -> list[str]:
     """Every open plan *from_session* answers for, of *person*, answers to *to_session*
     from now on (its dispatches are handed over on their own: core/swarm_out_actor).
-    Returns the plan ids moved."""
+    *only*: that one plan, open or not (a run of it moves, and whoever answers for the run
+    sends the plan's next packages or finishes it). *by*: who moves it, kept in its owner
+    entry. Returns the plan ids moved."""
     from core import swarm_out, swarm_run
     moved = []
-    docs = owned_by(from_session)
-    log = swarm_out._read_log() if log is None and docs else log
+    docs = [d for d in owned_by(from_session) if only is None or d["plan"] == only]
+    log = swarm_out._read_log() if log is None and docs and only is None else log
     for doc in docs:
-        if str(doc.get("person") or "") != person or not is_open(doc, log):
+        if str(doc.get("person") or "") != person or (only is None and not is_open(doc, log)):
             continue
         try:
-            swarm_run.set_owner(str(doc["plan"]), to_session, from_session, "person", _now())
+            swarm_run.set_owner(str(doc["plan"]), to_session, from_session, by, _now())
         except swarm_run.OwnerChanged:
             continue                          # another session took it meanwhile
         moved.append(str(doc["plan"]))
@@ -882,8 +886,9 @@ def hand_over(from_session: str, to_session: str, person: str, log: Optional[lis
 
 def adopt_plan(row: dict[str, Any], session: str) -> Optional[str]:
     """A session adopted *row*'s run: when the run belongs to a plan whose owner session no
-    longer exists (and is the same person's), the plan answers to *session* too; when its
-    owner still exists only the run moved. Returns the plan id moved, or None."""
+    longer exists (and is the same person's), or that SwarmAI moved away from *session*
+    itself (core/swarm_run ``handed_over``), the plan answers to *session* too; when its
+    owner still exists otherwise, only the run moved. Returns the plan id moved, or None."""
     from core import attention_authority, swarm_out_actor, swarm_run
     pid = row.get("plan") if isinstance(row, dict) else None
     if not valid_id(pid):
@@ -892,7 +897,8 @@ def adopt_plan(row: dict[str, Any], session: str) -> Optional[str]:
     if doc is None:
         return None
     cur = owner(doc)
-    if cur == session or (cur and attention_authority.session_confirmed(cur)):
+    back = (swarm_run.handed_over(pid) or {}).get("from") == session
+    if cur == session or (cur and not back and attention_authority.session_confirmed(cur)):
         return None
     if str(doc.get("person") or "") != swarm_out_actor.run_person(row):
         return None

@@ -21,6 +21,11 @@ settled):
   time, then: one stall is one change, a later stall another). A listed run
   that belongs to a plan is followed by the plan's one line (``plan <title>: W6 ready;
   W8 waits for W6``), which adds nothing to what the session has seen.
+  A run SwarmAI moved to this session because its owner did not move (core/swarm_run
+  ``handed_over``) says so on its line, every time it is listed (``taken_over_note``, which
+  the re-wake adds too: core/swarm_out_wake), and the move is a change (its fingerprint
+  gains ``taken_over``). The session that lost it is told once (``MOVED``), marked in its
+  seen record under the same run.
 
 Both record what the session has now seen (``state/swarm-out/seen/<session>.json``), so
 a change the agent reported while following is not reported again at the next message.
@@ -29,7 +34,7 @@ Nothing here carries text a Hive wrote: titles are this machine's agent's, every
 field is an enum, a code or a time (``public`` already built the rows that way).
 
 Public: ``fingerprint``, ``summary``, ``watch``, ``digest``, ``mark_seen``,
-``DIGEST_HEADER``.
+``taken_over_note``, ``DIGEST_HEADER``.
 """
 from __future__ import annotations
 
@@ -114,7 +119,18 @@ def fingerprint(row: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         # running with no new event for QUIET_AFTER_S: a change once per stall (its last
         # event's time: a later stall has another), the key there only then, as ``silent``
         fp["quiet"] = int(float(row["last_event_at"]))
+    took = swarm_run.handed_over(row.get("dispatch_id"))
+    if took:
+        # moved to another session by SwarmAI: news to the one that has it now, whatever it
+        # saw of the run before; the key only there, as above
+        fp["taken_over"] = took.get("at")
     return fp
+
+
+def stall_fingerprint(row: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """The fingerprint a running run has while its stall is told (core/swarm_out_silence
+    ``is_quiet``), also right after a gap in this Host's reads, when it is not told yet."""
+    return {**fingerprint(row, data), "quiet": int(float(row["last_event_at"]))}
 
 
 def _hash(fp: dict[str, Any]) -> str:
@@ -217,6 +233,16 @@ def _load_seen(session: Optional[str]) -> dict[str, str]:
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(d, dict) else {}
+
+
+def seen_stamp(session: str) -> str:
+    """When the seen record of *session* was last written: another value each time the session
+    was shown something, whatever it holds. One stat."""
+    p = _seen_path(session)
+    try:
+        return str(os.stat(p).st_mtime_ns) if p is not None else ""
+    except OSError:
+        return ""
 
 
 _SEEN_LOCK = threading.Lock()
@@ -328,6 +354,19 @@ def listed_ids() -> set:
     return {r.get("dispatch_id") for r in (data or {}).get("runs") or [] if isinstance(r, dict)}
 
 
+def says_nothing(row: dict[str, Any]) -> bool:
+    """This read of the run tells nothing about it: its Hive did not answer (one slow probe,
+    an update), and not for so long that the silence itself is news (core/swarm_out_silence
+    ``is_silent``). The run is as it was last read, until a read says otherwise."""
+    from core import swarm_out_silence
+    return row.get("state") == "unknown" and row.get("state_reason") != "no_session_id" \
+        and not swarm_out_silence.is_silent(row)
+
+
+def _title(row: dict[str, Any]) -> str:
+    return " ".join(str(row.get("title") or "").split())[:80]
+
+
 def _plan_line(row: dict[str, Any], data: dict[str, Any], planned: set) -> Optional[str]:
     """The plan line that follows a listed run of a plan (a session plan's package, or a
     lead run's child), once per plan per block: what is ready and what waits
@@ -355,11 +394,48 @@ _NEXT = {"judge": "landed: judge it (`swarm_out accept`, or `swarm_out ask-perso
          "ask_person": "with the person (keep or revert)"}
 
 
+#: on the line of a run SwarmAI moved to this session (core/swarm_run ``handed_over``): from
+#: the owner record, so it is there as long as this session answers for the run
+TAKEN_OVER = ("taken over from session {who}, which did nothing while it was woken: first read what it did "
+              "on this run (`swarm_out read {did}` has every decision so far, `\"$SWARM_BACKEND_BIN\" "
+              "cognition find --in session --query \"{did}\"` what was said about it); if it changed code "
+              "(`git worktree list`, `git branch`), go on from there and do not land the version the Hive "
+              "returned as it is; if it was waiting for the person's answer, ask them here")
+#: told once to the session that lost the run
+MOVED = ("- {did} \"{title}\": it answers to the Swarm Out session now, because this session did nothing "
+         "while it was woken. Do not change its code any more. If the person asks you here to go on with "
+         "it, take it back first: `swarm_out adopt {did} --why <w>`")
+#: the same once the run settled: there is nothing left to take back
+MOVED_SETTLED = ("- {did} \"{title}\": the Swarm Out session took it over because this session did nothing "
+                 "while it was woken, and it is settled now. Do not change its code any more.")
+MOVED_HEAD = "Runs SwarmAI moved away from this session:"
+
+
+def _settled(row: dict[str, Any]) -> bool:
+    return bool(isinstance(row.get("settle"), dict) and row["settle"].get("settled"))
+
+
+def taken_over_note(row: dict[str, Any]) -> str:
+    """What the session that answers for *row*'s run is told when SwarmAI moved the run to it,
+    else "" (a settled run too: nothing is left to do on it)."""
+    took = swarm_run.handed_over(row.get("dispatch_id"))
+    if not took or _settled(row):
+        return ""
+    return TAKEN_OVER.format(who=took["from"], did=row.get("dispatch_id"))
+
+
+def _moved_away(row: dict[str, Any], session: str) -> Optional[str]:
+    """The mark of SwarmAI's move of *row*'s run away from *session*, for its seen record."""
+    took = swarm_run.handed_over(row.get("dispatch_id"))
+    return f"moved:{took.get('at')}" if took and took["from"] == session else None
+
+
 def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
     """(block, fingerprints shown) for the next message of *session*: the runs it
     answers for whose fingerprint changed since it last saw them, from the background
-    snapshot. (None, {}) when there is nothing to say. The caller marks the
-    fingerprints seen once the block is delivered (``mark_seen``)."""
+    snapshot; then, once each, the runs SwarmAI moved away from it (``MOVED``). (None, {})
+    when there is nothing to say. The caller marks the fingerprints seen once the block is
+    delivered (``mark_seen``)."""
     from core import swarm_out, swarm_out_silence
     if not session:
         return None, {}
@@ -367,13 +443,19 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
     if not isinstance(data, dict):
         return None, {}
     seen = _load_seen(session)
-    lines, shown, more = [], {}, 0
+    lines, shown, more, moved = [], {}, 0, []
     planned: set = set()                             # each plan's line once, after its first run
     for r in data.get("runs") or []:                 # newest dispatch first
-        if not isinstance(r, dict) or swarm_run.owner_of(r) != session:
+        if not isinstance(r, dict):
+            continue
+        if swarm_run.owner_of(r) != session:
+            mark = _moved_away(r, session)
+            if mark and seen.get(r.get("dispatch_id")) != mark and len(moved) < MAX_DIGEST:
+                shown[str(r["dispatch_id"])] = mark
+                moved.append((MOVED_SETTLED if _settled(r) else MOVED).format(did=r["dispatch_id"], title=_title(r)))
             continue
         silent = swarm_out_silence.is_silent(r)
-        if r.get("state") == "unknown" and r.get("state_reason") != "no_session_id" and not silent:
+        if says_nothing(r):
             # one slow probe is not news; told once the Hive answers, or once it has been
             # silent for SILENT_AFTER_S (core/swarm_out_silence) (not marked)
             continue
@@ -405,15 +487,16 @@ def digest(session: Optional[str]) -> tuple[Optional[str], dict[str, str]]:
                  for w in s["waits"] if w.get("kind")]
         if waits:
             bits.append("waits: " + ", ".join(waits))
-        title = " ".join(str(s.get("title") or "").split())[:80]
-        lines.append(f"- {s['dispatch_id']} \"{title}\": " + " · ".join(b for b in bits if b))
+        bits.append(taken_over_note(r))
+        lines.append(f"- {s['dispatch_id']} \"{_title(r)}\": " + " · ".join(b for b in bits if b))
         line = _plan_line(r, data, planned)
         if line:
             lines.append(f"  {line}")
+    away = "\n".join([MOVED_HEAD, *moved]) if moved else ""
     if not lines:
-        return None, {}
+        return (f"{DIGEST_HEADER}\n{away}", shown) if away else (None, {})
     body = "\n".join(lines) + (f"\n- and {more} more that changed: `swarm_out runs`" if more else "")
     block = (f"{DIGEST_HEADER}\nRuns this session answers for changed since your last turn. Tell the "
              "person where they are in a sentence or two first, handle what you can (the Swarm Out "
-             f"skill), then answer the message.\n{body}")
+             f"skill), then answer the message.\n{body}" + (f"\n{away}" if away else ""))
     return block, shown

@@ -23,7 +23,7 @@ from a request. Entries written before this record existed have only ``command``
 
 - ``append``            — add one entry (raises SettleError on a bad dispatch id)
 - ``observed``          — the facts for a new entry
-- ``entries``           — the entries, with their decision
+- ``entries``           — the entries, with their decision (a person's look at the change is none)
 - ``judgment_pending``  — the agent landed commits and has not judged them yet
 - ``ask``               — the run's ask-person record (state open / keep / revert / reverted)
 - ``person_decisions``  — how many decisions the person made (None: an older record)
@@ -81,11 +81,18 @@ def decision_of(entry: Any) -> Optional[str]:
 
 
 def entries(rec: dict) -> list[dict]:
-    """The record's entries, oldest first, each with its ``decision``."""
+    """The record's entries, oldest first, each with its ``decision``. The person taking a
+    change back to look at it (``review``) decides nothing, so it is no entry; records kept
+    before the route stopped writing one still hold it, and it is left out here, where the
+    funnel, the count of the person's steps and the decision list all read. Their landing is
+    a decision of its own (``land``)."""
     out = []
     for e in rec.get("commands") or []:
         if isinstance(e, dict):
-            out.append({**e, "decision": decision_of(e)})
+            d = decision_of(e)
+            if e.get("by") == "person" and d == "review":
+                continue
+            out.append({**e, "decision": d})
     return out
 
 

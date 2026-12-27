@@ -178,14 +178,14 @@ def test_a_seen_persons_decision_is_never_woken_again(env, monkeypatch):
     router = _Router()
     assert asyncio.run(wake.wake_sessions(router)) == [SID]
     _digest_seen()
-    # however long it stays unchanged: no re-wake, no Needs You item
+    # however long it stays unchanged: no re-wake
     import time as _time
     start = _time.time()
     for k in range(1, wake.MAX_REWAKES + 3):
         monkeypatch.setattr(wake.time, "time", lambda k=k: start + k * (wake.REWAKE_AFTER_S + 1))
         assert asyncio.run(wake.wake_sessions(router)) == []
     assert len(router.sent) == 1
-    assert wake.exhausted(env, start + 100 * wake.REWAKE_AFTER_S) == []
+    assert wake.exhausted(env) == []
 
 
 def test_another_session_is_not_woken_for_it(env):

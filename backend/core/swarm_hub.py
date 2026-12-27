@@ -36,8 +36,8 @@ State: ``HUB_FILE`` in the app data dir, ``{"session_id", "shown", "at"}``, writ
 here, under one lock.
 
 Public: ``SWARM_OUT_TAB_ID``, ``HUB_FILE``, ``ACCEPT_WAIT_S``, ``HubSendError``,
-``tab_session``, ``find``, ``pending``, ``adopt``, ``owned``, ``target``, ``send_message``,
-``system_row``, ``send``.
+``tab_session``, ``find``, ``is_hub``, ``pending``, ``adopt``, ``owned``, ``target``,
+``send_message``, ``system_row``, ``send``.
 """
 from __future__ import annotations
 
@@ -191,6 +191,13 @@ def owned() -> Optional[str]:
     rec = _load()
     sid = _session_id(rec.get("session_id"))
     return sid if sid and rec.get("shown") is not True else None
+
+
+def is_hub(session_id: str) -> bool:
+    """*session_id* is the Swarm Out session now, for a view that asks often: the same
+    answer as ``find`` for a session the caller knows to exist, from the two small files
+    alone (no session table, nothing recorded)."""
+    return bool(session_id) and session_id == (tab_session() or owned())
 
 
 def _find_with_target() -> "tuple[Optional[str], str]":

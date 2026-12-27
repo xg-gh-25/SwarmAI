@@ -80,6 +80,9 @@ _STATIC: "tuple[Op, ...]" = (
     _op("ref.names", "POST", f"{_SO}/names", _PO, "read"),
     # the correction being sent on a run now (its step), or its last failure: memory only
     _op("run.sending", "GET", f"{_SO}/runs/{{dispatch_id}}/sending", _PO, "read"),
+    # the session that answers for a run: its title, whether it works, the last thing it said
+    # (core/swarm_out_owner): for the person's run card; no agent reads another session here
+    _op("run.owner", "GET", f"{_SO}/runs/{{dispatch_id}}/owner", _P, "read"),
     _op("run.refresh", "POST", f"{_SO}/runs/{{dispatch_id}}/refresh", _PO, "read"),
     # why its Hive session stopped, read over SSM with a fixed script (core/hive_diagnostics)
     _op("run.diagnostics", "GET", f"{_SO}/runs/{{dispatch_id}}/diagnostics", _PO, "read"),
@@ -151,7 +154,8 @@ _STATIC: "tuple[Op, ...]" = (
     # recorded decision (it releases the Hive workspace, and the files there with it)
     _op("run.settle_without_files", "POST", f"{_SO}/runs/{{dispatch_id}}/settle-without-files", _PO,
         "irreversible"),
-    # a session of the same person takes over a run whose owner session is gone; the
+    # a session of the same person takes over a run whose owner session is gone, or takes
+    # back one SwarmAI moved away from it; the
     # person's New session in the Swarm Out tab hands that tab's open runs over
     _op("run.adopt", "POST", f"{_SO}/runs/{{dispatch_id}}/adopt", (OWNER,), "change"),
     _op("session.hand_over", "POST", f"{_SO}/sessions/hand-over", _P, "change"),

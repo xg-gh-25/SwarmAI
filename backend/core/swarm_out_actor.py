@@ -13,9 +13,11 @@ agent the routes refuse what is the person's to decide:
 
 - any command from a session other than the one that answers for the run, or without a
   reason (``why``), except ``adopt``: a session of the same person takes over a run whose
-  owner session no longer exists (``adopt_blocker``; never a Swarm Run's child, never
-  another person's run). The person's New session in the Swarm Out tab moves that tab's
-  open runs to the new session (``hand_over``);
+  owner session no longer exists, or takes back one SwarmAI moved away from it
+  (``adopt_blocker``; never a Swarm Run's child, never another person's run). The person's
+  New session in the Swarm Out tab moves that tab's open runs to the new session
+  (``hand_over``), and SwarmAI moves a run whose owner did not move through every wake to
+  the Swarm Out session (``take_over_stalled``, called by core/swarm_out_wake);
 - ``settle_without_files`` on a run held back by anything but returned files that are not
   here (``files_blocker``): the files it skips count as never coming;
 - any command on a run no agent session is recorded as having dispatched (an older run);
@@ -78,7 +80,8 @@ Public: ``Actor``, ``actor``, ``MAX_AGENT_RERUNS``, ``check``, ``row_blocker``,
 ``record``, ``record_wait_answer``, ``reserve_rerun``, ``release_rerun``,
 ``discard_blocker``, ``land_blocker``, ``files_blocker``, ``adopt_blocker``, ``adopt``,
 ``hand_over`` (a session's open plans move with its runs; an adopted run's plan moves
-only when its owner session is gone: core/swarm_out_plans ``adopt_plan``).
+only when its owner session is gone or lost it to SwarmAI's own move:
+core/swarm_out_plans ``adopt_plan``), ``take_over_stalled``.
 """
 from __future__ import annotations
 
@@ -263,7 +266,9 @@ def adopt_blocker(a: Actor, row: Optional[dict[str, Any]]) -> Optional[str]:
     of the person the run is (its ``dispatched_person``; none recorded: the install's
     owner), on a run that is not a Swarm Run's child (its lead run's owner answers for
     it) and not settled, whose current owner session no longer exists (core/swarm_run
-    ``owner_of``; ``attention_authority.session_confirmed``)."""
+    ``owner_of``; ``attention_authority.session_confirmed``), or that SwarmAI moved to its
+    current owner away from this very session (core/swarm_run ``handed_over``: it did not
+    move then, and is back)."""
     from core import attention_authority, swarm_run
     if not a.agent:
         return "the person hands a session's runs to a new one with New session in the Swarm Out tab"
@@ -279,7 +284,8 @@ def adopt_blocker(a: Actor, row: Optional[dict[str, Any]]) -> Optional[str]:
     owner = swarm_run.owner_of(row)
     if owner == a.session:
         return "this session already answers for the run"
-    if owner and attention_authority.session_confirmed(owner):
+    back = (swarm_run.handed_over(row.get("dispatch_id")) or {}).get("from") == a.session
+    if owner and not back and attention_authority.session_confirmed(owner):
         return ("the session that answers for this run still exists: it gives the commands on it "
                 "(the person can open it from history)")
     exists, person = attention_authority.session_person(a.session)
@@ -320,6 +326,9 @@ def adopt(dispatch_id: str, session: str, previous: Optional[str], by: str, why:
 HAND_OVER_WHY = "the person started a new session in the Swarm Out tab"
 TAB_CLOSED_WHY = "the person closed the tab of the session that answered for it"
 SESSION_DELETED_WHY = "the person deleted the session that answered for it"
+#: the reason on a run SwarmAI moved to the Swarm Out session by itself (core/swarm_out_wake)
+STALLED_WHY = ("the session that answered for it did nothing through every wake: SwarmAI moved it to "
+               "the Swarm Out session")
 HAND_OVER_REASONS = {"new_session": HAND_OVER_WHY, "tab_closed": TAB_CLOSED_WHY,
                      "session_deleted": SESSION_DELETED_WHY}
 
@@ -391,13 +400,42 @@ def hand_over(from_session: Optional[str], to_session: Optional[str],
         moved.append(did)
     from core import swarm_out_plans
     try:
-        got = swarm_out_plans.hand_over(str(from_session), str(to_session), person)
+        got = swarm_out_plans.hand_over(str(from_session), str(to_session), person, by="person")
     except Exception:  # noqa: BLE001 — the runs moved; the plans stay with the old session (logged)
         logging.getLogger(__name__).warning("swarm_out_actor: the old session's plans were not handed over",
                                             exc_info=True)
         got = []
     if plans is not None:
         plans.extend(got)
+    return moved
+
+
+def take_over_stalled(row: dict[str, Any], hub: str, previous: str, rows: list[dict[str, Any]]) -> list[str]:
+    """SwarmAI moves *row*'s run from *previous*, which did not move through every wake
+    (core/swarm_out_wake decides that), to the Swarm Out session *hub*; the dispatch ids
+    moved. When the run is a package of a plan *previous* answers for too, the plan moves
+    first (its next packages would otherwise be nobody's to send), then every other
+    unsettled run of it that *previous* answers for (among *rows*, the dispatch log), then
+    the run itself: a pass cut off in between finds the run where it was and finishes. A
+    run another session took over meanwhile stays with that session."""
+    from core import swarm_out_plans, swarm_run
+    did, pid = str(row["dispatch_id"]), row.get("plan")
+    if swarm_run.owner_of(row) != previous:
+        return []
+    moving = [did]
+    if swarm_out_plans.valid_id(pid):
+        swarm_out_plans.hand_over(previous, hub, run_person(row), by="product", only=pid)
+        if swarm_out_plans.owner(swarm_out_plans.load(pid) or {}) == hub:
+            moving[:0] = [str(r["dispatch_id"]) for r in open_runs_of(previous, rows)
+                          if r.get("plan") == pid and r["dispatch_id"] != did and not swarm_run.is_child(r)
+                          and run_person(r) == run_person(row)]
+    moved = []
+    for d in moving:
+        try:
+            adopt(d, hub, previous, "product", STALLED_WHY)
+        except swarm_run.OwnerChanged:
+            continue
+        moved.append(d)
     return moved
 
 

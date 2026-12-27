@@ -29,7 +29,7 @@ length the OS can decide on, never a model:
   reads it before the next refresh). Such a run needs its owner
   (``actionable``), adds ``silent`` to its follow fingerprint the moment it crosses the
   threshold (core/swarm_out_follow, so one silence wakes once), and is woken with its own
-  fixed text (core/swarm_out_wake ``SILENT_WAKE_TEXT``), then by the re-wake and Needs You
+  fixed text (core/swarm_out_wake ``SILENT_WAKE_TEXT``), then by the re-wake and hand-over
   rules every run that needs its owner follows.
 
 For silence nothing here reads anything a Hive wrote: the state and its reason are this
@@ -53,14 +53,17 @@ report counts:
   run has had no new event is measured on this Host's clock only: the Hive's clock says
   whether something happened, never how long ago (a Hive clock behind or ahead of this
   one changes nothing; a change this Host reads one refresh, or one elastic heartbeat,
-  late only makes the count shorter). ``stamp`` puts ``quiet_since``, ``quiet_read_from``
+  late only makes the count shorter). A refresh that does not know the time
+  (the Hive did not answer, or an elastic round's heartbeat could not be read) says nothing
+  of the last event, so it leaves the entry as it was, and a run that still reads as running
+  keeps the time last read. ``stamp`` puts ``quiet_since``, ``quiet_read_from``
   and ``quiet_read_last`` on the row.
 - **quiet** (``is_quiet``): counted, the reported time unchanged for at least
   ``QUIET_AFTER_S`` since ``since``, read so for at least ``CONFIRM_S`` since ``from``, by
   a refresh no older than ``READ_GAP_S``. Such a run needs its owner
   (``actionable``), adds ``quiet`` (the last event's time) to its follow fingerprint, so one
   stall wakes once and a later stall is a change of its own, and is woken with its own
-  fixed text (core/swarm_out_wake ``QUIET_WAKE_TEXT``), then by the re-wake and Needs You
+  fixed text (core/swarm_out_wake ``QUIET_WAKE_TEXT``), then by the re-wake and hand-over
   rules. A wake only asks the agent to look: nothing here stops, interrupts or cuts a run.
 - **Why ``QUIET_AFTER_S`` is 75 minutes.** A foreground tool call publishes its start and
   its result and nothing in between, so the start is the last event while it runs. A
@@ -187,22 +190,40 @@ def stamp(rows: list, now: Optional[float] = None) -> None:
                                                        "unknown_read_last"), "first unknown")
     _stamp(rows, now, quiet_counted, "quiet_since.json", ("quiet_since", "quiet_read_from",
                                                           "quiet_read_last"), "first quiet",
-           value_of=lambda r: event_time(r.get("last_event_at")))
+           value_of=lambda r: event_time(r.get("last_event_at")), unread=_event_unread)
+
+
+def _event_unread(row: Any) -> bool:
+    """The run is open and this refresh does not know when its session's last event was: its
+    Hive did not answer, or it reads as running with no time (an elastic round's heartbeat
+    that could not be read; a Hive that published nothing since it started)."""
+    if not isinstance(row, dict) or row.get("state") not in ("unknown", "running"):
+        return False
+    settle = row.get("settle") if isinstance(row.get("settle"), dict) else {}
+    return not settle.get("settled") and (row["state"] == "unknown" or event_time(row.get("last_event_at")) is None)
 
 
 def _stamp(rows: list, now: float, is_counted: Any, name: str, fields: tuple[str, str, str],
-           what: str, value_of: Any = None) -> None:
+           what: str, value_of: Any = None, unread: Any = None) -> None:
     """One read clock (``stamp``): the counted rows of one refresh, kept in *name*, their
     times put on the row as *fields* (since, read from, read last). With *value_of*, the
     entry also keeps that value of the row, and a row read with another value starts
-    again at *now*."""
+    again at *now*. A row that is *unread* (this refresh says nothing about the value) leaves
+    its entry as it is; when it still reads as running, the value and the times last read
+    are put on it: nothing newer is known. ``last`` does not move, so READ_GAP_S after the
+    last real read it is evidence no more."""
     with _LOCK:
         before = _load(name)
         after: dict[str, dict[str, float]] = {}
         for r in rows:
-            if not is_counted(r) or not r.get("dispatch_id"):
+            did = str(r.get("dispatch_id") or "") if isinstance(r, dict) else ""
+            if not did or not is_counted(r):
+                if did in before and unread is not None and unread(r):
+                    after[did] = e = before[did]
+                    if r["state"] == "running":
+                        r["last_event_at"] = e["value"]
+                        r[fields[0]], r[fields[1]], r[fields[2]] = e["since"], e["from"], e["last"]
                 continue
-            did = str(r["dispatch_id"])
             e = before.get(did)
             value = value_of(r) if value_of is not None else None
             if e is None or any(e[f] > now for f in _KEYS) or \

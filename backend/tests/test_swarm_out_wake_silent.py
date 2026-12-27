@@ -6,8 +6,8 @@ Each test answers one question:
   read, wake its idle owner once, with fixed text naming the run and the minutes, telling
   it to diagnose first, kind ``hive_silent``, recognised as a wake;
 - does a shorter silence, an updating Hive or a session not named yet wake no one;
-- is a seen silent run woken again only after REWAKE_AFTER_S, at most MAX_REWAKES times,
-  and then one Needs You item that names the silence;
+- is a seen silent run woken again only after REWAKE_AFTER_S, MAX_REWAKES times, then once a
+  day, ``stuck`` while the Swarm Out session has it;
 - does the first unknown time survive a daemon restart, and does any other read (or a
   settled run, or one no longer listed) clear it; is a broken record read as no record;
 - after a gap in the Host's own reads (the machine slept), is the kept time held back
@@ -162,7 +162,7 @@ def test_an_updating_or_unnamed_run_is_never_counted(env, clock, reason):
     assert not silence.is_silent(run, t0 + 10 * 3600)
 
 
-def test_a_seen_silent_run_is_woken_again_only_after_three_hours_then_needs_you(env, clock, monkeypatch):
+def test_a_seen_silent_run_is_woken_again_after_three_hours_then_daily(env, clock, monkeypatch):
     t0 = time.time()
     run = _silent_run(env, clock, t0, 20)
     router = _Router()
@@ -180,14 +180,18 @@ def test_a_seen_silent_run_is_woken_again_only_after_three_hours_then_needs_you(
         assert wake.is_wake_text(text) and DID in text and "swarm_out diagnose" in text
         assert "has not answered" in text
     n = len(router.sent)
-    _refresh_until(env, clock, t1 + (wake.MAX_REWAKES + 3) * (wake.REWAKE_AFTER_S + 1))
-    assert asyncio.run(wake.wake_sessions(router)) == []    # at most MAX_REWAKES
+    monkeypatch.setattr(wake, "hub_session", lambda: SID)      # the Swarm Out session: nobody takes over
+    t2 = t1 + wake.MAX_REWAKES * (wake.REWAKE_AFTER_S + 1)
+    _refresh_until(env, clock, t2 + 3 * (wake.REWAKE_AFTER_S + 1))
+    assert asyncio.run(wake.wake_sessions(router)) == []    # now once a day
     assert len(router.sent) == n
-    [(r, _e)] = wake.exhausted(env)            # then it waits on the person on its own card
+    _refresh_until(env, clock, t2 + wake.DAILY_REWAKE_AFTER_S + 1)
+    assert asyncio.run(wake.wake_sessions(router)) == [SID]
+    [(r, _e)] = wake.exhausted(env)
     assert r is run
     from core import swarm_out as so
     so.stamp_needs_person(env["runs"], env.get("asks") or [])
-    assert run["stuck"] is True and run["needs_person"] is True   # counted on the tab
+    assert run["stuck"] is True and run["needs_person"] is False
 
 
 def test_the_first_unknown_time_survives_a_restart(env, clock):

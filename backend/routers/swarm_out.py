@@ -345,7 +345,8 @@ async def _return(fn, *args) -> dict[str, Any]:
 @router.post("/runs/{dispatch_id}/return/prepare")
 async def return_prepare(dispatch_id: str, body: ReturnBody, request: Request) -> dict[str, Any]:
     """Take one declared repository's commits back from the Hive and check them
-    (core/hive_return): nothing lands. The panel shows the result for review."""
+    (core/hive_return): nothing lands. The panel shows the result for review: the person
+    looking at it decides nothing, so only an agent's is an entry of the decision record."""
     _require_desktop()
     from core import hive_return
     if not body.url:
@@ -353,7 +354,8 @@ async def return_prepare(dispatch_id: str, body: ReturnBody, request: Request) -
     actor = _actor(request, body)
     await _allowed(actor, "return_prepare", dispatch_id)
     out = await _return(hive_return.prepare, dispatch_id, body.url)
-    _recorded(actor, "return_prepare", dispatch_id)
+    if actor.agent:
+        _recorded(actor, "return_prepare", dispatch_id)
     return out
 
 
@@ -697,8 +699,9 @@ async def run_settle_without_files(dispatch_id: str, body: ActorBody, request: R
 
 @router.post("/runs/{dispatch_id}/adopt")
 async def run_adopt(dispatch_id: str, body: ActorBody, request: Request) -> dict[str, Any]:
-    """A session of the same person takes over a run whose owner session no longer exists
-    (core/swarm_out_actor.adopt_blocker): it answers for the run from now on."""
+    """A session of the same person takes over a run whose owner session no longer exists,
+    or takes back one SwarmAI moved away from it (core/swarm_out_actor.adopt_blocker): it
+    answers for the run from now on."""
     _require_desktop()
     import asyncio
     from core import swarm_out_actor, swarm_run
@@ -718,8 +721,8 @@ async def run_adopt(dispatch_id: str, body: ActorBody, request: Request) -> dict
                                 actor.why)
     except swarm_run.OwnerChanged as e:
         raise HTTPException(status_code=409, detail=str(e))
-    # the run's plan comes with it only when the plan's owner session is gone too
-    # (core/swarm_out_plans.adopt_plan)
+    # the run's plan comes with it only when the plan's owner session is gone too, or when
+    # SwarmAI moved the plan away from this session (core/swarm_out_plans.adopt_plan)
     from core import swarm_out_plans
     try:
         plan = await asyncio.to_thread(swarm_out_plans.adopt_plan, row, str(actor.session))
@@ -1184,9 +1187,28 @@ async def run_reverted(dispatch_id: str, body: RevertedBody, request: Request) -
 
 @router.get("/runs/{dispatch_id}/result")
 async def run_result(dispatch_id: str) -> dict[str, Any]:
-    """One run's whole kept result, with the Hive's reply (the panel's card)."""
+    """One run's whole kept result, with the Hive's reply (the panel's card), and ``reviews``:
+    ``{url, key, tip, protected_files, status}`` of each repository taken back so far
+    (core/hive_return.reviews)."""
     _require_desktop()
     return await _call(swarm_out.run_result(dispatch_id))
+
+
+@router.get("/runs/{dispatch_id}/owner")
+async def run_owner(dispatch_id: str) -> dict[str, Any]:
+    """The session that answers for the run now (core/swarm_out_owner.view): ``{"owner":
+    {session_id, title, hub, busy, waiting_input, said, said_at, handed_over}}``, or
+    ``{"owner": null}`` when none does or it no longer exists. The run card asks every few
+    seconds while it is open: no Hive is asked, one bounded query of the session table. 503
+    while that table cannot be read (not knowing is not "no session")."""
+    _require_desktop()
+    from core import session_registry, swarm_out_owner, swarm_out_results
+    if not swarm_out_results.DISPATCH_ID_RE.fullmatch(dispatch_id or ""):
+        raise HTTPException(status_code=400, detail="not a dispatch id")
+    try:
+        return {"owner": await swarm_out_owner.view(dispatch_id, session_registry.session_router)}
+    except swarm_out_owner.OwnerUnreadable:
+        raise HTTPException(status_code=503, detail="the session table cannot be read now; ask again") from None
 
 
 @router.get("/runs/{dispatch_id}/sending")

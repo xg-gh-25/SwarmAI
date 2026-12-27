@@ -472,9 +472,13 @@ numbered text options ("reply with a number"). Only this question.
      that read the run as `unknown` (not `hive_updating` nor `no_session_id`), and a daemon
      restart does not reset them; after this machine slept or the daemon was down for more
      than five minutes, the run must read so for three more minutes first. One change wakes the session once. A run that still needs
-     you and has not changed is woken again after three hours, at most three times; after
-     that it waits on the person on its own Swarm Out card, counted on the tab (`stuck`). A session busy with the person is not woken until
-     it is idle. A run that is `running` (or `background`) wakes you when its Hive has
+     you and has not changed is woken again every three hours, three times, then once a
+     day until it settles. When this session did nothing through those three wakes (no
+     message, no turn, no background work for three hours), SwarmAI moves the run, with its
+     plan, to the Swarm Out session: see "A run that changed hands" below. A run the Swarm
+     Out session does not move either reads `stuck` on its card and stays yours; it waits
+     on the person only when it cannot move there (it is another person's) or its records
+     go within days. A session busy with the person is not woken until it is idle. A run that is `running` (or `background`) wakes you when its Hive has
      reported no new event for 75 minutes: the Hive records the time of its session's
      last event (a message, a tool call starting or ending) as it happens, and the Host
      counts, on its own clock, how long that time has not changed, with the same rules as
@@ -486,6 +490,21 @@ numbered text options ("reply with a number"). Only this question.
      stuck, `diagnose` it.
    - **The digest.** Before the person's next message, a block "Your dispatched runs
      (changed since your last turn)" lists the runs that changed.
+
+   **A run that changed hands.** SwarmAI moves a run away from a session that did nothing
+   through its wakes. Both sides are told in the block before a message:
+   - *You took it over* ("taken over from session …", on its line and in every later wake).
+     Before anything else find out what that session did on it: `read <dispatch_id>` (every
+     decision so far, with its reason) and `"$SWARM_BACKEND_BIN" cognition find --in session
+     --query "<dispatch_id>"` (what was said about it). If it was changing code, find its
+     worktree or branch (`git worktree list`, `git branch`) and go on from there; do not land
+     the version the Hive returned over that work. If it was waiting for the person's
+     answer, ask them here. The plan the run belongs to is yours too (`plan show`).
+   - *It was taken from you* ("Runs SwarmAI moved away from this session", told once). Do
+     not change that run's code any more: the Swarm Out session works on it, and the
+     commands on it refuse you. When the person asks you here to go on with it, take it
+     back first: `adopt <dispatch_id> --why "<what the person said>"`, once per run you go on
+     with (its plan comes back with the first).
 
    Either way, write one line in the person's words before anything else: where the run
    is now and what you do next ("it finished; I am checking the acceptance", "it waits

@@ -10,8 +10,8 @@ Each test answers one question:
   wake no one?
 - is the time without a new event counted on this Host's clock only, so a Hive clock
   behind or ahead of it never makes a run read as quiet sooner or later?
-- is a seen quiet run woken again only after REWAKE_AFTER_S, at most MAX_REWAKES times,
-  and then one Needs You item that names the missing events?
+- is a seen quiet run woken again only after REWAKE_AFTER_S, MAX_REWAKES times, then once a
+  day, ``stuck`` while the Swarm Out session has it?
 - does a machine that slept, or a daemon that was down, never read as hours without events
   (the snapshot from before is no evidence, the first read after is not enough), and does
   a Hive that moved on meanwhile wake no one?
@@ -223,7 +223,7 @@ def test_a_pending_message_or_a_retry_notice_leaves_the_hives_time(monkeypatch):
         assert h.last_event_at("S") == 1_700_000_000.0, ev
 
 
-def test_a_seen_quiet_run_is_woken_again_only_after_three_hours_then_needs_you(env, clock, monkeypatch):
+def test_a_seen_quiet_run_is_woken_again_after_three_hours_then_daily(env, clock, monkeypatch):
     t0 = time.time()
     run = _quiet_run(env, clock, t0, AFTER // 60 + 2)
     router = _Router()
@@ -241,14 +241,18 @@ def test_a_seen_quiet_run_is_woken_again_only_after_three_hours_then_needs_you(e
         assert wake.is_wake_text(text) and DID in text and "swarm_out diagnose" in text
         assert "no new event" in text and "do not stop" in text
     n = len(router.sent)
-    _refresh_until(env, clock, t1 + (wake.MAX_REWAKES + 3) * (wake.REWAKE_AFTER_S + 1))
-    assert asyncio.run(wake.wake_sessions(router)) == []    # at most MAX_REWAKES
+    monkeypatch.setattr(wake, "hub_session", lambda: SID)      # the Swarm Out session: nobody takes over
+    t2 = t1 + wake.MAX_REWAKES * (wake.REWAKE_AFTER_S + 1)
+    _refresh_until(env, clock, t2 + 3 * (wake.REWAKE_AFTER_S + 1))
+    assert asyncio.run(wake.wake_sessions(router)) == []    # now once a day
     assert len(router.sent) == n
-    [(r, _e)] = wake.exhausted(env)            # then it waits on the person on its own card
+    _refresh_until(env, clock, t2 + wake.DAILY_REWAKE_AFTER_S + 1)
+    assert asyncio.run(wake.wake_sessions(router)) == [SID]
+    [(r, _e)] = wake.exhausted(env)
     assert r is run
     from core import swarm_out as so
     so.stamp_needs_person(env["runs"], env.get("asks") or [])
-    assert run["stuck"] is True and run["needs_person"] is True   # counted on the tab
+    assert run["stuck"] is True and run["needs_person"] is False
     assert router.other == []
 
 
@@ -307,6 +311,95 @@ def test_a_sleep_keeps_the_re_wake_count_of_one_stall(env, clock):
     _refresh_until(env, clock, t2 + 60)                       # one read after waking
     assert asyncio.run(wake.wake_sessions(router)) == []
     assert wake._load_rewake()[DID]["wakes"] == 1
+
+
+@pytest.mark.parametrize("state, reason", [("unknown", "hive_updating"), ("unknown", "hive_silent"),
+                                           ("running", "streaming")])      # its heartbeat was not read
+def test_a_refresh_that_did_not_read_the_last_event_keeps_the_re_wake_count_of_one_stall(env, clock, state, reason):
+    t0 = time.time()
+    run = _quiet_run(env, clock, t0, AFTER // 60 + 1)
+    router = _Router()
+    assert asyncio.run(wake.wake_sessions(router)) == [SID]
+    _digest_seen()
+    assert asyncio.run(wake.wake_sessions(router)) == []
+    _refresh_until(env, clock, time.time() + wake.REWAKE_AFTER_S + 1)
+    assert asyncio.run(wake.wake_sessions(router)) == [SID]
+    assert wake._load_rewake()[DID]["wakes"] == 1
+
+    def refresh(event_at=run["last_event_at"], **kw):        # one refresh, its rows made anew
+        env["runs"][:] = [_row(event_at=event_at, **kw)]
+        clock(time.time() + 60)
+        silence.stamp(env["runs"])
+        assert asyncio.run(wake.wake_sessions(router)) == []
+        return env["runs"][0]
+    missed = refresh(None, state=state, reason=reason)
+    if state == "running":                                   # nothing newer is known: the stall goes on
+        assert missed["last_event_at"] == run["last_event_at"] and silence.is_quiet(missed)
+        assert swarm_out_follow.digest(SID) == (None, {})    # and is no news
+    else:
+        assert "quiet_since" not in missed
+    back = refresh()                                         # the same last event: the same stall
+    assert back["quiet_since"] == t0 and silence.is_quiet(back)
+    assert wake._load_rewake()[DID]["wakes"] == 1
+    # an event it reported meanwhile is another matter
+    refresh(None, state=state, reason=reason)
+    assert not silence.is_quiet(refresh(event_at=run["last_event_at"] + 5))
+    assert DID not in wake._load_rewake()
+    # and a run that stopped, or settled, keeps nothing
+    assert silence._load("quiet_since.json")
+    env["runs"][0].update(state="stopped", state_reason="idle", last_event_at=None)
+    silence.stamp(env["runs"])
+    assert silence._load("quiet_since.json") == {}
+    refresh()
+    refresh(None, state=state, reason=reason, settle={"why_not": [], "settled": {"outcome": "expired"}})
+    assert silence._load("quiet_since.json") == {}
+
+
+def test_a_last_event_not_read_for_long_is_no_evidence_of_a_stall(env, clock):
+    """The run reads as running, but no refresh reads its heartbeat any more: unknown is not
+    "no event", so it is never told as quiet on the time read long ago."""
+    t0 = time.time()
+    run = _quiet_run(env, clock, t0, 30)
+    event_at = run["last_event_at"]
+    for _ in range(AFTER // 60 + 10):
+        env["runs"][:] = [_row()]
+        clock(time.time() + 60)
+        silence.stamp(env["runs"])
+        assert not silence.is_quiet(env["runs"][0])
+    # read again, the same event: quiet once it was read so for CONFIRM_S
+    env["runs"][:] = [_row(event_at=event_at)]
+    _refresh_until(env, clock, time.time() + silence.CONFIRM_S + 60)
+    assert silence.is_quiet(env["runs"][0])
+
+
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("first", ["stopped", "silent"])
+def test_a_run_that_resumed_does_not_keep_the_count_of_what_ended(env, clock, first, known):
+    """Woken three times for one state, then it runs again (its Hive reports no event time,
+    or the heartbeat is not read), then the same state again: that is a new one to count."""
+    t0 = time.time()
+    if known:                                                # a last event was read before
+        _quiet_run(env, clock, t0, 2)
+    kw = {"stopped": {"state": "stopped", "reason": "idle", "stage": "stopped"},
+          "silent": {"state": "unknown", "reason": "hive_silent"}}[first]
+
+    def in_state(seconds, **row):
+        env["runs"][:] = [_row(**row)]
+        _refresh_until(env, clock, time.time() + seconds)
+    router = _Router()
+    in_state(silence.SILENT_AFTER_S + 300, **kw)
+    assert asyncio.run(wake.wake_sessions(router)) == [SID]
+    _digest_seen()
+    asyncio.run(wake.wake_sessions(router))
+    for n in range(1, 4):
+        in_state(wake.REWAKE_AFTER_S + 1, **kw)
+        assert asyncio.run(wake.wake_sessions(router)) == [SID], n
+    assert wake._load_rewake()[DID]["wakes"] == 3
+    in_state(120)                                            # it runs again
+    asyncio.run(wake.wake_sessions(router))
+    assert DID not in wake._load_rewake()
+    in_state(silence.SILENT_AFTER_S + 300, **kw)
+    assert wake.exhausted(env) == []
 
 
 def test_the_fingerprint_changes_once_per_stall(env, clock):

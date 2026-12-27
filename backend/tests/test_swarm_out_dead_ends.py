@@ -16,8 +16,9 @@ Each test answers one question, and goes red when its fix is reverted:
 - a wait with more questions than a chat card holds: does the agent answer it through
   the CLI, and does only a wait the Host cannot answer wait on the person (its run's
   ``needs_person``; Needs You repeats no run)?
-- a woken agent that did nothing: is it woken again, a bounded number of times, then
-  shown as ``stuck`` and waiting on the person on its own Swarm Out card?
+- a woken agent that did nothing: is it woken again three times, then once a day, never
+  waiting on the person for it (the hand-over to the Swarm Out session has its own file,
+  tests/test_swarm_out_hand_over.py)?
 """
 from __future__ import annotations
 
@@ -450,7 +451,7 @@ class _Router:
         return gen()
 
 
-def test_rewake_is_bounded_then_stuck_on_its_own_card(env, monkeypatch, tmp_path):
+def test_rewake_three_times_then_daily_never_the_persons(env, monkeypatch, tmp_path):
     run = {"dispatch_id": DID, "dispatched_from": SID, "stage": "awaiting", "state": "stopped",
            "session_id": "hs1", "title": "T", "settle": {"why_not": ["verdict"]}}
     data = {"runs": [run], "asks": [], "answered": []}
@@ -467,6 +468,7 @@ def test_rewake_is_bounded_then_stuck_on_its_own_card(env, monkeypatch, tmp_path
         def time():
             return clock["t"]
     monkeypatch.setattr(wake, "time", _Time)
+    monkeypatch.setattr(wake, "hub_session", lambda: SID)      # the Swarm Out session: nobody takes over
     router = _Router()
     # the change wakes it once; its turn's digest marks it seen and it does nothing
     assert asyncio.run(wake.wake_sessions(router)) == [SID]
@@ -486,17 +488,18 @@ def test_rewake_is_bounded_then_stuck_on_its_own_card(env, monkeypatch, tmp_path
         rows = [{**run, "project_agent": {"returns": "answer"}}]
         swarm_out.stamp_needs_person(rows, [])
         return rows[0]
-    assert not wake.exhausted(data, clock["t"])
-    assert shown()["needs_person"] is False and "stuck" not in shown()   # the agent's still
+    assert [r["dispatch_id"] for r, _e in wake.exhausted(data)] == [DID]
+    assert (shown()["needs_person"], shown().get("stuck")) == (False, True)   # said, not the person's
     clock["t"] += wake.REWAKE_AFTER_S
     n = len(router.sent)
-    assert asyncio.run(wake.wake_sessions(router)) == [] and len(router.sent) == n   # bounded
-    assert [r["dispatch_id"] for r, _e in wake.exhausted(data, clock["t"])] == [DID]
-    assert (shown()["needs_person"], shown().get("stuck")) == (True, True)   # the person's, on its card
+    assert asyncio.run(wake.wake_sessions(router)) == [] and len(router.sent) == n   # now once a day
+    clock["t"] += wake.DAILY_REWAKE_AFTER_S - wake.REWAKE_AFTER_S
+    assert asyncio.run(wake.wake_sessions(router)) == [SID]
+    assert (shown()["needs_person"], shown().get("stuck")) == (False, True)
     assert _run_items(tmp_path) == []                                       # never Needs You's
     # a new state of the run starts the count over: not stuck, woken again on its change
     run["stage"], run["settle"] = "stopped", {"why_not": ["verdict"]}
-    assert not wake.exhausted(data, clock["t"])
+    assert not wake.exhausted(data)
     assert "stuck" not in shown()
 
 

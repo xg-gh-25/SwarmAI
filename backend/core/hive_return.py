@@ -955,6 +955,27 @@ def load(dispatch_id: str, key: str) -> Optional[dict]:
         return None
 
 
+def reviews(dispatch_id: str) -> list[dict[str, Any]]:
+    """What each take-back of the run's commits found, one entry per repository taken back
+    so far (``prepare``, then ``land``): its ``url``, ``key``, ``tip``, the protected files
+    the change touches and its ``status``. Read from the state files alone: nothing is
+    fetched for it, and a repository not taken back yet is not listed."""
+    out = []
+    try:
+        files = sorted(_state_dir(dispatch_id).glob("*.json"))
+    except (OSError, ReturnError):
+        return []
+    for f in files:
+        try:
+            st = load(dispatch_id, f.stem)
+        except ReturnError:
+            continue
+        if isinstance(st, dict) and st.get("url") and st.get("tip"):
+            out.append({"url": st["url"], "key": st.get("key") or f.stem, "tip": st["tip"],
+                        "protected_files": list(st.get("protected_files") or []), "status": st.get("status")})
+    return out
+
+
 def _is_bundle_named(path: Path, b: dict) -> bool:
     """*path* holds exactly the bytes the result names (``size`` and ``sha256``)."""
     if type(b.get("size")) is not int or not isinstance(b.get("sha256"), str):

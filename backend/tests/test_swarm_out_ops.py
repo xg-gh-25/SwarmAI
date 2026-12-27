@@ -68,6 +68,19 @@ def test_proxy_writes_are_the_persons_and_reads_the_owner_agents_too():
         assert op.callers == want, op.name
 
 
+def test_only_the_person_reads_what_the_owner_session_says():
+    """``run.owner`` shows another session's title and last words: the route function has no
+    check of its own, the row is what keeps an agent's or a job's key out."""
+    from core import caller_policy
+    from core.caller_identity import PERSON as THE_PERSON, Caller, NotThePerson
+    path = "/api/swarm-out/runs/so_aaaaaaaaaaaa/owner"
+    assert swarm_out_ops.match("GET", path).callers == {PERSON}
+    for caller in (Caller("agent", "s-any00001"), Caller("job", "job-x")):
+        with pytest.raises(NotThePerson):
+            caller_policy._decide("GET", path, caller)
+    caller_policy._decide("GET", path, THE_PERSON)
+
+
 def test_names_are_unique_and_rows_well_formed():
     names = [op.name for op in swarm_out_ops.ops()]
     assert len(names) == len(set(names))

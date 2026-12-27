@@ -1,5 +1,6 @@
 """Wake the session that answers for a run when the run needs it (design
-docs/design/2026-11-02-hive-run-decision-record.md §1-§2; Swarm Run r7.11 §5.5).
+docs/design/2026-11-02-hive-run-decision-record.md §1-§2; Swarm Run r7.11 §5.5; the
+hand-over: docs/design/2026-12-27-hive-run-popup.md §3.1).
 
 Whoever dispatched a run answers for it, so nothing a run needs before it has landed on
 this host goes to the person: not by a timer, not by a Needs You item. The dispatching
@@ -32,8 +33,8 @@ it and that it has not seen gets one system message:
   2026-11-30-session-dispatch-plan §4.4) wakes its owner while the owner has not seen
   the run since that decision, so once per decision: once its seen record holds a state
   of the run after the decision, ``person_told.json`` keeps that, and a later change (its
-  Hive stopping, the run released) wakes no one. It never counts towards a re-wake or a
-  Needs You item. A decision the agent made itself wakes no one.
+  Hive stopping, the run released) wakes no one. It never counts towards a re-wake. A
+  decision the agent made itself wakes no one.
 - **not seen**: the run's follow fingerprint differs from the session's seen record
   (core/swarm_out_follow ``digest``); the woken turn's own digest marks it seen, so one
   change wakes the session once.
@@ -43,19 +44,31 @@ it and that it has not seen gets one system message:
   continuation after a restart (core/restart_continue ``waiting``): that turn carries the
   digest, so one restart is one turn. A busy session is not counted down:
   it is looked at again after the next refresh.
-- **again, a bounded number of times**: a woken turn that did nothing leaves the run seen
+- **again, until it settles**: a woken turn that did nothing leaves the run seen
   and unchanged, so no change wakes it again. A run that still needs its owner, that the
   owner has seen, and whose fingerprint has not changed for ``REWAKE_AFTER_S`` wakes the
   idle owner again (``REWAKE_TEXT``, naming the runs: the digest has nothing new to show),
-  at most ``MAX_REWAKES`` times per unchanged state, counted in ``rewake.json``
-  (``rewake_due`` / ``count_rewake``; a new fingerprint starts the count over). After that
-  it waits on the person on its own Swarm Out card (``exhausted``, stamped ``stuck`` and
-  ``needs_person`` by core/swarm_out.stamp_needs_person; the tab counts it), and the agent
-  that answers for it is told it is the person's (core/swarm_out_follow).
+  counted in ``rewake.json`` (``rewake_due`` / ``count_rewake``; a new fingerprint starts
+  the count over). After ``MAX_REWAKES`` of them for one unchanged state the run is woken
+  every ``DAILY_REWAKE_AFTER_S`` instead, whoever answers for it, until it settles or its
+  records go (they have a retention, so this ends).
+- **then by another session**: a run woken ``MAX_REWAKES`` times (``exhausted``: the count
+  alone, never how long ago, so nothing shown from it comes and goes with each wake) is
+  moved to the Swarm Out session (``_hand_over``; core/swarm_out_actor
+  ``take_over_stalled``: its plan and that plan's other unsettled runs move with it) once
+  the last wake is ``REWAKE_AFTER_S`` old and its owner has not moved either (``_stalled``:
+  not busy, nothing queued, no background work, no message at all in ``REWAKE_AFTER_S``;
+  what cannot be read counts as working). Not when its owner is the Swarm Out session, nor
+  when the run is another person's or nobody knows whose. With no Swarm Out session one is
+  started (``HAND_OVER_TEXT``). The new owner is woken like any other: the run is a change
+  it has not seen, and its digest line and every re-wake say where the run came from
+  (core/swarm_out_follow ``taken_over_note``). Who is shown what of a run that nobody moves
+  is core/swarm_out ``stamp_needs_person``'s.
 
 The message is fixed text with a marker line (it is never mistaken for the person's),
 sent as ``system`` origin through ``run_conversation`` with a client id made from the
-changes it is about, so a resend of the same wake is the same send; it counts as
+changes it is about and what the session was last shown (``_client_id``), so a resend of
+the same wake is the same send; it counts as
 delivered once the router says ``accepted``. Its persisted row carries
 ``metadata.origin = "wake"`` and the runs it is about (``wake_metadata``: each one's
 dispatch id, title and stage, this Host's own fields), so the chat shows it as one
@@ -87,6 +100,7 @@ paths labelled CI output; nothing CI wrote is in it. Its reads run on the ``ship
 - ``is_wake_text(text)`` — whether a user row is a wake: it starts with a marker, the
   English one or the Chinese one wakes carried before (still in existing transcripts).
 - ``wake_metadata(data, ids, kind)`` — the metadata a wake row carries.
+- ``hub_session()`` — the Swarm Out session now, None when there is none.
 - ``wake_sessions()`` — one pass; never raises. core/swarm_out.run_refresh_loop runs it
   in a task of its own, one at a time, so a slow send never holds the refresh.
 - ``ship_wake_text(red, session_key, role)``, ``ship_needs_you()`` — the red line's wake
@@ -139,7 +153,7 @@ RUN_WAKE_TEXT = (RUN_MARKER + " Children of your Swarm Run changed (listed above
 MIXED_WAKE_TEXT = (RUN_WAKE_TEXT + " Runs you dispatched yourself need you too: "
                    + WAKE_TEXT[len(MARKER):].strip())
 #: a re-wake (module doc): the runs are named here, Host fields only
-REWAKE_TEXT = (MARKER + " Runs you dispatched have waited on you for {hours} hours with nothing "
+REWAKE_TEXT = (MARKER + " Runs you answer for have waited on you for {hours} hours or more with nothing "
                "changed: {runs}. Take each through the funnel now (`swarm_out runs` shows them): review, "
                "land, re-run, take over, discard, settle without files, or judge it. Say in a line or two "
                "what you did.")
@@ -166,8 +180,17 @@ QUIET_NOTE = (" {runs} read as running with no new event from the Hive: run `swa
               "<dispatch_id>` for each first, and do not stop a run on this alone.")
 #: how long a run that needs its owner stays unchanged before the owner is woken again
 REWAKE_AFTER_S = 3 * 3600
-#: re-wakes per unchanged state of one run; after them it is one Needs You item
+#: re-wakes per unchanged state of one run, REWAKE_AFTER_S apart; after them the run moves to
+#: the Swarm Out session, and whoever answers for it is woken DAILY_REWAKE_AFTER_S apart (a
+#: red line or a SHIP fact: after them it is one Needs You item)
 MAX_REWAKES = 3
+DAILY_REWAKE_AFTER_S = 24 * 3600
+#: what starts a Swarm Out session when a run moves to it and there is none
+HAND_OVER_TEXT = (MARKER + " SwarmAI started this session because a run it dispatched to a Hive has "
+                  "stopped moving: the session that answered for it did nothing while it was woken, so the "
+                  "run moves to this one. When a list above names the run, take it up now. Otherwise end "
+                  "this turn with one line that says so: SwarmAI sends the run here within a few minutes, "
+                  "with where it stands.")
 #: the markers wakes started with before they became English: transcripts written
 #: then still carry them, and they are recognised the same way
 LEGACY_MARKERS = ("[Swarm Out 自动继续]", "[Swarm Run 自动继续]")
@@ -195,7 +218,13 @@ _DRAINING: set[str] = set()
 
 
 def _client_id(session: str, shown: dict[str, str]) -> str:
-    key = session + json.dumps(sorted(shown.items()))
+    """The id of a wake of *session* about *shown*: the same on every try until the session
+    is shown something new (core/swarm_out_follow ``seen_stamp``). A run can come back to a
+    state it was in (it changed and changed back, or moved to another session and was taken
+    back): with the state alone, that wake would have the id of one sent long ago, which the
+    send ledger answers as taken without starting a turn, on every pass from then on."""
+    from core import swarm_out_follow
+    key = session + swarm_out_follow.seen_stamp(session) + json.dumps(sorted(shown.items()))
     return "swarm-out-wake-" + hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
@@ -340,15 +369,14 @@ def _person_handled_unseen(r: dict, owner: str, data: dict[str, Any],
     the run's current state, the decision is told). Holds once per decision: a later
     change to the run (its Hive stopping, released, started again) wakes no one, and the
     re-wake count and Needs You never see it (``actionable`` alone decides those)."""
-    from core import swarm_out_follow, swarm_out_silence
+    from core import swarm_out_follow
     decided = r.get("person_handled")
     if not isinstance(decided, str) or not decided:
         return False
     did = str(r.get("dispatch_id") or "")
     if told.get(did) == decided:
         return False
-    if r.get("state") == "unknown" and r.get("state_reason") != "no_session_id" \
-            and not swarm_out_silence.is_silent(r):
+    if swarm_out_follow.says_nothing(r):
         # the digest leaves it out until its Hive answers, or until its Hive has been
         # silent for SILENT_AFTER_S (core/swarm_out_silence): no wake yet
         return False
@@ -435,12 +463,12 @@ def _save_rewake(d: dict[str, dict]) -> None:
     os.replace(tmp, p)
 
 
-def rewake_due(fps: dict[str, str], now: float, keep: Optional[set] = None) -> dict[str, int]:
+def rewake_due(fps: dict[str, str], now: float, keep: Optional[set] = None) -> dict[str, tuple[int, float]]:
     """Of the runs in *fps* (dispatch id -> fingerprint now; each needs its owner, who has
-    seen it), those due a re-wake: dispatch id -> which re-wake it would be. A run seen
-    with a new fingerprint starts over (``since`` now, no wakes). *keep*: every run that
+    seen it), those due a re-wake: dispatch id -> (which re-wake it would be, since when they
+    are counted); past MAX_REWAKES, one a day. A run seen with a new fingerprint starts over (``since`` now, no wakes). *keep*: every run that
     needs an owner now; the others' entries go. Blocking (one small file)."""
-    due: dict[str, int] = {}
+    due: dict[str, tuple[int, float]] = {}
     with _REWAKE_LOCK:
         d = _load_rewake()
         changed = False
@@ -452,8 +480,8 @@ def rewake_due(fps: dict[str, str], now: float, keep: Optional[set] = None) -> d
                 continue
             wakes = int(e.get("wakes") or 0)
             last = float(e.get("last") or e.get("since") or now)
-            if wakes < MAX_REWAKES and now - last >= REWAKE_AFTER_S:
-                due[did] = wakes + 1
+            if now - last >= (REWAKE_AFTER_S if wakes < MAX_REWAKES else DAILY_REWAKE_AFTER_S):
+                due[did] = (wakes + 1, float(e.get("since") or 0))
         if keep is not None:
             for did in [k for k in d if k not in keep]:
                 del d[did]
@@ -474,25 +502,33 @@ def count_rewake(dids: list[str], now: float) -> None:
         _save_rewake(d)
 
 
-def exhausted(data: Optional[dict[str, Any]], now: Optional[float] = None) -> list[tuple[dict, dict]]:
-    """(row, its re-wake entry) of each run woken MAX_REWAKES times about its current,
-    unchanged state, the last of them REWAKE_AFTER_S ago, that still needs its live owner:
-    shown as `stuck` on its Swarm Out card (core/swarm_out). Blocking (file reads)."""
+def forget_rewake(dids: list[str]) -> None:
+    """*dids* answer to another session now: their count starts over. Blocking (one small file)."""
+    with _REWAKE_LOCK:
+        d = _load_rewake()
+        if any([d.pop(did, None) for did in dids]):
+            _save_rewake(d)
+
+
+def exhausted(data: Optional[dict[str, Any]]) -> list[tuple[dict, dict]]:
+    """(row, its re-wake entry) of each run woken MAX_REWAKES times or more about its
+    current, unchanged state that still needs its live owner. By the count alone, not by
+    how long ago the last wake was, so a run does not leave and come back with each daily
+    wake. A run whose Hive did not answer this refresh is in no known state, so it is not
+    here until it is read again (its count is kept: ``wake_sessions``). What it means for the run: ``_hand_over``, core/swarm_out ``stamp_needs_person``.
+    Blocking (file reads)."""
     from core import swarm_out_follow, swarm_out_record, swarm_run
     if not isinstance(data, dict):
         return []
     d = _load_rewake()
     if not d:
         return []
-    now = time.time() if now is None else now
     asks = [a for a in data.get("asks") or [] if isinstance(a, dict)]
     out = []
     for r in data.get("runs") or []:
         e = d.get(str((r or {}).get("dispatch_id"))) if isinstance(r, dict) else None
         if not e or int(e.get("wakes") or 0) < MAX_REWAKES or swarm_run.is_child(r):
             continue
-        if now - float(e.get("last") or 0) < REWAKE_AFTER_S:
-            continue                       # the last re-wake's turn may still act on it
         if e.get("fp") != swarm_out_follow._hash(swarm_out_follow.fingerprint(r, data)):
             continue
         if swarm_out_record.actionable(r, asks) and swarm_out_record.owner_alive(r):
@@ -500,8 +536,75 @@ def exhausted(data: Optional[dict[str, Any]], now: Optional[float] = None) -> li
     return out
 
 
-def _rewake_text(rows: dict[str, dict], dids: list[str]) -> str:
-    from core import swarm_out_silence
+def hub_session() -> Optional[str]:
+    """The Swarm Out session now (core/swarm_hub ``find``), None when there is none or it
+    cannot be told. Blocking (file and session-table reads)."""
+    from core import swarm_hub
+    try:
+        return swarm_hub.find()
+    except OSError as exc:
+        logger.warning("swarm_out_wake: the Swarm Out session could not be told (%s)", type(exc).__name__)
+        return None
+
+
+async def _stalled(router: Any, session: str) -> bool:
+    """*session* does nothing: idle (``_idle``), no turn of a wake still being read, no
+    background work, and no message of any kind in the last REWAKE_AFTER_S. A session
+    between two turns of its work is not stalled, and what cannot be read is not either."""
+    from core import swarm_out_owner
+    if session in _DRAINING or not await _idle(router, session):
+        return False
+    try:
+        if swarm_out_owner.works_behind(router, session):
+            return False
+    except Exception as exc:  # noqa: BLE001 — not knowing is not stalled
+        logger.warning("swarm_out_wake: background work of %s unreadable (%s)", session[:8], type(exc).__name__)
+        return False
+    last = await asyncio.to_thread(swarm_out_owner.last_message_at, session)
+    return last is not None and time.time() - last >= REWAKE_AFTER_S
+
+
+def _hand_over_id(did: str, fp: str) -> Any:
+    """The client id of the message that starts a Swarm Out session for this run in this
+    state: the same on every try (core/swarm_hub ``target``: until another session was
+    started, so a session the person has left is never written to again)."""
+    return lambda where: "swarm-out-hand-over-" + hashlib.sha256(f"{did}|{fp}|{where}".encode()).hexdigest()[:24]
+
+
+async def _hand_over(router: Any, data: Optional[dict[str, Any]]) -> list[str]:
+    """Move each run whose owner did not move through every wake to the Swarm Out session
+    (module doc); the dispatch ids moved. Never raises: the wakes go on without it."""
+    from core import swarm_hub, swarm_out, swarm_out_actor, swarm_run
+    moved: list[str] = []
+    try:
+        now = time.time()
+        due = [(r, e) for r, e in await asyncio.to_thread(exhausted, data)
+               if swarm_out_actor.run_person(r) == "" and now - float(e.get("last") or 0) >= REWAKE_AFTER_S]
+        hub = await asyncio.to_thread(hub_session) if due else None
+        for r, e in due:
+            did = str(r["dispatch_id"])
+            owner = await asyncio.to_thread(swarm_run.owner_of, r)
+            if not owner or owner == hub or not await _stalled(router, owner):
+                continue
+            if hub is None:
+                sent = await swarm_hub.send(router, HAND_OVER_TEXT, client_id=_hand_over_id(did, str(e.get("fp"))),
+                                            label="hand-over", row_metadata=wake_metadata(data, [did], "runs"))
+                hub = sent["session_id"]
+                if owner == hub or not await _stalled(router, owner):
+                    continue                  # it moved while the session was started
+            log = await asyncio.to_thread(swarm_out._read_log)
+            got = await asyncio.to_thread(swarm_out_actor.take_over_stalled, r, hub, owner, log)
+            await asyncio.to_thread(forget_rewake, got)
+            moved += got
+        if moved:
+            logger.info("swarm_out_wake: moved %d run(s) to the Swarm Out session", len(moved))
+    except Exception as exc:  # noqa: BLE001 — the next pass tries again
+        logger.warning("swarm_out_wake: moving a stalled session's runs failed (%s)", type(exc).__name__)
+    return moved
+
+
+def _rewake_text(rows: dict[str, dict], dids: list[str], hours: int = REWAKE_AFTER_S // 3600) -> str:
+    from core import swarm_out_follow, swarm_out_silence
     named = []
     for did in dids[:MAX_DIGEST_NAMED]:
         r = rows.get(did) or {}
@@ -509,11 +612,13 @@ def _rewake_text(rows: dict[str, dict], dids: list[str]) -> str:
         why = f", {r.get('why')}" if r.get("why") else ""
         named.append(f"{did} ({stage}{why})")
     more = len(dids) - len(named)
-    text = REWAKE_TEXT.format(hours=REWAKE_AFTER_S // 3600,
+    text = REWAKE_TEXT.format(hours=hours,
                               runs=", ".join(named) + (f" and {more} more" if more > 0 else ""))
     silent = [d for d in dids if swarm_out_silence.is_silent(rows.get(d) or {})]
     quiet = [d for d in dids if swarm_out_silence.is_quiet(rows.get(d) or {})]
-    return text + _notes(rows, silent, quiet)
+    took = [f" {d}: {note}." for d in dids[:MAX_DIGEST_NAMED]
+            if (note := swarm_out_follow.taken_over_note(rows.get(d) or {}))]
+    return text + _notes(rows, silent, quiet) + "".join(took)
 
 
 #: runs one re-wake names; the rest are counted
@@ -534,8 +639,14 @@ async def wake_sessions(router: Any = None) -> list[str]:
         data = swarm_out.snapshot()
         children = {str(r.get("dispatch_id")) for r in (data or {}).get("runs") or [] if swarm_run.is_child(r)}
         rows = {str(r.get("dispatch_id")): r for r in (data or {}).get("runs") or [] if isinstance(r, dict)}
+        # first, so a run that moves is its new owner's in this same pass
+        await _hand_over(router, data)
         # session lookups and file reads: off the event loop
         cands, person_only = await asyncio.to_thread(_candidates, data)
+        # a read that says nothing about a run neither wakes about it nor starts its count over
+        unread = {d for d, r in rows.items() if swarm_out_follow.says_nothing(r)}
+        # which state each kept count is about: a stall keeps its own, not an earlier one's
+        counts = {d: e.get("fp") for d, e in (await asyncio.to_thread(_load_rewake)).items()}
         # the runs whose re-wake count is kept: those that need an owner now, and those
         # whose Hive is silent, or that run with no new event past QUIET_AFTER_S, but are
         # not counted so right now (after a gap in this Host's reads, or on a snapshot from
@@ -543,7 +654,8 @@ async def wake_sessions(router: Any = None) -> list[str]:
         # silence's or one stall's count over
         needing = {d for ids in cands.values() for d in ids} | {
             d for d, r in rows.items() if swarm_out_silence.counted(r) and swarm_out_silence.since(r)} | {
-            d for d, r in rows.items() if swarm_out_silence.quiet_pending(r)}
+            d for d, r in rows.items() if swarm_out_silence.quiet_pending(r)
+            and counts.get(d) == swarm_out_follow._hash(swarm_out_follow.stall_fingerprint(r, data or {}))} | unread
         for session, ids in cands.items():
             if len(woken) >= MAX_WAKES_PER_PASS:
                 break
@@ -553,10 +665,10 @@ async def wake_sessions(router: Any = None) -> list[str]:
             unseen = {k: v for k, v in shown.items() if k in ids}
             if not unseen:
                 # it saw these already: woken again only once one stayed unchanged for
-                # REWAKE_AFTER_S, at most MAX_REWAKES times (module doc)
+                # REWAKE_AFTER_S, past MAX_REWAKES times once a day (module doc)
                 # never about a run only the person's decision made a candidate: it
                 # wakes once (``_person_handled_unseen``)
-                if await _rewake(router, session, [i for i in ids if i not in person_only],
+                if await _rewake(router, session, [i for i in ids if i not in person_only | unread],
                                  rows, data, needing):
                     woken.append(session)
                 continue
@@ -608,8 +720,11 @@ async def _rewake(router: Any, session: str, ids: list[str], rows: dict[str, dic
     if not due or not await _idle(router, session):
         return False
     dids = sorted(due)
-    shown = {d: f"{current[d]}#rewake{due[d]}" for d in dids}
-    if not await _send(router, session, _client_id(session, shown), _rewake_text(rows, dids)):
+    # with the time its count started: a count that starts over (the run went to another
+    # session and came back) never repeats an id the send ledger took before
+    shown = {d: "{}#rewake{}@{}".format(current[d], *due[d]) for d in dids}
+    hours = (DAILY_REWAKE_AFTER_S if all(due[d][0] > MAX_REWAKES for d in dids) else REWAKE_AFTER_S) // 3600
+    if not await _send(router, session, _client_id(session, shown), _rewake_text(rows, dids, hours)):
         return False
     await asyncio.to_thread(count_rewake, dids, now)
     return True
