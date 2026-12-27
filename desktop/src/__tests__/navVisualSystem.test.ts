@@ -44,7 +44,6 @@ export const FILES = [
   'components/places/chats/ReadChat.tsx',
   'components/places/chats/Conversation.tsx',
   'components/layout/ArtifactsOverlay.tsx',
-  'components/layout/NeedYouOverlay.tsx',
   'components/layout/CognitiveDistillationFlow.tsx',
   'components/layout/CdfUnitFeed.tsx',
   'components/layout/CdfFlowDetails.tsx',
@@ -60,10 +59,21 @@ export const FILES = [
   'components/layout/StarterMaterial.tsx',
   'components/layout/DddCard.tsx',
   'components/layout/NewBrainOverlay.tsx',
-  'components/layout/ToDoOverlay.tsx',
   'components/layout/PipelineOverlay.tsx',
   'components/layout/PollinateOverlay.tsx',
   'components/layout/BotDrafts.tsx',
+  'components/places/needs/NeedsPage.tsx',
+  'components/places/needs/Hero.tsx',
+  'components/places/needs/decisions.tsx',
+  'components/places/needs/FileDecisions.tsx',
+  'components/places/needs/StagedChanges.tsx',
+  'components/places/needs/parts.tsx',
+  'components/places/needs/Elsewhere.tsx',
+  'components/places/needs/OwnList.tsx',
+  'components/places/needs/TodoRow.tsx',
+  'components/places/needs/TodoFacts.tsx',
+  'components/places/needs/TodoEdit.tsx',
+  'components/places/needs/QuietLists.tsx',
   'components/bots/BotsContent.tsx',
   'components/bots/HomePage.tsx',
   'components/bots/InboxPage.tsx',
@@ -195,8 +205,7 @@ export function measure(): Record<string, Partial<Record<Kind, number>>> {
   return out;
 }
 
-// The measured baseline (2026-10-23). Only shrinks: a migrated file drops out
-// (pilot S6: CMBrainOverlay, ToDoOverlay, PipelineOverlay).
+// The measured baseline (2026-10-23). Only shrinks: a migrated file drops out.
 const KNOWN: Record<string, Partial<Record<Kind, number>>> = {};
 
 describe('nav visual system', () => {

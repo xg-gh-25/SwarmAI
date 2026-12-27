@@ -9,7 +9,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 // reply whose text holds a long unbroken path and long Chinese text (the Inbox once grew
 // past the page and cut off its actions and Send), the same for every other kind of page
 // in Bots beside a list of thirty Bots with long names, fifteen ToDos with long titles
-// (the hover actions once took a 460 px column and pushed the table past the edge), and
+// beside a thing to decide that names a long path, and
 // twenty repositories with long names (the Workspace tabs were squeezed to three letters).
 
 const now = new Date().toISOString();
@@ -91,7 +91,13 @@ const LOCATIONS = [
   })),
 ];
 
+const HELD = { id: 'ship:ship_hold:l1', source: 'ship', tier: 'blocking', brain: null, title: 'An agent is not sure a landed change should be pushed',
+  summary: `ExampleAutonomyFactoryDomainKnowledgeRepository · ${TOKEN}`, detail: `${LONG_ASK} ${TOKEN}`, handler: 'person', since: now, auto: null,
+  dispatch: { message: 'm', context: { kind: 'ship_hold', repo: '/r', branch: 'main', landing: 'l1' } } };
+const QUEUE = { items: [HELD, { ...HELD, id: 'ship:ship_hold:l2' }], counts: { blocking: 2, review: 0, person: 2, agent: 0 } };
+
 async function stubLongData(page: Page) {
+  await page.route((u) => u.pathname.endsWith('/api/attention'), (r) => json(r, QUEUE));
   await page.route((u) => u.pathname.endsWith('/api/inbox/counts'), (r) => json(r, COUNTS));
   await page.route((u) => u.pathname.endsWith('/api/inbox/items'),
     (r) => {
@@ -202,7 +208,7 @@ const WIDE = { width: 1720, height: 1080 };
 /** How a person reaches each page: the nav entry, then a tab of its bar or a page of the
  *  Settings list, or a Bot in the Bots list (`also`: its settings). `at` names it in a failure. */
 const PAGES: Array<{ at: string; nav: string; then?: string; also?: string }> = [
-  { at: 'Needs You', nav: 'alerts-pill' }, { at: 'ToDo', nav: 'alerts-pill', then: 'page-tab-todo' },
+  { at: 'Needs You', nav: 'alerts-pill' }, { at: 'Needs You, a ToDo opened', nav: 'alerts-pill', then: 'todo-title' },
   { at: 'All Chats', nav: 'nav-chats' },
   { at: 'Artifacts', nav: 'nav-outputs' }, { at: 'Pollinate', nav: 'nav-outputs', then: 'page-tab-pollinate' },
   { at: 'Workspace', nav: 'nav-outputs', then: 'page-tab-swarmws' },
@@ -222,7 +228,7 @@ for (const { at: label, nav, then, also } of PAGES) {
     await stubLongData(page);
     await page.goto('/');
     await page.getByTestId(nav).click();
-    if (then) await page.getByTestId(then).click();
+    if (then) await page.getByTestId(then).first().click();
     if (also) await page.getByTestId(also).click();
     const panel = page.getByTestId('page-stage');
     const bar = page.getByTestId('page-bar');
@@ -234,7 +240,6 @@ for (const { at: label, nav, then, also } of PAGES) {
     for (const wide of [false, true]) {
       if (wide) { await page.setViewportSize(WIDE); await settle(page); }
       const at = wide ? `${label} (wide)` : label;
-      if (label === 'ToDo') await page.getByTestId('todo-row').nth(3).hover();
       await expectFits(page, panel, at);
       await expectFits(page, bar, `${at}, its bar`);
       // the page's own views: at the bar's right end, or tabs inside it

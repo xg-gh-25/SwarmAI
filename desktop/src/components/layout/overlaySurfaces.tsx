@@ -11,12 +11,11 @@
  */
 import { lazy, useEffect, useMemo, useState } from 'react';
 import { OpenSessionContext, overlaySessionOpener } from '../swarm-out/openSession';
-import { getOverlayCtxBridge, registerOverlay, type DispatchPrompt } from './overlayRegistry';
+import { getOverlayCtxBridge, registerOverlay, type DispatchPrompt, type OverlayRenderCtx } from './overlayRegistry';
 import WorkspaceOverlay from '../workspace-explorer/WorkspaceOverlay';
 import { continueInSession } from './continueInSession';
 import { OVERLAY_CHUNK } from './overlayChunks';
 import { useLayout } from '../../contexts/LayoutContext';
-import type { ToDo } from '../../types/todo';
 import { useBrainsWithPinned } from '../../services/ddd';
 import { useOverlay } from '../../contexts/OverlayContext';
 
@@ -31,8 +30,7 @@ const LibraryContent = lazy(() => OVERLAY_CHUNK.library().then((m) => ({ default
 const NewBrainContent = lazy(() => OVERLAY_CHUNK['new-brain']().then((m) => ({ default: m.NewBrainContent })));
 const ChatsPage = lazy(() => OVERLAY_CHUNK.history().then((m) => ({ default: m.ChatsPage })));
 const ArtifactsContent = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ default: m.ArtifactsContent })));
-const ToDoContent = lazy(() => OVERLAY_CHUNK.todo().then((m) => ({ default: m.ToDoContent })));
-const NeedYouContent = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedYouContent })));
+const NeedsPage = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedsPage })));
 const BotsContent = lazy(() => OVERLAY_CHUNK.bots().then((m) => ({ default: m.BotsContent })));
 const LearningContent = lazy(() => OVERLAY_CHUNK.learning().then((m) => ({ default: m.LearningContent })));
 const HealthContent = lazy(() => OVERLAY_CHUNK.health().then((m) => ({ default: m.HealthContent })));
@@ -181,42 +179,24 @@ registerOverlay({
 });
 
 // ── WORKBENCH FOUR (M4) ───────────────────────────────────────────────────────────────
-// The 4 D3 "mirror" overlays, migrated off useExclusiveOverlay+<Modal fullscreen> to the
+// The D3 "mirror" overlays, migrated off useExclusiveOverlay+<Modal fullscreen> to the
 // registry. Each keeps its own views/board/drawer/forms; the shared frame (toolbar +
 // right-drawer + fmtTs) is overlayShell. All route writes through the ctx bridge:
-//   • ToDo hands a ToDo work-packet to Swarm Out (dispatchTodo) or lands it in a chat
-//     tab (dispatchTodoToTab);
 //   • Jobs/Pipeline/Pollinate dispatch a chat prompt (dispatchPrompt).
 // Fresh-mount-per-open (host) gives them fetch-on-mount + clean transient state.
 
-registerOverlay({
-  id: 'todo',
-  render: ({ close, dispatchTodo, dispatchTodoToTab }) => (
-    <ToDoContent
-      onDispatch={(t: ToDo) => (dispatchTodo ? dispatchTodo(t) : false)}
-      onDispatchToTab={(t: ToDo) => (dispatchTodoToTab ? dispatchTodoToTab(t) : false)}
-      close={close}
-    />
-  ),
-});
+// ── needs-you, todo: one page (docs/design/2026-12-27-places.md, Needs You) ───────────
+// What only the person can decide (GET /attention), and their own list beside it; `todo`
+// opens it at the list. Most items are decided on the page, by each source's person-only
+// route; the others go to a chat (dispatchPrompt). A ToDo is handed to Swarm (dispatchTodo)
+// or into a chat (dispatchTodoToTab).
+for (const id of ['needs-you', 'todo'] as const) {
+  registerOverlay({ id, page: 'needs-you', render: (ctx) => <NeedsSurface at={id} ctx={ctx} /> });
+}
 
-// ── needs-you (unified Need You channel, 2026-08-08) ──────────────────────────
-// The AlertsPill's fullscreen view. Consumes GET /api/attention (backend
-// AttentionAuthority). Most cards are decided on the card (each source's person-only
-// route, design 2026-12-14-needs-you-direct-actions); the rest dispatch the item's
-// message into chat via dispatchPrompt (existing inject mechanism — no /act, no new
-// channel).
-registerOverlay({
-  id: 'needs-you',
-  render: ({ close, dispatchPrompt }) => <NeedsYouSurface close={close} dispatchPrompt={dispatchPrompt} />,
-});
-
-function NeedsYouSurface({ close, dispatchPrompt }: { close: () => void; dispatchPrompt?: DispatchPrompt }) {
+function NeedsSurface({ at, ctx }: { at: 'needs-you' | 'todo'; ctx: OverlayRenderCtx }) {
   const { openOverlay } = useOverlay();
-  return (
-    <NeedYouContent onDispatch={(msg, opts) => (dispatchPrompt ? dispatchPrompt(msg, opts) : false)} close={close}
-      onOpenBots={() => openOverlay('bots')} />
-  );
+  return <NeedsPage at={at} {...ctx} openBots={() => openOverlay('bots')} />;
 }
 
 // ── bots (design docs/design/2026-11-27-bots.md §9, 2026-12-01-bots-entry.md §5, §5A) —

@@ -40,7 +40,7 @@ opinion alone:
   of ``commit:<short sha>`` and a verdict citing the line the judge was shown are the same
   evidence. Then the ToDo is ``handled`` (review ``confirmed``,
   kind ``auto``) and ``closed_by`` holds ``{"by": "close_judge", "verdict", "evidence",
-  "judge_session", "at"}``, shown in the ToDo drawer; the person's Reopen
+  "judge_session", "at"}``, shown in the opened ToDo; the person's Reopen
   (``todo_manager.reopen``) clears it and the judge's record. A ``close`` that fails any
   of this counts as ``not_done``;
 - ``not_done`` adds what is missing to the ToDo's notes and counts one judgment; the

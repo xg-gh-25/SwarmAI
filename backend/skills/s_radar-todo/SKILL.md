@@ -6,11 +6,11 @@ tier: always
 # ToDo Skill
 
 > Skill NAME (`s_radar-todo`) is a legacy identifier — kept stable. The SURFACE is
-> the **ToDo** tab of **Needs You** in the left nav (`swarm:show-todo` → `ToDoOverlay`),
-> with an Open and a Done view. There is NO "Radar sidebar" anymore.
+> the person's own list on **Needs You** in the left nav (`swarm:show-todo` opens the page at
+> it); finished ones are counted at the end of the page. There is NO "Radar sidebar" anymore.
 
-Manage the ToDo items shown under Needs You → ToDo. ToDos are stored in
-SQLite (`~/.swarm-ai/data.db`) and displayed in its Open view. Reads go
+Manage the ToDo items of the person's own list on Needs You. ToDos are stored in
+SQLite (`~/.swarm-ai/data.db`). Reads go
 straight to the database; every write that makes or closes a ToDo goes through the
 local daemon, so the same admission checks and the same close judge apply to you as to
 every other writer.
@@ -264,7 +264,7 @@ person's, in the app.
 
 > **Attach the material.** When a chat todo references a design doc, spec, report,
 > or any document the work depends on, put its workspace-relative path in
-> `--design-docs` (and source files in `--files`). The ToDo detail drawer renders
+> `--design-docs` (and source files in `--files`). The opened ToDo shows
 > this material so the executing agent — and the user reviewing it — has everything
 > in the work packet. A chat todo about work-with-a-doc that omits `design_docs`
 > is an incomplete work packet.
@@ -298,8 +298,8 @@ ends. Handled, cancelled and deleted ToDos are appended to
 
 - **DB location**: `~/.swarm-ai/data.db` (SQLite, WAL mode)
 - **Workspace ID**: Always `swarmws` (single-workspace model)
-- **Frontend refresh**: the ToDo overlay polls on open/tab-switch. New todos appear
-  when the user opens the ToDo card or switches tabs.
+- **Frontend refresh**: the list is read when Needs You is opened. A new ToDo appears
+  then; one that waits for the person's confirmation is among the things to decide there.
 - **Writes through the daemon**: `add`, `suggest-done`, a cancel and a delete call the local
   daemon (`SWARM_BACKEND_PORT`, as this session: `SWARM_CALLER_KEY`); `update` and a move
   between open statuses write SQLite directly (WAL mode, safe with the backend's reads).

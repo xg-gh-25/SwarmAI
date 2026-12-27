@@ -1,6 +1,6 @@
 /**
- * Unit tests for classifyLoadError — the shared 4xx-vs-outage classifier extracted
- * from ToDoOverlay and now wired into Pipeline/Pollinate/CMBrain overlays.
+ * Unit tests for classifyLoadError — the shared 4xx-vs-outage classifier of the
+ * Pipeline, Pollinate and CMBrain overlays.
  *
  * The load-bearing behaviors:
  *  - a 4xx (ApiError, statusCode < 500) → CLIENT-error message (not "backend unavailable")

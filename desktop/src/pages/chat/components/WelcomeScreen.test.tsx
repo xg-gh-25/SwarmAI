@@ -8,7 +8,7 @@
  *   - Rows: each shows the backend's plain title + summary; clicking the text
  *     fills the chat input with the item's prompt (not sent), ↑ sends it now;
  *     "N more" expands the list in place (bounded height, scrolls inside the
- *     card) and collapses again; "Open all" opens the Needs You overlay.
+ *     card) and collapses again; "Open all" opens the Needs You page.
  *   - No dead reads: rendering issues no /system/briefing or /ddd/brains request.
  *   - Empty queue shows one calm line; a failed read hides the section.
  *   - Starters: shown to someone with fewer than 5 chats, after the Needs you card; not
@@ -204,7 +204,7 @@ describe('WelcomeScreen v2', () => {
     expect(dispatchUiCommand).not.toHaveBeenCalled();
   });
 
-  it('Open all opens the Needs You overlay', async () => {
+  it('Open all opens the Needs You page', async () => {
     fetchAttention.mockResolvedValue({ items: [item(1)], counts: { blocking: 1, review: 0 } });
     renderWelcome();
     fireEvent.click(await screen.findByTestId('welcome-needs-open'));

@@ -16,6 +16,7 @@ import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import { OverlayHost } from './OverlayHost';
 import { registerOverlay } from './overlayRegistry';
+import { PLACES } from './navTable';
 import { pageBar } from './pageBar';
 import { SurfaceTabs } from '../overlay';
 
@@ -104,7 +105,12 @@ describe('OverlayHost — the page and its tabs', () => {
     expect(stage.getAttribute('style')).toBeNull();
   });
 
+  /** A place whose surfaces are tabs, whichever places of the app have them today. */
+  const withTabs = () => { PLACES['needs-you'].tabs = ['needs-you', 'todo']; };
+  afterEach(() => { delete PLACES['needs-you'].tabs; });
+
   it('the place\'s tabs switch the surface in place; the shown one is selected', () => {
+    withTabs();
     registerOverlay({ id: 'needs-you', render: () => <div data-testid="decisions" /> });
     renderHost();
     act(() => screen.getByTestId('open').click());
@@ -118,6 +124,7 @@ describe('OverlayHost — the page and its tabs', () => {
   });
 
   it('with a bar on screen its part is drawn there, and no second header appears', () => {
+    withTabs();
     const bar = document.createElement('div');
     document.body.appendChild(bar);
     act(() => pageBar.ref(bar));

@@ -1,0 +1,90 @@
+/**
+ * QuietLists — what does not ask anything of the person, counted in one line at the end of the
+ * page and listed once asked for: what Swarm carries itself (its state, its tries, what
+ * happened; no button, it needs none), what was handled (what the person decided here since the
+ * app started, then what Swarm finished), and the ToDos that are finished.
+ */
+import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { AttentionEntry } from '../../../services/attention';
+import type { ToDo } from '../../../types/todo';
+import { AutoState, autoStateOf } from '../../layout/needYouParts';
+import { TODO_DEFAULT_DAYS, TODO_FETCH_CAP } from '../../layout/overlayQueries';
+import { clockTime } from '../../inbox/parts';
+import { Quiet } from '../kit';
+import { useDecided } from './deciding';
+import { useGoTo } from './parts';
+import { faceOf } from './item';
+import { TodoRow, type HandOver } from './TodoRow';
+import type { TodoActs, TodoStep, useTodoRows } from './useTodos';
+
+const STEP = 50;
+
+export function QuietLists({ swarm, todos, acts, hand, onOlder }: {
+  /** the items of the queue that are Swarm's */
+  swarm: AttentionEntry[];
+  todos: ReturnType<typeof useTodoRows>; acts: TodoActs; hand: HandOver; onOlder: () => void;
+}) {
+  const { t } = useTranslation();
+  const decided = useDecided();
+  const over = swarm.filter((i) => autoStateOf(i) === 'resolved');
+  const going = swarm.filter((i) => autoStateOf(i) !== 'resolved');
+  return (
+    <Quiet testid="needs-quiet" groups={[
+      { key: 'swarm', label: t('ui.NeedsPage.quietSwarm'), count: going.length, body: () => going.map((i) => <SwarmRow key={i.id} it={i} />) },
+      { key: 'handled', label: t('ui.NeedsPage.quietHandled'), count: decided.length + over.length, body: () => (
+        <>
+          {decided.map((d) => (
+            <div key={`${d.key}${d.at}`} className="ny-quiet" data-testid="needs-you-decided"><b>{d.head}</b><small>{t('ui.NeedsPage.youDecided', { what: d.what, time: clockTime(d.at) })}</small></div>
+          ))}
+          {over.map((i) => <SwarmRow key={i.id} it={i} />)}
+        </>
+      ) },
+      // shown with none as well: older ones are asked for in it
+      ...(todos.read ? [{ key: 'finished', label: t('ui.NeedsPage.quietFinished'), ...(todos.finished.length ? { count: todos.finished.length } : {}),
+        body: () => <Finished todos={todos} acts={acts} hand={hand} onOlder={onOlder} /> }] : []),
+    ]} />
+  );
+}
+
+/** One thing Swarm carries itself, read-only. */
+function SwarmRow({ it }: { it: AttentionEntry }) {
+  const { t } = useTranslation();
+  const { head, more, why } = faceOf(it);
+  return (
+    <div className="ny-quiet" data-testid="needs-you-swarm-row">
+      <b>{head}</b><AutoState it={it} />
+      <small>{[it.brain, t(`needYou.source.${it.source}`, { defaultValue: it.source }), more].filter(Boolean).join(' · ')}</small>
+      {(it.auto?.note || why) && <small className="ny-note" data-testid="needs-you-auto-note">{it.auto?.note || why}</small>}
+    </div>
+  );
+}
+
+function Finished({ todos, acts, hand, onOlder }: { todos: ReturnType<typeof useTodoRows>; acts: TodoActs; hand: HandOver; onOlder: () => void }) {
+  const { t } = useTranslation();
+  const [openId, setOpen] = useState<string | null>(null);
+  const [n, setN] = useState(STEP);
+  const root = useRef<HTMLDivElement>(null);
+  const go = useGoTo(root);
+  const rows = todos.finished.slice(0, n);
+  const onStep = (x: ToDo, step: TodoStep) => {
+    const next = rows[rows.findIndex((r) => r.id === x.id) + 1] ?? rows[rows.findIndex((r) => r.id === x.id) - 1];
+    void acts.act(x, step).then((ok) => {
+      if (!ok || (document.activeElement && document.activeElement !== document.body && !document.activeElement.closest(`[data-id="${CSS.escape(x.id)}"]`))) return;
+      const to = next && root.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(next.id)}"] [data-testid="todo-title"]`);
+      (to ?? root.current?.closest('.bt-rest')?.querySelector<HTMLElement>('[aria-expanded="true"]'))?.focus();
+    });
+  };
+  return (
+    <div ref={root} data-testid="todo-finished">
+      {rows.length === 0 && <p className="pl-quiet">{t('ui.NeedsPage.finishedNone')}</p>}
+      {rows.map((x) => <TodoRow key={x.id} todo={x} part="finished" open={x.id === openId} onToggle={() => setOpen(x.id === openId ? null : x.id)} acts={acts} onStep={onStep} hand={hand} />)}
+      {todos.finished.length > n && <button type="button" className="bt-link ny-more" onClick={() => { go(`[data-id="${CSS.escape(todos.finished[n].id)}"] [data-testid="todo-title"]`); setN(n + STEP); }} data-testid="todo-finished-more">{t('ui.NeedsPage.showMore', { count: todos.finished.length - n })}</button>}
+      {todos.finished.length <= n && todos.olderState === 'not asked' && <button type="button" className="bt-link ny-more" onClick={onOlder} data-testid="todo-older">{t('ui.NeedsPage.showOlder', { days: TODO_DEFAULT_DAYS })}</button>}
+      {todos.olderState === 'reading' && <p className="pl-quiet" role="status">{t('ui.OverlayState.loading')}</p>}
+      {todos.olderState === 'failed' && <p className="bt-note" data-tone="error" role="alert">{t('ui.NeedsPage.olderUnread')}{' '}
+        <button type="button" className="bt-link" onClick={todos.retryOlder} data-testid="todo-older-retry">{t('common.button.retry')}</button></p>}
+      {todos.cut && <p className="pl-quiet">{t('ui.NeedsPage.ownCut', { cap: TODO_FETCH_CAP })}</p>}
+    </div>
+  );
+}

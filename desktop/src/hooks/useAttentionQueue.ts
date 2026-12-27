@@ -5,7 +5,7 @@
  * one shared cache since docs/design/welcome-screen-v2.md.
  *
  * A thin poller of the backend AttentionAuthority (GET /api/attention). It reads
- * the SAME react-query key as the Needs You overlay and the Welcome screen card
+ * the SAME react-query key as the Needs You page and the Welcome screen card
  * (`overlayQuery.needsYou()`, ['overlay','needs-you']) and adds a 30s
  * refetchInterval, so the pill badge, the overlay and the Welcome card always show
  * one number from one request.

@@ -58,7 +58,7 @@ describe('AlertsPill', () => {
     expect(onPrefetch).toHaveBeenCalledTimes(2);
   });
 
-  it('is pressed while its page or its ToDo tab is open, and a click then closes it', () => {
+  it('is pressed while its page is open, by either of its ids, and a click then closes it', () => {
     function Probe() {
       const { activeOverlay, openOverlay } = useOverlay();
       return <button type="button" data-testid="probe" onClick={() => openOverlay('todo')}>{activeOverlay ?? 'none'}</button>;

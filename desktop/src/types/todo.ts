@@ -124,7 +124,8 @@ export interface ToDoUpdateRequest {
   description?: string;
   status?: ToDoStatus;
   priority?: Priority;
-  dueDate?: string;
+  /** null takes the date off */
+  dueDate?: string | null;
   /** JSON-encoded work packet. REQUIRED for edit-save to persist a work-packet
    *  change (next_step, notes, …): without threading this, todo_manager.update()
    *  has nothing to write and PUT silently drops the edit (run_162b8817 — the

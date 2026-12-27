@@ -11,7 +11,7 @@ each open ToDo's condition; a ``suggest-done`` that attaches one checks it at on
   added later, is the person's) is closed by Swarm
   (``todo_manager.close_on_fact``): ``then: done`` sets ``handled`` (review ``confirmed``,
   kind ``auto``), ``then: expire`` sets ``cancelled``. The evidence (which fact, what was
-  observed, when) is stored in ``todos.closed_by``; the person sees it in the ToDo drawer and
+  observed, when) is stored in ``todos.closed_by``; the person sees it in the opened ToDo and
   can reopen the ToDo (``todo_manager.reopen``), which removes the condition so the same fact
   does not close it again;
 - a ToDo the person made is never closed: it goes to the person's review as a suggestion

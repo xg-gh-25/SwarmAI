@@ -16,7 +16,7 @@
  * exactly the pre-bridge state a render fn must null-guard.
  */
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
-import { render, screen, act, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OverlayProvider } from '../../contexts/OverlayContext';
 import { LayoutProvider } from '../../contexts/LayoutContext';
@@ -61,7 +61,8 @@ vi.mock('../../services/pollinate', () => ({
 // still MOUNTS — which is all this contract test asserts).
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
-  return { ...actual, default: { get: vi.fn().mockResolvedValue({ data: {} }) } };
+  return { ...actual, default: { get: vi.fn(async (url: string) => ({
+    data: url.startsWith('/swarm-out/runs') ? { runs: [], asks: [], errors: [] } : {} })) } };
 });
 vi.mock('../../services/chat', () => ({
   chatService: {
@@ -110,7 +111,8 @@ afterEach(cleanup);
 // Each agent-openable surface: its swarm:show-<id> event → the content testid the
 // registered render fn produces. This is the ACT contract, id-by-id.
 const SURFACES: Array<{ event: string; testid: string; label: string }> = [
-  { event: 'swarm:show-todo', testid: 'todo-overlay', label: 'ToDo' },
+  { event: 'swarm:show-needs-you', testid: 'needs-page', label: 'Needs You' },
+  { event: 'swarm:show-todo', testid: 'needs-page', label: 'Needs You, at the person’s own list' },
   { event: 'swarm:show-jobs', testid: 'bots-overlay', label: 'Bots, on its jobs' },
   { event: 'swarm:show-pollinate', testid: 'pollinate-overlay', label: 'Pollinate' },
   { event: 'swarm:show-swarmws', testid: 'swarmws-overlay', label: 'SwarmWS' },
@@ -142,11 +144,23 @@ describe('OverlayHost E2E — swarm:show-<id> OPENS the mapped real surface (age
   it('a second show-event REPLACES the first (single-slot mutual exclusion)', async () => {
     renderHost();
     await act(async () => { window.dispatchEvent(new CustomEvent('swarm:show-todo')); await Promise.resolve(); });
-    expect(await screen.findByTestId('todo-overlay')).toBeInTheDocument();
+    expect(await screen.findByTestId('needs-page')).toBeInTheDocument();
     await act(async () => { window.dispatchEvent(new CustomEvent('swarm:show-jobs')); await Promise.resolve(); });
-    // ToDo gone, Jobs shown — exactly one surface open
-    expect(screen.queryByTestId('todo-overlay')).toBeNull();
+    // Needs You gone, Jobs shown — exactly one surface open
+    expect(screen.queryByTestId('needs-page')).toBeNull();
     expect(await screen.findByTestId('bots-overlay')).toBeInTheDocument();
+  });
+
+  it('needs-you and todo are one page: a line being typed is still there', async () => {
+    renderHost();
+    await act(async () => { window.dispatchEvent(new CustomEvent('swarm:show-needs-you')); await Promise.resolve(); });
+    const line = await screen.findByTestId('todo-line');
+    fireEvent.change(line, { target: { value: 'half a line' } });
+    await act(async () => { window.dispatchEvent(new CustomEvent('swarm:show-todo')); await Promise.resolve(); });
+    expect(screen.getByTestId('page-stage').dataset.page).toBe('todo');
+    expect(screen.getByTestId('todo-line')).toBe(line);
+    expect(line).toHaveValue('half a line');
+    expect(document.activeElement).toBe(line);
   });
 
   it('back-to-chat closes the open surface', async () => {

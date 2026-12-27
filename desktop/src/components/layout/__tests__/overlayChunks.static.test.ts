@@ -3,7 +3,7 @@
  *
  * An overlay's content is only out of the first bundle if NO module outside the
  * overlay chunks imports its file statically: one value import from, say,
- * ChatPage pulls the whole overlay back into the main chunk (ToDoOverlay was
+ * ChatPage pulls the whole overlay back into the main chunk (the ToDo page was
  * held there by `parseWorkPacket`). This test reads every non-test source file
  * under src/, resolves each static value import, and fails when a module that
  * is not itself an overlay chunk imports one. `import type` is erased at build

@@ -1,6 +1,6 @@
 /**
- * Swarm's cognition level in the first Needs You tab (docs/design/2026-10-31-cognition-level.md §6):
- * - it sits under the queue in the first tab, one number against the four weeks before;
+ * Swarm's cognition level (docs/design/2026-10-31-cognition-level.md §6):
+ * - one number against the four weeks before;
  * - a change is coloured only when the backend's trend says better or worse;
  * - a week whose rules changed carries a mark; repeated corrections are amber;
  * - the chain shows where mistakes come from; without an audit it says when the first runs.
@@ -30,14 +30,9 @@ vi.mock('../../services/ingestion', async (orig) => {
   return { ...real, ingestionService: { ...(real.ingestionService as Record<string, unknown>),
     cognitionLevel: (...a: unknown[]) => cognitionLevel(...a) } };
 });
-vi.mock('../../services/attention', async (orig) => ({
-  ...(await orig<Record<string, unknown>>()),
-  attentionService: { fetchAttention: vi.fn(async () => ({ items: [], counts: { blocking: 0, review: 0 } })) },
-}));
-
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NeedYouContent } from './NeedYouOverlay';
+import { CognitionLevel } from './CognitionLevel';
 import { levelLine, trendVerdict } from './cognitionLevelText';
 import { mapIngestionValue, type LevelTrend } from '../../services/ingestion';
 
@@ -97,12 +92,10 @@ describe('cognition level', () => {
       "60% of the last 4 weeks' conversations needed no correction: too few sessions for a trend");
   });
 
-  it('sits under the queue in the first tab: the trend window\'s share against the 4 weeks before', async () => {
+  it('leads with the trend window\'s share against the 4 weeks before', async () => {
     cognitionLevel.mockResolvedValue({ ...DATA, trend: trendOf(0.45, 0.6, 'better', 11, 0.5) });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
-    const section = await screen.findByTestId('cognition-level');
-    expect(screen.getByTestId('needs-you-attention').compareDocumentPosition(section)
-      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    render(<CognitionLevel />, { wrapper: wrap });
+    await screen.findByTestId('cognition-level');
     // the big number is the backend trend's own window (1 - 0.45), not this week
     expect(screen.getByTestId('level-big-value')).toHaveTextContent('55%');
     const cmp = screen.getByTestId('level-compare');
@@ -116,7 +109,7 @@ describe('cognition level', () => {
 
   it('claims no change when the backend sees none, even across a gap', async () => {
     cognitionLevel.mockResolvedValue({ ...DATA, trend: trendOf(0.45, 0.6, 'same', 21) });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    render(<CognitionLevel />, { wrapper: wrap });
     const cmp = await screen.findByTestId('level-compare');
     expect(cmp).not.toHaveTextContent('▲');
     expect(cmp.querySelector('b')).toBeNull();
@@ -125,7 +118,7 @@ describe('cognition level', () => {
 
   it('this week, repeated corrections in amber, and a mark on the week whose rules changed', async () => {
     cognitionLevel.mockResolvedValue({ ...DATA, marks: [{ at: '2026-10-18T12:00:00', kind: 'governance', label: 'SOUL' }] });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    render(<CognitionLevel />, { wrapper: wrap });
     const kpis = await screen.findByTestId('level-kpis');
     expect(within(kpis).getByTestId('level-kpis-week')).toHaveTextContent('60%');
     const repeats = within(kpis).getByTestId('level-kpis-repeats');
@@ -145,7 +138,7 @@ describe('cognition level', () => {
     cognitionLevel.mockResolvedValue({ ...DATA, messages: { weeks: 4, messages: 2744, beforeMessages: 1782,
       corrections: { ...rate, now: 29.1, before: 25.4, margin: 5.3, direction: 'same' },
       repeats: { ...rate, now: 4.7, before: 2, margin: 1.1, direction: 'worse' } } });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    render(<CognitionLevel />, { wrapper: wrap });
     const rates = await screen.findByTestId('level-rates');
     const color = (el: HTMLElement) => el.querySelector('div:last-child')?.getAttribute('style') ?? '';
     const corrections = within(rates).getByTestId('level-rates-corrections');
@@ -159,14 +152,14 @@ describe('cognition level', () => {
   it('shows no rate while there are too few labelled conversations', async () => {
     const none = { now: null, before: null, difference: null, low: null, high: null, margin: null, direction: null };
     cognitionLevel.mockResolvedValue({ ...DATA, messages: { weeks: 4, messages: 3, beforeMessages: 0, corrections: none, repeats: none } });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    render(<CognitionLevel />, { wrapper: wrap });
     await screen.findByTestId('level-kpis');
     expect(screen.queryByTestId('level-rates')).toBeNull();
   });
 
   it('says when the first audit runs when there is none', async () => {
     cognitionLevel.mockResolvedValue({ ...DATA, audit: null });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    render(<CognitionLevel />, { wrapper: wrap });
     expect(await screen.findByText(en.cogLevel.chain.none)).toBeInTheDocument();
   });
 });

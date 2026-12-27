@@ -43,7 +43,7 @@ export interface Place {
 }
 
 export const PLACES: Record<PlaceId, Place> = {
-  'needs-you': { tint: 'var(--color-waits)', glyph: 'notifications', labelKey: 'ui.navTable.needYou', home: 'needs-you', tabs: ['needs-you', 'todo'], files: true },
+  'needs-you': { tint: 'var(--color-waits)', glyph: 'notifications', labelKey: 'ui.navTable.needYou', home: 'needs-you', files: true },
   chats: { tint: 'var(--color-zone-system)', glyph: 'history', labelKey: 'ui.navTable.history', home: 'history', files: true },
   outputs: { tint: 'var(--color-primary)', glyph: 'dashboard', labelKey: 'ui.navTable.outputs', home: 'artifacts', tabs: ['artifacts', 'pollinate', 'swarmws'], files: true },
   'swarm-out': { tint: 'var(--color-zone-work)', glyph: 'hive', labelKey: 'ui.navTable.swarmOut' },
@@ -66,7 +66,7 @@ export interface Surface {
 }
 
 export const SURFACES: Record<OverlayId, Surface> = {
-  'needs-you': { place: 'needs-you', labelKey: 'ui.navTable.decisions' },
+  'needs-you': { place: 'needs-you', labelKey: 'ui.navTable.needYou' },
   todo: { place: 'needs-you', labelKey: 'ui.navTable.todo' },
   history: { place: 'chats', labelKey: 'ui.navTable.history' },
   artifacts: { place: 'outputs', labelKey: 'ui.navTable.artifacts' },

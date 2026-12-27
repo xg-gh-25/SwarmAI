@@ -19,6 +19,10 @@ export interface StagedChange {
   status: string;
   /** the file it changes (TOOLS.md ...) */
   name: string;
+  /** `context`: the file in a `.context` folder; `template`: the product's own copy of it */
+  location?: string;
+  /** where it is on this machine */
+  path?: string;
   /** false: the file moved on since it was staged in a way that cannot be applied */
   adoptable: boolean;
   why_not_adoptable: string | null;

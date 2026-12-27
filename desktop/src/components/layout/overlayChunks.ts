@@ -15,7 +15,7 @@ import type { OverlayId } from './overlayIds';
 export const OVERLAY_CHUNK = {
   history: () => import('../places/chats/ChatsPage'),
   artifacts: () => import('./ArtifactsOverlay'),
-  'needs-you': () => import('./NeedYouOverlay'),
+  'needs-you': () => import('../places/needs/NeedsPage'),
   context: () => import('./CMBrainOverlay'),
   library: () => import('./LibraryOverlay'),
   'brain-hub': () => import('./BrainHub'),
@@ -23,7 +23,7 @@ export const OVERLAY_CHUNK = {
   health: () => import('./BrainLearning'),
   'new-brain': () => import('./NewBrainOverlay'),
   bots: () => import('../bots/BotsContent'),
-  todo: () => import('./ToDoOverlay'),
+  todo: () => import('../places/needs/NeedsPage'),
   pipeline: () => import('./PipelineOverlay'),
   pollinate: () => import('./PollinateOverlay'),
   jobs: () => import('../bots/BotsContent'),

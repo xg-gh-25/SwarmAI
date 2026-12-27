@@ -1,6 +1,7 @@
 /**
- * NeedsYouRow — one Need You item as a two-action row, shared by the Welcome card
- * and the Need You overlay (design welcome-screen-v2.md, "Needs you rows").
+ * NeedsYouRow — one Need You item as a two-action row of the Welcome card (design
+ * welcome-screen-v2.md, "Needs you rows"), and where an item is handled when it is not in a
+ * chat (`itemOpener`: this row, the Needs You page, the Cognition flow).
  *
  * Same two actions as a reply's Next steps chips (NextSteps.tsx):
  *   - click the text → `onFill(prompt)`: the prompt goes into the chat input,
@@ -18,9 +19,9 @@
  * "aws_account": sign in again) opens its settings page (design
  * 2026-10-31-swarmai-aws-account §7.1); Settings is itself the overlay, so it replaces this
  * one and `onOpened` is not called: closing after it would close Settings in the same
- * tick. An item decided on its Needs You card (a staged context change: StagedChanges; the
- * kinds in NeedsYouDecisions: an escalation's options, a rule proposal, ...) opens the
- * Needs You overlay, where its card has its own buttons. A job that cannot sign in opens
+ * tick. An item the Needs You page decides itself (places/needs/item `decides`: a staged
+ * change, an escalation, a ToDo said to be done, ...) opens that page, where it has its own
+ * buttons. A job that cannot sign in opens
  * Settings on the page where the sign-in is renewed, as an account item does.
  *
  * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener
@@ -30,7 +31,7 @@ import { useTranslation } from 'react-i18next';
 import type { AttentionEntry } from '../../services/attention';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { OPEN_SETTINGS_EVENT, openSwarmOutSettings } from '../common/settingsEvents';
-import { decides } from './NeedsYouDecisions';
+import { decides, promptOf } from '../places/needs/item';
 
 /** True for an item that opens the Swarm Out tab's settings instead of filling the chat
  *  (an SSH machine, the Hive count: `view` settings). */
@@ -47,16 +48,14 @@ export function opensSettingsTab(it: AttentionEntry): string | null {
     ? ctx.settings_tab : null;
 }
 
-/** The text a row fills or sends: the backend prompt, else its title. */
-export function needsYouPrompt(it: AttentionEntry): string {
-  return it.dispatch?.message || it.title;
-}
+/** The text a row fills or sends. */
+export const needsYouPrompt = promptOf;
 
 export interface NeedsYouRowProps {
   item: AttentionEntry;
   onFill: (prompt: string) => void;
   onSend: (prompt: string) => void;
-  /** A leading mark (the Welcome card's hexagon); none in the overlay. */
+  /** A leading mark (the Welcome card's hexagon). */
   lead?: ReactNode;
   /** Draw the divider above this row (every row but the first in a card). */
   divider?: boolean;
@@ -75,8 +74,8 @@ export interface NeedsYouRowProps {
 export interface ItemOpener { kind: 'settings' | 'swarmOut' | 'needsYou'; open: () => void; replacesOverlay: boolean }
 
 export function itemOpener(it: AttentionEntry): ItemOpener | null {
-  if (it.dispatch?.context?.kind === 'context_staged' || decides(it)) {
-    // decided on its Needs You card (StagedChanges, NeedsYouDecisions), not in a chat
+  if (decides(it)) {
+    // decided on the Needs You page, not in a chat
     return { kind: 'needsYou', replacesOverlay: true,
       open: () => window.dispatchEvent(new CustomEvent('swarm:show-needs-you')) };
   }

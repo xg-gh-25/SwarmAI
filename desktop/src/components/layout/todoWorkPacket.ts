@@ -2,9 +2,9 @@
  * todoWorkPacket — a todo's work packet (its `linked_context` JSON) and the guarded
  * parser for it.
  *
- * Kept apart from ToDoOverlay so ChatPage's dispatch (buildDispatchPrompt) can read
- * a work packet without statically importing the overlay, which would pull the whole
- * overlay into the first bundle (docs/design/left-nav-overlay-finish.md §2).
+ * Kept apart from the Needs You page so ChatPage's dispatch (buildDispatchPrompt) can read
+ * a work packet without statically importing the page, which would pull it into the first
+ * bundle (docs/design/left-nav-overlay-finish.md §2).
  *
  * Key exports: `WorkPacket`, `parseWorkPacket(linkedContext)`.
  */

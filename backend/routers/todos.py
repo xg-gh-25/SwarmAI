@@ -363,7 +363,7 @@ async def delete_todo(todo_id: str, request: Request):
 async def mark_todo_handled(todo_id: str, request: Request):
     """Mark a ToDo as handled (completed).
 
-    The person's only (the ToDo drawer's status control; ``caller_identity.require_person``:
+    The person's only (the round or "Done" of their list; ``caller_identity.require_person``:
     403 for anyone else), as Confirm and Cancel are. An agent reports work done through
     ``/suggest-done``.
     """
@@ -381,7 +381,7 @@ async def mark_todo_handled(todo_id: str, request: Request):
 async def mark_todo_cancelled(todo_id: str, request: Request):
     """Mark a ToDo as cancelled (dismissed).
 
-    The person's only (the ToDo overlay's and the stale-ToDo Needs You card's button;
+    The person's only ("Not needed" on a ToDo of their list;
     ``caller_identity.require_person``: 403 for anyone else). An agent reports work done
     through ``/suggest-done`` (the close judge) and cancels on the person's words through
     ``/close-on-words``, never this route.
@@ -496,7 +496,7 @@ async def retreat_todo(todo_id: str):
     dispatch snapshot AND, if the todo reached ② via drag-to-chat (status set to
     'in_discussion' by bind-session, WITHOUT a dispatched_* snapshot), resets status
     back to 'pending'. Without the status reset, deriveStatus still keys In Progress
-    off status=='in_discussion' (todoTable.ts) → retreat would be a silent no-op for
+    off status=='in_discussion' (places/needs/todo.ts) → retreat would be a silent no-op for
     that path (adversarial run: reworked-status-dropdown, 2026-08-10).
 
     Two ways a todo is In Progress, both handled here:

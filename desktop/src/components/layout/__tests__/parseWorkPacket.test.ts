@@ -5,7 +5,7 @@
  * crashing the whole overlay.
  */
 import { describe, it, expect } from 'vitest';
-import { parseWorkPacket } from '../ToDoOverlay';
+import { parseWorkPacket } from '../todoWorkPacket';
 
 describe('parseWorkPacket', () => {
   it('null / empty string → null (no throw)', () => {

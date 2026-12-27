@@ -717,6 +717,14 @@ class ToDoManager:
                 updates["start_when"] = None
         if data.due_date is not None:
             updates["due_date"] = data.due_date.isoformat()
+        elif "due_date" in data.model_fields_set:
+            updates["due_date"] = None      # sent as null: the person took the date off
+        if ("due_date" in updates and "status" not in updates
+                and existing.get("status") == ToDoStatus.OVERDUE.value):
+            # overdue only by the day it had: with another, or none, it is open work again
+            due = self._parse_datetime(updates["due_date"])
+            if due is None or due > datetime.now(timezone.utc):
+                updates["status"] = ToDoStatus.PENDING.value
         if data.linked_context is not None:
             # Persist the work-packet / attachment-refs JSON on edit. Historically
             # dropped here: the schema accepted linked_context (ToDoUpdate) but this

@@ -1,0 +1,125 @@
+/* The Needs You page (docs/design/2026-12-27-places.md): one thing to decide, large, the others
+   small under it, the person's own list beside it. The large card, the small ones and the quiet
+   line are those of Bots (../../bots/bots.css); here is what only this page has. Its width is
+   its own (`@container place`): below 860 px the list stands under what is to decide. */
+.ny-two { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: start; }
+.ny-two[data-single] { grid-template-columns: minmax(0, 1fr); }
+.ny-two > :empty { display: none; }
+
+.ny-hero h3 { scroll-margin: 90px 0 220px; }
+.ny-hero h3:focus { outline: none; }
+.ny-hero .bt-by b { font-weight: 600; color: var(--color-text-secondary); }
+.place-page .bt-note:empty { display: none; }
+/* in sight wherever the button that was pressed is */
+.ny-missed { position: sticky; top: 8px; z-index: 3; }
+.ny-said { position: sticky; bottom: 8px; z-index: 2; margin-top: 6px; padding: 6px 8px 6px 14px; border-radius: 14px; font-size: 13px; line-height: 20px; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 8%, var(--color-bg-chrome)); }
+.ny-said:empty { display: none; }
+.ny-said > p:first-child { display: flex; align-items: center; gap: 10px; }
+.ny-said > p:first-child > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* what is scrolled to stands clear of that line */
+.ny-todo, .ny-line, .ny-line input, .ny-todo-title { scroll-margin-bottom: 56px; }
+.place-page .bt-note[data-tone="warning"] { color: var(--bt-soon); }
+.place-page .bt-note[data-tone="good"] { color: var(--bt-good); }
+.ny-hero .bt-label { display: block; margin-bottom: 2px; }
+.ny-list { padding-left: 18px; list-style: disc; font-size: 14px; line-height: 22px; }
+.ny-change + .ny-change { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--bt-line); }
+.ny-more { margin-top: 10px; }
+.ny-hero ~ .ny-more { margin-left: 28px; }
+/* a button may say a whole choice: it grows instead of running out of the card */
+.place-page .bt-acts > :is(.btn-md, .btn-sm), .ny-confirm > .btn-md { height: auto; min-height: 30px; max-width: 100%; padding-block: 4px; white-space: normal; text-align: left; line-height: 20px; }
+
+.ny-diff { max-height: 300px; margin-top: 8px; padding: 12px 16px; overflow-y: auto; border-radius: 14px; background: var(--color-bg); font-size: 13.5px; line-height: 22px; color: var(--color-text-muted); }
+.ny-diff:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.ny-diff span { display: block; white-space: pre-wrap; }
+.ny-diff span[data-sign] { margin: 1px -6px; padding: 0 6px; border-radius: 5px; color: var(--color-text); }
+.ny-diff span[data-sign="add"] { background: color-mix(in srgb, var(--color-status-success) 15%, transparent); }
+.ny-diff span[data-sign="del"] { background: color-mix(in srgb, var(--color-status-error) 12%, transparent); }
+
+.ny-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 21px; color: var(--color-text); background: color-mix(in srgb, var(--color-status-error) 12%, transparent); }
+.ny-confirm > span { flex: 1 1 200px; min-width: 0; }
+
+/* ── nothing here, something elsewhere ── */
+.ny-else { display: grid; gap: 14px; }
+.ny-else > section { display: grid; grid-template-columns: minmax(190px, 260px) minmax(0, 1fr); gap: 10px 40px; align-items: center; padding: 28px 32px; border-radius: 24px; background: var(--color-card); }
+.ny-big b { display: block; font-size: 64px; line-height: 68px; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.ny-big span { font-size: 14px; line-height: 21px; color: var(--color-text-muted); }
+.ny-big:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.ny-else-line { display: flex; align-items: center; gap: 13px; width: calc(100% + 24px); margin: 0 -12px; padding: 9px 12px; border-radius: 13px; font-size: 15px; line-height: 23px; color: var(--color-text); }
+.ny-else-line:hover { background: var(--bt-tint); }
+.ny-else-line b { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ny-else-line > span:not(.bt-mark, .material-symbols-outlined) { flex: 1; min-width: 0; color: var(--color-text-muted); }
+.ny-else-line > .material-symbols-outlined { flex: none; font-size: 17px; opacity: 0; }
+.ny-else-line:is(:hover, :focus-visible) > .material-symbols-outlined { opacity: .7; }
+.place-page :is(.ny-big, .ny-else-line, .ny-todo-title, .ny-round, .bt-peek):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+
+/* ── the person's own list ── */
+.ny-todo-line { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 8px 0; }
+.ny-round { display: grid; place-items: center; width: 18px; height: 18px; margin-top: 3px; border-radius: 50%; color: var(--color-text-muted); box-shadow: inset 0 0 0 1.6px var(--color-text-dim); }
+button.ny-round:hover { background: color-mix(in srgb, var(--color-status-success) 40%, transparent); }
+.ny-round .material-symbols-outlined { font-size: 13px; }
+.ny-round[data-asks] { box-shadow: inset 0 0 0 1.6px var(--color-waits); }
+.ny-round[data-done] { color: var(--bt-good); }
+.ny-todo-title { min-width: 0; border-radius: 6px; font-size: 15px; line-height: 23px; color: var(--color-text); }
+.ny-todo-title > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ny-todo-title:hover > span { text-decoration: underline; text-decoration-color: var(--color-text-dim); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.ny-todo-title small { display: block; font-size: 12.5px; font-weight: 400; line-height: 19px; color: var(--color-text-muted); }
+.ny-todo-title small[data-late] { color: var(--bt-soon); }
+.ny-todo-line > .btn-sm { margin-top: -3px; margin-right: -8px; padding: 0 9px; }
+.ny-todo[data-open] { margin: 6px -14px 12px; padding: 4px 14px 14px; border-radius: 18px; background: var(--color-card); }
+.ny-todo[data-open] .ny-todo-title { font-weight: 600; }
+.ny-todo[data-open] .ny-todo-title > span { display: block; }
+.ny-todo[data-finished] .ny-todo-title { color: var(--color-text-secondary); }
+.ny-facts { display: grid; gap: 10px; margin-top: 6px; font-size: 13.5px; line-height: 21px; color: var(--color-text-secondary); }
+.ny-hero .ny-facts { margin-top: 14px; }
+.ny-fact dt { font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ny-fact dd { margin: 0; white-space: pre-wrap; }
+.ny-fact :is(small, ul, li) { display: block; }
+.ny-fact small { font-size: 12.5px; color: var(--color-text-muted); }
+.ny-fact code { font-family: var(--font-family-mono); font-size: 12px; }
+.ny-fact .pl-file { white-space: normal; font-size: 13.5px; padding: 6px 12px; }
+.ny-line { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 2px; border-radius: 12px; color: var(--color-text-dim); }
+.ny-line .material-symbols-outlined { flex: none; width: 20px; }
+.ny-line input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 15px; line-height: 23px; color: var(--color-text); }
+.ny-line input::placeholder { color: var(--color-text-dim); }
+.ny-line:focus-within { box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--color-text) 36%, transparent); border-radius: 0; }
+
+.ny-edit { display: grid; gap: 12px; margin-top: 4px; font-size: 13.5px; line-height: 21px; }
+.ny-edit :is(label, [role="group"]) > span { display: block; margin-bottom: 4px; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ny-edit :is(textarea, input[type="date"]) { display: block; width: 100%; padding: 9px 12px; border: 1px solid transparent; border-radius: 12px; outline: none; resize: vertical; font-size: 14px; line-height: 22px; color: var(--color-text); background: var(--color-bg); }
+.ny-edit input[type="date"] { width: auto; min-width: 150px; max-width: 100%; height: 34px; padding-block: 0; color-scheme: light; }
+.dark .ny-edit input[type="date"] { color-scheme: dark; }
+.ny-edit :is(textarea, input):focus { border-color: color-mix(in srgb, var(--color-text) 28%, transparent); }
+.ny-pair { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.ny-pri { display: flex; gap: 2px; margin-left: -6px; }
+.ny-pri .bt-chip { padding: 0 10px; }
+.ny-pri i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-primary); }
+.ny-pri i[data-priority="high"] { background: var(--color-status-error); }
+.ny-pri i[data-priority="medium"] { background: var(--color-status-warning); }
+.ny-edit li { display: flex; align-items: center; gap: 8px; }
+.ny-edit li > span { flex: 1; min-width: 0; }
+
+/* ── the quiet lists ── */
+.ny-quiet { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; align-items: baseline; padding: 10px 0; font-size: 14px; line-height: 22px; color: var(--color-text); }
+.ny-quiet + .ny-quiet { border-top: 1px solid var(--bt-line); }
+.ny-quiet b { font-weight: 500; }
+.ny-quiet small { grid-column: 1 / -1; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+
+@container place (max-width: 860px) {
+  .ny-two { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
+@container place (max-width: 640px) {
+  .ny-two, .ny-two[data-single] { gap: 22px; }
+  .place-page .ny-hero { padding: 16px 16px 14px; border-radius: 18px; }
+  .place-page .ny-hero h3 { margin: 6px 0; font-size: 17px; line-height: 25px; }
+  .place-page .ny-two .bt-peek { padding: 9px 10px 9px 16px; }
+  .ny-hero ~ .ny-more { margin-left: 16px; }
+  .ny-else > section { grid-template-columns: minmax(0, 1fr); padding: 18px 20px; border-radius: 18px; }
+  .ny-big b { font-size: 44px; line-height: 50px; }
+  .ny-quiet { grid-template-columns: minmax(0, 1fr); }
+}
+@container place (max-width: 420px) {
+  .ny-else-line { flex-wrap: wrap; gap: 2px 10px; }
+  .ny-else-line b { max-width: calc(100% - 40px); }
+  .ny-else-line > span:not(.bt-mark, .material-symbols-outlined) { flex-basis: 100%; }
+  .ny-else-line > .material-symbols-outlined { display: none; }
+}

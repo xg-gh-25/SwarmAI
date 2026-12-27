@@ -60,7 +60,6 @@ import { terminalLocation } from '../stores/terminalLocation';
 import { ATTACH_TERMINAL_EVENT } from '../stores/TerminalStore';
 import { sendMessage, answerQuestion, decidePermission, stopTurn, stopBackground, withComposerText, type TurnControlDeps } from './chat/turnControls';
 // parseWorkPacket still used by ChatPage's dispatch (linked_context → work packet);
-// ToDoOverlay itself retired (M4): migrated to the OverlayHost registry.
 import { parseWorkPacket } from '../components/layout/todoWorkPacket';
 import { setOverlayCtxBridge } from '../components/layout/overlayRegistry';
 import { OverlayHost } from '../components/layout/OverlayHost';

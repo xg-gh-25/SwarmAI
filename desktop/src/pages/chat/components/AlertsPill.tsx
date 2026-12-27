@@ -3,7 +3,7 @@
  *
  * The first row of the left nav's shared key (index.css .nav-row, like All Chats and
  * Outputs), rendered here because ChatPage owns the count. Clicking opens the Needs You
- * page; clicking it while that page (or its ToDo tab) is shown closes it.
+ * page; clicking it while that page (also at the person's own list) is shown closes it.
  *
  * The badge is how many items wait on the person (GET /api/attention counts, the single
  * backend authority), in the shell's one amber; nothing waits: no badge.

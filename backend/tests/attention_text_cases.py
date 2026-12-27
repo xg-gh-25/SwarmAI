@@ -259,6 +259,24 @@ def todos_many(mp, tmp):
     return _todos(mp, tmp, 3, 2)
 
 
+def todo_confirm(mp, tmp):
+    conn = sqlite3.connect(tmp / "data.db")
+    conn.execute("CREATE TABLE todos (id TEXT, title TEXT, status TEXT, review_state TEXT, "
+                 "completed_at TEXT, created_at TEXT, updated_at TEXT, linked_context TEXT)")
+    judge = {"review_suggested_by": "close_judge"}
+    for n, (title, packet) in enumerate((
+            ("Book the train", {"review_suggested_by": "condition", "review_suggested_then": "done"}),
+            ("Sign the form", {**judge, "close_judge": {"state": "done", "last": {"missing": "your signature"}}}),
+            ("Call Bo", judge),
+            ("Send the invite", {"review_suggested_by": "condition", "review_suggested_then": "expire"}))):
+        conn.execute("INSERT INTO todos VALUES (?, ?, 'pending', 'completed', ?, ?, ?, ?)",
+                     (f"t{n + 1}", title, *(f"2026-12-2{n}T08:00:00+00:00",) * 3, json.dumps(packet)))
+    conn.commit()
+    conn.close()
+    mp.setattr(aa, "get_app_data_dir", lambda: tmp)
+    return aa._collect_todo_confirms()
+
+
 def _aws(monkeypatch, state):
     from core import aws_account
     monkeypatch.setattr(aws_account, "is_hive_mode", lambda: False)

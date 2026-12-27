@@ -5,7 +5,7 @@
  * work packet goes, as one message, into the Swarm Out session (backend
  * core/todo_handoff, `POST /todos/{id}/hand-off`). That session's agent decides where
  * the work runs, follows it and reports the result on the ToDo. No chat tab has to be
- * free or active, and the ToDo overlay stays open, so several ToDos go out in a row.
+ * free or active, and the Needs You page stays open, so several ToDos go out in a row.
  *
  * Only when the Swarm Out tab has no session yet (just after "New session": its first
  * message starts one) is there no conductor to hand to: `handOffTodo` returns null and

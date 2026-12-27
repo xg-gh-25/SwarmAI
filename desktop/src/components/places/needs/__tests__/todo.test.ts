@@ -1,20 +1,25 @@
 /**
- * todoTable — the pure helpers of the ToDo table: status label, sort, what was settled
- * lately, which ToDo may go to a chat tab, the source's name.
+ * todo — the rules of the person's own list: a ToDo's state, the order it is listed in, when it
+ * is due, what was finished lately, where it may go, its source's name, and that an edit of its
+ * next step loses nothing else it carries.
  */
 import { describe, it, expect } from 'vitest';
 import {
   deriveStatus,
   canDoInTab,
-  sortTodos,
+  dueDay,
+  dueState,
+  endOfDay,
+  mergeRows,
+  mergeWorkPacket,
+  orderOpen,
   settledWithin,
-  sourceLabel,
-  PRIORITY_RANK,
-  type SortKey,
-} from '../todoTable';
-import type { ToDo, ToDoSourceType } from '../../../types/todo';
-import en from '../../../i18n/locales/en.json';
-import zh from '../../../i18n/locales/zh.json';
+  sourceLabel, waitOf,
+  withSwarmOut,
+} from '../todo';
+import type { ToDo, ToDoSourceType } from '../../../../types/todo';
+import en from '../../../../i18n/locales/en.json';
+import zh from '../../../../i18n/locales/zh.json';
 
 function mk(over: Partial<ToDo> = {}): ToDo {
   return {
@@ -24,7 +29,7 @@ function mk(over: Partial<ToDo> = {}): ToDo {
     taskId: null, reviewState: null, reviewKind: null,
     dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
     completedAt: null, reviewedAt: null,
-    sourceRef: null, doneWhen: null, closedBy: null,
+    sourceRef: null, doneWhen: null, closedBy: null, closedByJudge: null, owner: 'person',
     createdAt: '2026-08-01T00:00:00+00:00', updatedAt: '2026-08-01T00:00:00+00:00',
     ...over,
   };
@@ -64,40 +69,63 @@ describe('deriveStatus', () => {
   });
 });
 
-describe('sortTodos', () => {
-  it('default (created desc) + priority tiebreaker high>medium>low>none', () => {
-    const a = mk({ id: 'a', createdAt: '2026-08-05T00:00:00+00:00', priority: 'low' });
-    const b = mk({ id: 'b', createdAt: '2026-08-05T00:00:00+00:00', priority: 'high' }); // same date, higher pri
-    const c = mk({ id: 'c', createdAt: '2026-08-06T00:00:00+00:00', priority: 'none' }); // newest
-    const out = sortTodos([a, b, c], 'created', 'desc');
-    expect(out.map((t) => t.id)).toEqual(['c', 'b', 'a']); // c newest; b before a on tiebreak
+describe('orderOpen', () => {
+  const now = new Date(2026, 7, 7, 12);
+  const ids = (rows: ToDo[]) => orderOpen(rows, now).map((t) => t.id);
+  it('what is late or due within a week first, by its day; then by priority, the newest first', () => {
+    expect(ids([
+      mk({ id: 'low', priority: 'low' }), mk({ id: 'old', priority: 'medium', createdAt: '2026-08-01T00:00:00+00:00' }),
+      mk({ id: 'new', priority: 'medium', createdAt: '2026-08-05T00:00:00+00:00' }), mk({ id: 'high', priority: 'high' }),
+      mk({ id: 'far', priority: 'high', dueDate: '2026-12-31', createdAt: '2026-07-01T00:00:00+00:00' }), mk({ id: 'soon', priority: 'low', dueDate: '2026-08-10' }),
+      mk({ id: 'late', priority: 'low', dueDate: '2026-08-01' }),
+    ])).toEqual(['late', 'soon', 'high', 'far', 'new', 'old', 'low']);
   });
-  it('asc reverses primary order', () => {
-    const a = mk({ id: 'a', createdAt: '2026-08-05T00:00:00+00:00' });
-    const c = mk({ id: 'c', createdAt: '2026-08-06T00:00:00+00:00' });
-    expect(sortTodos([a, c], 'created', 'asc').map((t) => t.id)).toEqual(['a', 'c']);
+  it('what somebody already works on comes last, whatever its priority and day', () => {
+    expect(ids([mk({ id: 'with', priority: 'high', dueDate: '2026-08-01', dispatchedTabLabel: 'Swarm Out' }), mk({ id: 'mine', priority: 'low' })])).toEqual(['mine', 'with']);
+    // and among those, the one that is late first
+    expect(ids([mk({ id: 'no day', priority: 'high', dispatchedTabLabel: 'x' }), mk({ id: 'late', priority: 'low', dueDate: '2026-08-01', dispatchedTabLabel: 'x' })])).toEqual(['late', 'no day']);
   });
-  it('sort by priority uses PRIORITY_RANK', () => {
-    const hi = mk({ id: 'hi', priority: 'high' });
-    const lo = mk({ id: 'lo', priority: 'low' });
-    expect(sortTodos([lo, hi], 'priority', 'asc').map((t) => t.id)).toEqual(['hi', 'lo']);
-    expect(PRIORITY_RANK.high).toBeLessThan(PRIORITY_RANK.none);
+  it('leaves the rows it was given as they are', () => {
+    const rows = [mk({ id: 'a', priority: 'low' }), mk({ id: 'b', priority: 'high' })];
+    orderOpen(rows, now);
+    expect(rows.map((t) => t.id)).toEqual(['a', 'b']);
   });
-  it('sort by title is alphabetical', () => {
-    const z = mk({ id: 'z', title: 'zebra' });
-    const a = mk({ id: 'a', title: 'apple' });
-    expect(sortTodos([z, a], 'title', 'asc').map((t) => t.id)).toEqual(['a', 'z']);
+});
+
+describe('when it is due', () => {
+  const now = new Date(2026, 7, 7, 12);
+  it('is a day: a bare date as written, a time with a zone in the person\'s own zone', () => {
+    expect(dueDay(mk({ dueDate: '2026-12-31' }))).toBe('2026-12-31');
+    expect(dueDay(mk({ dueDate: '2026-12-31T00:00:00' }))).toBe('2026-12-31');
+    // written by the form for this day, read back as this day in any zone
+    expect(dueDay(mk({ dueDate: endOfDay('2026-12-31') }))).toBe('2026-12-31');
+    // a bare date as the backend gives it back: that day, west of Greenwich too
+    for (const v of ['2026-12-31T00:00:00Z', '2026-12-31T00:00:00+00:00', '2026-12-31T00:00:00.000Z']) expect(dueDay(mk({ dueDate: v }))).toBe('2026-12-31');
+    expect(dueDay(mk())).toBe('');
+    expect(dueDay(mk({ dueDate: 'tomorrow' }))).toBe('');
   });
-  it('is a pure function (does not mutate input array)', () => {
-    const input = [mk({ id: 'a', createdAt: '2026-08-05T00:00:00+00:00' }), mk({ id: 'b', createdAt: '2026-08-06T00:00:00+00:00' })];
-    const snapshot = input.map((t) => t.id);
-    sortTodos(input, 'created', 'desc');
-    expect(input.map((t) => t.id)).toEqual(snapshot);
+  it('today is not late yet; a week away is soon', () => {
+    const at = (dueDate: string) => dueState(mk({ dueDate }), now);
+    expect([at('2026-08-06'), at('2026-08-07'), at('2026-08-14'), at('2026-08-15')]).toEqual(['late', 'soon', 'soon', 'later']);
+    expect(dueState(mk(), now)).toBeNull();
   });
-  it('completed sorts nulls last (dateless completedAt below dated)', () => {
-    const done = mk({ id: 'done', completedAt: '2026-08-06T00:00:00+00:00' });
-    const notdone = mk({ id: 'notdone', completedAt: null });
-    expect(sortTodos([notdone, done], 'completed', 'desc')[0].id).toBe('done');
+});
+
+describe('mergeRows', () => {
+  it('one row per ToDo, the newer of two, and none that was deleted', () => {
+    const rows = mergeRows([mk({ id: 'a', title: 'old' }), mk({ id: 'x', status: 'deleted' })],
+      [mk({ id: 'a', title: 'new', updatedAt: '2026-08-02T00:00:00+00:00' }), mk({ id: 'b' })]);
+    expect(rows.map((t) => [t.id, t.title])).toEqual([['a', 'new'], ['b', 't']]);
+  });
+});
+
+describe('mergeWorkPacket', () => {
+  it('changes what it is given and keeps every other key, known or not', () => {
+    const had = { next_step: 'old', files: ['a.ts'], commits: ['abc'], notes: 'keep', later_key: { x: 1 } };
+    expect(JSON.parse(mergeWorkPacket(JSON.stringify(had), { next_step: 'new' }))).toEqual({ ...had, next_step: 'new' });
+  });
+  it('an emptied only key is sent as "", which is stored (undefined would be dropped)', () => {
+    expect(mergeWorkPacket(JSON.stringify({ next_step: 'old' }), { next_step: '' })).toBe('');
   });
 });
 
@@ -137,10 +165,9 @@ describe('To Confirm', () => {
   });
 });
 
-// type-only guard: SortKey union stays the 7 columns
-it('SortKey covers all sortable columns', () => {
-  const keys: SortKey[] = ['priority', 'title', 'source', 'status', 'created', 'updated', 'completed'];
-  expect(keys).toHaveLength(7);
+it('why one waits for the person: done, the rest is theirs, or its date passed', () => {
+  const w = (wp: object | null) => waitOf(mk({ reviewState: 'completed', linkedContext: wp && JSON.stringify(wp) }));
+  expect([w(null), w({ review_suggested_by: 'swarm' }), w({ review_suggested_by: 'close_judge' }), w({ review_suggested_then: 'expire' })]).toEqual(['done', 'done', 'yours', 'lapsed']);
 });
 
 describe('canDoInTab', () => {
@@ -149,7 +176,7 @@ describe('canDoInTab', () => {
     sourceType: 'manual', status: 'pending', priority: 'none', dueDate: null,
     linkedContext: null, taskId: null, reviewState: null, reviewKind: null,
     dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
-    completedAt: null, reviewedAt: null, sourceRef: null, doneWhen: null, closedBy: null,
+    completedAt: null, reviewedAt: null, sourceRef: null, doneWhen: null, closedBy: null, closedByJudge: null, owner: 'person',
     createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
   } as unknown as ToDo;
   it('offers an open ToDo, and one already in a chat tab', () => {
@@ -157,7 +184,9 @@ describe('canDoInTab', () => {
     expect(canDoInTab({ ...base, dispatchedTabLabel: 'Tab 2', dispatchedAt: '2026-12-02T00:00:00Z' })).toBe(true);
   });
   it('refuses a ToDo Swarm Out holds (a tab dispatch would let it be handed twice)', () => {
-    expect(canDoInTab({ ...base, dispatchedTabLabel: 'Swarm Out', dispatchedAt: '2026-12-02T00:00:00Z' })).toBe(false);
+    const held = { ...base, dispatchedTabLabel: 'Swarm Out', dispatchedAt: '2026-12-02T00:00:00Z' };
+    expect(canDoInTab(held)).toBe(false);
+    expect(withSwarmOut(held)).toBe(true);
   });
   it('refuses a closed ToDo', () => {
     expect(canDoInTab({ ...base, status: 'handled' } as ToDo)).toBe(false);
@@ -178,9 +207,5 @@ describe('sourceLabel', () => {
   });
   it('shows a value this build does not know as it is', () => {
     expect(sourceLabel(tOf(en), 'from_the_future' as ToDoSourceType)).toBe('from_the_future');
-  });
-  it('sorting still goes by the raw value', () => {
-    const rows = [mk({ sourceType: 'manual' }), mk({ sourceType: 'ai_detected' }), mk({ sourceType: 'chat' })];
-    expect(sortTodos(rows, 'source', 'asc').map((r) => r.sourceType)).toEqual(['ai_detected', 'chat', 'manual']);
   });
 });

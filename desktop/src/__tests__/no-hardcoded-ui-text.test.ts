@@ -179,7 +179,7 @@ describe('CI wiring', () => {
     const files = [
       'src/components/layout/navTable.ts', 'src/components/layout/brainMapModel.ts',
       'src/components/workspace-explorer/FileContextMenu.tsx', 'src/components/common/BackendStartupOverlay.tsx',
-      'src/components/layout/LibraryOverlay.tsx', 'src/components/layout/ToDoOverlay.tsx',
+      'src/components/layout/LibraryOverlay.tsx', 'src/components/places/needs/OwnList.tsx',
       'src/components/settings/hiveComponents.tsx', 'src/services/hive.ts', 'src/services/api.ts',
       'src/hooks/useUnifiedAttachments.ts', 'src/hooks/backendIssue.ts',
     ].map((f) => join(desktop, f));

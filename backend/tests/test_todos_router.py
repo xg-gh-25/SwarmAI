@@ -275,7 +275,7 @@ class TestListTodos:
         assert len(resp.json()) <= 3
 
     def test_list_limit_accepts_flow_board_500(self, client: TestClient, workspace_id: str):
-        """The Flow board (ToDoOverlay) fetches limit=500 to derive zones client-side.
+        """The Flow board (the person's list) fetches limit=500 to derive zones client-side.
         The router cap MUST accept it (aligned to todo_manager.list's min(limit,1000)
         authority) — a le=200 cap here 400'd the Flow tab and was mislabeled a backend
         outage. Regression guard for that bug."""
@@ -369,6 +369,24 @@ class TestFlowClosureEndpoints:
         key = "AKIA" + "ABCDEFGHIJKLMNOP"
         ok = client.put(f"/api/todos/{todo['id']}", json={"title": f"Rotate {key}"})
         assert ok.status_code == 200 and key not in ok.json()["title"]
+
+    def test_a_due_date_can_be_taken_off_and_an_edit_without_one_keeps_it(
+            self, client: TestClient, workspace_id: str):
+        todo = _create_todo(client, workspace_id, due_date="2099-12-31T00:00:00")
+        url = f"/api/todos/{todo['id']}"
+        assert client.put(url, json={"title": "Renamed"}).json()["due_date"].startswith("2099-12-31")
+        assert client.put(url, json={"due_date": None}).json()["due_date"] is None
+
+    @pytest.mark.parametrize("due,status", [(None, "pending"), ("2099-12-31T23:59:59Z", "pending"),
+                                            ("2020-01-02T00:00:00Z", "overdue")])
+    def test_an_overdue_todo_given_another_day_is_open_work_again(
+            self, client: TestClient, workspace_id: str, due, status):
+        import asyncio
+        from database import db
+        todo = _create_todo(client, workspace_id, due_date="2020-01-01T00:00:00")
+        asyncio.run(db.todos.update(todo["id"], {"status": "overdue"}))
+        assert client.put(f"/api/todos/{todo['id']}", json={"due_date": due}).status_code == 200
+        assert asyncio.run(db.todos.get(todo["id"]))["status"] == status
 
     def test_an_edit_of_linked_context_has_its_credentials_redacted(
             self, client: TestClient, workspace_id: str):

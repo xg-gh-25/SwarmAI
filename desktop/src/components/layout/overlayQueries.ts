@@ -78,7 +78,7 @@ export const overlayQuery = {
   todo: (windowDays: number | null) => ({
     queryKey: ['overlay', 'todo', windowDays] as const,
     queryFn: async () => {
-      // active + windowed terminal, fetched together (the overlay merges them)
+      // active + windowed terminal, fetched together (the page merges them)
       const [list, hist] = await Promise.all([
         todosService.list('swarmws', undefined, TODO_FETCH_CAP),
         todosService.history(TODO_FETCH_CAP, windowDays ?? undefined),
@@ -360,12 +360,13 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   context: () => [overlayQuery.contextLite()],
   library: () => [overlayQuery.libraryNative(), overlayQuery.libraryRecent(), overlayQuery.libraryMounts()],
   'brain-hub': () => [brainsWithPinnedQuery()],
-  todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS)],
+  todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS), overlayQuery.needsYou()],
   pollinate: () => [overlayQuery.pollinateWorks()],
   pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],
   jobs: () => [overlayQuery.botsRoster(), overlayQuery.jobsRoster()],
   capabilities: () => [overlayQuery.capabilitiesApps()],
-  'needs-you': () => [overlayQuery.needsYou()],
+  // one page: what is to decide, and the person's own list beside it
+  'needs-you': () => [overlayQuery.needsYou(), overlayQuery.todo(TODO_DEFAULT_DAYS)],
   // Bots opens on the overview: the roster, what waits in the Inbox, today's picks, the jobs
   bots: () => [overlayQuery.botsRoster(), overlayQuery.inboxItems('reply', 'inbox'), overlayQuery.inboxItems('aware', 'inbox'),
     overlayQuery.inboxTrends(), overlayQuery.jobsRoster()],

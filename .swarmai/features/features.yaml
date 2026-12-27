@@ -39,15 +39,14 @@ features:
       - desktop/src/components/layout/pipelineRows.ts
     spec: specs/pipeline-view-vmna.spec.ts
   - id: todo-view-55s5
-    title: ToDo opens beside the decisions in Needs You
-    reach: Click Needs You in the left nav, then ToDo in its bar
-    expect: The ToDos show inside the window and Chats leads back to the chat
+    title: Needs You says what is to decide and keeps the person's own list
+    reach: Click Needs You in the left nav
+    expect: The first line says how many things there are to decide, the same number as the nav; a line typed in the person's own list is a ToDo that opens in place, can be edited and finished, and is taken back; a ToDo said to be done is one more to decide, and confirming it takes it out of the number
     target: app
     owns:
       - backend/routers/todos.py
-      - desktop/src/components/layout/ToDoOverlay.tsx
-      - desktop/src/components/layout/todoTable.ts
       - desktop/src/components/layout/todoWorkPacket.ts
+      - desktop/src/components/places/needs/
     spec: specs/todo-view-55s5.spec.ts
   - id: jobs-view-k98s
     title: Scheduled jobs open inside Bots
@@ -146,7 +145,6 @@ features:
       - desktop/src/components/layout/LibraryOverlay.tsx
       - desktop/src/components/layout/LibraryTree.tsx
       - desktop/src/components/layout/libraryRecent.ts
-      - desktop/src/components/layout/NeedYouOverlay.tsx
       - desktop/src/components/layout/NeedsYouRow.tsx
       - desktop/src/components/layout/NewBrainOverlay.tsx
       - desktop/src/components/layout/PollinateOverlay.tsx
