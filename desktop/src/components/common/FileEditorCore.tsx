@@ -17,7 +17,7 @@
  * - `SearchBar`      — Floating Cmd+F search bar
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useContext } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useDeferredValue, useContext, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { useHighlighter } from '../../utils/lazyLibs';
@@ -40,6 +40,9 @@ import { PreviewOutline } from './previewFind/PreviewOutline';
 import { FIND_BAR, usePreviewFind } from './previewFind/usePreviewFind';
 import { textPieces } from './previewFind/previewText';
 import { highlightRegistry } from './highlightRegistry';
+import { ChangesStep, SHOWS_CHANGES, TakeBackButton } from './changes/ChangeParts';
+import { linesNear, takeBack } from './changes/textChanges';
+import { useTextRound } from './changes/useTextRound';
 import { openInSystemApp } from '../../utils/openExternal';
 import { isMac } from '../../utils/platform';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
@@ -82,7 +85,8 @@ import type { CanvasFileViewReport, CanvasFileView } from '../../utils/uiContext
 export const HIGHLIGHT_DEBOUNCE_MS = 150;
 
 /** Panel only: bottom padding of every content scroll layer, so the last lines
- *  scroll clear of the floating bar (a ~30px group + 10px inset + breathing room). */
+ *  scroll clear of the floating bar (a ~30px group + 10px inset + breathing room); more
+ *  when the bar is higher. */
 export const PANEL_FLOAT_PAD = 56;
 
 /** `swarm:file-changed` for the open file: at most one read per this many ms (C5). */
@@ -135,6 +139,15 @@ export function changedLineSet(before: string, after: string): Set<number> {
   return changed;
 }
 
+
+/** The selected words without those struck through (what the last turn removed is drawn among
+ *  them); null when none are. */
+function withoutGone(range: Range): string | null {
+  const part = range.cloneContents();
+  const gone = part.querySelectorAll('[data-gone]');
+  gone.forEach((el) => el.remove());
+  return gone.length ? part.textContent : null;
+}
 
 export interface FileEditorCoreProps {
   filePath: string;
@@ -196,6 +209,13 @@ export interface FileEditorCoreProps {
   /** The chat this file is open beside runs a turn, so Swarm may be writing the file: no
    *  direct edits in the preview until it is done. */
   turnRunning?: boolean;
+  /** Another value each time the text on show is found to be an older one than on disk: it is
+   *  read again, unless there are unsaved edits. */
+  behind?: object | null;
+  /** More for the file's bar: its versions. */
+  bar?: ReactNode;
+  /** Something else in the file's place (an older version of it): the bar has only `bar` then. */
+  over?: ReactNode;
 }
 
 /* ------------------------------------------------------------------ */
@@ -372,6 +392,9 @@ interface DiffViewProps {
   editingComment?: ReviewComment | null;
   /** Extra scroll room at the end (the panel's floating bar covers the bottom). */
   bottomPad?: number;
+  /** The last turn's changes, by the rows they end at: each can be taken back. `at`: the rows
+   *  of the one stepped to. */
+  round?: { at: [number, number] | null; moves: number; ends: Map<number, number>; takeBack?: (k: number) => void } | null;
 }
 
 function DiffView({
@@ -385,6 +408,7 @@ function DiffView({
   getCommentForDiffIndex,
   editingComment,
   bottomPad,
+  round,
 }: DiffViewProps) {
   const gutterW = diffGutterWidth(lines);
   const { t } = useTranslation();
@@ -398,6 +422,13 @@ function DiffView({
       setDiffScrollTop(scrollRef.current.scrollTop);
     }
   }, []);
+
+  // The change that was stepped to comes into view.
+  const from = round?.at?.[0];
+  useEffect(() => {
+    const row = from === undefined ? undefined : scrollRef.current?.children[from] as HTMLElement | undefined;
+    if (row && scrollRef.current) scrollRef.current.scrollTop = Math.max(0, row.offsetTop - scrollRef.current.clientHeight / 4);
+  }, [from, round?.moves]);
 
   // Active line for popover
   const activeLine = activePopoverIndex != null ? lines[activePopoverIndex] : null;
@@ -417,6 +448,7 @@ function DiffView({
       {lines.map((line, i) => {
         const hasComment = getCommentForDiffIndex ? !!getCommentForDiffIndex(i) : false;
         const isPopoverTarget = activePopoverIndex === i;
+        const change = round?.takeBack ? round.ends.get(i) : undefined;
         return (
           <DiffRow
             key={i}
@@ -427,11 +459,15 @@ function DiffView({
               isInteractive && !hasComment && !isPopoverTarget && 'hover:brightness-95 dark:hover:brightness-110',
               isPopoverTarget && 'ring-1 ring-[var(--color-primary)]/40',
               hasComment && !isPopoverTarget && 'ring-1 ring-amber-500/30',
+              round?.at && i >= round.at[0] && i <= round.at[1] && 'diff-row-current',
             )}
             onClick={isInteractive ? () => onLineClick!(i) : undefined}
-            label={isInteractive ? t('ui.FileEditorCore.commentOnDiffLine', { line: i + 1 }) : undefined}
-            tail={hasComment && (
-              <span className="shrink-0 pr-2 text-[11px] self-center" title={t('ui.FileEditorCore.hasComment')}>💬</span>
+            label={isInteractive && change === undefined ? t('ui.FileEditorCore.commentOnDiffLine', { line: i + 1 }) : undefined}
+            tail={(hasComment || change !== undefined) && (
+              <>
+                {hasComment && <span className="shrink-0 pr-2 text-[11px] self-center" title={t('ui.FileEditorCore.hasComment')}>💬</span>}
+                {change !== undefined && <TakeBackButton k={change} onTakeBack={round!.takeBack!} />}
+              </>
             )}
           />
         );
@@ -601,10 +637,14 @@ export default function FileEditorCore({
   onViewChange,
   onEscape,
   turnRunning,
+  behind,
+  bar,
+  over,
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
   const toast = useContext(ToastContext);
-  const shown = useContext(CanvasShown);
+  // under an older version the editor stays as it is, and takes no keys
+  const shown = useContext(CanvasShown) && !over;
   // The file's rendered preview, if it has one — the ONE table in ./filePreviews
   // (md / svg / ipynb / mermaid; canvas-file-types.md P3).
   const previewKind = previewKindOf(fileName);
@@ -647,7 +687,7 @@ export default function FileEditorCore({
   // so the popover lands on the selection at any app zoom.
   const [selectionPopoverPos, setSelectionPopoverPos] = useState<SelectionPos | null>(null);
   const [showSelectionComment, setShowSelectionComment] = useState(false);
-  // Lines of the current selection (source view only; the preview has no line map).
+  // Lines of the current selection; null when the preview cannot tell them.
   const [selectionLines, setSelectionLines] = useState<[number, number] | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   // The selection being commented on stays marked while the comment popover is open:
@@ -888,11 +928,14 @@ export default function FileEditorCore({
     setUnsavedAsk(about);
     setShowUnsavedWarning(true);
   };
+  const markdownDrawn = variant === 'panel' && previewKind === 'markdown';
+  const endRoundRef = useRef<(() => void) | undefined>(undefined);
   const direct = useBlockEdit({
-    on: variant === 'panel' && previewKind === 'markdown' && previewOn && !showDiff && !review.isReviewMode,
+    on: markdownDrawn && previewOn && !showDiff && !review.isReviewMode && !over,
+    lines: !(markdownDrawn && canDrawPreview('markdown', content)) && !over,
     why: readonly ? 'readonly' : turnRunning ? 'running' : null,
     content, contentRef, rendered: previewContent, saved: !hasUnsavedEdits, viewRef: previewRef,
-    write: (text) => { takeText(text); void save(false); },
+    write: (text, by) => { if (by === 'edit') endRoundRef.current?.(); takeText(text); void save(false); },
     ask: (mine) => { refusedEditRef.current = mine; askWhichStays('conflict'); },
     placeToolbar: (top) => {
       if (top !== null) setSelectionPopoverPos((pos) => pos && { ...pos, top });
@@ -939,13 +982,64 @@ export default function FileEditorCore({
     [review],
   );
 
+  // What the last turn changed: on the preview of a Markdown file, else in the line view.
+  const onPreview = markdownDrawn && canDrawPreview('markdown', direct.shown);
+  const round = useTextRound({
+    text: onPreview ? direct.shown : content,
+    drawable: onPreview,
+    onPlace: (line, change) => {
+      if (review.isReviewMode) review.toggleReviewMode();
+      setShowDiff(!onPreview && change >= 0);
+      setPreviewOn(onPreview);
+      if (change >= 0) round.open(change);
+      setPlace({ line, change });
+    },
+    onLost: () => toast?.addToast({ severity: 'info', message: t('ui.CanvasReview.placeGone'), autoDismiss: true, id: 'canvas-place' }),
+  });
+  endRoundRef.current = round.end;
+  const [place, setPlace] = useState<{ line: number; change: number } | null>(null);
+  const roundInLines = !onPreview && showDiff && round.on;
+  // its line view goes with it: what is left would be a comparison with something else
+  const wasInLines = useRef(false);
+  useEffect(() => {
+    if (wasInLines.current && !roundInLines && showDiff) setShowDiff(false);
+    wasInLines.current = roundInLines;
+  }, [roundInLines, showDiff]);
+  /** In the line view, the one just taken back: its button is gone. */
+  const tookBack = useRef<number | null>(null);
+  useEffect(() => {
+    const k = tookBack.current;
+    const root = rootRef.current;
+    if (k === null || !root) return;
+    tookBack.current = null;
+    const next = [...root.querySelectorAll<HTMLElement>('.md-take-back')];
+    (next[Math.min(k, next.length - 1)] ?? root.querySelector<HTMLElement>('[data-shows-changes]:enabled') ?? root.querySelector<HTMLElement>('[role="radio"]:enabled'))
+      ?.focus({ preventScroll: true });
+  }, [round.changes]);
+  const takeBackChange = readonly || turnRunning || !round.changes ? undefined : (k: number) => {
+    const { now, list } = round.changes!;
+    if (direct.takeBack(now, takeBack(now, list[k]), list[k].hunks[0].from) && roundInLines) tookBack.current = k;
+  };
+
   // Compute diff lines — declared early because callbacks and memos below depend on it.
   // Skip on large files: computeLineDiff is an O(n) LCS that blocks the main thread.
   const diffLines = useMemo(() => {
     if (!showDiff) return [];
+    if (roundInLines && round.changes) return shouldProcessSync(content.length) ? round.changes.lines : linesNear(round.changes.lines, 3);
     if (!shouldProcessSync(content.length) || !shouldProcessSync(originalContent.length)) return [];
     return computeLineDiff(originalContent, content);
-  }, [showDiff, originalContent, content]);
+  }, [showDiff, originalContent, content, roundInLines, round.changes]);
+  // the rows of each change: runs of changed lines, one after the other
+  const roundRows = useMemo(() => {
+    if (!roundInLines) return [];
+    const rows: [number, number][] = [];
+    diffLines.forEach((l, i) => {
+      if (l.type === 'unchanged') return;
+      const last = rows[rows.length - 1];
+      if (last && last[1] === i - 1) last[1] = i; else rows.push([i, i]);
+    });
+    return rows;
+  }, [roundInLines, diffLines]);
 
   // Derived: maps diff-line index → comment id
   const diffCommentMap = useMemo(() => {
@@ -1071,6 +1165,7 @@ export default function FileEditorCore({
     window.getSelection()?.removeAllRanges();
   }, []);
 
+  const closeRound = round.close;
   const handleAddSelectionComment = useCallback(
     (text: string) => {
       const added = review.addSelectionComment(selectionText, text, selectionLines);
@@ -1080,8 +1175,9 @@ export default function FileEditorCore({
         setPendingRangesVersion((v) => v + 1);
       }
       closeSelection();
+      closeRound();
     },
-    [review, selectionText, selectionLines, commentMark, closeSelection],
+    [review, selectionText, selectionLines, commentMark, closeSelection, closeRound],
   );
 
   const handleSendAllComments = useCallback(() => {
@@ -1136,6 +1232,7 @@ export default function FileEditorCore({
     }
     const added = review.addSelectionComment(selectionText, text, selectionLines);
     closeSelection();
+    closeRound();
     sendComments([added.id]);
   };
   const handleGutterSendNow = (text: string, lineNumber: number, existing?: ReviewComment): InjectOutcome | 'handled' => {
@@ -1162,6 +1259,7 @@ export default function FileEditorCore({
   // preview, placed under its rect. A collapsed selection clears the toolbar unless
   // the comment popover is open (same rule as the textarea).
   const onDirectSelect = direct.onSelect;
+  const linesOfSelection = direct.selectedLines;
   const handlePreviewSelect = useCallback(() => {
     const sel = window.getSelection();
     const box = previewRef.current;
@@ -1172,15 +1270,15 @@ export default function FileEditorCore({
       const sc = rectToCssScale();
       lastSelectionRef.current = { kind: 'preview', range: range.cloneRange() };
       onDirectSelect(range);
-      setSelectionText(text);
-      setSelectionLines(null);
+      setSelectionText(withoutGone(range) ?? text);
+      setSelectionLines(linesOfSelection(range, content));
       setSelectionPopoverPos({ top: r.bottom * sc + 4, left: Math.max(8, Math.min(r.left * sc, layoutViewportWidth() - 240)), selTop: r.top * sc, selBottom: r.bottom * sc });
     } else if (!showSelectionComment) {
       onDirectSelect(null);
       setSelectionText('');
       setSelectionPopoverPos(null);
     }
-  }, [showSelectionComment, onDirectSelect]);
+  }, [showSelectionComment, onDirectSelect, linesOfSelection, content]);
 
   // Attach the selection to the chat (round 2, G4): a quote appended to what the
   // user typed, focused, not sent.
@@ -1490,9 +1588,10 @@ export default function FileEditorCore({
     // comment box, the unsaved question): those are layers and answer Escape themselves.
     if (!rootRef.current?.contains(e.target as Node)) return;
     e.preventDefault();
-    if (!showSearch && onEscape?.()) return;
+    if ((!showSearch || over) && onEscape?.()) return;
+    if (over) return;
     handleEscape();
-  }, [variant, handleEscape, showSearch, onEscape]);
+  }, [variant, handleEscape, showSearch, onEscape, over]);
   // The unsaved-changes question is a layer of its own: Escape is "continue editing".
   const unsavedRef = useRef<HTMLDivElement>(null);
 
@@ -1600,10 +1699,11 @@ export default function FileEditorCore({
 
   /** Refetch the file from disk and apply it (with changed-line highlight).
    *  Shared by the Reload button and its unsaved-edits confirm path. */
-  const doReload = useCallback(async () => {
+  const doReload = useCallback(async (kind?: 'behind') => {
     try {
       const resp = await api.get<{ content: string; revision?: string }>('/workspace/file', { params: { path: filePath, text_only: 1 } });
       const fresh = resp.data.content;
+      if (kind === 'behind' && hasUnsavedEditsRef.current) return; // typed during the read
       tookFromDisk(fresh, resp.data.revision);
       if (fresh !== contentRef.current) {
         const oldLines = (contentRef.current || '').split('\n');
@@ -1622,6 +1722,9 @@ export default function FileEditorCore({
       }
     } catch { /* file gone — ignore */ }
   }, [filePath, onContentChange, tookFromDisk]);
+
+  // Written by a program the turn ran, which tells nobody: the turn's version says so.
+  useEffect(() => { if (behind && !hasUnsavedEditsRef.current) void doReload('behind'); }, [behind]); // eslint-disable-line react-hooks/exhaustive-deps -- once each time
 
   /** Discard unsaved edits AND reload from disk (Reload button's confirm path).
    *  Distinct from handleDiscardChanges (Close's path), which reverts + closes. */
@@ -1655,6 +1758,29 @@ export default function FileEditorCore({
     if (!shouldProcessSync(content.length)) return [];
     return findAllMatches(content, searchQuery);
   }, [content, searchQuery, inPreview]);
+
+  // To the place of a comment that is in no change, and to the change that was stepped to.
+  const showLine = direct.showLine;
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  useEffect(() => {
+    if (!place || place.change >= 0) return undefined;
+    if (onPreview) { showLine(place.line); return undefined; }
+    // the text may have come up only now: its lines are measured a frame later
+    const id = requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (ta) ta.scrollTop = Math.max(0, lineTop(layoutRef.current, place.line) - ta.clientHeight / 4);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [place, onPreview, showLine]);
+  const { on: roundOn, at: roundAt, moves } = round;
+  useEffect(() => {
+    const view = previewRef.current;
+    const el = roundOn ? view?.querySelector(`[data-change="${roundAt}"]`) : null;
+    if (!view || !el) return;
+    const frame = view.getBoundingClientRect();
+    view.scrollTop += (el.getBoundingClientRect().top - frame.top - frame.height / 4) * rectToCssScale();
+  }, [roundOn, moves]); // eslint-disable-line react-hooks/exhaustive-deps -- when it is stepped to; not when one before it was taken back
 
   const handleSelect = useCallback(() => {
     if (!textareaRef.current) return;
@@ -1861,7 +1987,15 @@ export default function FileEditorCore({
   // editor also reloads on an agent write, on window focus and when the window is
   // shown again; an edit made elsewhere can still need it). Copy path and attach are in
   // the send-out menu (file-viewer/SendOut). No Close (the list is the selector).
-  const floatPad = iconOnly ? { paddingBottom: PANEL_FLOAT_PAD } : undefined;
+  // In a narrow Canvas the bar is two rows high: the space follows it.
+  const [barHeight, setBarHeight] = useState(0);
+  const barRef = useCallback((bar: HTMLDivElement | null) => {
+    if (!bar || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => setBarHeight(bar.offsetHeight));
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, []);
+  const floatPad = iconOnly ? { paddingBottom: Math.max(PANEL_FLOAT_PAD, barHeight + 10) } : undefined;
   const hasPreview = !!previewKind;
   const view: 'preview' | 'source' | 'changes' = showDiff ? 'changes' : previewOn ? 'preview' : 'source';
   // What the user actually sees: a preview too large to draw shows the raw source.
@@ -1871,40 +2005,52 @@ export default function FileEditorCore({
   useEffect(() => {
     onViewChange?.({ path: filePath, view: shownView, review: reviewOn });
   }, [onViewChange, filePath, shownView, reviewOn]);
-  const changesOff = (!isDirty || !!baselinePending) && !showDiff;
+  // In the preview "Changes" is what the last turn changed, while there is that to see; in Edit
+  // it stays the comparison with the original. A text without a drawn preview has the one view
+  // for both.
+  const offered = round.count > 0 && (onPreview ? previewOn && !showDiff : true);
+  const changesOff = (!isDirty || !!baselinePending) && !showDiff && !offered;
   const pickView = (v: 'preview' | 'source' | 'changes') => {
-    if (v === 'changes') { if (!changesOff) setShowDiff(true); return; }
+    if (v === 'changes') {
+      if (offered) round.open();
+      if (!changesOff && !(offered && onPreview)) setShowDiff(true);
+      return;
+    }
+    round.close();
     setShowDiff(false);
     if (hasPreview) setPreviewOn(v === 'preview');
   };
   const views = [
     ...(hasPreview ? [['preview', t('ui.FileEditorCore.preview'), 'visibility'] as const] : []),
     ['source', t('common.button.edit'), 'edit'] as const,
-    ['changes', t('ui.FileEditorCore.changes'), 'difference'] as const,
+    ['changes', offered ? t('ui.CanvasReview.changesN', { count: round.count }) : t('ui.FileEditorCore.changes'), 'difference'] as const,
   ];
+  const picked = round.on ? 'changes' : view;
   const panelBar = (
     <div
+      ref={barRef}
       className="canvas-bar editor-float-ink absolute inset-x-0 bottom-0 z-[3] pointer-events-none"
       data-testid="editor-panel-bar"
     >
     <div className="canvas-bar-row px-2.5 pb-2.5">
       <div className="editor-float-group pointer-events-auto" role="toolbar" aria-label={t('ui.FileEditorCore.fileViewAndActions')}>
-        <div role="radiogroup" aria-label={t('ui.FileEditorCore.view')} className="flex items-center gap-px">
+        {!over && <><div role="radiogroup" aria-label={t('ui.FileEditorCore.view')} className="flex items-center gap-px">
           {views.map(([id, label, icon]) => (
             <button
               key={id}
+              {...(id === 'changes' && SHOWS_CHANGES)}
               type="button"
               role="radio"
-              aria-checked={view === id}
+              aria-checked={picked === id}
               disabled={id === 'changes' && changesOff}
               onClick={() => pickView(id)}
               data-testid={`editor-view-${id}`}
               title={id === 'changes'
-                ? (baselinePending && !showDiff ? t('ui.FileEditorCore.loadingCommitted') : changesOff ? t('ui.FileEditorCore.noChanges') : t('ui.FileEditorCore.showChangesTitle'))
+                ? offered ? t('ui.CanvasReview.changesTitle') : round.count > 0 && onPreview && !showDiff ? t('ui.CanvasReview.inPreview') : (baselinePending && !showDiff ? t('ui.FileEditorCore.loadingCommitted') : changesOff ? t('ui.FileEditorCore.noChanges') : t('ui.FileEditorCore.showChangesTitle'))
                 : label}
               className={clsx(
                 'h-6 px-2 rounded-md text-[11.5px] transition-colors',
-                view === id
+                picked === id
                   ? 'editor-view-on'
                   : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]',
                 id === 'changes' && changesOff && 'opacity-40 cursor-not-allowed hover:text-[var(--color-text-muted)]',
@@ -1912,15 +2058,21 @@ export default function FileEditorCore({
             >
               <span className="canvas-bar-word">{label}</span>
               <span className="material-symbols-outlined icon-sm canvas-bar-glyph" data-glyph={icon} aria-hidden="true" />
+              {id === 'changes' && offered && <span className="canvas-bar-glyph-num" aria-hidden="true">{round.count}</span>}
             </button>
           ))}
         </div>
+        {(round.on || roundInLines) && (
+          <ChangesStep at={round.at} count={round.count} onStep={round.step}
+            onClose={round.close} />
+        )}
         <span className="w-px h-4 bg-[var(--color-border)] mx-0.5 shrink-0" aria-hidden="true" />
         <PreviewOutline key={filePath} on={inPreview && shown} busy={boxOpen} under={showSearch ? FIND_BAR : undefined} text={direct.shown} viewRef={previewRef} className={toolBtn} />
         {reloadBtn}
         {reviewBtn}
-        {openExternalBtn}
-        <SendOut filePath={filePath} fileName={fileName} unsaved={hasUnsavedEdits} />
+        {openExternalBtn}</>}
+        {bar}
+        {!over && <SendOut filePath={filePath} fileName={fileName} unsaved={hasUnsavedEdits} />}
         {syncDisabled && (
           <span
             className="px-1.5 text-[11px] text-[var(--color-warning,#d97706)] whitespace-nowrap"
@@ -1930,7 +2082,7 @@ export default function FileEditorCore({
             {t('ui.FileEditorCore.largeFile')}
           </span>
         )}
-        {showDiff && review.comments.length === 0 && (
+        {showDiff && !over && review.comments.length === 0 && (
           <span className="px-1.5 text-[11px] text-[var(--color-text-muted)] whitespace-nowrap" data-testid="diff-comment-hint">
             {t('ui.FileEditorCore.clickLineToComment')}
           </span>
@@ -2103,7 +2255,7 @@ export default function FileEditorCore({
         )}
 
         {/* Editor area */}
-        <div className="flex-1 relative overflow-hidden flex">
+        <div className="flex-1 relative isolate overflow-hidden flex" inert={!!over}>
           {showSearch && (
             <SearchBar
               searchQuery={searchQuery}
@@ -2131,6 +2283,9 @@ export default function FileEditorCore({
                 getCommentForDiffIndex={getCommentForDiffIndex}
                 editingComment={editingDiffComment}
                 bottomPad={floatPad?.paddingBottom}
+                round={roundInLines ? {
+                  at: roundRows[round.at] ?? null, moves: round.moves, ends: new Map(roundRows.map(([, end], k) => [end, k])), takeBack: takeBackChange,
+                } : null}
               />
             </div>
           ) : previewOn && previewKind ? (
@@ -2145,7 +2300,8 @@ export default function FileEditorCore({
                 {...direct.view}
                 data-testid={`${previewKind}-preview-box`}
               >
-                <BlockEditSurface edit={direct} markdown={previewKind === 'markdown'}>
+                <BlockEditSurface edit={direct} markdown={previewKind === 'markdown'}
+                  changes={round.on && round.changes ? { of: round.changes, at: round.at, takeBack: takeBackChange } : null}>
                   <PreviewBody
                     kind={previewKind}
                     content={direct.shown}
@@ -2348,7 +2504,7 @@ export default function FileEditorCore({
                 <textarea
                   ref={textareaRef}
                   value={content}
-                  onChange={(e) => { if (!readonly && !review.isReviewMode) { setContent(e.target.value); onContentChange?.(e.target.value); } }}
+                  onChange={(e) => { if (!readonly && !review.isReviewMode) { endRoundRef.current?.(); setContent(e.target.value); onContentChange?.(e.target.value); } }}
                   onScroll={handleScroll}
                   onSelect={handleSelect}
                   onClick={handleSelect}
@@ -2390,6 +2546,7 @@ export default function FileEditorCore({
         )}
 
 
+        {over && <div className="absolute inset-0 z-[1]" data-testid="editor-over">{over}</div>}
         {iconOnly && <BlockEditBar {...direct.bar} />}
         {iconOnly && panelBar}
 

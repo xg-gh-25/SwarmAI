@@ -939,12 +939,14 @@ def _resolve_file_path(
                 moved = None
             if moved is not None:
                 target = moved
-        if not _is_path_under(target, home) and not surfaced_ok:
+        # a file of the workspace by its whole path is what its relative path names, wherever
+        # the data folder is (outside $HOME for some installs)
+        is_external = not _is_path_under(target, workspace_root)
+        if is_external and not _is_path_under(target, home) and not surfaced_ok:
             raise HTTPException(
                 status_code=400,
                 detail=f"Absolute path must be under user home directory: {path}",
             )
-        is_external = not _is_path_under(target, workspace_root)
         return target, is_external
 
     # ── Relative path — apply traversal guard ──

@@ -60,7 +60,9 @@ test('a box on a picture goes to the chat with its comment and its crop', { tag:
   const crop = page.getByTestId('chat-picture').filter({ visible: true });
   await expect(crop).toHaveCount(1);
   await expect.poll(() => crop.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-  await expect(page.getByTestId('review-tray')).toHaveCount(0, { timeout: 30_000 });
+  // none waits any more, none is on its way (what became of them is said after the turn)
+  await expect(page.getByTestId('review-tray-count')).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId('review-tray-going')).toHaveCount(0, { timeout: 30_000 });
   expect((await stored())[0].state).not.toBe('pending');
 
   const rows = await (await request.get(`${api}/api/chat/sessions/${sid}/messages`)).json() as

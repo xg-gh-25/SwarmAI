@@ -70,6 +70,23 @@ def _agent():
 
 
 # ── versions ─────────────────────────────────────────────────────────────────
+def test_a_workspace_outside_the_home_folder_has_its_versions_too(client, ws, tmp_path, monkeypatch):
+    f = _listed(ws / "Out" / "a.md", "one\n")
+    f.write_text("two\n")
+    ov.save_after_turn(os.path.realpath(f))
+    monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+    listed = _versions(client, f).json()
+    assert listed["restorable"] is True
+    first = listed["versions"][-1]["id"]
+    assert client.get(f"/api/canvas/versions/{first}/content", params={"session_id": SID}).json()["content"] == "one\n"
+    assert _restore(client, first, listed["revision"]).status_code == 200 and f.read_text() == "one\n"
+    # a link in the workspace is no way to what is outside it
+    secret = tmp_path / "secret.md"
+    secret.write_text("s")
+    (ws / "Out" / "link.md").symlink_to(secret)
+    assert client.get("/api/workspace/file", params={"path": str(ws / "Out" / "link.md")}).status_code == 400
+
+
 def test_save_list_read_restore(client, ws):
     f = _listed(ws / "Out" / "a.md", "one\n")
     for text in ("two\n", "three\n"):
@@ -92,6 +109,43 @@ def test_save_list_read_restore(client, ws):
     f.write_text("changed on disk\n")
     assert _restore(client, first, out.json()["revision"]).status_code == 409
     assert f.read_text() == "changed on disk\n"
+
+
+def test_the_list_says_what_a_restore_is_checked_against(client, ws, tmp_path):
+    """The file's revision now, a version's or not, and whether it may be written at all."""
+    f = _listed(ws / "Out" / "a.md", "one\n")
+    got = _versions(client, f).json()
+    assert got["revision"] == sha256_file(f) == got["versions"][0]["revision"] and got["restorable"] is True
+    f.write_text("by another program\n")
+    got = _versions(client, f).json()
+    assert got["revision"] == sha256_file(f) and not any(v["current"] for v in got["versions"])
+    assert _restore(client, got["versions"][0]["id"], got["revision"]).status_code == 200
+    f.unlink()
+    got = _versions(client, f).json()
+    assert got["revision"] == "" and got["restorable"] is True      # a deleted file can be put back
+    assert _restore(client, got["versions"][0]["id"], "").status_code == 200 and f.is_file()
+    for other in (tmp_path / "outside.md", ws / ".context" / "SOUL.md"):
+        assert _versions(client, _listed(other, "x\n")).json()["restorable"] is False
+    assert _versions(client, ws / "Out" / "none.md").json() == {"versions": [], "revision": "", "restorable": False}
+
+
+def test_the_list_is_read_without_a_caller_also_of_a_file_only_the_person_writes(client, ws):
+    """A read carries no key unless the app adds one: it is answered, only not restorable."""
+    from core import caller_identity
+    f = _listed(ws / ".context" / "MEMORY.md", "one\n")
+    assert _versions(client, f).json()["restorable"] is True
+    for headers in ({caller_identity.HEADER: ""}, _agent()):
+        got = client.get(f"/api/canvas/session/{SID}/versions", params={"path": str(f)}, headers=headers)
+        assert got.status_code == 200 and got.json()["restorable"] is False and len(got.json()["versions"]) == 1
+
+
+def test_a_restore_can_be_undone(client, ws):
+    f = _listed(ws / "Out" / "a.md", "one\n")
+    vid, rev = _then(f, "two\n")
+    rev = _restore(client, vid, rev).json()["revision"]
+    assert f.read_text() == "one\n"
+    two = next(v for v in _versions(client, f).json()["versions"] if v["n"] == 2)
+    assert _restore(client, two["id"], rev).status_code == 200 and f.read_text() == "two\n"
 
 
 def test_unknown_session_version_and_ids(client, ws):

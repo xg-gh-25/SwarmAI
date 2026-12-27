@@ -10,13 +10,17 @@
  * Questions: is the box drawn at 200 % the same one as at 100 %; is a click a small box; does a
  * drag pan, and draw nothing, out of comment mode; do the keys do all of it; does Escape leave
  * the box, then the mode, then nothing of ours; does a number open its comment; do typed words
- * survive a stray press and a rewrite of the file; are there no comments without a chat?
+ * survive a stray press and a rewrite of the file; are there no comments without a chat, nor on
+ * an older version; does a comment of the last round lead to its box?
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 import ImageRenderer from '../ImageRenderer';
 import { ViewerBarHost } from '../../ViewerBar';
 import { CanvasChat } from '../../canvasChat';
+import { ReviewContext, type FileReview } from '../../review/fileReview';
+import { VersionView } from '../../review/VersionView';
+import type { FileVersion } from '../../../../services/canvasVersions';
 import api from '../../../../services/api';
 import { setRemote } from '../../../../services/remoteSession';
 import { addCanvasComment, resetCanvasComments } from '../../../../services/canvasComments';
@@ -229,5 +233,42 @@ describe('where comments are not kept', () => {
     render(ui()); loaded();
     await act(async () => {});
     expect(screen.queryByTestId('image-box')).toBeNull();
+  });
+});
+
+describe('after a round', () => {
+  const comment = (box?: number[]) => ({ comment: { path: FILE, anchor: { kind: box ? 'region' : 'file', box } }, n: 1 });
+  const seen = () => screen.queryByTestId('image-box-seen');
+
+  it('a comment of the last round leads to its box, also out of view, and is pointed at for a moment', () => {
+    vi.useFakeTimers();
+    try {
+      const went = vi.fn();
+      const show = (goTo: unknown) => <ReviewContext.Provider value={{ goTo, went } as unknown as FileReview}>{ui()}</ReviewContext.Provider>;
+      const { rerender } = render(show(null)); loaded();
+      zoomTo200();                                                   // 1600 × 800 about the middle: the corner is out of view
+      rerender(show(comment([0, 0, 0.1, 0.1])));
+      expect(went).toHaveBeenCalledTimes(1);
+      expect(['left', 'top', 'width', 'height'].map((k) => Math.round(parseFloat(seen()!.style[k as 'left'])))).toEqual([0, 0, 160, 80]);
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(seen()).toBeNull();
+      rerender(show(comment()));                                     // on the whole picture: it is there
+      expect(went).toHaveBeenCalledTimes(2);
+      expect(seen()).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('an older version of a picture is only looked at', async () => {
+    const version = { id: 'v'.repeat(8), n: 1, size: 1 } as unknown as FileVersion;
+    const review = { session: 's1', path: FILE, file: null, running: false, focusMenu: { current: false }, see: vi.fn() } as unknown as FileReview;
+    render(
+      <CanvasChat.Provider value={{ sessionId: 's1', tabId: 't1' }}><ReviewContext.Provider value={review}><ViewerBarHost>
+        <VersionView review={review} version={version} viewType="image" fileName="home.png" unsaved={false} readOnly={false} onRestored={vi.fn()} />
+      </ViewerBarHost></ReviewContext.Provider></CanvasChat.Provider>);
+    await screen.findByTestId('image-stage');
+    loaded();
+    expect(img().src).toContain(version.id);
+    expect(screen.queryByTestId('image-comment-mode')).toBeNull();
+    expect(screen.queryByTestId('image-comment-off')).toBeNull();
   });
 });

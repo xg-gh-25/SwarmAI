@@ -29,12 +29,16 @@
  * What the backend does not know yet (what is going out, what is in a draft, a comment it did
  * not take) is kept in localStorage, so a restart loses none of it.
  *
+ * **After the round** (§4): the turn that read them settles the comments. Those of the last
+ * round (`useCanvasRound`) stay until the person is done with them, or the next batch leaves; one that was
+ * not answered can be put back into the list, once (`againCanvasComment`).
+ *
  * Only a click of the person's calls anything here. An HTML page's messages never do
  * (components/file-viewer/htmlPage).
  *
- * @exports useCanvasComments, loadCanvasComments, addCanvasComment, updateCanvasComment,
+ * @exports useCanvasComments, useCanvasRound, loadCanvasComments, addCanvasComment, updateCanvasComment,
  *   removeCanvasComment, clearCanvasComments, sendCanvasComments, canvasComment, byFile, onPage,
- *   forgetCanvasComments, sameFile, toReview, toAnchor, resetCanvasComments, ASK_EVERY_MS, and the types
+ *   againCanvasComment, placeCanvasComment, doneCanvasRound, forgetCanvasComments, sameFile, toReview, toAnchor, resetCanvasComments, ASK_EVERY_MS, and the types
  */
 import { useSyncExternalStore } from 'react';
 import api from './api';
@@ -116,6 +120,7 @@ interface Session extends Kept {
   /** a Send that still cuts its crops */
   cutting?: Promise<InjectOutcome>;
   snap: CanvasCommentsState;
+  round: CanvasComment[];
 }
 
 export interface CanvasCommentsState {
@@ -128,6 +133,7 @@ export interface CanvasCommentsState {
 }
 
 const NONE: CanvasCommentsState = { pending: [], going: [] };
+const NO_ROUND: CanvasComment[] = [];
 const MAX_DRAFTS = 5;
 const MAX_SAID = 5;
 let sessions = new Map<string, Session>();
@@ -178,7 +184,7 @@ function session(sid: string): Session {
     const k = kept(sid);
     s = {
       ...k, all: [...k.unsaved.values()].filter((c) => c !== null), loaded: false, edits: 0,
-      refused: new Set(), saving: new Map(), held: new Set(), snap: NONE,
+      refused: new Set(), saving: new Map(), held: new Set(), snap: NONE, round: NO_ROUND,
     };
     sessions.set(sid, s);
   }
@@ -192,6 +198,9 @@ function changed(sid: string) {
   const out = onTheWay(s);
   const all = s.all.filter((c) => c.state === 'pending');
   s.snap = { pending: all.filter((c) => !out.has(c.id)), going: all.filter((c) => out.has(c.id)), ...(s.cutting && { cutting: true }) };
+  const last = s.all.reduce((m, c) => (c.settled_at && c.settled_at > m ? c.settled_at : m), '');
+  const round = last ? s.all.filter((c) => c.settled_at === last) : NO_ROUND;
+  if (round.length !== s.round.length || round.some((c, i) => c !== s.round[i])) s.round = round;
   keep(sid, s);
   listeners.forEach((l) => l());
   schedule();
@@ -278,6 +287,11 @@ async function tell(sid: string, b: Batch): Promise<void> {
   const lost = b.ids.filter((id) => s.refused.has(id));
   const known = b.ids.filter((id) => !lost.includes(id) && s.all.some((c) => c.id === id && c.state === 'pending'));
   let now: CanvasComment[] = [];
+  // the next batch left: the last round is over. Not when this one is settled itself: it was
+  // told before, and only the answer did not come.
+  const done = s.all.filter((c) => c.settled_at);
+  if (done.length && !done.some((c) => c.batch?.client_id === b.clientId)) await clearSettled(sid);
+  if (mine !== gen || !s.batches.includes(b)) return;
   try {
     if (known.length) now = (await api.post<{ comments: CanvasComment[] }>(url(sid, '/sent'), { ids: known, client_id: b.clientId })).data?.comments ?? [];
     if (mine !== gen) return;
@@ -460,6 +474,47 @@ export function clearCanvasComments(sid: string): void {
   session(sid).snap.pending.forEach((c) => removeCanvasComment(sid, c.id));
 }
 
+// ── after the round ──────────────────────────────────────────────────────────
+
+/** Drop the settled ones, here and in the backend. Not reached: they are there again when the
+ *  list is read, and dropped with the next batch. */
+async function clearSettled(sid: string): Promise<void> {
+  const s = session(sid);
+  s.all = s.all.filter((c) => !c.settled_at);
+  s.edits++;
+  changed(sid);
+  try { await api.post(url(sid, '/clear'), {}); } catch { /* see above */ }
+  s.edits++;                                                       // a list read meanwhile still had them
+}
+
+/** The person is done with the last round's comments. */
+export const doneCanvasRound = (sid: string): Promise<void> => clearSettled(sid);
+
+/** Put a settled comment back into the list with its words, at once: its lines were those of an
+ *  older text, so they are left out until `placeCanvasComment` says them. Null when it is not
+ *  there any more: a second click adds no second one. */
+export function againCanvasComment(sid: string, id: string): CanvasComment | null {
+  const s = session(sid);
+  const c = s.all.find((x) => x.id === id && x.settled_at);
+  if (!c) return null;
+  s.all = s.all.filter((x) => x.id !== id);
+  store(sid, id, null);
+  const { line_start: _from, line_end: _to, ...anchor } = c.anchor;
+  return addCanvasComment(sid, c.path, c.text, anchor);
+}
+
+/** The lines a pending comment is on. Nothing when it is gone by then, or its words are in a
+ *  message already, on its way or in the draft: that text says no lines, and it stays the text
+ *  the comment goes with. */
+export function placeCanvasComment(sid: string, id: string, line_start: number, line_end: number): void {
+  const c = canvasComment(sid, id);
+  const s = session(sid);
+  if (!c || [...s.drafts, ...s.batches].some((m) => m.ids.includes(id))) return;
+  const next = { ...c, anchor: { ...c.anchor, line_start, line_end } };
+  s.all = s.all.map((x) => (x.id === id ? next : x));
+  store(sid, id, next);
+}
+
 // ── sending ──────────────────────────────────────────────────────────────────
 
 const cropFor = (crop: Crop | undefined) => crop && { crop: typeof crop === 'string' ? { none: crop } : { name: crop.name } };
@@ -635,6 +690,12 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 
 export function useCanvasComments(sid: string | null | undefined): CanvasCommentsState {
   const pick = () => (sid && sessions.get(sid)?.snap) || NONE;
+  return useSyncExternalStore(subscribe, pick, pick);
+}
+
+/** What the last turn that read comments settled; none once the person is done with them. */
+export function useCanvasRound(sid: string | null | undefined): CanvasComment[] {
+  const pick = () => (sid && sessions.get(sid)?.round) || NO_ROUND;
   return useSyncExternalStore(subscribe, pick, pick);
 }
 

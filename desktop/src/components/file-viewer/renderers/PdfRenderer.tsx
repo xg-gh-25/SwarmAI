@@ -27,6 +27,8 @@ interface RendererProps {
   encoding: 'utf-8' | 'base64';
   mimeType: string;
   fileSize: number;
+  /** Another address than the file's: an older version of it. */
+  src?: string;
 }
 
 /** Zoom presets and constraints. */
@@ -46,6 +48,7 @@ const PdfRenderer = memo(function PdfRenderer({
   filePath,
   content,
   fileName,
+  src,
 }: RendererProps) {
   const { t } = useTranslation();
   const [numPages, setNumPages] = useState<number>(0);
@@ -78,8 +81,8 @@ const PdfRenderer = memo(function PdfRenderer({
   // passes base64 `content` (backward-compat; FileViewer no longer does).
   const fileSource = useMemo(
     () => (content ? (pdfData ? { data: pdfData } : null)
-                   : rawFileUrl(filePath)),
-    [content, pdfData, filePath],
+                   : src ?? rawFileUrl(filePath)),
+    [content, pdfData, filePath, src],
   );
 
   /** Calculate pixel width for current zoom mode. */

@@ -1,0 +1,13 @@
+# The turn that reads the review of walk-plan.md: it changes the commented paragraph, adds a
+# line above it and changes a list item nobody asked about. By a program, so nothing tells the
+# app that the file was written.
+steps:
+  - text: "I will shorten the opening."
+    tool_use:
+      name: Bash
+      input:
+        description: Revise the plan
+        command: |-
+          printf '# Walk plan\n\nA new line on top.\n\nThe opening paragraph is short.\n\n- first step\n- 2nd step\n\nThe closing paragraph stays.\n' > Knowledge/Reports/walk-plan.md
+          echo revised
+  - text: "The opening is shorter now."

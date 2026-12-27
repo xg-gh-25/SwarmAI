@@ -32,21 +32,23 @@ export interface DiffLine {
 /**
  * Build the LCS length table for two arrays of strings.
  *
- * Returns a 2D array `dp` where `dp[i][j]` is the length of the LCS
- * of `oldLines[0..i-1]` and `newLines[0..j-1]`.
+ * Returns a table of rows of `newLines.length + 1` where row i, column j is the length of the
+ * LCS of `oldLines[0..i-1]` and `newLines[0..j-1]`: never more than the shorter of the two,
+ * which MAX_TABLE_CELLS keeps far under what 16 bits hold.
  */
-function buildLCSTable(oldLines: string[], newLines: string[]): number[][] {
-  const m = oldLines.length;
-  const n = newLines.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, () => Array.from({ length: n + 1 }, () => 0));
+function buildLCSTable(oldLines: string[], newLines: string[]): Uint16Array {
+  // equal lines have one number: numbers compare faster than long lines
+  const ids = new Map<string, number>();
+  const id = (line: string) => { let k = ids.get(line); if (k === undefined) ids.set(line, k = ids.size); return k; };
+  const a = Int32Array.from(oldLines, id);
+  const b = Int32Array.from(newLines, id);
+  const width = b.length + 1;
+  const dp = new Uint16Array((a.length + 1) * width);
 
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1] + 1;
-      } else {
-        dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
-      }
+  for (let i = 1; i <= a.length; i++) {
+    const row = i * width;
+    for (let j = 1; j <= b.length; j++) {
+      dp[row + j] = a[i - 1] === b[j - 1] ? dp[row - width + j - 1] + 1 : Math.max(dp[row - width + j], dp[row + j - 1]);
     }
   }
 
@@ -60,20 +62,21 @@ function buildLCSTable(oldLines: string[], newLines: string[]): number[][] {
  * lines that appear in both texts.
  */
 function backtrackLCS(
-  dp: number[][],
+  dp: Uint16Array,
   oldLines: string[],
   newLines: string[],
 ): [number, number][] {
   const result: [number, number][] = [];
   let i = oldLines.length;
   let j = newLines.length;
+  const width = j + 1;
 
   while (i > 0 && j > 0) {
     if (oldLines[i - 1] === newLines[j - 1]) {
       result.push([i - 1, j - 1]);
       i--;
       j--;
-    } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+    } else if (dp[(i - 1) * width + j] >= dp[i * width + j - 1]) {
       i--;
     } else {
       j--;
@@ -83,7 +86,7 @@ function backtrackLCS(
   return result.reverse();
 }
 
-/** The largest LCS table built (rows times columns): about 30 MB and a tenth of a second. */
+/** The largest LCS table built (rows times columns): 8 MB and a few hundredths of a second. */
 const MAX_TABLE_CELLS = 4_000_000;
 /** The most changed lines searched for in a part too large for the table. */
 const MAX_EDITS = 3000;

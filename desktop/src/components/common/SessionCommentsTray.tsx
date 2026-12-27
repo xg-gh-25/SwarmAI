@@ -1,7 +1,8 @@
 /**
  * SessionCommentsTray — in the bar of every file of a chat: how many comments on all its
  * files are not sent yet, the list of them, and Send, which puts them all into one message
- * (services/canvasComments). Comments whose message still waits are shown as going out.
+ * (services/canvasComments). Comments whose message still waits are shown as going out, and
+ * after the turn that read them what became of each (RoundComments).
  *
  * @exports SessionCommentsTray (default), useSendComments, useSayOutcome
  */
@@ -13,7 +14,9 @@ import {
 } from '../../services/canvasComments';
 import type { InjectOutcome } from '../../pages/chat/injectChatInput';
 import { CanvasChat, useCommentSession } from '../file-viewer/canvasChat';
+import { useReview } from '../file-viewer/review/fileReview';
 import ReviewCommentsTray, { type TrayComment } from './ReviewCommentsTray';
+import RoundComments, { useRoundComments, useRoundWords } from './RoundComments';
 
 /** Say what the chat did with the comments when the person may not see it: kept behind a
  *  draft, no chat input at all (a read-only tab), or a chat hidden by the full screen. */
@@ -53,7 +56,11 @@ export default function SessionCommentsTray({ className, chatHidden }: { classNa
       const marked = onPage(f.comments);
       return f.comments.map((c) => ({ ...toReview(c), file: f.path, ...(marked.includes(c) && { mark: marked.indexOf(c) + 1 }) }));
     }), [pending]);
-  if (!session || pending.length + going.length === 0) return null;
+  const { round, decideRest } = useRoundComments(session);
+  const { words, short } = useRoundWords(round);
+  const review = useReview();
+  const gone = review?.gone ?? [];
+  if (!session || pending.length + going.length + round.length + gone.length === 0) return null;
   return (
     <div className={className}>
       <ReviewCommentsTray
@@ -64,6 +71,10 @@ export default function SessionCommentsTray({ className, chatHidden }: { classNa
         onRemove={(id) => removeCanvasComment(session, id)}
         onClearAll={() => clearCanvasComments(session)}
         onSendAll={() => send()}
+        round={round.length + gone.length > 0 ? {
+          words, short, onOpen: decideRest, ask: !!review?.listAsked, onAsked: review?.listShown,
+          list: (onClose) => <RoundComments session={session} round={round} gone={gone} onClose={onClose} />,
+        } : null}
       />
     </div>
   );

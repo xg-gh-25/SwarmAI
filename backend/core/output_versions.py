@@ -40,7 +40,8 @@ of a request ever does. Everything here blocks; callers run it on the single-wor
 ``canvas_session`` pool (the two save hooks do so themselves).
 
 Public: ``NotVersioned``, ``Stale``, ``changed_outputs``, ``untracked``,
-``save_after_turn``, ``save_for_comments``, ``version_at``, ``before_user_save``, ``after_user_save``, ``history``, ``find``,
+``save_after_turn``, ``save_for_comments``, ``version_at``, ``before_user_save``, ``after_user_save``, ``history``,
+``history_now``, ``find``,
 ``restore``, ``prune``, ``store_dir``, the limits, ``DOCUMENTS``.
 """
 from __future__ import annotations
@@ -492,23 +493,30 @@ def _public(key: str, v: dict, current: bool) -> dict:
 
 
 def history(path: str) -> list:
-    """The file's versions, newest first. ``current``: the newest whose content is the
-    file's now (none after a change no version holds yet)."""
+    """``history_now``'s versions."""
+    return history_now(path)[0]
+
+
+def history_now(path: str) -> tuple:
+    """``(versions, revision)``: the file's versions, newest first, and the file's revision
+    now ("" when it is gone or too large for a version). ``current``: the newest whose content
+    is the file's now (none after a change no version holds yet)."""
     real = os.path.realpath(path)
     key = _key(real)
     rec = _peek(key)
     if rec is None or not rec["versions"]:
-        return []
+        return [], ""
     try:
         now = _revision(real) if os.path.getsize(real) <= MAX_FILE_BYTES else ""
     except OSError:
         now = ""
+    revision = now
     out = []
     for v in reversed(rec["versions"]):
         current = bool(now) and v["sha256"] == now
         out.append(_public(key, v, current))
         now = "" if current else now
-    return out
+    return out, revision
 
 
 def find(version_id: str) -> Optional[Version]:

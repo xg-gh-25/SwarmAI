@@ -9,7 +9,8 @@
  * after the receipt, with the message's own id; does a draft, a cancelled queue or a failed
  * send keep them; is a comment in a waiting message left out of the next Send; is a pending
  * comment there after the app starts again, and what waited then; are words the backend did
- * not take kept; whatever order the events and the answers come in, does no comment go twice?
+ * not take kept; are the last round's comments shown until the next batch leaves, and put back
+ * once; whatever order the events and the answers come in, does no comment go twice?
  * Boxes of a picture: is the place in the message with its crop, at most eight of them; does
  * the text never go without its crops; do they stay pending when it does not go? (The crops are
  * a stand-in here: how they are cut is services/pictureCrop.)
@@ -21,6 +22,7 @@ import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../pages/chat/
 import {
   addCanvasComment, clearCanvasComments, loadCanvasComments, removeCanvasComment, resetCanvasComments, sameFile, forgetCanvasComments,
   sendCanvasComments, toAnchor, toReview, updateCanvasComment, useCanvasComments, ASK_EVERY_MS, type CanvasComment,
+  againCanvasComment, doneCanvasRound, placeCanvasComment, useCanvasRound,
 } from '../canvasComments';
 import { renderHook, act } from '@testing-library/react';
 
@@ -68,6 +70,7 @@ beforeEach(() => {
         ? { ...c, state: 'sent', batch: { client_id: b.client_id, sent_at: 'now', version_id: null } } : c));
       return { data: { comments: stored.filter((c) => b.ids.includes(c.id)) } };
     }
+    if (url.endsWith('/clear')) { stored = stored.filter((c) => !c.settled_at); return { data: { comments: stored } }; }
     if (refuse && !url.endsWith('/sent')) throw err(refuse);
     const c = (body as { comment: CanvasComment }).comment;
     const now = { ...c, state: 'pending' as const, created_at: '2026-12-27T00:00:00Z' };
@@ -828,5 +831,88 @@ describe('a box on a picture', () => {
     addCanvasComment(SID, '/r/a.ts', 'why?', { kind: 'block', diff: 'removed', quote: 'old()', old_line: 12 });
     sendCanvasComments(SID);
     expect(injected[0].text).toContain('1. [§top, Line 12, removed] why?\n   `- old()`');
+  });
+});
+
+describe('after the round', () => {
+  const settled = (id: string, settled_at: string, state: CanvasComment['state'] = 'unchanged'): CanvasComment => ({
+    id, path: 'a.md', text: `words of ${id}`, state, created_at: 'then', anchor: { kind: 'text', quote: 'q', line_start: 3, line_end: 3 },
+    batch: { client_id: `m-${settled_at}`, sent_at: 'then', version_id: 'v1' }, settled_at });
+  const round = () => renderHook(() => useCanvasRound(SID)).result.current.map((c) => c.id);
+  beforeEach(async () => {
+    stored = [settled('old', '2026-12-26T10:00:00Z'), settled('a', '2026-12-27T10:00:00Z', 'changed'), settled('b', '2026-12-27T10:00:00Z')];
+    await loadCanvasComments(SID);
+  });
+
+  it('shows what the last turn settled, not an earlier one', () => {
+    expect(round()).toEqual(['a', 'b']);
+    expect(list()).toEqual({ pending: [], going: [] });
+  });
+
+  it('they go when the next batch has left, not when it is only on its way', async () => {
+    addCanvasComment(SID, 'a.md', 'next', { kind: 'file' });
+    sendCanvasComments(SID);
+    await flush();
+    expect(round()).toEqual(['a', 'b']);
+    noteChatSend({ kind: 'accepted', clientId: injected[0].clientId!, waiting: false });
+    await flush();
+    expect(round()).toEqual([]);
+    expect(stored.map((c) => [c.text, c.state])).toEqual([['next', 'sent']]);
+    expect(sentCalls).toHaveLength(1);
+  });
+
+  it('"Again" makes a pending one of it, once, and the old one is gone for good', async () => {
+    const back = againCanvasComment(SID, 'b');
+    expect(againCanvasComment(SID, 'b')).toBeNull();
+    expect(texts(list().pending)).toEqual(['words of b']);                 // before any answer
+    expect(back!.anchor).toEqual({ kind: 'text', quote: 'q' });            // its lines were an older text's
+    placeCanvasComment(SID, back!.id, 5, 6);
+    await flush();
+    expect(list().pending.map((c) => c.anchor)).toEqual([{ kind: 'text', quote: 'q', line_start: 5, line_end: 6 }]);
+    expect(stored.find((c) => c.id === back!.id)!.anchor.line_start).toBe(5);
+    expect(stored.map((c) => c.id).sort()).toEqual(['a', back!.id, 'old'].sort());
+    await loadCanvasComments(SID);
+    expect(round()).toEqual(['a']);
+  });
+
+  it('its lines come after its words went into the draft: they stay out, and it is not sent twice', async () => {
+    const back = againCanvasComment(SID, 'b')!;
+    await flush();
+    reply = 'appended';
+    sendCanvasComments(SID);
+    placeCanvasComment(SID, back.id, 5, 5);
+    expect(list().pending[0].anchor.line_start).toBeUndefined();
+    noteChatSend({ kind: 'sending', clientId: 'typed', sessionId: SID, text: `more words\n${injected[0].text}` });
+    noteChatSend({ kind: 'accepted', clientId: 'typed', waiting: false });
+    await flush();
+    expect(list().pending).toEqual([]);
+  });
+
+  it('the answer to "it left" was lost and the turn is over: what that very batch settled stays', async () => {
+    addCanvasComment(SID, 'a.md', 'next', { kind: 'file' });
+    sendCanvasComments(SID);
+    const clientId = injected[0].clientId!;
+    await flush();
+    const real = vi.mocked(api.post).getMockImplementation()!;
+    let lost = 0;
+    vi.mocked(api.post).mockImplementation(async (url: string, body: unknown) => {
+      if (!url.endsWith('/sent') || lost++) return real(url, body);
+      await real(url, body);
+      stored = stored.map((c) => (c.batch?.client_id === clientId ? { ...c, state: 'changed' as const, settled_at: '2026-12-28T10:00:00Z' } : c));
+      await loadCanvasComments(SID);                                         // the turn's end reads them
+      throw err();
+    });
+    noteChatSend({ kind: 'accepted', clientId, waiting: false });
+    await later(ASK_EVERY_MS * 3);
+    expect(stored.map((c) => c.text)).toEqual(['next']);
+    expect(round()).toHaveLength(1);
+  });
+
+  it('"Done" clears them here and in the backend, and a list read meanwhile brings none back', async () => {
+    const read = loadCanvasComments(SID);
+    await doneCanvasRound(SID);
+    await read;
+    expect(round()).toEqual([]);
+    expect(stored).toEqual([]);
   });
 });

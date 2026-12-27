@@ -23,7 +23,7 @@ export interface LineRange { from: number; to: number }
 export type Span = [start: number, end: number];
 
 interface Point { line: number; column: number; offset?: number }
-interface TreeNode {
+export interface TreeNode {
   type: string;
   tagName?: string;
   value?: string;
@@ -37,7 +37,8 @@ interface TreeNode {
 
 const EOL = /\r\n|\n|\r/g;
 
-function lineSpans(text: string): Span[] {
+/** Where each line of the text is, its own end not included. */
+export function lineSpans(text: string): Span[] {
   const out: Span[] = [];
   let at = 0;
   for (const m of text.matchAll(EOL)) {
@@ -99,14 +100,22 @@ export const FROM = 'data-md-from';
 export const TO = 'data-md-to';
 export const KIND = 'data-md-kind';
 
+/** The document drawn last, and where its blocks are. */
+let drawn: { text: string; blocks: LineRange[] } | null = null;
+/** The blocks a preview draws of *text*: known when it was drawn last, else parsed again. */
+export const drawnBlocks = (text: string): LineRange[] => (drawn?.text === text ? drawn.blocks : blockLines(text));
+
 /** rehype step: each top-level block in an element carrying its source lines. */
 export function rehypeSourceBlocks() {
   return (tree: TreeNode, file: { value: unknown }) => {
-    const frontMatter = frontMatterEnd(String(file.value));
+    const text = String(file.value);
+    const frontMatter = frontMatterEnd(text);
+    const blocks: LineRange[] = [];
     tree.children = tree.children?.map((node) => {
       // `raw` is an HTML block: the renderer shows its source as text
       const lines = node.type === 'element' || node.type === 'raw' ? linesOfNode(node, frontMatter) : null;
       if (!lines) return node;
+      blocks.push(lines);
       const name = node.type === 'raw' ? 'html' : node.tagName ?? '';
       const kind = KINDS.includes(name) ? name : 'other';
       return {
@@ -114,6 +123,7 @@ export function rehypeSourceBlocks() {
         properties: { [FROM]: lines.from, [TO]: lines.to, [KIND]: kind },
       };
     });
+    drawn = { text, blocks };
   };
 }
 
@@ -121,7 +131,7 @@ export function rehypeSourceBlocks() {
 
 let parser: Processor | null = null;
 /** The document as the preview reads it (its syntax, without what it does to the tree). */
-function parse(text: string): TreeNode {
+export function parse(text: string): TreeNode {
   parser ??= unified().use(remarkParse).use(remarkPlugins).freeze() as unknown as Processor;
   return parser.parse(text) as TreeNode;
 }

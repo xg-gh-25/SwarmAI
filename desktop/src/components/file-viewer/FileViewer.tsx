@@ -20,6 +20,7 @@
 import {
   memo,
   useState,
+  useContext,
   useEffect,
   useCallback,
   useMemo,
@@ -43,6 +44,15 @@ import SessionCommentsTray from '../common/SessionCommentsTray';
 import { SaveConflict } from '../common/saveConflict';
 import api from '../../services/api';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
+import { OPEN_FILE_EVENT } from '../common/MarkdownRenderer';
+import { sameFile } from '../../services/canvasComments';
+import { CanvasShown } from './CanvasBeside';
+import { useCommentSession } from './canvasChat';
+import { ReviewContext, useFileReview } from './review/fileReview';
+import type { FileVersions } from '../../services/canvasVersions';
+import { useEscape } from '../../hooks/useLayer';
+import { VersionsMenu } from './review/VersionsMenu';
+import { VersionView } from './review/VersionView';
 
 /* ------------------------------------------------------------------ */
 /*  Lazy-loaded renderers (code-split per type)                        */
@@ -635,6 +645,21 @@ function FileViewerImpl({
   // away saves what is left in it, and by then the cache may hold another file's entry only.
   // Looked up then, the revision would be "no file", which passes for a deleted one.
   const shown = activeTab ? contentCache.current[activeTab.filePath] : undefined;
+
+  /* ---- the chat's versions of the file, and what the last turn did to it ---- */
+  const ofChat = useCommentSession();
+  const chatSession = noChat ? null : ofChat;
+  const shownPath = activeTab?.filePath;
+  const review = useFileReview({
+    session: chatSession,
+    path: shownPath,
+    running: !!turnRunning,
+    open: (path) => {
+      if (shownPath && sameFile(shownPath, path)) return;
+      document.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: { path, ...(tabScopeKey && { tabId: tabScopeKey }) } }));
+    },
+  });
+  const reread = review?.reread;
   const handleSave = useCallback(
     async (content: string, opts?: { overwrite?: boolean }) => {
       if (!activeTab) return;
@@ -645,7 +670,8 @@ function FileViewerImpl({
         response = await api.put<{ revision?: string }>(
           '/workspace/file',
           { content, expected_revision: expected ?? '' },
-          { params: { path: activeTab.filePath } },
+          // the chat's: the save is a version of the file, the person's
+          { params: { path: activeTab.filePath, ...(chatSession && { session_id: chatSession }) } },
         );
       } catch (error) {
         if (errorStatus(error) !== 409 || !isChangedOnDisk(error)) throw error;
@@ -672,8 +698,9 @@ function FileViewerImpl({
         cached.conflictRevision = undefined;
       }
       markDirty(activeTab.id, false);
+      reread?.();
     },
-    [activeTab, shown, markDirty],
+    [activeTab, shown, markDirty, chatSession, reread],
   );
 
   const activePath = activeTab?.filePath;
@@ -722,6 +749,50 @@ function FileViewerImpl({
     if (!markStale(activeTab.filePath)) delete contentCache.current[activeTab.filePath];
     setRefetchNonce((n) => n + 1);
   }, [activeTab, markStale]);
+
+  // A turn can write the file without a word to the app (a program it ran): what is shown is
+  // read again when the turn's version is another one than that. Text knows its revision; of
+  // the other types it is only known whether they were loaded again since the turn began.
+  const loads = useRef({ running: !!turnRunning, nonce: refetchNonce, newest: '' });
+  const newest = review?.fresh ? review.file?.versions[0]?.id : undefined;
+  useEffect(() => {
+    const was = loads.current;
+    if (turnRunning && !was.running) loads.current = { ...was, running: true, nonce: refetchNonce };
+    if (!shownPath || newest === undefined) return;
+    const of = `${shownPath} ${newest}`;
+    const moved = was.running && was.newest.startsWith(`${shownPath} `) && was.newest !== of;
+    loads.current = { running: false, nonce: refetchNonce, newest: of };
+    const entry = contentCache.current[shownPath];
+    if (!entry || entry.revision !== undefined || !moved || was.nonce !== refetchNonce) return;
+    handleRefreshActive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the turn's list came, not on a reload
+  }, [turnRunning, newest, shownPath]);
+  // Text is compared once with each list, when both are there: what it is read again as may be
+  // newer than the list, and comparing that again would read it for good.
+  const [behind, setBehind] = useState<{ path: string } | null>(null);
+  const compared = useRef<FileVersions | null>(null);
+  const list = review?.fresh ? review.file : null;
+  useEffect(() => {
+    if (!list || !shownPath || !activeTab || compared.current === list || shown?.revision === undefined) return;
+    compared.current = list;
+    if (!list.revision || shown.revision === list.revision || activeTab.isDirty) return;
+    if (activeTab.viewType === 'csv') handleRefreshActive();
+    else setBehind({ path: shownPath });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per list
+  }, [list, shownPath, shown]);
+
+  /* ---- Escape: what is open in the file's own place first ---- */
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+  const leaveVersion = useCallback((): boolean => {
+    const r = reviewRef.current;
+    if (!r?.seeing) return false;
+    r.focusMenu.current = true;
+    r.see(null);
+    return true;
+  }, []);
+  // the editor asks here before it closes the file; for the rest see useReviewEscape
+  const escapeHere = useCallback(() => leaveVersion() || (reviewRef.current?.escape.current?.() ?? false) || (onEscape?.() ?? false), [leaveVersion, onEscape]);
 
   /** Attach a file to the chat: the caller's handler when given (modal / single-
    *  instance), else the decoupled swarm:attach-file window event ChatPage listens
@@ -779,6 +850,22 @@ function FileViewerImpl({
   /* -------------------------------------------------------------- */
   /*  Render the appropriate component for the active tab            */
   /* -------------------------------------------------------------- */
+
+  const canvasShown = useContext(CanvasShown);
+  const seeing = review?.seeing;
+  useEscape(!!seeing && canvasShown, leaveVersion, review?.area, { lasting: true, fromPage: () => true });
+  const versionView = seeing && activeTab && review ? (
+    <VersionView
+      key={seeing.id}
+      review={review}
+      version={seeing}
+      viewType={contentCache.current[activeTab.filePath]?.asCard ? 'unsupported' : activeTab.viewType}
+      fileName={activeTab.fileName}
+      unsaved={!!activeTab.isDirty}
+      readOnly={readOnly || !!shown?.readonly}
+      onRestored={() => { review.see(null); review.endRound(); handleRefreshActive(); review.reread(); }}
+    />
+  ) : null;
 
   function renderActiveContent() {
     if (!activeTab) {
@@ -848,8 +935,11 @@ function FileViewerImpl({
           // guarded close (handleCloseAttempt), so the unsaved-changes dialog is preserved.
           closeSignal={closeSignal}
           onViewChange={onViewChange}
-          onEscape={onEscape}
+          onEscape={escapeHere}
           turnRunning={turnRunning}
+          behind={behind?.path === filePath ? behind : null}
+          bar={<VersionsMenu />}
+          over={versionView}
         />
       );
     }
@@ -898,7 +988,7 @@ function FileViewerImpl({
             // but another chat's view of the same page has its own
             key={`${tabScopeKey ?? ''}:${filePath}`}
             reload={refetchNonce}
-            onEscape={onEscape}
+            onEscape={escapeHere}
             {...rendererProps}
             sessionId={initialFile && initialFile.filePath === filePath ? initialFile.sessionId : undefined}
           />
@@ -980,17 +1070,19 @@ function FileViewerImpl({
     const { filePath, fileName } = activeTab;
     return (
       <ViewerBarHost
-        info={[found?.path === activePath && found?.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
+        info={versionView ? '' : [found?.path === activePath && found?.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
         comments={readOnly || noChat ? undefined : <SessionCommentsTray className="canvas-bar-comments editor-float-group" />}
         common={
           <>
             {/* a renderer reloads on an agent write, not on an edit made elsewhere */}
-            {!readOnly && <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />}
-            <SendOut key={filePath} filePath={filePath} fileName={fileName} />
+            {!readOnly && !versionView && <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />}
+            <VersionsMenu />
+            {!versionView && <SendOut key={filePath} filePath={filePath} fileName={fileName} />}
           </>
         }
+        over={versionView}
       >
-        {content}
+        <CanvasShown.Provider value={canvasShown && !versionView}>{content}</CanvasShown.Provider>
       </ViewerBarHost>
     );
   };
@@ -1014,8 +1106,13 @@ function FileViewerImpl({
           its bottom, and a non-editor file's refresh / send out are in its bar. */}
 
       {/* Renderer area */}
-      <div className="flex-1 min-h-0 overflow-hidden">
-        <SendOutView.Provider value={sendOutView}>{withBar(renderActiveContent())}</SendOutView.Provider>
+      <div
+        ref={review?.area}
+        className="flex-1 min-h-0 overflow-hidden"
+      >
+        <ReviewContext.Provider value={review}>
+          <SendOutView.Provider value={sendOutView}>{withBar(renderActiveContent())}</SendOutView.Provider>
+        </ReviewContext.Provider>
       </div>
 
     </div>

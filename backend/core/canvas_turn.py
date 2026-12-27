@@ -24,7 +24,10 @@ file may hold the agent's work by then, so the batch is about what the file was 
 message was READ (``read_at``, output_versions.version_at), whatever runs now; and when no
 turn is left to settle it, ``comments_left`` does at once.
 
-Public: ``turn_ended``, ``read_at``, ``comments_left``, ``taken_back``, ``gone``.
+The app reads the versions and the comments once, when it hears that the turn ended, which
+is before this task is done: those reads wait for it (``passed``).
+
+Public: ``turn_ended``, ``passed``, ``read_at``, ``comments_left``, ``taken_back``, ``gone``.
 """
 from __future__ import annotations
 
@@ -35,7 +38,9 @@ from typing import Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
-_TASKS: set = set()
+_TASKS: dict = {}          # the running task of a turn's end -> its session
+#: how long a read waits for the end of the session's turn; past it, it answers with what is there
+PASS_WAIT_S = 20
 
 
 def turn_ended(session_id: str, *, wrote: bool, after: Iterable[asyncio.Future] = ()) -> None:
@@ -45,10 +50,17 @@ def turn_ended(session_id: str, *, wrote: bool, after: Iterable[asyncio.Future] 
     try:
         task = asyncio.get_running_loop().create_task(
             _after_turn(session_id, datetime.now(), wrote, tuple(after)))
-        _TASKS.add(task)
-        task.add_done_callback(_TASKS.discard)
+        _TASKS[task] = session_id
+        task.add_done_callback(lambda done: _TASKS.pop(done, None))
     except Exception:  # noqa: BLE001 — a display aid never breaks a turn's end
         logger.warning("canvas_turn: not scheduled for %s", session_id, exc_info=True)
+
+
+async def passed(session_id: str) -> None:
+    """Wait until what the ended turns of *session_id* left to do here is done."""
+    running = [task for task, sid in _TASKS.items() if sid == session_id]
+    if running:
+        await asyncio.wait(running, timeout=PASS_WAIT_S)
 
 
 async def pooled(fn, *args):

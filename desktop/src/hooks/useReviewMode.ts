@@ -147,7 +147,7 @@ export function useReviewMode(content: string, filePath?: string, chat?: ReviewC
   );
 
   /** Add a comment on a selection. `lines` is the selection's source lines, or null
-   *  in the markdown preview (no line map). */
+   *  when the preview it was made in cannot tell them. */
   const addSelectionComment = useCallback(
     (quote: string, text: string, lines: [number, number] | null): ReviewComment => {
       const [lineStart, lineEnd] = lines ?? [0, 0];
@@ -239,7 +239,11 @@ export function useReviewMode(content: string, filePath?: string, chat?: ReviewC
       // a selection kept by the session has its text, not its whole first line
       // (its beginning, when it is long: canvasComments cuts it)
       const quote = comment.quote?.replace(/…$/, '');
-      return !!quote && !contentLines.slice(comment.lineStart - 1, comment.lineEnd).join('\n').includes(quote);
+      const lines = contentLines.slice(comment.lineStart - 1, comment.lineEnd).join('\n');
+      // one made in the preview has the text as it is shown: without its markup, and a link's
+      // address stands between its words
+      const letters = (t: string) => t.replace(/\]\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+      return !!quote && !lines.includes(quote) && !letters(lines).includes(letters(quote));
     },
     [contentLines],
   );

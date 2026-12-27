@@ -97,6 +97,46 @@ outputs (the Outputs page's own list).
 - Changes are drawn on the preview (old text struck through, step through them, take one
   back). An HTML preview keeps its scroll position and `#hash` over a rewrite.
 
+As built (`file-viewer/review/`, `common/changes/`, `common/RoundComments.tsx`):
+
+- **Asked once.** When the turn is over the app reads the comments and the shown file's
+  versions, once each; both answers wait for the end-of-turn pass (`canvas_turn.passed`).
+  Nothing is asked while a turn streams. When the turn's version is not the text on show (a
+  program wrote the file, so no `file_changed` came), the file is read again.
+- **The round** compares with the version the person last saw: the newest one known before the
+  turn, or their own save while it ran; for a file opened later, the one before the turn's. It is over with an edit, a restore
+  or the next turn. Closing it or commenting only stops the drawing. Taking a change back is
+  no edit: the rest stays.
+- **Markdown:** a change is what changed in one top-level block, a block that was added, or
+  lines that are gone. It is one more step of the preview's own rendering (`rehypeChanges`),
+  by the lines the blocks carry; the words come from `utils/lineDiff`. Code, a formula and what
+  the preview does not draw are framed whole, the old lines above. In Edit "Changes" stays the
+  comparison with the original.
+- **A comment's place on a page** comes from the two versions: what it is now, or what took its
+  place; when nothing did, the person is told that it is not in the file any more. A version that
+  could not be read says "cannot tell" and is asked again when the list is opened.
+- **Escape** goes back from an older version to the newest first, then closes the changes, then
+  does what it did before. The focus goes to the control that opened what was closed. (An
+  older page has no script of the app's: once the keys are in it, Escape is the page's.)
+- **Any other text** has them in the existing line view, each with its Take back; past 100,000
+  characters only the lines around a change.
+- **Take back** gives exactly the changed lines their old text, in the file's own line ends,
+  through the editor's one save.
+- **HTML:** both versions are parsed in the app (`DOMParser`: nothing runs, nothing loads). One
+  message kind, app → page: `changes {items: [{path, text}], at}`; the page outlines those
+  parts and scrolls to `at`. It is told its own words only, never the old ones (nor the
+  quote of a comment whose place changed), which are in the comment list. What a script draws
+  is not in the source, so it is not compared.
+- **An HTML comment** is "changed here" when the element's source differs, unless the same
+  element is still there one place further. "Cannot tell": the place is not in the source or
+  was lost while its words are still there, or the element is as it was but the page's styles
+  or scripts are not. That last case would otherwise say "no visible change" of a text that was
+  made larger by a style sheet.
+- A selection in the Markdown preview has its source lines now, so the backend settles it like
+  one made in Edit.
+- Comments of the round on other files are decided when their file is shown or the list is
+  opened ("2 to look at" until then).
+
 ## 5. Direct edits
 
 - Selection bar: Comment · Edit · Delete · Ask. A double click edits a block in place;
@@ -141,7 +181,8 @@ A version is a whole copy of one listed output, kept in the app data dir.
 
 ```
 GET  /api/canvas/session/{sid}/versions?path=<abs>
-     → {versions: [{id, n, by: "swarm"|"person", why, at, size, revision, current}]}  newest first
+     → {versions: [{id, n, by: "swarm"|"person", why, at, size, revision, current}],  newest first
+        revision, restorable}   what the file is now ("" gone); whether it may be written
 GET  /api/canvas/versions/{id}/content → {content, encoding}      415 when not text
 GET  /api/canvas/versions/{id}/raw     → the bytes, same headers and CSP as /workspace/file/raw
 POST /api/canvas/versions/{id}/restore {expected_revision} → {revision, version}
@@ -191,6 +232,8 @@ POST /api/canvas/pictures {name, sha256} | {name, data, media_type} → {path}
 - A batch settles at the end of the turn that read its message. A text file's comment is
   compared as in section 4. A comment the backend cannot compare (HTML, a region) stays
   `sent` with `settled_at` set and the app decides from the two versions.
+- Settled comments are shown until the person is done with them or the next batch left: the app
+  calls `clear` right before that batch's `sent`.
 - At most 500 comments a session (the oldest settled one makes room), 4,000 characters of text and of quote each.
 
 ## 7. Send out

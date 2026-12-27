@@ -1547,12 +1547,15 @@ body {
 .canvas-bar-btn:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
 .canvas-bar-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .canvas-bar-num, .canvas-bar-info { padding: 0 6px; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--color-text-muted); }
-.canvas-bar-glyph { display: none; }
+.canvas-bar-glyph, .canvas-bar-glyph-num { display: none; }
 .canvas-bar-short { display: none; }
 .canvas-bar-glyph::before { content: attr(data-glyph); }
 @container (max-width: 560px) { .canvas-bar-info { display: none; } }
 /* a file with controls of its own, and one with comments beside them, has less room for words */
-@container (max-width: 560px) { .canvas-bar-slot .canvas-bar-word { display: none; } }
+@container (max-width: 560px) {
+  .canvas-bar-slot .canvas-bar-word { display: none; }
+  .canvas-bar-slot .canvas-bar-glyph-num { display: inline; }
+}
 @container (max-width: 500px) {
   .canvas-bar-long { display: none; }
   .canvas-bar-short { display: inline; }
@@ -1560,11 +1563,13 @@ body {
 @container (max-width: 720px) {
   .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-word { display: none; }
   .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-glyph { display: inline-block; }
+  .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-glyph-num { display: inline; }
   .canvas-bar-row:has(.canvas-bar-comments) .canvas-bar-info { display: none; }
 }
 @container (max-width: 460px) {
   .canvas-bar-word { display: none; }
   .canvas-bar-glyph { display: inline-block; }
+  .canvas-bar-glyph-num { display: inline; }
   .canvas-bar-row { flex-wrap: wrap-reverse; justify-content: flex-end; }
   .canvas-bar-row > .editor-float-group:first-child { margin-right: auto; }
   .canvas-bar-space { display: none; }
@@ -2123,6 +2128,50 @@ body {
   background-color: var(--color-warning);
   color: var(--find-ink);
 }
+
+/* What the last turn changed in a Markdown file, drawn into its preview (components/common/changes):
+   new words tinted, old ones struck through where they were, a bar beside each changed part. */
+.md-change {
+  position: relative;
+  margin-left: -14px;
+  padding-left: 11px;
+  border-left: 3px solid color-mix(in srgb, var(--color-git-added) 45%, transparent);
+  border-radius: 2px;
+}
+.md-change[data-change-kind="removed"] { border-left-color: color-mix(in srgb, var(--color-git-deleted) 45%, transparent); }
+.md-change[data-whole] > .md-block { background: color-mix(in srgb, var(--color-git-added) 10%, transparent); }
+.md-change[data-current] { border-left-color: var(--color-git-added); background: color-mix(in srgb, var(--color-text) 5%, transparent); }
+.md-change[data-current][data-change-kind="removed"] { border-left-color: var(--color-git-deleted); }
+.md-new { background: color-mix(in srgb, var(--color-git-added) 22%, transparent); border-radius: 2px; text-decoration: none; }
+.md-gone {
+  margin-inline: 0.15em;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-git-deleted) 12%, transparent);
+  color: color-mix(in srgb, var(--color-text) 72%, var(--color-git-deleted));
+  text-decoration: line-through;
+}
+.md-new[data-block], .md-gone[data-block] { display: block; margin: 0 0 0.5rem; padding: 0.15rem 0.4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-new[data-block="mono"], .md-gone[data-block="mono"] { font-family: var(--font-family-mono); font-size: 0.92rem; }
+.md-change-end { display: flex; justify-content: flex-end; padding-bottom: 4px; }
+.md-take-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: var(--btn-sm);
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-card);
+  color: var(--color-text-muted);
+  font: 400 11.5px/1 var(--font-family-sans);
+  white-space: nowrap;
+}
+.md-take-back:hover, .md-take-back:focus-visible { color: var(--color-text); background: var(--color-hover); }
+.diff-row-current { box-shadow: inset 3px 0 0 var(--color-text-muted); }
+/* what became of a comment (components/common/RoundComments) */
+.round-outcome { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--color-text-muted); }
+.round-outcome[data-outcome="changed"] { color: color-mix(in srgb, var(--color-git-added) 62%, var(--color-text)); }
 
 /* the Pipelines Line (components/layout/PipelineLine): light purple marks what the
    dispatching agent holds (it judges a run come back from a Hive); a running track's

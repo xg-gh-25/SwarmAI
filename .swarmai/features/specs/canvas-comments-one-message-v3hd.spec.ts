@@ -92,7 +92,9 @@ test('comments on an HTML page and a Markdown file go out as one message', { tag
   // Send: one message, both comments, each with its file, place and quote
   await page.getByTestId('review-tray-send').click();
   await expect(page.getByText('Review feedback on 2 files').filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('review-tray')).toHaveCount(0, { timeout: 30_000 });
+  // none waits any more, none is on its way (what became of them is said after the turn)
+  await expect(page.getByTestId('review-tray-count')).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId('review-tray-going')).toHaveCount(0, { timeout: 30_000 });
   const sent = await stored();
   expect(sent.map((c) => c.state === 'pending')).toEqual([false, false]);
   const ids = new Set(sent.map((c) => c.batch!.client_id));

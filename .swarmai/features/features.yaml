@@ -498,6 +498,19 @@ features:
       - desktop/src/services/pictureCrop.ts
       - desktop/src/utils/pictureBox.ts
     spec: specs/canvas-picture-comment-n4xs.spec.ts
+  - id: canvas-after-round-q5nx
+    title: After a round of comments the Canvas says what became of each, shows the changes, takes one back and restores an earlier version
+    reach: Comment on two places of a Markdown output, send them, and when the turn is over open the round's words in the bar; then the versions menu
+    expect: The bar says "1 changed · 1 not" and the list says it of each comment; a click goes to the change, drawn on the preview with the old words struck through; Take back writes the old text of that one change only; choosing v1 shows it read-only in the file's place and Restore makes it the file again as a new version
+    target: app
+    owns:
+      - backend/core/canvas_turn.py
+      - backend/core/output_versions.py
+      - desktop/src/components/common/RoundComments.tsx
+      - desktop/src/components/common/changes/
+      - desktop/src/components/file-viewer/review/
+      - desktop/src/services/canvasVersions.ts
+    spec: specs/canvas-after-round-q5nx.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

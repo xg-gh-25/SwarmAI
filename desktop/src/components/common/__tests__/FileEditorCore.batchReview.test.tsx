@@ -5,8 +5,8 @@
  *   shows the count; its Send hands every comment, with the text it was made on, to
  *   the chat in one message (autoSend + append, so a typed draft is kept) and empties
  *   the list.
- * - B2: a comment on a selection in the markdown preview is quoted (no line map),
- *   and its place stays painted as pending until the comment leaves the list.
+ * - B2: a comment on a selection in the markdown preview is quoted, with its
+ *   source lines, and its place stays painted as pending until the comment leaves the list.
  * - B3: Send now sends only that comment, at once, and it never joins the batch.
  * - B4: the tray list edits and removes a comment.
  * - B5: a gutter comment sent on its own leaves the batch, so the batch Send cannot
@@ -138,7 +138,7 @@ describe('B2 — a comment in the markdown preview', () => {
     comment('expand');
     fireEvent.click(screen.getByTestId('review-tray-send'));
     expect(injected).toHaveLength(1);
-    expect(injected[0].text).toContain('[preview selection] expand\n   > delta');
+    expect(injected[0].text).toContain('[§Two, Line 8] expand\n   > delta');
   });
 });
 

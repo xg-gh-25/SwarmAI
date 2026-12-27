@@ -464,3 +464,27 @@ async def test_each_comparison_and_each_repository_is_a_job_of_its_own(ws, tmp_p
     assert [n for n in jobs if n[1]] == [("untracked", 1)] * 2 + [("changed_lines", 1)] * 2
     assert len(ov.history(str(tmp_path / "r1" / "x.py"))) == 1     # untracked code is versioned
     assert {c["state"] for c in cc.read(sid)} == {"unchanged"}
+
+
+async def test_a_read_right_after_the_turn_waits_for_what_the_turn_left_to_do(ws, monkeypatch):
+    """The app asks once, when it hears the turn ended: before the versions are made. Another
+    session's read does not wait."""
+    go = asyncio.Event()
+
+    async def slow(session_id, *_):
+        await go.wait()
+    monkeypatch.setattr(canvas_turn, "_after_turn", slow)
+    canvas_turn.turn_ended("s1", wrote=True)
+    read = asyncio.create_task(canvas_turn.passed("s1"))
+    await asyncio.wait_for(canvas_turn.passed("s2"), 1)
+    await asyncio.sleep(0.02)
+    assert not read.done()
+    go.set()
+    await asyncio.wait_for(read, 1)
+    await asyncio.sleep(0)
+    assert not canvas_turn._TASKS
+    monkeypatch.setattr(canvas_turn, "PASS_WAIT_S", 0.01)
+    go.clear()
+    canvas_turn.turn_ended("s1", wrote=True)
+    await asyncio.wait_for(canvas_turn.passed("s1"), 1)              # it answers all the same
+    go.set()

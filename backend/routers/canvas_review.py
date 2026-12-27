@@ -136,12 +136,27 @@ async def _version(version_id: str) -> output_versions.Version:
 # ── versions ─────────────────────────────────────────────────────────────────
 
 @router.get("/session/{session_id}/versions")
-async def list_versions(session_id: str = Path(..., min_length=1, max_length=128),
+async def list_versions(http: Request, session_id: str = Path(..., min_length=1, max_length=128),
                         path: str = Query(..., min_length=1, max_length=4096)):
-    """The file's versions, newest first (also when the file is gone)."""
+    """The file's versions, newest first (also when the file is gone); ``revision``, what the
+    file is now, which a restore is checked against; ``restorable``, whether the restore route
+    writes this file at all. Asked right after a turn, it answers once that turn's versions
+    are made (core/canvas_turn ``passed``)."""
     await _known_session(session_id)
     target = await _readable(path, session_id)
-    return {"versions": await _pooled(output_versions.history, str(target))}
+    await canvas_turn.passed(session_id)
+    versions, revision = await _pooled(output_versions.history_now, str(target))
+    return {"versions": versions, "revision": revision,
+            "restorable": bool(versions) and await _restorable(http, target)}
+
+
+async def _restorable(http: Request, target: FsPath) -> bool:
+    """What the restore route would say of this caller and file; it asks again itself."""
+    try:
+        await workspace_api.restorable_path(http, str(target))
+    except (HTTPException, caller_identity.CallerRefused):   # a context file is the person's to write
+        return False
+    return True
 
 
 async def _readable_version(version_id: str, session_id: Optional[str]) -> output_versions.Version:
@@ -235,8 +250,10 @@ async def message_state(session_id: str = Path(..., min_length=1, max_length=128
 @router.get("/session/{session_id}/comments")
 async def list_comments(session_id: str = Path(..., min_length=1, max_length=128)):
     """The session's comments, oldest first, and the workspace's folder: a comment names its
-    file from there or by its whole path."""
+    file from there or by its whole path. Asked right after a turn, it answers once that
+    turn's comments have their outcome."""
     await _known_session(session_id)
+    await canvas_turn.passed(session_id)
     return {"comments": await _pooled(canvas_comments.read, session_id),
             "root": await workspace_api._get_workspace_path()}
 

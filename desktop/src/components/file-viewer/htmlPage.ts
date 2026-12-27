@@ -23,6 +23,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { wellFormed } from '../../utils/wellFormed';
+import type { PagePart } from './review/pageCompare';
 
 /** x, y, width, height as fractions of the frame, so its scale and the app zoom are not in it. */
 export type PageRect = [number, number, number, number];
@@ -54,12 +55,17 @@ export type PageMessage = PageAct
   | { t: 'hello' | 'place'; place: PagePlace; pages: number; rect?: PageRect }
   | { t: 'gone' };
 
+/** What a round changed: outlined in the page, `at` stronger and brought into view. It names
+ *  its own elements and words; nothing of an older version is told to it. */
+export interface PageChangesShown { items: PagePart[]; at: PagePart | null }
+
 /** A mark the page draws on a commented element. `block`: the comment is on all of it. */
 export interface PageMark { id: string; path: string; quote: string; block: boolean }
 
 type ToPage =
   | { t: 'mode'; on: boolean }
   | { t: 'marks'; items: PageMark[]; label: string; scale: number }
+  | ({ t: 'changes' } & PageChangesShown)
   | { t: 'put'; place: PagePlace }
   | { t: 'page'; page: number }
   /** The comment box opened on what was picked at `path`, or closed; `added`: with a comment. */

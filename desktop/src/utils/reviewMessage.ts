@@ -21,7 +21,7 @@ export interface DiffContext {
 export interface ReviewComment {
   id: string;
   /** 1-based line number where the comment starts; 0 when the place has no line
-   *  (a selection in the markdown preview, which has no line map — `quote` says where). */
+   *  (a selection in a preview that cannot tell its lines — `quote` says where). */
   lineStart: number;
   /** 1-based line number where the comment ends (same as lineStart for single-line); 0 with lineStart. */
   lineEnd: number;

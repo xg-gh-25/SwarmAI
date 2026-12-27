@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { BarButton, BarControls, BarRule } from '../ViewerBar';
 import { CanvasShown } from '../CanvasBeside';
 import { CanvasChat, useCommentSession } from '../canvasChat';
+import { useReview } from '../review/fileReview';
 import { rawFileUrl } from '../utils/rawFileUrl';
 import { CommentBox, type PopoverTarget } from '../../common/CommentPopover';
 import { useSendComments } from '../../common/SessionCommentsTray';
@@ -49,6 +50,8 @@ interface RendererProps {
   /** Changes when the file was written again: the picture is read again, and what is typed or
    *  zoomed stays. */
   reload?: number;
+  /** Another address than the file's: an older version of it. */
+  src?: string;
 }
 
 /** What the comment box is open on; with an id, the comment being changed. `byKeys`: the box was
@@ -80,6 +83,7 @@ export default function ImageRenderer({
   onStatusInfo,
   onUnsupported,
   reload = 0,
+  src,
 }: RendererProps) {
   const { t } = useTranslation();
   const [scale, setScale] = useState(1);
@@ -287,6 +291,25 @@ export default function ImageRenderer({
     if (by.x || by.y) setTranslate((was) => ({ x: was.x + by.x, y: was.y + by.y }));
   };
 
+  // The place of a comment of the last round, asked for in the list: pointed at for a moment.
+  const review = useReview();
+  const { goTo, went } = review ?? {};
+  const [seen, setSeen] = useState<Box | null>(null);
+  useEffect(() => {
+    if (!goTo || !went || !sameFile(goTo.comment.path, filePath) || !laid.width || !natural[0]) return;
+    went();
+    const { box } = goTo.comment.anchor;
+    if (!box) return;
+    setSeen(box);
+    const by = keptInView(box, atRef.current, laid.roomW, laid.roomH);
+    if (by.x || by.y) setTranslate((was) => ({ x: was.x + by.x, y: was.y + by.y }));
+  }, [goTo, went, filePath, laid, natural]);
+  useEffect(() => {
+    if (!seen) return undefined;
+    const timer = setTimeout(() => setSeen(null), 2500);
+    return () => clearTimeout(timer);
+  }, [seen]);
+
   const getTarget = useCallback((): PopoverTarget | null => {
     const c = containerRef.current?.getBoundingClientRect();
     if (!c || !open) return null;
@@ -325,11 +348,11 @@ export default function ImageRenderer({
   // Video/AudioRenderer. Avoids the +33% base64 bloat + a decoded copy pinned in
   // the JS content cache until tab close. Falls back to a base64 data-URI only if
   // a caller still passes `content` (backward-compat; FileViewer no longer does).
-  const rawUrl = rawFileUrl(filePath);
+  const rawUrl = src ?? rawFileUrl(filePath);
   // an address of its own for every read: for one it has seen, the webview may show the picture
   // it still holds, also after the file was written again
   const read = useMemo(() => `${Date.now()}-${++reads}`, [filePath, reload]); // eslint-disable-line react-hooks/exhaustive-deps -- a new read, not its value
-  const imgSrc = content ? `data:${mimeType};base64,${content}` : `${rawUrl}&v=${read}`;
+  const imgSrc = content ? `data:${mimeType};base64,${content}` : src ? rawUrl : `${rawUrl}&v=${read}`;
   const showCheckerboard = /png|webp|avif|gif|svg/i.test(mimeType);
   const canPan = scale > 1 || !fitMode;
 
@@ -436,6 +459,7 @@ export default function ImageRenderer({
             </button>
           </div>
         ))}
+        {natural[0] > 0 && seen && <div className="picture-box picture-box-open" style={boxStyle(seen)} data-testid="image-box-seen" />}
         {natural[0] > 0 && [draft, open && !open.id ? open.box : null].map((b, i) => b && (
           <div key={i} className="picture-box picture-box-new" style={boxStyle(b)} data-testid="image-box-new" />
         ))}

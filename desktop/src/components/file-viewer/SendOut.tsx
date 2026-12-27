@@ -13,13 +13,13 @@
  *
  * Where a view has no chat (`SendOutView.noChat`: a file beside a page, the Outputs page) only
  * the first part is there. The menu is a layer (hooks/useLayer) placed like every popover of
- * the Canvas (`usePopoverPlacement`), above the bar.
+ * the Canvas, above the bar (barMenu).
  *
  * @exports SendOut, SendOutView
  */
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { createPortal, flushSync } from 'react-dom';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import api from '../../services/api';
@@ -29,13 +29,12 @@ import type { ToastOptions } from '../../types';
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { dispatchInjectChatInput } from '../../pages/chat/injectChatInput';
 import { copyRichToClipboard } from '../../utils/clipboard';
-import { rectToCssScale } from '../../utils/layoutViewport';
 import { menuItems, moveInMenu } from '../../utils/menuKeys';
 import { openExternal, openInSystemApp, revealInFolder } from '../../utils/openExternal';
 import { fileManagerName } from '../../utils/platform';
-import { placedStyle, usePopoverPlacement, type PopoverTarget } from '../common/CommentPopover';
 import { absolutePathOf, copyPathNow } from '../common/CopyPathButton';
 import { previewKindOf } from '../common/filePreviews';
+import { BarPopover, useCloseOutside } from './barMenu';
 import { CanvasShown } from './CanvasBeside';
 import { classifyFileForViewer } from './utils/fileViewTypes';
 import { markdownCopy, pageCopy } from './utils/formattedCopy';
@@ -66,37 +65,6 @@ function Item({ ref, icon, label, hint, onPick, testId }: { ref?: RefObject<HTML
         {hint && <span className="truncate text-meta text-[var(--color-text-muted)]">{hint}</span>}
       </span>
     </button>
-  );
-}
-
-/** The frame, placed above the button. It takes no part in the focus or Escape: those need
- *  to outlive it (they give the focus back once it is gone). */
-function Popover({ boxRef, buttonRef, menu, label, noteId, onKeyDown, children }: {
-  boxRef: RefObject<HTMLDivElement | null>; buttonRef: RefObject<HTMLButtonElement | null>;
-  menu: boolean; label: string; noteId?: string; onKeyDown: (e: KeyboardEvent) => void; children: ReactNode;
-}) {
-  const getTarget = useCallback((): PopoverTarget | null => {
-    const r = buttonRef.current?.getBoundingClientRect();
-    const s = rectToCssScale();
-    return r ? { top: r.top * s, bottom: r.bottom * s, left: r.left * s, prefer: 'above' } : null;
-  }, [buttonRef]);
-  const placement = usePopoverPlacement(boxRef, getTarget);
-  return createPortal(
-    <div
-      ref={boxRef}
-      tabIndex={-1}
-      role={menu ? 'menu' : 'dialog'}
-      aria-label={label}
-      aria-describedby={noteId}
-      onKeyDown={onKeyDown}
-      className="fixed z-[1000] w-72 max-w-[calc(100vw-16px)] rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1 shadow-2xl outline-none"
-      // transparent, not hidden, until it is placed: a hidden element takes no focus
-      style={placement ? placedStyle(placement) : { top: 0, left: 0, opacity: 0 }}
-      data-testid="send-out-menu"
-    >
-      {children}
-    </div>,
-    document.body,
   );
 }
 
@@ -132,27 +100,7 @@ export function SendOut({ filePath, fileName, unsaved }: {
   // Tab closes the menu (onKeyDown); in the form it goes round its fields.
   useLayerFocus(open, boxRef, { first: true, resetKey: view, trap: view === 'add', fallback: () => buttonRef.current });
   useEscape(open, () => setView(view === 'add' ? 'menu' : 'closed'), boxRef);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (e: MouseEvent) => {
-      const at = e.target as Node;
-      if (!boxRef.current?.contains(at) && !buttonRef.current?.contains(at)) close();
-    };
-    // a click in a framed page reaches this window only as the frame taking the focus
-    const onBlur = () => {
-      const page = document.activeElement;
-      if (!(page instanceof HTMLIFrameElement)) return;
-      flushSync(close);
-      page.focus(); // where the person clicked, not back on the button
-    };
-    // in the capture phase: the editor keeps its clicks from reaching the document
-    document.addEventListener('mousedown', onDown, true);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      document.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [open, close]);
+  useCloseOutside(open, close, boxRef, buttonRef);
 
   const isPage = classifyFileForViewer(fileName) === 'html-preview';
   const asFormatted = isPage ? pageCopy : previewKindOf(fileName) === 'markdown' ? markdownCopy : null;
@@ -281,7 +229,7 @@ export function SendOut({ filePath, fileName, unsaved }: {
         <span className="material-symbols-outlined icon-sm" aria-hidden>ios_share</span>
       </button>
       {open && (
-        <Popover boxRef={boxRef} buttonRef={buttonRef} menu={view === 'menu'} onKeyDown={onKeyDown}
+        <BarPopover testId="send-out-menu" boxRef={boxRef} buttonRef={buttonRef} menu={view === 'menu'} onKeyDown={onKeyDown}
           label={view === 'menu' ? t('ui.SendOut.title') : t('ui.SendOut.addTitle')} noteId={unsaved && view === 'menu' ? `${ids}-unsaved` : undefined}>
           {view === 'menu' ? (
             <>
@@ -351,7 +299,7 @@ export function SendOut({ filePath, fileName, unsaved }: {
               </div>
             </form>
           )}
-        </Popover>
+        </BarPopover>
       )}
     </>
   );

@@ -17,20 +17,26 @@ import { useTranslation } from 'react-i18next';
 
 const Slot = createContext<HTMLElement | null>(null);
 
-export function ViewerBarHost({ common, comments, info, children }: {
+export function ViewerBarHost({ common, comments, info, over, children }: {
   /** Controls every file has; none on a page that only looks at it. */
   common?: ReactNode;
   /** The chat's comments that are not sent yet, at the right. */
   comments?: ReactNode;
   /** A few words about the file ("1920 × 1080 · 340 KB"). */
   info?: string;
+  /** Something else in the file's place (an older version), with the bar to itself. The file
+   *  stays as it is under it: a page keeps its place, an open comment box its words. */
+  over?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   return (
     <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-hidden"><Slot.Provider value={slot}>{children}</Slot.Provider></div>
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div className={clsx('h-full', over && 'invisible')} inert={!!over}><Slot.Provider value={over ? null : slot}>{children}</Slot.Provider></div>
+        {over && <div className="absolute inset-0"><Slot.Provider value={slot}>{over}</Slot.Provider></div>}
+      </div>
       <div className="canvas-bar editor-float-ink shrink-0" data-testid="viewer-bar">
         <div className="canvas-bar-row px-2.5 py-2">
           <div className="editor-float-group" role="toolbar" aria-label={t('ui.FileEditorCore.fileViewAndActions')}>
@@ -58,8 +64,9 @@ export function BarRule() {
   return <span className="canvas-bar-rule" aria-hidden="true" />;
 }
 
-/** One control: an icon, and a word that a narrow bar drops (the title keeps it). */
-export function BarButton({ icon, label, title, on, onClick, disabled, testId }: {
+/** One control: an icon, and a word that a narrow bar drops (the title keeps it). `count`: the
+ *  number in its word, which stays; its name is then the word, not the title. */
+export function BarButton({ icon, label, title, on, onClick, disabled, testId, count, ...rest }: {
   icon?: string;
   label?: string;
   title: string;
@@ -67,21 +74,24 @@ export function BarButton({ icon, label, title, on, onClick, disabled, testId }:
   onClick: () => void;
   disabled?: boolean;
   testId?: string;
-}) {
+  count?: number;
+} & { [data: `data-${string}`]: string }) {
   return (
     <button
+      {...rest}
       type="button"
       // WebKit gives a clicked button no focus, so the next key (a PDF's arrows) would go nowhere
       onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onClick(); }}
       disabled={disabled}
       title={title}
-      aria-label={title}
+      aria-label={count === undefined ? title : label}
       aria-pressed={on}
       data-testid={testId}
       className={clsx('canvas-bar-btn', on && 'editor-view-on')}
     >
       {icon && <span className="material-symbols-outlined icon-sm" aria-hidden="true">{icon}</span>}
       {label && <span className={icon ? 'canvas-bar-word' : undefined}>{label}</span>}
+      {icon && count !== undefined && <span className="canvas-bar-glyph-num" aria-hidden="true">{count}</span>}
     </button>
   );
 }

@@ -1,0 +1,11 @@
+# The document the walk after a round reviews; its second turn is canvas-round-edit.
+steps:
+  - text: "I will write the plan."
+    tool_use:
+      name: Bash
+      input:
+        description: Write the plan
+        command: |-
+          mkdir -p Knowledge/Reports && printf '# Walk plan\n\nThe opening paragraph is much too long.\n\n- first step\n- second step\n\nThe closing paragraph stays.\n' > Knowledge/Reports/walk-plan.md
+          echo written
+  - text: "The plan is `Knowledge/Reports/walk-plan.md`."

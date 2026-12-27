@@ -24,6 +24,8 @@ export function DiffRow({ line, gutterWidth, className, onClick, label, tail }: 
   className?: string;
   /** the row is a button (the editor's review comments) */
   onClick?: () => void;
+  /** Its name as a button. None: it only takes a click, because it holds a button of its own
+   *  (what is inside a button is not told to a screen reader). */
   label?: string;
   tail?: ReactNode;
 }) {
@@ -37,7 +39,7 @@ export function DiffRow({ line, gutterWidth, className, onClick, label, tail }: 
         className,
       )}
       onClick={onClick}
-      role={onClick ? 'button' : undefined}
+      role={onClick && label ? 'button' : undefined}
       aria-label={label}
       data-diff={line.type}
     >

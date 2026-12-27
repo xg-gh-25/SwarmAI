@@ -6,7 +6,8 @@
  * This tray shows it while it is not empty: a count that opens the list (each comment whole,
  * under its file, with the text it was made on, editable and removable) and one Send that
  * hands all of them to the chat as a single message, so the agent revises once. Comments
- * whose message has not left yet are only counted.
+ * whose message has not left yet are only counted. What the last round made of its comments
+ * (`round`, RoundComments) is said once beside the count, and is the second part of the list.
  *
  * The list is a layer: Escape and a press outside (in a framed page too) close it. Clear all asks once
  * (a second click clears).
@@ -15,11 +16,11 @@
  * - `ReviewCommentsTray` (default) — count + list + Send
  */
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
-import { useEscape, useFrameFocus } from '../../hooks/useLayer';
+import { useEscape, useFrameFocus, useLayerFocus } from '../../hooks/useLayer';
 import { hasLines, type ReviewComment } from '../../utils/reviewMessage';
 import { rectToCssScale } from '../../utils/layoutViewport';
 import { COMMENT_POPOVER_CLASS, COMMENT_TEXTAREA_CLASS, placedStyle, usePopoverPlacement, type PopoverTarget } from './CommentPopover';
@@ -27,6 +28,22 @@ import { COMMENT_POPOVER_CLASS, COMMENT_TEXTAREA_CLASS, placedStyle, usePopoverP
 /** A comment of a list over several files says which one it is on; they come file by file.
  *  `mark`: its number on the page. */
 export type TrayComment = ReviewComment & { file?: string; mark?: number };
+
+/** The last round in the tray. */
+export interface TrayRound {
+  /** The round in a few words; '' when there is only `list` to see. */
+  words: string;
+  /** What a narrow bar shows of them. */
+  short: string;
+  /** Its part of the list. */
+  list: (onClose: () => void) => ReactNode;
+  /** The person opens the list. */
+  onOpen: () => void;
+  /** The list is to open, though the person did not press its button. */
+  ask: boolean;
+  /** It is open now: asked once, it does not open by itself again. */
+  onAsked?: () => void;
+}
 
 interface ReviewCommentsTrayProps {
   comments: TrayComment[];
@@ -38,6 +55,7 @@ interface ReviewCommentsTrayProps {
   onRemove: (id: string) => void;
   onClearAll: () => void;
   onSendAll: () => void;
+  round?: TrayRound | null;
 }
 
 function useLocationLabel() {
@@ -158,24 +176,32 @@ function CommentItem({
 
 /** The open list: a layer above the count chip, kept on screen while it changes size. */
 function TrayList({
+  listRef,
   chipRef,
   onClose,
   comments,
   onUpdate,
   onRemove,
   onClearAll,
+  round,
 }: {
-  chipRef: React.RefObject<HTMLButtonElement | null>;
+  listRef: React.RefObject<HTMLDivElement | null>;
+  chipRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
 } & Omit<ReviewCommentsTrayProps, 'onSendAll' | 'going' | 'busy'>) {
   const { t } = useTranslation();
-  const listRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   // a framed page can take the focus or report an Escape by itself: typed words stay
   const editors = useRef(new Set<string>());
   const idle = () => editors.current.size === 0;
   useEscape(true, onClose, listRef, { fromPage: idle });
-  useFrameFocus(() => { if (idle()) onClose(); });
+  // the person is in the page: the focus the closed list gives back goes there again
+  useFrameFocus(() => {
+    if (!idle()) return;
+    const page = document.activeElement as HTMLElement | null;
+    flushSync(onClose);
+    page?.focus();
+  });
 
   // Above the count chip (the tray sits at the bottom of the panel).
   const getTarget = useCallback((): PopoverTarget | null => {
@@ -195,18 +221,20 @@ function TrayList({
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [chipRef, onClose]);
+  }, [listRef, chipRef, onClose]);
 
   return createPortal(
     <div
       ref={listRef}
-      className={COMMENT_POPOVER_CLASS}
-      style={placedStyle(placement)}
+      tabIndex={-1}
+      className={`${COMMENT_POPOVER_CLASS} outline-none`}
+      // transparent, not hidden, until it is placed: a hidden element takes no focus
+      style={placement ? placedStyle(placement) : { top: 0, left: 0, opacity: 0 }}
       role="dialog"
       aria-label={t('ui.ReviewCommentsTray.listTitle')}
       data-testid="review-tray-list"
     >
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--color-border)] bg-[var(--color-hover)] rounded-t-lg">
+      {comments.length > 0 && <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--color-border)] bg-[var(--color-hover)] rounded-t-lg">
         <span className="text-xs font-medium text-[var(--color-text-muted)]">
           {t('ui.ReviewCommentsTray.count', { count: comments.length })}
         </span>
@@ -223,7 +251,7 @@ function TrayList({
             ? t('ui.ReviewCommentsTray.confirmClear', { count: comments.length })
             : t('ui.ReviewCommentsTray.clearAll')}
         </button>
-      </div>
+      </div>}
       <ul>
         {comments.map((c, i) => (
           <Fragment key={c.id}>
@@ -236,27 +264,45 @@ function TrayList({
           </Fragment>
         ))}
       </ul>
+      {round?.list(onClose)}
     </div>,
     document.body,
   );
 }
 
-export default function ReviewCommentsTray({ comments, going = 0, busy = false, onUpdate, onRemove, onClearAll, onSendAll }: ReviewCommentsTrayProps) {
+export default function ReviewCommentsTray({ comments, going = 0, busy = false, onUpdate, onRemove, onClearAll, onSendAll, round }: ReviewCommentsTrayProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const chipRef = useRef<HTMLButtonElement>(null);
+  const chipRef = useRef<HTMLSpanElement>(null);        // what opens the list: a press on it is not one outside
   const close = useCallback(() => setOpen(false), []);
 
   // Nothing left to show → nothing to keep open.
-  useEffect(() => { if (comments.length === 0) setOpen(false); }, [comments.length]);
+  const some = comments.length > 0 || !!round;
+  useEffect(() => { if (!some) setOpen(false); }, [some]);
+  const ask = !!round?.ask;
+  const { onOpen, onAsked } = round ?? {};
+  useEffect(() => {
+    if (!ask) return;
+    onOpen?.();
+    onAsked?.();
+    setOpen(true);
+  }, [ask, onOpen, onAsked]);
+  const toggle = (e: React.MouseEvent<HTMLElement>) => {
+    e.currentTarget.focus({ preventScroll: true });          // WebKit gives a clicked button none
+    if (!open) onOpen?.();
+    setOpen(!open);
+  };
+  // the list is at the end of the document: the keys go into it, and back to what opened it
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayerFocus(open && some, listRef, { trap: false, fallback: () => chipRef.current?.querySelector('button') ?? null });
 
-  if (comments.length + going === 0) return null;
+  if (!some && going === 0) return null;
   const onTheWay = going > 0 && (
     <span className="canvas-bar-num" title={t('ui.ReviewCommentsTray.goingTitle')} data-testid="review-tray-going">
       {t('ui.ReviewCommentsTray.going', { count: going })}
     </span>
   );
-  if (comments.length === 0) return <div className="flex items-center" data-testid="review-tray">{onTheWay}</div>;
+  if (!some) return <div className="flex items-center" data-testid="review-tray">{onTheWay}</div>;
 
   return (
     <div className="flex items-center gap-1" data-testid="review-tray">
@@ -264,10 +310,25 @@ export default function ReviewCommentsTray({ comments, going = 0, busy = false, 
       <span role="status" className={busy ? 'canvas-bar-num inline-flex items-center gap-1' : 'sr-only'} data-testid="review-tray-busy">
         {busy && <><span className="material-symbols-outlined icon-xs animate-spin" aria-hidden="true">progress_activity</span>{t('ui.ReviewCommentsTray.preparing')}</>}
       </span>
-      <button
-        ref={chipRef}
+      <span ref={chipRef} className="inline-flex items-center gap-1">
+      {round && (
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          className={clsx('btn-sm btn-ghost', open && 'bg-[var(--color-hover)]')}
+          title={t('ui.ReviewCommentsTray.showList')}
+          aria-label={round.words || t('ui.CanvasReview.goneTitle')}
+          data-testid="round-words"
+        >
+          <span className="material-symbols-outlined icon-xs" aria-hidden="true">checklist</span>
+          <span className="canvas-bar-long">{round.words || t('ui.CanvasReview.goneTitle')}</span>
+          <span className="canvas-bar-short" aria-hidden="true">{round.short}</span>
+        </button>
+      )}
+      {comments.length > 0 && <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         aria-expanded={open}
         className={clsx(
           'btn-sm btn-ghost review-count',
@@ -280,8 +341,9 @@ export default function ReviewCommentsTray({ comments, going = 0, busy = false, 
         <span className="material-symbols-outlined icon-xs">comment</span>
         <span className="canvas-bar-long">{t('ui.ReviewCommentsTray.count', { count: comments.length })}</span>
         <span className="canvas-bar-short" aria-hidden="true">{comments.length}</span>
-      </button>
-      <button
+      </button>}
+      </span>
+      {comments.length > 0 && <button
         type="button"
         className="btn-sm btn-primary disabled:opacity-50 disabled:cursor-default"
         onClick={() => { setOpen(false); onSendAll(); }}
@@ -293,15 +355,17 @@ export default function ReviewCommentsTray({ comments, going = 0, busy = false, 
       >
         <span className="material-symbols-outlined icon-xs">send</span>
         <span className="canvas-bar-long">{t('ui.ReviewCommentsTray.send')}</span>
-      </button>
+      </button>}
       {open && (
         <TrayList
+          listRef={listRef}
           chipRef={chipRef}
           onClose={close}
           comments={comments}
           onUpdate={onUpdate}
           onRemove={onRemove}
           onClearAll={onClearAll}
+          round={round}
         />
       )}
     </div>

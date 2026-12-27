@@ -13,7 +13,7 @@
  * Drives the real component; only the workspace-root fetch is stubbed.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react';
 import FileEditorCore, { PANEL_FLOAT_PAD } from '../FileEditorCore';
 import { SendOutView } from '../../file-viewer/SendOut';
 
@@ -123,6 +123,18 @@ describe('the bar floats over the content', () => {
     render(<FileEditorCore {...ts} variant="panel" />);
     expect(pad(screen.getByTestId('file-editor-textarea'))).toBe(`${PANEL_FLOAT_PAD}px`);
     expect(pad(screen.getByTestId('editor-highlight-layer'))).toBe(`${PANEL_FLOAT_PAD}px`);
+  });
+
+  it('a bar of two rows, in a narrow Canvas: the space is as high as the bar', () => {
+    const seen: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { seen.push(cb); } observe() {} unobserve() {} disconnect() {} });
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.dataset.testid === 'editor-panel-bar' ? 100 : 0; });
+    try {
+      render(<FileEditorCore {...ts} variant="panel" />);
+      act(() => seen.forEach((cb) => cb()));
+      expect(pad(screen.getByTestId('file-editor-textarea'))).toBe('110px');
+      expect(pad(screen.getByTestId('editor-highlight-layer'))).toBe('110px');
+    } finally { height.mockRestore(); vi.unstubAllGlobals(); }
   });
 
   it('preview and diff views get it too; diff shows the comment hint in the bar', () => {

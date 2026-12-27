@@ -9,6 +9,8 @@
  *   it is then (`locate`): there unchanged, the edit goes to its new place; else the editor
  *   asks its conflict question and nothing is written.
  * - An undo is the same step with the old source.
+ * - Taking back a change of the last turn (`takeBack`, ../changes) is written and undone here
+ *   too: one save, one "Changed · Undo".
  * - The caller owns the text, the save and the selection toolbar; this hook only decides
  *   which text to write and when.
  *
@@ -27,6 +29,9 @@ export interface BlockEditNote {
 interface Options {
   /** The file's Markdown preview is what is shown, and not to comment on. */
   on: boolean;
+  /** The last turn's changes are shown line by line, not in the preview: they are taken back
+   *  there, and "Changed · Undo" stays also when that view closes with the last of them. */
+  lines?: boolean;
   /** Why nothing may be changed now. */
   why: 'readonly' | 'running' | null;
   /** The editor's text now, and the (maybe older) text the preview is due to draw. */
@@ -37,8 +42,9 @@ interface Options {
   saved: boolean;
   /** The preview's scroll box. */
   viewRef: RefObject<HTMLDivElement | null>;
-  /** Take *text* as the editor's text and save it. */
-  write: (text: string) => void;
+  /** Take *text* as the editor's text and save it. `back`: a change of the last turn was taken
+   *  back (or that was undone); `edit`: the person wrote something. */
+  write: (text: string, by: 'edit' | 'back') => void;
   /** The block is not there unchanged: ask which version stays. *mine* is the document the
    *  person saw, with their edit. */
   ask: (mine: string) => void;
@@ -50,7 +56,9 @@ interface Options {
 
 /** What is selected, when it is in one block. */
 interface Picked extends LineRange { base: string; el: HTMLElement; select: Span; cut: Span | null }
-interface Undo { after: string; lines: LineRange; source: string }
+interface Undo { after: string; lines: LineRange; source: string; back?: undefined }
+/** Of a change taken back: the whole text before it (its lines may all be gone now). */
+interface UndoBack { after: string; back: string; line: number }
 /** What to do once the box is gone from the page. */
 interface After { line: number; focus: boolean; scrollTop?: number; anchor?: { el: Element; top: number } }
 
@@ -78,7 +86,7 @@ function textBefore(range: Range, el: Element): string {
 }
 
 export function useBlockEdit(options: Options) {
-  const { on, why, content, rendered, saved, viewRef } = options;
+  const { on, lines = false, why, content, rendered, saved, viewRef } = options;
   const latest = useRef(options);
   latest.current = options;
 
@@ -93,7 +101,7 @@ export function useBlockEdit(options: Options) {
   askingRef.current = asking;
   // the text this hook wrote last: drawn at once, so the old block never shows again
   const [written, setWritten] = useState<string | null>(null);
-  const [undo, setUndo] = useState<Undo | null>(null);
+  const [undo, setUndo] = useState<Undo | UndoBack | null>(null);
   const [note, setNote] = useState<BlockEditNote | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   const hintId = useId();
@@ -229,6 +237,32 @@ export function useBlockEdit(options: Options) {
     };
   }, [blocks]);
 
+  /** The source lines of a selection: its own when the source says exactly what is shown, else
+   *  those of its blocks. Null when the preview does not draw *text*. */
+  const selectedLines = useCallback((range: Range, text: string): [number, number] | null => {
+    if (shownRef.current !== text) return null;
+    const inside = blocks().filter((b) => !b.hidden && range.intersectsNode(b) && clip(range, b).toString().trim());
+    if (!inside.length) return null;
+    const [first, last] = [linesAt(inside[0]), linesAt(inside[inside.length - 1])];
+    if (inside.length === 1) {
+      const el = inside[0];
+      const part = clip(range, el);
+      const source = linesOf(text, first);
+      const span = mapSelection(source, el.textContent ?? '', textBefore(part, el), part.toString());
+      if (span) return [0, 1].map((i) => first.from + source.slice(0, span[i]).split('\n').length - 1) as [number, number];
+    }
+    return [first.from, last.to];
+  }, [blocks]);
+
+  /** Bring the block on that line into view. */
+  const showLine = useCallback((line: number) => {
+    const el = blockAt(line);
+    const view = viewRef.current;
+    if (!el || !view) return;
+    const frame = view.getBoundingClientRect();
+    view.scrollTop += (el.getBoundingClientRect().top - frame.top - frame.height / 4) * rectToCssScale();
+  }, [blockAt, viewRef]);
+
   /** The preview's selection changed (null: nothing is selected there). */
   const onSelect = useCallback((range: Range | null) => {
     if (boxRef.current) return;
@@ -246,7 +280,7 @@ export function useBlockEdit(options: Options) {
     setUndo({ after: next, lines: { from: place.from, to: place.from + draft.split('\n').length - 1 }, source: linesOf(now, place) });
     setWritten(next);
     say('changed'); // shown once the save is through (`note` below)
-    latest.current.write(next);
+    latest.current.write(next, 'edit');
     return place;
   }, [say]);
 
@@ -278,19 +312,39 @@ export function useBlockEdit(options: Options) {
     latest.current.placeToolbar(null);
   }, []);
 
-  const canUndo = !!undo && saved && on && !why;
+  const canUndo = !!undo && saved && (on || lines) && !why;
   // "Changed" is about the edit just made. Once a turn starts, the preview is left, or more
   // was typed over an edit that is not saved, it is over: it never comes back later as if
   // it were about something newer. (A box left while a turn runs says it without the Undo.)
-  const over = !on || why === 'running';
+  const over = (!on && !lines) || why === 'running';
   const dropChanged = useCallback(() => setNote((n) => (n?.kind === 'changed' ? null : n)), []);
   useEffect(() => { if (over) dropChanged(); }, [over, dropChanged]);
   // What was selected in the preview is nothing to edit or delete from another view.
   useEffect(() => { if (!on) setPicked(null); }, [on]);
   const typedOver = !saved && !!undo && content !== undo.after;
   useEffect(() => { if (typedOver) dropChanged(); }, [typedOver, dropChanged]);
+  /** Write *next* over *base*, the text the change was read in. Nothing happens, and it says
+   *  false, when the text is another one by now: what is shown is about to be drawn again. */
+  const takeBack = useCallback((base: string, next: string, line: number): boolean => {
+    if (boxRef.current || latest.current.why || latest.current.contentRef.current !== base) return false;
+    if (viewRef.current) after.current = { line, focus: true, scrollTop: viewRef.current.scrollTop };
+    setUndo({ after: next, back: base, line });
+    setWritten(next);
+    say('changed');
+    latest.current.write(next, 'back');
+    return true;
+  }, [say, viewRef]);
   const undoNow = useCallback(() => {
     if (!undo) return;
+    if (undo.back !== undefined) {
+      setUndo(null);
+      setNote(null);
+      if (latest.current.contentRef.current !== undo.after) { ask(undo.back); return; }
+      if (viewRef.current) after.current = { line: undo.line, focus: true, scrollTop: viewRef.current.scrollTop };
+      setWritten(undo.back);
+      latest.current.write(undo.back, 'back');
+      return;
+    }
     after.current = { line: undo.lines.from, focus: true, scrollTop: viewRef.current?.scrollTop };
     const place = put(undo.after, undo.lines, undo.source);
     setUndo(null);
@@ -400,6 +454,9 @@ export function useBlockEdit(options: Options) {
     editPicked,
     deletePicked,
     onSelect,
+    selectedLines,
+    showLine,
+    takeBack,
     drop,
     forget,
     /** The conflict question was answered with "go on editing": back to the box, if any. */

@@ -26,6 +26,10 @@
  * A rewrite of the file (`reload`) loads the page again under the same component: the scroll
  * position, the #hash and a deck's page go back, and an open comment box keeps its text.
  *
+ * CHANGES (§4): after a turn that changed the file, "Changes · 5" outlines what it changed in
+ * the page and steps through it (../review/usePageRound); what is gone is said in the list of
+ * comments. With `src` it shows an older version: the same frame, nothing else of the above.
+ *
  * FIT-WIDTH (run_732236aa): agent HTML reports use fixed-width containers
  * (width:1140/1180/1200px, wide tables) that force a HORIZONTAL scrollbar inside
  * the narrow Canvas panel (~320-900px). The rendered view has a Fit/Actual toggle
@@ -57,6 +61,7 @@ import { useTranslation } from 'react-i18next';
 import api from '../../../services/api';
 import { BarButton, BarControls, BarRule } from '../ViewerBar';
 import { CanvasShown } from '../CanvasBeside';
+import { ToastContext } from '../../../contexts/ToastContext';
 import { CanvasChat, useCommentSession } from '../canvasChat';
 import { pageNonce, useHtmlPage, type PageAct, type PageRect, type PageSpot } from '../htmlPage';
 import { CommentBox, type PopoverTarget } from '../../common/CommentPopover';
@@ -70,6 +75,8 @@ import {
 import { openExternal } from '../../../utils/openExternal';
 import { quoted } from '../../../utils/reviewMessage';
 import { rectToCssScale, layoutViewportWidth } from '../../../utils/layoutViewport';
+import { ChangesStep, SHOWS_CHANGES } from '../../common/changes/ChangeParts';
+import { usePageRound } from '../review/usePageRound';
 import { canvasPageUrl, contentFileUrl } from '../utils/rawFileUrl';
 
 /** Minimum layout width the Fit mode lays the iframe out at, before scaling down to a
@@ -88,6 +95,8 @@ interface RendererProps {
   reload?: number;
   /** Escape in the page that the page made no use of: true when the caller used it. */
   onEscape?: () => boolean;
+  /** Another address than the file's: an older version, only to look at. */
+  src?: string;
 }
 
 /** What the comment box is open on: something in the page, or the whole file; with an id,
@@ -171,6 +180,7 @@ export default function HtmlRenderer({
   sessionId,
   reload = 0,
   onEscape,
+  src,
 }: RendererProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
@@ -230,6 +240,7 @@ export default function HtmlRenderer({
   const [load, setLoad] = useState(() => ({ reload, nonce: pageNonce(), hash: '' }));
   const session = useCommentSession();
   const chat = useContext(CanvasChat);
+  const toast = useContext(ToastContext);
   const shown = useContext(CanvasShown);
   const send = useSendComments(session);
   const { pending } = useCanvasComments(session);
@@ -279,6 +290,15 @@ export default function HtmlRenderer({
   // own scripts find it as they did; the rest is given back once the page greets.
   const again = () => setLoad({ reload, nonce: pageNonce(), hash: page.place.current?.hash ?? '' });
   if (load.reload !== reload) { again(); setSource({}); }
+  const changes = usePageRound(page, {
+    toPage: () => {
+      if (mode === 'rendered') return false;
+      again();
+      setMode('rendered');
+      return true;
+    },
+    onLost: () => toast?.addToast({ severity: 'info', message: t('ui.CanvasReview.placeGone'), autoDismiss: true, id: 'canvas-place' }),
+  });
 
   // A selection belongs to the page that is gone. An open box stays: it holds typed words.
   useEffect(() => { setPicked(null); }, [load.nonce, mode, link, greeted]);
@@ -333,6 +353,7 @@ export default function HtmlRenderer({
     const anchor: CommentAnchor = spot
       ? { kind, quote: spot.text, ...(spot.path && { element_path: spot.path }), ...(spot.page && { page: spot.page }) }
       : { kind: 'file' };
+    changes.close();
     return addCanvasComment(session, filePath, text, anchor).id;
   };
   const attach = () => {
@@ -368,7 +389,7 @@ export default function HtmlRenderer({
   // (dev=8000 / desktop=dynamic / Hive=same-origin) — never hardcode host/port —
   // and encode the path (paths contain spaces/CJK). The open-in-browser fallback uses
   // the same endpoint without the page's script.
-  const rawUrl = canvasPageUrl(filePath, load.nonce, load.hash);
+  const rawUrl = src ?? canvasPageUrl(filePath, load.nonce, load.hash);
 
   // Open the system browser (escape hatch for a report that fetches files next to
   // it, which the opaque-origin iframe sandbox blocks). It opens on the read-only
@@ -397,22 +418,36 @@ export default function HtmlRenderer({
     // trivially revertible. If lag persists, PROFILE before attempt #7.
     <div className="flex flex-col h-full w-full relative" style={{ contain: 'paint' }} data-testid="html-renderer-root">
       <BarControls>
-        <BarButton icon={mode === 'rendered' ? 'code' : 'visibility'}
+        {!src && <BarButton icon={mode === 'rendered' ? 'code' : 'visibility'}
           label={mode === 'rendered' ? t('ui.HtmlRenderer.source') : t('ui.HtmlRenderer.rendered')}
           title={mode === 'rendered' ? t('ui.HtmlRenderer.showSourceTitle') : t('ui.HtmlRenderer.showRenderedTitle')}
           onClick={() => {
             if (source.failed) setSource({}); // opening Source again tries again
             if (mode === 'source') again(); // the frame is a new one: its page goes back to its place
             setMode((prev) => (prev === 'rendered' ? 'source' : 'rendered'));
-          }} />
+          }} />}
         {mode === 'rendered' && (
           <BarButton icon={fitMode ? 'width_normal' : 'fit_screen'}
             label={fitMode ? t('ui.HtmlRenderer.actual') : t('ui.HtmlRenderer.fit')}
             title={fitMode ? t('ui.HtmlRenderer.actualSizeTitle') : t('ui.HtmlRenderer.fitWidthTitle')}
             onClick={() => setFitMode((f) => !f)} />
         )}
-        <BarButton icon="open_in_new" label={t('ui.HtmlRenderer.openInBrowser')}
-          title={t('ui.HtmlRenderer.openInBrowserTitle')} onClick={openInBrowser} />
+        {!src && <BarButton icon="open_in_new" label={t('ui.HtmlRenderer.openInBrowser')}
+          title={t('ui.HtmlRenderer.openInBrowserTitle')} onClick={openInBrowser} />}
+        {mode === 'rendered' && changes.count + changes.gone > 0 && link === 'alive' && (
+          <>
+            <BarRule />
+            {changes.count > 0 && (
+              <BarButton {...SHOWS_CHANGES} icon="difference" label={t('ui.CanvasReview.changesN', { count: changes.count })} count={changes.count} on={changes.on}
+                title={t('ui.CanvasReview.changesTitle')} onClick={changes.toggle} testId="page-changes" />
+            )}
+            {changes.on && changes.count > 0 && <ChangesStep at={changes.at} count={changes.count} onStep={changes.step} onClose={changes.close} />}
+            {/* with nothing to outline, this is all there is to see */}
+            {(changes.on || !changes.count) && changes.gone > 0 && (
+              <BarButton label={t('ui.CanvasReview.goneN', { count: changes.gone })} title={t('ui.CanvasReview.goneTitle')} onClick={changes.openGone} testId="page-gone" />
+            )}
+          </>
+        )}
         {mode === 'rendered' && page.pages > 0 && (
           <DeckPages page={page.page} pages={page.pages} onGo={(n) => say({ t: 'page', page: n })} />
         )}

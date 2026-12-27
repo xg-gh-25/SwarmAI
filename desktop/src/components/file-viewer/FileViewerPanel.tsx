@@ -151,6 +151,15 @@ function FileViewerPanelImpl({
     void loadCanvasComments(chatSession);
     if (railTabId) moveTabComments(chatSession, railTabId);
   }, [chatSession, railTabId]);
+  // What the turn that read them made of its comments: asked once, when it is over (a session
+  // shown later is read above).
+  const running = !!props.turnRunning;
+  const ran = useRef({ session: chatSession, running });
+  useEffect(() => {
+    const was = ran.current;
+    ran.current = { session: chatSession, running };
+    if (chatSession && !isRemote(chatSession) && was.session === chatSession && was.running && !running) void loadCanvasComments(chatSession);
+  }, [chatSession, running]);
 
   // One state for the three shapes of the row. Not open at all is the strip too: a tab with
   // no Canvas keeps its way in.

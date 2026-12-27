@@ -6,8 +6,11 @@
  *
  * Questions: is a message of another load, another shape or another size dropped; can a
  * forged one carry more than its fields; is the hash that goes into the frame's address
- * nothing but a fragment?
+ * nothing but a fragment? Does each name in the page's script (templates/canvas/page.js, which no
+ * other check reads) stand for one thing?
  */
+import { readFileSync } from 'node:fs';
+import { Linter } from 'eslint';
 import { describe, it, expect } from 'vitest';
 import { pageNonce, readPageMessage } from '../htmlPage';
 
@@ -70,4 +73,10 @@ it('every load has a number of its own, which the backend and the script accept'
   const some = new Set(Array.from({ length: 50 }, pageNonce));
   expect(some.size).toBe(50);
   for (const n of some) expect(n).toMatch(/^[A-Za-z0-9]{8,64}$/);
+});
+
+it('the page script takes no name twice: a number that takes a function\'s name breaks the page only when it runs', () => {
+  const lint = (code: string) => new Linter().verify(code, [{ languageOptions: { sourceType: 'script' }, rules: { 'no-redeclare': 'error', 'no-func-assign': 'error' } }]).map((m) => m.message);
+  expect(lint('(function () { var near = 0; function near() {} })();')).toHaveLength(1);
+  expect(lint(readFileSync('../backend/templates/canvas/page.js', 'utf8'))).toEqual([]);
 });

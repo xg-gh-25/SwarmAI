@@ -4,9 +4,9 @@
  *
  * The page runs in a sandbox of its own origin, so the app and it can only post messages.
  * This script says what the person selected or clicked, where the page is scrolled to, and
- * which page of a deck shows; it does what the app asks: comment mode, marks, a place to go
- * back to. Everything it says is data for the app: the page's own scripts could say it too
- * (the app's side: desktop/src/components/file-viewer/htmlPage.ts).
+ * which page of a deck shows; it does what the app asks: comment mode, marks, what the last
+ * turn changed, a place to go back to. Everything it says is data for the app: the page's own
+ * scripts could say it too (the app's side: desktop/src/components/file-viewer/htmlPage.ts).
  *
  * It speaks only to the app: the window that frames the page must have one of the origins in
  * `data-app`, or any website that frames a local page could read it through this script.
@@ -339,6 +339,58 @@
     return b.r - b.l > 1 && b.b - b.t > 1 && visible(el) ? b : null;
   }
 
+  // What the last turn changed (`changes`), the one looked at (`looked`), as the app names them:
+  // by a path in the file and the words there. A script may have moved things since, so the
+  // words decide, and one that is found nowhere is not outlined. To look for them reads the
+  // page's text, so there is a limit to it for each thing the app says: `checking` characters to
+  // check the paths, `reading` to search.
+  var changes = [], looked = null, green = [], saidAs = '', checking = 0, reading = 0;
+  var MAX_READING = 3000000;
+  function wanted(item) { return plain(item.text.replace(/\u2026$/, '')).slice(0, 200); }
+  function saying(el, t, also) {
+    var says = el.textContent || '';
+    if (also) checking -= says.length; else reading -= says.length;
+    return !t || plain(says).indexOf(t) >= 0 || (also && plain(wordsOf(el)).indexOf(t) >= 0);
+  }
+  function partFor(item) {
+    if (item.el && item.el.isConnected) return item.el;
+    var el = checking > 0 ? find(item.path) : null, t = wanted(item);
+    if (el && saying(el, t, true)) return (item.el = el);
+    if (reading <= 0) return null;
+    // a script may still draw it, but the whole page is not searched for good
+    item.tries = (item.tries || 0) + 1;
+    if (item.tries > 6) return null;
+    var tag = (/(?:^|> )([a-z][a-z0-9-]*)[^>]*$/.exec(item.path) || [])[1];
+    if (!t || !tag) return null;
+    // the smallest one that says it: what is around it says it too, and comes before it
+    var all = document.getElementsByTagName(tag), best = null;
+    for (var i = 0; i < all.length && reading > 0; i++) {
+      if (saying(all[i], t) && (!best || best.contains(all[i]) || all[i].textContent.length < best.textContent.length)) best = all[i];
+    }
+    return (item.el = best);
+  }
+  // the app says them again with each step: the ones that stay keep what was found for them
+  function setChanges(items, at) {
+    var now = JSON.stringify(items || []);
+    if (now !== saidAs) { saidAs = now; changes = items || []; }
+    checking = reading = MAX_READING;
+    looked = null;
+    if (!at) return;
+    for (var i = 0; i < changes.length && !looked; i++) if (changes[i].path === at.path && changes[i].text === at.text) looked = changes[i];
+    looked = looked || at;
+    if (!looked.el || !looked.el.isConnected) looked.tries = 0;   // the person asks for it: look again
+    lookAt(looked);
+  }
+  function lookAt(item) {
+    var el = item && partFor(item);
+    if (!el) return;
+    var list = slides();
+    touched = true;                        // the person goes there: nothing is put back any more
+    if (list.length && !visible(el)) turnTo(pageOf(el, list) - 1);
+    if (el === document.body) scrollTo(0, 0);
+    else el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  }
+
   // The numbers stay the same elements while they show: one that is replaced under a press
   // or with the keys on it would lose both.
   var parts = {}, aimed = null;
@@ -349,6 +401,10 @@
   function boxCss(b, css) {
     return 'position:absolute;box-sizing:border-box;border-radius:4px;left:' + b.l + 'px;top:' + b.t
       + 'px;width:' + (b.r - b.l) + 'px;height:' + (b.b - b.t) + 'px;' + css;
+  }
+  // outside the element: in a page that is shown small, a line inside it would cover its words
+  function edge(width, colour, px) {
+    return 'outline:' + width * px + 'px solid ' + colour + ';box-shadow:0 0 0 ' + (width + 1) * px + 'px rgba(255,255,255,.8);';
   }
   function partOf(id) {
     var part = parts[id];
@@ -370,7 +426,8 @@
   function drawNow() {
     // what a click would pick, or what the open box is about
     var aim = target && target.nodeType ? target : mode ? hovered : null;
-    var any = marks.length > 0 || aim;
+    var seen = looked && changes.indexOf(looked) < 0 ? changes.concat(looked) : changes;
+    var any = marks.length > 0 || aim || seen.length > 0;
     if (!any && !layer) return;
     if (!layer) {
       layer = document.createElement('swarm-canvas-marks');
@@ -392,7 +449,7 @@
       var part = partOf(s.m.id), b = s.b;
       live[s.m.id] = true;
       part.el = s.el;
-      put(part.box, boxCss(b, 'border:' + 2 * px + 'px solid #d97706;background:rgba(245,158,11,.12);box-shadow:0 0 0 ' + px + 'px rgba(255,255,255,.8);'));
+      put(part.box, boxCss(b, edge(2, '#d97706', px) + 'background:rgba(245,158,11,.12);'));
       var text = String(s.n), name = label + ' ' + s.n;
       if (part.pin.textContent !== text) part.pin.textContent = text;
       if (part.pin.getAttribute('aria-label') !== name) part.pin.setAttribute('aria-label', name);
@@ -404,8 +461,16 @@
         + Math.max(0, right) + 'px;top:' + Math.max(0, b.t - size / 2) + 'px;');
     });
     for (var id in parts) if (!live[id]) { parts[id].box.remove(); parts[id].pin.remove(); delete parts[id]; }
+    seen.forEach(function (item, i) {
+      var el = partFor(item), b = el && shownBox(el), now = item === looked;
+      var box = green[i] = green[i] || document.createElement('div');
+      if (!b) { box.remove(); return; }
+      put(box, boxCss(b, edge(now ? 3 : 1.5, '#15803d', px)
+        + (now ? 'background:rgba(34,197,94,.14);' : '')));
+    });
+    green.splice(seen.length).forEach(function (box) { box.remove(); });
     var h = aim && aim.isConnected && shownBox(aim);
-    if (h) put(aimed = aimed || document.createElement('div'), boxCss(h, 'border:' + 2 * px + 'px solid #2563eb;background:rgba(37,99,235,.08);box-shadow:0 0 0 ' + px + 'px rgba(255,255,255,.8);'));
+    if (h) put(aimed = aimed || document.createElement('div'), boxCss(h, edge(2, '#2563eb', px) + 'background:rgba(37,99,235,.08);'));
     else if (aimed) aimed.remove();
     // what moves without a scroll or a resize (a picture that loads, a section that opens)
     clearTimeout(ticking);
@@ -439,7 +504,7 @@
       if (s !== told) { told = s; say('place', m); }
     });
   }
-  function moved() { report(); if (marks.length || hovered || target) draw(); }
+  function moved() { report(); if (marks.length || hovered || target || changes.length || looked) draw(); }
   addEventListener('scroll', function (e) {
     var el = e.target;
     if (el && el.nodeType === 1 && el !== root && el !== document.body && scrolled.indexOf(el) < 0) {
@@ -510,6 +575,9 @@
       scale = m.scale > 0 ? m.scale : 1;
       draw();
       report();
+    } else if (m.t === 'changes') {
+      setChanges(m.items, m.at);
+      draw();
     } else if (m.t === 'put') putBack(m.place);
     else if (m.t === 'page') { touched = true; turnTo(m.page - 1); }
     else if (m.t === 'box') {

@@ -99,7 +99,7 @@ describe('G3/G4 — selection toolbar', () => {
     expect(screen.queryByTestId('selection-toolbar')).toBeNull();
   });
 
-  it('a selection in the markdown preview shows the same toolbar; attach has no line range', () => {
+  it('a selection in the markdown preview shows the same toolbar; attach names its lines', () => {
     render(<FileEditorCore {...md} />);
     const preview = screen.getByTestId('markdown-preview-box');
     const p = [...preview.querySelectorAll('p')].find((el) => el.textContent?.includes('alpha'))!;
@@ -114,7 +114,7 @@ describe('G3/G4 — selection toolbar', () => {
     expect(bar.parentElement).toBe(document.body);
     expect(bar.style.top).toBe('124px'); // under the selection
     fireEvent.click(screen.getByTestId('selection-attach-btn'));
-    expect(injected[0].text).toMatch(/^From `docs\/a\.md`:\n> alpha beta/);
+    expect(injected[0].text).toMatch(/^From `docs\/a\.md` lines 3-4:\n> alpha beta/);
   });
 
   it('a collapsed selection in the preview shows nothing', () => {
