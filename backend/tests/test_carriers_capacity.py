@@ -198,7 +198,7 @@ def test_ssh_offers_carry_their_capacity(store, monkeypatch):
     hive_store.add(store, "s1", "dev", carrier="ssh", instance_type="x86_64 · 4 vCPU · 15 GB",
                    carrier_config=hive_store.ssh_config(28411))
     good = {"streaming": 0, "saturated": False, "memory_percent": 20.0, "capable": True,
-            "cert_valid_until": None, "cert_unreadable": False, "bot_inputs": ()}
+            "cert_valid_until": None, "cert_unreadable": False}
 
     async def admission(self, build=True):
         return good
@@ -248,13 +248,3 @@ def test_a_dispatch_is_no_longer_in_flight_once_its_row_is_written():
         d.row_written()                     # its run now counts as open in the log
         assert so.in_flight_at("h1") == 0
     assert so._IN_FLIGHT == {}
-
-
-# ── (7) a Bot's home is not a run ────────────────────────────────────────────
-
-def test_a_bot_home_check_ignores_capacity():
-    from core.bots import runtime
-    machine = Offer(SSH, "id-dev", "dev", TIER_WARM, open_runs=5, capacity=2, reaches_private=True,
-                    always_on=True)
-    got = runtime.check("auto", Needs(always_on=True), [machine], {"id-dev": 1})
-    assert got.accepted and got.location_id == "id-dev"

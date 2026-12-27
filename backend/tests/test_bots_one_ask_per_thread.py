@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -25,11 +24,6 @@ from routers import bots as bots_router
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 from tests.caller_helpers import PERSON, with_caller
-
-
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
 
 
 def _sha(text: str) -> str:

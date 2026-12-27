@@ -1,7 +1,7 @@
 """Migrations v26 (Inbox Bot), v27 (inbox_sources.failing_s), v28 (inbox_send_buttons),
 v29 (inbox_drafts.target, target_sha: the Bots ladder), built in parallel and first
 numbered 26, 26, 27 and 27, and v30 (inbox_drafts.shown_at, shown_sha: a draft the app
-displayed, which a Slack Send button needs).
+displayed).
 
 Question: from a store at v25, at main's v26 (owner feedback, draft evidence), at the v26
 an earlier build of the stalled-source change stamped (failing_s only), at the Send-button

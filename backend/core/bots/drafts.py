@@ -1,21 +1,20 @@
 """Bot drafts: made from a template or in chat, enabled by the person on the Bots page
 (design docs/design/2026-12-01-bots-entry.md §4, §4A.2, §4A.3; step 6).
 
-A **draft** is a Bot folder (``Bots/<id>/``: ``bot.yaml``, ``SOP.md``, ``scripts/``) with a
+A **draft** is a Bot folder (``Bots/<id>/``: ``bot.yaml``, ``SOP.md``) with a
 ``draft.json`` and no acceptance yet (``store.get_accepted`` empty). Nothing in the
 protected store is written for it, so it never wakes (``runner.bot_status``: not started,
 "a draft"). Two ways make one, both writing only workspace files:
 
 - ``add_from_template(ws, template_id)``: copies a shipped template's files
-  (``templates_root()/<id>/``: ``bot.yaml``, ``SOP.md`` and ``scripts/<measure>.py``,
-  nothing else) into ``Bots/<id>/``
+  (``templates_root()/<id>/``: ``bot.yaml`` and ``SOP.md``, nothing else) into ``Bots/<id>/``
   -- through directory descriptors, never through a link, never over a file, the folder
   must not exist and the id must have no protected records (a Bot of that id is the
   person's to bring back) -- and writes ``draft.json`` (``made_by: "template"``; the goal
   is typed in the enable form). A failure leaves nothing it made. The legacy
   ``templates.seed_inbox_bot`` (the Inbox Bot made when the first conversation channel is
   connected) is left as it is;
-- the chat skill ``s_bot-builder`` writes ``bot.yaml``, ``SOP.md`` and the scripts, then
+- the chat skill ``s_bot-builder`` writes ``bot.yaml`` and ``SOP.md``, then
   asks the daemon for the draft (``make_chat_draft``, ``POST /api/bots/{id}/draft`` with
   its session's caller key): the definition is checked, and the goal's
   message is found among what the person wrote in that session (its ``goal_event``);
@@ -26,28 +25,27 @@ chat, ``owner_session``, ``goal_event``, ``goal_said``. ``read_draft`` checks it
 version and the fields (a ``proposed_policy`` an older version wrote is ignored). A draft
 with problems shows them and cannot be enabled.
 
-``draft_view`` is what the enable form shows, all of it: the definition text, the SOP
-whole with its sha, each measure script's code and sha.
+``draft_view`` is what the enable form shows, all of it: the definition text and the SOP
+whole with its sha.
 
 ``goal_check`` (in the view) says whether a chat draft's ``goal_said`` is whole sentences
 of its ``goal_event`` in its ``owner_session``: the form offers it only then, else the
 person types the goal.
 
-``enable(ws, bot_id, goal, sop_sha, scripts, goal_from)`` (the person, ``POST
+``enable(ws, bot_id, goal, sop_sha, goal_from)`` (the person, ``POST
 /api/bots/{id}/enable``) in order: the goal (the person's words typed in the form, or a chat draft's checked
 again against its message; left empty, none is written and the Bot works to its
-default goal, the ``keeps`` line of its definition: ``research.goal_line``), the acceptance of the SOP and
-scripts the form showed (a file changed since then is refused) and of the definition's
+default goal, the ``keeps`` line of its definition: ``research.goal_line``), the acceptance of the SOP
+the form showed (a file changed since then is refused) and of the definition's
 inputs -- each through ``core.bots.store``, so each records its hash
 (``core.bots.record_hashes``). All of it under ``record_hashes.WRITE_LOCK``; the
-acceptance, which makes it a Bot that wakes, is written last and checks the SOP and
-scripts against what the form showed right before writing, and records the definition's
+acceptance, which makes it a Bot that wakes, is written last and checks the SOP
+against what the form showed right before writing, and records the definition's
 hash. Any step failing puts every record back exactly (its file, and its hash rows: those
 written since are deleted) and the Bot stays a draft; a file that cannot be put back
 keeps its rows, and rows that cannot be deleted stay behind files that are gone, so a
 later enable still runs (``_held`` looks only at files that are not what their rows say).
-Then ``draft.json`` goes: it is a Bot like any other. The form also shows whether this
-machine runs the measure scripts in the product's sandbox (``measure_sandbox``). A Bot
+Then ``draft.json`` goes: it is a Bot like any other. A Bot
 has no permission settings to enable (core.bots.actions): what it sends or publishes is
 left for the person.
 
@@ -60,13 +58,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from core.bots.definition import (BOTS_DIR, DEFINITION_FILE, SCRIPTS_DIR, SOP_FILE, bot_dir,
-                                  load_bot, script_path, valid_bot_id)
+from core.bots.definition import (BOTS_DIR, DEFINITION_FILE, SOP_FILE, bot_dir, load_bot,
+                                  valid_bot_id)
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +76,6 @@ MADE_BY = ("template", CHAT)
 #: against ``goal_event``) or words the person typed in the form
 GOAL_FROM = ("chat", "typed")
 MAX_DRAFT_BYTES = 64_000
-SCRIPTS = SCRIPTS_DIR
 
 
 class DraftError(ValueError):
@@ -91,28 +87,16 @@ def templates_root() -> Path:
     return bundled_path("templates", "bots")
 
 
-#: what a template may hold: its definition, its SOP and measure scripts one level down
-_SCRIPT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}\.py$")
-
-
 def _template_files(folder: Path) -> dict[str, bytes]:
-    """The files a template copies, by path relative to *folder*: ``bot.yaml``, ``SOP.md``
-    and ``scripts/<measure>.py``, nothing else. A link, another file or a deeper folder:
-    DraftError."""
+    """The files a template copies, by name: ``bot.yaml`` and ``SOP.md``. A link, or
+    anything else in it: DraftError."""
     out: dict[str, bytes] = {}
-    for p in sorted(folder.rglob("*")):
-        rel = p.relative_to(folder).as_posix()
+    for p in sorted(folder.iterdir()):
         if p.is_symlink():
-            raise DraftError(f"the template has a link: {rel}")
-        if p.is_dir():
-            if rel != SCRIPTS:
-                raise DraftError(f"the template has a folder it may not have: {rel}")
-            continue
-        name = rel.split("/")
-        if not (rel in (DEFINITION_FILE, SOP_FILE)
-                or (len(name) == 2 and name[0] == SCRIPTS and _SCRIPT_NAME.match(name[1]))):
-            raise DraftError(f"the template has a file it may not have: {rel}")
-        out[rel] = p.read_bytes()
+            raise DraftError(f"the template has a link: {p.name}")
+        if p.name not in (DEFINITION_FILE, SOP_FILE) or not p.is_file():
+            raise DraftError(f"the template has something it may not have: {p.name}")
+        out[p.name] = p.read_bytes()
     if DEFINITION_FILE not in out or SOP_FILE not in out:
         raise DraftError(f"a template needs {DEFINITION_FILE} and {SOP_FILE}")
     return out
@@ -204,45 +188,26 @@ def add_from_template(workspace: Path, template_id: str) -> str:
                 os.mkdir(template_id, dir_fd=root_fd)
             except FileExistsError:
                 raise DraftError("this Bot is added already") from None
-            made: list[tuple[str, ...]] = []
+            made: list[str] = []
             folder_fd = _open_dir_at(root_fd, template_id)
             try:
-                scripts_fd = None
-                try:
-                    for rel, data in files.items():
-                        parts = rel.split("/")
-                        if len(parts) == 2:
-                            if scripts_fd is None:
-                                os.mkdir(SCRIPTS, dir_fd=folder_fd)
-                                made.append((SCRIPTS,))
-                                scripts_fd = _open_dir_at(folder_fd, SCRIPTS)
-                            made.append((SCRIPTS, parts[1]))
-                            _write_new_at(scripts_fd, parts[1], data)
-                        elif rel == DEFINITION_FILE:
-                            made.append((rel,))
-                            from core.bots import definition_io
-                            definition_io.write_new_at(folder_fd, data)
-                        else:
-                            made.append((rel,))
-                            _write_new_at(folder_fd, rel, data)
-                    made.append((DRAFT_FILE,))
-                    _write_new_at(folder_fd, DRAFT_FILE,
-                                  json.dumps(draft, ensure_ascii=False, indent=1).encode("utf-8"))
-                except BaseException:
-                    for entry in reversed(made):        # only what this call made
-                        try:
-                            if entry == (SCRIPTS,):
-                                os.rmdir(SCRIPTS, dir_fd=folder_fd)
-                            elif len(entry) == 2 and scripts_fd is not None:
-                                os.unlink(entry[1], dir_fd=scripts_fd)
-                            else:
-                                os.unlink(entry[0], dir_fd=folder_fd)
-                        except OSError:
-                            pass
-                    raise
-                finally:
-                    if scripts_fd is not None:
-                        os.close(scripts_fd)
+                for name, data in files.items():
+                    made.append(name)
+                    if name == DEFINITION_FILE:
+                        from core.bots import definition_io
+                        definition_io.write_new_at(folder_fd, data)
+                    else:
+                        _write_new_at(folder_fd, name, data)
+                made.append(DRAFT_FILE)
+                _write_new_at(folder_fd, DRAFT_FILE,
+                              json.dumps(draft, ensure_ascii=False, indent=1).encode("utf-8"))
+            except BaseException:
+                for name in reversed(made):         # only what this call made
+                    try:
+                        os.unlink(name, dir_fd=folder_fd)
+                    except OSError:
+                        pass
+                raise
             finally:
                 os.close(folder_fd)
         except BaseException:
@@ -459,13 +424,6 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
     sop, sop_sha = text(folder / SOP_FILE)
     if sop_sha is None or not sop.strip():
         problems.append(f"{SOP_FILE} cannot be read or is empty")
-    scripts = []
-    for measure in defn.measures:
-        code, sha = text(script_path(ws, bot_id, measure))
-        if sha is None:
-            problems.append(f"the script of measure {measure} cannot be read")
-        scripts.append({"measure": measure, "code": code, "sha": sha})
-    from core.bots.executor import measure_sandbox
     from core.bots import method as review_method
     from core.bots.inputs import CODE_REVIEW
     method_view = None
@@ -484,12 +442,9 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
             # its review bar (bot.yaml ``review``): shown, never counted as looser
             "review": defn.review.to_dict(),
             "definition_sha": definition_sha,
-            # whether the measure scripts below run in the product's sandbox here; the form
-            # says so when they do not (core.bots.sandbox)
-            "measure_sandbox": measure_sandbox(),
             "inputs": defn.inputs,
             "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
-            "sop": {"text": sop, "sha": sop_sha}, "scripts": scripts,
+            "sop": {"text": sop, "sha": sop_sha},
             "goal_check": goal_check(draft)}
 
 
@@ -550,13 +505,12 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
         logger.warning("bots: the hash rows of %s could not be put back after a failed enable", bot_id)
 
 
-def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str,
-           scripts: dict[str, str], goal_from: str = "typed", *,
+def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str, goal_from: str = "typed", *,
            definition_sha: Optional[str], method_sha: Optional[str] = None) -> dict:
     """Enable draft *bot_id* (module docstring). Returns ``{"enabled": bot_id}``. Raises
     DraftError; then every record is as it was and the Bot is still a draft.
-    *definition_sha*, *sop_sha*, *scripts*: the hashes of ``bot.yaml``, ``SOP.md`` and the
-    measure scripts the form showed; a file changed since is refused. A draft that has
+    *definition_sha*, *sop_sha*: the hashes of ``bot.yaml`` and ``SOP.md`` the form
+    showed; a file changed since is refused. A draft that has
     any protected record already (written around the Bots page) is refused.
     *goal_from* ``"chat"``: the goal is a chat draft's ``goal_said`` (*goal* must be it),
     set only when it is whole sentences of its ``goal_event``, a message the person wrote
@@ -565,7 +519,7 @@ def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str,
     to its default, ``research.goal_line``). Holds
     ``record_hashes.WRITE_LOCK`` throughout, so no other write of a protected record
     through the store interleaves; the acceptance is written last, after checking the SOP
-    and scripts against what the form showed (``store.accept(expect=...)``), so the Bot is
+    against what the form showed (``store.accept(expect=...)``), so the Bot is
     enabled at that one write or not at all. A definition with a review method is enabled
     only with *method_sha*, the sha of the method's text the form showed, and that text is
     what is accepted (``store.accept`` reads it again and compares)."""
@@ -599,11 +553,8 @@ def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str,
                 raise DraftError("the goal could not be checked against your message in the "
                                  f"chat ({exc}): type it yourself") from None
             raise DraftError(f"goal: {exc}") from None
-        shown = {s["measure"]: s["sha"] for s in view["scripts"]}
         if sop_sha != view["sop"]["sha"]:
             raise DraftError(f"{SOP_FILE} changed after you opened the draft: open it again")
-        if dict(scripts or {}) != shown:
-            raise DraftError("a measure script changed after you opened the draft: open it again")
         if definition_sha != view["definition_sha"]:
             raise DraftError(f"{DEFINITION_FILE} changed after you opened the draft: open it again")
         shown_method = (view.get("method") or {}).get("sha")
@@ -623,7 +574,7 @@ def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str,
         try:
             if own_goal:
                 store.set_goal(bot_id, goal, **goal_args)
-            store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown),
+            store.accept(ws, bot_id, inputs=view["inputs"], expect=sop_sha,
                          method_sha=shown_method)
         except BaseException as exc:
             _put_back(bot_id, before)

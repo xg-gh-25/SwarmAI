@@ -12,10 +12,9 @@
  *   - a half-written reply survives Sources and another Bot;
  *   - an SOP proposal is one row (its escalation is not a second one), counted once, with
  *     Decline;
- *   - 设置 shows the SOP and scripts as they are now and Accept sends their hashes;
+ *   - 设置 shows the SOP as it is now and Accept sends its hash;
  *   - the enable form shows bot.yaml whole; after a refused Enable, Reload reads the draft
  *     again keeping the edits, and Discard puts the draft's values back;
- *   - a Bot whose machine is off is "Can't run now" with its reason, and keeps Pause;
  *   - status reasons and load errors are said in the page's language (zh);
  *   - a Bot not in the cached list is looked for again, then said not found;
  *   - a changed Bot keeps the page the person chose when they come back to it;
@@ -64,7 +63,7 @@ const OTHER: BotDetail = { ...PAGE, id: 'mail-bot', name: 'Mail Bot', summary: {
   proposals: [] };
 const card = (d: BotDetail): BotCard => ({
   id: d.id, name: d.name, keeps: d.keeps, status: d.status, status_reason: d.status_reason,
-  status_code: d.status_code, status_params: d.status_params, runtime: d.runtime, last_wake_at: d.last_wake_at,
+  status_code: d.status_code, status_params: d.status_params, last_wake_at: d.last_wake_at,
   open_escalations: d.open_escalations, draft: d.draft,
 });
 const item = (id: string): ItemOut => ({
@@ -203,25 +202,18 @@ describe('an SOP proposal is one row, with Decline (fix 5)', () => {
 });
 
 describe('Accept shows what it accepts (fix 6)', () => {
-  it('a script that cannot be read keeps both Accepts off (the page cannot show what it would accept)', async () => {
-    const unreadable: BotDetail = { ...OTHER, current: { sop: PAGE.current!.sop,
-      scripts: [{ measure: 'handled_share', code: null, sha: null }] },
-      proposals: [{ id: 'p1', kind: 'sop', at: '2026-11-27T09:00:00+00:00', text: '# SOP v2', sha: 'abc123' }] };
-    serve(unreadable);
-    renderBots({ target: { bot: 'mail-bot' } });
-    expect((await screen.findByTestId('bot-accept-proposal-p1') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId('bots-gear'));
+  it('a SOP that cannot be read keeps Accept off (the page cannot show what it would accept)', async () => {
+    serve({ ...OTHER, current: { sop: { text: null, sha: null } } });
+    renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
     expect((await screen.findByTestId('bot-accept') as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('shows the SOP and scripts as they are now and sends their hashes', async () => {
+  it('shows the SOP as it is now and sends its hash', async () => {
     serve(INBOX_BOT);
     renderBots({ target: { bot: 'inbox', tab: 'settings' } });
     expect((await screen.findByTestId('bot-current-sop')).textContent).toBe(PAGE.current!.sop.text);
-    expect(screen.getByTestId('bot-current-script-handled_share').textContent).toBe(PAGE.current!.scripts[0].code);
     fireEvent.click(screen.getByTestId('bot-accept'));
-    await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('inbox', {
-      sop_sha: PAGE.current!.sop.sha, scripts: { handled_share: PAGE.current!.scripts[0].sha } }));
+    await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('inbox', { sop_sha: PAGE.current!.sop.sha }));
   });
 
   it('a review Bot shows its method as it is now and sends that text\'s sha', async () => {
@@ -232,15 +224,14 @@ describe('Accept shows what it accepts (fix 6)', () => {
     expect((await screen.findByTestId('bot-current-method')).textContent).toBe('# Review method');
     fireEvent.click(screen.getByTestId('bot-accept'));
     await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('inbox', {
-      sop_sha: PAGE.current!.sop.sha, scripts: { handled_share: PAGE.current!.scripts[0].sha },
-      method_sha: 'method-sha' }));
+      sop_sha: PAGE.current!.sop.sha, method_sha: 'method-sha' }));
   });
 });
 
 const VIEW: DraftView = {
   draft: { made_by: 'template' }, problems: [], definition: 'name: Meeting prep\ninputs: [calendar]\n',
   definition_sha: 'def-sha', inputs: ['calendar'], triggers: [{ kind: 'timer', value: '07:45' }],
-  sop: { text: '# Meeting prep', sha: 'sop-sha' }, scripts: [],
+  sop: { text: '# Meeting prep', sha: 'sop-sha' },
 };
 
 describe('the enable form (fix 7, fix 10)', () => {
@@ -248,7 +239,7 @@ describe('the enable form (fix 7, fix 10)', () => {
     const draft: BotDetail = { ...OTHER, id: 'meeting-prep', name: 'Meeting prep', draft: true, status: 'not_started' };
     serve(draft);
     bots.draft.mockResolvedValue(VIEW);
-    bots.enable.mockRejectedValue(new Error('SOP.md or a script changed after you opened it: open it again'));
+    bots.enable.mockRejectedValue(new Error('SOP.md changed after you opened it: open it again'));
     renderBots({ target: { bot: 'meeting-prep' } });
     expect((await screen.findByTestId('bot-draft-definition')).textContent).toBe(VIEW.definition);
     fireEvent.change(screen.getByTestId('bot-draft-goal'), { target: { value: 'I walk into every meeting knowing what it is for.' } });
@@ -260,25 +251,6 @@ describe('the enable form (fix 7, fix 10)', () => {
     expect((screen.getByTestId('bot-draft-goal') as HTMLTextAreaElement).value).toBe('I walk into every meeting knowing what it is for.');
     fireEvent.click(screen.getByTestId('bot-draft-discard'));
     expect((screen.getByTestId('bot-draft-goal') as HTMLTextAreaElement).value).toBe('');
-  });
-});
-
-describe('a Bot whose machine is off (fix 8)', () => {
-  it('says it cannot run now, why, and keeps Pause', async () => {
-    const off: BotDetail = { ...OTHER, status: 'cant_run', status_code: 'home_unavailable', runtime: 'cloud-desktop:office',
-      status_reason: 'Cloud Desktop office cannot run it now: Cloud Desktop office does not answer now',
-      status_params: { place: 'cloud-desktop:office', unmet: ['no_answer'], reasons: ['Cloud Desktop office does not answer now'] },
-      home: { home: 'cloud-desktop:office', accepted: false, runs_at: null, runs_at_label: null, unmet: ['no_answer'],
-        reasons: ['Cloud Desktop office does not answer now'], checked_at: 1764400000 } };
-    serve(off);
-    renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
-    // on 设置 the state and its reason are in 运行 (the status line is not repeated there)
-    const running = await screen.findByTestId('bot-pause');
-    expect(screen.queryByTestId('bot-stop')).toBeNull();
-    expect(within(running).getByTestId('bot-run-state').textContent).toBe("● Can't run now");
-    expect(running.textContent).toContain('Cloud Desktop office cannot run it now: Cloud Desktop office does not answer now');
-    expect(screen.getByTestId('bot-pause-toggle').textContent).toBe('Pause');
-    expect(screen.getByTestId('bots-item-mail-bot').textContent).toContain("Can't run now");
   });
 });
 

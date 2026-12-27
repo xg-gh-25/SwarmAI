@@ -1855,17 +1855,13 @@ async def lifespan(app: FastAPI):
     # ── Bots: the one Bot runtime — core/bots/triggers. It brings every input online,
     # resumes the wakes a stop killed and wakes each Bot on its outstanding work and its
     # local-time timers; its start sequence runs in a task of its own (chat never waits).
-    # Only the backend that owns backend.json: on the person's own machine (like the Inbox;
-    # no second backend acts as the person) it wakes their Bots and syncs the ones whose
-    # home is another machine (core/bots/hosting); on a Hive that stays (not an Elastic
-    # Workers microVM) it wakes only the Bots kept for the Host (core/bots/hosted) ──
+    # Only the backend that owns backend.json on the person's own machine (like the Inbox:
+    # no second backend acts as the person), never a Hive ──
     _bots_timer_task: asyncio.Task | None = None
-    from core.bots.triggers import hosted_mode as _bots_hosted_mode
     from core.bots.triggers import should_run as _bots_should_run
-    if _bots_should_run(backend_mode, _bjson_written, os.environ.get("SWARMAI_CARRIER")):
+    if _bots_should_run(backend_mode, _bjson_written):
         from core.bots.triggers import run_timer_loop as _bots_timer_loop
-        _bots_timer_task = asyncio.create_task(
-            _bots_timer_loop(hosted=_bots_hosted_mode(backend_mode)), name="bots-timer")
+        _bots_timer_task = asyncio.create_task(_bots_timer_loop(), name="bots-timer")
 
     # ── Elastic Workers on standby (host only) ──
     # Turned on, kept at this version and repaired by the Host itself unless the person
@@ -2339,9 +2335,6 @@ app.include_router(hive_router, prefix="/api/hive", tags=["hive"])
 # A Hive's own Brains (install endpoint + list; 404 off a Hive), design 2026-10-28 §6
 from routers.hive_brains import router as hive_brains_router  # noqa: E402
 app.include_router(hive_brains_router, prefix="/api/hive", tags=["hive"])
-# The Bots a Hive keeps for its Host (package, outbox; 404 off a Hive), design 2026-11-27-bots §7
-from routers.hive_bots import router as hive_bots_router  # noqa: E402
-app.include_router(hive_bots_router, prefix="/api/hive", tags=["hive"])
 from routers.swarm_out import router as swarm_out_router  # noqa: E402
 app.include_router(swarm_out_router, prefix="/api/swarm-out", tags=["swarm-out"])
 # the ship loop's owner commands on a red CI line (core/ship_ci), under Swarm Out's prefix

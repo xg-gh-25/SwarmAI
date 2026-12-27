@@ -50,7 +50,6 @@ METHOD_TEXT = "# Review method\n\nLook for correctness, security, tests. Confide
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
     monkeypatch.setattr(inputs, "_REVIEW_SOURCES", {})
     monkeypatch.setattr(inputs, "_HEALTH", {})
     monkeypatch.setattr(triggers, "_checked", {})
@@ -175,8 +174,6 @@ def make_workspace(tmp_path: Path, monkeypatch, *, method_line: bool = True,
         inputs: [code_review]
         triggers:
           - input: code_review
-        runtime:
-          home: local
         """) + f"report: {report}\n" + ("method: s_review/references/bot-mode.md\n" if method_line else ""),
         encoding="utf-8")
     (bot / "SOP.md").write_text("# SOP\n\nReview each change once; be specific.\n", encoding="utf-8")
@@ -811,7 +808,6 @@ def test_the_multiplexer_routes_by_source(monkeypatch):
     inputs.register_review_source("crux", None)
     inputs.register_review_source("github", None)
     assert inputs.adapter_for("code_review") is None
-    assert "code_review" in inputs.READS_AS_OWNER and inputs.INPUT_WORDS["code_review"]
 
 
 def test_the_review_actions_act_only_on_a_change_under_review():
@@ -830,32 +826,11 @@ def test_the_review_actions_act_only_on_a_change_under_review():
     assert "draft_review" not in text and "publish_review" not in text
 
 
-def test_a_wake_kept_for_another_machine_reviews_nothing(tmp_path, monkeypatch, session, recall):
-    """A review's records (its cursor, its drafts' refs) are the Bot's own machine's ledger:
-    a hosted wake reads no change and says why, as an input it could not read."""
-    ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws)
-    src = install(monkeypatch, FakeReview(threads=[change()]))
-    written: list = []
-
-    def loader(workspace, bot_id):
-        state = runner._load(workspace, bot_id)
-        state.own_machine, state.measures, state.delegate, state.where = False, False, False, "hosted"
-        state.record_fn = lambda b, kind, **f: written.append((kind, f)) or {"kind": kind, **f}
-        return state
-    out = asyncio.run(runner._wake(BOT, {"kind": "input", "value": "code_review"}, ws, TODAY,
-                                   datetime.now().astimezone(), loader, {}))
-    assert out == "failed" and src.cursors == [] and src.posted == [] and session.calls == []
-    assert [k for k, _r in written] == ["started", "wake"]
-    rec = written[-1][1]
-    assert "own machine" in rec["reason"]
-
-
 def test_the_person_hears_of_drafts_waiting_for_them(tmp_path, monkeypatch, session, recall):
     from core.bots import dm
     sent = []
 
-    def build(items, *, title, bot):
+    def build(items, *, title):
         sent.append((title, items))
         return type("M", (), {"recipient": "U-me", "text": title})()
 
@@ -902,7 +877,7 @@ def test_a_method_is_never_accepted_unseen(tmp_path, monkeypatch):
         "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00"}), encoding="utf-8")
     view = drafts.draft_view(ws, other)
     args = dict(goal="Every change I am asked to review gets a careful first look.",
-                sop_sha=view["sop"]["sha"], scripts={}, definition_sha=view["definition_sha"])
+                sop_sha=view["sop"]["sha"], definition_sha=view["definition_sha"])
     for shown in (None, sha):
         with pytest.raises(drafts.DraftError):
             drafts.enable(ws, other, method_sha=shown, **args)

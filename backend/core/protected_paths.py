@@ -30,7 +30,7 @@ The lists:
 - ``runs_later_rules()``: what a later run executes or reads as instructions, inside
   the workspace: job definitions, the workspace's ``.claude`` (skills, hooks), every
   project's ``4-capabilities``, every repository's ``.git``, ``.context``, every Bot's
-  ``SOP.md`` and ``scripts/`` (``core.bots``). The internal toolkit
+  ``SOP.md`` (``core.bots``). The internal toolkit
   (``core.internal_toolkit``: the code host profiles that decide how every repository
   bound later takes delivery, the skills sessions load, the gates and skills an internal
   Brain is given, the push scan's terms) sits outside the workspace: it is a control file
@@ -292,10 +292,8 @@ def runs_later_rules() -> list[str]:
         rule_path(ws / "Projects") + "/*/4-capabilities/**",
         rule_path(ws) + "/**/.git/**",
         _dir(ws / ".context"),
-        # a Bot's SOP and its measure scripts (core.bots): read as instructions and run
-        # by every later wake
+        # a Bot's SOP (core.bots): read as instructions by every later wake
         rule_path(ws / "Bots") + "/*/SOP.md",
-        rule_path(ws / "Bots") + "/*/scripts/**",
     ]
 
 

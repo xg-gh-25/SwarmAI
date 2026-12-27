@@ -23,7 +23,7 @@ import pytest
 
 from core.bots import dm
 from core.bots.inputs import BotThread
-from core.inbox import bot_input, runner, slack_button, store, triage
+from core.inbox import bot_input, runner, store, triage
 from core.inbox.models import Lane, TriageResult
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
@@ -191,7 +191,7 @@ async def test_a_snoozed_item_moved_to_aware_restarts_its_age(slack):
 # ── part 2: the product's own Slack notices ─────────────────────────────────
 
 class _Bot:
-    """A SwarmAI Slack bot adapter that is ready and posts (core/inbox/slack_button)."""
+    """A SwarmAI Slack bot adapter that is connected and posts."""
     channel_type = "slack"
 
     def __init__(self, ids=(BOT_USER, BOT_ID)) -> None:
@@ -201,13 +201,13 @@ class _Bot:
     def own_ids(self) -> tuple:
         return self.ids
 
-    def interactive_ready(self) -> bool:
+    def socket_ready(self) -> bool:
         return True
 
     async def open_dm(self, user_id: str) -> Optional[str]:
         return "D0BOTDM01"
 
-    async def post_blocks(self, channel, blocks, text):
+    async def post_text(self, channel, text):
         self.posts.append(text)
         return "1764400000.000100"
 
@@ -216,14 +216,13 @@ async def test_a_delivery_through_the_bot_keeps_its_ids_on_the_source(slack, mon
     from channels.gateway import channel_gateway
     from database import db
     bot = _Bot()
-    monkeypatch.setattr(slack_button, "_enabled", True)
     monkeypatch.setattr(channel_gateway, "_adapters", {"ch-slack": bot})
     await db.inbox_update_source("slack-1", store.ts(store.now()),
                                  config=json.dumps({"quiet_senders": ["u0quiet"]}))
     monkeypatch.setattr(dm, "_owner_resolver", bot_input.owner_slack_id)
     message = dm.build_owner_dm([dm.DMItem(who="Priya", what="waits", due="", action="reply",
-                                           link=dm.open_link(ib.BOT, "ib-1"), reply_item=None)],
-                                title="Inbox", bot=ib.BOT)
+                                           link=dm.open_link(ib.BOT, "ib-1"))],
+                                title="Inbox")
     result = await bot_input.deliver_to_owner(message)
     assert result.startswith("sent to you on Slack") and bot.posts
     row = await db.inbox_get_source("slack-1")

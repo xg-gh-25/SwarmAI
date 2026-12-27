@@ -27,7 +27,7 @@ async def test_connecting_conversation_source_seeds_inbox_bot(tmp_path, monkeypa
     for name in ("bot.yaml", "SOP.md"):
         assert (folder / name).read_bytes() == (template_dir() / name).read_bytes()
     defn = load_bot(ws, INBOX_BOT)
-    assert defn.problems == [] and defn.inputs == ["inbox"] and defn.runtime_home == "local"
+    assert defn.problems == [] and defn.inputs == ["inbox"]
     assert defn.timers == ["08:30"] and defn.wakes_on_input("inbox")
     accepted = store.get_accepted(INBOX_BOT)
     assert accepted["sop"]["text"] == (template_dir() / "SOP.md").read_text(encoding="utf-8")

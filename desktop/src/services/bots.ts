@@ -1,12 +1,11 @@
 /**
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
- * Reads: the Bot list (each card's status with its reason code, whether its home is being
- * checked, what waits for the person and its headline measure), one Bot's page (definition,
- * goal, acceptance, the SOP and scripts as they are now with their hashes, status, its ledger
+ * Reads: the Bot list (each card's status with its reason code, what waits for the person and its headline measure), one Bot's page (definition,
+ * goal, acceptance, the SOP as it is now with its hash, status, its ledger
  * summary, open loops, its watch list and its weekly report), and a review Bot's published
  * comments and its reviewed changes (the person's own read, sent with the caller key).
- * Changes (goal, the watch list, accept with the hashes shown, declining a proposed SOP,
+ * Changes (goal, the watch list, accept with the hash shown, declining a proposed SOP,
  * adding or removing an input, closing what the Bot asked, an open loop or something it
  * keeps track of, pause/resume) are the person's: the backend checks
  * that the caller is this desktop app (its caller key), not a process SwarmAI started.
@@ -23,23 +22,9 @@ import api from './api';
  *  its fix) or none is set up here. Failed wakes are a fact under any of these
  *  (``status_params.failed`` and ``last_reason``), never a state of their own.
  *  ``changed``: its goal or acceptance holds what the Bots page did not write
- *  (backend core/bots/record_hashes); it does not wake until the person confirms.
- *  ``cant_run``: its home cannot run it only for now (the machine is off or does not
- *  answer: status code ``home_unavailable``); it does not wake until the machine can. */
+ *  (backend core/bots/record_hashes); it does not wake until the person confirms. */
 export type BotState = 'not_started' | 'paused' | 'connecting' | 'online' | 'working' | 'offline'
-  | 'changed' | 'cant_run';
-
-/** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
- *  place it runs when that home can run it, and every need it cannot meet, in words. */
-export interface BotHome {
-  home: string;
-  accepted: boolean;
-  runs_at: string | null;
-  runs_at_label: string | null;
-  unmet: string[];
-  reasons: string[];
-  checked_at: number | null;
-}
+  | 'changed';
 
 export interface BotCard {
   id: string;
@@ -52,15 +37,8 @@ export interface BotCard {
    *  page says it in the person's language (components/layout/botsText.statusReason) */
   status_code?: string;
   status_params?: Record<string, unknown>;
-  /** a check of its home is running: ``home`` is the last known one meanwhile */
-  home_checking?: boolean;
-  runtime: string;
   last_wake_at: string | null;
   open_escalations: number;
-  /** null while a machine home has not been checked yet */
-  home?: BotHome | null;
-  /** step -> the places it may be sent to (runtime.delegate) */
-  delegate?: Record<string, string[]>;
   /** made from a template or in chat and not enabled yet (backend core/bots/drafts) */
   draft?: boolean;
   /** how many things wait for the person (backend core/bots/cards): null when a fact it
@@ -88,7 +66,7 @@ export interface BotHeadline {
  *  person's (``kind: bot``, with its card) or one that comes with its sources
  *  (``kind: channel``: GitHub Community, External Signals), which has no definition. */
 export interface RosterRow extends Pick<BotCard, 'id' | 'status' | 'status_reason' | 'status_code' | 'status_params'
-  | 'attention_count' | 'last_wake_at' | 'draft' | 'home_checking'> {
+  | 'attention_count' | 'last_wake_at' | 'draft'> {
   kind: 'bot' | 'channel';
   group: 'work' | 'external';
   /** a channel Bot has none: the page names it */
@@ -105,22 +83,6 @@ export interface Roster {
   bots: RosterRow[];
   /** false: the channel Bots could not be read, so they are missing, not absent */
   channels_readable: boolean;
-}
-
-/** Whether this machine runs measure scripts in the product's sandbox, or why not
- *  (backend core/bots/executor.measure_sandbox). */
-export interface MeasureSandbox { sandboxed: boolean; why: string }
-
-/** Where one group's research of a wake ran: here, a delegated place, or back here
- *  because no place took it (``fell_back``, with each place tried). */
-export interface ResearchAt {
-  group: number;
-  ran_at: string | null;
-  location?: string | null;
-  dispatch_id?: string;
-  fell_back?: boolean;
-  why?: string;
-  tried?: Array<{ place: string; why: string }>;
 }
 
 export interface WakeAction {
@@ -251,9 +213,6 @@ export interface WakeRecord {
   actions?: Array<WakeAction | ReviewRow>;
   threads?: Array<{ thread: string; input: string; external: boolean }>;
   measures?: Record<string, number | null>;
-  /** where the wake ran: "local", or the machine its Host pulled it from */
-  ran_at?: string;
-  research_at?: ResearchAt[];
 }
 
 /** One open loop (backend core/bots/loops.py): something the person promised, or a
@@ -305,12 +264,9 @@ export interface DraftView {
   inputs: string[];
   triggers: Array<{ kind: string; value: string }>;
   sop: { text: string; sha: string | null };
-  scripts: Array<{ measure: string; code: string; sha: string | null }>;
   /** a chat draft only: whether its goal_said is whole sentences of the message it names,
    *  one the person wrote in that chat (drafts.goal_check); null for a template's */
   goal_check?: { ok: boolean; reason: string | null } | null;
-  /** whether the measure scripts run sandboxed here (null: not known) */
-  measure_sandbox?: MeasureSandbox | null;
   /** a review Bot's method (bot.yaml `method`): its text as the skill holds it now and its
    *  sha, which Enable sends back (only the text shown is accepted); null for none */
   method?: { name: string; text: string; sha: string } | null;
@@ -408,7 +364,7 @@ export interface BotDetail extends BotCard {
   goal: { said: string; source: string; at: string } | null;
   /** its default goal, the keeps line of its definition (design 2026-12-14 D1) */
   goal_default?: string;
-  accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string>; inputs?: string[] };
+  accepted: { sop_sha: string | null; at: string | null; inputs?: string[] };
   /** Inputs the page can add with one click: every kind whose source is connected and
    *  that a wake does not read (taken away earlier, or named in bot.yaml, never accepted). */
   offers?: string[];
@@ -419,12 +375,9 @@ export interface BotDetail extends BotCard {
   accepted_sop?: string | null;
   /** bot.yaml whole, only when the definition is one of those records. */
   definition_text?: string | null;
-  /** whether the measure scripts run sandboxed here (null: not known) */
-  measure_sandbox?: MeasureSandbox | null;
-  /** The SOP and measure scripts as they are on disk now, with the hashes Accept sends
-   *  back (a file changed since the page was read is refused). null: cannot be read. */
+  /** The SOP as it is on disk now, with the hash Accept sends back (a file changed since
+   *  the page was read is refused). null: cannot be read. */
   current?: { sop: { text: string | null; sha: string | null };
-    scripts: Array<{ measure: string; code: string | null; sha: string | null }>;
     /** a review Bot's method as its skill holds it now; Accept sends its sha */
     method?: { name: string; text: string | null; sha: string | null; why?: string } | null };
   watch?: WatchList;
@@ -456,8 +409,7 @@ export const botsService = {
       channels_readable: d?.channels_readable !== false };
   },
   /** What the Bots nav card counts: each Bot's attention_count and whether it is a draft
-   *  (GET /bots/attention-count: the list's cards without the machine checks a list read
-   *  starts, so the nav's poll never probes a Bot's machine). */
+   *  (GET /bots/attention-count). */
   async attentionCounts(): Promise<Pick<BotCard, 'id' | 'attention_count' | 'draft'>[]> {
     const data = (await api.get('/bots/attention-count')).data;
     return Array.isArray(data?.bots) ? data.bots : [];
@@ -474,17 +426,17 @@ export const botsService = {
   async setWatch(id: string, watch: WatchList): Promise<void> {
     await api.put(`/bots/${enc(id)}/watch`, watch);
   },
-  /** Accept what the page showed: the SOP and measure scripts by the hashes of
-   *  ``current`` (``sop_sha``, ``scripts``), or a proposed SOP by the hash of its text (with
-   *  the scripts' hashes). The backend refuses (409) when a file is not what was shown. */
-  async accept(id: string, shown: { sop_sha?: string; scripts: Record<string, string>;
+  /** Accept what the page showed: the SOP by the hash of ``current`` (``sop_sha``), or a
+   *  proposed SOP by the hash of its text. The backend refuses (409) when it is not what was
+   *  shown. */
+  async accept(id: string, shown: { sop_sha?: string;
     proposal?: { id: string; sha: string }; method_sha?: string }): Promise<void> {
     // a review Bot's method is accepted only as the text shown (its sha); without one the
     // copy accepted before stays
     const method = shown.method_sha ? { method_sha: shown.method_sha } : {};
     await api.post(`/bots/${enc(id)}/accept`, shown.proposal
-      ? { proposal_id: shown.proposal.id, proposal_sha: shown.proposal.sha, scripts: shown.scripts, ...method }
-      : { sop_sha: shown.sop_sha, scripts: shown.scripts, ...method });
+      ? { proposal_id: shown.proposal.id, proposal_sha: shown.proposal.sha, ...method }
+      : { sop_sha: shown.sop_sha, ...method });
   },
   /** The person declines an SOP the Bot proposed: SOP.md stays, its escalation closes. */
   async declineProposal(id: string, proposal: string): Promise<void> {
@@ -507,11 +459,11 @@ export const botsService = {
   async draft(id: string): Promise<DraftView> {
     return (await api.get<DraftView>(`/bots/${enc(id)}/draft`)).data;
   },
-  /** Enable a draft with the goal and the SOP / script hashes the form showed.
+  /** Enable a draft with the goal and the hashes the form showed.
    *  goal_from 'chat': the goal is the chat draft's goal_said, checked again against its
    *  message; 'typed': the words the person typed in the form. */
   async enable(id: string, body: {
-    goal: string; sop_sha: string; scripts: Record<string, string>; goal_from: 'chat' | 'typed';
+    goal: string; sop_sha: string; goal_from: 'chat' | 'typed';
     definition_sha: string;
     /** a review Bot: the sha of the method text the form showed (required by the backend) */
     method_sha?: string;

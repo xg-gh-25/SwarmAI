@@ -45,8 +45,8 @@ An adapter also answers:
 
 - ``personal_facts(thread, kinds)`` -> ``[PersonalFact]``: the person's own facts about a
   thread, of the *kinds* asked (``PERSONAL_KINDS``: ``org-chart``, ``counterpart-history``;
-  the inputs that give any are ``PERSONAL_INPUTS``); each one the executor puts into the
-  research context is recorded in the ledger;
+  the Inbox gives the second); each one the executor puts into the research context is
+  recorded in the ledger;
 - ``draft_reply(thread, notes)`` -> a short result line: prepare a reply in the app
   (the Inbox: ``core.inbox.drafting.prepare_draft`` with the research notes); it never sends;
 - ``close_item(thread)`` -> a short result line: mark the thread's item done in the app.
@@ -55,7 +55,7 @@ Two more an adapter may have (the runner looks them up with ``getattr``):
 
 - ``measures(bot_id)`` -> ``{name: number | None}``: the input's own measures, computed by
   product code from the input's own records (the Inbox's: design §8.5). The runner
-  records them with the Bot's accepted measure scripts on every wake;
+  records them on every wake;
 - ``must_handle(limit)`` -> ``[DigestItem]``: what needs the person today on this input,
   ranked, at most *limit*: the Bot's digest (design §8.2 A). The runner merges every
   input's items by ``DigestItem.rank`` before it keeps the digest's first few.
@@ -78,8 +78,7 @@ the disk, never the network.
 A thread carries the input's own facts about it (``BotThread.facts``: who, the thread,
 when, the lane, ``needs_reply``), read from the input's records, not from a model. The
 runner keeps them next to the reader's facts, and the reader can never turn an input's
-``needs_reply`` off. They never travel with a delegated research (core/bots/delegate
-sends only the reader's ``FACT_KEYS``).
+``needs_reply`` off.
 
 **The work an input brings** (design docs/design/2026-12-08-bots-review.md §3.1, §8): an
 adapter may set ``WORK = "review"`` (absent: ``"reply"``, everything above). ``work_of``
@@ -126,7 +125,7 @@ Public: ``INPUT_KINDS``, ``declare_kind``, ``LEGACY_ACCEPTED_INPUTS``, ``accepte
 ``Participant``, ``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``,
 ``digest_rank``, ``InputAdapter``, ``BotView``, ``cursor_for``, ``check_every``,
 ``CHECK_EVERY_S``, ``register``, ``adapter_for``, ``adapters``, ``is_structured``,
-``readable_kinds``, ``READS_AS_OWNER``, ``PERSONAL_KINDS``, ``PERSONAL_INPUTS``, ``INPUT_WORDS``, ``WORK``, ``REPLY``, ``REVIEW``,
+``readable_kinds``, ``PERSONAL_KINDS``, ``WORK``, ``REPLY``, ``REVIEW``,
 ``work_of``, ``ReviewComment``, ``ReviewSources``, ``register_review_source``,
 ``review_sources``, ``report_health``, ``forget_health``, ``unhealthy``, ``health``,
 ``health_sources``, ``input_health``, ``source_configured``, ``configured_of``,
@@ -155,36 +154,17 @@ def accepted_inputs(accepted: dict) -> frozenset[str]:
     return LEGACY_ACCEPTED_INPUTS
 
 
-#: the input kinds read with the person's own identity (their sign-ins, keys on their
-#: machine): a Bot on one needs a place that reads it as the person (``personal_channels``,
-#: core/bots/runtime). Every kind there is today is one (the calendar is read through the
-#: person's Outlook sign-in, a code review with their own login).
-READS_AS_OWNER = frozenset({"inbox", "calendar", "code_review"})
 #: the person's own facts an input may give research about a thread (``personal_facts``)
 PERSONAL_KINDS = ("org-chart", "counterpart-history")
-#: the input kinds whose adapter gives any (the Inbox's ``counterpart-history``): a Bot on
-#: one needs a place that may hold the person's private context (core/bots/runtime)
-PERSONAL_INPUTS = frozenset({"inbox"})
-#: how the Bot page names an input in a missing need ("Elastic Workers cannot read ...")
-INPUT_WORDS = {"inbox": "your Inbox (your Slack and mail, read as you)",
-               "calendar": "your calendar (read through your Outlook sign-in)",
-               "code_review": "your code reviews (read as you)"}
 
 
-
-def declare_kind(kind: str, words: str = "", *, reads_as_owner: bool = True) -> None:
+def declare_kind(kind: str) -> None:
     """Declare an input kind added after the built-in ones, so a definition may name it and
-    its adapter may register (``register``): *words* name it on the Bot page, and
-    *reads_as_owner* says whether it is read with the person's own identity
-    (``READS_AS_OWNER``)."""
-    global INPUT_KINDS, READS_AS_OWNER
+    its adapter may register (``register``)."""
+    global INPUT_KINDS
     if not isinstance(kind, str) or not kind.isidentifier():
         raise ValueError(f"not an input kind name: {kind!r}")
     INPUT_KINDS = INPUT_KINDS | {kind}
-    if reads_as_owner:
-        READS_AS_OWNER = READS_AS_OWNER | {kind}
-    if words:
-        INPUT_WORDS[kind] = str(words)
 
 
 #: the work an input brings (module docstring)
@@ -362,11 +342,8 @@ def adapters() -> dict[str, InputAdapter]:
 
 def readable_kinds() -> list[str]:
     """The input kinds this machine reads with its own sign-ins: an adapter is registered
-    and, when it says (an optional ``configured()``), it has its sources set up here. What
-    a Hive reports in ``admission-state`` (``bot_inputs``) for a Bot's placement.
-    Never a store read, never a network call; a source may look its command up on PATH
-    (some 0.05 ms, so ``admission-state``, which must answer also when no thread can start,
-    asks it directly)."""
+    and, when it says (an optional ``configured()``), it has its sources set up here.
+    Never a store read, never a network call; a source may look its command up on PATH."""
     out = []
     for kind in sorted(_ADAPTERS):
         configured = getattr(_ADAPTERS[kind], "configured", None)

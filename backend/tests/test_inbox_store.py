@@ -25,7 +25,7 @@ from tests import inbox_fakes as fx
 BACKEND = Path(__file__).resolve().parents[1]
 INBOX_MODULES = [BACKEND / "core" / "inbox" / f"{m}.py"
                  for m in ("store", "runner", "send", "caller", "submit", "drafting", "feedback",
-                           "bot_input", "slack_button")] + [BACKEND / "routers" / "inbox.py"]
+                           "bot_input")] + [BACKEND / "routers" / "inbox.py"]
 
 
 def _tables(path: Path) -> set[str]:
@@ -99,6 +99,19 @@ async def test_at_most_one_open_send_per_item_and_one_row_per_message_id():
     assert await db.inbox_insert_send(_send(item["id"], "s1", "sent", msg_id="m1"))
     assert not await db.inbox_insert_send(_send(item["id"], "s1", "sent", msg_id="m1"))
     assert len(await db.inbox_sends(("reserved", "unknown"))) == 1
+
+
+async def test_a_send_an_older_version_made_from_slack_is_the_persons_own():
+    from database import db
+    await fx.clear()
+    await fx.add_source()
+    item = await fx.add_item()
+    assert await db.inbox_insert_send({**_send(item["id"], "s1", "sent", msg_id="m1"),
+                                       "origin": "slack_button"})
+    (row,) = await db.inbox_sends(("sent",), origin="click")
+    assert await db.inbox_sends(("sent",), origin="auto") == []
+    out = await store.send_out(row)
+    assert out["origin"] == "click" and out["producer"] is None
 
 
 def test_inbox_tables_are_never_backed_up():

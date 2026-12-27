@@ -38,7 +38,7 @@ from tests.caller_helpers import AGENT, JOB, PERSON, with_caller
 BOT = "meeting-prep"
 SESSION = AGENT.id
 YAML = ("name: Meeting prep\nkeeps: you walk into every meeting prepared\ninputs: [calendar]\n"
-        "triggers:\n  - timer: \"07:45\"\nruntime:\n  home: local\nreport: weekly\n")
+        "triggers:\n  - timer: \"07:45\"\nreport: weekly\n")
 SOP = "# Meeting prep\n\nBefore each meeting, list what you need to know.\n"
 GOAL = "I walk into every meeting knowing what it is for."
 FIRST = f"Help me build a Bot. {GOAL} It should be ready half an hour before."
@@ -184,8 +184,7 @@ def test_a_bot_with_records_is_not_made_a_draft(ws, ledger):
 
 def _enable(ws, goal=GOAL, goal_from="chat"):
     view = drafts.draft_view(ws, BOT)
-    return drafts.enable(ws, BOT, goal, view["sop"]["sha"],
-                         {s["measure"]: s["sha"] for s in view["scripts"]}, goal_from,
+    return drafts.enable(ws, BOT, goal, view["sop"]["sha"], goal_from,
                          definition_sha=view["definition_sha"])
 
 
@@ -199,7 +198,7 @@ async def test_enabling_takes_the_goal_from_its_message(ws, ledger):
     async with _client(app) as c:
         r = await c.post(f"/api/bots/{BOT}/enable", json={
             "goal": GOAL, "sop_sha": view["sop"]["sha"],
-            "scripts": {}, "goal_from": "chat", "definition_sha": view["definition_sha"]})
+            "goal_from": "chat", "definition_sha": view["definition_sha"]})
     assert r.status_code == 200, r.text
     goal = store.get_goal(BOT)
     assert goal["said"] == GOAL and goal["source"] == "session"

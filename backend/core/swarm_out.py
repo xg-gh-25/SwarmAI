@@ -1552,7 +1552,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
     ``deadline_s``: what is left of a batch's deadline (``dispatch_batch``), instead of a
     whole DISPATCH_DEADLINE_S. *dispatched_by* (required): who dispatched it, for the first
     line of its decision record: ``person`` / ``agent`` from the route's caller, ``product``
-    for SwarmAI's own code (a Bot's delegated research). *source_ref*: the outside object
+    for SwarmAI's own code. *source_ref*: the outside object
     the task works on (core/source_ref; kept on the row): refused (SwarmOutDuplicate,
     nothing sent) while another dispatch of the same value is open or going out
     (``_claim_source_ref``); none: no such check. ``needs``: what the task needs of

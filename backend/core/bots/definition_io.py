@@ -3,7 +3,7 @@ docs/design/2026-12-01-bots-entry-closeout.md §5.6).
 
 ``bot.yaml`` sits in the workspace, where any session can write it; once the Bot has an
 acceptance its sha is a protected record (``core.bots.record_hashes``, kind
-``definition``): a wake, the Host's sync and Needs You compare the file with what the
+``definition``): a wake and Needs You compare the file with what the
 product last wrote, and anything else stops the Bot until the person confirms it. So the
 product writes the file only here, and every write of an enabled Bot's definition records
 its hash in the same ``WRITE_LOCK``:

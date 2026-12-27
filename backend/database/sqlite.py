@@ -1866,8 +1866,9 @@ _INBOX_DDL = (
         UNIQUE (item_id, action)
     )""",
     "CREATE INDEX IF NOT EXISTS idx_inbox_owner_feedback_at ON inbox_owner_feedback(created_at)",
-    # One single-use Send button on a line of a Bot's Slack DM to the person (v27,
-    # core/inbox/slack_button.py; design 2026-11-27-bots §17). ``secret_sha`` is the sha256
+    # One single-use Send button on a line of a Bot's Slack DM to the person (v27; design
+    # 2026-11-27-bots §17). The button was removed: nothing writes or reads these rows now,
+    # and the table stays as older versions made it. ``secret_sha`` is the sha256
     # of the secret the button carries (the secret itself is only in Slack); the row binds
     # the click to what the line was built for: the Bot, the item, the draft id, the draft
     # text's sha256, the target sha shown, the person's Slack id and the message posted.
@@ -3628,8 +3629,8 @@ class SQLiteDatabase(BaseDatabase):
             # Version 30: a draft the person has seen in the app (design 2026-11-27-bots
             # §18 item 8, §22): inbox_drafts.shown_at (when the desktop UI first displayed
             # it, NULL until then) and shown_sha (the sha256 of the text it displayed).
-            # Written only by POST /api/inbox/items/{id}/draft/shown; a Slack Send button
-            # needs them. Additive only; each column is added only when it is missing.
+            # Written only by POST /api/inbox/items/{id}/draft/shown. Additive
+            # only; each column is added only when it is missing.
             await conn.execute("BEGIN")
             try:
                 cols = {r[1] for r in await (await conn.execute(
@@ -4817,10 +4818,6 @@ class SQLiteDatabase(BaseDatabase):
                                  "triaged_at", "meta", "title"))
     #: origin: only a resend of a failed automatic send changes it, to ``click``
     _INBOX_SEND_SET = frozenset(("status", "external_msg_id", "url", "error", "sent_at", "origin"))
-    INBOX_BUTTON_COLS = ("id", "secret_sha", "bot_id", "item_id", "draft_id", "text_sha",
-                         "target_sha", "recipient", "label", "link", "channel", "message_ts",
-                         "created_at", "expires_at", "consumed_at", "outcome", "send_id",
-                         "updated_at")
 
     @staticmethod
     def _inbox_values(cols: tuple, row: dict) -> tuple:
@@ -5313,8 +5310,8 @@ class SQLiteDatabase(BaseDatabase):
             where.append("source_id = ?")
             params.append(source_id)
         if origin == "click":
-            # the person's own sends, by name: a click in the app or on a Bot DM's Send
-            # button (core.inbox.send._PERSON_ORIGINS)
+            # the person's own sends, by name: a click in the app, or (an older version's)
+            # on a Bot DM's Send button
             where.append("origin IN ('click', 'slack_button')")
         elif origin == "auto":
             where.append("origin LIKE 'auto%'")
@@ -5343,78 +5340,6 @@ class SQLiteDatabase(BaseDatabase):
                 f"FROM inbox_sends WHERE status = 'sent' AND created_at >= ?{owned}",
                 (since, *params))).fetchone()
         return {"need_you": int(need[0]), "sent": int(sent[0] or 0), "auto": int(sent[1] or 0)}
-
-    # Send buttons on a Bot's Slack DM (v27, core/inbox/slack_button.py)
-    async def inbox_insert_button(self, row: dict) -> None:
-        cols = self.INBOX_BUTTON_COLS
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            await conn.execute(
-                f"INSERT INTO inbox_send_buttons ({', '.join(cols)}) "
-                f"VALUES ({', '.join('?' for _ in cols)})", self._inbox_values(cols, row))
-            await conn.commit()
-
-    async def inbox_get_button(self, button_id: str) -> Optional[dict]:
-        rows = await self._inbox_fetch(
-            f"SELECT {', '.join(self.INBOX_BUTTON_COLS)} FROM inbox_send_buttons WHERE id = ?",
-            (button_id,), self.INBOX_BUTTON_COLS)
-        return rows[0] if rows else None
-
-    async def inbox_bind_buttons(self, button_ids: list[str], message_ts: str, now: str) -> None:
-        """The message the buttons are on was posted: bind them to its ts."""
-        if not button_ids:
-            return
-        marks = ", ".join("?" for _ in button_ids)
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            await conn.execute(
-                f"UPDATE inbox_send_buttons SET message_ts = ?, updated_at = ? "
-                f"WHERE id IN ({marks}) AND message_ts IS NULL", (message_ts, now, *button_ids))
-            await conn.commit()
-
-    async def inbox_consume_button(self, button_id: str, now: str) -> bool:
-        """Use a button up: True only for the one caller that found it unused and unexpired
-        (one UPDATE, so two clicks at once cannot both pass)."""
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            cursor = await conn.execute(
-                "UPDATE inbox_send_buttons SET consumed_at = ?, outcome = 'checking', "
-                "updated_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?",
-                (now, now, button_id, now))
-            await conn.commit()
-            return cursor.rowcount == 1
-
-    async def inbox_expire_button(self, button_id: str, now: str) -> bool:
-        """An unused button clicked after it expired: consumed with outcome ``expired``."""
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            cursor = await conn.execute(
-                "UPDATE inbox_send_buttons SET consumed_at = ?, outcome = 'expired', "
-                "updated_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at <= ?",
-                (now, now, button_id, now))
-            await conn.commit()
-            return cursor.rowcount == 1
-
-    async def inbox_settle_button(self, button_id: str, outcome: str, send_id: Optional[str],
-                                  now: str) -> None:
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            await conn.execute(
-                "UPDATE inbox_send_buttons SET outcome = ?, send_id = ?, updated_at = ? "
-                "WHERE id = ? AND consumed_at IS NOT NULL", (outcome, send_id, now, button_id))
-            await conn.commit()
-
-    async def inbox_delete_buttons(self, button_ids: list[str]) -> None:
-        if not button_ids:
-            return
-        marks = ", ".join("?" for _ in button_ids)
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            await conn.execute(f"DELETE FROM inbox_send_buttons WHERE id IN ({marks})",
-                               tuple(button_ids))
-            await conn.commit()
-
-    async def inbox_prune_buttons(self, expired_before: str) -> int:
-        """Drop buttons that expired before ``expired_before``."""
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            cursor = await conn.execute(
-                "DELETE FROM inbox_send_buttons WHERE expires_at < ?", (expired_before,))
-            await conn.commit()
-            return cursor.rowcount
 
     async def inbox_delete_send(self, send_id: str) -> None:
         """Remove one send row (a reservation made for a source removed meanwhile)."""

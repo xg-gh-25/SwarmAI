@@ -72,21 +72,16 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
 
 3. **The delivery** (``core.bots.dm.set_delivery``), ``deliver_to_owner``: only when the
    message's recipient is one of the ids that Slack source's live ``whoami`` gives. When a
-   SwarmAI Slack bot is connected in Socket Mode (``slack_button.interactive_adapter``),
-   the message goes through that bot into its DM with the person, with a Send button under
-   each line that has a prepared draft (``slack_button.deliver``, design 2026-11-27-bots
-   §18); otherwise, or when nothing was posted through the bot, it goes through the source's
-   ``post_to_self`` (its own user id, no channel argument), link-only, after the outbound
-   redactor once more. A result starting ``sent`` is a delivery; anything else says why
-   nothing was sent. A failure is the wake's record only: it never changes the source's
+   SwarmAI Slack bot is connected (``channel_gateway.connected_slack_adapter``), the message
+   goes through that bot into its DM with the person (``_post_through_bot``); otherwise, or
+   when nothing was posted through the bot, it goes through the source's ``post_to_self``
+   (its own user id, no channel argument). Both post the same text, links only, after the
+   outbound redactor once more. A result starting ``sent`` is a delivery; anything else says
+   why nothing was sent. A failure is the wake's record only: it never changes the source's
    health, and nothing is ever sent to anyone but the person.
 
-``confirm_owner(user_id)``: whether *user_id* is the person by that source's live
-``whoami`` (the Send button's owner check).
-
 Public: ``InboxAdapter``, ``thread_id``, ``owner_slack_id``, ``deliver_to_owner``,
-``confirm_owner``, ``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``,
-``SLACK_USER_ID``.
+``install``, ``MAX_THREADS``, ``FIRST_LOOKBACK``, ``MEASURE_DAYS``, ``SLACK_USER_ID``.
 """
 from __future__ import annotations
 
@@ -114,6 +109,8 @@ PENDING_ROWS = 500
 MEASURE_DAYS = 7
 COUNTERPART_DAYS = 30
 DELIVERY_TIMEOUT_S = 60.0
+#: opening the bot's DM with the person
+OPEN_DM_TIMEOUT_S = 20.0
 SLACK_USER_ID = re.compile(r"[UW][A-Z0-9]{2,}")
 _OPEN = ("open", "snoozed")
 
@@ -466,33 +463,6 @@ async def _own_slack_row(user_id: str) -> Optional[dict]:
     return next((r for r in rows if _slack_id(r.get("me")) == user_id), None)
 
 
-async def confirm_owner(user_id: str, *, timeout: float = DELIVERY_TIMEOUT_S) -> bool:
-    """Whether *user_id* is the person: the Slack source that stores it as the person's id
-    says so in its live ``whoami``. False on any doubt (no source, it cannot be opened, it
-    does not answer in *timeout* s)."""
-    if not user_id:
-        return False
-    row = await _own_slack_row(user_id)
-    if row is None:
-        return False
-    try:
-        source = await store.open_source(row)
-    except Exception as exc:  # noqa: BLE001 — cannot confirm: not the person
-        logger.info("bots: the Slack source cannot be opened (%s)", type(exc).__name__)
-        return False
-    try:
-        me = await asyncio.wait_for(source.whoami(), timeout)
-        return user_id in me.ids
-    except Exception as exc:  # noqa: BLE001 — cannot confirm: not the person
-        logger.info("bots: the Slack source did not confirm the person (%s)", type(exc).__name__)
-        return False
-    finally:
-        try:
-            await source.close()
-        except Exception:  # noqa: BLE001
-            logger.debug("bots: source close failed", exc_info=True)
-
-
 async def deliver_to_owner(dm) -> str:
     """Send the Bot's message to the person's own Slack DM (module docstring). A short
     result line; ``sent ...`` only when Slack took it. Every call of the delivery shares
@@ -511,16 +481,15 @@ async def deliver_to_owner(dm) -> str:
             me = await source.whoami()
             if dm.recipient not in me.ids:
                 return "not sent: the recipient is not you on this Slack source"
-            from core.inbox import slack_button
-            bot = slack_button.interactive_adapter()
+            bot = _connected_bot()
             if bot is not None:
                 # the bot's own ids first: what it posts into this DM is pulled back by this
                 # source, and is never an item (store.delivery_bot_ids)
                 await _remember_bot(row["id"], bot)
-                result = await slack_button.deliver(bot, dm)
+                result = await _post_through_bot(bot, dm)
                 if result is not None:
                     return result       # posted through the bot, or why not
-                # None: nothing was posted through the bot: link-only, below
+                # None: nothing was posted through the bot: the source posts it, below
             post = getattr(source, "post_to_self", None)
             if not callable(post):
                 return "not sent: this Slack source cannot post to you"
@@ -538,6 +507,37 @@ async def deliver_to_owner(dm) -> str:
             logger.debug("bots: source close failed", exc_info=True)
 
 
+def _connected_bot() -> Optional[Any]:
+    """The SwarmAI Slack bot connected now, or None."""
+    try:
+        from channels.gateway import channel_gateway
+        return channel_gateway.connected_slack_adapter()
+    except Exception as exc:  # noqa: BLE001 — no gateway: the source posts it
+        logger.debug("bots: no channel gateway (%s)", type(exc).__name__)
+        return None
+
+
+async def _post_through_bot(bot: Any, dm) -> Optional[str]:
+    """Post *dm*'s text into *bot*'s own DM with the person. None when nothing was posted
+    (the DM did not open, Slack refused the post), so the caller posts it another way; else
+    a result line, ``sent ...`` only when Slack took it. A post with no clear answer may
+    have gone out: it is reported not sent and never posted again elsewhere."""
+    from channels.egress_redactor import redact_text
+    try:
+        channel = await asyncio.wait_for(bot.open_dm(dm.recipient), OPEN_DM_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 — a timeout too: nothing posted
+        logger.info("bots: the bot's DM with the person did not open (%s)", type(exc).__name__)
+        return None
+    if not channel:
+        return None
+    try:
+        ts = await asyncio.wait_for(bot.post_text(channel, redact_text(dm.text)), DELIVERY_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 — a timeout too; a refused post is None
+        logger.info("bots: the bot's post got no clear answer (%s)", type(exc).__name__)
+        return f"not sent: Slack gave the bot no clear answer ({type(exc).__name__})"
+    return "sent to you on Slack" if ts else None
+
+
 async def _remember_bot(source_id: str, bot) -> None:
     """Keep the delivery bot's Slack ids on the person's Slack source
     (``store.remember_delivery_bot``); a failure is logged, the delivery goes on."""
@@ -551,13 +551,11 @@ async def _remember_bot(source_id: str, bot) -> None:
 
 
 def install() -> None:
-    """Register the Inbox input, the calendar input, the owner resolver and the delivery,
-    and turn the Send button's click path on (module docstring)."""
+    """Register the Inbox input, the calendar input, the owner resolver and the delivery
+    (module docstring)."""
     from core.bots import dm, inputs
-    from core.inbox import slack_button
     from core.inbox.calendar_input import INPUT as CALENDAR, CalendarAdapter
     inputs.register(INPUT, InboxAdapter())
     inputs.register(CALENDAR, CalendarAdapter())
     dm.set_owner_resolver(owner_slack_id)
     dm.set_delivery(deliver_to_owner)
-    slack_button.enable()

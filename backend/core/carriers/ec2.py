@@ -128,19 +128,9 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
             "capable": all(d.get(c) is True for c in swarm_out.REQUIRED_CAPS),
             # the build it runs (core/build_identity; None: an older Hive, out of date)
             "build_id": build_identity.reported_id(d.get("build")),
-            # the Bot hosting version it serves (core/bots/hosted; 0: none)
-            "bots": bots_version(d),
             # its process table (core/proc_table; None: an older Hive or no /proc), which
             # each location's ``admission`` hands to core/hive_pids
             "proc": hive_pids.parse(d.get("proc_table"))}
-
-
-def bots_version(d: Any) -> int:
-    """The Bot hosting version an ``admission-state`` answer reports (``bots``: the Hive
-    routes core/bots/hosted serves), 0 for a Hive from before them or an answer that is
-    not a whole number."""
-    v = d.get("bots") if isinstance(d, dict) else None
-    return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 1000 else 0
 
 
 # -- a Hive by id or name ----------------------------------------------------------------
@@ -447,13 +437,6 @@ def _ec2_handle(handle: RunHandle) -> str:
 
 # -- the carrier -------------------------------------------------------------------------
 
-def _always_on(row: dict[str, Any]) -> bool:
-    """Whether the Hive stays up: its own idle stop is 0, always on (core/hive_idle). It
-    offers a Bot nothing personal: no sign-ins of the person's, no private context."""
-    from core import hive_idle
-    return hive_idle.own_minutes(row.get("idle_stop_minutes")) == 0
-
-
 class Ec2Carrier:
     kind = EC2
     reaches_private = False
@@ -514,14 +497,13 @@ class Ec2Carrier:
                              memory_percent=p["memory_percent"] if p else None,
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
                              blocked=running_blocked(p, hive_pids.reason(str(h["id"]))),
-                             always_on=_always_on(h),
                              capacity=capacity.of_ec2(h.get("instance_type"))))
         for h in stopped:
             name = str(h["name"])
             out.append(Offer(EC2, str(h["id"]), name, TIER_COLD, open_runs=open_runs.get(name, 0),
                              in_flight=_in_flight(h["id"], name), start_s=float(swarm_out.START_TIMEOUT_S),
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
-                             blocked=stopped_blocked(str(h["id"]), h["version"], kept), always_on=_always_on(h),
+                             blocked=stopped_blocked(str(h["id"]), h["version"], kept),
                              capacity=capacity.of_ec2(h.get("instance_type"))))
         return out
 

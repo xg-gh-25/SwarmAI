@@ -14,9 +14,8 @@
  *   /bots/{id}/draft): the goal in your words (a chat draft's sentence is offered, said to
  *   be checked, only when it is whole sentences of a message you wrote in that chat; else
  *   you type it, and why is shown; left empty, the Bot works to its default goal, its
- *   definition's keeps line), the inputs and triggers, bot.yaml itself, whole, the SOP and
- *   every measure script (and whether they run sandboxed here, `SandboxNote`). Enable sends
- *   the form's goal with the hashes of bot.yaml, the SOP and the scripts shown; the backend
+ *   definition's keeps line), the inputs and triggers, bot.yaml itself, whole, and the SOP.
+ *   Enable sends the form's goal with the hashes of bot.yaml and the SOP shown; the backend
  *   refuses when a file changed since. The form's goal is the person's from the first read
  *   on: a read again (Reload, after such a refusal) shows the files as they are now and
  *   keeps what they typed; Discard puts the draft's own goal back. A draft with problems
@@ -24,7 +23,7 @@
  *   A review draft (design 2026-12-08-bots-review §3.9) also shows what it reviews and the
  *   method it runs by (BotsReview.ReviewScope); a reply draft's form is unchanged.
  *
- * @exports BotTemplatesPane, BotDraftPage, SandboxNote
+ * @exports BotTemplatesPane, BotDraftPage
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -34,9 +33,9 @@ import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { SectionLabel, StatusBadge, Hint } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, type BotCard, type MeasureSandbox } from '../../services/bots';
+import { botsService, type BotCard } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
-import { botsLoadError, type T } from './botsText';
+import { botsLoadError } from './botsText';
 import { ReviewScope, isReviewDraft } from './BotsReview';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -45,18 +44,6 @@ const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[
 function errorText(e: unknown): string {
   const axiosLike = (e as { isAxiosError?: boolean })?.isAxiosError;
   return axiosLike ? parseApiError(e as AxiosError).message : String((e as Error)?.message ?? e);
-}
-
-/** Whether measure scripts run sandboxed here, beside the scripts a form accepts (backend
- *  core/bots/executor.measure_sandbox). */
-export function SandboxNote({ sandbox, t }: { sandbox?: MeasureSandbox | null; t: T }) {
-  if (!sandbox) return null;
-  return (
-    <span className={`text-small ${sandbox.sandboxed ? muted : 'text-[var(--color-status-warning)]'}`} data-testid="bot-measure-sandbox"
-      data-sandboxed={sandbox.sandboxed ? 'true' : 'false'}>
-      {sandbox.sandboxed ? t('ui.BotsOverlay.sandboxOn') : t('ui.BotsOverlay.sandboxOff', { why: sandbox.why })}
-    </span>
-  );
 }
 
 /** "Build one in chat" (closeout §5.5): a fixed request in the UI language (zh for zh-*,
@@ -192,7 +179,6 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
     try {
       await botsService.enable(bot.id, {
         goal, sop_sha: view.sop.sha ?? '',
-        scripts: Object.fromEntries(view.scripts.map((s) => [s.measure, s.sha ?? ''])),
         goal_from: said && goal.trim() === said.trim() ? 'chat' : 'typed',
         definition_sha: view.definition_sha ?? '',
         // a review Bot's method is enabled only as the text this form shows
@@ -259,13 +245,6 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
         <section className="flex flex-col gap-2">
           <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
           <pre className={pre} data-testid="bot-draft-sop">{view.sop.text}</pre>
-          {view.scripts.map((s) => (
-            <div key={s.measure} className="flex flex-col gap-1">
-              <span className="font-mono text-small">{s.measure}</span>
-              <pre className={pre} data-testid={`bot-draft-script-${s.measure}`}>{s.code}</pre>
-            </div>
-          ))}
-          {view.scripts.length > 0 && <SandboxNote sandbox={view.measure_sandbox} t={t} />}
         </section>
         <div className="flex items-center gap-2">
           {view.problems.length === 0 && (

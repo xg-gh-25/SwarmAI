@@ -310,6 +310,4 @@ class TestDualSiteRegistration:
         adapter = SlackChannelAdapter.__new__(SlackChannelAdapter)
         adapter._register_handlers(_FakeBolt())
         assert set(events) >= {"message", "app_mention", "member_joined_channel"}
-        # Allow / Deny, and a Bot DM's Send button (core.inbox.slack_button, its own handler)
-        from core.inbox.slack_button import ACTION_SEND
-        assert set(actions) == {_APPROVAL_ACTION_ALLOW, _APPROVAL_ACTION_DENY, ACTION_SEND}
+        assert set(actions) == {_APPROVAL_ACTION_ALLOW, _APPROVAL_ACTION_DENY}

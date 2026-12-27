@@ -23,18 +23,17 @@ Per Bot (``<bots>/<id>/``):
   never the goal. Without one the Bot works to its default goal, the ``keeps`` line of its
   definition (design 2026-12-14-bots-restart-reconcile D1: read when a prompt is built,
   ``core.bots.research.goal_line``, and never written here);
-- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "inputs":
-  [kind], "at"}`` and, for a Bot whose definition names a review ``method``, ``"method":
+- ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "inputs": [kind], "at"}`` and, for a Bot whose definition names a review ``method``, ``"method":
   {"name", "sha", "text", "at"}`` (a copy of the method's text, ``core.bots.method``) and
   for one with the ``code_review`` input ``"review_scope": [package or repository]``
-  (``method.review_scope``) — the SOP text, measure script hashes and inputs the person accepted
+  (``method.review_scope``) — the SOP text and inputs the person accepted (an older version's
+  record also has ``scripts``, never read)
   (each acceptance also records the hash of ``bot.yaml`` as it is: from then on the
   definition is a protected record; a proposal's text is written into ``SOP.md`` only once
   every check passed); a
-  wake uses this SOP text, runs a script only while its hash matches and reads only these
-  inputs (a record without ``inputs``: ``inputs.LEGACY_ACCEPTED_INPUTS``). Accepting the
+  wake uses this SOP text and reads only these inputs (a record without ``inputs``: ``inputs.LEGACY_ACCEPTED_INPUTS``). Accepting the
   SOP keeps the inputs accepted before; only ``add_input`` (the Bot page's "add
-  calendar") adds one, to ``bot.yaml`` and to this list, leaving the SOP and scripts as
+  calendar") adds one, to ``bot.yaml`` and to this list, leaving the SOP as
   accepted (and the product template's seed, for the definition it wrote); only
   ``remove_input`` (the person, from the Bot's settings) takes one out of both;
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
@@ -49,9 +48,7 @@ Per Bot (``<bots>/<id>/``):
 - ``proposals/<id>.json`` an SOP change the Bot proposed (written by the executor),
   shown whole on the Bot page until the person accepts it; accepting names the hash of the
   text shown, and the SOP is written by a rename, never through a link;
-- ``ledger.jsonl``  the Bot's ledger (``core.bots.ledger``);
-- ``hosting.json``  where the Host pushed the Bot when its home is another machine
-  (``core.bots.hosting``: the machine, the package digest, its lease).
+- ``ledger.jsonl``  the Bot's ledger (``core.bots.ledger``).
 
 A Bot has no permission settings of its own (core.bots.actions): a ``policy.json`` in a
 Bot's folder and a ``brain_visibility.json`` here, written by earlier versions, are left as
@@ -70,7 +67,7 @@ Public: ``bots_root``, ``bot_store_dir``, ``has_records``, ``get_goal``,
 ``remove_input``, ``AcceptError``,
 ``get_watch``, ``set_watch``, ``WatchError``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
-(each with the ``sha`` of its text), ``sha256_file``.
+(each with the ``sha`` of its text).
 """
 from __future__ import annotations
 
@@ -84,8 +81,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from core.bots.definition import (SOP_FILE, bot_dir, load_bot, script_path,
-                                  valid_bot_id)
+from core.bots.definition import SOP_FILE, bot_dir, load_bot, valid_bot_id
 
 logger = logging.getLogger(__name__)
 
@@ -151,13 +147,6 @@ def _write_json(path: Path, value: Any) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
-
-
-def sha256_file(path: Path) -> Optional[str]:
-    try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        return None
 
 
 #: the files of a Bot's protected store, any of which makes the Bot the person's (an
@@ -258,7 +247,7 @@ def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None,
     return {"said": said, "source": source, "at": row["at"]}
 
 
-# ── accepted SOP and scripts ─────────────────────────────────────────────────
+# ── accepted SOP ─────────────────────────────────────────────────────────────
 
 def _write_accepted(bot_id: str, record: dict) -> None:
     """Write the acceptance and record its hash (``core.bots.record_hashes``)."""
@@ -331,16 +320,15 @@ def _review_parts(workspace: Path, defn, inputs: list[str], method_sha: Optional
 
 def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
            proposal_sha: Optional[str] = None, *, inputs: Optional[list[str]] = None,
-           expect: Optional[tuple[str, dict]] = None, method_sha: Optional[str] = None) -> dict:
-    """The person accepts the Bot as it is: its SOP text and the hash of each measure
-    script are recorded. With *proposal_id*, the proposed SOP is first written to
+           expect: Optional[str] = None, method_sha: Optional[str] = None) -> dict:
+    """The person accepts the Bot as it is: its SOP text is recorded. With *proposal_id*, the proposed SOP is first written to
     ``Bots/<id>/SOP.md``, only when *proposal_sha* is the hash of the text the page showed.
     The accepted inputs stay the ones accepted before (those the definition still lists):
     an input a session wrote into ``bot.yaml`` is accepted only by ``add_input``, the
     page's own click for it. *inputs*: the inputs to accept, for the product template's
     seed only (the definition it wrote itself) and a draft's enable (``core.bots.drafts``).
-    *expect*: ``(sop_sha, {measure: sha})`` the person was shown; anything else on disk
-    is refused right before the record is written. A protected record of the Bot changed
+    *expect*: the sha of the SOP text the person was shown; any other text is refused
+    right before the record is written. A protected record of the Bot changed
     outside the Bots page (``record_hashes.changed``) is refused before anything is
     written (``RecordsChanged``, naming them): accepting would make a ``bot.yaml`` nobody
     looked at the protected one. A definition with a review ``method`` gets the copy of its
@@ -366,16 +354,10 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
         sop = _read_sop(sop_path)
     if not sop.strip():
         raise AcceptError(f"{SOP_FILE} is empty")
-    scripts = {}
-    for measure in defn.measures:
-        sha = sha256_file(script_path(Path(workspace), bot_id, measure))
-        if sha is None:
-            raise AcceptError(f"the script of measure {measure} cannot be read")
-        scripts[measure] = sha
     from core.bots.inputs import accepted_inputs
     keep = set(inputs) if inputs is not None else accepted_inputs(get_accepted(bot_id))
-    if expect is not None and (_sha(sop) != expect[0] or scripts != dict(expect[1])):
-        raise AcceptError(f"{SOP_FILE} or a script changed after you opened it: open it again")
+    if expect is not None and _sha(sop) != expect:
+        raise AcceptError(f"{SOP_FILE} changed after you opened it: open it again")
     with record_hashes.WRITE_LOCK:
         # a protected record written outside the Bots page (a bot.yaml a session rewrote)
         # is never made the protected one by an acceptance: the person confirms it first
@@ -393,8 +375,7 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
                 raise AcceptError(f"{SOP_FILE} changed while it was written: open it again")
         now = _now()
         accepted_kinds = [k for k in defn.inputs if k in keep]
-        record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "scripts": scripts,
-                  "inputs": accepted_kinds, "at": now,
+        record = {"sop": {"sha": _sha(sop), "text": sop, "at": now}, "inputs": accepted_kinds, "at": now,
                   **_review_parts(Path(workspace), defn, accepted_kinds, method_sha)}
         _write_accepted(bot_id, record)
         # the person accepted the Bot as its definition is now: its bot.yaml is protected
@@ -424,7 +405,7 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     """The person adds input *kind* to their Bot from the Bot page: ``bot.yaml`` gets it
     (``definition.with_input``; the file is replaced by a rename, never written through a
     link, and nothing else in it changes) and the acceptance lists it. The accepted SOP
-    and scripts stay as they were: this click accepts the input, not a SOP a session may
+    stays as it was: this click accepts the input, not a SOP a session may
     have changed meanwhile. Returns the acceptance record; raises AcceptError (then
     nothing is changed)."""
     from dataclasses import replace
@@ -480,7 +461,7 @@ def remove_input(workspace: Path, bot_id: str, kind: str) -> dict:
     """The person takes input *kind* away from their Bot (design 2026-12-01-bots-entry §3):
     ``bot.yaml`` loses it and the triggers on it (``definition.without_input``; replaced by
     a rename, nothing else in it changes) and the acceptance no longer lists it. The
-    accepted SOP and scripts stay; the input's cursor stays in the ledger, so adding it
+    accepted SOP stays; the input's cursor stays in the ledger, so adding it
     back reads on from there. Its last input cannot be taken away (that is pausing it).
     Returns the acceptance record; raises AcceptError: nothing is changed, except when
     ``bot.yaml`` changed between its checks and its write (``definition_io``

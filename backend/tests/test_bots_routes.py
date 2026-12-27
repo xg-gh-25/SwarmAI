@@ -13,15 +13,10 @@ from tests.bots_fixtures import BOT
 from tests.caller_helpers import AGENT, NOT_PERSON, PERSON, with_caller
 
 
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
-
-
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
+    ws = bf.make_workspace(tmp_path, monkeypatch)
     app = FastAPI()
     app.include_router(bots_router.router)
     tc = TestClient(app)
@@ -60,14 +55,14 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     c, ws = client
     assert c.put(f"/api/bots/{BOT}/goal", json={"said": "短"}).status_code == 422
     assert c.put(f"/api/bots/{BOT}/goal", json={"said": "Nobody who needs my reply is missed."}).status_code == 200
-    # Accept sends the hashes of the SOP and scripts the page showed (``current``)
+    # Accept sends the hash of the SOP the page showed (``current``)
     now = c.get(f"/api/bots/{BOT}").json()["current"]
     r = c.post(f"/api/bots/{BOT}/accept", json={
-        "sop_sha": now["sop"]["sha"], "scripts": {x["measure"]: x["sha"] for x in now["scripts"]}})
-    assert r.status_code == 200 and set(r.json()["scripts"]) == {"handled_share"}
+        "sop_sha": now["sop"]["sha"]})
+    assert r.status_code == 200 and r.json()["sop_sha"] == now["sop"]["sha"]
     executor.record(BOT, "wake", wake="w1", outcome="done", measures={"handled_share": 0.4})
     page = c.get(f"/api/bots/{BOT}").json()
-    assert page["status"] == "online" and page["runtime"] == "local"
+    assert page["status"] == "online"
     assert page["goal"]["said"].startswith("Nobody")
     assert page["summary"]["measures"]["handled_share"][0]["value"] == 0.4
     assert page["summary"]["last_wakes"][0]["wake"] == "w1"
@@ -96,135 +91,6 @@ def test_resuming_a_bot_asks_the_runtime_to_check_it_now(client, monkeypatch):
     assert c.post(f"/api/bots/{BOT}/resume").status_code == 200 and not store.is_paused(BOT)
 
 
-def test_a_non_local_bot_page_says_why(tmp_path, monkeypatch):
-    import asyncio
-    bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    app = FastAPI()
-    app.include_router(bots_router.router)
-    with TestClient(app) as c:
-        c.get(f"/api/bots/{BOT}")
-        c.portal.call(asyncio.sleep, 0.05)      # the home check runs in the background
-        page = c.get(f"/api/bots/{BOT}").json()
-    assert page["status"] == "not_started" and page["runtime"] == "cloud-desktop:office"
-    # no such machine here: the home check says so in words (core/bots/runtime)
-    assert page["home"]["accepted"] is False
-    assert page["home"]["reasons"] == ["Swarm Out has no Cloud Desktop office"]
-
-
-def test_a_page_read_checks_a_machine_home_again_for_new_needs(tmp_path, monkeypatch):
-    """A fresh check made for other needs (an input was added) does not count: the page
-    checks again instead of showing the Bot as not checked."""
-    from core.bots import runtime
-    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    bf.ready_bot(ws)
-    calls = []
-
-    async def check_home(bot_id, defn):
-        calls.append(tuple(defn.inputs))
-        got = runtime.check("cloud-desktop:office", runtime.bot_needs(defn), [], {})
-        runtime._CHECKS[bot_id] = got
-        return got
-    monkeypatch.setattr(runtime, "check_home", check_home)
-    import asyncio
-    app = FastAPI()
-    app.include_router(bots_router.router)
-    with TestClient(app) as c:
-        c.get(f"/api/bots/{BOT}")
-        c.portal.call(asyncio.sleep, 0.05)      # the check runs in the background
-        c.get(f"/api/bots/{BOT}")
-        assert calls == [("inbox",)], "a fresh check for the same needs is reused"
-        store.add_input(ws, BOT, "calendar")
-        page = c.get(f"/api/bots/{BOT}").json()
-        c.portal.call(asyncio.sleep, 0.05)
-        assert calls == [("inbox",), ("inbox", "calendar")]
-        assert page["home_checking"] is True, "the read did not wait for the new check"
-        page = c.get(f"/api/bots/{BOT}").json()
-    assert page["home"] is not None and page["home"]["reasons"] == ["Swarm Out has no Cloud Desktop office"]
-
-
-def test_a_slow_home_check_is_never_waited_for_nor_started_twice(tmp_path, monkeypatch):
-    """The page never waits for a machine that does not answer: it shows the Bot as not
-    checked yet (``home_checking``), and a second read while that check runs starts no
-    other one; a check for other needs (an input was added) is started anew, and one past
-    CHECK_DEADLINE_S is ended so the next read checks again."""
-    import asyncio
-    import time
-    from core.bots import runtime
-    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    bf.ready_bot(ws)
-    started = []
-
-    async def never_answers(bot_id, defn):
-        started.append(tuple(defn.inputs))
-        await asyncio.Event().wait()
-    monkeypatch.setattr(runtime, "check_home", never_answers)
-    monkeypatch.setattr(bots_router, "_CHECKING", {})
-    app = FastAPI()
-    app.include_router(bots_router.router)
-    with TestClient(app) as c:
-        t0 = time.monotonic()
-        page = c.get(f"/api/bots/{BOT}").json()
-        assert time.monotonic() - t0 < 1
-        assert page["home"] is None and page["status_reason"].startswith("checking whether")
-        assert page["home_checking"] is True and page["status_code"] == "home_checking"
-        assert c.get("/api/bots").status_code == 200
-        c.portal.call(asyncio.sleep, 0.05)
-        assert started == [("inbox",)], "the running check is left running, not started again"
-        first = bots_router._CHECKING[BOT][0]
-        store.add_input(ws, BOT, "calendar")
-        c.get(f"/api/bots/{BOT}")
-        c.portal.call(asyncio.sleep, 0.05)
-        assert started == [("inbox",), ("inbox", "calendar")], "a check for other needs is started anew"
-        # the check for the old needs is cancelled: its late answer never overwrites the new one
-        assert c.portal.call(lambda: first.cancelled()) is True
-        monkeypatch.setattr(bots_router, "CHECK_DEADLINE_S", 0.05)
-        store.remove_input(ws, BOT, "calendar")
-        c.get(f"/api/bots/{BOT}")                         # started with the short deadline
-        time.sleep(0.3)
-        c.get(f"/api/bots/{BOT}")
-        c.portal.call(asyncio.sleep, 0.05)
-        assert started[-2:] == [("inbox",), ("inbox",)], \
-            "a check past its deadline was ended: the next read checks again"
-        for task, _key in list(bots_router._CHECKING.values()):
-            c.portal.call(lambda t=task: t.cancel())
-
-
-def test_the_homes_of_several_bots_are_checked_at_once_and_late_failures_logged(tmp_path, monkeypatch, caplog):
-    import asyncio
-    import logging
-    import shutil
-    import time
-    from core.bots import runtime
-    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    shutil.copytree(ws / "Bots" / BOT, ws / "Bots" / "mail-bot")
-    started = []
-
-    async def slow_then_fails(bot_id, defn):
-        started.append(bot_id)
-        await asyncio.sleep(0.4)
-        raise RuntimeError("the machine went away")
-    monkeypatch.setattr(runtime, "check_home", slow_then_fails)
-    app = FastAPI()
-    app.include_router(bots_router.router)
-    with TestClient(app) as c, caplog.at_level(logging.WARNING, logger="routers.bots"):
-        t0 = time.monotonic()
-        cards = c.get("/api/bots").json()
-        took = time.monotonic() - t0
-        assert took < 0.3, f"the list did not wait for the checks ({took:.2f}s)"
-        assert [x["home_checking"] for x in cards] == [True, True]
-        c.portal.call(asyncio.sleep, 0.6)
-        assert sorted(started) == [BOT, "mail-bot"]
-        assert not any(t.done() is False for t, _k in bots_router._CHECKING.values()), \
-            "both checks ran at once: done within one check's time"
-        # a check that fails after the page answered is logged, not left unread
-        bots_router._CHECKING.clear()
-        caplog.clear()
-        c.get(f"/api/bots/{BOT}")
-        assert not any("home check" in r.getMessage() for r in caplog.records), "it had not failed yet"
-        c.portal.call(asyncio.sleep, 0.6)
-    assert any("the home check of inbox-bot failed (RuntimeError)" in r.getMessage() for r in caplog.records)
-
-
 def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypatch):
     """The Bots card's test renders desktop/.../__fixtures__/bot-page.json: this keeps it the
     page this API answers for the fixture ledger (tests/fixtures/bots/ledger.jsonl)."""
@@ -243,7 +109,6 @@ def test_the_page_of_the_fixture_ledger_is_the_desktop_fixture(client, monkeypat
         d["goal"]["at"] = None
         d["accepted"]["at"] = None
         d["report"] = None      # the last 7 days counted from now: shown, not pinned here
-        d["measure_sandbox"] = None     # this machine's sandbox: not the fixture's to pin
     assert page == fixture
 
 
@@ -261,11 +126,9 @@ def test_a_proposal_is_shown_whole_and_accepting_it_answers_its_escalation(clien
     assert prop["text"] == "# SOP v2\nAlso watch #launch.\n" and len(prop["sha"]) == 64
     # the proposal and its escalation are one decision; the ask another (core/bots/cards)
     assert page["attention_count"] == 2
-    # the scripts the page showed go with it (test_bots_page_fixes has the refusals)
-    scripts = {x["measure"]: x["sha"] for x in page["current"]["scripts"]}
-    bad = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64, "scripts": scripts})
+    bad = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64})
     assert bad.status_code == 409
-    ok = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"], "scripts": scripts})
+    ok = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"]})
     assert ok.status_code == 200
     assert c.get(f"/api/bots/{BOT}").json()["attention_count"] == 1, "one still open"
     assert authority._collect_bots(ws) == [], "counted on the Bots page, never in Needs You"

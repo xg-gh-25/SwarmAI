@@ -577,7 +577,7 @@ async def test_an_input_is_asked_whether_it_is_set_up_off_the_loop(bot):
     assert off_loop(bot.seen)
     bot.seen.clear()
     inputs.report_health("inbox", "", False, why="x")
-    await triggers._reconnect(1000.0, False)
+    await triggers._reconnect(1000.0)
     assert off_loop(bot.seen) and inputs.unhealthy() == []
 
 

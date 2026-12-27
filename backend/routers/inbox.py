@@ -14,8 +14,7 @@ send, caller).
   person (design ``docs/design/2026-11-27-bots.md`` §18 item 8, §22): the person's decision
   like ``/send``, then the draft must be that item's and the sha the sha256 of its text,
   else 409 and nothing is recorded. It is the only writer of a draft's ``shown_at`` /
-  ``shown_sha``, which a Send button on a Bot's Slack DM needs
-  (``core/inbox/slack_button.py``). ``GET /items/{id}/draft`` has no caller check and
+  ``shown_sha``. ``GET /items/{id}/draft`` has no caller check and
   makes the draft on its first read, so it never counts as the draft being shown.
 - Their 409 answers carry ``detail`` = ``schemas.inbox.SendRefusalOut``:
   ``target_changed`` (with the fresh ``target``), ``redacted`` (with ``spans``),
@@ -42,6 +41,7 @@ send, caller).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from datetime import datetime, time as dtime, timedelta
@@ -196,12 +196,16 @@ async def redraft(item_id: str) -> DraftOut:
     return _draft_out(await _make_draft(await _item(item_id)))
 
 
+def _text_sha(text: str) -> str:
+    """The sha256 (hex) of a draft's UTF-8 text: what the desktop UI reports as shown."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
 @router.post("/items/{item_id}/draft/shown", response_model=DraftShownOut, responses=_SEND_ERRORS)
 async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Request) -> DraftShownOut:
     """The desktop UI displayed this draft to the person (module docstring). Only the
     person; the draft must be the item's and the sha its text's; the first time is
     kept."""
-    from core.inbox.slack_button import text_sha
     from database import db
     _the_person(request, "recording a draft as shown")
     await _item(item_id)
@@ -209,7 +213,7 @@ async def mark_draft_shown(item_id: str, body: DraftShownRequest, request: Reque
     if draft is None or draft["item_id"] != item_id:
         raise HTTPException(status_code=409, detail=SendRefusalOut(
             code="draft_mismatch", message="not a draft of this item").model_dump())
-    if body.text_sha != text_sha(draft["text"]):
+    if body.text_sha != _text_sha(draft["text"]):
         raise HTTPException(status_code=409, detail=SendRefusalOut(
             code="text_mismatch", message="the text shown is not this draft's text").model_dump())
     shown_at = await db.inbox_mark_draft_shown(draft["id"], item_id, body.text_sha,

@@ -6,7 +6,7 @@
  * 2. Its first two measures (the definition's come first in ``report.rows``) as big
  *    numbers, each with its change in words and colour (better green, worse red) and the
  *    line of its readings; the other measures below in a table (this week, last week,
- *    baseline, change). Every measure is named in words; a measure script's own name is
+ *    baseline, change). Every measure is named in words; any other measure's own name is
  *    shown as it is.
  * 3. What it did this week, in one sentence (report.wakes / reviews / drafts / messages),
  *    and, when nothing can be compared yet, that this is its first week.

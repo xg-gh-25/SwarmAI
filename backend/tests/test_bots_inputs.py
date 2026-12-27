@@ -5,7 +5,7 @@ What is tested:
   triggers on it, and keeps the rest of the text (flow and block lists); a shape it cannot
   edit on its own is refused;
 - ``store.remove_input``: the definition and the acceptance lose the input and its
-  triggers, the accepted SOP and scripts stay, the ledger keeps the input's cursor (added
+  triggers, the accepted SOP stays, the ledger keeps the input's cursor (added
   back later, it reads on instead of again); the last input, an input the Bot does not
   have, or a definition that would change in any other way is refused and nothing changes;
 - ``DELETE /api/bots/{id}/inputs/{kind}`` is the person's.
@@ -74,7 +74,7 @@ async def test_remove_input_takes_it_and_its_triggers_out_and_keeps_its_cursor(t
     record_ = store.remove_input(ws, INBOX_BOT, "calendar")
     assert record_["inputs"] == ["inbox"] and store.get_accepted(INBOX_BOT)["inputs"] == ["inbox"]
     after = store.get_accepted(INBOX_BOT)
-    assert after["sop"] == before["sop"] and after["scripts"] == before["scripts"]
+    assert after["sop"] == before["sop"]
     defn = load_bot(ws, INBOX_BOT)
     assert defn.inputs == ["inbox"] and not defn.wakes_on_input("calendar") and not defn.problems
     assert "calendar" not in path.read_text(encoding="utf-8")

@@ -6,20 +6,8 @@
   "status_reason": "online",
   "status_code": "online",
   "status_params": {},
-  "home_checking": false,
-  "runtime": "local",
   "last_wake_at": "2026-11-27T08:05:00+00:00",
   "open_escalations": 1,
-  "home": {
-    "home": "local",
-    "accepted": true,
-    "runs_at": "local",
-    "runs_at_label": "this machine",
-    "unmet": [],
-    "reasons": [],
-    "checked_at": null
-  },
-  "delegate": {},
   "draft": false,
   "offers": [],
   "definition": {
@@ -36,9 +24,7 @@
         "value": "08:00"
       }
     ],
-    "measures": [
-      "handled_share"
-    ],
+    "measures": [],
     "report": "weekly",
     "problems": []
   },
@@ -51,9 +37,6 @@
   "accepted": {
     "sop_sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe",
     "at": "2026-11-24T10:01:00+00:00",
-    "scripts": {
-      "handled_share": "e4a424cca79d7c48e6fd4bc2827e14523db51284f401d9c0321d43117878860b"
-    },
     "inputs": [
       "inbox"
     ]
@@ -65,14 +48,7 @@
     "sop": {
       "text": "# SOP\n\nRead each thread, prepare what is needed.\n",
       "sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe"
-    },
-    "scripts": [
-      {
-        "measure": "handled_share",
-        "code": "print(0.5)\n",
-        "sha": "e4a424cca79d7c48e6fd4bc2827e14523db51284f401d9c0321d43117878860b"
-      }
-    ]
+    }
   },
   "watch": {
     "people": [],
@@ -445,17 +421,8 @@
   },
   "proposals": [],
   "attention_count": 1,
-  "headline": {
-    "measure": "handled_share",
-    "unit": null,
-    "baseline": 0.07,
-    "current": 0.2,
-    "compare": "baseline",
-    "delta": 0.13,
-    "trend": null
-  },
+  "headline": null,
   "definition_text": null,
-  "measure_sandbox": null,
   "waits": {
     "escalation": 1
   }

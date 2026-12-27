@@ -79,7 +79,7 @@ const failed = (r: RosterRow) => Number((r.status_params ?? {}).failed ?? 0) > 0
 function toneOf(r: RosterRow): BotRow['tone'] {
   if (r.draft) return undefined;
   if (failed(r) || r.status === 'changed') return 'error';
-  if (r.status === 'offline' || r.status === 'cant_run') return 'warning';
+  if (r.status === 'offline') return 'warning';
   return r.status === 'paused' || r.status === 'not_started' ? 'off' : undefined;
 }
 

@@ -14,7 +14,6 @@
  *     so; an old link with only a thread opens the work page and says it cannot point at one
  *     item; a new target while Bots is open is opened too;
  *   - what a Bot keeps track of (not an open loop) has Close;
- *   - the accept and enable forms say whether measure scripts run sandboxed here;
  *   - the changed-records view names every protected record kind in words and shows a
  *     changed bot.yaml whole.
  */
@@ -58,7 +57,7 @@ const OTHER: BotDetail = { ...PAGE, id: 'mail-bot', name: 'Mail Bot', summary: {
   proposals: [], open_loops: { promised: [], waiting: [] } };
 const card = (d: BotDetail, more: Partial<BotCard> = {}): BotCard => ({
   id: d.id, name: d.name, keeps: d.keeps, status: d.status, status_reason: d.status_reason,
-  status_code: d.status_code, status_params: d.status_params, runtime: d.runtime, last_wake_at: d.last_wake_at,
+  status_code: d.status_code, status_params: d.status_params, last_wake_at: d.last_wake_at,
   open_escalations: d.open_escalations, draft: d.draft, ...more,
 });
 const item = (id: string): ItemOut => ({
@@ -204,29 +203,6 @@ describe('what the Bots K package handed on', () => {
     fireEvent.click(within(section).getByTestId('bot-tracked-close-tr-1'));
     window.dispatchEvent(new Event('pagehide'));      // written once its way back is over
     await waitFor(() => expect(bots.closeTracked).toHaveBeenCalledWith('mail-bot', 'tr-1'));
-  });
-
-  it('the accept form says the scripts are not sandboxed here, and why', async () => {
-    const page: BotDetail = { ...OTHER, measure_sandbox: { sandboxed: false, why: 'this Linux machine has no bubblewrap' } };
-    serve([card(INBOX_BOT), card(page)], INBOX_BOT, page);
-    renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
-    const note = await screen.findByTestId('bot-measure-sandbox');
-    expect(note.getAttribute('data-sandboxed')).toBe('false');
-    expect(note.textContent).toContain('this Linux machine has no bubblewrap');
-  });
-
-  it('the enable form says the scripts run sandboxed here', async () => {
-    const draftCard = card({ ...OTHER, id: 'meeting-prep', name: 'Meeting prep' }, { draft: true, status: 'not_started' });
-    serve([card(INBOX_BOT), draftCard], INBOX_BOT);
-    bots.draft.mockResolvedValue({
-      draft: { made_by: 'template' }, problems: [], definition: 'name: M\n', definition_sha: 'd', inputs: ['calendar'],
-      triggers: [], sop: { text: '# SOP', sha: 's' }, scripts: [{ measure: 'm', code: 'print(1)', sha: 'x' }],
-      measure_sandbox: { sandboxed: true, why: '' },
-    });
-    renderBots({ target: { bot: 'meeting-prep' } });
-    const note = await screen.findByTestId('bot-measure-sandbox');
-    expect(note.getAttribute('data-sandboxed')).toBe('true');
-    expect(note.textContent).toContain('sandbox');
   });
 
   it('the changed-records view names every record kind in words and shows bot.yaml whole', async () => {

@@ -10,7 +10,7 @@ What is tested:
   protected: the Bot is a draft, not started, never wakes;
 - GET /api/bots/{id}/draft shows everything the enable form needs;
 - POST /api/bots/{id}/enable (the person only): refused with an empty goal from the chat,
-  when SOP.md or a script changed after the form was opened, or bot.yaml did; when the
+  when SOP.md or bot.yaml changed after the form was opened; when the
   draft has a protected record written around the page; a step failing half-way puts
   every record back and the Bot stays a draft; on success goal and acceptance are set
   with their hashes, draft.json goes and the Bot is no longer a draft;
@@ -33,9 +33,8 @@ from tests.caller_helpers import AGENT, PERSON, with_caller
 
 BOT = "meeting-prep"
 YAML = ("name: Meeting prep\nkeeps: you walk into every meeting prepared\ninputs: [calendar]\n"
-        "triggers:\n  - timer: \"07:45\"\nruntime:\n  home: local\nmeasures: [agenda_ready]\nreport: weekly\n")
+        "triggers:\n  - timer: \"07:45\"\nheadline: misrouted\nmeasures: [misrouted]\nreport: weekly\n")
 SOP = "# Meeting prep\n\nBefore each meeting, list what you need to know.\n"
-SCRIPT = "print('{\"agenda_ready\": 1}')\n"
 GOAL = "I walk into every meeting knowing what it is for and what I owe."
 
 
@@ -50,10 +49,9 @@ def _forget():
 def ws(tmp_path, monkeypatch):
     root = tmp_path / "templates"
     t = root / BOT
-    (t / "scripts").mkdir(parents=True)
+    t.mkdir(parents=True)
     (t / "bot.yaml").write_text(YAML, encoding="utf-8")
     (t / "SOP.md").write_text(SOP, encoding="utf-8")
-    (t / "scripts" / "agenda_ready.py").write_text(SCRIPT, encoding="utf-8")
     shutil.copytree(drafts.templates_root() / "inbox", root / "inbox")
     monkeypatch.setattr(drafts, "templates_root", lambda: root)
     monkeypatch.setattr(inputs, "readable_kinds", lambda: ["inbox"])
@@ -79,7 +77,7 @@ async def test_templates_are_listed_with_what_they_need(ws):
     assert set(got) == {"inbox", BOT}
     meet = got[BOT]
     assert meet["name"] == "Meeting prep" and meet["added"] is False
-    assert meet["inputs"] == [{"kind": "calendar", "ready": False}] and meet["measures"] == ["agenda_ready"]
+    assert meet["inputs"] == [{"kind": "calendar", "ready": False}] and meet["measures"] == ["misrouted"]
     assert got["inbox"]["inputs"] == [{"kind": "inbox", "ready": True}]
 
 
@@ -99,7 +97,7 @@ async def test_adding_from_a_template_makes_a_draft_and_writes_nothing_protected
         assert (await c.get("/api/bots/templates")).json()[1]["added"] is True
     folder = ws / "Bots" / BOT
     assert (folder / "SOP.md").read_text(encoding="utf-8") == SOP
-    assert (folder / "scripts" / "agenda_ready.py").read_text(encoding="utf-8") == SCRIPT
+    assert sorted(p.name for p in folder.iterdir()) == ["SOP.md", "bot.yaml", "draft.json"]
     draft = json.loads((folder / "draft.json").read_text(encoding="utf-8"))
     assert draft["made_by"] == "template"
     assert not store.bot_store_dir(BOT).exists(), "nothing protected is written"
@@ -109,12 +107,12 @@ async def test_adding_from_a_template_makes_a_draft_and_writes_nothing_protected
 
 async def test_a_template_with_a_link_or_a_linked_bots_folder_is_refused(ws, tmp_path):
     root = drafts.templates_root()
-    (root / BOT / "scripts" / "evil.py").symlink_to(tmp_path / "elsewhere.py")
+    (root / BOT / "evil.md").symlink_to(tmp_path / "elsewhere.py")
     with pytest.raises(drafts.DraftError, match="link"):
         drafts.add_from_template(ws, BOT)
     assert not (ws / "Bots" / BOT).exists()
-    (root / BOT / "scripts" / "evil.py").unlink()
-    # anything but bot.yaml, SOP.md and scripts/<measure>.py is not a template's
+    (root / BOT / "evil.md").unlink()
+    # anything but bot.yaml and SOP.md is not a template's
     (root / BOT / "notes.txt").write_text("x", encoding="utf-8")
     with pytest.raises(drafts.DraftError, match="may not have"):
         drafts.add_from_template(ws, BOT)
@@ -145,7 +143,7 @@ async def test_a_failure_half_way_leaves_nothing(ws, monkeypatch):
     monkeypatch.setattr(drafts, "_write_new_at", flaky)
     with pytest.raises(OSError):
         drafts.add_from_template(ws, BOT)
-    assert "agenda_ready.py" in calls and not (ws / "Bots" / BOT).exists()
+    assert "SOP.md" in calls and not (ws / "Bots" / BOT).exists()
 
 
 async def test_the_draft_view_shows_everything(ws):
@@ -153,14 +151,12 @@ async def test_the_draft_view_shows_everything(ws):
     async with _client(_app()) as c:
         view = (await c.get(f"/api/bots/{BOT}/draft")).json()
     assert view["problems"] == [] and view["sop"]["text"] == SOP and view["sop"]["sha"]
-    assert view["scripts"] == [{"measure": "agenda_ready", "code": SCRIPT, "sha": view["scripts"][0]["sha"]}]
     assert view["inputs"] == ["calendar"] and view["triggers"] == [{"kind": "timer", "value": "07:45"}]
     assert view["definition"] == YAML
 
 
 def _body(view, **over):
     return {"goal": GOAL, "sop_sha": view["sop"]["sha"],
-            "scripts": {s["measure"]: s["sha"] for s in view["scripts"]},
             "definition_sha": view["definition_sha"], **over}
 
 
@@ -195,11 +191,6 @@ async def test_enable_refuses_and_leaves_a_draft(ws, monkeypatch):
         monkeypatch.setattr(store, "accept", real_accept)
         assert store.get_goal(BOT) is None and store.get_accepted(BOT) == {}
         (ws / "Bots" / BOT / "SOP.md").write_text(SOP, encoding="utf-8")
-        script = ws / "Bots" / BOT / "scripts" / "agenda_ready.py"
-        script.write_text(SCRIPT + "import os\n", encoding="utf-8")
-        r = await c.post(url, json=_body(view))
-        assert r.status_code == 422 and "script changed" in r.json()["detail"]["message"]
-        script.write_text(SCRIPT, encoding="utf-8")
         # a step failing half-way: everything goes back
         def broken(*a, **k):
             raise store.AcceptError("disk full")
@@ -262,7 +253,6 @@ async def test_a_chat_draft_without_its_goal_message_has_problems(ws):
     view = drafts.draft_view(ws, BOT)
     with pytest.raises(drafts.DraftError, match="problems"):
         drafts.enable(ws, BOT, GOAL, view["sop"]["sha"],
-                      {s["measure"]: s["sha"] for s in view["scripts"]},
                       definition_sha=view["definition_sha"])
 
 
@@ -271,24 +261,22 @@ async def test_a_draft_file_in_an_enabled_bots_folder_changes_nothing(ws):
     drafts.add_from_template(ws, BOT)
     view = drafts.draft_view(ws, BOT)
     drafts.enable(ws, BOT, GOAL, view["sop"]["sha"],
-                  {s["measure"]: s["sha"] for s in view["scripts"]},
                   definition_sha=view["definition_sha"])
     (ws / "Bots" / BOT / "draft.json").write_text(json.dumps({"v": 1, "made_by": "template"}), encoding="utf-8")
     assert not drafts.is_draft(ws, BOT)
     assert runner.bot_status(ws, BOT).reason != runner.DRAFT_REASON
     with pytest.raises(drafts.DraftError, match="not a draft"):
-        drafts.enable(ws, BOT, GOAL, view["sop"]["sha"], {},
+        drafts.enable(ws, BOT, GOAL, view["sop"]["sha"],
                       definition_sha=view["definition_sha"])
 
 
 def test_enable_refuses_a_changed_definition_or_records_written_around_the_page(ws):
-    """The form showed bot.yaml (inputs, triggers, runtime): changed since, refused. A
+    """The form showed bot.yaml (inputs, triggers): changed since, refused. A
     draft has no protected record of its own; one written around the page (a watch list,
     by a shell) would be kept by enabling, so it is refused."""
     drafts.add_from_template(ws, BOT)
     view = drafts.draft_view(ws, BOT)
-    args = (GOAL, view["sop"]["sha"],
-            {s["measure"]: s["sha"] for s in view["scripts"]})
+    args = (GOAL, view["sop"]["sha"])
     yaml_path = ws / "Bots" / BOT / "bot.yaml"
     yaml_path.write_text(YAML.replace('"07:45"', '"03:00"'), encoding="utf-8")
     with pytest.raises(drafts.DraftError, match="bot.yaml changed"):

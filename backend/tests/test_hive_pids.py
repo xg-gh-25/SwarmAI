@@ -227,7 +227,7 @@ def test_a_degraded_ssh_machine_takes_no_task_and_hives_shows_the_numbers(machin
     from core.carriers.base import Needs
     from core.run_protocol import child_cli, cli_commands
     good = {"streaming": 0, "saturated": False, "memory_percent": 20.0, "capable": True, "cert_valid_until": None,
-            "cert_unreadable": False, "bots": 0, "build_id": None, "bot_inputs": ()}
+            "cert_unreadable": False, "build_id": None}
     ssh._LAST["s1"] = (time.time(), dict(good), False)
     _feed("s1", [_reading(2, 900) for _ in range(5)], start=time.time() - 4 * 300)
     _feed("e1", [_reading(1, 500) for _ in range(5)], start=time.time() - 4 * 300)

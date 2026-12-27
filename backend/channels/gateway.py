@@ -579,13 +579,13 @@ class ChannelGateway:
         )
         return True
 
-    def interactive_slack_adapter(self) -> Optional[ChannelAdapter]:
-        """The running Slack adapter a button click can reach now (``interactive_ready``:
-        Socket Mode, connected), the first by channel id; None when there is none. A Bot's
-        DM to the person carries Send buttons only through it (core.inbox.slack_button)."""
+    def connected_slack_adapter(self) -> Optional[ChannelAdapter]:
+        """The running Slack adapter that is connected now (``socket_ready``), the first by
+        channel id; None when there is none. A Bot's message to the person goes through it
+        when there is one (core.inbox.bot_input)."""
         for channel_id in sorted(self._adapters):
             adapter = self._adapters.get(channel_id)
-            ready = getattr(adapter, "interactive_ready", None)
+            ready = getattr(adapter, "socket_ready", None)
             if adapter is None or getattr(adapter, "channel_type", None) != "slack" \
                     or not callable(ready):
                 continue
@@ -593,7 +593,7 @@ class ChannelGateway:
                 if ready():
                     return adapter
             except Exception as exc:  # noqa: BLE001 — cannot tell: not ready
-                logger.debug("channel %s: interactive_ready failed: %s", channel_id, exc)
+                logger.debug("channel %s: socket_ready failed: %s", channel_id, exc)
         return None
 
     async def resolve_approval(

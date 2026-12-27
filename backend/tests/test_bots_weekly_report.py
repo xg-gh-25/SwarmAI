@@ -35,6 +35,12 @@ def test_the_baseline_is_the_first_wake_and_never_moves():
     assert first == later == {"misrouted": 22, "handled_by_hand_share": 0.93}
 
 
+def test_an_older_versions_script_reading_is_no_row():
+    """Nothing reads it again: its last value would be every week's."""
+    recs = [_wake(MON - timedelta(days=60), brief_ready=0.9, misrouted=5), _wake(MON, misrouted=3)]
+    assert [r["measure"] for r in report.rows(recs)] == ["misrouted"]
+
+
 def test_an_action_before_the_first_wake_means_no_baseline():
     recs = [{"kind": "open", "at": (MON - timedelta(days=9)).isoformat()},
             _wake(MON - timedelta(days=8), misrouted=5), _wake(MON, misrouted=3)]
@@ -88,12 +94,11 @@ def test_direction_and_the_same_band():
     assert trend("sent_unedited_share", 0.60, 0.64) == "same", "4 points is within the band"
     assert trend("stored_p90_s", 900, 880) == "same", "2% of the baseline"
     assert trend("stored_p90_s", 0, 30) == "worse"
-    assert trend("my_script", 1, 9) is None, "a script measure has no known direction"
 
 
 def test_the_definitions_measures_come_first():
-    recs = [_wake(MON, misrouted=1, mine=2)]
-    assert [r["measure"] for r in report.rows(recs, ("mine",))] == ["mine", "misrouted"]
+    recs = [_wake(MON, misrouted=1, stored_p90_s=2)]
+    assert [r["measure"] for r in report.rows(recs, ("stored_p90_s",))] == ["stored_p90_s", "misrouted"]
 
 
 # ── when it is due ───────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@
  *     its inputs (ready or not) and whether it is added; an added one offers no Add;
  *   - Add makes a draft through its route and opens it;
  *   - a draft is listed as a draft, and its page is the enable form, no tabs: the goal to
- *     type, the inputs and triggers, the SOP and each script whole; Enable sends the form's
+ *     type, the inputs and triggers, the SOP whole; Enable sends the form's
  *     goal and the hashes shown;
  *   - a draft with problems lists them and offers no Enable; an empty goal cannot be sent;
  *   - a chat draft (§8 test 14) offers its goal only when it checked against the person's
@@ -41,7 +41,7 @@ import type { BotsTarget } from '../../contexts/LayoutContext';
 
 const PAGE = pageFixture as unknown as BotDetail;
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
-  name: d.id, keeps: '', status: 'online', status_reason: '', runtime: 'local', last_wake_at: null,
+  name: d.id, keeps: '', status: 'online', status_reason: '', last_wake_at: null,
   open_escalations: 0, ...d,
 });
 const TEMPLATES: BotTemplate[] = [
@@ -53,7 +53,6 @@ const TEMPLATES: BotTemplate[] = [
 const VIEW: DraftView = {
   draft: { made_by: 'template' }, problems: [], definition: 'name: Meeting prep\n', definition_sha: 'def-sha', inputs: ['calendar'],
   triggers: [{ kind: 'timer', value: '07:45' }], sop: { text: '# Meeting prep\nList what you need to know.', sha: 'sop-sha' },
-  scripts: [{ measure: 'agenda_ready', code: "print('1')", sha: 'script-sha' }],
 };
 
 function renderBots(target: BotsTarget = { bot: 'meeting-prep' }) {
@@ -105,7 +104,6 @@ describe('enabling a draft', () => {
     expect(within(page).queryByRole('tab')).toBeNull();
     expect(bots.detail).not.toHaveBeenCalled();
     expect(within(page).getByTestId('bot-draft-sop').textContent).toContain('List what you need to know.');
-    expect(within(page).getByTestId('bot-draft-script-agenda_ready').textContent).toContain("print('1')");
     expect(within(page).getByTestId('bot-draft-inputs').textContent).toContain('Calendar');
     const enable = within(page).getByTestId('bot-draft-enable') as HTMLButtonElement;
     // no goal yet is no missing setting: left empty, it works to its default goal
@@ -115,7 +113,7 @@ describe('enabling a draft', () => {
     expect(enable.disabled).toBe(false);
     fireEvent.click(enable);
     await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep', {
-      goal: 'I walk into every meeting prepared.', sop_sha: 'sop-sha', scripts: { agenda_ready: 'script-sha' },
+      goal: 'I walk into every meeting prepared.', sop_sha: 'sop-sha',
       goal_from: 'typed', definition_sha: 'def-sha',
     }));
   });

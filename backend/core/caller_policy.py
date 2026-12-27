@@ -4,7 +4,7 @@ Two checks, both read from lists that already exist (no route list of their own)
 
 - ``ops_guard``: a router dependency of the Swarm Out, Hive and AWS-account routers
   (``routers/swarm_out.py``, ``swarm_out_remote.py``, ``hive.py``, ``hive_brains.py``,
-  ``hive_bots.py``, ``aws_account.py``). It reads the operation the request is from
+  ``aws_account.py``). It reads the operation the request is from
   ``core/swarm_out_ops`` (every route of those routers has a row:
   ``tests/test_swarm_out_ops.py``): a change only the person makes there needs the person
   (``caller_identity.require_person``), a route the Host calls on a Hive needs the Host

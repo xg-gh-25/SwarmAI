@@ -6,20 +6,8 @@
   "status_reason": "",
   "status_code": "idle",
   "status_params": {},
-  "home_checking": false,
-  "runtime": "local",
   "last_wake_at": "2026-12-08T09:15:00+00:00",
   "open_escalations": 0,
-  "home": {
-    "home": "local",
-    "accepted": true,
-    "runs_at": "local",
-    "runs_at_label": "this machine",
-    "unmet": [],
-    "reasons": [],
-    "checked_at": null
-  },
-  "delegate": {},
   "draft": false,
   "offers": [],
   "definition": {
@@ -46,7 +34,6 @@
   "accepted": {
     "sop_sha": "7d1c0e5b9a2f4e8c6b3a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
     "at": "2026-12-07T10:01:00+00:00",
-    "scripts": {},
     "inputs": [
       "code_review"
     ]
@@ -58,8 +45,7 @@
     "sop": {
       "text": "# SOP\n\nReview each change against its package's standards.\n",
       "sha": "7d1c0e5b9a2f4e8c6b3a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a"
-    },
-    "scripts": []
+    }
   },
   "watch": {
     "people": [],
@@ -206,6 +192,5 @@
   "proposals": [],
   "attention_count": 0,
   "headline": null,
-  "definition_text": null,
-  "measure_sandbox": null
+  "definition_text": null
 }

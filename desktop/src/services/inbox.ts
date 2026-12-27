@@ -415,8 +415,7 @@ export const inboxService = {
     return (await api.post<DraftOut>(`/inbox/items/${enc(id)}/redraft`)).data;
   },
   /** The person was shown this draft with this text (the reply view calls it when the draft
-   *  is displayed). A Send button on a Bot's Slack DM needs it (design 2026-11-27-bots §18
-   *  item 8); reading the draft never counts. */
+   *  is displayed); reading the draft never counts. */
   async markShown(id: string, draftId: string, text: string): Promise<DraftShownOut> {
     const body = { draft_id: draftId, text_sha: await textSha(text) };
     return (await api.post<DraftShownOut>(`/inbox/items/${enc(id)}/draft/shown`, body)).data;

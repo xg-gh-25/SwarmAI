@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.bots import dm, executor, hosting, ledger, loops, runner, triggers
+from core.bots import dm, executor, ledger, loops, runner, triggers
 from core.bots.inputs import DigestItem
 from tests import bots_fixtures as bf
 from tests import inbox_bot_fixtures as ib
@@ -35,7 +35,6 @@ TUE_9 = datetime(2026, 12, 1, 9, 0, tzinfo=LOCAL)
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     loops.clear()
-    bf.reset_home_checks(monkeypatch)
     monkeypatch.setattr(triggers, "_again", {})
     monkeypatch.setattr(triggers, "_running", {})
     yield
@@ -148,11 +147,7 @@ async def test_missed_morning_timer_made_up(tmp_path, monkeypatch):
     bf.ready_bot(ws)
     woke: list = []
     monkeypatch.setattr(triggers, "request_wake",
-                        lambda b, t, hosted=False: woke.append((b, dict(t))))
-
-    async def no_sync(*a, **k):
-        return []
-    monkeypatch.setattr(hosting, "sync_all", no_sync)
+                        lambda b, t: woke.append((b, dict(t))))
 
     async def tick(now: datetime) -> None:
         loop = asyncio.create_task(triggers.run_timer_loop(clock=lambda: now))
@@ -397,12 +392,11 @@ async def test_an_older_sop_proposal_of_the_same_text_is_not_asked_again(bot, mo
         return fn(*args)
     monkeypatch.setattr(executors, "run_in", run_in)
     recorded = []
+    monkeypatch.setattr(executor, "record", lambda b, kind, **f: recorded.append(f) or {"kind": kind, **f})
     from datetime import date
     from core.bots.definition import BotDefinition
     ctx = executor.WakeContext(bot_id=BOT, definition=BotDefinition(id=BOT), workspace=bot[0],
-                               wake_id="w-2", today=date(2026, 12, 1), open_escalations=[old],
-                               record_fn=lambda b, kind, **f: recorded.append(f) or {"kind": kind, **f},
-                               proposal_fn=lambda b, text, w: "p-new")
+                               wake_id="w-2", today=date(2026, 12, 1), open_escalations=[old])
     same = await executor._escalate(ctx, {"action": "propose_sop_change", "thread": None,
                                           "args": {"summary": "reworded", "text": "Reply to Priya within a day"}})
     assert same == "already waiting for the person (0ldsop0ldsop)" and recorded == []

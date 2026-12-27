@@ -44,7 +44,7 @@ def said(conn, where="1=1", params=()):
 def product_prompts() -> dict[str, str]:
     """Every message SwarmAI sends into a chat session by itself, from what builds it."""
     from core import attention_auto, ddd_setup_state, job_message, swarm_out_wake, todo_close_judge, todo_handoff
-    from core.bots import delegate, research, review
+    from core.bots import research, review
     from core.caller_identity import Caller
     item = SimpleNamespace(id="i1", title="t", dispatch={"message": "fix it", "context": {"kind": "job"}})
     return {
@@ -55,7 +55,6 @@ def product_prompts() -> dict[str, str]:
         "close judge": todo_close_judge.PREAMBLE + "x",
         "bot research": research.RESEARCH_PREAMBLE + "x",
         "bot review": review.REVIEW_PREAMBLE + "x",
-        "delegated research": delegate.PREAMBLE + "x",
         "setup resume": ddd_setup_state.resume_prompt("My Brain"),
         "wake": swarm_out_wake.WAKE_TEXT, "run wake": swarm_out_wake.RUN_WAKE_TEXT,
         "old wake": "[Swarm Out 自动继续] Runs you dispatched need you",

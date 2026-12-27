@@ -18,10 +18,10 @@ through ``core.bots.definition_io``, and at every acceptance). The audit write g
 the store's files to an agent's file tools, but it does not parse Bash, and ``bot.yaml``
 sits in the workspace any session writes. So every write through the store also records
 the file's sha256 here (``note``), with a version one higher than the last, in ``data.db``
-(``bot_record_hashes``, schema v31; v32 added the last four kinds); a wake, the Bot page,
-the Host's sync and Needs You compare the files with the latest rows (``changed``). Any
+(``bot_record_hashes``, schema v31; v32 added the last four kinds); a wake, the Bot page
+and Needs You compare the files with the latest rows (``changed``). Any
 other content -- an edit, or an older file put back -- is a change: the Bot does not wake,
-is not pushed to another machine, its status is ``changed`` and Needs You says so, until
+its status is ``changed`` and Needs You says so, until
 the person looks at the records on the Bots page and confirms them (``confirm``: the
 current files become the latest rows). Writes and checks both hold ``WRITE_LOCK``, so a check never sees a
 file between its write and its row.
@@ -78,13 +78,13 @@ _FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
 _MISSING_IS_CHANGE = frozenset({"state"})
 #: how the Bot page and Needs You name a record
 WORDS_EN = {"goal": "its goal",
-            "accepted": "what you accepted (SOP, scripts, inputs)",
+            "accepted": "what you accepted (SOP, inputs)",
             "state": "whether it is paused", "watch": "the people and projects it watches",
             "definition": "its definition (bot.yaml)"}
 #: the same words in Chinese, for the Needs You item when the app runs in Chinese
 #: (core/ui_language; the Bot's own status reason stays English)
 WORDS_ZH = {"goal": "它的目标",
-            "accepted": "你接受过的内容（SOP、脚本、输入）",
+            "accepted": "你接受过的内容（SOP、输入）",
             "state": "它是否暂停", "watch": "它关注的人和项目",
             "definition": "它的定义（bot.yaml）"}
 WORDS = WORDS_EN

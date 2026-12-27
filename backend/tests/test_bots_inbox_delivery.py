@@ -11,6 +11,7 @@ the delivery and the timer up.
 from __future__ import annotations
 
 import ast
+import asyncio
 from datetime import date
 from pathlib import Path
 
@@ -126,6 +127,151 @@ async def test_delivery_posts_only_to_own_identity(monkeypatch):
     assert list(inspect.signature(slack._SlackSource.post_to_self).parameters) == ["self", "text"]
 
 
+class _Bot:
+    """A SwarmAI Slack bot adapter: what it posted. *hang*: the call that never answers."""
+    channel_type = "slack"
+
+    def __init__(self, *, ready=True, channel="D0BOTDM01", ts="1764400000.000100", hang=""):
+        self.ready, self.channel, self.ts, self.hang = ready, channel, ts, hang
+        self.posts: list[tuple[str, str]] = []
+
+    def socket_ready(self):
+        return self.ready
+
+    async def open_dm(self, user_id):
+        assert user_id == ib.OWNER
+        if self.hang == "open":
+            await asyncio.sleep(5)
+        return self.channel
+
+    async def post_text(self, channel, text):
+        if self.hang == "post":
+            await asyncio.sleep(5)
+        self.posts.append((channel, text))
+        return self.ts
+
+
+async def _through(monkeypatch, bot, text="• Priya\n  swarmai://bots/inbox"):
+    """Deliver *text* with *bot* running; ``(the result, what the person's own source posted)``."""
+    from channels.gateway import channel_gateway
+    await fx.clear()
+    fake = ib.install_slack(monkeypatch, ib.FakeSlack())
+    await ib.add_slack_source()
+    monkeypatch.setattr(channel_gateway, "_adapters", {"ch-slack": bot})
+    return await bot_input.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text=text)), fake.posts
+
+
+async def test_a_connected_slack_bot_carries_the_message(monkeypatch):
+    bot = _Bot()
+    result, own = await _through(monkeypatch, bot)
+    assert result == "sent to you on Slack" and own == []
+    assert bot.posts == [("D0BOTDM01", "• Priya\n  swarmai://bots/inbox")]
+    key = "AKIA" + "QWERTYUIOPASDFGH"     # built here, so no key-shaped literal sits in the repo
+    bot = _Bot()
+    await _through(monkeypatch, bot, f"• {key}")
+    assert key not in bot.posts[0][1] and "[REDACTED]" in bot.posts[0][1]
+
+
+async def test_nothing_posted_through_the_bot_goes_through_the_source(monkeypatch):
+    monkeypatch.setattr(bot_input, "OPEN_DM_TIMEOUT_S", 0.05)
+    for name, bot in (("not connected", _Bot(ready=False)), ("no DM", _Bot(channel=None)),
+                      ("the DM does not open", _Bot(hang="open")), ("refused", _Bot(ts=None))):
+        result, own = await _through(monkeypatch, bot)
+        assert result == "sent to you on Slack" and len(own) == 1, name
+
+
+async def test_a_post_the_bot_never_answered_is_not_posted_again(monkeypatch):
+    monkeypatch.setattr(bot_input, "DELIVERY_TIMEOUT_S", 0.3)
+    result, own = await _through(monkeypatch, _Bot(hang="post"))
+    assert result.startswith("not sent: Slack gave the bot no clear answer") and own == []
+
+
+async def test_a_post_slack_itself_never_answered_is_not_posted_again(monkeypatch):
+    """The SDK gives up before our own limit: its timeout, a dropped connection or a server
+    error says nothing about whether Slack took the post; only a refusal does."""
+    from types import SimpleNamespace
+
+    from channels.adapters.slack import SlackChannelAdapter
+
+    class _Answer(Exception):
+        def __init__(self, status, code):
+            self.response = SimpleNamespace(status_code=status, data={"ok": False, "error": code})
+    for error, again in ((TimeoutError(), 0), (ConnectionResetError(), 0),
+                         (_Answer(503, "service_down"), 0), (_Answer(200, "internal_error"), 0),
+                         (_Answer(200, "Received a response in a non-JSON format: <html>"), 0),
+                         (_Answer(200, "channel_not_found"), 1), (_Answer(429, "ratelimited"), 1)):
+        adapter = SlackChannelAdapter.__new__(SlackChannelAdapter)
+        adapter.channel_id = "ch"
+
+        def post(error=error, **_kw):
+            raise error
+        adapter._slack_client = SimpleNamespace(
+            chat_postMessage=post, conversations_open=lambda users: {"channel": {"id": "D1"}})
+        monkeypatch.setattr(adapter, "socket_ready", lambda: True)
+        result, own = await _through(monkeypatch, adapter)
+        assert len(own) == again and result.startswith("sent" if again else "not sent"), error
+
+
+async def test_a_dropped_post_is_not_sent_again_by_the_sdk():
+    """Slack's own client retries a dropped connection; Slack may have taken the first."""
+    import asyncio
+
+    import pytest
+    from slack_sdk import WebClient
+
+    from channels.adapters.slack import SlackChannelAdapter
+    seen: list[bytes] = []
+
+    async def drop(reader, writer):
+        seen.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.close()
+    server = await asyncio.start_server(drop, "127.0.0.1", 0)
+    adapter = SlackChannelAdapter.__new__(SlackChannelAdapter)
+    adapter.channel_id = "ch"
+    port = server.sockets[0].getsockname()[1]
+    adapter._slack_client = WebClient(token="xoxb-test", base_url=f"http://127.0.0.1:{port}/", timeout=5)
+    try:
+        with pytest.raises(Exception):
+            await adapter.post_text("D1", "• Priya")
+    finally:
+        server.close()
+    assert len(seen) == 1
+    assert adapter._slack_client.retry_handlers, "the shared client keeps its own retries"
+
+
+def test_the_slack_adapter_is_ready_only_when_its_socket_is_connected():
+    from types import SimpleNamespace
+
+    from channels.adapters.slack import SlackChannelAdapter
+    adapter = SlackChannelAdapter.__new__(SlackChannelAdapter)
+    adapter._stopped, adapter.channel_id, adapter._slack_client = False, "ch", object()
+    adapter._connection_mode = "socket"
+
+    def unreadable():
+        raise RuntimeError("unreadable")
+    for is_connected, ready in ((lambda: True, True), (lambda: False, False), (unreadable, False)):
+        adapter._handler = SimpleNamespace(client=SimpleNamespace(is_connected=is_connected))
+        assert adapter.socket_ready() is ready
+    adapter._handler = SimpleNamespace(client=SimpleNamespace(is_connected=lambda: True))
+    adapter._connection_mode = "polling"
+    assert adapter.socket_ready() is False
+
+
+async def test_the_slack_adapter_posts_the_text_as_it_is():
+    from channels.adapters.slack import SlackChannelAdapter
+    adapter = SlackChannelAdapter.__new__(SlackChannelAdapter)
+    adapter.channel_id = "ch"
+    calls: list[dict] = []
+
+    class _Client:
+        def chat_postMessage(self, **kw):
+            calls.append(kw)
+            return {"ts": "1.2"}
+    adapter._slack_client = _Client()
+    assert await adapter.post_text("D1", "• Priya") == "1.2"
+    assert calls[0] == {"channel": "D1", "text": "• Priya"}
+
+
 async def test_delivery_failure_logged_source_health_unchanged(tmp_path, monkeypatch):
     from database import db
     ws, fake = await _setup(monkeypatch, tmp_path,
@@ -235,13 +381,8 @@ def test_no_delivery_or_timer_on_non_owner_backend():
     from core.inbox import runner as inbox_runner
     assert should_run("daemon", True) and should_run("subprocess", True)
     for mode, owns in (("daemon", False), ("subprocess", False), ("dev", True), ("dev", False),
-                       ("hive", False)):
+                       ("hive", True), ("hive", False)):
         assert not should_run(mode, owns), (mode, owns)
-        assert not should_run(mode, owns, "ssh"), (mode, owns)
-    # B4: a Hive that stays runs the timer for the Bots it hosts, never an Elastic Workers
-    # microVM; it never delivers as the person: the input, resolver and delivery are only
-    # installed where the Inbox runner runs, which is never a Hive
-    assert should_run("hive", True, "ssh") and not should_run("hive", True, "agentcore")
     assert not inbox_runner.should_run("hive", True)
     main = (BACKEND / "main.py").read_text(encoding="utf-8")
     gate = main.index("if _inbox_runner_on:")

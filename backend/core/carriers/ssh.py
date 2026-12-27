@@ -16,10 +16,6 @@ sync. What differs, and lives here:
   ``idle_stop`` duty and offers only running machines, in the warm tier.
 - **It reaches a private network** (``reaches_private`` per machine, default yes), so a task
   that needs one can be placed here.
-- **What it offers a Bot** (core/bots/runtime): it is always on; it reads the input kinds
-  it reports in ``admission-state`` (``bot_inputs``: those it reads with its own sign-ins);
-  it holds the person's private context, as this machine does: tasks there run as the
-  person, and a Bot is there only because the person made it its home.
 - **Its blocked reasons.** ``unreachable`` (no tunnel or no answer), ``cert_expired`` (the
   machine's latest SSH certificate ended: on a Cloud Desktop, Midway; SwarmAI renews it from
   this computer's sign-in when the internal toolkit says how, hive/ssh_provisioner.mint_due,
@@ -200,26 +196,7 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
     # only a Hive that says so: one from before the field is not blocked by it
     got["cert_unreadable"] = d.get("ssh_cert_unreadable") is True
     got["cert_missing"] = d.get("ssh_cert_missing") is True
-    got["bot_inputs"] = bot_inputs(d)
     return got
-
-
-def bot_inputs(d: Any) -> tuple[str, ...]:
-    """The Bot input kinds the machine says it reads with its own sign-ins
-    (``admission-state`` ``bot_inputs``, core/bots/inputs.readable_kinds), only kinds this
-    Host knows; () for a machine from before the field or any other value."""
-    from core.bots.inputs import INPUT_KINDS
-    raw = d.get("bot_inputs") if isinstance(d, dict) else None
-    if not isinstance(raw, list):
-        return ()
-    return tuple(sorted({k for k in raw if isinstance(k, str) and k in INPUT_KINDS}))
-
-
-def _bot_fields(cfg: dict[str, Any], probe: Optional[dict[str, Any]]) -> dict[str, Any]:
-    """What the machine offers a Bot (``Offer`` personal_channels, private_context,
-    always_on): it stays up, reads the input kinds it reports, and holds private context."""
-    return {"personal_channels": tuple((probe or {}).get("bot_inputs") or ()),
-            "private_context": True, "always_on": True}
 
 
 def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
@@ -563,14 +540,12 @@ class SshCarrier:
                 cfg = config(r)
             except ValueError:
                 return []
-            last = _LAST.get(str(r["id"]))      # unprobed: its last answer, for a Bot's needs
             open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, False, True) or {}
             return [Offer(SSH, str(r["id"]), str(r["name"]), TIER_WARM,
                           open_runs=open_runs.get(str(r["name"]), 0),
                           in_flight=swarm_out.in_flight_at(str(r["id"]), str(r["name"])),
                           reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
-                          capacity=capacity.of_ssh(r.get("instance_type")),
-                          **_bot_fields(cfg, last[1] if last else None))]
+                          capacity=capacity.of_ssh(r.get("instance_type")))]
         mode = await asyncio.to_thread(accounts.swarmai_account)
         open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, False, True) or {}
         out: list[Offer] = []
@@ -598,8 +573,7 @@ class SshCarrier:
                              reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
                              blocked=blocked(probe, cfg, needs, health=health_reason(loc.id),
                                              signin=signin_reason(loc.id)),
-                             capacity=capacity.of_ssh(r.get("instance_type")),
-                             **_bot_fields(cfg, probe)))
+                             capacity=capacity.of_ssh(r.get("instance_type"))))
         return out
 
     def location(self, location_id: str, name: Optional[str] = None) -> SshLocation:

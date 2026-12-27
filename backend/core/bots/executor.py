@@ -55,12 +55,9 @@ the same once-a-day reminder (``notify_self`` only); ``close_tracked`` is the Bo
 close of one.
 **One message per wake** (``send_wake_message``, called at the end of
 ``execute_actions`` and, on a wake that ends before research, by the runner): the
-person's direct message (``core.bots.dm``: fields and a link, and where a SwarmAI Slack bot
-can receive the click a Send button under a line with a prepared draft, design §18; the
-recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
+person's direct message (``core.bots.dm``: fields and a link; the recipient from the owner resolver, built on the ``bots`` pool) holds the wake's digest (``WakeContext.digest``: what
 needs the person today, design §8.2 A), then the open-loop reminders due
-(``WakeContext.reminders``: who, what, due, the action and a link; no draft, and no Send
-button, since a waiting loop's follow-up draft is made after the message), then the reviews
+(``WakeContext.reminders``: who, what, due, the action and a link), then the reviews
 that wait for the person (``WakeContext.review_told``: the change, how many comments were
 drafted for them to publish, the findings only for them, the comments that look fixed for
 them to resolve, or that its review failed its last try and is not tried again; numbers and ids, never a comment's
@@ -73,23 +70,15 @@ input's own state, and a reminder it carried is not done (``settle_reminders``).
 
 It is also the only writer of the Bot's ledger (``record`` → ``ledger.append_record``;
 a wake writes through its context, ``WakeContext.arecord``, on the ``bots`` pool and never
-on the event loop, which for a Bot hosted on another machine is that machine's outbox,
-appended here by the Host: core/bots/hosting)
-and runs the Bot's measures (``run_measures``): a script runs only while its sha256 is
-the one the person accepted, off the event loop, with a time limit and without the
-credential variables (an allowlist of the environment), in the product's sandbox where
-this machine has one (``core.bots.sandbox``; ``measure_sandbox`` says whether), and the
-bytes that run are the bytes that were hashed; its last line of output is the value (a
-JSON number). The page's
+on the event loop). The page's
 answers to an escalation (``close_escalation``, ``close_escalations_for_proposal``) are
 ledger records too, so they are written here, and so are the person's choices on a review
 Bot's Work page (``record_review_choice``).
 
 Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha``,
-``record``, ``run_measures``, ``close_escalation``, ``close_escalations_for_proposal``,
+``record``, ``close_escalation``, ``close_escalations_for_proposal``,
 ``run_loop_activity``, ``ReminderPlan``, ``remind_loops``, ``settle_reminders``,
-``close_loop``, ``measure_sandbox``, ``close_tracked``, ``record_review_choice``,
-``MEASURE_TIMEOUT_S``.
+``close_loop``, ``close_tracked``, ``record_review_choice``.
 """
 from __future__ import annotations
 
@@ -97,24 +86,19 @@ import functools
 import hashlib
 import json
 import logging
-import os
 import re
-import subprocess
-import sys
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from core import process_group
 from core.bots import ledger
 from core.bots.actions import ALLOW, HOLD, PROPOSALS, decide
-from core.bots.definition import BotDefinition, bot_dir, script_path
+from core.bots.definition import BotDefinition
 from core.bots.inputs import BotThread, adapter_for
 
 logger = logging.getLogger(__name__)
 
-MEASURE_TIMEOUT_S = 60
 TITLE_CHARS = 200
 SUMMARY_CHARS = 300
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -139,14 +123,6 @@ class WakeContext:
     dm: Optional[dict] = None                            # what send_wake_message did
     #: the open-loop reminders of this wake (``remind_loops``), until ``settle_reminders``
     reminders: Optional["ReminderPlan"] = None
-    #: where the wake's records and SOP proposals go: this machine's ledger and protected
-    #: store, or a hosted Bot's outbox on the machine it runs on (core/bots/hosted), from
-    #: which its Host appends them to its own ledger
-    record_fn: Optional[Callable[..., dict]] = None
-    proposal_fn: Optional[Callable[[str, str, str], str]] = None
-    #: the wake runs on the Bot's own machine (False: hosted for another machine, whose
-    #: ledger holds a review's records, so reviews run only at home: core/bots/hosted)
-    own_machine: bool = True
     #: the week's report this wake's message carries (``core.bots.report.week_due``):
     #: ``{"week": "2026-W49", "rows": [...]}``, None when it is not due
     weekly: Optional[dict] = None
@@ -158,8 +134,6 @@ class WakeContext:
 
     def record(self, kind: str, **fields: Any) -> dict:
         """Write one record (blocking: a wake calls ``arecord``)."""
-        if self.record_fn is not None:
-            return self.record_fn(self.bot_id, kind, **fields)
         return record(self.bot_id, kind, **fields)
 
     async def arecord(self, kind: str, **fields: Any) -> dict:
@@ -168,8 +142,6 @@ class WakeContext:
         return await executors.run_in("bots", functools.partial(self.record, kind, **fields))
 
     def add_proposal(self, text: str) -> str:
-        if self.proposal_fn is not None:
-            return self.proposal_fn(self.bot_id, text, self.wake_id)
         from core.bots import store
         return store.add_proposal(self.bot_id, text, wake=self.wake_id)
 
@@ -229,8 +201,7 @@ def _dm_items(ctx: WakeContext, thread_ids: list[str]) -> list:
         needs_reply = bool(facts.get("needs_reply"))
         items.append(DMItem(who=who, what=what, due=str(facts.get("due") or ""),
                             action="reply" if needs_reply else "look",
-                            link=open_link(ctx.bot_id, tid, reply_item if needs_reply else ""),
-                            reply_item=reply_item))
+                            link=open_link(ctx.bot_id, tid, reply_item if needs_reply else "")))
     return items
 
 
@@ -359,11 +330,10 @@ def _digest_items(ctx: WakeContext) -> list:
                                 due="", action="", link=open_link(ctx.bot_id, it.thread)))
             continue
         reason = it.reason or text(_REASON_EN, _REASON_ZH, it.action if it.action in _REASON_EN else "look")
-        reply_item = str(getattr(it, "reply_item", "") or "")
         # the item only on a line that waits on a reply (the app opens it in 等你回复)
-        link_item = reply_item if it.action == "reply" else ""
+        link_item = str(getattr(it, "reply_item", "") or "") if it.action == "reply" else ""
         items.append(DMItem(who=it.who, what=f"{rank}. {reason}", due=it.due, action=it.action,
-                            link=open_link(ctx.bot_id, it.thread, link_item), reply_item=reply_item))
+                            link=open_link(ctx.bot_id, it.thread, link_item)))
     return items
 
 
@@ -445,7 +415,7 @@ async def send_wake_message(ctx: WakeContext) -> Optional[dict]:
             title = _weekly_title(ctx)
         else:
             title = _title(ctx, digest_n, len(new) + len(reviews), len(loops_told))
-        return build_owner_dm(items, title=title, bot=ctx.bot_id)
+        return build_owner_dm(items, title=title)
     try:
         message = await executors.run_in("bots", build)
     except DMUnavailable as exc:
@@ -547,10 +517,9 @@ async def _escalate(ctx: WakeContext, action: dict) -> str:
 async def _same_older_proposal(ctx: WakeContext, e: dict, text_sha: str) -> bool:
     """Whether open escalation *e* is an older SOP proposal (recorded without ``text_sha``,
     so its subject is its own id) of the same text: its proposal's stored text, read from
-    the Bot's protected store, has *text_sha*. False when it cannot be read (a hosted Bot's
-    proposals are its Host's)."""
+    the Bot's protected store, has *text_sha*. False when it cannot be read."""
     from core import executors
-    if e.get("asks") not in ("sop-change-request", "policy-change-request") or e.get("text_sha") \
+    if e.get("asks") != "sop-change-request" or e.get("text_sha") \
             or not isinstance(e.get("proposal"), str):
         return False
     from core.bots import store
@@ -738,9 +707,9 @@ def _opened_items(records: list[dict]) -> set[str]:
 
 
 def _loop_dm_item(ctx: WakeContext, loop: dict, drafted: bool = False):
-    """A reminder's line in the wake's message: fields and a link, no draft and no
-    ``reply_item`` (a waiting loop's follow-up draft is made after the message, so the line
-    says one follows only when *drafted*)."""
+    """A reminder's line in the wake's message: fields and a link, no draft (a waiting
+    loop's follow-up draft is made after the message, so the line says one follows only
+    when *drafted*)."""
     from core.bots.dm import DMItem, open_link
     from core.ui_language import text
     kind = loop.get("loop") if loop.get("loop") in ("waiting", "promised") else "tracked"
@@ -964,86 +933,3 @@ async def execute_actions(ctx: WakeContext, proposals: list[dict]) -> list[dict]
             else:
                 row["result"] = "already told"
     return rows
-
-
-# ── measures ─────────────────────────────────────────────────────────────────
-
-#: the variables a measure script gets: an allowlist, so a credential variable added to
-#: the backend's environment later never reaches one
-_MEASURE_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
-                "SYSTEMROOT", "TEMP", "TMP")
-
-
-def _measure_env() -> dict:
-    return {k: v for k, v in os.environ.items() if k in _MEASURE_ENV}
-
-
-def measure_sandbox() -> dict:
-    """Whether this machine runs measure scripts in the product's sandbox
-    (``core.bots.sandbox``): ``{"sandboxed": bool, "why": str}``, what the enable and
-    accept forms show next to the scripts."""
-    from core.bots import sandbox
-    ok, why = sandbox.availability()
-    return {"sandboxed": ok, "why": why}
-
-
-def run_measures(workspace: Path, definition: BotDefinition, accepted: dict) -> tuple[dict, dict]:
-    """({measure: value or None}, {measure: why it has no value}). The script's bytes are
-    read once, their sha256 checked against the accepted one, and those same bytes are
-    what Python runs (on stdin): a file rewritten after the check never runs. Where the
-    product's sandbox exists the run is inside it (``core.bots.sandbox``: no network, reads
-    of the Bot's folder and the interpreter only, writes to a fresh temp dir, removed
-    after); elsewhere it runs as before, isolated only by ``python -I`` and an allowlist of
-    the environment (``measure_sandbox`` says so). Blocking: run it on the ``bots`` pool."""
-    import shutil
-    import tempfile
-
-    from core.bots import sandbox
-    scripts = (accepted or {}).get("scripts") or {}
-    values: dict[str, Optional[float]] = {}
-    notes: dict[str, str] = {}
-    folder = bot_dir(Path(workspace), definition.id)
-    for measure in definition.measures:
-        path = script_path(Path(workspace), definition.id, measure)
-        try:
-            code = b"" if path.is_symlink() else path.read_bytes()
-        except OSError:
-            code = b""
-        if not code or scripts.get(measure) != hashlib.sha256(code).hexdigest():
-            values[measure], notes[measure] = None, "not accepted"
-            continue
-        tmp = tempfile.mkdtemp(prefix="swarm-measure-")
-        try:
-            env = _measure_env()
-            argv = sandbox.wrap(sandbox.command(), folder, Path(tmp),
-                                {**env, "HOME": tmp, "TMPDIR": tmp})
-            if argv is not None:
-                env = {**env, "HOME": tmp, "TMPDIR": tmp}
-            else:
-                # no sandbox here: as before (the packaged app runs it through its ``py``)
-                argv = sandbox.command() if getattr(sys, "frozen", False) else [sys.executable, "-I", "-"]
-            try:
-                # the Bot's own script: its own process group (core/process_group), ended
-                # with everything it started at the timeout, on an exception and at shutdown
-                done = process_group.run(argv, input=code, cwd=str(folder), env=env,
-                                         capture_output=True, timeout=MEASURE_TIMEOUT_S,
-                                         check=False)
-            except subprocess.TimeoutExpired:
-                values[measure], notes[measure] = None, f"did not finish in {MEASURE_TIMEOUT_S} s"
-                continue
-            except OSError as exc:
-                values[measure], notes[measure] = None, f"could not start ({type(exc).__name__})"
-                continue
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-        out = (done.stdout or b"").decode("utf-8", errors="replace")
-        lines = [ln for ln in out.splitlines() if ln.strip()]
-        try:
-            value = json.loads(lines[-1]) if done.returncode == 0 and lines else None
-        except ValueError:
-            value = None
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            values[measure], notes[measure] = None, f"no number (exit {done.returncode})"
-            continue
-        values[measure] = value
-    return values, notes

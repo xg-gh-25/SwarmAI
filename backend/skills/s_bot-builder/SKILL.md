@@ -12,6 +12,6 @@ already has, wakes on new input or at a time of day, and does only the actions t
 product already has. This skill only puts existing parts together: what needs a new input
 or a new action is code to write first, never a Bot.
 
-It writes `Bots/<id>/bot.yaml`, `SOP.md` and `scripts/<measure>.py` in the workspace, then
+It writes `Bots/<id>/bot.yaml` and `SOP.md` in the workspace, then
 asks the daemon for the draft. It never writes a goal or an acceptance: the person does
 that on the Bots page when they enable the draft.

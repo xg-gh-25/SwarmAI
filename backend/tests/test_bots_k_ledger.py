@@ -80,7 +80,6 @@ def test_wake_writes_off_event_loop(tmp_path, monkeypatch):
     loops.clear()           # no open-loop activity another test queued
     ws = bf.make_workspace(tmp_path, monkeypatch)
     bf.ready_bot(ws)
-    bf.reset_home_checks(monkeypatch)
     adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread("t1")]))
     bf.install_reader(monkeypatch, {"projects": ["Alpha"], "people": [], "ask_kind": "question",
                                     "due": "", "needs_reply": True, "commitments": []})

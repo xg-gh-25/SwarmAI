@@ -5,8 +5,8 @@ A wake older than the newest ``LAST_WAKES`` is kept without what no reader of an
 reads (its research context, where research ran, measure notes, loops, Brains, notes,
 facts); the newest wakes, and every record after the oldest of them, stay whole. Every
 reader of the records gives the same answer from the cache as from the whole file: the
-summary, the weekly report (table, history, due rule), the open-loop reminders, the Host's
-recent reminders and the waiting proposals.
+summary, the weekly report (table, history, due rule), the open-loop reminders and
+the waiting proposals.
 """
 from __future__ import annotations
 
@@ -87,7 +87,6 @@ def _busy_ledger(n: int) -> list[str]:
 
 
 def _readers(records: list[dict], now: datetime) -> dict:
-    from core.bots import hosting
     from routers import bots as bots_router
     return {
         "summary": ledger.summary(BOT, records),
@@ -98,7 +97,6 @@ def _readers(records: list[dict], now: datetime) -> dict:
         "week_due": report.week_due(records, now),
         "done_today": loops.done_today(records, now.date().isoformat()),
         "reminders": loops.reminders_due(records, ledger.summary(BOT, records)["open_items"], now),
-        "reminds": hosting._recent_reminds(records),
         "waiting": bots_router._waiting_proposals(BOT, records),
         "opened": sorted(r["item"] for r in records if r["kind"] == "open"),
         "remote": max((r.get("remote") or {}).get("seq", -1) for r in records),

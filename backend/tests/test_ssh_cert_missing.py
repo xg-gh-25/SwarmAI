@@ -257,18 +257,12 @@ def test_the_needs_you_words_and_tier(monkeypatch):
     assert item.tier == "review" and item.title == "Put an SSH certificate file on box0"
 
 
-def test_the_dispatch_hint_and_a_bot(monkeypatch):
-    from core.bots import runtime
-    from core.carriers import ssh
+def test_the_dispatch_hint(monkeypatch):
     from core.run_protocol import child_cli, cli_commands
     rows = [{"name": "dev-dsk", "status": "running", "carrier": "ssh", "blocked": "cert_missing"},
             {"name": "full-box", "status": "running", "carrier": "ssh", "blocked": "disk_full"}]
     monkeypatch.setattr(child_cli, "_http", lambda *a, **k: {"hives": rows})
     assert cli_commands._running_hives() == ["dev-dsk"]
-    offer = Offer(ssh.SSH, "s1", "dev-dsk", TIER_WARM, reaches_private=True, blocked=ssh.CERT_MISSING)
-    assert runtime._obstacles(offer, {"s1": 1}) == [runtime.CERT_MISSING]
-    assert runtime.CERT_MISSING in runtime.TRANSIENT
-    assert "no SSH certificate file" in runtime.words(runtime.CERT_MISSING, "cloud-desktop:dev-dsk")
 
 
 # ── review round 1: a folder that cannot be opened, and a machine that uses plain keys ──────

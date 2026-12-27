@@ -14,11 +14,9 @@ from core.bots.inputs import BotMessage, BotThread, Participant, PersonalFact
 BOT = "inbox-bot"
 
 
-def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
-                   measures: tuple[str, ...] = (), brains: tuple[str, ...] = ("Alpha", "Beta"),
-                   runtime_more: str = "") -> Path:
+def make_workspace(tmp_path: Path, monkeypatch, *,
+                   brains: tuple[str, ...] = ("Alpha", "Beta")) -> Path:
     """A workspace with Brains (Projects/<b>/2-understanding/PRODUCT.md) and Bots/<BOT>.
-    *runtime_more*: more ``runtime`` keys, as YAML lines (each indented two spaces).
     The queue of the person's own messages is in memory: it starts empty, or a wake would
     read what an earlier test left there, with the real model."""
     from core.bots import loops
@@ -29,10 +27,7 @@ def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
         d.mkdir(parents=True)
         (d / "PRODUCT.md").write_text(f"# {b}\n\nThe {b} product.\n", encoding="utf-8")
     bot = ws / "Bots" / BOT
-    (bot / "scripts").mkdir(parents=True)
-    for m in measures:
-        (bot / "scripts" / f"{m}.py").write_text("print(0.5)\n", encoding="utf-8")
-    measure_line = f"measures: [{', '.join(measures)}]\n" if measures else ""
+    bot.mkdir(parents=True)
     (bot / "bot.yaml").write_text(textwrap.dedent(f"""\
         name: Inbox Bot
         keeps: nobody who needs a reply is missed
@@ -40,9 +35,8 @@ def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
         triggers:
           - input: inbox
           - timer: "08:00"
-        runtime:
-          home: {runtime}
-        """) + runtime_more + "report: weekly\n" + measure_line, encoding="utf-8")
+        report: weekly
+        """), encoding="utf-8")
     (bot / "SOP.md").write_text("# SOP\n\nRead each thread, prepare what is needed.\n",
                                 encoding="utf-8")
     monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
@@ -172,12 +166,3 @@ def install_research(monkeypatch, text, *, reads: Optional[list[dict]] = None,
 def actions_block(actions: list[dict], notes: Optional[list[dict]] = None) -> str:
     import json
     return "I looked.\nACTIONS\n" + json.dumps({"actions": actions, "notes": notes or []})
-
-
-def reset_home_checks(monkeypatch) -> None:
-    """No home check left from another test (core/bots/runtime keeps them in memory, and
-    the Bots page keeps the checks it runs)."""
-    from core.bots import runtime
-    from routers import bots as bots_router
-    monkeypatch.setattr(runtime, "_CHECKS", {})
-    monkeypatch.setattr(bots_router, "_CHECKING", {})

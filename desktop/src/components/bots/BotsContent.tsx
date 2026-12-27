@@ -51,7 +51,7 @@ import { WorkPage } from './WorkPage';
 /** How often the roster and a Bot's page are read again while a status settles by itself. */
 const SETTLE_POLL_MS = 3000;
 const SETTLING = new Set(['connecting', 'working']);
-const settling = (b: { status?: string; home_checking?: boolean } | undefined) => !!b && (!!b.home_checking || SETTLING.has(String(b.status)));
+const settling = (b: { status?: string } | undefined) => !!b && SETTLING.has(String(b.status));
 
 interface BotsContentProps {
   /** Opened at the scheduled jobs (the `jobs` surface) instead of the overview. */

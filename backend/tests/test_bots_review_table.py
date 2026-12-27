@@ -899,7 +899,7 @@ def test_the_runtime_refreshes_each_review_bot_once_per_interval(client, monkeyp
     assert asyncio.run(triggers.refresh_reviews(1000.0 + 3 * every)) == []
 
 
-def test_the_tick_starts_the_review_refresh_on_the_persons_machine_only(monkeypatch):
+def test_the_tick_starts_the_review_refresh(monkeypatch):
     from core.bots import triggers
     seen: list = []
 
@@ -912,8 +912,7 @@ def test_the_tick_starts_the_review_refresh_on_the_persons_machine_only(monkeypa
     monkeypatch.setattr(triggers, "_reconnect", nothing)
     monkeypatch.setattr(triggers, "check", nothing)
     monkeypatch.setattr(triggers, "refresh_reviews", refresh)
-    asyncio.run(triggers._tick(5.0, False, datetime.now))
-    asyncio.run(triggers._tick(6.0, True, datetime.now))
+    asyncio.run(triggers._tick(5.0, datetime.now))
     assert seen == [5.0]
 
 

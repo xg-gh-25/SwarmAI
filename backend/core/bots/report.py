@@ -239,10 +239,11 @@ def trend(name: str, delta: float, against: Optional[float]) -> Optional[str]:
 
 def rows(records: list[dict], measures: tuple[str, ...] = ()) -> list[dict]:
     """The weekly table: one row per measure (the definition's *measures* first, then every
-    other measure the ledger records, in the order they first appear)."""
+    other one the ledger records, in the order they first appear). A measure the product
+    does not compute (an older version's script: its last reading never changes) has none."""
     base = baseline(records) or {}
     readings = _readings(records)
-    names = list(dict.fromkeys([*measures, *base, *readings]))
+    names = [n for n in dict.fromkeys([*measures, *base, *readings]) if n in DIRECTIONS]
     out = []
     for name in names:
         series = readings.get(name) or []

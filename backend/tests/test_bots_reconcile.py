@@ -59,8 +59,6 @@ def _fresh_runtime(monkeypatch):
     monkeypatch.setattr(runner, "_PROGRESS", {})
     # a new input kind is declared for the tests that need one, and forgotten after
     monkeypatch.setattr(inputs, "INPUT_KINDS", inputs.INPUT_KINDS)
-    monkeypatch.setattr(inputs, "READS_AS_OWNER", inputs.READS_AS_OWNER)
-    monkeypatch.setattr(inputs, "INPUT_WORDS", dict(inputs.INPUT_WORDS))
 
 
 def restart(monkeypatch) -> None:
@@ -216,7 +214,7 @@ class Tickets:
 
 
 def add_ticket_bot(ws: Path, adapter: Tickets, *, keeps: str = "every ticket gets an answer") -> None:
-    inputs.declare_kind(TICKETS, "your tickets")
+    inputs.declare_kind(TICKETS)
     inputs.register(TICKETS, adapter)
     bot = ws / "Bots" / TBOT
     bot.mkdir(parents=True)
@@ -226,8 +224,6 @@ def add_ticket_bot(ws: Path, adapter: Tickets, *, keeps: str = "every ticket get
         inputs: [{TICKETS}]
         triggers:
           - input: {TICKETS}
-        runtime:
-          home: local
         """), encoding="utf-8")
     (bot / "SOP.md").write_text("# SOP\n\nAnswer each ticket.\n", encoding="utf-8")
     store.accept(ws, TBOT, inputs=[TICKETS])
@@ -242,11 +238,6 @@ async def _run_loop_until(cond, timeout: float = 5.0) -> None:
 
 
 def test_right_after_a_start_every_bot_reads_connecting_then_online_or_offline(tmp_path, monkeypatch):
-    from core.bots import hosting
-
-    async def no_sync(*a, **k):
-        return []
-    monkeypatch.setattr(hosting, "sync_all", no_sync)
     monkeypatch.setattr(triggers, "TIMER_TICK_S", 0.01)
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
@@ -567,11 +558,6 @@ def test_a_loop_stopped_during_its_start_sequence_stays_stopped(tmp_path, monkey
     tickets = Tickets()
     monkeypatch.setattr(inputs, "_ADAPTERS", {**inputs._ADAPTERS})
     add_ticket_bot(tmp_path / "ws", tickets)
-    from core.bots import hosting
-
-    async def no_sync(*a, **k):
-        return []
-    monkeypatch.setattr(hosting, "sync_all", no_sync)
 
     async def scenario():
         tickets.gate = asyncio.Event()                  # the start sequence hangs on connect
@@ -591,7 +577,7 @@ def test_a_check_reads_a_bots_state_only_when_one_of_its_checks_is_due(tmp_path,
     install(monkeypatch, FakeReview(threads=[]))
     reads: list = []
     real = triggers._view
-    monkeypatch.setattr(triggers, "_view", lambda b, h: reads.append(b) or real(b, h))
+    monkeypatch.setattr(triggers, "_view", lambda b: reads.append(b) or real(b))
     asyncio.run(triggers.check(now=0.0))
     assert reads == [BOT]
     asyncio.run(triggers.check(now=30.0))               # nothing due 30 s later: no read
@@ -630,7 +616,7 @@ def test_a_bot_that_cannot_wake_or_has_an_input_not_accepted_is_read_once_per_in
     install(monkeypatch, FakeReview(threads=[]))
     reads: list = []
     real = triggers._view
-    monkeypatch.setattr(triggers, "_view", lambda b, h: reads.append(b) or real(b, h))
+    monkeypatch.setattr(triggers, "_view", lambda b: reads.append(b) or real(b))
     store.set_paused(BOT, True)
     for t in (0.0, 30.0, 59.0):
         asyncio.run(triggers.check(now=t))
@@ -690,7 +676,7 @@ def test_timers_missed_before_the_start_are_made_up_after_the_resume(tmp_path, m
     record_hashes.confirm(BOT)
     executor.record(BOT, "started", wake="w1", trigger={"kind": "input", "value": "code_review"})
     order: list = []
-    monkeypatch.setattr(triggers, "request_wake", lambda b, t, hosted=False: order.append(t["kind"]))
+    monkeypatch.setattr(triggers, "request_wake", lambda b, t: order.append(t["kind"]))
     asyncio.run(triggers.reconcile_at_start(made_up_until=_dt.now().replace(hour=9, minute=0)))
     assert order == ["resume", "timer"], "the killed wake is resumed before a made-up timer is asked for"
 
@@ -707,8 +693,8 @@ def test_a_restart_during_a_hold_keeps_it_from_the_ledger(tmp_path, monkeypatch)
     woken: list = []
     real = triggers.request_wake
 
-    def record(bot_id, trigger, hosted=False):
-        out = real(bot_id, trigger, hosted)
+    def record(bot_id, trigger):
+        out = real(bot_id, trigger)
         if out is not None:
             woken.append(trigger)
             out.cancel()
@@ -735,11 +721,6 @@ def test_a_restart_during_a_hold_keeps_it_from_the_ledger(tmp_path, monkeypatch)
 
 def test_no_timer_fires_before_the_start_applied_its_holds(tmp_path, monkeypatch):
     from datetime import datetime as _dt, timedelta as _td
-    from core.bots import hosting
-
-    async def no_sync(*a, **k):
-        return []
-    monkeypatch.setattr(hosting, "sync_all", no_sync)
     monkeypatch.setattr(triggers, "TIMER_TICK_S", 0.01)
     ws = make_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(inputs, "_ADAPTERS", {**inputs._ADAPTERS})
@@ -753,11 +734,11 @@ def test_no_timer_fires_before_the_start_applied_its_holds(tmp_path, monkeypatch
     timers: list = []
     real = triggers.request_wake
 
-    def record(bot_id, trigger, hosted=False):
+    def record(bot_id, trigger):
         if trigger.get("kind") == "timer":
             timers.append((trigger["value"], triggers._state["holds"]))
             return None
-        return real(bot_id, trigger, hosted)
+        return real(bot_id, trigger)
     monkeypatch.setattr(triggers, "request_wake", record)
     clock_at = {"t": _dt.now()}
 
@@ -781,11 +762,6 @@ def test_a_timer_fires_while_the_starts_check_waits_on_a_slow_input(tmp_path, mo
     """The timers wait only for the holds, never for the start's check: an input that is
     slow to answer what is outstanding never holds a timer back."""
     from datetime import datetime as _dt, timedelta as _td
-    from core.bots import hosting
-
-    async def no_sync(*a, **k):
-        return []
-    monkeypatch.setattr(hosting, "sync_all", no_sync)
     monkeypatch.setattr(triggers, "TIMER_TICK_S", 0.01)
     ws = make_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(inputs, "_ADAPTERS", {**inputs._ADAPTERS})
@@ -804,7 +780,7 @@ def test_a_timer_fires_while_the_starts_check_waits_on_a_slow_input(tmp_path, mo
     record_hashes.confirm(TBOT)
     timers: list = []
     monkeypatch.setattr(triggers, "request_wake",
-                        lambda b, t, hosted=False: timers.append(t["value"]) if t.get("kind") == "timer" else None)
+                        lambda b, t: timers.append(t["value"]) if t.get("kind") == "timer" else None)
     clock_at = {"t": _dt.now()}
 
     async def scenario():
@@ -832,10 +808,10 @@ def test_a_hold_that_cannot_be_read_never_stops_another_bots_resume(tmp_path, mo
     executor.record(TBOT, "started", wake="t1", trigger={"kind": "input", "value": TICKETS})
     real = triggers._still_held
 
-    def broken(state, bot_id, hosted):
+    def broken(state, bot_id):
         if bot_id == BOT:
             raise TypeError("a record of another shape")
-        return real(state, bot_id, hosted)
+        return real(state, bot_id)
     monkeypatch.setattr(triggers, "_still_held", broken)
     monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: None)
     assert sorted(asyncio.run(triggers.resume_interrupted())) == sorted([BOT, TBOT])

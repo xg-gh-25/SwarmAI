@@ -39,10 +39,10 @@ def test_goal_is_the_persons_words_whole_sentences_only(tmp_path, monkeypatch):
     assert store.get_goal(BOT)["said"] == "Nobody who needs my reply is missed."
 
 
-def test_accept_records_the_sop_and_script_hashes_and_a_proposal(tmp_path, monkeypatch):
-    ws = make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
+def test_accept_records_the_sop_and_a_proposal(tmp_path, monkeypatch):
+    ws = make_workspace(tmp_path, monkeypatch)
     rec = store.accept(ws, BOT)
-    assert rec["sop"]["text"].startswith("# SOP") and set(rec["scripts"]) == {"handled_share"}
+    assert rec["sop"]["text"].startswith("# SOP") and set(rec) == {"sop", "inputs", "at"}
     pid = store.add_proposal(BOT, "# SOP v2\n\nAlso watch the public channel.\n")
     assert [p["id"] for p in store.list_proposals(BOT)] == [pid]
     (shown,) = store.list_proposals(BOT)
@@ -56,6 +56,21 @@ def test_accept_records_the_sop_and_script_hashes_and_a_proposal(tmp_path, monke
     assert store.list_proposals(BOT) == []
     with pytest.raises(store.AcceptError):
         store.accept(ws, BOT, "nope", "x")
+
+
+def test_an_older_acceptance_with_script_hashes_still_stands(tmp_path, monkeypatch):
+    """An acceptance recorded when a Bot could have measure scripts, and its definition:
+    the Bot runs on it, no script runs, and adding an input keeps the record's rest."""
+    from core.bots import record_hashes, runner
+    ws = make_workspace(tmp_path, monkeypatch)
+    path = ws / "Bots" / BOT / "bot.yaml"
+    path.write_text(path.read_text() + "measures: [my_script]\nheadline: my_script\n")
+    old = {**store.accept(ws, BOT), "scripts": {"my_script": "0" * 64}}
+    store._write_accepted(BOT, old)
+    assert record_hashes.changed(BOT) == [] and store.get_accepted(BOT) == old
+    assert runner.bot_status(ws, BOT).state == runner.ONLINE
+    record = store.add_input(ws, BOT, "calendar")
+    assert record["scripts"] == old["scripts"] and record["inputs"] == ["inbox", "calendar"]
 
 
 def test_accepting_a_proposal_never_writes_through_a_link(tmp_path, monkeypatch):

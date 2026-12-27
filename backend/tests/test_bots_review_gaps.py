@@ -138,7 +138,7 @@ async def test_all_internal_mail_thread_stays_internal(clean_inbox):
 # ── 2. Accept refuses records changed outside the Bots page ─────────────────
 
 def _accepted_bot(tmp_path, monkeypatch):
-    ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
+    ws = bf.make_workspace(tmp_path, monkeypatch)
     store.accept(ws, bf.BOT)
     assert record_hashes.changed(bf.BOT) == []
     return ws
@@ -176,7 +176,6 @@ def test_accept_route_answers_409_naming_bot_yaml(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from routers import bots as bots_router
     from tests.caller_helpers import with_caller
-    bf.reset_home_checks(monkeypatch)
     ws = _accepted_bot(tmp_path, monkeypatch)
     app = FastAPI()
     app.include_router(bots_router.router)
@@ -186,7 +185,7 @@ def test_accept_route_answers_409_naming_bot_yaml(tmp_path, monkeypatch):
     protected = record_hashes._latest(record_hashes._connect(), bf.BOT)["definition"]
     now = c.get(f"/api/bots/{bf.BOT}").json()["current"]
     r = c.post(f"/api/bots/{bf.BOT}/accept", json={
-        "sop_sha": now["sop"]["sha"], "scripts": {x["measure"]: x["sha"] for x in now["scripts"]}})
+        "sop_sha": now["sop"]["sha"]})
     assert r.status_code == 409
     detail = r.json()["detail"]
     assert detail["code"] == "records_changed" and "bot.yaml" in detail["message"]

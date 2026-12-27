@@ -37,12 +37,8 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``blocked`` (why the model could not be reached, ``core.bots.model_gate``: the wake is
   ``failed`` but says nothing about the Bot, so the failure streak and the week's report
   skip it; its work waits),
-  ``ran_at`` (the place it ran: ``local``, or the machine of a Bot whose home is another
-  one) and ``research_at`` ``[{group, ran_at, location?, dispatch_id?, fell_back?, why?,
-  tried?}]`` (where each group's research ran: here, a place it was delegated to, or here
-  again because no place took it, core/bots/delegate);
-- any kind: ``remote`` ``{location, seq}`` on a record the Host took from the machine a
-  Bot runs on (core/bots/hosting; the Host appends it, through the executor);
+  and, on an older version's record only, ``ran_at``, ``research_at`` and (any kind)
+  ``remote``: where it ran, when a Bot could run on another machine;
 - ``open`` ``{item, thread, what, due}`` / ``close`` ``{item}`` — something the Bot keeps
   track of until it is closed (``due`` a date, ``YYYY-MM-DD`` or empty). An open loop
   (``core.bots.loops``) is an ``open`` record with ``loop`` (``promised`` | ``waiting``)
@@ -83,7 +79,7 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   automatic replies) stay as they are: read as history, never written now.
 
 **Reading is incremental.** The file only grows (one writer, whole lines appended), but
-the Bot page, a wake, the Host's sync and Needs You read it many times, and a year of wakes
+the Bot page, a wake and Needs You read it many times, and a year of wakes
 is tens of megabytes. ``read_ledger`` keeps each Bot's parsed records in memory with the
 file's device and inode, the byte offset parsed up to (the end of its last whole line) and
 a digest of the first bytes and of the bytes just before that offset; a read of a file
@@ -104,7 +100,7 @@ kept once. Every record
 after the oldest of the newest ``LAST_WAKES`` wakes, and every record that is not a wake,
 is kept whole. A busy Bot's year (``scripts/bench_bot_ledger.py``) then takes well under
 half the memory, at the same read speed; ``tests/test_bots_l_ledger.py`` holds every
-reader (summary, weekly report, loops, the Host's reminders, waiting proposals) to
+reader (summary, weekly report, loops, waiting proposals) to
 the same answers from the cache as from the whole file. A new reader of an old wake's
 field drops it from ``OLD_WAKE_DROPPED`` first.
 

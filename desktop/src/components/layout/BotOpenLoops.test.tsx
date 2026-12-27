@@ -37,7 +37,7 @@ import { BotOpenLoops } from './BotOpenLoops';
 const PAGE = pageFixture as unknown as BotDetail;
 const card = (d: BotDetail): BotCard => ({
   id: d.id, name: d.name, keeps: d.keeps, status: d.status, status_reason: d.status_reason,
-  runtime: d.runtime, last_wake_at: d.last_wake_at, open_escalations: d.open_escalations,
+  last_wake_at: d.last_wake_at, open_escalations: d.open_escalations,
 });
 
 /** What GET /bots/roster answers for these cards: each is one of the person's Bots. */

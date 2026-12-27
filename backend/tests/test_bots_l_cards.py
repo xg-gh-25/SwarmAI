@@ -20,11 +20,6 @@ from tests.bots_fixtures import BOT
 from tests.caller_helpers import with_caller
 
 
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
-
-
 ESC = [{"escalation": "e-plain", "asks": "only-person-can-decide"},
        {"escalation": "e-p1", "asks": "sop-change-request", "proposal": "p1"},
        {"escalation": "e-old", "asks": "sop-change-request", "proposal": "p-declined"}]

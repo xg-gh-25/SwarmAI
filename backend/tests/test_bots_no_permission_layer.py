@@ -30,11 +30,6 @@ TODAY = date(2026, 11, 27)
 REPO = Path(__file__).resolve().parents[2]
 
 
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
-
-
 def _wake(ws, bot=BOT, value="inbox"):
     return asyncio.run(runner.wake(bot, {"kind": "input", "value": value}, workspace=ws, today=TODAY))
 
@@ -181,15 +176,10 @@ def test_invalid_actions_are_refused():
 # ── reading: the same Brains whoever the recipient is ───────────────────────
 
 def test_research_reads_the_same_brains_for_any_recipient(tmp_path, monkeypatch):
-    from core.bots import delegate
     threads = [bf.thread("ext", external=True), bf.thread("pub", public=True), bf.thread("int")]
     facts = {t.id: {"projects": ["Beta", "Alpha"]} for t in threads}
     (group,) = research.groups_for(threads, facts)
     assert group.brains == ("Alpha", "Beta") and [t.id for t in group.threads] == ["ext", "pub", "int"]
-    units = [{"brain": "Beta", "unit": "b1", "path": "p", "line": 1, "text": "Beta's margin."}]
-    sent = delegate.payload(group, facts, units, group.brains)
-    assert sent["units"] == [{"brain": "Beta", "unit": "b1", "text": "Beta's margin."}]
-    assert sent["threads"]["ext"]["projects"] == ["Beta", "Alpha"]
     # the review scope: every repository the workspace's Brains bind, no policy
     ws = tmp_path / "ws"
     for brain, repo in (("Alpha", "PkgA"), ("Beta", "owner/pkg-b")):
@@ -276,8 +266,6 @@ def _review_workspace(tmp_path, monkeypatch) -> Path:
         inputs: [code_review]
         triggers:
           - input: code_review
-        runtime:
-          home: local
         report: none
         """), encoding="utf-8")
     (bot / "SOP.md").write_text("# SOP\n\nReview each change once.\n", encoding="utf-8")
@@ -504,7 +492,6 @@ def test_enable_without_a_policy(tmp_path, monkeypatch):
     assert not {"proposed_policy", "strictest", "brain_visibility", "loosened"} & set(view)
     assert "proposed_policy" not in (view["draft"] or {})
     assert drafts.enable(ws, bot_id, "Nobody who needs my reply is missed.", view["sop"]["sha"],
-                         {s["measure"]: s["sha"] for s in view["scripts"]},
                          definition_sha=view["definition_sha"]) == {"enabled": bot_id}
     assert not (store.bot_store_dir(bot_id) / "policy.json").exists()
     assert runner.bot_status(ws, bot_id).code != "no_policy"

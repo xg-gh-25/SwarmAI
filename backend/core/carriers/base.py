@@ -91,15 +91,6 @@ class Offer:
     #: decides, and records each in Placement.skipped. D5 reads it: a stopped Hive is a
     #: candidate only when every blocked running Hive is "saturated".
     blocked: Optional[str] = None
-    #: what the location offers a Bot (core/bots/runtime; design 2026-11-27-bots §7): the
-    #: input kinds it reads with the person's own sign-ins (an SSH machine: the ones it
-    #: reports, ``bot_inputs``), whether it may hold the person's private context (an SSH
-    #: machine does) and whether it stays up while this
-    #: machine is off (an SSH machine; an EC2 Hive whose own idle stop is always on).
-    #: A Swarm Out task needs none of them, so they never change where a task goes.
-    personal_channels: tuple[str, ...] = ()
-    private_context: bool = False
-    always_on: bool = False
     #: the runs the machine carries at once (core/carriers/capacity, from its cores and
     #: memory), or None: no limit (Elastic Workers, one microVM per run) or its size is not
     #: known. Placement passes over an offer whose ``open_runs + in_flight`` reached it,
@@ -145,12 +136,6 @@ class Needs:
     #: how many repositories the task carries: a Hive whose version takes fewer refuses
     #: it when its round is opened (core/task_repos.too_many_for_hive)
     repos: int = 0
-    #: a Bot's needs (core/bots/runtime.bot_needs, from its definition and policy only):
-    #: the input kinds it reads with the person's own identity, whether its policy reads
-    #: the person's private context, whether a trigger needs a machine that is always up
-    personal_channels: tuple[str, ...] = ()
-    private_context: bool = False
-    always_on: bool = False
 
 
 @dataclass(frozen=True)

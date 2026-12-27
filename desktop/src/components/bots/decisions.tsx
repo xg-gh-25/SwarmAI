@@ -64,9 +64,6 @@ export function Decisions({ bot }: { bot: BotDetail }) {
   const asks = asksOf(bot, gone);
   const proposals = proposalsOf(bot, gone);
   if (!asks.length && !proposals.length) return null;
-  const scripts = Object.fromEntries((bot.current?.scripts ?? []).map((s) => [s.measure, s.sha ?? '']));
-  // a script that cannot be read is neither shown nor hashed: Accept waits
-  const readable = !!bot.current && bot.current.scripts.every((s) => !!s.sha);
   return (
     <section className="mb-8 flex flex-col gap-3" data-testid="bot-waiting">
       <h4 className="bt-zone">{t('ui.BotsOverlay.waiting')}</h4>
@@ -89,9 +86,8 @@ export function Decisions({ bot }: { bot: BotDetail }) {
             <ArriveTitle id={p.id}>{asked?.summary || t('ui.Bots.wantsNewWay')}</ArriveTitle>
             <pre className={pre}>{p.text}</pre>
             <div className="bt-acts">
-              <button type="button" className="btn-md btn-primary" disabled={busy || !readable} data-testid={`bot-accept-proposal-${p.id}`}
-                title={readable ? undefined : t('ui.BotsOverlay.sopUnreadable')}
-                onClick={() => { void run(() => botsService.accept(bot.id, { proposal: { id: p.id, sha: p.sha }, scripts })); }}>
+              <button type="button" className="btn-md btn-primary" disabled={busy} data-testid={`bot-accept-proposal-${p.id}`}
+                onClick={() => { void run(() => botsService.accept(bot.id, { proposal: { id: p.id, sha: p.sha } })); }}>
                 {t('ui.BotsOverlay.acceptProposal')}</button>
               <button type="button" className="btn-md btn-ghost" disabled={busy} data-testid={`bot-decline-proposal-${p.id}`}
                 onClick={() => putAway({ ids: [p.id], bot: bot.id, counted: { bot: bot.id, kind: 'proposal' }, said: t('ui.Bots.declined'), write: () => botsService.declineProposal(bot.id, p.id) })}>{t('ui.BotsOverlay.declineProposal')}</button>

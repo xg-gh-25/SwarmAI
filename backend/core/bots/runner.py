@@ -4,10 +4,8 @@
 
 1. **Status** (``bot_status``, computed when read from facts: design
    2026-12-14-bots-restart-reconcile O2, R3): a draft the person has not enabled
-   (``core.bots.drafts``), a Bot whose definition has problems, that has no accepted SOP,
-   or whose home cannot meet its needs (or was not checked yet:
-   ``core.bots.runtime.home_status``; its page names what is missing) is ``not_started``
-   (not set up: its code says which setting and where). It never lacks a goal: without
+   (``core.bots.drafts``), a Bot whose definition has problems or that has no accepted SOP
+   is ``not_started`` (not set up: its code says which setting and where). It never lacks a goal: without
    the person's own it works to its default, the ``keeps`` line of its definition
    (``research.goal_line``). One whose protected records -- goal, acceptance, state,
    watch list and its definition -- hold what the Bots page did not write (``core.bots.record_hashes``) is ``changed`` until the person confirms it (a
@@ -22,19 +20,17 @@
    their own: when its last ``ledger.FAILURE_STREAK`` finished wakes since the person's
    last resume failed, the params carry ``failed`` (the streak) and ``last_reason``
    (``failure_params``). A wake a stop killed is neither (``ledger.summary``). Where no
-   Bot runtime runs (a second backend) or the Bot's home is another machine, the live
-   part is not known here: ``online`` with those params. A ``not_started``, ``changed``
+   Bot runtime runs (a second backend) the live part is not known: ``online`` with those
+   params. A ``not_started``, ``changed``
    or ``paused`` Bot is not woken and writes no ledger record; any other wakes (only the
-   person's own pause stops a Bot that can run until they resume it). A Bot whose home
-   is another machine is not woken here (``ELSEWHERE``): it wakes there (core/bots/hosted)
-   and this machine appends what it did (core/bots/hosting). A wake that got past its
+   person's own pause stops a Bot that can run until they resume it). A wake that got past its
    status writes a ``started`` record before its work, so one a stop kills is a fact the
    ledger holds (``ledger.summary``'s ``interrupted``) and the runtime resumes it.
 2. **Pre-check, no model call**: the threads each input has new since its saved cursor
    (``inputs.InputAdapter.pending``), the thread activity queued for its open loops
    (``loops.pending``), the open loops and tracked items due a reminder
    (``loops.reminders_due``: once a day; a due item never starts research), and its
-   accepted measures. Nothing new and
+   inputs' own measures (``InputAdapter.measures``). Nothing new and
    no measure changed: one ``quiet`` ledger record and the wake ends, without any model
    call (so the usage ledger gets no row). Only the inputs the person accepted are read
    (``inputs.accepted_inputs``; any other is named in the record). A structured input's
@@ -47,8 +43,7 @@
    timer wake, what needs the person today (``InputAdapter.must_handle`` of every input,
    merged by ``DigestItem.rank``, the first ``DIGEST_ITEMS``); after the day's digest
    went out, the same list again when a thread joined it or one left it (a structured
-   input's item leaving by itself, a meeting that started, does not count). The inputs' own measures (``InputAdapter.measures``) are
-   taken with the accepted ones.
+   input's item leaving by itself, a meeting that started, does not count).
 2b. **Open loops** (``core.bots.loops``): the queued activity read and turned into loop
    changes (``executor.run_loop_activity``: one tool-less reader call per thread with
    the person's own messages), then each due loop's (and due tracked item's) one
@@ -73,9 +68,7 @@
    does not take up (out of the accepted scope, newer than their change's merge, out of
    tries) are written in the wake record (``review.LEFT``, ``review.LEFT_FOLLOW``): they no
    longer wake the Bot. A failed review makes
-   the wake ``failed`` (the others it reviewed stay done). A wake hosted for another
-   machine reviews nothing (its records are the Host's): its record says so, as an input
-   that could not be read. ``pending`` gets the Bot's ``review.stable_after_s`` when it
+   the wake ``failed`` (the others it reviewed stay done). ``pending`` gets the Bot's ``review.stable_after_s`` when it
    is not the default; the changes the Bot follows (``review.following``) go to the
    input's ``followups``, whose follow-up threads join the ones to review and whose stops
    are written as ``follow`` records (``_followups``); a failure there is the input's
@@ -88,10 +81,7 @@
    people and projects the person watches (``store.get_watch``) go into the wake's message.
 4. **Research** (``core.bots.research``): one sealed read-only session per group of
    threads sharing the same Brains, with the executor's recall and the personal facts the
-   threads' inputs give (``inputs.PERSONAL_KINDS``). With ``runtime.delegate.research``
-   (this machine only), a group's research is first sent to those places through Swarm
-   Out (``core.bots.delegate``: only the facts and the group's Brains travel); one that no
-   place takes runs here, and the wake's record says so (``research_at``).
+   threads' inputs give (``inputs.PERSONAL_KINDS``).
 5. **Executor** (``core.bots.executor``): every proposed action decided by
    ``core.bots.actions.decide`` (what reaches outside as the person is prepared for the
    person, the rest runs); then one ``wake`` ledger record with the facts, every context
@@ -99,14 +89,6 @@
 
 Every record a wake writes, and every scan of its ledger, runs on the ``bots`` pool, never
 on the event loop.
-
-Where each wake ran and where each group's research ran is on its record (``ran_at``,
-``research_at``), for the Bot page. A wake reads its state through a loader: this
-machine's protected store and ledger (``_load``), or a hosted Bot's package and outbox
-(``core.bots.hosted.load_state``, with ``hosted=True``). Both run every step above,
-open loops included; a hosted wake writes its records (``open``, ``close``, ``remind``,
-``wake``, ``escalation``) to its outbox, runs no measure script, delegates nothing and
-reviews nothing (a review's records are the Host's ledger).
 
 Any failure (an input whose ``pending`` cannot be read, the reader, research) ends the
 wake as ``failed`` with the reason and what the research context held so far. A wake
@@ -125,7 +107,7 @@ again (``core.bots.triggers``).
 
 Public: ``Status``, ``WakeState``, ``bot_status``, ``failure_params``, ``progress``,
 ``wake``, ``NOT_STARTED``, ``PAUSED``, ``CONNECTING``, ``ONLINE``, ``WORKING``,
-``OFFLINE``, ``RUNNABLE``, ``ELSEWHERE``, ``CHANGED``, ``STATUS_CODES``.
+``OFFLINE``, ``RUNNABLE``, ``CHANGED``, ``STATUS_CODES``.
 """
 from __future__ import annotations
 
@@ -134,7 +116,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from core.bots import ledger, loops
 from core.bots.definition import BotDefinition, load_bot
@@ -154,8 +136,6 @@ DRAFT_REASON = "a draft: look at it and enable it on this page"
 #: a protected record (goal, acceptance, ...) holds what the Bots page did not write
 #: (core/bots/record_hashes): not woken until the person confirms
 CHANGED = "changed"
-#: what ``wake`` returns for a Bot whose home is another machine
-ELSEWHERE = "elsewhere"
 
 
 @dataclass(frozen=True)
@@ -165,37 +145,22 @@ class Status:
     ``params`` (``bot_status``: what the page says in the person's language)."""
     state: str
     reason: str = ""
-    #: the home check (core.bots.runtime.HomeCheck) when it got that far
-    home: Any = None
     code: str = ""
     params: dict = field(default_factory=dict)
 
 
 @dataclass
 class WakeState:
-    """What one wake reads, and where it writes (module docstring)."""
+    """What one wake reads (``_load``)."""
     definition: BotDefinition
     status: Status
     summary: dict
     goal: str
     accepted: dict
-    record_fn: Optional[Callable[..., dict]] = None     # None: this machine's ledger
-    proposal_fn: Optional[Callable[[str, str, str], str]] = None
-    measures: bool = True           # the measure scripts run (this machine only)
-    delegate: bool = True           # runtime.delegate applies (this machine only)
-    own_machine: bool = True        # the Bot's own machine (False: hosted for another)
-    where: str = "local"            # recorded as the wake's ``ran_at``
-    #: the people and projects the person watches (``store.get_watch``; none when hosted)
+    #: the people and projects the person watches (``store.get_watch``)
     watch: dict = field(default_factory=dict)
-    #: the records the wake reads its open loops' reminders from (this ledger, or a
-    #: hosted Bot's package and outbox)
+    #: the ledger's records, which the wake reads its open loops' reminders from
     records: list = field(default_factory=list)
-
-    def record(self, bot_id: str, kind: str, **fields: Any) -> dict:
-        from core.bots import executor
-        if self.record_fn is not None:
-            return self.record_fn(bot_id, kind, **fields)
-        return executor.record(bot_id, kind, **fields)
 
 
 def _workspace() -> Path:
@@ -206,19 +171,15 @@ def _workspace() -> Path:
 #: ``bot_status`` codes (``Status.code``); the page translates each (en.json / zh.json,
 #: ``ui.BotsOverlay.reason_<code>``) with its params, and shows ``reason`` for any other
 STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed",
-                "no_sop", "no_method", "home_checking", "home_unavailable",
-                "home_cannot", "paused", "connecting", "online", "working", "offline",
-                "no_input", "no_model")
+                "no_sop", "no_method", "paused", "connecting", "online", "working",
+                "offline", "no_input", "no_model")
 
 
 def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition] = None,
                summary: Optional[dict] = None) -> Status:
     """The Bot's status (module docstring), with its code and params (``STATUS_CODES``).
-    A home that cannot run the Bot only for now (every unmet code is one of
-    ``runtime.TRANSIENT``: the machine is stopped, does not answer, ...) is
-    ``home_unavailable``, one that cannot at all ``home_cannot``; both are ``not_started``
-    (never woken). Blocking (file reads, one query)."""
-    from core.bots import drafts, record_hashes, runtime, store
+    Blocking (file reads, one query)."""
+    from core.bots import drafts, record_hashes, store
     if drafts.is_draft(workspace, bot_id):
         return Status(NOT_STARTED, DRAFT_REASON, code="draft")
     defn = definition or load_bot(workspace, bot_id)
@@ -242,19 +203,7 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
         # a review runs only on the copy of its method the person accepted (core/bots/method)
         return Status(NOT_STARTED, "its review method is not accepted yet: accept it on this page",
                       code="no_method", params={"method": defn.method})
-    place = defn.runtime_home
-    home = runtime.home_status(bot_id, defn)
-    if home is None:
-        return Status(NOT_STARTED, f"checking whether {runtime.place_label(place)} can run it",
-                      code="home_checking", params={"place": place})
-    if not home.accepted:
-        params = {"place": place, "unmet": list(home.unmet), "reasons": list(home.reasons)}
-        if home.unmet and set(home.unmet) <= runtime.TRANSIENT:
-            return Status(NOT_STARTED, f"{runtime.place_label(place)} cannot run it now: "
-                          + home.reason(), home, code="home_unavailable", params=params)
-        return Status(NOT_STARTED, f"{runtime.place_label(place)} cannot run it: "
-                      + home.reason(), home, code="home_cannot", params=params)
-    return running_status(bot_id, summary, home, store.is_paused(bot_id), defn,
+    return running_status(bot_id, summary, store.is_paused(bot_id), defn,
                           store.get_accepted(bot_id))
 
 
@@ -326,13 +275,13 @@ def live_kinds(defn: BotDefinition, accepted: Optional[dict]) -> tuple[list[str]
     return read, missing
 
 
-def running_status(bot_id: str, summary: Optional[dict], home: Any, paused: bool,
+def running_status(bot_id: str, summary: Optional[dict], paused: bool,
                    definition: Optional[BotDefinition] = None,
                    accepted: Optional[dict] = None) -> Status:
     """The status of a Bot that can run (module docstring, 1.): ``paused``, ``working``,
     ``offline``, ``connecting`` or ``online``, with ``failure_params`` in its params."""
     if paused:
-        return Status(PAUSED, "you paused it", home, code="paused")
+        return Status(PAUSED, "you paused it", code="paused")
     summary = summary if summary is not None else ledger.summary_for(bot_id)
     failure = failure_params(summary)
     tail = _failure_words(failure)
@@ -340,18 +289,18 @@ def running_status(bot_id: str, summary: Optional[dict], home: Any, paused: bool
     if work is not None:
         params = {"total": work.get("total", 0), "left": work.get("left", 0), **failure}
         return Status(WORKING, f"working: {params['left']} of {params['total']} item(s) left" + tail,
-                      home, code="working", params=params)
+                      code="working", params=params)
     from core.bots import triggers
-    if definition is None or getattr(home, "remote", False) or not triggers.running_here():
-        return Status(ONLINE, "online" + tail, home, code="online", params=failure)
+    if definition is None or not triggers.running_here():
+        return Status(ONLINE, "online" + tail, code="online", params=failure)
     from core.bots import inputs, model_gate
     no_model = model_gate.status()
     if no_model is not None:
-        return Status(OFFLINE, model_gate.words(no_model["kind"]), home, code="no_model", params=no_model)
+        return Status(OFFLINE, model_gate.words(no_model["kind"]), code="no_model", params=no_model)
     read, missing = live_kinds(definition, accepted)
     if missing and not read:
         return Status(OFFLINE, "none of its inputs is set up on this machine: "
-                      + ", ".join(missing) + tail, home, code="no_input",
+                      + ", ".join(missing) + tail, code="no_input",
                       params={"inputs": missing, **failure})
     offline: list[dict] = []
     connecting = False
@@ -366,16 +315,16 @@ def running_status(bot_id: str, summary: Optional[dict], home: Any, paused: bool
         words = "; ".join(f"{o['source'] or o['kind']} cannot be read"
                           + (f" ({o['why']})" if o["why"] else "")
                           + (f": {o['fix']}" if o["fix"] else "") for o in offline)
-        return Status(OFFLINE, words + tail, home, code="offline",
+        return Status(OFFLINE, words + tail, code="offline",
                       params={"sources": offline, **failure})
     if connecting:
-        return Status(CONNECTING, "connecting to its inputs" + tail, home, code="connecting",
+        return Status(CONNECTING, "connecting to its inputs" + tail, code="connecting",
                       params=failure)
-    return Status(ONLINE, "online" + tail, home, code="online", params=failure)
+    return Status(ONLINE, "online" + tail, code="online", params=failure)
 
 
 def _load(workspace: Path, bot_id: str) -> WakeState:
-    """This machine's state of the Bot (its protected store and ledger). Blocking."""
+    """The Bot's state: its protected store and ledger. Blocking."""
     from core.bots import store
     defn = load_bot(workspace, bot_id)
     records, summary = ledger.snapshot(bot_id, since=store.resumed_at(bot_id))
@@ -518,24 +467,15 @@ def _watched(thread, facts: dict, watch: dict) -> bool:
 
 
 async def wake(bot_id: str, trigger: dict, *, workspace: Optional[Path] = None,
-               today: Optional[date] = None, now: Optional[datetime] = None,
-               hosted: bool = False) -> str:
+               today: Optional[date] = None, now: Optional[datetime] = None) -> str:
     """Run one wake; returns its outcome (``quiet`` / ``done`` / ``failed``) or the
-    status that kept it from waking (``ELSEWHERE``: its home is another machine).
-    *now* (aware, local) and *today* default to the clock. *hosted*: a Bot this machine
-    keeps for its Host (core/bots/hosted). Never raises."""
+    status that kept it from waking. *now* (aware, local) and *today* default to the
+    clock. Never raises."""
     import asyncio
-    holder: dict = {"base": {"trigger": dict(trigger), "ran_at": "hosted" if hosted else "local"},
-                    "write": None if hosted else _local_write, "written": False}
+    holder: dict = {"base": {"trigger": dict(trigger)}, "written": False}
     try:
-        if hosted:
-            from core.bots import hosted as hosted_bots
-            loader = hosted_bots.load_state
-        else:
-            loader = _load
         now = now or datetime.now().astimezone()
-        return await _wake(bot_id, trigger, workspace or _workspace(), today or now.date(), now,
-                           loader, holder)
+        return await _wake(bot_id, trigger, workspace or _workspace(), today or now.date(), now, holder)
     except asyncio.CancelledError:
         # the backend stopping, or the wake's task cancelled: nothing more is written. Its
         # ``started`` record stands, so the wake counts neither as a failure nor a success,
@@ -557,11 +497,6 @@ async def wake(bot_id: str, trigger: dict, *, workspace: Optional[Path] = None,
             _PROGRESS.pop(bot_id, None)
 
 
-def _local_write(bot_id: str, kind: str, **fields: Any) -> dict:
-    from core.bots import executor
-    return executor.record(bot_id, kind, **fields)
-
-
 def _crash_record(bot_id: str, holder: dict, reason: str) -> None:
     """The wake record of a wake that crashed before it wrote its own (best effort, never
     raises): ``failed``, so repeated crashes count as failed wakes and Needs You shows
@@ -570,18 +505,18 @@ def _crash_record(bot_id: str, holder: dict, reason: str) -> None:
     is broken). When it is the wake's own record that could not be written, this one
     carries the message's entry (``dm``), so what it told is not told again. Blocking (one
     ledger line)."""
-    write = holder.get("write")
-    if write is None or holder.get("written") or holder.get("not_woken"):
+    from core.bots import executor
+    if holder.get("written") or holder.get("not_woken"):
         return
     base = dict(holder.get("base") or {})
     wake_id = base.get("wake")
     try:
-        if wake_id and write is _local_write and any(
+        if wake_id and any(
                 r.get("kind") == "wake" and r.get("wake") == wake_id
                 for r in ledger.read_ledger(bot_id)[-5:]):
             return      # its own record went out after all (a write the cancel interrupted)
         extra = {"dm": holder["dm"]} if isinstance(holder.get("dm"), dict) else {}
-        write(bot_id, "wake", **base, outcome="failed", reason=reason[:300], **extra)
+        executor.record(bot_id, "wake", **base, outcome="failed", reason=reason[:300], **extra)
         holder["written"] = True
     except Exception:  # noqa: BLE001 — best effort
         logger.warning("bots: the failed wake of %s could not be recorded", bot_id, exc_info=True)
@@ -616,8 +551,7 @@ async def _followups(adapter: Any, bot_id: str, records: list[dict], write, wake
 
 
 async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: datetime,
-                loader: Optional[Callable[[Path, str], WakeState]] = None,
-                holder: Optional[dict] = None) -> str:
+                holder: dict) -> str:
     import functools
 
     from core import executors
@@ -627,8 +561,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                   cursor_for, is_structured, work_of)
     from core.bots.reader import read_thread
 
-    holder = holder if holder is not None else {}
-    state = await executors.run_in("bots", loader or _load, workspace, bot_id)
+    state = await executors.run_in("bots", _load, workspace, bot_id)
     defn, status, summary = state.definition, state.status, state.summary
     goal, accepted, watch, records = state.goal, state.accepted, state.watch, state.records
     # a Bot whose wakes failed wakes (it tries again); only the person's pause stops it
@@ -637,22 +570,18 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         logger.info("bots: %s not woken (%s: %s)", bot_id, status.state, status.reason)
         holder["not_woken"] = True
         return status.state
-    if getattr(status.home, "remote", False):
-        logger.info("bots: %s runs on %s, not here", bot_id, status.home.runs_at)
-        holder["not_woken"] = True
-        return ELSEWHERE
     wake_id = secrets.token_hex(6)
-    base = {"wake": wake_id, "trigger": dict(trigger), "ran_at": state.where}
-    holder.update(base=base, write=state.record_fn or _local_write)
+    base = {"wake": wake_id, "trigger": dict(trigger)}
+    holder["base"] = base
 
     async def write(kind: str, **fields) -> dict:
-        # every record off the event loop, on the bots pool (a hosted Bot's outbox too).
+        # every record off the event loop, on the bots pool.
         # The wake's own record counts as written once it is handed to the pool: a
         # cancellation while the pool writes it must not write a second, failed one
         if kind == "wake":
             holder["written"] = True
         try:
-            return await executors.run_in("bots", functools.partial(state.record, bot_id, kind, **fields))
+            return await executors.run_in("bots", functools.partial(executor.record, bot_id, kind, **fields))
         except Exception:
             # the write itself failed: the crash record is still due (a cancellation,
             # a BaseException, keeps the mark: the pool may still be writing it), and it
@@ -663,7 +592,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
 
     # the wake's first record, before any of its work: a wake a stop kills is then a fact
     # of the ledger (``ledger.summary``'s ``interrupted``), resumed at the next start
-    await write("started", wake=wake_id, trigger=dict(trigger), ran_at=state.where)
+    await write("started", wake=wake_id, trigger=dict(trigger))
     _PROGRESS[bot_id] = {"wake": wake_id, "since": now.isoformat(), "total": 0, "left": 0}
     tries_since = await executors.run_in("bots", tries_since_of, bot_id, accepted)
     # the Bot's cursor on each input, read where the runtime reads it (inputs.cursor_for)
@@ -686,11 +615,6 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         adapters.append(adapter)
         read_kinds.append(kind)
         reviews = work_of(adapter) == REVIEW
-        if reviews and not state.own_machine:
-            # a review's records (its per-change cursor, the refs of its drafts) are this
-            # machine's ledger: a wake kept for another machine reviews nothing, and says so
-            input_errors[kind] = "reviews run only on the Bot's own machine"
-            continue
         try:
             if reviews:
                 # a review input's cursor is the runner's, per change (core.bots.review.handled);
@@ -756,13 +680,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                              reviews=len(review_todo))
     # open loops and tracked items that are due get one reminder a day (no research)
     reminders = await executors.run_in("bots", loops.reminders_due, records, open_items, now)
-    if state.measures:
-        measures, measure_notes = await executors.run_in("bots", executor.run_measures, workspace,
-                                                         defn, accepted)
-    else:
-        measures, measure_notes = {}, {}     # the scripts stay with the Host (core/bots/hosting)
-    input_values, input_notes = await _input_measures(adapters, bot_id)
-    measures, measure_notes = {**measures, **input_values}, {**measure_notes, **input_notes}
+    measures, measure_notes = await _input_measures(adapters, bot_id)
     if input_errors:
         # recorded, and the wake counts as failed (an input that stays broken is named in the
         # Bot's status and in Needs You); the digest still goes out
@@ -775,8 +693,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                workspace=workspace, wake_id=wake_id, today=today,
                                threads=by_id, open_items=open_items,
                                digest=digest, told=dict(summary.get("told") or {}),
-                               record_fn=state.record_fn, proposal_fn=state.proposal_fn,
-                               own_machine=state.own_machine, weekly=weekly,
+                               weekly=weekly,
                                open_escalations=list(summary.get("open_escalations") or []))
     # ③' the reviews, one change at a time: fetched, one sealed read-only session each, the
     # executor's checks and actions, one ledger record each (core.bots.review)
@@ -840,7 +757,6 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                 "reads": [], "sessions": []}
     thread_rows = [{"thread": t.id, "input": t.input, "external": t.external} for t in threads]
     loop_rows: list[dict] = []
-    research_at: list[dict] = []
 
     async def failed(reason: str, blocked: str = "") -> str:
         # *blocked*: the model could not be reached (``model_gate.kind_of``)
@@ -855,7 +771,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         loop_rows.extend(await executor.settle_reminders(ctx))
         await write("wake", **base, outcome="failed", reason=reason[:300], **_review_actions(review_rows),
                     threads=thread_rows, facts=ctx.facts, context=context, loops=loop_rows,
-                    research_at=research_at, measures=measures, measure_notes=measure_notes, dm=dm)
+                    measures=measures, measure_notes=measure_notes, dm=dm)
         return "failed"
 
     # ②b open loops: the queued activity, then the reminders due (no research). A reader
@@ -918,43 +834,26 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     groups = research.groups_for(threads, ctx.facts)
     proposals: list[tuple[dict, dict]] = []
     sop = str((accepted.get("sop") or {}).get("text") or "")
-    places = list(defn.delegate.get("research") or []) if state.delegate else []
     for index, group in enumerate(groups):
-        result = None
-        if places:
-            from core.bots import delegate
-            try:
-                result, row = await delegate.run(
-                    bot_id=bot_id, places=places, group=group, facts=ctx.facts,
-                    workspace=workspace, group_index=index)
-            except research.ResearchFailed as exc:
-                research_at.append({"group": index, "ran_at": exc.context.get("ran_at")})
-                for key in context:
-                    context[key].extend(exc.context.get(key) or [])
-                return await failed(f"research failed: {exc.why}")
-            research_at.append(row)
-        if result is None:
-            personal, personal_threads = [], []
-            for t in group.threads:
-                adapter = adapter_for(t.input)
-                if adapter is None:
-                    continue
-                for fact in await adapter.personal_facts(t, PERSONAL_KINDS):
-                    if fact.kind in PERSONAL_KINDS:
-                        personal.append(fact)
-                        personal_threads.append(t.id)
-            if not places:
-                research_at.append({"group": index, "ran_at": state.where})
-            try:
-                result = await research.run_research(
-                    bot_id=bot_id, bot_name=defn.name, keeps=defn.keeps, goal=goal, sop=sop,
-                    group=group, facts=ctx.facts, personal=personal,
-                    personal_threads=personal_threads, open_items=ctx.open_items,
-                    workspace=workspace, today=today, group_index=index)
-            except research.ResearchFailed as exc:
-                for key in context:
-                    context[key].extend(exc.context.get(key) or [])
-                return await failed(f"research failed: {exc.why}", exc.blocked)
+        personal, personal_threads = [], []
+        for t in group.threads:
+            adapter = adapter_for(t.input)
+            if adapter is None:
+                continue
+            for fact in await adapter.personal_facts(t, PERSONAL_KINDS):
+                if fact.kind in PERSONAL_KINDS:
+                    personal.append(fact)
+                    personal_threads.append(t.id)
+        try:
+            result = await research.run_research(
+                bot_id=bot_id, bot_name=defn.name, keeps=defn.keeps, goal=goal, sop=sop,
+                group=group, facts=ctx.facts, personal=personal,
+                personal_threads=personal_threads, open_items=ctx.open_items,
+                workspace=workspace, today=today, group_index=index)
+        except research.ResearchFailed as exc:
+            for key in context:
+                context[key].extend(exc.context.get(key) or [])
+            return await failed(f"research failed: {exc.why}", exc.blocked)
         for key in context:
             context[key].extend(result.context.get(key) or [])
         group_ids = {t.id for t in group.threads}
@@ -975,6 +874,6 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     await write("wake", **base, outcome=outcome, reason=reason,
                 threads=thread_rows, facts=ctx.facts, brains=sorted({b for g in groups for b in g.brains}),
                 context=context, notes=sum(len(v) for v in ctx.notes.values()),
-                actions=[*review_rows, *rows], loops=loop_rows, research_at=research_at,
+                actions=[*review_rows, *rows], loops=loop_rows,
                 measures=measures, measure_notes=measure_notes, cursors=cursors, dm=ctx.dm)
     return outcome

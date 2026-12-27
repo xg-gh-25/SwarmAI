@@ -18,9 +18,7 @@
     "text": "# SOP\n\nReview each change against its package's standards.\n",
     "sha": "sop-review-sha"
   },
-  "scripts": [],
   "goal_check": null,
-  "measure_sandbox": null,
   "method": {
     "name": "s_code-review/references/bot-mode.md",
     "text": "# Bot mode\n\nReview dimensions: correctness, security, tests.\nConfidence 1-10. Output one REVIEW block.\n",

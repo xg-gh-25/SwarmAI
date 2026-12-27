@@ -4,9 +4,7 @@ research session.
 Design §11: #1 an injected thread cannot make the executor do what a Bot may not (what
 reaches outside as the person is held for them); #4 every unit the research context held
 is in the ledger; #6 a pre-check that finds nothing makes no
-model call and no usage-ledger row; #8 a non-local runtime does not start, with the
-reason. Also: a failed research fails the wake and keeps the cursor; a measure script
-runs only while its hash is the accepted one.
+model call and no usage-ledger row. Also: a failed research fails the wake and keeps the cursor.
 """
 from __future__ import annotations
 
@@ -16,17 +14,12 @@ from datetime import date
 
 import pytest
 
-from core.bots import ledger, record_hashes, runner, store
+from core.bots import ledger, runner, store
 from core.bots.inputs import PersonalFact
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT, FakeUnit
 
 TODAY = date(2026, 11, 27)
-
-
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
 
 
 
@@ -66,25 +59,6 @@ def test_quiet_precheck_makes_no_model_call(tmp_path, monkeypatch, no_model):
     rec = _last_wake()
     assert rec["outcome"] == "quiet" and rec["cursors"] == {"inbox": "c1"}
     assert no_model == [], "the usage ledger got no row"
-
-
-def test_a_home_not_checked_or_not_met_does_not_start(tmp_path, monkeypatch, no_model):
-    """A machine home that was not checked yet, and a home that cannot meet a need, keep
-    the Bot from starting (core/bots/runtime; test_bots_runtime has the checks)."""
-    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="hive:h1")
-    bf.ready_bot(ws)
-    adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread()]))
-    assert _wake(ws) == runner.NOT_STARTED
-    status = runner.bot_status(ws, BOT)
-    assert status.state == runner.NOT_STARTED and "checking whether Hive h1" in status.reason
-    ws = bf.make_workspace(tmp_path / "elastic", monkeypatch, runtime="elastic")
-    # its definition changed (the runtime is protected, design §23 item 3): the person confirms it
-    assert runner.bot_status(ws, BOT).state == runner.CHANGED
-    assert record_hashes.confirm(BOT) == ["definition"]
-    assert _wake(ws) == runner.NOT_STARTED
-    status = runner.bot_status(ws, BOT)
-    assert status.state == runner.NOT_STARTED and "Elastic Workers cannot read your Inbox" in status.reason
-    assert adapter.pending_calls == 0 and ledger.read_ledger(BOT) == []
 
 
 def test_not_ready_and_paused_bots_do_not_wake(tmp_path, monkeypatch, no_model):
@@ -228,42 +202,20 @@ def test_research_failure_fails_the_wake(tmp_path, monkeypatch):
     assert runner.bot_status(ws, BOT).state == runner.ONLINE
 
 
-def test_unaccepted_measure_does_not_run(tmp_path, monkeypatch, no_model):
-    ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
+def test_an_inputs_own_measures_are_recorded_and_a_change_is_no_quiet_wake(tmp_path, monkeypatch, no_model):
+    ws = bf.make_workspace(tmp_path, monkeypatch)
     bf.ready_bot(ws)
-    bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[]))
+    adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[]))
+    value = {"misrouted": 1}
+
+    async def measures(bot_id):
+        return dict(value)
+    adapter.measures = measures
     assert _wake(ws) == "done", "the first measured value is a change"
-    assert _last_wake()["measures"] == {"handled_share": 0.5}
+    assert _last_wake()["measures"] == {"misrouted": 1}
     assert _wake(ws) == "quiet", "the same value again is nothing new"
-    script = ws / "Bots" / BOT / "scripts" / "handled_share.py"
-    script.write_text("import os\nprint(99)\n")
-    assert _wake(ws) == "done"
-    rec = _last_wake()
-    assert rec["measures"] == {"handled_share": None}
-    assert rec["measure_notes"] == {"handled_share": "not accepted"}
-    store.accept(ws, BOT)
-    _wake(ws)
-    assert _last_wake()["measures"] == {"handled_share": 99}
-
-
-def test_measures_run_the_hashed_bytes_with_an_allowlisted_environment(tmp_path, monkeypatch):
-    import subprocess
-    from core.bots import executor
-    from core.bots.definition import load_bot
-    ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
-    bf.ready_bot(ws)
-    monkeypatch.setenv("SOME_NEW_SECRET_TOKEN", "s3cr3t")
-    seen = {}
-    real_run = executor.process_group.run       # the measure runs in a group of its own
-
-    def run(cmd, **kw):
-        seen.update(cmd=cmd, input=kw.get("input"), env=kw.get("env"))
-        return real_run(cmd, **kw)
-    monkeypatch.setattr(executor.process_group, "run", run)
-    values, _ = executor.run_measures(ws, load_bot(ws, BOT), store.get_accepted(BOT))
-    assert values == {"handled_share": 0.5}
-    assert seen["cmd"][-1] == "-" and seen["input"] == b"print(0.5)\n", "the hashed bytes run"
-    assert "SOME_NEW_SECRET_TOKEN" not in seen["env"] and "AWS_ACCESS_KEY_ID" not in seen["env"]
+    value["misrouted"] = 2
+    assert _wake(ws) == "done" and _last_wake()["measures"] == {"misrouted": 2}
 
 
 def test_failed_wakes_name_the_last_failed_wakes_reason_capped():

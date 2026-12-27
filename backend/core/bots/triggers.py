@@ -23,8 +23,7 @@ own (``reconcile_at_start``: chat and the rest of the backend never wait for it)
    applied), so a wake that takes the backend down never runs right at a start. The hold
    is read from the ledger (its give-up record, ``gave_up``), so a restart during it keeps
    it. The person resuming it ends the hold (``check_now(bot_id=...)``, and a resume newer
-   than the give-up; for a Bot kept for a Host, the resume its package carries,
-   ``resumed_at``, routers/hive_bots). It is not stopped: after the interval it wakes as usual;
+   than the give-up). It is not stopped: after the interval it wakes as usual;
 3. every Bot is checked once (``check``);
 4. the timers of today that passed while the backend was not running are made up
    (``missed_timers``), after the resume, so a made-up timer is never taken for a killed
@@ -61,35 +60,26 @@ app was closed, a stop killed the timer's wake) is made up once at the start
 (``missed_timers``, in the start sequence): the latest such time of each Bot whose
 ledger has no timer wake today, marked ``made_up`` (design §8.2 A: the morning digest
 still goes out that day).
-Hosted Bots are not made up here.
 
-**Review state.** On the person's machine each tick also starts, for each Bot that reads
+**Review state.** Each tick also starts, for each Bot that reads
 ``code_review``, at most once per that input's check interval (the interval its source's
 list is polled at), a background round that reads the state now of the changes its Work
 page shows and stores it (``refresh_reviews``, ``core.bots.review_live``): the page answers
-from that store and never reads the review source itself. A Hive keeps none.
+from that store and never reads the review source itself.
 
 One wake per Bot at a time (``request_wake``): a wake asked for while the Bot is awake
 marks it to wake once more when that wake ends, so it is never lost and never runs twice
 in parallel. The triggers queued meanwhile are merged into that one wake: a timer wins
 (its digest is due), and every other queued trigger is kept in its ``also`` list.
 
-**Where it runs.** ``should_run(backend_mode, owns_backend_json, carrier)`` decides: the
-owner backend (the one that wrote backend.json) on the person's own machine
-(``RUN_MODES``: the daemon on macOS, the app's child process on Windows / Linux, as the
-Inbox runner ``core.inbox.runner``), or the owner backend of a Hive that stays (any
-carrier but an Elastic Workers microVM, ``agentcore``, where nothing stays between runs),
-for hosted Bots only. A second backend on the person's machine (dev, a probe) never runs
-it, and there a Bot's status is read from its ledger alone (``running_here``). A Bot
-whose home is another machine wakes there, never here (``runner.ELSEWHERE``). On the
-person's machine the loop also syncs those Bots every ``hosting.SYNC_EVERY_S``
-(core/bots/hosting: their package out, their records in), in a task of its own so a slow
-machine never holds a timer back. On a Hive that keeps Bots for its Host
-(``run_timer_loop(hosted=True)``) the runtime checks, resumes and wakes those
-(core/bots/hosted) instead, and only those: a Hive never wakes a Bot of its own
-workspace, and it has no owner resolver, so nothing there delivers as the person.
+**Where it runs.** ``should_run(backend_mode, owns_backend_json)`` decides: the owner
+backend (the one that wrote backend.json) on the person's own machine (``RUN_MODES``: the
+daemon on macOS, the app's child process on Windows / Linux, as the Inbox runner
+``core.inbox.runner``), never a Hive. A second backend on the person's machine (dev, a
+probe) never runs it, and there a Bot's status is read from its ledger alone
+(``running_here``).
 
-Public: ``should_run``, ``hosted_mode``, ``request_wake``, ``check_now``, ``check``,
+Public: ``should_run``, ``request_wake``, ``check_now``, ``check``,
 ``connect_inputs``, ``resume_interrupted``, ``reconcile_at_start``, ``run_timer_loop``,
 ``running_here``, ``missed_timers``, ``due_timers``, ``refresh_reviews``, ``TIMER_TICK_S``, ``RUN_MODES``,
 ``POLL_TIMEOUT_S``, ``CONNECT_TIMEOUT_S``, ``RESUME_LIMIT``.
@@ -114,26 +104,10 @@ _again: dict[str, dict] = {}
 _tasks: set[asyncio.Task] = set()
 
 
-#: the Hive carrier where nothing stays between runs: no Bot is kept there
-EPHEMERAL_CARRIER = "agentcore"
-
-
-def hosted_mode(backend_mode: str) -> bool:
-    """Whether the timer loop here wakes the Bots kept for a Host (a Hive), not the
-    workspace's own."""
-    return backend_mode == "hive"
-
-
-def should_run(backend_mode: str, owns_backend_json: bool, carrier: Optional[str] = None) -> bool:
+def should_run(backend_mode: str, owns_backend_json: bool) -> bool:
     """Whether this backend runs the Bots timer loop (module docstring): only the backend
-    that owns backend.json; on the person's own machine it wakes their Bots and delivers
-    their messages, on a Hive that stays (*carrier* not ``agentcore``) it wakes only the
-    Bots hosted there."""
-    if not owns_backend_json:
-        return False
-    if backend_mode in RUN_MODES:
-        return True
-    return hosted_mode(backend_mode) and carrier != EPHEMERAL_CARRIER
+    that owns backend.json, on the person's own machine."""
+    return owns_backend_json and backend_mode in RUN_MODES
 
 
 def _workspace() -> Path:
@@ -147,20 +121,19 @@ def _keep(task: asyncio.Task) -> asyncio.Task:
     return task
 
 
-async def _wake_loop(bot_id: str, trigger: dict, hosted: bool = False) -> None:
+async def _wake_loop(bot_id: str, trigger: dict) -> None:
     from core.bots import runner
     while True:
-        await runner.wake(bot_id, trigger, hosted=hosted)
+        await runner.wake(bot_id, trigger)
         nxt = _again.pop(bot_id, None)
         if nxt is None:
             return
         trigger = nxt
 
 
-def request_wake(bot_id: str, trigger: dict, hosted: bool = False) -> Optional[asyncio.Task]:
+def request_wake(bot_id: str, trigger: dict) -> Optional[asyncio.Task]:
     """Wake *bot_id* now, or once more after the wake in progress; nothing while a start
-    holds the Bot (``_hold``). *hosted*: a Bot this machine keeps for its Host. Needs a
-    running event loop."""
+    holds the Bot (``_hold``). Needs a running event loop."""
     until = _held.get(bot_id)
     if until is not None:
         if asyncio.get_running_loop().time() < until:
@@ -172,7 +145,7 @@ def request_wake(bot_id: str, trigger: dict, hosted: bool = False) -> Optional[a
     if task is not None and not task.done():
         _again[bot_id] = _merge(_again.get(bot_id), dict(trigger))
         return None
-    task = asyncio.get_running_loop().create_task(_wake_loop(bot_id, dict(trigger), hosted),
+    task = asyncio.get_running_loop().create_task(_wake_loop(bot_id, dict(trigger)),
                                                   name=f"bot-wake:{bot_id}")
     _running[bot_id] = task
     task.add_done_callback(lambda t, b=bot_id: _running.pop(b, None) if _running.get(b) is t else None)
@@ -222,11 +195,6 @@ def missed_timers(now: datetime) -> list[tuple[str, str]]:
     return out
 
 
-def _hive() -> bool:
-    import os
-    return os.environ.get("SWARMAI_MODE") == "hive"
-
-
 #: a call of an input's ``outstanding`` (or ``connect`` after the start) that takes this
 #: long is a hang: the input is reported as not answering
 POLL_TIMEOUT_S = 120
@@ -259,71 +227,36 @@ def _busy(bot_id: str) -> bool:
     return task is not None and not task.done()
 
 
-def _definition(bot_id: str, hosted: bool) -> Any:
+def _definition(bot_id: str) -> Any:
     """The Bot's definition only (no status, no ledger): what tells whether a check of it
     is due. Blocking."""
-    from core.bots.definition import BotDefinition, Trigger, load_bot
-    if not hosted:
-        return load_bot(_workspace(), bot_id)
-    from core.bots import hosted as hosted_bots
-    pkg = hosted_bots.get_package(bot_id)
-    if pkg is None:
-        return BotDefinition(id=bot_id, problems=["not kept here"])
-    d = pkg["definition"]
-    return BotDefinition(id=bot_id, inputs=list(d["inputs"]),
-                         triggers=[Trigger(t["kind"], t["value"]) for t in d["triggers"]])
+    from core.bots.definition import load_bot
+    return load_bot(_workspace(), bot_id)
 
 
-def _bot_ids(hosted: bool) -> list[str]:
-    """The Bots this runtime keeps: the workspace's, or on a Hive the hosted ones. Blocking."""
-    if hosted:
-        from core.bots import hosted as hosted_bots
-        return hosted_bots.hosted_ids()
+def _bot_ids() -> list[str]:
+    """The workspace's Bots. Blocking."""
     from core.bots.definition import list_bots
     return list_bots(_workspace())
 
 
-def _loader(hosted: bool) -> Callable:
-    from core.bots import runner
-    if hosted:
-        from core.bots import hosted as hosted_bots
-        return hosted_bots.load_state
-    return runner._load
-
-
-def _view(bot_id: str, hosted: bool) -> Any:
+def _view(bot_id: str) -> Any:
     """``(WakeState, BotView)`` of *bot_id*, read as its wake reads it. Blocking."""
     from core.bots import runner
     from core.bots.inputs import BotView
-    state = _loader(hosted)(_workspace(), bot_id)
-    since = None if hosted else runner.tries_since_of(bot_id, state.accepted)
+    state = runner._load(_workspace(), bot_id)
     return state, BotView(bot_id=bot_id, definition=state.definition, records=state.records,
-                          summary=state.summary, since=since)
+                          summary=state.summary, since=runner.tries_since_of(bot_id, state.accepted))
 
 
 def _can_wake(state: Any) -> bool:
     from core.bots import runner
-    return (state.status.state in runner.RUNNABLE
-            and not getattr(state.status.home, "remote", False))
+    return state.status.state in runner.RUNNABLE
 
 
-def _kinds_read(hosted: bool) -> set[str]:
+def _kinds_read() -> set[str]:
     """The input kinds a Bot definition without problems names. Blocking."""
-    from core.bots.definition import load_bot
-    out: set[str] = set()
-    if hosted:
-        from core.bots import hosted as hosted_bots
-        for bot_id in hosted_bots.hosted_ids():
-            pkg = hosted_bots.get_package(bot_id)
-            if pkg:
-                out.update(pkg["definition"]["inputs"])
-        return out
-    ws = _workspace()
-    for bot_id in _bot_ids(False):
-        defn = load_bot(ws, bot_id)
-        if not defn.problems:
-            out.update(defn.inputs)
-    return out
+    return {kind for defn in _definitions() if not defn.problems for kind in defn.inputs}
 
 
 def _fix_of(exc: BaseException) -> tuple[str, str]:
@@ -366,7 +299,7 @@ async def _read(kind: str, adapter: Any, call: Callable[[], Any], timeout: float
     return True, value
 
 
-async def connect_inputs(hosted: bool = False, timeout: float = CONNECT_TIMEOUT_S) -> list[str]:
+async def connect_inputs(timeout: float = CONNECT_TIMEOUT_S) -> list[str]:
     """Bring every input some Bot reads online at once (module docstring, Online first):
     each ``connect()`` concurrently, at most *timeout*; an input no Bot reads, or not set
     up here, is not connected and its health report is dropped. Returns the kinds that
@@ -374,7 +307,7 @@ async def connect_inputs(hosted: bool = False, timeout: float = CONNECT_TIMEOUT_
     from core import executors
     from core.bots import inputs
     try:
-        read = await executors.run_in("io", _kinds_read, hosted)
+        read = await executors.run_in("io", _kinds_read)
     except Exception:  # noqa: BLE001 — nothing known to connect: the checks connect them
         logger.warning("bots: the inputs the Bots read could not be listed", exc_info=True)
         return []
@@ -399,7 +332,7 @@ async def _nothing() -> None:
     return None
 
 
-async def _reconnect(now: float, hosted: bool) -> None:
+async def _reconnect(now: float) -> None:
     """Connect again each input whose last report says it cannot be read, once per its
     check interval (module docstring)."""
     from core.bots import inputs
@@ -443,14 +376,14 @@ def _due(key: tuple[str, str], every: float, now: float, force: bool) -> bool:
     return force or last is None or now - last >= every
 
 
-def _hold(bot_id: str, hosted: bool, now: float, seconds: Optional[float] = None) -> None:
+def _hold(bot_id: str, now: float, seconds: Optional[float] = None) -> None:
     """Hold the Bot for *seconds* (default its interval, ``_hold_every``) after *now*
     (module docstring): no automatic wake of it (``request_wake``), and its inputs and
     loops asked again only then (``_checked``). Blocking (its definition)."""
-    every = _hold_every(bot_id, hosted)
+    every = _hold_every(bot_id)
     span = every if seconds is None else min(float(seconds), every)
     try:
-        defn = _definition(bot_id, hosted)
+        defn = _definition(bot_id)
     except Exception as exc:  # noqa: BLE001 — held all the same: request_wake drops its wakes
         logger.warning("bots: %s could not be read to hold it (%s)", bot_id, type(exc).__name__)
         defn = None
@@ -478,7 +411,7 @@ async def _due_inputs(defn: Any, kinds: Optional[set], force: bool, now: float) 
             if ok and _due((defn.id, kind), inputs.check_every(a), now, force)]
 
 
-async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: bool,
+async def _check_bot(bot_id: str, kinds: Optional[set], force: bool,
                      now: float, clock: Callable[[], datetime]) -> Optional[dict]:
     """Check one Bot (module docstring, R1) and wake it when anything is outstanding;
     returns the trigger it was woken with, or None. Its state and ledger are read only
@@ -488,7 +421,7 @@ async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: boo
     until = _held.get(bot_id)
     if _busy(bot_id) or (until is not None and now < until):
         return None         # its wake reads the same work; a held Bot is not woken
-    defn = await executors.run_in("io", _definition, bot_id, hosted)
+    defn = await executors.run_in("io", _definition, bot_id)
     if defn.problems:
         return None
     due = await _due_inputs(defn, kinds, force, now)
@@ -513,7 +446,7 @@ async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: boo
         for key, every in marked:
             _checked[key] = now - every + min(every, NOT_READY_RECHECK_S)
     try:
-        state, view = await executors.run_in("io", _view, bot_id, hosted)
+        state, view = await executors.run_in("io", _view, bot_id)
     except Exception:
         recheck_soon()
         raise
@@ -550,11 +483,11 @@ async def _check_bot(bot_id: str, hosted: bool, kinds: Optional[set], force: boo
     trigger = dict(reasons[0])
     if reasons[1:]:
         trigger["also"] = reasons[1:]
-    request_wake(bot_id, trigger, hosted=hosted)
+    request_wake(bot_id, trigger)
     return trigger
 
 
-async def check(hosted: bool = False, *, kinds: Optional[set] = None, force: bool = False,
+async def check(*, kinds: Optional[set] = None, force: bool = False,
                 now: Optional[float] = None, bots: Optional[set] = None,
                 skip: Optional[set] = None,
                 clock: Callable[[], datetime] = datetime.now) -> dict[str, dict]:
@@ -567,7 +500,7 @@ async def check(hosted: bool = False, *, kinds: Optional[set] = None, force: boo
     mono = asyncio.get_running_loop().time() if now is None else now
     woke: dict[str, dict] = {}
     try:
-        ids = await executors.run_in("io", _bot_ids, hosted)
+        ids = await executors.run_in("io", _bot_ids)
     except Exception:  # noqa: BLE001 — tried again at the next check
         logger.warning("bots: the Bots could not be listed", exc_info=True)
         return woke
@@ -577,7 +510,7 @@ async def check(hosted: bool = False, *, kinds: Optional[set] = None, force: boo
         ids = [b for b in ids if b not in skip]
     for bot_id in ids:
         try:
-            trigger = await _check_bot(bot_id, hosted, kinds, force, mono, clock)
+            trigger = await _check_bot(bot_id, kinds, force, mono, clock)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — one Bot never stops the others' check
@@ -605,7 +538,7 @@ def check_now(kind: Optional[str] = None, *, bot_id: Optional[str] = None) -> Op
         return None
     try:
         return _keep(loop.create_task(
-            check(_hive(), kinds={kind} if kind else None, bots={bot_id} if bot_id else None, force=True),
+            check(kinds={kind} if kind else None, bots={bot_id} if bot_id else None, force=True),
             name=f"bot-check:{kind or bot_id}"))
     except Exception:  # noqa: BLE001 — the input's own work never fails on a Bot
         logger.warning("bots: check of %s not started", kind or bot_id, exc_info=True)
@@ -620,15 +553,16 @@ _given_up: set[str] = set()
 _hold_for: dict[str, float] = {}
 
 
-def _give_up(state: Any, bot_id: str, killed: dict, count: int) -> None:
+def _give_up(bot_id: str, killed: dict, count: int) -> None:
     """End the newest killed wake with a ``failed`` record marked ``gave_up`` (module
     docstring): the fact a later start reads its hold from (``_still_held``). Blocking."""
-    state.record(bot_id, "wake", wake=killed.get("wake"), trigger=dict(killed.get("trigger") or {}),
-                 ran_at=state.where, outcome="failed", gave_up=True,
-                 reason=f"the wake was stopped {count} times in a row before it ended: not resumed again")
+    from core.bots import executor
+    executor.record(bot_id, "wake", wake=killed.get("wake"), trigger=dict(killed.get("trigger") or {}),
+                    outcome="failed", gave_up=True,
+                    reason=f"the wake was stopped {count} times in a row before it ended: not resumed again")
 
 
-def _still_held(state: Any, bot_id: str, hosted: bool) -> Optional[float]:
+def _still_held(state: Any, bot_id: str) -> Optional[float]:
     """Seconds left of the hold an earlier start began (its newest wake record is a give-up,
     ``_give_up``, younger than the hold's interval, and the person did not resume the Bot
     after it), or None. The hold is a fact of the ledger, so a restart during it keeps it.
@@ -643,25 +577,21 @@ def _still_held(state: Any, bot_id: str, hosted: bool) -> Optional[float]:
         return None
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    if hosted:
-        from core.bots import hosted as hosted_bots
-        resumed = (hosted_bots.get_package(bot_id) or {}).get("resumed_at")   # the Host's word
-    else:
-        from core.bots import store
-        resumed = store.resumed_at(bot_id)
+    from core.bots import store
+    resumed = store.resumed_at(bot_id)
     if resumed and str(resumed) > str(newest.get("at") or ""):
         return None        # the person resumed it since
-    left = _hold_every(bot_id, hosted) - (datetime.now(timezone.utc) - at).total_seconds()
+    left = _hold_every(bot_id) - (datetime.now(timezone.utc) - at).total_seconds()
     return left if left > 0 else None
 
 
-def _hold_every(bot_id: str, hosted: bool) -> float:
+def _hold_every(bot_id: str) -> float:
     """The interval a hold of *bot_id* lasts: the longest check interval of its inputs (at
     least ``inputs.CHECK_EVERY_S``). Blocking (its definition)."""
     from core.bots import inputs
     every = float(inputs.CHECK_EVERY_S)
     try:
-        defn = _definition(bot_id, hosted)
+        defn = _definition(bot_id)
     except Exception as exc:  # noqa: BLE001 — the default interval then
         logger.warning("bots: %s could not be read for its hold (%s)", bot_id, type(exc).__name__)
         return every
@@ -672,7 +602,7 @@ def _hold_every(bot_id: str, hosted: bool) -> float:
     return every
 
 
-async def resume_interrupted(hosted: bool = False) -> list[str]:
+async def resume_interrupted() -> list[str]:
     """Wake each Bot whose last wake a stop killed (module docstring, R2) with
     ``{"kind": "resume", "of": <its trigger>}``; one killed ``RESUME_LIMIT`` times in a row
     gets a failed record instead. Returns the ids woken. Never raises but for a
@@ -680,18 +610,18 @@ async def resume_interrupted(hosted: bool = False) -> list[str]:
     from core import executors
     out: list[str] = []
     try:
-        ids = await executors.run_in("io", _bot_ids, hosted)
+        ids = await executors.run_in("io", _bot_ids)
     except Exception:  # noqa: BLE001 — the first check finds their work outstanding anyway
         logger.warning("bots: the Bots could not be listed to resume", exc_info=True)
         return out
     for bot_id in ids:
         try:
-            state, _view_ = await executors.run_in("io", _view, bot_id, hosted)
+            state, _view_ = await executors.run_in("io", _view, bot_id)
         except Exception:  # noqa: BLE001 — one Bot never stops the others
             logger.warning("bots: %s could not be read to resume", bot_id, exc_info=True)
             continue
         try:
-            left = await executors.run_in("io", _still_held, state, bot_id, hosted)
+            left = await executors.run_in("io", _still_held, state, bot_id)
         except Exception:  # noqa: BLE001 — one Bot never stops the others; no hold is read
             logger.warning("bots: the hold of %s could not be read", bot_id, exc_info=True)
             left = None
@@ -707,11 +637,11 @@ async def resume_interrupted(hosted: bool = False) -> list[str]:
         if count >= RESUME_LIMIT:
             _given_up.add(bot_id)
             try:
-                await executors.run_in("bots", _give_up, state, bot_id, killed, count)
+                await executors.run_in("bots", _give_up, bot_id, killed, count)
             except Exception:  # noqa: BLE001 — it is not resumed either way
                 logger.warning("bots: the killed wakes of %s could not be recorded", bot_id, exc_info=True)
             continue
-        request_wake(bot_id, {"kind": "resume", "of": dict(killed.get("trigger") or {})}, hosted=hosted)
+        request_wake(bot_id, {"kind": "resume", "of": dict(killed.get("trigger") or {})})
         out.append(bot_id)
     return out
 
@@ -721,26 +651,26 @@ def ledger_killed(records: list[dict]) -> int:
     return ledger.killed_in_a_row(records)
 
 
-async def reconcile_at_start(hosted: bool = False, clock: Callable[[], datetime] = datetime.now,
+async def reconcile_at_start(clock: Callable[[], datetime] = datetime.now,
                              made_up_until: Optional[datetime] = None) -> None:
     """The start sequence (module docstring, Online first): connect, resume, check, then
-    the timers missed before *made_up_until* (the loop's start; none when None, or on a
-    Hive). Never raises but for a cancellation."""
+    the timers missed before *made_up_until* (the loop's start; none when None). Never
+    raises but for a cancellation."""
     from core import executors
     try:
-        await connect_inputs(hosted)
+        await connect_inputs()
         _given_up.clear()
         _hold_for.clear()
-        await resume_interrupted(hosted)
+        await resume_interrupted()
         # a Bot given up on is held for one interval (or what is left of an earlier
         # start's hold): its work never wakes it right at a start (module docstring)
         now = asyncio.get_running_loop().time()
         for bot_id in sorted(_given_up):
-            await executors.run_in("io", _hold, bot_id, hosted, now, _hold_for.get(bot_id))
+            await executors.run_in("io", _hold, bot_id, now, _hold_for.get(bot_id))
         # from here on a timer may fire: a Bot given up on is held (run_timer_loop)
         _state["holds"] = True
-        await check(hosted, force=True, now=now, skip=set(_given_up), clock=clock)
-        if made_up_until is not None and not hosted:
+        await check(force=True, now=now, skip=set(_given_up), clock=clock)
+        if made_up_until is not None:
             try:
                 # the morning timer missed while the backend was not running, made up once today
                 for bot_id, t in await executors.run_in("io", missed_timers, made_up_until):
@@ -780,50 +710,38 @@ def due_timers(last: datetime, now: datetime, fired: set[tuple[str, str, str]]) 
     return out
 
 
-async def run_timer_loop(clock: Callable[[], datetime] = datetime.now, hosted: bool = False) -> None:
+async def run_timer_loop(clock: Callable[[], datetime] = datetime.now) -> None:
     """The runtime's loop (module docstring): the start sequence in a task of its own, then
     every ``TIMER_TICK_S`` the timers due (once the start applied its holds: a Bot given up
     on is held before any timer can wake it; the time of the last tick stays meanwhile, so
-    no timer is skipped), the checks and reconnects (once the start sequence ended), and
-    (on the person's machine) the sync of the Bots whose home is elsewhere, from the first
-    tick. *hosted*: this is a Hive, and the Bots it keeps are those it keeps for its Host.
+    no timer is skipped) and the checks and reconnects (once the start sequence ended).
     Never raises."""
     from core import executors
-    from core.bots import hosted as hosted_bots
-    from core.bots import hosting
     _state["running"], _state["ready"], _state["holds"] = True, False, False
     fired: set[tuple[str, str, str]] = set()
     last = clock()
-    synced_at = 0.0
-    sync_task: Optional[asyncio.Task] = None
     check_task: Optional[asyncio.Task] = None
-    due = hosted_bots.due_timers if hosted else due_timers
     # the start sequence makes up the timers that passed before *last*; the ticks fire the
     # ones after it (due_timers), so none fires twice
     start = _keep(asyncio.get_running_loop().create_task(
-        reconcile_at_start(hosted, clock, made_up_until=last), name="bots-start"))
+        reconcile_at_start(clock, made_up_until=last), name="bots-start"))
     try:
         while True:
             try:
                 if _state["holds"]:
                     now = clock()
                     # the definition reads run on 'io', never behind a wake on the 'bots' pool
-                    for bot_id, t in await executors.run_in("io", due, last, now, fired):
+                    for bot_id, t in await executors.run_in("io", due_timers, last, now, fired):
                         fired.add((bot_id, now.date().isoformat(), t))
-                        request_wake(bot_id, {"kind": "timer", "value": t}, hosted=hosted)
+                        request_wake(bot_id, {"kind": "timer", "value": t})
                     today = now.date().isoformat()
                     fired = {f for f in fired if f[1] == today}
                     last = now
                 mono = asyncio.get_running_loop().time()
-                if not hosted and mono - synced_at >= hosting.SYNC_EVERY_S and \
-                        (sync_task is None or sync_task.done()):
-                    synced_at = mono
-                    sync_task = _keep(asyncio.get_running_loop().create_task(hosting.sync_all(),
-                                                                             name="bots-hosting-sync"))
                 if start.done() and (check_task is None or check_task.done()):
                     # the checks in a task of their own: a slow input never holds a timer back
                     check_task = _keep(asyncio.get_running_loop().create_task(
-                        _tick(mono, hosted, clock), name="bots-check"))
+                        _tick(mono, clock), name="bots-check"))
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 — tried again next tick
@@ -840,24 +758,23 @@ async def run_timer_loop(clock: Callable[[], datetime] = datetime.now, hosted: b
         review_live.cancel_all()
 
 
-async def _tick(now: float, hosted: bool, clock: Callable[[], datetime]) -> None:
+async def _tick(now: float, clock: Callable[[], datetime]) -> None:
     from core.bots import model_gate
-    await _reconnect(now, hosted)
+    await _reconnect(now)
     try:
         back = await model_gate.came_back()
     except Exception:  # noqa: BLE001 — asked again at a later tick
         logger.warning("bots: whether the model answers could not be asked", exc_info=True)
         back = False
-    await check(hosted, now=now, force=back, clock=clock)
-    if not hosted:
-        await refresh_reviews(now)
+    await check(now=now, force=back, clock=clock)
+    await refresh_reviews(now)
 
 
 def _definitions() -> list[Any]:
     """Every Bot definition of the workspace. Blocking."""
     from core.bots.definition import load_bot
     ws = _workspace()
-    return [load_bot(ws, bot_id) for bot_id in _bot_ids(False)]
+    return [load_bot(ws, bot_id) for bot_id in _bot_ids()]
 
 
 async def refresh_reviews(now: float) -> list[str]:

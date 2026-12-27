@@ -7,13 +7,13 @@
  *    the "keeps" sentence of its definition (design 2026-12-14-bots-restart-reconcile D1):
  *    the row says so, with the goal box to write their own, which replaces it. With one: the
  *    goal, its date and 修改, which opens the box.
- * 2. 运行 — the status, where it runs and why it is not working, Pause / Resume (when it
+ * 2. 运行 — the status and why it is not working, Pause / Resume (when it
  *    could run); a review Bot's published comments folded under it (what stops it).
  * 3. 它审什么 — a review Bot's packages (folded) and its bar (ReviewBarLine).
  * 4. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
  *    never the Inbox Bot's Inbox), inputs named but not accepted, inputs it can add, when it
  *    wakes, and the people and projects it watches (each added or removed in place).
- * 5. 它怎么做 — when the SOP was accepted; its text, scripts and method folded under 查看全文.
+ * 5. 它怎么做 — when the SOP was accepted; its text and method folded under 查看全文.
  *    When what is on disk differs from what was accepted (or nothing was), that is said and
  *    Accept stands out; else Accept is inside the fold.
  * A changed Bot's records come first (what a confirm keeps).
@@ -25,9 +25,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
 import { SectionLabel } from '../overlay';
-import { SandboxNote } from './BotDrafts';
 import { PublishedComments, ReviewBarLine, isReviewBot } from './BotsReview';
-import { placeLabel, statusReason, unmetWords, type T } from './botsText';
+import { statusReason, type T } from './botsText';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -38,7 +37,7 @@ const chip = 'inline-flex items-center gap-1 rounded-full border border-[var(--c
 const STATE_VAR: Record<BotCard['status'], string> = {
   online: '--color-status-success', working: '--color-status-success', connecting: '--color-text-muted',
   offline: '--color-status-warning', paused: '--color-text-muted', not_started: '--color-text-muted',
-  cant_run: '--color-status-warning', changed: '--color-status-error',
+  changed: '--color-status-error',
 };
 
 /** One decision: its label (and what it means) left, the answer right; stacked when narrow. */
@@ -132,17 +131,10 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
   const notAccepted = bot.definition.inputs.filter((k) => !inputsHere.includes(k));
   const offers = bot.offers ?? [];
   const changedKinds = bot.records_changed ?? [];
-  const runsAt = bot.home?.accepted ? bot.home.runs_at : null;
-  const place = placeLabel(runsAt ?? bot.runtime ?? 'local', t);
-  const homeReasons = unmetWords(bot.home?.unmet, bot.home?.reasons, bot.home?.home ?? bot.runtime, t);
-  const delegated = Object.entries(bot.delegate ?? {});
   const current = bot.current;
-  const shownScripts = Object.fromEntries((current?.scripts ?? []).map((s) => [s.measure, s.sha ?? '']));
-  const scriptsReadable = !!current && current.scripts.every((s) => !!s.sha);
   // what is on disk is not what was accepted (or nothing was): Accept stands out
   const sopDiffers = !!current?.sop.sha && !!bot.accepted.sop_sha && current.sop.sha !== bot.accepted.sop_sha;
-  const scriptsDiffer = (current?.scripts ?? []).some((s) => !!s.sha && bot.accepted.scripts[s.measure] !== s.sha);
-  const needsAccept = !!current && (!bot.accepted.at || sopDiffers || scriptsDiffer);
+  const needsAccept = !!current && (!bot.accepted.at || sopDiffers);
   const review = isReviewBot(bot);
   const scope = bot.review_scope ?? [];
   const watch = { people: bot.watch?.people ?? [], projects: bot.watch?.projects ?? [] };
@@ -152,8 +144,8 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
 
   const acceptButton = (
     <button type="button" className={`btn-sm ${needsAccept ? 'btn-primary' : 'btn-ghost'} self-start`} data-testid="bot-accept"
-      disabled={busy || !current?.sop.sha || !scriptsReadable}
-      onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '', scripts: shownScripts,
+      disabled={busy || !current?.sop.sha}
+      onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '',
         ...(current?.method?.sha ? { method_sha: current.method.sha } : {}) }))}>
       {t('ui.BotsOverlay.accept')}</button>
   );
@@ -181,8 +173,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             <div className="flex flex-col gap-1" data-testid="bot-changed-accepted">
               <span className="text-small font-semibold">{t('ui.BotsOverlay.sop')}</span>
               <pre className={pre}>{bot.accepted_sop ?? '—'}</pre>
-              <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.changedScripts', {
-                scripts: Object.keys(bot.accepted.scripts).join(', ') || '—',
+              <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.changedInputs', {
                 inputs: (bot.accepted.inputs ?? []).map(inputName).join(', ') || '—',
               })}</span>
             </div>
@@ -238,7 +229,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             style={{ color: `var(${Number(bot.status_params?.failed ?? 0) > 0 ? '--color-status-error' : STATE_VAR[bot.status]})` }}
             data-testid="bot-run-state">
             ● {t(`ui.BotsOverlay.state_${bot.status}`)}</span>
-          <span className={`min-w-0 text-small ${muted}`}>{verdict ? `${t('ui.BotSettings.runsOn', { place })} · ${verdict}` : t('ui.BotSettings.runsOn', { place })}</span>
+          <span className={`min-w-0 text-small ${muted}`}>{verdict}</span>
           {canPause && (
             <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
               onClick={() => run(() => botsService.setPaused(bot.id, !bot.paused))}>
@@ -246,17 +237,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             </button>
           )}
         </div>
-        {runsAt && runsAt !== 'local' && (
-          <span className={`text-small ${muted}`} data-testid="bot-runs-at">{t('ui.BotsOverlay.runsAt', { place: placeLabel(runsAt, t) })}</span>
-        )}
-        {homeReasons.map((r) => (
-          <span key={r} className="text-small text-[var(--color-status-error)]" data-testid="bot-unmet-need">{r}</span>
-        ))}
-        {delegated.map(([step, places]) => (
-          <span key={step} className={`text-small ${muted}`} data-testid={`bot-delegate-${step}`}>
-            {t(`ui.BotsOverlay.delegate_${step}`, { places: places.map((pl) => placeLabel(pl, t)).join(', ') })}
-          </span>
-        ))}
         {/* what it published in the person's name, beside Pause (what stops it); folded:
             a busy Bot's list is long */}
         {review && (
@@ -339,7 +319,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         <span className="text-body">
           {bot.accepted.at ? t('ui.BotsOverlay.acceptedAt', { time: fmtTs(bot.accepted.at) }) : t('ui.BotsOverlay.notAccepted')}
         </span>
-        {(sopDiffers || scriptsDiffer) && (
+        {sopDiffers && (
           <span className="text-small text-[var(--color-status-warning)]" data-testid="bot-sop-differs">{t('ui.BotsOverlay.sopDiffers')}</span>
         )}
         {needsAccept && acceptButton}
@@ -348,13 +328,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotSettings.fullText')}</summary>
             <div className="flex flex-col gap-2 pt-2">
               <pre className={pre} data-testid="bot-current-sop">{current.sop.text ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-              {current.scripts.map((s) => (
-                <div key={s.measure} className="flex flex-col gap-1">
-                  <span className="font-mono text-small">{s.measure}</span>
-                  <pre className={pre} data-testid={`bot-current-script-${s.measure}`}>{s.code ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-                </div>
-              ))}
-              {current.scripts.length > 0 && <SandboxNote sandbox={bot.measure_sandbox} t={t} />}
               {current.method && (
                 <div className="flex flex-col gap-1">
                   <span className="font-mono text-small">{t('ui.BotDrafts.method', { name: current.method.name })}</span>

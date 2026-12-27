@@ -316,14 +316,6 @@ def test_the_needs_you_words_for_a_lapsed_sign_in():
     assert aa._ssh_swarm_fix("m1", ssh.SIGNIN_EXPIRED) is False, "the person's sign-in is theirs to renew"
 
 
-def test_a_bot_that_needs_the_private_network_is_not_homed_on_a_lapsed_sign_in():
-    from core.bots import runtime
-    from core.carriers import ssh
-    offer = Offer(ssh.SSH, "s1", "dev-dsk", TIER_WARM, reaches_private=True, blocked=ssh.SIGNIN_EXPIRED)
-    assert runtime._obstacles(offer, {"s1": 1}) == [runtime.SIGNIN_EXPIRED]
-    assert runtime.SIGNIN_EXPIRED in runtime.TRANSIENT
-
-
 # ── review round 1: the answer's own lifetime, and what a lapsed sign-in does not block ──────
 
 def test_a_check_that_could_not_answer_keeps_the_last_answer_by_its_own_time(monkeypatch, looks):

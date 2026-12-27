@@ -60,13 +60,6 @@ def _filtered(needs: Needs, o: Offer) -> Optional[str]:
     lacking = sorted(set(needs.capabilities) - offer_capabilities(o))
     if lacking:
         return "capability:" + ",".join(lacking)
-    # a Bot's needs (core/bots/runtime); a Swarm Out task has none of them
-    if set(needs.personal_channels) - set(o.personal_channels):
-        return "personal_channels"
-    if needs.private_context and not o.private_context:
-        return "private_context"
-    if needs.always_on and not o.always_on:
-        return "always_on"
     if o.brain_lock_scope == "machine" and (o.location_id in needs.held or o.name in needs.held):
         return "held"
     if needs.named is not None and needs.named not in (o.name, o.location_id):
@@ -88,9 +81,8 @@ def _filtered(needs: Needs, o: Offer) -> Optional[str]:
 
 
 def place(needs: Needs, offers: list[Offer]) -> Placement:
-    """Filter (private reach, the task's capability needs, a Bot's needs, Brain lock by
-    machine, a named location, a
-    blocked offer, a running offer at its capacity unless it is named), then
+    """Filter (private reach, the task's capability needs, Brain lock by machine, a named
+    location, a blocked offer, a running offer at its capacity unless it is named), then
     order by tier (elastic, a running Hive with room, stopped EC2) and within a tier by
     ``Offer.load_key``. A stopped EC2 Hive is a candidate only when no running EC2 Hive can
     take the task and either none was offered or every blocked one was left out as

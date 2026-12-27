@@ -13,7 +13,7 @@ Routes:
 - ``POST /api/inbox/items/{id}/redraft``        -> ``DraftOut``
 - ``POST /api/inbox/items/{id}/draft/shown`` ``DraftShownRequest`` -> ``DraftShownOut`` (the desktop UI
   displayed that draft with that text; 403 caller is not the person, 409 ``draft_mismatch`` /
-  ``text_mismatch``; the only writer of a draft's shown record, which a Slack Send button needs)
+  ``text_mismatch``; the only writer of a draft's shown record)
 - ``POST /api/inbox/items/{id}/send``  ``SendRequest`` -> ``SendOut`` (403 caller is not the person;
   409 ``target_changed`` / ``redacted`` / ``not_open``; the only route that sends)
 - ``POST /api/inbox/items/{id}/action`` ``ItemActionRequest`` -> ``ItemOut`` (later / dismiss / done /

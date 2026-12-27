@@ -10,13 +10,23 @@ Questions:
 """
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from core.inbox import drafts
-from core.inbox.slack_button import seen, text_sha
 from schemas import inbox as contract
 from tests import inbox_fakes as fx
 from tests.caller_helpers import NOT_PERSON
+
+
+def text_sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def seen(row: dict) -> bool:
+    """*row* is recorded as shown with the text it has now."""
+    return bool(row["shown_at"]) and row["shown_sha"] == text_sha(row["text"])
 
 
 @pytest.fixture

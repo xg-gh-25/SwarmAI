@@ -6,12 +6,6 @@ What is tested:
 - every status carries a code and its parameters next to the English reason
   (``runner.bot_status``), and the card and the page send them (``status_code``,
   ``status_params``) so the page can say it in the person's language;
-- a home whose every unmet code is transient (the machine is off, does not answer) is
-  ``home_unavailable``: the runner keeps the Bot ``not_started`` (it is not woken) and the
-  card says ``cant_run``; a home that can never run it is ``home_cannot``;
-- the list and the page answer at once with the last known home check, marked
-  ``home_checking``, while the machines are checked in the background; the time of a cold
-  read with a home that does not answer is printed (the run's measure);
 - inputs: any input kind whose source is ready can be added again after it was taken away,
   also one ``bot.yaml`` names but was never accepted; an unknown kind or one whose source is
   missing is refused; the page offers every ready kind the Bot does not read; the Inbox
@@ -19,34 +13,26 @@ What is tested:
 - SOP proposals: declining is the person's, marks the proposal declined and closes the
   escalation that asked for it; a proposal accepted, declined, or whose escalation the
   person closed is no longer listed;
-- accepting: the page carries the SOP and scripts as they are now with their hashes;
-  ``POST /accept`` needs the hashes of what the page showed and refuses others (409).
+- accepting: the page carries the SOP as it is now with its hash; ``POST /accept`` needs
+  the hash of what the page showed and refuses others (409).
 Methodology: the Bots fixtures (tests/bots_fixtures), the Inbox Bot fixtures for the inputs,
 the real store, runner and router on a bare FastAPI app with the person as the caller.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import os
-import time
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from core.bots import executor, ledger, runner, runtime, store
+from core.bots import executor, ledger, runner, store
 from core.bots.definition import valid_bot_id
 from routers import bots as bots_router
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 from tests.caller_helpers import AGENT, PERSON, with_caller
-
-
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
 
 
 def _app():
@@ -112,9 +98,8 @@ def test_the_card_and_the_page_send_the_code(tmp_path, monkeypatch):
     card = c.get("/api/bots").json()[0]
     assert card["status"] == "not_started" and card["status_code"] == "no_sop"
     assert card["status_params"] == {} and card["status_reason"].startswith("its SOP is not accepted")
-    assert card["home_checking"] is False
     page = c.get(f"/api/bots/{BOT}").json()
-    assert page["status_code"] == "no_sop" and page["home_checking"] is False
+    assert page["status_code"] == "no_sop"
 
 
 def test_the_card_and_the_page_name_a_failing_bots_last_reason(tmp_path, monkeypatch):
@@ -130,92 +115,6 @@ def test_the_card_and_the_page_name_a_failing_bots_last_reason(tmp_path, monkeyp
     assert "tries again" in card["status_reason"]
     page = c.get(f"/api/bots/{BOT}").json()
     assert page["status_code"] == "online" and page["status_params"] == want
-
-
-# ── a home that cannot run the Bot now ───────────────────────────────────────
-
-def _home(defn_ws, unmet):
-    defn = runner.load_bot(defn_ws, BOT)
-    needs = runtime.bot_needs(defn)
-    return runtime.HomeCheck(home=defn.runtime_home, accepted=False, unmet=tuple(unmet),
-                             reasons=tuple(runtime.words(u, defn.runtime_home) for u in unmet),
-                             needs=needs, at=time.time())
-
-
-def test_a_home_that_does_not_answer_is_cant_run_and_not_woken(tmp_path, monkeypatch):
-    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    bf.ready_bot(ws)        # goal and the acceptance
-    adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread()]))
-    runtime._CHECKS[BOT] = _home(ws, [runtime.NO_ANSWER])
-    status = runner.bot_status(ws, BOT)
-    assert status.state == runner.NOT_STARTED, "the runner does not wake it"
-    assert status.code == "home_unavailable"
-    assert status.params["place"] == "cloud-desktop:office"
-    assert status.params["unmet"] == [runtime.NO_ANSWER]
-    assert status.params["reasons"] == ["Cloud Desktop office does not answer now"]
-    assert asyncio.run(runner.wake(BOT, {"kind": "manual"}, workspace=ws)) == runner.NOT_STARTED
-    assert adapter.pending_calls == 0
-    app, _who = _app()
-    card = TestClient(app).get("/api/bots").json()[0]
-    assert card["status"] == "cant_run" and card["status_code"] == "home_unavailable"
-    # a stopped Hive too; a need it can never meet is not "can't run now"
-    runtime._CHECKS[BOT] = _home(ws, [runtime.STOPPED, runtime.NO_ANSWER])
-    assert runner.bot_status(ws, BOT).code == "home_unavailable"
-    runtime._CHECKS[BOT] = _home(ws, [runtime.NO_ANSWER, "private"])
-    assert runner.bot_status(ws, BOT).code == "home_cannot"
-    assert TestClient(app).get("/api/bots").json()[0]["status"] == "not_started"
-
-
-class _OffMachine:
-    """A Swarm Out carrier whose machine is off: its offers take *wait* seconds (a probe
-    of a machine that does not answer), then the machine is unreachable."""
-
-    def __init__(self, wait: float) -> None:
-        self.wait = wait
-
-    async def offers(self, needs):
-        from core.carriers.base import SSH, TIER_WARM, Offer
-        await asyncio.sleep(self.wait)
-        return [Offer(carrier=SSH, location_id="loc-office", name="office", tier=TIER_WARM,
-                      blocked="unreachable", personal_channels=("inbox",), private_context=True)]
-
-
-def test_the_list_answers_at_once_with_the_last_known_home_while_checking(tmp_path, monkeypatch, capsys):
-    """Cold open with a Bot whose machine is off: the list and the page answer without
-    waiting for the check (BOTS_MEASURE_PROBE_S: how long the machine's probe takes, the
-    real bound being runtime.OFFERS_TIMEOUT_S); the check finishes in the background and a
-    later read shows its result."""
-    from core.carriers import registry
-    probe = float(os.environ.get("BOTS_MEASURE_PROBE_S", "1.5"))
-    ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    bf.ready_bot(ws)        # goal and the acceptance
-    monkeypatch.setattr(registry, "carrier", lambda kind: _OffMachine(probe))
-    app, _who = _app()
-    with TestClient(app) as c:
-        t0 = time.monotonic()
-        cards = c.get("/api/bots").json()
-        list_s = time.monotonic() - t0
-        t0 = time.monotonic()
-        page = c.get(f"/api/bots/{BOT}").json()
-        page_s = time.monotonic() - t0
-        print(f"\nMEASURE cold open, home probe {probe:.1f}s: GET /api/bots {list_s * 1000:.0f} ms, "
-              f"GET /api/bots/{BOT} {page_s * 1000:.0f} ms")
-        assert list_s < 1.0 and page_s < 1.0, (list_s, page_s)
-        (card,) = cards
-        assert card["home"] is None and card["home_checking"] is True
-        assert card["status_code"] == "home_checking" and page["home_checking"] is True
-        c.portal.call(asyncio.sleep, probe + 0.5)
-        card = c.get("/api/bots").json()[0]
-        assert card["home"] is not None and card["home"]["unmet"] == [runtime.NO_ANSWER]
-        assert card["status"] == "cant_run"
-        # the last known answer is shown at once while the next check runs
-        monkeypatch.setattr(bots_router, "CHECK_FRESH_S", 0)
-        t0 = time.monotonic()
-        card = c.get("/api/bots").json()[0]
-        assert time.monotonic() - t0 < 1.0
-        assert card["status"] == "cant_run" and card["home_checking"] is True
-        for task, _key in list(bots_router._CHECKING.values()):
-            c.portal.call(lambda t=task: t.cancel())
 
 
 # ── inputs ───────────────────────────────────────────────────────────────────
@@ -284,9 +183,9 @@ async def test_an_input_whose_source_is_missing_is_not_added(tmp_path, monkeypat
         # another Bot reading only the calendar: the Inbox is offered while a conversation
         # source is connected, and refused once none is
         other = ws / "Bots" / "meet"
-        (other / "scripts").mkdir(parents=True)
+        other.mkdir(parents=True)
         (other / "bot.yaml").write_text("name: Meet\nkeeps: meetings\ninputs: [calendar]\ntriggers:\n"
-                                        "  - timer: \"07:45\"\nruntime:\n  home: local\n", encoding="utf-8")
+                                        "  - timer: \"07:45\"\n", encoding="utf-8")
         (other / "SOP.md").write_text("# SOP\n", encoding="utf-8")
         store.accept(ws, "meet", inputs=["calendar"])
         assert (await c.get("/api/bots/meet")).json()["offers"] == ["inbox"]
@@ -400,15 +299,13 @@ def test_a_decided_proposal_is_not_listed(tmp_path, monkeypatch):
 # ── accepting what the page showed ───────────────────────────────────────────
 
 def test_accept_needs_the_shas_of_what_the_page_showed(tmp_path, monkeypatch):
-    ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
+    ws = bf.make_workspace(tmp_path, monkeypatch)
     app, _who = _app()
     c = TestClient(app)
     page = c.get(f"/api/bots/{BOT}").json()
     sop = (ws / "Bots" / BOT / "SOP.md").read_text(encoding="utf-8")
-    code = (ws / "Bots" / BOT / "scripts" / "handled_share.py").read_text(encoding="utf-8")
-    assert page["current"]["sop"] == {"text": sop, "sha": _sha(sop)}
-    assert page["current"]["scripts"] == [{"measure": "handled_share", "code": code, "sha": _sha(code)}]
-    shown = {"sop_sha": _sha(sop), "scripts": {"handled_share": _sha(code)}}
+    assert page["current"] == {"sop": {"text": sop, "sha": _sha(sop)}}
+    shown = {"sop_sha": _sha(sop)}
     assert c.post(f"/api/bots/{BOT}/accept", json={}).status_code == 422, "nothing shown"
     # the SOP changed after the page was read
     (ws / "Bots" / BOT / "SOP.md").write_text("# changed by a session\n", encoding="utf-8")
@@ -416,26 +313,18 @@ def test_accept_needs_the_shas_of_what_the_page_showed(tmp_path, monkeypatch):
     assert r.status_code == 409 and r.json()["detail"]["code"] == "changed"
     assert store.get_accepted(BOT) == {}
     (ws / "Bots" / BOT / "SOP.md").write_text(sop, encoding="utf-8")
-    bad = {**shown, "scripts": {"handled_share": "0" * 64}}
-    assert c.post(f"/api/bots/{BOT}/accept", json=bad).status_code == 409
-    assert store.get_accepted(BOT) == {}
     r = c.post(f"/api/bots/{BOT}/accept", json=shown)
     assert r.status_code == 200 and r.json()["sop_sha"] == _sha(sop)
-    # a proposal is accepted with the scripts shown too, and only the text shown
+    # of a proposal, only the text shown is accepted
     pid = _proposal("# SOP v2\n")
     prop = c.get(f"/api/bots/{BOT}").json()["proposals"][0]
     before = store.get_accepted(BOT)
-    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"]})
-    assert r.status_code == 422, "no scripts: nothing shown"
-    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"],
-                                                "scripts": {"handled_share": "0" * 64}})
-    assert r.status_code == 409
-    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64,
-                                                "scripts": shown["scripts"]})
+    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid})
+    assert r.status_code == 409, "no hash: nothing shown"
+    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "changed"
     assert store.get_accepted(BOT) == before
     assert (ws / "Bots" / BOT / "SOP.md").read_text(encoding="utf-8") == sop, "a refused accept writes nothing"
-    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"],
-                                                "scripts": shown["scripts"]})
+    r = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"]})
     assert r.status_code == 200 and store.get_accepted(BOT)["sop"]["text"] == "# SOP v2\n"
 

@@ -384,7 +384,7 @@ async def test_calendar_not_used_until_accepted(tmp_path, monkeypatch):
     assert cal.calls == [], "an input the person did not accept is not read"
     assert "Budget sync" not in slack.posts[0]
     assert _last()["inputs_not_accepted"] == ["calendar"]
-    # the page's general Accept (SOP and scripts) does not accept the session's input either
+    # the page's general Accept (the SOP) does not accept the session's input either
     store.accept(ws, INBOX_BOT)
     assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox"]
     # an acceptance recorded before acceptances listed inputs accepted the Inbox only

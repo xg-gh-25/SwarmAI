@@ -1,5 +1,5 @@
 """What the Bots K package handed on (its report, run_fe87200b): a route that closes a
-tracked item, the measure sandbox on the accept form, ``definition_io`` as the seed's
+tracked item, ``definition_io`` as the seed's
 writer of ``bot.yaml``, and what the changed-records view shows of a changed definition.
 """
 from __future__ import annotations
@@ -15,14 +15,9 @@ from tests.bots_fixtures import BOT
 from tests.caller_helpers import AGENT, PERSON, with_caller
 
 
-@pytest.fixture(autouse=True)
-def _no_home_checks_from_other_tests(monkeypatch):
-    bf.reset_home_checks(monkeypatch)
-
-
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
+    ws = bf.make_workspace(tmp_path, monkeypatch)
     app = FastAPI()
     app.include_router(bots_router.router)
     tc = TestClient(app)
@@ -56,13 +51,10 @@ def test_close_tracked_route(client):
     assert c.post(f"/api/bots/{BOT}/tracked/tr-1/close", json={"why": "other"}).status_code == 422
 
 
-def test_detail_shows_sandbox_and_changed_definition(client, monkeypatch):
+def test_detail_shows_a_changed_definition(client):
     c, ws = client
     bf.ready_bot(ws)
-    monkeypatch.setattr(executor, "measure_sandbox",
-                        lambda: {"sandboxed": False, "why": "bubblewrap is not installed"})
     page = c.get(f"/api/bots/{BOT}").json()
-    assert page["measure_sandbox"] == {"sandboxed": False, "why": "bubblewrap is not installed"}
     assert page["definition_text"] is None, "shown only when the definition is what changed"
     # a session edits bot.yaml directly: the page shows the file whole, beside the confirm
     path = ws / "Bots" / BOT / "bot.yaml"

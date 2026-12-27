@@ -37,7 +37,7 @@ from hive import ssh_provisioner as sp
 from tests import _ssh_machine_store as store
 
 GOOD = {"streaming": 0, "saturated": False, "memory_percent": 20.0, "capable": True, "cert_valid_until": None,
-        "cert_unreadable": False, "bots": 0, "build_id": None, "bot_inputs": ()}
+        "cert_unreadable": False, "build_id": None}
 
 
 @pytest.fixture
@@ -273,7 +273,7 @@ def test_a_certificate_ending_within_the_hour_is_said_while_a_task_runs_there(ma
     assert _needs_you(monkeypatch) == [], "no task there: the panel says it, Needs You does not"
     monkeypatch.setattr(swarm_out, "in_flight_at", lambda lid, name=None: 1 if lid == "s1" else 0)
     (item,) = _needs_you(monkeypatch)
-    assert item.id == "ssh_machine:s1:cert_soon" and item.tier == "blocking" and "mwinit -o" in item.detail
+    assert item.id == "ssh_machine:s1:cert_soon" and item.tier == "blocking" and "renew it on the machine" in item.detail
     carrier._LAST["s1"] = (now, dict(GOOD, cert_valid_until=now + 2 * 3600), False)
     assert _needs_you(monkeypatch) == []
 

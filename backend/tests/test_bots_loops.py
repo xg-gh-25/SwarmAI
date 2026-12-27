@@ -615,8 +615,8 @@ def test_a_loop_only_wake_sends_exactly_one_message(bot, monkeypatch):
     assert asyncio.run(wake(ws, datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL))) == "done"
     [message] = sent
     assert "waiting for an answer" in message.text and "you promised: send the deck" in message.text
-    assert message.title.endswith(" · open loops: 2"), message.title
-    assert all(not line.reply_item for line in message.lines), "no Send button on a reminder"
+    title = message.text.splitlines()[0]
+    assert title.endswith(" · open loops: 2"), title
     last = records("wake")[-1]
     assert last["dm"]["delivered"] is True and sorted(last["dm"]["reminders"]) == \
         sorted(i["item"] for i in open_loops())

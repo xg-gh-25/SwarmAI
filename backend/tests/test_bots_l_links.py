@@ -64,8 +64,8 @@ def test_wake_message_links_carry_item(tmp_path, monkeypatch, owner):
     entry = asyncio.run(executor.send_wake_message(ctx))
     assert entry["delivered"] is True
     (message,) = owner
-    # a line's link is kept as the message shows it: Slack's escaping (& as &amp;)
-    links = [line.link.replace("&amp;", "&") for line in message.lines if line.link]
+    # a line's link is as the message shows it: Slack's escaping (& as &amp;)
+    links = [ln.strip().replace("&amp;", "&") for ln in message.text.splitlines() if "swarmai://" in ln]
     assert dm.open_link(BOT, "t3", "it_00000000000000b2") in links, "the digest's reply item"
     assert dm.open_link(BOT, "t1", "it_00000000000000a1") in links, "the thread's Inbox item"
     assert dm.open_link(BOT, "t2") in links, "no item: the thread only"

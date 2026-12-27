@@ -36,12 +36,10 @@ after the source sent.
 The reply runs in its own task, shielded from the request: a client that disconnects
 mid-send does not cancel it, so the row always reaches its outcome.
 
-Two callers start a send, both the person's: the route, for their click in the app (origin
-``click``); and ``core.inbox.slack_button``, for their press of Send on a line of a Bot's
-Slack DM (origin ``slack_button``; its own owner and single-use token checks come first,
-design 2026-11-27-bots §18). Both go through the same checks, reservation and recording
-here (``_send``). A Bot never sends: its replies wait as drafts for the person
-(core.bots.actions). Rows an older version's Bot sent itself (origin ``auto:bot:<id>``)
+One caller starts a send, the person's: the route, for their click in the app (origin
+``click``). A Bot never sends: its replies wait as drafts for the person
+(core.bots.actions). A row an older version recorded with origin ``slack_button`` (a Send
+button on a Bot's Slack DM) is the person's own too. Rows an older version's Bot sent itself (origin ``auto:bot:<id>``)
 are still reconciled and recorded as ``origin: auto`` feedback, and a resend of one is the
 person's click.
 
@@ -197,25 +195,10 @@ async def _checks(item: dict, source_row: dict, source: Source, text: str,
     return ref, target
 
 
-#: the origins a person's own send may have (module docstring)
-_PERSON_ORIGINS = frozenset({SendOrigin.CLICK, SendOrigin.SLACK_BUTTON})
-
-
 async def send_item(item_id: str, text: str, shown_sha: str,
-                    draft_id: Optional[str] = None,
-                    origin: SendOrigin = SendOrigin.CLICK) -> dict:
-    """Send one reply on the person's click (``origin``: ``click`` in the app, or
-    ``slack_button`` on a Bot's Slack DM). Returns ``SendOut`` fields."""
-    origin = SendOrigin(origin)     # a raw "click" too; anything unknown raises ValueError
-    if origin not in _PERSON_ORIGINS:
-        raise ValueError(f"not a person's send origin: {origin.value!r}")
-    return await _send(item_id, text, shown_sha, draft_id, origin.value)
-
-
-async def _send(item_id: str, text: str, shown_sha: str, draft_id: Optional[str],
-                origin: str) -> dict:
-    """The one send path (module docstring): *origin* is the row's, already checked by
-    the caller."""
+                    draft_id: Optional[str] = None) -> dict:
+    """Send one reply on the person's click in the app (module docstring). Returns
+    ``SendOut`` fields."""
     from database import db
     item, source_row = await _load(item_id)
     source = await _open(source_row)
@@ -224,7 +207,7 @@ async def _send(item_id: str, text: str, shown_sha: str, draft_id: Optional[str]
         ref, target = await _checks(item, source_row, source, text, shown_sha)
         stamp = store.ts(store.now())
         row = {"id": store.new_id("snd"), "item_id": item_id, "source_id": item["source_id"],
-               "draft_id": draft_id, "origin": origin,
+               "draft_id": draft_id, "origin": SendOrigin.CLICK.value,
                "target": _target_json(target), "target_sha": shown_sha, "text": text,
                "status": SendStatus.RESERVED.value, "external_msg_id": None, "url": "",
                "error": "", "created_at": stamp, "sent_at": None, "updated_at": stamp}

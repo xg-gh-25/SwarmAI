@@ -21,7 +21,9 @@ on ``_normalize_event()`` → ``_on_message()`` for gateway delivery.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -155,6 +157,20 @@ _AUTH_ERROR_CODES = frozenset({
     "token_expired", "org_login_required", "ekm_access_denied",
     "missing_scope",  # permanent — scope can't self-fix
 })
+
+
+#: error codes with which Slack may still have done what was asked (its server failed)
+_UNSURE_ERROR_CODES = frozenset({"fatal_error", "internal_error", "service_unavailable", "request_timeout"})
+
+
+def _is_refusal(exc: Exception) -> bool:
+    """Whether *exc* is Slack's clear "no": an error code of its own, not a server failure.
+    A timeout, a dropped connection or an answer that is not Slack's says nothing."""
+    resp = getattr(exc, "response", None)
+    data, status = getattr(resp, "data", None), getattr(resp, "status_code", None)
+    code = str(data.get("error") or "") if isinstance(data, dict) else ""
+    return isinstance(status, int) and status < 500 and code not in _UNSURE_ERROR_CODES \
+        and re.fullmatch(r"[a-z0-9_]+", code) is not None
 
 
 def _is_auth_error(exc: Exception) -> bool:
@@ -481,10 +497,6 @@ class SlackChannelAdapter(ChannelAdapter):
         bolt_app.event("member_joined_channel")(self._handle_member_joined)
         bolt_app.action(_APPROVAL_ACTION_ALLOW)(self._handle_block_action)
         bolt_app.action(_APPROVAL_ACTION_DENY)(self._handle_block_action)
-        # a Bot DM's Send button (core.inbox.slack_button): its own handler, never the
-        # approval callback (resolve_approval ignores any other action id)
-        from core.inbox.slack_button import ACTION_SEND
-        bolt_app.action(ACTION_SEND)(self._handle_inbox_send)
 
     def _handle_member_joined(self, event: dict, say=None) -> None:
         """A member joined a channel the bot is in.
@@ -533,29 +545,8 @@ class SlackChannelAdapter(ChannelAdapter):
                 self._on_approval(self.channel_id, action_id, value, clicker_id),
             )
 
-    def _handle_inbox_send(self, body: dict, ack=None, say=None) -> None:
-        """A Send button on a Bot's DM to the person was pressed (block_actions over
-        Socket Mode, so Slack authenticated the payload and its ``user``). Ack, then hand
-        the whole payload to ``core.inbox.slack_button.dispatch_click`` on the main loop:
-        the owner, token, draft and recipient checks all live there."""
-        if ack is not None:
-            try:
-                ack()
-            except Exception as exc:  # noqa: BLE001 — Slack retries an unacked click; the click is still handled
-                logger.debug("Slack channel %s: ack of a Send click failed: %s", self.channel_id, exc)
-        if self._stopped:
-            return
-        main_loop = self._loop
-        if main_loop is None or main_loop.is_closed():
-            logger.warning("Slack channel %s: a Send button click arrived with no event loop; "
-                           "ignored", self.channel_id)
-            return
-        from core.inbox import slack_button
-        main_loop.call_soon_threadsafe(slack_button.dispatch_click, self, body)
-
-    def interactive_ready(self) -> bool:
-        """Whether a button click on a message this adapter posts can reach it now: started,
-        in Socket Mode (the polling fallback receives no interactions) and the Socket Mode
+    def socket_ready(self) -> bool:
+        """Whether this adapter is connected now: started, in Socket Mode, and the Socket Mode
         client says it is connected. Fail-closed, unlike ``_is_socket_connected``'s stall
         probe: a connection state it cannot read is not ready."""
         if self._stopped or self._slack_client is None or self._connection_mode != "socket":
@@ -585,40 +576,28 @@ class SlackChannelAdapter(ChannelAdapter):
             return None
         return ((result.get("channel") or {}).get("id")) or None
 
-    async def post_blocks(self, channel: str, blocks: list, text: str) -> Optional[str]:
-        """Post *blocks* verbatim with the notification *text*; the message ts, or None
-        when Slack did not take it."""
+    async def post_text(self, channel: str, text: str) -> Optional[str]:
+        """Post *text* as it is; the message ts, or None when nothing was posted (Slack
+        refused it, or there is no client). A request with no clear answer (``_is_refusal``)
+        may have been taken: it raises, and is never sent again, by the SDK either."""
         client = self._slack_client
         if client is None:
             return None
+        once = copy.copy(client)
+        once.retry_handlers = []
         loop = asyncio.get_running_loop()
         try:
-            result = await loop.run_in_executor(None, lambda: client.chat_postMessage(
-                channel=channel, text=text[:_TEXT_FALLBACK_LIMIT], blocks=blocks))
+            result = await loop.run_in_executor(
+                None, lambda: once.chat_postMessage(channel=channel, text=text))
         except Exception as exc:  # noqa: BLE001
             if _is_auth_error(exc):
-                await self._report_auth_failure(f"AUTH_ERROR: post_blocks: {exc}")
-            logger.info("Slack channel %s: post_blocks failed (%s)", self.channel_id,
+                await self._report_auth_failure(f"AUTH_ERROR: post_text: {exc}")
+            logger.info("Slack channel %s: post_text failed (%s)", self.channel_id,
                         type(exc).__name__)
+            if not _is_refusal(exc):
+                raise
             return None
         return result.get("ts") or None
-
-    async def update_blocks(self, channel: str, ts: str, blocks: list, text: str) -> bool:
-        """Replace message *ts* in *channel* (one this bot posted) with *blocks*."""
-        client = self._slack_client
-        if client is None:
-            return False
-        loop = asyncio.get_running_loop()
-        try:
-            await loop.run_in_executor(None, lambda: client.chat_update(
-                channel=channel, ts=ts, text=text[:_TEXT_FALLBACK_LIMIT], blocks=blocks))
-        except Exception as exc:  # noqa: BLE001
-            if _is_auth_error(exc):
-                await self._report_auth_failure(f"AUTH_ERROR: update_blocks: {exc}")
-            logger.info("Slack channel %s: update_blocks failed (%s)", self.channel_id,
-                        type(exc).__name__)
-            return False
-        return True
 
     async def send_blocks_to_user(
         self, user_id: str, blocks: list, fallback: str

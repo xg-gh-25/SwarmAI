@@ -6,15 +6,8 @@
     triggers:
       - input: inbox          # wake when the input stores new items
       - timer: "08:00"        # wake at this local time every day
-    runtime:
-      home: local             # local | elastic | cloud-desktop:<name> | hive:<name> | auto
-      always_on: false        # a trigger needs a machine that is up while this one is off
-      needs_private: ""       # why it needs a private network (internal resources), or empty
-      delegate:               # steps of a wake that may run elsewhere (design §7, B4)
-        research: [elastic]   # places tried in order: elastic | cloud-desktop:<name> |
-                              # hive:<name> | auto
-    measures: [handled_share] # script ids: Bots/<id>/scripts/<id>.py
-    headline: handled_share   # optional: the measure the Bots list shows beside the Bot
+    measures: [misrouted]     # optional: the measures the weekly report lists first
+    headline: handled_by_hand_share   # optional: the measure the Bots list shows beside it
     report: weekly            # weekly | daily | none
     method: s_some-review/references/bot-mode.md   # optional: <skill>/<file>, a review's method
     review:                   # optional, a Bot that reviews a change: its review bar
@@ -25,22 +18,22 @@
 
 The person drafts it with Swarm in an owner session. ``load_bot`` never raises: what
 is wrong is listed in ``problems``, and a Bot with a problem is never woken
-(``runner.bot_status``). Whether its home can run it is not decided here: the place is
-checked against the Bot's needs (``core.bots.runtime``), and a Bot whose home cannot meet
-them does not start.
+(``runner.bot_status``). A ``runtime`` key (an older version's: where the Bot ran) is
+accepted and ignored, whatever it holds: a Bot runs where the Bot runtime does
+(``core.bots.triggers``).
 
 The goal is not here: it is the person's words, kept in the protected store
-(``core.bots.store``). The SOP (``SOP.md``) and the scripts sit next to this file and
-are in ``protected_paths.runs_later_rules``; a wake uses only the SOP text and the
-script hashes the person accepted.
+(``core.bots.store``). The SOP (``SOP.md``) sits next to this file and is in
+``protected_paths.runs_later_rules``; a wake uses only the SOP text the person accepted.
 
 ``with_input(text, kind)`` adds an input to a definition's text, keeping the rest of it
 (``store.add_input``, the Bot page's "add" of an input); ``without_input(text, kind)`` takes
 one out with its triggers (``store.remove_input``).
 
-``headline`` names the one measure the Bots list shows on the Bot's row (core/bots/cards):
-any measure id, a script's or one an input computes itself (the Inbox's
-``handled_by_hand_share``), so it need not be in ``measures``.
+``measures`` and ``headline`` name measures the product computes (an input's own,
+``report.DIRECTIONS``); ``headline`` is the one the Bots list shows on the Bot's row
+(core/bots/cards) and need not be in ``measures``. Any other id (an older version's measure
+script) is ignored.
 
 ``method`` (design 2026-12-08-bots-review §3.6) names one file of a skill written for a
 Bot that reviews a change: ``<skill folder>/<path in it>`` (a relative path of ``.md`` file,
@@ -58,8 +51,7 @@ out. Every value only makes the Bot quieter or earlier, never looser than the pr
 floor, so it is not part of what the person accepts.
 
 Public: ``BOTS_DIR``, ``BotDefinition``, ``ReviewBar``, ``REVIEW_KEYS``, ``WHEN_CLEAN``, ``load_bot``, ``list_bots``, ``bot_dir``,
-``valid_bot_id`` (never one of ``RESERVED_IDS``), ``valid_place``, ``RUNTIME_HOMES``,
-``DELEGABLE_STEPS``, ``with_input``, ``without_input``.
+``valid_bot_id`` (never one of ``RESERVED_IDS``), ``with_input``, ``without_input``.
 """
 from __future__ import annotations
 
@@ -70,22 +62,18 @@ from typing import Any, Optional
 
 import yaml
 
+from core.bots.report import DIRECTIONS
 from core.bots.review import COMMENT_MIN, SEVERITIES, STABLE_S
 
 BOTS_DIR = "Bots"
 DEFINITION_FILE = "bot.yaml"
 SOP_FILE = "SOP.md"
-SCRIPTS_DIR = "scripts"
 
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 _MEASURE_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,40}")
 _TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 REPORTS = ("weekly", "daily", "none")
-#: the runtime homes a definition may name (design §7): a ``:`` ends a prefix a machine's
-#: name follows
-RUNTIME_HOMES = ("local", "elastic", "cloud-desktop:", "hive:", "auto")
-#: the steps of a wake that may be sent to another place (``runtime.delegate``)
-DELEGABLE_STEPS = ("research",)
+#: the keys of ``bot.yaml``; ``runtime`` is ignored (module docstring)
 _KEYS = {"name", "keeps", "inputs", "triggers", "runtime", "measures", "headline", "report",
          "method", "review"}
 #: the keys of ``review`` (module docstring)
@@ -97,10 +85,6 @@ STABLE_AFTER_RANGE = (0, 1800)
 #: ``method``: a skill folder name, then a relative path of a ``.md`` file inside it
 _METHOD_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]{0,80})/((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}/){0,4}"
                         r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.md)")
-_RUNTIME_KEYS = {"home", "always_on", "needs_private", "delegate"}
-#: a machine name as Swarm Out keeps it (core/swarm_out.NAME_RE)
-_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
-NEEDS_PRIVATE_CHARS = 300
 
 
 @dataclass(frozen=True)
@@ -129,11 +113,6 @@ class BotDefinition:
     keeps: str = ""
     inputs: list[str] = field(default_factory=list)
     triggers: list[Trigger] = field(default_factory=list)
-    runtime_home: str = ""
-    runtime_always_on: bool = False
-    runtime_needs_private: str = ""
-    #: step -> the places it may run, in order (``DELEGABLE_STEPS``)
-    delegate: dict[str, list[str]] = field(default_factory=dict)
     measures: list[str] = field(default_factory=list)
     #: the measure the Bots list shows on the Bot's row ('' for none named, module docstring)
     headline: str = ""
@@ -173,70 +152,6 @@ def bot_dir(workspace: Path, bot_id: str) -> Path:
     if not valid_bot_id(bot_id):
         raise ValueError(f"not a Bot id: {bot_id!r}")
     return bots_root(workspace) / bot_id
-
-
-def script_path(workspace: Path, bot_id: str, measure: str) -> Path:
-    return bot_dir(workspace, bot_id) / SCRIPTS_DIR / f"{measure}.py"
-
-
-def valid_place(place: Any, *, home: bool = True) -> bool:
-    """A place a definition may name: ``local`` (only as a home), ``elastic``, ``auto``,
-    ``cloud-desktop:<name>``, ``hive:<name>`` (a machine's name as Swarm Out lists it)."""
-    if not isinstance(place, str):
-        return False
-    if place in ("elastic", "auto") or (home and place == "local"):
-        return True
-    for prefix in ("cloud-desktop:", "hive:"):
-        if place.startswith(prefix) and _NAME_RE.fullmatch(place[len(prefix):]):
-            return True
-    return False
-
-
-def _runtime(runtime: Any, out: BotDefinition, problems: list[str]) -> None:
-    if not isinstance(runtime, dict):
-        problems.append("runtime.home is required (local)")
-        return
-    for key in sorted(set(runtime) - _RUNTIME_KEYS):
-        problems.append(f"unknown key runtime.{key}")
-    home = runtime.get("home")
-    if not isinstance(home, str) or not home:
-        problems.append("runtime.home is required (local)")
-    elif not valid_place(home):
-        problems.append(f"unknown runtime.home {home!r} (local, elastic, cloud-desktop:<name>, "
-                        "hive:<name>, auto)")
-    else:
-        out.runtime_home = home
-    always_on = runtime.get("always_on", False)
-    if not isinstance(always_on, bool):
-        problems.append("runtime.always_on is true or false")
-    else:
-        out.runtime_always_on = always_on
-    why = runtime.get("needs_private", "")
-    if why is None:
-        why = ""
-    if not isinstance(why, str) or len(why) > NEEDS_PRIVATE_CHARS:
-        problems.append(f"runtime.needs_private is one line of text (at most {NEEDS_PRIVATE_CHARS} characters)")
-    else:
-        out.runtime_needs_private = " ".join(why.split())
-    delegate = runtime.get("delegate", {})
-    if delegate is None:
-        delegate = {}
-    if not isinstance(delegate, dict):
-        problems.append("runtime.delegate maps a step (research) to a list of places")
-        return
-    for step, places in delegate.items():
-        if step not in DELEGABLE_STEPS:
-            problems.append(f"runtime.delegate: unknown step {step!r} (known: {', '.join(DELEGABLE_STEPS)})")
-            continue
-        if not isinstance(places, list) or not places:
-            problems.append(f"runtime.delegate.{step} is a list of places")
-            continue
-        bad = [p for p in places if not valid_place(p, home=False)]
-        if bad:
-            problems.append(f"runtime.delegate.{step}: unknown place {bad[0]!r} (elastic, "
-                            "cloud-desktop:<name>, hive:<name>, auto)")
-            continue
-        out.delegate[step] = list(dict.fromkeys(places))
 
 
 def _whole(value: Any) -> bool:
@@ -347,28 +262,21 @@ def load_bot(workspace: Path, bot_id: str, text: Optional[str] = None) -> BotDef
             continue
         out.triggers.append(Trigger(kind, str(value)))
 
-    _runtime(doc.get("runtime"), out, problems)
-
     measures = doc.get("measures", [])
     if not isinstance(measures, list):
-        problems.append("measures is a list of script ids")
+        problems.append("measures is a list of measure ids")
         measures = []
     for measure in measures:
         if not isinstance(measure, str) or not _MEASURE_RE.fullmatch(measure):
-            problems.append(f"measure {measure!r} is not a script id (a-z, 0-9 and _)")
-            continue
-        script = script_path(workspace, bot_id, measure)
-        if script.is_symlink() or not script.is_file():
-            problems.append(f"measure {measure} has no script {SCRIPTS_DIR}/{measure}.py")
-            continue
-        if measure not in out.measures:
+            problems.append(f"measure {measure!r} is not a measure id (a-z, 0-9 and _)")
+        elif measure in DIRECTIONS and measure not in out.measures:
             out.measures.append(measure)
 
     headline = doc.get("headline")
     if headline is not None:
         if not isinstance(headline, str) or not _MEASURE_RE.fullmatch(headline):
             problems.append(f"headline {headline!r} is not a measure id (a-z, 0-9 and _)")
-        else:
+        elif headline in DIRECTIONS:
             out.headline = headline
 
     report = doc.get("report", "weekly")

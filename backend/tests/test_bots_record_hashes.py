@@ -19,6 +19,7 @@ removing the rows of its Bot.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import date
@@ -31,6 +32,10 @@ from core.bots import ledger, record_hashes, runner, store
 from tests import inbox_bot_fixtures as ib
 from tests import inbox_fakes as fx
 from tests.caller_helpers import AGENT, PERSON, with_caller
+
+
+def _sha256(path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _rows(kind=None):
@@ -81,7 +86,7 @@ async def test_store_writes_record_their_hashes(tmp_path, monkeypatch):
     store.set_goal(ib.BOT, ib.GOAL)
     after = _rows("goal")
     assert [v for _k, v, _s in after] == [*[v for _k, v, _s in before], before[-1][1] + 1]
-    assert after[-1][2] == store.sha256_file(record_hashes.record_path(ib.BOT, "goal"))
+    assert after[-1][2] == _sha256(record_hashes.record_path(ib.BOT, "goal"))
     assert _status(ws).state == runner.ONLINE
 
 
@@ -201,8 +206,8 @@ async def test_the_migration_takes_the_bots_that_exist_then(tmp_path):
         rows = conn.execute("SELECT kind, version, sha256 FROM bot_record_hashes WHERE bot_id = 'baseline-bot' "
                             "ORDER BY kind").fetchall()
         conn.close()
-        assert rows == [("accepted", 1, store.sha256_file(folder / "accepted.json")),
-                        ("goal", 1, store.sha256_file(folder / "goal.jsonl"))]
+        assert rows == [("accepted", 1, _sha256(folder / "accepted.json")),
+                        ("goal", 1, _sha256(folder / "goal.jsonl"))]
     finally:
         shutil.rmtree(folder)
 

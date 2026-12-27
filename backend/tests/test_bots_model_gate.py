@@ -45,7 +45,6 @@ def world(monkeypatch):
     """A new backend whose runtime runs; ``world["probe"]`` is what the probe finds and
     ``world["lost"]`` whether the sign-in has ended."""
     from core import aws_account, model_wait
-    bf.reset_home_checks(monkeypatch)
     monkeypatch.setattr(model_gate, "_state", {"kind": "", "since": "", "ask_at": 0.0,
                                                "held": False, "back_at": None})
     monkeypatch.setattr(triggers, "_state", {"running": True, "ready": True, "holds": True})
@@ -87,7 +86,7 @@ CLOCK = _Clock()
 
 async def _tick(now: float) -> None:
     CLOCK.now = float(now)
-    await triggers._tick(now, False, triggers.datetime.now)
+    await triggers._tick(now, triggers.datetime.now)
     while triggers._running:
         await asyncio.gather(*list(triggers._running.values()))
         await asyncio.sleep(0)

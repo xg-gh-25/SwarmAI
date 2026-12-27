@@ -64,11 +64,8 @@ it cannot be built").
   no Brain binds any more is out at once, one bound later waits for a new acceptance.
 - **Measures**: the `inbox` input brings its own (`handled_by_hand_share`, `misrouted`,
   `stored_p90_s` and others), and so does `code_review` (`reviewed_share`,
-  `review_ready_p90_s`, `fixed_share_open`, `fixed_share_merged`), with no script. A measure of its own is a script
-  `scripts/<id>.py` (id: `a-z`, `0-9`, `_`) whose last line of output is one JSON
-  number. It runs with Python in isolated mode (`-I`), the Bot's folder as working
-  directory, a minimal environment (PATH, HOME, locale, temp dirs) and a 60 s limit,
-  and only while the person has accepted its exact bytes.
+  `review_ready_p90_s`, `fixed_share_open`, `fixed_share_merged`). `calendar` brings none. A Bot has no
+  measure of its own beyond these.
 
 Which inputs are connected on this machine:
 
@@ -93,9 +90,9 @@ back as if they were theirs.
 3. **When it wakes.** New input, a time of day, or both.
 4. **What it does.** The actions it needs, from the list above; say that anything it would
    send or publish waits for them.
-5. **How to tell it does well.** One or two measures. Use the input's own measures where
-   they fit; otherwise write a measure script and show its whole code. The first one the
-   person picks is the Bot's headline: the Bots list shows it on the Bot's row.
+5. **How to tell it does well.** One or two of its inputs' own measures, when they bring
+   any. The first one the person picks is the Bot's headline: the Bots list shows it on
+   the Bot's row.
 6. **How it works.** Write the SOP from the answers (what it looks at on each wake, what
    it does, when it asks the person) and show it whole. Change it until the person is
    happy.
@@ -126,18 +123,16 @@ keeps: you walk into every meeting knowing what it is for   # one line
 inputs: [calendar]
 triggers:
   - timer: "07:45"
-runtime:
-  home: local
-measures: [brief_ready]      # leave out when it has no script of its own
-headline: brief_ready        # the first measure the person picked (a script's or an input's own)
 report: weekly               # weekly | daily | none
 ```
+
+A Bot whose inputs bring measures also names the first one the person picked, e.g.
+`headline: handled_by_hand_share`.
 
 A review Bot has `inputs: [code_review]`, a trigger `{input: code_review}` and, when the
 person picked a method, `method: <skill>/<file>` (check the file exists in that skill).
 
-`Bots/<id>/SOP.md`: the SOP the person agreed to. `Bots/<id>/scripts/<measure>.py`: one
-per measure listed, the code the person saw.
+`Bots/<id>/SOP.md`: the SOP the person agreed to.
 
 Then ask for the draft. Write the request with your file tools to a file in your scratch
 directory (never a heredoc), e.g. `draft-request.json`:
@@ -167,9 +162,9 @@ yourself):
 [<the Bot's name>](#swarm-bot=<id>)
 ```
 
-Then say, in one or two sentences, what they will check there: the goal, the SOP and the
-scripts, and that the Bot does nothing until they press Enable.
+Then say, in one or two sentences, what they will check there: the goal and the SOP,
+and that the Bot does nothing until they press Enable.
 
 Whether the internal review source also reviews the person's own changes is set in the
-review Bot's settings (the gear on its page). Enabling a Bot and accepting its SOP, method or scripts stay on the
+review Bot's settings (the gear on its page). Enabling a Bot and accepting its SOP or method stay on the
 Bots page: the person reads the whole text there.

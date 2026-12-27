@@ -52,7 +52,6 @@ core/feature_map/ledger.py:_locked  # exempt: the walk ledger's lock sidecar und
 core/feature_map/ledger.py:_remove_folder  # exempt: deletes a swept walk evidence folder under app data
 core/feature_map/ledger.py:sweep  # exempt: rewrites the walk result ledger JSONL under app data (retention), not a knowledge store
 core/gate_templates.py:install  # exempt: provisioning; copies a shipped or toolkit gate (and its test) into a Brain's 3-gates/ only when absent, never through a link
-core/inbox/runner.py:ingest  # exempt: after storing new items it wakes the Bots on the Inbox (core.bots.triggers), whose executor writes only its own ledger and proposals in the app data dir, never a governed file
 core/ingestion/basis_rejudge.py:raise_restated  # exempt: via store.connect_rw: ingestion.db, CDF's own store (unit_basis, basis_rejudge); writes no governed file
 core/ingestion/basis_rejudge.py:run_once  # exempt: via store.connect_rw: ingestion.db, CDF's own store (unit_basis, basis_rejudge); reads governed files, never writes them
 core/ingestion/pipeline_v2.py:release_setup_parked  # exempt: via store.connect_rw: ingestion.db, CDF's own store
