@@ -43,7 +43,6 @@ vi.mock('../../common/FileEditorCore', () => ({
   },
 }));
 vi.mock('../FileViewerTabBar', () => ({ default: () => <div /> }));
-vi.mock('../FileViewerStatusBar', () => ({ default: () => <div /> }));
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/PdfRenderer', () => ({ default: () => <div /> }));

@@ -3614,6 +3614,8 @@
       "keyHint": "{{mod}}+Enter 保存 · Esc 取消"
     },
     "CsvRenderer": {
+      "size_one": "{{rows}} 行 × {{columns}} 列",
+      "size_other": "{{rows}} 行 × {{columns}} 列",
       "noContent": "没有 CSV 内容",
       "parseFailed": "无法解析 {{format}}",
       "unknownParseError": "未知解析错误",
@@ -5398,11 +5400,6 @@
       "binaryContent": "[二进制内容]",
       "title": "文件预览",
       "revealUnavailable": "文件路径：{{path}}\n\n（浏览器模式下无法在文件管理器中显示）"
-    },
-    "FileViewerStatusBar": {
-      "reloadFromDisk": "从磁盘重新加载这个文件",
-      "refreshFile": "刷新文件",
-      "attachToChat": "附加到对话"
     },
     "FileViewerTabBar": {
       "unsaved": "有未保存的修改",

@@ -43,6 +43,8 @@ import { MAX_SNAPSHOT_COMMANDS, MAX_SNAPSHOT_OUTPUTS, type CanvasFileViewReport,
 import { UI_COMMAND_RESULT_EVENT, type UiCommandResultDetail } from '../utils/uiCommands';
 import { isHiveTab } from '../pages/chat/swarmOut';
 import { OPEN_CANVAS_RUNS_EVENT, type OpenCanvasRunsDetail } from '../utils/canvasRuns';
+import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../pages/chat/injectChatInput';
+import { EXPLORER_ATTACH_FILE } from '../constants/explorerEvents';
 import { isRemote } from '../services/remoteSession';
 import i18n from '../i18n';
 
@@ -142,6 +144,11 @@ interface DeferredAgentChange { cmd: string; cmdId: string; compute: AgentComput
 /** What the user sees: no Canvas, the folded side rail, or the open Canvas. */
 const visibleOf = (st: CanvasTabState): 'hidden' | 'rail' | 'open' =>
   !(st.file || st.manuallyOpen) ? 'hidden' : st.railed ? 'rail' : 'open';
+
+/** The full row belongs to an open Canvas: folded or closed, by whoever, it is over. Kept,
+ *  the next file to open would take the chat's place by itself. */
+const settle = (st: CanvasTabState): CanvasTabState =>
+  st.full && visibleOf(st) !== 'open' ? { ...st, full: false } : st;
 
 const EMPTY: CanvasTabState = {
   file: null,
@@ -254,6 +261,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   // Per-tab state map — the source of truth. A plain ref Map (like
   // inputValueMapRef): mutated directly, NEVER enters MessageStore/reconcile.
   const mapRef = useRef<Map<string, CanvasTabState>>(new Map());
+  const put = useCallback((k: string, st: CanvasTabState) => { mapRef.current.set(k, settle(st)); }, []);
   // The active tab's slice, mirrored into React state so the panel re-renders.
   // outputCount now lives INSIDE the slice (per-tab) — no separate state/ref, so
   // it restores on tab-switch, clears on close, and getCanvasSnapshot reads it
@@ -315,7 +323,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   // QUIET write (canvas-proprioception §3.2 / §5): state only the agent's snapshot
   // reads goes to mapRef and NEVER through setSlice, so it costs ChatPage no render.
   const writeQuiet = useCallback((k: string, p: Partial<CanvasTabState>) => {
-    mapRef.current.set(k, { ...(mapRef.current.get(k) ?? EMPTY), ...p });
+    put(k, { ...(mapRef.current.get(k) ?? EMPTY), ...p });
   }, []);
   // The ONE writer of a tab's `commands`: a report with a known id replaces that
   // entry (pending → applied/ignored); otherwise it is appended; the last few kept.
@@ -331,15 +339,16 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   const patch = useCallback((p: Partial<CanvasTabState>) => {
     const k = keyFor(activeTabId);
     const cur = mapRef.current.get(k) ?? EMPTY;
-    let next = { ...cur, ...p };
+    let next = settle({ ...cur, ...p });
     const layoutChanged = ('file' in p && p.file?.filePath !== cur.file?.filePath)
       || ('manuallyOpen' in p && p.manuallyOpen !== cur.manuallyOpen)
-      || ('railed' in p && p.railed !== cur.railed);
+      || ('railed' in p && p.railed !== cur.railed)
+      || ('full' in p && p.full !== cur.full);
     if (cur.deferred && layoutChanged) {
       recordCommand(k, { id: cur.deferred.cmdId, cmd: cur.deferred.cmd, result: 'ignored', reason: 'the user changed the Canvas first' });
-      next = { ...(mapRef.current.get(k) ?? EMPTY), ...p, deferred: null };
+      next = settle({ ...(mapRef.current.get(k) ?? EMPTY), ...p, deferred: null });
     }
-    mapRef.current.set(k, next);
+    put(k, next);
     setSlice(k, next);
   }, [activeTabId, recordCommand]);
 
@@ -372,7 +381,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       return;
     }
     const applied = { ...(mapRef.current.get(k) ?? EMPTY), ...r.next };
-    mapRef.current.set(k, applied);
+    put(k, applied);
     if (active) startTransition(() => setSlice(k, applied));
     rec(r.result, r.reason);
   }, [recordCommand, writeQuiet]);
@@ -435,6 +444,24 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
   }, [patch, activeTabId]);
 
   const isOpen = !!(slice.file || slice.manuallyOpen);
+
+  // What lands in the message box for the person to finish (an attached file, a filled or
+  // appended text) shows the chat: behind a full row they would not see it. A message that
+  // was sent needs nothing; the strip says that Swarm works.
+  useEffect(() => {
+    if (!slice.full) return undefined;
+    const show = () => patch({ full: false });
+    const onInject = (e: Event) => queueMicrotask(() => {
+      const { outcome } = (e as CustomEvent<InjectChatInputDetail>).detail ?? {};
+      if (outcome === 'filled' || outcome === 'appended') show();
+    });
+    window.addEventListener(EXPLORER_ATTACH_FILE, show);
+    window.addEventListener(INJECT_CHAT_INPUT, onInject);
+    return () => {
+      window.removeEventListener(EXPLORER_ATTACH_FILE, show);
+      window.removeEventListener(INJECT_CHAT_INPUT, onInject);
+    };
+  }, [slice.full, patch]);
 
   // Stable collapse view-object for the memo'd panel: a fresh object
   // literal every render would defeat FileViewerPanel's load-bearing memo (keystroke
@@ -569,7 +596,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       const k = keyFor(landingTab);
       const cur = mapRef.current.get(k) ?? EMPTY;
       const next = { ...cur, manuallyOpen: true };
-      mapRef.current.set(k, next);
+      put(k, next);
       if (activeTabIdRef.current === landingTab) setSlice(k, next);
     };
     window.addEventListener('swarm:open-canvas', onOpenCanvas);
@@ -597,7 +624,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       if (cur.deferred) {
         recordCommand(k, { id: cur.deferred.cmdId, cmd: cur.deferred.cmd, result: 'ignored', reason: 'the user changed the Canvas first' });
       }
-      mapRef.current.set(k, { ...(mapRef.current.get(k) ?? EMPTY), ...p, deferred: null });
+      put(k, { ...(mapRef.current.get(k) ?? EMPTY), ...p, deferred: null });
     };
     window.addEventListener(OPEN_CANVAS_RUNS_EVENT, onOpenRuns);
     return () => window.removeEventListener(OPEN_CANVAS_RUNS_EVENT, onOpenRuns);
@@ -794,7 +821,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
       if (cur.fileDirty && fileChanged) {
         if (auto) return;
         const held = { ...cur, pendingOpen: opened };
-        mapRef.current.set(k, held);
+        put(k, held);
         if (activeTabIdRef.current === landingTab) setSlice(k, held);
         return;
       }
@@ -807,7 +834,7 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
         canvasTab: 'artifacts' as const,
         ...(fileChanged ? { railed: false } : {}),
       };
-      mapRef.current.set(k, next);
+      put(k, next);
       if (activeTabIdRef.current === landingTab) setSlice(k, next);
     };
     document.addEventListener('swarm:open-file', handleOpenFile);

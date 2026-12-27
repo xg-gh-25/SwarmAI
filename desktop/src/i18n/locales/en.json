@@ -3614,6 +3614,8 @@
       "keyHint": "{{mod}}+Enter to save · Esc to cancel"
     },
     "CsvRenderer": {
+      "size_one": "{{rows}} row × {{columns}}",
+      "size_other": "{{rows}} rows × {{columns}}",
       "noContent": "No CSV content available",
       "parseFailed": "Failed to parse {{format}}",
       "unknownParseError": "Unknown parse error",
@@ -5398,11 +5400,6 @@
       "binaryContent": "[Binary content]",
       "title": "File Preview",
       "revealUnavailable": "File path: {{path}}\n\n(Reveal not available in browser mode)"
-    },
-    "FileViewerStatusBar": {
-      "reloadFromDisk": "Reload this file from disk",
-      "refreshFile": "Refresh file",
-      "attachToChat": "Attach to chat"
     },
     "FileViewerTabBar": {
       "unsaved": "Unsaved changes",

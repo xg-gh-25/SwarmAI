@@ -42,8 +42,9 @@ export function NextSteps({ steps }: NextStepsProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(document.activeElement)) return;
       // Chat tabs stay MOUNTED in the background (TabView sets aria-hidden on an
-      // inactive tab) — only the visible tab's chips may answer the keys.
-      if (!rootRef.current || rootRef.current.closest('[aria-hidden="true"]')) return;
+      // inactive tab) — only the visible tab's chips may answer the keys, and none while the
+      // Canvas has the row.
+      if (!rootRef.current || rootRef.current.closest('[aria-hidden="true"], [data-canvas-full]')) return;
       // ...and only when focus is in THIS chat (or nowhere): a key pressed while a
       // button in an overlay / another panel has focus is not meant for the chips.
       const active = document.activeElement;

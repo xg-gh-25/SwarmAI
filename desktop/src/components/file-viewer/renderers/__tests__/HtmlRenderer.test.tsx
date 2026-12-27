@@ -26,7 +26,13 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
-import HtmlRenderer from '../HtmlRenderer';
+import PlainHtmlRenderer from '../HtmlRenderer';
+import { ViewerBarHost } from '../../ViewerBar';
+
+// its controls are drawn in the file's bar
+const HtmlRenderer = (props: React.ComponentProps<typeof PlainHtmlRenderer>) => (
+  <ViewerBarHost><PlainHtmlRenderer {...props} /></ViewerBarHost>
+);
 
 const mockOpenExternal = vi.fn();
 vi.mock('../../../../utils/openExternal', () => ({
@@ -85,7 +91,6 @@ const PROPS = {
   fileName: 'my report.html',
   encoding: 'utf-8' as const,
   mimeType: 'text/html',
-  fileSize: 1234,
 };
 
 const origRO = globalThis.ResizeObserver;

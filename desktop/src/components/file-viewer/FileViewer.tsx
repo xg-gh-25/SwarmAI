@@ -11,11 +11,10 @@
  *       text/markdown/svg     -> FileEditorCore (existing, strangler-fig wrap)
  *       image/pdf/html/...    -> lazy-loaded per-type renderers
  *       unsupported           -> UnsupportedRenderer
- *     FileViewerStatusBar     — slim info bar (bottom)
+ *     ViewerBarHost           — the one bar (bottom); the text editor draws the same itself
  *
  * The text/markdown/svg path delegates to the *existing* FileEditorCore —
- * no editor logic is duplicated here. FileViewer just wraps it with tabs
- * and a status bar.
+ * no editor logic is duplicated here.
  */
 
 import {
@@ -26,6 +25,7 @@ import {
   useRef,
   lazy,
   Suspense,
+  type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { GitStatus } from '../../types';
@@ -35,7 +35,8 @@ import { useFileViewerTabs } from './hooks/useFileViewerTabs';
 import type { FileTab } from './hooks/useFileViewerTabs';
 import type { CanvasFileViewReport } from '../../utils/uiContext';
 import FileViewerTabBar from './FileViewerTabBar';
-import FileViewerStatusBar from './FileViewerStatusBar';
+import { BarButton, ViewerBarHost } from './ViewerBar';
+import { CopyPathButton } from '../common/CopyPathButton';
 import FileEditorCore from '../common/FileEditorCore';
 import { SaveConflict } from '../common/saveConflict';
 import api from '../../services/api';
@@ -102,18 +103,18 @@ export interface FileViewerProps {
   /** Escape reached the editor's own surface: true when the caller used it (it left the full
    *  row), so the editor does not also close the file. Referentially stable. */
   onEscape?: () => boolean;
-  /** A place to look at the file, not to work on it (the Outputs page): no edits, and no
-   *  status bar under it. */
+  /** A place to look at the file, not to work on it (the Outputs page): no edits, and its
+   *  bar has only the view's own controls. */
   readOnly?: boolean;
   /** No chat belongs to this view: nothing in it writes to one (comments, review, attach). */
   noChat?: boolean;
 }
 
-/** Status-bar info that renderers can publish via onStatusInfo callback. */
-export interface StatusBarInfo {
-  fileSize: number;
-  encoding?: string;
-  extraInfo?: Record<string, string>;
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 /** Response shape from GET /workspace/file. */
@@ -226,10 +227,8 @@ function FileViewerImpl({
     >
   >({}); // React 19 requires initial value
 
-  /* ---- Status bar info (updated by renderers) ---- */
-  const [statusBarInfo, setStatusBarInfo] = useState<StatusBarInfo>({
-    fileSize: 0,
-  });
+  /* ---- What the bar says about the file: its size, and what its renderer found ---- */
+  const [fileInfo, setFileInfo] = useState<{ size: number; about?: string }>({ size: 0 });
 
   /* ---- Content loading state for the active tab ---- */
   const [loadingContent, setLoadingContent] = useState(false);
@@ -322,10 +321,7 @@ function FileViewerImpl({
     // Already cached
     if (contentCache.current[activeTab.filePath]) {
       const cached = contentCache.current[activeTab.filePath];
-      setStatusBarInfo({
-        fileSize: cached.size,
-        encoding: cached.encoding,
-      });
+      setFileInfo({ size: cached.size });
       setContentError(null);
       return;
     }
@@ -341,7 +337,7 @@ function FileViewerImpl({
           // Media (image/pdf/video/audio) and the HTML page STREAM from /workspace/file/raw inside
           // their renderers (Cycle C, run_b454ce39) — we no longer pull the whole
           // file as base64-in-JSON (+33% over the wire, a decoded copy pinned in
-          // this cache until tab close). Fetch metadata ONLY for the status bar;
+          // this cache until tab close). Fetch metadata ONLY (the size in the bar, a 404 or 413);
           // the renderer builds its own raw URL from filePath. (video/audio already
           // ignored the base64 content — this stops fetching it for them too.)
           try {
@@ -356,7 +352,7 @@ function FileViewerImpl({
               mimeType: resp.data.mime_type,
               absolutePath: resp.data.absolute_path,
             };
-            setStatusBarInfo({ fileSize: resp.data.size ?? 0 });
+            setFileInfo({ size: resp.data.size ?? 0 });
           } catch (err) {
             if (cancelled) return;
             // /meta 413s an oversized file (>50 MB) — preserve the friendly
@@ -378,7 +374,7 @@ function FileViewerImpl({
             }
             // Other metadata errors are best-effort — the renderer still streams via raw URL.
             contentCache.current[tab.filePath] = { content: '', size: 0 };
-            setStatusBarInfo({ fileSize: 0 });
+            setFileInfo({ size: 0 });
           }
         } else if (tab.viewType === 'unsupported') {
           // Unsupported — metadata only
@@ -394,7 +390,7 @@ function FileViewerImpl({
               mimeType: resp.data.mime_type,
               absolutePath: resp.data.absolute_path,
             };
-            setStatusBarInfo({ fileSize: resp.data.size ?? 0 });
+            setFileInfo({ size: resp.data.size ?? 0 });
           } catch (err) {
             // Metadata fetch is best-effort for unsupported files, except a 404:
             // the file is gone, so the card's "open it in its app" would mislead.
@@ -404,7 +400,7 @@ function FileViewerImpl({
               return;
             }
             contentCache.current[tab.filePath] = { content: '', size: 0 };
-            setStatusBarInfo({ fileSize: 0 });
+            setFileInfo({ size: 0 });
           }
         } else {
           // Text / markdown / svg / csv — text fetch. When THIS tab is the
@@ -460,10 +456,7 @@ function FileViewerImpl({
               setBaselineTick((n) => n + 1);
             });
           }
-          setStatusBarInfo({
-            fileSize: d.size ?? new TextEncoder().encode(d.content).length,
-            encoding: d.encoding ?? 'utf-8',
-          });
+          setFileInfo({ size: d.size ?? new TextEncoder().encode(d.content).length });
         }
       } catch (err) {
         if (cancelled) return;
@@ -508,7 +501,7 @@ function FileViewerImpl({
           } catch { /* best effort, the card works without it */ }
           if (cancelled) return;
           contentCache.current[tab.filePath] = { content: '', size, asCard: true, absolutePath };
-          setStatusBarInfo({ fileSize: size });
+          setFileInfo({ size: size });
           return;
         }
         const msg = err instanceof Error ? err.message : 'Failed to load file';
@@ -703,7 +696,7 @@ function FileViewerImpl({
 
   /** Attach a file to the chat: the caller's handler when given (modal / single-
    *  instance), else the decoupled swarm:attach-file window event ChatPage listens
-   *  to (the Canvas passes no handler). One builder for the editor, the status bar
+   *  to (the Canvas passes no handler). One builder for the editor, the bar
    *  and the unsupported renderer (super-canvas-fixing.md C3). */
   const attachFile = useCallback((path: string, name: string) => {
     const item: FileTreeItem = {
@@ -747,27 +740,12 @@ function FileViewerImpl({
   );
 
   /* -------------------------------------------------------------- */
-  /*  Status info callback for renderers                             */
+  /*  What a renderer found out about its file                       */
   /* -------------------------------------------------------------- */
 
-  /**
-   * Adapts the per-renderer onStatusInfo shapes (dimensions, pageInfo,
-   * rowColCount, customInfo) into the unified StatusBarInfo.extraInfo map.
-   */
-  const handleStatusInfo = useCallback(
-    (info: { dimensions?: string; pageInfo?: string; rowColCount?: string; customInfo?: string }) => {
-      const extraInfo: Record<string, string> = {};
-      if (info.dimensions) extraInfo['Dimensions'] = info.dimensions;
-      if (info.pageInfo) extraInfo['Page'] = info.pageInfo;
-      if (info.rowColCount) extraInfo['Size'] = info.rowColCount;
-      if (info.customInfo) extraInfo['Info'] = info.customInfo;
-      setStatusBarInfo((prev) => ({
-        ...prev,
-        extraInfo: Object.keys(extraInfo).length > 0 ? extraInfo : prev.extraInfo,
-      }));
-    },
-    [],
-  );
+  const handleStatusInfo = useCallback((info: { dimensions?: string; rowColCount?: string }) => {
+    setFileInfo((prev) => ({ ...prev, about: info.dimensions ?? info.rowColCount }));
+  }, []);
 
   /* -------------------------------------------------------------- */
   /*  Render the appropriate component for the active tab            */
@@ -918,21 +896,17 @@ function FileViewerImpl({
   /*  Layout                                                         */
   /* -------------------------------------------------------------- */
 
-  // Which view types delegate to FileEditorCore, which renders its OWN footer
-  // (language chip + Save/Close). For these, a FileViewerStatusBar below would be
-  // a SECOND footer (the double-footer bug). This is the EXACT set routed to
-  // FileEditorCore at renderActiveContent() — NOT isEditableType(), which also
-  // includes 'csv' → CsvRenderer (a lazy renderer with NO own footer, so csv
-  // still needs the status bar). Gate-1 CRITICAL catch (run_09431085).
+  // The types FileEditorCore shows (exactly those of renderActiveContent, not
+  // isEditableType: csv has its own renderer).
   // The type actually shown: a text route whose file turned out binary (415) is the
-  // info card, so it has no editor (no own footer, no guarded editor close).
+  // info card, so it has no editor (no own bar, no guarded editor close).
   const shownType = activeTab == null ? null
     : contentCache.current[activeTab.filePath]?.asCard ? 'unsupported' : activeTab.viewType;
-  const hasOwnFooter = shownType === 'text' || shownType === 'markdown' || shownType === 'svg';
+  const hasOwnBar = shownType === 'text' || shownType === 'markdown' || shownType === 'svg';
 
   // Editor types (FileEditorCore) are the ONLY ones that can be dirty; their close
   // must run FileEditorCore's unsaved-guard. Non-editor renderers are read-only.
-  const isEditorType = hasOwnFooter;
+  const isEditorType = hasOwnBar;
 
   // The ONE close affordance (run_f49d3ff3 R2, panel variant). Editor type → delegate
   // to FileEditorCore's guarded close via closeSignal; non-editor → close directly.
@@ -960,6 +934,27 @@ function FileViewerImpl({
   const activeDirty = !!activeTab?.isDirty;
   useEffect(() => { onDirtyChange?.(activeDirty); }, [activeDirty, onDirtyChange]);
 
+  // Every type has the one bar; the text editor draws it itself (its Save, its comments).
+  const withBar = (content: ReactNode) => {
+    if (!activeTab || loadingContent || contentError || hasOwnBar) return content;
+    const { filePath, fileName } = activeTab;
+    return (
+      <ViewerBarHost
+        info={[fileInfo.about, fileInfo.size > 0 && formatFileSize(fileInfo.size)].filter(Boolean).join(' · ')}
+        common={readOnly ? undefined : (
+          <>
+            {/* a renderer reloads on an agent write, not on an edit made elsewhere */}
+            <BarButton icon="refresh" title={t('ui.FileEditorCore.reloadFromDisk')} onClick={handleRefreshActive} testId="bar-refresh" />
+            <BarButton icon="attach_file" title={t('ui.FileEditorCore.attachToChat')} onClick={() => attachFile(filePath, fileName)} testId="bar-attach" />
+            <CopyPathButton path={filePath} testId="bar-copy-path" className="canvas-bar-btn" />
+          </>
+        )}
+      >
+        {content}
+      </ViewerBarHost>
+    );
+  };
+
   return (
     <div className="flex flex-col h-full bg-[var(--color-bg)] text-[var(--color-text)]">
       {/* Tab bar — the Canvas OUTPUTS list is the file selector in panel variant,
@@ -976,37 +971,13 @@ function FileViewerImpl({
 
       {/* Panel: no file header (Super Canvas, docs/design/super-canvas.md). The
           Canvas list says which file is shown, the editor's own controls float at
-          its bottom, and a non-editor file's refresh / attach live in the status bar. */}
+          its bottom, and a non-editor file's refresh / attach are in its bar. */}
 
       {/* Renderer area */}
       <div className="flex-1 min-h-0 overflow-hidden">
-        {renderActiveContent()}
+        {withBar(renderActiveContent())}
       </div>
 
-      {/* Status bar — ONE footer only. Suppressed for text/markdown/svg because
-          FileEditorCore already renders its own footer for those (double-footer
-          dedup); kept for binary/csv renderers that have no footer of their own. */}
-      {activeTab && !readOnly && !loadingContent && !contentError && !hasOwnFooter && (
-        <FileViewerStatusBar
-          fileName={activeTab.fileName}
-          fileSize={statusBarInfo.fileSize}
-          viewType={shownType ?? activeTab.viewType}
-          encoding={statusBarInfo.encoding}
-          extraInfo={statusBarInfo.extraInfo}
-          // Non-text renderers have no footer of their own → surface file ops here
-          // (parity with FileEditorCore's header for text/md/svg). copy-path uses
-          // filePath; attach dispatches the SAME decoupled window event the
-          // Explorer uses (swarm:attach-file → ChatPage → addWorkspaceFiles), so no
-          // prop-threading through the Canvas host is needed. Prefer onAttachToChat
-          // when the caller wired it (modal/single-instance); else the event.
-          filePath={activeTab.filePath}
-          onAttach={() => attachFile(activeTab.filePath, activeTab.fileName)}
-          // Panel: refresh lives here (a non-editor renderer reloads on an agent
-          // write but not on an outside edit). Copy path is shown in both variants:
-          // it is a frequent action (canvas-file-types.md §2b).
-          onRefresh={variant === 'panel' ? handleRefreshActive : undefined}
-        />
-      )}
     </div>
   );
 }

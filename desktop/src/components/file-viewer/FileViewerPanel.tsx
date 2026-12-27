@@ -10,7 +10,7 @@
  * - `canvasCountTitle` — "2 new, 1 modified"
  */
 
-import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useState, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import FileViewer from './FileViewer';
 import type { FileViewerProps } from './FileViewer';
 import { CanvasOutputRail } from './CanvasOutputRail';
@@ -21,7 +21,7 @@ import { ChangesCount, ChangesDetail, ChangesNav, ChangesRefresh, type ChangesSe
 import type { GroupedReferencedFiles } from '../../hooks/useReferencedFiles';
 import type { CanvasCollapse, CanvasTabId } from '../../hooks/useCanvasHost';
 import { CanvasRuns, CanvasRunsTab } from './CanvasRuns';
-import { CanvasBeside, type LeftState } from './CanvasBeside';
+import { CanvasBeside, CanvasShown, type LeftState } from './CanvasBeside';
 import type { CanvasSide } from './canvasSplit';
 import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
@@ -113,6 +113,7 @@ function FileViewerPanelImpl({
   // A stable key means the rail neither flashes empty on the flicker NOR bleeds.
   const railTabId = props.tabScopeKey;
   const { t } = useTranslation();
+  const rowShown = useContext(CanvasShown);
   // Canvas tabs: Artifacts (this session's written files, the existing rail + file
   // viewer), Changes (each code repo's local state, CanvasChanges) and Runs (the runs
   // this session dispatched to Hives, CanvasRuns; only while there are any). The file
@@ -277,6 +278,7 @@ function FileViewerPanelImpl({
       onSide={setSide}
       leftLabel={t('ui.FileViewerPanel.chatStrip')}
       leftState={chatState}
+      leftKey={props.tabScopeKey}
       leftMin={leftMin}
       railLabel={t('ui.FileViewerPanel.railTitle')}
       railNote={railNote}
@@ -439,6 +441,7 @@ function FileViewerPanelImpl({
             its list sit on the recessed canvas surface). */}
         <div className={`flex-1 min-w-0 overflow-hidden ${railTabId !== undefined ? 'canvas-content-card' : ''}`}>
           <div className={canvasTab !== 'artifacts' ? 'hidden' : 'h-full'}>
+            <CanvasShown.Provider value={rowShown && side !== 'folded' && canvasTab === 'artifacts'}>
             <FileViewer
               {...props}
               variant="panel"
@@ -446,6 +449,7 @@ function FileViewerPanelImpl({
               onDirtyChange={reportDirty}
               onEscape={leaveFullRow}
             />
+            </CanvasShown.Provider>
           </div>
           {canvasTab === 'changes' && <ChangesDetail selected={changesSel} />}
           {canvasTab === 'runs' && <CanvasRuns sessionId={props.runsSessionId} />}

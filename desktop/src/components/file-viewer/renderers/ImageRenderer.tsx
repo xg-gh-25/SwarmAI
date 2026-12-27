@@ -7,12 +7,13 @@
  *   - Renders from base64 data-URI
  *   - Mouse-wheel zoom (0.1x -- 10x, step 0.1)
  *   - Click-drag panning when zoomed > 1x
- *   - Toolbar: Fit / 100% / Zoom In / Zoom Out + percentage display
+ *   - Fit / 100% / zoom out / zoom in, in the file's bar (ViewerBar)
  *   - Checkerboard background for transparency (PNG, WebP)
  *   - Reports natural dimensions via onStatusInfo on load
  */
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { BarButton, BarControls } from '../ViewerBar';
 import { rawFileUrl } from '../utils/rawFileUrl';
 
 interface RendererProps {
@@ -146,44 +147,13 @@ export default function ImageRenderer({
 
   return (
     <div className="flex flex-col h-full w-full">
-      {/* Toolbar */}
-      <div className="flex items-center gap-1 px-2 py-1.5 border-b border-[var(--color-border)] shrink-0">
-        <button
-          onClick={resetToFit}
-          className="btn-sm btn-ghost transition-colors"
-          title={t('ui.ImageRenderer.fitTitle')}
-        >
-          <span className="material-symbols-outlined icon-xs">fit_screen</span>
-          {t('ui.HtmlRenderer.fit')}
-        </button>
-        <button
-          onClick={resetTo100}
-          className="btn-sm btn-ghost transition-colors"
-          title={t('ui.ImageRenderer.actualSizeTitle')}
-        >
-          100%
-        </button>
-
-        <div className="w-px h-4 bg-[var(--color-border)] mx-1" />
-
-        <button
-          onClick={zoomOut}
-          className="flex items-center justify-center w-6 h-6 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] transition-colors"
-          title={t('ui.ImageRenderer.zoomOut')}
-        >
-          <span className="material-symbols-outlined icon-sm">remove</span>
-        </button>
-        <span className="text-xs text-[var(--color-text-muted)] min-w-[3rem] text-center tabular-nums">
-          {Math.round(scale * 100)}%
-        </span>
-        <button
-          onClick={zoomIn}
-          className="flex items-center justify-center w-6 h-6 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] transition-colors"
-          title={t('ui.ImageRenderer.zoomIn')}
-        >
-          <span className="material-symbols-outlined icon-sm">add</span>
-        </button>
-      </div>
+      <BarControls>
+        <BarButton icon="fit_screen" label={t('ui.HtmlRenderer.fit')} title={t('ui.ImageRenderer.fitTitle')} on={fitMode} onClick={resetToFit} />
+        <BarButton label="100%" title={t('ui.ImageRenderer.actualSizeTitle')} onClick={resetTo100} />
+        <BarButton icon="remove" title={t('ui.ImageRenderer.zoomOut')} onClick={zoomOut} />
+        {!fitMode && <span className="canvas-bar-num">{Math.round(scale * 100)}%</span>}
+        <BarButton icon="add" title={t('ui.ImageRenderer.zoomIn')} onClick={zoomIn} />
+      </BarControls>
 
       {/* Image canvas */}
       <div

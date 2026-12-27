@@ -6,14 +6,15 @@
  *     src={rawUrl}> — real navigation to the raw endpoint (srcDoc renders BLANK in
  *     packaged WKWebView, falsified twice, commit 496bbd7c). scripts RUN
  *     (charts/tabs work) but the frame is a null/opaque origin that cannot reach the
- *     parent (never combine allow-scripts WITH allow-same-origin). A bottom-right
+ *     parent (never combine allow-scripts WITH allow-same-origin). An
  *     "Open in browser" FALLBACK (opens the file on the daemon's read-only content
  *     origin in the system browser, contentFileUrl) covers reports that fetch files
  *     next to them (blocked by the sandbox).
  *   - Source: raw HTML in a syntax-highlighted <pre><code> block. The text is read when
  *     Source is first shown: the page itself comes from the raw endpoint, so reading it
  *     on open would load every file twice.
- *   - Toggle button top-right switches [Source] / [Rendered]. Size via onStatusInfo.
+ *   - The controls (Source / Rendered, Fit / Actual, Open in browser) are in the file's
+ *     bar (ViewerBar).
  *
  * FIT-WIDTH (run_732236aa): agent HTML reports use fixed-width containers
  * (width:1140/1180/1200px, wide tables) that force a HORIZONTAL scrollbar inside
@@ -43,6 +44,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../../../services/api';
+import { BarButton, BarControls } from '../ViewerBar';
 import { openExternal } from '../../../utils/openExternal';
 import { rawFileUrl, contentFileUrl } from '../utils/rawFileUrl';
 
@@ -56,16 +58,8 @@ interface RendererProps {
   fileName: string;
   encoding: 'utf-8' | 'base64';
   mimeType: string;
-  fileSize: number;
   /** The chat session a file outside home was surfaced in (it is readable through it). */
   sessionId?: string;
-  onStatusInfo?: (info: { dimensions?: string; pageInfo?: string; rowColCount?: string; customInfo?: string }) => void;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**
@@ -104,9 +98,7 @@ function highlightHtml(html: string): string {
 export default function HtmlRenderer({
   filePath,
   fileName,
-  fileSize,
   sessionId,
-  onStatusInfo,
 }: RendererProps) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
@@ -120,10 +112,6 @@ export default function HtmlRenderer({
     frameW: LOGICAL_WIDTH,
     frameH: 0,
   });
-
-  useEffect(() => {
-    onStatusInfo?.({ customInfo: formatFileSize(fileSize) });
-  }, [fileSize, onStatusInfo]);
 
   // Measure the wrapper (LAYOUT px, zoom-safe — see file docstring) and derive the
   // fit scale + sizer height. Runs synchronously (useLayoutEffect = no flash) and on
@@ -205,48 +193,36 @@ export default function HtmlRenderer({
     // purpose: paint containment makes the box a containing block for `position:fixed`
     // descendants, and the column also hosts FileEditorCore's fixed popover/modal — so
     // column-level paint would re-anchor + clip those (a REVIEW finding). This renderer
-    // has NO fixed/portaled descendants (only a self-anchored `absolute` toolbar), and
+    // has NO fixed descendants (its controls are drawn in the bar, outside it), and
     // its root is already `h-full w-full relative` + the iframe fills it → paint's clip
     // is visually inert. UNVERIFIED by profiling (both documented lag mechanisms are
     // already closed on modern WebKit — user chose to act on the composite hypothesis);
     // trivially revertible. If lag persists, PROFILE before attempt #7.
     <div className="flex flex-col h-full w-full relative" style={{ contain: 'paint' }} data-testid="html-renderer-root">
-      {/* Toolbar (top-right): Fit/Actual (rendered mode only) + Source/Rendered. */}
-      <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">
-        {mode === 'rendered' && (
-          <button
-            onClick={() => setFitMode((f) => !f)}
-            className="btn-sm btn-secondary shadow-sm transition-colors"
-            title={fitMode ? t('ui.HtmlRenderer.actualSizeTitle') : t('ui.HtmlRenderer.fitWidthTitle')}
-            aria-pressed={fitMode}
-          >
-            <span className="material-symbols-outlined icon-xs">
-              {fitMode ? 'width_normal' : 'fit_screen'}
-            </span>
-            {fitMode ? t('ui.HtmlRenderer.actual') : t('ui.HtmlRenderer.fit')}
-          </button>
-        )}
-        <button
+      <BarControls>
+        <BarButton icon={mode === 'rendered' ? 'code' : 'visibility'}
+          label={mode === 'rendered' ? t('ui.HtmlRenderer.source') : t('ui.HtmlRenderer.rendered')}
+          title={mode === 'rendered' ? t('ui.HtmlRenderer.showSourceTitle') : t('ui.HtmlRenderer.showRenderedTitle')}
           onClick={() => {
             if (source.failed) setSource({}); // opening Source again tries again
             setMode((prev) => (prev === 'rendered' ? 'source' : 'rendered'));
-          }}
-          className="btn-sm btn-secondary shadow-sm transition-colors"
-          title={mode === 'rendered' ? t('ui.HtmlRenderer.showSourceTitle') : t('ui.HtmlRenderer.showRenderedTitle')}
-        >
-          <span className="material-symbols-outlined icon-xs">
-            {mode === 'rendered' ? 'code' : 'visibility'}
-          </span>
-          {mode === 'rendered' ? t('ui.HtmlRenderer.source') : t('ui.HtmlRenderer.rendered')}
-        </button>
-      </div>
+          }} />
+        {mode === 'rendered' && (
+          <BarButton icon={fitMode ? 'width_normal' : 'fit_screen'}
+            label={fitMode ? t('ui.HtmlRenderer.actual') : t('ui.HtmlRenderer.fit')}
+            title={fitMode ? t('ui.HtmlRenderer.actualSizeTitle') : t('ui.HtmlRenderer.fitWidthTitle')}
+            onClick={() => setFitMode((f) => !f)} />
+        )}
+        <BarButton icon="open_in_new" label={t('ui.HtmlRenderer.openInBrowser')}
+          title={t('ui.HtmlRenderer.openInBrowserTitle')} onClick={openInBrowser} />
+      </BarControls>
 
       {/* Content area */}
       {mode === 'rendered' ? (
         /* Inline render via REAL NAVIGATION: the iframe loads src={rawUrl} (the
            backend raw endpoint, Content-Type: text/html). srcDoc={content} rendered a
            BLANK frame in the packaged Tauri WKWebView (two prior fixes falsified,
-           commit 496bbd7c). An 'Open in browser' fallback stays bottom-right.
+           commit 496bbd7c). An 'Open in browser' fallback is in the bar.
 
            FIT mode wraps the iframe in a SIZER div laid out at max(LOGICAL_WIDTH, panel
            width) and transform:scale(s)-ed to the measured panel width (see file docstring).
@@ -293,14 +269,6 @@ export default function HtmlRenderer({
               data-testid="html-preview-iframe"
             />
           )}
-          <button
-            onClick={openInBrowser}
-            className="absolute bottom-3 right-3 z-10 btn-md btn-secondary transition-colors shadow-sm"
-            title={t('ui.HtmlRenderer.openInBrowserTitle')}
-          >
-            <span className="material-symbols-outlined icon-sm">open_in_new</span>
-            {t('ui.HtmlRenderer.openInBrowser')}
-          </button>
         </div>
       ) : !source.text ? (
         <div className="flex-1 flex items-center justify-center text-sm text-[var(--color-text-muted)]">

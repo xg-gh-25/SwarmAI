@@ -42,7 +42,6 @@ vi.mock('../FileViewerTabBar', () => ({
     </div>
   ),
 }));
-vi.mock('../FileViewerStatusBar', () => ({ default: () => <div data-testid="status-bar" /> }));
 vi.mock('../../common/FileEditorCore', () => ({
   default: () => <div data-testid="editor-core" />,
 }));

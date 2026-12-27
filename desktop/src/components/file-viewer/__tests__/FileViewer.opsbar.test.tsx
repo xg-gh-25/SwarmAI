@@ -1,7 +1,7 @@
 /**
  * FileViewer — non-text renderers get the status-bar file-op cluster (run_5b330415).
  *
- * Locks the WIRING: a non-text file (html) renders FileViewerStatusBar WITH
+ * Locks the WIRING: a non-text file (html) renders the bar WITH
  * filePath + an onAttach that dispatches the decoupled `swarm:attach-file` window
  * event (the same channel the Explorer uses → ChatPage → addWorkspaceFiles), and a
  * text file (FileEditorCore) does NOT render the status bar (no double footer).
@@ -49,16 +49,16 @@ const base = (fileName: string) => ({
 beforeEach(() => vi.clearAllMocks());
 
 describe('FileViewer — non-text file-op cluster', () => {
-  it('html file (panel): status bar shows attach + refresh + copy-path; attach dispatches swarm:attach-file', async () => {
+  it('html file (panel): the bar shows attach + refresh + copy-path; attach dispatches swarm:attach-file', async () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('swarm:attach-file', listener);
     try {
       render(<FileViewer {...base('deck.html')} />);
-      await waitFor(() => expect(screen.getByTestId('statusbar-refresh')).toBeTruthy());
+      await waitFor(() => expect(screen.getByTestId('bar-refresh')).toBeTruthy());
       // Copy path is a frequent action: shown in the panel too (§2b).
-      expect(screen.getByTestId('statusbar-copy-path')).toBeTruthy();
-      const attach = screen.getByTestId('statusbar-attach');
+      expect(screen.getByTestId('bar-copy-path')).toBeTruthy();
+      const attach = screen.getByTestId('bar-attach');
       fireEvent.click(attach);
       expect(events).toHaveLength(1);
       expect(events[0].detail).toMatchObject({ path: '/ws/out/deck.html', name: 'deck.html', type: 'file' });
@@ -69,27 +69,21 @@ describe('FileViewer — non-text file-op cluster', () => {
 
   it('html file: opening it does not read its text, the page comes from the raw URL', async () => {
     render(<FileViewer {...base('deck.html')} />);
-    await waitFor(() => expect(screen.getByTestId('statusbar-attach')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('bar-attach')).toBeTruthy());
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(['/workspace/file/meta']);
   });
 
   it('html file (panel): no close anywhere (no file header, no status-bar close)', async () => {
     render(<FileViewer {...base('deck.html')} />);
-    await waitFor(() => expect(screen.getByTestId('statusbar-attach')).toBeTruthy());
-    expect(screen.queryByTestId('statusbar-close')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('bar-attach')).toBeTruthy());
+    expect(screen.queryByTestId('bar-close')).toBeNull();
     expect(screen.queryByLabelText('Close file')).toBeNull();
   });
 
-  it('html file (modal): status bar keeps copy-path and has no refresh', async () => {
-    render(<FileViewer {...base('deck.html')} variant="modal" />);
-    await waitFor(() => expect(screen.getByTestId('statusbar-copy-path')).toBeTruthy());
-    expect(screen.queryByTestId('statusbar-refresh')).toBeNull();
-  });
-
-  it('text file: NO status bar (FileEditorCore owns its footer — no double footer)', async () => {
+  it('text file: no second bar (FileEditorCore draws its own)', async () => {
     render(<FileViewer {...base('app.ts')} />);
     await waitFor(() => expect(screen.getByTestId('file-editor-core-stub')).toBeTruthy());
-    expect(screen.queryByTestId('statusbar-copy-path')).toBeNull();
+    expect(screen.queryByTestId('bar-copy-path')).toBeNull();
   });
 
   it('when onAttachToChat prop IS provided, attach calls it instead of dispatching the event', async () => {
@@ -99,8 +93,8 @@ describe('FileViewer — non-text file-op cluster', () => {
     window.addEventListener('swarm:attach-file', listener);
     try {
       render(<FileViewer {...base('deck.html')} onAttachToChat={onAttachToChat} />);
-      await waitFor(() => expect(screen.getByTestId('statusbar-attach')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('statusbar-attach'));
+      await waitFor(() => expect(screen.getByTestId('bar-attach')).toBeTruthy());
+      fireEvent.click(screen.getByTestId('bar-attach'));
       expect(onAttachToChat).toHaveBeenCalledTimes(1);
       expect(events).toHaveLength(0); // prop wins, no event fallback
     } finally {

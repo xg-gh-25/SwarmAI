@@ -12,11 +12,15 @@
  *
  * @exports CanvasBeside
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { useEscape } from '../../hooks/useLayer';
 import { SPLIT, useCanvasSplit, type CanvasSide } from './canvasSplit';
+
+/** Whether what is in the Canvas is on screen. Folded it stays mounted, so what it draws
+ *  outside itself (a toolbar over a selection) and the keys it takes need this. */
+export const CanvasShown = createContext(true);
 
 /** What the left side is doing, shown on its strip while it is folded. */
 export type LeftState = 'idle' | 'working' | 'waiting';
@@ -27,6 +31,8 @@ interface CanvasBesideProps {
   /** The left side's name on its strip ("Chat"). */
   leftLabel: string;
   leftState?: LeftState;
+  /** Whose state it is (a chat tab): another one starts with no "done". */
+  leftKey?: string;
   leftMin?: number;
   /** The Canvas strip: its name, and what to say about it (a count). */
   railLabel: string;
@@ -73,11 +79,12 @@ function LeftStrip({ label, state, onOpen, onPress }: {
 }
 
 export function CanvasBeside({
-  side, onSide, leftLabel, leftState = 'idle', leftMin = SPLIT.LEFT_MIN, railLabel, railNote, railTestId = 'canvas-rail', still, children,
+  side, onSide, leftLabel, leftState = 'idle', leftKey, leftMin = SPLIT.LEFT_MIN, railLabel, railNote, railTestId = 'canvas-rail', still, children,
 }: CanvasBesideProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
-  const { width, ceiling, dragging, startDrag, wasDrag, nudge } = useCanvasSplit({ side, onSide, leftMin });
+  const rowShown = useContext(CanvasShown); // false behind a page opened over the whole row
+  const { width, ceiling, dragging, moving, startDrag, wasDrag, nudge } = useCanvasSplit({ side, onSide, leftMin });
 
   // Opened, the Canvas grows from its least width, never from 0: what it holds measures
   // itself on mount, and a 0-wide first frame is remembered as its size.
@@ -94,9 +101,19 @@ export function CanvasBeside({
     row.setAttribute('data-canvas-full', '');
     return () => row.removeAttribute('data-canvas-full');
   }, [side]);
+  // Nothing in the row takes the pointer during a drag: over a framed page, on either side,
+  // the document would get no more moves and the drag would stop there. Not from the press on:
+  // released outside what it was pressed on, a click or a double click is none.
+  useLayoutEffect(() => {
+    const row = rootRef.current?.parentElement;
+    if (!row || !moving) return undefined;
+    row.setAttribute('data-canvas-drag', '');
+    return () => row.removeAttribute('data-canvas-drag');
+  }, [moving]);
 
   const split = useCallback(() => { if (!wasDrag()) onSide('split'); }, [onSide, wasDrag]);
-  useEscape(side === 'full', () => onSide('split'), rootRef);
+  // Not Escape pressed elsewhere: beside a full row the terminal is still at work.
+  useEscape(side === 'full', () => onSide('split'), rootRef, { lasting: true });
 
   const onKeyDown = (e: KeyboardEvent) => {
     const step = e.key === 'ArrowLeft' ? SPLIT.KEY_STEP : e.key === 'ArrowRight' ? -SPLIT.KEY_STEP : 0;
@@ -125,7 +142,7 @@ export function CanvasBeside({
       data-side={side}
       data-testid="file-viewer-panel"
     >
-      {full && <LeftStrip label={leftLabel} state={leftState} onOpen={split} onPress={startDrag} />}
+      {full && <LeftStrip key={leftKey} label={leftLabel} state={leftState} onOpen={split} onPress={startDrag} />}
       {!folded && (
         <div
           className={clsx('canvas-divider shrink-0', dragging && 'canvas-grip-active')}
@@ -137,7 +154,7 @@ export function CanvasBeside({
           aria-orientation="vertical"
           aria-valuenow={full ? ceiling + leftMin : width}
           aria-valuemin={SPLIT.CANVAS_MIN}
-          aria-valuemax={ceiling}
+          aria-valuemax={full ? ceiling + leftMin : ceiling}
           aria-label={t('ui.FileViewerPanel.resizePanel')}
           title={t('ui.CanvasBeside.gripHint')}
           data-testid="panel-resize-handle"
@@ -158,8 +175,7 @@ export function CanvasBeside({
           {railNote}
         </button>
       )}
-      {/* Inert while dragging: over a framed page (another origin) the document would get no
-          more mouse moves and the drag would stop there. `contain: layout`: the chat's own
+      {/* `contain: layout`: the chat's own
           reflow (its box growing as you type) never lays this side out again. It makes this
           the containing block of `position: fixed` inside, so what is fixed is portaled. */}
       <div
@@ -167,7 +183,7 @@ export function CanvasBeside({
         style={{ contain: 'layout', pointerEvents: dragging ? 'none' : undefined }}
         data-testid="canvas-content-column"
       >
-        {children}
+        <CanvasShown.Provider value={rowShown && !folded}>{children}</CanvasShown.Provider>
       </div>
     </div>
   );

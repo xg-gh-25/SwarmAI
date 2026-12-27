@@ -115,8 +115,10 @@ export function useLayerFocus(open: boolean, ref: RefObject<HTMLElement | null>,
  *  - focus outside the top layer, or a layer that gives no ``ref`` (a menu opened by
  *    the mouse while focus stays in the terminal, which would otherwise take the key
  *    for the shell): the layer takes it first, in the capture phase, and stops it.
+ *  - `lasting`: a state the person works beside (a panel given the whole row), not a layer
+ *    over what they do: a key pressed in another control stays that control's.
  *  A key that ends an input-method composition is not an Escape for the layer. */
-type EscapeEntry = { current: () => void; ref?: RefObject<HTMLElement | null> };
+type EscapeEntry = { current: () => void; ref?: RefObject<HTMLElement | null>; lasting?: boolean };
 const escapeStack: EscapeEntry[] = [];
 const isEscape = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229;
 const focusInside = (top: EscapeEntry, e: KeyboardEvent) =>
@@ -124,6 +126,7 @@ const focusInside = (top: EscapeEntry, e: KeyboardEvent) =>
 function onEscapeCapture(e: KeyboardEvent) {
   const top = escapeStack[escapeStack.length - 1];
   if (!top || !isEscape(e) || focusInside(top, e)) return;
+  if (top.lasting && e.target instanceof Element && e.target !== document.body && e.target !== document.documentElement) return;
   e.stopImmediatePropagation();
   e.preventDefault();
   top.current();
@@ -134,9 +137,10 @@ function onEscapeBubble(e: KeyboardEvent) {
   e.preventDefault();
   top.current();
 }
-export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject<HTMLElement | null>) {
+export function useEscape(active: boolean, onEscape: () => void, ref?: RefObject<HTMLElement | null>,
+  { lasting }: { lasting?: boolean } = {}) {
   // the stack calls the handler of the latest render, not the one it was added with
-  const latest = useRef<EscapeEntry>({ current: onEscape, ref });
+  const latest = useRef<EscapeEntry>({ current: onEscape, ref, lasting });
   useLayoutEffect(() => { latest.current.current = onEscape; latest.current.ref = ref; });
   useEffect(() => {
     if (!active) return;

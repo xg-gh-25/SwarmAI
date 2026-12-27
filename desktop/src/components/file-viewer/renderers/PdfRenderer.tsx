@@ -3,12 +3,13 @@
  *
  * Uses react-pdf v10 to display PDF pages from base64-encoded content.
  * Supports page navigation, zoom controls (fit-width, fit-page, manual),
- * and reports page info via onStatusInfo.
+ * drawn in the file's bar (ViewerBar).
  */
 
 import { useState, useCallback, useMemo, useRef, memo } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { useTranslation } from 'react-i18next';
+import { BarButton, BarControls, BarRule } from '../ViewerBar';
 import { rawFileUrl } from '../utils/rawFileUrl';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
@@ -26,7 +27,6 @@ interface RendererProps {
   encoding: 'utf-8' | 'base64';
   mimeType: string;
   fileSize: number;
-  onStatusInfo?: (info: { pageInfo?: string; rowColCount?: string; customInfo?: string }) => void;
 }
 
 /** Zoom presets and constraints. */
@@ -46,7 +46,6 @@ const PdfRenderer = memo(function PdfRenderer({
   filePath,
   content,
   fileName,
-  onStatusInfo,
 }: RendererProps) {
   const { t } = useTranslation();
   const [numPages, setNumPages] = useState<number>(0);
@@ -82,14 +81,6 @@ const PdfRenderer = memo(function PdfRenderer({
     [content, pdfData, filePath],
   );
 
-  // Report page info to parent
-  const reportPageInfo = useCallback(
-    (page: number, total: number) => {
-      onStatusInfo?.({ pageInfo: `Page ${page} / ${total}` });
-    },
-    [onStatusInfo],
-  );
-
   /** Calculate pixel width for current zoom mode. */
   const getPageWidth = useCallback((): number | undefined => {
     const container = containerRef.current;
@@ -117,9 +108,8 @@ const PdfRenderer = memo(function PdfRenderer({
       setCurrentPage(1);
       setLoading(false);
       setError(null);
-      reportPageInfo(1, total);
     },
-    [reportPageInfo],
+    [],
   );
 
   const onDocumentLoadError = useCallback((err: Error) => {
@@ -132,9 +122,8 @@ const PdfRenderer = memo(function PdfRenderer({
     (page: number) => {
       const clamped = Math.max(1, Math.min(page, numPages));
       setCurrentPage(clamped);
-      reportPageInfo(clamped, numPages);
     },
-    [numPages, reportPageInfo],
+    [numPages],
   );
 
   const prevPage = useCallback(() => goToPage(currentPage - 1), [currentPage, goToPage]);
@@ -157,12 +146,6 @@ const PdfRenderer = memo(function PdfRenderer({
     setZoomMode('manual');
     setZoomPct((prev) => Math.max(prev - ZOOM_STEP * 100, MIN_ZOOM * 100));
   }, []);
-
-  const displayZoom = useCallback((): string => {
-    if (zoomMode === 'fit-width') return 'Fit W';
-    if (zoomMode === 'fit-page') return 'Fit P';
-    return `${zoomPct}%`;
-  }, [zoomMode, zoomPct]);
 
   // Left / right turn the page while focus is in this viewer. A window listener took the
   // arrows from the message box beside it; up / down are left to scrolling.
@@ -203,85 +186,22 @@ const PdfRenderer = memo(function PdfRenderer({
   const bufferPage = currentPage < numPages ? currentPage + 1 : null;
 
   return (
-    // Focusable by script and click only: WebKit focuses no button on a click, so a click in
-    // the toolbar lands here and the arrow keys go on working.
+    // Focusable by script and click only. The bar's buttons are drawn outside this element but
+    // are its children for React, so the arrow keys work from them too.
     <div className="flex flex-col h-full outline-none" tabIndex={-1} onKeyDown={handleKeyDown} data-testid="pdf-viewer">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--color-border)] bg-[var(--color-bg)] shrink-0">
-        {/* Page navigation */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={prevPage}
-            disabled={currentPage <= 1}
-            className="p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-            title={t('ui.PdfRenderer.previousPage')}
-          >
-            <span className="material-symbols-outlined icon-sm">chevron_left</span>
-          </button>
-
-          <span className="text-xs text-[var(--color-text-muted)] min-w-[80px] text-center select-none">
-            {loading ? t('common.status.loading') : t('ui.PdfRenderer.pageOf', { page: currentPage, total: numPages })}
-          </span>
-
-          <button
-            onClick={nextPage}
-            disabled={currentPage >= numPages}
-            className="p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-            title={t('ui.PdfRenderer.nextPage')}
-          >
-            <span className="material-symbols-outlined icon-sm">chevron_right</span>
-          </button>
-        </div>
-
-        {/* Zoom controls */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={handleFitWidth}
-            className={`btn-sm transition-colors ${
-              zoomMode === 'fit-width'
-                ? 'bg-[var(--color-border)] text-[var(--color-text)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)]'
-            }`}
-            title={t('ui.PdfRenderer.fitWidth')}
-          >
-            <span className="material-symbols-outlined icon-xs">width_normal</span>
-          </button>
-
-          <button
-            onClick={handleFitPage}
-            className={`btn-sm transition-colors ${
-              zoomMode === 'fit-page'
-                ? 'bg-[var(--color-border)] text-[var(--color-text)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)]'
-            }`}
-            title={t('ui.PdfRenderer.fitPage')}
-          >
-            <span className="material-symbols-outlined icon-xs">fit_page</span>
-          </button>
-
-          <div className="w-px h-4 bg-[var(--color-border)] mx-1" />
-
-          <button
-            onClick={handleZoomOut}
-            className="p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)] transition-colors"
-            title={t('ui.PdfRenderer.zoomOut')}
-          >
-            <span className="material-symbols-outlined icon-sm">remove</span>
-          </button>
-
-          <span className="text-xs text-[var(--color-text-muted)] min-w-[44px] text-center select-none">
-            {displayZoom()}
-          </span>
-
-          <button
-            onClick={handleZoomIn}
-            className="p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)] transition-colors"
-            title={t('ui.PdfRenderer.zoomIn')}
-          >
-            <span className="material-symbols-outlined icon-sm">add</span>
-          </button>
-        </div>
-      </div>
+      <BarControls>
+        <BarButton icon="chevron_left" title={t('ui.PdfRenderer.previousPage')} onClick={prevPage} disabled={currentPage <= 1} />
+        <span className="canvas-bar-num">
+          {loading ? '…' : t('ui.PdfRenderer.pageOf', { page: currentPage, total: numPages })}
+        </span>
+        <BarButton icon="chevron_right" title={t('ui.PdfRenderer.nextPage')} onClick={nextPage} disabled={currentPage >= numPages} />
+        <BarRule />
+        <BarButton icon="width_normal" title={t('ui.PdfRenderer.fitWidth')} on={zoomMode === 'fit-width'} onClick={handleFitWidth} />
+        <BarButton icon="fit_page" title={t('ui.PdfRenderer.fitPage')} on={zoomMode === 'fit-page'} onClick={handleFitPage} />
+        <BarButton icon="remove" title={t('ui.PdfRenderer.zoomOut')} onClick={handleZoomOut} />
+        {zoomMode === 'manual' && <span className="canvas-bar-num">{zoomPct}%</span>}
+        <BarButton icon="add" title={t('ui.PdfRenderer.zoomIn')} onClick={handleZoomIn} />
+      </BarControls>
 
       {/* PDF content area */}
       <div

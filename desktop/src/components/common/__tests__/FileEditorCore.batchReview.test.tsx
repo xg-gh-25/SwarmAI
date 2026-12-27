@@ -29,6 +29,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-li
 import type { ComponentProps } from 'react';
 import FileEditorCore from '../FileEditorCore';
 import api from '../../../services/api';
+import { CanvasShown } from '../../file-viewer/CanvasBeside';
 import { ToastContext } from '../../../contexts/ToastContext';
 import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../../pages/chat/injectChatInput';
 
@@ -222,6 +223,23 @@ describe('Escape in a comment on a selection', () => {
     fireEvent.keyDown(screen.getByTestId('selection-comment-input'), { key: 'Escape' });
     fireEvent.keyUp(screen.getByTestId('file-editor-textarea'), { key: 'Escape' }); // the same key
     expect(screen.queryByTestId('selection-comment-btn')).toBeNull();
+  });
+});
+
+describe('an editor that is mounted and not shown (the Canvas is folded)', () => {
+  it('draws no toolbar over the page and leaves Cmd+F alone', () => {
+    const ui = (shown: boolean) => (
+      <CanvasShown.Provider value={shown}>
+        <FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={'one\ntwo'} variant="panel" onSave={vi.fn()} onClose={vi.fn()} />
+      </CanvasShown.Provider>
+    );
+    const { rerender } = render(ui(true));
+    selectInTextarea(0, 3);
+    expect(screen.getByTestId('selection-toolbar')).toBeTruthy();
+    rerender(ui(false));
+    expect(screen.queryByTestId('selection-toolbar')).toBeNull();
+    fireEvent.keyDown(document, { key: 'f', metaKey: true });
+    expect(screen.queryByTestId('search-bar')).toBeNull();
   });
 });
 

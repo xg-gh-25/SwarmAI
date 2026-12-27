@@ -17,7 +17,6 @@ vi.mock('../../common/FileEditorCore', () => ({ default: () => <div data-testid=
 vi.mock('../FileViewerTabBar', () => ({
   default: ({ tabs }: { tabs: unknown[] }) => <div data-testid="tabbar" data-count={tabs.length} />,
 }));
-vi.mock('../FileViewerStatusBar', () => ({ default: () => <div data-testid="statusbar" /> }));
 vi.mock('../renderers/HtmlRenderer', () => ({ default: () => <div data-testid="html" /> }));
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div /> }));
 vi.mock('../renderers/ImageRenderer', () => ({ default: () => <div /> }));

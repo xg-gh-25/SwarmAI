@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { CanvasBeside, type LeftState } from '../CanvasBeside';
+import { APP_ZOOM_EVENT } from '../../../utils/layoutViewport';
 import { SPLIT, canvasCeiling, splitAt, type CanvasSide } from '../canvasSplit';
 
 const W = 1600;
@@ -19,13 +20,13 @@ function Content() {
 }
 
 let sides: CanvasSide[] = [];
-function Row({ first = 'split', state, leftMin }: { first?: CanvasSide; state?: LeftState; leftMin?: number }) {
+function Row({ first = 'split', state, leftMin, leftKey }: { first?: CanvasSide; state?: LeftState; leftMin?: number; leftKey?: string }) {
   const [side, setSide] = useState<CanvasSide>(first);
   return (
     <div className="app-row" data-testid="row">
       <div className="app-sheet">page</div>
       <CanvasBeside side={side} onSide={(s) => { sides.push(s); setSide(s); }} leftLabel="Chat" leftState={state}
-        leftMin={leftMin} railLabel="Canvas"><Content /></CanvasBeside>
+        leftMin={leftMin} leftKey={leftKey} railLabel="Canvas"><Content /></CanvasBeside>
     </div>
   );
 }
@@ -138,7 +139,41 @@ describe('dragging', () => {
   });
 });
 
+describe('after a drag', () => {
+  it('a key press on the strip opens it: it sends a click with no press before', () => {
+    vi.useFakeTimers();
+    try {
+      render(<Row />);
+      drag(grip(), 1000, 1600);
+      drop();
+      act(() => { vi.runAllTimers(); });
+      fireEvent.click(screen.getByTestId('canvas-rail'));
+      expect(sides).toEqual(['folded', 'split']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the row takes the pointer again', () => {
+    show(<Row />);
+    fireEvent.mouseDown(grip(), { clientX: 1000 });
+    // only pressed: a click must still land where it was pressed
+    expect(screen.getByTestId('row').hasAttribute('data-canvas-drag')).toBe(false);
+    move(900);
+    expect(screen.getByTestId('row').hasAttribute('data-canvas-drag')).toBe(true);
+    drop();
+    expect(screen.getByTestId('row').hasAttribute('data-canvas-drag')).toBe(false);
+  });
+});
+
 describe('full row', () => {
+  it('leaves Escape to a control outside the Canvas (the terminal under it)', () => {
+    show(<><Row first="full" /><input data-testid="terminal" /></>);
+    const seen = vi.fn();
+    screen.getByTestId('terminal').addEventListener('keydown', seen);
+    fireEvent.keyDown(screen.getByTestId('terminal'), { key: 'Escape' });
+    expect(seen).toHaveBeenCalled();
+    expect(sides).toEqual([]);
+  });
+
   it('double click and Enter switch it, Escape leaves it', () => {
     show(<Row />);
     fireEvent.doubleClick(grip());
@@ -183,7 +218,37 @@ describe('the folded chat says what it does', () => {
   });
 });
 
+describe('another chat tab', () => {
+  it('does not say "done" for work it never did', () => {
+    const { rerender } = show(<Row first="full" state="working" leftKey="a" />);
+    rerender(<Row first="full" state="idle" leftKey="b" />);
+    expect(screen.getByTestId('canvas-left-strip').dataset.state).toBe('idle');
+  });
+});
+
 describe('room', () => {
+  it('an arrow key with no room left does not forget the width asked for', () => {
+    localStorage.setItem(SPLIT.STORAGE_KEY, '2000');
+    show(<Row />);
+    fireEvent.keyDown(grip(), { key: 'ArrowLeft' });
+    expect(localStorage.getItem(SPLIT.STORAGE_KEY)).toBe('2000');
+  });
+
+  it('a zoom in the middle of a drag keeps the edge under the pointer', () => {
+    show(<Row />);
+    drag(grip(), 1000, 800);                       // 800 px from the right edge
+    expect(width()).toBe(800);
+    const html = document.documentElement;
+    Object.defineProperty(html, 'currentCSSZoom', { value: 1.25, configurable: true });
+    try {
+      act(() => { window.dispatchEvent(new Event(APP_ZOOM_EVENT)); });
+      move(799);
+      expect(sides).toEqual([]);
+      expect(width()).toBe(641);                   // the same place, in the new px
+      drop();
+    } finally { delete (html as unknown as Record<string, unknown>).currentCSSZoom; }
+  });
+
   it('a narrower window narrows the Canvas and gives the width back', () => {
     localStorage.setItem(SPLIT.STORAGE_KEY, '1000');
     show(<Row />);

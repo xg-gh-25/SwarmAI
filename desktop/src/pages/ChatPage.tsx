@@ -38,6 +38,7 @@ import type { UiContextSnapshot } from '../utils/uiContext';
 import { ChatDropZone } from '../components/chat/ChatDropZone';
 import { FilePreviewModal } from '../components/workspace/FilePreviewModal';
 import FileViewerPanel from '../components/file-viewer/FileViewerPanel';
+import { CanvasShown } from '../components/file-viewer/CanvasBeside';
 import { useCanvasHost } from '../hooks/useCanvasHost';
 import { useRateLimiter, useRateLimitCountdown } from '../hooks';
 import { useUnifiedAttachments } from '../hooks/useUnifiedAttachments';
@@ -3224,7 +3225,8 @@ export default function ChatPage() {
             error in the Canvas, not "Something went wrong" over the whole app. No key: a
             remount would replay the width reveal and drop the content cache. */}
         <ErrorBoundary variant="region">
-        {(
+        {/* behind an open page the Canvas keeps its state and takes no keys */}
+        <CanvasShown.Provider value={!activeOverlay}>
           <FileViewerPanel
             // tabScopeKey (NOT a React `key`): FileViewer keeps its OWN internal
             // tab list (useFileViewerTabs, append-only) that must clear on chat-tab
@@ -3257,7 +3259,7 @@ export default function ChatPage() {
             chatState={pendingQuestion || pendingPermissionRequestId ? 'waiting' : isStreaming ? 'working' : 'idle'}
             leftMin={swarmOutActive ? SWARM_OUT_CHAT.MIN_WIDTH + SWARM_OUT_CHAT.DASHBOARD_MIN : undefined}
           />
-        )}
+        </CanvasShown.Provider>
         </ErrorBoundary>
 
         {/* SwarmRadar removed (2026-08-02): all 3 sections have live replacements —

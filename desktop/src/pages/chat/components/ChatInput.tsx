@@ -378,6 +378,8 @@ export function ChatInput({
     // the large Canvas surface that shares the flex row). CSS `max-height` + `overflow-y`
     // handle the clamp/scroll natively. Falls through to the JS autogrow on older WebKit.
     if (fieldSizingRef.current) return;
+    // Hidden behind a full-row Canvas it has no size to read (measured again when it is back).
+    if (el.closest('[data-canvas-full]')) return;
     const maxHeight = isExpanded ? window.innerHeight * 0.6 : maxHeightRef.current;
     // Skip the forced-reflow measure (`height='auto'` write → `scrollHeight` read)
     // when NOTHING that can change the wrapped height changed since the last apply:
@@ -418,6 +420,16 @@ export function ChatInput({
       applyHeight();
     });
   }, [applyHeight]);
+
+  // The box got another width without a key press (the Canvas beside it was dragged, folded or
+  // gave the row back): wrapped text is another height. Only where CSS cannot size it.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || fieldSizingRef.current || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(scheduleAdjustHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [scheduleAdjustHeight]);
 
   // Keystroke path: defer height recalc to rAF (handles programmatic clears
   // after send too). This is the hot path — never do a synchronous reflow here.

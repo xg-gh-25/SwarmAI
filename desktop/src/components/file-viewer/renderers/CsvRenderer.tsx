@@ -12,6 +12,7 @@
 import React, { useState, useMemo, useCallback, useRef, useEffect, memo } from 'react';
 import Papa from 'papaparse';
 import { useTranslation } from 'react-i18next';
+import { BarButton, BarControls } from '../ViewerBar';
 
 interface RendererProps {
   filePath: string;
@@ -114,15 +115,10 @@ const CsvRenderer = memo(function CsvRenderer({
 
   // Report status on parse
   useEffect(() => {
-    if (parseResult && headers.length > 0) {
-      const rowLabel = isTruncated
-        ? `${MAX_DISPLAY_ROWS.toLocaleString()} of ${totalRows.toLocaleString()} rows`
-        : `${totalRows.toLocaleString()} rows`;
-      onStatusInfo?.({ rowColCount: `${rowLabel} × ${headers.length} cols` });
-    } else if (parseResult && totalRows === 0) {
-      onStatusInfo?.({ rowColCount: '0 rows' });
+    if (parseResult && (headers.length > 0 || totalRows === 0)) {
+      onStatusInfo?.({ rowColCount: t('ui.CsvRenderer.size', { count: totalRows, rows: totalRows.toLocaleString(), columns: headers.length }) });
     }
-  }, [parseResult, headers, totalRows, isTruncated, onStatusInfo]);
+  }, [parseResult, headers, totalRows, onStatusInfo, t]);
 
   // Track container height for virtual scroll
   useEffect(() => {
@@ -225,7 +221,7 @@ const CsvRenderer = memo(function CsvRenderer({
 
   return (
     <div className="flex flex-col h-full">
-      {/* Toolbar */}
+      {(isTruncated || (parseResult && parseResult.errors.length > 0 && headers.length > 0)) && (
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--color-border)] bg-[var(--color-bg)] shrink-0">
         <div className="flex items-center gap-2">
           {isTruncated && (
@@ -241,25 +237,12 @@ const CsvRenderer = memo(function CsvRenderer({
             </span>
           )}
         </div>
-
-        <div className="flex items-center gap-1">
-          {/* Raw mode toggle */}
-          <button
-            onClick={toggleRaw}
-            className={`btn-sm transition-colors ${
-              showRaw
-                ? 'bg-[var(--color-border)] text-[var(--color-text)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-border)]'
-            }`}
-            title={showRaw ? t('ui.CsvRenderer.switchToTable') : t('ui.CsvRenderer.switchToRaw')}
-          >
-            <span className="material-symbols-outlined icon-xs">
-              {showRaw ? 'table_chart' : 'raw_on'}
-            </span>
-            {showRaw ? t('ui.CsvRenderer.table') : t('ui.CsvRenderer.raw')}
-          </button>
-        </div>
       </div>
+      )}
+      <BarControls>
+        <BarButton icon={showRaw ? 'table_chart' : 'notes'} label={showRaw ? t('ui.CsvRenderer.table') : t('ui.CsvRenderer.raw')}
+          title={showRaw ? t('ui.CsvRenderer.switchToTable') : t('ui.CsvRenderer.switchToRaw')} onClick={toggleRaw} />
+      </BarControls>
 
       {/* Content area */}
       {showRaw ? (

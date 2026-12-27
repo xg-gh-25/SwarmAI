@@ -4,16 +4,15 @@
  * Business rules under test:
  *  - PANEL variant does NOT render the horizontal FileViewerTabBar (the OUTPUTS
  *    list is the file selector); MODAL variant still renders it.
- *  - The FileViewerStatusBar (the bottom "type · size" bar) is SUPPRESSED for
- *    view types that delegate to FileEditorCore (text/markdown/svg) — those own
- *    their footer, so a status bar would be a SECOND footer (double-footer bug).
- *    It is KEPT for renderers with no own footer (csv → CsvRenderer, image, etc).
+ *  - The one bar (ViewerBar) is not added for view types that delegate to
+ *    FileEditorCore (text/markdown/svg): those draw it themselves, and a second one
+ *    would sit under it. Every other type gets it (csv → CsvRenderer, image, etc).
  *
  * The Gate-1 CRITICAL catch: the gate must key on the FileEditorCore set
  * {text,markdown,svg}, NOT isEditableType() (which also includes 'csv').
  *
  * FileEditorCore + lazy renderers are leaf-stubbed; api.get is mocked so the
- * content-load effect resolves synchronously enough for the status-bar branch.
+ * content-load effect resolves synchronously enough for the bar.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -25,9 +24,6 @@ vi.mock('../../common/FileEditorCore', () => ({
 }));
 vi.mock('../FileViewerTabBar', () => ({
   default: () => <div data-testid="file-viewer-tabbar-stub" />,
-}));
-vi.mock('../FileViewerStatusBar', () => ({
-  default: () => <div data-testid="file-viewer-statusbar-stub" data-role="statusbar" />,
 }));
 // Lazy renderers — stub the CSV one (the Gate-1 edge case).
 vi.mock('../renderers/CsvRenderer', () => ({ default: () => <div data-testid="csv-renderer-stub" /> }));
@@ -69,28 +65,28 @@ describe('FileViewer — chrome dedup (v6)', () => {
     expect(screen.getByTestId('file-viewer-tabbar-stub')).toBeTruthy();
   });
 
-  it('suppresses the status bar for markdown (FileEditorCore owns its footer → no double footer)', async () => {
+  it('adds no second bar for markdown (FileEditorCore draws its own)', async () => {
     render(<FileViewer {...base('notes.md')} />);
     await waitFor(() => expect(screen.getByTestId('file-editor-core-stub')).toBeTruthy());
-    expect(screen.queryByTestId('file-viewer-statusbar-stub')).toBeNull();
+    expect(screen.queryByTestId('viewer-bar')).toBeNull();
   });
 
-  it('suppresses the status bar for a .ts (text) file', async () => {
+  it('adds no second bar for a .ts (text) file', async () => {
     render(<FileViewer {...base('app.ts')} />);
     await waitFor(() => expect(screen.getByTestId('file-editor-core-stub')).toBeTruthy());
-    expect(screen.queryByTestId('file-viewer-statusbar-stub')).toBeNull();
+    expect(screen.queryByTestId('viewer-bar')).toBeNull();
   });
 
-  it('KEEPS the status bar for CSV (CsvRenderer has no own footer — Gate-1 edge)', async () => {
+  it('CSV has the bar', async () => {
     render(<FileViewer {...base('data.csv')} />);
-    await waitFor(() => expect(screen.getByTestId('file-viewer-statusbar-stub')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('viewer-bar')).toBeTruthy());
     // and it did NOT route to FileEditorCore
     expect(screen.queryByTestId('file-editor-core-stub')).toBeNull();
   });
 
-  it('KEEPS the status bar for an image (binary renderer, no footer)', async () => {
+  it('an image has the bar', async () => {
     render(<FileViewer {...base('pic.png')} />);
-    await waitFor(() => expect(screen.getByTestId('file-viewer-statusbar-stub')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('viewer-bar')).toBeTruthy());
   });
 
   // ── Super Canvas (docs/design/super-canvas.md commit 3): the panel has NO file
@@ -106,7 +102,7 @@ describe('FileViewer — chrome dedup (v6)', () => {
   it('non-editor type: a close request fires onClose directly (canvas.close)', async () => {
     const onClose = vi.fn();
     const { rerender } = render(<FileViewer {...base('deck.html')} onClose={onClose} closeRequest={0} />);
-    await waitFor(() => expect(screen.getByTestId('file-viewer-statusbar-stub')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('viewer-bar')).toBeTruthy());
     expect(onClose).not.toHaveBeenCalled(); // the mount value is a baseline, not a request
     rerender(<FileViewer {...base('deck.html')} onClose={onClose} closeRequest={1} />);
     expect(onClose).toHaveBeenCalledTimes(1);

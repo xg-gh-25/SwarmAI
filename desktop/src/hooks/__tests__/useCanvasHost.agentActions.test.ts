@@ -70,6 +70,35 @@ describe('T4 + command semantics', () => {
     ]);
   });
 
+  it.each([
+    ['closed', (h: { current: ReturnType<typeof useCanvasHost> }) => h.current.close()],
+    ['folded by the agent', () => { dispatchUiCommand('fold-canvas', undefined, 'A'); }],
+  ])('the full row ends when the Canvas is %s: the next file opens beside the chat', (_n, end) => {
+    const { result } = mount();
+    act(() => result.current.setFile({ filePath: 'a.md', fileName: 'a.md' }));
+    act(() => result.current.setCollapse({ full: true }));
+    expect(result.current.collapse.full).toBe(true);
+    act(() => { end(result); });
+    act(() => result.current.setFile({ filePath: 'b.md', fileName: 'b.md' }));
+    expect(result.current.collapse).toMatchObject({ full: false, railed: false });
+  });
+
+  it('text put in the message box to finish, or a file attached, brings the chat back; a sent message does not', async () => {
+    const { result } = mount();
+    act(() => result.current.setFile({ filePath: 'a.md', fileName: 'a.md' }));
+    const inject = async (outcome: string) => {
+      act(() => result.current.setCollapse({ full: true }));
+      await act(async () => { window.dispatchEvent(new CustomEvent('swarm:inject-chat-input', { detail: { text: 'x', outcome } })); });
+      return result.current.collapse.full;
+    };
+    expect(await inject('sent')).toBe(true);
+    expect(await inject('appended')).toBe(false);
+    expect(await inject('filled')).toBe(false);
+    act(() => result.current.setCollapse({ full: true }));
+    act(() => { window.dispatchEvent(new CustomEvent('swarm:attach-file', { detail: { path: 'a.md' } })); });
+    expect(result.current.collapse.full).toBe(false);
+  });
+
   it('canvas-tab-* picks the tab and says when it is not visible yet', () => {
     const { result } = mount();
     act(() => result.current.setFile({ filePath: 'a.md', fileName: 'a.md' }));

@@ -177,19 +177,19 @@ describe('FileViewerPanel — width follows the layout viewport under app zoom',
   });
 
   it('a zoom change mid-drag re-takes the baseline so the edge keeps tracking the pointer', () => {
-    localStorage.setItem(STORAGE_KEY, '400');
+    localStorage.setItem(STORAGE_KEY, '800');
     setZoomedViewport(4000, 1); // ceiling 900 at zoom 1, 900 at zoom 2 (layout 2000)
     render(<FileViewerPanel {...baseProps} />);
     const handle = screen.getByTestId('panel-resize-handle');
     fireEvent.mouseDown(handle, { clientX: 3000 });
-    fireEvent.mouseMove(document, { clientX: 2900 }); // +100 CSS px at zoom 1 -> 500
-    expect(panelWidth()).toBe(500);
+    fireEvent.mouseMove(document, { clientX: 2900 }); // +100 CSS px at zoom 1 -> 900
+    expect(panelWidth()).toBe(900);
     act(() => {
       setZoomedViewport(4000, 2);
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
-    fireEvent.mouseMove(document, { clientX: 2800 }); // 100 more client px = 50 CSS px now
+    fireEvent.mouseMove(document, { clientX: 2800 }); // the 900 client px under the pointer are 450 now, and 100 more are 50
     fireEvent.mouseUp(document);
-    expect(panelWidth()).toBe(550); // with the stale scale it would be 600
+    expect(panelWidth()).toBe(500);
   });
 });

@@ -74,6 +74,8 @@ export interface CanvasSplit {
   width: number;
   ceiling: number;
   dragging: boolean;
+  /** The press has become a drag (it moved). */
+  moving: boolean;
   /** Mouse down on the grip, or on a strip (`side` says which one is folded). */
   startDrag: (e: { button: number; clientX: number; preventDefault: () => void }) => void;
   /** Whether the press that just ended was a drag: the click after it opens nothing. */
@@ -90,6 +92,7 @@ export function useCanvasSplit({ side, onSide, leftMin = SPLIT.LEFT_MIN }: {
 }): CanvasSplit {
   const [wanted, setWanted] = useState<number | null>(readStored);
   const [dragging, setDragging] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [, refit] = useReducer((n: number) => n + 1, 0);
 
   const vw = typeof window === 'undefined' ? 1280 : layoutViewportWidth();
@@ -129,7 +132,7 @@ export function useCanvasSplit({ side, onSide, leftMin = SPLIT.LEFT_MIN }: {
     const onMove = (e: MouseEvent) => {
       const d = drag.current;
       if (!d.moved && Math.abs(e.clientX - d.startX) < DRAG_SLOP) return;
-      d.moved = true;
+      if (!d.moved) { d.moved = true; setMoving(true); }
       d.lastX = e.clientX;
       d.asked = d.startW + (d.startX - e.clientX) * d.scale;
       if (raf === null) raf = requestAnimationFrame(() => { raf = null; apply(); });
@@ -142,7 +145,15 @@ export function useCanvasSplit({ side, onSide, leftMin = SPLIT.LEFT_MIN }: {
       if (at.side === 'split') store(at.width); else setWanted(drag.current.before);
     };
     let ended = false;
-    const onUp = () => { ended = true; finish(); setDragging(false); };
+    const onUp = () => {
+      ended = true;
+      finish();
+      setDragging(false);
+      setMoving(false);
+      // The browser's click follows the release at once; a later one (a key press on the
+      // strip sends one too) is a click of its own.
+      setTimeout(() => { drag.current.moved = false; }, 0);
+    };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
     document.body.style.userSelect = 'none';
@@ -156,14 +167,20 @@ export function useCanvasSplit({ side, onSide, leftMin = SPLIT.LEFT_MIN }: {
     };
   }, [dragging]);
 
-  // The window or the app zoom changed the room. Mid-drag the baseline is taken again at the
-  // new scale, so the edge keeps following the pointer.
+  // The window or the app zoom changed the room. Mid-drag the baseline is taken again from
+  // where the pointer is: what it asks for is its distance to the right edge, in the new px.
+  const vwRef = useRef(vw);
   useEffect(() => {
     const onRoom = () => {
       const d = drag.current;
+      const scale = clientToCssScale();
+      const now = layoutViewportWidth();
+      const wider = d.scale === scale ? now - vwRef.current : 0;
+      vwRef.current = now;
+      d.asked = d.asked * (scale / d.scale) + wider;
       d.startX = d.lastX;
       d.startW = d.asked;
-      d.scale = clientToCssScale();
+      d.scale = scale;
       refit();
     };
     window.addEventListener('resize', onRoom);
@@ -178,10 +195,11 @@ export function useCanvasSplit({ side, onSide, leftMin = SPLIT.LEFT_MIN }: {
     const { width: w, leftMin: min } = live.current;
     const ceil = canvasCeiling(layoutViewportWidth(), min);
     const next = Math.max(SPLIT.CANVAS_MIN, Math.min(ceil, w + px));
+    if (next === w) return; // no room: the width asked for before stays remembered
     setWanted(next);
     store(next);
   }, []);
   const wasDrag = useCallback(() => drag.current.moved, []);
 
-  return { width, ceiling, dragging, startDrag, wasDrag, nudge };
+  return { width, ceiling, dragging, moving, startDrag, wasDrag, nudge };
 }

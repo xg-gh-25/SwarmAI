@@ -732,6 +732,8 @@ body {
 /* The Canvas has the row: what is left of it keeps its state and is not shown (CanvasBeside
    puts its strip there). */
 .app-row[data-canvas-full] > :is(.app-sheet, .app-raised):not(.page-stage) { display: none; }
+/* A drag: nothing in the row takes the pointer from it. */
+.app-row[data-canvas-drag] > * { pointer-events: none; }
 /* A page beside a Canvas: the page is the window's colour, only the Canvas is a sheet. */
 .app-row[data-canvas-sheet] > .canvas-panel { border-radius: 20px; box-shadow: var(--shadow-sheet); overflow: hidden; }
 /* An open page (OverlayHost) covers the row. What is behind keeps its layout and its state,
@@ -1447,14 +1449,15 @@ body {
 /* One sheet, two depths. The chat keeps its own colour; the Canvas half is one small step
    from it toward the window's (same hue) and melts into it at the grip: no line. The file is
    a card one step further, so chat, Canvas and file read as three depths of one surface.
-   Painted under the panel, a little past its edges, so a strip keeps the tone of its side. */
+   Painted under the panel and to the row's right edge, never over the chat: its scrollbar is
+   there. */
 .canvas-panel { isolation: isolate; }
 .canvas-panel::before {
   --canvas-tone: color-mix(in srgb, var(--color-bg), var(--color-bg-chrome) 60%);
   content: '';
   position: absolute;
   z-index: -1;
-  inset: 0 -12px 0 -14px;
+  inset: 0 -12px 0 0;
   pointer-events: none;
   background: linear-gradient(90deg, transparent, var(--canvas-tone) 22px);
 }
@@ -1522,12 +1525,49 @@ body {
   --color-border: color-mix(in srgb, var(--fg-paper) 45%, var(--fg-ink));
   color: var(--color-text-muted);
 }
+/* The one bar under a file. Its own width decides what it drops: first the words (icons keep
+   their title), then it wraps. */
+.canvas-bar { container-type: inline-size; }
+.canvas-bar-row { display: flex; align-items: flex-end; gap: 8px; }
+.canvas-bar-space { flex: 1 1 0%; }
+.canvas-bar .editor-float-group { flex-wrap: wrap; }
+.canvas-bar-slot { display: contents; }
+.canvas-bar-slot:empty + .canvas-bar-rule { display: none; }
+.canvas-bar-rule { width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--color-border); }
+.canvas-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  min-width: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.canvas-bar-btn:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
+.canvas-bar-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.canvas-bar-num, .canvas-bar-info { padding: 0 6px; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--color-text-muted); }
+.canvas-bar-glyph { display: none; }
+.canvas-bar-glyph::before { content: attr(data-glyph); }
+@container (max-width: 560px) { .canvas-bar-info { display: none; } }
+@container (max-width: 460px) {
+  .canvas-bar-word { display: none; }
+  .canvas-bar-glyph { display: inline-block; }
+  .canvas-bar-row { flex-wrap: wrap-reverse; justify-content: flex-end; }
+  .canvas-bar-row > .editor-float-group:first-child { margin-right: auto; }
+  .canvas-bar-space { display: none; }
+}
 /* The selected view (Preview / Source / Changes): a paper chip on the ink group. */
 .editor-view-on {
   background: var(--fg-paper);
   color: var(--fg-ink);
   font-weight: 600;
 }
+.canvas-bar-btn.editor-view-on:hover:not(:disabled) { background: var(--fg-paper); color: var(--fg-ink); }
 
 /* A folded side: the Canvas (.canvas-rail) or what is left of it (.canvas-strip). The text
    runs along the strip. */

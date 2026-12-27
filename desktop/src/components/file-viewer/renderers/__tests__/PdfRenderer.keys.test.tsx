@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { useEffect } from 'react';
 import PdfRenderer from '../PdfRenderer';
+import { ViewerBarHost } from '../../ViewerBar';
 
 vi.mock('react-pdf', () => ({
   pdfjs: { GlobalWorkerOptions: {} },
@@ -21,7 +22,7 @@ vi.mock('react-pdf', () => ({
 const show = () => render(
   <>
     <textarea data-testid="chat" />
-    <PdfRenderer filePath="a.pdf" fileName="a.pdf" content={null} encoding="base64" mimeType="application/pdf" fileSize={1} />
+    <ViewerBarHost><PdfRenderer filePath="a.pdf" fileName="a.pdf" content={null} encoding="base64" mimeType="application/pdf" fileSize={1} /></ViewerBarHost>
   </>,
 );
 
@@ -42,5 +43,8 @@ describe('arrow keys', () => {
     fireEvent.keyDown(doc, { key: 'ArrowLeft' });
     expect(screen.getByText('Page 1 / 5')).toBeTruthy();
     expect(fireEvent.keyDown(doc, { key: 'ArrowDown' })).toBe(true);
+    // from the bar's own buttons too: they are drawn outside the document's element
+    fireEvent.keyDown(screen.getByTitle(/next page/i), { key: 'ArrowRight' });
+    expect(screen.getByText('Page 2 / 5')).toBeTruthy();
   });
 });

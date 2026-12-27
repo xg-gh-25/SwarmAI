@@ -47,6 +47,7 @@ import {
   computeGutterWindow,
   GUTTER_VIRTUALIZE_MIN_LINES,
 } from './gutterVirtualization';
+import { CanvasShown } from '../file-viewer/CanvasBeside';
 import { SaveConflict } from './saveConflict';
 import CommentPopover, { CommentBox, type PopoverTarget } from './CommentPopover';
 import { dispatchInjectChatInput, type InjectOutcome } from '../../pages/chat/injectChatInput';
@@ -591,6 +592,7 @@ export default function FileEditorCore({
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
   const toast = useContext(ToastContext);
+  const shown = useContext(CanvasShown);
   // The file's rendered preview, if it has one — the ONE table in ./filePreviews
   // (md / svg / ipynb / mermaid; canvas-file-types.md P3).
   const previewKind = previewKindOf(fileName);
@@ -1373,11 +1375,10 @@ export default function FileEditorCore({
   // surface so CMD+F should target it regardless of current focus.
   // Skipped in diff view and markdown preview (search bar operates on raw content only).
   useEffect(() => {
-    if (showDiff || previewOn) return; // no search in diff/preview modes
+    // no search in diff/preview modes, nor in an editor that is mounted and not shown
+    if (showDiff || previewOn || !shown) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        // Kept mounted but not shown (the Canvas is folded, or shows another tab): not its key.
-        if (rootRef.current?.closest('.hidden')) return;
         e.preventDefault();
         e.stopPropagation();
         setShowSearch(true);
@@ -1385,7 +1386,7 @@ export default function FileEditorCore({
     };
     document.addEventListener('keydown', handleKeyDown, true); // capture phase
     return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [showDiff, previewOn]);
+  }, [showDiff, previewOn, shown]);
 
   const handleCancel = useCallback(() => {
     if (hasUnsavedEdits) {
@@ -1712,18 +1713,19 @@ export default function FileEditorCore({
     if (hasPreview) setPreviewOn(v === 'preview');
   };
   const views = [
-    ...(hasPreview ? [['preview', t('ui.FileEditorCore.preview')] as const] : []),
-    ['source', t('common.button.edit')] as const,
-    ['changes', t('ui.FileEditorCore.changes')] as const,
+    ...(hasPreview ? [['preview', t('ui.FileEditorCore.preview'), 'visibility'] as const] : []),
+    ['source', t('common.button.edit'), 'edit'] as const,
+    ['changes', t('ui.FileEditorCore.changes'), 'difference'] as const,
   ];
   const panelBar = (
     <div
-      className="editor-float-ink absolute inset-x-0 bottom-0 z-[3] flex items-end gap-2 px-2.5 pb-2.5 pointer-events-none"
+      className="canvas-bar editor-float-ink absolute inset-x-0 bottom-0 z-[3] pointer-events-none"
       data-testid="editor-panel-bar"
     >
+    <div className="canvas-bar-row px-2.5 pb-2.5">
       <div className="editor-float-group pointer-events-auto" role="toolbar" aria-label={t('ui.FileEditorCore.fileViewAndActions')}>
         <div role="radiogroup" aria-label={t('ui.FileEditorCore.view')} className="flex items-center gap-px">
-          {views.map(([id, label]) => (
+          {views.map(([id, label, icon]) => (
             <button
               key={id}
               type="button"
@@ -1734,7 +1736,7 @@ export default function FileEditorCore({
               data-testid={`editor-view-${id}`}
               title={id === 'changes'
                 ? (baselinePending && !showDiff ? t('ui.FileEditorCore.loadingCommitted') : changesOff ? t('ui.FileEditorCore.noChanges') : t('ui.FileEditorCore.showChangesTitle'))
-                : undefined}
+                : label}
               className={clsx(
                 'h-6 px-2 rounded-md text-[11.5px] transition-colors',
                 view === id
@@ -1743,7 +1745,8 @@ export default function FileEditorCore({
                 id === 'changes' && changesOff && 'opacity-40 cursor-not-allowed hover:text-[var(--color-text-muted)]',
               )}
             >
-              {label}
+              <span className="canvas-bar-word">{label}</span>
+              <span className="material-symbols-outlined icon-sm canvas-bar-glyph" data-glyph={icon} aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -1768,7 +1771,7 @@ export default function FileEditorCore({
           </span>
         )}
       </div>
-      <span className="flex-1" />
+      <span className="canvas-bar-space" />
       {review.comments.length > 0 && (
         <div className="editor-float-group pointer-events-auto">{reviewTray}</div>
       )}
@@ -1786,6 +1789,7 @@ export default function FileEditorCore({
           {t('common.button.save')}
         </Button>
       )}
+    </div>
     </div>
   );
 
@@ -1902,7 +1906,7 @@ export default function FileEditorCore({
             view and the markdown preview. Portaled to <body>: the Canvas column has
             `contain: layout`, which makes it the containing block of a fixed
             descendant, so a fixed toolbar rendered in place landed off-card. */}
-        {!noChat && selectionText && selectionPopoverPos && !showSelectionComment && createPortal(
+        {shown && !noChat && selectionText && selectionPopoverPos && !showSelectionComment && createPortal(
           <div
             className="fixed z-[999] flex items-center gap-1 p-1 rounded-lg bg-[var(--color-card)] border border-[var(--color-border)] shadow-lg"
             style={{ top: selectionPopoverPos.top, left: selectionPopoverPos.left }}

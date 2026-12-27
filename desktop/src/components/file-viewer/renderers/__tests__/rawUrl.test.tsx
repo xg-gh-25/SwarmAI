@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
 import ImageRenderer from '../ImageRenderer';
+import { ViewerBarHost } from '../../ViewerBar';
 
 // The origin resolver. Mocked to a concrete daemon origin so we can assert the
 // renderers produce an ABSOLUTE URL (the whole point of the fix). If a renderer
@@ -119,24 +120,17 @@ describe('streaming renderers build an ABSOLUTE /raw URL (getApiBaseUrl-prefixed
   });
 
   it('ImageRenderer resets zoom on file switch (Gate-2 HIGH: filePath dep, not content)', () => {
-    // Zoom in on image1, then switch to image2 — the zoom INDICATOR (not the
-    // "100%" reset button) must return to 100%.
-    const zoomText = (c: HTMLElement) =>
-      (c.querySelector('.tabular-nums')?.textContent ?? '').trim();
-
-    const { container, rerender, getByTitle } = render(
-      <ImageRenderer filePath="a/one.png" fileName="one.png" content={null}
-        encoding="base64" mimeType="image/png" fileSize={1} />,
+    const show = (name: string) => (
+      <ViewerBarHost>
+        <ImageRenderer filePath={name} fileName={name} content={null} encoding="base64" mimeType="image/png" fileSize={1} />
+      </ViewerBarHost>
     );
-    const zoomIn = getByTitle('Zoom in');
-    fireEvent.click(zoomIn); fireEvent.click(zoomIn);
-    expect(zoomText(container)).not.toBe('100%');
-    rerender(
-      <ImageRenderer filePath="b/two.png" fileName="two.png" content={null}
-        encoding="base64" mimeType="image/png" fileSize={1} />,
-    );
-    expect(container.querySelector('img')!.getAttribute('src'))
-      .toBe(RAW('b/two.png'));
-    expect(zoomText(container)).toBe('100%');
+    const { container, rerender, getByTitle } = render(show('a/one.png'));
+    fireEvent.click(getByTitle('Zoom in'));
+    fireEvent.click(getByTitle('Zoom in'));
+    expect(container.querySelector('.canvas-bar-num')!.textContent).not.toBe('100%');
+    rerender(show('b/two.png'));
+    expect(container.querySelector('img')!.getAttribute('src')).toBe(RAW('b/two.png'));
+    expect(container.querySelector('.canvas-bar-num')).toBeNull(); // fitted again: no percentage
   });
 });
