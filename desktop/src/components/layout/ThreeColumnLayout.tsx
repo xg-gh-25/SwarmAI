@@ -343,8 +343,8 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
         </div>
 
         {/* SwarmWS lives in the OverlayHost registry (overlaySurfaces.tsx). Its
-            ExplorerProvider is mounted by the Workspace overlay itself, so the tree
-            is fetched only while that overlay is open (no app-wide poll). */}
+            ExplorerProvider is mounted by the Outputs page's view by folder, so the tree
+            is fetched only while that view is open (no app-wide poll). */}
 
         {/* Bottom status bar */}
         <ErrorBoundary variant="region"><BottomBar composer={activeOverlay === null} /></ErrorBoundary>

@@ -1,4 +1,4 @@
-/** The overlay host: four tabs, counts on Cases / Live sessions from the data, "ask
+/** The overlay host: five tabs, counts on Cases / Live sessions from the data, "ask
  *  Swarm" closes the overlay only when a chat tab took the prompt (else it says so),
  *  Method holds the Guide's twelve sections and the judges, and the flywheel links. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -33,10 +33,10 @@ beforeEach(() => {
 });
 
 describe('Eval overlay', () => {
-  it('has the four tabs, with the failing (non-archived) and low-session counts; Method holds the guide and the judges', async () => {
+  it('has the five tabs, with the failing (non-archived) and low-session counts; Method holds the guide and the judges', async () => {
     mount({});
     const names = screen.getAllByRole('tab').map((b) => b.textContent?.replace(/\d+$/, ''));
-    expect(names).toEqual(['Overview', 'Cases', 'Live sessions', 'Method']);
+    expect(names).toEqual(['Overview', 'Cases', 'Live sessions', 'Decks and videos', 'Method']);
     await waitFor(() => expect(screen.getByTestId('eval-tab-cases').textContent).toBe('Cases1'));
     expect(screen.getByTestId('eval-tab-online').textContent).toBe('Live sessions1');
     fireEvent.click(screen.getByTestId('eval-tab-method'));

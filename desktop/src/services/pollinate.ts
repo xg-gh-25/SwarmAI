@@ -5,7 +5,7 @@
  *   revision, version summary, Brain, size, slide count (a video: duration, scenes).
  * - GET /api/pollinate/works/view?path= — one work's big card: versions with their
  *   guard result and failed checks, the newest version's findings, the brief, outputs,
- *   slide images, a video's scenes and the actions its state allows (decided by the backend).
+ *   slide images and a video's scenes.
  * - GET /api/pollinate/eval — the Eval tab: first-pass revisions over 15 days against the
  *   15 before, daily bars, four numbers, check hits and guard blocks.
  *
@@ -110,8 +110,6 @@ export interface PollinateFinding {
 export interface PollinateOutput { path: string | null; name: string; bytes: number | null; files: number | null }
 export interface PollinateSlide { n: number; id: string; image: string | null; changed: boolean }
 export interface PollinateScene { id: string; title: string | null; startS: number; durationS: number | null; image: string | null }
-export type PollinateActionKey = 'open_canvas' | 'open_session' | 'continue_in_chat';
-export interface PollinateAction { key: PollinateActionKey; primary: boolean; path: string | null; session: string | null }
 
 export interface PollinateWorkView {
   work: PollinateWork;
@@ -123,7 +121,6 @@ export interface PollinateWorkView {
   slides: PollinateSlide[];
   scenes: PollinateScene[];
   session: string | null;
-  actions: PollinateAction[];
 }
 
 export interface PollinateRate { passed: number; revisions: number; pct: number }
@@ -229,9 +226,6 @@ function viewToCamel(d: Raw): PollinateWorkView {
       id: str(s.id) ?? '', title: str(s.title), startS: num(s.start_s) ?? 0, durationS: num(s.duration_s), image: str(s.image),
     })),
     session: str(d.session),
-    actions: list(d.actions)
-      .filter((a) => ['open_canvas', 'open_session', 'continue_in_chat'].includes(String(a.key)))
-      .map((a) => ({ key: a.key as PollinateActionKey, primary: Boolean(a.primary), path: str(a.path), session: str(a.session) })),
   };
 }
 

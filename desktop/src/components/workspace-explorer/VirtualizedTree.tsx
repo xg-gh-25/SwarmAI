@@ -26,7 +26,7 @@
 
 import React, { useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { List } from 'react-window';
+import { List, type ListImperativeAPI } from 'react-window';
 import { useTranslation } from 'react-i18next';
 import i18next from 'i18next';
 import type { TreeNode } from '../../types';
@@ -73,27 +73,21 @@ export interface SectionConfig {
   /** i18n key of the header text. */
   labelKey: string;
   paths: string[];
-  accentBg?: string;
-  accentBorder?: string;
   dimmed?: boolean;
   defaultCollapsed?: boolean;
 }
 
-/** Primary sections with accent colours — Knowledge and Projects. */
+/** The primary sections: Knowledge and Projects. */
 export const EXPLORER_SECTIONS: SectionConfig[] = [
   {
     id: 'Knowledge',
     labelKey: 'ui.VirtualizedTree.knowledge',
     paths: ['Knowledge'],
-    accentBg: 'color-mix(in srgb, var(--color-status-warning) 6%, transparent)',
-    accentBorder: 'color-mix(in srgb, var(--color-status-warning) 45%, transparent)',
   },
   {
     id: 'Projects',
     labelKey: 'ui.VirtualizedTree.projects',
     paths: ['Projects'],
-    accentBg: 'color-mix(in srgb, var(--color-primary) 6%, transparent)',
-    accentBorder: 'color-mix(in srgb, var(--color-primary) 45%, transparent)',
   },
 ];
 
@@ -103,9 +97,9 @@ export const EXPLORER_SECTIONS: SectionConfig[] = [
 
 export type FlattenedRow =
   | { kind: 'zone-separator'; zoneLabelKey: string }
-  | { kind: 'section-header'; id: string; labelKey: string; childCount: number; isCollapsed: boolean; dimmed?: boolean; defaultCollapsed?: boolean; config: SectionConfig }
+  | { kind: 'section-header'; id: string; labelKey: string; childCount: number; isCollapsed: boolean; dimmed?: boolean; defaultCollapsed?: boolean }
   | { kind: 'secondary-label'; labelKey: string }
-  | { kind: 'node'; node: TreeNode; depth: number; isMatched: boolean; isExpanded: boolean; sectionConfig?: SectionConfig }
+  | { kind: 'node'; node: TreeNode; depth: number; isMatched: boolean; isExpanded: boolean }
   | { kind: 'creating'; parentPath: string; itemType: 'file' | 'directory'; depth: number };
 
 export interface VirtualizedTreeProps {
@@ -113,10 +107,22 @@ export interface VirtualizedTreeProps {
   height: number;
   /** Width of the tree container. */
   width: number;
-  /** Callback when a file node is double-clicked (e.g., to open in editor). */
-  onFileDoubleClick?: (node: FileTreeItem) => void;
-  /** Callback when "Attach to Chat" is selected from the context menu. */
-  onAttachToChat?: (item: FileTreeItem) => void;
+  /** A file was clicked or entered: open, or closed again when it is the open one. */
+  onOpenFile?: (path: string) => void;
+  /** "Open" was chosen in a file's menu, whether it is open or not. */
+  onShowFile?: (path: string) => void;
+  /** A file or folder has another path now, or (null) is in the trash. */
+  onMoved?: (from: string, to: string | null) => void;
+  /** The name of the file whose unsaved edits would be lost if this one moved; null: none. */
+  heldBy?: (path: string) => string | null;
+  /** It is hidden while another location is shown. */
+  active?: boolean;
+  /** The file open beside the page. */
+  openPath?: string | null;
+  /** The files as they are listed now, each time that changes (↑ and ↓ walk them). */
+  onFiles?: (paths: string[]) => void;
+  /** The person asked for something that happens in the chat (ask about a file, a terminal). */
+  onLeave?: () => void;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -195,7 +201,6 @@ function flattenChildren(
   expandedPaths: Set<string>,
   matchedPaths: Set<string>,
   rows: FlattenedRow[],
-  sectionConfig?: SectionConfig,
   sortMode: SortMode = 'default',
 ): void {
   // An explicit sort mode REPLACES the built-in date-desc heuristic (Gate-1 R2:
@@ -230,10 +235,9 @@ function flattenChildren(
       depth,
       isMatched: matchedPaths.has(child.path),
       isExpanded,
-      sectionConfig,
     });
     if (isExpanded && child.children) {
-      flattenChildren(child.children, depth + 1, expandedPaths, matchedPaths, rows, sectionConfig, sortMode);
+      flattenChildren(child.children, depth + 1, expandedPaths, matchedPaths, rows, sortMode);
     }
   }
 }
@@ -246,7 +250,7 @@ function flattenChildren(
  * 2. Any other root-level files not in ROOT_FILES and not section folders
  * 3. Dot-directories (non-system) before primary sections
  * 4. For each PRIMARY section (Knowledge, Projects):
- *    a. section-header row (label, childCount, isCollapsed, config)
+ *    a. section-header row (label, childCount, isCollapsed)
  *    b. If not collapsed: root dir's CHILDREN at depth 0 (skip root dir row itself)
  *    c. Expanded children recursively at depth+1
  * 5. secondary-label "Other" (only if there are secondary dirs)
@@ -335,7 +339,7 @@ export function flattenTree(
         isExpanded,
       });
       if (isExpanded && node.children) {
-        flattenChildren(node.children, 1, expandedPaths, matchedPaths, rows, undefined, sortMode);
+        flattenChildren(node.children, 1, expandedPaths, matchedPaths, rows, sortMode);
       }
     }
   }
@@ -358,14 +362,12 @@ export function flattenTree(
       isCollapsed,
       dimmed: section.dimmed,
       defaultCollapsed: section.defaultCollapsed,
-      config: section,
     });
 
     // If not collapsed and root node exists, emit its CHILDREN at depth 1
     // (indented under the section header to show hierarchy)
-    // Pass sectionConfig so child rows can inherit accent background
     if (!isCollapsed && rootNode && rootNode.children) {
-      flattenChildren(rootNode.children, 1, expandedPaths, matchedPaths, rows, section, sortMode);
+      flattenChildren(rootNode.children, 1, expandedPaths, matchedPaths, rows, sortMode);
     }
   }
 
@@ -395,7 +397,7 @@ export function flattenTree(
         isExpanded,
       });
       if (isExpanded && node.children) {
-        flattenChildren(node.children, 1, expandedPaths, matchedPaths, rows, undefined, sortMode);
+        flattenChildren(node.children, 1, expandedPaths, matchedPaths, rows, sortMode);
       }
     }
   }
@@ -405,7 +407,6 @@ export function flattenTree(
     id: 'System',
     labelKey: 'ui.VirtualizedTree.system',
     paths: [],
-    accentBorder: 'color-mix(in srgb, var(--color-text-muted) 25%, transparent)',
     dimmed: true,
     defaultCollapsed: true,
   };
@@ -422,7 +423,6 @@ export function flattenTree(
       isCollapsed: isSystemCollapsed,
       dimmed: true,
       defaultCollapsed: true,
-      config: systemConfig,
     });
 
     if (!isSystemCollapsed) {
@@ -436,7 +436,7 @@ export function flattenTree(
           isExpanded,
         });
         if (isExpanded && node.children) {
-          flattenChildren(node.children, 1, expandedPaths, matchedPaths, rows, undefined, sortMode);
+          flattenChildren(node.children, 1, expandedPaths, matchedPaths, rows, sortMode);
         }
       }
     }
@@ -459,9 +459,9 @@ interface RowCustomProps {
   onSectionToggle: (sectionId: string) => void;
   onSectionContextMenu: (e: React.MouseEvent, sectionId: string) => void;
   setSelectedPath: (path: string | null) => void;
-  onFileDoubleClick?: (node: FileTreeItem) => void;
+  onOpenFile?: (path: string) => void;
+  openPath?: string | null;
   onContextMenu: (e: React.MouseEvent, node: TreeNode) => void;
-  onAttachToChat?: (item: FileTreeItem) => void;
   onRenameSubmit: (oldPath: string, newName: string) => void;
   onRenameCancel: () => void;
   onDragOverPath: (path: string | null) => void;
@@ -483,7 +483,7 @@ function RowRenderer(props: {
 } & RowCustomProps) {
   const {
     index, style, rows, selectedPath, renamingPath, dragOverPath,
-    toggleExpand, setSelectedPath, onFileDoubleClick, onContextMenu,
+    toggleExpand, setSelectedPath, onOpenFile, openPath, onContextMenu,
     onSectionToggle, onSectionContextMenu,
     onRenameSubmit, onRenameCancel, onDragOverPath, onDropOnFolder,
     onCreateSubmit, onCreateCancel,
@@ -505,8 +505,6 @@ function RowRenderer(props: {
         count={row.childCount}
         isCollapsed={row.isCollapsed}
         dimmed={row.dimmed}
-        accentBg={row.config.accentBg}
-        accentBorder={row.config.accentBorder}
         onToggle={() => onSectionToggle(row.id)}
         onContextMenu={(e) => onSectionContextMenu(e, row.id)}
         style={style}
@@ -517,32 +515,7 @@ function RowRenderer(props: {
   // ── Secondary label row (Other) ────────────────────────────────────
   if (row.kind === 'secondary-label') {
     return (
-      <div
-        data-testid="secondary-label"
-        style={{
-          ...style,
-          display: 'flex',
-          alignItems: 'center',
-          padding: '0 12px',
-          height: '32px',
-          boxSizing: 'border-box',
-          userSelect: 'none',
-          borderTop: '2px solid var(--color-section-divider, #222236)',
-          borderLeft: '3px solid color-mix(in srgb, var(--color-text-muted) 35%, transparent)',
-        }}
-      >
-        <span
-          className="text-meta"
-          style={{
-            fontWeight: 600,
-            letterSpacing: '0.05em',
-            textTransform: 'uppercase',
-            color: 'var(--color-text-dim, var(--color-explorer-zone-label))',
-          }}
-        >
-          {t(row.labelKey)}
-        </span>
-      </div>
+      <div data-testid="secondary-label" className="ou-section" style={style}><span>{t(row.labelKey)}</span></div>
     );
   }
 
@@ -588,7 +561,8 @@ function RowRenderer(props: {
       dragOverPath={dragOverPath}
       toggleExpand={toggleExpand}
       setSelectedPath={setSelectedPath}
-      onFileDoubleClick={onFileDoubleClick}
+      onOpenFile={onOpenFile}
+      openPath={openPath}
       onContextMenu={onContextMenu}
       onRenameSubmit={onRenameSubmit}
       onRenameCancel={onRenameCancel}
@@ -600,14 +574,15 @@ function RowRenderer(props: {
 }
 
 /** Extracted node row component — hooks are always called unconditionally here. */
-function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onFileDoubleClick, onContextMenu, onRenameSubmit, onRenameCancel, onDragOverPath, onDropOnFolder, style }: {
+function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onOpenFile, openPath, onContextMenu, onRenameSubmit, onRenameCancel, onDragOverPath, onDropOnFolder, style }: {
   row: Extract<FlattenedRow, { kind: 'node' }>;
   selectedPath: string | null;
   renamingPath: string | null;
   dragOverPath: string | null;
   toggleExpand: (path: string) => void;
   setSelectedPath: (path: string | null) => void;
-  onFileDoubleClick?: (node: FileTreeItem) => void;
+  onOpenFile?: (path: string) => void;
+  openPath?: string | null;
   onContextMenu: (e: React.MouseEvent, node: TreeNode) => void;
   onRenameSubmit: (oldPath: string, newName: string) => void;
   onRenameCancel: () => void;
@@ -617,12 +592,7 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
 }) {
   const { node, depth, isMatched, isExpanded } = row;
 
-  /** Bridge TreeNode → FileTreeItem for the file editor modal. */
-  const handleDoubleClick = useCallback(() => {
-    if (node.type === 'file' && onFileDoubleClick) {
-      onFileDoubleClick(toFileTreeItem(node));
-    }
-  }, [node, onFileDoubleClick]);
+  const handleOpen = useCallback(() => onOpenFile?.(node.path), [node.path, onOpenFile]);
 
   const handleToggle = useCallback(() => toggleExpand(node.path), [toggleExpand, node.path]);
   const handleSelect = useCallback(() => setSelectedPath(node.path), [setSelectedPath, node.path]);
@@ -666,9 +636,6 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
     [onDragOverPath, onDropOnFolder, node.path],
   );
 
-  // Section accent background for child rows within primary sections
-  const sectionBg = row.sectionConfig?.accentBg;
-
   return (
     <TreeNodeRow
       node={node}
@@ -681,13 +648,13 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
       onToggle={handleToggle}
       onSelect={handleSelect}
       onContextMenu={handleContextMenu_}
-      onDoubleClick={handleDoubleClick}
+      onOpen={handleOpen}
+      isOpen={openPath === node.path}
       onRenameSubmit={handleRenameSubmit}
       onRenameCancel={onRenameCancel}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      sectionAccentBg={sectionBg}
       style={style}
     />
   );
@@ -697,7 +664,7 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFileDoubleClick, onAttachToChat }) => {
+const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, onFiles, onLeave }) => {
   const { t } = useTranslation();
   const { treeData, refreshTree } = useTreeData();
   const { expandedPaths, matchedPaths, selectedPath, toggleExpand, setSelectedPath, sortMode } =
@@ -812,6 +779,13 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
     return () => window.removeEventListener('scroll', handleScroll, true);
   }, [contextMenu.isOpen, closeContextMenu]);
 
+  /** Its place can change; else the person is told what to do first. */
+  const free = useCallback((path: string): boolean => {
+    const name = heldBy?.(path);
+    if (name) toastCtx?.addToast({ severity: 'warning', message: t('ui.VirtualizedTree.unsaved', { name }) });
+    return !name;
+  }, [heldBy, toastCtx, t]);
+
   // ── Rename handlers ─────────────────────────────────────────────────────
 
   /** Context menu "Rename" → activate inline rename on the tree node. */
@@ -825,7 +799,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
   const handleRenameSubmit = useCallback(
     async (oldPath: string, newName: string) => {
       const oldName = oldPath.split('/').pop() ?? '';
-      if (newName === oldName || !newName.trim()) {
+      if (newName === oldName || !newName.trim() || !free(oldPath)) {
         setRenamingPath(null);
         return;
       }
@@ -833,6 +807,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
       const newPath = parentDir ? `${parentDir}/${newName}` : newName;
       try {
         await folderService.renameItem(oldPath, newPath);
+        onMoved?.(oldPath, newPath);
         refreshTree();
       } catch (err) {
         console.error('Rename failed:', err);
@@ -843,7 +818,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
       }
       setRenamingPath(null);
     },
-    [refreshTree, toastCtx, t],
+    [refreshTree, onMoved, free, toastCtx, t],
   );
 
   /** Inline input cancelled → clear rename state. */
@@ -857,10 +832,13 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
    *  Re-throws on failure so FileContextMenu can display the error. */
   const handleDelete = useCallback(
     async (item: FileTreeItem) => {
+      const name = heldBy?.(item.path);
+      if (name) throw new Error(t('ui.VirtualizedTree.unsaved', { name }));
       await folderService.trashItem(item.path);
+      onMoved?.(item.path, null);
       refreshTree();
     },
-    [refreshTree],
+    [refreshTree, onMoved, heldBy, t],
   );
 
   // ── Ask Swarm handler ───────────────────────────────────────────────────
@@ -868,17 +846,13 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
   /** "Ask Swarm about this file" → dispatch custom event for ChatPage. */
   const handleAskAbout = useCallback((item: FileTreeItem) => {
     window.dispatchEvent(new CustomEvent(EXPLORER_ASK_ABOUT_FILE, { detail: item }));
-  }, []);
+    onLeave?.();
+  }, [onLeave]);
 
   /** "Attach to Chat" → dispatch custom event for ChatPage. */
   const handleAttachToChat = useCallback((item: FileTreeItem) => {
-    if (onAttachToChat) {
-      onAttachToChat(item);
-    } else {
-      // Fallback: dispatch event for ChatPage to handle
-      window.dispatchEvent(new CustomEvent(EXPLORER_ATTACH_FILE, { detail: item }));
-    }
-  }, [onAttachToChat]);
+    window.dispatchEvent(new CustomEvent(EXPLORER_ATTACH_FILE, { detail: item }));
+  }, []);
 
   // ── Drag-and-drop handlers ──────────────────────────────────────────────
 
@@ -900,9 +874,11 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
       if (sourcePath === targetDirPath) return;
       if (sourceParent === targetDirPath) return;
       if (targetDirPath.startsWith(sourcePath + '/')) return;
+      if (!free(sourcePath)) return;
 
       try {
         await folderService.moveItem(sourcePath, targetDirPath);
+        onMoved?.(sourcePath, `${targetDirPath}/${sourcePath.split('/').pop()}`);
         refreshTree();
       } catch (err) {
         console.error('Move failed:', err);
@@ -912,7 +888,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
         });
       }
     },
-    [refreshTree, toastCtx, t],
+    [refreshTree, onMoved, toastCtx, t],
   );
 
   // ── New file/folder handlers ───────────────────────────────────────────
@@ -993,22 +969,54 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
     return result;
   }, [treeData, expandedPaths, matchedPaths, creatingItem, sectionCollapsed, sortMode]);
 
+  useEffect(() => {
+    onFiles?.(rows.flatMap((r) => (r.kind === 'node' && r.node.type === 'file' ? [r.node.path] : [])));
+  }, [rows, onFiles]);
+
+  // The open file is the selected row: ↑ and ↓ walk to files that may be out of sight. Once for
+  // each file, when it was opened or this tree is shown again, never because a folder was
+  // unfolded. The focus goes with it when it was in the tree (a row that scrolls away is taken
+  // out).
+  const listRef = useRef<ListImperativeAPI>(null);
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openPath) { shown.current = null; return; }
+    if (!active || !height || shown.current === openPath) return;
+    shown.current = openPath;
+    const index = rows.findIndex((r) => r.kind === 'node' && r.node.path === openPath);
+    if (index < 0) return;
+    const el = listRef.current?.element;
+    const held = document.activeElement;
+    const mine = !!el && el.contains(held) && held?.tagName !== 'INPUT';
+    setSelectedPath(openPath);
+    listRef.current?.scrollToRow({ index, align: 'auto' });
+    if (!mine) return;
+    // its row is drawn after the list has scrolled
+    let tries = 0;
+    const take = () => {
+      const row = el.querySelector<HTMLElement>('[role="treeitem"][data-open]');
+      if (row) row.focus({ preventScroll: true }); else if ((tries += 1) < 10) requestAnimationFrame(take);
+    };
+    take();
+  }, [openPath, rows, setSelectedPath, active, height]);
+
   // Stable rowProps object for the row renderer
   const rowProps = useMemo<RowCustomProps>(
     () => ({
       rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath,
-      onFileDoubleClick, onContextMenu: handleContextMenu, onAttachToChat: handleAttachToChat,
+      onOpenFile, openPath, onContextMenu: handleContextMenu,
       onSectionToggle: toggleSectionCollapse, onSectionContextMenu: handleSectionContextMenu,
       onRenameSubmit: handleRenameSubmit, onRenameCancel: handleRenameCancel,
       onDragOverPath: setDragOverPath, onDropOnFolder: handleDropOnFolder,
       onCreateSubmit: handleCreateSubmit, onCreateCancel: handleCreateCancel,
     }),
-    [rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onFileDoubleClick, handleContextMenu, handleAttachToChat, toggleSectionCollapse, handleSectionContextMenu, handleRenameSubmit, handleRenameCancel, handleDropOnFolder, handleCreateSubmit, handleCreateCancel],
+    [rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onOpenFile, openPath, handleContextMenu, toggleSectionCollapse, handleSectionContextMenu, handleRenameSubmit, handleRenameCancel, handleDropOnFolder, handleCreateSubmit, handleCreateCancel],
   );
 
   return (
     <>
       <List
+        listRef={listRef}
         style={{ height, width, overflow: 'auto' }}
         rowCount={rows.length}
         rowHeight={ROW_HEIGHT}
@@ -1023,7 +1031,8 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onFile
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={closeContextMenu}
-          onOpenFile={onFileDoubleClick}
+          onOpenFile={(item) => onShowFile?.(item.path)}
+          onTerminal={onLeave}
           onAttachToChat={handleAttachToChat}
           onRename={handleRenameRequest}
           onDelete={handleDelete}

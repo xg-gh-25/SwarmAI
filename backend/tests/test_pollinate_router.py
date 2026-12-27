@@ -126,8 +126,7 @@ def test_work_view_and_its_404(client, workspace):
     r = client.get("/api/pollinate/works/view", params={"path": "Projects/P/assets/d"})
     assert r.status_code == 200
     body = r.json()
-    assert body["work"]["title"] == "T" and body["actions"][0] == {
-        "key": "open_canvas", "primary": True, "path": "Projects/P/assets/d/out/deck.html", "session": None}
+    assert body["work"]["title"] == "T" and body["work"]["main_output"] == "Projects/P/assets/d/out/deck.html"
     for bad in ("Projects/P/assets/other", "Projects/P/assets/d/../d", "/etc/passwd"):
         assert client.get("/api/pollinate/works/view", params={"path": bad}).status_code == 404
     assert client.get("/api/pollinate/works/view").status_code == 400  # the app maps validation errors to 400

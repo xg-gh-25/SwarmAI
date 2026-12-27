@@ -2,13 +2,12 @@
  * TDD acceptance tests for the 3-tier visual hierarchy redesign.
  *
  * Acceptance Criteria from EVALUATE:
- * 1. Knowledge section as primary section header (13.5px bold, book SVG icon, yellow accent bg, left border, count pill) — no duplicate "Knowledge" folder row
- * 2. Projects section as primary section header (folder SVG icon, blue accent bg, left border, count pill) — no duplicate "Projects" folder row
+ * 1. Knowledge section as primary section header (name, count) — no duplicate "Knowledge" folder row
+ * 2. Projects section as primary section header (name, count) — no duplicate "Projects" folder row
  * 3. System section dimmed (opacity 0.5, hover 0.7), collapsed by default
  * 4. Attachments and Services as secondary plain tree dirs under "Other" label
  * 5. Section dividers 2px solid #222036 (mapped to CSS var) between all tiers
  * 6. Left nav emoji icons replaced with SVG stroke icons
- * 7. Working Files styled as card (rounded bg + border)
  * 8. All existing interactions preserved
  * 9. react-window virtualization performance preserved
  */
@@ -114,13 +113,6 @@ describe('AC1: Knowledge section-header', () => {
       expect(header.childCount).toBe(3);
     }
   });
-
-  it('Knowledge section-header has yellow accent config', () => {
-    const knowledgeSection = EXPLORER_SECTIONS.find((s) => s.id === 'Knowledge');
-    expect(knowledgeSection).toBeDefined();
-    expect(knowledgeSection!.accentBg).toContain('--color-status-warning');
-    expect(knowledgeSection!.accentBorder).toContain('--color-status-warning');
-  });
 });
 
 describe('AC2: Projects section-header', () => {
@@ -152,13 +144,6 @@ describe('AC2: Projects section-header', () => {
       expect(nextRow.node.path.startsWith('Projects/')).toBe(true);
       expect(nextRow.depth).toBe(1);
     }
-  });
-
-  it('Projects section-header has blue accent config', () => {
-    const projectsSection = EXPLORER_SECTIONS.find((s) => s.id === 'Projects');
-    expect(projectsSection).toBeDefined();
-    expect(projectsSection!.accentBg).toContain('--color-primary');
-    expect(projectsSection!.accentBorder).toContain('--color-primary');
   });
 });
 
@@ -293,7 +278,7 @@ describe('AC8: Existing interactions preserved', () => {
 });
 
 describe('AC9: FlattenedRow type includes section-header and secondary-label', () => {
-  it('section-header rows have required fields: kind, label, childCount, isCollapsed, dimmed, defaultCollapsed, config', () => {
+  it('section-header rows have required fields: kind, label, childCount, isCollapsed, dimmed, defaultCollapsed', () => {
     const tree = makeWorkspaceTree();
     const rows = flattenTree(tree, new Set());
 
@@ -306,7 +291,6 @@ describe('AC9: FlattenedRow type includes section-header and secondary-label', (
     expect(header.labelKey).toBeDefined();
     expect(typeof header.childCount).toBe('number');
     expect(typeof header.isCollapsed).toBe('boolean');
-    expect(header.config).toBeDefined();
   });
 
   it('secondary-label rows have required fields: kind, label', () => {

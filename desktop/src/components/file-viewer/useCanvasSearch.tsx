@@ -96,8 +96,8 @@ export function useCanvasSearch({ files, tabId, canvasTab, visible, sessionId }:
     const byPlace = new Map<string, Product[]>();
     for (const p of listed) {
       const made = madeIn(p.path);
-      const brain = made.brain ?? t('ui.ArtifactsOverlay.general');
-      const place = made.run ? t('ui.ArtifactsOverlay.fromHive', { brain }) : brain;
+      const brain = made.brain ?? t('ui.Outputs.general');
+      const place = made.run ? `${brain} · ${t('ui.Outputs.fromHive')}` : brain;
       byPlace.set(place, [...(byPlace.get(place) ?? []), p]);
     }
     const said = new Map([...byPlace].flatMap(([place, ps]) => {

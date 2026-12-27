@@ -63,6 +63,7 @@ describe('the file that leads it', () => {
     ['a report before the other pages', ['appendix.html', 'REPORT.md', 'data.csv'], 'REPORT.md'],
     ['a deck before the pages made from it', ['preview.html', 'talk.pptx'], 'talk.pptx'],
     ['a document before the data beside it', ['data.csv', 'brief.pdf', 'brief-notes.md'], 'brief.pdf'],
+    ['a video before the notes about it', ['notes.md', 'film.mp4', 'still.png'], 'film.mp4'],
     ['a picture only when there is nothing else', ['b.png', 'table.csv'], 'table.csv'],
   ])('%s', (_name, names, lead) => {
     expect(baseName(one(names.map((n) => `${D}/${n}`)).main.path)).toBe(lead);
@@ -79,6 +80,9 @@ describe('what the row says', () => {
   it.each([
     ['deck', ['Projects/P/assets/q3-deck/index.html']],
     ['deck', ['Projects/P/assets/talk/talk.pptx', 'Projects/P/assets/talk/a.png']],
+    ['deck', ['Projects/P/assets/film/brief.md', 'Projects/P/assets/film/film.mp4']],
+    ['document', ['Knowledge/Reports/run/report.md', 'Knowledge/Reports/run/recording.webm']],
+    ['mockup', ['Knowledge/Mockups/2026-12-27-places.html']],
     ['screenshot', ['Knowledge/Reports/shots/a.png', 'Knowledge/Reports/shots/b.jpg']],
     ['mockup', ['Knowledge/Designs/new-home.html']],
     ['mockup', ['Projects/P/deliverables/nav/index.html', 'Projects/P/deliverables/nav/a.png']],

@@ -528,8 +528,8 @@ overlay (design `docs/design/left-nav-backend-and-visual-system.md` V1–V6):
 
 ### Workspace overlay — what it is
 
-The Workspace nav item is where the **user browses their working directories by hand**
-(design `docs/design/workspace-working-location.md` v5). It is not a view of what the agent
+"By folder" on the Outputs page (id `swarmws`) is where the **user browses their working
+directories by hand** (design `docs/design/workspace-working-location.md` v5). It is not a view of what the agent
 is doing.
 
 - **Locations**: SwarmWS (always first, default) plus each repo a DDD declares in
@@ -537,13 +537,13 @@ is doing.
   `.git/logs/HEAD` inside 30 days. No other source (not runs, not the chat's repo).
 - **Local main only**: never a pipeline run's worktree; bound to no session and no run (N
   runs may be in flight). Repo locations are read-only — write endpoints refuse `location`.
-- **Standalone**: each location has its own tab, stats, tree, filter and error; only the
+- **Standalone**: each location has its own chip, stats, tree, filter and error; only the
   shown location is fetched (`/workspace/locations` stats only, `/workspace/summary?location=`
   is one location).
 - **Light stats only**: `N changed`, per-folder `changed_count`, last commit time. Never
   "in progress".
 - **No polling**: fetched on open, on refresh (`fresh=true`) and after a write.
-  `ExplorerProvider` lives inside the overlay, not in the app shell.
+  `ExplorerProvider` lives inside this view, not in the app shell.
 - **Chat-safe**: its endpoints run on the `nav` pool (`executors.run_nav`) and every git read
   sets `GIT_OPTIONAL_LOCKS=0` — the rule for every Left Nav backend
   (`tests/test_nav_pool_and_git_locks.py`).

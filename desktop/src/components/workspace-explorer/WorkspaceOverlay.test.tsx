@@ -24,6 +24,10 @@ import { join } from 'node:path';
 
 const calls: { url: string; params: Record<string, unknown>; timeout?: number }[] = [];
 let failRepoTree = false;
+/** what the backend calls the checkout: its own path, or the project linked to it */
+let linked = '/Users/me/swarmai/';
+/** how the question what a file is called is answered, when a test says so */
+let resolve: ((path: string) => Promise<{ data: { resolved_path: string } }>) | null = null;
 /** Reads that never answer (a backend stuck in its nav pool): they end only by the
  *  request's own timeout, as axios ends them. Without a timeout they never end. */
 const hang = new Set<string>();
@@ -60,13 +64,28 @@ vi.mock('../../services/api', () => ({
           { name: 'Notes', path: 'Knowledge/Notes', type: 'directory', children: null }] },
           { name: '.artifacts', path: '.artifacts', type: 'directory', children: null }], headers: {} };
       }
+      if (path === '/workspace/file/resolve' && resolve) return resolve(String(params.path));
+      if (path === '/workspace/file/resolve') return { data: { resolved_path: String(params.path).replace('/Users/me/swarmai/', linked) } };
       if (path === '/workspace/tree/expand') return { data: BACKEND_KIDS, headers: {} };
       return { data: {}, headers: {} };
     }),
     post: vi.fn(), put: vi.fn(), delete: vi.fn(),
   },
+  isApiError: () => false,
 }));
-vi.mock('./VirtualizedTree', () => ({ default: () => <div data-testid="virtualized-tree" /> }));
+let moved: (from: string, to: string | null) => void = () => {};
+let held: (path: string) => string | null = () => null;
+vi.mock('./VirtualizedTree', () => ({
+  default: function Tree({ onOpenFile, onShowFile, onMoved, heldBy, onFiles, openPath }: {
+    onOpenFile: (p: string) => void; onShowFile: (p: string) => void; onMoved: (from: string, to: string | null) => void; heldBy: (path: string) => string | null; onFiles: (p: string[]) => void; openPath: string | null;
+  }) {
+    React.useEffect(() => { onFiles(['Knowledge/a.md', 'Knowledge/b.md']); }, [onFiles]);
+    moved = onMoved; held = heldBy;
+    return <><button data-testid="virtualized-tree" data-open={openPath ?? ''} onClick={() => onOpenFile('Knowledge/a.md')} />
+      <button data-testid="tree-menu-open" onClick={() => onShowFile('Knowledge/a.md')} /></>;
+  },
+}));
+vi.mock('../file-viewer/FileViewer', () => ({ default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div> }));
 vi.mock('react-virtualized-auto-sizer', () => {
   const A = ({ renderProp, children }: { renderProp?: (s: { height: number; width: number }) => React.ReactNode; children?: (s: { height: number; width: number }) => React.ReactNode }) =>
     <div>{(renderProp ?? children)?.({ height: 400, width: 300 })}</div>;
@@ -75,6 +94,8 @@ vi.mock('react-virtualized-auto-sizer', () => {
 
 import WorkspaceOverlay from './WorkspaceOverlay';
 import { flattenRows } from './RepoPane';
+import { PageCanvasFrame, PageFileViewers } from '../places/PageCanvas';
+import { pageFiles } from '../places/pageFiles';
 import { setLastWorkspaceLocation } from '../layout/overlayQueries';
 import { WORKSPACE_READ_TIMEOUT_MS } from '../../services/workspace';
 
@@ -83,11 +104,11 @@ const of = (url: string) => calls.filter((c) => c.url === url);
 
 function mount() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}><WorkspaceOverlay close={() => {}} /></QueryClientProvider>);
+  return render(<QueryClientProvider client={qc}><PageFileViewers shown="outputs" /><PageCanvasFrame place="outputs"><WorkspaceOverlay leave={() => {}} /></PageCanvasFrame></QueryClientProvider>);
 }
 
-beforeEach(() => { calls.length = 0; failRepoTree = false; hang.clear(); setLastWorkspaceLocation('swarmws'); sessionStorage.clear(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+beforeEach(() => { calls.length = 0; failRepoTree = false; linked = '/Users/me/swarmai/'; resolve = null; hang.clear(); setLastWorkspaceLocation('swarmws'); sessionStorage.clear(); });
+afterEach(() => { cleanup(); act(() => pageFiles.reset()); vi.useRealTimers(); });
 
 describe('T7 — fetch only what is shown, never poll', () => {
   it('the app shell mounts no ExplorerProvider and ExplorerContext has no timer', () => {
@@ -140,14 +161,14 @@ describe('SwarmWS pane (depth-2 first fetch)', () => {
 });
 
 describe('T8 — each location is standalone', () => {
-  it('tabs carry no stats; the header shows only the shown location', async () => {
+  it('chips carry no stats; the header shows only the shown location', async () => {
     setLastWorkspaceLocation(REPO.key);
     mount();
     await screen.findByTestId('repo-row-backend');
-    const tabs = screen.getByRole('tablist');
+    const tabs = screen.getByTestId('workspace-locations');
     expect(within(tabs).queryByText(/changed|ago/)).toBeNull();
     const header = screen.getAllByTestId('workspace-location-header')[0];
-    expect(within(header).getByText('swarmai')).toBeTruthy();
+    expect(within(header).getByText('/Users/me/swarmai')).toBeTruthy();
     expect((await within(header).findByTestId('workspace-changed')).textContent).toBe('2 changed');
   });
 
@@ -174,7 +195,171 @@ describe('T8 — each location is standalone', () => {
     mount();
     fireEvent.contextMenu(await screen.findByTestId('repo-row-AGENTS.md'));
     const menu = screen.getByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Open in Canvas', 'Copy path']);
+    expect(within(menu).getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Open', 'Copy path']);
+  });
+});
+
+describe('a file opens beside the page, by one click', () => {
+  const viewer = () => screen.queryByTestId('viewer')?.textContent ?? null;
+  it('of SwarmWS, whose row is marked; ↑ and ↓ walk the shown pane only', async () => {
+    mount();
+    const tree = await screen.findByTestId('virtualized-tree');
+    fireEvent.click(tree);
+    await waitFor(() => expect(viewer()).toBe('Knowledge/a.md'));
+    expect(tree.dataset.open).toBe('Knowledge/a.md');
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    await waitFor(() => expect(viewer()).toBe('Knowledge/b.md'));
+    fireEvent.click(await screen.findByTestId(`workspace-tab-${REPO.key}`));
+    const row = await screen.findByTestId('repo-row-AGENTS.md');
+    fireEvent.keyDown(row, { key: 'ArrowUp' });                 // b.md is not of this pane
+    expect(viewer()).toBe('Knowledge/b.md');
+  });
+
+  it.each([['its own path', '/Users/me/swarmai/'], ['the linked project', 'Projects/SwarmAI/']])('of a repo, by %s, asked once', async (_n, at) => {
+    linked = at;
+    setLastWorkspaceLocation(REPO.key);
+    mount();
+    fireEvent.click(await screen.findByTestId('repo-row-backend'));
+    fireEvent.click(await screen.findByTestId('repo-row-backend/main.py'));
+    await waitFor(() => expect(viewer()).toBe(`${at}backend/main.py`));
+    expect(screen.getByTestId('repo-row-backend/main.py').dataset.open).toBe('true');
+    fireEvent.keyDown(screen.getByRole('tree'), { key: 'ArrowDown' });
+    await waitFor(() => expect(viewer()).toBe(`${at}AGENTS.md`));
+    // the second click of a double click does not close it again
+    fireEvent.click(screen.getByTestId('repo-row-AGENTS.md'), { detail: 2 });
+    expect(viewer()).toBe(`${at}AGENTS.md`);
+    fireEvent.click(screen.getByTestId('repo-row-AGENTS.md'));
+    await waitFor(() => expect(viewer()).toBeNull());
+    expect(of('/workspace/file/resolve')).toHaveLength(1);
+  });
+});
+
+describe('the open file and the tree', () => {
+  const viewer = () => screen.queryByTestId('viewer')?.textContent ?? null;
+  const repo = async () => { setLastWorkspaceLocation(REPO.key); mount(); fireEvent.click(await screen.findByTestId('repo-row-backend')); return screen.findByTestId('repo-row-backend/main.py'); };
+
+  it('of SwarmWS follows a rename or a move, of itself or of a folder above it, and closes when it is in the trash', async () => {
+    mount();
+    fireEvent.click(await screen.findByTestId('virtualized-tree'));
+    await waitFor(() => expect(viewer()).toBe('Knowledge/a.md'));
+    act(() => moved('Knowledge/a.m', 'Knowledge/x'));             // another one, whose name begins alike
+    expect(viewer()).toBe('Knowledge/a.md');
+    act(() => moved('Knowledge/a.md', 'Knowledge/new.md'));
+    await waitFor(() => expect(viewer()).toBe('Knowledge/new.md'));
+    act(() => moved('Knowledge', 'Old'));
+    await waitFor(() => expect(viewer()).toBe('Old/new.md'));
+    expect(held('Old')).toBeNull();
+    act(() => pageFiles.setDirty('outputs', true));
+    expect([held('Old'), held('Old/new.md'), held('Old/new'), held('Knowledge')]).toEqual(['new.md', 'new.md', null, null]);
+    act(() => { pageFiles.setDirty('outputs', false); pageFiles.setSide('outputs', 'folded'); });
+    act(() => moved('Old/new.md', 'Old/last.md'));
+    expect(screen.getByTestId('page-file-rail')).toHaveTextContent('last.md');     // folded away it stays so
+    act(() => moved('Old', null));
+    expect([viewer(), screen.queryByTestId('page-file-rail')]).toEqual([null, null]);
+  });
+
+  it('a folder of a repository unfolded over the open file keeps the selection', async () => {
+    fireEvent.click(await repo());
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/backend/main.py'));
+    fireEvent.click(screen.getByTestId('repo-row-AGENTS.md'));
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/AGENTS.md'));
+    fireEvent.click(screen.getByTestId('repo-row-backend'));                        // folded
+    act(() => pageFiles.open('outputs', { path: '/Users/me/swarmai/backend/main.py' }));
+    fireEvent.click(screen.getByTestId('repo-row-backend'));
+    await screen.findByTestId('repo-row-backend/main.py');
+    expect(screen.getByTestId('repo-row-backend').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('"Open" in a menu opens, and never closes the file that is open', async () => {
+    mount();
+    fireEvent.click(await screen.findByTestId('tree-menu-open'));
+    await waitFor(() => expect(viewer()).toBe('Knowledge/a.md'));
+    fireEvent.click(screen.getByTestId('tree-menu-open'));
+    expect(viewer()).toBe('Knowledge/a.md');
+    cleanup(); act(() => pageFiles.reset());
+    const row = await repo();
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.contextMenu(row);
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Open' })); });
+      expect(viewer()).toBe('/Users/me/swarmai/backend/main.py');
+    }
+  });
+
+  it('↑ and ↓ walk a repository also when SwarmWS was shown before it; the walked file is the selected row', async () => {
+    mount();
+    await screen.findByTestId('virtualized-tree');
+    fireEvent.click(await screen.findByTestId(`workspace-tab-${REPO.key}`));
+    fireEvent.click(await screen.findByTestId('repo-row-backend'));
+    fireEvent.click(await screen.findByTestId('repo-row-backend/main.py'));
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/backend/main.py'));
+    const tree = screen.getByRole('tree');
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/AGENTS.md'));
+    expect(screen.getByTestId('repo-row-AGENTS.md').getAttribute('aria-selected')).toBe('true');
+    // each location walks its own files, also when it is shown again
+    fireEvent.click(screen.getByTestId('workspace-tab-swarmws'));
+    fireEvent.click(screen.getByTestId('virtualized-tree'));
+    await waitFor(() => expect(viewer()).toBe('Knowledge/a.md'));
+    fireEvent.keyDown(screen.getByTestId('virtualized-tree'), { key: 'ArrowDown' });
+    await waitFor(() => expect(viewer()).toBe('Knowledge/b.md'));
+    fireEvent.click(screen.getByTestId(`workspace-tab-${REPO.key}`));
+    fireEvent.click(screen.getByTestId('repo-row-backend/main.py'));
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/backend/main.py'));
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/AGENTS.md'));
+    // another row chosen stays chosen: unfolding a folder does not go back to the open file
+    fireEvent.click(screen.getByTestId('repo-row-backend'));
+    expect(screen.getByTestId('repo-row-backend').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('two files of a repository clicked before it is known what it is called: the last one is shown', async () => {
+    const answers: Array<() => void> = [];
+    resolve = (path) => new Promise((r) => { answers.push(() => r({ data: { resolved_path: path.replace('/Users/me/swarmai/', 'Projects/SwarmAI/') } })); });
+    fireEvent.click(await repo());
+    fireEvent.click(screen.getByTestId('repo-row-AGENTS.md'));
+    await act(async () => { answers.reverse().forEach((a) => a()); });
+    await waitFor(() => expect(viewer()).toBe('Projects/SwarmAI/AGENTS.md'));
+    expect(answers).toHaveLength(1);
+  });
+
+  it('when that could not be asked, the next file asks again', async () => {
+    resolve = () => Promise.reject(new Error('down'));
+    fireEvent.click(await repo());
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/backend/main.py'));
+    resolve = null; linked = 'Projects/SwarmAI/';
+    fireEvent.click(screen.getByTestId('repo-row-AGENTS.md'));
+    await waitFor(() => expect(viewer()).toBe('Projects/SwarmAI/AGENTS.md'));
+  });
+
+  it('a file of a linked repository that was open before its tree came is marked in it', async () => {
+    linked = 'Projects/SwarmAI/';
+    act(() => pageFiles.open('outputs', { path: 'Projects/SwarmAI/AGENTS.md' }));
+    setLastWorkspaceLocation(REPO.key);
+    mount();
+    await waitFor(() => expect(screen.getByTestId('repo-row-AGENTS.md').dataset.open).toBe('true'));
+  });
+
+  it('the menu of a row opens by the keyboard, is walked, and gives the focus back; Escape leaves the file open', async () => {
+    fireEvent.click(await repo());
+    await waitFor(() => expect(viewer()).toBe('/Users/me/swarmai/backend/main.py'));
+    const tree = screen.getByRole('tree');
+    act(() => tree.focus());
+    fireEvent.keyDown(tree, { key: 'F10', shiftKey: true });
+    const [open, copy] = screen.getAllByRole('menuitem');
+    expect(document.activeElement).toBe(open);
+    fireEvent.keyDown(open, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(copy);
+    fireEvent.keyDown(copy, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(open);
+    expect(viewer()).toBe('/Users/me/swarmai/backend/main.py');
+    fireEvent.keyDown(open, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(tree);
+    expect(viewer()).toBe('/Users/me/swarmai/backend/main.py');
+    fireEvent.keyDown(tree, { key: 'ContextMenu' });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 });
 

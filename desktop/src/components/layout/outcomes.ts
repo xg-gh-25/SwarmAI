@@ -1,8 +1,8 @@
 /**
- * outcomes — the files Swarm made, grouped into what they are parts of (the Artifacts list).
+ * outcomes — the files Swarm made, grouped into what they are parts of (the Outputs page).
  *
  * One piece of work leaves many files (a report and its pictures, a deck and its renders, a
- * Hive run and its evidence). The person looks for the piece of work, so one row is one
+ * Hive run and its evidence). The person looks for the piece of work, so one card is one
  * OUTCOME. Which files belong together is read from where they were put, never guessed from
  * their names' meaning (`outcomeKey`):
  *   - a Swarm Out run's files, wherever they are: the run;
@@ -11,17 +11,18 @@
  *   - a file standing on a shelf by itself: that file, with its other formats (report.md and
  *     report.html).
  *
- * It also holds what every list of Swarm's files shares (the Artifacts page, the Canvas list and
+ * It also holds what every list of Swarm's files shares (the Outputs page, the Canvas list and
  * its search), so a FILE has one name wherever files are listed (an outcome is a piece of work:
  * a folder of files is called by the folder): `fileTitle` (what a file is called), `nameFiles`
  * (the same for a list, with what tells two files of one name apart), `madeIn`, `fileMatches`,
  * `byNewest`, `dayName`.
  *
  * All functions are pure. Exports: those, `groupOutcomes`, `outcomeKey`, `outputNames`, `dayKey`,
- * `fileBadge`, `friendlyTitle`, `baseName`, types `Outcome`, `OutcomeKind`, `NamedFile`, `FileName`.
+ * `fileBadge`, `fileRank`, `isImage`, `isPage`, `isVideo`, `friendlyTitle`, `baseName`, types `Outcome`, `OutcomeKind`, `NamedFile`, `FileName`.
  */
 import type { Product } from '../../services/radar';
 
+/** `deck`: decks and videos */
 export type OutcomeKind = 'document' | 'deck' | 'mockup' | 'screenshot';
 export const OUTCOME_KINDS: OutcomeKind[] = ['document', 'deck', 'mockup', 'screenshot'];
 
@@ -145,6 +146,10 @@ const ext = (path: string) => (path.match(/\.([A-Za-z0-9]+)$/)?.[1] ?? '').toLow
 const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif']);
 const DECK = new Set(['pptx', 'ppt', 'key']);
 const PAGE = new Set(['html', 'htm']);
+const VIDEO = new Set(['mp4', 'mov', 'webm']);
+export const isImage = (path: string) => IMAGE.has(ext(path));
+export const isPage = (path: string) => PAGE.has(ext(path));
+export const isVideo = (path: string) => VIDEO.has(ext(path));
 
 /** The short type mark of a file and its colour (theme tokens). */
 export function fileBadge(path: string): { badge: string; color: string } {
@@ -157,28 +162,34 @@ export function fileBadge(path: string): { badge: string; color: string } {
   return { badge: e ? e.slice(0, 4).toUpperCase() : 'FILE', color: 'var(--color-text-muted)' };
 }
 
-function kindOf(key: string, files: Product[]): OutcomeKind {
+function kindOf(key: string, files: Product[], main: Product): OutcomeKind {
   const exts = files.map((f) => ext(f.path));
+  // led by a video: one beside a page or a report is a part of that
+  if (isVideo(main.path)) return 'deck';
   if (exts.some((e) => DECK.has(e)) || /(^|[-_/ ])(deck|slides)([-_/ .]|$)/i.test(key)) return 'deck';
   if (exts.every((e) => IMAGE.has(e))) return 'screenshot';
   if (exts.some((e) => PAGE.has(e)) && files.some((f) => /mock|prototype|wireframe|\/Designs\/|\/deliverables\//i.test(norm(f.path)))) return 'mockup';
   return 'document';
 }
 
+/** How likely a file is the one its outcome is about: 0 first. From 7 on it is a part (a
+ *  picture, data), never what the rest belongs to. */
+export function fileRank(path: string): number {
+  const name = baseName(path).toLowerCase();
+  const e = ext(name);
+  if (/^index\.html?$/.test(name)) return 0;
+  if (/^(report|readme)\.(md|html?)$/.test(name)) return 1;
+  if (DECK.has(e)) return 2;
+  if (PAGE.has(e)) return 3;
+  if (e === 'pdf') return 4;
+  if (VIDEO.has(e)) return 5;
+  if (e === 'md' || e === 'markdown') return 6;
+  return IMAGE.has(e) ? 8 : 7;
+}
+
 /** The file a click opens: the page or report the others belong to, else the newest one. */
 function mainOf(files: Product[]): Product {
-  const rank = (f: Product): number => {
-    const name = baseName(f.path).toLowerCase();
-    const e = ext(name);
-    if (/^index\.html?$/.test(name)) return 0;
-    if (/^(report|readme)\.(md|html?)$/.test(name)) return 1;
-    if (DECK.has(e)) return 2;
-    if (PAGE.has(e)) return 3;
-    if (e === 'pdf') return 4;
-    if (e === 'md' || e === 'markdown') return 5;
-    return IMAGE.has(e) ? 7 : 6;
-  };
-  return files.reduce((best, f) => (rank(f) < rank(best) ? f : best), files[0]);
+  return files.reduce((best, f) => (fileRank(f.path) < fileRank(best.path) ? f : best), files[0]);
 }
 
 export const byNewest = (a: Product, b: Product) => (Date.parse(b.lastTouched) || 0) - (Date.parse(a.lastTouched) || 0);
@@ -197,7 +208,7 @@ export function groupOutcomes(files: Product[], runTitle: (id: string) => string
     const run = RUN.test(key) ? key : null;
     return {
       key, run, files: sorted, main,
-      kind: kindOf(key, sorted),
+      kind: kindOf(key, sorted, main),
       brain: madeIn(main.path).brain,
       // the run's name, else what its page or report calls itself, else the folder it is; an
       // outcome that is no folder is its file, by the file's own name
@@ -219,9 +230,9 @@ export function dayKey(iso: string): string {
 /** A day (`dayKey`) in words: today, yesterday, then its date, with the year when it is another
  *  one; `weekday` for a heading. `t` is the app's translate function. */
 export function dayName(key: string, nowMs: number, t: (k: string) => string, language: string, weekday = false): string {
-  if (!key) return t('ui.ArtifactsOverlay.noDate');
-  if (key === dayKey(new Date(nowMs).toISOString())) return t('ui.ArtifactsOverlay.today');
-  if (key === dayKey(new Date(nowMs - 86_400_000).toISOString())) return t('ui.ArtifactsOverlay.yesterday');
+  if (!key) return t('ui.Outputs.noDate');
+  if (key === dayKey(new Date(nowMs).toISOString())) return t('ui.Outputs.today');
+  if (key === dayKey(new Date(nowMs - 86_400_000).toISOString())) return t('ui.Outputs.yesterday');
   const d = new Date(`${key}T12:00:00`);
   return d.toLocaleDateString(language, { ...(weekday ? { weekday: 'long' } : {}), month: 'short', day: 'numeric',
     ...(d.getFullYear() === new Date(nowMs).getFullYear() ? {} : { year: 'numeric' }) });

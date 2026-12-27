@@ -16,11 +16,12 @@ import type { SessionArtifact } from '../../../services/canvasSession';
 const svc = vi.hoisted(() => ({ fetchProducts: vi.fn(), setStarred: vi.fn(), fetchOutputSession: vi.fn() }));
 vi.mock('../../../services/radar', () => ({ radarService: svc }));
 vi.mock('../../swarm-out/live', async (orig) => ({ ...(await orig<typeof import('../../swarm-out/live')>()), useRuns: () => ({ data: { runs: [] }, failed: false, reload: () => {} }) }));
+vi.mock('../../../services/pollinate', async (orig) => ({ ...(await orig<object>()), pollinateService: { fetchWorks: () => Promise.resolve({ works: [], skipped: 0 }) } }));
 vi.mock('../FileViewer', () => ({ default: () => <div /> }));
 
 import { CanvasOutputRail } from '../CanvasOutputRail';
 import FileViewerPanel from '../FileViewerPanel';
-import { ArtifactsContent } from '../../layout/ArtifactsOverlay';
+import { OutputsPage } from '../../places/outputs/OutputsPage';
 import { groupArtifacts } from '../../../hooks/useReferencedFiles';
 
 const at = '2026-12-26T10:00:00Z';
@@ -53,9 +54,9 @@ describe('the Canvas list', () => {
     ['a note', product('Knowledge/Notes/idea-list.md', { role: 'Knowledge' })],
   ])('calls %s what the Outputs page calls it', async (_what, p) => {
     svc.fetchProducts.mockResolvedValue([p]);
-    const page = within_(<ArtifactsContent close={() => {}} />);
-    fireEvent.change(await screen.findByTestId('artifacts-search'), { target: { value: p.path.toLowerCase() } });
-    const there = (await screen.findByTestId('artifacts-file')).querySelector('[data-testid="artifacts-open"] span span')!.textContent;
+    const page = within_(<OutputsPage view="artifacts" onView={() => {}} close={() => {}} onDispatch={() => false} />);
+    fireEvent.change(await screen.findByTestId('outputs-search'), { target: { value: p.path.toLowerCase() } });
+    const there = (await waitFor(() => { const e = page.container.querySelector('[data-testid="outputs-file"] b, .ou-title'); expect(e).toBeTruthy(); return e!; })).textContent;
     page.unmount();
     within_(<CanvasOutputRail files={files(p)} />);
     expect(there).toBeTruthy();

@@ -10,9 +10,11 @@
  * switching away and back restores it.
  *
  * Rows: chevron, folder icon or `FileTypeIcon`, name, then `N changed` (folder) or
- * the M / U / D mark (file); hovering a file swaps those for Open and Copy path.
- * Keys: ↑ ↓ select, ← → collapse / expand, ↵ open (folder: toggle). Right-click:
- * Open in Canvas / Copy path. No write action exists here.
+ * the M / U / D mark (file); hovering a file swaps that for Copy path. A click opens a file
+ * beside the page.
+ * Keys: ↑ ↓ select (with a file open: open the one before or after), ← → collapse / expand,
+ * ↵ open (folder: toggle), Shift+F10 or the menu key: the row's menu, as by right-click:
+ * Open / Copy path. No write action exists here.
  *
  * Exports: `RepoPane`, `flattenRows` (pure, tested), `REPO_FOOT` (the footer text i18n key).
  */
@@ -26,6 +28,12 @@ import { FileTypeIcon } from '../common/FileTypeIcon';
 import { copyPathNow } from '../common/CopyPathButton';
 import { workspaceLocationsService, type WorkspaceLocation } from '../../services/workspace';
 import type { TreeNode, GitStatus } from '../../types';
+import { clearOnEscape } from '../bots/kit';
+import { usePageCanvas } from '../places/PageCanvas';
+import { pageFiles } from '../places/pageFiles';
+import { FileWalk } from './FileWalk';
+import { resolvePath } from './openPath';
+import { RowMenu } from './RowMenu';
 import { LocationHeader, PaneFooter, TreeSkeleton3 } from './workspaceParts';
 
 /** i18n key of the pane footer text ("local main · read-only"). */
@@ -67,11 +75,6 @@ export function flattenRows(
   return out;
 }
 
-/** Beside the page (places/PageCanvas takes the event). */
-function openInCanvas(abs: string, gitStatus: GitStatus | undefined) {
-  document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path: abs, gitStatus } }));
-}
-
 export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -89,6 +92,26 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
   const scrollTop = useRef(0);
 
   const abs = useCallback((rel: string) => `${loc.path}/${rel}`, [loc.path]);
+  // what the file routes call this checkout: asked once, by one of its files; asked again with
+  // the next file when there was no answer
+  const { file, open: openBeside } = usePageCanvas();
+  const own = `${loc.path}/`;
+  const [root, setRoot] = useState(own);
+  const asked = useRef<Promise<string> | null>(null);
+  const rootBy = useCallback((rel: string): Promise<string> => {
+    asked.current ??= resolvePath(abs(rel)).then((path) => {
+      if (path === null) asked.current = null;
+      const at = path?.endsWith(`/${rel}`) ? path.slice(0, -rel.length) : own;
+      setRoot(at);
+      return at;
+    });
+    return asked.current;
+  }, [abs, own]);
+  const openFile = useCallback(async (rel: string, how: 'switch' | 'show' = 'switch') => {
+    const path = (await rootBy(rel)) + rel;
+    if (how === 'show') pageFiles.open('outputs', { path }); else openBeside({ path });
+  }, [rootBy, openBeside]);
+  const isOpen = (rel: string) => !!file && (file.path === root + rel || file.path === abs(rel));
 
   const load = useCallback(async (path: string) => {
     setLoading((s) => new Set(s).add(path));
@@ -136,34 +159,58 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
     [treeQ.data, kids, open, loading, showHidden, query],
   );
 
+  const files = useMemo(() => rows.flatMap((r) => (r.node.type === 'directory' ? [] : [root + r.node.path])), [rows, root]);
+
+  // a file was open when this pane came: its row is known once the checkout's name is
+  const first = treeQ.data?.find((n) => n.type === 'file')?.path;
+  const path = file?.path;
+  useEffect(() => {
+    if (path && first && !path.startsWith(own)) void rootBy(first);
+  }, [path, first, own, rootBy]);
+  // the open file is the selected row, also when ↑ and ↓ walked to it: once for each file, when
+  // it was opened or its place became known, never because a folder was unfolded
+  const shown = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!active || shown.current === path) return;
+    if (!path) { shown.current = undefined; return; }
+    if (!treeQ.data || !path.startsWith(root)) return;
+    shown.current = path;
+    if (!files.includes(path)) return;
+    const rel = path.slice(root.length);
+    setSelected(rel);
+    scrollRef.current?.querySelector(`[data-testid="${CSS.escape(`repo-row-${rel}`)}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, path, files, root, treeQ.data]);
+
   // keep the scroll position across a switch away and back (a hidden pane may lose it)
   useLayoutEffect(() => {
     if (active && scrollRef.current) scrollRef.current.scrollTop = scrollTop.current;
   }, [active]);
-  useEffect(() => {
-    if (!menu) return;
-    const off = () => setMenu(null);
-    window.addEventListener('mousedown', off);
-    return () => window.removeEventListener('mousedown', off);
-  }, [menu]);
+  const tree = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback((back: boolean) => { setMenu(null); if (back) tree.current?.focus(); }, []);
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (!rows.length) return;
+    // a file of this pane is open: the page walks the files (FileWalk)
+    if (!rows.length || ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && file && files.includes(file.path))) return;
     const i = Math.max(0, rows.findIndex((r) => r.node.path === selected));
     const row = rows[i];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const j = Math.min(rows.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)));
       setSelected(rows[j].node.path);
-      scrollRef.current?.querySelector(`[data-row-index="${j}"]`)?.scrollIntoView({ block: 'nearest' });
+      scrollRef.current?.querySelector(`[data-row-index="${j}"]`)?.scrollIntoView?.({ block: 'nearest' });
     } else if (e.key === 'ArrowRight' && row.node.type === 'directory' && !row.open) {
       e.preventDefault(); toggle(row.node);
     } else if (e.key === 'ArrowLeft' && row.open) {
       e.preventDefault(); toggle(row.node);
+    } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      const at = scrollRef.current?.querySelector(`[data-row-index="${i}"]`)?.getBoundingClientRect();
+      setSelected(row.node.path);
+      setMenu({ x: (at?.left ?? 0) + 40, y: at?.bottom ?? 0, node: row.node });
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (row.node.type === 'directory') toggle(row.node);
-      else openInCanvas(abs(row.node.path), row.node.gitStatus);
+      else void openFile(row.node.path);
     }
   };
 
@@ -171,20 +218,19 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
     <LocationHeader loc={loc} onRefresh={() => void refresh()} refreshing={refreshing} refreshFailed={refreshFailed} />
   );
   const toolbar = (
-    <div className="flex items-center gap-1 px-3.5 pb-2.5">
-      <div className="relative flex flex-1 items-center">
-        <span aria-hidden="true" className="material-symbols-outlined icon-xs absolute left-2 text-[var(--color-text-dim)] pointer-events-none">search</span>
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+    <div className="ou-tools">
+      <label className="ou-filter">
+        <span className="material-symbols-outlined icon-sm" aria-hidden>search</span>
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={clearOnEscape(query, setQuery)}
           placeholder={t('ui.RepoPane.filterLoaded')} aria-label={t('ui.RepoPane.filterLabel', { label: loc.label })}
-          data-workspace-filter="" data-testid="repo-filter"
-          className="w-full h-7 pl-7 pr-2 text-small rounded-md bg-[var(--color-bg-chrome)] border border-[var(--color-border)] text-[var(--color-text)] placeholder-[var(--color-text-dim)] focus:outline-none focus:border-[var(--color-primary)] [&::-webkit-search-cancel-button]:hidden" />
-      </div>
+          data-workspace-filter="" data-testid="repo-filter" />
+      </label>
       <button type="button" onClick={() => setShowHidden((v) => !v)} data-testid="repo-show-hidden"
-        title={showHidden ? t('ui.RepoPane.hideHidden') : t('ui.RepoPane.showHidden')} aria-pressed={showHidden}
+        title={showHidden ? t('ui.RepoPane.hideHidden') : t('ui.RepoPane.showHidden')} aria-label={showHidden ? t('ui.RepoPane.hideHidden') : t('ui.RepoPane.showHidden')} aria-pressed={showHidden}
         className={clsx('icon-btn hover:bg-[var(--color-hover)]', showHidden ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]')}>
         <span className="material-symbols-outlined icon-sm">{showHidden ? 'visibility' : 'visibility_off'}</span>
       </button>
-      <button type="button" onClick={() => setOpen(new Set())} title={t('ui.RepoPane.collapseAll')} data-testid="repo-collapse-all"
+      <button type="button" onClick={() => setOpen(new Set())} title={t('ui.RepoPane.collapseAll')} aria-label={t('ui.RepoPane.collapseAll')} data-testid="repo-collapse-all"
         className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]">
         <span className="material-symbols-outlined icon-sm">unfold_less</span>
       </button>
@@ -203,7 +249,7 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
       : <OverlayEmpty testid="repo-empty">{t('ui.RepoPane.emptyFolder')}</OverlayEmpty>;
   } else {
     body = (
-      <div role="tree" aria-label={loc.label} tabIndex={0} onKeyDown={onKey} className="py-1 outline-none">
+      <div ref={tree} role="tree" aria-label={loc.label} tabIndex={0} onKeyDown={onKey} className="py-1 outline-none">
         {rows.map((r, i) => {
           const n = r.node;
           const dir = n.type === 'directory';
@@ -211,14 +257,12 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
           return (
             <div key={n.path} role="treeitem" aria-expanded={dir ? r.open : undefined} aria-selected={selected === n.path}
               data-row-index={i} data-testid={`repo-row-${n.path}`}
-              onClick={() => { setSelected(n.path); if (dir) toggle(n); }}
-              onDoubleClick={() => { if (!dir) openInCanvas(abs(n.path), n.gitStatus); }}
+              // the second click of a double click would close the file again
+              onClick={(e) => { setSelected(n.path); if (dir) toggle(n); else if (e.detail < 2) void openFile(n.path); }}
+              data-open={isOpen(n.path) || undefined}
               onContextMenu={(e) => { e.preventDefault(); setSelected(n.path); setMenu({ x: e.clientX, y: e.clientY, node: n }); }}
               style={{ paddingLeft: 10 + r.depth * 16 }}
-              className={clsx('group relative flex items-center gap-1.5 h-7 pr-2.5 border-l-[3px] cursor-default text-body',
-                selected === n.path
-                  ? 'border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_9%,transparent)]'
-                  : 'border-transparent hover:bg-[var(--color-hover)]')}>
+              className="ou-tree-row group">
               <span aria-hidden="true" className={clsx('material-symbols-outlined icon-xs w-3.5 text-[var(--color-text-dim)] transition-transform duration-[120ms] motion-reduce:transition-none',
                 r.open && 'rotate-90', !dir && 'invisible')}>chevron_right</span>
               <span className="file-icon-slot">
@@ -234,9 +278,7 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
               </span>
               {!dir && (
                 <span className="hidden group-hover:flex items-center gap-1">
-                  <button type="button" className="btn-sm btn-secondary" data-testid="repo-row-open"
-                    onClick={(e) => { e.stopPropagation(); openInCanvas(abs(n.path), n.gitStatus); }}>{t('ui.RepoPane.open')}</button>
-                  <button type="button" className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]" title={t('ui.RepoPane.copyPath')}
+                  <button type="button" className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]" title={t('ui.RepoPane.copyPath')} aria-label={t('ui.RepoPane.copyPath')}
                     onClick={(e) => { e.stopPropagation(); void copyPathNow(abs(n.path)); }}>
                     <span className="material-symbols-outlined icon-sm">content_copy</span>
                   </button>
@@ -254,18 +296,14 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
       {header}
       {toolbar}
       <div ref={scrollRef} onScroll={(e) => { scrollTop.current = e.currentTarget.scrollTop; }}
-        className="flex-1 min-h-0 overflow-auto border-t border-[var(--color-border)]">{body}</div>
+        className="flex-1 min-h-0 overflow-auto">{body}</div>
       <PaneFooter left={t(REPO_FOOT)} updatedAt={treeQ.dataUpdatedAt || null} />
+      {active && <FileWalk paths={files} />}
       {menu && (
-        <div role="menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()}
-          className="fixed z-50 min-w-[160px] py-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg text-small">
-          {menu.node.type === 'file' && (
-            <button type="button" role="menuitem" className="w-full text-left px-3 py-1.5 hover:bg-[var(--color-hover)]"
-              onClick={() => { const n = menu.node; setMenu(null); openInCanvas(abs(n.path), n.gitStatus); }}>{t('ui.RepoPane.openInCanvas')}</button>
-          )}
-          <button type="button" role="menuitem" className="w-full text-left px-3 py-1.5 hover:bg-[var(--color-hover)]"
-            onClick={() => { const n = menu.node; setMenu(null); void copyPathNow(abs(n.path)); }}>{t('ui.RepoPane.copyPath')}</button>
-        </div>
+        <RowMenu x={menu.x} y={menu.y} label={menu.node.name} onClose={closeMenu} items={[
+          ...(menu.node.type === 'file' ? [{ key: 'open', label: t('ui.RepoPane.open'), onSelect: () => { void openFile(menu.node.path, 'show'); } }] : []),
+          { key: 'copy', label: t('ui.RepoPane.copyPath'), onSelect: () => { void copyPathNow(abs(menu.node.path)); } },
+        ]} />
       )}
     </div>
   );

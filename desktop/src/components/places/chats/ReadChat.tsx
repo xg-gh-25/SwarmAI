@@ -98,7 +98,7 @@ export function ReadChat({ chat, chats, facts, agent, watch, titleRef, fileOf, o
           </div>
           <button type="button" className="btn-md btn-primary" disabled={!ready} onClick={onContinue} data-testid="chat-continue">{t('ui.ChatsPage.continue')}</button>
           <ChatMenu name={name} onDelete={() => onDelete(chat)} />
-          {summary && <MadeFiles key={chat.id} summary={summary} show={HEAD_FILES} unfold onOpen={(o) => canvas.open(fileOf(chat, o))} />}
+          {summary && <MadeFiles key={chat.id} summary={summary} stamp={chat.lastAccessedAt} show={HEAD_FILES} unfold onOpen={(o) => canvas.open(fileOf(chat, o))} />}
         </header>
         <Conversation key={chat.id} id={chat.id} state={state} onReady={setReady} />
       </section>

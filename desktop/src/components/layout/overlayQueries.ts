@@ -95,7 +95,28 @@ export const overlayQuery = {
     queryFn: () => pollinateService.fetchWorks(),
     staleTime: OVERLAY_STALE_MS,
   }),
-  /** The Eval tab: 15 days against the 15 before. */
+  /** One work with its versions, checks, brief, pages and outputs; null: it is gone. */
+  pollinateWork: (path: string) => ({
+    queryKey: ['overlay', 'pollinate', 'work', path] as const,
+    queryFn: () => pollinateService.fetchWorkView(path),
+    staleTime: OVERLAY_STALE_MS,
+  }),
+  /** The chat an outcome was made in: the one it is known to be from, else the first one
+   *  found by its names (GET /artifacts/session); null when there is none, or it was deleted. */
+  outputChat: (session: string | null, names: string[]) => ({
+    queryKey: ['overlay', 'outputs', 'chat', session, ...names] as const,
+    queryFn: async (): Promise<{ id: string; title: string } | null> => {
+      let id = session;
+      for (const name of names) {
+        if (id) break;
+        id = await radarService.fetchOutputSession(name).catch(() => null);
+      }
+      const chat = id ? await chatService.getSession(id).catch(() => null) : null;
+      return id && chat ? { id, title: chat.title } : null;
+    },
+    staleTime: OVERLAY_STALE_MS,
+  }),
+  /** Pollinate's evaluation (Settings, Quality): 15 days against the 15 before. */
   pollinateEval: () => ({
     queryKey: ['overlay', 'pollinate', 'eval'] as const,
     queryFn: () => pollinateService.fetchEval(15),
@@ -410,14 +431,14 @@ export interface PrefetchCtx { agentId?: string | null }
 /** What a nav item prefetches: the overlay's default (first-render) queries. */
 export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOptions[]>> = {
   history: ({ agentId }) => (agentId ? [overlayQuery.historySessions(agentId), overlayQuery.agents()] : []),
-  artifacts: () => [overlayQuery.artifactsProducts()],
+  artifacts: () => [overlayQuery.artifactsProducts(), overlayQuery.pollinateWorks()],
   context: () => [overlayQuery.brainEntries('evolution'), overlayQuery.brainEntries('memory'), overlayQuery.brainEntries('rules'), overlayQuery.contextLite()],
   library: () => [overlayQuery.libraryNative(), overlayQuery.libraryRecent(), overlayQuery.libraryMounts()],
   health: () => [overlayQuery.cognitionLevel(), overlayQuery.cognitionHealth('7d')],
   learning: () => [overlayQuery.cognitionLevel(), overlayQuery.cognitionHealth('7d')],
   'brain-hub': () => [brainsWithPinnedQuery(), overlayQuery.brainRecent()],
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS), overlayQuery.needsYou()],
-  pollinate: () => [overlayQuery.pollinateWorks()],
+  pollinate: () => [overlayQuery.artifactsProducts(), overlayQuery.pollinateWorks()],
   pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],
   jobs: () => [overlayQuery.botsRoster(), overlayQuery.jobsRoster()],
   capabilities: () => [overlayQuery.capabilitiesApps()],

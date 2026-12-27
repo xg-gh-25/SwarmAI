@@ -48,7 +48,11 @@ export interface TreeNodeRowProps {
   onToggle: () => void;
   onSelect: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
-  onDoubleClick: () => void;
+  onDoubleClick?: () => void;
+  /** Opens a file by one click, or Enter. Without it a click only selects. */
+  onOpen?: () => void;
+  /** Its file is open beside the page. */
+  isOpen?: boolean;
   /** Called when inline rename is submitted with the new name. */
   onRenameSubmit?: (newName: string) => void;
   /** Called when inline rename is cancelled. */
@@ -61,8 +65,6 @@ export interface TreeNodeRowProps {
   onDrop?: (e: React.DragEvent) => void;
   /** Positioning style injected by react-window (top, height, position). */
   style: React.CSSProperties;
-  /** Accent background from parent section (Knowledge=yellow, Projects=blue). */
-  sectionAccentBg?: string;
   /** Force this row into the dimmed (hidden/infra) visual style regardless of its
    *  name. Lets a caller (e.g. Brain Hub's full-tree browse) SHOW infra files
    *  (.db/.lock/-archive.md) but muted, WITHOUT widening the shared HIDDEN_PATTERNS
@@ -201,13 +203,14 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
   onSelect,
   onContextMenu,
   onDoubleClick,
+  onOpen,
+  isOpen,
   onRenameSubmit,
   onRenameCancel,
   onDragOver,
   onDragLeave,
   onDrop,
   style,
-  sectionAccentBg,
   forceDim,
   tabStop = isSelected,
 }) {
@@ -260,15 +263,17 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
     (e: React.MouseEvent) => {
       e.stopPropagation();
       if (isDirectory) onToggle();
+      // the second click of a double click would close it again
+      else if (e.detail < 2) onOpen?.();
       onSelect();
     },
-    [isDirectory, onToggle, onSelect],
+    [isDirectory, onToggle, onOpen, onSelect],
   );
 
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      onDoubleClick();
+      onDoubleClick?.();
     },
     [onDoubleClick],
   );
@@ -289,7 +294,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
         if (isDirectory) {
           onToggle();
         } else {
-          onDoubleClick();
+          (onOpen ?? onDoubleClick)?.();
         }
       } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
         e.preventDefault();
@@ -302,7 +307,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
         } as unknown as React.MouseEvent);
       }
     },
-    [isDirectory, onToggle, onDoubleClick, onContextMenu],
+    [isDirectory, onToggle, onOpen, onDoubleClick, onContextMenu],
   );
 
   const handleChevronClick = useCallback(
@@ -318,15 +323,13 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
   const paddingLeft = depth * INDENT_PX + 8; // 8 px base padding
   const fontWeight = depth === 0 ? 500 : 400;
 
-  // Build the background colour — priority: selected > matched > section accent > default
+  // Build the background colour — priority: selected or open > matched > default
   let backgroundColor: string | undefined;
-  if (isSelected) {
+  if (isSelected || isOpen) {
     // --color-sidebar-icon-active is the primary accent; 20 % opacity
     backgroundColor = 'color-mix(in srgb, var(--color-sidebar-icon-active) 20%, transparent)';
   } else if (isMatched) {
     backgroundColor = 'var(--color-explorer-search-highlight)';
-  } else if (sectionAccentBg) {
-    backgroundColor = sectionAccentBg;
   }
 
   // Git status drives text color; fall back to default
@@ -355,6 +358,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
   return (
     <div
       data-testid="tree-row"
+      data-open={isOpen || undefined}
       role="treeitem"
       aria-level={depth + 1}
       aria-expanded={isDirectory ? isExpanded : undefined}

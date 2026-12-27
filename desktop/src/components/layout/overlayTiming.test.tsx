@@ -3,7 +3,7 @@
  * through the overlays (docs/design/left-nav-overlay-finish.md §4).
  *
  * Drives the real OverlayHost with a surface whose content reads a real overlay
- * query (Pollinate's, service mocked). Verifies: with timing enabled, an open
+ * query (the Outputs page's, services mocked). Verifies: with timing enabled, an open
  * records `window.__overlayTimings[id]` with the code time (open → content
  * mounted) and the data time (open → the overlay's NAV_PREFETCH queries all have
  * data), `cache: 'miss'` on a cold open and `'hit'` on a reopen; with timing off
@@ -22,6 +22,8 @@ vi.mock('../../services/pollinate', () => ({
   },
 }));
 
+vi.mock('../../services/radar', () => ({ radarService: { fetchProducts: () => Promise.resolve([]) } }));
+
 import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import { OverlayHost } from './OverlayHost';
 import { registerOverlay } from './overlayRegistry';
@@ -29,7 +31,8 @@ import { overlayQuery } from './overlayQueries';
 import { overlayTiming, type OverlayTimingRow } from './overlayTiming';
 
 function Content() {
-  // The opening query, as the real Pollinate overlay reads it (NAV_PREFETCH).
+  // The opening queries, as the Outputs page reads them (NAV_PREFETCH).
+  useQuery(overlayQuery.artifactsProducts());
   const works = useQuery(overlayQuery.pollinateWorks());
   return <div data-testid="timing-content">{works.data ? 'data' : 'waiting'}</div>;
 }

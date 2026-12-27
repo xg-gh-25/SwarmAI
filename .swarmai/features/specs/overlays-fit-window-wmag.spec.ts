@@ -9,8 +9,9 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 // reply whose text holds a long unbroken path and long Chinese text (the Inbox once grew
 // past the page and cut off its actions and Send), the same for every other kind of page
 // in Bots beside a list of thirty Bots with long names, fifteen ToDos with long titles
-// beside a thing to decide that names a long path, and
-// twenty repositories with long names (the Workspace tabs were squeezed to three letters).
+// beside a thing to decide that names a long path, twenty
+// repositories with long names (their chips were squeezed to three letters), and outputs
+// whose titles are long or have no break in them.
 
 const now = new Date().toISOString();
 const json = (route: Route, body: unknown) =>
@@ -95,6 +96,12 @@ const HELD = { id: 'ship:ship_hold:l1', source: 'ship', tier: 'blocking', brain:
   summary: `ExampleAutonomyFactoryDomainKnowledgeRepository · ${TOKEN}`, detail: `${LONG_ASK} ${TOKEN}`, handler: 'person', since: now, auto: null,
   dispatch: { message: 'm', context: { kind: 'ship_hold', repo: '/r', branch: 'main', landing: 'l1' } } };
 const QUEUE = { items: [HELD, { ...HELD, id: 'ship:ship_hold:l2' }], counts: { blocking: 2, review: 0, person: 2, agent: 0 } };
+// outputs: a file with a title without a break, a long one, one of many files, a deck being revised
+const OUTPUT_TITLES = [TOKEN, LONG_ASK, null];
+const OUTPUTS = Array.from({ length: 40 }, (_, i) => ({ path: `Knowledge/Reports/a-very-long-folder-name-${i % 9}/${LONG_PATH.split('/').pop()}-${i}.md`,
+  role: 'Deliverables', kind: 'content', gitignored: false, firstProduced: now, lastTouched: now, displayLabel: '', starred: i === 1, title: OUTPUT_TITLES[i % 3] }));
+const WORKS = { skipped: 0, works: [{ path: 'Projects/x/assets/deck', in_workspace: true, kind: 'deck', title: LONG_ASK, brain: TOKEN, slide_count: 31, current: 'v004', latest: 'v004',
+  status: 'ok', updated: now, open: { scope: ['a', 'b'], note: LONG_ASK, at: now }, versions: [], thumbnail: null, main_output: null, in_progress: true }] };
 
 async function stubLongData(page: Page) {
   await page.route((u) => u.pathname.endsWith('/api/attention'), (r) => json(r, QUEUE));
@@ -114,6 +121,8 @@ async function stubLongData(page: Page) {
     (r) => (r.request().method() === 'GET' ? json(r, [SOURCE]) : r.continue()));
   await page.route((u) => u.pathname.endsWith('/api/todos'),
     (r) => (r.request().method() === 'GET' ? json(r, TODOS) : r.continue()));
+  await page.route((u) => u.pathname.endsWith('/api/artifacts/products'), (r) => json(r, OUTPUTS));
+  await page.route((u) => u.pathname.endsWith('/api/pollinate/works'), (r) => json(r, WORKS));
   await page.route((u) => u.pathname.endsWith('/api/workspace/locations'), (r) => json(r, LOCATIONS));
 }
 
@@ -211,8 +220,8 @@ const WIDE = { width: 1720, height: 1080 };
 const PAGES: Array<{ at: string; nav: string; then?: string; also?: string }> = [
   { at: 'Needs You', nav: 'alerts-pill' }, { at: 'Needs You, a ToDo opened', nav: 'alerts-pill', then: 'todo-title' },
   { at: 'All Chats', nav: 'nav-chats' },
-  { at: 'Artifacts', nav: 'nav-outputs' }, { at: 'Pollinate', nav: 'nav-outputs', then: 'page-tab-pollinate' },
-  { at: 'Workspace', nav: 'nav-outputs', then: 'page-tab-swarmws' },
+  { at: 'Outputs', nav: 'nav-outputs' }, { at: 'Outputs, decks and videos', nav: 'nav-outputs', then: 'outputs-kind-deck' },
+  { at: 'Outputs, by folder', nav: 'nav-outputs', then: 'outputs-kind-folders' },
   { at: 'Bots', nav: 'nav-bots' },
   ...[':jobs', ':add', 'inbox', 'github', 'signals'].map((id) => ({ at: `Bots, ${id}`, nav: 'nav-bots', then: `bots-item-${id.replace(':add', 'add')}` })),
   ...['inbox', 'github', 'signals'].map((id) => ({ at: `Bots, settings of ${id}`, nav: 'nav-bots', then: `bots-item-${id}`, also: 'bots-gear' })),

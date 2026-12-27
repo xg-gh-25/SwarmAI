@@ -88,7 +88,7 @@ remember, the thesis as a judgement not a topic, why now, proof, what they do af
 mode, style, length, format, voice, music; mark each as *asked* or *decided by me*.
 
 As soon as `brief.md` is written, register the project folder as a Pollinate work, so the
-person sees the film in the Pollinate overlay while it is being made (its stage, brief →
+person sees the film on the Outputs page (Decks and videos) while it is being made (its stage, brief →
 storyboard → scenes → film, is read from the project's files; size from `storyboard.json` once it exists):
 
 ```
@@ -259,6 +259,6 @@ stays as it was; the new one is its own Pollinate work.
 
 Pollinate (`s_pollinate`) makes decks, posters, long images and copy, and hands every video
 request to this skill. A film this skill makes is registered as a Pollinate work at its brief (§2), so
-the person finds it in the Pollinate overlay next to their other content, in progress until
+the person finds it on the Outputs page (Decks and videos) next to their other content, in progress until
 the film exists. When a request asks
 for a deck and a video on one topic, use the same thesis and evidence for both.

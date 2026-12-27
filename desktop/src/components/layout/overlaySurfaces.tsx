@@ -11,8 +11,6 @@
  */
 import { lazy, useEffect, useState } from 'react';
 import { getOverlayCtxBridge, registerOverlay, type DispatchPrompt, type OverlayRenderCtx } from './overlayRegistry';
-import WorkspaceOverlay from '../workspace-explorer/WorkspaceOverlay';
-import { continueInSession } from './continueInSession';
 import { OVERLAY_CHUNK } from './overlayChunks';
 import { useLayout } from '../../contexts/LayoutContext';
 import { useBrainsWithPinned } from '../../services/ddd';
@@ -26,11 +24,10 @@ import { useOverlay } from '../../contexts/OverlayContext';
 // 3,975 kB before this, see the design doc §12 for after.)
 const NewBrainContent = lazy(() => OVERLAY_CHUNK['new-brain']().then((m) => ({ default: m.NewBrainContent })));
 const ChatsPage = lazy(() => OVERLAY_CHUNK.history().then((m) => ({ default: m.ChatsPage })));
-const ArtifactsContent = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ default: m.ArtifactsContent })));
+const OutputsPage = lazy(() => OVERLAY_CHUNK.artifacts().then((m) => ({ default: m.OutputsPage })));
 const NeedsPage = lazy(() => OVERLAY_CHUNK['needs-you']().then((m) => ({ default: m.NeedsPage })));
 const BotsContent = lazy(() => OVERLAY_CHUNK.bots().then((m) => ({ default: m.BotsContent })));
 const CapabilitiesContent = lazy(() => OVERLAY_CHUNK.capabilities().then((m) => ({ default: m.CapabilitiesContent })));
-const PollinateContent = lazy(() => OVERLAY_CHUNK.pollinate().then((m) => ({ default: m.PollinateContent })));
 const UsageContent = lazy(() => OVERLAY_CHUNK.usage().then((m) => ({ default: m.UsageContent })));
 const BrainPage = lazy(() => OVERLAY_CHUNK['brain-hub']().then((m) => ({ default: m.BrainPage })));
 const SettingsPage = lazy(() => OVERLAY_CHUNK.settings());
@@ -75,19 +72,6 @@ for (const id of ['brain-hub', 'context', 'library', 'learning', 'health'] as co
   });
 }
 
-// ── swarmws (Workspace) ───────────────────────────────────────────────────────────────
-// WorkspaceOverlay (design workspace-working-location.md v5): SwarmWS + declared local
-// repos, each standalone. It mounts its own ExplorerProvider, so nothing is fetched
-// until the overlay opens. A file opens beside the page (places/PageCanvas).
-registerOverlay({
-  id: 'swarmws',
-  render: () => (
-    <div className="flex-1 overflow-hidden" data-testid="swarmws-overlay">
-      <WorkspaceOverlay />
-    </div>
-  ),
-});
-
 // ── new-brain (grow a new brain launcher) ────────────────────────────────────────────
 // Needs ctx.dispatchPrompt (ChatPage-owned, via the bridge) to land the manifest in a
 // chat tab. Fresh birth per open is automatic now (host mounts fresh each open).
@@ -123,26 +107,31 @@ registerOverlay({
   ),
 });
 
-// ── artifacts (product gallery) ─────────────────────────────────────────────────────────
-// History's twin: browses the workspace PRODUCT registry (GET /artifacts/products →
-// products.json, Artifacts B′ Run 2) instead of past conversations — a ROLE-grouped gallery
-// (Deliverables card grid primary; Knowledge/Pipeline/Activity collapsible below), so a
-// gitignored deck the old git-log view could not see now surfaces. Pure SELECTOR — a row
-// click dispatches swarm:open-file (→ current-tab Canvas) then closes; no preview pane
-// (Canvas is the sole file viewer). width:'l' (was 'm') — the deliverables card grid needs
-// the horizontal room a single-column list did not.
-registerOverlay({
-  id: 'artifacts',
-  render: ({ close, dispatchPrompt, resumeSession }) => (
-    <ArtifactsContent close={close} onDispatch={(p) => dispatchPrompt?.(p) ?? false} resumeSession={resumeSession} />
-  ),
-});
+// ── outputs: artifacts, pollinate, swarmws (docs/design/2026-12-27-places.md) ─────────────
+// One page; the id says which view of it is shown (all, decks and videos, by folder), and
+// the page's own chips open the id of the view they lead to.
+for (const id of ['artifacts', 'pollinate', 'swarmws'] as const) {
+  registerOverlay({
+    id,
+    page: 'outputs',
+    render: ({ close, dispatchPrompt, resumeSession }) => (
+      <OutputsSurface view={id} close={close} dispatchPrompt={dispatchPrompt} resumeSession={resumeSession} />
+    ),
+  });
+}
+
+function OutputsSurface({ view, close, dispatchPrompt, resumeSession }: {
+  view: 'artifacts' | 'pollinate' | 'swarmws'; close: () => void; dispatchPrompt?: DispatchPrompt; resumeSession?: (session: unknown) => boolean;
+}) {
+  const { openOverlay } = useOverlay();
+  return <OutputsPage view={view} onView={openOverlay} close={close} onDispatch={(p) => dispatchPrompt?.(p) ?? false} resumeSession={resumeSession} />;
+}
 
 // ── WORKBENCH FOUR (M4) ───────────────────────────────────────────────────────────────
 // The D3 "mirror" overlays, migrated off useExclusiveOverlay+<Modal fullscreen> to the
 // registry. Each keeps its own views/board/drawer/forms; the shared frame (toolbar +
 // right-drawer + fmtTs) is overlayShell. All route writes through the ctx bridge:
-//   • Jobs/Pipeline/Pollinate dispatch a chat prompt (dispatchPrompt).
+//   • Jobs/Pipeline dispatch a chat prompt (dispatchPrompt).
 // Fresh-mount-per-open (host) gives them fetch-on-mount + clean transient state.
 
 // ── needs-you, todo: one page (docs/design/2026-12-27-places.md, Needs You) ───────────
@@ -180,14 +169,6 @@ registerOverlay({
   render: ({ close, dispatchPrompt }) => <BotsSurface close={close} onDispatch={dispatchPrompt} startOn="jobs" />,
 });
 
-registerOverlay({
-  id: 'pollinate',
-  // Open session on a work goes back to the chat that is changing it, as Pipeline's does
-  render: ({ close, dispatchPrompt, resumeSession }) => (
-    <PollinateContent onDispatch={dispatchPrompt ?? (() => false)} close={close}
-                      onContinue={(sessionId, prompt) => continueInSession(sessionId, prompt, resumeSession)} />
-  ),
-});
 
 // ── capabilities ("what your AI can do") — Work zone (run_b5d98151) ───────────────────
 // Promotes Capabilities from a Settings tab to a first-class user-facing domain. Skills
@@ -215,9 +196,14 @@ registerOverlay({
 registerOverlay({
   id: 'eval',
   render: ({ close, dispatchPrompt, resumeSession }) => (
-    <EvalOverlay close={close} dispatchPrompt={dispatchPrompt} resumeSession={resumeSession} />
+    <EvalSurface close={close} dispatchPrompt={dispatchPrompt} resumeSession={resumeSession} />
   ),
 });
+
+function EvalSurface(props: { close: () => void; dispatchPrompt?: DispatchPrompt; resumeSession?: (session: unknown) => boolean }) {
+  const { openOverlay } = useOverlay();
+  return <EvalOverlay {...props} onOutputs={() => openOverlay('pollinate')} />;
+}
 
 // ── usage — the usage view; nav card + the top bar's token figures ─────────────────────
 registerOverlay({

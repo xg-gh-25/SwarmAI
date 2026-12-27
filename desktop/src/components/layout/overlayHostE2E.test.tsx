@@ -110,19 +110,28 @@ afterEach(cleanup);
 
 // Each agent-openable surface: its swarm:show-<id> event → the content testid the
 // registered render fn produces. This is the ACT contract, id-by-id.
-const SURFACES: Array<{ event: string; testid: string; label: string }> = [
+const SURFACES: Array<{ event: string; testid: string; label: string; view?: string }> = [
   { event: 'swarm:show-needs-you', testid: 'needs-page', label: 'Needs You' },
   { event: 'swarm:show-todo', testid: 'needs-page', label: 'Needs You, at the person’s own list' },
   { event: 'swarm:show-jobs', testid: 'bots-overlay', label: 'Bots, on its jobs' },
-  { event: 'swarm:show-pollinate', testid: 'pollinate-overlay', label: 'Pollinate' },
-  { event: 'swarm:show-swarmws', testid: 'swarmws-overlay', label: 'SwarmWS' },
   { event: 'swarm:show-brain-hub', testid: 'brain-page', label: 'Brain' },
+  { event: 'swarm:show-pollinate', testid: 'outputs-page', label: 'Outputs, decks and videos', view: 'pollinate' },
+  { event: 'swarm:show-swarmws', testid: 'outputs-folders', label: 'Outputs, by folder', view: 'swarmws' },
   { event: 'swarm:show-new-brain', testid: 'new-brain-overlay', label: 'New Brain' },
-  // Artifacts (History's twin) — fetches recent artifacts via api.get (mocked
-  // reject-safe above → mounts to its error/empty state); the ACT contract is that
-  // the show-event opens the surface through the real registry.
-  { event: 'swarm:show-artifacts', testid: 'artifacts-overlay', label: 'Artifacts' },
+  { event: 'swarm:show-artifacts', testid: 'outputs-page', label: 'Outputs', view: 'artifacts' },
 ];
+
+it('the views of Outputs are one page: going from one to another keeps what was typed', async () => {
+  renderHost();
+  const go = async (id: string) => { await act(async () => { window.dispatchEvent(new CustomEvent(`swarm:show-${id}`)); await Promise.resolve(); }); };
+  await go('artifacts');
+  fireEvent.change(await screen.findByTestId('outputs-search'), { target: { value: 'deck' } });
+  await go('pollinate');
+  expect(screen.getByTestId('outputs-view').dataset.view).toBe('pollinate');
+  expect((screen.getByTestId('outputs-search') as HTMLInputElement).value).toBe('deck');
+  fireEvent.click(screen.getByTestId('outputs-kind-folders'));
+  expect(screen.getByTestId('page-stage').dataset.page).toBe('swarmws');
+});
 
 describe('OverlayHost E2E — swarm:show-<id> OPENS the mapped real surface (agent ACT contract)', () => {
   for (const s of SURFACES) {
@@ -138,6 +147,7 @@ describe('OverlayHost E2E — swarm:show-<id> OPENS the mapped real surface (age
       // the host mounted the mapped surface (its page + this surface's content)
       expect(screen.getByTestId('page-stage')).toBeInTheDocument();
       expect(await screen.findByTestId(s.testid)).toBeInTheDocument();
+      if (s.view) expect(screen.getByTestId('outputs-view').dataset.view).toBe(s.view);
     });
   }
 

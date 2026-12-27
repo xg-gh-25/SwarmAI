@@ -3,12 +3,14 @@
  * (../chatDays), what is marked in a sentence (../Found), a file's picture (../Picture), and
  * the one request for many summaries (services/chatSummaries).
  */
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSession } from '../../../../types';
 import { byDay, dayName, splitRecent, whenText } from '../chatDays';
 import { Found, startNear } from '../Found';
 import { Picture } from '../Picture';
+import { forgetPictures } from '../../pictures';
+import api from '../../../../services/api';
 import { askSummary } from '../../../../services/chatSummaries';
 import { chatService } from '../../../../services/chat';
 
@@ -86,25 +88,32 @@ describe('the words of a search in a sentence', () => {
 });
 
 describe('a file\'s picture', () => {
+  const see = () => vi.stubGlobal('IntersectionObserver', class {
+    constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.cb([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  afterEach(() => { vi.unstubAllGlobals(); forgetPictures(); });
+
   it('a kind that has none is not asked for', () => {
-    const { container } = render(<Picture path="Knowledge/a.md" />);
-    expect(container.querySelector('img')).toBeNull();
+    see();
+    const get = vi.spyOn(api, 'get');
+    const { container } = render(<Picture path="Knowledge/a.md" stamp="1" />);
+    expect(get).not.toHaveBeenCalled();
     expect(container.textContent).toBe('description');
   });
 
-  it('one that is not there is asked for once more later, then not again', () => {
-    vi.useFakeTimers();
-    const { container } = render(<Picture path="Knowledge/x y.html" />);
-    const img = () => container.querySelector('img');
-    expect(img()!.getAttribute('src')).toContain('/api/artifacts/thumb?path=Knowledge%2Fx%20y.html');
-    fireEvent.error(img()!);
-    expect(img()).toBeNull();
-    act(() => { vi.advanceTimersByTime(4_000); });
-    fireEvent.error(img()!);
-    act(() => { vi.advanceTimersByTime(60_000); });
-    expect(img()).toBeNull();
-    cleanup();
-    expect(render(<Picture path="Knowledge/x y.html" />).container.querySelector('img')).toBeNull();
+  it('comes over the icon of its kind once it is there, and anew when the chat did something', async () => {
+    see();
+    URL.createObjectURL = vi.fn(() => 'blob:1'); URL.revokeObjectURL = vi.fn();
+    const get = vi.spyOn(api, 'get').mockResolvedValue({ status: 200, data: new Blob(['x']) });
+    const { container, rerender } = render(<Picture path="Knowledge/x y.html" stamp="1" />);
+    expect(container.textContent).toBe('web');
+    await act(async () => {});
+    expect(container.querySelector('img')!.getAttribute('src')).toBe('blob:1');
+    rerender(<Picture path="Knowledge/x y.html" stamp="2" />);
+    await act(async () => {});
+    expect(get).toHaveBeenCalledTimes(2);
   });
 });
 

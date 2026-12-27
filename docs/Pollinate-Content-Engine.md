@@ -431,33 +431,30 @@ from the request and does not ask which one:
 | a Word or Excel file | `s_docx` or `s_xlsx` |
 | a video | not Pollinate: an installed video skill takes it; with none, the agent says so and offers a deck or poster |
 
-**In the desktop app.** The Pollinate overlay (WORK zone) is laid out like the Pipeline
-overlay, with two tabs and one filter row (kind, Brain):
+**In the desktop app.** Works are on the Outputs page, under "Decks and videos", among
+everything else that was made (`docs/design/2026-12-27-places.md`):
 
-- **Works** (`GET /api/pollinate/works`). A work in progress (an open revision, no passed
-  version yet, or a video with no film: the row's `in_progress`) is a card: cover, title,
-  how long the revision has been open, Brain · kind · size · pages, a **version
-  track** (one dot per version; the person's versions in their own colour, a failed one
-  hollow, the current one ringed, the open revision last) and the revision's scope and note,
-  with **Open in Canvas** and **Open session** (back to the chat that opened it: work.py
-  records `SWARM_APP_SESSION_ID` on the open revision and on each cut). Every other work is
-  a row: thumbnail, title, current version, date and version count.
-- **Eval** (`GET /api/pollinate/eval`). The share of revisions whose first cut passed both
+- **A work is one card** (`GET /api/pollinate/works`), with the files of its folder: its
+  picture, title and pages. One in progress (an open revision, no passed version yet, or a
+  video with no film: the row's `in_progress`) says where it has got to. A click opens its main
+  output beside the page, with the way to the chat that is changing it (work.py records
+  `SWARM_APP_SESSION_ID` on the open revision and on each cut); one with no output yet unfolds
+  under its card.
+- **The evaluation** is on Settings, Quality (`GET /api/pollinate/eval`). The share of revisions whose first cut passed both
   the checks and the guard, over the last 15 days against the 15 before; 30 daily bars;
   works changed, versions per work, versions the person edited by hand and guard blocks;
   which checks fail most; and what the guard stopped. A revision is the agent versions that
   share one base.
 
-A click opens the work's big card (`GET /api/pollinate/works/view?path=`, 404 for any path
-not in the registry): the brief and the newest version's checks; Pages, Versions, Checks and
-Outputs (a video: Scenes and Outputs); and the actions its state allows, decided by the
-backend. A failed version or a guard block is the agent's to fix, so it is shown muted,
+The line under the opened file's name unfolds to what else the work holds (`GET
+/api/pollinate/works/view?path=`, 404 for any path not in the registry): Pages, Versions,
+Checks, Brief and Outputs (a video: Scenes, Brief and Outputs). A failed version or a guard block is the agent's to fix, so it is shown muted,
 never in the attention colour. A video is a fifth kind, listed but not made by Pollinate:
 a video skill registers it with `work.py adopt --kind video` as soon as its brief is written, and
 it shows in progress, with its stage (brief, storyboard, scenes with how many have a frame,
 film) read from its files, until its film (`out/*.mp4`) exists. With no work registered the
-overlay is one empty state. Everything is read from the works' own files (`work.json`,
-`.versions/*/checks.json` and `guard.json`); the overlay writes nothing. The pre-v2 run
+list says so. Everything is read from the works' own files (`work.json`,
+`.versions/*/checks.json` and `guard.json`); the page writes nothing to them. The pre-v2 run
 gallery is gone, with no backward compatibility.
 
 ---
@@ -477,7 +474,7 @@ gallery is gone, with no backward compatibility.
 | **Review is capped and has no veto** | Unbounded review rounds cost more than they find; the decision stays with the scripts and the person. |
 | **Pinned browser, network blocked** | The same source must render the same way every time, offline, with the fonts it was designed with. |
 
-**Not in this version:** video as a Pollinate kind (an installed video skill takes video requests), a work wall with version history in the overlay, starting a
+**Not in this version:** video as a Pollinate kind (an installed video skill takes video requests), a work wall with version history on the Outputs page, starting a
 work from the app's top input box, one shared visual style across kinds, and a Pipeline
 mode for multi-kind content packages. These are candidates, to be decided from real use.
 
@@ -495,5 +492,5 @@ mode for multi-kind content packages. These are candidates, to be decided from r
 | Probe, measurement shape, checks and thresholds | `backend/skills/s_pollinate/scripts/craft_checks.py` |
 | PPTX export and its self-check | `backend/skills/s_pollinate/scripts/export_pptx.py` |
 | Content experts | `backend/skills/s_expert-review/CATALOG.md`, `backend/experts/content/` |
-| Overlay, big card and their reads | `desktop/src/components/layout/PollinateOverlay.tsx`, `PollinateWorkCard.tsx`, `backend/routers/pollinate.py`, `backend/core/pollinate_works.py` |
+| The Outputs page (decks and videos), what a work holds, the evaluation on Settings, Quality, and their reads | `desktop/src/components/places/outputs/` (`WorkPanel.tsx`), `desktop/src/components/settings/PollinateTab.tsx`, `backend/routers/pollinate.py`, `backend/core/pollinate_works.py` |
 | Tests | `backend/skills/s_pollinate/tests/` |

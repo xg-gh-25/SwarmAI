@@ -176,7 +176,9 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!file || side === 'folded' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey
       || e.defaultPrevented || usesArrows(e.target as Element)) return;
-    const at = order.current.findIndex((f) => sameOutput(file, f));
+    // the file itself, else the thing it is a part of (two lines of a list can be parts of one)
+    const own = order.current.findIndex((f) => f.path === file.path);
+    const at = own >= 0 ? own : order.current.findIndex((f) => f.parts?.some((p) => p.path === file.path));
     const to = order.current[at + (e.key === 'ArrowDown' ? 1 : -1)];
     if (at < 0 || !to) return;
     e.preventDefault();
@@ -199,6 +201,7 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
             {/* takes the focus of a click on the header (WebKit again): Escape is then the Canvas's, not the page's behind it */}
             <div tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
               <PageFileHead place={place} file={file} onClose={close} />
+              {file.about}
               <Unsaved place={place} />
               <div ref={slot} className="min-h-0 flex-1" data-testid="page-file" />
             </div>

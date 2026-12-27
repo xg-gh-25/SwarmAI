@@ -105,6 +105,10 @@ class TestAC2DeriveRole:
             # entirely (run_fe228bc0). derive_role returns Other so _classify drops it.
             ("Attachments/2026-09-30/x.png", None, "Other"),
             ("Knowledge/Designs/2026-09-30-x.md", None, "Deliverables"),
+            ("Knowledge/Mockups/2026-12-27-places.html", None, "Deliverables"),
+            ("Knowledge/Mockups/nav/notes.md", None, "Deliverables"),
+            # the folder of that shelf only: a source folder may have the same name
+            ("Knowledge/Notes/Mockups/x.md", None, "Knowledge"),
             ("Projects/SwarmAI/2-understanding/TECH.md", None, "Knowledge"),
             ("Knowledge/Library/2026-09-11-x.md", None, "Knowledge"),
             ("Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md", None, "Pipeline"),
@@ -1014,6 +1018,41 @@ class TestPurgeExcludedOnRebackfill:
             "Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md",  # re-derive keeps it despite stale role
             "Knowledge/Designs/mock.html",
         }
+
+
+class TestStoredRole:
+    """A row written before its folder was a deliverable shelf is read as one: the list and
+    the lookup of a path both answer with today's rule, and nothing is written for it."""
+
+    ROWS = {
+        "Knowledge/Mockups/2026-12-20-nav.html": ("Knowledge", "Deliverables"),
+        "Knowledge/Notes/idea.md": ("Knowledge", "Knowledge"),
+        "Projects/SwarmAI/.artifacts/runs/run_x/REPORT.md": ("Pipeline", "Pipeline"),
+        # kept as stored: only being a deliverable is read from the path again
+        "Projects/P/2-understanding/x.html": ("Deliverables", "Deliverables"),
+    }
+
+    def _store(self, ws):
+        import json as _json
+        store = ws / ".artifacts"
+        store.mkdir(parents=True, exist_ok=True)
+        (store / "products.json").write_text(_json.dumps({"version": 1, "products": [
+            {"path": p, "role": was, "kind": "content", "gitignored": False, "starred": False,
+             "first_produced": "2026-12-01T00:00:00+00:00", "last_touched": "2026-12-01T00:00:00+00:00"}
+            for p, (was, _now) in self.ROWS.items()]}))
+        return store / "products.json"
+
+    def test_list_and_lookup_agree(self, ws):
+        from core.product_registry import ProductRegistry
+
+        file = self._store(ws)
+        before = file.read_text()
+        reg = ProductRegistry(ws)
+        want = {p: now for p, (_was, now) in self.ROWS.items()}
+        assert {p.path: getattr(p.role, "value", p.role) for p in reg.list_products()} == want
+        found = reg.lookup([str(ws / p) for p in self.ROWS])
+        assert {p: found[str(ws / p)]["role"] for p in self.ROWS} == want
+        assert file.read_text() == before
 
 
 class TestStarred:

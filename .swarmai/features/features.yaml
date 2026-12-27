@@ -179,14 +179,11 @@ features:
       - backend/routers/aws_account.py
       - backend/routers/settings.py
       - desktop/src/components/common/CredentialBanner.tsx
-      - desktop/src/components/layout/ArtifactsOverlay.tsx
-      - desktop/src/components/layout/OutputPreview.tsx
       - desktop/src/components/layout/outcomes.ts
       - desktop/src/components/layout/needYouParts.tsx
       - desktop/src/components/places/chats/
       - desktop/src/components/layout/NeedsYouRow.tsx
       - desktop/src/components/layout/NewBrainOverlay.tsx
-      - desktop/src/components/layout/PollinateOverlay.tsx
       - desktop/src/components/layout/UsageOverlay.tsx
       - desktop/src/components/settings/
       - desktop/src/pages/SettingsPage.tsx
@@ -538,6 +535,19 @@ features:
       - desktop/src/components/bots/roster.tsx
       - desktop/src/components/inbox/
     spec: specs/bots-reply-survives-sources-h2tc.spec.ts
+  - id: outputs-file-beside-r7cp
+    title: A file opens beside Outputs, and the page stays
+    reach: Click Outputs in the left nav, then a card; then By folder and a file in the tree
+    expect: The file is shown beside the page, Down walks to the next card, Escape closes the file and the page is where it was; Decks and videos and By folder are views of the same page
+    target: app
+    owns:
+      - backend/routers/pollinate.py
+      - desktop/src/components/layout/outcomes.ts
+      - desktop/src/components/places/PageCanvas.tsx
+      - desktop/src/components/places/outputs/
+      - desktop/src/components/places/pageFiles.ts
+      - desktop/src/components/workspace-explorer/
+    spec: specs/outputs-file-beside-r7cp.spec.ts
   # owns nothing: always replayed, since any UI change can push a panel's content past
   # its edge (a flex item's default min width, a nowrap row, a fixed-width column)
   - id: overlays-fit-window-wmag

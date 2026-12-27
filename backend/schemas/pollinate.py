@@ -131,13 +131,6 @@ class PollinateScene(BaseModel):
     image: Optional[str] = None
 
 
-class PollinateAction(BaseModel):
-    key: str = Field(description="open_canvas | open_session | continue_in_chat")
-    primary: bool = False
-    path: Optional[str] = None
-    session: Optional[str] = None
-
-
 class PollinateWorkView(BaseModel):
     """``GET /api/pollinate/works/view`` — one work's big card."""
 
@@ -150,7 +143,6 @@ class PollinateWorkView(BaseModel):
     slides: list[PollinateSlide] = Field(default_factory=list)
     scenes: list[PollinateScene] = Field(default_factory=list)
     session: Optional[str] = None
-    actions: list[PollinateAction] = Field(default_factory=list, description="in order; the first is primary")
 
 
 class PollinateRate(BaseModel):

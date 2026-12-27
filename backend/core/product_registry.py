@@ -1,12 +1,10 @@
-"""Shared PRODUCT registry — the workspace-level source both the Artifacts overlay
-and the Canvas rail will project from (Artifacts B′ Run 1; design_doc art_5c8787b5).
+"""Shared PRODUCT registry — the workspace-level source both the Outputs page and the
+Canvas rail read.
 
 WHAT THIS OWNS
     A durable, WORKSPACE-LEVEL store of user-facing PRODUCTS (decks, reports,
     images, design docs) at ``<SwarmWS>/.artifacts/products.json``. Both
-    the Artifacts overlay (today: git-log projection) and the Canvas rail (today:
-    per-tab sessionStorage) will, in Run 2, read from this ONE store instead of
-    their two lossy derived views.
+    the Outputs page and the Canvas rail read from this ONE store.
 
 WHY A FLAT, WORKSPACE-LEVEL STORE
     A product can land ANYWHERE (``Knowledge/``, any ``Projects/*``, or be
@@ -83,7 +81,7 @@ _STORE_VERSION = 1
 # re-backfill ADDS/refreshes via register_batch AND runs _purge_excluded, which drops
 # stored rows a NEW exclusion rule now rejects — so a version bump both re-adds with the
 # new logic AND removes now-excluded noise (register_batch alone never removes).
-_BACKFILL_VERSION = 5  # 5: the purge drops the atomic-write temp files (`.!<pid>!name`) recorded before _is_garbage knew them
+_BACKFILL_VERSION = 6  # 6: Knowledge/Mockups is a deliverable, so its files a kind-based rule left out are found
 
 # Run 2 AC4: bounded store. Registering past this cap evicts the OLDEST entries by
 # last_touched inside the same flock-guarded _upsert (never a parallel writer, P8).
@@ -322,7 +320,7 @@ def derive_role(rel_path: str, repo: Optional[str]) -> Role:
     # authoring dir. These are the things a user makes and reopens.
     if _under_product_dir(rel_path):
         return Role.DELIVERABLES
-    if "Designs" in parts or "Reports" in parts:
+    if "Designs" in parts or "Reports" in parts or parts[:2] == ["Knowledge", "Mockups"]:
         return Role.DELIVERABLES
 
     # Otherwise fall back to the delegated content-kind.
@@ -360,6 +358,16 @@ class Product:
     # TypeError on every pre-existing product. Must remain the LAST field (dataclass
     # forbids a defaulted field before a required one).
     starred: bool = False
+
+
+def _stored(row: dict) -> Product:
+    """A stored row as it is read. Being a deliverable is a matter of the path alone, so
+    today's rule answers it for a row written under an earlier one; any other role stays as
+    it was stored (the kind it came from may have needed the owning repo)."""
+    prod = Product(**row)
+    if prod.role != Role.DELIVERABLES and derive_role(prod.path, None) == Role.DELIVERABLES:
+        prod.role = Role.DELIVERABLES
+    return prod
 
 
 def display_label(product, workspace_path: str, cache: dict) -> str:
@@ -448,7 +456,7 @@ class ProductRegistry:
             return {"version": _STORE_VERSION, "products": []}
 
     def list_products(self) -> list[Product]:
-        return [Product(**e) for e in self._read().get("products", [])]
+        return [_stored(e) for e in self._read().get("products", [])]
 
     def holds(self, path: str) -> bool:
         """Whether a product is stored under exactly *path* (no path is resolved here)."""
@@ -715,7 +723,7 @@ class ProductRegistry:
             tree_root, rel, repo = r
             row = stored.get(rel)
             if row is not None:
-                prod = Product(**row)
+                prod = _stored(row)
                 out[ap] = {"role": getattr(prod.role, "value", prod.role), "kind": prod.kind,
                            "starred": bool(prod.starred), "product": True,
                            "displayLabel": display_label(prod, str(self.workspace_root), cache)}

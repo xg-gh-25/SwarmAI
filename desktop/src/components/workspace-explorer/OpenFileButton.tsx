@@ -3,12 +3,15 @@
  *
  * Uses @tauri-apps/plugin-dialog (already registered in Rust capabilities).
  * Falls back gracefully in non-Tauri environments (dev mode with browser).
- * Dispatches 'swarm:open-file' event with selected path.
+ * The file opens beside the page.
  */
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { OPEN_FILE_EVENT } from '../common/MarkdownRenderer';
+import { pageFiles } from '../places/pageFiles';
+import { pathToOpen } from './openPath';
+
+const show = (path: string) => pageFiles.open('outputs', { path });
 
 export function OpenFileButton() {
   const { t } = useTranslation();
@@ -23,9 +26,7 @@ export function OpenFileButton() {
         title: t('explorer.openFileDialogTitle'),
       });
       if (selected && typeof selected === 'string') {
-        document.dispatchEvent(
-          new CustomEvent(OPEN_FILE_EVENT, { detail: { path: selected } }),
-        );
+        show(await pathToOpen(selected));
       }
     } catch (err) {
       // Non-Tauri environment (dev mode) — fall back to browser file input
@@ -35,10 +36,8 @@ export function OpenFileButton() {
       input.onchange = () => {
         const file = input.files?.[0];
         if (file) {
-          // Browser File API doesn't give absolute paths — dispatch name as best effort
-          document.dispatchEvent(
-            new CustomEvent(OPEN_FILE_EVENT, { detail: { path: file.name } }),
-          );
+          // a browser gives no path: a workspace file is found by its name
+          void pathToOpen(file.name).then(show);
         }
       };
       input.click();

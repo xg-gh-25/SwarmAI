@@ -1,10 +1,10 @@
 /** Generated App bindings. DO NOT EDIT.
  * Regenerate with `python backend/scripts/generate_app_registry.py`.
  */
-export const BUILTIN_APP_BINDING_DIGEST = "f3c03b8815d2f626aa5ca1ff59cb9a0d46ac22ffa737a303e7475fd3089e2d81" as const;
+export const BUILTIN_APP_BINDING_DIGEST = "18b37b3af3adb6d7cd44884bb415d0a6d3757295e6f8784bcbd727dd0240aa22" as const;
 
 export const BUILTIN_APP_SURFACE_IMPORTS = {
-  "pollinate/surface:gallery": () => import("../components/layout/PollinateOverlay"),
+  "pollinate/surface:gallery": () => import("../components/places/outputs/OutputsPage"),
 } as const;
 
 export const BUILTIN_APP_CLIENT_IMPORTS = {

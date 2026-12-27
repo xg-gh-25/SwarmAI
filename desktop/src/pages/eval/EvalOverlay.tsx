@@ -1,7 +1,8 @@
 /**
- * OS Eval overlay — four tabs, one question each: Overview (can this version be
+ * OS Eval overlay — five tabs, one question each: Overview (can this version be
  * used, and what needs me), Cases (the golden set with each case's latest result and
- * the run history), Live sessions (the owner's real sessions, scored), Method (the
+ * the run history), Live sessions (the owner's real sessions, scored), Decks and videos
+ * (how often what Pollinate makes passes its own checks), Method (the
  * Eval-First guide and the judges). Design: docs/design/2026-10-26-eval-as-product.md
  * §8 (revision 2026-10-28: the offline results moved into Cases, the judges into Method).
  *
@@ -10,6 +11,7 @@
  * (OverlayRenderCtx.dispatchPrompt / resumeSession) and close the overlay.
  */
 import { SurfaceTabs } from '../../components/overlay';
+import { PollinateTab } from '../../components/settings/PollinateTab';
 import { useCallback, useMemo, useState } from 'react';
 import { chatService } from '../../services/chat';
 import { useGoldenSet, useSessionQuality } from './api';
@@ -26,11 +28,13 @@ export interface EvalOverlayProps {
   /** Resume a session in a chat tab. */
   resumeSession?: (session: unknown) => boolean;
   close?: () => void;
+  /** Go to the Outputs page, at the decks and videos. */
+  onOutputs?: () => void;
   /** The tab it opens on (a deep link); Overview by default. */
   initialTab?: TabId;
 }
 
-export default function EvalOverlay({ dispatchPrompt, resumeSession, close, initialTab }: EvalOverlayProps) {
+export default function EvalOverlay({ dispatchPrompt, resumeSession, close, onOutputs, initialTab }: EvalOverlayProps) {
   const { t } = useLang();
   const [tab, setTab] = useState<TabId>(initialTab ?? 'overview');
   const [notice, setNotice] = useState<string | null>(null);
@@ -77,6 +81,7 @@ export default function EvalOverlay({ dispatchPrompt, resumeSession, close, init
     { id: 'overview', label: t('Overview', '概览') },
     { id: 'cases', label: t('Cases', '考题'), n: failing },
     { id: 'online', label: t('Live sessions', '真实会话'), n: low },
+    { id: 'works', label: t('Decks and videos', '演示和视频') },
     { id: 'method', label: t('Method', '方法') },
   ];
 
@@ -98,6 +103,7 @@ export default function EvalOverlay({ dispatchPrompt, resumeSession, close, init
             {tab === 'overview' && <OverviewTab />}
             {tab === 'cases' && <CasesTab focus={focus} />}
             {tab === 'online' && <OnlineTab />}
+            {tab === 'works' && <PollinateTab onOutputs={onOutputs} />}
             {tab === 'method' && <MethodTab />}
           </div>
         </div>

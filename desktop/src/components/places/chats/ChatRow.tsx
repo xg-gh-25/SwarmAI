@@ -60,7 +60,7 @@ export const ChatRow = memo(function ChatRow({ chat, name, when, agent, state, s
       {/* its line's height, until it is known: the list does not move under the person */}
       {!line && !summary && <p className="ch-line" aria-hidden>{'\u00a0'}</p>}
       {inStep && <p className="ch-step" data-testid="chat-step">{t('ui.ChatsPage.inStep')}</p>}
-      {summary && <MadeFiles summary={summary} show={ROW_FILES} onOpen={(o) => onFile(chat, o)} />}
+      {summary && <MadeFiles summary={summary} stamp={chat.lastAccessedAt} show={ROW_FILES} onOpen={(o) => onFile(chat, o)} />}
     </article>
   );
 });

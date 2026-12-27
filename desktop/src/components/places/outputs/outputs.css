@@ -1,0 +1,174 @@
+/* The Outputs page (docs/design/2026-12-27-places.md). What it shares with the other places
+   is in ../place.css and ../../bots/bots.css; here is what only this page has: the large
+   outcome, the cards, a card without a picture, the line under an opened file's name, and the
+   look of the tree by folder. Below 640 px of its own width the cards are a list. */
+
+/* ── the newest outcome, large: at most half the window ── */
+.ou-large { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 34px; align-items: center; max-height: 50vh; margin-bottom: 14px; }
+.ou-large-pic { display: block; min-width: 0; height: 100%; max-height: 50vh; aspect-ratio: 16 / 10; justify-self: stretch; }
+.ou-large-pic .ou-pic { height: 100%; aspect-ratio: auto; border-radius: 22px; box-shadow: var(--shadow-sheet); }
+.ou-large-text { min-width: 0; }
+.ou-large h3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 6px 0 8px; font-size: 24px; line-height: 34px; font-weight: 650; color: var(--color-text); text-wrap: pretty; }
+.ou-what { font-size: 14.5px; line-height: 23px; color: var(--color-text-muted); }
+.ou-chat { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; }
+.ou-large .ou-star { position: static; opacity: 1; background: none; }
+
+/* ── cards ── */
+.ou-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); grid-auto-flow: dense; gap: 22px 20px; }
+.ou-card { position: relative; min-width: 0; border-radius: 16px; }
+.place-page .ou-grid .ou-card:hover { background: none; }
+.ou-card, .ou-line { scroll-margin: 60px 0; }
+.ou-open { display: block; width: 100%; min-width: 0; text-align: left; border-radius: 16px; }
+.ou-open > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ou-open > small .pl-state { display: flex; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ou-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 10px; font-size: 14.5px; line-height: 21px; font-weight: 600; color: var(--color-text); }
+.ou-open:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
+/* the one shown large is a card only in the list, where the large one is not */
+@container place (min-width: 641px) {
+  .ou-card[data-also-large], section[data-only-large] { display: none; }
+  .place-page .ou-grid .ou-card[data-open] { background: none; }
+  .ou-card:is([data-open], :has(> .ou-open[aria-expanded="true"])) .ou-pic { outline: 2px solid var(--color-text); outline-offset: 3px; }
+}
+
+.ou-pic { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 16px; background: var(--color-card); box-shadow: 0 1px 2px var(--color-scrim); container: ou-pic / inline-size; transition: transform .16s, box-shadow .16s; }
+.ou-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: var(--color-card); }
+.ou-open:hover .ou-pic { transform: translateY(-2px); box-shadow: var(--shadow-sheet); }
+.ou-card[data-stack] .ou-pic { box-shadow: 5px -5px 0 -1px color-mix(in srgb, var(--color-text) 14%, var(--color-bg-chrome)), 10px -10px 0 -2px color-mix(in srgb, var(--color-text) 8%, var(--color-bg-chrome)); }
+.ou-note { position: absolute; right: 8px; bottom: 8px; padding: 0 9px; border-radius: 10px; font-size: 11.5px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--color-bg); background: color-mix(in srgb, var(--color-text) 72%, transparent); }
+.ou-play { position: absolute; inset: 0; display: grid; place-items: center; }
+.ou-play .material-symbols-outlined { padding: 10px; border-radius: 50%; font-size: 24px; color: var(--color-bg); background: color-mix(in srgb, var(--color-text) 62%, transparent); }
+
+/* ── a card without a picture: what the thing is, drawn plainly, in the colour of its type ── */
+.ou-type { position: absolute; inset: 0; background: color-mix(in srgb, var(--ou-h) 9%, var(--color-card)); }
+.ou-type em { position: absolute; left: 12px; top: 10px; font-size: 11px; line-height: 16px; font-style: normal; font-weight: 600; letter-spacing: .04em; color: color-mix(in srgb, var(--ou-h) 62%, var(--color-text)); }
+.ou-sheet { position: absolute; left: 15%; right: 15%; top: 34px; bottom: -8px; display: flex; flex-direction: column; gap: 9px; padding: 16px 16px 0; overflow: hidden; border-radius: 8px 8px 0 0; background: var(--color-card); box-shadow: 0 1px 8px color-mix(in srgb, var(--color-scrim) 60%, transparent); }
+.dark .ou-sheet { background: color-mix(in srgb, var(--color-text) 7%, var(--color-card)); }
+.ou-sheet b { flex: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 3px; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--color-text-secondary); }
+.ou-sheet i { flex: none; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+.ou-sheet i:last-child { width: 62%; }
+/* a page has a window's bar, a slide is a slide, a picture or a film is its frame */
+.ou-type[data-look="page"] .ou-sheet { left: 9%; right: 9%; padding-top: 30px; }
+.ou-type[data-look="page"] .ou-sheet::before { content: ''; position: absolute; inset: 0 0 auto; height: 18px; background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.ou-type[data-look="slide"] .ou-sheet { left: 13%; right: 13%; top: 18%; bottom: 14%; justify-content: center; padding: 10px 18px; border-radius: 6px; }
+.ou-type[data-look="slide"] .ou-sheet i:not(:last-child) { display: none; }
+.ou-type[data-look="slide"] .ou-sheet i { width: 34%; background: color-mix(in srgb, var(--ou-h) 45%, transparent); }
+.ou-type[data-look="frame"] .ou-sheet { left: 9%; right: 9%; top: 34px; bottom: 14px; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--ou-h) 8%, var(--color-card)); box-shadow: none; }
+.ou-type[data-look="frame"] .ou-sheet i { display: none; }
+/* a film's play mark is in the middle: its title stays in one line above it */
+.ou-type:has(~ .ou-play) .ou-sheet { padding-top: 6px; }
+.ou-type:has(~ .ou-play) .ou-sheet b { -webkit-line-clamp: 1; }
+@container ou-pic (min-width: 420px) {
+  .ou-sheet b { font-size: 22px; line-height: 31px; }
+  .ou-sheet { padding: 28px 32px 0; gap: 14px; }
+  .ou-sheet i { height: 8px; }
+  .ou-type em { left: 20px; top: 14px; font-size: 13px; }
+}
+@container ou-pic (max-width: 120px) {
+  .ou-sheet, .ou-note { display: none; }
+  .ou-type { display: grid; place-items: center; }
+  .ou-type em { position: static; font-size: 10.5px; }
+  .ou-play .material-symbols-outlined { padding: 5px; font-size: 14px; }
+}
+
+/* ── the star: gold once set, else only while its card is pointed at or focused ── */
+.ou-star { position: absolute; top: 8px; right: 8px; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; opacity: 0; color: var(--color-text-secondary); background: color-mix(in srgb, var(--color-bg) 78%, transparent); }
+.ou-star .material-symbols-outlined { font-size: 18px; }
+:is(.ou-card, .ou-line):hover .ou-star, .ou-star:focus-visible, .ou-star[aria-pressed="true"] { opacity: 1; }
+.ou-star:hover { color: var(--color-text); }
+.ou-star[aria-pressed="true"] { color: var(--color-waits); }
+.ou-star[aria-pressed="true"] .material-symbols-outlined { font-variation-settings: 'FILL' 1; }
+.ou-star:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+@media (hover: none) { .ou-star { opacity: 1; } }
+
+/* ── a single file found by the search ── */
+.ou-line { display: flex; align-items: center; gap: 4px; margin: 0 -10px; padding: 0 6px 0 0; border-radius: 12px; }
+.ou-line > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 7px 10px; text-align: left; border-radius: 12px; }
+.ou-line em { flex: 0 0 42px; padding: 3px 0; border-radius: 6px; font-size: 11px; line-height: 14px; font-style: normal; font-weight: 600; text-align: center; color: color-mix(in srgb, var(--ou-h) 62%, var(--color-text)); background: color-mix(in srgb, var(--ou-h) 14%, transparent); }
+.ou-line button > span:not(.material-symbols-outlined) { flex: 1; min-width: 0; }
+.ou-line b, .ou-line span > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ou-line b { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-text); }
+.ou-line small { flex: none; font-size: 12.5px; line-height: 18px; text-align: left; color: var(--color-text-muted); }
+.ou-line .ou-star { position: static; background: none; }
+.ou-older { margin: 26px 0 0 -13px; }
+.ou-capped { margin-top: 18px; }
+
+/* ── what a work holds: under its card, or under the opened file's name ── */
+.ou-unfold { grid-column: 1 / -1; padding: 4px 18px 16px; border-radius: 20px; background: var(--color-card); }
+.ou-unfold > [data-testid="outputs-outside"] { padding-top: 12px; }
+.ou-unfold-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 14px; padding-top: 12px; }
+.ou-unfold-foot > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ou-about { flex: none; padding: 0 12px 8px; }
+.ou-about-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ou-about-more { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; padding: 2px 4px; border-radius: 8px; text-align: left; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ou-about-more:hover { color: var(--color-text); }
+.ou-about-more > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ou-about .ou-panel { max-height: 40vh; overflow-y: auto; padding: 0 4px; }
+.ou-panel { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; container: ou-panel / inline-size; overflow-wrap: anywhere; }
+.ou-panel-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ou-frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.ou-frames button { min-width: 0; text-align: left; border-radius: 8px; }
+.ou-frames button > span { display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); }
+.ou-frames button[data-changed] > span { outline: 2px solid var(--color-status-running); }
+.ou-frames img { width: 100%; height: 100%; object-fit: cover; }
+.ou-frames small { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 17px; color: var(--color-text-muted); }
+.ou-rows { font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }
+.ou-rows li, .ou-rows li > button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; width: 100%; text-align: left; }
+.ou-rows li { padding: 7px 0; border-top: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent); }
+.ou-rows li:first-child { border-top: 0; }
+.ou-rows b { flex: 0 0 74px; font-size: 12.5px; font-weight: 600; color: var(--color-text); }
+.ou-rows span { flex: 1 1 200px; min-width: 0; }
+.ou-rows small { font-size: 12.5px; color: var(--color-text-muted); }
+.ou-rows li > button:not(:disabled):hover span { text-decoration: underline; text-underline-offset: 3px; }
+.ou-rows [data-carried] { color: var(--color-text-dim); }
+.ou-brief { max-width: 46em; font-size: 13.5px; line-height: 22px; color: var(--color-text-secondary); }
+.ou-brief p + p { margin-top: 6px; }
+
+/* ── by folder: the page has the height of the window, the tree what is left of it ── */
+.pl-in:has(> .ou-folders) { display: flex; flex-direction: column; height: 100%; padding-bottom: 14px; }
+.ou-folders { flex: 1; min-height: 320px; }
+.ou-places { position: relative; display: flex; align-items: center; min-width: 0; margin: 0 0 12px -13px; }
+.ou-place { flex: none; max-width: 240px; }
+.ou-place[data-measure] { font-weight: 600; }
+.ou-place-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 28px; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ou-place-path { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.ou-place-facts { display: flex; flex: 1; flex-wrap: wrap; gap: 0 14px; }
+.ou-place-facts [data-changed] { color: var(--bt-soon); }
+.ou-tools { display: flex; align-items: center; gap: 2px; margin: 6px 0 10px; }
+.ou-filter { display: flex; flex: 0 1 340px; align-items: center; gap: 8px; min-width: 0; height: 32px; margin-right: 8px; padding: 0 12px; border-radius: 16px; color: var(--color-text-dim); background: var(--color-card); }
+.ou-filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; color: var(--color-text); }
+.ou-filter:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 36%, transparent); }
+.ou-tree-row { position: relative; display: flex; align-items: center; gap: 6px; height: 32px; padding-right: 10px; border-radius: 10px; cursor: pointer; font-size: 13.5px; }
+.ou-tree-row:hover { background: var(--bt-tint); }
+.ou-tree-row[aria-selected="true"], .ou-tree-row[data-open] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+.ou-section { display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; padding: 8px 10px 0 6px; text-align: left; font-size: 13px; font-weight: 600; color: var(--color-text); }
+.ou-section svg { flex: none; }
+.ou-section small { font-size: 12.5px; font-weight: 400; color: var(--color-text-dim); }
+.ou-section[data-dimmed] { font-weight: 400; color: var(--color-text-muted); }
+.ou-section:focus-visible, .ou-folders .tree-node-row:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+/* the rows of the shared tree, in this page's own tones */
+.ou-folders { --color-sidebar-icon-active: color-mix(in srgb, var(--color-text) 55%, transparent); --color-hover: var(--bt-tint); }
+.ou-folders .tree-node-row { border-radius: 10px; }
+.ou-place-foot { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; font-size: 12px; line-height: 18px; color: var(--color-text-muted); }
+
+@container place (max-width: 860px) {
+  .ou-large { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 22px; }
+  .ou-large h3 { font-size: 20px; line-height: 29px; }
+}
+@container place (max-width: 640px) {
+  .ou-large { display: none; }
+  .ou-grid { display: block; }
+  .ou-card { margin: 0 -8px; border-radius: 14px; }
+  .place-page .ou-grid .ou-card:hover { background: var(--bt-tint); }
+  .place-page .ou-grid .ou-card[data-open] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+  .ou-open { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 0 12px; align-items: center; padding: 7px 36px 7px 8px; border-radius: 14px; }
+  .ou-open:focus-visible { outline-offset: -2px; }
+  .ou-open .ou-pic, .ou-card[data-stack] .ou-pic { grid-row: 1 / 3; border-radius: 9px; box-shadow: none; transform: none; }
+  .ou-title { align-self: end; margin: 0; font-size: 13.5px; line-height: 19px; }
+  .ou-open > small { align-self: start; }
+  .ou-card .ou-star { top: calc(50% - 15px); right: 4px; background: none; }
+  .ou-line button > small { display: none; }
+  .ou-tools { flex-wrap: wrap; }
+  .ou-filter { flex: 1 1 100%; margin: 0 0 4px; }
+  .ou-places { margin-left: -8px; }
+}
+@media (prefers-reduced-motion: reduce) { .ou-pic { transition: none; } }

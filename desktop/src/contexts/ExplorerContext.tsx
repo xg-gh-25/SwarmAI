@@ -165,17 +165,14 @@ const SearchContext = createContext<SearchContextValue | undefined>(undefined);
  *  sorts to the top under git-first is the same file whose dir auto-expands on
  *  load). `conflicting` is included deliberately — a merge conflict is exactly
  *  what should be revealed first. `deleted`/`ignored` are excluded: a deleted
- *  file has nothing to reveal by expanding, and ignored is not "work".
- *  (Note: SectionedExplorer's Working Files card keeps its own narrower
- *  modified/added/untracked display filter — that is a card-display choice,
- *  independent of this expand/sort signal.) */
+ *  file has nothing to reveal by expanding, and ignored is not "work". */
 export const CHANGED_GIT_STATUSES = new Set<string>([
   'modified', 'added', 'untracked', 'conflicting', 'renamed',
 ]);
 
 /** Cap on how many changed-file ancestor dirs default-expand-changed will open
  *  on first load. Above this, the tree would burst fully open on a big refactor;
- *  fall back to zone defaults (the Working Files card still surfaces changes). */
+ *  fall back to zone defaults. */
 export const MAX_AUTO_EXPAND_CHANGED_DIRS = 25;
 
 /** Collect the ancestor DIRECTORY paths of every git-changed file in the tree.
@@ -184,10 +181,8 @@ export const MAX_AUTO_EXPAND_CHANGED_DIRS = 25;
  *  changes visible without manual drilling. Returns directory paths only — never
  *  the changed file's own path (you expand its container, not the file).
  *
- *  Scope note (Gate-1 R3): only sees changes within the fetched tree depth
- *  (server default = 3). This is the SAME visibility the Working Files card has
- *  (both walk the same loaded treeData) — changes deeper than the initial fetch
- *  are surfaced when the user expands into them, consistent with lazy loading.
+ *  Only changes within the fetched tree depth are seen; deeper ones show when the user
+ *  expands into them, consistent with lazy loading.
  *
  *  Pure — no side effects. */
 export function computeChangedAncestors(nodes: TreeNode[]): Set<string> {
@@ -467,8 +462,7 @@ export function ExplorerProvider({ children }: ExplorerProviderProps) {
     // Cap the auto-expand: on a big mid-refactor workspace (dozens of changed
     // dirs) expanding every changed ancestor would burst the tree fully open on
     // first load (meta-review MED). Above the cap, fall back to zone defaults
-    // only — the Working Files card still surfaces the changes, and the user can
-    // drill in. Below it, auto-expand for the convenience it's meant to provide.
+    // only; the user can drill in. Below it, auto-expand for the convenience it's meant to provide.
     const changedAncestors = computeChangedAncestors(treeData);
     const seed = changedAncestors.size <= MAX_AUTO_EXPAND_CHANGED_DIRS
       ? new Set<string>([...defaults, ...changedAncestors])

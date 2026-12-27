@@ -10,7 +10,7 @@
  *
  * @exports PageFile, PageFileSlice, Side, pageFiles, usePageFile, sameOutput
  */
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import type { PlaceId } from '../layout/navTable';
 import type { FileViewerProps } from '../file-viewer/FileViewer';
 
@@ -25,6 +25,8 @@ export interface PageFile extends Pick<Opened, 'gitStatus' | 'workspaceId' | 'au
   parts?: Array<{ path: string; label: string }>;
   /** the chat it was made in: its name, and the way to it */
   from?: { label: string; open: () => void };
+  /** what else the page has to say about it, in a line under its name */
+  about?: ReactNode;
   /** a file outside the workspace is read through the session that showed it, never edited */
   sessionId?: string;
 }
@@ -67,6 +69,12 @@ export const pageFiles = {
     if (cur.file?.path === file.path) put(place, { file: { ...cur.file, ...file }, held: undefined, side, turn });
     else if (cur.dirty) put(place, { held: file, side, turn });
     else put(place, { file, held: undefined, side, turn });
+  },
+  /** What is said about the open file, when that is known later or changes. Only that: its
+   *  edits, what waits for them and the side it is on stay. Another file than `path`: nothing. */
+  say(place: PlaceId, path: string, said: Omit<PageFile, 'path' | 'sessionId'>): void {
+    const { file } = pageFiles.of(place);
+    if (file?.path === path) put(place, { file: { ...file, ...said } });
   },
   close(place: PlaceId): void {
     const cur = pageFiles.of(place);

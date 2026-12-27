@@ -99,8 +99,6 @@ export interface SectionHeaderProps {
   count: number;
   isCollapsed: boolean;
   dimmed?: boolean;
-  accentBg?: string;
-  accentBorder?: string;
   onToggle: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   style: React.CSSProperties;
@@ -111,43 +109,13 @@ export const SectionHeader: React.FC<SectionHeaderProps> = React.memo(function S
   count,
   isCollapsed,
   dimmed,
-  accentBg,
-  accentBorder,
   onToggle,
   onContextMenu,
   style,
 }) {
   return (
-    <button
-      data-testid="section-header"
-      onClick={onToggle}
-      onContextMenu={onContextMenu}
-      style={{
-        ...style,
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        padding: '0 12px',
-        height: '32px',
-        boxSizing: 'border-box',
-        userSelect: 'none',
-        cursor: 'pointer',
-        width: '100%',
-        border: 'none',
-        borderTop: '2px solid var(--color-section-divider, #222236)',
-        borderLeft: accentBorder ? `3px solid ${accentBorder}` : 'none',
-        background: accentBg ?? 'transparent',
-        opacity: dimmed ? 0.5 : 1,
-        transition: 'opacity 150ms ease',
-        fontFamily: 'inherit',
-      }}
-      onMouseEnter={(e) => {
-        if (dimmed) (e.currentTarget.style.opacity = '0.7');
-      }}
-      onMouseLeave={(e) => {
-        if (dimmed) (e.currentTarget.style.opacity = '0.5');
-      }}
-    >
+    <button type="button" data-testid="section-header" className="ou-section" data-dimmed={dimmed || undefined} aria-expanded={!isCollapsed}
+      onClick={onToggle} onContextMenu={onContextMenu} style={style}>
       {/* Chevron */}
       <svg
         width="14"
@@ -168,35 +136,8 @@ export const SectionHeader: React.FC<SectionHeaderProps> = React.memo(function S
         <polyline points="6 9 12 15 18 9" />
       </svg>
 
-      {/* Section label */}
-      <span
-        className="text-body"
-        style={{
-          fontWeight: 600,
-          color: 'var(--color-text-secondary, var(--color-text))',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {label}
-      </span>
-
-      {/* Count pill */}
-      {count > 0 && (
-        <span
-          className="text-meta"
-          style={{
-            marginLeft: 'auto',
-            fontWeight: 400,
-            padding: '0 6px',
-            borderRadius: '9999px',
-            backgroundColor: 'var(--color-hover)',
-            color: 'var(--color-text-dim, var(--color-text-muted))',
-            lineHeight: '18px',
-          }}
-        >
-          {count}
-        </span>
-      )}
+      <span>{label}</span>
+      {count > 0 && <small>{count}</small>}
     </button>
   );
 });

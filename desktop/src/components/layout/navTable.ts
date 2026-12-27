@@ -45,7 +45,7 @@ export interface Place {
 export const PLACES: Record<PlaceId, Place> = {
   'needs-you': { tint: 'var(--color-waits)', glyph: 'notifications', labelKey: 'ui.navTable.needYou', home: 'needs-you', files: true },
   chats: { tint: 'var(--color-zone-system)', glyph: 'history', labelKey: 'ui.navTable.history', home: 'history', files: true },
-  outputs: { tint: 'var(--color-primary)', glyph: 'dashboard', labelKey: 'ui.navTable.outputs', home: 'artifacts', tabs: ['artifacts', 'pollinate', 'swarmws'], files: true },
+  outputs: { tint: 'var(--color-primary)', glyph: 'dashboard', labelKey: 'ui.navTable.outputs', home: 'artifacts', files: true },
   'swarm-out': { tint: 'var(--color-zone-work)', glyph: 'hive', labelKey: 'ui.navTable.swarmOut' },
   bots: { tint: 'var(--line-judge)', glyph: 'smart_toy', labelKey: 'ui.navTable.bots', home: 'bots' },
   brain: { tint: 'var(--color-zone-cognitive)', glyph: 'hub', labelKey: 'ui.navTable.brain', home: 'brain-hub', files: true },

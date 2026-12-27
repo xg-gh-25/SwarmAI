@@ -94,7 +94,6 @@ def test_video_stages_follow_files(ws):
     assert rows["v3-scenes"]["session"] == "sess-v"
     view = pw.work_view(ws, "v3-scenes")
     assert view["session"] == "sess-v"
-    assert [a["key"] for a in view["actions"]] == ["open_session"]
     # the response model keeps the new fields (a missing schema field is dropped silently)
     model = PollinateWorksResponse(**pw.read_works(ws)).model_dump()
     by = {w["title"]: w for w in model["works"]}

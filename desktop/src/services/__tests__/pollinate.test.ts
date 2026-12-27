@@ -31,9 +31,9 @@ describe('pollinateService.fetchWorkView', () => {
 
   it('a body is read into the camelCase view', async () => {
     get.mockResolvedValue({ data: { work: { path: 'p', in_workspace: true, kind: 'deck', title: 'T', brain: 'B', versions: [] },
-      actions: [{ key: 'open_canvas', primary: true, path: 'p/out/deck.html' }, { key: 'rm_rf', primary: false }] } });
+      outputs: [{ path: 'p/out/deck.html', name: 'deck.html', bytes: 7 }] } });
     const v = await pollinateService.fetchWorkView('p');
     expect(v?.work.title).toBe('T');
-    expect(v?.actions.map((a) => a.key)).toEqual(['open_canvas']);   // unknown keys are dropped
+    expect(v?.outputs).toEqual([{ path: 'p/out/deck.html', name: 'deck.html', bytes: 7, files: null }]);
   });
 });

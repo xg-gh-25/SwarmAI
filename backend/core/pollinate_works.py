@@ -583,22 +583,6 @@ def _slide_images(work_dir: Path, shown: _Shown, order: list[str], changed: set[
             for i, sid in enumerate(order, 1)]
 
 
-def _actions(row: dict, session: Optional[str]) -> list[dict]:
-    """The commands for this work's state, in order; the first is the primary one."""
-    acts: list[dict] = []
-    if row["in_workspace"] and row["main_output"]:
-        acts.append({"key": "open_canvas", "path": row["main_output"]})
-    if session:
-        acts.append({"key": "open_session", "session": session})
-    else:
-        acts.append({"key": "continue_in_chat"})
-    # No "open the folder": the workspace explorer cannot open at a path today, so the
-    # card would offer a button that lands somewhere else.
-    for i, a in enumerate(acts):
-        a["primary"] = i == 0
-    return acts
-
-
 def _registered_dir(ws_root: Path, path: str) -> Optional[Path]:
     """The registered folder whose row path equals ``path`` (relative inside the workspace,
     absolute outside), or None. Only an exact registry match is accepted."""
@@ -679,7 +663,6 @@ def work_view(ws_root: Path, path: str) -> Optional[dict]:
         "slides": slides,
         "scenes": scenes,
         "session": session,
-        "actions": _actions(row, session),
     }
 
 

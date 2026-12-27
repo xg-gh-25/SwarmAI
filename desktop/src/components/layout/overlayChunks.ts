@@ -14,7 +14,7 @@ import type { OverlayId } from './overlayIds';
 
 export const OVERLAY_CHUNK = {
   history: () => import('../places/chats/ChatsPage'),
-  artifacts: () => import('./ArtifactsOverlay'),
+  artifacts: () => import('../places/outputs/OutputsPage'),
   'needs-you': () => import('../places/needs/NeedsPage'),
   // the Brain page's five ids
   'brain-hub': () => import('../places/brain/BrainPage'),
@@ -26,14 +26,13 @@ export const OVERLAY_CHUNK = {
   bots: () => import('../bots/BotsContent'),
   todo: () => import('../places/needs/NeedsPage'),
   pipeline: () => import('./PipelineOverlay'),
-  pollinate: () => import('./PollinateOverlay'),
+  pollinate: () => import('../places/outputs/OutputsPage'),
+  swarmws: () => import('../places/outputs/OutputsPage'),
   jobs: () => import('../bots/BotsContent'),
   capabilities: () => import('./CapabilitiesOverlay'),
   usage: () => import('./UsageOverlay'),
   eval: () => import('../../pages/eval/EvalOverlay'),
   settings: () => import('../../pages/SettingsPage'),
-  // swarmws: WorkspaceExplorer is also the app's own sidebar, so it is in the first
-  // bundle anyway — nothing to split.
 } satisfies Partial<Record<OverlayId, () => Promise<unknown>>>;
 
 /** Start loading an overlay's code (no-op when loaded). Never throws. */

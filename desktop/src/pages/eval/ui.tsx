@@ -465,7 +465,7 @@ export const useEvalActions = () => useContext(EvalActionsContext);
 
 /** The tab bar's "go to" (tab + optional anchor), shared by every cross-link. */
 export type GoTo = (tab: TabId, anchor?: string) => void;
-export type TabId = 'overview' | 'cases' | 'online' | 'method';
+export type TabId = 'overview' | 'cases' | 'online' | 'works' | 'method';
 export const GoContext = createContext<GoTo>(() => {});
 export const useGo = () => useContext(GoContext);
 

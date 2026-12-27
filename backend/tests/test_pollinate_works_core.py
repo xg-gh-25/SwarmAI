@@ -122,17 +122,16 @@ def test_work_view(ws, tmp_path_factory):
         (3, "s-3", True, "Projects/AIDLC/assets/deck/out/slides/03-s-3.png")]
     assert {o["name"] for o in view["outputs"]} == {"deck.html", "deck.pdf", "slides/"}
     assert [o["files"] for o in view["outputs"] if o["name"] == "slides/"] == [2]
-    # the newest version's session → open_session; open_canvas first
+    # the newest version's session
     assert view["session"] == "S9"
-    assert [(a["key"], a["primary"]) for a in view["actions"]] == [("open_canvas", True), ("open_session", False)]
     # not registered → None, including tricks that resolve to the registered folder
     for bad in ("Projects/AIDLC/assets/other", "Projects/AIDLC/assets/deck/../deck", str(deck), "", "../etc"):
         assert pw.work_view(ws, bad) is None, bad
-    # a work outside the workspace: no Canvas, continue in chat
+    # a work outside the workspace is read too, and says that it is
     out = _work(tmp_path_factory.mktemp("desk"), "deck", versions=[_v("v001", by="user")], files=["out/deck.html"])
     _registry(ws, [deck, out])
     v2 = pw.work_view(ws, str(out.resolve()))
-    assert [a["key"] for a in v2["actions"]] == ["continue_in_chat"]
+    assert v2["work"]["in_workspace"] is False and v2["session"] is None
 
 
 def test_work_view_never_reads_through_a_symlink_out(ws, tmp_path_factory):

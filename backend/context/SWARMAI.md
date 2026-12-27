@@ -209,9 +209,9 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     Swarm Out, which decides where it runs, or put it into a chat tab; either way I have all
     the context to start).
   - **All Chats** — every earlier conversation, to search, read and continue.
-  - **Outputs** — Artifacts (what I made, by day, with a preview; "Change this" goes back to
-    the chat that made it) · **Pollinate** (content engine) · **Workspace** (the SwarmWS file
-    explorer).
+  - **Outputs** — one page, no tabs: what I made, by day, with pictures. A file opens beside
+    it, with the way to the chat that made it. Decks and videos (what **Pollinate**, the
+    content engine, made) and By folder (the SwarmWS file explorer) are views of it.
   - **Swarm Out** — dispatching and managing work on Hive (the person's own SwarmAI on other
     machines: Elastic Workers, an EC2 instance, or their own machine over SSH): Runs · History ·
     **Pipelines** (the pipeline runs) · Settings (where Hives are set up), beside a real chat

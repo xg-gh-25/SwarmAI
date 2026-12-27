@@ -40,6 +40,8 @@ interface FileContextMenuProps {
   onFileSystemChange?: () => void;
   /** Callback when "Ask Swarm about this" is selected */
   onAskAbout?: (item: FileTreeItem) => void;
+  /** A terminal was opened in this folder: it is beside the chat */
+  onTerminal?: () => void;
   /** Callback when "New File" is selected (directories only) */
   onNewFile?: (item: FileTreeItem) => void;
   /** Callback when "New Folder" is selected (directories only) */
@@ -69,6 +71,7 @@ export default function FileContextMenu({
   onDelete,
   onFileSystemChange,
   onAskAbout,
+  onTerminal,
   onNewFile,
   onNewFolder,
   returnFocusRef,
@@ -212,7 +215,8 @@ export default function FileContextMenu({
       new CustomEvent(EXPLORER_OPEN_TERMINAL, { detail: { path: item.path } }),
     );
     onClose();
-  }, [item, onClose]);
+    onTerminal?.();
+  }, [item, onClose, onTerminal]);
 
   // Handle "New File" (directories only)
   const handleNewFile = useCallback(() => {

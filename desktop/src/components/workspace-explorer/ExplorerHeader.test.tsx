@@ -1,13 +1,6 @@
 /**
- * Unit tests for the ExplorerHeader component.
- *
- * Testing methodology: Unit tests using Vitest + React Testing Library.
- * Verifies:
- * - "SwarmWS" static title renders (Req 9.1)
- * - Old workspace controls are absent: no dropdown, no toggle, no checkbox,
- *   no "New Workspace" button, no add-context area (Req 9.3–9.7)
- * - NEW (run_36f2823c): search input wired to setSearchQuery; collapse-all /
- *   expand-all wired to context actions; sort toggle wired to setSortMode.
+ * ExplorerHeader: the filter writes the tree's query and Escape empties it (an empty one is
+ * left to the page); fold, unfold, sort and show hidden call the tree's own actions.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -36,15 +29,10 @@ beforeEach(() => {
 });
 
 describe('ExplorerHeader', () => {
-  it('renders "SwarmWS" title', () => {
-    render(<ExplorerHeader />);
-    expect(screen.getByText('SwarmWS')).toBeDefined();
-  });
-
-  describe('NEW controls wired (run_36f2823c)', () => {
+  describe('its controls', () => {
     it('renders a search input and calls setSearchQuery on type', () => {
       render(<ExplorerHeader />);
-      const input = screen.getByPlaceholderText(/search/i);
+      const input = screen.getByTestId('explorer-search-input');
       fireEvent.change(input, { target: { value: 'daily' } });
       expect(setSearchQuery).toHaveBeenCalledWith('daily');
     });
@@ -69,33 +57,23 @@ describe('ExplorerHeader', () => {
       expect(setSortMode).not.toHaveBeenCalledWith('default');
     });
 
-    it('shows a clear affordance only when the query is non-empty', () => {
+    it('Escape empties a filter, and is left to the page when there is none', () => {
       (useSearch as ReturnType<typeof vi.fn>).mockReturnValue({ searchQuery: 'x', setSearchQuery });
-      render(<ExplorerHeader />);
-      const clear = screen.getByTestId('explorer-search-clear');
-      fireEvent.click(clear);
+      const { unmount } = render(<ExplorerHeader />);
+      expect(fireEvent.keyDown(screen.getByTestId('explorer-search-input'), { key: 'Escape' })).toBe(false);
       expect(setSearchQuery).toHaveBeenCalledWith('');
+      unmount();
+      (useSearch as ReturnType<typeof vi.fn>).mockReturnValue({ searchQuery: '', setSearchQuery });
+      render(<ExplorerHeader />);
+      expect(fireEvent.keyDown(screen.getByTestId('explorer-search-input'), { key: 'Escape' })).toBe(true);
     });
-  });
 
-  describe('old workspace controls are absent (Req 9.3–9.7)', () => {
-    it('no workspace dropdown', () => {
+    it('shows and hides hidden items', () => {
+      const setShowHidden = vi.fn();
+      (useTreeData as ReturnType<typeof vi.fn>).mockReturnValue({ showHidden: false, setShowHidden });
       render(<ExplorerHeader />);
-      expect(screen.queryByRole('combobox')).toBeNull();
-      expect(screen.queryByText(/select.*workspace/i)).toBeNull();
-    });
-    it('no Global/SwarmWS toggle switch', () => {
-      render(<ExplorerHeader />);
-      expect(screen.queryByRole('switch')).toBeNull();
-    });
-    it('no "Show Archived" checkbox', () => {
-      render(<ExplorerHeader />);
-      expect(screen.queryByRole('checkbox')).toBeNull();
-      expect(screen.queryByText(/archived/i)).toBeNull();
-    });
-    it('no "New Workspace" button', () => {
-      render(<ExplorerHeader />);
-      expect(screen.queryByText(/new workspace/i)).toBeNull();
+      fireEvent.click(screen.getByTestId('explorer-show-hidden'));
+      expect(setShowHidden).toHaveBeenCalledWith(true);
     });
   });
 });
