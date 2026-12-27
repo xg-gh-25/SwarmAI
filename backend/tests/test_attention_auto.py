@@ -227,6 +227,7 @@ def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
 
     # 4b. an approval request nobody can give
     env["path"].unlink()
+    monkeypatch.setattr(aa, "HANG_GUARD_S", 7200)     # only the hang above runs into it
     calls = _fake_router(monkeypatch, [{"type": "session_start", "sessionId": "s-perm"},
                                        {"type": "cmd_permission_request", "requestId": "r1"}])
     rec = _run_one(env, tmp_path, item)
@@ -237,7 +238,6 @@ def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
 
     # 5. a CDF item resolved, but still queued STALE_DONE_S later
     env["path"].unlink()
-    monkeypatch.setattr(aa, "HANG_GUARD_S", 7200)
     _fake_router(monkeypatch, [{"type": "assistant", "content": [{"type": "text", "text":
                  "RESULT: resolved"}]}, {"type": "result"}])
     rec = _run_one(env, tmp_path, item)
