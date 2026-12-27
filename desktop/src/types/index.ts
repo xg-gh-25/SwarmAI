@@ -93,6 +93,8 @@ export interface ChatSession {
   workDir?: string;
   /** SwarmAI started it by itself (a Bot's review, an automatic run), nobody watching */
   unattended?: boolean;
+  /** the few words its tab shows (backend core/session_titles); absent: not named yet */
+  shortTitle?: string;
 }
 
 export interface ChatMessage {

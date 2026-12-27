@@ -34,7 +34,7 @@ async def search_sessions(
     Powers the History overlay's search box. It searches the raw message content
     via FTS5, so a
     session whose *title* doesn't contain the term still surfaces when its
-    conversation body does.
+    conversation body does. A session whose short title holds every word comes first.
 
     Returns session metadata only (id/agent/title/timestamps) — never message
     bodies. Unsent drafts are excluded and results are workspace-scoped by the
@@ -45,7 +45,12 @@ async def search_sessions(
     from core.session_recall import SessionRecall
 
     recall = SessionRecall(db_path=db.db_path)
-    rows = recall.search_session_list(query, limit=limit, workspace_id=workspace_id)
+    # the name a list shows is the model's, not words of the chat: found by it too, first
+    rows = await db.sessions_named(query.split()[:8], limit, workspace_id)
+    named = {r["id"] for r in rows}
+    rows += [r for r in recall.search_session_list(query, limit=limit, workspace_id=workspace_id)
+             if r["id"] not in named]
+    rows = rows[:limit]
     openings = await session_openings([r["id"] for r in rows])
     # Map DB column `last_accessed` → response field `last_accessed_at`
     # (same mapping list_sessions does — do NOT `**row`).
@@ -57,6 +62,7 @@ async def search_sessions(
             created_at=r["created_at"] or "",
             last_accessed_at=r["last_accessed"] or "",
             unattended=r["id"] in openings and openings[r["id"]].unattended,
+            short_title=openings[r["id"]].short if r["id"] in openings else None,
         )
         for r in rows
     ]

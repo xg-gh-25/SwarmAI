@@ -28,10 +28,12 @@ vi.mock('../../services/search', () => ({
 
 const getSessionMessagesPaginated = vi.fn();
 const listSessions = vi.fn();
+const shortTitles = vi.fn();
 vi.mock('../../services/chat', () => ({
   chatService: {
     getSessionMessagesPage: async (id: string, turns: number) => ({ messages: await getSessionMessagesPaginated(id, turns), hasMore: false }),
     listSessions: (agentId?: string) => listSessions(agentId),
+    shortTitles: (ids: string[]) => shortTitles(ids),
   },
 }));
 vi.mock('../../services/agents', () => ({
@@ -86,6 +88,34 @@ describe('HistoryOverlay (方案 B — read-only browser)', () => {
     expect(await screen.findByText('Kubernetes chat')).toBeInTheDocument();
     // preview pane starts empty
     expect(screen.getByText(/select a conversation to preview/i)).toBeInTheDocument();
+  });
+
+  it('a chat is listed by its short title, its first words under it; the ones seen without one are named once', async () => {
+    const watched: Element[] = [];
+    let see: (els: Element[]) => void = () => {};
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: (e: { isIntersecting: boolean; target: Element }[]) => void) {
+        see = (els) => cb(els.map((target) => ({ isIntersecting: true, target })));
+      }
+      observe(el: Element) { watched.push(el); }
+      disconnect() {}
+    });
+    shortTitles.mockResolvedValue({ s2: 'Docker 笔记' });
+    listSessions.mockResolvedValue([{ ...SESSIONS[0], shortTitle: 'K8s' }, SESSIONS[1], { ...mkSession('b1', '[Bot review] x'), unattended: true }]);
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <HistoryContent agentId="a1" onResume={vi.fn()} onDeleteSession={vi.fn()} close={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByText('K8s')).toBeInTheDocument();
+    expect(screen.getByText('Kubernetes chat')).toBeInTheDocument();          // the first words, second line
+    expect(screen.queryByText(/Swarm •/)).toBeNull();                         // one agent: its name says nothing
+    expect([...new Set(watched)].map((e) => (e as HTMLElement).dataset.unnamed)).toEqual(['s2']);
+    act(() => see(watched));
+    expect(await screen.findByText('Docker 笔记')).toBeInTheDocument();
+    act(() => see(watched));
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(shortTitles).toHaveBeenCalledTimes(1);
+    expect(shortTitles).toHaveBeenCalledWith(['s2']);
+    vi.unstubAllGlobals();
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub;
   });
 
   it('what SwarmAI started by itself is apart, behind a switch that counts; a search splits the same way', async () => {

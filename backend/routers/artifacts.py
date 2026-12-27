@@ -8,8 +8,10 @@ Public endpoints:
 
 import asyncio
 import logging
+import os
 
 from core import executors
+from core.file_title import title_of
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
@@ -63,6 +65,7 @@ class ProductResponse(BaseModel):
     lastTouched: str
     displayLabel: str    # Run-3 AC8: human label — task name for Pipeline rows, basename otherwise
     starred: bool        # run_2b7230be: user favorite (persisted in products.json)
+    title: str | None = None   # what the document calls itself (core/file_title); None: only its name
 
 
 # ── loading-B: day-one backfill runs in the BACKGROUND, never on the read path ──
@@ -138,16 +141,19 @@ async def get_products(
         logger.exception("products: workspace resolution failed")
         return []
 
-    def _load() -> tuple[list, bool]:
+    def _load() -> tuple[list, dict, bool]:
         # loading-B: the READ never backfills — it returns stored products immediately
         # so the overlay's first paint is instant (never blocks on the 30-day git-log).
         # Returns (products, needs_backfill) so the async caller can SCHEDULE a
         # background backfill without blocking this read.
         reg = ProductRegistry(workspace_path)
-        return reg.list_products(), (not reg.has_backfilled())
+        found = reg.list_products()
+        titles = {p.path: title_of(os.path.join(workspace_path, p.path)) for p in found
+                  if getattr(p.role, "value", p.role) == "Deliverables"}
+        return found, titles, (not reg.has_backfilled())
 
     try:
-        products, needs_backfill = await executors.run_in("io", _load)
+        products, titles, needs_backfill = await executors.run_in("io", _load)
     except Exception:  # noqa: BLE001 — fail-safe: never surface a 500 to the overlay
         logger.exception("products: registry read failed")
         return []
@@ -168,6 +174,7 @@ async def get_products(
             lastTouched=p.last_touched,
             displayLabel=_display_label(p, workspace_path, label_cache),
             starred=bool(getattr(p, "starred", False)),
+            title=titles.get(p.path),
         )
         for p in products
     ]

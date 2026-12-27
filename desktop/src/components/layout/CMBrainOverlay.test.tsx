@@ -388,7 +388,7 @@ describe('记忆', () => {
     await openMemory();
     const zone = await screen.findByTestId('cm-zone-evolution');
     expect((await within(zone).findByTestId('cm-evolution-big-value')).textContent).toBe('3entries');
-    expect(within(zone).getByTestId('cm-evolution-fresh').textContent).toBe('+1 this week');
+    expect(within(zone).getByTestId('cm-evolution-fresh').textContent).toBe('1 from this week');
     expect(within(zone).getByTestId('cm-chip-evolution-competence').textContent).toContain('competence');
     const rows = within(zone).getAllByTestId('cm-entry-evolution');
     expect(rows[0].textContent).toContain('C103 · Next-step proposals stay one-by-one');

@@ -330,7 +330,7 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
         onDispatchToTab={handleDispatchToTab}
         onWithdraw={handleWithdraw}
         onSelect={setSelected}
-        empty={t(view === 'open' ? 'ui.ToDoOverlay.emptyOpen' : 'ui.ToDoOverlay.emptyDone')}
+        empty={!query.data ? null : t(view === 'open' ? 'ui.ToDoOverlay.emptyOpen' : 'ui.ToDoOverlay.emptyDone')}
       />
       {view === 'done' && windowDays != null && (
         <button type="button" data-testid="todo-older" onClick={() => setWindowDays(null)}
@@ -385,8 +385,8 @@ const PRIORITY_COLOR: Record<Priority, string> = {
 
 function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab, onWithdraw, onSelect, empty }: {
   rows: ToDo[];
-  /** what an empty list says */
-  empty: string;
+  /** what an empty list says; null: not read yet, so nothing is said */
+  empty: string | null;
   sortKey: SortKey;
   sortDir: SortDir;
   onSort: (k: SortKey) => void;

@@ -69,11 +69,14 @@ class Opening:
     unattended: bool
     #: the first words the person said, longer than the title; "" when there are none
     said: str = ""
+    #: the few words its tab shows (core/session_titles), None until it is named
+    short: Optional[str] = None
 
 
 async def session_openings(session_ids: Optional[Sequence[str]] = None) -> dict[str, Opening]:
     """``{session id: Opening}`` of these sessions (None: all of them)."""
     out = {}
+    short = await db.session_short_titles(session_ids)
     for sid, stored, marked, first in await db.session_first_messages(session_ids):
         words = " ".join((first or "").split())
         # one recorded as SwarmAI's own was named by what started it; its first message is
@@ -81,7 +84,7 @@ async def session_openings(session_ids: Optional[Sequence[str]] = None) -> dict[
         title = stored if marked and stored not in UNNAMED else words[:TITLE_MAX]
         out[sid] = Opening(title=title or stored or "New Chat",
                            unattended=bool(marked) or words.startswith(_UNATTENDED_STARTS),
-                           said=words)
+                           said=words, short=short.get(sid))
     return out
 
 

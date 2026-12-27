@@ -16,7 +16,8 @@
  *     push, a job's sign-in, stale ToDos, a newly read repository, a context file behind
  *     its template, a kept skill copy, a preserved database), each with its own verbs and
  *     a secondary "Ask Swarm in chat". The others are handled in chat or where they live.
- *     Nothing for the person → one calm line. A pipeline run, a Bot and a Swarm Out run
+ *     Nothing for the person → one calm line, or, while something waits on another page
+ *     (Bots, Swarm Out), how much waits there, each line opening it. A pipeline run, a Bot and a Swarm Out run
  *     are never here: each is shown and decided on its own surface, whose nav entry
  *     counts what waits there (Pipelines, Bots, the Swarm Out tab).
  *   - Swarm handles it: what Swarm carries to done itself (a failing job, a fresh
@@ -51,6 +52,8 @@ import { OverlayLoading, OverlayError } from './OverlayState';
 import { itemOpener, needsYouPrompt, runOpener } from './NeedsYouRow';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
+import { goSwarmOut } from '../../stores/mainPlaceStore';
+import { useBotsWaitingCount, useSwarmOutCounts } from './navBadges';
 import { AutoState, CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
 import { StagedChanges, stagedIds } from './StagedChanges';
 import { Decision, decides } from './NeedsYouDecisions';
@@ -63,9 +66,11 @@ interface NeedYouContentProps {
   onDispatch: DispatchPrompt;
   /** Close the overlay (after dispatching). */
   close: () => void;
+  /** Open the Bots page (from the line that says what waits there). */
+  onOpenBots?: () => void;
 }
 
-export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouContentProps) {
+export function NeedYouContent({ onDispatch: dispatchPrompt, close, onOpenBots }: NeedYouContentProps) {
   const { t } = useTranslation();
   // a prompt that could not reach a chat tab says so, instead of a button that did nothing
   const [missed, setMissed] = useState(false);
@@ -86,7 +91,7 @@ export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouCon
           {t('needYou.notLanded')}
         </span>
       )}
-      <AttentionQueueContent onDispatch={onDispatch} close={close} />
+      <AttentionQueueContent onDispatch={onDispatch} close={close} onOpenBots={onOpenBots} />
       <CognitionLevel />
     </div></div>
   );
@@ -109,7 +114,7 @@ function askLabel(t: (k: string, o?: Record<string, unknown>) => string, it: Att
   return t(`needYou.ask.${kind}`, { defaultValue: t(`needYou.ask.${it.source}`, { defaultValue: t('needYou.ask.default') }) });
 }
 
-function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
+function AttentionQueueContent({ onDispatch, close, onOpenBots }: NeedYouContentProps) {
   const { t } = useTranslation();
   const q = useQuery(overlayQuery.needsYou());
   const items: AttentionEntry[] = q.data?.items ?? [];
@@ -130,6 +135,16 @@ function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
 
   // anything not explicitly Swarm's waits on the person (the client's own default)
   const mine = items.filter((i) => i.handler !== 'agent');
+  // what waits on the person on its own page (one home per object): never listed here, but
+  // "nothing needs you" would be untrue while something waits there
+  const inBots = useBotsWaitingCount();
+  const inSwarmOut = useSwarmOutCounts()?.waiting;
+  // a count not read (yet) is not zero: then only this page's own answer is given
+  const allKnown = inBots !== undefined && inSwarmOut !== undefined;
+  const elsewhere = [
+    { key: 'bots', n: inBots ?? 0, go: () => onOpenBots?.() },
+    { key: 'swarmOut', n: inSwarmOut ?? 0, go: () => { close(); goSwarmOut(); } },
+  ].filter((e) => e.n > 0);
   const swarm = items.filter((i) => i.handler === 'agent');
 
   return (
@@ -146,12 +161,25 @@ function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
 
       {!loading && !error && (
         <section data-testid="needs-you-mine">
-          {mine.length === 0 ? (
+          {mine.length === 0 && elsewhere.length > 0 ? (
+            <div className="rounded-xl bg-[var(--color-card)] px-[18px] py-4" data-testid="needs-you-elsewhere">
+              <p className="text-heading font-semibold">{t('needYou.emptyHere')}</p>
+              <div className="mt-2 flex flex-col items-start gap-1">
+                {elsewhere.map((e) => (
+                  <button key={e.key} type="button" onClick={e.go} data-testid={`needs-you-elsewhere-${e.key}`}
+                    className="text-body text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:underline">
+                    <b className="font-semibold tabular-nums" style={{ color: 'var(--color-waits)' }}>{e.n}</b>{' '}
+                    {t(`needYou.elsewhere.${e.key}`, { count: e.n })} →
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : mine.length === 0 ? (
             <div className="flex items-center gap-3.5 rounded-xl px-[18px] py-5"
               style={{ background: 'color-mix(in srgb, var(--color-status-success) 7%, transparent)' }} data-testid="needs-you-calm">
               <span aria-hidden className="so-pop grid h-[30px] w-[30px] place-items-center rounded-full text-body font-semibold text-[var(--color-on-accent)]"
                 style={{ background: 'var(--color-status-success)' }}>✓</span>
-              <span className="text-heading font-semibold">{t('needYou.empty')}</span>
+              <span className="text-heading font-semibold">{t(allKnown ? 'needYou.empty' : 'needYou.emptyHere')}</span>
             </div>
           ) : (
             <>

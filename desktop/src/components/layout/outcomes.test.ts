@@ -156,3 +156,14 @@ describe('dayKey', () => {
     expect(dayKey('')).toBe('');
   });
 });
+
+describe('what an outcome is called', () => {
+  it('the run, else what its page or report calls itself, else its file or folder name', () => {
+    const page = { ...file('Projects/A/deliverables/2026-12-27-nav/index.html'), title: '导航重设计' };
+    const shot = file('Projects/A/deliverables/2026-12-27-nav/a.png');
+    expect(groupOutcomes([shot, page])[0].title).toBe('导航重设计');
+    expect(groupOutcomes([{ ...page, title: null }, shot])[0].title).toBe('Nav');
+    const evidence = { ...file(`Knowledge/Reports/${RUN}/index.html`), title: 'Page' };
+    expect(groupOutcomes([evidence], () => 'The run')[0].title).toBe('The run');
+  });
+});

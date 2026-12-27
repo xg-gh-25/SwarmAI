@@ -31,7 +31,7 @@ export default function SettingsTabs({ page }: { page?: string }) {
   return (
     // keyed by page: each opens at its top
     <div key={id} className="h-full overflow-y-auto" data-testid="settings-page">
-      <div className="mx-auto max-w-3xl p-6"><Page /></div>
+      <div className="max-w-3xl px-8 py-6"><Page /></div>
     </div>
   );
 }

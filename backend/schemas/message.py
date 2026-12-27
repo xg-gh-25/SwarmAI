@@ -259,6 +259,8 @@ class ChatSessionResponse(BaseModel):
     # SwarmAI started it by itself, with nobody watching (a Bot's review, an automatic
     # run): History lists these apart from the person's own chats
     unattended: bool = False
+    # the few words its tab shows (core/session_titles); None: not named yet
+    short_title: str | None = None
 
 
 class ChatMessageResponse(BaseModel):

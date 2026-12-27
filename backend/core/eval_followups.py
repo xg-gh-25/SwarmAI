@@ -46,9 +46,12 @@ or id is included at all.
 """
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
+
+logger = logging.getLogger(__name__)
 
 QUICK_TRIGGERS = frozenset({"canary", "session_canary", "deploy"})
 _TITLE_MAX = 80
@@ -293,6 +296,46 @@ def _session_label(entry: Any) -> str:
     return str(entry.get("title") or entry.get("session_id") or "")[:_TITLE_MAX]
 
 
+def with_corrected_share(state: Mapping[str, Any] | None, now: datetime | None = None) -> dict | None:
+    """*state* (the weekly online-scoring run's file) with the corrected sessions as the
+    Needs You page counts them now: the weekly judge's verdicts over its same weeks
+    (``cognition_level.week_verdicts``), never the count the run stored. So the two pages
+    give one answer at any moment. ``checks.O3_CORRECTIONS`` covers the last ``weeks``
+    weeks; each trend week gets its own share. A share of fewer sessions than Needs You
+    shows, or with no verdicts to read, is left out (not zero)."""
+    if not state:
+        return None
+    from core.ingestion.cognition_level import MIN_SESSIONS, TREND_WEEKS, week_verdicts, weeks
+
+    now = now or datetime.now(timezone.utc)
+    try:
+        verdicts = week_verdicts(now)
+    except Exception as exc:  # noqa: BLE001 — one number of the page; the rest still shows
+        logger.warning("eval_followups: the corrected share was not read (%s)", type(exc).__name__)
+        verdicts = {}
+
+    def share(labels) -> dict | None:
+        said = [v for label in labels for v in verdicts.get(label, {}).values()]
+        return ({"checked": len(said), "failed": sum(said), "rate": round(sum(said) / len(said), 4)}
+                if len(said) >= MIN_SESSIONS else None)
+
+    out, cid = dict(state), "O3_CORRECTIONS"
+    checks = dict(state.get("checks") if isinstance(state.get("checks"), Mapping) else {})
+    stored = checks.pop(cid, None)
+    pooled = share([label for label, _s, _e in weeks(now)][-TREND_WEEKS:])
+    if pooled:
+        examples = stored.get("examples") if isinstance(stored, Mapping) else None
+        checks[cid] = {**pooled, "weeks": TREND_WEEKS, "examples": examples or []}
+    out["checks"] = checks
+    trend = []
+    for t in (t for t in state.get("trend") or [] if isinstance(t, Mapping)):
+        rates = {k: v for k, v in (t.get("rates") or {}).items() if k != cid}
+        week = share([t.get("week")])
+        trend.append({**t, "rates": {**rates, cid: week["rate"]} if week else rates})
+    out["trend"] = trend
+    return out
+
+
 def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list[dict]:
     if not state:
         return []
@@ -319,14 +362,16 @@ def _online(state: Mapping[str, Any] | None, include_session_text: bool) -> list
     for cid, check in sorted(checks.items()):
         if not isinstance(check, Mapping) or cid not in ONLINE_CHECK_NAMES:
             continue
+        if cid == "O3_CORRECTIONS":     # several weeks pooled: said by _standing, not week by week
+            continue
         rate, last = check.get("rate"), previous.get(cid)
         if not isinstance(rate, (int, float)) or not isinstance(last, (int, float)) or rate <= last:
             continue
         worse.add(cid)
         sessions = [_session_label(e) for e in (check.get("examples") or [])[:3]] \
             if include_session_text else []
-        out.append(_item("medium", 4, f"{_check_name(cid, 'en')}: down from {1 - last:.0%} to {1 - rate:.0%}",
-                         f"「{_check_name(cid, 'zh')}」从 {1 - last:.0%} 降到 {1 - rate:.0%}",
+        out.append(_item("medium", 4, f"{_check_name(cid, 'en')}: {1 - rate:.0%} this week, down from {1 - last:.0%} last week",
+                         f"「{_check_name(cid, 'zh')}」从上周的 {1 - last:.0%} 降到本周的 {1 - rate:.0%}",
                          "; ".join(s for s in sessions if s),
                          "Open the example sessions and see which rule was not kept.",
                          "打开例子里的会话，看哪条规则没守住。", kind=EVOLUTION))
@@ -362,8 +407,10 @@ def _standing(checks: Mapping[str, Any], worse: set, include_session_text: bool)
             if include_session_text else ""
         if cid == "O3_CORRECTIONS":
             if failed > 0:
-                out.append(_item("medium", 8, f"You corrected the agent in {failed} of {_cases_en(checked, 'session')} this week",
-                                 f"本周 {checked} 个会话里，你在 {failed} 个纠正过它", sessions,
+                n = check.get("weeks")
+                en, zh = (f"in the last {n} weeks", f"最近 {n} 周") if n else ("this week", "本周")
+                out.append(_item("medium", 8, f"You corrected the agent in {failed} of {_cases_en(checked, 'session')} {en}",
+                                 f"{zh}的 {checked} 个会话里，你在 {failed} 个纠正过它", sessions,
                                  "Each one is where you said it was wrong: they show which rule or step failed.",
                                  "每次都是你说过“不对”的地方：看得出是哪条规则或哪一步没守住。",
                                  kind=EVOLUTION))

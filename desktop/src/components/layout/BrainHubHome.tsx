@@ -104,14 +104,11 @@ function generalSignal(g: GeneralBrain): { tone: BrainSignalTone; text: string }
 
 const entriesOf = (b: BrainSummary) => Object.values(b.typeCounts ?? {}).reduce((s, n) => s + n, 0);
 
-/** A card footer's quiet facts: how much the Brain knows, what it learned lately, when
- *  a Run of it last landed. */
+/** A card footer's quiet facts: how much the Brain knows, and how much of that is new. */
 function brainFacts(b: BrainSummary): string {
   const parts: string[] = [];
   if (b.typeCounts) parts.push(i18n.t('ui.BrainHubHome.factEntries', { count: entriesOf(b), n: entriesOf(b).toLocaleString() }));
   if (b.learnedWeek) parts.push(i18n.t('ui.BrainHubHome.factThisWeek', { n: b.learnedWeek }));
-  const last = b.health.lastChangeRelative;
-  if (last && last !== '--') parts.push(i18n.t('ui.BrainHubHome.factLanded', { when: last }));
   return parts.join(' · ');
 }
 
@@ -224,7 +221,7 @@ export function BrainHubHome({ brains, selfName, general = null, onOpenGeneral, 
   const total = brains.length + (general ? 1 : 0);
 
   return (
-    <div className="max-w-[1240px] mx-auto px-7 pt-6 pb-5" data-testid="brainhub-gallery">
+    <div className="page-col px-7 pt-6 pb-5" data-testid="brainhub-gallery">
       <div className="flex items-end gap-4">
         <h2 className="m-0 text-display font-semibold tracking-[-0.01em]" data-testid="hub-count">
           {t('ui.BrainHubHome.brainCount', { count: total })}
@@ -232,7 +229,7 @@ export function BrainHubHome({ brains, selfName, general = null, onOpenGeneral, 
         <span className="pb-0.5 text-body text-[var(--color-text-muted)]" data-testid="hub-ambient">
           {hasCounts && <><b className="font-semibold text-[var(--color-text-secondary)]">{entries.toLocaleString()}</b>{' '}{t('ui.BrainHubHome.knowledgeEntries', { count: entries })}</>}
           {hasCounts && sum.learned !== null && ' · '}
-          {sum.learned !== null && <><b className="font-semibold text-[var(--color-text-secondary)]">+{sum.learned}</b>{' '}{t('ui.BrainHubHome.learnedThisWeek')}</>}
+          {sum.learned !== null && <><b className="font-semibold text-[var(--color-text-secondary)]">{sum.learned.toLocaleString()}</b>{' '}{t('ui.BrainHubHome.learnedThisWeek')}</>}
         </span>
         <button className="ml-auto btn-sm btn-primary" onClick={openNewBrain} data-testid="hub-new-brain">{t('ui.BrainHubHome.newBrain')}</button>
       </div>

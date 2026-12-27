@@ -22,6 +22,7 @@
  *
  * Exports: PipelineLine, WherePill, Meta, When (the Eval tab's rows)
  */
+import { liveWords } from '../swarm-out/runNow';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TONE_VAR } from '../swarm-out/tone';
@@ -203,10 +204,9 @@ function RunCard({ tr, now, onOpen, onOpenSession, child }: {
           <OpenSession r={r} onOpenSession={onOpenSession} />
         </div>
       ) : live && (live.tool || live.text) ? (
-        <div className="mt-3 pt-2.5 border-t border-dashed border-[var(--color-border)] flex gap-2 items-baseline font-mono text-meta min-w-0 text-[var(--color-text-muted)]"
+        <div className="mt-3 pt-2.5 border-t border-dashed border-[var(--color-border)] text-small min-w-0 truncate text-[var(--color-text-muted)]"
           data-testid="pipeline-now" title={live.object ?? live.text ?? undefined}>
-          {live.tool && <b className="font-semibold text-[var(--color-text-secondary)] min-w-[36px]">{live.tool}</b>}
-          <span className="truncate">{live.tool ? live.object ?? '' : live.text}</span>
+          {liveWords(t, live)}
         </div>
       ) : null}
     </div>

@@ -12,6 +12,7 @@
  *
  * @exports runPopState, POP_TONE, DONE_ROWS
  */
+import { liveWords } from './runNow';
 import type { SwarmOutAsk, SwarmOutOwner, SwarmOutRun } from '../../services/swarmOut';
 import { actionsOf, clock, DONE_STAGES, stageLabel, stageOf, waitingSince, waitsOnPerson } from './runReview';
 import { endWord, isDiscarded, whyNotWords } from './stage';
@@ -161,7 +162,7 @@ export function runPopState(t: T, { r, owner, waits, asks = [], now }: {
       : n < 0 ? p('state.runningStage', { stage: doing(t, live.stage) })
         : p('state.runningStep', { stage: doing(t, live.stage), n: n + 1, total: live.stages.length });
     const now_ = r.state === 'running' ? r.live_now : null;
-    const words = now_?.text ? p('quote', { text: plain(now_.text) }) : [now_?.tool, now_?.object].filter(Boolean).join(' ');
+    const words = now_?.text ? p('quote', { text: plain(now_.text) }) : liveWords(t, now_);
     return out('running', 'run', title, [words ? { key: 'now', text: [words, agoText(t, now_!.checked_at, now)].filter(Boolean).join(' · ') } : null, ...facts],
       { live: true });
   }

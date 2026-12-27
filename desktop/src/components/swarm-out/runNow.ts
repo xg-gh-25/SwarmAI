@@ -20,7 +20,7 @@
  *  - Waiting on the person (``you``): null. The card's own question or decide strip says
  *    it (in amber), so nothing says it twice.
  */
-import type { SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
+import type { SwarmOutAsk, SwarmOutLiveNow, SwarmOutRun } from '../../services/swarmOut';
 import { funnelWord, stageOf, waitingSince } from './runReview';
 import { endWord } from './stage';
 import { dispatchTrack } from './track';
@@ -36,6 +36,21 @@ export function liveStageText(r: SwarmOutRun): string | null {
     return n >= 0 && live.stages.length ? `${live.stage.toUpperCase()} ${n + 1}/${live.stages.length}` : live.stage.toUpperCase();
   }
   return r.project_agent?.execution ?? null;
+}
+
+/** What the Hive's agent does right now, in words: its own last line, else what its newest
+ *  tool call is (never the raw command: that is the hover's). Null when nothing is known. */
+export function liveWords(t: T, n: SwarmOutLiveNow | null | undefined): string | null {
+  if (!n) return null;
+  const said = n.text?.replace(/[*_`#]+/g, '').trim();
+  if (said) return said;
+  if (!n.tool) return null;
+  const file = n.object?.trim().split(/[\\/]/).pop() ?? '';
+  const kind = /^(Edit|Write|NotebookEdit|MultiEdit)$/.test(n.tool) ? 'edit' : n.tool === 'Read' ? 'read'
+    : n.tool === 'Bash' ? 'command' : /^(Grep|Glob|WebSearch|WebFetch)$/.test(n.tool) ? 'search'
+      : /^(Task|Agent)$/.test(n.tool) ? 'agent' : 'tool';
+  if ((kind === 'edit' || kind === 'read') && file) return t(`swarmOut.board.doing.${kind}`, { file });
+  return t(`swarmOut.board.doing.${kind === 'edit' || kind === 'read' ? 'tool' : kind}`, { tool: n.tool });
 }
 
 /** The sentence (see the header), null when the card says it otherwise. *attempt*: which

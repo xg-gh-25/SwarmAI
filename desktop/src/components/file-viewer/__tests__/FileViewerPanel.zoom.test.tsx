@@ -103,7 +103,7 @@ describe('FileViewerPanel — width follows the layout viewport under app zoom',
 
   it('a stored width is clamped to the zoomed ceiling at read time', () => {
     localStorage.setItem(STORAGE_KEY, '600');
-    setZoomedViewport(1728, 2); // layout 864 -> ceiling max(320, 864-150-480-12) = 320
+    setZoomedViewport(1728, 2); // layout 864 -> ceiling max(320, 864-160-480-12) = 320
     render(<FileViewerPanel {...baseProps} />);
     expect(panelWidth()).toBe(availableCanvasMax(864));
     expect(panelWidth()).toBe(320); // innerWidth would have allowed 600
@@ -140,11 +140,11 @@ describe('FileViewerPanel — width follows the layout viewport under app zoom',
     render(<FileViewerPanel {...baseProps} />);
     expect(panelWidth()).toBe(600);
     act(() => {
-      setZoomedViewport(1728, 1.5); // layout 1152 -> ceiling 504
+      setZoomedViewport(1728, 1.5); // layout 1152 -> ceiling 494
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
     expect(panelWidth()).toBe(availableCanvasMax(1152));
-    expect(panelWidth()).toBe(504);
+    expect(panelWidth()).toBe(494);
     expect(localStorage.getItem(STORAGE_KEY)).toBe('600'); // the user's choice is kept
   });
 
@@ -156,12 +156,12 @@ describe('FileViewerPanel — width follows the layout viewport under app zoom',
       setZoomedViewport(1728, 1.5);
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
-    expect(panelWidth()).toBe(504);
+    expect(panelWidth()).toBe(494);
     act(() => {
       setZoomedViewport(1728, 1);
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
-    expect(panelWidth()).toBe(600); // not stuck at 504
+    expect(panelWidth()).toBe(600); // not stuck at 494
   });
 
   it('expanded: a zoom change re-snaps to the new ceiling, and restore is clamped', () => {

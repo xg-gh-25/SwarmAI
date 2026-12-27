@@ -102,7 +102,7 @@ describe('usage view', () => {
     view();
     const a = await screen.findByTestId('usage-attribution');
     expect(a.textContent).toContain('不重复计入');
-    expect(screen.getAllByTestId('usage-where-row').map((r) => r.firstChild?.textContent)).toEqual(['chat', 'cdf']);
+    expect(screen.getAllByTestId('usage-where-row').map((r) => r.firstChild?.textContent)).toEqual(['会话', '学习知识']);
     fireEvent.click(screen.getByRole('tab', { name: '按功能' }));
     expect(screen.queryByTestId('usage-attribution')).toBeNull();
   });

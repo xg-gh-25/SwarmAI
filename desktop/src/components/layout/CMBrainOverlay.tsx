@@ -176,8 +176,8 @@ export function CMBrainContent() {
             count: (lite.data?.governance_pending_count ?? 0) > 0 ? lite.data?.governance_pending_count : undefined, tone: 'alert' },
           { key: 'how', label: t('ui.CMBrainOverlay.tabHow'), testid: 'cm-tab-how' },
         ]} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-9 pt-6">
-        <div key={tab} className="so-view-in mx-auto max-w-[880px]">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-9 pt-6">
+        <div key={tab} className="so-view-in page-col px-7">
           {tab === 'context' && <ContextTab />}
           {tab === 'memory' && <MemoryTab />}
           {tab === 'how' && <HowTab />}

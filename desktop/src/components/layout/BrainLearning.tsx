@@ -37,7 +37,7 @@ export function LearningContent({ onDispatch, close, onOpen }: {
   const { t } = useTranslation();
   const { view, tabs } = useGuide(t('ui.navTable.learning'));
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-5" data-testid="learning-overlay">
+    <div className="page-col flex min-h-0 flex-1 flex-col px-7 py-5" data-testid="learning-overlay">
       {tabs}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === 'how' ? <CdfGuideline />
@@ -51,7 +51,7 @@ export function HealthContent({ onOpen }: { onOpen: (id: OverlayId) => void }) {
   const { t } = useTranslation();
   const { view, tabs } = useGuide(t('ui.navTable.health'));
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-5" data-testid="health-overlay">
+    <div className="page-col flex min-h-0 flex-1 flex-col px-7 py-5" data-testid="health-overlay">
       {tabs}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === 'how' ? <CdfGuideline /> : (

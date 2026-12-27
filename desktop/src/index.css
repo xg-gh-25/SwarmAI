@@ -768,6 +768,10 @@ body {
 .chat-composer--idle { background: var(--color-composer); border-color: var(--color-composer-edge); box-shadow: var(--shadow-composer); }
 .chat-composer--idle:focus-within { border-color: color-mix(in srgb, var(--color-text) 30%, transparent); }
 
+/* The one content column of the Brain place's pages: a change of tab moves nothing sideways.
+   Its padding is the page's own (px-7). */
+.page-col { width: 100%; max-width: 1240px; margin-inline: auto; }
+
 /* ── Left nav (components/layout/LeftNav) ──
    A key is a raised piece of the backdrop: a lighter top, a hairline of light on its top
    edge and a soft drop. At rest only an icon carries colour; a fill says "you are here". */
@@ -832,11 +836,11 @@ body {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   flex: none;
   width: 100%;
   height: 38px;
-  padding: 0 10px 0 11px;
+  padding: 0 9px 0 10px;
   border-radius: 16px;
   font-size: 13px;
   line-height: 18px;

@@ -17,8 +17,8 @@
  *  - Settings (SwarmOutSettings): everything about where tasks run, the AWS account
  *    included; nothing here sends the person to the App's Settings.
  * OPEN_SWARM_OUT_SETTINGS (any link to the Hives) opens the settings view, and
- * GO_SWARM_OUT_EVENT the view it names; ChatPage switches to this tab. An upgrading user who has a Hive sees one note, once, saying the
- * Hive page moved here and what Elastic Workers is.
+ * GO_SWARM_OUT_EVENT the view it names; ChatPage switches to this tab. An upgrading user who has a Hive sees one note, once, saying
+ * what Elastic Workers is.
  *
  * The fleet (/api/swarm-out/fleet) is polled here while the panel is shown: it gives the
  * header's pills and each run's place. The setup guide (HiveGuide) replaces the run view only while the AWS
@@ -68,7 +68,7 @@ function usePanelWidth(ref: React.RefObject<HTMLElement | null>): number {
   return w;
 }
 
-/** The one-time note for a user who had Hives before Swarm Out became their only place. */
+/** The one-time note for a user who had Hives before Elastic Workers. */
 export const NOTE_SEEN_KEY = 'swarmOut.singleEntryNote.seen';
 
 function noteSeen(): boolean {
@@ -171,8 +171,7 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
                 <div className="flex items-start gap-3 mb-5 px-3.5 py-3 rounded-[10px] border border-[var(--color-border)] bg-[var(--color-card)] text-small text-[var(--color-text-secondary)]"
                   style={{ borderLeft: '3px solid var(--color-primary)' }} data-testid="swarm-out-single-entry-note">
                   <div className="flex-1 min-w-0">
-                    <div><b className="text-[var(--color-text)]">{t('swarmOut.note.moved')}</b>{t('swarmOut.note.movedDetail')}</div>
-                    <div className="mt-1"><b className="text-[var(--color-text)]">{t('swarmOut.note.elastic')}</b>{t('swarmOut.note.elasticDetail')}</div>
+                    <div><b className="text-[var(--color-text)]">{t('swarmOut.note.elastic')}</b>{t('swarmOut.note.elasticDetail')}</div>
                   </div>
                   <button type="button" className={`whitespace-nowrap ${muted} hover:underline`} onClick={dismissNote}
                     data-testid="swarm-out-single-entry-note-ok">{t('swarmOut.note.ok')}</button>

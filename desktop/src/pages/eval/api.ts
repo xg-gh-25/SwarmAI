@@ -184,7 +184,8 @@ export interface AdmissionResult {
 // ─── /session-quality ──────────────────────────────────────────────────────
 
 export interface OnlineExample { session_id?: string; title?: string; snippet?: string; reason?: string }
-export interface OnlineCheck { checked: number | null; failed: number | null; rate: number | null; examples: OnlineExample[] }
+/** `weeks`: how many weeks the count covers (the corrected sessions); absent: the run's window. */
+export interface OnlineCheck { weeks?: number | null; checked: number | null; failed: number | null; rate: number | null; examples: OnlineExample[] }
 export interface OnlineMetrics { turns: number | null; turn_p50_s: number | null; cost_p50_usd: number | null }
 /** A judged session; `layer` is the part of the sample it came from (targeted: corrected
  *  or long; random: drawn with a fixed seed from the others). */

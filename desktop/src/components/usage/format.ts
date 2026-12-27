@@ -2,9 +2,10 @@
  * format — the usage view's number text and the pure choices behind it (design
  * docs/design/2026-10-29-usage-accounting.md §5).
  *
- * @exports money, tokens, pct, change, rowCost, SURFACE_COLOR
+ * @exports money, tokens, pct, change, rowCost, groupName, SURFACE_COLOR
  */
-import type { UsageTotal } from '../../services/usage';
+import type { TFunction } from 'i18next';
+import type { UsageDimension, UsageTotal } from '../../services/usage';
 
 /** $2,511 at a hundred and above, $8.74 below it. */
 export function money(v: number): string {
@@ -48,3 +49,14 @@ export const SURFACE_COLOR: Record<string, string> = {
   eval: '#a07d90',
   hive: '#4a8fb0',
 };
+
+/** The product's own name of a row, where the ledger keeps a key ("cdf", "cdf.s4", "host").
+ *  An unknown key shows as it is: a new one is better seen raw than hidden. */
+export function groupName(t: TFunction, d: UsageDimension, g: { key: string | null; title?: string | null }): string {
+  if (d === 'machine') return g.key === 'host' ? t('usage.name.host') : g.key === 'elastic' ? 'Elastic Workers' : g.title || g.key || t('usage.none');
+  if (d === 'model') return g.key ?? t('usage.none');
+  const table = d === 'surface' ? 'surface' : 'feature';
+  // i18next reads a dot as a level: the tables use "_"
+  const key = (g.key ?? 'chats').replace(/[.-]/g, '_');
+  return t(`usage.name.${table}.${key}`, { defaultValue: g.key ?? t('usage.none') });
+}

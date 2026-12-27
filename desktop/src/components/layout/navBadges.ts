@@ -27,6 +27,7 @@ import type { PipelineAnalytics } from '../../services/pipelines';
 import { overlayQuery } from './overlayQueries';
 import { allRows } from './pipelineRows';
 import { useSwarmOutActivity } from '../swarm-out/useSwarmOutActivity';
+import { useMainPlace } from '../../stores/mainPlaceStore';
 
 /** The stop reason of a run the person stopped (backend routers/pipelines ``user_stop``). */
 const USER_STOP = 'user_stop';
@@ -60,6 +61,7 @@ export function useSwarmOutCounts(): { waiting: number; running: number } | unde
   const activity = useSwarmOutActivity();
   const { data } = useQuery({ ...overlayQuery.pipelineAnalytics(), refetchInterval: NAV_BADGE_POLL_MS, retry: false });
   const local = pipelineWaiting(data);
-  if (activity === null && local === undefined) return undefined;
-  return { waiting: (activity?.waiting ?? 0) + (local ?? 0), running: activity?.running ?? 0 };
+  const itsChat = useMainPlace().swarmOutWaits ? 1 : 0;
+  if (activity === null && local === undefined && !itsChat) return undefined;
+  return { waiting: (activity?.waiting ?? 0) + (local ?? 0) + itsChat, running: activity?.running ?? 0 };
 }

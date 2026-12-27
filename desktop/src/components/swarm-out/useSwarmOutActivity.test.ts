@@ -61,3 +61,21 @@ describe('a stuck run (its agent was woken three times and moved nothing)', () =
   });
 });
 
+
+describe('the nav count and the board', () => {
+  it('a run that is back and being reviewed, landed or judged still counts as running', () => {
+    const base = { hive_id: 'h', hive: 'h', session_id: 's', title: 't', origin: 'swarm-out', sent_at: new Date().toISOString() };
+    const runs = [
+      { ...base, dispatch_id: 'a', state: 'running', stage: 'running', needs_person: false, actions: [] },
+      { ...base, dispatch_id: 'b', state: 'stopped', stage: 'awaiting', needs_person: false, actions: [] },
+      { ...base, dispatch_id: 'c', state: 'stopped', stage: 'accepted', needs_person: false, actions: [] },
+    ] as never[];
+    expect(activityOf({ runs, asks: [], errors: [] })).toEqual({ running: 2, waiting: 0 });
+    // the runs of one plan are one piece of work, as on the board
+    const planned = runs.map((r) => ({ ...(r as object), plan: 'p1' })) as never[];
+    expect(activityOf({ runs: planned, asks: [], errors: [] }).running).toBe(1);
+    // and a plan one of whose runs waits on the person waits: it is not counted twice
+    const waits = planned.map((r, i) => ({ ...(r as object), ...(i === 1 ? { stage: 'awaiting', needs_person: true } : {}) })) as never[];
+    expect(activityOf({ runs: waits, asks: [], errors: [] })).toEqual({ running: 0, waiting: 1 });
+  });
+});

@@ -1,7 +1,7 @@
 /**
  * Live sessions — the owner's real sessions of the last week (backend
  * jobs/handlers/session_quality). It leads with the one number a person feels (how
- * many sessions they had to correct), then the code check on every turn, the
+ * many sessions they had to correct: the same count over the same weeks as Needs You), then the code check on every turn, the
  * judge's sample in one sentence (its random layer said apart, and "not calibrated"
  * until the owner's labels check it both ways), the sessions it scored low and the
  * random ones it scored normal: one line each, opened in place for the full reason, a
@@ -54,7 +54,7 @@ export function OnlineTab() {
           </div>
           <div className="text-display font-semibold text-[var(--color-text)] mt-1 leading-tight" data-testid="online-hero">
             {corrected != null
-              ? <>{t('You corrected the agent in ', '你纠正了 agent ')}<span style={{ color: corrected ? 'var(--color-status-warning)' : 'var(--color-status-success)' }}>{t(`${corrected} of ${o3!.checked}`, `${o3!.checked} 个里的 ${corrected} 个`)}</span>{t(' sessions.', ' 会话。')}{repeated > 0 && <span className="text-[var(--color-status-warning)]" data-testid="online-repeats">{t(` ${repeated} repeated an earlier mistake.`, ` 其中 ${repeated} 次是同一个错误又犯了。`)}</span>}</>
+              ? <>{o3!.weeks ? t(`In the last ${o3!.weeks} weeks you corrected the agent in `, `最近 ${o3!.weeks} 周，你纠正了 agent `) : t('You corrected the agent in ', '你纠正了 agent ')}<span style={{ color: corrected ? 'var(--color-status-warning)' : 'var(--color-status-success)' }}>{t(`${corrected} of ${o3!.checked}`, `${o3!.checked} 个里的 ${corrected} 个`)}</span>{t(' sessions.', ' 会话。')}{repeated > 0 && <span className="text-[var(--color-status-warning)]" data-testid="online-repeats">{t(` In the last ${on.window_days ?? 7} days, ${repeated} repeated an earlier mistake.`, ` 最近 ${on.window_days ?? 7} 天，有 ${repeated} 次是同一个错误又犯了。`)}</span>}</>
               : t(`${on.sessions_checked} sessions checked.`, `查了 ${on.sessions_checked} 个会话。`)}
           </div>
         </div>

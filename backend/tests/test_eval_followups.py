@@ -289,11 +289,17 @@ def test_rule8_standing_online_signals():
     items = build_follow_ups(_clean_history(), CASES, worse, NOW)
     assert [i["rule"] for i in items] == [4]
     # a check's name says what should hold, so its line says how often it still does
-    more = dict(corrected, checks={"O3_CORRECTIONS": {"rate": 0.76, "checked": 29, "failed": 22}},
-                trend=[{"week": "2026-W42", "rates": {"O3_CORRECTIONS": 0.71}}, {"week": "2026-W43", "rates": {}}])
+    more = dict(corrected, checks={"O1_LANGUAGE": {"rate": 0.76, "checked": 29, "failed": 22}},
+                trend=[{"week": "2026-W42", "rates": {"O1_LANGUAGE": 0.71}}, {"week": "2026-W43", "rates": {}}])
     [line] = build_follow_ups(_clean_history(), CASES, more, NOW)
-    assert line["what"] == {"en": "Sessions you did not have to correct: down from 29% to 24%",
-                            "zh": "「没被你纠正过的会话」从 29% 降到 24%"}
+    assert line["what"]["en"].endswith(": 24% this week, down from 29% last week")
+    assert line["what"]["zh"].endswith("从上周的 29% 降到本周的 24%")
+    # the corrected share pools several weeks: one line that says so, no week against week
+    pooled = dict(corrected, checks={"O3_CORRECTIONS": {"rate": 0.76, "checked": 29, "failed": 22, "weeks": 4}},
+                  trend=[{"week": "2026-W42", "rates": {"O3_CORRECTIONS": 0.71}}, {"week": "2026-W43", "rates": {}}])
+    [line] = build_follow_ups(_clean_history(), CASES, pooled, NOW)
+    assert line["what"] == {"en": "You corrected the agent in 22 of 29 sessions in the last 4 weeks",
+                            "zh": "最近 4 周的 29 个会话里，你在 22 个纠正过它"}
     # a retired check in an older state: neither worse than last week nor a standing signal
     old = state(O2_SILENT_TOOLS={"rate": 0.5, "checked": 200, "failed": 100})
     old["trend"] = [{"week": "2026-W42", "rates": {"O2_SILENT_TOOLS": 0.2}}, {"week": "2026-W43", "rates": {}}]

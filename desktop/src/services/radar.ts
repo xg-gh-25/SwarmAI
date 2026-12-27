@@ -40,6 +40,8 @@ export interface Product {
    *  displayLabel) — the backend always emits it now, but an old/rolled-back
    *  response is treated as `false` via `p.starred ?? false` at the render site. */
   starred?: boolean;
+  /** what the document calls itself (backend core/file_title); absent or null: only its name */
+  title?: string | null;
 }
 
 export const radarService = {

@@ -63,7 +63,7 @@ const titles = (el: HTMLElement) => within(el).queryAllByTestId('learned-entry-t
 describe('BrainLearnedView', () => {
   it('groups by layer under one verdict line, and shows no gap group', () => {
     render(<BrainLearnedView name="P" />);
-    expect(screen.getByTestId('learned-verdict').textContent).toBe('P learned 3 entries this week');
+    expect(screen.getByTestId('learned-verdict').textContent).toBe('P: 3 entries from this week');
     expect(screen.getByTestId('learned-layer-meta-empty').textContent).toBe('Nothing new in this range');
     expect(titles(screen.getByTestId('learned-layer-cognitive'))).toEqual(['Ship a thin bundle']);
     expect(titles(screen.getByTestId('learned-layer-operational'))).toEqual(['Old lesson', 'No time']);

@@ -476,11 +476,11 @@ class EvalService:
     def get_follow_ups(self) -> list[dict]:
         """What needs the user's attention (core.eval_followups.build_follow_ups):
         the same list the HTML report's first section shows."""
-        from core.eval_followups import build_follow_ups
+        from core.eval_followups import build_follow_ups, with_corrected_share
 
         with self._data_lock:
             runs, cases = list(self._runs), list(self._cases)
-        return build_follow_ups(runs, cases, self._context_state(".session-quality-state.json"),
+        return build_follow_ups(runs, cases, with_corrected_share(self._context_state(".session-quality-state.json")),
                                 shadowed=self.shadowed_private_ids,
                                 daily_canary=self._context_state(".eval-canary-daily.json"))
 
@@ -504,9 +504,9 @@ class EvalService:
         bounded). No file yet → ``last_run: None``; a sampler fault → ``sampler_error``
         (shown as "did not run", never as zero). A check id that is not a current one (a
         state written before a check was retired) is left out."""
-        from core.eval_followups import ONLINE_CHECK_NAMES
+        from core.eval_followups import ONLINE_CHECK_NAMES, with_corrected_share
 
-        data = self._context_state(".session-quality-state.json") or {}
+        data = with_corrected_share(self._context_state(".session-quality-state.json")) or {}
 
         def _example(e) -> dict:
             if not isinstance(e, dict):
@@ -521,7 +521,7 @@ class EvalService:
             if not isinstance(c, dict) or cid not in ONLINE_CHECK_NAMES:
                 continue
             checks[cid] = {"checked": c.get("checked"), "failed": c.get("failed"),
-                           "rate": c.get("rate"),
+                           "rate": c.get("rate"), **({"weeks": c["weeks"]} if c.get("weeks") else {}),
                            "examples": [_example(e) for e in (c.get("examples") or [])[:3]]}
         sampler_error = data.get("sampler_error")
         summaries: dict[str, bool] = {}

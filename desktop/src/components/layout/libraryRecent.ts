@@ -7,7 +7,9 @@
 
 export type RecentSource = 'cdf' | 'chat' | 'job';
 /** One GET /library/recent item (snake_case as served). */
-export interface RecentItem { path: string; category: string; mtime: number; size: number; source: RecentSource; cdf_units?: number; }
+export interface RecentItem { path: string; category: string; mtime: number; size: number; source: RecentSource; cdf_units?: number;
+  /** what the document calls itself (backend core/file_title); null or absent: it has none */
+  title?: string | null; }
 
 export const pad = (n: number) => String(n).padStart(2, '0');
 

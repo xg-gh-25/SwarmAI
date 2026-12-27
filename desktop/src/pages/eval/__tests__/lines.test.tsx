@@ -22,9 +22,9 @@ const online = (accepting: boolean, labels: Record<string, string> = {}) => ({
 describe('Live sessions', () => {
   it('leads with how many sessions you corrected', async () => {
     routes['GET /eval/session-quality'] = { ...online(true), sessions_checked: 33,
-      checks: { O3_CORRECTIONS: { checked: 33, failed: 14, rate: 0.424, examples: [] } } };
+      checks: { O3_CORRECTIONS: { checked: 33, failed: 14, rate: 0.424, weeks: 4, examples: [] } } };
     show(<OnlineTab />);
-    expect((await screen.findByTestId('online-hero')).textContent).toBe('You corrected the agent in 14 of 33 sessions.');
+    expect((await screen.findByTestId('online-hero')).textContent).toBe('In the last 4 weeks you corrected the agent in 14 of 33 sessions.');
     expect(screen.queryByTestId('online-repeats')).toBeNull();
   });
 
@@ -33,7 +33,7 @@ describe('Live sessions', () => {
       checks: { O3_CORRECTIONS: { checked: 33, failed: 14, rate: 0.424, examples: [] } },
       repeat_corrections: { corrections: 20, repeats: 3, rate: 0.15 } };
     show(<OnlineTab />);
-    expect((await screen.findByTestId('online-repeats')).textContent).toBe(' 3 repeated an earlier mistake.');
+    expect((await screen.findByTestId('online-repeats')).textContent).toBe(' In the last 7 days, 3 repeated an earlier mistake.');
   });
 
   it('shows the language check, and not a retired one an older result still holds', async () => {

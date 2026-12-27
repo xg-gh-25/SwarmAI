@@ -17,6 +17,8 @@ of such writes to it; otherwise a file under JobResults / DailyActivity / Archiv
 ``job``; everything else is ``chat``. The journal is read read-only; a missing or
 unreadable ``ingestion.db`` only means no ``cdf`` attribution, never an error.
 
+An item carries the document's own ``title`` (``core.file_title``), None when it has none.
+
 Key exports: ``scan_recent``, ``cdf_writes_since``, ``is_recent_noise``, ``ITEM_CAP``.
 """
 
@@ -28,6 +30,8 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+
+from core.file_title import title_of
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +141,9 @@ def scan_recent(kdir: Path, days: int = 7, now: float | None = None,
     by_source = {"cdf": 0, "chat": 0, "job": 0}
     for it in items:
         by_source[it["source"]] += 1
+    for it in items[:ITEM_CAP]:
+        # a day's log is named by its day: its first heading is only its first session
+        it["title"] = None if it["category"] == "DailyActivity" else title_of(kdir.parent / it["path"])
     return {
         "window_days": days,
         "count": len(items),

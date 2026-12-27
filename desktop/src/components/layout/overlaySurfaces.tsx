@@ -210,13 +210,16 @@ registerOverlay({
 // channel).
 registerOverlay({
   id: 'needs-you',
-  render: ({ close, dispatchPrompt }) => (
-    <NeedYouContent
-      onDispatch={(msg, opts) => (dispatchPrompt ? dispatchPrompt(msg, opts) : false)}
-      close={close}
-    />
-  ),
+  render: ({ close, dispatchPrompt }) => <NeedsYouSurface close={close} dispatchPrompt={dispatchPrompt} />,
 });
+
+function NeedsYouSurface({ close, dispatchPrompt }: { close: () => void; dispatchPrompt?: DispatchPrompt }) {
+  const { openOverlay } = useOverlay();
+  return (
+    <NeedYouContent onDispatch={(msg, opts) => (dispatchPrompt ? dispatchPrompt(msg, opts) : false)} close={close}
+      onOpenBots={() => openOverlay('bots')} />
+  );
+}
 
 // ── bots (design docs/design/2026-11-27-bots.md §9, 2026-12-01-bots-entry.md §5, §5A) —
 // each Bot's pages in the left list (Work / Weekly report / Settings); the Inbox Bot's are the Inbox lanes

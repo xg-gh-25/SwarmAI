@@ -156,7 +156,7 @@ describe('I7: a package sent again', () => {
     expect(cardIds()).toEqual(['t2']);                              // the earlier attempt is not a card
     expect(screen.queryAllByTestId('so-group-line')).toHaveLength(0);
     // which attempt, after the live stage, in the card's one sentence (never in the title)
-    expect(screen.getByTestId('so-now-line').textContent).toBe('On the Hive · BUILD 3/7 · attempt 2 · Edit backend/x.py');
+    expect(screen.getByTestId('so-now-line').textContent).toBe('On the Hive · BUILD 3/7 · attempt 2 · editing x.py');
     expect(screen.getByTestId('so-run-title').textContent).not.toContain('attempt');
     fireEvent.click(screen.getByTestId('so-run-title'));
     const tries = await screen.findAllByTestId('swarm-out-review-attempt');
@@ -276,7 +276,7 @@ describe('the card, the walk and the sections', () => {
     // the five stations, the still partial fill after the current one, the now line
     expect(within(inGroup).getAllByTestId('so-station')).toHaveLength(5);
     expect(inGroup.querySelectorAll('.so-flow')).toHaveLength(1);
-    expect(within(inGroup).getByTestId('so-now-line').textContent).toContain('backend/x.py');
+    expect(within(inGroup).getByTestId('so-now-line').textContent).toContain('editing x.py');
   });
 
   it('J walks the runs in the order shown: the groups as sorted, then the loose runs', async () => {

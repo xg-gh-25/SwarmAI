@@ -496,6 +496,44 @@ def _parse_utc(value: str) -> datetime:
     return out if out.tzinfo else out.replace(tzinfo=timezone.utc)
 
 
+def _verdicts(conn: sqlite3.Connection, weekly: dict[str, dict[str, list[str]]],
+              stored: dict[str, dict[str, list[str]]]) -> dict[tuple[str, str], bool]:
+    """``{(session, week): the person corrected Swarm}`` as the judge last said it: only of
+    session-weeks the person wrote in, and not one made on other text than theirs now once
+    the judge has given up on it."""
+    given_up = _given_up(conn)
+    out = {}
+    for sid, week, corrected, count, digest in conn.execute(
+            "SELECT session_id, week, corrected, n_messages, text_digest FROM correction_backfill"):
+        texts, whole = weekly.get(week, {}).get(sid), stored.get(week, {}).get(sid, [])
+        if texts and (_judged_on((count, digest), texts, whole)
+                      or not _abandoned(given_up, (sid, week), texts, whole)):
+            out[(sid, week)] = bool(corrected)
+    return out
+
+
+def week_verdicts(now: datetime | None = None, n: int = WEEKS_SHOWN) -> dict[str, dict[str, bool]]:
+    """``{week: {session: the person corrected Swarm in it}}`` for the last *n* weeks: the
+    verdicts every "not corrected" share is made of. A page that shows such a share reads it
+    here when it is opened (the Quality page: ``core.eval_followups.online_state``), so two
+    pages never answer one question by two measures. A week with no verdict is left out."""
+    from . import health
+    now = now or datetime.now(timezone.utc)
+    spans = weeks(now, n)
+    data = health._data_ro()
+    try:
+        weekly, stored = _weekly(_rows(data, spans[0][1], spans[-1][2]), spans)
+        with closing(health.connect_health()) as conn:
+            verdicts = _verdicts(conn, weekly, stored)
+    finally:
+        if data is not None:
+            data.close()
+    out: dict[str, dict[str, bool]] = {}
+    for (sid, week), corrected in verdicts.items():
+        out.setdefault(week, {})[sid] = corrected
+    return out
+
+
 def series(data: sqlite3.Connection | None, conn: sqlite3.Connection, corrections: list[dict],
            covered_from: datetime | None, now: datetime,
            reviews: dict[str, str] | None = None) -> list[dict]:
@@ -511,14 +549,7 @@ def series(data: sqlite3.Connection | None, conn: sqlite3.Connection, correction
     rows = _rows(data, spans[0][1], spans[-1][2])
     messages = _persons(rows)
     weekly, stored = _weekly(rows, spans)
-    given_up = _given_up(conn)
-    verdicts = {}
-    for sid, week, corrected, count, digest in conn.execute(
-            "SELECT session_id, week, corrected, n_messages, text_digest FROM correction_backfill"):
-        texts, whole = weekly.get(week, {}).get(sid), stored.get(week, {}).get(sid, [])
-        if texts and (_judged_on((count, digest), texts, whole)
-                      or not _abandoned(given_up, (sid, week), texts, whole)):
-            verdicts[(sid, week)] = bool(corrected)
+    verdicts = _verdicts(conn, weekly, stored)
     recs_by_week: dict[str, list[dict]] = {}
     for c in persons_corrections(data, corrections):
         recs_by_week.setdefault(correction_week(c, messages), []).append(c)

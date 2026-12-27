@@ -174,7 +174,7 @@ describe('waits on the person: the tab and the panel read one judgment', () => {
     expect([...counted, 'q1'].sort()).toEqual(you);
     const a = activityOf({ runs, asks, errors: [] });
     expect(a.waiting).toBe(you.length);
-    expect(a.running).toBe(1);
+    expect(a.running).toBe(3);                                         // r1, and a1 and s2 the agent works on
   });
 });
 

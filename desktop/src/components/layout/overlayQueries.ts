@@ -14,6 +14,7 @@
  * - `overlayQuery`       the option builders, per overlay
  * - `NAV_PREFETCH`       what to prefetch for a nav item
  * - `prefetchNav(qc, id)` / `invalidateOverlay(qc, id)`
+ * - `warmPlaces(qc, ctx)` read every place once after the app starts, and keep it
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { todosService } from '../../services/todos';
@@ -348,6 +349,22 @@ export function prefetchNav(qc: QueryClient, id: OverlayId, ctx: PrefetchCtx = {
   loadOverlayChunk(id);   // the overlay's code (overlayChunks), then its data
   for (const opts of NAV_PREFETCH[id]?.(ctx) ?? []) {
     void qc.prefetchQuery(opts).catch(() => { /* the overlay's own query reports it */ });
+  }
+}
+
+/** The pages whose first read takes seconds on a busy machine, in the order they are read. */
+const WARM: OverlayId[] = ['needs-you', 'history', 'artifacts', 'brain-hub', 'library', 'context', 'todo'];
+
+/** Read the places' opening data once, one page after the other (never all at once: the
+ *  person is starting to work), and keep it for as long as the app runs, so a page opens on
+ *  what it last knew and refreshes behind it, never on "Loading". Only data: the code of a
+ *  page still loads with its first hover. Returns when all is read; never throws. */
+export async function warmPlaces(qc: QueryClient, ctx: PrefetchCtx = {}): Promise<void> {
+  for (const id of WARM) {
+    for (const opts of NAV_PREFETCH[id]?.(ctx) ?? []) {
+      qc.setQueryDefaults(opts.queryKey, { gcTime: Infinity });
+      await qc.prefetchQuery({ ...opts, gcTime: Infinity }).catch(() => { /* the page's own read reports it */ });
+    }
   }
 }
 

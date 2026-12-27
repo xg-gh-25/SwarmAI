@@ -96,6 +96,60 @@ def test_every_week_is_measured_by_the_judge_and_checked_by_the_record(env):
     assert back3["judged"] == 0 and back3["not_corrected_rate"] is None
 
 
+def test_the_verdicts_another_page_reads_are_the_ones_the_share_is_made_of(env):
+    """week_verdicts is what the Quality page counts: the same sessions, the same answer."""
+    data = env["data"]
+    for i in range(4):
+        say(data, f"a{i}", 0, "hi")
+    say(data, "b0", 1, "hi")
+    data.commit()
+    with health.connect_health() as conn:
+        for sid, corrected in (("a0", 1), ("a1", 0), ("a2", 0), ("nobody", 1)):   # a3: not judged
+            verdict(conn, sid, 0, corrected)
+        verdict(conn, "b0", 1, 1)
+        conn.commit()
+        this = cl.series(data, conn, [], None, NOW)[-1]
+    got = cl.week_verdicts(NOW, 2)
+    assert got == {cl.week_label(week_start(0)): {"a0": True, "a1": False, "a2": False},
+                   cl.week_label(week_start(1)): {"b0": True}}
+    mine = got[this["week"]]
+    assert (len(mine), sum(mine.values())) == (this["judged"], this["corrected"])
+
+
+def test_the_quality_page_counts_the_corrected_sessions_as_needs_you_does(env, monkeypatch):
+    """The stored run keeps its own count; the page shows this one, now and per week."""
+    from core.eval_followups import with_corrected_share
+    data = env["data"]
+    said = [("a", 0, [1, 0, 0]), ("b", 1, [1, 1, 0]), ("c", 5, [1, 1, 1])]
+    for name, back, _marks in said:
+        for i in range(3):
+            say(data, f"{name}{i}", back, "hi")
+    data.commit()
+    with health.connect_health() as conn:
+        for name, back, marks in said:
+            for i, corrected in enumerate(marks):
+                verdict(conn, f"{name}{i}", back, corrected)
+        conn.commit()
+        window = cl.trend(cl.series(data, conn, [], None, NOW))["now"]
+    label = [cl.week_label(week_start(b)) for b in range(6)]
+    state = {"checks": {"O1_LANGUAGE": {"rate": 0.1}, "O3_CORRECTIONS": {"checked": 60, "failed": 46, "rate": 0.77,
+                                                                      "examples": [{"title": "A chat"}]}},
+             "trend": [{"week": label[5], "rates": {}}, {"week": label[2], "rates": {"O3_CORRECTIONS": 0.9}},
+                       {"week": label[1], "rates": {"O1_LANGUAGE": 0.1, "O3_CORRECTIONS": 0.9}}]}
+    got = with_corrected_share(state, NOW)
+    o3 = got["checks"]["O3_CORRECTIONS"]
+    assert o3 == {"checked": 6, "failed": 3, "rate": 0.5, "weeks": 4, "examples": [{"title": "A chat"}]}
+    assert (o3["checked"], o3["failed"], o3["rate"]) == (window["judged"], window["corrected"], window["rate"])
+    assert [t["rates"] for t in got["trend"]] == [{"O3_CORRECTIONS": 1.0}, {},
+                                                  {"O1_LANGUAGE": 0.1, "O3_CORRECTIONS": 0.6667}]
+    assert state["checks"]["O3_CORRECTIONS"]["checked"] == 60          # the file's own dict is not touched
+    # nothing to read: no number, not the stored one and not zero
+    monkeypatch.setattr(cl, "week_verdicts", lambda *_a: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+    got = with_corrected_share(state, NOW)
+    assert "O3_CORRECTIONS" not in got["checks"] and got["checks"]["O1_LANGUAGE"] == {"rate": 0.1}
+    assert with_corrected_share(None) is None
+
+
 def test_a_review_before_the_last_message_is_no_clean_record(env):
     data = env["data"]
     say(data, "s1", 0, "a")

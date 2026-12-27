@@ -4745,13 +4745,38 @@ class SQLiteDatabase(BaseDatabase):
                 "FROM sessions WHERE id = ?", (session_id,))).fetchone()
         return row[0] if row and isinstance(row[0], str) and row[0] else None
 
+    async def session_short_titles(self, session_ids: "Sequence[str] | None" = None) -> dict[str, str]:
+        """``{session id: short title}`` of these sessions that have one (None: all)."""
+        if session_ids is not None and not session_ids:
+            return {}
+        only = "" if session_ids is None else f" AND id IN ({','.join('?' * len(session_ids))})"
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            rows = await (await conn.execute(
+                "SELECT id, json_extract(metadata, '$.short_title') FROM sessions "
+                f"WHERE json_valid(metadata) AND json_extract(metadata, '$.short_title') IS NOT NULL{only}",
+                tuple(session_ids or ()))).fetchall()
+        return {r[0]: r[1] for r in rows if isinstance(r[1], str) and r[1]}
+
+    async def sessions_named(self, words: "Sequence[str]", limit: int, workspace_id: "str | None" = None) -> list[dict]:
+        """The sessions whose short title holds every one of *words*, the latest used first."""
+        name = "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.short_title') END"
+        where = " AND ".join([f"instr(lower({name}), lower(?)) > 0"] * len(words)) or "0"
+        scope, args = ("", list(words)) if workspace_id is None else (" AND workspace_id = ?", [*words, workspace_id])
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            rows = await (await conn.execute(
+                "SELECT id, agent_id, title, created_at, last_accessed FROM sessions "
+                f"WHERE {where}{scope} ORDER BY last_accessed DESC LIMIT ?", (*args, limit))).fetchall()
+        return [dict(zip(("id", "agent_id", "title", "created_at", "last_accessed"), r)) for r in rows]
+
     async def set_session_short_title(self, session_id: str, title: str) -> None:
-        """Keep it, in place, like ``hooks_rev`` below: nothing else of the metadata moves."""
+        """Keep it, in place, like ``hooks_rev`` below: nothing else of the metadata moves.
+        A title already kept stays: a tab and a list may name one chat at the same time."""
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             await conn.execute(
                 "UPDATE sessions SET metadata = json_set(COALESCE(NULLIF(metadata, ''), '{}'), "
                 "'$.short_title', ?) WHERE id = ? "
-                "AND json_valid(COALESCE(NULLIF(metadata, ''), '{}'))", (title, session_id))
+                "AND json_valid(COALESCE(NULLIF(metadata, ''), '{}')) "
+                "AND COALESCE(json_extract(NULLIF(metadata, ''), '$.short_title'), '') = ''", (title, session_id))
             await conn.commit()
 
     async def last_message_rev(self, session_id: str) -> "int | None":

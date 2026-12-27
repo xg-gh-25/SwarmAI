@@ -117,7 +117,7 @@ export function LibraryContent() {
   const clear = () => { setQuery(''); setSubmitted(''); };
 
   return (
-    <div className="flex h-full min-h-0 flex-col p-5" data-testid="library-overlay">
+    <div className="page-col flex h-full min-h-0 flex-col px-7 py-5" data-testid="library-overlay">
       <SurfaceTabs label={t('ui.LibraryOverlay.tabsLabel')} controls={PANEL_ID} value={tab} onChange={(k) => { clear(); setTab(k); }}
         help="how" inline={(row) => <div className="mb-4">{row}</div>} items={[
           { key: 'recent', label: t('ui.LibraryOverlay.tabRecent'), testid: 'library-tab-recent' },
@@ -321,7 +321,7 @@ function RecentRow({ it }: { it: RecentItem }) {
       className={`grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--color-hover)] ${FOCUS}`}>
       <span className="min-w-0 truncate text-body">
         <span aria-hidden className="mr-2.5 inline-block h-[7px] w-[7px] rounded-full align-[1px]" style={{ background: SOURCE_COLOR[it.source] }} />
-        {folder} · {readableName(it.path)}
+        {folder} · {it.title || readableName(it.path)}
       </span>
       <span className={`flex items-baseline gap-3.5 whitespace-nowrap text-small tabular-nums ${MUTED}`}>
         {units > 0 && <b className="font-semibold" style={{ color: SOURCE_COLOR.cdf }} data-testid="library-recent-units">{t('ui.LibraryOverlay.units', { count: units })}</b>}

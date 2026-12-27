@@ -23,6 +23,7 @@ Requirements: 26.1, 26.4, 26.5, 35.1, 35.6, 8.1, 8.2, 8.3, 8.4, 8.5, 10.1, 10.2,
 """
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from schemas.message import ChatRequest, ChatSessionResponse, AnswerQuestionRequest
 from schemas.chat_thread import ChatThreadResponse
 from schemas.context import ThreadBindRequest, ThreadBindResponse
@@ -983,9 +984,25 @@ async def list_sessions(
             last_accessed_at=s.last_accessed,
             work_dir=s.work_dir,
             unattended=s.session_id in openings and openings[s.session_id].unattended,
+            short_title=openings[s.session_id].short if s.session_id in openings else None,
         )
         for s in sessions
     ]
+
+
+class ShortTitlesRequest(BaseModel):
+    """The chats a list shows that have no short title yet."""
+    ids: list[str] = Field(min_length=1, max_length=40)
+
+
+@router.post("/sessions/short-titles")
+async def make_short_titles(body: ShortTitlesRequest) -> dict:
+    """``{"titles": {session id: title}}``: the few words each chat is named by, made for
+    those that have none (one model call per 20) and kept (core/session_titles). A chat
+    that could not be named is left out."""
+    from core.session_titles import short_titles
+
+    return {"titles": await short_titles(body.ids)}
 
 
 @router.get("/sessions/admission-state")

@@ -21,7 +21,8 @@ import {
   useUsageReport,
   type UsageDimension, type UsageGroup, type UsageReport, type UsageTop, type UsageWindow,
 } from '../../services/usage';
-import { change, money, pct, rowCost, SURFACE_COLOR, tokens } from './format';
+import { useShortTitles } from '../../pages/chat/shortTitle';
+import { change, groupName, money, pct, rowCost, SURFACE_COLOR, tokens } from './format';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
@@ -173,7 +174,7 @@ function Bars({ r }: { r: UsageReport }) {
         <div className={`mt-1.5 flex gap-3 text-[11px] ${muted}`}>
           {surfaces.map((s) => (
             <span key={s} className="inline-flex items-center gap-1">
-              <i className="inline-block h-2 w-2 rounded-sm" style={{ background: SURFACE_COLOR[s] ?? '#7d8590' }} />{s}
+              <i className="inline-block h-2 w-2 rounded-sm" style={{ background: SURFACE_COLOR[s] ?? '#7d8590' }} />{groupName(t, 'surface', { key: s })}
             </span>
           ))}
         </div>
@@ -213,7 +214,7 @@ function Where({ r }: { r: UsageReport }) {
             const share = total > 0 && cost != null ? g.cost_usd / total : null;
             return (
               <tr key={g.key ?? '—'} className="border-t border-[var(--color-border)]" data-testid="usage-where-row">
-                <td className="px-2 py-1.5">{g.key ?? t('usage.none')}</td>
+                <td className="px-2 py-1.5" title={g.key ?? undefined} data-testid="usage-where-name">{groupName(t, d, g)}</td>
                 <td className="px-2 py-1.5">
                   {share != null && share > 0
                     ? <span className="flex items-center gap-2"><span className="h-1.5 rounded bg-[var(--color-zone-system)]" style={{ width: `${Math.max(2, share * 180)}px` }} />{pct(share)}</span>
@@ -267,7 +268,8 @@ function Top({ r, close, resumeSession }: { r: UsageReport } & UsageViewProps) {
     if (which === 'hive') return () => { close?.(); openSwarmOutSettings(); };
     return null;
   };
-  const label = (g: UsageGroup) => g.title || (which === 'hive' ? g.machine : null) || g.key || t('usage.none');
+  const names = useShortTitles(which === 'sessions' ? rows.map((g) => g.key).filter((k): k is string => !!k) : []);
+  const label = (g: UsageGroup) => (which === 'sessions' && g.key ? names[g.key] : null) || g.title || (which === 'hive' ? g.machine : null) || g.key || t('usage.none');
   return (
     <section data-testid="usage-top">
       <h3 className="mb-2 mt-7 flex items-center gap-2.5 text-body font-semibold">
@@ -279,7 +281,7 @@ function Top({ r, close, resumeSession }: { r: UsageReport } & UsageViewProps) {
         <table className="w-full border-collapse text-meta">
           <thead>
             <tr className={`text-left text-[11px] ${dim}`}>
-              <th className="px-2 pb-1.5 font-medium">{t(`usage.top.${which}`)}</th>
+              <th className="w-[52%] px-2 pb-1.5 font-medium">{t(`usage.top.${which}`)}</th>
               <th className="px-2 pb-1.5 text-right font-medium">{t('usage.col.cost')}</th>
               <th className="px-2 pb-1.5 text-right font-medium">{t(which === 'sessions' ? 'usage.col.turns' : 'usage.col.calls')}</th>
               <th className="px-2 pb-1.5 text-right font-medium">{t(which === 'sessions' ? 'usage.col.perTurn' : 'usage.col.perCall')}</th>
@@ -292,7 +294,7 @@ function Top({ r, close, resumeSession }: { r: UsageReport } & UsageViewProps) {
               const cost = rowCost(g);
               return (
                 <tr key={g.key ?? ''} className="border-t border-[var(--color-border)]" data-testid="usage-top-row">
-                  <td className="max-w-0 truncate px-2 py-1.5" title={label(g) ?? undefined}>{label(g)}</td>
+                  <td className="max-w-0 truncate px-2 py-1.5" title={g.title ?? label(g) ?? undefined}>{label(g)}</td>
                   <td className="px-2 py-1.5 text-right">{cost ?? t('usage.costUnknown')}</td>
                   <td className="px-2 py-1.5 text-right">{g.calls}</td>
                   <td className="px-2 py-1.5 text-right">{cost != null && g.calls ? money(g.cost_usd / g.calls) : ''}</td>

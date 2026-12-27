@@ -141,7 +141,8 @@ export function groupOutcomes(files: Product[], runTitle: (id: string) => string
       key, run, files: sorted, main,
       kind: kindOf(key, sorted),
       brain: norm(main.path).match(/^Projects\/([^/]+)\//)?.[1] ?? null,
-      title: (run && runTitle(run)) || friendlyTitle(run ? main.path : key),
+      // the run's name, else what its page or report calls itself, else the file or folder name
+      title: (run && runTitle(run)) || main.title || friendlyTitle(run ? main.path : key),
       at: sorted[0].lastTouched,
     };
   }).sort((a, b) => newest(a.files[0], b.files[0]));

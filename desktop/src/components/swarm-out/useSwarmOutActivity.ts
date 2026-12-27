@@ -3,7 +3,7 @@
  * runs are running there now, and how many questions are waiting for the person.
  *
  * Read from /api/swarm-out/runs, the same source as the panel (live.ts uses this
- * function for its own numbers):
+ * function for its own numbers), so the nav and the page never say two numbers:
  * - `waiting` = what waits on the person: the open questions (asks), plus a run the
  *   Hive says is waiting whose question has not been mirrored here (no ask at all). An
  *   ask whose answer the Hive refused is listed as not delivered but does not count
@@ -17,10 +17,10 @@
  *   is reviewing, landing or judging is not counted; else (null) its stage is awaiting
  *   acceptance, or stopped with a command to give (re-run or discard; backend
  *   core/swarm_out_settle), or its records this Host removes soon.
- * - `running` = runs whose state is running on their Hive (backend run_state: streaming,
- *   preparing, starting or stopping). A run waiting on the person is not running, and a
- *   run whose state is unknown (`running` null) is not counted: the tab never claims
- *   work it has not seen.
+ * - `running` = the pieces of work the board lists under Running that do not wait on the
+ *   person (runGroups.boardPieces): at work on their Hive, or back and being reviewed,
+ *   landed or judged by the agent. The runs of one plan are one piece, as on the board. A run whose state is unknown (`running` null) is not counted:
+ *   the tab never claims work it has not seen.
  *
  * It reads Swarm Out's one shared runs poll (./runsPoll) and keeps it going while the
  * tab exists, also when Swarm Out is not the active tab — that is when the signal
@@ -29,7 +29,8 @@
  */
 import { useMemo } from 'react';
 import type { SwarmOutAsk, SwarmOutRun, SwarmOutRuns } from '../../services/swarmOut';
-import { DONE_STAGES, stageOf, waitsOnPerson } from './runReview';
+import { boardPieces } from './runGroups';
+import { boardParts, DONE_STAGES, stageOf, waitsOnPerson } from './runReview';
 import { useSharedRuns } from './runsPoll';
 
 export interface SwarmOutActivity {
@@ -73,10 +74,18 @@ export function toSettle(r: SwarmOutRun): boolean {
   return waitsOnPerson(r);
 }
 
+/** The board's pieces of work under Running, less those that wait on the person. */
+function followed(d: SwarmOutRuns): number {
+  const now = Date.now();
+  const seen = d.runs.filter((r) => r.state !== 'unknown');
+  const { running, you } = boardPieces({ ...boardParts(seen, d.asks, now), all: seen, plans: null, asks: d.asks, now }).counts;
+  return running - you;
+}
+
 export function activityOf(d: SwarmOutRuns): SwarmOutActivity {
   return {
     waiting: d.asks.filter((a) => askWaitsOnPerson(a, d.runs)).length + waitingUnasked(d).length + d.runs.filter(toSettle).length,
-    running: d.runs.filter((r) => r.state === 'running').length,
+    running: followed(d),
   };
 }
 

@@ -174,7 +174,7 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
   return (
       <div className="flex-1 min-h-0 flex" data-testid="history-overlay">
         {/* LEFT — session list */}
-        <div className="w-80 shrink-0 flex flex-col min-h-0">
+        <div className="w-[clamp(300px,34%,460px)] shrink-0 flex flex-col min-h-0">
           {(scope === 'unattended' || unattended > 0 || sessions.some((s) => s.unattended)) && (
             <div className="px-3 pt-3">
               <Segmented value={scope} onChange={setScope} options={[
@@ -200,7 +200,7 @@ export function HistoryContent({ agentId, onDeleteSession, onResume, close }: Hi
         </div>
 
         {/* RIGHT — read-only preview. min-w floor so the pane can't collapse to
-            0 when the modal clamps narrow (list is a fixed 320px). */}
+            0 on a narrow window (the list keeps at least 300px). */}
         <div className="history-sheet flex-1 flex flex-col min-h-0 min-w-[280px] overflow-hidden" data-testid="history-preview">
           {!previewSession ? (
             <div className="flex-1 flex items-center justify-center text-small text-[var(--color-text-muted)]">

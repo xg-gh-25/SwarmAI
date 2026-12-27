@@ -102,3 +102,75 @@ async def test_the_route(model):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.post("/chat/sessions/ti-6/short-title")).json() == {"title": "Parser fix"}
         assert (await c.post("/chat/sessions/none/short-title")).json() == {"title": None}
+
+
+async def test_a_list_is_named_in_one_call_and_kept(model):
+    await _chat("tl-1", "看一下我们的 Canvas，想整体优化")
+    await _chat("tl-2", "看一下我们的 Bots，重新设计")
+    await _chat("tl-3")                                     # nothing said
+    await _chat("tl-4", "[Bot review] of a change")         # started by itself
+    await _chat("tl-5", "hi")                               # the model leaves it out
+    model.says = {"titles": [{"n": 0, "title": "Canvas 优化"}, {"n": 1, "title": "Bots 重新设计"},
+                             {"n": 9, "title": "no such chat"}, {"n": 2, "title": ""}, "junk"]}
+    ids = ["tl-1", "tl-2", "tl-3", "tl-4", "tl-5", "tl-1", "no-such"]
+    assert await st.short_titles(ids) == {"tl-1": "Canvas 优化", "tl-2": "Bots 重新设计"}
+    assert len(model.prompts) == 1 and "[Bot review]" not in model.prompts[0]
+    # kept: the tab and the list read the same name, and only the unnamed one is asked again
+    assert await st.short_title("tl-1") == "Canvas 优化"
+    model.says = {"titles": []}
+    assert await st.short_titles(["tl-1", "tl-2"]) == {"tl-1": "Canvas 优化", "tl-2": "Bots 重新设计"}
+    assert len(model.prompts) == 1
+
+
+async def test_a_long_list_is_named_in_batches_and_a_failing_model_names_none(model, monkeypatch):
+    monkeypatch.setattr(st, "BATCH", 2)
+    for n in range(3):
+        await _chat(f"tb-{n}", f"topic {n}")
+    model.says = {"titles": [{"n": 0, "title": "First"}, {"n": 1, "title": "Second"}]}
+    assert await st.short_titles([f"tb-{n}" for n in range(3)]) == {"tb-0": "First", "tb-1": "Second", "tb-2": "First"}
+    assert len(model.prompts) == 2
+    await _chat("tb-9", "topic 9")
+    model.says = RuntimeError("no model")
+    assert await st.short_titles(["tb-0", "tb-9"]) == {"tb-0": "First"}
+
+
+async def test_the_chat_list_carries_the_short_title_beside_the_first_words(model):
+    from routers import chat
+    await _chat("tc-1", "Please fix the parser")
+    model.says = {"titles": [{"n": 0, "title": "Parser fix"}]}
+    app = FastAPI()
+    app.include_router(chat.router, prefix="/chat")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        assert (await c.post("/chat/sessions/short-titles", json={"ids": ["tc-1"]})).json() == {"titles": {"tc-1": "Parser fix"}}
+        assert (await c.post("/chat/sessions/short-titles", json={"ids": []})).status_code == 422
+        row = next(r for r in (await c.get("/chat/sessions")).json() if r["id"] == "tc-1")
+    assert (row["title"], row["short_title"]) == ("Please fix the parser", "Parser fix")
+
+
+async def test_a_tab_and_a_list_naming_one_chat_at_once_end_with_one_name(model, monkeypatch):
+    await _chat("tr-1", "Fix the parser")
+    real = st._ask
+
+    def slow(message):
+        import asyncio as aio      # the list names it while the tab's call is on its way
+        aio.run_coroutine_threadsafe(db.set_session_short_title("tr-1", "List name"), loop).result(5)
+        return real(message)
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(st, "_ask", slow)
+    assert await st.short_title("tr-1") == "List name" == await db.session_short_title("tr-1")
+
+
+async def test_a_search_finds_a_chat_by_the_name_the_list_shows(model):
+    from routers import search
+    await _chat("ts-1", "please look at this thing")
+    await _chat("ts-2", "the zebra crossing")
+    await db.set_session_short_title("ts-1", "Zebra 100% layout")
+    app = FastAPI()
+    app.include_router(search.router, prefix="/search")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        def ids(q):
+            return c.get("/search/sessions", params={"query": q})
+        got = [r["id"] for r in (await ids("zebra")).json()]
+        assert got[0] == "ts-1" and got.count("ts-1") == 1
+        assert [r["id"] for r in (await ids("layout zebra")).json()][0] == "ts-1"
+        assert "ts-1" not in [r["id"] for r in (await ids("zebra%crossing")).json()]

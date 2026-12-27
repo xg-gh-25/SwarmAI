@@ -21,7 +21,8 @@ import { terminalLocation } from '../../stores/terminalLocation';
 
 // ── Main Component ──────────────────────────────────────────────────────────
 
-export function BottomBar() {
+/** `composer`: a message box is on screen (a chat or Swarm Out), so its keys are said. */
+export function BottomBar({ composer = true }: { composer?: boolean }) {
   const { t } = useTranslation();
   const mod = modKeyLabel();
   // Safe: useContext returns undefined when provider is missing (no throw)
@@ -142,6 +143,8 @@ export function BottomBar() {
           clipping at extreme narrow widths instead of rigid flex-shrink-0 which would
           push the left status section off-screen. pr-1.5 avoids window edge clip. */}
       <div className="flex items-center gap-3.5 pr-1.5 tabular-nums text-[11px] overflow-x-hidden">
+        {/* the message box's own keys, while there is one on screen */}
+        {composer && <>
         <span className="flex items-center gap-1">
           <kbd className="bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)] px-1.5 py-0.5 rounded-[4px]">Enter</kbd>
           <span>{t('nav.hint.send', 'send')}</span>
@@ -150,6 +153,7 @@ export function BottomBar() {
           <kbd className="bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)] px-1.5 py-0.5 rounded-[4px]">Shift+Enter</kbd>
           <span>{t('nav.hint.newline', 'newline')}</span>
         </span>
+        </>}
         <span className="flex items-center gap-1">
           <kbd className="bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)] px-1.5 py-0.5 rounded-[4px]">{mod}1-9</kbd>
           <span>{t('nav.hint.tab', 'tab')}</span>

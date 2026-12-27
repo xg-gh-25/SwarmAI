@@ -271,7 +271,8 @@ describe('the running card', () => {
   it('a running one names its stage and its tool line', () => {
     render(<RunBoard scope="session" sessionId="S1" source={source([run('r1', 'running')])} now={NOW} />);
     const now = screen.getByTestId('so-now-line');
-    expect(now.textContent).toBe('On the Hive · BUILD 2/5 · Edit backend/x.py');
+    expect(now.textContent).toBe('On the Hive · BUILD 2/5 · editing x.py');
+    expect(now.title).toContain('Edit backend/x.py');       // the raw call on hover
     expect(screen.getByTestId('so-run-card').outerHTML).not.toMatch(/status-warning/);
   });
 

@@ -2662,7 +2662,7 @@ def compare_repeats(history: list[dict], runs: list[dict]) -> dict:
 def _report_follow_ups(run_result: dict, history: list, golden_set: dict, root: Path) -> list:
     """The report's first section: core.eval_followups.build_follow_ups over this run
     and the earlier ones (newest first), the same list the dashboard shows."""
-    from core.eval_followups import build_follow_ups
+    from core.eval_followups import build_follow_ups, with_corrected_share
 
     runs = [run_result] + [h for h in reversed(history) if h.get("run_id") != run_result.get("run_id")]
 
@@ -2675,7 +2675,7 @@ def _report_follow_ups(run_result: dict, history: list, golden_set: dict, root: 
     # The report is a file on disk (and may sit in a git-tracked workspace): no
     # session titles or ids in it — those are shown in the dashboard only.
     return build_follow_ups(runs, (golden_set or {}).get("cases") or [],
-                            _state(".session-quality-state.json"),
+                            with_corrected_share(_state(".session-quality-state.json")),
                             shadowed=(golden_set or {}).get("shadowed_private_ids") or (),
                             daily_canary=_state(".eval-canary-daily.json"),
                             include_session_text=False)

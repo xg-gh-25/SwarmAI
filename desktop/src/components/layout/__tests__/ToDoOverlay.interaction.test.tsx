@@ -68,6 +68,18 @@ function mkTodo(over: Partial<ToDo> = {}): ToDo {
 const mockList = (rows: ToDo[]) => (todosService.list as ReturnType<typeof vi.fn>).mockResolvedValue(rows);
 const mockHistory = (rows: ToDo[] = []) => (todosService.history as ReturnType<typeof vi.fn>).mockResolvedValue({ todos: rows, count: rows.length });
 
+describe('while the ToDos load', () => {
+  it('never says there are none', async () => {
+    let answer: (v: never[]) => void = () => {};
+    vi.mocked(todosService.list).mockReturnValue(new Promise((r) => { answer = r as typeof answer; }));
+    vi.mocked(todosService.history).mockResolvedValue({ todos: [] } as never);
+    renderQ(<ToDoContent close={() => {}} />);
+    expect(screen.getByTestId('todo-empty-hint').textContent).toBe('');
+    answer([]);
+    await waitFor(() => expect(screen.getByTestId('todo-empty-hint').textContent).not.toBe(''));
+  });
+});
+
 describe('ToDoOverlay (flat table)', () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -1651,8 +1651,6 @@
       "swarmRun_other": "Swarm Run · {{count}} 个 work package"
     },
     "note": {
-      "moved": "左侧导航的 Hive 卡片并到了这里。",
-      "movedDetail": "机器在哪、在做什么看「运行」；只有你做的几件事（加一台、删除、登录信息、Elastic Workers）在「设置」。",
       "elastic": "新增 Elastic Workers（AgentCore Runtime）：",
       "elasticDetail": "Hive 都忙或都停着时，任务先到这里，不用等开机。没有任务时不花钱；SwarmAI 已在你的账户里准备好了。不想用，在「设置」里关掉。",
       "ok": "知道了"
@@ -1822,7 +1820,15 @@
       "unsentOut": "{{wps}} 已派出，这里没有它的记录",
       "unsentSince": "{{since}} 起",
       "unsentOpen_one": "{{count}} 个计划还没完成，由派出它的 agent 处理",
-      "unsentOpen_other": "{{count}} 个计划还没完成，由派出它们的 agent 处理"
+      "unsentOpen_other": "{{count}} 个计划还没完成，由派出它们的 agent 处理",
+      "doing": {
+        "edit": "在改 {{file}}",
+        "read": "在读 {{file}}",
+        "command": "在跑一条命令",
+        "search": "在搜索",
+        "agent": "派了一个助手在做",
+        "tool": "在用 {{tool}}"
+      }
     },
     "hist": {
       "range": "时间范围",
@@ -2422,6 +2428,46 @@
       "imported": "其中 {{cost}} 来自更早的记录，是估算",
       "liveSince": "从 {{date}} 起，用量边用边记",
       "noHive": "Hive 还没有上报（更新到新版本后自动并入）"
+    },
+    "name": {
+      "host": "本机",
+      "surface": {
+        "chat": "会话",
+        "channel": "Slack 等渠道",
+        "cdf": "学习知识",
+        "background": "后台工作",
+        "job": "定时任务",
+        "eval": "质量检查",
+        "pipeline": "流水线",
+        "hive": "Hive"
+      },
+      "feature": {
+        "chats": "会话和其中的工作",
+        "cdf": "学习知识（其他）",
+        "cdf_s0": "学习：新建 Brain",
+        "cdf_s4": "从代码提交学习",
+        "cdf_s4_correction": "按代码提交修正旧知识",
+        "cdf_s6": "从 Hive 任务学习",
+        "cdf_s7": "从会话学习",
+        "cdf_health": "检查学到的内容",
+        "cdf_user_check": "核对你说过的话",
+        "brain_mistake_audit": "每月错误复盘",
+        "audit_followup": "复盘后的跟进",
+        "summarize_session": "会话摘要",
+        "inbox_triage": "整理 Inbox",
+        "inbox_draft": "起草回复",
+        "inbox_trends": "挑选资讯",
+        "bots_reader": "Bot 读取来源",
+        "eval_session_score": "给会话评分",
+        "eval_judge": "质量检查评审",
+        "job_slack_dm": "在 Slack 里回答",
+        "job_memory_health": "记忆检查",
+        "chat_title": "给会话取名",
+        "background_chat_title": "给会话取名",
+        "model_probe": "检查模型能否应答",
+        "settings_model_probe": "检查模型能否应答",
+        "unattributed": "不清楚"
+      }
     }
   },
   "needYou": {
@@ -2552,6 +2598,13 @@
         "recorded": "已记下：重启 SwarmAI 后台服务后生效，这份数据换回使用；现在用的那份会另存，不会删除。",
         "lastTryFailed": "上次恢复没有成功：{{why}}"
       }
+    },
+    "emptyHere": "这里没有要你决定的事",
+    "elsewhere": {
+      "bots_one": "件事在 Bots 等你",
+      "bots_other": "件事在 Bots 等你",
+      "swarmOut_one": "件事在 Swarm Out 等你",
+      "swarmOut_other": "件事在 Swarm Out 等你"
     }
   },
   "cogLevel": {
@@ -3027,8 +3080,8 @@
     "loadFailed": "读取失败：{{error}}",
     "retry": "重试",
     "verdict": {
-      "week_one": "{{name}} 本周学到 {{count}} 条",
-      "week_other": "{{name}} 本周学到 {{count}} 条",
+      "week_one": "{{name}} 本周新增 {{count}} 条",
+      "week_other": "{{name}} 本周新增 {{count}} 条",
       "month_one": "{{name}} 本月学到 {{count}} 条",
       "month_other": "{{name}} 本月学到 {{count}} 条",
       "all_one": "{{name}} 一共学到 {{count}} 条",
@@ -3611,8 +3664,7 @@
       "noRunnerAgent": "还没有 Runner Agent",
       "factEntries_one": "{{n}} 条",
       "factEntries_other": "{{n}} 条",
-      "factThisWeek": "本周 +{{n}}",
-      "factLanded": "落地于 {{when}}",
+      "factThisWeek": "本周新增 {{n}}",
       "noDescription": "还没有描述",
       "openBrain": "打开 {{name}}",
       "selfTag": "Self",
@@ -3624,7 +3676,7 @@
       "brainCount_other": "{{count}} 个 Brain",
       "knowledgeEntries_one": "条知识",
       "knowledgeEntries_other": "条知识",
-      "learnedThisWeek": "本周学到",
+      "learnedThisWeek": "条是本周新增",
       "newBrain": "新建 Brain",
       "openItems_one": "{{count}} 个待处理事项",
       "openItems_other": "{{count}} 个待处理事项",
@@ -3724,14 +3776,14 @@
       "hideReport": "隐藏报告",
       "weeklyReport": "周报",
       "dddDocument": "Brain 文档",
-      "plusThisWeek": "本周 +{{n}}",
+      "plusThisWeek": "本周新增 {{n}}",
       "roleProduct": "优先级和非目标",
       "roleTech": "架构和约束",
       "roleImprovement": "失败和教训",
       "roleProject": "当前状态和决策",
       "thisWeek": "本周",
-      "entriesLearned_one": "条已学到",
-      "entriesLearned_other": "条已学到",
+      "entriesLearned_one": "条新增",
+      "entriesLearned_other": "条新增",
       "itemsWaiting_one": "项在 Need You 里等待",
       "itemsWaiting_other": "项在 Need You 里等待",
       "docsTouched": "改动的文档：",
@@ -3880,7 +3932,7 @@
       "evolutionLabel": "EVOLUTION · 被纠正过的判断",
       "entriesUnit": "条",
       "tokensNow": "{{tokens}} tokens",
-      "thisWeek": "本周 +{{count}}",
+      "thisWeek": "本周新增 {{count}}",
       "showAll": "全部 {{count}} 条",
       "showLess": "收起",
       "noEntries": "还没有条目。",
@@ -4477,7 +4529,7 @@
       "reflectAria": "Reflect 与 Evolution",
       "reflectTitle": "Reflect",
       "reflectSub": "从 run 中学习",
-      "reflectWeek": "本周学到 {{n}} 条",
+      "reflectWeek": "本周新增 {{n}} 条",
       "youAria": "你：{{n}} 项需要你",
       "youTitle": "你",
       "youSub": "需要时问你",

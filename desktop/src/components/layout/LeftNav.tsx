@@ -18,7 +18,7 @@
  *
  * `data-strand` marks what the light strand is drawn between (SwarmFlow), in order.
  */
-import { type CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { LAYOUT_CONSTANTS, useLayout } from '../../contexts/LayoutContext';
@@ -29,8 +29,11 @@ import { openExternal } from '../../utils/openExternal';
 import { closeOpenOverlays } from './useExclusiveOverlay';
 import { PLACES, placeOf, type PlaceId } from './navTable';
 import { useBotsWaitingCount, useSwarmOutCounts } from './navBadges';
-import { prefetchNav } from './overlayQueries';
+import { prefetchNav, warmPlaces } from './overlayQueries';
 import { GitHubIcon, NavSvgIcon, SwarmAILogo, type NavIconName } from './navIcons';
+
+/** After the app is up: the first chat loads before the other places are read ahead. */
+const WARM_AFTER_MS = 5_000;
 
 const REPO_URL = 'https://github.com/xg-gh-25/SwarmAI.git';
 
@@ -43,6 +46,13 @@ export function LeftNav() {
   const qc = useQueryClient();
   const botsWaiting = useBotsWaitingCount();
   const swarmOut = useSwarmOutCounts();
+
+  // once the chats are up: what each place opens on is read ahead, and kept
+  useEffect(() => {
+    if (!agentId) return undefined;
+    const timer = setTimeout(() => { void warmPlaces(qc, { agentId }); }, WARM_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [qc, agentId]);
 
   const page = placeOf(activeOverlay);
   const here: PlaceId | 'swarm' = page ?? (main.at === 'swarm-out' ? 'swarm-out' : 'swarm');
@@ -93,7 +103,7 @@ export function LeftNav() {
       <nav className="nav-keys" aria-label={t('ui.LeftNav.label')} data-testid="nav-icons">
         <Key {...entry('swarm-out')} onClick={() => { closeOpenOverlays(); goSwarmOut(); }}
           glyph="hive" tinted label={t(PLACES['swarm-out'].labelKey)}
-          waiting={(swarmOut?.waiting ?? 0) + (main.swarmOutWaits ? 1 : 0)} running={swarmOut?.running} />
+          waiting={swarmOut?.waiting} running={swarmOut?.running} />
         <Key {...entry('bots')} icon="bots" label={t(PLACES.bots.labelKey)} waiting={botsWaiting} />
         <Key {...entry('brain')} icon="hub" tinted label={t(PLACES.brain.labelKey)} />
       </nav>

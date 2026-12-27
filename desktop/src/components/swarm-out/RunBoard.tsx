@@ -84,7 +84,7 @@ import { usePlans } from './PlanView';
 import { boardPieces, doneDays, shownTitle, type BoardPieces, type DoneDay, type DoneRowItem } from './runGroups';
 import { AfterAndMark, DonePlanRow, RunGroupView, UnsentPlans, WpChip } from './RunGroup';
 import { IdleHero } from './IdleHero';
-import { nowSentence } from './runNow';
+import { liveWords, nowSentence } from './runNow';
 import { displayTitle } from './title';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -306,20 +306,17 @@ function OpenSessionButton({ r }: { r: SwarmOutRun }) {
 export interface CardHead { wp: string; after?: string[]; early?: string[]; closedLater?: string[]; attempt?: number; chip?: boolean }
 
 /** What happens now, the card's last row (./runNow), with the live tool line while it
- *  runs on its Hive. */
+ *  runs on its Hive, in words (the raw command on hover). */
 function NowLine({ r, now, asks, attempt }: { r: SwarmOutRun; now: number; asks: SwarmOutAsk[]; attempt?: number }) {
   const { t } = useTranslation();
   const said = nowSentence(t, r, now, asks, attempt);
   if (!said) return null;
   const n = r.state === 'running' ? r.live_now : null;
-  const tool = n && (n.tool || n.text) ? n : null;
+  const doing = liveWords(t, n);
   return (
     <div className="mt-2.5 text-body text-[var(--color-text-secondary)] line-clamp-2 break-words min-w-0" data-testid="so-now-line"
-      title={tool ? [said, tool.tool ? `${tool.tool} ${tool.object ?? ''}`.trim() : tool.text].filter(Boolean).join(' · ') : said}>
-      {said}
-      {tool && <>{' · '}{tool.tool
-        ? <span className="font-mono text-small"><b className="font-semibold">{tool.tool}</b>{tool.object ? ` ${tool.object}` : ''}</span>
-        : <span>{tool.text}</span>}</>}
+      title={[said, n?.tool ? `${n.tool} ${n.object ?? ''}`.trim() : doing].filter(Boolean).join(' · ')}>
+      {said}{doing && ` · ${doing}`}
     </div>
   );
 }

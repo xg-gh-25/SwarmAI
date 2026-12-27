@@ -137,7 +137,7 @@ export function ArtifactsContent({ close, onDispatch = NO_DISPATCH, resumeSessio
   // files, not outcomes: a search or the starred ones, across every role and time
   const flat = search !== '' || starredOnly;
   const files = useMemo(() => (flat ? all.filter((p) => (!starredOnly || p.starred)
-    && (!search || `${p.path} ${friendlyTitle(p.path)} ${p.displayLabel ?? ''}`.toLowerCase().includes(search)))
+    && (!search || `${p.path} ${friendlyTitle(p.path)} ${p.title ?? ''} ${p.displayLabel ?? ''}`.toLowerCase().includes(search)))
     .sort((a, b) => (Date.parse(b.lastTouched) || 0) - (Date.parse(a.lastTouched) || 0)) : []), [all, flat, search, starredOnly]);
 
   const shown = outcomes.filter((o) => filter === 'all' || o.kind === filter);
@@ -307,7 +307,7 @@ function OutcomeRow({ o, shown, narrow, unfolded, onOpen, onStar, onUnfold }: {
 function FileRow({ p, on, right, onOpen, onStar }: {
   p: Product; on?: boolean; right: string; onOpen: (p: Product) => void; onStar: (p: Product) => void;
 }) {
-  const label = p.role === 'Pipeline' && p.displayLabel ? p.displayLabel : friendlyTitle(p.path);
+  const label = p.role === 'Pipeline' && p.displayLabel ? p.displayLabel : p.title || friendlyTitle(p.path);
   return (
     <div className={`${ROW} ${on ? ROW_ON : ''}`} data-testid="artifacts-file">
       <button type="button" aria-pressed={!!on} onClick={() => onOpen(p)} title={p.path} data-testid="artifacts-open"

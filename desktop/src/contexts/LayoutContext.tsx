@@ -124,7 +124,7 @@ export function useLayout() {
 export const LAYOUT_CONSTANTS = {
   // A10 redesign (run_1aab916c): the left nav is a 150px row-card column
   // (was a 44px icon rail).
-  LEFT_SIDEBAR_WIDTH: 150,
+  LEFT_SIDEBAR_WIDTH: 160,
   // The chat column is a raised sheet (.app-sheet in index.css) inset this many px
   // from the top, right and bottom of its row. Keep in lockstep with that rule.
   SHEET_INSET: 6,

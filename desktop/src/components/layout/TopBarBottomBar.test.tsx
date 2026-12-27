@@ -233,6 +233,14 @@ describe('BottomBar', () => {
     expect(screen.getByText('tab')).toBeDefined();
   });
 
+  it('says the message box keys only while there is a message box', () => {
+    setupMocks({ sessionMeta: null });
+    render(<BottomBar composer={false} />);
+    expect(screen.queryByText('send')).toBeNull();
+    expect(screen.queryByText('newline')).toBeNull();
+    expect(screen.getByText('tab')).toBeDefined();
+  });
+
   it('falls back to "Swarm" when no session meta', () => {
     setupMocks({ sessionMeta: null });
     render(<BottomBar />);

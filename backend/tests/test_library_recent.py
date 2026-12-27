@@ -207,3 +207,10 @@ def test_endpoint_runs_the_scan_off_the_loop(kdir: Path, journal, monkeypatch) -
     out = asyncio.run(library_api.recent_feed(days=7))
     assert calls == [scan_recent]
     assert out["this_week"] == 1 and out["items"][0]["source"] == "chat"
+
+
+def test_an_item_carries_its_title_and_a_days_log_only_its_day(kdir: Path):
+    _write(kdir / "Reports" / "2026-12-01-weekly.md", content="# What changed this week\n\nx")
+    _write(kdir / "DailyActivity" / "2026-12-01.md", content="# Session 1234-abcd (chat)\n\nx")
+    titles = {i["category"]: i["title"] for i in scan_recent(kdir, days=7)["items"]}
+    assert titles == {"Reports": "What changed this week", "DailyActivity": None}

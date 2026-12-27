@@ -39,6 +39,7 @@ vi.mock('../../services/attention', async (orig) => ({
   attentionService: { fetchAttention: (...a: unknown[]) => fetchAttention(...a) },
 }));
 
+import { overlayQuery } from './overlayQueries';
 import { NeedYouContent } from './NeedYouOverlay';
 import { setOverlayCtxBridge } from './overlayRegistry';
 import { prefetchNav } from './overlayQueries';
@@ -133,10 +134,31 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
 
   it('with nothing for the person: one calm line, and Swarm’s rows still listed', async () => {
     fetchAttention.mockResolvedValue({ items: [AGENT], counts: { blocking: 1, review: 0, person: 0, agent: 1 } });
-    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
+    const qc = freshQc();
+    const { unmount } = render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(qc) });
+    // what waits in Bots and Swarm Out was not read: only this page's own answer
+    expect(await screen.findByTestId('needs-you-calm')).toHaveTextContent(en.needYou.emptyHere);
+    unmount();
+    qc.setQueryData(['overlay', 'bots', 'attention'], []);
+    qc.setQueryData(overlayQuery.pipelineAnalytics().queryKey, { byProject: [] });
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(qc) });
     expect(await screen.findByTestId('needs-you-calm')).toHaveTextContent(en.needYou.empty);
     expect(screen.queryByTestId('needs-you-card')).toBeNull();
     expect(screen.getByTestId('needs-you-swarm-row')).toHaveTextContent('Evening scan');
+  });
+
+  it('nothing here while things wait in Bots: says so with the way there, never "nothing needs you"', async () => {
+    fetchAttention.mockResolvedValue({ items: [], counts: { blocking: 0, review: 0, person: 0, agent: 0 } });
+    const qc = freshQc();
+    qc.setQueryData(['overlay', 'bots', 'attention'], [{ attention_count: 6 }, { attention_count: 12 }, { attention_count: null }]);
+    const onOpenBots = vi.fn();
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} onOpenBots={onOpenBots} />, { wrapper: wrap(qc) });
+    const line = await screen.findByTestId('needs-you-elsewhere-bots');
+    expect(line).toHaveTextContent('18 things wait for you in Bots');
+    expect(screen.queryByTestId('needs-you-calm')).toBeNull();
+    expect(screen.queryByTestId('needs-you-elsewhere-swarmOut')).toBeNull();
+    fireEvent.click(line);
+    expect(onOpenBots).toHaveBeenCalledTimes(1);
   });
 
   it('a fixed item whose count is behind says when it clears, not that it is done', async () => {

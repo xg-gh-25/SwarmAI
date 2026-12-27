@@ -48,7 +48,7 @@ export const PANEL_CONSTANTS = {
    *  (availableCanvasMax) so the chat pane keeps at least this many px on a normal
    *  window — the fix for "Canvas too wide, chat starved". This is a SOFT target,
    *  NOT a hard floor: MIN_WIDTH (the Canvas's own hard minimum) WINS below
-   *  ~962px (150 sidebar + 480 chat + 320 canvas + 12 gap), where chat yields
+   *  ~972px (160 sidebar + 480 chat + 320 canvas + 12 gap), where chat yields
    *  first — that is intentional physical reality, not a bug. Kept ≥ the layout's
    *  hard MIN_MAIN_CHAT_PANEL_WIDTH (300, ThreeColumnLayout) so the two never fight. */
   CHAT_MIN_HEALTHY: 480,

@@ -204,6 +204,7 @@ export const toSessionCamelCase = (data: Record<string, unknown>): ChatSession =
     lastAccessedAt: data.last_accessed_at as string,
     workDir: data.work_dir as string | undefined,
     unattended: data.unattended === true,
+    shortTitle: typeof data.short_title === 'string' && data.short_title ? data.short_title : undefined,
   };
 };
 
@@ -769,6 +770,10 @@ export const chatService = {
 
 
   /** The few words the chat's tab shows; null when there are none (yet). */
+  async shortTitles(ids: string[]): Promise<Record<string, string>> {
+    return (await api.post<{ titles: Record<string, string> }>('/chat/sessions/short-titles', { ids }, { timeout: 120_000 })).data.titles;
+  },
+
   async shortTitle(sessionId: string): Promise<string | null> {
     const response = await api.post<{ title: string | null }>(`/chat/sessions/${sessionId}/short-title`);
     return response.data.title;

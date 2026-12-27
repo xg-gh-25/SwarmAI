@@ -1651,8 +1651,6 @@
       "swarmRun_other": "Swarm Run · {{count}} work packages"
     },
     "note": {
-      "moved": "The Hive card of the left navigation moved here. ",
-      "movedDetail": "Where tasks run is shown under Runs; the few things you decide (add, delete, login info, Elastic Workers) are under Settings.",
       "elastic": "New: Elastic Workers (AgentCore Runtime). ",
       "elasticDetail": "When your Hives are busy or stopped, a task starts in its own microVM here instead of waiting. It costs nothing without tasks; SwarmAI set it up in your account. Turn it off under Settings if you do not want it.",
       "ok": "Got it"
@@ -1822,7 +1820,15 @@
       "unsentOut": "{{wps}} sent, not on this board",
       "unsentSince": "since {{since}}",
       "unsentOpen_one": "{{count}} plan is not finished; its dispatching agent handles it",
-      "unsentOpen_other": "{{count}} plans are not finished; their dispatching agent handles them"
+      "unsentOpen_other": "{{count}} plans are not finished; their dispatching agent handles them",
+      "doing": {
+        "edit": "editing {{file}}",
+        "read": "reading {{file}}",
+        "command": "running a command",
+        "search": "searching",
+        "agent": "a helper agent is at work",
+        "tool": "using {{tool}}"
+      }
     },
     "hist": {
       "range": "Time range",
@@ -2422,6 +2428,46 @@
       "imported": "{{cost}} of it comes from older records and is an estimate",
       "liveSince": "Usage has been recorded as it happens since {{date}}",
       "noHive": "No Hive has reported yet (they join once updated to the new version)"
+    },
+    "name": {
+      "host": "This machine",
+      "surface": {
+        "chat": "Chats",
+        "channel": "Slack and channels",
+        "cdf": "Learning",
+        "background": "Background work",
+        "job": "Scheduled jobs",
+        "eval": "Quality checks",
+        "pipeline": "Pipelines",
+        "hive": "Hives"
+      },
+      "feature": {
+        "chats": "Chats and their work",
+        "cdf": "Learning, other",
+        "cdf_s0": "Learning: a new Brain",
+        "cdf_s4": "Learning from commits",
+        "cdf_s4_correction": "Correcting old knowledge from commits",
+        "cdf_s6": "Learning from Hive runs",
+        "cdf_s7": "Learning from chats",
+        "cdf_health": "Checking what was learned",
+        "cdf_user_check": "Checking what you said",
+        "brain_mistake_audit": "Monthly review of mistakes",
+        "audit_followup": "Following up that review",
+        "summarize_session": "Chat summaries",
+        "inbox_triage": "Sorting the Inbox",
+        "inbox_draft": "Drafting replies",
+        "inbox_trends": "Choosing news",
+        "bots_reader": "Bots reading their sources",
+        "eval_session_score": "Scoring chats",
+        "eval_judge": "Judging quality checks",
+        "job_slack_dm": "Answering in Slack",
+        "job_memory_health": "Memory check",
+        "chat_title": "Naming chats",
+        "background_chat_title": "Naming chats",
+        "model_probe": "Checking a model answers",
+        "settings_model_probe": "Checking a model answers",
+        "unattributed": "Not known"
+      }
     }
   },
   "needYou": {
@@ -2552,6 +2598,13 @@
         "recorded": "Recorded: it takes effect after you restart SwarmAI's background service. This data is put back in use; the data in use now is set aside, not deleted.",
         "lastTryFailed": "The last recovery did not work: {{why}}"
       }
+    },
+    "emptyHere": "Nothing to decide here",
+    "elsewhere": {
+      "bots_one": "thing waits for you in Bots",
+      "bots_other": "things wait for you in Bots",
+      "swarmOut_one": "thing waits for you in Swarm Out",
+      "swarmOut_other": "things wait for you in Swarm Out"
     }
   },
   "cogLevel": {
@@ -3027,8 +3080,8 @@
     "loadFailed": "Could not load what this Brain learned: {{error}}",
     "retry": "Retry",
     "verdict": {
-      "week_one": "{{name}} learned {{count}} entry this week",
-      "week_other": "{{name}} learned {{count}} entries this week",
+      "week_one": "{{name}}: {{count}} entry from this week",
+      "week_other": "{{name}}: {{count}} entries from this week",
       "month_one": "{{name}} learned {{count}} entry this month",
       "month_other": "{{name}} learned {{count}} entries this month",
       "all_one": "{{name}} has learned {{count}} entry",
@@ -3611,8 +3664,7 @@
       "noRunnerAgent": "No Runner Agent yet",
       "factEntries_one": "{{n}} entry",
       "factEntries_other": "{{n}} entries",
-      "factThisWeek": "+{{n}} this week",
-      "factLanded": "landed {{when}}",
+      "factThisWeek": "{{n}} from this week",
       "noDescription": "No description yet",
       "openBrain": "Open {{name}}",
       "selfTag": "Self",
@@ -3624,7 +3676,7 @@
       "brainCount_other": "{{count}} Brains",
       "knowledgeEntries_one": "knowledge entry",
       "knowledgeEntries_other": "knowledge entries",
-      "learnedThisWeek": "learned this week",
+      "learnedThisWeek": "of them from this week",
       "newBrain": "New Brain",
       "openItems_one": "{{count}} open item",
       "openItems_other": "{{count}} open items",
@@ -3724,14 +3776,14 @@
       "hideReport": "Hide report",
       "weeklyReport": "Weekly Report",
       "dddDocument": "Brain document",
-      "plusThisWeek": "+{{n}} this week",
+      "plusThisWeek": "{{n}} from this week",
       "roleProduct": "Priorities & non-goals",
       "roleTech": "Architecture & constraints",
       "roleImprovement": "Failures & lessons",
       "roleProject": "Current status & decisions",
       "thisWeek": "this week",
-      "entriesLearned_one": "entry learned",
-      "entriesLearned_other": "entries learned",
+      "entriesLearned_one": "new entry",
+      "entriesLearned_other": "new entries",
       "itemsWaiting_one": "item waiting in Need You",
       "itemsWaiting_other": "items waiting in Need You",
       "docsTouched": "docs touched:",
@@ -3880,7 +3932,7 @@
       "evolutionLabel": "EVOLUTION · judgment that was corrected",
       "entriesUnit": "entries",
       "tokensNow": "{{tokens}} tokens",
-      "thisWeek": "+{{count}} this week",
+      "thisWeek": "{{count}} from this week",
       "showAll": "All {{count}}",
       "showLess": "Show less",
       "noEntries": "No entries yet.",
@@ -4477,7 +4529,7 @@
       "reflectAria": "Reflect and Evolution",
       "reflectTitle": "Reflect",
       "reflectSub": "learns from runs",
-      "reflectWeek": "{{n}} learned this week",
+      "reflectWeek": "{{n}} from this week",
       "youAria": "You: {{n}} need you",
       "youTitle": "You",
       "youSub": "when asked",

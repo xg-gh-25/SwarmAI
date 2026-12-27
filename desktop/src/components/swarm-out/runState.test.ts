@@ -96,7 +96,7 @@ describe('one row of the table each', () => {
       title: 'Hive 正在写代码，第 4 步，共 8 步', sub: '“接下来补测试” · 2 分钟前' });
     expect(at(run(RUNNING)).title).toBe('Hive 正在运行');
     expect(at(run({ ...RUNNING, live_stage: { ...live, stages: [] } })).title).toBe('Hive 正在写代码');
-    expect(at(run({ ...RUNNING, live_now: { ...now, text: null } })).sub).toBe('Edit x.py · 2 分钟前');
+    expect(at(run({ ...RUNNING, live_now: { ...now, text: null } })).sub).toBe('在改 x.py · 2 分钟前');
     expect(at(run({ ...RUNNING, state_reason: 'answer_sent' })).sub).toBe('已回答，等 Hive 接收');
     expect(at(run({ ...RUNNING, state_reason: 'background' })).sub).toContain('后台任务还在跑');
   });

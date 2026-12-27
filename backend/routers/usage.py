@@ -27,7 +27,10 @@ _TITLE_MAX = 160
 def _session_titles(conn, ids: list[str]) -> dict[str, str]:
     marks = ",".join("?" for _ in ids)
     try:
-        return {r[0]: r[1] for r in conn.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", ids) if r[1]}
+        # by the few words its tab shows when it has them (core/session_titles)
+        return {r[0]: r[1] for r in conn.execute(
+            "SELECT id, COALESCE(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.short_title') END, title) "
+            f"FROM sessions WHERE id IN ({marks})", ids) if r[1]}
     except sqlite3.Error as e:  # a title is a nicety; the row keeps its id
         logger.debug("usage: session titles unreadable: %s", e)
         return {}

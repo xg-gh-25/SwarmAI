@@ -164,7 +164,7 @@ function MainChatPanel({ children }: MainChatPanelProps) {
 
 function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
   const { setSettingsTab, setBotsTarget } = useLayout();
-  const { openOverlay } = useOverlay();
+  const { openOverlay, activeOverlay } = useOverlay();
 
   // Components that cannot reach the layout context (the credential banner, Need-You
   // rows, the account pages) dispatch OPEN_SETTINGS_EVENT (common/settingsEvents), which
@@ -344,7 +344,7 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
             is fetched only while that overlay is open (no app-wide poll). */}
 
         {/* Bottom status bar */}
-        <ErrorBoundary variant="region"><BottomBar /></ErrorBoundary>
+        <ErrorBoundary variant="region"><BottomBar composer={activeOverlay === null} /></ErrorBoundary>
       </>
 
       {/* Swarm Workspace Warning Dialog */}

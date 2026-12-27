@@ -116,10 +116,8 @@ describe('LeftNav', () => {
     expect(screen.queryByTestId('nav-swarm-out-badge')).toBeNull();
     expect(screen.queryByTestId('nav-bots-badge')).toBeNull();
     cleanup();
-    swarmOut = { waiting: 1, running: 2 }; bots = 120;
-    publishMainPlace({ at: 'chats', working: false, swarmOutWaits: true, strip: '' });
+    swarmOut = { waiting: 2, running: 2 }; bots = 120;
     show();
-    // its own conversation waiting is one more
     expect(screen.getByTestId('nav-swarm-out-badge').textContent).toBe('2');
     expect(screen.queryByTestId('nav-swarm-out-running')).toBeNull();
     expect(screen.getByTestId('nav-bots-badge').textContent).toBe('99+');

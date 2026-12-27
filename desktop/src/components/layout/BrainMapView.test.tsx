@@ -183,7 +183,7 @@ describe('BrainMapView', () => {
     expect(map.textContent).not.toContain('each Run uses this version');
     expect(screen.getByTestId('bm-sec-gates').querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('attention');
     expect(screen.getByTestId('bm-reflect').querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('ok');
-    expect(screen.getByTestId('bm-reflect').textContent).toContain('1 learned this week');
+    expect(screen.getByTestId('bm-reflect').textContent).toContain('1 from this week');
     expect(screen.getByTestId('bm-eval').textContent).toContain('89% useful');
   });
 
@@ -368,7 +368,7 @@ describe('BrainHubHome', () => {
   it('one lead line, one attention band; the built-in Brain leads, the rest are alphabetical', () => {
     render(<BrainHubHome brains={brains as never} selfName="P" onOpen={vi.fn()} />);
     expect(screen.getByTestId('hub-count').textContent).toBe('5 Brains');
-    expect(screen.getByTestId('hub-ambient').textContent).toContain('+9 learned this week');
+    expect(screen.getByTestId('hub-ambient').textContent).toContain('9 of them from this week');
     // each Brain item once: Q's escalation + Q's 2 failing jobs; the worst one sets the
     // band's tone
     expect(screen.getByTestId('hub-open-count').textContent).toBe('3 open items');
@@ -432,16 +432,16 @@ describe('BrainHubHome', () => {
     window.removeEventListener('swarm:show-new-brain', listen);
   });
 
-  it('a card footer: entries, what it learned, when it last landed', () => {
+  it('a card footer: entries, and how many of them are from this week', () => {
     render(<BrainHubHome brains={[brain('T', { learnedWeek: 3, typeCounts: { guideline: 10, pitfall: 2 } },
       { lastChangeRelative: '5h ago' })] as never} onOpen={vi.fn()} />);
-    expect(screen.getByTestId('hub-facts-T').textContent).toBe('12 entries · +3 this week · landed 5h ago');
+    expect(screen.getByTestId('hub-facts-T').textContent).toBe('12 entries · 3 from this week');
     expect(screen.getByTestId('hub-ambient').textContent).toContain('12 knowledge entries');
   });
 
   it('an old daemon without learnedWeek shows no learned count, never +0', () => {
     render(<BrainHubHome brains={[brain('T')] as never} onOpen={vi.fn()} />);
-    expect(screen.getByTestId('hub-ambient').textContent).not.toContain('learned');
+    expect(screen.getByTestId('hub-ambient').textContent).not.toContain('this week');
   });
 
 });
