@@ -393,6 +393,36 @@ async def test_reconcile_follows_ec2_and_creates_nothing(client, monkeypatch):
     assert ids2[0] in await _rows("status = 'running'")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state, status", [("running", "running"), ("stopping", "stopped"), ("stopped", "stopped"),
+                                           ("pending", "error")])
+async def test_a_failed_stop_becomes_what_ec2_says_once(client, monkeypatch, state, status):
+    """A Hive an earlier stop marked broken (this computer's sign-in had lapsed: nothing was
+    sent) is running all along, and only a running Hive is stopped when idle."""
+    monkeypatch.setattr(fleet, "_SETTLED", set())
+    (stuck, other) = await _seed(2, status="error")
+    monkeypatch.setattr(ha, "session_for", lambda row, region, purpose: "S")
+    monkeypatch.setattr(fleet, "_ec2_states", lambda session, region, ids: {i: state for i in ids})
+
+    async def say(iid, message):
+        async with aiosqlite.connect(str(_db())) as c:
+            await c.execute("UPDATE hive_instances SET status = 'error', error_message = ? WHERE id = ?", (message, iid))
+            await c.commit()
+
+    async def read(iid):
+        async with aiosqlite.connect(str(_db())) as c:
+            return await (await c.execute("SELECT status, error_message FROM hive_instances WHERE id = ?", (iid,))).fetchone()
+    await say(stuck, "Stop failed: the sign-in has expired")
+    await say(other, "Failed to become healthy after start")
+    await fleet.reconcile(_db(), cleanup=AsyncMock())
+    assert await read(stuck) == ((status, None) if status != "error" else ("error", "Stop failed: the sign-in has expired"))
+    assert (await read(other))[0] == "error", "another failure is not a failed stop"
+    if status != "error":                                 # a stop AWS keeps refusing stays said
+        await say(stuck, "Stop failed: not allowed")
+        await fleet.reconcile(_db(), cleanup=AsyncMock())
+        assert await read(stuck) == ("error", "Stop failed: not allowed")
+
+
 def _prov_session(captured, *, boundary):
     class C:
         def __getattr__(self, name):

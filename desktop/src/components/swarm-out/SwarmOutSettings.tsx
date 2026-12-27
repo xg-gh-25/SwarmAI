@@ -1138,11 +1138,19 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
                 attention={attention}
                 strips={attention && <>
                   {broken && (
-                    // why it is broken, so the person can choose retry (rebuild) or delete
+                    // why it is broken, and the way back: a machine that still exists is started
+                    // (everything on it stays); one that does not is built again
                     <Strip tone="error" testId="so-hive-failed">
                       <StripRow text={h.errorMessage || word} textTestId={h.errorMessage ? 'so-hive-error' : undefined}>
-                        <button type="button" className={primaryBtn} disabled={busy} data-testid="so-hive-retry"
-                          onClick={() => setConfirm({ id: h.id, what: 'retry' })}>{t('common.button.retry')}</button>
+                        {h.ec2InstanceId ? (
+                          <button type="button" className={primaryBtn} disabled={busy} data-testid="so-hive-start"
+                            title={t('swarmOut.settings.startNote')}
+                            onClick={() => { void act(() => hiveService.startInstance(h.id)); window.setTimeout(() => void load(), 1500); }}>
+                            {t('swarmOut.settings.start')}</button>
+                        ) : (
+                          <button type="button" className={primaryBtn} disabled={busy} data-testid="so-hive-retry"
+                            onClick={() => setConfirm({ id: h.id, what: 'retry' })}>{t('common.button.retry')}</button>
+                        )}
                         <button type="button" className={`text-small ${danger}`} disabled={busy} data-testid="so-hive-fail-delete"
                           onClick={() => setConfirm({ id: h.id, what: 'delete' })}>{t('swarmOut.settings.delete')}</button>
                       </StripRow>
@@ -1150,7 +1158,7 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
                         <div className="flex flex-wrap items-center gap-3 text-small" data-testid="so-hive-retry-confirm">
                           <span className="text-[var(--color-text-secondary)] whitespace-pre-line">{retryPrompt(h)}</span>
                           <button type="button" className={primaryBtn} disabled={busy} data-testid="so-hive-retry-go"
-                            onClick={() => void act(() => hiveService.retryInstance(h.id, !!h.ec2InstanceId))}>{t('swarmOut.setup.retryConfirm')}</button>
+                            onClick={() => void act(() => hiveService.retryInstance(h.id))}>{t('swarmOut.setup.retryConfirm')}</button>
                           <button type="button" className={link} onClick={() => setConfirm(null)}>{t('swarmOut.setup.cancel')}</button>
                         </div>
                       )}

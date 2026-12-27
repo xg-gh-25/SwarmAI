@@ -1679,6 +1679,8 @@
       "resident": "Resident Hives",
       "autoUpdate": "updates by itself",
       "restart": "Restart",
+      "start": "Start",
+      "startNote": "Starts this machine again; everything on it stays",
       "restartNote": "For a Hive that hangs: stops and starts it, ending what runs on it",
       "delete": "Delete",
       "deleteNote": "Delete {{name}}? Its machine and disks are removed.",
@@ -5190,7 +5192,6 @@
     },
     "hiveComponents": {
       "deployNew": "Deploy New Hive",
-      "retryDeletes": "Retry deletes {{name}}'s instance and everything on it (workspace, memory, chat history), then deploys a new Hive.\n\nIts disks are first saved as EBS snapshots in your AWS account (named \"SwarmAI-Hive-{{name}} before retry\"); if that fails, nothing is deleted.\n\nTo keep this Hive, cancel and use Start instead.",
       "retryCleans": "Retry cleans up what the failed deploy of {{name}} left and deploys it again.",
       "accessWhenRunning": "Start the Hive to manage who can sign in.",
       "accessNone": "Only this app can sign in.",

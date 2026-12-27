@@ -311,9 +311,16 @@ def _ec2_states(session, region: str, ids: list) -> dict:
     return out
 
 
+#: Hives whose failed stop this process already settled (``reconcile``): once each, so a stop
+#: AWS keeps refusing stays said as an error instead of coming and going
+_SETTLED: set = set()
+
+
 async def reconcile(db_path: Path, *, cleanup) -> dict:
     """Bring the table in line with EC2 and finish replacements. ``cleanup(id)`` deletes
-    a Hive (the old half of a finished replacement)."""
+    a Hive (the old half of a finished replacement). A Hive whose last stop failed is not
+    broken: once per process it becomes what EC2 says it is, running (the idle stop then
+    tries again) or stopped."""
     if ha.swarmai_account() is None:
         return {}
     conn = await _connect(db_path)
@@ -328,6 +335,7 @@ async def reconcile(db_path: Path, *, cleanup) -> dict:
         await conn.close()
     gone: list = []
     gone_ec2: list = []
+    settled: list = []      # (id, instance, status): a failed stop, now known
     by_region: dict = {}
     for r in rows:
         by_region.setdefault(r["region"], []).append(r)
@@ -340,9 +348,27 @@ async def reconcile(db_path: Path, *, cleanup) -> dict:
             logger.info("hive fleet: could not check %s (%s)", region, type(exc).__name__)
             continue
         for r in items:
-            if states.get(r["ec2_instance_id"]) in ("gone", "terminated"):
+            state = states.get(r["ec2_instance_id"])
+            if state in ("gone", "terminated"):
                 gone.append(r["id"])
                 gone_ec2.append((r["id"], r["ec2_instance_id"]))
+            elif r["id"] not in _SETTLED and r["status"] == "error" and str(r.get("error_message") or "").startswith("Stop failed: ") \
+                    and state in ("running", "stopping", "stopped"):
+                settled.append((r["id"], r["ec2_instance_id"], "running" if state == "running" else "stopped"))
+    if settled:
+        conn = await _connect(db_path)
+        try:
+            for iid, ec2_id, status in settled:
+                # only while the row still says so: a start or retry begun meanwhile keeps it
+                await conn.execute(
+                    "UPDATE hive_instances SET status = ?, error_message = NULL, updated_at = ? "
+                    "WHERE id = ? AND ec2_instance_id = ? AND status = 'error' "
+                    "AND error_message LIKE 'Stop failed: %'", (status, _now(), iid, ec2_id))
+                _SETTLED.add(iid)
+            await conn.commit()
+        finally:
+            await conn.close()
+        logger.info("hive fleet: %d Hive(s) whose stop had failed are as EC2 says again", len(settled))
     if gone:
         gone = []   # only the rows actually changed (a retry may have re-pointed one meanwhile)
         conn = await _connect(db_path)

@@ -26,7 +26,7 @@ import zh from '../../../i18n/locales/zh.json';
 const mocks = {
   runs: vi.fn(), fleet: vi.fn(), get: vi.fn(), elastic: vi.fn(), standby: vi.fn(), setFleet: vi.fn(),
   instances: vi.fn(), accounts: vi.fn(), del: vi.fn(), cfg: vi.fn(), updateCfg: vi.fn(), retry: vi.fn(),
-  addHive: vi.fn(),
+  addHive: vi.fn(), start: vi.fn(async () => undefined),
 };
 vi.mock('../../../services/swarmOut', () => ({
   swarmOutService: { runs: (...a: unknown[]) => mocks.runs(...a), fleet: (...a: unknown[]) => mocks.fleet(...a), answer: vi.fn() },
@@ -43,7 +43,7 @@ vi.mock('../../../services/hive', async (orig) => ({
   ...(await orig<typeof import('../../../services/hive')>()),
   hiveService: {
     listInstances: (...a: unknown[]) => mocks.instances(...a), listAccounts: (...a: unknown[]) => mocks.accounts(...a),
-    deleteInstance: (...a: unknown[]) => mocks.del(...a), retryInstance: (...a: unknown[]) => mocks.retry(...a), stopInstance: vi.fn(), startInstance: vi.fn(), listAccess: vi.fn(async () => []), addAccess: vi.fn(), revokeAccess: vi.fn(), rotateHostKey: vi.fn(),
+    deleteInstance: (...a: unknown[]) => mocks.del(...a), retryInstance: (...a: unknown[]) => mocks.retry(...a), stopInstance: vi.fn(), startInstance: (...a: unknown[]) => mocks.start(...a), listAccess: vi.fn(async () => []), addAccess: vi.fn(), revokeAccess: vi.fn(), rotateHostKey: vi.fn(),
   },
 }));
 vi.mock('../../../services/settings', () => ({
@@ -212,17 +212,16 @@ describe('Swarm Out as the only place for Hives', () => {
     expect(screen.queryByTestId('so-elastic-account')).toBeNull();
   });
 
-  it('the settings view: a broken Hive says why and can be retried after a confirm', async () => {
+  it('the settings view: a broken Hive that still has its machine says why and is started, never deleted and rebuilt', async () => {
     mocks.instances.mockResolvedValue([{ ...INSTANCE, status: 'error', errorMessage: 'Failed to become healthy after start' }]);
-    mocks.retry.mockResolvedValue(undefined);
     render(<SwarmOutSettings />);
     const row = await screen.findByTestId('so-hive-row');
     // its attention strip, without opening the drawer: why it is broken is the first thing to read
     expect(within(row).getByTestId('so-hive-error')).toHaveTextContent('Failed to become healthy after start');
-    fireEvent.click(within(row).getByTestId('so-hive-retry'));
+    expect(within(row).queryByTestId('so-hive-retry')).toBeNull();
+    fireEvent.click(within(row).getByTestId('so-hive-start'));
+    await waitFor(() => expect(mocks.start).toHaveBeenCalledWith('h1'));
     expect(mocks.retry).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByTestId('so-hive-retry-go'));
-    await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('h1', true));
   });
 
   it('the settings view: a Hive whose EC2 instance was deleted outside SwarmAI says so on its own row, with rebuild and delete', async () => {
@@ -240,7 +239,7 @@ describe('Swarm Out as the only place for Hives', () => {
     expect(screen.queryByTestId('so-hive-short')).toBeNull();          // on its row, never as a fleet total
     fireEvent.click(within(row).getByTestId('so-hive-retry'));
     fireEvent.click(await within(row).findByTestId('so-hive-retry-go'));
-    await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('h2', false));   // no instance left: rebuilt
+    await waitFor(() => expect(mocks.retry).toHaveBeenCalledWith('h2'));   // no instance left: rebuilt
     // delete from the strip opens the drawer on its confirmation
     expect(within(row).queryByTestId('so-hive-detail')).toBeNull();
     fireEvent.click(within(row).getByTestId('so-hive-fail-delete'));

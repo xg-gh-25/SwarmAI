@@ -1679,6 +1679,8 @@
       "resident": "常驻 Hive",
       "autoUpdate": "自动更新",
       "restart": "重启",
+      "start": "启动",
+      "startNote": "重新启动这台机器，上面的东西都在",
       "restartNote": "Hive 卡住时用：先停再启动，会结束上面正在跑的任务",
       "delete": "删除",
       "deleteNote": "删除 {{name}}？机器和盘都会删掉。",
@@ -5190,7 +5192,6 @@
     },
     "hiveComponents": {
       "deployNew": "部署新 Hive",
-      "retryDeletes": "Retry 会删除 {{name}} 的实例和上面的所有内容（工作区、记忆、聊天记录），然后部署一个新 Hive。\n\n删除前会先把它的磁盘保存为你 AWS 账号里的 EBS 快照（名为 \"SwarmAI-Hive-{{name}} before retry\"）；如果保存失败，就什么都不删。\n\n想保留这个 Hive，请取消，改用 Start。",
       "retryCleans": "Retry 会清理 {{name}} 部署失败留下的内容，然后重新部署。",
       "accessWhenRunning": "启动 Hive 后才能管理谁可以登录。",
       "accessNone": "只有本应用能登录。",

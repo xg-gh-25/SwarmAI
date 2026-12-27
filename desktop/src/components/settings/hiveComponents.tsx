@@ -41,16 +41,11 @@ export const INSTANCE_SIZES = [
   { id: 'm7g.2xlarge', labelKey: 'ui.hiveComponents.size2xlarge', cost: '~$238/mo' },
 ];
 
-/** What Retry will do, asked before it runs. A Hive whose instance still exists holds the
- *  person's data: Retry deletes it (after saving its disks as snapshots), so say so and
- *  point to Start. Without an instance it only cleans up a failed deploy. */
+/** What Retry will do, asked before it runs: clean up a failed deploy and build again. It is
+ *  offered only for a Hive without an instance (one that has an instance holds the person's
+ *  data, and is started instead). */
 export function retryPrompt(inst: HiveInstance): string {
-  // the Hive as the person calls it with its raw name: Retry may delete it
-  const name = machineNameWithRaw({ name: inst.name, alias: inst.alias });
-  if (inst.ec2InstanceId) {
-    return i18n.t('ui.hiveComponents.retryDeletes', { name });
-  }
-  return i18n.t('ui.hiveComponents.retryCleans', { name });
+  return i18n.t('ui.hiveComponents.retryCleans', { name: machineNameWithRaw({ name: inst.name, alias: inst.alias }) });
 }
 
 // ── Who can sign in (Hive access) ─────────────────────────────────
