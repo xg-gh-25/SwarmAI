@@ -64,7 +64,7 @@ function Harness() {
         pinned={false}
         onTogglePin={vi.fn()}
         referencedFiles={{ written: [] }}
-        collapse={{ railed: false, outputsCollapsed: false }}
+        collapse={{ railed: false, full: false, outputsCollapsed: false }}
         setCollapse={() => {}}
         isOpen={isOpen}
         onRevealCanvas={vi.fn()}
@@ -156,7 +156,7 @@ function HarnessBoth() {
         pinned={false}
         onTogglePin={vi.fn()}
         referencedFiles={{ written: [] }}
-        collapse={{ railed: false, outputsCollapsed: false }}
+        collapse={{ railed: false, full: false, outputsCollapsed: false }}
         setCollapse={() => {}}
         isOpen={isOpen}
         onRevealCanvas={vi.fn()}

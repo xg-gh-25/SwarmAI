@@ -31,7 +31,7 @@ const base = {
   onClose: vi.fn(),
   pinned: false,
   onTogglePin: vi.fn(),
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: vi.fn(),
   onRevealCanvas: vi.fn(),
 };
@@ -70,7 +70,7 @@ describe('FileViewerPanel — default selection', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const b = render(<FileViewerPanel {...base} referencedFiles={files as any} isOpen={false} />);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    b.rerender(<FileViewerPanel {...base} referencedFiles={files as any} collapse={{ railed: true, outputsCollapsed: false }} isOpen />);
+    b.rerender(<FileViewerPanel {...base} referencedFiles={files as any} collapse={{ railed: true, full: false, outputsCollapsed: false }} isOpen />);
     b.unmount();
     const c = render(<FileViewerPanel {...base} referencedFiles={{ written: [] }} isOpen={false} />);
     c.rerender(<FileViewerPanel {...base} referencedFiles={{ written: [] }} isOpen />);

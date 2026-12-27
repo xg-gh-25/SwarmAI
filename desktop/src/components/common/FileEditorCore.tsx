@@ -178,6 +178,8 @@ export interface FileEditorCoreProps {
    *  not on typing or scrolling. A huge file whose preview falls back to the raw
    *  source reports `edit` (canvas-proprioception §3.2). */
   onViewChange?: (v: CanvasFileViewReport) => void;
+  /** Escape on the editor's own surface goes here first: true when it was used. */
+  onEscape?: () => boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -585,6 +587,7 @@ export default function FileEditorCore({
   onDirtyChange,
   closeSignal,
   onViewChange,
+  onEscape,
 }: FileEditorCoreProps) {
   const { t } = useTranslation();
   const toast = useContext(ToastContext);
@@ -1346,8 +1349,9 @@ export default function FileEditorCore({
     // comment box, the unsaved question): those are layers and answer Escape themselves.
     if (!rootRef.current?.contains(e.target as Node)) return;
     e.preventDefault();
+    if (!showSearch && onEscape?.()) return;
     handleEscape();
-  }, [variant, handleEscape]);
+  }, [variant, handleEscape, showSearch, onEscape]);
   // The unsaved-changes question is a layer of its own: Escape is "continue editing".
   const unsavedRef = useRef<HTMLDivElement>(null);
 
@@ -1372,6 +1376,8 @@ export default function FileEditorCore({
     if (showDiff || previewOn) return; // no search in diff/preview modes
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        // Kept mounted but not shown (the Canvas is folded, or shows another tab): not its key.
+        if (rootRef.current?.closest('.hidden')) return;
         e.preventDefault();
         e.stopPropagation();
         setShowSearch(true);

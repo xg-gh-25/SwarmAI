@@ -35,7 +35,7 @@ const baseProps = {
   pinned: false,
   onTogglePin: vi.fn(),
   referencedFiles: { written: [] },
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: vi.fn(),
 };
 
@@ -48,11 +48,10 @@ describe('FileViewerPanel — empty-state resident rail (isOpen=false)', () => {
     expect(rail).toBeTruthy();
   });
 
-  it('AC1(b) Gate-1: the resident rail EARLY-RETURNS — heavy FileViewer content is NOT mounted', () => {
+  it('AC1(b) Gate-1: closed, the heavy FileViewer content is NOT mounted', () => {
     render(<FileViewerPanel {...baseProps} isOpen={false} onRevealCanvas={vi.fn()} />);
     // The whole point of the light rail: no heavy content in the empty state.
     expect(screen.queryByTestId('file-viewer-stub')).toBeNull();
-    expect(screen.queryByTestId('canvas-content-column')).toBeNull();
     // And it is NOT the post-open collapsed rail nor the expanded panel.
     expect(screen.queryByTestId('canvas-rail')).toBeNull();
     expect(screen.queryByTestId('canvas-region-outputs')).toBeNull();
@@ -86,7 +85,7 @@ describe('FileViewerPanel — empty-state resident rail (isOpen=false)', () => {
         {...baseProps}
         isOpen={true}
         onRevealCanvas={vi.fn()}
-        collapse={{ railed: true, outputsCollapsed: false }}
+        collapse={{ railed: true, full: false, outputsCollapsed: false }}
       />,
     );
     // The collapsed-after-open rail (existing behavior) — distinct testid.

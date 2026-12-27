@@ -16,7 +16,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import FileViewerPanel, { PANEL_CONSTANTS, availableCanvasMax } from '../FileViewerPanel';
+import FileViewerPanel from '../FileViewerPanel';
+import { SPLIT, canvasCeiling } from '../canvasSplit';
 import { layoutViewportWidth, clientToCssScale, APP_ZOOM_EVENT } from '../../../utils/layoutViewport';
 
 vi.mock('../FileViewer', () => ({ default: () => <div data-testid="file-viewer-stub" /> }));
@@ -30,13 +31,13 @@ const baseProps = {
   pinned: false,
   onTogglePin: vi.fn(),
   referencedFiles: { written: [] },
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: vi.fn(),
   isOpen: true,
   onRevealCanvas: vi.fn(),
 };
 
-const { MIN_WIDTH, STORAGE_KEY, DEFAULT_FRACTION } = PANEL_CONSTANTS;
+const { CANVAS_MIN: MIN_WIDTH, STORAGE_KEY, DEFAULT_FRACTION } = SPLIT;
 const html = document.documentElement;
 const origInnerWidth = window.innerWidth;
 let rafSpy: ReturnType<typeof vi.spyOn> | undefined;
@@ -96,17 +97,17 @@ describe('FileViewerPanel — width follows the layout viewport under app zoom',
   it('first open at zoom 2 sizes from 550 CSS px, not the 1100 unzoomed px', () => {
     setZoomedViewport(1100, 2);
     render(<FileViewerPanel {...baseProps} />);
-    const expected = Math.max(MIN_WIDTH, Math.min(availableCanvasMax(550), Math.round(DEFAULT_FRACTION * 550)));
+    const expected = Math.max(MIN_WIDTH, Math.min(canvasCeiling(550), Math.round(DEFAULT_FRACTION * 550)));
     expect(expected).toBe(MIN_WIDTH); // 0.34*550 = 187 -> floored to 320
     expect(panelWidth()).toBe(expected); // was 374 (0.34*1100) with innerWidth
   });
 
   it('a stored width is clamped to the zoomed ceiling at read time', () => {
     localStorage.setItem(STORAGE_KEY, '600');
-    setZoomedViewport(1728, 2); // layout 864 -> ceiling max(320, 864-160-480-12) = 320
+    setZoomedViewport(1728, 2); // layout 864 -> ceiling 864-160-6-300-12 = 386
     render(<FileViewerPanel {...baseProps} />);
-    expect(panelWidth()).toBe(availableCanvasMax(864));
-    expect(panelWidth()).toBe(320); // innerWidth would have allowed 600
+    expect(panelWidth()).toBe(canvasCeiling(864));
+    expect(panelWidth()).toBe(386); // innerWidth would have allowed 600
   });
 
   it('drag at zoom 2: a 100 client-px pointer move changes the width by 50 CSS px', () => {
@@ -140,43 +141,28 @@ describe('FileViewerPanel — width follows the layout viewport under app zoom',
     render(<FileViewerPanel {...baseProps} />);
     expect(panelWidth()).toBe(600);
     act(() => {
-      setZoomedViewport(1728, 1.5); // layout 1152 -> ceiling 494
+      setZoomedViewport(1728, 1.7); // layout 1016 -> ceiling 538
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
-    expect(panelWidth()).toBe(availableCanvasMax(1152));
-    expect(panelWidth()).toBe(494);
+    expect(panelWidth()).toBe(canvasCeiling(1016));
+    expect(panelWidth()).toBe(538);
     expect(localStorage.getItem(STORAGE_KEY)).toBe('600'); // the user's choice is kept
   });
 
-  it('a zoom round trip restores the dragged width (in to 1.5, back to 1)', () => {
+  it('a zoom round trip restores the dragged width (in to 1.7, back to 1)', () => {
     localStorage.setItem(STORAGE_KEY, '600');
     setZoomedViewport(1728, 1);
     render(<FileViewerPanel {...baseProps} />);
     act(() => {
-      setZoomedViewport(1728, 1.5);
+      setZoomedViewport(1728, 1.7);
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
-    expect(panelWidth()).toBe(494);
+    expect(panelWidth()).toBe(538);
     act(() => {
       setZoomedViewport(1728, 1);
       window.dispatchEvent(new Event(APP_ZOOM_EVENT));
     });
-    expect(panelWidth()).toBe(600); // not stuck at 494
-  });
-
-  it('expanded: a zoom change re-snaps to the new ceiling, and restore is clamped', () => {
-    localStorage.setItem(STORAGE_KEY, '600');
-    setZoomedViewport(1728, 1);
-    render(<FileViewerPanel {...baseProps} />);
-    fireEvent.click(screen.getByLabelText('Expand Canvas for review'));
-    expect(panelWidth()).toBe(availableCanvasMax(1728)); // 900
-    act(() => {
-      setZoomedViewport(1728, 2); // layout 864 -> ceiling 320
-      window.dispatchEvent(new Event(APP_ZOOM_EVENT));
-    });
-    expect(panelWidth()).toBe(availableCanvasMax(864));
-    fireEvent.click(screen.getByLabelText('Restore Canvas width'));
-    expect(panelWidth()).toBe(availableCanvasMax(864)); // pre-expand 600 no longer fits
+    expect(panelWidth()).toBe(600); // not stuck at 538
   });
 
   it('drag at zoom 1 with real geometry (measured scale 1) stays 1:1', () => {

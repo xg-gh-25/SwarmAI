@@ -1,16 +1,16 @@
 /**
- * FileViewerPanel — Resizable right-side panel wrapper for FileViewer.
+ * FileViewerPanel — the chat's Canvas: its header (Outputs · Changes · Hive Runs), the list
+ * and the file, inside `CanvasBeside`, which owns the grip, the width and the two strips.
  *
- * Ported from FileEditorPanel: drag-to-resize via vertical handle,
- * width persistence to localStorage. FileViewer handles all content
- * rendering, tabs, and status bar internally.
+ * What it adds to them is the chat tab's own state (useCanvasHost's slice): whether the
+ * Canvas is open at all, folded to its strip or has the row, and which tab it shows.
  *
  * Key exports:
- * - `FileViewerPanel`   — Panel wrapper (default export)
- * - `PANEL_CONSTANTS`   — Min/max/default width values
+ * - `FileViewerPanel`  — the panel (default export)
+ * - `canvasCountTitle` — "2 new, 1 modified"
  */
 
-import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer } from 'react';
+import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import FileViewer from './FileViewer';
 import type { FileViewerProps } from './FileViewer';
 import { CanvasOutputRail } from './CanvasOutputRail';
@@ -21,104 +21,11 @@ import { ChangesCount, ChangesDetail, ChangesNav, ChangesRefresh, type ChangesSe
 import type { GroupedReferencedFiles } from '../../hooks/useReferencedFiles';
 import type { CanvasCollapse, CanvasTabId } from '../../hooks/useCanvasHost';
 import { CanvasRuns, CanvasRunsTab } from './CanvasRuns';
-import { LAYOUT_CONSTANTS } from '../../contexts/LayoutContext';
+import { CanvasBeside, type LeftState } from './CanvasBeside';
+import type { CanvasSide } from './canvasSplit';
 import { useTranslation } from 'react-i18next';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
-import { layoutViewportWidth, clientToCssScale, APP_ZOOM_EVENT } from '../../utils/layoutViewport';
-
-export const PANEL_CONSTANTS = {
-  DEFAULT_WIDTH: 500,
-  MIN_WIDTH: 320,
-  /** The responsive DEFAULT never opens wider than this (a first open on an ultra-wide
-   *  screen is not a third of it). It is NOT a drag ceiling: dragging and expand go as
-   *  wide as the window allows while chat keeps CHAT_MIN_HEALTHY (availableCanvasMax). */
-  DEFAULT_MAX_WIDTH: 900,
-  STORAGE_KEY: 'fileViewerPanelWidth',
-  /** Responsive default = this fraction of the viewport width, clamped to MIN/MAX.
-   *  Chat stays the majority pane; Canvas is wide enough for decks/tables. This is
-   *  the industry pattern (ChatGPT Canvas / Claude Artifacts / VS Code side panel):
-   *  percentage default + px clamp + remember the user's manual drag. */
-  DEFAULT_FRACTION: 0.34,
-  /** Breathing gap (px) between the panel's right edge and the window edge, so
-   *  Canvas never sits flush against the frame (the docked panel is flex-shrink-0
-   *  at the chat container's right edge → this margin is its only right gutter). */
-  RIGHT_GAP: 12,
-  /** SOFT target for the chat column's remaining width. The Canvas width is capped
-   *  (availableCanvasMax) so the chat pane keeps at least this many px on a normal
-   *  window — the fix for "Canvas too wide, chat starved". This is a SOFT target,
-   *  NOT a hard floor: MIN_WIDTH (the Canvas's own hard minimum) WINS below
-   *  ~972px (160 sidebar + 480 chat + 320 canvas + 12 gap), where chat yields
-   *  first — that is intentional physical reality, not a bug. Kept ≥ the layout's
-   *  hard MIN_MAIN_CHAT_PANEL_WIDTH (300, ThreeColumnLayout) so the two never fight. */
-  CHAT_MIN_HEALTHY: 480,
-} as const;
-
-/** The viewport-aware ceiling for the Canvas panel width: never so wide that the
- *  chat pane drops below CHAT_MIN_HEALTHY. Subtracts the left sidebar + the chat
- *  reserve + the right gap from the window width, floored at MIN_WIDTH. No fixed px
- *  ceiling: on a wide screen the Canvas can take everything chat does not need.
- *  clamp is `max(MIN_WIDTH, available)` — MIN_WIDTH is the HARD
- *  floor (Canvas must stay usable), so on a narrow window (<~962px) the chat reserve
- *  yields and chat gets < CHAT_MIN_HEALTHY. That is deliberate (physical reality); do
- *  NOT assert "chat ≥ CHAT_MIN_HEALTHY unconditionally".
- *  `viewportWidth` is the LAYOUT width in CSS px (layoutViewportWidth()), never
- *  window.innerWidth: under the app's <html> zoom innerWidth stays unzoomed, so at
- *  zoom 2 it is twice the space the widths below are laid out in. */
-export function availableCanvasMax(viewportWidth: number): number {
-  const available =
-    viewportWidth -
-    LAYOUT_CONSTANTS.LEFT_SIDEBAR_WIDTH -
-    LAYOUT_CONSTANTS.SHEET_INSET -
-    PANEL_CONSTANTS.CHAT_MIN_HEALTHY -
-    PANEL_CONSTANTS.RIGHT_GAP;
-  return Math.max(PANEL_CONSTANTS.MIN_WIDTH, available);
-}
-
-/** Clamp a Canvas width (CSS px) to [MIN_WIDTH, live viewport-aware ceiling]. The ONE
- *  clamp every width path uses (read-time, drag, persist, expand-restore, zoom), so a
- *  change to the ceiling rule cannot miss a site. Reads the layout width live. */
-function clampToCeiling(w: number): number {
-  return Math.max(
-    PANEL_CONSTANTS.MIN_WIDTH,
-    Math.min(availableCanvasMax(layoutViewportWidth()), w),
-  );
-}
-
-/** clamp(MIN, fraction×viewport, min(DEFAULT_MAX_WIDTH, availableCanvasMax)) — the
- *  responsive default before any drag: never starves chat, never opens huge. */
-function responsiveDefaultWidth(): number {
-  if (typeof window === 'undefined') return PANEL_CONSTANTS.DEFAULT_WIDTH;
-  const vw = layoutViewportWidth();
-  const raw = Math.round(PANEL_CONSTANTS.DEFAULT_FRACTION * vw);
-  return Math.max(
-    PANEL_CONSTANTS.MIN_WIDTH,
-    Math.min(PANEL_CONSTANTS.DEFAULT_MAX_WIDTH, availableCanvasMax(vw), raw),
-  );
-}
-
-/** Width of the collapsed vertical rail (whole panel → a thin clickable strip). */
-const RAIL_WIDTH = 38;
-// railed / outputsCollapsed are NO LONGER panel-local + global-localStorage (Bug 2:
-// that bled collapse state across all chat tabs because the panel never remounts on
-// tab switch). They now live in the per-tab CanvasTabState slice, passed in via the
-// `collapse` prop + written via `setCollapse`. The former canvasRailed /
-// canvasOutputsCollapsed localStorage keys are DELETED.
-
-function getStoredWidth(): number {
-  if (typeof window === 'undefined') return PANEL_CONSTANTS.DEFAULT_WIDTH;
-  const stored = localStorage.getItem(PANEL_CONSTANTS.STORAGE_KEY);
-  // No manual drag on record → responsive default (fraction of viewport). A stored
-  // value means the user dragged (persistWidth is the ONLY writer) → honor it, but
-  // clamped AT READ TIME to what currently fits (availableCanvasMax). A width dragged
-  // wide on a big monitor must not starve chat when reopened on a smaller window; we
-  // clamp only here (read time), NOT on a live resize — the resize-recompute effect
-  // stays gated on "no stored value", so a dragged width remains immune to live resize.
-  if (!stored) return responsiveDefaultWidth();
-  const parsed = parseInt(stored, 10);
-  if (isNaN(parsed)) return responsiveDefaultWidth();
-  return clampToCeiling(parsed);
-}
 
 /**
  * Build the count tooltip / expanded-count words from the new/modified split.
@@ -134,7 +41,11 @@ export function canvasCountTitle(neu: number, upd: number): string {
   return parts.join(i18n.t('ui.FileViewerPanel.listSeparator'));
 }
 
-type FileViewerPanelProps = Omit<FileViewerProps, 'variant'> & {
+type FileViewerPanelProps = Omit<FileViewerProps, 'variant' | 'onEscape'> & {
+  /** What the chat is doing, for its strip while the Canvas has the row. */
+  chatState?: LeftState;
+  /** The least width of what is left of the Canvas, when it is more than a chat. */
+  leftMin?: number;
   // Canvas output rail scope = props.tabScopeKey (the owning tab id, inherited
   // from FileViewerProps). The former `sessionId` prop is REMOVED (run_26aa6caa) —
   // the rail keys on the stable tabId now, not the volatile session id.
@@ -160,7 +71,7 @@ type FileViewerPanelProps = Omit<FileViewerProps, 'variant'> & {
    *  panel no longer hosts the swarm:file-changed listener, so a write that lands
    *  while this panel is unmounted (Canvas closed) is still captured upstream. */
   referencedFiles: GroupedReferencedFiles;
-  /** Per-tab collapse view-state (Bug 2): railed / outputsCollapsed, owned by the
+  /** Per-tab collapse view-state (Bug 2): railed / full / outputsCollapsed, owned by the
    *  per-tab CanvasTabState slice in useCanvasHost. Was panel-local useState + global
    *  localStorage → bled across tabs (the panel never remounts on tab switch). */
   collapse: CanvasCollapse;
@@ -190,6 +101,8 @@ function FileViewerPanelImpl({
   setCollapse,
   isOpen,
   onRevealCanvas,
+  chatState,
+  leftMin,
   ...props
 }: FileViewerPanelProps) {
   // Rail scope key = the owning TAB id (run_26aa6caa). props.tabScopeKey (the same
@@ -223,106 +136,39 @@ function FileViewerPanelImpl({
     if (openedFile && !controlledTab) setLocalCanvasTab('artifacts');
   }, [openedFile, controlledTab]);
 
-  const [width, setWidth] = useState(getStoredWidth);
-  const [isDragging, setIsDragging] = useState(false);
-  // Width-reveal (bug5): mount at MIN_WIDTH, then flip to the real width on the
-  // next frame so the CSS `transition: width` eases the panel open — and, as a
-  // flex sibling, eases the chat pane narrower in lockstep (no instant "pop").
-  // We reveal from MIN_WIDTH (not 0) on purpose: FileViewer's content (xterm /
-  // lazy renderers) measures its container at mount, and a literal 0-width first
-  // frame makes it cache a broken 0-layout (IMPROVEMENT.md xterm-cell-measure
-  // class). MIN_WIDTH is always measurable, and 320→target is still a visible
-  // ease. While dragging we must NOT keep the transition (it would lag cursor).
-  const [entered, setEntered] = useState(false);
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setEntered(true));
-    return () => cancelAnimationFrame(id);
-  }, []);
-  const revealWidth = entered ? width : Math.min(PANEL_CONSTANTS.MIN_WIDTH, width);
-  // The live drag ceiling (viewport-aware) — exposed as aria-valuemax so a
-  // screen-reader user hears the REACHABLE max. Read at render time; refreshes on any
-  // re-render (good enough — the panel is not a frequently-resized target).
-  const dragCeiling =
-    typeof window === 'undefined'
-      ? PANEL_CONSTANTS.DEFAULT_MAX_WIDTH
-      : availableCanvasMax(layoutViewportWidth());
-  const startXRef = useRef(0);
-  const startWidthRef = useRef(0);
-  // CSS px per client px, taken at drag start: pointer clientX is in unzoomed
-  // client px under the app zoom while the width is in CSS px, so the raw delta
-  // would move the edge zoom-times faster than the pointer.
-  const dragScaleRef = useRef(1);
-  // Last pointer x seen during a drag: a zoom change mid-drag re-takes the drag
-  // baseline from here (see the APP_ZOOM_EVENT effect).
-  const lastClientXRef = useRef(0);
-  const isDraggingRef = useRef(false);
-  // rAF-throttle state (run_4b67c510): a mousemove writes the latest requested
-  // width to pendingWidthRef and schedules ONE animation frame; the frame applies
-  // it (setWidth only). This coalesces 100+Hz mousemove events to ≤1 setWidth per
-  // paint, so the (memoized) FileViewer subtree reconciles at most once per frame,
-  // not once per mouse event. localStorage is NOT written per frame — only on
-  // drag-end (mouseup + cleanup flush), so the drag path has zero synchronous I/O.
-  const rafIdRef = useRef<number | null>(null);
-  const pendingWidthRef = useRef(0);
-  // Expand/collapse: snap to a wide review width and back. Remembers the
-  // pre-expand width so collapse restores exactly what the user had.
-  const [expanded, setExpanded] = useState(false);
-  const preExpandWidthRef = useRef(width);
-  // Compute from current state, then set both independently (no setWidth inside
-  // a setExpanded updater — that fires twice under StrictMode).
-  const toggleExpand = useCallback(() => {
-    if (!expanded) {
-      preExpandWidthRef.current = width;
-      // Expand snaps to the WIDEST width that still keeps chat healthy.
-      setWidth(availableCanvasMax(layoutViewportWidth()));
-      setExpanded(true);
-    } else {
-      // Clamp the restored width: the ceiling may have shrunk while expanded (a
-      // window shrink or an app zoom-in), and the old width would starve chat.
-      setWidth(clampToCeiling(preExpandWidthRef.current));
-      setExpanded(false);
+  // One state for the three shapes of the row. Not open at all is the strip too: a tab with
+  // no Canvas keeps its way in.
+  const { railed, full, outputsCollapsed } = collapse;
+  const side: CanvasSide = !isOpen || railed ? 'folded' : full ? 'full' : 'split';
+  const setSide = useCallback((next: CanvasSide) => {
+    if (!isOpen) {
+      if (next === 'folded') return;
+      onRevealCanvas();
     }
-  }, [expanded, width]);
+    setCollapse({ railed: next === 'folded', full: next === 'full' });
+  }, [isOpen, onRevealCanvas, setCollapse]);
+  const sideRef = useRef(side);
+  sideRef.current = side;
+  const setSideRef = useRef(setSide);
+  setSideRef.current = setSide;
+  // Escape in the editor leaves the full row first (stable: FileViewer is memo'd).
+  const leaveFullRow = useCallback(() => {
+    if (sideRef.current !== 'full') return false;
+    setSideRef.current('split');
+    return true;
+  }, []);
 
-  // Window model is now TWO states + close (bug6): Panel (default, resizable) and
-  // Expanded (wide review) via `expanded`, plus Close (unmount). The old 200px
-  // narrow "outputs dock" (COLLAPSED_WIDTH) is REMOVED — it was the "傻傻分不出"
-  // culprit (a half-panel that read as broken). Outputs stay reachable via the
-  // Canvas nav card re-open, not a stunted dock.
-
-  // ── Two-level collapse (v6 redesign, run_09431085) ──
-  // (1) outputsCollapsed: caret in the OUTPUTS bar folds ONLY the output LIST —
-  //     the bar + Region-B file stay, panel keeps full width. Space goes to the file.
-  // (2) railed: the whole Canvas collapses to a ~38px vertical strip showing a
-  //     rotated "Canvas · Outputs" + count; click the strip to expand. This is
-  //     NOT the removed bug6 dock (a stunted HALF-panel that read as broken) — it
-  //     is an intentional, obviously-clickable rail with a clear expand affordance.
-  // railed / outputsCollapsed are now PER-TAB (Bug 2): read from the `collapse` prop
-  // (the active tab's CanvasTabState slice), written via `setCollapse`. No panel-local
-  // useState, no localStorage — so collapsing tab A's Canvas no longer bleeds to tab B.
-  const { railed, outputsCollapsed } = collapse;
-
-  // ── Tab switch: no width ease, no content fade ──
-  // The width ease and the content fade are for opening / closing the Canvas on
-  // THIS tab. A chat-tab switch that changes the Canvas (tab A open, tab B closed)
-  // must land at once: easing the width for 220ms re-lays out the chat column's
-  // message list every frame and reads as jitter. `tabSwitched` is true only in the
-  // render where the owning tab changed; the fade choice is fixed when the content
-  // column mounts, because adding the fade class to a visible column replays it.
+  // ── Tab switch: no width ease ──
+  // The ease is for opening / closing the Canvas on THIS tab. A chat-tab switch that changes
+  // the Canvas (tab A open, tab B closed) must land at once: easing the width for 220ms
+  // re-lays out the chat column's message list every frame and reads as jitter.
   const scopeRef = useRef(props.tabScopeKey);
   const tabSwitched = scopeRef.current !== props.tabScopeKey;
   // Held off until two frames have painted: a render that follows the switch in
   // the same frame must not put the ease back before the browser applied the width.
   const noEaseRef = useRef(false);
   if (tabSwitched) noEaseRef.current = true;
-  const branch = !isOpen ? 'closed' : railed ? 'rail' : 'full';
-  const branchRef = useRef(branch);
-  const fadeRef = useRef(true);
-  if (branch === 'full' && branchRef.current !== 'full') fadeRef.current = !noEaseRef.current;
-  useLayoutEffect(() => {
-    scopeRef.current = props.tabScopeKey;
-    branchRef.current = branch;
-  });
+  useLayoutEffect(() => { scopeRef.current = props.tabScopeKey; });
   useLayoutEffect(() => {
     if (!tabSwitched) return undefined;
     let id2 = 0;
@@ -333,10 +179,7 @@ function FileViewerPanelImpl({
     // keyed on the tab only: a later render on the same tab must not cancel the release
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.tabScopeKey]);
-  const widthEase = noEaseRef.current ? '' : 'canvas-width-reveal';
   const toggleOutputs = useCallback(() => setCollapse({ outputsCollapsed: !outputsCollapsed }), [setCollapse, outputsCollapsed]);
-  const collapseToRail = useCallback(() => setCollapse({ railed: true }), [setCollapse]);
-  const expandFromRail = useCallback(() => setCollapse({ railed: false }), [setCollapse]);
 
   // ── Default selection (XG 2026-10-23, docs/design/super-canvas.md L3) ──
   // When the Artifacts view BECOMES visible on the SAME tab (a manual open, an
@@ -417,326 +260,35 @@ function FileViewerPanelImpl({
   // panel no longer feeds the count up (that was Gate-1 Defect 3, a second writer).
   const [counts, setCounts] = useState<{ total: number; neu: number; upd: number }>({ total: 0, neu: 0, upd: 0 });
 
-  // Clamp helper — the viewport-aware ceiling (availableCanvasMax) so a width can
-  // never starve chat. The layout width is read LIVE (per
-  // call, never cached) so the ceiling stays correct if the window resizes mid-drag.
-  const clampWidth = clampToCeiling;
-  // setLiveWidth — the per-FRAME path: update the visual width ONLY, no persist.
-  // Called from the rAF callback during a drag (≤1/frame) and from the mouseup/
-  // cleanup flush. NO localStorage here — the drag path must stay free of
-  // synchronous main-thread I/O (run_4b67c510).
-  const setLiveWidth = useCallback((newWidth: number) => {
-    setWidth(clampWidth(newWidth));
-  }, [clampWidth]);
-  // persistWidth — writes localStorage ONCE, at drag-end (mouseup / cleanup). This
-  // is the SOLE localStorage writer for width, so a user-dragged width is the only
-  // thing that turns the panel "user-sized"; expand (setWidth-direct) still never
-  // persists (keeps the resize-recompute effect live). Clamps before persisting.
-  const persistWidth = useCallback((newWidth: number) => {
-    localStorage.setItem(PANEL_CONSTANTS.STORAGE_KEY, String(clampWidth(newWidth)));
-  }, [clampWidth]);
-  // Resize drag handlers
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    // A manual resize exits expand mode (matches "maximize then drag = un-maximize"):
-    // otherwise the icon shows "collapse" while the width is hand-dragged, and a
-    // later collapse would discard the drag by restoring the pre-expand width.
-    setExpanded(false);
-    setIsDragging(true);
-    startXRef.current = e.clientX;
-    lastClientXRef.current = e.clientX;
-    startWidthRef.current = width;
-    dragScaleRef.current = clientToCssScale();
-    // Seed pendingWidthRef to the CURRENT width so a click-without-move (mousedown
-    // then mouseup, no mousemove) flushes the unchanged width (idempotent no-op) —
-    // NOT a stale value from a prior drag, and NOT 0 (which clamps to MIN_WIDTH and
-    // would snap+persist a 320px panel on a stray click). Every mousemove overwrites
-    // this immediately; it only matters for the zero-move case.
-    pendingWidthRef.current = width;
-  }, [width]);
-
-  useEffect(() => {
-    isDraggingRef.current = isDragging;
-    if (!isDragging) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      // Dragging the left edge: moving left = wider, right = narrower.
-      // Record the latest requested width; schedule ONE rAF that applies it
-      // (setLiveWidth only — NO persist). Extra mousemoves within the same frame
-      // just overwrite pendingWidthRef, coalescing to ≤1 setWidth per paint.
-      lastClientXRef.current = e.clientX;
-      pendingWidthRef.current =
-        startWidthRef.current + (startXRef.current - e.clientX) * dragScaleRef.current;
-      if (rafIdRef.current === null) {
-        rafIdRef.current = requestAnimationFrame(() => {
-          rafIdRef.current = null;
-          setLiveWidth(pendingWidthRef.current);
-        });
-      }
-    };
-
-    const handleMouseUp = () => {
-      // Flush the final frame synchronously, THEN persist ONCE. Order = cancel →
-      // flush → null, so the pending rAF cannot also fire (no double-apply), and
-      // the last requested width is always the one committed + persisted.
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      setLiveWidth(pendingWidthRef.current);
-      persistWidth(pendingWidthRef.current);
-      setIsDragging(false);
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-
-    return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-      // Drag-end via ANY path other than mouseup (unmount, isDragging flipped
-      // elsewhere): flush + persist the pending width so a drag is never lost.
-      // On a normal mouseup this is a no-op (rafIdRef already null). This effect
-      // only binds while isDragging, so a non-drag unmount has rafIdRef===null and
-      // does nothing.
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-        setLiveWidth(pendingWidthRef.current);
-        persistWidth(pendingWidthRef.current);
-      }
-    };
-  }, [isDragging, setLiveWidth, persistWidth]);
-
-  // Responsive default follows the viewport — recompute on window resize, but ONLY
-  // when the user has NOT manually sized the panel (no localStorage) — a dragged
-  // width is authoritative and immune to resize. Gate-1 CRITICAL fixes:
-  //  · `!expanded`  — expand snaps width to the ceiling via setWidth (NOT persistWidth,
-  //    so it never persists); recomputing during expand would clobber it and
-  //    leave a stale preExpandWidthRef.
-  //  · `entered`    — the mount reveal eases MIN→width via a CSS width transition;
-  //    a mid-animation setWidth restarts/janks it.
-  // NOT persisted here (setWidth, not persistWidth): a resize is not a manual choice,
-  // so it must not turn the panel into a "user-sized" one and lock out future resizes.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (!entered || expanded) return;
-    if (localStorage.getItem(PANEL_CONSTANTS.STORAGE_KEY) !== null) return;
-    const handleResize = () => {
-      // Re-check the guard at fire time: the user may have dragged (→ stored) or
-      // expanded since the effect bound.
-      if (expanded || localStorage.getItem(PANEL_CONSTANTS.STORAGE_KEY) !== null) return;
-      setWidth(responsiveDefaultWidth());
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [entered, expanded]);
-
-  // App zoom (Cmd+/Cmd-) changes the CSS-px viewport without a window `resize`, so
-  // it gets its own listener. Unlike a resize it also binds a dragged (stored)
-  // width, because zooming in shrinks the ceiling and a width that no longer fits
-  // would starve chat:
-  //  · expanded   -> re-snap to the new ceiling;
-  //  · otherwise  -> getStoredWidth(): the responsive default when nothing is
-  //    stored, else the STORED width clamped to the new ceiling. Re-deriving from
-  //    storage (not clamping the current width) is what makes a zoom round trip
-  //    lossless: zoom in narrows the panel, zoom back out restores the user's width.
-  //    Never persisted — a zoom is not a manual choice.
-  //  · mid-drag   -> leave the width to the drag (its live clamp already reads the
-  //    new ceiling) and re-take the drag baseline at the new scale, so the edge
-  //    keeps tracking the pointer.
-  // The ceiling bump re-renders even when the width is unchanged, so
-  // aria-valuemax (dragCeiling) never announces a stale maximum.
-  const [, bumpCeiling] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleZoom = () => {
-      if (isDraggingRef.current) {
-        startXRef.current = lastClientXRef.current;
-        startWidthRef.current = clampToCeiling(pendingWidthRef.current);
-        dragScaleRef.current = clientToCssScale();
-      } else if (expanded) {
-        setWidth(availableCanvasMax(layoutViewportWidth()));
-      } else {
-        setWidth(getStoredWidth());
-      }
-      bumpCeiling();
-    };
-    window.addEventListener(APP_ZOOM_EVENT, handleZoom);
-    return () => window.removeEventListener(APP_ZOOM_EVENT, handleZoom);
-  }, [expanded]);
-
-  // ── Collapsed rail: the whole Canvas as a thin clickable vertical strip ──
-  // Click anywhere on it → expand. Vertical "Canvas · Outputs" + count carry the
-  // accent (var(--color-primary)) so it still reads as belonging to the active tab.
-  // ── EMPTY-STATE RESIDENT RAIL (isOpen=false) — always-present Canvas entry point ──
-  // ChatPage now ALWAYS mounts this panel (the former `{canvas.isOpen && …}` gate is
-  // gone), so an empty tab (no file, not manually opened) must NOT show a vanished
-  // column — it shows a resident 38px rail. This branch MUST early-return BEFORE the
-  // full-panel render below (Gate-1 condition b): falling through would mount the
-  // heavy FileViewer/FileEditorCore (~1780L, see the memo note) in the empty state.
-  // Distinct from the `if (railed)` branch below: that is the collapsed-AFTER-open
-  // rail (data-testid=canvas-rail); this is the never-opened resident rail
-  // (data-testid=canvas-resident-rail). Clicking reveals (manuallyOpen) the Canvas.
-  // CanvasOutputRail stays MOUNTED-but-hidden so the count ("N files") is live even
-  // when the user never opened Canvas (same self-suppressing-count guard as railed).
-  if (!isOpen) {
-    return (
-      <div
-        className={`relative flex-shrink-0 ${widthEase}`}
-        style={{ width: RAIL_WIDTH, marginRight: PANEL_CONSTANTS.RIGHT_GAP }}
-        data-testid="file-viewer-panel"
-      >
-        <button
-          type="button"
-          onClick={onRevealCanvas}
-          className="canvas-rail group w-full h-full flex flex-col items-center gap-3 pt-3 cursor-pointer"
-          title={t('ui.FileViewerPanel.openCanvas')}
-          aria-label={t('ui.FileViewerPanel.openCanvas')}
-          data-testid="canvas-resident-rail"
-        >
-          <span className="material-symbols-outlined icon-md text-[var(--color-text-muted)] group-hover:text-[var(--color-text)]">chevron_left</span>
-          <span className="canvas-rail-text text-[11px] font-bold tracking-[0.12em] uppercase text-[var(--color-text)]">{t('ui.FileViewerPanel.railTitle')}</span>
-          {counts.total > 0 && (
-            <span
-              className="canvas-rail-text text-[11px] text-[var(--color-text-muted)]"
-              title={canvasCountTitle(counts.neu, counts.upd) || undefined}
-            >
-              {t('ui.FileViewerPanel.filesCount', { count: counts.total })}
-              {counts.neu > 0 && <span className="text-[var(--color-git-added)]"> · {t('ui.FileViewerPanel.railNew', { count: counts.neu })}</span>}
-              {counts.upd > 0 && <span className="text-[var(--color-git-modified)]"> · {t('ui.FileViewerPanel.railMod', { count: counts.upd })}</span>}
-            </span>
-          )}
-        </button>
-        {/* Rail-count must stay LIVE while closed: CanvasOutputRail is the ONLY source
-            of counts (onCounts→setCounts). Keep it MOUNTED-but-hidden (display:none)
-            so a file produced while Canvas was never opened still bumps the strip's
-            "N files" — otherwise the count freezes at 0 (self-suppressing-count class,
-            IMPROVEMENT.md:7). Zero-size, no visual footprint. Same shape as the railed
-            branch below. */}
-        {railTabId !== undefined && (
-          <div className="hidden" aria-hidden="true">
-            <CanvasOutputRail files={referencedFiles} onCounts={setCounts} selectedPath={selectedPath} />
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if (railed) {
-    return (
-      <div
-        className={`relative flex-shrink-0 ${widthEase}`}
-        style={{ width: RAIL_WIDTH, marginRight: PANEL_CONSTANTS.RIGHT_GAP }}
-        data-testid="file-viewer-panel"
-      >
-        <button
-          type="button"
-          onClick={expandFromRail}
-          className="canvas-rail group w-full h-full flex flex-col items-center gap-3 pt-3 cursor-pointer"
-          title={t('ui.FileViewerPanel.expandCanvas')}
-          aria-label={t('ui.FileViewerPanel.expandCanvas')}
-          data-testid="canvas-rail"
-        >
-          <span className="material-symbols-outlined icon-md text-[var(--color-text-muted)] group-hover:text-[var(--color-text)]">chevron_left</span>
-          <span className="canvas-rail-text text-[11px] font-bold tracking-[0.12em] uppercase text-[var(--color-text)]">{t('ui.FileViewerPanel.railTitle')}</span>
-          {counts.total > 0 && (
-            // Consistent with the expanded-header count (Gate-1 F1): git-semantic
-            // color vars (not literal green/yellow), both new AND mod, shared
-            // canvasCountTitle tooltip. Each part gated on >0 (F2).
-            <span
-              className="canvas-rail-text text-[11px] text-[var(--color-text-muted)]"
-              title={canvasCountTitle(counts.neu, counts.upd) || undefined}
-            >
-              {t('ui.FileViewerPanel.filesCount', { count: counts.total })}
-              {counts.neu > 0 && <span className="text-[var(--color-git-added)]"> · {t('ui.FileViewerPanel.railNew', { count: counts.neu })}</span>}
-              {counts.upd > 0 && <span className="text-[var(--color-git-modified)]"> · {t('ui.FileViewerPanel.railMod', { count: counts.upd })}</span>}
-            </span>
-          )}
-        </button>
-        {/* Rail-count must stay LIVE: the rail displays counts.total, but the rail
-            component is the ONLY source of counts (onCounts→setCounts). Keep it
-            MOUNTED-but-hidden while railed (display:none) so a file written while
-            collapsed still bumps the strip's "N files" — otherwise the count
-            freezes at the pre-rail value (the self-suppressing-count class,
-            IMPROVEMENT.md:7). Zero-size, no visual footprint. */}
-        {railTabId !== undefined && (
-          <div className="hidden" aria-hidden="true">
-            <CanvasOutputRail files={referencedFiles} onCounts={setCounts} selectedPath={selectedPath} />
-          </div>
-        )}
-      </div>
-    );
-  }
+  const railNote = counts.total > 0 && (
+    <span
+      className="canvas-rail-text text-[11px] text-[var(--color-text-muted)]"
+      title={canvasCountTitle(counts.neu, counts.upd) || undefined}
+    >
+      {t('ui.FileViewerPanel.filesCount', { count: counts.total })}
+      {counts.neu > 0 && <span className="text-[var(--color-git-added)]"> · {t('ui.FileViewerPanel.railNew', { count: counts.neu })}</span>}
+      {counts.upd > 0 && <span className="text-[var(--color-git-modified)]"> · {t('ui.FileViewerPanel.railMod', { count: counts.upd })}</span>}
+    </span>
+  );
 
   return (
-    <div
-      className={`canvas-panel relative flex-shrink-0 flex ${isDragging ? '' : widthEase}`}
-      style={{ width: revealWidth, marginRight: PANEL_CONSTANTS.RIGHT_GAP }}
-      data-testid="file-viewer-panel"
+    <CanvasBeside
+      side={side}
+      onSide={setSide}
+      leftLabel={t('ui.FileViewerPanel.chatStrip')}
+      leftState={chatState}
+      leftMin={leftMin}
+      railLabel={t('ui.FileViewerPanel.railTitle')}
+      railNote={railNote}
+      railTestId={isOpen ? 'canvas-rail' : 'canvas-resident-rail'}
+      still={noEaseRef.current}
     >
-      {/* Resize handle — left edge, doubles as the colorful Canvas↔chat divider.
-          `.canvas-divider` is `position:relative` (index.css) so its `::after` grip
-          bar centers on the seam; `.canvas-grip-active` shows the grip while dragging
-          (the hover state alone can't cover a drag once the cursor leaves the 2px seam). */}
-      <div
-        className={`canvas-divider w-0.5 cursor-col-resize transition-colors flex-shrink-0 ${
-          isDragging ? 'opacity-100 canvas-grip-active' : 'hover:opacity-100'
-        }`}
-        onMouseDown={handleMouseDown}
-        role="separator"
-        aria-orientation="vertical"
-        aria-valuenow={width}
-        aria-valuemin={PANEL_CONSTANTS.MIN_WIDTH}
-        aria-valuemax={dragCeiling}
-        aria-label={t('ui.FileViewerPanel.resizePanel')}
-        data-testid="panel-resize-handle"
-      >
-        {/* Wider, reliably-grabbable hit area (11px straddling the seam) for
-            easy drag start — invisible; the visible affordance is the grip bar
-            rendered by `.canvas-divider::after` (index.css). */}
-        <div className="absolute top-0 -left-1.5 w-[11px] h-full" aria-hidden="true" />
-      </div>
-
-      {/* Canvas column: output rail (session deliverables) + the file surface.
-          `canvas-content-fade` eases content opacity in behind the width grow so
-          text doesn't smear while the panel is still widening (bug5). */}
-      {/* `contain: layout` bounds the chat textarea's auto-grow reflow so it can
-          NOT descend into this column's large un-virtualized Canvas DOM
-          (FileEditorCore renders one node per line). Root fix for the recurring
-          "Canvas 开着时 chat input 输入卡死" lag (run_1cb87e1a): a keystroke's
-          textarea `height='auto'` dirties document layout; without containment the
-          browser re-lays-out the whole Canvas subtree (O(lines)) every keypress.
-          The panel is fixed-width (outer box: flex-shrink-0 + explicit style.width), so
-          typing never changes the Canvas width. `contain:layout` does not clip. It DOES
-          make this column the containing block of fixed-position descendants (CSS
-          Containment), so anything fixed inside the Canvas that is placed with viewport
-          coordinates MUST be portaled to <body> (FileEditorCore's selection toolbar was
-          not, and landed off-card: super-canvas-fixing.md round 2, G3).
-          NOTE (run_2daacd0f): paint/composite isolation for the 6th-recurrence lag is
-          scoped NARROWLY to HtmlRenderer's root (the iframe report + transform:scale
-          sizer — the actual composite-heavy surface), NOT here. Paint containment on
-          THIS column would capture FileEditorCore's `position:fixed` popover/modal
-          (selection-comment button + unsaved-changes backdrop) as its containing block,
-          re-anchoring them to the column and clipping the full-screen modal — a REVIEW
-          finding. Keep this column layout-only. */}
-      {/* `pointer-events:none` ONLY while dragging (drag-shield): the content column
-          hosts HtmlRenderer's sandboxed opaque-origin iframe (w-full h-full). A drag
-          started on the seam moves the cursor OVER that iframe, and the document-level
-          mousemove listener STOPS firing over an opaque-origin iframe → the drag stalls.
-          Making the whole content column inert for the duration of the drag lets the
-          document listener keep receiving mousemove. Scoped strictly to isDragging (zero
-          effect at rest); the resize handle is a SIBLING of this column, so it stays
-          live. `contain:layout` is orthogonal (layout containment, not hit-testing). */}
-      <div
-        className={`flex-1 min-w-0 flex flex-col overflow-hidden ${fadeRef.current ? 'canvas-content-fade' : ''}`}
-        style={{ contain: 'layout', pointerEvents: isDragging ? 'none' : undefined }}
-        data-testid="canvas-content-column"
-      >
+      {/* Not opened: no file viewer (it is heavy), only the list, hidden: it is where the
+          strip's count comes from, and a file written now must show there. */}
+      {!isOpen ? railTabId !== undefined && (
+        <CanvasOutputRail files={referencedFiles} onCounts={setCounts} selectedPath={selectedPath} />
+      ) : (
+      <>
         {/* Canvas header — output stream + gentle auto-surface controls.
             Rendered only when Canvas props are wired (tabScopeKey provided).
             Layout: a min-w-0 truncating title/summary on the left + a
@@ -822,29 +374,21 @@ function FileViewerPanelImpl({
               </div>
               {/* Divider between the two semantic groups (content | window). */}
               <div className="w-px h-4 bg-[var(--color-border)] shrink-0" data-testid="canvas-controls-divider" aria-hidden="true" />
-              {/* WINDOW controls (expand + close) — act on the PANEL itself,
-                  grouped right. Window model: Panel ⇄ Expanded (one toggle) + the
-                  × button. run_26aa6caa: the × now COLLAPSES to the side rail
-                  (collapseToRail) instead of UNMOUNTING — XG directive "close 不是
-                  关闭 而是 collapse". The Canvas is thus never destroyed by the user's
-                  dismiss gesture; it stays one click away on the rail (its outputs +
-                  file survive). True unmount (props.onClose) remains reachable ONLY
-                  via the intrinsic "last file tab closed" path inside FileViewer
-                  (FileViewer.tsx:489/500) — not a header button. The former separate
-                  right_panel_close button is REMOVED (it duplicated this action —
-                  R25 merge, don't duplicate). */}
+              {/* What the row looks like: full row, and fold. Neither unmounts the Canvas; the
+                  file is closed only from the list ("stop browsing"). */}
               <div className="flex items-center gap-0.5 shrink-0" data-testid="canvas-window-controls">
                 <button
-                  onClick={toggleExpand}
+                  onClick={() => setSide(full ? 'split' : 'full')}
                   className="icon-btn hover:bg-[var(--color-hover)] transition-colors"
-                  title={expanded ? t('ui.FileViewerPanel.restoreWidth') : t('ui.FileViewerPanel.expandTitle')}
-                  aria-label={expanded ? t('ui.FileViewerPanel.restoreCanvasWidth') : t('ui.FileViewerPanel.expandForReview')}
-                  aria-pressed={expanded}
+                  title={full ? t('ui.FileViewerPanel.restoreWidth') : t('ui.FileViewerPanel.expandTitle')}
+                  aria-label={full ? t('ui.FileViewerPanel.restoreCanvasWidth') : t('ui.FileViewerPanel.expandForReview')}
+                  aria-pressed={full}
+                  data-testid="canvas-full-row-btn"
                 >
-                  <span className="material-symbols-outlined icon-sm">{expanded ? 'close_fullscreen' : 'open_in_full'}</span>
+                  <span className="material-symbols-outlined icon-sm">{full ? 'close_fullscreen' : 'open_in_full'}</span>
                 </button>
                 <button
-                  onClick={collapseToRail}
+                  onClick={() => setSide('folded')}
                   className="icon-btn hover:bg-[var(--color-hover)] transition-colors"
                   title={t('ui.FileViewerPanel.collapseToRail')}
                   aria-label={t('ui.FileViewerPanel.collapseToRail')}
@@ -900,13 +444,15 @@ function FileViewerPanelImpl({
               variant="panel"
               closeRequest={closeRequest}
               onDirtyChange={reportDirty}
+              onEscape={leaveFullRow}
             />
           </div>
           {canvasTab === 'changes' && <ChangesDetail selected={changesSel} />}
           {canvasTab === 'runs' && <CanvasRuns sessionId={props.runsSessionId} />}
         </div>
-      </div>
-    </div>
+      </>
+      )}
+    </CanvasBeside>
   );
 }
 
@@ -919,6 +465,7 @@ function FileViewerPanelImpl({
 // useCallback dep-[patch]/[patch,activeTabId]; file/pinned/isOpen from slice
 // state; sessionId/tabScopeKey primitive; the always-mounted-panel props isOpen
 // (primitive bool) + onRevealCanvas (useCallback dep-[patch]) are likewise stable),
+// chatState is a string that changes with the turn, not with a key;
 // so the default shallow compare blocks
 // the re-render. Do NOT remove without eliminating the ChatPage keystroke
 // re-render at its source (the deferred lift-input-state-down refactor).

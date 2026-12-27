@@ -48,7 +48,7 @@ const STABLE = {
   tabScopeKey: 'tab-1',
   // Bug 2: stable collapse view-object + setter (mirrors useCanvasHost's memoized
   // `collapse` + useCallback `setCollapse` — the real call site's stability contract).
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: () => {},
   // Always-mounted-panel contract (run_a263e967): isOpen=true so this memo test
   // exercises the real FileViewer body (not the resident rail). onRevealCanvas is a

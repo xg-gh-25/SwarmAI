@@ -30,7 +30,7 @@ const baseProps = {
   pinned: false,
   onTogglePin: vi.fn(),
   referencedFiles: { written: [] },
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: vi.fn(),
   isOpen: true,
   onRevealCanvas: vi.fn(),

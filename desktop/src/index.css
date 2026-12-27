@@ -688,7 +688,7 @@ body {
    step up from it. Only the surface tokens change, so a component inside needs to know
    nothing of where it is. */
 .app-raised,
-.app-row:not([data-sheet]) .canvas-panel {
+.app-row:not([data-sheet], [data-canvas-sheet]) .canvas-panel {
   --color-bg: var(--color-bg-chrome);
   --color-card: var(--color-raised-card);
   --color-hover: var(--color-raised-hover);
@@ -729,6 +729,11 @@ body {
 .app-row[data-sheet] { gap: 0; border-radius: 20px; background: var(--color-bg); box-shadow: var(--shadow-sheet); overflow: hidden; }
 .app-row[data-sheet] > .app-sheet { border-radius: 0; background: transparent; box-shadow: none; }
 .app-row[data-sheet] .canvas-panel { padding-top: 6px; }
+/* The Canvas has the row: what is left of it keeps its state and is not shown (CanvasBeside
+   puts its strip there). */
+.app-row[data-canvas-full] > :is(.app-sheet, .app-raised):not(.page-stage) { display: none; }
+/* A page beside a Canvas: the page is the window's colour, only the Canvas is a sheet. */
+.app-row[data-canvas-sheet] > .canvas-panel { border-radius: 20px; box-shadow: var(--shadow-sheet); overflow: hidden; }
 /* An open page (OverlayHost) covers the row. What is behind keeps its layout and its state,
    but is neither painted nor reachable. */
 .app-row[data-page] { background: none; box-shadow: none; overflow: visible; }
@@ -1439,24 +1444,24 @@ body {
   animation: canvas-content-fade 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* ── Canvas frame line (ONE knob) ──────────────────────────────────────────
-   Every solid hairline that outlines the Canvas uses the neutral border token.
-   Accent colour remains reserved for active controls and semantic file status,
-   so choosing an orange accent does not turn the whole review surface into a
-   persistent warning frame. */
-:root {
+/* One sheet, two depths. The chat keeps its own colour; the Canvas half is one small step
+   from it toward the window's (same hue) and melts into it at the grip: no line. The file is
+   a card one step further, so chat, Canvas and file read as three depths of one surface.
+   Painted under the panel, a little past its edges, so a strip keeps the tone of its side. */
+.canvas-panel { isolation: isolate; }
+.canvas-panel::before {
+  --canvas-tone: color-mix(in srgb, var(--color-bg), var(--color-bg-chrome) 60%);
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 -12px 0 -14px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--canvas-tone) 22px);
 }
-
-/* Canvas two layers: the navigation layer (tab bar + Artifacts / Changes list) sits
-   on ONE recessed --color-bg surface with no divider line; the content (file viewer /
-   change detail) is a raised --color-card card inset below it. The two surfaces, not
-   a line, separate "pick a file" from "read it". */
-.canvas-outputs-navbar {
-  background: var(--color-bg);
-}
-[data-testid="canvas-content-column"] {
-  background: var(--color-bg);
-}
+.canvas-panel[data-side="folded"]::before,
+.app-row[data-canvas-sheet] > .canvas-panel::before { background: var(--canvas-tone); }
+/* Full row: the melting edge is at the chat's strip, which stays the chat's colour. */
+.canvas-panel[data-side="full"]::before { left: 24px; }
 .canvas-content-card {
   margin: 0 8px 8px;
   border: 1px solid var(--color-border);
@@ -1524,17 +1529,35 @@ body {
   font-weight: 600;
 }
 
-/* Collapsed rail: the whole Canvas as a thin vertical strip. Vertical text reads
-   up the strip; accent tint matches the nav-bar so the collapsed state still reads
-   as the active tab's Canvas. */
-.canvas-rail {
+/* A folded side: the Canvas (.canvas-rail) or what is left of it (.canvas-strip). The text
+   runs along the strip. */
+.canvas-rail,
+.canvas-strip {
   border-radius: 19px;
   transition: background 0.15s;
 }
-.canvas-rail:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.canvas-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 12px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.canvas-rail:hover, .canvas-strip:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.canvas-strip:hover { color: var(--color-text); }
+.canvas-strip-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--color-border); }
+.canvas-strip[data-state="working"] .canvas-strip-dot { background: var(--color-honey); animation: canvas-strip-pulse 1s ease-in-out infinite alternate; }
+.canvas-strip[data-state="done"] .canvas-strip-dot { background: var(--color-git-added); }
+/* The person is waited for: the one thing the fold must not hide. */
+.canvas-strip[data-state="waiting"] { color: var(--color-text); font-weight: 600; background: color-mix(in srgb, var(--color-waits) 17%, transparent); }
+.canvas-strip[data-state="waiting"] .canvas-strip-dot { background: var(--color-waits); }
+@keyframes canvas-strip-pulse { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .canvas-strip-dot { animation: none !important; } }
 .canvas-rail-text {
+  /* reads down: turned to read up, Chinese characters stand on their heads */
   writing-mode: vertical-rl;
-  transform: rotate(180deg);
   white-space: nowrap;
 }
 
@@ -1555,18 +1578,16 @@ body {
   .canvas-output-fresh { animation: none; }
 }
 
-/* Canvas ↔ chat divider: no line, only the grip (they share one sheet).
-   `position:relative` so the ::after grip bar (below) centers on the 2px seam. */
+/* The grip between a page and its Canvas: no line, only the pill. The 12px it can be taken
+   by overlap both sides, so it costs the layout 2px. Neutral, never the accent. */
 .canvas-divider {
   position: relative;
-  background: transparent;
+  z-index: 12;
+  width: 12px;
+  margin: 0 -4px 0 -6px;
+  cursor: col-resize;
+  outline: none;
 }
-
-/* Visible GRIP affordance — a centered vertical pill with two grip lines, so the
-   resize handle is DISCOVERABLE (the 2px seam alone gave no "you can drag me" cue).
-   Rendered via ::after on the (now relative) divider; overhangs the 2px seam
-   symmetrically. Subtle at rest, brighter on hover / during a drag
-   (.canvas-grip-active). z-index:1 keeps it above the content column. */
 .canvas-divider::after {
   content: '';
   position: absolute;
@@ -1579,13 +1600,14 @@ body {
   background: color-mix(in srgb, var(--color-text) 34%, transparent);
   opacity: 0.55;
   transition: opacity 0.15s, height 0.15s;
-  z-index: 1;
   pointer-events: none;
 }
 .canvas-divider:hover::after,
+.canvas-divider:focus-visible::after,
 .canvas-divider.canvas-grip-active::after {
   opacity: 1;
-  height: 44px;
+  height: 64px;
+  background: var(--color-text-secondary);
 }
 
 /* Canvas empty-state bee (🐝 Swarm identity) — a pure-CSS gentle flight loop:

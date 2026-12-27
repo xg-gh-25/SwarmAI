@@ -4113,7 +4113,15 @@
       "expandAll": "Expand all folders",
       "refreshTree": "Refresh workspace tree"
     },
+    "CanvasBeside": {
+      "working": "working",
+      "done": "done",
+      "waiting": "waiting for you",
+      "openLeft": "Show {{name}}",
+      "gripHint": "Drag to any width. Past an end, that side folds. Double-click: full row"
+    },
     "FileViewerPanel": {
+      "chatStrip": "Chat",
       "countNew": "{{count}} new",
       "countModified": "{{count}} modified",
       "listSeparator": ", ",
@@ -4122,7 +4130,6 @@
       "filesCount_other": "{{count}} files",
       "railNew": "{{count}} new",
       "railMod": "{{count}} mod",
-      "openCanvas": "Open Canvas",
       "expandCanvas": "Expand Canvas",
       "resizePanel": "Resize file viewer panel",
       "showList": "Show list",
@@ -4134,10 +4141,10 @@
       "pinnedTitle": "Pinned — Canvas won’t change by itself (click to unpin)",
       "pinTitle": "Pin Canvas — new outputs won’t open or replace what you see (they still list here)",
       "togglePin": "Toggle pin — Canvas does not change by itself",
-      "restoreWidth": "Restore width",
-      "expandTitle": "Expand — widen the Canvas for review",
-      "restoreCanvasWidth": "Restore Canvas width",
-      "expandForReview": "Expand Canvas for review",
+      "restoreWidth": "Back beside the chat (Esc)",
+      "expandTitle": "Full row — the chat folds to a strip (double-click the grip does the same)",
+      "restoreCanvasWidth": "Show the chat beside the Canvas",
+      "expandForReview": "Give the Canvas the full row",
       "collapseToRail": "Collapse Canvas to a side rail",
       "unsavedIn": "Unsaved changes in ",
       "keepEditing": "Keep editing",

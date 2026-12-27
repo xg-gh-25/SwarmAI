@@ -44,7 +44,7 @@ const baseProps = {
  *  collapse state and passes it + a stable setCollapse down, so a toggle actually
  *  re-renders the panel with the new collapse value (like the real slice does). */
 function Controlled({
-  initial = { railed: false, outputsCollapsed: false },
+  initial = { railed: false, full: false, outputsCollapsed: false },
   initialFile,
   onCollapseChange,
   tabScopeKey = 'tab-1',
@@ -86,11 +86,11 @@ describe('FileViewerPanel — two-level collapse (v6, per-tab props)', () => {
     expect(screen.getByTestId('canvas-outputs-list').className).toContain('hidden');
     expect(screen.getByTestId('canvas-region-outputs')).toBeTruthy();
     expect(screen.getByTestId('file-viewer-panel')).toBeTruthy();
-    expect(onCollapseChange).toHaveBeenCalledWith({ railed: false, outputsCollapsed: true });
+    expect(onCollapseChange).toHaveBeenCalledWith({ railed: false, full: false, outputsCollapsed: true });
   });
 
   it('renders the folded-list state from the collapse prop', () => {
-    render(<Controlled initial={{ railed: false, outputsCollapsed: true }} />);
+    render(<Controlled initial={{ railed: false, full: false, outputsCollapsed: true }} />);
     expect(screen.getByTestId('canvas-outputs-list').className).toContain('hidden');
   });
 
@@ -102,17 +102,18 @@ describe('FileViewerPanel — two-level collapse (v6, per-tab props)', () => {
     fireEvent.click(screen.getByTestId('canvas-collapse-rail-btn'));
     // Railed: the vertical strip is shown, the full OUTPUTS region is gone.
     expect(screen.getByTestId('canvas-rail')).toBeTruthy();
-    expect(screen.queryByTestId('canvas-region-outputs')).toBeNull();
-    expect(onCollapseChange).toHaveBeenCalledWith({ railed: true, outputsCollapsed: false });
+    // …kept mounted under the strip, not shown: an open editor keeps its unsaved text.
+    expect(screen.getByTestId('canvas-content-column').className).toBe('hidden');
+    expect(onCollapseChange).toHaveBeenCalledWith({ railed: true, full: false, outputsCollapsed: false });
     // Click the rail → expand back to full panel.
     fireEvent.click(screen.getByTestId('canvas-rail'));
     expect(screen.queryByTestId('canvas-rail')).toBeNull();
-    expect(screen.getByTestId('canvas-region-outputs')).toBeTruthy();
-    expect(onCollapseChange).toHaveBeenLastCalledWith({ railed: false, outputsCollapsed: false });
+    expect(screen.getByTestId('canvas-content-column').className).not.toBe('hidden');
+    expect(onCollapseChange).toHaveBeenLastCalledWith({ railed: false, full: false, outputsCollapsed: false });
   });
 
   it('renders the railed state from the collapse prop on mount', () => {
-    render(<Controlled initial={{ railed: true, outputsCollapsed: false }} />);
+    render(<Controlled initial={{ railed: true, full: false, outputsCollapsed: false }} />);
     expect(screen.getByTestId('canvas-rail')).toBeTruthy();
   });
 
@@ -120,7 +121,7 @@ describe('FileViewerPanel — two-level collapse (v6, per-tab props)', () => {
     // The rail strip shows counts.total, but CanvasOutputRail is the only source
     // of counts. If it unmounts when railed, a file written while collapsed would
     // not update the strip (self-suppressing-count class, IMPROVEMENT.md:7).
-    render(<Controlled initial={{ railed: true, outputsCollapsed: false }} />);
+    render(<Controlled initial={{ railed: true, full: false, outputsCollapsed: false }} />);
     expect(screen.getByTestId('canvas-rail')).toBeTruthy();
     // The rail (counts source) is still in the tree, just visually hidden.
     expect(screen.getByTestId('rail-stub')).toBeTruthy();
@@ -148,11 +149,11 @@ describe('FileViewerPanel — two-level collapse (v6, per-tab props)', () => {
     // setCollapse({railed:false}) itself; only the hook's write chokepoint does).
     const onCollapseChange = vi.fn();
     const { rerender } = render(
-      <Controlled initial={{ railed: true, outputsCollapsed: false }} initialFile={FILE_A} onCollapseChange={onCollapseChange} />,
+      <Controlled initial={{ railed: true, full: false, outputsCollapsed: false }} initialFile={FILE_A} onCollapseChange={onCollapseChange} />,
     );
     expect(screen.getByTestId('canvas-rail')).toBeTruthy();
     onCollapseChange.mockClear();
-    rerender(<Controlled initial={{ railed: true, outputsCollapsed: false }} initialFile={FILE_B} onCollapseChange={onCollapseChange} />);
+    rerender(<Controlled initial={{ railed: true, full: false, outputsCollapsed: false }} initialFile={FILE_B} onCollapseChange={onCollapseChange} />);
     // Panel did NOT self-un-rail on the prop change.
     expect(onCollapseChange).not.toHaveBeenCalled();
     expect(screen.getByTestId('canvas-rail')).toBeTruthy();
@@ -161,13 +162,13 @@ describe('FileViewerPanel — two-level collapse (v6, per-tab props)', () => {
   it('renders railed=false from the prop as an expanded panel (write-side already un-railed)', () => {
     // When the hook un-rails at the write, the panel just receives railed:false and
     // renders the full panel — no panel-side logic involved.
-    render(<Controlled initial={{ railed: false, outputsCollapsed: false }} initialFile={FILE_A} />);
+    render(<Controlled initial={{ railed: false, full: false, outputsCollapsed: false }} initialFile={FILE_A} />);
     expect(screen.queryByTestId('canvas-rail')).toBeNull();
     expect(screen.getByTestId('canvas-content-column')).toBeTruthy();
   });
 
   it('STAYS railed on mount with railed=true prop (no self-un-rail, with or without a file)', () => {
-    render(<Controlled initial={{ railed: true, outputsCollapsed: false }} initialFile={FILE_A} />);
+    render(<Controlled initial={{ railed: true, full: false, outputsCollapsed: false }} initialFile={FILE_A} />);
     expect(screen.getByTestId('canvas-rail')).toBeTruthy();
   });
 });

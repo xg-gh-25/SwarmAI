@@ -99,6 +99,9 @@ export interface FileViewerProps {
   /** Reports how the shown text file is displayed (Preview / Edit / Changes +
    *  Review) — the agent's Canvas snapshot reads it (canvas-proprioception §3.2). */
   onViewChange?: (v: CanvasFileViewReport | null) => void;
+  /** Escape reached the editor's own surface: true when the caller used it (it left the full
+   *  row), so the editor does not also close the file. Referentially stable. */
+  onEscape?: () => boolean;
   /** A place to look at the file, not to work on it (the Outputs page): no edits, and no
    *  status bar under it. */
   readOnly?: boolean;
@@ -172,6 +175,7 @@ function FileViewerImpl({
   closeRequest,
   onDirtyChange,
   onViewChange,
+  onEscape,
   readOnly = false,
   noChat = false,
 }: FileViewerProps) {
@@ -837,6 +841,7 @@ function FileViewerImpl({
           // guarded close (handleCloseAttempt), so the unsaved-changes dialog is preserved.
           closeSignal={closeSignal}
           onViewChange={onViewChange}
+          onEscape={onEscape}
         />
       );
     }

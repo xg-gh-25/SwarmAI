@@ -34,6 +34,7 @@ describe('T5 — every CanvasTabState field is classified', () => {
     pinned: 'pinned',
     manuallyOpen: 'visible (hidden vs open)',
     railed: 'visible (rail)',
+    full: 'not reported: how the person shares the row; the Canvas is open and shows the same',
     outputsCollapsed: 'listFolded',
     canvasTab: 'tab',
     runsFor: 'tab (Runs is reported only for the session it was chosen for: shownTab)',

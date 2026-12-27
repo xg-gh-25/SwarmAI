@@ -29,7 +29,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import FileViewerPanel, { PANEL_CONSTANTS } from '../FileViewerPanel';
+import FileViewerPanel from '../FileViewerPanel';
+import { SPLIT } from '../canvasSplit';
 
 // Count how many times the FileViewer body re-runs by counting a mocked LEAF child
 // (FileEditorCore) that FileViewer renders for a text file. FileViewer itself is
@@ -58,7 +59,7 @@ vi.mock('../../../services/api', () => ({
   },
 }));
 
-const { STORAGE_KEY, MIN_WIDTH } = PANEL_CONSTANTS;
+const { STORAGE_KEY, CANVAS_MIN: MIN_WIDTH } = SPLIT;
 
 // STABLE prop refs (module scope) — mirror useCanvasHost's dep-stable contract, so
 // a width-only re-render passes identical props to FileViewer (memo can skip).
@@ -70,7 +71,7 @@ const STABLE = {
   pinned: false,
   onTogglePin: () => {},
   referencedFiles: { written: [] },
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: () => {},
   isOpen: true,
   onRevealCanvas: () => {},
@@ -216,10 +217,7 @@ describe('FileViewerPanel drag perf — rAF coalescing + persist-on-drag-end (AC
   });
 
   it('a click on the handle WITHOUT a mousemove does NOT snap/persist a stale or zero width (regression)', async () => {
-    // REVIEW HIGH: handleMouseDown must seed pendingWidthRef=width, else a bare
-    // click flushes pendingWidthRef.current (0 on first click → clamps to MIN_WIDTH
-    // → snaps + persists a 320px panel). With the seed, a zero-move click commits
-    // the UNCHANGED current width (idempotent) and persists that same value.
+    // A stray click is no choice of a width: nothing moves and nothing is stored.
     await act(async () => { render(<FileViewerPanel {...STABLE} />); });
     act(() => flushRaf());
     const startWidth = panelWidth(); // 680, the real current width — NOT MIN_WIDTH
@@ -231,7 +229,7 @@ describe('FileViewerPanel drag perf — rAF coalescing + persist-on-drag-end (AC
 
     expect(panelWidth()).toBe(startWidth); // did NOT snap to MIN_WIDTH
     expect(panelWidth()).not.toBe(MIN_WIDTH);
-    expect(localStorage.getItem(STORAGE_KEY)).toBe(String(startWidth)); // persisted the unchanged width
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
   it('MIN_WIDTH floor still holds through the rAF path', async () => {
@@ -239,7 +237,7 @@ describe('FileViewerPanel drag perf — rAF coalescing + persist-on-drag-end (AC
     act(() => flushRaf());
     const handle = screen.getByTestId('panel-resize-handle');
     fireEvent.mouseDown(handle, { clientX: 400 });
-    fireEvent.mouseMove(document, { clientX: 4000 }); // huge rightward → far below MIN
+    fireEvent.mouseMove(document, { clientX: 850 }); // -450 → 230, below MIN and not yet folded
     act(() => flushRaf());
     fireEvent.mouseUp(document);
     expect(panelWidth()).toBe(MIN_WIDTH);

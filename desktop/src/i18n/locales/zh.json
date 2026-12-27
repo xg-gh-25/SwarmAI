@@ -4113,7 +4113,15 @@
       "expandAll": "展开所有文件夹",
       "refreshTree": "刷新工作区目录"
     },
+    "CanvasBeside": {
+      "working": "正在做",
+      "done": "做完了",
+      "waiting": "在等你",
+      "openLeft": "展开{{name}}",
+      "gripHint": "左右拖到任意宽度；拖过头，那一边会折起来；双击占满整行"
+    },
     "FileViewerPanel": {
+      "chatStrip": "聊天",
       "countNew": "{{count}} 个新增",
       "countModified": "{{count}} 个修改",
       "listSeparator": "，",
@@ -4122,7 +4130,6 @@
       "filesCount_other": "{{count}} 个文件",
       "railNew": "{{count}} 新增",
       "railMod": "{{count}} 修改",
-      "openCanvas": "打开 Canvas",
       "expandCanvas": "展开 Canvas",
       "resizePanel": "调整文件查看面板大小",
       "showList": "显示列表",
@@ -4134,10 +4141,10 @@
       "pinnedTitle": "已固定 — Canvas 不会自行变化（点击取消固定）",
       "pinTitle": "固定 Canvas — 新产出不会打开或替换当前内容（仍会列在这里）",
       "togglePin": "切换固定 — Canvas 不会自行变化",
-      "restoreWidth": "恢复宽度",
-      "expandTitle": "展开 — 加宽 Canvas 便于查看",
-      "restoreCanvasWidth": "恢复 Canvas 宽度",
-      "expandForReview": "展开 Canvas 便于查看",
+      "restoreWidth": "回到和聊天并排（Esc）",
+      "expandTitle": "占满整行：聊天折成窄边（双击分隔条也行）",
+      "restoreCanvasWidth": "让聊天回到 Canvas 旁边",
+      "expandForReview": "让 Canvas 占满整行",
       "collapseToRail": "把 Canvas 收起到侧边栏",
       "unsavedIn": "未保存的修改：",
       "keepEditing": "继续编辑",

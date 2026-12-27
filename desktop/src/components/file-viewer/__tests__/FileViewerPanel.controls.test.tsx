@@ -35,7 +35,7 @@ const baseProps = {
   pinned: false,
   onTogglePin: vi.fn(),
   referencedFiles: { written: [] },
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: vi.fn(),
   isOpen: true,
   onRevealCanvas: vi.fn(),
@@ -49,9 +49,9 @@ describe('FileViewerPanel — control redesign (bug6)', () => {
     expect(screen.queryByTestId('file-viewer-panel-collapsed')).toBeNull();
   });
 
-  it('exposes exactly the 2-state window model: Expand toggle + Collapse-to-rail (no unmount/Close button)', () => {
+  it('full row and fold; no button unmounts the Canvas', () => {
     render(<FileViewerPanel {...baseProps} />);
-    expect(screen.getByLabelText(/expand/i)).toBeTruthy();
+    expect(screen.getByLabelText(/full row/i)).toBeTruthy();
     // run_26aa6caa: the dismiss button collapses to the rail, it does NOT close/unmount.
     expect(screen.getByLabelText(/collapse canvas to a side rail/i)).toBeTruthy();
     // There is no header button that unmounts the Canvas anymore.
@@ -66,7 +66,7 @@ describe('FileViewerPanel — control redesign (bug6)', () => {
     expect(within(left).getByLabelText(/pin/i)).toBeTruthy();
     expect(screen.queryByLabelText(/mute/i)).toBeNull();
     // expand + collapse-to-rail live in the RIGHT (window) group
-    expect(within(right).getByLabelText(/expand/i)).toBeTruthy();
+    expect(within(right).getByLabelText(/full row/i)).toBeTruthy();
     expect(within(right).getByLabelText(/collapse canvas to a side rail/i)).toBeTruthy();
     // a divider separates the two groups
     expect(screen.getByTestId('canvas-controls-divider')).toBeTruthy();

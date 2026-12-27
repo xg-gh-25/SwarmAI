@@ -352,7 +352,7 @@ describe('FileViewerPanel Canvas tabs', () => {
     const base = {
       onClose: () => {}, pinned: false, onTogglePin: () => {},
       referencedFiles: { written: [] } as never, tabScopeKey: 't1',
-      collapse: { railed: false, outputsCollapsed: false }, setCollapse: () => {}, isOpen: true, onRevealCanvas: () => {},
+      collapse: { railed: false, full: false, outputsCollapsed: false }, setCollapse: () => {}, isOpen: true, onRevealCanvas: () => {},
     };
     const { rerender } = render(<FileViewerPanel {...base} />);
     await act(async () => { fireEvent.click(screen.getByTestId('canvas-tab-changes')); });

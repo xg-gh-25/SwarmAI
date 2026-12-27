@@ -57,7 +57,7 @@ afterEach(() => document.removeEventListener('swarm:open-file', onOpen));
 describe('folded list header', () => {
   it('names the shown file and dots it while it has unsaved edits', () => {
     render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: true }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: true }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any} />,
     );
@@ -71,7 +71,7 @@ describe('folded list header', () => {
 
   it('is absent while the list is shown', () => {
     render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: false }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: false }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any} />,
     );
@@ -82,7 +82,7 @@ describe('folded list header', () => {
 describe('stop browsing (the Browsing row ×)', () => {
   it('with outputs: opens the first one, as a click would (not auto)', () => {
     render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: false }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: false }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [row('a.md', 1), row('b.md', 2)] } as any} initialFile={browsed as any} />,
     );
@@ -96,7 +96,7 @@ describe('stop browsing (the Browsing row ×)', () => {
 
   it('with no output: asks FileViewer to close the file (guarded close request)', () => {
     render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: false }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: false }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any} />,
     );
@@ -111,7 +111,7 @@ describe('held-back open (unsaved edits, super-canvas-fixing.md C1)', () => {
   it('shows the prompt with both answers and reports the choice', () => {
     const onResolvePending = vi.fn();
     render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: false }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: false }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any}
         pendingOpen={{ filePath: '/ws/b.md', fileName: 'b.md' }} onResolvePending={onResolvePending} />,
@@ -126,7 +126,7 @@ describe('held-back open (unsaved edits, super-canvas-fixing.md C1)', () => {
 
   it('no prompt without a held-back open', () => {
     render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: false }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: false }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any} pendingOpen={null} onResolvePending={vi.fn()} />,
     );
@@ -135,13 +135,13 @@ describe('held-back open (unsaved edits, super-canvas-fixing.md C1)', () => {
 
   it('the folded-header dot follows the slice when controlled', () => {
     const { rerender } = render(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: true }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: true }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any} fileDirty={false} onFileDirtyChange={vi.fn()} />,
     );
     expect(screen.queryByTestId('canvas-current-dirty')).toBeNull();
     rerender(
-      <FileViewerPanel {...base} collapse={{ railed: false, outputsCollapsed: true }}
+      <FileViewerPanel {...base} collapse={{ railed: false, full: false, outputsCollapsed: true }}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         referencedFiles={{ written: [] } as any} initialFile={browsed as any} fileDirty onFileDirtyChange={vi.fn()} />,
     );

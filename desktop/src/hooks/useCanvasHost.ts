@@ -94,6 +94,9 @@ interface CanvasTabState {
    *  In-memory (NOT persisted): a transient view pref — matches the sanctioned pattern
    *  (run_6fb6708c: move the drifting field INTO the container, don't reset()). */
   railed: boolean;
+  /** The Canvas has the whole row and the chat is a strip. Per tab, like railed: a tab
+   *  whose Canvas is closed shows its chat. */
+  full: boolean;
   /** Whether ONLY the output LIST is folded (panel keeps full width). Per-tab, same
    *  bleed + fix as railed (Bug 2). In-memory. */
   outputsCollapsed: boolean;
@@ -149,6 +152,7 @@ const EMPTY: CanvasTabState = {
   commands: [],
   deferred: null,
   railed: false,
+  full: false,
   outputsCollapsed: false,
   canvasTab: 'artifacts',
   runsFor: null,
@@ -156,13 +160,11 @@ const EMPTY: CanvasTabState = {
   pendingOpen: null,
 };
 
-/** The per-tab collapse view-state the panel reads (Bug 2). `expanded`/`width` are
- *  deliberately NOT here — they are a coupled panel-GLOBAL sizing preference (width is
- *  a high-frequency rAF drag target; expanded snaps width to max + restores via a
- *  preExpand ref). Lifting expanded per-tab while width stays global corrupts the
- *  restore (Gate-1 finding), so only the two true collapse flags are per-tab. */
+/** The per-tab shape of the row the panel reads. The width is not here: it is one
+ *  remembered preference for every tab (components/file-viewer/canvasSplit). */
 export interface CanvasCollapse {
   railed: boolean;
+  full: boolean;
   outputsCollapsed: boolean;
 }
 
@@ -434,13 +436,13 @@ export function useCanvasHost({ activeTabId, sessionId, isStreaming }: UseCanvas
 
   const isOpen = !!(slice.file || slice.manuallyOpen);
 
-  // Stable collapse view-object for the memo'd panel: a fresh {railed, outputsCollapsed}
+  // Stable collapse view-object for the memo'd panel: a fresh object
   // literal every render would defeat FileViewerPanel's load-bearing memo (keystroke
   // re-render → input lag). Memoize on the two primitive fields so identity only
   // changes when a value actually changes.
   const collapse = useMemo<CanvasCollapse>(
-    () => ({ railed: slice.railed, outputsCollapsed: slice.outputsCollapsed }),
-    [slice.railed, slice.outputsCollapsed],
+    () => ({ railed: slice.railed, full: slice.full, outputsCollapsed: slice.outputsCollapsed }),
+    [slice.railed, slice.full, slice.outputsCollapsed],
   );
 
   // ── Mark outputs "seen" while Canvas is open (run_9dd59523; a set since §3.1a) ──

@@ -93,7 +93,7 @@ import { PLACES, placeOf } from '../components/layout/navTable';
 import { PAGE_HOME_EVENT } from '../components/layout/pageBar';
 import { SwarmOutDashboard } from '../components/swarm-out/SwarmOutDashboard';
 import { OPEN_SWARM_OUT_SETTINGS } from '../components/common/settingsEvents';
-import { useSwarmOutChatWidth, chatColumnStyle } from '../components/swarm-out/SwarmOutChatResize';
+import { SWARM_OUT_CHAT, useSwarmOutChatWidth, chatColumnStyle } from '../components/swarm-out/SwarmOutChatResize';
 import { SwarmOutNewSession, newSessionBlock } from '../components/swarm-out/SwarmOutNewSession';
 import { handOverWithRetry, noticeLongSession, planSwarmOutHandover, startSwarmOutFresh as startSwarmOutFreshImpl } from './chat/swarmOutFresh';
 import { dispatchInjectChatInput, injectDispatchedPrompt } from './chat/injectChatInput';
@@ -3253,6 +3253,9 @@ export default function ChatPage() {
             setCollapse={canvas.setCollapse}
             isOpen={canvas.isOpen}
             onRevealCanvas={canvas.reveal}
+            // the chat's strip while the Canvas has the row (primitives: the memo holds)
+            chatState={pendingQuestion || pendingPermissionRequestId ? 'waiting' : isStreaming ? 'working' : 'idle'}
+            leftMin={swarmOutActive ? SWARM_OUT_CHAT.MIN_WIDTH + SWARM_OUT_CHAT.DASHBOARD_MIN : undefined}
           />
         )}
         </ErrorBoundary>

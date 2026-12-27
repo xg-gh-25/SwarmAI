@@ -4,17 +4,16 @@
  * Canvas default width was a fixed 500px — a thin sliver on wide monitors
  * (500/3840 = 13%) and no adaptation to the screen. This suite verifies the
  * responsive default: first open (no localStorage) = clamp(320, 0.34*innerWidth,
- * 900); a user-dragged width (localStorage present) stays authoritative and is
- * immune to window resize; the resize recompute is gated on (entered && !expanded
- * && no-stored-value) so it never clobbers the expand width or the reveal
- * animation (Gate-1 CRITICAL #1/#2).
+ * 900); a user-dragged width (localStorage present) is kept as asked for and fitted to the
+ * window each time it is used. Folding and the full row: CanvasBeside.test.tsx.
  *
  * FileViewer + CanvasOutputRail are leaf-stubbed. jsdom window.innerWidth = 1024
  * by default; we set it explicitly per case.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import FileViewerPanel, { PANEL_CONSTANTS, availableCanvasMax } from '../FileViewerPanel';
+import FileViewerPanel from '../FileViewerPanel';
+import { SPLIT, canvasCeiling } from '../canvasSplit';
 
 vi.mock('../FileViewer', () => ({ default: () => <div data-testid="file-viewer-stub" /> }));
 vi.mock('../CanvasOutputRail', () => ({
@@ -27,19 +26,19 @@ const baseProps = {
   pinned: false,
   onTogglePin: vi.fn(),
   referencedFiles: { written: [] },
-  collapse: { railed: false, outputsCollapsed: false },
+  collapse: { railed: false, full: false, outputsCollapsed: false },
   setCollapse: vi.fn(),
   isOpen: true,
   onRevealCanvas: vi.fn(),
 };
 
-const { MIN_WIDTH, DEFAULT_MAX_WIDTH, STORAGE_KEY, DEFAULT_FRACTION } = PANEL_CONSTANTS;
+const { CANVAS_MIN: MIN_WIDTH, DEFAULT_MAX: DEFAULT_MAX_WIDTH, STORAGE_KEY, DEFAULT_FRACTION } = SPLIT;
 // Responsive default the component computes; asserted against the source formula
-// (availableCanvasMax + the constant) so the test tracks the source and can't
-// silently drift. The ceiling is availableCanvasMax(innerW) (viewport-aware, reserves
+// (canvasCeiling + the constant) so the test tracks the source and can't
+// silently drift. The ceiling is canvasCeiling(innerW) (viewport-aware, reserves
 // chat); the default alone also stays under DEFAULT_MAX_WIDTH.
 const respW = (innerW: number) =>
-  Math.max(MIN_WIDTH, Math.min(DEFAULT_MAX_WIDTH, availableCanvasMax(innerW), Math.round(DEFAULT_FRACTION * innerW)));
+  Math.max(MIN_WIDTH, Math.min(DEFAULT_MAX_WIDTH, canvasCeiling(innerW), Math.round(DEFAULT_FRACTION * innerW)));
 
 function setInnerWidth(px: number) {
   Object.defineProperty(window, 'innerWidth', { value: px, writable: true, configurable: true });
@@ -118,33 +117,32 @@ describe('FileViewerPanel — responsive default width (run_b2d228f6)', () => {
   });
 
   // ── BUG2 fix: viewport-aware ceiling reserves chat width ───────────────────
-  it('AC4: the width ceiling is availableCanvasMax (viewport-aware)', () => {
+  it('AC4: the width ceiling is canvasCeiling (viewport-aware)', () => {
     // At 1000px the fraction (0.34*1000=340) is what wins for the DEFAULT — but the
-    // POINT under test is the ceiling itself: availableCanvasMax(1000)=342 < DEFAULT_MAX_WIDTH
-    // 900. The panel can never reach 900 here (that would leave chat 1000-160-900-12
-    // = -62). The stored/drag paths (AC4b, DRAG-clamped) are where the ceiling BINDS a
+    // POINT under test is the ceiling itself: canvasCeiling(1000)=522 < DEFAULT_MAX_WIDTH
+    // 900. The panel can never reach 900 here (it would leave the chat nothing). The stored/drag paths (AC4b, DRAG-clamped) are where the ceiling BINDS a
     // too-wide request; this case pins the default + the ceiling's value.
     setInnerWidth(1000);
     render(<FileViewerPanel {...baseProps} />);
     expect(panelWidth()).toBe(respW(1000)); // default (fraction wins at 1000)
-    expect(panelWidth()).toBeLessThanOrEqual(availableCanvasMax(1000));
-    expect(availableCanvasMax(1000)).toBe(342);
-    expect(availableCanvasMax(1000)).toBeLessThan(DEFAULT_MAX_WIDTH);
+    expect(panelWidth()).toBeLessThanOrEqual(canvasCeiling(1000));
+    expect(canvasCeiling(1000)).toBe(522);
+    expect(canvasCeiling(1000)).toBeLessThan(DEFAULT_MAX_WIDTH);
   });
 
-  it('AC4b: a stored width WIDER than currently fits is clamped DOWN to availableCanvasMax at read time (Finding 2)', () => {
+  it('AC4b: a stored width WIDER than currently fits is clamped DOWN to canvasCeiling at read time (Finding 2)', () => {
     // User dragged to 850 on a big monitor, reopens on a 1100px laptop.
     localStorage.setItem(STORAGE_KEY, '850');
-    setInnerWidth(1100); // avail = 1100-160-6-480-12 = 442
+    setInnerWidth(1100); // avail = 1100-160-6-300-12 = 622
     render(<FileViewerPanel {...baseProps} />);
-    // Stored 850 is NOT honored verbatim here — it would starve chat; clamp to 442.
-    expect(panelWidth()).toBe(availableCanvasMax(1100));
-    expect(panelWidth()).toBe(442);
+    // Stored 850 is NOT honored verbatim here — it would starve chat; clamp to 622.
+    expect(panelWidth()).toBe(canvasCeiling(1100));
+    expect(panelWidth()).toBe(622);
   });
 
   it('AC4c: on a wide window the stored width IS honored verbatim (clamp is a ceiling, not a rewrite)', () => {
     localStorage.setItem(STORAGE_KEY, '720');
-    setInnerWidth(2000); // avail = 2000-160-6-480-12 → 720 fits, honored
+    setInnerWidth(2000); // avail = 2000-160-6-300-12 → 720 fits, honored
     render(<FileViewerPanel {...baseProps} />);
     expect(panelWidth()).toBe(720);
   });
@@ -153,21 +151,20 @@ describe('FileViewerPanel — responsive default width (run_b2d228f6)', () => {
     localStorage.setItem(STORAGE_KEY, '1500');
     setInnerWidth(2560);
     render(<FileViewerPanel {...baseProps} />);
-    expect(availableCanvasMax(2560)).toBeGreaterThan(1500);
+    expect(canvasCeiling(2560)).toBeGreaterThan(1500);
     expect(panelWidth()).toBe(1500);                       // a stored wide width is honored
     const handle = screen.getByTestId('panel-resize-handle');
     fireEvent.mouseDown(handle, { clientX: 2000 });
-    fireEvent.mouseMove(document, { clientX: 0 });         // drag far left
+    fireEvent.mouseMove(document, { clientX: 1300 });      // past the ceiling, not yet a fold
     fireEvent.mouseUp(document);
-    expect(panelWidth()).toBe(availableCanvasMax(2560));   // as wide as chat allows
-    expect(2560 - panelWidth()).toBeGreaterThanOrEqual(PANEL_CONSTANTS.CHAT_MIN_HEALTHY);
+    expect(panelWidth()).toBe(canvasCeiling(2560));   // as wide as chat allows
+    expect(2560 - panelWidth()).toBeGreaterThanOrEqual(SPLIT.LEFT_MIN);
   });
 
-  it('AC4d: MIN_WIDTH is the hard floor — a tiny window yields chat below CHAT_MIN_HEALTHY (physical reality)', () => {
-    setInnerWidth(800); // avail = 800-160-6-480-12 = 142 → floored UP to MIN_WIDTH 320
+  it('AC4d: MIN_WIDTH is the hard floor — a tiny window yields the chat below its own minimum', () => {
+    setInnerWidth(700); // avail = 700-160-6-300-12 = 222 → floored UP to MIN_WIDTH 320
     render(<FileViewerPanel {...baseProps} />);
-    expect(availableCanvasMax(800)).toBe(MIN_WIDTH); // floor wins
-    // chat gets 800-160-6-320-12 = 302 < CHAT_MIN_HEALTHY(480) — intentional, not a bug.
+    expect(canvasCeiling(700)).toBe(MIN_WIDTH); // floor wins
     expect(panelWidth()).toBeGreaterThanOrEqual(MIN_WIDTH);
   });
 
@@ -188,17 +185,17 @@ describe('FileViewerPanel — responsive default width (run_b2d228f6)', () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBe('700'); // persisted
   });
 
-  it('DRAG: a drag is clamped to availableCanvasMax so it cannot starve chat', () => {
+  it('DRAG: a drag is clamped to canvasCeiling so it cannot starve chat', () => {
     localStorage.setItem(STORAGE_KEY, '600');
-    setInnerWidth(1100); // avail = 442
+    setInnerWidth(1100); // avail = 622
     render(<FileViewerPanel {...baseProps} />);
-    // panel opens clamped to 442 (AC4b); drag to make it much wider
+    // panel opens at 600; drag to make it much wider
     const handle = screen.getByTestId('panel-resize-handle');
     fireEvent.mouseDown(handle, { clientX: 1000 });
-    fireEvent.mouseMove(document, { clientX: 0 }); // huge leftward drag → +1000 requested
+    fireEvent.mouseMove(document, { clientX: 900 }); // 700 asked: past the ceiling, not yet a fold
     fireEvent.mouseUp(document);
-    expect(panelWidth()).toBe(availableCanvasMax(1100)); // clamped, chat preserved
-    expect(panelWidth()).toBe(442);
+    expect(panelWidth()).toBe(canvasCeiling(1100)); // clamped, chat preserved
+    expect(panelWidth()).toBe(622);
   });
 
   it('DRAG: content column is inert (pointer-events:none) ONLY during the drag (iframe drag-shield)', () => {
