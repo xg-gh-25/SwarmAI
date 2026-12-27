@@ -271,3 +271,4 @@ f4a77174c4037334  # backend/tests/test_tool_output_redaction.py:255: made-up pas
 9a2205b11dfb7201  # 21902a6a1 desktop/src/components/swarm-out/runParts.test.ts:87: a made-up commit id in a test fixture, no secret
 183d1886a4727b20  # 21902a6a1 desktop/src/components/swarm-out/runPopup.test.tsx:63: a made-up commit id in a test fixture, no secret
 66177a9dd4d8b936  # 21902a6a1 desktop/src/components/swarm-out/runPopup.test.tsx:709: a made-up path on a Hive in a test fixture, nobody's home folder
+f5e8731b7b895505  # 2aadc0c95 desktop/src/components/layout/outcomes.test.ts:24: a made-up folder path in a test, no secret
