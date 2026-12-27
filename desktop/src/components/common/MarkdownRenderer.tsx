@@ -194,6 +194,9 @@ const MermaidModal = memo(function MermaidModal({
   // src-tauri/src/lib.rs); the toolbar (title + close) starts below it, same as Modal.
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('ui.MarkdownRenderer.mermaidDiagram')}
       className="fixed inset-0 z-50 flex flex-col pt-11 bg-black/90 backdrop-blur-sm"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >

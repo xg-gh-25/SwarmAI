@@ -475,6 +475,14 @@ features:
       - desktop/src/components/file-viewer/renderers/HtmlRenderer.tsx
       - desktop/src/services/canvasComments.ts
     spec: specs/canvas-comments-one-message-v3hd.spec.ts
+  - id: canvas-outline-find-m4xv
+    title: A long Markdown document is moved through by its headings, and a word is found in it as shown
+    reach: Open a Markdown file from Outputs, By folder; the Outline button in the bar under it, and Cmd+F / Ctrl+F
+    expect: The list names the document's headings (no # of a code block) and goes to the chosen one of two with the same text, just under the top edge; find counts a phrase that runs across bold text, Enter steps to the next match and brings it into view, Escape closes it
+    target: app
+    owns:
+      - desktop/src/components/common/previewFind/
+    spec: specs/canvas-outline-find-m4xv.spec.ts
   - id: plan-card-dag-p4c8
     title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many

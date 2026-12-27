@@ -343,6 +343,7 @@ export function useBlockEdit(options: Options) {
     if (!el.matches(BLOCK) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (e.repeat) return; // still held from the outline, which put the focus here
       if (why) say(why);
       else open(el);
     } else if (!byPointer.current && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {

@@ -4151,6 +4151,12 @@
       "tooLarge": "文件太大，不能在这里直接改。请点下面的“编辑”。",
       "noBlock": "这部分不能在这里直接改。请点下面的“编辑”。"
     },
+    "PreviewOutline": {
+      "open": "目录",
+      "list": "本文目录",
+      "here": "正在读",
+      "row": "{{name}}，{{level}} 级标题"
+    },
     "FileEditorCore": {
       "commentOnSelection": "评论所选内容",
       "instructionPlaceholder": "写下这里要怎么改…",

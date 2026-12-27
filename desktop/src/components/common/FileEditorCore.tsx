@@ -36,7 +36,12 @@ import { previewKindOf, canDrawPreview, PreviewBody } from './filePreviews';
 import { FLOATS, useBlockEdit } from './blockEdit/useBlockEdit';
 import { BlockEditSurface } from './blockEdit/BlockEditSurface';
 import { BlockEditBar } from './blockEdit/BlockEditBar';
+import { PreviewOutline } from './previewFind/PreviewOutline';
+import { FIND_BAR, usePreviewFind } from './previewFind/usePreviewFind';
+import { textPieces } from './previewFind/previewText';
+import { highlightRegistry } from './highlightRegistry';
 import { openInSystemApp } from '../../utils/openExternal';
+import { isMac } from '../../utils/platform';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
 import { detectLanguage, isDirtyState, findAllMatches } from './FileEditorModal';
 import type { SearchMatch } from './FileEditorModal';
@@ -300,13 +305,6 @@ const COMMENT_HIGHLIGHT = 'swarm-comment-selection';
 /** The preview places that already carry a pending (not yet sent) comment. */
 const PENDING_COMMENT_HIGHLIGHT = 'swarm-comment-pending';
 
-type HighlightRegistry = { set: (name: string, h: unknown) => void; delete: (name: string) => void };
-function highlightRegistry(): { registry: HighlightRegistry; Highlight: new (...r: Range[]) => unknown } | null {
-  const reg = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
-  const Ctor = (globalThis as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
-  return reg && Ctor ? { registry: reg, Highlight: Ctor } : null;
-}
-
 /* ------------------------------------------------------------------ */
 /*  SelectionCommentPopover                                             */
 /* ------------------------------------------------------------------ */
@@ -488,6 +486,7 @@ function SearchBar({
   onPrevious,
   onClose,
   disabled = false,
+  inputRef,
 }: {
   searchQuery: string;
   onSearchChange: (query: string) => void;
@@ -498,15 +497,17 @@ function SearchBar({
   onClose: () => void;
   /** True when search is unavailable (file too large for sync scan). */
   disabled?: boolean;
+  inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const { t } = useTranslation();
-  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+  }, [inputRef]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Enter and Escape that end an input-method composition are the input method's
+    if (e.nativeEvent.isComposing || e.keyCode === 229) { e.stopPropagation(); return; }
     if (e.key === 'Escape') {
       e.stopPropagation();
       onClose();
@@ -528,7 +529,7 @@ function SearchBar({
 
   return (
     <div
-      className="absolute top-0 right-0 z-10 flex items-center gap-1 px-2 py-1.5 m-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg"
+      className="absolute top-0 right-0 z-10 flex items-center gap-1 max-w-[calc(100%-1rem)] px-2 py-1.5 m-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-lg"
       data-testid="search-bar"
     >
       <input
@@ -538,10 +539,10 @@ function SearchBar({
         onChange={(e) => onSearchChange(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={t('ui.FileEditorCore.findPlaceholder')}
-        className="w-40 px-2 py-0.5 text-xs rounded bg-[var(--color-background)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)]"
+        className="w-40 min-w-0 px-2 py-0.5 text-xs rounded bg-[var(--color-background)] text-[var(--color-text)] border border-[var(--color-border)] outline-none focus:border-[var(--color-primary)]"
         data-testid="search-input"
       />
-      <span className="text-xs text-[var(--color-text-muted)] min-w-[4rem] text-center">
+      <span role="status" className="text-xs text-[var(--color-text-muted)] min-w-[4rem] text-center">
         {matchDisplay}
       </span>
       <button
@@ -630,9 +631,15 @@ export default function FileEditorCore({
   // "Back to Edit" would land on preview, not edit) — hence `!(initialShowDiff)`;
   // (2) a huge .md defaults to edit, never preview (perf — canPreviewInitial).
   const [previewOn, setPreviewOn] = useState(canPreviewInitial && !initialShowDiff);
-  const [showSearch, setShowSearch] = useState(false);
+  const [searchOpen, setShowSearch] = useState(false);
+  // Edit and the Markdown preview have a find; in another view the bar waits until they are back.
+  const inPreview = previewKind === 'markdown' && previewOn && !showDiff;
+  const hasFind = !showDiff && (inPreview || !previewOn);
+  const showSearch = searchOpen && hasFind;
   const [searchQuery, setSearchQuery] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const beforeSearchRef = useRef<Element | null>(null); // what had the focus when the bar opened
   const [activeLineNumber, setActiveLineNumber] = useState<number | undefined>(undefined);
   const [selectionText, setSelectionText] = useState('');
   // Where the selection toolbar / comment popover sit, in layout CSS px (what
@@ -893,6 +900,15 @@ export default function FileEditorCore({
     },
     moveToolbar: () => moveToolbar(),
   });
+  // Find over the Markdown preview as it is shown; the bar and the query are the ones Edit has.
+  const boxOpen = direct.bar.open;
+  const find = usePreviewFind({ on: showSearch && inPreview && shown, query: searchQuery, text: direct.shown, viewRef: previewRef });
+  const { block: foundBlock } = find;
+  useEffect(() => {
+    if (!boxOpen) return;
+    setShowSearch(false); // the focus is the box's: handleSearchClose would take it away
+    setSearchQuery('');
+  }, [boxOpen]);
   const directDirtyRef = useRef(false);
   directDirtyRef.current = direct.dirty;
   // No read from disk while it asks: "save mine anyway" covers the version it is about, and
@@ -1348,8 +1364,16 @@ export default function FileEditorCore({
     setShowSearch(false);
     setSearchQuery('');
     setCurrentMatchIndex(0);
-    textareaRef.current?.focus();
-  }, []);
+    // the person went on in the preview, by the outline or a click: they stay there
+    const at = document.activeElement;
+    const bar = searchInputRef.current?.parentElement;
+    if (!textareaRef.current && at !== rootRef.current && rootRef.current?.contains(at) && !bar?.contains(at)) return;
+    // In the preview: on the part that was found, so reading (or Enter to edit) goes on there;
+    // nothing found, where it was before.
+    const places = [foundBlock(), beforeSearchRef.current].filter((el): el is HTMLElement =>
+      el instanceof HTMLElement && el !== document.body && el.isConnected && el.matches('[tabindex], button, input, textarea, a'));
+    (textareaRef.current ?? places[0] ?? rootRef.current)?.focus({ preventScroll: true });
+  }, [foundBlock]);
 
   // --- Reset state when another file is shown in this editor ---
   // Only another file: `initialContent` changing under the same file is the parent handing
@@ -1488,20 +1512,29 @@ export default function FileEditorCore({
   // Always intercept when editor is visible: in modal mode the overlay blocks
   // other interactions anyway; in panel mode, the editor is the primary editing
   // surface so CMD+F should target it regardless of current focus.
-  // Skipped in diff view and markdown preview (search bar operates on raw content only).
+  // Skipped in diff view, in a preview that is not Markdown, while a block is edited in place,
+  // and in an editor that is mounted and not shown.
+  const canFind = hasFind && shown && !(inPreview && boxOpen);
   useEffect(() => {
-    // no search in diff/preview modes, nor in an editor that is mounted and not shown
-    if (showDiff || previewOn || !shown) return;
+    if (!canFind) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        // Ctrl+F is a key of its own in a terminal, and in every text field of a Mac
+        const at = e.target as HTMLElement;
+        if (!e.metaKey && !rootRef.current?.contains(at) && at.closest?.(isMac() ? 'input, textarea' : '.xterm')) return;
+        // a dialog over this editor has the keys
+        if ([...document.querySelectorAll('[aria-modal="true"]')].some((d) => !d.contains(rootRef.current))) return;
         e.preventDefault();
         e.stopPropagation();
+        if (!searchInputRef.current) beforeSearchRef.current = document.activeElement;
         setShowSearch(true);
+        searchInputRef.current?.focus(); // open already: back to its field
+        searchInputRef.current?.select();
       }
     };
     document.addEventListener('keydown', handleKeyDown, true); // capture phase
     return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [showDiff, previewOn, shown]);
+  }, [canFind]);
 
   // Folded away, the text moves: the selection's toolbar would come back where it was.
   // A comment being written is kept.
@@ -1617,11 +1650,11 @@ export default function FileEditorCore({
   const largeContent = syncDisabled;
 
   const searchMatches = useMemo(() => {
-    if (!searchQuery) return [];
+    if (!searchQuery || inPreview) return [];
     // Skip on large files: findAllMatches is an O(n) per-line scan on every keystroke.
     if (!shouldProcessSync(content.length)) return [];
     return findAllMatches(content, searchQuery);
-  }, [content, searchQuery]);
+  }, [content, searchQuery, inPreview]);
 
   const handleSelect = useCallback(() => {
     if (!textareaRef.current) return;
@@ -1883,6 +1916,7 @@ export default function FileEditorCore({
           ))}
         </div>
         <span className="w-px h-4 bg-[var(--color-border)] mx-0.5 shrink-0" aria-hidden="true" />
+        <PreviewOutline key={filePath} on={inPreview && shown} busy={boxOpen} under={showSearch ? FIND_BAR : undefined} text={direct.shown} viewRef={previewRef} className={toolBtn} />
         {reloadBtn}
         {reviewBtn}
         {openExternalBtn}
@@ -2074,12 +2108,13 @@ export default function FileEditorCore({
             <SearchBar
               searchQuery={searchQuery}
               onSearchChange={(q) => { setSearchQuery(q); setCurrentMatchIndex(0); }}
-              currentMatch={currentMatchIndex}
-              totalMatches={searchMatches.length}
-              disabled={syncDisabled}
-              onNext={handleSearchNext}
-              onPrevious={handleSearchPrevious}
+              currentMatch={inPreview ? find.at : currentMatchIndex}
+              totalMatches={inPreview ? find.total : searchMatches.length}
+              disabled={inPreview ? find.tooLarge : syncDisabled}
+              onNext={inPreview ? find.next : handleSearchNext}
+              onPrevious={inPreview ? find.previous : handleSearchPrevious}
               onClose={handleSearchClose}
+              inputRef={searchInputRef}
             />
           )}
 
@@ -2124,6 +2159,7 @@ export default function FileEditorCore({
               // Preview click on a huge file; the default never lands here, it
               // starts in Edit via canPreviewInitial).
               <div
+                ref={previewRef}
                 className="flex-1 relative overflow-auto bg-[var(--color-background)]"
                 style={floatPad}
                 onDoubleClick={previewKind === 'markdown' ? direct.sayTooLarge : undefined}
@@ -2134,7 +2170,7 @@ export default function FileEditorCore({
                   <span>{t('ui.FileEditorCore.largePreviewNotice')}</span>
                 </div>
                 <pre className="m-0 p-4 font-mono text-sm leading-6 whitespace-pre-wrap break-words [word-break:break-all]">
-                  {content}
+                  {textPieces(content)}
                 </pre>
               </div>
             )
@@ -2277,7 +2313,7 @@ export default function FileEditorCore({
                         key={i}
                         ref={part.match === currentMatchIndex ? currentMatchRef : undefined}
                         className={part.match === currentMatchIndex
-                          ? 'bg-[var(--color-warning)] text-[var(--color-text)] rounded-sm'
+                          ? 'bg-[var(--color-warning)] text-[var(--find-ink)] rounded-sm'
                           : 'bg-[var(--color-warning)]/30 text-transparent rounded-sm'
                         }
                         data-testid={part.match === currentMatchIndex ? 'current-search-match' : undefined}

@@ -2070,6 +2070,17 @@ body {
   background-color: rgb(245 158 11 / 0.22);
 }
 
+/* find in a Markdown preview (components/common/previewFind): the look of the marks in Edit */
+:root { --find-ink: #1f1300; }                         /* text on the current match, in both themes */
+::highlight(swarm-find) {
+  background-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
+  color: var(--color-text);                            /* a link's blue is hard to read on it */
+}
+::highlight(swarm-find-current) {
+  background-color: var(--color-warning);
+  color: var(--find-ink);
+}
+
 /* the Pipelines Line (components/layout/PipelineLine): light purple marks what the
    dispatching agent holds (it judges a run come back from a Hive); a running track's
    segment moves, still under reduced motion */

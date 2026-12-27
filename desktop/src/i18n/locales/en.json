@@ -4151,6 +4151,12 @@
       "tooLarge": "This file is too large to edit here. Choose Edit below.",
       "noBlock": "This part can't be edited here. Choose Edit below."
     },
+    "PreviewOutline": {
+      "open": "Outline",
+      "list": "Headings in this document",
+      "here": "reading here",
+      "row": "{{name}}, level {{level}}"
+    },
     "FileEditorCore": {
       "commentOnSelection": "Comment on selection",
       "instructionPlaceholder": "Say what should change…",

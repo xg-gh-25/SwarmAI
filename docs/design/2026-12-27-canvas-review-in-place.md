@@ -216,6 +216,10 @@ one user's messages:
   one that takes the run over. Commits that landed stay under Changes, as for any repository.
 - **An outline and find** in a Markdown preview (a third of the documents have more than ten
   headings; find works only in Edit today).
+  Built (`desktop/src/components/common/previewFind/`): the outline is offered from three
+  headings on and reads them off the blocks the preview marked from the parsed document; find
+  shares the bar and the word with Edit, starts at the first match from what is in view, and
+  paints its marks without touching the page. A heading in a quote or a list is not listed.
 - **Page number of an HTML deck** in the bar, a jump, and the page in every comment.
 
 Not now: opening a running web page in the Canvas. Many pages refuse to be framed, their
