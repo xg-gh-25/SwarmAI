@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import codecs
 import html
+import logging
 import os
 import re
 from functools import lru_cache
 from typing import Optional
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 TITLE_MAX = 120
 _HEAD_BYTES = 16 * 1024
@@ -69,7 +72,8 @@ def _of_markdown(head: str) -> Optional[str]:
     if front:
         try:
             meta = yaml.safe_load(front.group(1))
-        except Exception:  # noqa: BLE001 — PyYAML raises KeyError, IndexError… too: the headings decide
+        except Exception as exc:  # noqa: BLE001 — PyYAML raises KeyError, IndexError… too: the headings decide
+            logger.debug("file_title: front matter that is not YAML (%s)", type(exc).__name__)
             meta = None
         title = _clean(meta.get("title")) if isinstance(meta, dict) else None
         if title:
