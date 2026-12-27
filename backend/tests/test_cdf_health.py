@@ -484,3 +484,21 @@ def test_c7_counts_a_folded_correction_as_an_entry(env):
     ing.commit()
     check = health._dangling(health._ingestion_ro(), env["ws"])
     assert check["value"] == {"dangling": 1, "endpoints": 4}
+
+
+def test_the_judge_does_not_read_where_an_entry_was_routed(env):
+    """A unit about a subject with no Brain keeps ``project:<subject>`` when it is routed to
+    that subject's General Brain document. The judge, told the document is about a subject
+    that is no project, read the mark as a contradiction and withdrew the entry as
+    wrong_kind (14 of 104 verdicts on real entries, none without the mark)."""
+    payload = {"kind": "cognition", "type": "decision", "scope": "project:pippin",
+               "title": "Pippin keeps one release branch",
+               "what": "Pippin ships from one release branch, cut weekly.", "evidence": ["event:x"]}
+    add_unit(env["ing"], "cand-p.unit", path="Knowledge/Library/pippin.md", store="COMMON_DDD", payload=payload)
+    write(env["ws"], "Knowledge/Library/pippin.md", "---\ningestion_candidate: n/a (multi-unit)\n---\n"
+          "## Decisions\n- **Pippin keeps one release branch** x <!-- cand:cand-p.unit -->\n")
+    judge = Judge()
+    run(env, judge)
+    (prompt,) = [p for p in judge.prompts if "<entries>" in p]
+    assert "one subject that is no project (pippin)" in prompt
+    assert "Pippin ships from one release branch" in prompt and "project:pippin" not in prompt

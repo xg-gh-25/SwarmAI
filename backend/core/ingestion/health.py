@@ -56,7 +56,7 @@ from typing import Any, Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
-JUDGE_VERSION = "cdf-health-v3"
+JUDGE_VERSION = "cdf-health-v4"
 FEATURE = "cdf.health"
 DB_FILENAME = "cdf_health.db"
 VERDICTS = ("useful", "weak", "withdraw")
@@ -127,9 +127,13 @@ CHECK_NAMES = {"C1": ("every session reviewed", "都复盘了"), "C2": ("reviews
                "C11": ("overrides checked, not refused for provenance", "覆盖声明都被检查且没被来源挡下")}
 _USER_FILES = {".context/STEERING.md", ".context/USER.md", ".context/TOOLS.md"}
 EVERY_TURN_PATHS = {".context/MEMORY.md", ".context/EVOLUTION.md", *_USER_FILES}
-# payload keys that say how a unit relates or what it cites, not what it says
+# payload keys that say how a unit relates, what it cites or where it was routed, not what
+# it says. ``scope`` is routing: the judge is given the destination itself, and a unit D7
+# sent to a General Brain subject document still carries ``project:<subject>``, which the
+# judge read against a destination "about one subject that is no project" and withdrew as
+# wrong_kind (repeat_classes._fields drops it for the same reason)
 _BOOKKEEPING = frozenset({"evidence", "relation_hint", "same", "adds", "overrides", "closes",
-                          "repeats", "kind"})
+                          "repeats", "kind", "scope"})
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS verdicts (
@@ -323,7 +327,8 @@ def _project(target_path: str) -> str | None:
 
 
 def content_of(payload: dict) -> dict:
-    """What an entry says: its payload without the fields that relate or cite."""
+    """What an entry says: its payload without the fields that relate, cite or route
+    (``_BOOKKEEPING``)."""
     return {k: v for k, v in payload.items() if k not in _BOOKKEEPING and v not in (None, "", [], {})}
 
 
