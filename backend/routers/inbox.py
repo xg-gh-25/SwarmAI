@@ -134,10 +134,12 @@ async def get_counts(bot: Optional[BotName] = None) -> InboxCounts:
 
 @router.get("/items", response_model=list[ItemOut])
 async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Query(...),
-                     bot: Optional[BotName] = None) -> list[ItemOut]:
+                     bot: Optional[BotName] = None,
+                     q: str = Query("", max_length=200)) -> list[ItemOut]:
     from database import db
     await store.settle_items()   # snoozed items due again woken, old items swept
-    return [ItemOut(**store.item_out(r)) for r in await db.inbox_list_items(lane, owner=bot)]
+    return [ItemOut(**store.item_out(r))
+            for r in await db.inbox_list_items(lane, owner=bot, query=q.strip())]
 
 
 @router.get("/items/{item_id}/target", response_model=TargetOut)
@@ -239,10 +241,22 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
     - ``to_aware`` (REPLY only): no reply expected; moved to AWARE and recorded as a relane,
       which the next triage of the source reads as an example.
     - ``mute_sender`` (REPLY only): ``to_aware``, plus the sender joins the source's
-      ``quiet_senders`` and every open or snoozed REPLY item of that sender moves to AWARE."""
+      ``quiet_senders`` and every open or snoozed REPLY item of that sender moves to AWARE.
+    - ``reopen`` (a dismissed TREND item only): see below, taken back.
+
+    A dismissed feed item asks for less like it: the next day's pick reads it
+    (``trends.summarize``), and it is no measure of the Inbox Bot's. Any other action has no
+    way back here: the page writes it once its own undo is over."""
     from database import db
     item = await _item(item_id)
     stamp = store.now()
+    if body.action == "reopen":
+        if item["lane"] != Lane.TREND.value or not await db.inbox_update_item(
+                item_id, store.ts(stamp), expect_state=ItemState.DISMISSED.value, state=ItemState.OPEN.value):
+            raise HTTPException(status_code=409, detail={
+                "code": "not_dismissed", "message": f"not a dismissed feed item ({item['state']})"})
+        await db.inbox_forget_dismissal(item_id)
+        return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
     if item["state"] not in (ItemState.OPEN.value, ItemState.SNOOZED.value):
         raise HTTPException(status_code=409, detail={"code": "not_open",
                                                      "message": f"the item is {item['state']}"})
@@ -265,7 +279,7 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
         if reopens and row["state"] == ItemState.SNOOZED.value:
             return {**fields, "meta": store.woken_meta(row, stamp)}
         return fields
-    if body.action == "dismiss":
+    if body.action == "dismiss" and item["lane"] != Lane.TREND.value:
         # what the person did, for the Inbox Bot's measures (core.inbox.feedback)
         await feedback.record(item, "dismissed")
     if body.action in ("dismiss", "to_aware", "mute_sender"):
@@ -282,7 +296,7 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
     rest = [] if item["lane"] == Lane.PROPOSED.value else [
         r for r in await db.inbox_thread_items(item["source_id"], item["thread_key"],
                                                item["lane"], item["state"])
-        if r["id"] != item_id]
+        if r["id"] != item_id and _there(r, body.as_of)]
     if body.action == "mute_sender" and await _mute_sender(item):
         for state in (ItemState.OPEN.value, ItemState.SNOOZED.value):
             rest += await db.inbox_sender_items(item["source_id"], item["author_id"],
@@ -294,6 +308,12 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
         done.add(row["id"])
         await db.inbox_update_item(row["id"], store.ts(stamp), expect_state=row["state"], **_fields(row))
     return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
+
+
+def _there(row: dict, as_of: Optional[datetime]) -> bool:
+    """*row* was here when the person acted (*as_of*; None: act on all). The page writes an
+    action once its undo is over, so a message can come to the thread in between."""
+    return as_of is None or (store.parse_ts(row["created_at"]) or as_of) <= as_of
 
 
 MAX_QUIET_SENDERS = 500
@@ -347,7 +367,7 @@ async def items_action(body: ItemsActionRequest) -> ItemsActionOut:
         rows = [item] if item["lane"] == Lane.PROPOSED.value else [item] + await db.inbox_thread_items(
             item["source_id"], item["thread_key"], item["lane"], ItemState.OPEN.value)
         for row in rows:
-            if row["id"] in handled:
+            if row["id"] in handled or (row["id"] != item_id and not _there(row, body.as_of)):
                 continue
             if await db.inbox_update_item(row["id"], stamp, expect_state=ItemState.OPEN.value,
                                           state=ItemState.DONE.value, snooze_until=None):
@@ -419,6 +439,10 @@ async def trend_summary() -> TrendSummaryOut:
             watched += len(repos)
     days = [(d["day"], [TrendPoint(**p) for p in json.loads(d["points"])])
             for d in await db.inbox_trend_summaries(1 + EARLIER_DAYS)]
+    less = {r["id"] for r in await db.inbox_less_like(store.ts(store.now() - timedelta(days=EARLIER_DAYS + 7)))}
+    for _, points in days:
+        for p in points:
+            p.less = p.item_id in less
     read_from = await db.inbox_count_since("trend", store.ts(store.now() - timedelta(hours=24)), "signals")
     return TrendSummaryOut(generated_at=latest["generated_at"] if latest else None,
                            points=days[0][1] if days else [], day=days[0][0] if days else "",

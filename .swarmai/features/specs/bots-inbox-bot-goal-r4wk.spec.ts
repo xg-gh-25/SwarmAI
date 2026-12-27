@@ -14,17 +14,17 @@ test('the Inbox Bot runs to its default goal, and to the person\'s once written'
   const bots = page.getByTestId('bots-overlay');
   await expect(bots).toBeVisible();
   await expect(bots).toBeInViewport({ ratio: 1 });
-  const dot = page.getByTestId('bots-row-dot-inbox');
   // never switched off for want of a goal: connecting first, then online (inputs answer
-  // within a minute of the start)
-  await expect(dot).not.toHaveAttribute('aria-label', 'Not started');
-  await expect(dot).toHaveAttribute('aria-label', 'Online', { timeout: 60_000 });
-  await expect(page.getByTestId('bot-status')).toBeHidden();
+  // within a minute of the start). Its settings say so
+  await page.getByTestId('bots-item-inbox').click();
+  await page.getByTestId('bots-gear').click();
+  const state = page.getByTestId('bot-run-state');
+  await expect(state).not.toContainText('Not started');
+  await expect(state).toContainText('Online', { timeout: 60_000 });
   if (testInfo.project.name !== 'regular') return;
-  await page.getByTestId('bots-page-settings').click();
   const goal = page.getByTestId('bot-goal-input');
   await goal.fill('Everyone who waits on my reply gets one.');
   await page.getByTestId('bot-goal-save').click();
   await expect(page.getByTestId('bot-goal-current')).toHaveText('Everyone who waits on my reply gets one.');
-  await expect(dot).toHaveAttribute('aria-label', 'Online');
+  await expect(state).toContainText('Online');
 });

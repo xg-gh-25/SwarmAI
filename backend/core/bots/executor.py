@@ -898,11 +898,11 @@ def record_review_choice(bot_id: str, item: str, choice: str, *, by: str,
     """The person's choice about one comment or kept item of a review Bot's Work page
     (``review_table`` module docstring, choices): a ``review_choice`` record with the
     decider *by* (the route's caller label: ``person``). None when the table offers no
-    such item, or *choice* does not fit it (``no_follow`` and ``todo`` are for a blocking
+    such item, or *choice* does not fit it (``no_follow``, ``todo`` and ``handed`` are for a blocking
     comment, ``ignore`` and ``sent`` for an item kept for the person). Blocking."""
     from core.bots import review_live, review_table
     known = review_table.items(ledger.read_ledger(bot_id), review_live.load(bot_id)).get(item)
-    fits = {"blocking": ("no_follow", "todo"), "kept": ("ignore", "sent"), "for_you": ("ignore", "sent")}
+    fits = {"blocking": ("no_follow", "todo", "handed"), "kept": ("ignore", "sent"), "for_you": ("ignore", "sent")}
     if known is None or choice not in fits.get(known["kind"], ()):
         return None
     return record(bot_id, "review_choice", item=item, key=known["key"], choice=choice, by=by,

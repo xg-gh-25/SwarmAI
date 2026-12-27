@@ -455,5 +455,8 @@
     "trend": null
   },
   "definition_text": null,
-  "measure_sandbox": null
+  "measure_sandbox": null,
+  "waits": {
+    "escalation": 1
+  }
 }

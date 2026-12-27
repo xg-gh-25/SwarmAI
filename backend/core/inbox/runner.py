@@ -111,6 +111,8 @@ RUN_MODES = ("daemon", "subprocess")
 MAX_SLEEP_S = 900.0   # also how soon a config.yaml feed edit made elsewhere is seen
 MIN_SLEEP_S = 5.0
 TREND_SUMMARY_HOUR = 7
+#: how long "less like this" on a feed item weighs on the daily pick
+LESS_LIKE_WINDOW = timedelta(days=60)
 SUMMARY_TIMEOUT_S = 300.0
 #: the ``last_error`` of a pull that ended at its time budget before every read
 BUDGET_CUT_NOTE = "the pull's time budget ran out before every read; the rest is read at the next pull"
@@ -745,8 +747,10 @@ async def maybe_summarize_trends() -> bool:
     if not rows:
         return False
     try:
-        points = await trends.summarize([store.item_message(r) for r in rows],
-                                        await store.run_blocking(_user_profile))
+        less = await db.inbox_less_like(store.ts(store.now() - LESS_LIKE_WINDOW))
+        points = await trends.summarize(
+            [store.item_message(r) for r in rows], await store.run_blocking(_user_profile),
+            less=[f"{r['source_kind'].partition(':')[2]}: {r['title'] or r['excerpt'][:120]}" for r in less])
     except NotImplementedError:
         return False
     except Exception as exc:  # noqa: BLE001 — tried again at the next pull

@@ -17,7 +17,7 @@ it cannot be built").
   own login from each review source this machine has: one revision of one change at a
   time, only once it stopped changing, only in the packages or repositories the Brains
   bind; the internal review source can also read the person's own changes, when the
-  person turns on "Also review my own changes" for it on the Bots page, Sources). Nothing
+  person turns on "Also review my own changes" for it in the review Bot's settings). Nothing
   else.
 - **The work an input brings**: `inbox` and `calendar` bring messages to answer; a Bot on
   `code_review` reviews a change instead. SwarmAI fetches the change and its files itself,
@@ -76,7 +76,7 @@ Which inputs are connected on this machine:
 "$SWARM_BACKEND_BIN" api GET /api/bots/inputs
 ```
 
-A kind is connected when some entry of `sources` lists it in `serves`.
+`connected` lists the kinds a Bot can read here now.
 
 ## Ask, in this order, one thing at a time
 
@@ -87,7 +87,8 @@ back as if they were theirs.
    be the person's words in this chat, whole sentences, copied exactly. If what they
    said is a fragment, ask them to say the goal as a sentence.
 2. **What it reads.** Pick from the inputs above and check the kind is connected. A
-   kind that is not connected: say how to connect it (Bots → Sources) and that the Bot
+   kind that is not connected: say how to connect it (Bots → Add a Bot, which also adds
+   a channel) and that the Bot
    will not wake on it until then.
 3. **When it wakes.** New input, a time of day, or both.
 4. **What it does.** The actions it needs, from the list above; say that anything it would
@@ -169,6 +170,6 @@ yourself):
 Then say, in one or two sentences, what they will check there: the goal, the SOP and the
 scripts, and that the Bot does nothing until they press Enable.
 
-Whether the internal review source also reviews the person's own changes is set on the
-Bots page, Sources. Enabling a Bot and accepting its SOP, method or scripts stay on the
+Whether the internal review source also reviews the person's own changes is set in the
+review Bot's settings (the gear on its page). Enabling a Bot and accepting its SOP, method or scripts stay on the
 Bots page: the person reads the whole text there.

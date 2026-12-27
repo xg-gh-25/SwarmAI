@@ -17,7 +17,7 @@ from __future__ import annotations
 import functools
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Sequence
 from urllib.parse import urlparse
 
 from core import executors
@@ -46,12 +46,14 @@ class SummaryRejected(Exception):
     """The model answer was unusable or gave fewer distinct points than asked for."""
 
 
-async def summarize(items: list[Message], user_profile: str) -> list[TrendPointData]:
+async def summarize(items: list[Message], user_profile: str, *,
+                    less: Sequence[str] = ()) -> list[TrendPointData]:
     """Pick the 3-5 items worth the person's time today, each with one sentence of why.
 
     Only items received in the last 24 hours count; with none, the result is ``[]`` and no
     model call is made. With fewer than three items, every point may be used. A repeated
-    item or a point with an empty why is left out. An answer that is cut, filtered or
+    item or a point with an empty why is left out. *less*: earlier items the person asked
+    for less of, shown to the model as such. An answer that is cut, filtered or
     off-schema, or that keeps fewer distinct points than that minimum, raises
     ``SummaryRejected``; a Bedrock error propagates unchanged."""
     since = datetime.now(timezone.utc) - WINDOW
@@ -63,7 +65,7 @@ async def summarize(items: list[Message], user_profile: str) -> list[TrendPointD
         return []
     shown = list(by_id.values())[:MAX_ITEMS]
     hidden = len(by_id) - len(shown)
-    call = functools.partial(_ask, _prompt(shown, hidden), schema=_schema([m.external_id for m in shown]),
+    call = functools.partial(_ask, _prompt(shown, hidden, less), schema=_schema([m.external_id for m in shown]),
                              system=with_profile(TRENDS_SYSTEM, user_profile))
     try:
         answer = await executors.run_in("llm", call)  # off the event loop and its default pool
@@ -139,8 +141,8 @@ def _schema(ids: list[str]) -> dict:
     }
 
 
-def _prompt(items: list[Message], hidden: int) -> str:
-    texts = [t for m in items for t in (m.external_id, m.title, m.text, m.url, _source_label(m))]
+def _prompt(items: list[Message], hidden: int, less: Sequence[str] = ()) -> str:
+    texts = [t for m in items for t in (m.external_id, m.title, m.text, m.url, _source_label(m))] + list(less)
     fence = ExternalFence.for_texts(texts)
     blocks = []
     for m in items:
@@ -160,5 +162,8 @@ def _prompt(items: list[Message], hidden: int) -> str:
              fence.preamble()]
     if hidden:
         parts.append(f"({hidden} older items of the same day are not shown.)")
+    if less:
+        parts.append("The person asked for less like these earlier items: pick one of the same kind only when "
+                     "it changes their work.\n" + fence.wrap("\n".join(f"- {clip(t, 300)}" for t in less)))
     parts.append("Items, newest first:\n" + fence.wrap("\n\n".join(blocks)))
     return "\n\n".join(parts)

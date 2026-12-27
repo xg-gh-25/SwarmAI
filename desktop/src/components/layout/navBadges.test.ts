@@ -3,35 +3,23 @@
  * holds no pipeline run, Bot or Swarm Out run). Properties:
  * - Pipelines: this machine's runs only, by the overlay's "N for you" rule (a run asking
  *   a question or a confirmation; a stopped run is not "for you"); none while unread;
- * - Bots: the sum of the known attention_counts; the Inbox's replies counted once, through
- *   the Inbox Bot's count when it is known, else from /inbox/counts; none while unread.
+ * - Bots: the sum of the known attention_counts; none while unread.
  */
 import { describe, it, expect } from 'vitest';
 import type { BotCard } from '../../services/bots';
 import type { PipelineAnalytics } from '../../services/pipelines';
 import { botsWaiting, pipelineWaiting } from './navBadges';
 
-const bot = (id: string, attention_count: number | null | undefined, o: Partial<BotCard> = {}) =>
-  ({ id, name: id, attention_count, ...o }) as BotCard;
+const bot = (id: string, attention_count: number | null | undefined) =>
+  ({ id, name: id, attention_count }) as BotCard;
 
 describe('botsWaiting', () => {
-  it('sums each Bot\'s known count; the Inbox Bot\'s already holds the replies', () => {
-    expect(botsWaiting([bot('inbox', 3), bot('review', 2)], 2)).toBe(5);
-  });
-  it('a Bot whose count is unknown adds nothing', () => {
-    expect(botsWaiting([bot('inbox', 1), bot('review', null)], 1)).toBe(1);
-  });
-  it('the replies come from the Inbox counts when no Inbox Bot count holds them', () => {
-    expect(botsWaiting([], 4)).toBe(4);                                   // no Inbox Bot listed
-    expect(botsWaiting([bot('review', 2)], 4)).toBe(6);
-    expect(botsWaiting([bot('inbox', null), bot('review', 2)], 4)).toBe(6); // its count unknown
-    expect(botsWaiting([bot('inbox', 1, { draft: true })], 4)).toBe(5);     // a draft is 1, whatever waits
-    expect(botsWaiting(undefined, 4)).toBe(4);                            // the list could not be read
+  it('sums each Bot\'s known count; one whose count is unknown adds nothing', () => {
+    expect(botsWaiting([bot('inbox', 3), bot('review', 2), bot('other', null), bot('old', undefined)])).toBe(5);
   });
   it('nothing read: no badge; nothing waiting: 0 (the card shows none)', () => {
-    expect(botsWaiting(undefined, undefined)).toBeUndefined();
-    expect(botsWaiting([bot('inbox', 0)], 0)).toBe(0);
-    expect(botsWaiting([bot('inbox', 0)], undefined)).toBe(0);
+    expect(botsWaiting(undefined)).toBeUndefined();
+    expect(botsWaiting([bot('inbox', 0)])).toBe(0);
   });
 });
 

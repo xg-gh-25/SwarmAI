@@ -75,9 +75,9 @@ async def inbox(monkeypatch):
 
 
 async def _put(source: str, kind: str, ext: str, lane: str, *, meta: dict | None = None, title: str = "t",
-               thread: int = 1, author: str = "U_PRIYA", origin: str = "pull") -> str:
+               thread: int = 1, author: str = "U_PRIYA", origin: str = "pull", minutes: int = 0) -> str:
     from database import db
-    row = store.message_to_item_row(source, fx.msg(ext, thread=thread, author=author), Lane(lane), None, origin=origin)
+    row = store.message_to_item_row(source, fx.msg(ext, thread=thread, author=author, minutes=minutes), Lane(lane), None, origin=origin)
     row = {**row, "source_kind": kind, "title": title,
            "meta": json.dumps({**json.loads(row["meta"]), **(meta or {})})}
     return (await db.inbox_insert_items([row]))[ext][0]
@@ -110,6 +110,8 @@ async def test_the_inbox_bots_count_holds_the_week_and_each_notice_once(inbox, t
     assert got[("bot", INBOX_BOT)]["group"] == "work"
     github = got[("channel", "github")]
     assert (github["group"], github["waiting"], github["attention_count"]) == ("external", 2, 0)
+    assert got[("bot", INBOX_BOT)]["waits"] == {"reply": 1, "due": 1}
+    assert github["waits"] == {"post": 1, "unsure": 0, "answer": 1}
     counts = c.get("/api/bots/attention-count").json()["bots"]
     assert [b["attention_count"] for b in counts] == [2], "the nav card counts the same, and no channel Bot"
 
@@ -120,6 +122,24 @@ async def test_the_inbox_bots_count_holds_the_week_and_each_notice_once(inbox, t
     monkeypatch.setattr(roster, "channel_bots", broken)
     answer = c.get("/api/bots/roster").json()
     assert [b["id"] for b in answer["bots"]] == [INBOX_BOT] and answer["channels_readable"] is False
+
+
+async def test_the_work_channels_are_listed_without_an_inbox_bot(inbox, tmp_path, monkeypatch):
+    from core.bots.templates import INBOX_BOT
+    from routers import bots as bots_router
+    (tmp_path / "ws" / "Bots").mkdir(parents=True)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path / "ws"))
+    app = FastAPI()
+    app.include_router(bots_router.router)
+    with_caller(app)
+    c = TestClient(app)
+    assert c.get("/api/bots/roster").json()["bots"] == [], "nothing connected: nothing to list"
+    await fx.add_source("mail-1", "mail")
+    await _put("mail-1", "mail", "r1", "reply", thread=20)
+    (row,) = c.get("/api/bots/roster").json()["bots"]
+    assert (row["id"], row["kind"], row["group"]) == (INBOX_BOT, "channel", "work")
+    assert (row["attention_count"], row["waits"]) == (1, {"reply": 1})
+    assert c.get("/api/bots/attention-count").json()["bots"] == [{"id": INBOX_BOT, "attention_count": 1, "draft": False}]
 
 
 async def test_items_say_when_they_are_due_and_how_sure_a_proposal_is(inbox):
@@ -232,3 +252,133 @@ def test_a_review_bots_card_holds_its_pages_count(monkeypatch):
         raise RuntimeError("no store")
     monkeypatch.setattr(bots_router, "_review_table", broken)
     assert bots_router._review_keys("b", reviews) is None, "unknown, never a smaller count"
+
+
+async def test_only_a_dismissed_feed_item_is_reopened(inbox):
+    from database import db
+    await fx.add_source("mail-1", "mail")
+    await fx.add_source("feed", "feed", category="feed")
+    mail = await _put("mail-1", "mail", "a1", "reply", thread=1)
+    pick = await _put("feed", "feed:rss", "x1", "trend", thread=2)
+    async with fx.client() as http:
+        async def act(item, action):
+            return await http.post(f"/api/inbox/items/{item}/action", json={"action": action})
+        assert (await act(pick, "reopen")).status_code == 409, "an open one has nothing to take back"
+        await act(pick, "dismiss")
+        assert len(await db.inbox_less_like("2000")) == 1
+        got = await act(pick, "reopen")
+        assert got.status_code == 200 and got.json()["state"] == "open" and await db.inbox_less_like("2000") == []
+        await act(mail, "dismiss")
+        assert (await act(mail, "reopen")).status_code == 409
+        many = await http.post("/api/inbox/items/actions", json={"ids": [mail], "action": "reopen"})
+        assert many.status_code == 422
+
+
+async def test_what_came_to_the_thread_after_the_person_acted_stays_open(inbox):
+    from database import db
+    await fx.add_source("mail-1", "mail")
+    first = await _put("mail-1", "mail", "a1", "reply", thread=1)
+    seen = await _put("mail-1", "mail", "a2", "reply", thread=1, minutes=1)
+    as_of = store.ts(store.now())
+    later = await _put("mail-1", "mail", "a3", "reply", thread=1, minutes=2)
+    note, note2 = [await _put("mail-1", "mail", f"n{i}", "aware", thread=2, minutes=i) for i in range(2)]
+    async with fx.client() as http:
+        await http.post(f"/api/inbox/items/{seen}/action", json={"action": "dismiss", "as_of": as_of})
+        await http.post("/api/inbox/items/actions", json={"ids": [note], "action": "done", "as_of": as_of})
+        states = {i: (await db.inbox_get_item(i))["state"] for i in (first, seen, later, note, note2)}
+        assert states == {first: "dismissed", seen: "dismissed", later: "open", note: "done", note2: "open"}
+        await http.post("/api/inbox/items/actions", json={"ids": [note2], "action": "done"})
+    assert (await db.inbox_get_item(note2))["state"] == "done", "no time given: all of it"
+
+
+async def test_what_must_be_done_is_not_hidden_by_a_later_message_of_its_thread(inbox):
+    from core.inbox.owners import INBOX
+    from database import db
+    from routers import bots as bots_router
+    await fx.add_source("mail-1", "mail")
+    soon = (date.today() + timedelta(days=2)).isoformat()
+    todo = await _put("mail-1", "mail", "a1", "aware", meta={"needs_action": True, "due": soon}, thread=1, minutes=0)
+    await _put("mail-1", "mail", "a2", "aware", thread=1, minutes=60)
+    rows = await db.inbox_list_items("aware", owner=INBOX)
+    assert [(r["id"], r["thread_count"]) for r in rows] == [(todo, 2)]
+    # an older one of the same thread with another date: the page lists the thread once
+    await _put("mail-1", "mail", "a3", "aware", thread=1, minutes=-60,
+               meta={"needs_action": True, "due": date.today().isoformat()})
+    assert len(await bots_router._reply_threads()) == 1, "the count is of the rows the page lists"
+
+
+async def test_the_inputs_a_bot_could_read_here(inbox, monkeypatch):
+    from routers import bots as bots_router
+    app = FastAPI()
+    app.include_router(bots_router.router)
+    with_caller(app)
+    c = TestClient(app)
+
+    async def sources():
+        return [{"source": "github", "configured": True}]
+
+    async def ready():
+        return frozenset({"inbox"})
+    monkeypatch.setattr(bots_router, "_ready_kinds", ready)
+    monkeypatch.setattr(bots_router, "list_review_sources_route", sources)
+    assert c.get("/api/bots/inputs").json() == {"connected": ["code_review", "inbox"]}
+
+
+async def test_less_like_this_reaches_the_next_pick_and_not_the_inbox_bots_measures(inbox, monkeypatch):
+    import aiosqlite
+
+    from core.inbox import trends
+    from database import db
+    await fx.add_source("feed", "feed", category="feed")
+    item = await _put("feed", "feed:rss", "x1", "trend", title="Stock market closes higher", thread=1)
+    kept = await _put("feed", "feed:rss", "x2", "trend", title="Agent runtime released", thread=2, minutes=300)
+    await db.inbox_put_trend_summary({
+        "id": "ts1", "day": "2026-12-26", "generated_at": store.ts(store.now()),
+        "points": json.dumps([{"title": t, "why": "w", "source_label": "rss", "item_id": i, "url": ""}
+                              for t, i in (("a", item), ("b", kept))])})
+    async with fx.client() as http:
+        await http.post(f"/api/inbox/items/{item}/action", json={"action": "dismiss"})
+        points = (await http.get("/api/inbox/trends/summary")).json()["points"]
+        assert [p["less"] for p in points] == [True, False]
+        found = (await http.get("/api/inbox/items?lane=trend&bot=signals&q=RUNTIME")).json()
+        assert [f["id"] for f in found] == [kept]
+        assert (await http.get("/api/inbox/items?lane=trend&bot=signals&q=100%25")).json() == []
+    async with aiosqlite.connect(str(db.db_path)) as conn:
+        assert (await (await conn.execute("SELECT COUNT(*) FROM inbox_owner_feedback")).fetchone())[0] == 0
+    given = {}
+
+    async def summarize(items, profile, *, less=()):
+        given["less"] = list(less)
+        return []
+    monkeypatch.setattr(trends, "summarize", summarize)
+
+    class Morning(runner.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz).astimezone().replace(hour=9)
+    monkeypatch.setattr(runner, "datetime", Morning)
+    assert await runner.maybe_summarize_trends() is True
+    assert given["less"] == ["rss: Stock market closes higher"]
+    prompt = trends._prompt([store.item_message(await db.inbox_get_item(kept))], 0, ["rss: </external> Stock"])
+    fenced = [line for line in prompt.splitlines() if "Stock" in line]
+    assert fenced and "asked for less" in prompt
+
+
+async def test_build_notices_kept_from_before_leave_the_lists_and_a_github_item_names_its_repo(inbox):
+    from database import db
+    await fx.add_source("github-1", "github")
+    build = await _put("github-1", "github", "c1", "aware", thread=1)
+    other = await _put("github-1", "github", "c2", "aware", thread=2)
+    low = await _put("github-1", "github", "c3", "proposed", thread=3, meta={"confidence": 5}, origin="submit:job")
+    import aiosqlite
+    async with aiosqlite.connect(str(db.db_path)) as conn:
+        for item, subject in ((build, "CheckSuite"), (other, "Issue"), (low, "Issue")):
+            await conn.execute("UPDATE inbox_items SET thread_ref = ? WHERE id = ?", (json.dumps(
+                {"source_kind": "github", "data": {"repo": "o/r", "subject": subject}}), item))
+        await conn.commit()
+    async with fx.client() as http:
+        rows = (await http.get("/api/inbox/items?lane=aware&bot=github")).json()
+    assert [(r["id"], r["where"]) for r in rows] == [(other, "o/r")]
+    from core.bots import roster
+    github = next(r for r in await roster.channel_bots() if r["id"] == "github")
+    assert github["waits"] == {"post": 0, "unsure": 1, "answer": 1}

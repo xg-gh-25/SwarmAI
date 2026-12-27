@@ -53,7 +53,10 @@ export type SendStatusName = 'reserved' | 'sent' | 'failed' | 'unknown';
 export type SourceHealthName = 'ok' | 'auth_failed' | 'error' | 'read_only';
 export type ItemStateName = 'open' | 'replied' | 'done' | 'dismissed' | 'snoozed';
 export type SendsFilter = 'all' | 'mine' | 'auto';
-export type ItemAction = 'later' | 'dismiss' | 'done' | 'to_aware' | 'mute_sender';
+/** `reopen` takes back a later, dismiss or done, with every row that action changed. */
+export type ItemAction = 'later' | 'dismiss' | 'done' | 'to_aware' | 'mute_sender' | 'reopen';
+/** The Bot a source, an item or a send belongs to (backend core/inbox/owners.py): each in exactly one. */
+export type InboxBot = 'inbox' | 'github' | 'signals';
 /** When a snoozed item comes back: in 3 hours, tomorrow 9:00 local, next Monday 9:00 local. */
 export type SnoozeUntil = '3h' | 'tomorrow' | 'next_week';
 
@@ -97,6 +100,14 @@ export interface ItemOut {
   /** Why triage could not lower it: 'replied_recently' = the person replied to this author on
    *  this channel in the last 30 days, so a direct message or mention stays in 等你回复. */
   floor_reason?: string;
+  /** Whose it is (`InboxBot`). */
+  bot?: InboxBot;
+  /** An item to act on, by its due date: past, within a week, later or no date; '' asks nothing. */
+  when?: 'late' | 'week' | 'later' | '';
+  /** Items with the same value are one thing to do (the same notice for several accounts). */
+  batch?: string;
+  /** How sure the producer of a proposed comment is, 0-10; null when it did not say. */
+  confidence?: number | null;
 }
 
 export interface TargetOut {
@@ -163,6 +174,8 @@ export interface TrendPoint {
   source_label: string;
   item_id: string | null;
   url: string;
+  /** The person asked for less like it. */
+  less?: boolean;
 }
 
 export interface TrendSummaryOut {
@@ -170,12 +183,20 @@ export interface TrendSummaryOut {
   points: TrendPoint[];
   feeds: number;
   watched_repos: number;
+  /** YYYY-MM-DD, the local day of `points`; '' when there is none. */
+  day: string;
+  /** How many entries the feeds brought in the last 24 hours. */
+  read_from: number;
+  /** The days before, newest first. */
+  earlier: Array<{ day: string; points: TrendPoint[] }>;
 }
 
 export interface SourceOut {
   id: string;
   kind: string;
   channel_label: string;
+  /** Whose source it is (`InboxBot`). */
+  bot?: InboxBot;
   backend: string;
   identity: string;
   interval_s: number;
@@ -295,7 +316,14 @@ export function channelKey(sourceKind: string): ChannelKey {
   return 'other';
 }
 
+/** The Bot a source of this kind belongs to (the backend's rule, core/inbox/owners.py). */
+export const botOfKind = (kind: string): InboxBot => {
+  const k = channelKey(kind);
+  return k === 'github' ? 'github' : k === 'feed' ? 'signals' : 'inbox';
+};
+
 const enc = encodeURIComponent;
+const ofBot = (bot: InboxBot | undefined, lead: '?' | '&') => (bot ? `${lead}bot=${bot}` : '');
 
 /** sha256 (hex) of the UTF-8 text: the backend's `hashlib.sha256(text.encode("utf-8"))`. */
 export async function textSha(text: string): Promise<string> {
@@ -368,11 +396,14 @@ const list = <T,>(raw: unknown): T[] => (Array.isArray(raw) ? (raw as T[]) : [])
 
 
 export const inboxService = {
-  async counts(): Promise<InboxCounts> {
-    return toCounts((await api.get('/inbox/counts')).data);
+  async counts(bot?: InboxBot): Promise<InboxCounts> {
+    return toCounts((await api.get(`/inbox/counts${ofBot(bot, '?')}`)).data);
   },
-  async items(lane: LaneName): Promise<ItemOut[]> {
-    return list<ItemOut>((await api.get(`/inbox/items?lane=${enc(lane)}`)).data);
+  /** The open items of a lane, one row per thread, newest first (at most 200); `query`: only
+   *  those whose title or text holds it. */
+  async items(lane: LaneName, bot?: InboxBot, query?: string): Promise<ItemOut[]> {
+    return list<ItemOut>((await api.get(
+      `/inbox/items?lane=${enc(lane)}${ofBot(bot, '&')}${query ? `&q=${enc(query)}` : ''}`)).data);
   },
   async target(id: string): Promise<TargetOut> {
     return (await api.get<TargetOut>(`/inbox/items/${enc(id)}/target`)).data;
@@ -398,17 +429,18 @@ export const inboxService = {
     if (res.status === 403 || res.status === 409) return { ok: false, refusal: parseSendRefusal(res.status, res.data) };
     return { ok: true, send: res.data as SendOut };
   },
-  async action(id: string, action: ItemAction, until?: SnoozeUntil): Promise<ItemOut> {
-    const body = until ? { action, until } : { action };
+  /** `asOf`: when the person pressed it; a message that came to the thread later stays open. */
+  async action(id: string, action: ItemAction, until?: SnoozeUntil, asOf?: string): Promise<ItemOut> {
+    const body = { action, ...(until && { until }), ...(asOf && { as_of: asOf }) };
     return (await api.post<ItemOut>(`/inbox/items/${enc(id)}/action`, body)).data;
   },
-  /** 知道了 for many rows at once (each row's open thread included). */
-  async doneMany(ids: string[]): Promise<number> {
-    const d = (await api.post(`/inbox/items/actions`, { ids, action: 'done' })).data as { handled?: number };
+  /** `done` for many rows at once (each row's open thread included, as it was at `asOf`). */
+  async actMany(ids: string[], action: 'done', asOf?: string): Promise<number> {
+    const d = (await api.post(`/inbox/items/actions`, { ids, action, ...(asOf && { as_of: asOf }) })).data as { handled?: number };
     return typeof d?.handled === 'number' ? d.handled : 0;
   },
-  async sends(filter: SendsFilter): Promise<SendsOut> {
-    const d = (await api.get(`/inbox/sends?filter=${enc(filter)}`)).data as Partial<SendsOut> | undefined;
+  async sends(filter: SendsFilter, bot?: InboxBot): Promise<SendsOut> {
+    const d = (await api.get(`/inbox/sends?filter=${enc(filter)}${ofBot(bot, '&')}`)).data as Partial<SendsOut> | undefined;
     return {
       need_you: list<SendOut>(d?.need_you),
       sent: list<SendOut>(d?.sent),
@@ -429,6 +461,9 @@ export const inboxService = {
       points: list<TrendPoint>(d?.points),
       feeds: typeof d?.feeds === 'number' ? d.feeds : 0,
       watched_repos: typeof d?.watched_repos === 'number' ? d.watched_repos : 0,
+      day: str(d?.day),
+      read_from: typeof d?.read_from === 'number' ? d.read_from : 0,
+      earlier: list<{ day: string; points: TrendPoint[] }>(d?.earlier),
     };
   },
   async sources(): Promise<SourceOut[]> {

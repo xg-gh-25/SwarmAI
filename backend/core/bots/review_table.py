@@ -59,7 +59,8 @@ the records hold, never from its text (a written comment: ``<key>#<ref>``; a com
 kept with no ref: ``<key>@<revision>#c<n>``, its place among the kept ones of the review of that revision; a
 for-you item: ``<key>@<revision>#y<n>``, its place in the record's ``for_you``, which a
 ledger line never changes), and ``choice``: the newest choice recorded for it
-(``CHOICES``: ``no_follow``, ``todo``, ``ignore``, ``sent``) or None.
+(``CHOICES``: ``no_follow``, ``todo``, ``handed`` (a chat was started to follow it up),
+``ignore``, ``sent``) or None.
 
 **A comment's state**: ``fixed`` (the source says so), ``open`` (the source says not
 fixed: published, or a draft the person has still to publish; the record's own published
@@ -110,7 +111,7 @@ FINAL = frozenset({"merged", "abandoned"})
 DAYS = 7
 MAX_DAYS = 30
 #: what the person chose about a comment or a kept item (module docstring, choices)
-CHOICES = ("no_follow", "todo", "ignore", "sent")
+CHOICES = ("no_follow", "todo", "handed", "ignore", "sent")
 #: what the record keeps of a finding the person only heard of
 _FOR_YOU_KEYS = ("severity", "confidence", "title", "file", "line", "end_line", "body")
 _COMMENT_KEYS = ("severity", "title", "file", "line", "end_line", "body", "blocking", "ref")
@@ -518,7 +519,7 @@ def items(records: list[dict], kept: Optional[dict] = None, *,
 def waiting(table: list[dict]) -> list[str]:
     """What waits for the person among the rows of ``rows``, one key each: a change they can
     approve now, and each blocking comment still open on a change that was merged with it
-    (the Work page's first two groups: desktop BotReviewTable.groupsOf) that they made no
+    (the Work page's first two groups: desktop bots/reviewGroups.groupsOf) that they made no
     choice about. A finding only shown to them is not something to do, so it has none."""
     keys = [f"approve:{r['key']}" for r in table if r.get("can_approve")]
     for r in table:

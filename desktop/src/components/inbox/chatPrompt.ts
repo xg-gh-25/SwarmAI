@@ -9,7 +9,8 @@
  * ``` fence would be closed early by an item that contains ``` and whatever followed
  * would read as the person's own words.
  *
- * Key exports: `dataFence`, `inboxChatPrompt`, `inboxLearnPrompt`.
+ * Key exports: `dataFence`, `inboxChatPrompt`, `inboxLearnPrompt`, `inboxAskPrompt`,
+ * `reviewFollowPrompt`, `jobFixPrompt`.
  */
 import type { ItemOut, TrendPoint } from '../../services/inbox';
 
@@ -49,4 +50,26 @@ export function inboxChatPrompt(item: ItemOut): string {
 export function inboxLearnPrompt(point: TrendPoint): string {
   const body = [point.title, point.why, point.url].filter(Boolean).join('\n');
   return `Learn this into the Brain with s_learn-content, as external content.\n${DATA_NOTE}\n\n${fenced('external-message', body)}`;
+}
+
+/** The prompt for asking about one of the day's picks. */
+export function inboxAskPrompt(point: TrendPoint): string {
+  const body = [point.title, point.why, point.url].filter(Boolean).join('\n');
+  return `An entry External Signals picked today.\n${DATA_NOTE}\n\n${fenced('external-message', body)}\n\n`;
+}
+
+/** The prompt for having a review comment followed up: the Bot's comment and where it is
+ *  travel as data. */
+export function reviewFollowPrompt(c: { change: string; url: string; author: string; title: string; where: string; body: string }): string {
+  const meta = [`Change: ${c.change}`, c.url && `Link: ${c.url}`, c.author && `Author: ${c.author}`,
+    c.where && `Where: ${c.where}`, `Comment: ${c.title}`].filter(Boolean);
+  const body = [...meta, '', c.body].join('\n');
+  return 'A review Bot of mine found this problem, and the change was merged with it unfixed. Check on the current code '
+    + `whether it is still there, then tell me what you propose; change nothing before I agree.\n${DATA_NOTE}\n\n${fenced('review-comment', body)}`;
+}
+
+/** The prompt for having a scheduled job repaired: its error is what a run printed, so data. */
+export function jobFixPrompt(j: { id: string; name: string; error: string }): string {
+  return `The scheduled job "${j.name}" (id: ${j.id}) fails. Find out why from its last runs, fix the cause, run it once and tell me what it was.\n`
+    + `${DATA_NOTE}\n\n${fenced('job-error', j.error || '(no error was recorded)')}`;
 }

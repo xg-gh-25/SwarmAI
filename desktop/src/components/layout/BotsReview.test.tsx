@@ -23,7 +23,7 @@
  */
 process.env.TZ = 'UTC';
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { BotCard, BotDetail, DraftView, PublishedComment } from '../../services/bots';
@@ -33,6 +33,7 @@ import published from './__fixtures__/bot-published-comments.json';
 
 const svc = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
+  roster: vi.fn(),
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
   enable: vi.fn(),
@@ -45,9 +46,11 @@ vi.mock('../../services/bots', async (importOriginal) => {
 const opener = vi.hoisted(() => ({ openExternal: vi.fn(() => Promise.resolve()) }));
 vi.mock('../../utils/openExternal', () => opener);
 
-import { BotsContent } from './BotsOverlay';
+import { BotsContent } from '../bots/BotsContent';
 import { ReviewScope } from './BotsReview';
 import type { T } from './botsText';
+
+import type { BotsTarget } from '../../contexts/LayoutContext';
 
 const PAGE = reviewPage as unknown as BotDetail;
 const DRAFT = reviewDraft as unknown as DraftView;
@@ -57,11 +60,16 @@ const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
   open_escalations: 0, ...d,
 });
 
-function renderBots() {
+function renderBots(tab?: BotsTarget['tab']) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><BotsContent close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><BotsContent target={{ bot: 'cr-review', tab }} close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
   return qc;
 }
+
+/** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
+const asRoster = async () => ({ channels_readable: true, bots: (await svc.list()).map((c) => ({
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+beforeEach(() => { svc.roster.mockImplementation(asRoster); });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -125,9 +133,9 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue(COMMENTS);
-    renderBots();
-    const page = await screen.findByTestId('bot-page-cr-review');
-    expect(page.getAttribute('data-page')).toBe('work');
+    renderBots('settings');
+    fireEvent.click(await screen.findByTestId('bot-gear-runs'));
+    const page = await screen.findByTestId('bot-wakes');
     const wake = within(page).getByTestId('bot-wake-w-r2');
     expect(wake.textContent).toContain('2 changes reviewed · 1 done');
     const rows = within(wake).getByTestId('bot-wake-reviews-w-r2');
@@ -164,8 +172,7 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue({ ...PAGE, report: { ...PAGE.report!, reviews: { reviewed: 2, published: 4, kept: 3 } } });
     svc.publishedComments.mockResolvedValue(COMMENTS);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-report'));
+    renderBots('report');
     const line = await screen.findByTestId('bot-report');
     expect(line.textContent).toContain(', reviewed 2 changes, published 4 comments, kept 3 draft comments for you');
   });
@@ -175,8 +182,9 @@ describe('a review Bot page', () => {
     svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue([]);
     opener.openExternal.mockRejectedValueOnce(new Error('no browser'));
-    renderBots();
-    const page = await screen.findByTestId('bot-page-cr-review');
+    renderBots('settings');
+    fireEvent.click(await screen.findByTestId('bot-gear-runs'));
+    const page = await screen.findByTestId('bot-wakes');
     fireEvent.click(within(page).getByTestId('bot-review-link-CR-100000001@2'));
     const failed = await within(page).findByTestId('bot-review-link-CR-100000001@2-failed');
     expect(failed.textContent).toContain('https://code.example.com/reviews/CR-100000001/revisions/2');
@@ -188,8 +196,9 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(page);
     svc.publishedComments.mockResolvedValue([]);
-    renderBots();
-    await screen.findByTestId('bot-page-cr-review');
+    renderBots('settings');
+    fireEvent.click(await screen.findByTestId('bot-gear-runs'));
+    await screen.findByTestId('bot-wakes');
     expect(screen.getByTestId('bot-review-view-alice/tools#42@3').textContent).toBe('');
   });
 
@@ -197,9 +206,7 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue(COMMENTS);
-    renderBots();
-    await screen.findByTestId('bot-page-cr-review');
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
+    renderBots('settings');
     const list = await screen.findByTestId('bot-published');
     expect(svc.publishedComments).toHaveBeenCalledWith('cr-review');
     // one row per change, revision and ref: CR-100000003's r1p1 and CR-100000004's r1p1 are two
@@ -221,9 +228,7 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue(COMMENTS);
-    const qc = renderBots();
-    await screen.findByTestId('bot-page-cr-review');
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
+    const qc = renderBots('settings');
     await screen.findByTestId('bot-published');
     expect(svc.publishedComments).toHaveBeenCalledTimes(1);
     // only the Bot's page is read again (a wake happened): the list follows it
@@ -238,9 +243,7 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(gone);
     svc.publishedComments.mockResolvedValue(COMMENTS);
-    renderBots();
-    await screen.findByTestId('bot-page-cr-review');
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
+    renderBots('settings');
     expect(await screen.findByTestId('bot-published')).toBeTruthy();
   });
 
@@ -248,10 +251,8 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue([]);
-    renderBots();
-    await screen.findByTestId('bot-page-cr-review');
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
-    await screen.findByTestId('bot-panel-settings');
+    renderBots('settings');
+    await screen.findByTestId('bot-settings');
     await waitFor(() => expect(svc.publishedComments).toHaveBeenCalled());
     expect(screen.queryByTestId('bot-published')).toBeNull();
   });
@@ -260,9 +261,7 @@ describe('a review Bot page', () => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockRejectedValueOnce(new Error('down')).mockResolvedValue(COMMENTS);
-    renderBots();
-    await screen.findByTestId('bot-page-cr-review');
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
+    renderBots('settings');
     const err = await screen.findByTestId('bot-published-error');
     expect(err.textContent).toContain('cannot be read');
     fireEvent.click(within(err).getByRole('button'));

@@ -1,12 +1,9 @@
 /**
- * SentLane — 已发: what went out in the person's name, and which send needs them
+ * SentLane — 已发, a page of the Bot whose channels sent it (`bot`): what went out in the person's name, and which send needs them
  * (design docs/design/2026-11-20-inbox.md §7). The data is `inbox_sends` as the API
  * returns it (`GET /api/inbox/sends`), nothing stored apart.
  *
  * The left rail (`CategoryRail`):
- * - 待你批准 (only when GitHub outreach drafted comments, with their count), a group of
- *   its own with a chevron: it opens the drafts in the two-pane reply view (InboxOverlay's
- *   `proposed` page) rather than narrowing this one. Nothing is sent from here.
  * - 要你处理 (only when there is one, an alert count): the sends that need the person,
  *   alone; once none is left, the rail goes back to 全部.
  * - 已发: 全部 (the default) · 我发的 · 自动, the server's filter of the sent list.
@@ -15,30 +12,29 @@
  * Content: 要你处理 cards first (a tinted card per send: `unknown` (warning) 去看看 +
  * 确认没发出去; `failed` (error) 再发一次, disabled with 修复渠道 beside it when the failure
  * is the source's, `blocked_by_source`), then the sent list grouped by day: who it went
- * to, the channel, 自动 for an auto send, 有回复 (jumps to that item in 等你回复).
+ * to, the channel, 自动 for an auto send, 有回复 (jumps to that item on its Bot's page).
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from '../layout/OverlayState';
-import { inboxService, type SendOut, type SendsFilter } from '../../services/inbox';
+import { inboxService, type InboxBot, type SendOut, type SendsFilter } from '../../services/inbox';
 import { openExternal } from '../../utils/openExternal';
 import { Avatar, CategoryRail, ChannelPill, clockTime, dayKey, dayLabel, webUrl, type RailGroup, type RailItem } from './parts';
 
-type Part = SendsFilter | 'need' | 'approve';
+type Part = SendsFilter | 'need';
 
-export function SentLane({ onGotoItem, onFixChannels, notify, proposedCount = 0, onApprove, narrow = false }: {
-  onGotoItem: (itemId: string) => void; onFixChannels: () => void; notify: (msg: string) => void;
-  /** Drafts waiting on approval and the way to them (the rail's 待你批准). */
-  proposedCount?: number; onApprove?: () => void; narrow?: boolean;
+export function SentLane({ bot, onGotoItem, onFixChannels, notify, narrow = false }: {
+  bot: InboxBot;
+  onGotoItem: (itemId: string) => void; onFixChannels: () => void; notify: (msg: string) => void; narrow?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const [part, setPart] = useState<Part>('all');
   const filter: SendsFilter = part === 'mine' || part === 'auto' ? part : 'all';
   // the previous answer stays while another filter loads, so the rail never blinks out
-  const q = useQuery({ ...overlayQuery.inboxSends(filter), placeholderData: keepPreviousData });
+  const q = useQuery({ ...overlayQuery.inboxSends(filter, bot), placeholderData: keepPreviousData });
   const [busy, setBusy] = useState<string | null>(null);
   // 要你处理 emptied (the last one resent or confirmed): back to 全部
   const needCount = q.data?.need_you.length;
@@ -68,14 +64,9 @@ export function SentLane({ onGotoItem, onFixChannels, notify, proposedCount = 0,
   }
   const { need_you: need, sent: allSent, total_7d, auto_7d } = q.data!;
   const sent = part === 'need' ? [] : allSent;
-  const approve: RailItem<Part>[] = proposedCount > 0 && onApprove ? [{
-    key: 'approve', label: t('ui.InboxOverlay.sent.railApprove'), count: proposedCount, testid: 'inbox-sent-approve',
-    link: true, linkLabel: t('ui.InboxOverlay.sent.railApproveOpen', { count: proposedCount }),
-  }] : [];
   const needs: RailItem<Part>[] = need.length
     ? [{ key: 'need', label: t('ui.InboxOverlay.sent.railNeed'), count: need.length, tone: 'alert', testid: 'inbox-sent-need' }] : [];
   const rail: RailGroup<Part>[] = [
-    { items: approve },
     { items: needs },
     { title: t('ui.InboxOverlay.sent.title'), items: [
       { key: 'all' as Part, label: t('ui.InboxOverlay.sent.filterAll'), testid: 'inbox-sent-filter-all' },
@@ -83,7 +74,6 @@ export function SentLane({ onGotoItem, onFixChannels, notify, proposedCount = 0,
       { key: 'auto' as Part, label: t('ui.InboxOverlay.sent.filterAuto'), testid: 'inbox-sent-filter-auto' },
     ] },
   ];
-  const choose = (k: Part) => { if (k === 'approve') onApprove?.(); else setPart(k); };
   const days: string[] = [];
   for (const s of sent) {
     const k = dayKey(s.sent_at ?? s.created_at);
@@ -92,7 +82,7 @@ export function SentLane({ onGotoItem, onFixChannels, notify, proposedCount = 0,
 
   return (
     <div className={`flex min-h-0 flex-1 ${narrow ? 'flex-col' : ''}`}>
-      <CategoryRail groups={rail} value={part} onChange={choose} narrow={narrow}
+      <CategoryRail groups={rail} value={part} onChange={setPart} narrow={narrow}
         label={t('ui.InboxOverlay.railLabel')} testid="inbox-sent-rail" />
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="inbox-sent">
       <div className={`mx-auto max-w-[760px] pb-14 pt-7 transition-opacity ${narrow ? 'px-6' : 'px-10'} ${q.isPlaceholderData ? 'opacity-60' : ''}`}

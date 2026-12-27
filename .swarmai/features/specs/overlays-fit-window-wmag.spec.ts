@@ -6,8 +6,9 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 // each walk then widens the window to 1720x1080 and checks again.
 //
 // The surfaces that broke this before get long data, because short data hides it: a
-// reply whose text holds a long unbroken path and long Chinese text (the Inbox lane once
-// grew past the page and cut off its actions and Send), fifteen ToDos with long titles
+// reply whose text holds a long unbroken path and long Chinese text (the Inbox once grew
+// past the page and cut off its actions and Send), the same for every other kind of page
+// in Bots beside a list of thirty Bots with long names, fifteen ToDos with long titles
 // (the hover actions once took a 460 px column and pushed the table past the edge), and
 // twenty repositories with long names (the Workspace tabs were squeezed to three letters).
 
@@ -22,7 +23,7 @@ const TOKEN = 'ReferenceNumber'.repeat(8);   // plain letters: a secret scanner 
 const SOURCE = {
   id: 'mail-1', kind: 'mail', channel_label: 'Mail', backend: 'imap', identity: 'me', interval_s: 300,
   health: 'ok', fix: '', last_pull_at: now, last_error: '', can_send: true, detail: '', status_detail: '',
-  enabled: true, options: {},
+  enabled: true, options: {}, bot: 'inbox',
 };
 const ITEM = {
   id: 'it_00000000000000b1', lane: 'reply', state: 'open', source_id: 'mail-1', source_kind: 'mail',
@@ -32,6 +33,7 @@ const ITEM = {
   ask_sub: '',
   excerpt: `2026 年 12 月\n开发者你好\n\n探索智能体编码的无限可能，在新系列的首集视频中，了解新的工具，并认识其背后的技术团队。我们还将陆续推出四集视频，敬请关注。\n\nThe build log is at ${LONG_PATH} and the failing step is described there.\nReference: ${TOKEN}`,
   url: 'https://example.com/message/1', priority: 1, producer: null, needs_action: true, due: null, thread_count: 3,
+  bot: 'inbox', when: '', batch: '', confidence: null,
 };
 const COUNTS = { reply: 1, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now };
 const TARGET = { label: 'Mail · devrel@example.com', recipients: ['devrel@example.com'], public: false, flags: [], target_sha: 'sha-1', can_send: true };
@@ -39,6 +41,33 @@ const DRAFT = {
   id: 'dr_1', item_id: ITEM.id, lang: 'zh', note: 'Drafted from the thread and the Brain', created_at: now,
   text: `谢谢！我看过了，下周一前给你完整的反馈。日志在 ${LONG_PATH}。`,
 };
+
+// what every kind of page in Bots shows: an answer, what is due, a comment to post beside its
+// post, somebody who wrote back, the picks of the day
+const LONG_ASK = `${ITEM.ask} (${LONG_PATH})`;
+const other = (id: string, bot: string, lane: string, over: object) => ({ ...ITEM, id, bot, lane, ask: LONG_ASK, needs_action: false, ...over });
+const GH = { source_kind: 'github', channel_label: 'GitHub', where: 'an-organisation-with-a-long-name/ExampleAutonomyFactoryDomainKnowledgeRepository' };
+const BOT_ITEMS: Record<string, object[]> = {
+  'inbox/reply': [ITEM, other('it_00000000000000b2', 'inbox', 'reply', {})],
+  'inbox/aware': [
+    other('it_00000000000000b3', 'inbox', 'aware', { needs_action: true, due: now.slice(0, 10), when: 'week' }),
+    other('it_00000000000000b4', 'inbox', 'aware', { needs_action: true, due: '2026-01-02', when: 'late' })],
+  'github/proposed': [9, 8].map((n) => other(`it_00000000000000c${n}`, 'github', 'proposed', { ...GH, confidence: n, author: 'octocat-with-a-long-login' })),
+  'github/aware': [other('it_00000000000000c1', 'github', 'aware', GH)],
+  'signals/trend': [other('it_00000000000000d1', 'signals', 'trend', { source_kind: 'feed:rss', channel_label: 'Feeds' })],
+};
+const pick = (i: number) => ({ title: `${LONG_ASK} ${i}`, why: ITEM.excerpt, source_label: 'github-trending', item_id: `p${i}`, url: 'https://example.com/p', less: false });
+const PICKS = { generated_at: now, points: [1, 2, 3, 4, 5].map(pick), feeds: 12, watched_repos: 3, day: now.slice(0, 10), read_from: 264,
+  earlier: [{ day: '2026-01-02', points: [pick(6), pick(7)] }] };
+const bot = (id: string, name: string, over: object = {}) => ({ id, name, kind: 'bot', group: 'work', status: 'online', status_reason: '',
+  status_code: 'online', status_params: {}, attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, ...over });
+const BOT_NAMES = ['Release notes and dependency upgrade watcher for every repository', '竞品动态与价格变化每周跟踪助手', 'CR'];
+const ROSTER = [
+  bot('inbox', '', { kind: 'channel', attention_count: 3, waits: { reply: 2, due: 1 } }),
+  ...Array.from({ length: 28 }, (_, i) => bot(`bot-${i}`, `${BOT_NAMES[i % BOT_NAMES.length]} ${i}`, i % 3 ? {} : { attention_count: 12, waits: { approve: 7, unfixed: 5 } })),
+  bot('github', '', { kind: 'channel', group: 'external', waits: { post: 2, answer: 1 } }),
+  bot('signals', '', { kind: 'channel', group: 'external', fresh: 5 }),
+];
 
 const TODO_TITLES = [
   'Media tools workflow failed on main: if a macOS job failed, rerun only the failed jobs first and then compare',
@@ -65,11 +94,16 @@ const LOCATIONS = [
 async function stubLongData(page: Page) {
   await page.route((u) => u.pathname.endsWith('/api/inbox/counts'), (r) => json(r, COUNTS));
   await page.route((u) => u.pathname.endsWith('/api/inbox/items'),
-    (r) => json(r, new URL(r.request().url()).searchParams.get('lane') === 'reply' ? [ITEM] : []));
-  await page.route((u) => u.pathname.endsWith(`/api/inbox/items/${ITEM.id}/target`), (r) => json(r, TARGET));
-  await page.route((u) => u.pathname.endsWith(`/api/inbox/items/${ITEM.id}/draft`), (r) => json(r, DRAFT));
-  await page.route((u) => u.pathname.endsWith(`/api/inbox/items/${ITEM.id}/draft/shown`),
+    (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      return json(r, BOT_ITEMS[`${q.get('bot')}/${q.get('lane')}`] ?? []);
+    });
+  await page.route((u) => /\/api\/inbox\/items\/[^/]+\/target$/.test(u.pathname), (r) => json(r, TARGET));
+  await page.route((u) => /\/api\/inbox\/items\/[^/]+\/draft$/.test(u.pathname), (r) => json(r, DRAFT));
+  await page.route((u) => /\/api\/inbox\/items\/[^/]+\/draft\/shown$/.test(u.pathname),
     (r) => json(r, { draft_id: DRAFT.id, shown_at: now }));
+  await page.route((u) => u.pathname.endsWith('/api/inbox/trends/summary'), (r) => json(r, PICKS));
+  await page.route((u) => u.pathname.endsWith('/api/bots/roster'), (r) => json(r, { bots: ROSTER, channels_readable: true }));
   await page.route((u) => u.pathname.endsWith('/api/inbox/sources'),
     (r) => (r.request().method() === 'GET' ? json(r, [SOURCE]) : r.continue()));
   await page.route((u) => u.pathname.endsWith('/api/todos'),
@@ -166,13 +200,15 @@ async function expectFits(page: Page, root: ReturnType<Page['locator']>, where: 
 const WIDE = { width: 1720, height: 1080 };
 
 /** How a person reaches each page: the nav entry, then a tab of its bar or a page of the
- *  Settings list. `at` names it in a failure. */
-const PAGES: Array<{ at: string; nav: string; then?: string }> = [
+ *  Settings list, or a Bot in the Bots list (`also`: its settings). `at` names it in a failure. */
+const PAGES: Array<{ at: string; nav: string; then?: string; also?: string }> = [
   { at: 'Needs You', nav: 'alerts-pill' }, { at: 'ToDo', nav: 'alerts-pill', then: 'page-tab-todo' },
   { at: 'All Chats', nav: 'nav-chats' },
   { at: 'Artifacts', nav: 'nav-outputs' }, { at: 'Pollinate', nav: 'nav-outputs', then: 'page-tab-pollinate' },
   { at: 'Workspace', nav: 'nav-outputs', then: 'page-tab-swarmws' },
   { at: 'Bots', nav: 'nav-bots' },
+  ...[':jobs', ':add', 'inbox', 'github', 'signals'].map((id) => ({ at: `Bots, ${id}`, nav: 'nav-bots', then: `bots-item-${id.replace(':add', 'add')}` })),
+  ...['inbox', 'github', 'signals'].map((id) => ({ at: `Bots, settings of ${id}`, nav: 'nav-bots', then: `bots-item-${id}`, also: 'bots-gear' })),
   { at: 'All Brains', nav: 'nav-brain' }, { at: 'Memory', nav: 'nav-brain', then: 'page-tab-context' },
   { at: 'Library', nav: 'nav-brain', then: 'page-tab-library' }, { at: 'Learning', nav: 'nav-brain', then: 'page-tab-learning' },
   { at: 'Health', nav: 'nav-brain', then: 'page-tab-health' },
@@ -180,21 +216,21 @@ const PAGES: Array<{ at: string; nav: string; then?: string }> = [
     .map((id) => ({ at: `Settings, ${id}`, nav: 'nav-settings', then: `settings-page-${id}` })),
 ];
 
-for (const { at: label, nav, then } of PAGES) {
+for (const { at: label, nav, then, also } of PAGES) {
   test(`${label}: every view keeps its content inside the page`, { tag: '@start:home' }, async ({ page }) => {
     test.setTimeout(180_000);   // every view, twice (this viewport and a wide one)
     await stubLongData(page);
     await page.goto('/');
     await page.getByTestId(nav).click();
     if (then) await page.getByTestId(then).click();
+    if (also) await page.getByTestId(also).click();
     const panel = page.getByTestId('page-stage');
     const bar = page.getByTestId('page-bar');
     await expect(panel).toBeVisible();
     await expect(panel).toBeInViewport({ ratio: 1 });
     await settle(page);
-    if (nav === 'nav-bots') await page.getByTestId('inbox-item').first().click();
     // this viewport, then a wide window: some layouts change with width (the Inbox shows
-    // the list and the message side by side only from 720 px of its own width)
+    // the answer and the week side by side only when its page is wide enough)
     for (const wide of [false, true]) {
       if (wide) { await page.setViewportSize(WIDE); await settle(page); }
       const at = wide ? `${label} (wide)` : label;

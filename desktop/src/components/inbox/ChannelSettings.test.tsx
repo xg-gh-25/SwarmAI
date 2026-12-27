@@ -9,6 +9,8 @@
  *   - the manual Slack-token and IMAP/SMTP forms post once with the secret in `secrets`
  *     (never in options) and clear the typed secret afterwards; a form missing a
  *     required field posts nothing;
+ *   - each Bot's settings list only its own channels: External Signals the feed row, GitHub
+ *     Community the GitHub one, the Inbox the rest;
  *   - remove needs a second, confirming click; only then is DELETE sent, once;
  *   - pull on/off, interval and the watched channels go through updateSource; a
  *     read-only source shows why it cannot send; the feed row cannot be removed here;
@@ -23,7 +25,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { AvailableSourceOut, SourceOut } from '../../services/inbox';
+import type { AvailableSourceOut, InboxBot, SourceOut } from '../../services/inbox';
 
 const svc = vi.hoisted(() => ({
   sources: vi.fn(),
@@ -64,10 +66,10 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-function setup() {
+function setup(bot: InboxBot = 'inbox') {
   const notify = vi.fn();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><ChannelSettings onBack={vi.fn()} notify={notify} /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><ChannelSettings bot={bot} notify={notify} /></QueryClientProvider>);
   return { notify };
 }
 
@@ -75,15 +77,16 @@ describe('Inbox channel settings: adding a channel', () => {
   it('one click connects an available source and shows the identity found', async () => {
     svc.availableSources.mockResolvedValue([
       available(),
-      available({ kind: 'github', backend: 'gh', channel_label: 'GitHub', label: 'GitHub CLI (gh)', options: {}, identity: '@octo', added: true, source_id: 'github-1' }),
+      available({ kind: 'mail', backend: 'mcp:mail', channel_label: 'Mail', label: 'mail', options: {}, identity: '@octo', added: true, source_id: 'mail-1' }),
+      available({ kind: 'github', backend: 'gh', channel_label: 'GitHub', label: 'GitHub CLI (gh)' }),   // its own Bot's
     ]);
     let resolve: (v: unknown) => void = () => {};
     svc.addSource.mockImplementation(() => new Promise((r) => { resolve = r; }));
     const { notify } = setup();
     await waitFor(() => expect(screen.getAllByTestId('inbox-available-row')).toHaveLength(2));
-    const [slack, gh] = screen.getAllByTestId('inbox-available-row');
-    expect(gh).toHaveTextContent('@octo');
-    expect(within(gh).queryByTestId('inbox-available-connect')).toBeNull();
+    const [slack, mail] = screen.getAllByTestId('inbox-available-row');
+    expect(mail).toHaveTextContent('@octo');
+    expect(within(mail).queryByTestId('inbox-available-connect')).toBeNull();
     const connect = within(slack).getByTestId('inbox-available-connect');
     fireEvent.click(connect);
     fireEvent.click(connect);   // a second click while the first is in flight sends nothing
@@ -203,8 +206,8 @@ describe('Inbox channel settings: a connected source', () => {
       source('github-1', { kind: 'github', channel_label: 'GitHub', backend: 'gh', options: { quiet_senders: ['dependabot[bot]'] } }),
     ]);
     setup();
-    await waitFor(() => expect(screen.getAllByTestId('inbox-source-row')).toHaveLength(3));
-    const [slack, mail, gh] = screen.getAllByTestId('inbox-source-row');
+    await waitFor(() => expect(screen.getAllByTestId('inbox-source-row')).toHaveLength(2));   // GitHub's is its own Bot's
+    const [slack, mail] = screen.getAllByTestId('inbox-source-row');
     fireEvent.click(within(slack).getByTestId('inbox-source-settings'));
     const quiet = within(slack).getByTestId('inbox-source-quiet-input');
     expect(quiet).toHaveValue('u0bot\nu0news');
@@ -217,6 +220,9 @@ describe('Inbox channel settings: a connected source', () => {
     // mail and github have it too (github has no other list)
     fireEvent.click(within(mail).getByTestId('inbox-source-settings'));
     expect(within(mail).getByTestId('inbox-source-quiet-input')).toHaveValue('');
+    cleanup();
+    setup('github');
+    const gh = await screen.findByTestId('inbox-source-row');
     fireEvent.click(within(gh).getByTestId('inbox-source-settings'));
     expect(within(gh).getByTestId('inbox-source-quiet-input')).toHaveValue('dependabot[bot]');
     expect(within(gh).queryByTestId('inbox-source-list-input')).toBeNull();
@@ -239,9 +245,11 @@ describe('Inbox channel settings: a connected source', () => {
       source('feed', { kind: 'feed', channel_label: 'Feeds', backend: 'feed', interval_s: 21600, options: {} }),
     ]);
     setup();
-    await waitFor(() => expect(screen.getAllByTestId('inbox-source-row')).toHaveLength(2));
-    expect(screen.getByTestId('inbox-source-status-detail')).toHaveTextContent('OUTLOOK_MCP_ENABLE_WRITES');
-    const feed = screen.getAllByTestId('inbox-source-row')[1];
+    expect(await screen.findByTestId('inbox-source-status-detail')).toHaveTextContent('OUTLOOK_MCP_ENABLE_WRITES');
+    expect(screen.getAllByTestId('inbox-source-row')).toHaveLength(1);
+    cleanup();
+    setup('signals');   // the feeds are External Signals' own
+    const feed = await screen.findByTestId('inbox-source-row');
     fireEvent.click(within(feed).getByTestId('inbox-source-settings'));
     expect(within(feed).queryByTestId('inbox-source-remove')).toBeNull();
     expect(within(feed).queryByTestId('inbox-source-enabled')).toBeNull();

@@ -32,7 +32,7 @@ import { radarService } from '../../services/radar';
 import { brainsWithPinnedQuery } from '../../services/ddd';
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
-import { inboxService, type LaneName, type SendsFilter } from '../../services/inbox';
+import { inboxService, type InboxBot, type LaneName, type SendsFilter } from '../../services/inbox';
 
 /** The Bots service loads on demand (its own chunk), with the Bots page that uses it and
  *  the Bots nav badge's first read of the list (navBadges): the first bundle carries only
@@ -189,21 +189,29 @@ export const overlayQuery = {
   // invalidateOverlay(qc, 'inbox') after a write refreshes the counts (which the nav
   // badge shares), the lists and the sends together. A failed read is not retried on its
   // own: the overlay shows Retry, and a backend without the routes stays quiet.
-  inboxCounts: () => ({
-    queryKey: ['overlay', 'inbox', 'counts'] as const,
-    queryFn: () => inboxService.counts(),
+  // `bot`: only what belongs to that Bot (each item belongs to exactly one)
+  inboxCounts: (bot?: InboxBot) => ({
+    queryKey: ['overlay', 'inbox', 'counts', bot ?? 'all'] as const,
+    queryFn: () => inboxService.counts(bot),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
-  inboxItems: (lane: LaneName) => ({
-    queryKey: ['overlay', 'inbox', 'items', lane] as const,
-    queryFn: () => inboxService.items(lane),
+  inboxItems: (lane: LaneName, bot: InboxBot) => ({
+    queryKey: ['overlay', 'inbox', 'items', bot, lane] as const,
+    queryFn: () => inboxService.items(lane, bot),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
-  inboxSends: (filter: SendsFilter) => ({
-    queryKey: ['overlay', 'inbox', 'sends', filter] as const,
-    queryFn: () => inboxService.sends(filter),
+  /** Every entry of the feeds that holds the words (External Signals' search). */
+  inboxSearch: (bot: InboxBot, lane: LaneName, words: string) => ({
+    queryKey: ['overlay', 'inbox', 'search', bot, lane, words] as const,
+    queryFn: () => inboxService.items(lane, bot, words),
+    staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
+  inboxSends: (filter: SendsFilter, bot: InboxBot) => ({
+    queryKey: ['overlay', 'inbox', 'sends', bot, filter] as const,
+    queryFn: () => inboxService.sends(filter, bot),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
@@ -228,7 +236,7 @@ export const overlayQuery = {
   /** The reply target is resolved fresh from the source each time an item opens
    *  (design §8): staleTime 0 refetches it on every mount. A cached answer may still
    *  show for that moment, so the detail keeps Send off (and says it is checking) until
-   *  the fetch made since it opened has returned (ReplyLane `targetFresh`). */
+   *  the fetch made since it opened has returned (inbox/useReply `targetFresh`). */
   inboxTarget: (id: string) => ({
     queryKey: ['overlay', 'inbox', 'target', id] as const,
     queryFn: () => inboxService.target(id),
@@ -241,10 +249,12 @@ export const overlayQuery = {
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
-  /** The Bots page: the list, and one Bot's page (design 2026-11-27-bots §9). */
-  botsList: () => ({
-    queryKey: ['overlay', 'bots', 'list'] as const,
-    queryFn: async () => (await bots()).list(),
+  /** Every Bot the Bots page lists: the person's, then GitHub Community and External
+   *  Signals once their sources are connected (backend core/bots/roster.py). Under both
+   *  'bots' and 'inbox' writes: an action on an item changes what a row counts (invalidateOverlay). */
+  botsRoster: () => ({
+    queryKey: ['overlay', 'bots', 'roster'] as const,
+    queryFn: async () => (await bots()).roster(),
     staleTime: OVERLAY_STALE_MS,
   }),
   /** The Bots nav card's count (navBadges): under the list's key prefix, so whatever
@@ -294,15 +304,7 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).draft(id),
     staleTime: 0,
   }),
-  /** The Inputs page's "used by" (design 2026-12-01-bots-entry §3). Under 'inbox': a source
-   *  added or removed there refreshes it; read fresh on every open (a Bot's input taken
-   *  away from its settings changes it too). */
-  botInputs: () => ({
-    queryKey: ['overlay', 'inbox', 'bot-inputs'] as const,
-    queryFn: async () => (await bots()).inputs(),
-    staleTime: 0,
-  }),
-  /** The code-review sources of the Sources view: under 'bots', so a set-up there reads
+  /** The code-review sources (BotReviewSources): under 'bots', so a set-up there reads
    *  them again; read fresh on every open (a source's health changes with every poll). */
   botReviewSources: () => ({
     queryKey: ['overlay', 'bots', 'review-sources'] as const,
@@ -331,12 +333,12 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS)],
   pollinate: () => [overlayQuery.pollinateWorks()],
   pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],
-  jobs: () => [overlayQuery.botsList(), overlayQuery.jobsRoster()],
+  jobs: () => [overlayQuery.botsRoster(), overlayQuery.jobsRoster()],
   capabilities: () => [overlayQuery.capabilitiesApps()],
   'needs-you': () => [overlayQuery.needsYou()],
-  // Bots opens on the Inbox Bot's Work tab: the Inbox's first lanes with the list
-  bots: () => [overlayQuery.botsList(), overlayQuery.inboxCounts(), overlayQuery.inboxItems('reply'),
-    overlayQuery.inboxItems('proposed')],
+  // Bots opens on the overview: the roster, what waits in the Inbox, today's picks, the jobs
+  bots: () => [overlayQuery.botsRoster(), overlayQuery.inboxItems('reply', 'inbox'), overlayQuery.inboxItems('aware', 'inbox'),
+    overlayQuery.inboxTrends(), overlayQuery.jobsRoster()],
   // the list + the last-shown location's own summary (its tree loads on open)
   swarmws: () => [overlayQuery.workspaceLocations(), overlayQuery.workspaceSummary(lastWorkspaceLocation)],
 };
@@ -349,7 +351,12 @@ export function prefetchNav(qc: QueryClient, id: OverlayId, ctx: PrefetchCtx = {
   }
 }
 
-/** Mark an overlay's data stale after a write; an open overlay refetches. */
-export function invalidateOverlay(qc: QueryClient, id: string): Promise<void> {
-  return qc.invalidateQueries({ queryKey: ['overlay', id] });
+/** Mark an overlay's data stale after a write; an open overlay refetches. An Inbox item is
+ *  counted on its Bot's row and on the nav card: they are read again with it. */
+export async function invalidateOverlay(qc: QueryClient, id: string): Promise<void> {
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: ['overlay', id] }),
+    ...(id === 'inbox' ? [qc.invalidateQueries({ queryKey: overlayQuery.botsRoster().queryKey }),
+      qc.invalidateQueries({ queryKey: overlayQuery.botsAttention().queryKey })] : []),
+  ]);
 }

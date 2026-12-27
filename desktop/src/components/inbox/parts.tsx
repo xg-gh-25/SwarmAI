@@ -4,7 +4,6 @@
  *
  * - `Avatar`       initials (or a bot / channel icon) on a tint of one theme colour
  * - `ChannelPill`  icon + channel name in the channel's colour (`--color-channel-*`)
- * - `ThreadMore`   the muted "+N" of a row standing for a thread with N more open items
  * - `MenuButton`   a small text button that opens a menu of choices (稍后 ▾, 不用回 ▾):
  *                  aria-haspopup / aria-expanded, a `role="menu"` of `role="menuitem"`
  *                  buttons; Enter / Space / arrow keys open it, arrow keys, Home and End
@@ -17,7 +16,6 @@
  *                  after it, its label says so). Below 720 px it is one scrolling row of
  *                  chips above the content, groups apart by a thin rule
  * - `feedLabel`    a trend item's feed name from its `feed:<type>` source kind
- * - `StatusLine`   the overlay's own short confirmation line ("已发送给 …")
  * - `relTime` / `clockTime` / `dayKey` / `dayLabel` / `intervalLabel` / `minutesOf` /
  *   `durationLabel`  time text
  * - `daysUntil`    whole local days from today to a YYYY-MM-DD due date
@@ -27,7 +25,6 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
-import { useTranslation } from 'react-i18next';
 import { channelKey, type ChannelKey } from '../../services/inbox';
 import { useEscape } from '../../hooks/useLayer';
 
@@ -94,20 +91,6 @@ export function ChannelPill({ kind, label, large = false }: { kind: string; labe
       style={{ color: `var(${v})`, background: tint(v, 13) }}>
       <span className="material-symbols-outlined icon-xs" aria-hidden>{channelIcon(kind)}</span>
       {label}
-    </span>
-  );
-}
-
-/** "+N" after a row's time when the row stands for a thread with more open items
- *  (`thread_count` counts the row itself); nothing for a single item. */
-export function ThreadMore({ count }: { count: number }) {
-  const { t } = useTranslation();
-  const more = Math.max(0, (count || 1) - 1);
-  if (!more) return null;
-  const title = t('ui.InboxOverlay.threadMore', { count: more });
-  return (
-    <span className="shrink-0 text-meta text-[var(--color-text-dim)]" title={title} aria-label={title} data-testid="inbox-thread-more">
-      +{more}
     </span>
   );
 }
@@ -198,23 +181,6 @@ export function MenuButton({ label, icon, items, disabled, testid, title, labelC
         </div>
       )}
     </span>
-  );
-}
-
-/** The overlay's own confirmation line at the bottom of the panel; hides itself. */
-export function StatusLine({ message, onDone }: { message: ReactNode | null; onDone: () => void }) {
-  useEffect(() => {
-    if (message == null) return;
-    const id = setTimeout(onDone, 3500);
-    return () => clearTimeout(id);
-  }, [message, onDone]);
-  if (message == null) return null;
-  return (
-    <div role="status" data-testid="inbox-status"
-      className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-[10px] px-3.5 py-2 text-small shadow-[var(--shadow-overlay)]"
-      style={{ background: 'var(--color-text)', color: 'var(--color-card)' }}>
-      {message}
-    </div>
   );
 }
 

@@ -299,7 +299,7 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
     await db.inbox_insert_items([row])
     calls = []
 
-    async def summarize(items, profile):
+    async def summarize(items, profile, **_):
         calls.append(len(items))
         await asyncio.sleep(0.2)
         return [trends.TrendPointData("A", "why a", "HN", external_id="same"),
@@ -328,7 +328,7 @@ async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):
     await db.inbox_insert_items([row])
     started = asyncio.Event()
 
-    async def hang(items, profile):
+    async def hang(items, profile, **_):
         started.set()
         await asyncio.sleep(30)
         return []
@@ -351,7 +351,7 @@ async def test_a_summary_that_never_answers_is_bounded(env, monkeypatch):
     row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
     await db.inbox_insert_items([row])
 
-    async def hang(items, profile):
+    async def hang(items, profile, **_):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(trends, "summarize", hang)

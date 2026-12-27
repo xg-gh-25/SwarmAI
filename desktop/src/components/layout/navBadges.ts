@@ -11,14 +11,11 @@
  *   dropped otherwise is Swarm's (backend attention_authority._collect_run_work): on
  *   Swarm's list, never on this badge. `running` is how many dispatched runs run now.
  * - Bots (`useBotsWaitingCount`): the sum of each Bot's `attention_count` (GET
- *   /bots/attention-count: the same cards the Bots page lists, read without probing a Bot's
- *   machine; backend core/bots/cards). The Inbox Bot's count holds the Inbox's
- *   reply-waiting threads, its open escalations, SOP proposals and records changed outside
- *   the Bots page. The Inbox has no nav key of its own (it is the Inbox Bot's Work tab),
- *   so its replies are counted here, once: through the Inbox Bot's count when it is
- *   known; else (no Inbox Bot listed, its count unknown, or a draft, whose count is 1
- *   whatever waits) through GET /inbox/counts `.reply`. A Bot whose count is unknown
- *   (null) adds nothing (never guessed).
+ *   /bots/attention-count: the same numbers the Bots page lists, read without probing a Bot's
+ *   machine; backend core/bots/cards). The Inbox has no nav key of its own: its replies and
+ *   what is due there are the Inbox's count, with or without an Inbox Bot. What GitHub and
+ *   the feeds brought is in words on the Bots page, never in this number. A Bot whose count
+ *   is unknown (null) adds nothing (never guessed).
  *
  * The queries are read again each minute (a light read, off the chat path) and through the
  * same query keys as their surfaces, so an action there updates the badge at once.
@@ -37,18 +34,9 @@ const USER_STOP = 'user_stop';
 /** The nav badges' one refetch interval. */
 export const NAV_BADGE_POLL_MS = 60_000;
 
-/** The Inbox Bot's id (backend core/bots/templates.INBOX_BOT; BotsOverlay.INBOX_BOT). */
-const INBOX_BOT = 'inbox';
-
 /** What waits on the person across Bots (module docstring). */
-export function botsWaiting(bots: Pick<BotCard, 'id' | 'attention_count' | 'draft'>[] | undefined,
-  inboxReplies: number | undefined): number | undefined {
-  if (bots === undefined && inboxReplies === undefined) return undefined;
-  const list = bots ?? [];
-  const known = list.reduce((n, b) => n + (typeof b.attention_count === 'number' ? b.attention_count : 0), 0);
-  const inbox = list.find((b) => b.id === INBOX_BOT);
-  const repliesCounted = !!inbox && !inbox.draft && typeof inbox.attention_count === 'number';
-  return known + (repliesCounted ? 0 : inboxReplies ?? 0);
+export function botsWaiting(bots: Pick<BotCard, 'attention_count'>[] | undefined): number | undefined {
+  return bots?.reduce((n, b) => n + (typeof b.attention_count === 'number' ? b.attention_count : 0), 0);
 }
 
 /** The local pipeline runs that wait on the person (module docstring). */
@@ -64,8 +52,7 @@ export function pipelineWaiting(analytics: PipelineAnalytics | undefined): numbe
 // a failed read is not tried again at once (the next minute's read is): no badge meanwhile
 export function useBotsWaitingCount(): number | undefined {
   const bots = useQuery({ ...overlayQuery.botsAttention(), refetchInterval: NAV_BADGE_POLL_MS, retry: false });
-  const counts = useQuery({ ...overlayQuery.inboxCounts(), refetchInterval: NAV_BADGE_POLL_MS });
-  return botsWaiting(bots.data, counts.data?.reply);
+  return botsWaiting(bots.data);
 }
 
 /** What waits on the person in Swarm Out, and what runs there (module docstring). */

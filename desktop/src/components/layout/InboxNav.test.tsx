@@ -1,10 +1,9 @@
 /**
  * Where the Inbox and the pipelines show in the left nav, and their badges.
  *
- * - The Inbox is the Inbox Bot's Work tab inside Bots: no nav key and no surface of its own.
+ * - The Inbox is a page inside Bots: no nav key and no surface of its own.
  * - The Bots badge is what waits on the person across Bots: the sum of each Bot's
- *   attention_count, the Inbox Bot's holding the Inbox's replies; `reply` from GET
- *   /inbox/counts only when no Inbox Bot count holds them; only when > 0.
+ *   attention_count (the Inbox's holds its replies); only when > 0.
  * - This machine's pipeline runs waiting on the person count on the Swarm Out key.
  * - The four channel colour tokens exist once for light and once for dark, and the CDF
  *   diagram's queue stage does not say INBOX.
@@ -35,14 +34,13 @@ vi.mock('../../services/pty', () => ({
   })),
 }));
 
-let countsAnswer: () => Promise<unknown> = async () => ({ data: { reply: 0 } });
 let botsAnswer: () => Promise<unknown> = async () => ({ data: [] });
 let analyticsAnswer: () => Promise<unknown> = async () => ({ data: {} });
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
-  const get = vi.fn(async (url: string) => (url.startsWith('/inbox/counts') ? countsAnswer()
+  const get = vi.fn(async (url: string) => (
     // the nav reads the count route, never the list (which probes each Bot's machine)
-    : url === '/bots' ? Promise.reject(new Error('the nav must not read the Bots list'))
+    url === '/bots' || url === '/bots/roster' ? Promise.reject(new Error('the nav must not read the Bots list'))
     : url === '/bots/attention-count' ? botsAnswer().then((r) => ({ data: { bots: (r as { data: unknown }).data } }))
     : url === '/swarm-out/runs' ? { data: { runs: [], asks: [], errors: [] } }
     : url === '/pipelines/analytics' ? analyticsAnswer() : { data: [] }));
@@ -64,45 +62,31 @@ function renderSidebar() {
 
 afterEach(() => {
   cleanup();
-  countsAnswer = async () => ({ data: { reply: 0 } });
   botsAnswer = async () => ({ data: [] });
   analyticsAnswer = async () => ({ data: {} });
 });
 
 describe('Bots nav key', () => {
-  it('Bots is a nav key; the Inbox is not (it is the Inbox Bot’s Work tab)', () => {
+  it('Bots is a nav key; the Inbox is not (it is a page inside Bots)', () => {
     renderSidebar();
     expect(screen.queryByTestId('nav-community')).toBeNull();
     expect(screen.queryByTestId('nav-inbox')).toBeNull();
     expect(screen.getByTestId('nav-bots')).toHaveTextContent('Bots');
   });
 
-  it('counts what waits across Bots: each Bot\'s attention_count, the replies once through the Inbox Bot', async () => {
-    countsAnswer = async () => ({ data: { reply: 2 } });
+  it('counts what waits across Bots: each Bot\'s attention_count', async () => {
     botsAnswer = async () => ({ data: [{ id: 'inbox', attention_count: 3 }, { id: 'review', attention_count: 2 },
       { id: 'other', attention_count: null }] });
     renderSidebar();
     await waitFor(() => expect(screen.getByTestId('nav-bots-badge')).toHaveTextContent('5'));
   });
 
-  it('with no Inbox Bot listed, shows the reply count from /inbox/counts as its badge', async () => {
-    countsAnswer = async () => ({ data: { reply: 4, aware: 9, sends_need_you: 2 } });
-    renderSidebar();
-    await waitFor(() => expect(screen.getByTestId('nav-bots-badge')).toHaveTextContent('4'));
-  });
-
-  it('shows no badge when nothing waits on a reply', async () => {
+  it.each([
+    ['nothing waits', async () => ({ data: [{ id: 'inbox', attention_count: 0 }] })],
+    ['the count cannot be read', async () => { throw new Error('404'); }],
+  ])('shows no badge when %s', async (_what, answer) => {
     let asked = false;
-    countsAnswer = async () => { asked = true; return { data: { reply: 0, aware: 3 } }; };
-    renderSidebar();
-    await waitFor(() => expect(asked).toBe(true));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(screen.queryByTestId('nav-bots-badge')).toBeNull();
-  });
-
-  it('no badge when the counts request fails', async () => {
-    let asked = false;
-    countsAnswer = async () => { asked = true; throw new Error('404'); };
+    botsAnswer = () => { asked = true; return answer(); };
     renderSidebar();
     await waitFor(() => expect(asked).toBe(true));
     await new Promise((r) => setTimeout(r, 0));

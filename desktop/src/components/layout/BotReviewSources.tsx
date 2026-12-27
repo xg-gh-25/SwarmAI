@@ -1,5 +1,5 @@
 /**
- * BotReviewSources — the "Code review" group of the Bots page's Sources view (design
+ * BotReviewSources — the "Code review" sources, in a review Bot's settings and on the Add page (design
  * docs/design/2026-12-08-bots-review.md §4): the sources a review Bot reads its changes from.
  *
  * The group answers "does each review source work, and what do I do?": one row per

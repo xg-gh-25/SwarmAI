@@ -66,6 +66,8 @@ export interface BotCard {
   /** how many things wait for the person (backend core/bots/cards): null when a fact it
    *  needs could not be read (never a partial count) */
   attention_count?: number | null;
+  /** the same by kind (RosterRow.waits) */
+  waits?: Record<string, number>;
   /** its headline measure against the baseline or last week (backend core/bots/cards) */
   headline?: BotHeadline | null;
 }
@@ -80,6 +82,29 @@ export interface BotHeadline {
   compare: 'baseline' | 'last_week' | null;
   delta: number | null;
   trend: 'better' | 'worse' | 'same' | null;
+}
+
+/** One row of the Bots page (GET /bots/roster, backend core/bots/roster.py): a Bot of the
+ *  person's (``kind: bot``, with its card) or one that comes with its sources
+ *  (``kind: channel``: GitHub Community, External Signals), which has no definition. */
+export interface RosterRow extends Pick<BotCard, 'id' | 'status' | 'status_reason' | 'status_code' | 'status_params'
+  | 'attention_count' | 'last_wake_at' | 'draft' | 'home_checking'> {
+  kind: 'bot' | 'channel';
+  group: 'work' | 'external';
+  /** a channel Bot has none: the page names it */
+  name?: string;
+  keeps?: string;
+  /** what waits, by kind: reply, due, approve, unfixed, escalation, proposal, records, draft
+   *  (their sum is ``attention_count``); GitHub Community: post, unsure, answer */
+  waits: Record<string, number>;
+  /** new things only to know (External Signals: today's picks) */
+  fresh: number;
+}
+
+export interface Roster {
+  bots: RosterRow[];
+  /** false: the channel Bots could not be read, so they are missing, not absent */
+  channels_readable: boolean;
 }
 
 /** Whether this machine runs measure scripts in the product's sandbox, or why not
@@ -141,8 +166,8 @@ export type ReviewAdvice = 'fix_after_merge' | 'wait' | 'dont_approve' | 'approv
 export type FindingState = 'open' | 'fixed' | 'kept' | 'unknown';
 /** What the person chose about a comment or kept item on the Work page (backend
  *  core/bots/review_table.CHOICES, recorded in the Bot's ledger): not followed up, a ToDo
- *  made to follow it up, ignored, or taken to the change by the person. */
-export type ReviewChoice = 'no_follow' | 'todo' | 'ignore' | 'sent';
+ *  made or a chat started to follow it up, ignored, or taken to the change by the person. */
+export type ReviewChoice = 'no_follow' | 'todo' | 'handed' | 'ignore' | 'sent';
 
 export interface ReviewFinding {
   severity: string | null;
@@ -295,15 +320,7 @@ export interface DraftView {
   review?: ReviewBar;
 }
 
-/** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
- *  that accepted it; per Inbox source the kinds it serves and the Bots using it. A
- *  source's own state comes from the Inbox's /inbox/sources, not from here. */
-export interface BotInputs {
-  kinds: Record<string, string[]>;
-  sources: Array<{ id: string; serves: string[]; bots: string[] }>;
-}
-
-/** A code-review source on the Sources view (backend routers/bots.py
+/** A code-review source, in a review Bot's settings and on the Add page (backend routers/bots.py
  *  ``GET /bots/review-sources``): whether it is set up on this machine and its last health
  *  report (``core.bots.inputs.health``; null when none was made yet). No secret, and no
  *  option but the crux row's ``own_changes`` (whether it also reads the person's own
@@ -432,9 +449,11 @@ export interface BotDetail extends BotCard {
 const enc = encodeURIComponent;
 
 export const botsService = {
-  async list(): Promise<BotCard[]> {
-    const data = (await api.get('/bots')).data;
-    return Array.isArray(data) ? (data as BotCard[]) : [];
+  async roster(): Promise<Roster> {
+    const d = (await api.get<Partial<Roster>>('/bots/roster')).data;
+    const rows = Array.isArray(d?.bots) ? d.bots : [];
+    return { bots: rows.map((r) => ({ ...r, waits: r.waits ?? {}, fresh: r.fresh ?? 0 })),
+      channels_readable: d?.channels_readable !== false };
   },
   /** What the Bots nav card counts: each Bot's attention_count and whether it is a draft
    *  (GET /bots/attention-count: the list's cards without the machine checks a list read
@@ -507,11 +526,7 @@ export const botsService = {
   async removeInput(id: string, kind: string): Promise<void> {
     await api.delete(`/bots/${enc(id)}/inputs/${enc(kind)}`);
   },
-  /** Which Inbox source serves which input kind, and the Bots that accepted each. */
-  async inputs(): Promise<BotInputs> {
-    return (await api.get<BotInputs>('/bots/inputs')).data;
-  },
-  /** The code-review sources and their state (the Sources view's "Code review" group). */
+  /** The code-review sources and their state (BotReviewSources). */
   async reviewSources(): Promise<ReviewSource[]> {
     return (await api.get<ReviewSource[]>('/bots/review-sources')).data;
   },

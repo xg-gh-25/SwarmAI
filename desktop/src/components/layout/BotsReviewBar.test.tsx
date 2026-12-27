@@ -11,7 +11,7 @@
  */
 process.env.TZ = 'UTC';
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { BotCard, BotDetail, DraftView, PublishedComment, ReviewBar } from '../../services/bots';
@@ -20,6 +20,7 @@ import reviewDraft from './__fixtures__/bot-draft-review.json';
 
 const svc = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
+  roster: vi.fn(),
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
   enable: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('../../services/bots', async (importOriginal) => {
 });
 vi.mock('../../utils/openExternal', () => ({ openExternal: vi.fn(() => Promise.resolve()) }));
 
-import { BotsContent } from './BotsOverlay';
+import { BotsContent } from '../bots/BotsContent';
 import { ReviewBarLine } from './BotsReview';
 import type { T } from './botsText';
 
@@ -45,8 +46,13 @@ const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
 
 function renderBots() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><BotsContent close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><BotsContent target={{ bot: 'cr-review', tab: 'settings' }} close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
 }
+
+/** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
+const asRoster = async () => ({ channels_readable: true, bots: (await svc.list()).map((c) => ({
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+beforeEach(() => { svc.roster.mockImplementation(asRoster); });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -76,7 +82,7 @@ describe('the review bar', () => {
     svc.detail.mockResolvedValue({ ...(reviewPage as unknown as BotDetail), review: SILENT });
     svc.publishedComments.mockResolvedValue([]);
     renderBots();
-    const page = await screen.findByTestId('bot-page-cr-review');
+    const page = await screen.findByTestId('bot-settings');
     expect(within(page).getByTestId('bot-review-bar-clean').textContent).toBe('A clean change gets no comment at all');
   });
 
@@ -85,7 +91,7 @@ describe('the review bar', () => {
     svc.detail.mockResolvedValue({ ...(reviewPage as unknown as BotDetail), review: undefined });
     svc.publishedComments.mockResolvedValue([]);
     renderBots();
-    const page = await screen.findByTestId('bot-page-cr-review');
+    const page = await screen.findByTestId('bot-settings');
     expect(within(page).queryByTestId('bot-review-bar')).toBeNull();
   });
 });

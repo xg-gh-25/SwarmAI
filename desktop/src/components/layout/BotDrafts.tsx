@@ -70,7 +70,7 @@ function BuildInChat({ onDispatch, close, primary }: { onDispatch?: DispatchProm
     else setBusy(true);
   };
   return (
-    <section className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-4" data-testid="bot-build-in-chat">
+    <section className="flex flex-col gap-2 rounded-[18px] bg-[var(--color-card)] px-5 py-4" data-testid="bot-build-in-chat">
       <span className="text-heading font-semibold">{t('ui.BotDrafts.buildInChatTitle')}</span>
       <p className="text-body">{t('ui.BotDrafts.buildInChatHint')}</p>
       <button type="button" className={`btn-sm ${primary ? 'btn-primary' : 'btn-ghost'} self-start`} disabled={!onDispatch}
@@ -115,14 +115,14 @@ export function BotTemplatesPane({ onAdded, onDispatch, close }: {
   // every template added already: building one in chat is what is left to do
   const allAdded = q.data.every((tpl) => tpl.added);
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid="bots-templates">
+    <div data-testid="bots-templates">
       <div className="flex flex-col gap-4 max-w-3xl">
         <BuildInChat onDispatch={onDispatch} close={close} primary={allAdded} />
         <SectionLabel>{t('ui.BotDrafts.templatesTitle')}</SectionLabel>
         <Hint>{t('ui.BotDrafts.templatesHint')}</Hint>
         {error && <div className="text-small text-[var(--color-status-error)]" role="alert">{error}</div>}
         {q.data.map((tpl) => (
-          <section key={tpl.id} className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] p-4" data-testid={`bot-template-${tpl.id}`}>
+          <section key={tpl.id} className="flex flex-col gap-2 rounded-[18px] bg-[var(--color-card)] px-5 py-4" data-testid={`bot-template-${tpl.id}`}>
             <div className="flex items-center gap-3">
               <span className="text-heading font-semibold flex-1 min-w-0 truncate">{tpl.name}</span>
               {tpl.added ? <StatusBadge tone="neutral">{t('ui.BotDrafts.added')}</StatusBadge> : (
@@ -132,7 +132,8 @@ export function BotTemplatesPane({ onAdded, onDispatch, close }: {
             </div>
             <p className="text-body">{tpl.keeps}</p>
             <div className="flex flex-wrap items-center gap-2 text-small">
-              {tpl.inputs.map((i) => (
+              {/* an added one says on its own page what it can read */}
+              {!tpl.added && tpl.inputs.map((i) => (
                 <span key={i.kind} data-testid={`bot-template-input-${i.kind}`} data-ready={i.ready ? 'true' : 'false'}
                   className={i.ready ? 'text-[var(--color-status-success)]' : 'text-[var(--color-status-error)]'}>
                   {t(`ui.BotsOverlay.input_${i.kind}`, { defaultValue: i.kind })} {i.ready ? '✓' : t('ui.BotDrafts.notConnected')}
@@ -207,7 +208,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   const editedForm = goal.trim() !== said.trim();
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid={`bot-draft-${bot.id}`}>
+    <div data-testid={`bot-draft-${bot.id}`}>
       <div className="flex flex-col gap-6 max-w-3xl">
         <header className="flex flex-col gap-1.5">
           <h3 className="text-title font-semibold truncate">{bot.name}</h3>

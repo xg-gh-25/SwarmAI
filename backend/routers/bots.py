@@ -122,7 +122,7 @@ CANT_RUN = "cant_run"
 class ReviewChoiceIn(BaseModel):
     #: the item id the table gave (``core.bots.review_table``, choices)
     item: str = Field(..., min_length=1, max_length=400)
-    choice: Literal["no_follow", "todo", "ignore", "sent"]
+    choice: Literal["no_follow", "todo", "handed", "ignore", "sent"]
     #: the ToDo made to follow it up (``todo`` only)
     todo: Optional[str] = Field(None, max_length=100)
 
@@ -341,14 +341,14 @@ async def _reply_threads() -> Optional[frozenset]:
     from database import db
     try:
         threads = await db.inbox_reply_threads(INBOX)
-        due = week_keys(await db.inbox_open_waiting_items(owner=INBOX))
+        due = week_keys(await db.inbox_list_items("aware", owner=INBOX))     # the page's own rows
     except Exception as exc:  # noqa: BLE001 — unreadable: the Inbox Bot's count is unknown
         logger.info("bots: what waits in the Inbox cannot be read (%s)", type(exc).__name__)
         return None
     return frozenset(f"reply:{thread_id(s, k)}" for s, k in threads) | due
 
 
-#: the input kinds in the order the page offers them (as the Sources page lists them)
+#: the input kinds in the order the page offers them
 _INPUT_ORDER = ("inbox", "calendar")
 #: why an input whose source is not connected cannot be added
 _NOT_READY = {"inbox": "the Inbox needs a work channel (Slack or mail) connected",
@@ -591,6 +591,14 @@ async def list_bots_route() -> list[dict]:
     return await _nav(_list, checking, replies)
 
 
+async def _inbox_alone(bots: set[str]) -> list[dict]:
+    """The Inbox's own row when its Bot is not among *bots* (``core.bots.roster.inbox_alone``)."""
+    from core.bots import roster
+    from core.bots.templates import INBOX_BOT
+    row = None if INBOX_BOT in bots else await roster.inbox_alone(await _reply_threads())
+    return [row] if row else []
+
+
 @router.get("/roster")
 async def bots_roster() -> dict:
     """What the Bots page lists (``core.bots.roster``): ``{"bots": [...], "channels_readable"}``,
@@ -601,7 +609,7 @@ async def bots_roster() -> dict:
     mine = [{**card, "kind": "bot", "group": roster.WORK, "waiting": card.get("attention_count"),
              "fresh": 0} for card in await list_bots_route()]
     try:
-        channels, readable = await roster.channel_bots(), True
+        channels, readable = [*await _inbox_alone({b["id"] for b in mine}), *await roster.channel_bots()], True
     except Exception as exc:  # noqa: BLE001 — the person's own Bots still list
         logger.warning("bots: the channel Bots cannot be read (%s)", type(exc).__name__)
         channels, readable = [], False
@@ -621,32 +629,22 @@ async def bots_attention_count() -> dict:
     bots = await _nav(list_bots, _workspace())
     replies = await _reply_threads() if INBOX_BOT in bots else frozenset()
     rows = await _nav(_list, frozenset(), replies)
+    try:
+        rows = [*rows, *await _inbox_alone(set(bots))]
+    except Exception as exc:  # noqa: BLE001 — the other Bots still count
+        logger.warning("bots: the Inbox cannot be read (%s)", type(exc).__name__)
     return {"bots": [{"id": r.get("id"), "attention_count": r.get("attention_count"),
                       "draft": bool(r.get("draft"))} for r in rows]}
 
 
-def _inputs_in_use() -> dict[str, list[str]]:
-    """Per Bot, the inputs a wake reads: those its definition names AND its acceptance lists
-    (``runner.wake``); none for a Bot without an acceptance record."""
-    from core.bots import store
-    from core.bots.definition import list_bots, load_bot
-    from core.bots.inputs import accepted_inputs
-    ws = _workspace()
-    out = {}
-    for b in list_bots(ws):
-        rec = store.get_accepted(b)
-        out[b] = [k for k in load_bot(ws, b).inputs if k in accepted_inputs(rec)] if rec else []
-    return out
-
-
 @router.get("/inputs")
 async def list_inputs_route() -> dict:
-    """The Inputs view (``core.bots.input_sources``): each Inbox source, the input kinds it
-    serves, and the Bots that accepted each kind. Read only; stores nothing."""
-    from core.bots.input_sources import input_map
-    from database import db
-    rows = await db.inbox_list_sources()
-    return await _nav(input_map, rows, await _nav(_inputs_in_use))
+    """``{"connected": [kinds]}``: the inputs a Bot could read on this machine now (the
+    s_bot-builder skill asks before it proposes one)."""
+    kinds = set(await _ready_kinds())
+    if any(s["configured"] for s in await list_review_sources_route()):
+        kinds.add("code_review")
+    return {"connected": sorted(kinds)}
 
 
 @router.get("/templates")
@@ -691,7 +689,7 @@ def _review_sources() -> list[dict]:
 
 @router.get("/review-sources")
 async def list_review_sources_route() -> list[dict]:
-    """The code-review sources for the Sources view (design 2026-12-08-bots-review §4)."""
+    """The code-review sources for a review Bot's settings and the Add page (design 2026-12-08-bots-review §4)."""
     return await _nav(_review_sources)
 
 
@@ -786,7 +784,7 @@ async def refresh_reviewed_changes(bot_id: str, request: Request) -> dict:
 @router.post("/{bot_id}/reviews/choice")
 async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> dict:
     """The person's choice about one comment or kept item on the Work page (不跟进, a ToDo
-    made to follow it up, 忽略, 发到 CR), recorded in the Bot's ledger
+    made or a chat started to follow it up, 忽略, 发到 CR), recorded in the Bot's ledger
     (``executor.record_review_choice``); the page leaves the item out of its group from
     then on. 404 for an item the table does not show, or a choice that does not fit it."""
     by = _the_person(request, "recording a choice on a Bot's reviewed changes")

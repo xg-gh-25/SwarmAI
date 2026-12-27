@@ -423,10 +423,21 @@ def item_message(row: dict) -> Message:
         is_bulk=bool(meta.get("is_bulk")), watched=bool(meta.get("watched")))
 
 
+def _repo(row: dict) -> str:
+    """The repository of a code host's item, from its thread; "" when it names none."""
+    try:
+        data = json.loads(row.get("thread_ref") or "{}").get("data") or {}
+        return str(data.get("repo") or "")
+    except (ValueError, AttributeError):
+        return ""
+
+
 def _where(row: dict, meta: dict) -> str:
     if meta.get("where"):
         return str(meta["where"])
     label = channel_label(row["source_kind"])
+    if row["source_kind"] == "github" and (repo := _repo(row)):
+        return repo
     if meta.get("is_direct"):
         return _t("dm", label=label)
     if meta.get("mentions_me"):
@@ -574,10 +585,12 @@ async def sweep_items(at: Optional[datetime] = None) -> dict:
 
 async def settle_items(at: Optional[datetime] = None) -> None:
     """Before a list or the counts answer: snoozed items due again are woken
-    (``inbox_wake_snoozed``, which records ``woken_at``), then ``sweep_items``."""
+    (``inbox_wake_snoozed``, which records ``woken_at``), build notices kept from before go
+    out of the lists, then ``sweep_items``."""
     from database import db
     current = at or now()
     await db.inbox_wake_snoozed(ts(current))
+    await db.inbox_skip_build_notices(ts(current))
     await sweep_items(current)
 
 

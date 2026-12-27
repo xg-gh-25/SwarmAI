@@ -4954,17 +4954,23 @@ class SQLiteDatabase(BaseDatabase):
         return f" AND {condition}", params
 
     async def inbox_list_items(self, lane: str, state: str = "open", limit: int = 200,
-                               owner: Optional[str] = None) -> list[dict]:
-        """One row per thread of a lane and state: the thread's newest item, with
+                               owner: Optional[str] = None, query: str = "") -> list[dict]:
+        """One row per thread of a lane and state: the thread's newest item (one that asks for
+        an action before one that does not, so a later "thank you" never hides it), with
         ``thread_count`` = that thread's items in the lane and state. Newest first.
         PROPOSED items are one row each (a producer may propose twice in one thread, and
-        each draft is its own decision). ``owner``: only that Bot's (core.inbox.owners)."""
+        each draft is its own decision). ``owner``: only that Bot's (core.inbox.owners).
+        ``query``: only items whose title, sentence or text holds it (any case)."""
         owned, params = self._inbox_owned(owner)
+        if query:
+            owned += " AND instr(lower(title || ' ' || COALESCE(reason, '') || ' ' || excerpt), lower(?)) > 0"
+            params = [*params, query]
         cols = ", ".join(self.INBOX_ITEM_COLS)
         group = "id" if lane == "proposed" else "source_id, thread_key"
         return await self._inbox_fetch(
             f"SELECT {cols}, thread_count FROM (SELECT {cols}, "
-            f"ROW_NUMBER() OVER (PARTITION BY {group} ORDER BY received_at DESC, id DESC) AS rn, "
+            f"ROW_NUMBER() OVER (PARTITION BY {group} ORDER BY "
+            "CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.needs_action'), 0) ELSE 0 END DESC, received_at DESC, id DESC) AS rn, "
             f"COUNT(*) OVER (PARTITION BY {group}) AS thread_count "
             f"FROM inbox_items WHERE lane = ? AND state = ?{owned}) WHERE rn = 1 "
             "ORDER BY received_at DESC, id DESC LIMIT ?",
@@ -4988,6 +4994,20 @@ class SQLiteDatabase(BaseDatabase):
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? "
             "AND thread_key = ? AND lane = ? AND state = ? ORDER BY received_at DESC, id DESC",
             (source_id, thread_key, lane, state), self.INBOX_ITEM_COLS)
+
+    async def inbox_forget_dismissal(self, item_id: str) -> None:
+        """The person took a dismissal back: what was learned from it goes too."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            await conn.execute("DELETE FROM inbox_feedback WHERE item_id = ? AND action = 'dismiss'", (item_id,))
+            await conn.commit()
+
+    async def inbox_less_like(self, since: str, limit: int = 20) -> list[dict]:
+        """The feed items the person asked for less of since *since*, newest first."""
+        return await self._inbox_fetch(
+            "SELECT i.id, i.title, i.excerpt, i.source_kind FROM inbox_feedback f JOIN inbox_items i "
+            "ON i.id = f.item_id WHERE f.action = 'dismiss' AND f.from_lane = 'trend' AND f.created_at >= ? "
+            "ORDER BY f.created_at DESC, f.id ASC LIMIT ?", (since, limit),
+            ("id", "title", "excerpt", "source_kind"))
 
     async def inbox_sender_items(self, source_id: str, author_id: str, lane: str,
                                  state: str = "open") -> list[dict]:
@@ -5099,6 +5119,17 @@ class SQLiteDatabase(BaseDatabase):
                 f"meta = json_set({self._INBOX_META}, '$.woken_at', ?) "
                 "WHERE state = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= ?",
                 (now, now, now))
+            await conn.commit()
+            return cursor.rowcount
+
+    async def inbox_skip_build_notices(self, now: str) -> int:
+        """Open notices of a code host's build runs kept from before triage left them out
+        (``triage.BUILD_REASONS``) go out of the lists. Returns how many."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                "UPDATE inbox_items SET lane = 'skip', updated_at = ? WHERE lane = 'aware' AND state = 'open' "
+                "AND source_kind = 'github' AND json_valid(thread_ref) "
+                "AND json_extract(thread_ref, '$.data.subject') = 'CheckSuite'", (now,))
             await conn.commit()
             return cursor.rowcount
 

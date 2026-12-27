@@ -16,7 +16,7 @@
  * 5. 它怎么做 — when the SOP was accepted; its text, scripts and method folded under 查看全文.
  *    When what is on disk differs from what was accepted (or nothing was), that is said and
  *    Accept stands out; else Accept is inside the fold.
- * A changed Bot's records come first (what a confirm keeps), and an Inbox Bot's wakes last.
+ * A changed Bot's records come first (what a confirm keeps).
  * Every change goes through services/bots (the caller-checked Bot routes), via ``run``.
  *
  * @exports BotSettingsPanel
@@ -101,7 +101,7 @@ function triggerWords(triggers: BotDetail['definition']['triggers'], inputName: 
   }).join(' · ');
 }
 
-export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, isInbox, wakes, t }: {
+export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, isInbox, t }: {
   bot: BotDetail; busy: boolean;
   run: (fn: () => Promise<unknown>) => Promise<void>;
   /** the goal box: the status line's "write the goal" focuses it */
@@ -111,8 +111,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
   canPause: boolean;
   /** the Inbox Bot: its Inbox input is never removed (that Bot is the Inbox) */
   isInbox: boolean;
-  /** the Inbox Bot's wakes (its work area shows no wakes), else null */
-  wakes: ReactNode;
   t: T;
 }) {
   const [goal, setGoal] = useState('');
@@ -288,7 +286,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
       )}
 
       <Row label={t('ui.BotSettings.watches')} testid="bot-inputs-row">
-        {/* the inputs the person accepted; their channels are on the Sources page */}
+        {/* the inputs the person accepted; their channels are in the Bot's settings below */}
         <div className="flex flex-wrap items-center gap-1.5" data-testid="bot-inputs">
           {inputsHere.map((k) => (
             <span key={k} className={chip} data-testid={`bot-input-${k}`}>
@@ -369,7 +367,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         )}
       </Row>
 
-      {wakes && <div className="border-b border-[var(--color-border)] py-4">{wakes}</div>}
     </div>
   );
 }

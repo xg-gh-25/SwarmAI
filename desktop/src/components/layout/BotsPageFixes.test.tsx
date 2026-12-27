@@ -33,6 +33,7 @@ import pageFixture from './__fixtures__/bot-page.json';
 
 const bots = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
+  roster: vi.fn(),
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   setGoal: vi.fn(), setPaused: vi.fn(), accept: vi.fn(), declineProposal: vi.fn(),
   addInput: vi.fn(), removeInput: vi.fn(), closeEscalation: vi.fn(), inputs: vi.fn(),
@@ -54,8 +55,7 @@ vi.mock('../../services/inbox', async (importOriginal) => {
   return { ...actual, inboxService: inbox };
 });
 
-import { BotsContent } from './BotsOverlay';
-import { PAGE_HOME_EVENT } from './pageBar';
+import { BotsContent } from '../bots/BotsContent';
 
 const PAGE = pageFixture as unknown as BotDetail;
 const INBOX_BOT: BotDetail = { ...PAGE, id: 'inbox', name: 'Inbox Bot', summary: { ...PAGE.summary, open_escalations: [] },
@@ -93,6 +93,11 @@ beforeEach(async () => {
     f.mockResolvedValue(undefined);
   }
 });
+/** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
+const asRoster = async () => ({ channels_readable: true, bots: (await bots.list()).map((c) => ({
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+beforeEach(() => { bots.roster.mockImplementation(asRoster); });
+
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 
@@ -105,19 +110,17 @@ const serve = (...pages: BotDetail[]) => {
   bots.list.mockResolvedValue(pages.map(card));
   bots.detail.mockImplementation(async (id) => pages.find((p) => p.id === id) ?? pages[0]);
 };
-const current = (key: string) => screen.getByTestId(`bots-page-${key}`).getAttribute('aria-current');
 
 describe('the goal is written and changed in Settings (fix 1)', () => {
   it('a Bot without a goal shows its default goal, and "write your own" lands on the goal box', async () => {
     // design 2026-12-14-bots-restart-reconcile D1: it runs to its keeps line meanwhile
     const noGoal: BotDetail = { ...INBOX_BOT, goal: null, goal_default: INBOX_BOT.keeps };
     serve(noGoal);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-report'));
+    renderBots({ target: { bot: 'inbox', tab: 'report' } });
     const line = await screen.findByTestId('bot-goal');
     expect(line.textContent).toContain(INBOX_BOT.keeps);
     fireEvent.click(within(line).getByTestId('bot-goal-edit'));
-    expect(current('settings')).toBe('page');
+    expect(screen.getByTestId('bot-gear').getAttribute('data-tab')).toBe('settings');
     const input = await screen.findByTestId('bot-goal-input');
     await waitFor(() => expect(document.activeElement).toBe(input));
     fireEvent.change(input, { target: { value: 'Nobody who needs my reply is missed.' } });
@@ -127,8 +130,7 @@ describe('the goal is written and changed in Settings (fix 1)', () => {
 
   it('a goal is shown in Settings and can be changed there', async () => {
     serve(INBOX_BOT);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-settings'));
+    renderBots({ target: { bot: 'inbox', tab: 'settings' } });
     expect((await screen.findByTestId('bot-goal-current')).textContent).toBe(INBOX_BOT.goal!.said);
     // the goal is shown; 修改 opens its box with it in
     expect(screen.queryByTestId('bot-goal-input')).toBeNull();
@@ -149,8 +151,7 @@ describe('inputs (fix 2, fix 10: inputs never accepted)', () => {
     const two: BotDetail = { ...INBOX_BOT, definition: { ...INBOX_BOT.definition, inputs: ['inbox', 'calendar'] },
       accepted: { ...INBOX_BOT.accepted, inputs: ['inbox', 'calendar'] } };
     serve(two);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-settings'));
+    renderBots({ target: { bot: 'inbox', tab: 'settings' } });
     await screen.findByTestId('bot-input-calendar');
     expect(screen.queryByTestId('bot-input-remove-inbox')).toBeNull();
     fireEvent.click(screen.getByTestId('bot-input-remove-calendar'));
@@ -166,8 +167,7 @@ describe('inputs (fix 2, fix 10: inputs never accepted)', () => {
     const named: BotDetail = { ...INBOX_BOT, definition: { ...INBOX_BOT.definition, inputs: ['inbox', 'calendar'] },
       accepted: { ...INBOX_BOT.accepted, inputs: ['inbox'] }, offers: ['calendar'] };
     serve(named);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-settings'));
+    renderBots({ target: { bot: 'inbox', tab: 'settings' } });
     const row = await screen.findByTestId('bot-input-unaccepted-calendar');
     expect(row.textContent).toContain('never accepted');
     fireEvent.click(within(row).getByTestId('bot-add-calendar'));
@@ -183,62 +183,6 @@ describe('inputs (fix 2, fix 10: inputs never accepted)', () => {
   });
 });
 
-describe('the Inbox does not wait on the Bots (fix 3)', () => {
-  it('renders the Inbox before the Bots list answers, then adds the Bot’s pages', async () => {
-    let answer: (v: BotCard[]) => void = () => {};
-    bots.list.mockImplementation(() => new Promise((ok) => { answer = ok; }));
-    bots.detail.mockResolvedValue(INBOX_BOT);
-    renderBots();
-    // the Inbox's own reads: the reply lane with its item, before any Bot is known
-    expect(await screen.findByTestId('inbox-overlay')).toBeTruthy();
-    expect((await screen.findByTestId('inbox-ask')).textContent).toBe('Ask of r1');
-    expect(screen.getByTestId('bots-list-loading')).toBeTruthy();
-    expect(screen.queryByTestId('bots-page-settings')).toBeNull();
-    answer([card({ ...INBOX_BOT })]);
-    expect(await screen.findByTestId('bots-page-settings')).toBeTruthy();
-    expect(screen.getByTestId('bots-page-loops')).toBeTruthy();
-    expect(screen.getByTestId('inbox-ask').textContent).toBe('Ask of r1');
-  });
-
-  it('a Bots list that fails is said in the left list; the Inbox still works', async () => {
-    bots.list.mockRejectedValue(new Error('backend down'));
-    renderBots();
-    expect((await screen.findByTestId('inbox-ask')).textContent).toBe('Ask of r1');
-    const err = await screen.findByTestId('bots-load-error');
-    expect(screen.getByRole('navigation').contains(err)).toBe(true);
-    expect(err.textContent).toContain('Could not load the Bots');
-  });
-});
-
-describe('a half-written reply is kept (fix 4)', () => {
-  it('survives Sources and another Bot', async () => {
-    serve(INBOX_BOT, OTHER);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-reply'));
-    const box = await screen.findByTestId('inbox-draft') as HTMLTextAreaElement;
-    fireEvent.change(box, { target: { value: 'Half of my answer' } });
-    fireEvent.click(screen.getByTestId('bots-item-inputs'));
-    await screen.findByTestId('bots-inputs');
-    fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
-    await screen.findByTestId('bot-page-mail-bot');
-    fireEvent.click(screen.getByTestId('bots-item-inbox'));
-    fireEvent.click(await screen.findByTestId('bots-page-reply'));
-    expect((screen.getByTestId('inbox-draft') as HTMLTextAreaElement).value).toBe('Half of my answer');
-  });
-
-  it('the page\'s name leads back to the Inbox and keeps it', async () => {
-    serve(INBOX_BOT, OTHER);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-reply'));
-    fireEvent.change(await screen.findByTestId('inbox-draft'), { target: { value: 'Half of my answer' } });
-    fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
-    await screen.findByTestId('bot-page-mail-bot');
-    fireEvent(window, new CustomEvent(PAGE_HOME_EVENT));
-    await waitFor(() => expect(screen.queryByTestId('bot-page-mail-bot')).toBeNull());
-    expect((screen.getByTestId('inbox-draft') as HTMLTextAreaElement).value).toBe('Half of my answer');
-  });
-});
-
 describe('an SOP proposal is one row, with Decline (fix 5)', () => {
   it('counts once, shows no second row for its escalation, and declines through its route', async () => {
     const withProposal: BotDetail = { ...OTHER, proposals: [
@@ -249,10 +193,11 @@ describe('an SOP proposal is one row, with Decline (fix 5)', () => {
     serve(withProposal);
     renderBots({ target: { bot: 'mail-bot' } });
     await screen.findByTestId('bot-proposal-p1');
-    expect(screen.getByTestId('bots-page-work-count').textContent).toBe('2');
+    expect(screen.getByTestId('bot-title').textContent).toBe('2 things for you to decide');
     expect(screen.queryByTestId('bot-escalation-e-sop')).toBeNull();
     expect(screen.getByTestId('bot-escalation-e-ask')).toBeTruthy();
     fireEvent.click(screen.getByTestId('bot-decline-proposal-p1'));
+    window.dispatchEvent(new Event('pagehide'));      // written once its way back is over
     await waitFor(() => expect(bots.declineProposal).toHaveBeenCalledWith('mail-bot', 'p1'));
   });
 });
@@ -265,14 +210,13 @@ describe('Accept shows what it accepts (fix 6)', () => {
     serve(unreadable);
     renderBots({ target: { bot: 'mail-bot' } });
     expect((await screen.findByTestId('bot-accept-proposal-p1') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
+    fireEvent.click(screen.getByTestId('bots-gear'));
     expect((await screen.findByTestId('bot-accept') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows the SOP and scripts as they are now and sends their hashes', async () => {
     serve(INBOX_BOT);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-settings'));
+    renderBots({ target: { bot: 'inbox', tab: 'settings' } });
     expect((await screen.findByTestId('bot-current-sop')).textContent).toBe(PAGE.current!.sop.text);
     expect(screen.getByTestId('bot-current-script-handled_share').textContent).toBe(PAGE.current!.scripts[0].code);
     fireEvent.click(screen.getByTestId('bot-accept'));
@@ -284,8 +228,7 @@ describe('Accept shows what it accepts (fix 6)', () => {
     const reviewer: BotDetail = { ...INBOX_BOT, current: { ...PAGE.current!,
       method: { name: 's_review/references/bot-mode.md', text: '# Review method', sha: 'method-sha' } } };
     serve(reviewer);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-page-settings'));
+    renderBots({ target: { bot: 'inbox', tab: 'settings' } });
     expect((await screen.findByTestId('bot-current-method')).textContent).toBe('# Review method');
     fireEvent.click(screen.getByTestId('bot-accept'));
     await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('inbox', {
@@ -331,11 +274,11 @@ describe('a Bot whose machine is off (fix 8)', () => {
     renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
     // on 设置 the state and its reason are in 运行 (the status line is not repeated there)
     const running = await screen.findByTestId('bot-pause');
-    expect(screen.queryByTestId('bot-status')).toBeNull();
+    expect(screen.queryByTestId('bot-stop')).toBeNull();
     expect(within(running).getByTestId('bot-run-state').textContent).toBe("● Can't run now");
     expect(running.textContent).toContain('Cloud Desktop office cannot run it now: Cloud Desktop office does not answer now');
     expect(screen.getByTestId('bot-pause-toggle').textContent).toBe('Pause');
-    expect(screen.getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe("Can't run now");
+    expect(screen.getByTestId('bots-item-mail-bot').textContent).toContain("Can't run now");
   });
 });
 
@@ -355,59 +298,3 @@ describe('reasons in the page’s language (fix 9)', () => {
   });
 });
 
-describe('the small ones (fix 10)', () => {
-  it('a Bot not in the cached list is looked for again, then said not found', async () => {
-    serve(INBOX_BOT);
-    renderBots({ target: { bot: 'gone-bot' } });
-    expect((await screen.findByTestId('bot-not-found')).textContent).toContain('gone-bot');
-    expect(bots.list).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId('bot-page-inbox')).toBeNull();
-  });
-
-  it('a changed Bot keeps the page the person chose when they come back', async () => {
-    const changed: BotDetail = { ...OTHER, status: 'changed', status_code: 'changed', status_params: { kinds: ['goal'] } };
-    serve(INBOX_BOT, changed);
-    renderBots({ target: { bot: 'mail-bot' } });
-    await screen.findByTestId('bot-page-mail-bot');
-    expect(current('settings')).toBe('page');           // opens where it is confirmed
-    fireEvent.click(screen.getByTestId('bots-page-report'));
-    fireEvent.click(screen.getByTestId('bots-item-inbox'));
-    await screen.findByTestId('bot-page-inbox');
-    fireEvent.click(screen.getByTestId('bots-item-mail-bot'));
-    await screen.findByTestId('bot-page-mail-bot');
-    expect(current('report')).toBe('page');
-  });
-
-  it('Sources shows the code-review sources after the channels', async () => {
-    serve(INBOX_BOT);
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-item-inputs'));
-    const group = await screen.findByTestId('bots-review-sources');
-    expect(screen.getByTestId('inbox-channels').contains(group)).toBe(true);
-    expect((await within(group).findByTestId('bots-review-source-github')).textContent).toContain('Uses your gh login');
-  });
-
-  it('Sources says when "used by" cannot be read, and the channels stay', async () => {
-    serve(INBOX_BOT);
-    bots.inputs.mockRejectedValue(new Error('500'));
-    renderBots();
-    fireEvent.click(await screen.findByTestId('bots-item-inputs'));
-    expect((await screen.findByTestId('bots-inputs-error')).textContent)
-      .toContain('Which Bots use each source cannot be read right now');
-  });
-});
-
-
-describe('a review Bot\'s work page lists the comments kept for the person', () => {
-  it('shows them on a review Bot, and never asks for them on another Bot', async () => {
-    bots.keptComments.mockResolvedValue([{ change: 'CR-7', url: null, revision: 1, at: '2026-12-08T10:00:00+00:00',
-      file: 'PkgA:a.py', line: 2, end_line: 2, blocking: false, body: 'Name this better.' }]);
-    const reviewer: BotDetail = { ...OTHER, id: 'review-bot', name: 'Review Bot', review_scope: ['PkgA'], method: null };
-    serve(reviewer, OTHER);
-    renderBots({ target: { bot: 'review-bot' } });
-    fireEvent.click(await screen.findByTestId('bots-page-work'));
-    expect((await screen.findByTestId('bot-kept-CR-7@1')).textContent).toContain('Name this better.');
-    expect(bots.keptComments).toHaveBeenCalledWith('review-bot');
-    expect(bots.keptComments).not.toHaveBeenCalledWith('mail-bot');
-  });
-});

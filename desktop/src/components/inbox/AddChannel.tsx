@@ -15,7 +15,7 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateOverlay } from '../layout/overlayQueries';
-import { inboxService, type AvailableSourceOut, type SourceCreateRequest, type SourceRefusal } from '../../services/inbox';
+import { botOfKind, inboxService, type InboxBot, type AvailableSourceOut, type SourceCreateRequest, type SourceRefusal } from '../../services/inbox';
 import { Avatar, channelIcon, channelVar } from './parts';
 
 /** Under the overlay's ['overlay', 'inbox'] prefix, so a write's invalidation refreshes it. */
@@ -63,7 +63,8 @@ function RefusalLine({ r }: { r: SourceRefusal }) {
   );
 }
 
-export function AddChannel({ notify }: { notify: (msg: string) => void }) {
+/** `bot`: only what would be that Bot's; without it, everything this machine can connect. */
+export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot?: InboxBot }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: AVAILABLE_KEY, queryFn: () => inboxService.availableSources(), staleTime: 60_000 });
@@ -83,7 +84,8 @@ export function AddChannel({ notify }: { notify: (msg: string) => void }) {
   };
 
   const keyOf = (a: AvailableSourceOut) => `${a.kind}|${a.backend}`;
-  const rows = q.data ?? [];
+  const rows = (q.data ?? []).filter((a) => !bot || botOfKind(a.kind) === bot);
+  const byHand = !bot || bot === 'inbox';   // a Slack token, a mail server: work channels
 
   return (
     <section className="mt-9" data-testid="inbox-add-channel">
@@ -132,6 +134,7 @@ export function AddChannel({ notify }: { notify: (msg: string) => void }) {
         </ul>
       )}
 
+      {byHand && <>
       <h3 className="mt-6 text-body font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.manualTitle')}</h3>
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className={`btn-md ${manual === 'slack' ? 'btn-secondary' : 'btn-ghost'}`} aria-expanded={manual === 'slack'}
@@ -143,6 +146,7 @@ export function AddChannel({ notify }: { notify: (msg: string) => void }) {
           {t('ui.InboxOverlay.channels.manualImap')}
         </button>
       </div>
+      </>}
       {manual === 'slack' && (
         <SlackForm busy={busy !== null} refusal={refusal?.key === 'manual-slack' ? refusal.r : null}
           onSubmit={(token) => add('manual-slack', { kind: 'slack', backend: 'slack-web', options: {}, secrets: { user_token: token } })}

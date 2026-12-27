@@ -47,9 +47,9 @@ def test_card_facts_headline_from_rows():
     assert facts["headline"]["current"] == 0.5
     # no table (it could not be computed), or a draft: no headline, the count stays
     assert cards.card_facts("inbox", defn, None, open_escalations=[], inbox_reply_keys=frozenset(),
-                            proposals=[], draft=False, changed=False) == {"attention_count": 0, "headline": None}
+                            proposals=[], draft=False, changed=False) == {"attention_count": 0, "waits": {}, "headline": None}
     assert cards.card_facts("inbox", defn, rows, open_escalations=[], inbox_reply_keys=None,
-                            proposals=None, draft=True, changed=None) == {"attention_count": 1, "headline": None}
+                            proposals=None, draft=True, changed=None) == {"attention_count": 1, "waits": {"draft": 1}, "headline": None}
 
 
 def test_attention_count():

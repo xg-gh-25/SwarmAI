@@ -62,7 +62,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AwareDatetime, BaseModel, Field, SecretStr
 
 LaneName = Literal["reply", "proposed", "aware", "trend"]
 SendStatusName = Literal["reserved", "sent", "failed", "unknown"]
@@ -190,13 +190,17 @@ class ItemActionRequest(BaseModel):
     # later: snooze (``until``, default 3h) · dismiss: handled elsewhere / not sending ·
     # done: seen (需要知道) · to_aware: no reply expected, keep it in 需要知道 ·
     # mute_sender: this sender never waits on a reply again (the source's ``quiet_senders``)
-    action: Literal["later", "dismiss", "done", "to_aware", "mute_sender"]
+    # reopen: a dismissed feed item only: less like it is not asked for any more
+    action: Literal["later", "dismiss", "done", "to_aware", "mute_sender", "reopen"]
     until: Optional[Literal["3h", "tomorrow", "next_week"]] = None
+    # when the person pressed it: what came to its thread after that is not theirs to close yet
+    as_of: Optional[AwareDatetime] = None
 
 
 class ItemsActionRequest(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=500)
     action: Literal["done"]
+    as_of: Optional[AwareDatetime] = None      # as in ItemActionRequest
 
 
 class ItemsActionOut(BaseModel):
@@ -209,6 +213,7 @@ class TrendPoint(BaseModel):
     source_label: str
     item_id: Optional[str] = None
     url: str = ""
+    less: bool = False            # the person asked for less like it
 
 
 class TrendSummaryOut(BaseModel):

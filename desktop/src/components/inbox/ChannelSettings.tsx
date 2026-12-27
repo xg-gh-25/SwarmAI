@@ -1,5 +1,5 @@
 /**
- * ChannelSettings — the gear page of the Inbox (design docs/design/2026-11-20-inbox.md §4,
+ * ChannelSettings — a Bot's channels, in its settings (design docs/design/2026-11-20-inbox.md §4,
  * §7; mockup docs/design/2026-11-20-inbox-mockup.html "渠道").
  *
  * The page answers "is each channel working, and what do I change?":
@@ -19,20 +19,18 @@
  *   2. 加一个渠道 (AddChannel): one-click sources this machine can connect, and the
  *      manual Slack-token / IMAP forms;
  *   3. the feeds the Inbox watches (FeedEditor).
- * On the Bots page it is the Inputs view (design 2026-12-01-bots-entry §3): no way back
- * (it is a page of its own), under each source what it feeds and which Bots use it
- * (`usedBy`, from /bots/inputs), and the Bots' own groups after the channels (`extra`: the
- * code-review sources, BotReviewSources).
+ * It is part of a Bot's settings (`bot`): only that Bot's sources are listed, the ones this
+ * machine can add to it, and for External Signals the feeds instead of a channel to add.
  * Every write refetches the Inbox queries, so the page shows what the backend stored.
  */
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
 import { OverlayEmpty, OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { isApiError } from '../../services/api';
-import { inboxService, type SourceOut, type SourcePatchRequest } from '../../services/inbox';
+import { botOfKind, inboxService, type InboxBot, type SourceOut, type SourcePatchRequest } from '../../services/inbox';
 import { Avatar, channelIcon, channelVar, durationLabel, intervalLabel, minutesOf } from './parts';
 import { FeedEditor } from './FeedEditor';
 import { AddChannel } from './AddChannel';
@@ -82,22 +80,11 @@ function latencyParts(s: SourceOut, t: TFunction): string[] {
   return parts;
 }
 
-/** What one source feeds and who uses it, as the Bots page's Inputs view shows it
- *  (backend core/bots/input_sources): input-kind labels and Bot names, already resolved. */
-export interface SourceUse { serves: string[]; bots: string[] }
-
-export function ChannelSettings({ onBack, notify, usedBy, extra }: {
-  /** The way back to the lanes; none on the Bots page's Inputs view (it is a page of its own). */
-  onBack?: () => void;
-  notify: (msg: string) => void;
-  /** Per source id: the inputs it feeds and the Bots that use them (the Inputs view). */
-  usedBy?: Record<string, SourceUse>;
-  /** More groups shown after the channels, before the feeds (the Bots page's code-review sources). */
-  extra?: ReactNode;
-}) {
+export function ChannelSettings({ bot, notify }: { bot: InboxBot; notify: (msg: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery(overlayQuery.inboxSources());
+  const mine = (q.data ?? []).filter((s) => (s.bot ?? botOfKind(s.kind)) === bot);
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
@@ -127,25 +114,16 @@ export function ChannelSettings({ onBack, notify, usedBy, extra }: {
   const failing = (s: SourceOut) => isOn(s) && s.health === 'error';
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto" data-testid="inbox-channels">
-      <div className="mx-auto max-w-[680px] px-8 pb-14 pt-7">
-        <p className="text-display font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.title')}</p>
-        <p className="mt-1 text-small text-[var(--color-text-dim)]">
-          {onBack && <>
-            <button type="button" className="text-small text-[var(--color-primary)] hover:underline" onClick={onBack} data-testid="inbox-channels-back">
-              {t('ui.InboxOverlay.channels.back')}
-            </button>
-            {' · '}
-          </>}
-          {t('ui.InboxOverlay.channels.sub')}
-        </p>
+    <section data-testid="inbox-channels">
+      <h2 className="mb-2 mt-9 text-heading font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.title')}</h2>
+      <div>
         {q.isPending ? <OverlayLoading /> : q.isError ? (
           <OverlayError testid="inbox-load-error" retryTestid="inbox-load-retry" message={t('ui.InboxOverlay.loadError')} onRetry={() => void q.refetch()} />
-        ) : q.data.length === 0 ? (
+        ) : mine.length === 0 ? (
           <OverlayEmpty icon="hub">{t('ui.InboxOverlay.channels.empty')}</OverlayEmpty>
         ) : (
           <ul className="mt-6 flex flex-col gap-1">
-            {q.data.map((s) => (
+            {mine.map((s) => (
               <li key={s.id} data-testid="inbox-source-row" data-health={s.health} data-enabled={isOn(s) ? 'true' : 'false'}
                 className="rounded-xl hover:bg-[var(--color-hover)]">
                 <div className={`flex items-center gap-3.5 p-3 ${isOn(s) ? '' : 'opacity-60'}`}>
@@ -155,14 +133,6 @@ export function ChannelSettings({ onBack, notify, usedBy, extra }: {
                     <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">
                       {[s.backend, s.identity, s.detail, intervalLabel(s.interval_s, t)].filter(Boolean).join(' · ')}
                     </span>
-                    {usedBy?.[s.id] && (
-                      <span className="mt-0.5 block truncate text-small text-[var(--color-text-muted)]" data-testid="inbox-source-used-by">
-                        {t('ui.InboxOverlay.channels.usedBy', {
-                          serves: usedBy[s.id].serves.join(', '),
-                          bots: usedBy[s.id].bots.length ? usedBy[s.id].bots.join(', ') : t('ui.InboxOverlay.channels.noBot'),
-                        })}
-                      </span>
-                    )}
                     {latencyParts(s, t).length > 0 && (
                       <span className="mt-0.5 block truncate text-meta text-[var(--color-text-faint)]" data-testid="inbox-source-latency">
                         {latencyParts(s, t).join(' · ')}
@@ -203,14 +173,14 @@ export function ChannelSettings({ onBack, notify, usedBy, extra }: {
             ))}
           </ul>
         )}
-        <AddChannel notify={notify} />
-        {extra}
-        <div className="mt-9">
-          <h2 className="mb-3 text-heading font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.feedsTitle')}</h2>
-          <FeedEditor />
-        </div>
+        {bot === 'signals' ? (
+          <div className="mt-9">
+            <h2 className="mb-3 text-heading font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.feedsTitle')}</h2>
+            <FeedEditor />
+          </div>
+        ) : <AddChannel notify={notify} bot={bot} />}
       </div>
-    </div>
+    </section>
   );
 }
 

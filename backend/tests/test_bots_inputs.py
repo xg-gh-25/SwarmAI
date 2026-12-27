@@ -8,11 +8,7 @@ What is tested:
   triggers, the accepted SOP and scripts stay, the ledger keeps the input's cursor (added
   back later, it reads on instead of again); the last input, an input the Bot does not
   have, or a definition that would change in any other way is refused and nothing changes;
-- ``DELETE /api/bots/{id}/inputs/{kind}`` is the person's;
-- ``GET /api/bots/inputs``: each Inbox source, the input kinds it serves (every source
-  the Inbox; the Outlook mail source also the calendar), and the Bots that ACCEPTED each
-  kind -- an input a session wrote into ``bot.yaml`` only is not listed; after the DELETE
-  the calendar lists one Bot fewer. It stores nothing.
+- ``DELETE /api/bots/{id}/inputs/{kind}`` is the person's.
 Methodology: the Inbox Bot fixtures (tests/inbox_bot_fixtures) and the calendar tests'
 Outlook source, real store and router, FastAPI in-process.
 """
@@ -27,7 +23,7 @@ from core.bots.definition import load_bot, without_input
 from core.bots.executor import record
 from core.bots.templates import INBOX_BOT
 from tests.caller_helpers import AGENT, PERSON, with_caller
-from tests.test_bots_calendar_input import _setup, add_outlook_source
+from tests.test_bots_calendar_input import _setup
 
 BLOCK = ("name: Mine\n# what it reads\ninputs:\n  - inbox   # the Inbox\n  - calendar\n"
          "triggers:\n  - input: inbox\n  - input: calendar   # new events\n  - timer: \"08:30\"\n"
@@ -132,38 +128,16 @@ async def test_remove_input_keeps_the_files_line_endings(tmp_path, monkeypatch):
     assert b"calendar" not in raw and raw.count(b"\r\n") == raw.count(b"\n") > 0
 
 
-async def test_the_inputs_page_lists_what_was_accepted(tmp_path, monkeypatch):
+async def test_taking_an_input_away_is_the_persons(tmp_path, monkeypatch):
     from routers import bots as bots_router
-    ws, path = await _with_calendar(monkeypatch, tmp_path)
+    await _with_calendar(monkeypatch, tmp_path)
     app = FastAPI()
     app.include_router(bots_router.router)
     who = with_caller(app, AGENT)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as c:
-        got = (await c.get("/api/bots/inputs")).json()
-        assert got["kinds"] == {"inbox": [INBOX_BOT], "calendar": [INBOX_BOT]}
-        by_id = {s["id"]: s for s in got["sources"]}
-        assert by_id["mail-1"]["serves"] == ["inbox", "calendar"]
-        assert by_id["mail-1"]["bots"] == [INBOX_BOT]
-        assert all(s["serves"] == ["inbox"] for i, s in by_id.items() if i != "mail-1")
-        # the agent may not take an input away
         url = f"/api/bots/{INBOX_BOT}/inputs/calendar"
         assert (await c.delete(url)).status_code == 403
         who["caller"] = PERSON
         r = await c.delete(url)
         assert r.status_code == 200 and r.json()["inputs"] == ["inbox"]
         assert (await c.delete(f"/api/bots/{INBOX_BOT}/inputs/inbox")).status_code == 422
-        got = (await c.get("/api/bots/inputs")).json()
-        assert got["kinds"]["calendar"] == []
-        # a session takes the Inbox out of bot.yaml only: no wake reads it, so it is not listed
-        text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("inputs: [inbox]", "inputs: [calendar]")
-                        .replace("  - input: inbox\n", ""), encoding="utf-8")
-        assert store.get_accepted(INBOX_BOT)["inputs"] == ["inbox"]
-        assert (await c.get("/api/bots/inputs")).json()["kinds"] == {"inbox": [], "calendar": []}
-        path.write_text(text, encoding="utf-8")
-        # a session writes the calendar back into bot.yaml: not accepted, not listed
-        path.write_text(path.read_text(encoding="utf-8").replace("inputs: [inbox]", "inputs: [inbox, calendar]"),
-                        encoding="utf-8")
-        assert (await c.get("/api/bots/inputs")).json()["kinds"]["calendar"] == []
-        await add_outlook_source("mail-2")
-        assert {s["id"] for s in (await c.get("/api/bots/inputs")).json()["sources"]} >= {"mail-1", "mail-2"}

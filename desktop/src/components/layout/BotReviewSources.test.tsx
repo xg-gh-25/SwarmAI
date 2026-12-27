@@ -1,5 +1,5 @@
 /**
- * The Sources view's "Code review" group (BotReviewSources), against a mocked Bots service.
+ * The code-review sources (BotReviewSources), against a mocked Bots service.
  *
  * Invariants under test:
  *   - each registered review source is a row with its state: GitHub says it uses the gh

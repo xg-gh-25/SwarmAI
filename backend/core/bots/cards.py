@@ -38,7 +38,7 @@ compared with, the change and its ``trend``); a share's change is in points. No 
 it: no headline (an unknown is never a 0).
 
 Public: ``DEFAULT_HEADLINE_BY_INPUT``, ``headline_measure``, ``headline``, ``attention``,
-``card_facts``.
+``waiting_keys``, ``card_facts``.
 """
 from __future__ import annotations
 
@@ -73,12 +73,12 @@ def headline(definition, rows: list[dict]) -> Optional[dict]:
             "delta": row.get("delta"), "trend": row.get("trend")}
 
 
-def attention(bot_id: str, *, draft: bool, open_escalations: Optional[Iterable[dict]],
-              inbox_reply_keys: Optional[Iterable[str]], proposals: Optional[Iterable[str]],
-              changed: Optional[bool]) -> Optional[int]:
-    """How many things wait for the person (module docstring)."""
+def waiting_keys(bot_id: str, *, draft: bool, open_escalations: Optional[Iterable[dict]],
+                 inbox_reply_keys: Optional[Iterable[str]], proposals: Optional[Iterable[str]],
+                 changed: Optional[bool]) -> Optional[set[str]]:
+    """The things that wait for the person, one key each (module docstring)."""
     if draft:
-        return 1
+        return {f"draft:{bot_id}"}
     if open_escalations is None or inbox_reply_keys is None or proposals is None or changed is None:
         return None
     from core.bots.ledger import escalation_subject
@@ -89,20 +89,35 @@ def attention(bot_id: str, *, draft: bool, open_escalations: Optional[Iterable[d
     keys |= {f"proposal:{p}" for p in waiting}
     if changed:
         keys.add(f"records:{bot_id}")
-    return len(keys)
+    return keys
+
+
+def attention(bot_id: str, **facts) -> Optional[int]:
+    """How many things wait for the person (module docstring)."""
+    keys = waiting_keys(bot_id, **facts)
+    return None if keys is None else len(keys)
+
+
+def by_kind(keys: Optional[Iterable[str]]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for key in keys or ():
+        kind = key.partition(":")[0]
+        out[kind] = out.get(kind, 0) + 1
+    return out
 
 
 def card_facts(bot_id: str, definition, rows: Optional[list[dict]], *,
                open_escalations: Optional[Iterable[dict]], inbox_reply_keys: Optional[Iterable[str]],
                proposals: Optional[Iterable[str]], draft: bool, changed: Optional[bool]) -> dict:
-    """``{"attention_count", "headline"}`` of one Bot (module docstring); *rows*: its
+    """``{"attention_count", "waits", "headline"}`` of one Bot (module docstring; ``waits``:
+    the count by the keys' namespace, ``{"reply": 2, "due": 1}``); *rows*: its
     weekly table (``report.rows``), None when it could not be computed. Never raises: a
     headline that cannot be computed is None (logged), the count and status still show."""
-    count = attention(bot_id, draft=draft, open_escalations=open_escalations,
-                      inbox_reply_keys=inbox_reply_keys, proposals=proposals, changed=changed)
+    keys = waiting_keys(bot_id, draft=draft, open_escalations=open_escalations,
+                        inbox_reply_keys=inbox_reply_keys, proposals=proposals, changed=changed)
     try:
         line = None if draft or rows is None else headline(definition, rows)
     except Exception as exc:  # noqa: BLE001 — the row shows its status and count without it
         logger.warning("bots: the headline of %s could not be computed (%s)", bot_id, type(exc).__name__)
         line = None
-    return {"attention_count": count, "headline": line}
+    return {"attention_count": None if keys is None else len(keys), "waits": by_kind(keys), "headline": line}

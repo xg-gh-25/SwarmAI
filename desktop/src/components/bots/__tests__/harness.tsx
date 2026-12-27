@@ -1,0 +1,104 @@
+/** The Bots page's tests share this: both services answered in memory (every method a spy),
+ *  and a page opened on what a test needs. Queries, the roster and the pages are the real ones. */
+import { vi } from 'vitest';
+import { act, render } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { inboxService, type ItemOut, type LaneName } from '../../../services/inbox';
+import { botsService, type BotDetail, type RosterRow } from '../../../services/bots';
+import { jobsService, type JobRosterRow } from '../../../services/jobs';
+import { BotsContent } from '../BotsContent';
+import { forgetEdits } from '../kit';
+import pageFixture from '../../layout/__fixtures__/bot-page.json';
+
+type Spies<S> = { [K in keyof S]: ReturnType<typeof vi.fn> };
+function spies<S extends object>(service: S): Spies<S> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(service)) out[k] = vi.spyOn(service as Record<string, () => Promise<unknown>>, k).mockResolvedValue(undefined);
+  return out as Spies<S>;
+}
+
+const now = () => new Date().toISOString();
+export const inDays = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+export const item = (id: string, over: Partial<ItemOut> = {}): ItemOut => ({
+  id, lane: 'reply', state: 'open', source_id: 'slack-1', source_kind: 'slack', bot: 'inbox', channel_label: 'Slack',
+  author: `Person ${id}`, author_id: `u_${id}`, author_role: '', where: 'Slack DM', received_at: now(), late: false,
+  ask: `Ask of ${id}`, ask_sub: '', excerpt: `Message of ${id}`, url: `https://x.example/${id}`, priority: 1, producer: null,
+  needs_action: false, due: null, thread_count: 1, when: '', batch: '', confidence: null, ...over });
+export const due = (id: string, days: number, over: Partial<ItemOut> = {}) => item(id, { lane: 'aware', needs_action: true, due: inDays(days),
+  when: days < 0 ? 'late' : days <= 7 ? 'week' : 'later', ...over });
+export const row = (id: string, over: Partial<RosterRow> = {}): RosterRow => ({
+  id, name: id, kind: 'bot', group: 'work', status: 'online', status_reason: '', status_code: 'online', status_params: {},
+  attention_count: 0, last_wake_at: null, waits: {}, fresh: 0, ...over });
+const PAGE = pageFixture as unknown as BotDetail;
+export const detail = (id: string, over: Partial<BotDetail> = {}): BotDetail => ({ ...PAGE, id, name: id, status: 'online', status_code: 'online',
+  status_params: {}, summary: { ...PAGE.summary, open_escalations: [], open_items: [] }, proposals: [],
+  open_loops: { promised: [], waiting: [] }, ...over });
+export const job = (id: string, over: Partial<JobRosterRow> = {}): JobRosterRow => ({ id, name: `Job ${id}`, consecutiveFailures: 0, enabled: true,
+  lastRun: '2026-12-25T01:00:00Z', lastError: null, schedule: '0 1 * * *', lastStatus: 'success', type: 'agent_task', category: 'user',
+  source: 'user', totalRuns: 3, ...over });
+
+export interface World {
+  roster: RosterRow[];
+  /** `<bot>/<lane>`: its open items; an action on one takes it out */
+  items: Record<string, ItemOut[]>;
+  details: BotDetail[];
+  jobs: JobRosterRow[];
+}
+
+/** What was put away is written once its way back is over: here, as when the window closes. */
+export const writeNow = () => act(async () => { window.dispatchEvent(new Event('pagehide')); });
+
+/** The services answering *world*; what the page does with an item changes it. */
+export function serve(over: Partial<World> = {}) {
+  forgetEdits();
+  localStorage.clear();
+  const world: World = { roster: [], items: {}, details: [], jobs: [], ...over };
+  const inbox = spies(inboxService);
+  const bots = spies(botsService);
+  const jobs = spies(jobsService);
+  const away = (id: string) => {
+    for (const [k, list] of Object.entries(world.items)) world.items[k] = list.filter((i) => i.id !== id);
+  };
+  inbox.items.mockImplementation(async (lane: LaneName, bot: string, words?: string) =>
+    (world.items[`${bot}/${lane}`] ?? []).filter((x) => !words || x.ask.toLowerCase().includes(words.toLowerCase())));
+  inbox.action.mockImplementation(async (id: string) => { away(id); return item(id); });
+  inbox.actMany.mockImplementation(async (ids: string[]) => { ids.forEach(away); return ids.length; });
+  inbox.counts.mockResolvedValue({ reply: 0, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now() });
+  inbox.sources.mockResolvedValue([{ id: 'slack-1', kind: 'slack', bot: 'inbox', channel_label: 'Slack', backend: 'b', identity: 'me', interval_s: 300,
+    health: 'ok', fix: '', last_pull_at: now(), last_error: '', can_send: true, detail: '', status_detail: '', enabled: true, options: {} }]);
+  inbox.target.mockImplementation(async (id: string) => ({ label: `DM · ${id}`, recipients: [id], public: false, flags: [], target_sha: `sha-${id}`, can_send: true }));
+  inbox.draft.mockImplementation(async (id: string) => ({ id: `d-${id}`, item_id: id, text: `Draft for ${id}`, lang: 'en', note: '', created_at: now() }));
+  inbox.markShown.mockResolvedValue({});
+  inbox.send.mockImplementation(async (id: string) => { away(id); return { ok: true, send: { id: 's', item_id: id, status: 'sent' } }; });
+  inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
+  inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, watched_repos: 0, day: '', read_from: 0, earlier: [] });
+  inbox.listFeeds.mockResolvedValue([]);
+  inbox.availableSources.mockResolvedValue([]);
+  bots.roster.mockImplementation(async () => ({ bots: world.roster, channels_readable: true }));
+  bots.detail.mockImplementation(async (id: string) => {
+    const d = world.details.find((x) => x.id === id);
+    if (!d) throw new Error(`no such bot: ${id}`);
+    return d;
+  });
+  bots.keptComments.mockResolvedValue([]);
+  bots.publishedComments.mockResolvedValue([]);
+  bots.reviewSources.mockResolvedValue([]);
+  bots.templates.mockResolvedValue([]);
+  jobs.fetchRoster.mockImplementation(async () => world.jobs);
+  jobs.fetchJobRuns.mockResolvedValue({ jobId: '', lastOutput: null, lastOutputDate: null, recent: [] });
+  return { world, inbox, bots, jobs };
+}
+
+type Props = Partial<Parameters<typeof BotsContent>[0]>;
+export function openBots(props: Props = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const close = vi.fn();
+  const onDispatch = vi.fn((_prompt: string, _opts?: { autoSend?: boolean }) => true);
+  const ui = (p: Props) => <QueryClientProvider client={qc}><BotsContent close={close} onDispatch={onDispatch} {...p} /></QueryClientProvider>;
+  const view = render(ui(props));
+  return { qc, close, onDispatch, rerender: (p: Props) => view.rerender(ui(p)), unmount: view.unmount };
+}

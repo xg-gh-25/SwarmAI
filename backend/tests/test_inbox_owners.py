@@ -165,7 +165,7 @@ async def test_the_days_pick_is_made_from_the_feeds_only(world, monkeypatch):
     from core.inbox import trends
     given = []
 
-    async def summarize(items, profile):
+    async def summarize(items, profile, *, less=()):
         given.extend(m.external_id for m in items)
         return []
     monkeypatch.setattr(trends, "summarize", summarize)
@@ -244,11 +244,3 @@ async def test_the_page_offers_the_inbox_for_a_work_channel_only(monkeypatch):
     await _item("slack-1", "e1", "reply", 1)
     await _item("github-1", "e2", "reply", 2)
     assert len(await bots_router._reply_threads()) == 1
-
-
-def test_the_sources_page_says_a_work_channel_only_feeds_the_inbox_bot():
-    from core.bots.input_sources import input_map
-    rows = [{"id": "slack-1", "kind": "slack"}, {"id": "github-1", "kind": "github"}, {"id": "feed", "kind": "feed"}]
-    got = {s["id"]: s for s in input_map(rows, {"inbox": ["inbox"]})["sources"]}
-    assert got["slack-1"]["bots"] == ["inbox"] and got["github-1"] == {"id": "github-1", "serves": [], "bots": []}
-    assert got["feed"]["serves"] == []

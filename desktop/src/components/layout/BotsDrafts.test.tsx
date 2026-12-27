@@ -3,7 +3,7 @@
  * §4, §4A.3; acceptance tests 7, 8, 13).
  *
  * Invariants under test, against a mocked Bots service:
- *   - the left list ends with "＋ Add a Bot", which lists the templates: what each does,
+ *   - the roster ends with "Add a Bot", which lists the templates: what each does,
  *     its inputs (ready or not) and whether it is added; an added one offers no Add;
  *   - Add makes a draft through its route and opens it;
  *   - a draft is listed as a draft, and its page is the enable form, no tabs: the goal to
@@ -14,7 +14,7 @@
  *     message, says so, and sends it as `goal_from: 'chat'` (edited: 'typed'); one that did
  *     not check starts empty with the reason, and sends what the person typed.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { BotCard, BotDetail, BotTemplate, DraftView } from '../../services/bots';
@@ -22,6 +22,7 @@ import pageFixture from './__fixtures__/bot-page.json';
 
 const bots = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
+  roster: vi.fn(),
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   templates: vi.fn<() => Promise<BotTemplate[]>>(),
   addFromTemplate: vi.fn<(id: string) => Promise<string>>(),
@@ -34,7 +35,9 @@ vi.mock('../../services/bots', async (importOriginal) => {
   return { ...actual, botsService: bots };
 });
 
-import { BotsContent } from './BotsOverlay';
+import { BotsContent } from '../bots/BotsContent';
+
+import type { BotsTarget } from '../../contexts/LayoutContext';
 
 const PAGE = pageFixture as unknown as BotDetail;
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
@@ -53,10 +56,15 @@ const VIEW: DraftView = {
   scripts: [{ measure: 'agenda_ready', code: "print('1')", sha: 'script-sha' }],
 };
 
-function renderBots() {
+function renderBots(target: BotsTarget = { bot: 'meeting-prep' }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><BotsContent close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><BotsContent target={target} close={vi.fn()} onDispatch={vi.fn(() => true)} /></QueryClientProvider>);
 }
+
+/** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
+const asRoster = async () => ({ channels_readable: true, bots: (await bots.list()).map((c) => ({
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+beforeEach(() => { bots.roster.mockImplementation(asRoster); });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -67,8 +75,8 @@ describe('adding a Bot from a template', () => {
     bots.templates.mockResolvedValue(TEMPLATES);
     bots.addFromTemplate.mockResolvedValue('meeting-prep');
     bots.draft.mockResolvedValue(VIEW);
-    renderBots();
-    await screen.findByTestId('bot-page-mail-bot');
+    renderBots({ bot: 'mail-bot' });
+    await screen.findByTestId('bot-title');
     fireEvent.click(screen.getByTestId('bots-item-add'));
     const pane = await screen.findByTestId('bots-templates');
     const inbox = within(pane).getByTestId('bot-template-inbox');
@@ -82,7 +90,6 @@ describe('adding a Bot from a template', () => {
     fireEvent.click(within(meet).getByTestId('bot-template-add-meeting-prep'));
     await waitFor(() => expect(bots.addFromTemplate).toHaveBeenCalledWith('meeting-prep'));
     expect(await screen.findByTestId('bot-draft-meeting-prep')).toBeTruthy();
-    expect(screen.getByTestId('bots-row-dot-meeting-prep').getAttribute('aria-label')).toContain('Draft');
   });
 });
 

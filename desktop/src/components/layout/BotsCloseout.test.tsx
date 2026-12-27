@@ -28,6 +28,7 @@ import pageFixture from './__fixtures__/bot-page.json';
 
 const bots = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
+  roster: vi.fn(),
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   templates: vi.fn<() => Promise<BotTemplate[]>>(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
@@ -48,8 +49,7 @@ vi.mock('../../services/inbox', async (importOriginal) => {
   return { ...actual, inboxService: inbox };
 });
 
-import { BotsContent } from './BotsOverlay';
-import type { BotsTarget } from '../../contexts/LayoutContext';
+import { BotsContent } from '../bots/BotsContent';
 
 const PAGE = pageFixture as unknown as BotDetail;
 const INBOX_BOT: BotDetail = { ...PAGE, id: 'inbox', name: 'Inbox Bot', summary: { ...PAGE.summary, open_escalations: [], open_items: [] },
@@ -85,6 +85,11 @@ beforeEach(async () => {
   inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
 });
+/** What GET /bots/roster answers for these cards: each is one of the person's Bots. */
+const asRoster = async () => ({ channels_readable: true, bots: (await bots.list()).map((c) => ({
+  ...c, kind: 'bot' as const, group: 'work' as const, attention_count: c.attention_count ?? null, waits: {}, fresh: 0 })) });
+beforeEach(() => { bots.roster.mockImplementation(asRoster); });
+
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 
@@ -100,56 +105,6 @@ const serve = (cards: BotCard[], ...pages: BotDetail[]) => {
   bots.list.mockResolvedValue(cards);
   bots.detail.mockImplementation(async (id) => pages.find((p) => p.id === id) ?? pages[0]);
 };
-
-describe('a collapsed Bot row is one line: its status dot, its name and what waits', () => {
-  it('shows the count beside the name and no headline (that is the weekly report\'s)', async () => {
-    serve([card(INBOX_BOT), card(OTHER, {
-      attention_count: 3,
-      headline: { measure: 'handled_by_hand_share', unit: 'share', baseline: 0.93, current: 0.61,
-        compare: 'baseline', delta: -0.32, trend: 'better' },
-    })], INBOX_BOT, OTHER);
-    renderBots();
-    const row = await screen.findByTestId('bots-item-mail-bot');
-    expect(within(row).getByTestId('bots-row-count-mail-bot').textContent).toBe('3');
-    expect(row.textContent).toBe('Mail Bot3');
-    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('data-status')).toBe('online');
-  });
-
-  it('an unknown count shows no number', async () => {
-    serve([card(INBOX_BOT), card(OTHER, { attention_count: null, headline: null })], INBOX_BOT, OTHER);
-    renderBots();
-    const row = await screen.findByTestId('bots-item-mail-bot');
-    expect(within(row).queryByTestId('bots-row-count-mail-bot')).toBeNull();
-    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe('Online');
-  });
-
-  it('colours the dot by what the status means: grey when it is simply not running', async () => {
-    serve([card(INBOX_BOT), card(OTHER, { status: 'not_started' })], INBOX_BOT, OTHER);
-    renderBots();
-    const dot = await screen.findByTestId('bots-row-dot-mail-bot');
-    expect(dot.getAttribute('style')).toContain('--color-text-dim');
-  });
-
-  it.each([
-    ['connecting', '--color-text-dim', 'Connecting'], ['online', '--color-status-success', 'Online'],
-    ['working', '--color-status-success', 'Working'], ['offline', '--color-status-warning', 'Offline'],
-  ] as const)('a Bot that is %s has its own dot and words', async (status, colour, words) => {
-    serve([card(INBOX_BOT), card(OTHER, { status })], INBOX_BOT, OTHER);
-    renderBots();
-    const dot = await screen.findByTestId('bots-row-dot-mail-bot');
-    expect(dot.getAttribute('style')).toContain(colour);
-    expect(dot.getAttribute('aria-label')).toBe(words);
-  });
-
-  it('a Bot whose last wakes failed has a red dot, whatever its state', async () => {
-    serve([card(INBOX_BOT), card(OTHER, { status: 'online', status_params: { failed: 3, last_reason: 'x' } })],
-      INBOX_BOT, OTHER);
-    renderBots();
-    const dot = await screen.findByTestId('bots-row-dot-mail-bot');
-    expect(dot.getAttribute('style')).toContain('--color-status-error');
-    expect(dot.getAttribute('aria-label')).toBe('Online');
-  });
-});
 
 describe('the weekly report keeps the weeks it sent', () => {
   const ROW = { measure: 'misrouted', unit: 'count' as const, direction: 'down' as const, baseline: 22, last_week: 5,
@@ -236,41 +191,6 @@ describe('the Add page offers building a Bot in chat', () => {
   });
 });
 
-describe('opening a Bot on an item, from a link', () => {
-  it('opens the Inbox item the link names', async () => {
-    serve([card(INBOX_BOT)], INBOX_BOT);
-    renderBots({ target: { bot: 'inbox', tab: 'work', item: 'r2', thread: 'ib-2' } });
-    await waitFor(() => expect(screen.getByTestId('inbox-ask').textContent).toBe('Ask of r2'));
-    expect(screen.getByTestId('bots-page-reply').getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByTestId('bot-link-note')).toBeNull();
-  });
-
-  it('an item no longer waiting is said so', async () => {
-    serve([card(INBOX_BOT)], INBOX_BOT);
-    renderBots({ target: { bot: 'inbox', tab: 'work', item: 'r9' } });
-    await waitFor(() => expect(screen.getByTestId('inbox-status').textContent).toContain('no longer waiting'));
-  });
-
-  it('an old link with only a thread opens the work page and says it cannot point at one item', async () => {
-    serve([card(INBOX_BOT), card(OTHER)], INBOX_BOT, OTHER);
-    renderBots({ target: { bot: 'mail-bot', tab: 'work', thread: 'ib-old' } });
-    await screen.findByTestId('bot-panel-work');
-    expect(screen.getByTestId('bot-link-note').textContent).toContain('older message');
-    fireEvent.click(screen.getByTestId('bots-item-inbox'));
-    expect(screen.queryByTestId('bot-link-note')).toBeNull();
-  });
-
-  it('a link that comes while Bots is open is opened too', async () => {
-    serve([card(INBOX_BOT), card(OTHER)], INBOX_BOT, OTHER);
-    const { rerender } = renderBots();
-    await screen.findByTestId('bot-page-inbox');
-    const next: BotsTarget = { bot: 'mail-bot', tab: 'settings' };
-    rerender({ target: next });
-    await screen.findByTestId('bot-page-mail-bot');
-    expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page');
-  });
-});
-
 describe('what the Bots K package handed on', () => {
   it('what a Bot keeps track of has Close', async () => {
     const tracking: BotDetail = { ...OTHER, summary: { ...OTHER.summary, open_items: [
@@ -278,9 +198,11 @@ describe('what the Bots K package handed on', () => {
       { item: 'lp-1', thread: 't2', what: 'waiting on Sam', due: '', loop: 'waiting' }] } };
     serve([card(INBOX_BOT), card(tracking)], INBOX_BOT, tracking);
     renderBots({ target: { bot: 'mail-bot', tab: 'work' } });
+    fireEvent.click(await screen.findByTestId('bot-rest-tracked'));
     const section = await screen.findByTestId('bot-tracked');
     expect(within(section).queryByTestId('bot-tracked-lp-1')).toBeNull();
     fireEvent.click(within(section).getByTestId('bot-tracked-close-tr-1'));
+    window.dispatchEvent(new Event('pagehide'));      // written once its way back is over
     await waitFor(() => expect(bots.closeTracked).toHaveBeenCalledWith('mail-bot', 'tr-1'));
   });
 

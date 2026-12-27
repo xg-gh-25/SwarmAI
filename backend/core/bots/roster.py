@@ -12,18 +12,24 @@ sends a message by itself. Its row:
   each with its fix, as a Bot's), ``paused`` when every one is switched off, ``connecting``
   before the first read, else ``online``;
 - ``waiting``: what a person has to decide there (threads awaiting a reply, proposed
-  comments); ``fresh``: threads only to know, or today's picks. None of these is in
+  comments), by kind in ``waits`` (``post``: proposed comments their producer is sure enough
+  of, ``SURE``; ``unsure``: the others; ``answer``: someone wrote back); ``fresh``: threads only to know, or today's picks. None of these is in
   ``attention_count``, which stays 0: only the work Bots move the number on the nav card.
+
+The work channels without an Inbox Bot (the person deleted it, or it could not be made) are
+listed the same way, as ``inbox`` (``inbox_alone``): what waits there is counted, since it
+is the person's work, and a message collected is never out of reach.
 
 ``group`` puts each Bot where the page lists it: ``work``, then ``external``.
 
-Public: ``WORK``, ``EXTERNAL``, ``channel_bots``.
+Public: ``WORK``, ``EXTERNAL``, ``SURE``, ``channel_bots``, ``inbox_alone``.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Iterable, Optional
 
-from core.inbox.owners import GITHUB, SIGNALS, owner_of
+from core.inbox.owners import GITHUB, INBOX, SIGNALS, owner_of
 
 WORK = "work"
 EXTERNAL = "external"
@@ -31,6 +37,9 @@ _CHANNELS = (GITHUB, SIGNALS)
 #: a feed that could not be read for this long is said to be failing (one failed read of any
 #: source is not: it is tried again at the next one)
 FEED_STALLED = timedelta(days=1)
+#: a proposed comment below this confidence (0-10) is folded away on the page; one whose
+#: producer gave none is shown
+SURE = 7
 
 
 def _failing(row: dict) -> bool:
@@ -57,6 +66,22 @@ def _status(rows: list[dict]) -> tuple[str, str, dict]:
     return "online", "online", {}
 
 
+def _row(owner: str, rows: list[dict]) -> dict:
+    state, code, params = _status(rows)
+    pulls = [r["last_pull_at"] for r in rows if r["last_pull_at"]]
+    return {"id": owner, "kind": "channel", "group": EXTERNAL, "status": state, "status_code": code,
+            "status_params": params, "status_reason": "", "waiting": 0, "fresh": 0, "attention_count": 0,
+            "waits": {}, "last_wake_at": max(pulls) if pulls else None, "sources": [r["id"] for r in rows]}
+
+
+async def _github_waits(counts: dict) -> dict[str, int]:
+    from core.inbox import store
+    from database import db
+    sure = [store.item_out(r)["confidence"] for r in await db.inbox_list_items("proposed", owner=GITHUB)]
+    unsure = sum(1 for c in sure if c is not None and c < SURE)
+    return {"post": len(sure) - unsure, "unsure": unsure, "answer": counts["reply"] + counts["aware"]}
+
+
 async def _picked_today() -> int:
     """How many picks today's summary of the feeds holds."""
     import json
@@ -81,14 +106,21 @@ async def channel_bots() -> list[dict]:
         rows = [r for r in sources if owner_of(r["kind"]) == owner]
         if not rows:
             continue
-        state, code, params = _status(rows)
         counts = await store.counts(owner)
         waiting = counts["reply"] + counts["proposed"]
         fresh = await _picked_today() if owner == SIGNALS else counts["aware"]
-        pulls = [r["last_pull_at"] for r in rows if r["last_pull_at"]]
-        out.append({"id": owner, "kind": "channel", "group": EXTERNAL,
-                    "status": state, "status_code": code, "status_params": params, "status_reason": "",
-                    "waiting": 0 if owner == SIGNALS else waiting, "fresh": fresh,
-                    "attention_count": 0, "last_wake_at": max(pulls) if pulls else None,
-                    "sources": [r["id"] for r in rows]})
+        waits = await _github_waits(counts) if owner == GITHUB else {}
+        out.append({**_row(owner, rows), "waiting": 0 if owner == SIGNALS else waiting, "fresh": fresh, "waits": waits})
     return out
+
+
+async def inbox_alone(keys: Optional[Iterable[str]]) -> Optional[dict]:
+    """The Inbox's row when no Bot of that id exists (module docstring); *keys*: what waits
+    there, one ``<kind>:<id>`` each, None when it could not be read. None without a source."""
+    from core.bots.cards import by_kind
+    from database import db
+    rows = [r for r in await db.inbox_list_sources() if owner_of(r["kind"]) == INBOX]
+    if not rows:
+        return None
+    count = None if keys is None else len(set(keys))
+    return {**_row(INBOX, rows), "group": WORK, "waiting": count, "attention_count": count, "waits": by_kind(keys)}
