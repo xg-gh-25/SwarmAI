@@ -1,234 +1,219 @@
 /**
- * PlanCard — a dispatch plan in the chat (design docs/design/2026-11-30-plan-dag-in-chat.md
- * §4.3-4.7; mock r2 next to it). The block is the backend's (core/swarm_out_plan_card):
- * written after the call that wrote or sent the plan, from the plan and dispatch records,
- * never from model text; it holds ids and what that call did. Everything else is read
- * live: the plan by its id (runsPoll.usePlanView, GET /swarm-out/plans?plan=) and each sent
- * package's run from the shared runs poll, so every card of one plan says the same.
+ * PlanCard — a task sent from this chat: what one call sent of it and, under that, its runs
+ * as they are now, drawn with the list the Swarm Out page and the Canvas draw (contract
+ * docs/design/2026-12-28-swarm-out-and-settings.md, "The plan card in a chat"). The block is
+ * the backend's (core/swarm_out_plan_card), written from the plan and dispatch records and
+ * never from model text: ids and what that call did. Everything else is read live, by every
+ * card of a plan from the same two answers (runsPoll: the plan by its id, the runs).
  *
- * It answers three decisions: is anything mine to do, is the work moving, where is it
- * stuck. So, in DispatchCard's frame, five zones:
- *  1. the head bar: what this call did (the only "this time" on the card) and when;
- *  2. the plan's title, "N packages · longest chain", and one line (PlanView.planVerdict):
- *     amber and bold only when a package waits on the person;
- *  3. the graph (PlanGraph); a package not sent shows its task and acceptance under it;
- *  4. one muted exception row when a package went without uncommitted files here;
- *  5. the footer: the plan's id, "View in Canvas" (this session answers for the plan) and
- *     "View in Swarm Out"; none in a read-only preview.
- * A compact block (the plan's second card in one turn) is its head bar only.
- * A click on a package that went out opens its big card (RunOverlay, J / K walking the
- * plan's sent packages in the graph's order). Memoized on the block's id: a streamed
- * token never renders it again.
+ * One shape at a time:
+ *  - the newest card of its plan in this chat (../planCards) is whole: what the call did by
+ *    name and when, the title, how many in each state, the list, what the call left to know
+ *    (PlanCallNotes), the ways to the Canvas and Swarm Out;
+ *  - an earlier one is one line, a button that opens what that call sent;
+ *  - while this chat's Canvas shows its Hive Runs (utils/canvasRuns) the newest one is its
+ *    title and counts, and says where the list is;
+ *  - once everything is done it is title, counts and when that was; the list on demand, and
+ *    left open when the person opened it.
+ * An answer half given in the list keeps the list there until its question is settled; an
+ * earlier line and a preview only say that a run asks, and lead to its pop-up.
+ *
+ * A run that went out opens in the pop-up, previous and next walking the plan's runs. A plan
+ * that cannot be read says so with a way to try again. Memoised on the block's id: a streamed
+ * token never draws it.
+ *
+ * Exports: PlanCard
  */
-import { memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import './planCard.css';
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import type { SwarmOutPlanContent } from '../../../types';
-import type { DispatchPlanAttempt, DispatchPlanPackage } from '../../../services/swarmOut';
-import { reloadPlan, usePlanView, useSharedRuns } from '../../../components/swarm-out/runsPoll';
-import { PlanGraph, graphOrder } from '../../../components/swarm-out/PlanGraph';
-import { structureKey } from '../../../components/swarm-out/planLayout';
-import { planDuration, planVerdict } from '../../../components/swarm-out/PlanView';
-import { droppedWord } from '../../../components/swarm-out/stage';
-import { RunOverlay } from '../../../components/swarm-out/RunOverlay';
-import { TONE_VAR } from '../../../components/swarm-out/tone';
+import type { DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../../services/swarmOut';
 import { getOverlayCtxBridge } from '../../../components/layout/overlayRegistry';
-import { openCanvasRuns } from '../../../utils/canvasRuns';
+import { boardPieces, groupKey, shownTitle } from '../../../components/swarm-out/runGroups';
+import { placesOf } from '../../../components/swarm-out/PlanView';
+import { boardParts, clock } from '../../../components/swarm-out/runReview';
+import { reloadPlan, reloadRuns, usePlanView, useSharedRuns } from '../../../components/swarm-out/runsPoll';
+import { displayTitle } from '../../../components/swarm-out/title';
+import { TaskFrame, TaskList, TaskTally } from '../../../components/swarm-out/list/TaskCard';
+import { taskOfPlan, type TaskRow, type TaskView } from '../../../components/swarm-out/list/taskModel';
+import { useNow } from '../../../hooks/useNow';
+import { openCanvasRuns, useCanvasRunsShown } from '../../../utils/canvasRuns';
+import { ChatTabContext } from '../chatTabContext';
+import { PlanCardsContext } from '../planCards';
 import { ReadOnlyContext } from '../readOnlyContext';
-import { tf } from '../tf';
-import { BAR, BOX, TONE_TEXT, reloadRunsPoll } from './DispatchCard';
+import type { NameOf } from './planCall';
+import { PlanCallNotes } from './PlanCallNotes';
+import { PlanCallSaid } from './PlanCallSaid';
+import { TimedOverlay } from './TimedOverlay';
 
-const muted = 'text-[var(--color-text-muted)]';
-const dim = 'text-[var(--color-text-dim)]';
+const wpOf = (x: TaskRow) => x.pkg?.wp ?? x.run?.wp ?? x.key;
 
-function clock(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const hasDispatch = (plan: DispatchPlanView, id: string) =>
+  plan.packages.some((p) => p.dispatch_id === id || !!p.attempts?.some((a) => a.dispatch_id === id));
+
+/** Whether a run went out after the call that is told of at *at* (a try before it says nothing). */
+function wentSince(p: DispatchPlanPackage | undefined, at: string): boolean {
+  if (!p?.sent) return false;
+  return !p.attempts?.length || p.attempts.some((a) => !!a.sent_at && Date.parse(a.sent_at) > Date.parse(at));
 }
 
-/** "W1, W2", or a range from four on ("W9–W14"), as the run board names a group's packages. */
-function named(t: TFunction, wps: string[]): string {
-  return wps.length > 3 ? `${wps[0]}–${wps[wps.length - 1]}` : wps.join(tf(t, 'sessionRuns.wakeSep', ', '));
+/** When a finished plan ended (ms, 0 when unknown), as the board's days have it. */
+function endedAt(plan: DispatchPlanView, task: TaskView, runs: SwarmOutRun[]): number {
+  const mine = runs.filter((r) => groupKey(r) === task.key);
+  const { done } = boardPieces({ live: [], recent: mine, you: new Set(), all: runs, plans: [plan] });
+  return done.find((d) => d.key === task.key)?.endAt ?? 0;
 }
 
-/** What this call did, in the head bar (design §4.3 point 1). */
-function headOf(t: TFunction, b: SwarmOutPlanContent): ReactNode {
-  const k = (key: string, fallback: string, vars?: Record<string, string | number>) => tf(t, `chat.swarmOut.plan.${key}`, fallback, vars);
-  const sent = b.sent.map((s) => s.wp);
-  const unsure = b.notSent.filter((n) => n.maybeSent).map((n) => n.wp);
-  const failed = b.notSent.filter((n) => !n.maybeSent).map((n) => n.wp);
-  if (b.did === 'wrote') return <span className={TONE_TEXT.ok}>{k('wrote', '✓ Plan written · nothing dispatched yet')}</span>;
-  if (b.did === 'rewrote') return <span className={TONE_TEXT.ok}>{k('rewrote', '✓ Plan rewritten')}</span>;
-  if (b.did === 'unsure' || unsure.length) {
-    const wps = named(t, unsure.length ? unsure : sent);
-    return <span className={TONE_TEXT.attention} data-tone="attention">{wps
-      ? k('unsure', `? Not sure it was dispatched: ${wps}`, { wps })
-      : k('unsureNone', '? Not sure it was dispatched')}</span>;
-  }
-  if (!sent.length) return <span className={TONE_TEXT.error}>{k('none', `✕ Did not go out: ${named(t, failed)}`, { wps: named(t, failed) })}</span>;
-  if (failed.length) {
-    return (
-      <>
-        <span className={TONE_TEXT.ok}>{k('sentPart', `✓ Dispatched ${named(t, sent)}`, { wps: named(t, sent) })}</span>
-        <span className={dim}> · </span>
-        <span className={TONE_TEXT.error}>{k('failedPart', `✕ ${named(t, failed)} did not go out`, { wps: named(t, failed) })}</span>
-      </>
-    );
-  }
-  const again = Math.max(...b.sent.map((s) => s.attempt));
-  return <span className={TONE_TEXT.ok}>{again > 1
-    ? k('again', `↻ Dispatched ${named(t, sent)} again · attempt ${again}`, { wps: named(t, sent), n: again })
-    : k('sent', `✓ Dispatched ${named(t, sent)} to Hives`, { wps: named(t, sent) })}</span>;
-}
-
-/** The big card with its own clock: only an open one ticks (a card in the history does not). */
-export function TimedOverlay(props: Omit<ComponentProps<typeof RunOverlay>, 'now'>) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <RunOverlay {...props} now={now} />;
+/** Whether the Canvas's Hive Runs lists the plan's runs: by its own rule, the last days only. */
+function canvasLists(plan: DispatchPlanView, task: TaskView, runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): boolean {
+  const parts = boardParts(runs.filter((r) => groupKey(r) === task.key), asks, now);
+  const { running, unsent, done } = boardPieces({ ...parts, all: runs, plans: [plan], asks, now });
+  return running.length + unsent.length + done.length > 0;
 }
 
 function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessionId?: string }) {
   const { t } = useTranslation();
-  const k = (key: string, fallback: string, vars?: Record<string, string | number>) => tf(t, `chat.swarmOut.plan.${key}`, fallback, vars);
   const readOnly = useContext(ReadOnlyContext);
+  const place = useContext(PlanCardsContext)?.get(block.cardId) ?? (block.compact ? 'after' : 'open');
+  const canvasShows = useCanvasRunsShown(useContext(ChatTabContext), sessionId);
   const bridge = getOverlayCtxBridge();
-  // a compact card subscribes too: it draws no graph, but its call's packages must reach
-  // the graph above it
+  const [callOpen, setCallOpen] = useState(false);
+  const [runsOpen, setRunsOpen] = useState(false);
+  /** the questions an answer was begun to */
+  const [answering, setAnswering] = useState<string[] | null>(null);
+  const [popUp, setPopUp] = useState<{ id: string; order: string[] } | null>(null);
+
+  // every card subscribes: what a later call sent must reach the card with the list
   const { data: plan, failed } = usePlanView(block.planId);
-  const runsAnswer = useSharedRuns(!block.compact && !!plan && plan.packages.some((p) => p.sent)).data;
-  const runs = runsAnswer?.runs ?? [];
-  const [shown, setShown] = useState<string | null>(null);
-  const [openRun, setOpenRun] = useState<string | null>(null);
-  // an answer read before this call sent its packages (a card mounted within FRESH_MS of
-  // the last read, a read in flight, a plan no package of which was out): read it again,
-  // once, so every card of the plan shows what this call sent
+  const drawn = place === 'open' || callOpen || !!answering;
+  const wentOut = !!plan?.packages.some((p) => p.sent);
+  const answer = useSharedRuns((drawn && wentOut) || (failed && !plan) || !!popUp);
+  const runs = answer.data?.runs ?? [];
+  const asks = answer.data?.asks ?? [];
+  const now = useNow(drawn && !!plan?.packages.some((p) => p.state === 'sent'), 30_000);
+  // an answer read before this call sent its runs (a card mounted within FRESH_MS of the last
+  // read, a read in flight, a plan none of whose runs was out): read again, once
   const reread = useRef(false);
   useEffect(() => {
     if (!plan || reread.current) return;
-    const out = new Set(plan.packages.filter((p) => p.sent).map((p) => p.wp));
-    if (block.sent.some((s) => !out.has(s.wp))) {
+    if (block.sent.some((s) => !hasDispatch(plan, s.dispatchId))) {
       reread.current = true;
       reloadPlan(block.planId);
     }
   }, [plan, block.sent, block.planId]);
-  const bar = (
-    <div data-testid="plan-card-bar" className={block.compact && !block.dirty.length ? BAR.replace('border-b ', '') : BAR}>
-      <span className="min-w-0 truncate normal-case tracking-normal">{headOf(t, block)}</span>
-      {block.compact && <span className={`normal-case tracking-normal font-normal ${dim}`} data-testid="plan-card-above">{k('above', "· the plan's graph is above")}</span>}
-      <span className="ml-auto pl-3 whitespace-nowrap normal-case tracking-normal font-normal">{clock(block.at)}</span>
-    </div>
-  );
-  const exceptions = block.dirty.length > 0 && (
-    <div data-testid="plan-card-dirty" className={`px-3.5 text-[12.5px] ${muted} ${block.compact ? 'py-[9px]' : 'pb-3.5 -mt-1'}`}>
-      {block.dirty.map((d) => <div key={d.wp}>{k('dirty', `⚠ ${d.wp}: ${d.count} uncommitted files here were not sent`, { wp: d.wp, count: d.count })}</div>)}
-    </div>
-  );
-  // the big card's walk and labels: the plan's sent packages, in the graph's reading order
-  // (the order is laid out only when the structure changes, never on a poll)
-  const key = plan ? structureKey(plan.packages) : '';
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const reading = useMemo(() => (plan ? graphOrder(plan) : []), [key]);
-  const walk = useMemo(() => {
-    if (!plan) return { order: [] as string[], places: new Map<string, { plan: string; wp: string }>(), attempts: new Map<string, DispatchPlanAttempt[]>() };
-    const by = new Map(plan.packages.map((p) => [p.wp, p]));
-    const order = reading.map((wp) => by.get(wp)).filter((p): p is DispatchPlanPackage => !!p?.sent && !!p.dispatch_id)
-      .map((p) => p.dispatch_id as string);
-    const places = new Map<string, { plan: string; wp: string }>();
-    const attempts = new Map<string, DispatchPlanAttempt[]>();
-    for (const p of plan.packages) {
-      for (const a of p.attempts ?? []) {
-        places.set(a.dispatch_id, { plan: plan.title, wp: p.wp });
-        attempts.set(a.dispatch_id, p.attempts ?? []);
-      }
-      if (p.dispatch_id) places.set(p.dispatch_id, { plan: plan.title, wp: p.wp });
-    }
-    return { order, places, attempts };
-  }, [plan, reading]);
 
-  if (block.compact) {
-    return <div data-testid="plan-card" data-compact="true" data-plan={block.planId} className={BOX}>{bar}{exceptions}</div>;
-  }
-  const rows = new Map(runs.map((r) => [r.dispatch_id, r]));
-  const v = plan ? planVerdict(plan, rows) : null;
-  const sep = tf(t, 'sessionRuns.wakeSep', ', ');
-  const verdict = !plan || !v ? null
-    : v.kind === 'you' ? t('swarmOut.plan.waitsYou', { wp: v.wps.join(sep) })
-      : v.kind === 'done' ? (v.dropped ? t('swarmOut.plan.allEnded', { count: plan.packages.length, dropped: v.dropped })
-        : t('swarmOut.plan.allDone', { count: plan.packages.length }))
-        : v.kind === 'ready' ? t('swarmOut.plan.ready', { wps: v.wps.join(sep) })
-          : v.kind === 'next' ? t('swarmOut.plan.next', { wp: v.wp, wps: v.wps.join(sep) })
-            : v.kind === 'closed' ? t('swarmOut.plan.closedNext', { wp: v.wp, wps: v.wps.join(sep) })
-              : v.dropped.length ? t('swarmOut.plan.allSentDropped', { wps: v.dropped.join(sep) }) : t('swarmOut.plan.allSent');
-  const detail = shown && plan ? plan.packages.find((p) => p.wp === shown && !p.sent) : undefined;
-  const missed = detail ? block.notSent.find((n) => n.wp === detail.wp) : undefined;
-  const canCanvas = !readOnly && !!sessionId && !!plan && plan.owner === sessionId;
-  return (
-    <div data-testid="plan-card" data-plan={block.planId} className={BOX}>
-      {bar}
-      <div className="px-3.5 pt-3.5">
-        <div className="min-w-0 break-words">
-          <span data-testid="plan-card-title" className="text-[15px] font-semibold text-[var(--color-text)]">{plan?.title ?? block.title}</span>
-          {plan && (
-            <span className={`ml-2 text-[12px] whitespace-nowrap ${muted}`}>
-              {t('swarmOut.plan.meta', { count: plan.packages.length })} · {t('swarmOut.plan.longest', { dur: planDuration(plan.longest.seconds) })}
-            </span>
+  // the plan alone cannot say where a run that went out stands: the runs answer is waited for
+  const known = !!plan && (!wentOut || !!answer.data || answer.failed);
+  const task = drawn && plan && known ? taskOfPlan(plan, runs, asks, now) : null;
+  const waiting = (task?.rows ?? []).flatMap((x) => x.asks).filter((a) => (a.phase ?? 'waiting') === 'waiting').map((a) => a.request_id);
+  const held = !!answering?.some((id) => waiting.includes(id));
+  const line = place !== 'open' && !held;
+  const mine = !readOnly && !!sessionId && plan?.owner === sessionId;
+  const inCanvas = mine && canvasShows && !!plan && !!task && canvasLists(plan, task, runs, asks, now);
+  const finished = !!plan?.done;
+  const listed = line ? callOpen : held || (!inCanvas && (!finished || runsOpen));
+
+  const byWp = new Map((plan?.packages ?? []).map((p) => [p.wp, p]));
+  const nameOf: NameOf = ({ wp, dispatchId }) => {
+    const title = byWp.get(wp)?.title ?? (dispatchId ? runs.find((r) => r.dispatch_id === dispatchId)?.title : undefined);
+    const name = title ? shownTitle(title, wp) : '';
+    return name && name !== wp ? name : null;
+  };
+
+  // what had the focus went away with a fold: it goes to what stands for the list, and never
+  // leaves another place for it
+  const root = useRef<HTMLDivElement>(null);
+  const focusIn = useRef(false);
+  useLayoutEffect(() => {
+    if (listed && !inCanvas) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (focusIn.current && lost) (root.current?.querySelector<HTMLElement>('[aria-expanded]') ?? root.current)?.focus({ preventScroll: true });
+    else if (!root.current?.contains(document.activeElement)) focusIn.current = false;
+  }, [listed, inCanvas]);
+  const answers = (e: SyntheticEvent) => {
+    const at = (e.target as Element).closest('.rl-asks')?.closest<HTMLElement>('[data-id]')?.dataset.id;
+    const begun = task?.rows.find((x) => x.run?.dispatch_id === at && !!at)?.asks.map((a) => a.request_id);
+    if (!line && !readOnly && begun?.some((id) => !answering?.includes(id))) setAnswering([...new Set([...(answering ?? []), ...begun])]);
+  };
+
+  const notes = <PlanCallNotes block={block} nameOf={nameOf} live={!line}
+    went={(wp) => wentSince(byWp.get(wp), block.at)} dropped={(wp) => !!byWp.get(wp)?.dropped} has={(id) => !!plan && hasDispatch(plan, id)} />;
+  const unread = failed && !plan ? (
+    <p className="pc-note" role="status" data-testid="plan-card-unread">{t('chat.swarmOut.plan.unreadable')}{' '}
+      <button type="button" className="rl-link" onClick={() => reloadPlan(block.planId)}>{t('swarmOut.hiveTab.tryAgain')}</button></p>
+  ) : !task ? <p className="pc-note" role="status" data-testid="plan-card-loading">{t('swarmOut.loading')}</p> : null;
+  const stale = answer.failed && (
+    <p className="pc-note" role="status" data-testid="plan-card-stale">{t('swarmOut.runsUnreadable')}{' '}
+      <button type="button" className="rl-link" onClick={reloadRuns}>{t('swarmOut.hiveTab.tryAgain')}</button></p>
+  );
+  const list = (only?: (x: TaskRow) => boolean) => task && (
+    <TaskList task={task} now={now} settling={!answer.data} only={only} asksElsewhere={readOnly || line} onReload={reloadRuns}
+      onOpen={(r) => setPopUp({ id: r.dispatch_id, order: task.rows.flatMap((x) => (x.run ? [x.run.dispatch_id] : [])) })} />
+  );
+
+  let body;
+  if (line) {
+    const ofCall = new Set([...block.sent, ...block.notSent].map((x) => x.wp));
+    const said = <PlanCallSaid block={block} nameOf={nameOf} now={now} brief hint={place === 'after' ? t('chat.swarmOut.plan.above') : undefined} />;
+    body = ofCall.size + block.dirty.length === 0 && block.did !== 'unsure' ? <div className="pc-line" data-testid="plan-card-bar">{said}</div> : (
+      <>
+        <button type="button" className="pc-line" data-testid="plan-card-bar" aria-expanded={callOpen} onClick={() => setCallOpen(!callOpen)}>
+          {said}<span className="material-symbols-outlined icon-sm pc-more" aria-hidden>{callOpen ? 'expand_less' : 'expand_more'}</span></button>
+        {callOpen && <TaskFrame className="pc-under" testid="plan-card-call">{unread}{stale}{notes}{list((x) => ofCall.has(wpOf(x)))}</TaskFrame>}
+      </>
+    );
+  } else {
+    const count = plan?.packages.length ?? 0;
+    const one = task?.rows.length === 1;
+    const end = finished && task && plan ? endedAt(plan, task, runs) : 0;
+    const took = task?.rows.some((x) => x.state === 'merged' || x.state === 'done');
+    const title = plan?.title || (block.title === block.planId ? '' : block.title);
+    body = (
+      <>
+        <div className="pc-bar" data-testid="plan-card-bar"><PlanCallSaid block={block} nameOf={nameOf} now={now} /></div>
+        <TaskFrame className="pc-in">
+          {/* a task of one run is its row, as everywhere; without the row it is its title */}
+          {!(one && listed && !finished) && (
+            <header>
+              <h3 data-testid="plan-card-title">{title ? displayTitle(title) : t('swarmOut.list.untitled', { count: count || block.sent.length })}</h3>
+              {task && <small data-testid="plan-card-side">{!finished ? t('swarmOut.list.total', { count: task.rows.length })
+                : [t(took ? 'chat.swarmOut.plan.ended.done' : 'chat.swarmOut.plan.ended.off'), end > 0 ? clock(new Date(end).toISOString(), now) : ''].filter(Boolean).join(' · ')}</small>}
+            </header>
           )}
-        </div>
-        {verdict && v && (
-          <div data-testid="plan-card-verdict" data-kind={v.kind}
-            className={`mt-[3px] text-[13px] ${v.kind === 'you' ? 'font-semibold' : v.kind === 'done' || v.kind === 'sent' ? `font-normal ${muted}` : 'font-normal text-[var(--color-text)]'}`}
-            style={v.kind === 'you' ? { color: TONE_VAR.attention } : undefined}>{verdict}</div>
+          {task && !(one && listed && !finished) && <TaskTally task={task} />}
+          {unread}{stale}
+          {inCanvas && !held && <p className="pc-note" data-testid="plan-card-in-canvas">{t('chat.swarmOut.plan.inCanvas')}</p>}
+          {notes}
+          {listed && list()}
+        </TaskFrame>
+        {((mine && !inCanvas) || (finished && !!task && !inCanvas) || (!readOnly && !!bridge.showSwarmOut)) && (
+          <footer>
+            {finished && task && !inCanvas && (
+              <button type="button" className="btn-sm btn-secondary" data-testid="plan-card-runs" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>
+                {runsOpen ? t('chat.swarmOut.plan.hide') : t('chat.swarmOut.plan.show', { count: task.rows.length })}</button>
+            )}
+            {mine && !inCanvas && <button type="button" className="btn-sm btn-secondary" data-testid="plan-card-canvas"
+              onClick={() => openCanvasRuns({ sessionId })}>{t('sessionRuns.viewInCanvas')}</button>}
+            {!readOnly && bridge.showSwarmOut && <button type="button" className="btn-sm btn-secondary" data-testid="plan-card-swarm-out"
+              onClick={() => bridge.showSwarmOut?.()}>{t('chat.swarmOut.dispatch.view')}</button>}
+          </footer>
         )}
+      </>
+    );
+  }
+  return (
+    <>
+      <div ref={root} tabIndex={-1} className="pc" data-testid="plan-card" data-plan={block.planId} data-shape={line ? 'line' : 'card'}
+        onFocus={() => { focusIn.current = true; }} onBlur={() => { focusIn.current = false; }} onInputCapture={answers} onClickCapture={answers}>
+        {body}
       </div>
-      <div className="px-3.5 py-[18px]">
-        {plan ? (
-          <PlanGraph plan={plan} runs={runs} open={shown} notSent={block.notSent}
-            onPick={(p) => (p.sent && p.dispatch_id ? setOpenRun(p.dispatch_id) : setShown((s) => (s === p.wp ? null : p.wp)))} />
-        ) : (
-          <div data-testid="plan-card-unread" className={`text-[12.5px] ${muted}`}>
-            {failed && <div>{k('unreadable', "This plan's graph cannot be drawn")}</div>}
-            {block.sent.length > 0 && <div className={dim}>{k('sentNow', `Sent this time: ${named(t, block.sent.map((s) => s.wp))}`, { wps: named(t, block.sent.map((s) => s.wp)) })}</div>}
-          </div>
-        )}
-        {detail && (
-          <div className={`mt-3 px-2.5 py-2 rounded-lg bg-[var(--color-bg-chrome)] text-[12px] whitespace-pre-wrap break-words ${muted}`}
-            data-testid="plan-card-detail" data-wp={detail.wp}>
-            {missed?.detail && <div className="text-[var(--color-text-secondary)]">{missed.detail}</div>}
-            <div className={dim}>{missed?.maybeSent ? k('unsureDetail', 'Not sure it went out: look in Swarm Out before dispatching it again')
-              : detail.dropped ? droppedWord(t, detail, sep) : t('swarmOut.plan.notSent')}</div>
-            <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.task')}</b>  {detail.task}</div>
-            <div><b className="font-semibold text-[var(--color-text)]">{t('swarmOut.plan.acceptance')}</b>  {detail.acceptance}</div>
-          </div>
-        )}
-      </div>
-      {exceptions}
-      {/* wraps: in a narrow chat column (Swarm Out's, beside an open Canvas) the buttons go
-          to a second line instead of running past the card's edge */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--color-border)] px-3.5 py-[9px]">
-        <span className={`text-[12.5px] ${muted}`}>{k('id', 'Plan')} <span className="font-mono text-[12.5px]">{block.planId}</span></span>
-        <span className="flex-1" />
-        {canCanvas && (
-          <button type="button" data-testid="plan-card-canvas" className="btn-sm btn-secondary" onClick={() => openCanvasRuns({ sessionId: sessionId as string })}>
-            ⬡ {tf(t, 'sessionRuns.viewInCanvas', 'View in Canvas')}
-          </button>
-        )}
-        {!readOnly && bridge.showSwarmOut && (
-          <button type="button" data-testid="plan-card-swarm-out" className="btn-sm btn-secondary" onClick={() => bridge.showSwarmOut?.()}>
-            {tf(t, 'chat.swarmOut.dispatch.view', 'View in Swarm Out')}
-          </button>
-        )}
-      </div>
-      {openRun && (
-        <TimedOverlay runs={runs} asks={runsAnswer?.asks ?? []} answered={runsAnswer?.answered ?? []}
-          order={walk.order.includes(openRun) ? walk.order : [openRun]} walk="runs" id={openRun}
-          places={walk.places} attempts={walk.attempts}
-          onSelect={(id) => setOpenRun(id)} onSettled={() => undefined} onClose={() => setOpenRun(null)} onReload={reloadRunsPoll} />
+      {popUp && plan && (
+        <TimedOverlay runs={runs} asks={asks} answered={answer.data?.answered ?? []} order={popUp.order} walk="runs" id={popUp.id}
+          {...placesOf(plan)} onSelect={(id) => setPopUp((o) => (o ? { ...o, id } : o))} onSettled={() => undefined}
+          onClose={() => setPopUp(null)} onReload={reloadRuns} />
       )}
-    </div>
+    </>
   );
 }
 

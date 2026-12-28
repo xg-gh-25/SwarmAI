@@ -25,8 +25,7 @@
  *  - Many packages: more than two done ones fold into one line, more than two not sent
  *    into one line, more than three running cards show three (the one waiting on the
  *    person first) and "N more running". A group nothing waits on the person in can be
- *    folded whole (its head, its line and the plan's DAG, PlanGraph: the drawing a chat's
- *    plan card has, design docs/design/2026-11-30-plan-dag-in-chat.md §4.8); the fold is
+ *    folded whole (its head, its line and the shared numbered list, ./list); the fold is
  *    kept per group.
  *  - A done plan of two packages or more is not a group: Recently done draws it as one
  *    row (``DonePlanRow``, ✓ when something of it was accepted, – when nothing was) that
@@ -35,10 +34,9 @@
  *    folds them into one muted line (``UnsentPlans``) that opens in place to one line per
  *    plan; nothing in it is amber (their dispatching agent handles them).
  */
-import { Suspense, lazy, useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DispatchPlanView, SwarmOutRun } from '../../services/swarmOut';
-import { ErrorBoundary } from '../common/ErrorBoundary';
 import { planDuration } from './PlanView';
 import { ago, clock, stageLabel, stageOf } from './runReview';
 import { DROPPED_GLYPH, droppedWord } from './stage';
@@ -46,16 +44,14 @@ import { groupLine, isDroppedItem, type GroupItem, type RunGroup, type UnsentPla
 import { displayTitle } from './title';
 import { TONE_VAR } from './tone';
 import { minutesText } from './where';
+import { TaskFrame, TaskList } from './list/TaskCard';
+import { taskOfPlan } from './list/taskModel';
 import { useRunTitle } from './list/useTaskTitle';
+import { reloadRuns } from './runsPoll';
 
 const muted = 'text-[var(--color-text-muted)]';
 const dim = 'text-[var(--color-text-dim)]';
 const FOLD_KEY = 'so-group-folded';
-// the folded group's graph loads with the first folded group: the board itself (in the
-// app's main chunk) does not carry the drawing; a drawing that fails to load leaves the
-// group and the board standing (its own boundary)
-const PlanGraph = lazy(() => import('./PlanGraph').then((m) => ({ default: m.PlanGraph })));
-
 function readFolded(): Set<string> {
   try {
     const v = JSON.parse(window.localStorage.getItem(FOLD_KEY) ?? '[]');
@@ -230,7 +226,7 @@ function railOf(items: GroupItem[], open: { done: boolean; ghost: boolean; run: 
 
 export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: {
   group: RunGroup;
-  /** every row of the runs answer (who waits on whom, for the folded graph) */
+  /** every row of the runs answer (for the folded list) */
   runs: SwarmOutRun[];
   now: number;
   /** the Swarm Out panel: the title of the session it came from (the head's hover title) */
@@ -281,10 +277,7 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
       )}
       {folded ? (group.plan && (
         <div className="mt-1.5" data-testid="so-group-layers">
-          <ErrorBoundary fallback={null}><Suspense fallback={null}><PlanGraph plan={group.plan} runs={runs} label={title} onPick={(p) => {
-            const r = p.dispatch_id ? runs.find((x) => x.dispatch_id === p.dispatch_id) : undefined;
-            if (r) onOpenRun(r);
-          }} /></Suspense></ErrorBoundary>
+          <TaskFrame><TaskList task={taskOfPlan(group.plan, runs, [], now)} now={now} onOpen={onOpenRun} onReload={reloadRuns} /></TaskFrame>
         </div>
       )) : (
         <ul className="so-rail" role="list" data-testid="so-group-rail">

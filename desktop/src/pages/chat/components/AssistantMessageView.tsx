@@ -48,7 +48,7 @@ import { ErrorBoundary } from '../../../components/common/ErrorBoundary';
 // loaded only when a turn has a Swarm Run: it brings the Swarm Out panel (RunList, its
 // live module and the locale setup that module runs), which the chat view does not need
 const SwarmRunCard = lazy(() => import('./SwarmRunCard').then((m) => ({ default: m.SwarmRunCard })));
-// lazy like the Swarm Run card: the plan's graph reads runReview, which binds the app's
+// lazy like the Swarm Run card: the plan's list reads runReview, which binds the app's
 // i18n when it is imported, and a chat message must not load it at import
 const PlanCard = lazy(() => import('./PlanCard').then((m) => ({ default: m.PlanCard })));
 // the big card of a dispatch an id in the reply names (RefName), loaded on the first click

@@ -32,7 +32,7 @@
  *    Brain · where · elapsed, with no mode, no profile, no carrier chip a name already
  *    says, no package chip outside a group and no end line?
  *  - (dropped packages) is a package its agent discarded, and one behind it, drawn muted
- *    as discarded with its reason on the rail, in the plan's graph and in the group line,
+ *    as discarded with its reason on the rail and in the group line,
  *    never red and never "for the agent to handle"?
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
@@ -45,12 +45,10 @@ import en from '../../i18n/locales/en.json';
 import { RunBoard } from './RunBoard';
 import { FleetPills } from './FleetPills';
 import { boardPieces, doneDays, groupLine, type RunGroup } from './runGroups';
-import { planVerdict } from './PlanView';
 import { boardParts } from './runReview';
 import { _resetSharedPolls } from './runsPoll';
 import { displayTitle } from './title';
 import { nowSentence } from './runNow';
-import { PlanGraph } from './PlanGraph';
 
 vi.mock('../../services/swarmOut', () => {
   const never = () => new Promise(() => {});
@@ -549,16 +547,6 @@ describe('a dropped package is discarded, not failed', () => {
     for (const el of [line, ghost]) expect(el.outerHTML).not.toMatch(/status-error/);   // the live card's stop button is red, not these
     expect(within(g).queryByTestId('so-group-line-says')?.textContent ?? '').not.toMatch(/for the agent to handle|upstream/);
   });
-
-  it('the plan graph draws both muted, as discarded with their reasons', () => {
-    render(<PlanGraph plan={dropPlan()} runs={rows()} onPick={() => undefined} width={640} />);
-    const words = screen.getAllByTestId('so-pg-word');
-    const by = new Map(screen.getAllByTestId('so-plan-pkg').map((n, i) => [n.dataset.wp, words[i]]));
-    expect(by.get('W2')!.textContent).toBe('Discarded: the person said stop');
-    expect(by.get('W3')!.textContent).toBe('upstream W2 discarded');
-    for (const wp of ['W2', 'W3']) expect(by.get(wp)!.dataset.tone).toBe('muted');
-    expect(screen.getByTestId('so-plan-graph').outerHTML).not.toMatch(/status-error/);
-  });
 });
 
 describe('review: a dropped package is told apart the same way everywhere', () => {
@@ -590,17 +578,6 @@ describe('review: a dropped package is told apart the same way everywhere', () =
   it('a discarded run in a group with no plan document is not "for the agent to handle" either', () => {
     const g = groupOf([live(), ended('w2', 'closed', 10, { plan: 'pl_0000000e', wp: 'W2', why: 'discarded' })], null);
     expect(groupLine(g).map((x) => x.key)).toEqual([]);
-  });
-
-  it('the plan headline does not lead with a dropped package, and a done plan says how many were discarded', () => {
-    const rows = new Map([['w1', live()]]);
-    const open = plan('pl_0000000e', [pkg('W1', { dispatch_id: 'w1' }),
-      pkg('W2', { dispatch_id: 'w2', state: 'closed', dropped: true, dropped_why: 'x' }),
-      pkg('W3', { sent: false, state: 'upstream_closed', dispatches: 0, seconds: null, closed_upstream: ['W2'], dropped: true, dropped_why: 'upstream W2 dropped' })]);
-    expect(planVerdict(open, rows).kind).toBe('sent');
-    const done = plan('pl_0000000f', [pkg('W1', { state: 'done' }), pkg('W2', { state: 'closed', dropped: true })], { done: true });
-    expect(planVerdict(done, new Map())).toEqual({ kind: 'done', dropped: 1 });
-    expect(i18n.t('swarmOut.plan.allEnded', { count: 2, dropped: 1 })).toBe('All 2 packages ended (1 discarded)');
   });
 
   it('a long reason is cut on its line, whole on hover, never pushing the title out', async () => {

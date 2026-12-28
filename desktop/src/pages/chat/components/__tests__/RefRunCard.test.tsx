@@ -10,7 +10,7 @@ import { render, screen } from '@testing-library/react';
 
 const poll = vi.hoisted(() => ({ answer: { data: null as unknown, failed: false }, reload: vi.fn() }));
 vi.mock('../../../../components/swarm-out/runsPoll', () => ({ useSharedRuns: () => poll.answer, reloadRuns: poll.reload }));
-vi.mock('../PlanCard', () => ({ TimedOverlay: (p: { id: string }) => <div data-testid="overlay" data-id={p.id} /> }));
+vi.mock('../TimedOverlay', () => ({ TimedOverlay: (p: { id: string }) => <div data-testid="overlay" data-id={p.id} /> }));
 
 import { setOverlayCtxBridge } from '../../../../components/layout/overlayRegistry';
 import { RefRunCard } from '../RefRunCard';

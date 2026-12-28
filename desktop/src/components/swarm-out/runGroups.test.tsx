@@ -26,8 +26,6 @@ import { swarmOutService } from '../../services/swarmOut';
 import i18n from '../../i18n';
 import { RunBoard } from './RunBoard';
 import { boardPieces, groupKey, groupLine } from './runGroups';
-import { nodeLook } from './PlanGraph';
-import { planVerdict } from './PlanView';
 import { boardParts } from './runReview';
 import { _resetSharedPolls } from './runsPoll';
 
@@ -330,12 +328,10 @@ describe('the card, the walk and the sections', () => {
     expect(screen.getByTestId('so-group-more-ghost').textContent).toBe('3 waiting for upstream · W5, W6, W7');
     fireEvent.click(screen.getByTestId('so-group-fold'));
     expect(screen.queryByTestId('so-group-rail')).toBeNull();
-    // folded: the plan's DAG (PlanGraph, V16), its edges, no layered labels
-    const graph = await within(screen.getByTestId('so-group-layers')).findByTestId('so-plan-graph');
-    expect(within(graph).getAllByTestId('so-plan-pkg')).toHaveLength(7);
-    expect(within(graph).getAllByTestId('so-pg-edge').map((e) => `${e.dataset.u}>${e.dataset.v}`))
-      .toEqual(['W3>W4', 'W4>W5', 'W4>W6', 'W4>W7']);
-    expect(screen.queryAllByTestId('so-plan-layer')).toHaveLength(0);
+    // folded: the shared list, every run in its step
+    const list = within(screen.getByTestId('so-group-layers')).getByTestId('rl-list');
+    expect(within(list).getAllByTestId('rl-run')).toHaveLength(7);
+    expect(within(list).getAllByTestId('rl-step-head').map((h) => h.textContent)).toEqual(['Step 1 3 at the same time', 'Step 2 after run 3', 'Step 3 starts by itself once run 4 is finished']);
     expect(screen.getByTestId('so-group-line-says').textContent).toBe('1 running · 3 wait for W4');
     cleanup();
     board(rows);                                                    // the fold is kept
@@ -418,29 +414,6 @@ describe('a dropped package', () => {
     const ahead = boardPieces({ live: [live], recent: [went[0]], you: new Set(), all: went,
       plans: [plan('pl_00000001', [W1, W2, W3])] }).running[0];
     expect(ahead.kind === 'group' && groupLine(ahead.group).map((p) => p.key)).toEqual(['closed']);
-  });
-
-  it('the plan graph draws a dropped package neutral, its reason as the word, never on the person', () => {
-    const t = i18n.t.bind(i18n);
-    const rows = new Map(dropRows().map((r) => [r.dispatch_id, r]));
-    const sent = nodeLook(t, W1, rows);
-    expect(sent).toMatchObject({ dot: 'unknown', tone: null, you: false, glyph: '⊘',
-      word: `${i18n.t('swarmOut.review.closed.discarded')}: the person said stop` });
-    const ghost = nodeLook(t, W2, rows);
-    expect(ghost).toMatchObject({ dot: 'hollow', tone: null, you: false, ghost: true, glyph: '⊘', word: 'upstream W1 discarded' });
-    // an old "did not go out" of this call does not outrank the drop; "not sure" does
-    expect(nodeLook(t, W2, rows, { wp: 'W2', maybeSent: false })).toMatchObject({ tone: null, glyph: '⊘' });
-    expect(nodeLook(t, W2, rows, { wp: 'W2', maybeSent: true })).toMatchObject({ tone: 'attention', glyph: '?' });
-    // a row that is not closed wins over a plan view that is behind it
-    const ahead = new Map([['x1', run('x1', 'running', { plan: 'pl_00000001', wp: 'W1' })]]);
-    expect(nodeLook(t, W1, ahead)).toMatchObject({ dot: 'busy' });
-    // a closed one not dropped stays red, its downstream "upstream closed"
-    expect(nodeLook(t, { ...W1, dropped: false }, rows)).toMatchObject({ dot: 'error', tone: 'error' });
-    expect(nodeLook(t, { ...W2, dropped: false }, rows)).toMatchObject({ tone: 'error', glyph: '✕' });
-    // the plan card's verdict does not call the dropped package a closed upstream
-    expect(planVerdict(plan('pl_00000001', [W1, W2, W3]), rows)).toEqual({ kind: 'sent', dropped: ['W2'] });
-    expect(i18n.t('swarmOut.plan.allSentDropped', { wps: 'W2' })).toBe('Every package left is out · W2 will not go out');
-    expect(planVerdict(plan('pl_00000001', [W1, { ...W2, dropped: false }, W3]), rows).kind).toBe('closed');
   });
 
   it('three dropped packages not sent fold into one line that says they were dropped', async () => {

@@ -614,7 +614,7 @@ export interface SwarmOutPlanContent {
   notSent: { wp: string; detail: string; maybeSent: boolean }[];
   /** uncommitted files on this machine a sent package went without */
   dirty: { wp: string; count: number }[];
-  /** the plan's second card in one turn: its head line only (the graph is above) */
+  /** the plan's second card in one turn: one line (the list is above) */
   compact: boolean;
   at: string;
   /** the card as plain lines, for a channel reply */

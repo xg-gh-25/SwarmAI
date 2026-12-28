@@ -1,12 +1,13 @@
 /**
  * The Swarm Run card (design docs/design/2026-10-31-swarm-run.md §5.9; invariants I12,
  * I13). Questions:
- *  - is it the Swarm Out run list, filtered to this run's children (another run's
- *    children and ordinary runs are not on it), under the run's head line;
+ *  - does it list this run's children (another run's children and ordinary runs are not on
+ *    it), each once, under the run's head line;
  *  - is a child waiting for its lead run not "waiting for you", and does its row offer no
  *    accept or rerun (the backend's actions are rendered as they are);
- *  - is the run's plan on it (PlanView: every package in its layer, the ones not
- *    dispatched yet with what each waits for), above the children's list;
+ *  - is it the shared list of the run's plan: the children not dispatched yet in their step
+ *    with what each waits for, one that went out keeping what it waited for; and the run list
+ *    when the plan was not read;
  *  - does "Stop all" call the run's stop, and show only while a child runs;
  *  - does a chat swarm_run block render this card (a dispatch block still renders the
  *    dispatch card).
@@ -74,26 +75,61 @@ beforeEach(() => {
   } as never);
 });
 
+const rowOf = (root: HTMLElement, n: number) => within(root).getAllByTestId('rl-run').find((e) => e.dataset.n === String(n)) as HTMLElement;
+
 describe('SwarmRunCard', () => {
   it('lists only this run’s children under the run’s head, the waiting one not as yours', async () => {
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     await screen.findByText('Swarm Run · Add the export command');
     expect(screen.getByTestId('swarm-run-meta').textContent).toContain('SwarmAI · lead run full · 2 children');
     expect(screen.getByTestId('swarm-run-meta').textContent).toContain('$1.25');
-    await waitFor(() => expect(screen.getByText('W1 · part 1')).toBeTruthy());
-    expect(screen.getByText('W2 · part 2')).toBeTruthy();
+    const plan = await screen.findByTestId('swarm-run-plan');
+    await waitFor(() => expect(rowOf(plan, 1).dataset.state).toBe('run'));
+    expect(within(plan).getAllByTestId('rl-run').map((e) => [e.dataset.n, e.dataset.state])).toEqual([['1', 'run'], ['2', 'review'], ['3', 'waits']]);
+    expect(within(plan).getAllByTestId('rl-step-head')).toHaveLength(2);
+    expect(rowOf(plan, 3).textContent).toContain('docs');
+    expect(within(rowOf(plan, 3)).getByTestId('rl-state').textContent).toContain('Waits for runs 1, 2');
+    expect(within(plan).getByTestId('rl-tally').textContent).not.toContain('for you');
     expect(screen.queryByText('another run')).toBeNull();
     expect(screen.queryByText('an ordinary run')).toBeNull();
-    const you = screen.getByTestId('swarm-out-section-you');
-    expect(within(you).getByText('0')).toBeTruthy();
     expect(screen.queryByTestId('swarm-out-cmd-accept')).toBeNull();
+    expect(screen.queryByTestId('swarm-out-run-list')).toBeNull();       // each child once
+    expect(plan.textContent).not.toMatch(/\bW\d/);
+  });
+
+  it('keeps what a child waited for once it went out, and says it was sent early', async () => {
+    const [w1, w2, w3] = PLAN.packages;
+    svc.plans.mockResolvedValue([{ ...PLAN, packages: [w1, { ...w2, after: ['W1'], layer: 1, early: ['W1'] }, { ...w3, after: ['W1'], waits_for: ['W1'] }] }] as never);
+    render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     const plan = await screen.findByTestId('swarm-run-plan');
-    // the plan is drawn by PlanGraph (V16): a node per package, its waits in words
-    const graph = await within(plan).findByTestId('so-plan-graph');
-    const w3 = within(graph).getAllByTestId('so-plan-pkg').find((e) => e.dataset.wp === 'W3')!;
-    expect(w3.textContent).toContain('docs');
-    expect(w3.textContent).toContain('waits for W1, W2');
-    expect(within(plan).queryAllByTestId('so-plan-layer')).toHaveLength(0);
+    expect(svc.plans).toHaveBeenCalledWith({ run: RUN });
+    await waitFor(() => expect(rowOf(plan, 2).dataset.state).toBe('review'));
+    expect(within(plan).getAllByTestId('rl-step-head')[1].textContent).toContain('run 1');
+    expect(within(rowOf(plan, 2)).getByTestId('rl-why').textContent).toBe('Sent before run 1 was finished');
+  });
+
+  it('waits for the plan before it draws a list', async () => {
+    svc.plans.mockReturnValue(new Promise(() => {}));
+    render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
+    await screen.findByTestId('swarm-run-stop-all');                       // the runs are read
+    expect(screen.queryByTestId('swarm-out-run-list')).toBeNull();
+    expect(screen.queryByTestId('rl-list')).toBeNull();
+  });
+
+  it('says why the order is not known when the plan says so', async () => {
+    svc.plans.mockResolvedValue([{ ...PLAN, error: 'a cycle' }] as never);
+    render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
+    expect((await screen.findByTestId('swarm-run-plan')).textContent).toContain('The order of these runs is not known: a cycle');
+  });
+
+  it.each([['there is no plan', () => svc.plans.mockResolvedValue([])], ['its plan cannot be read', () => svc.plans.mockRejectedValue(new Error('down'))],
+  ])('lists the children from the runs alone when %s', async (_why, given) => {
+    given();
+    render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
+    await waitFor(() => expect(screen.getByText('W1 · part 1')).toBeTruthy());
+    expect(within(screen.getByTestId('swarm-out-section-you')).getByText('0')).toBeTruthy();
+    expect(screen.queryByText('another run')).toBeNull();
+    expect(screen.queryByTestId('swarm-run-plan')).toBeNull();
   });
 
   it('stops the whole run from its head while a child runs', async () => {
@@ -102,21 +138,18 @@ describe('SwarmRunCard', () => {
     await waitFor(() => expect(svc.stopSwarmRun).toHaveBeenCalledWith(RUN));
   });
 
-  it('says in a line when Stop all left a child running, and shows the plan above the children', async () => {
+  it('says in a line when Stop all left a child running', async () => {
     svc.stopSwarmRun.mockResolvedValueOnce({ stopped: [], not_stopped: ['so_000000000001'], lead_turn_stopped: true } as never);
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     fireEvent.click(await screen.findByTestId('swarm-run-stop-all'));
     expect((await screen.findByTestId('swarm-run-stop-failed')).textContent).toContain('Not everything stopped');
-    const plan = await screen.findByTestId('swarm-run-plan');
-    const list = screen.getByTestId('swarm-out-run-list');
-    expect(plan.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('offers no Stop all while the lead run cannot be read', async () => {
     svc.swarmRun.mockRejectedValue(new Error('down'));
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     await screen.findByText('The lead run cannot be read now.');
-    await waitFor(() => expect(screen.getByText('W1 · part 1')).toBeTruthy());
+    await waitFor(() => expect(rowOf(document.body, 1).dataset.state).toBe('run'));
     expect(screen.queryByTestId('swarm-run-stop-all')).toBeNull();
   });
 
@@ -137,17 +170,27 @@ describe('SwarmRunCard', () => {
 
   it('names the lead run by its title in a child’s big card', async () => {
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
-    const row = (await screen.findAllByTestId('swarm-out-row')).find((r) => r.getAttribute('data-id') === 'so_000000000002');
-    fireEvent.click(row!);
+    await waitFor(() => expect(rowOf(document.body, 2).dataset.state).toBe('review'));
+    fireEvent.click(within(rowOf(document.body, 2)).getByTestId('rl-row'));
     await waitFor(() => expect(screen.getByTestId('swarm-out-child-of-run').textContent)
       .toBe('part of Swarm Run “Add the export command”'));
+  });
+
+  it('lists a child’s earlier tries in its pop-up', async () => {
+    const tries = ['so_00000000000b', 'so_000000000002'].map((id, i) => ({ dispatch_id: id, sent_at: new Date(Date.now() - 9e6 + i * 6e6).toISOString(), hive: 'explorer', stage: i ? 'awaiting' : 'closed', ended: null }));
+    svc.plans.mockResolvedValue([{ ...PLAN, packages: PLAN.packages.map((p) => (p.wp === 'W2' ? { ...p, attempts: tries } : p)) }] as never);
+    render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
+    await screen.findByTestId('swarm-run-plan');
+    await waitFor(() => expect(rowOf(document.body, 2).dataset.state).toBe('review'));
+    fireEvent.click(within(rowOf(document.body, 2)).getByTestId('rl-row'));
+    expect(within(await screen.findByRole('dialog')).getAllByTestId('swarm-out-review-attempts').length).toBeGreaterThan(0);
   });
 
   it('shows no Stop all once nothing runs', async () => {
     svc.runs.mockResolvedValue({ runs: [child('so_000000000002', { state: 'stopped', stage: 'accepted', why: 'swarm_run' })], asks: [], answered: [] } as never);
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     await screen.findByText('Swarm Run · Add the export command');
-    await waitFor(() => expect(screen.getByText('W2 · part 2')).toBeTruthy());
+    await waitFor(() => expect(rowOf(document.body, 2).dataset.state).toBe('done'));
     expect(screen.queryByTestId('swarm-run-stop-all')).toBeNull();
   });
 });

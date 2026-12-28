@@ -11,7 +11,7 @@
 import { useEffect, useRef } from 'react';
 import { getOverlayCtxBridge } from '../../../components/layout/overlayRegistry';
 import { reloadRuns, useSharedRuns } from '../../../components/swarm-out/runsPoll';
-import { TimedOverlay } from './PlanCard';
+import { TimedOverlay } from './TimedOverlay';
 
 const WAIT_MS = 8_000;
 
