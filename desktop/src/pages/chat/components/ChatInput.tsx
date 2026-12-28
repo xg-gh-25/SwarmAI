@@ -962,7 +962,8 @@ export function ChatInput({
                 next to the ring), then the one send/stop slot. */}
             <div className="flex items-center gap-2">
               <ProjectAgentChip fact={promptMetadata?.projectAgent} />
-              <TSCCPopoverButton sessionId={sessionId ?? null} metadata={promptMetadata ?? null} />
+              <TSCCPopoverButton sessionId={sessionId ?? null} metadata={promptMetadata ?? null}
+                ringPct={contextPct} onRestart={onRefreshContext} busy={isStreaming} restartOff={disabled} />
               <ContextUsageRing pct={contextPct ?? null} level={contextLevel ?? null} />
               {onRefreshContext && (
                 <button

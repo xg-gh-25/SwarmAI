@@ -1,35 +1,43 @@
 /**
- * TSCC context button + slide-out panel for the ChatInput bottom row.
- *
- * Renders a ``layers`` Material Symbol button that toggles a tabbed
- * context panel (``SystemPromptModule``): Files / Recall / Security / Prompt.
+ * The ``layers`` button of the ChatInput bottom row and the panel it opens: "What Swarm sees
+ * in this chat" (components/sees; docs/design/2026-12-29-what-swarm-sees.md). This file owns
+ * where the panel stands and when it goes; what is in it is ``SeesPanel``'s.
  *
  * PANEL GEOMETRY (the reason this is not a plain popover):
- *   The panel is ANCHORED at its bottom-right corner to the TSCC button and
- *   grows toward the TOP-LEFT, flying out with a scale+fade animation whose
- *   transform-origin is bottom-right. It is bounded to a SAFE region so it can
- *   never overlap the chrome or leave the window:
+ *   The panel is ANCHORED at its bottom-right corner to the button and grows toward the
+ *   TOP-LEFT, flying out with a scale+fade animation whose transform-origin is bottom-right.
+ *   It is bounded to a SAFE region so it can never overlap the chrome or leave the window:
  *     - left  edge ≥ LEFT_NAV (160px) + margin  → never covers the left nav
- *     - top   edge ≥ CHAT_TOP (68px)  + margin  → never covers the chat tab bar
+ *     - top   edge ≥ CHAT_TOP (74px)  + margin  → never covers the chat tab bar
  *     - right/bottom clamped inside the window   → never overflows the app window
- *   The panel's width/height are the min of its preferred size and the space
- *   actually available in that safe region, so content scrolls INSIDE rather
- *   than pushing past a boundary. Recomputed on open + scroll + resize.
+ *   It is as wide as that region allows, up to MAX_W, and as high as its content, up to the
+ *   region: past that it scrolls INSIDE. Recomputed on open + scroll + resize, and when
+ *   anything around the button changes size (the Canvas beside the chat moves the button
+ *   after the window's own resize event).
  *
  * Rendered via ``createPortal`` to ``document.body`` to escape overflow-hidden
- * ancestors. Dismissal: click-outside, Escape, tab-switch (sessionId change).
+ * ancestors. Dismissal: click-outside, Escape (the reader over it goes first), its own close
+ * button, tab-switch (sessionId change).
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { SystemPromptMetadata } from '../../../types';
-import { SystemPromptModule } from './TSCCModules';
+import { SeesPanel } from '../../../components/sees/SeesPanel';
 import { useEscape } from '../../../hooks/useLayer';
 
 export interface TSCCPopoverButtonProps {
   sessionId: string | null;
   metadata: SystemPromptMetadata | null;
+  /** What the ring beside this button says (the conversation and its tools counted too). */
+  ringPct?: number | null;
+  /** The refresh beside the ring: restarts the chat with a summary. */
+  onRestart?: () => void;
+  /** Swarm is answering, so the chat cannot be restarted now. */
+  busy?: boolean;
+  /** It cannot be restarted now for another reason (no connection, a restart going on). */
+  restartOff?: boolean;
 }
 
 // Safe-bound constants: LayoutContext's LEFT_SIDEBAR_WIDTH (160), and the chat's top
@@ -38,30 +46,20 @@ export interface TSCCPopoverButtonProps {
 const LEFT_NAV_RIGHT = 160;
 const CHAT_TOP = 74;
 const MARGIN = 12; // breathing room from each chrome edge
-// Responsive-LARGE: the panel fills most of the safe region (bounded by the
-// left-nav on the left and the tab-bar on top) rather than a small fixed box —
-// the mockup's summary strip + charts + recall cards need room to breathe. We
-// cap at a comfortable max so it doesn't stretch absurdly wide on a huge monitor,
-// but on a normal window it grows to ~72% width / ~82% height of the safe region.
-const MAX_W = 720;
-const MAX_H = 720;
-const MIN_W = 340;
-const MIN_H = 300;
-// Below this the panel is not usable at all — the tab bar alone needs more than
-// this. Under the floor we close rather than render a sliver (or keep a stale
-// oversized box that would overlap the chrome).
+/** Wide enough for its rows of three files and four tiles; no wider on a large screen. */
+const MAX_W = 880;
+// Below this the panel is not usable at all. Under the floor we close rather than render a
+// sliver (or keep a stale oversized box that would overlap the chrome).
 const FLOOR = 120;
-const FILL_W = 0.72; // fraction of available safe width to occupy
-const FILL_H = 0.82; // fraction of available safe height to occupy
 
 interface PanelBox {
   right: number; // px from viewport right edge
   bottom: number; // px from viewport bottom edge
   width: number;
-  height: number;
+  maxHeight: number;
 }
 
-export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProps) {
+export function TSCCPopoverButton({ sessionId, metadata, ringPct, onRestart, busy, restartOff }: TSCCPopoverButtonProps) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -77,6 +75,13 @@ export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProp
     prevSessionIdRef.current = sessionId;
   }, [sessionId]);
 
+  // Closed by the person: the focus goes back to the button. (Not when a press elsewhere
+  // closed it: that press has already said where the focus goes.)
+  const close = useCallback(() => {
+    setIsOpen(false);
+    buttonRef.current?.focus();
+  }, []);
+
   // Click-outside + Escape dismissal — listeners only while open.
   useEffect(() => {
     if (!isOpen) return;
@@ -84,7 +89,9 @@ export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProp
       const target = e.target as Node;
       if (
         popoverRef.current?.contains(target) ||
-        buttonRef.current?.contains(target)
+        buttonRef.current?.contains(target) ||
+        // the reader is over the panel, not outside it
+        (target instanceof Element && target.closest('[data-sees-reader]'))
       ) {
         return;
       }
@@ -95,9 +102,9 @@ export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProp
       document.removeEventListener('mousedown', handleMouseDown);
     };
   }, [isOpen]);
-  // Escape closes the popover; the full-prompt dialog opened from it is a layer above
-  // it and takes Escape first.
-  useEscape(isOpen, () => setIsOpen(false), popoverRef);
+  // Escape closes the panel; the reader opened from it is a layer above it and takes
+  // Escape first.
+  useEscape(isOpen, close, popoverRef);
 
   // Compute the safe box: anchored bottom-right to the button, grown toward
   // top-left, clamped so it never crosses the nav / tab bar / window edges.
@@ -139,15 +146,7 @@ export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProp
       return;
     }
 
-    // Responsive-LARGE sizing: occupy a generous fraction of the safe region,
-    // clamped to [MIN, MAX] AND hard-capped at the region itself so it can NEVER
-    // overlap the left-nav / tab-bar / window edge. On a small window it shrinks
-    // to fit (down to MIN or the region, whichever is smaller) and scrolls inside
-    // — it is always VISIBLE, never hidden and never overflowing.
-    const width = Math.min(availW, Math.max(MIN_W, Math.min(MAX_W, Math.round(availW * FILL_W))));
-    const height = Math.min(availH, Math.max(MIN_H, Math.min(MAX_H, Math.round(availH * FILL_H))));
-
-    setBox({ right, bottom, width, height });
+    setBox({ right, bottom, width: Math.min(availW, MAX_W), maxHeight: availH });
   }, []);
 
   const handleToggle = () => {
@@ -157,12 +156,18 @@ export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProp
     });
   };
 
+  const shown = isOpen && !!box;
+  useEffect(() => { if (shown) popoverRef.current?.focus(); }, [shown]);
+
   useEffect(() => {
     if (!isOpen) return;
     const on = () => recompute();
     window.addEventListener('resize', on);
     window.addEventListener('scroll', on, true);
+    const around = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(on);
+    for (let el = buttonRef.current?.parentElement; el; el = el.parentElement) around?.observe(el);
     return () => {
+      around?.disconnect();
       window.removeEventListener('resize', on);
       window.removeEventListener('scroll', on, true);
     };
@@ -196,24 +201,13 @@ export function TSCCPopoverButton({ sessionId, metadata }: TSCCPopoverButtonProp
         <div
           ref={popoverRef}
           role="dialog"
+          tabIndex={-1}
           aria-label={t('ui.TSCCPopoverButton.panelLabel')}
-          style={{
-            position: 'fixed',
-            right: box.right,
-            bottom: box.bottom,
-            width: box.width,
-            height: box.height,
-            zIndex: 9999,
-          }}
-          className="
-            animate-tscc-panel flex flex-col
-            bg-[var(--color-card)] border-2 border-[var(--color-primary)]/70
-            rounded-xl shadow-2xl overflow-hidden
-          "
+          style={{ right: box.right, bottom: box.bottom, width: box.width, maxHeight: box.maxHeight, zIndex: 9999 }}
+          className="sw-panel app-raised animate-tscc-panel"
+          data-testid="sees-panel"
         >
-          <div className="flex-1 min-h-0 p-3">
-            <SystemPromptModule sessionId={sessionId} metadata={metadata} />
-          </div>
+          <SeesPanel key={sessionId} sessionId={sessionId} named={metadata} ringPct={ringPct} onRestart={onRestart} busy={busy} restartOff={restartOff} onClose={close} />
         </div>,
         document.body,
       )}

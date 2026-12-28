@@ -80,10 +80,6 @@ export const EXCEPTIONS = [
   { text: 'answer-question', reason: 'SSE log label in services/chat.ts (a route name in the console, never shown)' },
   { text: 'cmd-permission-continue', reason: 'SSE log label in services/chat.ts (a route name in the console, never shown)' },
   { text: 'User answers: ${…}', reason: 'the skill-creation message sent to the model, never shown as UI text' },
-  {
-    text: 'Workspace: SwarmWS (General)',
-    reason: "TSCC scopeLabel default: mirrors the backend's scope_label and TSCCPanel compares it as a value",
-  },
 ];
 
 /** Patterns allowed as they are. Each with its reason. */

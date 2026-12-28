@@ -34,6 +34,7 @@ import re
 from typing import Any, AsyncIterator, Callable, Optional, TYPE_CHECKING
 from uuid import uuid4
 
+from . import prompt_parts
 from . import session_events
 from .turn_writer import TurnWriter
 from . import transcript_feed  # noqa: F401 — publishes out-of-turn transcript changes
@@ -242,7 +243,7 @@ def _record_ddd_inject(outcome: str) -> None:
 # exception-family reasons are dynamic ("unified_exception:<Type>", ...) → prefix-matched.
 # Each prefix is listed in FULL: startswith("unified_exception:") does NOT match
 # "inject_exception:Foo", so a new family needs its own entry here.
-# "flatten_exception:" is a TSCC-panel-side break — recall itself was unaffected
+# "flatten_exception:" is a break of the "What Swarm sees" panel's hit list — recall itself was unaffected
 # and the injected block still shipped — but it is a genuine structural defect
 # (BucketedRecall shape drift), so it alarms as a failure rather than being filed
 # as by-design informational. Under-alarming on a real bug is the worse error.
@@ -399,8 +400,9 @@ def _prepend_block_to_query(query_content: Any, block: Optional[str]) -> Any:
     return f"{block}\n\n{query_content}"
 
 
-def _dispatch_digest(session: Optional[str]) -> Optional[str]:
-    """The block of runs this session dispatched that changed since it last saw them
+def _dispatch_digest(session: Optional[str]) -> tuple[Optional[str], dict]:
+    """(block, its part's facts: how many runs it names, how many of them go on). The block
+    says which runs this session dispatched changed since it last saw them
     (core/swarm_out_follow.digest), recorded as seen now; None when there are none, on
     a Hive, or when reading them failed (a turn never waits on it). Seen is recorded as
     the block is put on the query: a turn that then fails does not show it again, and
@@ -408,16 +410,19 @@ def _dispatch_digest(session: Optional[str]) -> Optional[str]:
     hook context carries, the one run_owner_gate exports to the Swarm Out CLI."""
     import os
     if os.environ.get("SWARMAI_MODE") == "hive":
-        return None
+        return None, {}
     try:
-        from . import swarm_out_follow
+        from . import swarm_out, swarm_out_follow
         block, shown = swarm_out_follow.digest(session)
         if block:
             swarm_out_follow.mark_seen(session, shown, keep=swarm_out_follow.listed_ids())
-        return block
+        named = [r for r in (swarm_out.snapshot() or {}).get("runs") or []
+                 if isinstance(r, dict) and r.get("dispatch_id") in shown] if block else []
+        return block, {"count": len(shown),
+                       "running": sum(not swarm_out_follow._settled(r) for r in named)}
     except Exception:  # noqa: BLE001 — a digest that fails is not shown; the turn goes on
         logger.warning("session_router: dispatched-runs digest failed", exc_info=True)
-        return None
+        return None, {}
 
 
 #: the verdict of ``_placement_audience`` on the send's agent config (read by prompt_builder)
@@ -524,6 +529,26 @@ def _decide_ui_block(unit: Any, editor_context: Optional[dict], first_query: boo
     return block
 
 
+def _ui_parts(ui_block: Optional[str], editor_context: Optional[dict]) -> list[dict]:
+    """The part of a UI-state block (none for the one-line "unchanged" form: what the model
+    knows is still the block it was given before)."""
+    if not ui_block or ui_block == UI_STATE_UNCHANGED:
+        return []
+    canvas = (editor_context or {}).get("canvas") or {}
+    # `open` is also true for a Canvas folded to the side rail
+    shown = canvas.get("visible") or ("open" if canvas.get("open") else "hidden")
+    return [prompt_parts.part("ui", ui_block, facts={
+        "canvas": {"open": "open", "rail": "folded"}.get(shown, "closed")})]
+
+
+def _message_parts(unit: Any) -> list[dict]:
+    """The parts put on the message being made ready so far (``unit._next_parts``)."""
+    parts = getattr(unit, "_next_parts", None)
+    if not isinstance(parts, list):
+        parts = unit._next_parts = []
+    return parts
+
+
 def _build_session_context_block(
     session_block: Optional[str], recall_block: Optional[str],
 ) -> Optional[str]:
@@ -553,20 +578,15 @@ def _build_dynamic_prefix_block(
     ui_block: Optional[str],
     session_block: Optional[str] = None,
 ) -> Optional[str]:
-    """TSCC/security-scan alignment (run_380413c5) — SSoT builder for the
-    session-context + recall + UI-SENSE prefix block. Returns the exact block string
-    put in front of the query (or ``None`` when empty).
+    """SSoT builder for the session-context + recall + UI-SENSE prefix block. Returns the
+    exact block string put in front of the query (or ``None`` when empty).
 
     ``session_block`` not None (the first query of a new subprocess): the block
     starts with the wrapped session context, which holds ``recall_block`` too.
     ``session_block`` None (any later query): ``recall_block`` alone, as before.
     The UI-SENSE block comes last in both.
 
-    Extracted so the send-site can capture EXACTLY what was delivered onto the
-    query (for TSCC ``full_text`` + the security-scan panel) without a fragile
-    before/after diff of ``query_content`` — a diff is ambiguous for the
-    multimodal ``list`` shape (Gate-1 P1/P2). ``_compose_turn_prefix`` returns
-    this text for both the query and the capture (a steer prepends *ui_block* alone).
+    ``_compose_turn_prefix`` is its one caller (a steer prepends *ui_block* alone).
     """
     parts: list[str] = []
     if session_block is not None:
@@ -589,10 +609,7 @@ def _build_terminal_prefix_block(terminal_context: Optional[dict]) -> Optional[s
     string ``_prepend_terminal_to_query`` prepends (or ``None`` when empty).
 
     Sibling of ``_build_dynamic_prefix_block`` / ``_build_resume_prefix_block``:
-    the send-site reads this to capture EXACTLY what was delivered onto the query
-    (for TSCC ``full_text`` + the security-scan panel) WITHOUT a fragile
-    before/after diff of ``query_content`` (ambiguous for the multimodal list
-    shape). One source of truth: both the prefixer and the metadata-capture read it.
+    the prefixer and the part recorded for the "What Swarm sees" panel read the same text.
 
     Why the terminal block is delivered on the query channel at all: for Claude,
     ``role: system`` is the non-spoofable operator channel with the WEAKEST
@@ -712,13 +729,11 @@ def _prepend_resume_to_query(
 
 
 def _build_resume_prefix_block(resume_block: Optional[str]) -> Optional[str]:
-    """TSCC/security-scan alignment (run_380413c5) — SSoT builder for the resume
-    prefix block. Returns the exact block ``_prepend_resume_to_query`` prepends
+    """SSoT builder for the resume prefix block. Returns the exact block ``_prepend_resume_to_query`` prepends
     (header + resume history + footer), or ``None`` when the resume block is empty.
 
-    Sibling of ``_build_dynamic_prefix_block``: the send-site reads this to capture
-    the delivered resume text for TSCC ``full_text`` / security-scan, instead of
-    diffing ``query_content`` (Gate-1 P1/P2).
+    Sibling of ``_build_dynamic_prefix_block``: the prefixer and the part recorded for
+    the "What Swarm sees" panel read the same text.
     """
     if not resume_block or not resume_block.strip():
         return None
@@ -727,37 +742,6 @@ def _build_resume_prefix_block(resume_block: Optional[str]) -> Optional[str]:
         f"{resume_block.strip()}\n\n"
         f"{_RESUME_QUERY_FOOTER}"
     )
-
-
-# TSCC/security-scan alignment (run_380413c5): the provenance separator that marks
-# where the per-turn query-channel context (resume / recall / SENSE) begins in the
-# published full_text. TSCC's "System Prompt" modal + the security-scan panel read
-# full_text; before this, full_text = options.system_prompt only, so the
-# query-channel blocks (up to ~150K of resume history — the highest PII-risk
-# content) were invisible to BOTH panels. Composing full_text = base + separator +
-# delivered_prefix makes the actual delivered prompt visible + scannable.
-_FULLTEXT_PREFIX_SEPARATOR = (
-    "\n\n=== TURN QUERY-CHANNEL CONTEXT "
-    "(delivered with the user message this turn) ===\n"
-)
-
-
-def _compose_full_text(base_system_prompt: str, delivered_prefix: Optional[str]) -> str:
-    """TSCC/security-scan alignment (run_380413c5) — compose the published
-    ``full_text`` from the stable base system prompt + this turn's delivered
-    query-channel prefix (any of: the resume block, the session context on a
-    subprocess's first query, recall, the UI state, the terminal or dispatch
-    block; or nothing).
-
-    ALWAYS recomposed from ``base_system_prompt`` (never from a prior turn's
-    full_text) so consecutive turns do not COMPOUND prefixes. Empty prefix →
-    returns the base VERBATIM (flag-OFF / no-prefix turn is byte-identical to the
-    old behavior — the regression lock).
-    """
-    base = base_system_prompt or ""
-    if not delivered_prefix:
-        return base
-    return f"{base}{_FULLTEXT_PREFIX_SEPARATOR}{delivered_prefix}"
 
 
 def _is_warm_reuse(unit: Any, sender_key: Optional[tuple] = None) -> bool:
@@ -850,8 +834,8 @@ def _compose_turn_prefix(
     session_block: Optional[str],
 ) -> Optional[str]:
     """The dynamic prefix of THIS turn's query — one decision for what is
-    prepended and what the TSCC capture records (cold spawn and warm reuse use the
-    same path).
+    prepended (cold spawn and warm reuse use the same path). The UI state is recorded
+    here as its part, like every other block where it is put in.
 
     First query of a new subprocess: the wrapped session context
     (``session_block`` + this turn's DDD/contract/recall stash), then the full
@@ -859,6 +843,7 @@ def _compose_turn_prefix(
     later query: the recall stash and the UI-state block (or its one-line forms),
     as before. ``None`` when there is nothing to prefix."""
     ui_block = _decide_ui_block(unit, editor_context, first_query=first_query)
+    _message_parts(unit).extend(_ui_parts(ui_block, editor_context))
     recall_block = getattr(unit, "_recall_query_block", None)
     if first_query:
         _keep_session_context(unit, _build_session_context_block(session_block, recall_block),
@@ -869,80 +854,48 @@ def _compose_turn_prefix(
     )
 
 
+def _recall_facts(keywords: str, message: str, hits: Optional[list[dict]]) -> dict:
+    """The search behind a ``looked`` part: its words, the *message* they come from (which
+    says what of them is a password: routers/tscc.py) and what it found."""
+    return {"keywords": keywords.split()[:32], "message": message, "hits": hits or []}
+
+
 def _flatten_recall_hits(result: Any) -> list[dict]:
-    """Flatten a BucketedRecall into TSCC's structured per-hit list — the REAL
-    hits that were recalled this turn (source + score + domain), NOT a re-run.
+    """What a recall found, for the "What Swarm sees" panel: the REAL hits of this turn,
+    not a re-run, in the order the block shows them.
 
-    Shape per hit: {domain, source, score, method, text}; the "not shown" notes the
-    budget adds (``kind == "omitted"``) are not hits and are left out. Size-bounded by
-    the recall caps (max_sections=3/domain) and the 400-character text preview, so
-    this is a few KB. Best-effort: a per-hit shape surprise is skipped and a
-    structural failure returns the partial list — it never raises, because a
-    panel-observability helper must not break the recall leg. It does LOG and
-    count that degradation, so a silently shortened list is still visible."""
+    Shape per hit: {domain, source, heading, date, session_id, text}, the text whole (a
+    budget chose which hits are shown, never how much of one). The recalled sections of
+    MEMORY.md are one hit: the domain hands them over as one text. The "not shown" notes
+    the budget adds (``kind == "omitted"``) are not hits and are left out. Best-effort: a
+    per-hit shape surprise is skipped and a structural failure returns the partial list,
+    logged and counted: it never raises, because a panel helper must not break recall."""
     hits: list[dict] = []
-    # Hit dict shapes VARY per domain (verified against recall_multi.py + graph_store):
-    #   library:       {source, heading, content, score}          score in [0,1]
-    #   ddd:           {doc, section, score, (content)}            score in [0,1]
-    #   context_files: {section, (content)}                       NO score
-    #   session:       {text}                                     NO source, NO score
-    # Probe the REAL keys, synthesize a source where the domain has none, and only
-    # surface a score when it's a real normalized [0,1] value (adversarial HIGH,
-    # run_abab234c: old probes gave blank sources / false 0.0).
-    def _source_for(domain: str, h: dict) -> str:
-        if h.get("doc") and h.get("section"):
-            return f"{h['doc']} § {h['section']}"
-        cand = (h.get("source_file") or h.get("source") or h.get("heading")
-                or h.get("section") or "")
-        if cand:
-            return str(cand)
-        if domain == "session":
-            return "past session"
-        return ""
-
-    def _score_for(h: dict):
-        # Only real normalized [0,1] scores. context_files/session have none
-        # (return None -> UI omits the number).
-        raw = h.get("recall_score", h.get("score", h.get("fts_score")))
-        if raw is None:
-            return None
-        try:
-            return round(float(raw), 3)
-        except (TypeError, ValueError):
-            return None
-
     try:
-        buckets = getattr(result, "buckets", None) or {}
-        layers = getattr(result, "hit_layers", None) or {}
-        for domain, bucket in buckets.items():
-            method = layers.get(domain, "")
-            for h in (bucket or []):
-                if not isinstance(h, dict) or h.get("kind") == "omitted":
-                    continue        # a "not shown" note names hits; it is not one
-                text = (h.get("text") or h.get("content") or h.get("body")
-                        or h.get("heading") or "")
-                score = _score_for(h)
+        for domain, bucket in (getattr(result, "buckets", None) or {}).items():
+            found = [h for h in (bucket or []) if isinstance(h, dict) and h.get("kind") != "omitted"]
+            if domain == "context_files" and found:
+                names = [str(h.get("section") or "") for h in found]
+                found = [{"source": "MEMORY.md", "heading": " · ".join(n for n in names if n),
+                          "content": found[0].get("content")}]
+            for h in found:
                 hits.append({
                     "domain": str(domain),
-                    "source": _source_for(str(domain), h)[:200],
-                    "score": score if score is not None else 0.0,
-                    "has_score": score is not None,
-                    "method": str(method),
-                    "text": str(text)[:400],
+                    "source": str(h.get("source_file") or h.get("source") or ""),
+                    "heading": str(h.get("heading") or h.get("section") or ""),
+                    "date": str(h.get("date") or "")[:10],
+                    "session_id": str(h.get("session_id") or ""),
+                    "text": str(h.get("text") or h.get("content") or h.get("body") or ""),
                 })
     except Exception as exc:  # noqa: BLE001 — structuring must never break recall
-        # Returning the partial list is right for a panel helper on the chat hot
-        # path, but it must not be the module's one SILENT degradation: every
-        # other leg here logs and counts. A structural change in BucketedRecall
-        # would otherwise just shorten the hit list, and the panel would quietly
-        # under-report forever (review run_abab234c, LOW #10).
+        # A structural change in BucketedRecall would otherwise just shorten the list,
+        # and the panel would quietly under-report.
         _record_recall_degraded(f"flatten_exception:{type(exc).__name__}")
         logger.warning(
             "recall hit flattening failed after %d hit(s) — panel will show a "
             "partial list (recall itself is unaffected): %s: %s",
             len(hits), type(exc).__name__, exc,
         )
-        return hits
     return hits
 
 
@@ -1098,15 +1051,18 @@ def _resolve_active_project(
                                  session_bound_project=session_bound_project)
 
 
-def _deliver_block(unit: Any, block: str) -> None:
+def _deliver_block(unit: Any, block: str, part_id: str, *, facts: Optional[dict] = None,
+                   recall: Optional[dict] = None) -> None:
     """Put an injected block where this turn's model will see it: the per-turn
     query-prefix stash, on a cold spawn and a warm reuse alike. The system prompt is
     never touched: it stays byte-identical across sessions so its cache is reused,
     and a reused subprocess would discard it anyway. Appends, so a DDD block and a
     recall block on the same turn both arrive. Every recall-side injection goes
     through here, so this is where the session's injected size (the budget) is
-    counted."""
+    counted and where the block becomes a part of what Swarm sees (``part_id``:
+    ``looked``, with the search behind it in ``recall``, or ``brain``)."""
     unit._recall_chars = _recall_chars_used(unit) + len(block)
+    _message_parts(unit).append(prompt_parts.part(part_id, block, facts=facts, recall=recall))
     prev = getattr(unit, "_recall_query_block", None)
     prev = prev if isinstance(prev, str) else ""
     unit._recall_query_block = (prev + "\n\n" + block.strip()) if prev else block.strip()
@@ -1175,7 +1131,7 @@ async def _maybe_inject_ddd(
     try:
         await executors.run_in(
             "io", _inject_ddd_for_active_project, user_message, project,
-            lambda block: _deliver_block(unit, block))
+            lambda block: _deliver_block(unit, block, "brain", facts={"brain": project[0]}))
     except Exception as exc:  # noqa: BLE001 — additive leg must never break recall
         _record_ddd_inject(f"declined:exception:{type(exc).__name__}")
         logger.warning("DDD inject failed (proceeding without DDD): %s: %s",
@@ -1225,7 +1181,7 @@ async def _maybe_inject_contract(project: str, unit: Any) -> None:
         block = await executors.run_in("io", _contract_block, project)
         if not block:
             return
-        _deliver_block(unit, "\n\n" + block + "\n")
+        _deliver_block(unit, "\n\n" + block + "\n", "brain", facts={"brain": project})
         if isinstance(ctx, dict):
             ctx["_project_agent_block"] = block
             ctx[PROJECT_AGENT_BRAIN_KEY] = project
@@ -1332,7 +1288,7 @@ async def _maybe_followup_recall(
                 + (getattr(unit, "_recall_history", "") or ""))
         project = getattr(unit, "_active_project", None) or (None, "no_signal")
         t0 = time.perf_counter()
-        body, _hits = await executors.run_in(
+        body, hits = await executors.run_in(
             "io", _unified_recall_body, keywords, project, seen,
             getattr(unit, "_app_session_id", None) or unit.session_id, True)
         ms = (time.perf_counter() - t0) * 1000.0
@@ -1360,7 +1316,7 @@ async def _maybe_followup_recall(
             logger.info("follow-up recall (new topic) matched nothing | keywords=%s | %.0fms",
                         keywords[:80], ms)
             return ms
-        _deliver_block(unit, f"\n\n{block}")
+        _deliver_block(unit, f"\n\n{block}", "looked", recall=_recall_facts(keywords, user_message, hits))
         logger.info("follow-up recall (new topic #%d) injected: +%d chars into the query | "
                     "keywords=%s | %.0fms", unit._recall_followups, len(body),
                     keywords[:80], ms)
@@ -1591,7 +1547,8 @@ async def _maybe_inject_recall_inner(
             )
             # Into the query-prefix stash, after any DDD block this turn already
             # put there (cold spawn and warm reuse alike).
-            _deliver_block(unit, f"\n\n{_recall_block}")
+            _deliver_block(unit, f"\n\n{_recall_block}", "looked",
+                           recall=_recall_facts(keywords, user_message, _structured_hits))
             _remember_recall(unit, keywords, recalled)
             # Observability (loud-on-success counterpart to loud-on-degradation):
             # recall succeeds SILENTLY otherwise, so "0 recall lines in the log"
@@ -1607,26 +1564,6 @@ async def _maybe_inject_recall_inner(
             # system-prompt size the model sees on message #1, and how long the
             # recall leg took (design §2 P2/P3).
             _recall_tok = ContextDirectoryLoader.estimate_tokens(recalled)
-            # TSCC recall snapshot (read-only panel) — fire-and-forget stash of the
-            # STRUCTURED hits (source/score/domain) that were ACTUALLY recalled this
-            # turn. NO new recall computation and NO re-run: _structured_hits was
-            # extracted from the SAME BucketedRecall that produced the injected block
-            # above — it is the real session state, not a simulation. `body` is kept
-            # ONLY as a fallback for rendering when structured is None.
-            # O(1) reference assignment (list already built); guarded so a panel
-            # stash can never raise into the chat recall leg.
-            try:
-                unit._recall_snapshot = {
-                    "ran": True,
-                    "hits": _structured_hits or [],
-                    "body": recalled if not _structured_hits else "",
-                    "tokens": _recall_tok,
-                    "latency_ms": _recall_ms or 0.0,
-                    "keywords": keywords.split()[:32],
-                }
-            except Exception:  # noqa: BLE001 — snapshot must never break recall
-                logger.debug("_maybe_inject_recall_inner: suppressed exception on a fail-safe path", exc_info=True)
-                pass
             logger.info(
                 "recall injected: +%d chars (~%d tok) into the query | keywords=%s",
                 len(recalled), _recall_tok, keywords[:80],
@@ -1653,28 +1590,9 @@ async def _maybe_inject_recall_inner(
             # recall (the keyword-only blind spot).
             from .injected_blocks import RECALL_MISS as _miss_block
             _remember_recall(unit, keywords, "")
-            _deliver_block(unit, f"\n\n{_miss_block}")
-            # Stash a snapshot for the TSCC panel on THIS branch too. Recall ran
-            # — it just matched nothing. Without a snapshot the endpoint returns
-            # its default (ran=False) and the panel says "no recall this session",
-            # which is a different and wrong statement: it hides a systematic
-            # keyword miss behind "the feature didn't run" (review run_abab234c,
-            # MED #6). ran=True with zero hits is the honest report, and it is
-            # what makes the panel's "ran but matched nothing" branch reachable.
-            # tokens=0 because nothing was recalled; the re-search nudge appended
-            # above is prompt text, not recalled knowledge.
-            try:
-                unit._recall_snapshot = {
-                    "ran": True,
-                    "hits": [],
-                    "body": "",
-                    "tokens": 0,
-                    "latency_ms": _recall_ms or 0.0,
-                    "keywords": keywords.split()[:32],
-                }
-            except Exception:  # noqa: BLE001 — snapshot must never break recall
-                logger.debug("_maybe_inject_recall_inner: suppressed exception on a fail-safe path", exc_info=True)
-                pass
+            # recorded as looked up too: it ran and matched nothing, which is not the
+            # same as never having run (the panel says which)
+            _deliver_block(unit, f"\n\n{_miss_block}", "looked", recall=_recall_facts(keywords, user_message, []))
             logger.info(
                 "recall ran but matched nothing | keywords=%s | "
                 "first-msg context: base=%d tok (no recall) | recall_leg=%.0fms",
@@ -4464,8 +4382,9 @@ class SessionRouter:
         ui_block = _decide_ui_block(unit, editor_context, first_query=False)
         query = _prepend_block_to_query(query, ui_block)
         query = _prepend_terminal_to_query(query, terminal_context)
-        prefix = "\n\n".join(p for p in (_build_terminal_prefix_block(terminal_context),
-                                          ui_block) if p)
+        carried = _ui_parts(ui_block, editor_context)
+        if terminal_block := _build_terminal_prefix_block(terminal_context):
+            carried.append(prompt_parts.part("terminal", terminal_block))
         try:
             inflight = await session_pending.mark_steer_inflight(
                 session_id, row_id, terminal_context=terminal_context)
@@ -4503,8 +4422,7 @@ class SessionRouter:
                 unit._steer_rows.pop(msg_uuid, None)
                 await self._release_steer_row(unit, session_id, row_id, kick=False)
                 return False
-        if prefix:
-            unit._steer_query_prefixes[msg_uuid] = prefix
+        prompt_parts.give_steer(unit, msg_uuid, carried)
         logger.info("session_router.steer_written session_id=%s uuid=%s client_id=%s",
                     session_id, msg_uuid, client_id)
         self.publish_queue(session_id)   # the snapshot's `steering` list changed
@@ -4543,6 +4461,7 @@ class SessionRouter:
             return
         unit._steer_rows.pop(uuid, None)
         if not echo_seen:
+            prompt_parts.take_back_steer(unit, uuid)
             logger.info("session_router.steer_never_read session_id=%s client_id=%s outcome=%s",
                         session_id, client_id, outcome)
             self._spawn_steer_task(self._release_steer_row(unit, session_id, row_id))
@@ -4611,7 +4530,7 @@ class SessionRouter:
         # No echo will come: the claim ends (a turn waiting on this steer finishes with
         # the result it holds) and the process never got the UI block it carried.
         unit._steer_rows.pop(uuid, None)
-        unit._steer_query_prefixes.pop(uuid, None)
+        prompt_parts.take_back_steer(unit, uuid)
         unit._last_ui_block = None
         if reader is not None:
             reader.drop_claim(uuid)
@@ -5223,8 +5142,8 @@ class SessionRouter:
         # SENT: send() reuses a live subprocess on turn 2+ and discards
         # options.system_prompt entirely. So the authoritative publish happens at
         # delivery, in SessionUnit._spawn(), which is the only consumer of
-        # options.system_prompt (it composes full_text with the query-channel
-        # prefix captured below, session context and recall included).
+        # options.system_prompt (it joins the prompt's parts with those the query carries,
+        # given below, session context and recall included).
         #
         # Here we only (a) hand the unit the pending metadata to publish on its
         # next spawn, and (b) seed the registry when the session has NO entry yet,
@@ -5271,6 +5190,7 @@ class SessionRouter:
         # (Gate-2 CRITICAL, run_f638ebc3). Clearing here makes the stash strictly
         # per-turn: set only when recall actually runs+hits on THIS turn.
         unit._recall_query_block = None
+        unit._next_parts = []
         if agent_config.get("sealed_context"):
             # A sealed unattended session (core.unattended: a Bot's research) has only
             # the context its caller put in: no recall, no DDD block, ever.
@@ -5292,36 +5212,6 @@ class SessionRouter:
                 channel_context=channel_context,
                 session_block=_session_block,
             )
-            # Copy the recall snapshot to the registry for the read-only TSCC panel.
-            # Guarded + best-effort: a panel-observability copy must never perturb
-            # the send path.
-            #
-            # full_text needs NO refresh here. The recall block rides the query
-            # prefix captured below in unit._delivered_query_prefix, and both
-            # _spawn() and the post-stream metadata compose full_text = the
-            # delivered system prompt + that prefix — so the block is shown when it
-            # is actually sent, and no stale value is written when it is not
-            # (review run_abab234c, HIGH #1).
-            try:
-                _rsnap = getattr(unit, "_recall_snapshot", None)
-                if _rsnap and session_id:
-                    from . import session_registry
-                    session_registry.recall_snapshot[session_id] = _rsnap
-                # Arm the snapshot for re-publication if a recycle inside this
-                # same send tears the subprocess down (teardown drops the registry
-                # entry, because at that instant no prompt is in force). Armed
-                # ONLY when recall ran this turn — `_ttft_recall_ms is not None`
-                # is exactly that condition — so a respawn on some later turn
-                # cannot resurrect a stale snapshot next to a prompt that has no
-                # recall block. Cannot be replaced by the immediate copy above:
-                # that copy is what a warm-reuse turn (recall after a zero-keyword
-                # opener, which never spawns) depends on.
-                unit._pending_recall_snapshot = (
-                    _rsnap if _ttft_recall_ms is not None else None
-                )
-            except Exception:  # noqa: BLE001 — observability copy must never break send
-                logger.debug("run_conversation: suppressed exception on a fail-safe path", exc_info=True)
-                pass
 
         # G3 shadow recall REMOVED — recall is already live (wired into
         # prompt assembly via runtime_hooks). Shadow validation data is no
@@ -5338,11 +5228,12 @@ class SessionRouter:
         # this query the first one of its replacement (only False → True can flip).
         # This turn's build came from the prompt cache, which makes no session
         # block, so the sections the previous first query carried are sent again.
+        _resent_sections: list[dict] = []
         if not _first_query and _first_query_due(unit, _is_warm_reuse(unit, turn_sender_key)):
             _first_query = True
             _session_block = (agent_config.get("_session_context_block")
                               or _kept_session_sections(unit))
-        # ONE decision for the delivered prefix and the TSCC capture below (§10).
+            _resent_sections = prompt_parts.session_sections(unit)
         _dyn_block = _compose_turn_prefix(
             unit, editor_context, first_query=_first_query, session_block=_session_block,
         )
@@ -5378,14 +5269,13 @@ class SessionRouter:
         # _should_prefix_resume), terminal has NO system-prompt sink anymore (the
         # build_system_prompt injection was deleted), so the query channel is its
         # ONLY carrier on every path — hence unconditional, no double-inject. This
-        # runs LAST so the terminal block is the OUTERMOST (leading) prefix; the
-        # _prefix_parts capture below mirrors that order (terminal inserted first).
+        # runs LAST so the terminal block is the OUTERMOST (leading) prefix.
         # agent-owns-its-runs §2.3: the runs this session dispatched that changed since
         # it last saw them. Like the terminal block it has no system-prompt sink, so it
         # rides the query on every path (no double-inject); it goes in before the
         # terminal block, which stays outermost.
         # file reads and one write: off the event loop
-        _dispatch_block = await asyncio.to_thread(_dispatch_digest, session_id)
+        _dispatch_block, _dispatch_facts = await asyncio.to_thread(_dispatch_digest, session_id)
         # which Hives have room, when that changed: the query channel for the same reason
         _hive_room_before = unit._last_hive_room
         _hive_block = _decide_hive_block(unit, _tell_hives, first_query=_first_query)
@@ -5402,38 +5292,6 @@ class SessionRouter:
 
         _query_body = query_content
         query_content = _with_turn_prefixes(_query_body)
-
-        # TSCC/security-scan alignment (run_380413c5): capture the EXACT
-        # query-channel prefix delivered this turn, via the SSoT block-builders (the
-        # same functions the two prefixers use — NOT a fragile before/after diff of
-        # query_content, which is ambiguous for the multimodal list shape; Gate-1
-        # P1/P2). Gates MUST mirror the prefixers above so the captured block is
-        # exactly what was prepended, in the SAME order:
-        #   - terminal (Run 2) = UNCONDITIONAL on both paths — it has no
-        #     system-prompt sink, so it ALWAYS rides the query; captured FIRST
-        #     because _prepend_terminal_to_query runs LAST and is thus the
-        #     OUTERMOST/leading prefix in the delivered query_content.
-        #   - dynamic (session context on a first query, recall, UI-SENSE) = the
-        #     _compose_turn_prefix result, every turn.
-        #   - resume = gated _should_prefix_resume(...).
-        # Terminal is ORTHOGONAL — it co-occurs with whichever fire. Written
-        # UNCONDITIONALLY (None when nothing fires) so a stale prior-turn prefix
-        # never leaks (P3).
-        _prefix_parts: list[str] = []
-        _term = _build_terminal_prefix_block(terminal_context)
-        if _term:
-            _prefix_parts.append(_term)
-        if _dispatch_block:
-            _prefix_parts.append(_dispatch_block)
-        if _hive_block:
-            _prefix_parts.append(_hive_block)
-        if _dyn_block:
-            _prefix_parts.append(_dyn_block)
-        if _should_prefix_resume(is_cold_resume, needs_channel_resume):
-            _res = _build_resume_prefix_block(getattr(unit, "_resume_query_block", None))
-            if _res:
-                _prefix_parts.append(_res)
-        unit._delivered_query_prefix = "\n\n".join(_prefix_parts) if _prefix_parts else None
 
         # Stream response — persist each assistant message IMMEDIATELY.
         #
@@ -5484,6 +5342,7 @@ class SessionRouter:
         # Steady-state (nothing claimed) returns [] fast → zero added cost.
         _coalesced_pending_seqs: list[int] = []
         _coalesced_person_key: Optional[str] = None
+        _queued_terminal: Any = None
         try:
             if not _drained_pending and turn_sender_key in (None, ("owner",)):
                 _claimed_pending = await self._claim_cold_spawn_pending(unit, session_id)
@@ -5497,8 +5356,8 @@ class SessionRouter:
                     # The claimed rows' own terminal output (the arriving turn's is
                     # already prefixed above): same fenced UNTRUSTED block, leading.
                     from . import session_pending as _sp
-                    query_content = _prepend_terminal_to_query(
-                        query_content, _sp.combine_terminal(_claimed_pending))
+                    _queued_terminal = _sp.combine_terminal(_claimed_pending)
+                    query_content = _prepend_terminal_to_query(query_content, _queued_terminal)
                     # MULTIMODAL CONVERSION (Gate-2 MEDIUM, 2nd adversarial round):
                     # the arriving message was block→path-hint converted at ~3509,
                     # BEFORE this merge. If a claimed pending row carries multimodal
@@ -5531,6 +5390,24 @@ class SessionRouter:
             )
             _coalesced_pending_seqs = []
 
+        # What this message carries, as parts for the "What Swarm sees" panel and the
+        # secret scan: the session sections as they were built, the Brain, what was looked
+        # up and the screen as they were put in above (_message_parts), and the blocks the
+        # prefixes just added, under the same conditions, and the terminal output of the queued
+        # messages that ride along. Given once the CLI has the message (prompt_parts.delivered).
+        _given = [*((agent_config.get("_session_context_parts") or _resent_sections)
+                    if _first_query else ()), *_message_parts(unit)]
+        if _prefix_resume and (_res := _build_resume_prefix_block(_resume_block)):
+            _given.append(prompt_parts.part("resume", _res))
+        if _hive_block:
+            _given.append(prompt_parts.part("hives", _hive_block, facts={"count": len(_hive_room_said or ())}))
+        if _dispatch_block:
+            _given.append(prompt_parts.part("runs", _dispatch_block, facts=_dispatch_facts))
+        if _term := _build_terminal_prefix_block(terminal_context):
+            _given.append(prompt_parts.part("terminal", _term))
+        if _queued_terminal and (_term := _build_terminal_prefix_block(_queued_terminal)):
+            _given.append(prompt_parts.part("terminal", _term))
+
         _coalesce_saw_error: Optional[str] = None
         _coalesce_saw_terminal = False
         # the key this turn's recall deferred its usage records under (_unified_recall_body)
@@ -5548,6 +5425,7 @@ class SessionRouter:
                 app_session_id=session_id,
                 config=self._config,
                 sender_key=turn_sender_key,
+                carries=prompt_parts.Carried(_given, _first_query),
             ):
                 # Observe the coalesced pending set's delivery outcome (F4): a
                 # terminal `result` with no `error` → mark_sent; else roll back.

@@ -702,3 +702,18 @@ features:
       - desktop/src/components/file-viewer/htmlPage.ts
       - desktop/src/components/file-viewer/renderers/HtmlRenderer.tsx
     spec: specs/canvas-page-failed-k6zt.spec.ts
+  - id: chat-what-swarm-sees-t4vk
+    title: What Swarm sees in this chat, and what each part of it says
+    reach: Send a message in a chat, then click the layers button beside the message box; click something it looked up, find a word in all of it, press Escape twice
+    expect: One page says how much was given, what was looked up for the message, what else is only in this chat and what is in every chat, inside the window and beside the left nav; the reader opens at what was clicked, marks and counts the word; the first Escape closes the reader, the second the panel; the same in light and dark
+    target: app
+    owns:
+      - backend/core/prompt_parts.py
+      - backend/core/prompt_scan.py
+      - backend/routers/tscc.py
+      - backend/schemas/tscc.py
+      - desktop/src/components/sees/
+      - desktop/src/pages/chat/components/TSCCPopoverButton.tsx
+      - desktop/src/services/tscc.ts
+      - .swarmai/features/fixtures/what_swarm_sees/
+    spec: specs/chat-what-swarm-sees-t4vk.spec.ts

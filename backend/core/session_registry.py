@@ -51,21 +51,13 @@ hook_executor: Optional[BackgroundHookExecutor] = None
 # Cleaned up by delete_session and LifecycleManager TTL kill.
 system_prompt_metadata: dict[str, dict] = {}
 
-# Per-session recalled-knowledge snapshot, keyed by session_id.
-# Populated fire-and-forget by _maybe_inject_recall (the ONE recall leg that
-# already runs on the first user message) — NO new recall computation, just a
-# reference to the already-rendered result. Read by the TSCC recall endpoint.
-# Same one-per-session lifecycle as system_prompt_metadata; cleaned up in the
-# SAME LifecycleManager._release_session_state pop (bounded growth).
-recall_snapshot: dict[str, dict] = {}
-
 # Per-session set of RESOLVED-absolute paths this session SURFACED to the Canvas
 # OUTPUTS rail (run_c014a4f3), keyed by session_id. Populated at the emit gate in
 # streaming_orchestrator._build_file_write_events the moment is_canvas_surfaceable
 # admits a SwarmWS-OUTSIDE path. Read by GET /workspace/file to allow rendering that
 # exact external path (read-only) — so "listed in rail ⇒ renderable" holds WITHOUT
 # a stateless predicate (which would leak /etc/passwd — the Gate-0 hole). Same
-# one-per-session lifecycle as recall_snapshot; cleaned up in the SAME
+# one-per-session lifecycle as system_prompt_metadata; cleaned up in the SAME
 # LifecycleManager._release_session_state pop (bounded growth). Membership is the
 # RESOLVED string form (str(Path(abs).resolve())) so it matches the render gate's
 # str(target); the recorder MUST resolve before adding (walk-stage abs is un-resolved).

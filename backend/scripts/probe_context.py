@@ -38,8 +38,7 @@ def _builder():
 
 
 def _full(agent_config: dict) -> str:
-    return ((agent_config.get("_system_prompt_metadata") or {}).get("full_text")
-            or agent_config.get("system_prompt") or "")
+    return agent_config.get("system_prompt") or ""
 
 
 def _loader(ctx: Path):

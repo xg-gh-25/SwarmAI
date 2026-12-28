@@ -14,7 +14,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from core import session_pending
+from core import prompt_parts, session_pending
 from core.session_router import SessionRouter
 from tests.test_cli_stream_reader import _settle
 from tests.test_cli_stream_reader_steer import _echo, _tool_result, _unread_steer
@@ -64,13 +64,13 @@ async def test_a_steer_taken_back_is_gone_and_the_same_message_can_be_sent_again
                        terminal_context={"buffer_tail": "Traceback: boom", "cwd": "/tmp"})
     (msg,) = b.sdk.written
     b.unit._last_ui_block = "## Current UI State"
-    assert "Traceback" in (b.unit.all_query_prefixes() or "")
+    assert "Traceback" in prompt_parts.given(b.unit)["terminal"]["text"]
     assert await b.router.cancel_message(b.sid, b.cid) == "cancelled"
     assert b.sdk._query.asked == [{"subtype": "cancel_async_message", "message_uuid": msg["uuid"]}]
     assert await _rows(b) == [] and tuple(await _ledger(b.cid)) == ("failed", None)
     assert b.unit._steer_rows == {} and _unread_steer(b.reader) is None
     # what it carried did not reach the model
-    assert b.unit._last_ui_block is None and "Traceback" not in (b.unit.all_query_prefixes() or "")
+    assert b.unit._last_ui_block is None and "terminal" not in prompt_parts.given(b.unit)
     (receipt,) = await b.send()
     assert receipt["steer"] is True and len(b.sdk.written) == 2
     b.close()

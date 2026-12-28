@@ -327,7 +327,7 @@ async def test_the_router_send_carries_the_person_key_only_for_the_person(
     from tests.test_steer_send import _router
     seen = {}
 
-    async def _send(self, query_content, options, app_session_id=None, config=None, sender_key=None):
+    async def _send(self, query_content, options, app_session_id=None, config=None, sender_key=None, carries=None):
         seen["key"] = self._turn_person_key
         yield {"type": "result", "subtype": "success"}
 
@@ -466,7 +466,7 @@ async def test_a_send_that_coalesces_a_queued_person_row_is_the_persons(monkeypa
     from tests.test_steer_send import _router
     seen = {}
 
-    async def _send(self, query_content, options, app_session_id=None, config=None, sender_key=None):
+    async def _send(self, query_content, options, app_session_id=None, config=None, sender_key=None, carries=None):
         seen["key"] = self._turn_person_key
         yield {"type": "result", "subtype": "success"}
 

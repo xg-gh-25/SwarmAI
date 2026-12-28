@@ -833,7 +833,7 @@ async def _deliver_cold(router, sid, *, user_message="arriving-now", content=Non
         return_value=MagicMock(model="test", system_prompt="test"))
     agent_config = {"model": "test", "_session_context_block": "SESSION-SECTIONS"}
     with patch.object(unit, "send", side_effect=_capture_send), \
-         patch("core.session_router._dispatch_digest", return_value=None), \
+         patch("core.session_router._dispatch_digest", return_value=(None, {})), \
          patch("core.agent_defaults.build_agent_config", new_callable=AsyncMock,
                return_value=agent_config):
         async for _ in router.run_conversation(session_id=sid, agent_id="default",
@@ -895,4 +895,4 @@ async def test_cold_spawn_without_pending_query_unchanged(wired):
     sid = "sess-no-pending"
     qc, unit = await _deliver_cold(router, sid)
     assert qc.startswith(SESSION_CONTEXT_HEADER)
-    assert qc == f"{unit._delivered_query_prefix}\n\narriving-now"
+    assert qc.endswith("--- END SESSION CONTEXT ---\n\narriving-now")

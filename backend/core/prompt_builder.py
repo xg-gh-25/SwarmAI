@@ -44,7 +44,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
 
-from core import executors
+from core import executors, prompt_parts
 from core.context_directory_loader import EPHEMERAL_HEADROOM
 from core.ddd_paths import ddd_path
 from model_registry import (
@@ -173,6 +173,51 @@ SWARM_ATTRIBUTION: dict[str, str] = {
     "commit": "Co-Authored-By: Swarm <swarm@swarmai.dev>",
     "pr": "🐝 Generated with SwarmAI",
 }
+
+
+def _context_file_parts(loader: Any, exclude_files: "set[str] | None") -> list[dict]:
+    """One part per context file, with what the file PUTS IN the prompt
+    (``render_section``, the one place that form is decided), never the file on disk:
+    TIMELINE's events stay in the file, and counting them showed a 100K prompt as 276K.
+    Reads every context file: off the event loop. Never raises (the prompt is already
+    put together; only the panel would miss a file)."""
+    from .context_directory_loader import CONTEXT_FILES
+    out: list[dict] = []
+    for spec in CONTEXT_FILES:
+        if spec.filename in (exclude_files or ()):
+            continue
+        try:
+            body = loader.render_section(spec, exclude_files)
+            if body:
+                out.append(prompt_parts.part(prompt_parts.file_id(spec.filename),
+                                             loader.section_text(spec.section_name, body),
+                                             file=spec.filename))
+        except Exception:  # noqa: BLE001 — a file the panel cannot show is logged, never fatal
+            logger.warning("prompt part of %s not recorded", spec.filename, exc_info=True)
+    return out
+
+
+def _with_missing_files(parts: list[dict], prompt_text: str, missing: list[str],
+                        exclude_files: "set[str] | None") -> list[dict]:
+    """*parts* with every file whose section is not in *prompt_text* marked as not gone
+    in. *missing*: the required sections the completeness gate did not find. When one is
+    missing the others are looked at too: a load that failed as a whole leaves the
+    person's own files out as well, and they must not be shown as given."""
+    if not missing:
+        return parts
+    from .context_directory_loader import CONTEXT_FILES
+    have = {p["file"]: p for p in parts}
+    out: list[dict] = []
+    for spec in CONTEXT_FILES:
+        if spec.filename in (exclude_files or ()):
+            continue
+        if f"## {spec.section_name}\n" in prompt_text and spec.section_name not in missing:
+            if spec.filename in have:
+                out.append(have[spec.filename])
+        elif spec.section_name in missing or spec.filename in have or not have:
+            out.append(prompt_parts.missing_part(prompt_parts.file_id(spec.filename),
+                                                 file=spec.filename))
+    return out
 
 
 def assert_core_sections(prompt_text: str) -> list[str]:
@@ -1445,11 +1490,10 @@ class PromptBuilder:
         resume-context injection (the ``build_default_system_prompt`` half); the
         returned string is the same either way for a session without resume.
 
-        After loading context files, metadata (file list, token counts,
-        full prompt text) is stored on ``agent_config``
-        under the ``_system_prompt_metadata`` key.  The metadata is later
-        copied to the module-level ``_system_prompt_metadata`` dict keyed
-        by session_id once the session is established.
+        What was put in is recorded part by part (``core.prompt_parts``): the framing and
+        the context files on ``agent_config["_system_prompt_metadata"]["fixed"]``, the
+        sections of the session-context block on ``agent_config["_session_context_parts"]``.
+        The router hands both on when the message that carries them is sent.
 
         The entire assembly is wrapped in try/except so agent execution is
         never blocked by context assembly failures.
@@ -1466,7 +1510,6 @@ class PromptBuilder:
         """
         from .context_directory_loader import (
             ContextDirectoryLoader,
-            CONTEXT_FILES,
             live_templates_dir,
             GROUP_CHANNEL_EXCLUDE,
             CHANNEL_LIGHT_EXCLUDE,
@@ -1487,9 +1530,15 @@ class PromptBuilder:
         # The session-context block is a fresh per-build value too: a build that
         # skips it (include_ephemeral=False) must not leave an earlier one behind.
         agent_config.pop("_session_context_block", None)
+        agent_config.pop("_session_context_parts", None)
         _session_sections = ""
-        prompt_metadata: dict = {"files": [], "total_tokens": 0, "full_text": ""}
+        _session_parts: list[dict] = []
+        _file_parts: list[dict] = []
+        _resume_parts: list[dict] = []
+        # 0: how much the model can read at once is not known (the build failed first)
+        prompt_metadata: dict = {"window": 0}
         context_text = ""
+        exclude_files: set[str] | None = None
         # Explicit core-commit flag (run_e47c1cfb REVIEW MEDIUM#2): the except
         # handler must distinguish "core never committed" from "core committed, a
         # later step failed". Inferring that from system_prompt.strip() is
@@ -1519,6 +1568,7 @@ class PromptBuilder:
 
             model = self.resolve_model(agent_config)
             model_context_window = self.get_model_context_window(model)
+            prompt_metadata["window"] = model_context_window
 
             # Session-type-aware context exclusion (L3):
             # - Group + non-owner channel DMs: exclude the private set
@@ -1528,7 +1578,6 @@ class PromptBuilder:
             #   account numbers). PROJECTS.md was removed 2026-08-14.
             # - Owner DM: full context (same as chat tab — full Brain)
             # - Chat tabs: full context (no exclusion)
-            exclude_files: set[str] | None = None
             if channel_context and channel_context.get("is_group"):
                 exclude_files = set(GROUP_CHANNEL_EXCLUDE)
                 logger.info("Group channel detected — excluding %s from context", exclude_files)
@@ -1604,6 +1653,7 @@ class PromptBuilder:
                     _existing_core + "\n\n" + context_text if _existing_core else context_text
                 )
                 _core_committed = True
+                _file_parts = await executors.run_in("io", _context_file_parts, loader, exclude_files)
 
             # ── Session-type: channel sessions skip heavy ephemeral context ──
             is_channel = channel_context is not None
@@ -1617,8 +1667,8 @@ class PromptBuilder:
             # for the whole ephemeral-file group, not four) that returns pure strings;
             # the async body only concatenates. Both fault paths are unchanged: an
             # unreadable file is skipped, never fatal.
-            def _read_ephemeral_files() -> tuple[str, str, str]:
-                """Return bootstrap text, the selected recent activity and the north
+            def _read_ephemeral_files() -> tuple[str, str, int, str]:
+                """Return bootstrap text, the selected recent activity, how many chats it names and the north
                 star headline (core.north_star: read from its file, never a database)."""
                 bootstrap = ""
                 bootstrap_path = context_dir / "BOOTSTRAP.md"
@@ -1627,7 +1677,7 @@ class PromptBuilder:
                         bootstrap = bootstrap_path.read_text(encoding="utf-8").strip()
                     except (OSError, UnicodeDecodeError):
                         bootstrap = ""
-                daily_activity = ""
+                daily_activity, daily_chats = "", 0
                 daily_activity_dir = Path(working_directory) / "Knowledge" / "DailyActivity"
                 from core.app_role import is_worker
                 # a worker Hive injects none: what is there is an earlier dispatched
@@ -1639,12 +1689,12 @@ class PromptBuilder:
                         today=datetime.now().date(),
                         estimate=ContextDirectoryLoader.estimate_tokens,
                     )
-                    daily_activity = selection.text
+                    daily_activity, daily_chats = selection.text, selection.shown
                 north_star = ""
                 if not is_channel and not is_worker():
                     from core.north_star import headline_for_prompt
                     north_star = headline_for_prompt()
-                return bootstrap, daily_activity, north_star
+                return bootstrap, daily_activity, daily_chats, north_star
 
             # ── Ephemeral sections (each isolated) append to `ephemeral_text`,
             #    which becomes the session-context block (never the system prompt;
@@ -1656,23 +1706,31 @@ class PromptBuilder:
             # guard (NOT a single raise — a raise only aborts the FIRST block and lets
             # the later ones run; Gate-2 HIGH run_f638ebc3).
             ephemeral_text = ""
+
+            def _add_section(part_id: str, text: str, **facts: Any) -> None:
+                """Put one section into the session-context block and record it as its part."""
+                nonlocal ephemeral_text
+                ephemeral_text += f"\n\n{text}" if ephemeral_text else text
+                _session_parts.append(prompt_parts.part(part_id, text, facts=facts))
+
             try:
                 if include_ephemeral:
-                    _bootstrap_content, _daily_content, _north_star = await executors.run_in(
+                    _bootstrap_content, _daily_content, _daily_chats, _north_star = await executors.run_in(
                         "io", _read_ephemeral_files
                     )
                 else:
-                    _bootstrap_content, _daily_content, _north_star = "", "", ""
+                    _bootstrap_content, _daily_content, _daily_chats, _north_star = "", "", 0, ""
 
                 if _bootstrap_content:
-                    ephemeral_text = f"## Onboarding\n{_bootstrap_content}"
+                    _add_section("onboarding", f"## Onboarding\n{_bootstrap_content}")
 
                 if _daily_content:
-                    ephemeral_text += f"\n\n## Daily Activity (recent days)\n{_daily_content}"
+                    _add_section("days", f"## Daily Activity (recent days)\n{_daily_content}",
+                                 count=_daily_chats)
                 if _north_star:
                     # Swarm's north star (SWARMAI.md § My North Star), so a question about
                     # its own progress is answered from it at once
-                    ephemeral_text += f"\n\n## My North Star\n{_north_star}"
+                    _add_section("north", f"## My North Star\n{_north_star}")
             except Exception as exc:
                 logger.warning("Ephemeral (bootstrap/daily) injection failed: %s", exc)
 
@@ -1691,7 +1749,7 @@ class PromptBuilder:
                         self._config.get("default_model") if self._config is not None else None,
                     )
                     if hint:
-                        ephemeral_text += f"\n\n## Governance Audit\n{hint}"
+                        _add_section("audit", f"## Governance Audit\n{hint}")
                 except Exception as exc:
                     logger.warning("Governance audit hint failed: %s", exc)
             _t_hint = time.perf_counter() - _t_hint_start
@@ -1719,7 +1777,7 @@ class PromptBuilder:
                         topics=_topics_shown(agent_config),
                     )
                     if digest:
-                        ephemeral_text += f"\n\n{digest}"
+                        _add_section("chats", digest, count=digest.count("\n- ["))
                 except Exception as exc:
                     logger.debug("Active session digest failed (non-fatal): %s", exc)
 
@@ -1754,7 +1812,7 @@ class PromptBuilder:
                 if include_ephemeral and _deferred:
                     deferred_section = self.format_deferred_mcp_section(_deferred)
                     if deferred_section:
-                        ephemeral_text += f"\n\n{deferred_section}"
+                        _add_section("mcp", deferred_section, count=len(_deferred))
             except Exception as exc:
                 logger.warning("UI/terminal/MCP ephemeral injection failed: %s", exc)
 
@@ -1804,40 +1862,6 @@ class PromptBuilder:
                         _ephemeral_tok, EPHEMERAL_HEADROOM,
                         _ephemeral_tok - EPHEMERAL_HEADROOM,
                     )
-
-            # ── Collect per-file metadata for TSCC system prompt viewer ──
-            # What each file PUTS IN the prompt (``render_section``, the one place that
-            # form is decided), never the file on disk: TIMELINE's events stay in the file,
-            # and counting them showed a 100K prompt as 276K, "over budget". Off the event
-            # loop: it reads every context file.
-            def _collect_file_metadata() -> list[dict]:
-                out: list[dict] = []
-                for spec in CONTEXT_FILES:
-                    if spec.filename in (exclude_files or ()):
-                        continue
-                    try:
-                        body = loader.render_section(spec, exclude_files)
-                        if not body:
-                            continue
-                        tokens = ContextDirectoryLoader.estimate_tokens(
-                            loader.section_text(spec.section_name, body))
-                        # no "truncated" flag: the loader never cuts a context file
-                        # (it only warns over budget), so there is nothing to report
-                        out.append({
-                            "filename": spec.filename,
-                            "tokens": tokens,
-                            "user_customized": spec.user_customized,
-                        })
-                    except (OSError, UnicodeDecodeError):
-                        continue
-                return out
-
-            prompt_metadata["files"].extend(await executors.run_in("io", _collect_file_metadata))
-
-            total_tokens = sum(f["tokens"] for f in prompt_metadata["files"])
-            prompt_metadata["total_tokens"] = total_tokens
-            prompt_metadata["effective_token_budget"] = loader.compute_token_budget(model_context_window)
-            prompt_metadata["full_text"] = agent_config.get("system_prompt", "") or ""
 
         except Exception as e:
             # Fail-loud tri-state (run_e47c1cfb): distinguish "core never made it"
@@ -1907,6 +1931,7 @@ class PromptBuilder:
                         agent_config["system_prompt"] = (
                             existing + f"\n\n{resume_ctx}" if existing else resume_ctx
                         )
+                        _resume_parts.append(prompt_parts.part("resume", resume_ctx))
                         logger.info(
                             "Resume context injected: ~%d tokens (independent path)",
                             len(resume_ctx) // 4,  # rough estimate, no loader dependency
@@ -1931,6 +1956,7 @@ class PromptBuilder:
             )
             if not agent_config.get("_context_degraded"):
                 agent_config["_context_degraded"] = f"resume_injection_failed: {exc}"
+            _resume_parts.append(prompt_parts.missing_part("resume"))
 
         # Store metadata on agent_config for later retrieval by session init
         agent_config["_system_prompt_metadata"] = prompt_metadata
@@ -1951,8 +1977,15 @@ class PromptBuilder:
         # above. Final byte order: [stable framing] + [context files] — the same
         # bytes for every new session while no context file changes.
         context_text_final = agent_config.get("system_prompt", "") or ""
+        frame_text = builder_text
         if include_ephemeral:
             volatile_tail = prompt_builder.build_volatile_tail()
+            # the framing's last lines (the date, this computer) and the lines around the
+            # session context are the same part to a reader, wherever they are carried
+            from .injected_blocks import SESSION_CONTEXT_FOOTER, SESSION_CONTEXT_HEADER
+            frame_text = "\n\n".join(
+                t for t in (builder_text, SESSION_CONTEXT_HEADER, volatile_tail, SESSION_CONTEXT_FOOTER) if t)
+            agent_config["_session_context_parts"] = _session_parts
             agent_config["_session_context_block"] = "\n\n".join(
                 part for part in (_session_sections, volatile_tail) if part
             )
@@ -1965,6 +1998,7 @@ class PromptBuilder:
         # (ERROR + _context_degraded flag), not a silent warning.
         #
         # Scoped to non-channel sessions: channel sessions legitimately exclude files.
+        missing: list[str] = []
         if channel_context is None:
             missing = assert_core_sections(context_text_final)
             if missing:
@@ -1994,6 +2028,13 @@ class PromptBuilder:
         _degraded = agent_config.get("_context_degraded")
         if _degraded:
             prompt_metadata["degraded"] = _degraded
+
+        prompt_metadata["fixed"] = [
+            prompt_parts.part("frame", frame_text),
+            *_with_missing_files(_file_parts, context_text_final, missing, exclude_files),
+            *_resume_parts,
+        ]
+        prompt_parts.publish(prompt_metadata)
 
         if context_text_final:
             return f"{builder_text}\n\n{context_text_final}"

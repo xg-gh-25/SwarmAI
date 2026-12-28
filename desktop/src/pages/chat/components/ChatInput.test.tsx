@@ -324,7 +324,7 @@ describe('ChatInput — the slash-command list is a layer (hooks/useLayer)', () 
 // The session's Brain sits in the bottom row next to TSCC (ProjectAgentChip): shown
 // when the prompt metadata names one, absent otherwise.
 describe('ChatInput — the session Brain chip', () => {
-  const meta = { files: [], totalTokens: 0, fullText: '' };
+  const meta = { parts: [], totalTokens: 0, window: 0, degraded: '' };
   it('shows the Brain the prompt metadata names, and nothing without one', () => {
     const { unmount } = renderWithProviders(<ChatInput {...createDefaultChatInputProps({
       promptMetadata: { ...meta, projectAgent: { brain: 'SwarmAI', pinned: false, mode: '' } } })} />);

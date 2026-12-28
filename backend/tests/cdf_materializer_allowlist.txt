@@ -196,6 +196,8 @@ scripts/brain_cleanup.py:_backup  # exempt: writes a tar.gz backup under <data d
 core/attention_authority.py:_collect_template_drift  # exempt: names EVOLUTION.md only in a proposal message; via context_template_drift.pending_drifts it reads the drift state (its shared reader can move a corrupt state file aside), writes no context file
 core/brain_versions.py:_remove_at  # exempt: removes a kept Brain version or its staging dir under Hive/brains/<brain>/, never the live Brain (marker only in the module docstring)
 core/brain_versions.py:keep  # exempt: copies a Brain's files into the version cache Hive/brains/<brain>/versions/<id>/; the live Brain is only read (marker only in the module docstring)
+core/claude_environment.py:_drop  # exempt: the system prompt of one CLI start, in a file of its own under <data dir>/run/prompts, removed once the CLI has read it
+core/claude_environment.py:_prompt_as_file  # exempt: the system prompt of one CLI start, in a file of its own under <data dir>/run/prompts, removed once the CLI has read it
 core/cognition.py:record_library_refs  # exempt: names the context files to read them; writes only the Library hit-id cache <data dir>/state/cognition_library_refs.jsonl
 core/context_directory_loader.py:ContextDirectoryLoader.ensure_directory  # exempt: template seeding (user/agent-owned context files only when absent); via context_template_drift.record_seed: the template drift state and .seed snapshot
 core/ddd_setup_state.py:_write_record  # exempt: names ddd_path to read the DDD docs; writes only .artifacts/setup.json

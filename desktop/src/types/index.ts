@@ -1018,28 +1018,38 @@ export interface TreeNode {
   hidden?: boolean;
 }
 
-// ============== System Prompt Metadata Types ==============
+// ============== What Swarm sees in a chat ==============
 
-/** Metadata for a single context file loaded into the system prompt. */
-export interface SystemPromptFileInfo {
-  filename: string;
+/** Whose a part is: only this chat's, how Swarm works, the person's own, what it learned. */
+export type PartGroup = 'chat' | 'works' | 'you' | 'learned';
+
+/** One part of what the model is given before the person's words (backend core/prompt_parts). */
+export interface PromptPart {
+  id: string;
+  group: PartGroup;
+  /** What the panel names it by: `ui.WhatSwarmSees.part_<nameKey>`. */
+  nameKey: string;
+  /** The context file it comes from, if one. */
+  file: string | null;
   tokens: number;
+  /** Exactly what the model reads, secret values hidden. Empty when it came with the event,
+   *  which carries names and sizes only: the texts are read when the panel opens. */
+  text: string;
+  /** It should be there and did not go in. */
+  missing: boolean;
+  /** Small values its line shows: a count, the Brain's name, whether the Canvas is open. */
+  facts: Record<string, number | string>;
 }
 
-/** System prompt metadata returned by the system-prompt endpoint. */
+/** What a chat's model is given: the system-prompt endpoint and the event of each turn. No
+ *  parts: the chat has not run since SwarmAI started. */
 export interface SystemPromptMetadata {
-  files: SystemPromptFileInfo[];
+  parts: PromptPart[];
   totalTokens: number;
-  fullText: string;
-  /** Dynamic per-model token budget actually applied (100K/50K/30K tier).
-   *  Absent or 0 means the build did not report one — render "unknown" rather
-   *  than assuming a tier, or the gauge lies by 2-3x on smaller models. */
-  effectiveTokenBudget?: number;
-  /** Fail-loud degradation reason from prompt assembly. Empty/absent when the
-   *  prompt assembled completely. Optional because the SSE event spreads the
-   *  backend metadata dict verbatim, which omits the key on a healthy build,
-   *  while the HTTP endpoint always emits it (schema default ''). */
-  degraded?: string;
+  /** Tokens the model can read at once; 0 when not known. */
+  window: number;
+  /** Why something is missing; empty when nothing is. */
+  degraded: string;
   /** The Brain whose Project Agent this session works under (backend
    *  session_unit.project_agent_fact); null/absent when none. */
   projectAgent?: ProjectAgentFact | null;
@@ -1054,44 +1064,43 @@ export interface ProjectAgentFact {
   mode: string;
 }
 
-/** One structured recalled hit — real hit that fed the injected block. */
+/** One thing that was looked up for the message, whole. */
 export interface RecallHit {
-  domain: string;
-  source: string;
-  score: number;
-  hasScore: boolean;
-  method: string;
+  kind: 'log' | 'doc' | 'chat' | 'memory';
+  title: string;
+  /** Knowledge/ folder of a document, or 'repo' for one read where it lies. */
+  folder: string;
+  /** YYYY-MM-DD, when it is known. */
+  date: string;
   text: string;
+  /** A file the app can open; empty when there is none. */
+  path: string;
+  sessionId: string;
 }
 
-/** Recalled-knowledge snapshot returned by the recall endpoint (read-only). */
+/** What was looked up. `ran` false: nothing yet; `ran` with no hits: nothing matched. */
 export interface RecallSnapshot {
   ran: boolean;
-  hits: RecallHit[];
-  body: string;
-  tokens: number;
-  latencyMs: number;
   keywords: string[];
+  hits: RecallHit[];
 }
 
-/** A single detector's verdict from the prompt security scan. */
-export interface SecurityFinding {
-  detector: string;
-  severity: 'critical' | 'high' | 'medium' | 'info';
-  status: 'pass' | 'warn';
-  count: number;
-  detail: string;
+/** Where one password or key stands: its part and the line in that part's text. */
+export interface SecretPlace {
+  part: string;
+  line: number;
+  /** Masked: its first two characters. */
+  value: string;
 }
 
-/** Structured verdict returned by the security-scan endpoint. */
+/** `scanned` false: there is nothing to look through yet. */
 export interface SecurityScanResult {
-  grade: string;
-  findings: SecurityFinding[];
-  critical: number;
-  high: number;
-  medium: number;
-  info: number;
-  scannedFiles: number;
+  scanned: boolean;
+  secrets: SecretPlace[];
+  /** Different values; one can stand in several places. */
+  secretCount: number;
+  /** Different addresses, masked. */
+  emails: string[];
 }
 
 // ============== Toast Notification Types ==============

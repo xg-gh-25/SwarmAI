@@ -154,8 +154,8 @@ def test_warm_turn_keeps_both_ddd_and_recall_blocks():
     import core.session_router as sr
     u, o = _unit(), MagicMock()
     o.system_prompt = "BASE"
-    sr._deliver_block(u, "\n\n## Project DDD — [DDD:X]")
-    sr._deliver_block(u, "\n\n## Recalled Knowledge\nbody")
+    sr._deliver_block(u, "\n\n## Project DDD — [DDD:X]", "brain")
+    sr._deliver_block(u, "\n\n## Recalled Knowledge\nbody", "looked")
     assert "[DDD:X]" in u._recall_query_block and "Recalled Knowledge" in u._recall_query_block
     assert o.system_prompt == "BASE"
 

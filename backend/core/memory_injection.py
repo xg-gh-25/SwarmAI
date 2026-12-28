@@ -43,7 +43,10 @@ _EVO_SECTIONS = frozenset({"Corrections Captured", "Competence Learned", "Failed
 _EVO_HEAD = re.compile(r"^### +(?:([A-Z]\d+)\b)?[ \t|—–:-]*(\d{4}-\d{2}-\d{2})?[ \t|·—–:-]*([^\n]*)")
 _EVO_HOLDS = re.compile(r"[ \t]*\*\*(?:Also )?[Hh]olds:\*\*[ \t]*[CK]\d+(?:[ \t]*,[ \t]*[CK]\d+)*\.?")
 _EVO_REPEAT = re.compile(r"^- [CK]\d+ \([^)\n]*\): [^\n]*?<!--\s*cand:\S+?\s*-->[ \t]*(?:\n|$)", re.MULTILINE)
-_EVO_TITLE = re.compile(r"^- \*\*[^*\n]+\*\*:\s*\*\*(.+?)\*\*", re.MULTILINE)
+#: an entry's line from its title's opening mark on; ``_bold_end`` says where the title ends
+_EVO_TITLE = re.compile(r"^- \*\*[^*\n]+\*\*:\s*\*\*([^\n]+)", re.MULTILINE)
+_CODE_SPAN = re.compile(r"`[^`]*`")
+_LEADS_IN = frozenset("([{<\"'=,:;/-—–（「『《“‘，：；、")
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class Selection:
     text: str
     omitted: int
     anchors: tuple[str, ...] = ()
+    #: how many of the units are in ``text`` (0 where nobody asks)
+    shown: int = 0
 
 
 def _admit(units: list[str], budget: int, estimate: Callable[[str], int]) -> Selection:
@@ -64,7 +69,7 @@ def _admit(units: list[str], budget: int, estimate: Callable[[str], int]) -> Sel
             used += cost
         else:
             omitted += 1
-    return Selection("\n".join(kept), omitted)
+    return Selection("\n".join(kept), omitted, shown=len(kept))
 
 
 #: the days of rows injected: the most recent days that have rows, within the last 7
@@ -148,6 +153,7 @@ def select_daily_activity(
         return Selection(
             selected.text + ("\n" if selected.text else "") + suffix,
             selected.omitted,
+            shown=selected.shown,
         )
     return selected
 
@@ -181,6 +187,29 @@ def _prompt_form(text: str) -> str:
     return cleaned
 
 
+def _bold_end(rest: str) -> int | None:
+    """Where the bold that opened just before *rest* ends, or None when it never does. A
+    title can hold bold of its own (``Use **kwargs only** when``): each mark that opens one
+    is closed first. Two stars that open nothing (``**kwargs``) leave that count short, and
+    the first mark that can close ends the title."""
+    plain = _CODE_SPAN.sub(lambda m: "x" * len(m.group(0)), rest)
+    depth, first = 1, None
+    for mark in re.finditer(r"\*\*", plain):
+        before, after = plain[:mark.start()][-1:], plain[mark.end():][:1]
+        can_close = bool(before.strip()) and before not in _LEADS_IN
+        if can_close and first is None:
+            first = mark.start()
+        # between two characters (Chinese has no spaces there) it opens in the title itself,
+        # whose own end the writer always follows with a space, and closes what is open in it
+        if after.strip() and (not can_close or (depth == 1 and after.isalnum())):
+            depth += 1
+        elif can_close:
+            depth -= 1
+            if not depth:
+                return mark.start()
+    return first
+
+
 def evolution_title(text: str) -> str:
     """The title of the EVOLUTION entry *text*: the writer's bold title, else what its
     heading says, else its first line of text (an entry written by hand or by an older
@@ -188,9 +217,10 @@ def evolution_title(text: str) -> str:
     head = _EVO_HEAD.match(text)
     if head is None:
         return ""
-    title = _EVO_TITLE.search(text)
-    if title:
-        return title.group(1).strip()
+    line = _EVO_TITLE.search(text)
+    end = _bold_end(line.group(1)) if line else None
+    if line and end is not None:
+        return line.group(1)[:end].strip()
     if head.group(3).strip():
         return head.group(3).strip()
     body = (_HTML_COMMENT_RE.sub("", line).strip() for line in text.splitlines()[1:])

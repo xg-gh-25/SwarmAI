@@ -3082,11 +3082,8 @@ export function useChatStreamingLifecycle(
         // mirror to React state only for the active tab.
         else if (event.type === 'system_prompt_metadata') {
           const { type: _type, ...raw } = event;
-          // The event spreads the backend metadata dict, so it is snake_case.
-          // Casting it to the camelCase type (as this did) left total_tokens and
-          // effective_token_budget reading as undefined — the panel showed 0
-          // tokens and no budget whenever the prop came from SSE rather than the
-          // HTTP fetch. Use the same mapper the endpoint uses.
+          // snake_case, like the endpoint's answer: the same mapper reads both. It names the
+          // parts and their sizes; the panel reads the texts when it is opened.
           const metadata = promptMetadataToCamelCase(
             raw as Record<string, unknown>,
           );

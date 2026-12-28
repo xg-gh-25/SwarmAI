@@ -182,7 +182,7 @@ def test_a_worker_injects_no_daily_activity(as_role, tmp_path):
         # what the model gets: the system prompt and the first query's session block
         cfg: dict = {}
         asyncio.run(_make_builder().build_system_prompt(agent_config=cfg, working_directory=str(ws)))
-        return (cfg.get("_system_prompt_metadata", {}).get("full_text", "")
+        return (cfg.get("system_prompt", "")
                 + cfg.get("_session_context_block", ""))
     as_role(None)
     assert "EARLIER DISPATCH MARKER" in full_text()
@@ -293,7 +293,7 @@ def test_a_worker_injects_no_governance_audit_hint(as_role, tmp_path, monkeypatc
         # what the model gets: the system prompt and the first query's session block
         cfg: dict = {}
         asyncio.run(_make_builder().build_system_prompt(agent_config=cfg, working_directory=str(ws)))
-        return (cfg.get("_system_prompt_metadata", {}).get("full_text", "")
+        return (cfg.get("system_prompt", "")
                 + cfg.get("_session_context_block", ""))
     as_role(None)
     assert "EARLIER BRIEFING MARKER" in full_text()

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, AsyncIterator, Optional
 
 from . import executors
 from . import pipeline_stage_events as _pse
+from . import prompt_parts
 from . import swarm_out_card as _swarm_out_card
 from . import swarm_out_plan_card as _swarm_out_plan_card
 from . import turn_products as _turn_products
@@ -171,6 +172,8 @@ async def write_user_message(
             await client.query(prompt=content, session_id=session_id)
         else:
             await client.query(content)
+        if kind == "human":
+            prompt_parts.delivered(unit)
         return client.receive_response()
 
     msg_uuid = str(uuid.uuid4())
@@ -203,6 +206,8 @@ async def write_user_message(
     except BaseException:
         reader.drop_claim(msg_uuid)
         raise
+    if kind == "human":
+        prompt_parts.delivered(unit)      # "What Swarm sees": what the message carried is given now
     unit._turn_stream = claim
     return claim
 

@@ -282,7 +282,7 @@ def _published_fact(unit):
     from core import session_registry
     from schemas.tscc import SystemPromptMetadata
     session_registry.system_prompt_metadata[unit.session_id] = {
-        "files": [], "total_tokens": 0, "full_text": "BASE", "base_full_text": "BASE"}
+        "fixed": [], "parts": [], "total_tokens": 0, "window": 200_000}
     try:
         events = unit._emit_post_stream_metadata(usage=None, num_turns=1)
         sse = [e for e in events if e.get("type") == "system_prompt_metadata"]

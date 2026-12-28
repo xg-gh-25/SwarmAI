@@ -46,6 +46,21 @@ def test_an_entry_seen_once_gives_its_title_and_its_rule_when_it_happens_again()
     assert "Body of 1." in text
 
 
+@pytest.mark.parametrize("title", [
+    "Use **kwargs only** when; signal",                       # bold inside the bold
+    "Pass **kwargs on; signal",                               # two stars that open nothing
+    "Pass `**kwargs` and `f(**a)`; signal",                   # in code they are no bold
+    "Never **skip** a (**slow**) test; signal.",
+    "Read 2 ** 3 as a power; signal",
+    "先读代码：**不要猜。** 再改；信号。",
+    "不要**直接**改；信号",
+])
+def test_a_title_is_read_to_the_mark_that_ends_it(title):
+    entry = _once(1).replace("Rule 1; signal 1", title).replace("Body of 1.", "Body of 1. **Why:** it **broke** once.")
+    text, _ = mi.evolution_prompt(HEAD + entry)
+    assert f"- C001: {title}\n" in text + "\n" and "Body of 1." not in text
+
+
 def test_one_time_entries_are_bounded_newest_first_and_the_rest_is_counted():
     many = "\n".join(_once(n, f"2026-11-{n:02d}") for n in range(1, 31))
     text, _ = mi.evolution_prompt(HEAD + many)

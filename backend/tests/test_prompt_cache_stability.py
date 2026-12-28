@@ -87,7 +87,7 @@ def _build(workspace: Path, s: _Session, *, editor_context=None) -> tuple[str, d
             patch.object(PromptBuilder, "_build_active_session_digest",
                          AsyncMock(return_value=s.siblings)), \
             patch.object(memory_injection, "select_daily_activity",
-                         lambda *a, **k: SimpleNamespace(text=s.daily)), \
+                         lambda *a, **k: SimpleNamespace(text=s.daily, shown=1)), \
             patch("core.north_star.headline_for_prompt", return_value=s.north), \
             patch("core.governance_audit.audit_hint", return_value=s.hint):
         prompt = asyncio.run(_make_builder().build_system_prompt(
@@ -167,7 +167,7 @@ def test_a_failing_section_loses_only_itself(tmp_path):
                 patch.object(PromptBuilder, "_build_active_session_digest",
                              AsyncMock(return_value=SESSION_A.siblings)), \
                 patch.object(memory_injection, "select_daily_activity",
-                             lambda *a, **k: SimpleNamespace(text=SESSION_A.daily)), \
+                             lambda *a, **k: SimpleNamespace(text=SESSION_A.daily, shown=1)), \
                 patch("core.north_star.headline_for_prompt", return_value=SESSION_A.north):
             prompt = asyncio.run(_make_builder().build_system_prompt(
                 agent_config=cfg, working_directory=str(tmp_path)))
@@ -325,7 +325,7 @@ def test_kept_copy_is_reset_on_every_first_query():
 
 # ── R2 through the real run_conversation ─────────────────────────────────────
 
-def _router_capturing(block: str):
+def _router_capturing(block: str, parts: list | None = None):
     from core.session_router import SessionRouter
 
     def _build_options(**kw):
@@ -333,6 +333,7 @@ def _router_capturing(block: str):
         # block) runs only when no cached prompt is handed in
         if kw.get("cached_system_prompt") is None:
             kw["agent_config"]["_session_context_block"] = block
+            kw["agent_config"]["_session_context_parts"] = parts or []
         return MagicMock(model="test", system_prompt="STABLE PROMPT")
     pb = MagicMock()
     pb.build_options = AsyncMock(side_effect=_build_options)
@@ -340,6 +341,7 @@ def _router_capturing(block: str):
 
 
 async def _one_turn(router, unit, sid, text, sent):
+    from core import prompt_parts
     from core.session_unit import SessionState, SessionUnit
 
     async def gen(query_content, options, *_a, **_k):
@@ -349,6 +351,8 @@ async def _one_turn(router, unit, sid, text, sent):
         if unit.state == SessionState.IDLE:
             unit._reset_turn_state()
         unit._transition(SessionState.STREAMING)
+        prompt_parts.begin_turn(unit, _k.get("carries"))
+        prompt_parts.delivered(unit)              # the query is written
         yield {"type": "result", "sessionId": sid, "durationMs": 1, "totalCostUsd": 0}
         unit._client = object()
         unit._last_turn_clean = True
@@ -362,9 +366,9 @@ async def _one_turn(router, unit, sid, text, sent):
 
 @pytest.mark.asyncio
 async def test_run_conversation_puts_the_block_in_the_first_query_only():
-    """R2.1 + R2.2 + R2.7 through the REAL run_conversation (only the CLI is
+    """R2.1 + R2.2 through the REAL run_conversation (only the CLI is
     scripted): the cold turn's query starts with the session block, the system
-    prompt handed over is the stable one, the TSCC capture is that prefix; the next
+    prompt handed over is the stable one; the next
     (warm) turn's query carries no session block."""
     block = "## My North Star\nNS-LINE\n\nCurrent date/time: 2026-11-15 10:01 UTC\n\n`agent=A`"
     router = _router_capturing(block)
@@ -373,7 +377,6 @@ async def test_run_conversation_puts_the_block_in_the_first_query_only():
     sent: list = []
     with patch("core.session_router._maybe_inject_recall", AsyncMock(return_value=None)):
         await _one_turn(router, unit, sid, "first question", sent)
-        first_prefix = unit._delivered_query_prefix
         await _one_turn(router, unit, sid, "second question", sent)
 
     (q1, sp1), (q2, sp2) = sent
@@ -381,7 +384,6 @@ async def test_run_conversation_puts_the_block_in_the_first_query_only():
     assert isinstance(q1, str) and q1.startswith(SESSION_CONTEXT_HEADER)
     assert "NS-LINE" in q1 and q1.endswith("first question")
     assert strip_injected_blocks(q1) == "first question"
-    assert first_prefix and first_prefix in q1 and "NS-LINE" in first_prefix
     assert SESSION_CONTEXT_HEADER not in q2 and "NS-LINE" not in q2
     assert q2.endswith("second question")
     assert "NS-LINE" in unit._hook_session_context[KEPT_SESSION_CONTEXT_KEY]
@@ -453,20 +455,31 @@ def test_recall_runs_before_the_first_query_is_composed():
 
 
 @pytest.mark.asyncio
-async def test_tscc_capture_is_the_delivered_prefix():
-    """R2.7: the prefix recorded for the TSCC panel is exactly the block prepended
-    to the query, session context included."""
-    block = "## Deferred MCPs (available but not loaded)\n- **slack**"
-    router = _router_capturing(block)
+async def test_the_parts_shown_are_the_ones_delivered():
+    """R2.7: every part recorded for the "What Swarm sees" panel stands, whole, in the query
+    that was sent, and the session's sections are still shown after the next turn, which
+    does not carry them: the model goes on seeing them."""
+    from core import prompt_parts
+    from core.session_router import _deliver_block
+    section = "## My North Star\nNS-LINE"
+    router = _router_capturing(section, [prompt_parts.part("north", section)])
     sid = f"cache-{uuid.uuid4()}"
     unit = router.get_or_create_unit(sid, "default")
     sent: list = []
-    with patch("core.session_router._maybe_inject_recall", AsyncMock(return_value=None)):
+
+    async def recall(*_a, unit, **_k):
+        if len(sent) == 0:
+            _deliver_block(unit, "\n\n## Recalled Knowledge\nFOUND", "looked",
+                           recall={"keywords": ["x"], "hits": []})
+    with patch("core.session_router._maybe_inject_recall", side_effect=recall):
         await _one_turn(router, unit, sid, "hello", sent)
-    from core.session_router import _compose_full_text
-    q1 = sent[0][0]
-    assert q1 == f"{unit._delivered_query_prefix}\n\nhello"
-    assert "**slack**" in _compose_full_text("STABLE PROMPT", unit.all_query_prefixes())
+        first = prompt_parts.given(unit)
+        await _one_turn(router, unit, sid, "and now?", sent)
+    assert {"north", "looked"} <= set(first)
+    assert all(p["text"] in sent[0][0] for p in first.values())
+    assert "NS-LINE" not in sent[1][0] and "FOUND" not in sent[1][0]
+    after = prompt_parts.given(unit)
+    assert after["north"] == first["north"] and after["looked"] == first["looked"]
 
 
 # ── R3: the first call's cache usage ─────────────────────────────────────────

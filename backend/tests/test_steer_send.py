@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
 
-from core import session_events, session_pending, session_state
+from core import prompt_parts, session_events, session_pending, session_state
 from core.session_router import SessionRouter
 from core.session_unit import SessionState
 from tests.test_cli_stream_reader import FakeClient, _settle
@@ -268,9 +268,8 @@ async def test_t18_a_steer_carries_the_terminal_and_ui_prefixes_and_no_recall():
     assert "Traceback: boom" in text and "UNTRUSTED" in text.upper()
     assert "[RECALLED]" not in text
     assert text.index("Traceback") < text.index("look at this error")
-    (prefix,) = b.unit._steer_query_prefixes.values()
-    assert "Traceback: boom" in prefix
-    assert "Traceback: boom" in (b.unit.all_query_prefixes() or "")
+    given = prompt_parts.given(b.unit)
+    assert "Traceback: boom" in given["terminal"]["text"] and given["ui"]["facts"] == {"canvas": "open"}
     b.close()
 
 
@@ -324,15 +323,6 @@ async def test_a_new_turn_does_not_inherit_the_last_turns_accepting_flag():
     events = await b.send()
     assert events[0]["queued"] is True and b.sdk.written == []
     b.close()
-
-
-@pytest.mark.asyncio
-async def test_teardown_drops_the_steer_prefixes_with_the_first_messages():
-    b = _Busy("s-steer-teardown")
-    b.unit._steer_query_prefixes = {"u": "terminal block"}
-    b.unit._delivered_query_prefix = "first"
-    b.unit._cleanup_internal()
-    assert b.unit.all_query_prefixes() is None
 
 
 @pytest.mark.asyncio

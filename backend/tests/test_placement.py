@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from core import placement_record, placement_state as ps, session_registry, session_router as sr, swarm_out
+from core import placement_record, placement_state as ps, prompt_parts, session_registry, session_router as sr, swarm_out
 from core.awake_clock import awake_time
 from core.extraction_patterns import is_noise_entry
 from core.injected_blocks import SESSION_CONTEXT_HEADER, strip_injected_blocks
@@ -252,6 +252,8 @@ async def _turn(router, sid, text, during=None, ends_in=SessionState.IDLE, **kw)
             unit._transition(SessionState.IDLE)
         unit._reset_turn_state()
         unit._transition(SessionState.STREAMING)
+        prompt_parts.begin_turn(unit, _k.get("carries"))
+        prompt_parts.delivered(unit)              # the query is written
         yield {"type": "session_start", "sessionId": sid}
         if during:
             during(unit)
@@ -262,7 +264,7 @@ async def _turn(router, sid, text, during=None, ends_in=SessionState.IDLE, **kw)
 
     with patch.object(SessionUnit, "send", side_effect=gen), \
             patch.object(sr, "_maybe_inject_recall", AsyncMock(return_value=None)), \
-            patch.object(sr, "_dispatch_digest", lambda s: None):
+            patch.object(sr, "_dispatch_digest", lambda s: (None, {})):
         async for _ in router.run_conversation(agent_id="default", user_message=text, session_id=sid,
                                                client_id=f"c-{uuid.uuid4()}", **kw):
             pass
@@ -276,7 +278,7 @@ async def test_the_first_query_carries_the_line_and_the_next_only_a_change(monke
     q1 = await _turn(router, sid, "first")
     unit = router.get_unit(sid)
     assert q1.startswith("Hives with room (as of ") and strip_injected_blocks(q1) == "first"
-    assert q1 == f"{unit._delivered_query_prefix}\n\nfirst"              # the prompt panel shows it too
+    assert q1.startswith(prompt_parts.given(unit)["hives"]["text"])      # the prompt panel shows it too
     assert await _turn(router, sid, "second") == "second"
     _facts(monkeypatch, ELASTIC, DESK)
     q3 = await _turn(router, sid, "third")
@@ -379,7 +381,7 @@ async def test_a_query_the_session_was_too_busy_for_does_not_use_the_line_up(mon
         yield
     with patch.object(SessionUnit, "send", side_effect=busy), \
             patch.object(sr, "_maybe_inject_recall", AsyncMock(return_value=None)), \
-            patch.object(sr, "_dispatch_digest", lambda s: None), patch.object(router, "kick", lambda s: None):
+            patch.object(sr, "_dispatch_digest", lambda s: (None, {})), patch.object(router, "kick", lambda s: None):
         async for _ in router.run_conversation(agent_id="default", user_message="two", session_id=sid,
                                                client_id=f"c-{uuid.uuid4()}"):
             pass
@@ -393,7 +395,7 @@ async def test_a_query_the_session_was_too_busy_for_does_not_use_the_line_up(mon
     assert sr._decide_hive_block(unit, True, first_query=False)
     with patch.object(SessionUnit, "send", side_effect=compacted_then_busy), \
             patch.object(sr, "_maybe_inject_recall", AsyncMock(return_value=None)), \
-            patch.object(sr, "_dispatch_digest", lambda s: None), patch.object(router, "kick", lambda s: None):
+            patch.object(sr, "_dispatch_digest", lambda s: (None, {})), patch.object(router, "kick", lambda s: None):
         async for _ in router.run_conversation(agent_id="default", user_message="three", session_id=sid,
                                                client_id=f"c-{uuid.uuid4()}"):
             pass

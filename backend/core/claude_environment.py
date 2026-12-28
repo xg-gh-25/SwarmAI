@@ -20,8 +20,13 @@ This module isolates environment setup concerns.  It is responsible for:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import os
 import logging
+import tempfile
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from claude_agent_sdk import (
@@ -50,6 +55,56 @@ _env_lock = asyncio.Lock()
 _injected_bearer_token: str | None = None
 
 
+#: Bytes of system prompt that may ride the CLI's command line. Linux refuses one argument
+#: of 128 KiB or more, Windows a whole command line of 32,767 characters, and then the CLI
+#: does not start at all; a longer prompt goes to it in a file.
+MAX_PROMPT_ARG_BYTES = 16_000 if os.name == "nt" else 120_000
+
+
+#: Such a file is removed as soon as the CLI has started; one a killed backend left behind goes
+#: when the next is written. No start takes this long.
+_PROMPT_FILE_STALE_S = 3600
+
+
+def _prompt_as_file(options: ClaudeAgentOptions) -> tuple[ClaudeAgentOptions, Path | None]:
+    """*options* as they are, or, with a system prompt too long for a command line, a copy
+    that names a file holding it (only this user can read it) and that file."""
+    prompt = options.system_prompt
+    if not isinstance(prompt, str):
+        return options, None
+    data = prompt.encode("utf-8", "replace")
+    if len(data) <= MAX_PROMPT_ARG_BYTES:
+        return options, None
+    from config import get_app_data_dir
+    folder = get_app_data_dir() / "run" / "prompts"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("prompt-*"):
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > _PROMPT_FILE_STALE_S:
+                old.unlink()
+    fd, name = tempfile.mkstemp(prefix="prompt-", suffix=".txt", dir=folder)      # 0600
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    except BaseException:
+        _drop(path)
+        raise
+    return dataclasses.replace(options, system_prompt={"type": "file", "path": name}), path
+
+
+def _drop(prompt_file: Path | None) -> None:
+    if prompt_file is not None:
+        prompt_file.unlink(missing_ok=True)
+
+
+def _drop_written(writing: asyncio.Future) -> None:
+    """The start was cancelled while its prompt was written: the thread goes on, so its file
+    is removed when it is there."""
+    if not writing.cancelled() and writing.exception() is None:
+        _drop(writing.result()[1])
+
+
 class _ClaudeClientWrapper:
     """Wrapper to handle anyio cleanup errors when ClaudeSDKClient is used with asyncio tasks.
 
@@ -64,8 +119,17 @@ class _ClaudeClientWrapper:
         self.pid: int | None = None  # Captured immediately after subprocess spawn
 
     async def __aenter__(self) -> ClaudeSDKClient:
-        self.client = ClaudeSDKClient(options=self.options)
-        result = await self.client.__aenter__()  # type: ignore[union-attr]
+        writing = asyncio.ensure_future(asyncio.to_thread(_prompt_as_file, self.options))
+        try:
+            options, prompt_file = await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            writing.add_done_callback(_drop_written)
+            raise
+        try:
+            self.client = ClaudeSDKClient(options=options)
+            result = await self.client.__aenter__()  # type: ignore[union-attr]
+        finally:
+            _drop(prompt_file)      # the CLI read it before it answered the handshake
         # Capture PID immediately — this is the most reliable time to extract it.
         # The subprocess is freshly spawned, all internal references are intact.
         self.pid = self._extract_pid()

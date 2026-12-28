@@ -1118,8 +1118,7 @@ class LifecycleManager:
         Prevents unbounded growth of module-level dicts that key by session_id.
 
         Targets:
-        - session_registry.system_prompt_metadata  (prompt text, ~50KB each)
-        - session_registry.recall_snapshot          (recalled block, TSCC panel)
+        - session_registry.system_prompt_metadata  (the prompt's parts with their texts)
         - session_registry.surfaced_paths           (Canvas-surfaced abs paths, run_c014a4f3)
         - permission_manager prompt board          (open prompts + reader futures)
         - session_events hub replay buffer          (up to 4000 envelopes)
@@ -1139,7 +1138,6 @@ class LifecycleManager:
         try:
             from . import session_registry
             session_registry.system_prompt_metadata.pop(session_id, None)
-            session_registry.recall_snapshot.pop(session_id, None)
             session_registry.surfaced_paths.pop(session_id, None)
         except Exception as exc:
             logger.debug("_release_session_state metadata cleanup failed: %s", exc)

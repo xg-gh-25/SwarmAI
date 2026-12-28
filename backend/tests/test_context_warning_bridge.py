@@ -27,6 +27,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from core import prompt_parts
 from core.session_unit import SessionState, SessionUnit
 
 
@@ -573,12 +574,11 @@ class TestBugConditionExploration_SystemPromptMetadataMissing:
         """
         session_id = "test-spm-bug"
         sample_metadata = {
-            "files": [
-                {"name": f"file_{i}.md", "tokens": token_count // file_count}
+            "fixed": [
+                {**prompt_parts.part(f"file_{i}", "text"), "tokens": token_count // file_count}
                 for i in range(file_count)
             ],
-            "totalTokens": token_count,
-            "truncated": False,
+            "window": 200_000,
         }
 
         unit = _make_unit(session_id=session_id, model_name="claude-sonnet-4-6")
@@ -598,7 +598,7 @@ class TestBugConditionExploration_SystemPromptMetadataMissing:
             f"in registry for session '{session_id}'), got {len(spm_events)}. "
             f"Bug: no system_prompt_metadata event emission in streaming path."
         )
-        assert spm_events[0]["totalTokens"] == token_count
+        assert spm_events[0]["total_tokens"] == token_count // file_count * file_count
 
     @pytest.mark.asyncio
     async def test_system_prompt_metadata_concrete_example(self):
@@ -609,13 +609,11 @@ class TestBugConditionExploration_SystemPromptMetadataMissing:
         """
         session_id = "test-spm-concrete"
         sample_metadata = {
-            "files": [
-                {"name": "AGENT.md", "tokens": 3200},
-                {"name": "MEMORY.md", "tokens": 1500},
+            "fixed": [
+                {**prompt_parts.part("agent", "RULES-TEXT", file="AGENT.md"), "tokens": 3200},
+                {**prompt_parts.part("memory", "MEMORY-TEXT", file="MEMORY.md"), "tokens": 1500},
             ],
-            "totalTokens": 4700,
-            "truncated": False,
-            "fullPromptText": "You are a helpful assistant...",
+            "window": 1_000_000,
         }
 
         unit = _make_unit(session_id=session_id, model_name="claude-sonnet-4-6")
@@ -634,9 +632,11 @@ class TestBugConditionExploration_SystemPromptMetadataMissing:
             "completes, but none was emitted. Bug: metadata only available "
             "via separate API call, not via SSE pipeline."
         )
-        # Verify metadata content is passed through
-        assert spm_events[0]["totalTokens"] == 4700
-        assert len(spm_events[0]["files"]) == 2
+        # every part's name and size, and no text: the panel reads the texts when it opens
+        event = spm_events[0]
+        assert event["total_tokens"] == 4700 and event["window"] == 1_000_000
+        assert [(p["id"], p["tokens"]) for p in event["parts"]] == [("agent", 3200), ("memory", 1500)]
+        assert "RULES-TEXT" not in str(event) and "MEMORY-TEXT" not in str(event)
 
 
 # ── Usage ledger: every result path records what it spent (usage_accounting) ──

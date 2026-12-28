@@ -691,6 +691,8 @@ class RetryManager:
             self._parent._active_agent_tools = {}  # Clear ghost entries from crashed attempt
             self._parent._open_tool_uses = {}  # Clear stale open-tool tracking (run_fb6e94a9)
             self._parent._transition(SessionState.STREAMING)
+            from . import prompt_parts
+            prompt_parts.again(self._parent)
 
             try:
                 async for event in self._parent._streaming_orchestrator.stream_query(query_content):
@@ -829,7 +831,10 @@ class RetryManager:
                     pass
 
             # Prepend continuation — mirrors _heal_checkpoint shape
+            from . import prompt_parts
+            put_in = [prompt_parts.part("resume", continuation)]     # for "What Swarm sees"
             if isinstance(query_content, str):
+                prompt_parts.carry(self._parent, put_in)
                 return f"{continuation}{_CONTINUATION_SEPARATOR}{query_content}", True
             # Multimodal list: prepend a text block (check for existing enrichment)
             if (
@@ -845,6 +850,7 @@ class RetryManager:
                     self._parent.session_id,
                 )
                 return query_content, False
+            prompt_parts.carry(self._parent, put_in)
             return [{"type": "text", "text": continuation}, *query_content], True
 
         except asyncio.TimeoutError:

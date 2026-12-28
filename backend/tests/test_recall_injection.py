@@ -156,11 +156,10 @@ class TestMaybeInjectRecall:
         assert sp.index("**[RECALLED]**") < sp.index("Some recalled knowledge")
 
     @pytest.mark.asyncio
-    async def test_empty_match_stashes_ran_snapshot(self, mock_unit, mock_options):
-        """Recall ran and matched NOTHING — the panel must hear ran=True with zero
-        hits. Without a stash the endpoint falls back to its ran=False default and
-        the panel says "no recall this session", turning a systematic keyword miss
-        into "the feature never fired" (review run_abab234c, MED #6)."""
+    async def test_an_empty_match_is_recorded_as_looked_up(self, mock_unit, mock_options):
+        """Recall ran and matched NOTHING: the panel must hear that it ran, with zero
+        hits. Without the part it says nothing was looked up, turning a systematic keyword
+        miss into "the feature never fired"."""
         from core.session_router import _maybe_inject_recall
 
         with patch("core.session_router._unified_recall_body", return_value=("", None)):
@@ -170,15 +169,11 @@ class TestMaybeInjectRecall:
                 unit=mock_unit,
             )
 
-        snap = mock_unit._recall_snapshot
-        assert isinstance(snap, dict), "empty-match branch must stash a snapshot"
-        assert snap["ran"] is True, "the leg DID run — only the match was empty"
-        assert snap["hits"] == [], "no hits to report"
-        assert snap["body"] == "", "and no rendered body either"
-        # words, not the letters of the query string (the panel shows each as a chip)
-        assert {"evolution", "pipeline"} <= {k.lower() for k in snap["keywords"]}
-        # The re-search nudge is prompt text, not recalled knowledge.
-        assert snap["tokens"] == 0
+        (looked,) = [p for p in mock_unit._next_parts if p["id"] == "looked"]
+        assert looked["recall"]["hits"] == [], "no hits to report"
+        # words, not the letters of the query string (the panel lists each)
+        assert {"evolution", "pipeline"} <= {k.lower() for k in looked["recall"]["keywords"]}
+        assert looked["text"] == _delivered(mock_unit).strip(), "what the model was told instead"
 
     @pytest.mark.asyncio
     async def test_second_message_skips_recall(self, mock_unit, mock_options):

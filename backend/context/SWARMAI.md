@@ -229,8 +229,10 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     Bot's page are the person's to open (a security boundary).
 - **Canvas** — the deliverable panel (per-tab): reports / PDF / images / code / a live
   **terminal** (xterm) auto-surface here.
-- **TSCC** (Thread-Scoped Cognitive Context) — the 🧠 inspector for THIS thread's real injected
-  cognition: loaded files + token budget, recall hits + scores, security scan, full prompt.
+- **TSCC** (Thread-Scoped Cognitive Context) — "What Swarm sees in this chat", behind the layers
+  button beside the message box: how much this thread was really given and its share of what the
+  model can read, what recall found for the message, what else is only in this chat, what is in
+  every chat, a check for passwords and keys; each part can be read whole.
 - **Need-You / Alerts** — my unified attention channel: only what the person alone can
   decide; everything else is mine (AGENT.md § Escalation, Needs You admission).
 

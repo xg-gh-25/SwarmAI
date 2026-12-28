@@ -288,8 +288,7 @@ class TestEvolutionUnconditionalLoad:
     def _assembled_text(self, agent_config: dict) -> str:
         """The ASSEMBLED context text: a section header only appears when the file
         actually made it into the prompt."""
-        meta = agent_config.get("_system_prompt_metadata", {})
-        return meta.get("full_text", "")
+        return agent_config.get("system_prompt", "")
 
     def _run_build(self, workspace, *, coding: bool = False, channel_context=None) -> dict:
         """Build the system prompt and return the agent_config.
@@ -330,18 +329,15 @@ class TestEvolutionUnconditionalLoad:
         (ctx / "TIMELINE.md").write_text("# Timeline\n\n## 2020-01\n\n" + "".join(
             f"### 2020-01-02 Event {i}\n- what: {'word ' * 60}\n<!-- cand:cand-{i}.unit | event_kind:event -->\n\n"
             for i in range(200)), encoding="utf-8")
-        sizes = {f["filename"]: f["tokens"] for f in
-                 self._run_build(tmp_path)["_system_prompt_metadata"]["files"]}
+        sizes = {p["file"]: p["tokens"] for p in
+                 self._run_build(tmp_path)["_system_prompt_metadata"]["parts"]}
         assert 0 < sizes["TIMELINE.md"] < 200
         group = self._run_build(tmp_path, channel_context={"is_group": True})
-        assert "MEMORY.md" not in {f["filename"] for f in group["_system_prompt_metadata"]["files"]}
+        assert "MEMORY.md" not in {p["file"] for p in group["_system_prompt_metadata"]["parts"]}
 
-    # Assembled-prompt SECTION HEADERS for the whole-file-private files. The
-    # `_system_prompt_metadata.files[]` list is NOT the right signal — it is a
-    # TSCC-viewer inventory that re-reads every CONTEXT_FILES entry on disk
-    # regardless of channel exclusion (prompt_builder.py:936). The real
-    # observable is whether the file's `## <section>` header made it into the
-    # assembled context_text (same signal the sibling evolution test uses).
+    # Assembled-prompt SECTION HEADERS for the whole-file-private files: whether the
+    # file's `## <section>` header made it into the assembled context_text (same signal
+    # the sibling evolution test uses).
     _PRIVATE_SECTIONS = {
         "USER.md": "## User\n",
         "EVOLUTION.md": "## Evolution Registry\n",
@@ -423,7 +419,7 @@ class TestEphemeralBudgetCeiling:
 
         # The ephemeral sections ride the session-context block (first query), not
         # the byte-stable system prompt.
-        system_prompt = (agent_config.get("_system_prompt_metadata") or {}).get("full_text", "")
+        system_prompt = agent_config.get("system_prompt", "")
         assert marker not in system_prompt
         full = agent_config.get("_session_context_block", "")
         # 1) Content NOT truncated — the whole oversized briefing survived.
@@ -479,9 +475,7 @@ class TestSystemPromptFaultIsolation:
 
     def _full(self, cfg):
         # The RETURN value is builder_text + system_prompt; but the assembled
-        # context lives in _system_prompt_metadata.full_text (core+ephemeral).
-        return (cfg.get("_system_prompt_metadata") or {}).get("full_text", "") or \
-               (cfg.get("system_prompt") or "")
+        return (cfg.get("system_prompt") or "")
 
     _CORE_HEADERS = ["## SwarmAI\n", "## Identity\n", "## Soul\n",
                      "## Self-Portrait\n", "## Agent Directives\n"]
@@ -559,8 +553,7 @@ class TestSystemPromptFaultIsolation:
             asyncio.run(cfg_builder.build_system_prompt(
                 agent_config=agent_config, working_directory=str(tmp_path),
             ))
-        full = (agent_config.get("_system_prompt_metadata") or {}).get("full_text", "") or \
-               (agent_config.get("system_prompt") or "")
+        full = (agent_config.get("system_prompt") or "")
         for hdr in self._CORE_HEADERS:
             assert hdr in full, f"core section {hdr!r} lost on digest failure"
 
@@ -710,7 +703,7 @@ class TestTerminalDataBoundary:
     (A) build_system_prompt NO LONGER contains the terminal block (regression
         guard: terminal must not leak back onto the system channel) — drives the
         REAL build_system_prompt with a DECOY-bearing terminal_context and
-        asserts the marker + buffer_tail are ABSENT from full_text.
+        asserts the marker + buffer_tail are ABSENT from the system prompt.
     (B) render_terminal_data_block (the SSoT renderer) still produces the honest
         UNTRUSTED boundary + fence-escape-hardened fence + verbatim buffer_tail —
         the Run 1 security properties survive the relocation.
@@ -735,8 +728,7 @@ class TestTerminalDataBoundary:
         return agent_config
 
     def _full(self, cfg):
-        return (cfg.get("_system_prompt_metadata") or {}).get("full_text", "") or \
-               (cfg.get("system_prompt") or "")
+        return (cfg.get("system_prompt") or "")
 
     def _term_ctx(self):
         return {

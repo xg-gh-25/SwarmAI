@@ -250,12 +250,13 @@ def test_the_send_path_puts_the_digest_before_the_message_once(state, monkeypatc
     from core import session_router as sr
     _snapshot(monkeypatch, _data(_row(A, "stopped", "idle")))
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
-    block = sr._dispatch_digest("sess-a")
+    block, facts = sr._dispatch_digest("sess-a")
+    assert facts["count"] == 1 and facts["running"] <= 1
     assert block and A in block
     assert sr._prepend_block_to_query("hi", block) == f"{block}\n\nhi"
     assert sr._prepend_block_to_query([{"type": "text", "text": "hi"}], block)[0] == {"type": "text", "text": block}
     assert sr._prepend_block_to_query("hi", None) == "hi"
-    assert sr._dispatch_digest("sess-a") is None                  # delivered: marked seen
+    assert sr._dispatch_digest("sess-a")[0] is None                  # delivered: marked seen
 
 
 def test_the_send_path_digest_never_fails_a_turn(state, monkeypatch):
@@ -265,11 +266,11 @@ def test_the_send_path_digest_never_fails_a_turn(state, monkeypatch):
     def boom(_):
         raise RuntimeError("snapshot broke")
     monkeypatch.setattr(fol, "digest", boom)
-    assert sr._dispatch_digest("sess-a") is None
+    assert sr._dispatch_digest("sess-a") == (None, {})
     monkeypatch.setenv("SWARMAI_MODE", "hive")
     _snapshot(monkeypatch, _data(_row(A, "stopped", "idle")))
     monkeypatch.setattr(fol, "digest", lambda s: ("x", {}))
-    assert sr._dispatch_digest("sess-a") is None                  # no digest on a Hive
+    assert sr._dispatch_digest("sess-a")[0] is None                  # no digest on a Hive
 
 
 # ── whom a run waits on, and since when ──────────────────────────────────────

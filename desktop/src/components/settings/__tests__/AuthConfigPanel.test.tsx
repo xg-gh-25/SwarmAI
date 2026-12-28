@@ -51,8 +51,8 @@ describe('AuthConfigPanel — AC2 context-filtered method cards', () => {
       deploymentContext: 'internal', suggestedMethod: 'ada', hasAdaDir: true, runMode: 'desktop',
     });
     render(<AuthConfigPanel mode="onboarding" />);
-    await waitFor(() => screen.getByText('Verify Connection'));
-    expect(screen.getByText('Ada')).toBeInTheDocument();
+    // the button is there before the environment is known: wait for its card
+    expect(await screen.findByText('Ada')).toBeInTheDocument();
     expect(screen.getByText('AWS SSO')).toBeInTheDocument();
     expect(screen.queryByText(/Anthropic/i)).not.toBeInTheDocument();
   });

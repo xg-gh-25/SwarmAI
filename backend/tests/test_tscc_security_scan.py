@@ -1,122 +1,132 @@
-"""Unit tests for the TSCC security-scan endpoint.
+"""Where a password or a key stands in what a chat is given (``core.prompt_scan`` and
+``GET /api/chat/{id}/security-scan``).
 
-Tests ``GET /api/chat/{session_id}/security-scan`` in ``routers/tscc.py``:
-
-- clean prompt        → grade "A", credentials finding "pass", 0 critical
-- prompt with AWS key → 1 critical, "warn", raw key NOT present in response
-- prompt with email   → info finding, email masked in detail
-- no metadata         → neutral empty result (grade "n/a"), no exception
-
-Follows the conventions in ``test_tscc_router.py``: uses the shared
-``client`` TestClient fixture and seeds ``session_registry.system_prompt_metadata``
-directly, cleaning up in a ``finally`` block.
+What must hold: each place names its part and the line in that part's text, and that line of
+the text the panel shows is the one that holds the value; no raw value is ever returned; one
+secret matched by two rules is one; a name in code is not a key; everything the model is
+given is looked through, what a message carried included.
 """
-
+import pytest
 from fastapi.testclient import TestClient
 
+from core import prompt_parts, prompt_scan, session_registry
 
-def _seed(session_id: str, full_text: str, files=None):
-    from core import session_registry
-
-    session_registry.system_prompt_metadata[session_id] = {
-        "files": files or [],
-        "total_tokens": 0,
-        "full_text": full_text,
-    }
+KEY = "AKIA" + "ABCDEFGHIJKLMNOP"          # assembled, so no scanner takes this file for a leak
+PEM = "-----BEGIN RSA PRIVATE " + "KEY-----\nMIIabc\ndef\n-----END RSA PRIVATE " + "KEY-----"
+SID = "tscc-scan"
 
 
-def _cleanup(session_id: str):
-    from core import session_registry
-
-    session_registry.system_prompt_metadata.pop(session_id, None)
+def _part(text, pid="tools"):
+    return prompt_parts.part(pid, text)
 
 
-class TestSecurityScan:
-    """Tests for the GET security-scan endpoint."""
-
-    def test_clean_prompt_grades_a(self, client: TestClient):
-        _seed(
-            "sec-clean",
-            "## SwarmAI\nJust some ordinary prose with no secrets here.\n",
-            files=[{"filename": "SWARMAI.md", "tokens": 50}],
-        )
-        try:
-            resp = client.get("/api/chat/sec-clean/security-scan")
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body["grade"] == "A"
-            assert body["critical"] == 0
-            assert body["scanned_files"] == 1
-            cred = next(f for f in body["findings"] if f["detector"] == "credentials")
-            assert cred["status"] == "pass"
-            assert cred["count"] == 0
-        finally:
-            _cleanup("sec-clean")
-
-    def test_aws_key_is_critical_and_masked(self, client: TestClient):
-        raw_key = "AKIAIOSFODNN7EXAMPLE"
-        _seed("sec-aws", f"Here is a leaked key: {raw_key} oops\n")
-        try:
-            resp = client.get("/api/chat/sec-aws/security-scan")
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body["critical"] == 1
-            assert body["grade"] == "C"
-            cred = next(f for f in body["findings"] if f["detector"] == "credentials")
-            assert cred["status"] == "warn"
-            assert cred["severity"] == "critical"
-            assert cred["count"] >= 1
-            # Masking: the raw key must NOT appear verbatim anywhere in the response.
-            assert raw_key not in resp.text
-        finally:
-            _cleanup("sec-aws")
-
-    def test_email_is_info_and_masked(self, client: TestClient):
-        _seed("sec-email", "Contact me at alice@example.com for details.\n")
-        try:
-            resp = client.get("/api/chat/sec-email/security-scan")
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body["info"] == 1
-            email_finding = next(
-                f for f in body["findings"] if f["detector"] == "pii_email"
-            )
-            assert email_finding["status"] == "warn"
-            assert email_finding["severity"] == "info"
-            assert email_finding["count"] == 1
-            # Local part masked; raw local part not echoed, domain preserved.
-            assert "alice@example.com" not in resp.text
-            assert "al***@example.com" in email_finding["detail"]
-            # No credentials → grade is A- (info present, no critical/high).
-            assert body["grade"] == "A-"
-        finally:
-            _cleanup("sec-email")
-
-    def test_secret_assignment_is_critical_and_masked(self, client: TestClient):
-        # Regression for the adversarial finding (run_a5a101b9): a `password=`/
-        # `api_key:` assignment must be caught, not scored a false "A". This is the
-        # _SECRET_ASSIGN class that _CREDENTIAL_PATTERNS excludes.
-        secret = "hunter2SuperSecret"
-        _seed("sec-assign", f"config:\n  password: {secret}\n")
-        try:
-            resp = client.get("/api/chat/sec-assign/security-scan")
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body["critical"] == 1
-            assert body["grade"] == "C"
-            cred = next(f for f in body["findings"] if f["detector"] == "credentials")
-            assert cred["status"] == "warn"
-            assert cred["count"] >= 1
-            # The raw secret value must NOT appear verbatim (masked).
-            assert secret not in resp.text
-        finally:
-            _cleanup("sec-assign")
-
-    def test_missing_metadata_returns_neutral_result(self, client: TestClient):
-        resp = client.get("/api/chat/no-such-session/security-scan")
+@pytest.fixture
+def scanned(client: TestClient):
+    def go(*parts):
+        session_registry.system_prompt_metadata[SID] = prompt_parts.publish({"fixed": list(parts)})
+        resp = client.get(f"/api/chat/{SID}/security-scan")
         assert resp.status_code == 200
-        body = resp.json()
-        assert body["grade"] == "n/a"
-        assert body["findings"] == []
-        assert body["critical"] == 0
-        assert body["scanned_files"] == 0
+        return resp
+    yield go
+    session_registry.system_prompt_metadata.pop(SID, None)
+
+
+def test_nothing_found(scanned):
+    assert scanned(_part("ordinary words")).json() == {
+        "scanned": True, "secrets": [], "secret_count": 0, "emails": []}
+
+
+def test_a_key_is_named_by_its_part_and_its_line(scanned):
+    resp = scanned(_part("rules", "soul"), _part(f"## Tools\n\n- region\naws_access_key_id = {KEY}\nmore"))
+    assert resp.json()["secrets"] == [{"part": "tools", "line": 4, "value": "AK***"}]
+    assert resp.json()["secret_count"] == 1
+    assert KEY not in resp.text
+
+
+@pytest.mark.parametrize("secret, value", [
+    (f"key {KEY} here", "AK***"),
+    ("password: " + "hunter2hunter2x", "hu***"),
+    ("see https://u:" + "s3cretpass@example.com/x", "s3***"),
+    (PEM, "--***"),
+])
+def test_the_line_named_is_the_line_shown_with_its_value_hidden(secret, value):
+    text = f"first\nsecond\n{secret}\nlast"
+    (place,) = prompt_scan.scan([_part(text)])["secrets"]
+    shown = prompt_scan.mask(text).split("\n")
+    assert place["line"] == 3 and place["value"] == value and value in shown[2]
+    assert len(shown) == len(text.split("\n")) and shown[-1] == "last"
+    for raw in (KEY, "hunter2hunter2x", "s3cretpass", "MIIabc"):
+        assert raw not in "\n".join(shown)
+
+
+def test_one_key_in_two_places_is_two_places_and_one_key():
+    found = prompt_scan.scan([_part(f"a {KEY}"), _part(f"b\nc {KEY}", "days")])
+    assert found["secret_count"] == 1
+    assert [(s["part"], s["line"]) for s in found["secrets"]] == [("tools", 1), ("days", 2)]
+
+
+_V = "abc123" + "DEF456xyz"          # assembled, like KEY
+
+
+@pytest.mark.parametrize("secret, raw", [
+    ("curl -u admin:" + "hunterpass https://x", "hunterpass"),
+    ("export DB_PASSWORD=" + _V, _V),
+    ("X-Vault-Token: hvs." + _V, _V),
+    ("Authorization: Basic " + "dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNz"),
+    ("Cookie: session=" + _V, _V),
+    ("deploy --token " + _V, _V),
+    ("DB_PASS=" + _V, _V),
+    ("password: " + "s3cret.word", "s3cret"),
+    ("glpat-" + "abcdefghij1234567890", "abcdefghij"),
+    ("password: " + "correcthorsebattery", "correcthorse"),
+    ("password: " + "482913", "482913"),
+    ("-----BEGIN RSA PRIVATE " + "KEY-----\nMIIabc\ndef", "MIIabc"),      # its end was cut off
+])
+def test_what_a_terminal_or_a_config_prints_is_hidden_and_counted(secret, raw):
+    found = prompt_scan.scan([_part(f"first\n{secret}")])
+    assert found["secret_count"] == 1 and found["secrets"][0]["line"] == 2
+    shown = prompt_scan.mask(f"first\n{secret}")
+    assert raw not in shown and shown.count("\n") == f"first\n{secret}".count("\n")
+
+
+def test_a_private_key_cut_off_is_hidden_whatever_follows_it():
+    body = "MII" + "abc123" * 10
+    text = "\n".join(["-----BEGIN ENCRYPTED PRIVATE " + "KEY-----", body, body, "$ export DB_PASSWORD=" + _V, "last"])
+    shown = prompt_scan.mask(text).split("\n")
+    assert body not in "\n".join(shown) and _V not in shown[3]
+    assert shown[3].startswith("$ export DB_PASSWORD=") and shown[4] == "last"
+    assert [s["line"] for s in prompt_scan.scan([_part(text)])["secrets"]] == [1, 4]
+
+
+@pytest.mark.parametrize("text", [
+    "Second pass: re-check the callers", "PASS: tests/test_a.py", "bypass: read-only", "token: per-session",
+    "credentials: ~/.aws/credentials", "token: 每个会话一个新的", "git log -u main:file.py", 'api_key: "$OPENAI_API_KEY"',
+    'password = "{password}"', '"api_key": "<your-key>"', "secret: tests/test_2.py", "token: https://example.com/a1b2c3",
+    "password: get_password_from_env", "api_key = [REDACTED]", "", "allow_credentials=True", "`allow_credentials=True`.",
+    "token: newSessionToken", "sessionToken: string)", "password=$PW", "curl -u user:password x", "PWD=/home/x/y1",
+    "pass: 120/120", "max_token: 128000", '"token": "the next word"', "Authorization: every request needs a header",
+    "docker run -u 1000:1000", "token: <your token here>"])
+def test_a_name_in_code_a_placeholder_or_a_hidden_value_is_no_key(text):
+    assert prompt_scan.scan([_part(text)])["secrets"] == []
+    assert prompt_scan.mask(text) == text
+
+
+def test_addresses_are_listed_once_and_masked(scanned):
+    resp = scanned(_part("jordan@example.com and jordan@example.com, kim@example.org"))
+    assert resp.json()["emails"] == ["jo***@example.com", "ki***@example.org"]
+    assert "jordan@" not in resp.text
+
+
+def test_what_a_message_carried_is_looked_through_too():
+    """The resumed history and an attached terminal ride the message, not the system prompt,
+    and hold the text most likely to carry a key."""
+    from core.session_unit import SessionUnit
+    from tests.test_prompt_parts import sent_with
+    unit = SessionUnit(session_id=SID, agent_id="default")
+    sent_with(unit, [_part(f"User: my key is {KEY}", "resume"), _part("password: " + "abcd1234efgh5678", "terminal")])
+    meta = prompt_parts.publish({"fixed": [_part("clean", "soul")]}, unit)
+    assert {s["part"] for s in prompt_scan.scan(meta["parts"])["secrets"]} == {"resume", "terminal"}
+
+
+def test_a_chat_that_has_not_run_is_not_called_clean(client: TestClient):
+    assert client.get("/api/chat/no-such-session/security-scan").json()["scanned"] is False

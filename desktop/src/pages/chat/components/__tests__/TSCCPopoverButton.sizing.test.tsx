@@ -1,16 +1,16 @@
 /**
  * Regression tests for TSCC popover sizing at the edges of the viewport.
  *
- * The panel is sized to a fraction of the "safe region" — the space left after
- * the left-nav and the tab bar — and hard-capped at that region so it can never
- * overlap the chrome. Two failure modes have to stay distinguished:
+ * The panel is as wide as the "safe region" (the space left after the left-nav and the tab
+ * bar) allows, up to 880px, and never higher than that region, so it can never overlap the
+ * chrome. Two failure modes have to stay distinguished:
  *
  * - A DEGENERATE viewport (innerWidth ~0 during Tauri boot frames) reports
  *   nothing real, so the last good box must be kept rather than thrashing the
  *   panel closed.
  * - A REAL viewport that is too small must CLEAR the box. An early return there
  *   retains the previous, larger box, which then overlaps the left-nav and tab
- *   bar — contradicting the no-overlap guarantee (review run_abab234c, LOW #12).
+ *   bar — contradicting the no-overlap guarantee.
  *
  * Testing methodology: React Testing Library, driving window.innerWidth/Height
  * and dispatching resize, with the tscc service layer mocked so the panel body
@@ -22,15 +22,16 @@ import { TSCCPopoverButton } from '../TSCCPopoverButton';
 import type { SystemPromptMetadata } from '../../../../types';
 
 vi.mock('../../../../services/tscc', () => ({
-  getSystemPromptMetadata: vi.fn().mockResolvedValue(null),
-  getRecallSnapshot: vi.fn().mockResolvedValue(null),
-  getSecurityScan: vi.fn().mockResolvedValue(null),
+  getSystemPromptMetadata: () => new Promise(() => {}),
+  getRecallSnapshot: () => new Promise(() => {}),
+  getSecurityScan: () => new Promise(() => {}),
 }));
 
 const metadata: SystemPromptMetadata = {
-  files: [{ filename: 'SWARMAI.md', tokens: 100 }],
+  parts: [{ id: 'swarmai', group: 'works', nameKey: 'swarmai', file: 'SWARMAI.md', tokens: 100, text: '', missing: false, facts: {} }],
   totalTokens: 100,
-  fullText: '# prompt',
+  window: 1_000_000,
+  degraded: '',
 };
 
 const originalW = window.innerWidth;
@@ -76,12 +77,31 @@ describe('TSCC popover sizing', () => {
 
     const el = panel();
     expect(el).toBeInTheDocument();
-    // Must fit the region left of the chrome, never spill over it.
-    const width = parseInt(el!.style.width, 10);
-    const height = parseInt(el!.style.height, 10);
-    expect(width).toBeGreaterThan(0);
-    expect(width).toBeLessThanOrEqual(1600);
-    expect(height).toBeLessThanOrEqual(1000);
+    // no wider than it is meant to be, and no higher than the space under the tab bar
+    expect(el!.style.width).toBe('880px');
+    expect(parseInt(el!.style.bottom, 10) + parseInt(el!.style.maxHeight, 10)).toBe(1000 - 74 - 12);
+  });
+
+  it('takes the space beside the left nav when there is less than its width', () => {
+    setViewport(900, 640);
+    render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
+    fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
+    const el = panel()!;
+    expect(900 - parseInt(el.style.right, 10) - parseInt(el.style.width, 10)).toBe(160 + 12);
+  });
+
+  it('follows its button when the Canvas beside the chat moves it, without a window resize', () => {
+    let changed = () => {};
+    const seen: Element[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(f: () => void) { changed = f; } observe(e: Element) { seen.push(e); } unobserve() {} disconnect() {} });
+    render(<TSCCPopoverButton sessionId="s1" metadata={metadata} />);
+    fireEvent.click(screen.getByLabelText('What Swarm sees in this chat'));
+    expect(seen).toContain(document.body);
+    Element.prototype.getBoundingClientRect = () => ({ x: 468, y: 940, left: 468, top: 940, right: 500, bottom: 972, width: 32, height: 32, toJSON: () => ({}) }) as DOMRect;
+    act(() => changed());
+    expect(panel()!.style.right).toBe('1100px');
+    expect(panel()!.style.width).toBe(`${500 - 172}px`);
+    vi.unstubAllGlobals();
   });
 
   it('closes instead of keeping an oversized box when the window gets too small', () => {

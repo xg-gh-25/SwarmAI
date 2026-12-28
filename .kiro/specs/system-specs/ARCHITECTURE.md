@@ -440,8 +440,10 @@ PromptBuilder.build_system_prompt()
   │     Token cap per file (2,000 tokens) — truncation is ephemeral
   │     Appended as "## Daily Activity ({date})" sections
   │
-  ├── 4. Metadata collection for TSCC system prompt viewer
-  │     Per-file: filename, tokens, truncated flag, user_customized
+  ├── 4. The prompt's parts, for "What Swarm sees in this chat" (core/prompt_parts.py)
+  │     Each registered where it is put in: id, group, name, tokens, text
+  │     What the messages carry (recall, session context, UI state) is registered
+  │     by the router and joined to them when it is delivered
   │     Stored on agent_config["_system_prompt_metadata"]
   │
   └── 5. SystemPromptBuilder (non-file sections only)
@@ -658,7 +660,7 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | GET/PUT | `/api/settings/open-tabs` | Tab state persistence |
 | GET/PUT | `/api/settings/config` | App configuration |
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |
-| GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | TSCC popover: prompt metadata, recall snapshot, security scan |
+| GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | "What Swarm sees in this chat": the prompt's parts, what was looked up, where a key stands |
 | GET | `/api/search/sessions` | Search over what was said in the chats, with the sentence that matched (All Chats) |
 
 ### SSE Event Types

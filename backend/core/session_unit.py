@@ -694,11 +694,6 @@ class SessionUnit:
         # Set True after first-message recall runs (or is skipped).
         # Prevents re-running on subsequent messages in the same session.
         self._recall_injected: bool = False
-        # TSCC recall snapshot (read-only panel). Initialized here for lifecycle
-        # symmetry with _recall_injected so a never-recalled unit has a defined
-        # attribute (a future direct read won't AttributeError); the live read in
-        # session_router uses getattr(..., None) so None == "no snapshot".
-        self._recall_snapshot: Optional[dict] = None
         # The recall / DDD / Project Agent blocks of THIS turn: _maybe_inject_recall
         # stashes them here on every turn (the system prompt is never written), and
         # the router prefixes them onto query_content (_compose_turn_prefix; inside
@@ -717,20 +712,21 @@ class SessionUnit:
         # `unit._resume_query_block = agent_config.get(...)`, which writes None on a
         # non-cold turn) and on teardown by _cleanup_internal below.
         self._resume_query_block: Optional[str] = None
-        # TSCC/security-scan alignment (run_380413c5): the ACTUAL query-channel
-        # prefix delivered onto query_content THIS turn — the resume block on a
-        # cold-resume turn, the dynamic block (session context on a first query,
-        # recall, UI state), the terminal / dispatch blocks, or None.
-        # Set UNCONDITIONALLY every send by the ROUTER (writes None when no prefix,
-        # mirroring _resume_query_block's clear-on-transfer semantics — so a stale
-        # prior-turn prefix can never leak into full_text). Read at the EVERY-TURN
-        # metadata publish (_emit_post_stream_metadata) to compose
-        # full_text = base_system_prompt + separator + this prefix, so the TSCC
-        # "System Prompt" modal AND the security-scan panel see the prompt the model
-        # actually received (previously full_text = options.system_prompt only, so a
-        # query-channel block — up to ~150K resume history, highest PII risk — was
-        # invisible to both). Cleared on teardown by _cleanup_internal.
-        self._delivered_query_prefix: Optional[str] = None
+        # What this session's messages put in front of the person's words, as parts for the
+        # "What Swarm sees" panel (core.prompt_parts, the one writer and reader). The parts
+        # of the message being made ready, as they are injected (the router clears it at the
+        # top of each turn); those of the admitted turn, and whether the CLI has them; those
+        # of the subprocess's first query (its session context is sent again after a
+        # compaction and to a respawn without the transcript); the newest copy of every id the
+        # model was given in this conversation; and those of messages written into the running
+        # turn, by claim uuid, until they are kept (the next turn) or taken back.
+        self._next_parts: list[dict] = []
+        self._turn_parts: list[dict] = []
+        self._turn_first: bool = False
+        self._turn_told: bool = True
+        self._first_query_parts: list[dict] = []
+        self._given_parts: dict[str, dict] = {}
+        self._steer_parts: dict[str, list[dict]] = {}
         # The UI-state block this subprocess last received on a warm turn's query
         # (canvas-proprioception §10). Written/read only by session_router
         # _decide_ui_block; cleared on a cold turn and on compact_boundary.
@@ -749,12 +745,6 @@ class SessionUnit:
         # replaced turn 1's real prompt with a turn-2 prompt that was never sent.
         # Delivery-time publication makes that structurally impossible.
         self._pending_prompt_metadata: Optional[dict] = None
-        # Recall snapshot armed for THIS turn's prompt, republished by _spawn if a
-        # recycle inside the same send drops the registry entry. Armed by the
-        # router only when recall actually ran this turn — otherwise a respawn on
-        # a later turn would resurrect an old snapshot next to a prompt that
-        # carries no recall block.
-        self._pending_recall_snapshot: Optional[dict] = None
         # Own once-guard for runtime DDD injection (run_91bc0651 M2): separate
         # from _recall_injected so signal-1 (deterministic editor path) fires
         # regardless of the keyword-recall gate.
@@ -1088,12 +1078,11 @@ class SessionUnit:
         # every segment key of the running turn, in order (D4, D5)
         self._turn_segments: list[str] = []
         # Steers written into the running turn (design chat-steer D2): claim uuid →
-        # (user row id, client_id, preview) until the reader reports its end; the
-        # query prefixes they carried (full_text, M7); the router's handler of
+        # (user row id, client_id, preview) until the reader reports its end (what they
+        # carried: _steer_parts); the router's handler of
         # their echo / end; when this turn's Stop receipt was written (T29); and
         # whether the turn's read loop still reads a steer (set by the orchestrator).
         self._steer_rows: dict[str, tuple] = {}
-        self._steer_query_prefixes: dict[str, str] = {}   # by claim uuid
         self._steer_hook: Optional[Callable[..., None]] = None
         self._stop_receipt_at: Optional[Any] = None   # a datetime
         self._steer_accepting: bool = False
@@ -1381,14 +1370,6 @@ class SessionUnit:
             logger.debug("project_agent_fact failed for %s", self.session_id, exc_info=True)
         return None
 
-    def all_query_prefixes(self) -> Optional[str]:
-        """What this turn delivered on the query channel: its first message's prefix
-        and every steer's (design chat-steer D2, M7: the security panel sees a
-        steer's terminal block too)."""
-        parts = [p for p in (getattr(self, "_delivered_query_prefix", None),
-                             *(getattr(self, "_steer_query_prefixes", None) or {}).values()) if p]
-        return "\n\n".join(parts) if parts else None
-
     def _on_reader_injected(self, ts: Any) -> None:
         """Reader callback: the CLI started a turn nobody claimed."""
         self._injected_turns.append(ts)
@@ -1620,7 +1601,6 @@ class SessionUnit:
         self._turn_client_id = None
         self._turn_row_key = None
         self._turn_segments = []
-        self._steer_query_prefixes = {}
         self._stop_receipt_at = None
         self._steer_accepting = False      # this turn's read loop sets it once it reads
         self._turn_steer_rounds = {"duration_ms": 0, "usage": {}}
@@ -2548,8 +2528,12 @@ class SessionUnit:
         app_session_id: Optional[str] = None,
         config: Optional[Any] = None,
         sender_key: Optional[tuple] = None,
+        carries: Optional[Any] = None,
     ) -> AsyncIterator[dict]:
         """Send a message.  Spawns subprocess if COLD, reuses if IDLE.
+
+        ``carries``: what stands in front of the person's words in *query_content*, as parts
+        (``prompt_parts.Carried``), recorded once the message is written.
 
         State transitions:
 
@@ -2920,7 +2904,9 @@ class SessionUnit:
             )
 
         # IDLE → STREAMING
+        from . import prompt_parts
         self._transition(SessionState.STREAMING)
+        prompt_parts.begin_turn(self, carries)
         self._model_name = getattr(options, "model", None)
         # The CLI's working directory: where a Bash script's outputs land when its
         # command names no path (streaming_orchestrator's post-Bash product sweep).
@@ -2938,6 +2924,7 @@ class SessionUnit:
             continuation = self._heal_checkpoint.to_continuation_prompt()
             if isinstance(query_content, str):
                 query_content = f"{continuation}\n\n---\n\n{query_content}"
+                prompt_parts.carry(self, [prompt_parts.part("resume", continuation)])
             self._heal_checkpoint = None  # Consumed — don't re-inject
 
         # ── Stop note (core/turn_stop), once, after a user Stop ───
@@ -3600,6 +3587,7 @@ class SessionUnit:
         --resume needs nothing (the restored transcript holds the first query); a
         later turn on a new subprocess gets a fresh block from the router. Unchanged
         when nothing is kept or the query already carries a session-context block."""
+        from . import prompt_parts
         from .injected_blocks import KEPT_SESSION_CONTEXT_KEY, SESSION_CONTEXT_HEADER
 
         ctx = self._hook_session_context
@@ -3609,11 +3597,13 @@ class SessionUnit:
         if isinstance(query_content, str):
             if SESSION_CONTEXT_HEADER in query_content:
                 return query_content
+            prompt_parts.carry(self, prompt_parts.kept_block(self))
             return f"{block}\n\n{query_content}"
         if isinstance(query_content, list):
             if any(isinstance(p, dict) and SESSION_CONTEXT_HEADER in str(p.get("text") or "")
                    for p in query_content):
                 return query_content
+            prompt_parts.carry(self, prompt_parts.kept_block(self))
             return [{"type": "text", "text": block}, *query_content]
         return query_content
 
@@ -3653,6 +3643,8 @@ class SessionUnit:
         boundary is read call this: the turn's stream and ``compact``."""
         self._last_ui_block = None
         self.forget_hive_room()
+        from . import prompt_parts
+        prompt_parts.compacted(self)
 
     def _record_compact_boundary(self, metadata: Optional[dict]) -> dict:
         """Record the CLI's post-compaction size; return the SSE event.
@@ -3847,31 +3839,15 @@ class SessionUnit:
                 self.session_id
             )
             if spm:
-                # TSCC/security-scan alignment (run_380413c5): recompose full_text
-                # HERE — this runs at the end of EVERY response (cold AND warm),
-                # unlike _spawn() which fires ONLY on a COLD turn (Gate-1 P5). Every
-                # turn's dynamic context rides the query (recall, UI state; the
-                # session context on a first query), and on a warm turn _spawn never
-                # runs, so without this the warm-turn query-channel context would
-                # stay invisible to the "System Prompt" modal + the security-scan
-                # panel. Recompose from the STORED base (never from the prior
-                # full_text) so consecutive turns do not compound prefixes; persist
-                # the recomposed value so the two read-only panel endpoints
-                # (which read the registry, not this SSE event) see it too.
-                from .session_router import _compose_full_text
-                _base = spm.get("base_full_text")
-                if _base is None:
-                    # Legacy entry published before this field existed → treat the
-                    # existing full_text as the base (best-effort, no compounding
-                    # because we overwrite base_full_text with it now).
-                    _base = spm.get("full_text", "") or ""
-                    spm["base_full_text"] = _base
-                spm["full_text"] = _compose_full_text(
-                    _base, self.all_query_prefixes()
-                )
+                # This runs at the end of EVERY response, unlike the publish in
+                # _adopt_client, which only a spawn reaches: a message written into this
+                # turn may have carried more. The event names the parts and their sizes;
+                # their texts (some 230 KB a turn, for a panel that is mostly closed) are
+                # read by the panel when it is opened.
+                from . import prompt_parts
+                prompt_parts.publish(spm, self)
                 spm["project_agent"] = self.project_agent_fact()
-                session_registry.system_prompt_metadata[self.session_id] = spm
-                events.append({"type": "system_prompt_metadata", **spm})
+                events.append({"type": "system_prompt_metadata", **prompt_parts.event_payload(spm)})
         except Exception:
             logger.debug("_emit_post_stream_metadata: suppressed exception on a fail-safe path", exc_info=True)
             pass  # Never block on metadata failure
@@ -4245,44 +4221,19 @@ class SessionUnit:
         # rebuilds options every turn, but a warm reuse never passes them here.
         # So this is the only point where "the prompt the panel shows" and "the
         # prompt the model got" are guaranteed to be the same string.
-        # full_text is read off the options we just handed over, which is why it
-        # includes the "## Recalled Knowledge" block the router appends AFTER
-        # build_options, and any --resume rewrite from _build_retry_options.
         # Publishing here rather than at build time is what stops a rebuilt,
         # discarded turn-2 prompt from clobbering turn 1's real one.
-        #
-        # The recall snapshot rides along for one narrow but real case: a
-        # recycle-before-reuse inside THIS send tears down the subprocess after
-        # the router already copied the snapshot, and _cleanup_internal drops the
-        # registry entry (correct — at that instant no prompt is in force). The
-        # armed pending value lets the respawn restore the snapshot that matches
-        # the prompt we are about to deliver. It is armed only on a turn where
-        # recall actually ran, so a respawn on a later turn cannot resurrect it.
         try:
-            from . import session_registry
+            from . import prompt_parts, session_registry
+            prompt_parts.new_process(self, resumed=self._spawned_with_resume)
             _pending = self._pending_prompt_metadata
             if _pending is not None and self.session_id:
-                # TSCC/security-scan alignment (run_380413c5): store the BASE prompt
-                # (options.system_prompt — under flag ON the resume block is NOT in
-                # here, it rides the query) so _emit_post_stream_metadata can
-                # recompose full_text = base + this-turn's delivered query-prefix on
-                # EVERY turn (cold AND warm). Compose here too so a spawn-only turn
-                # (no post-stream metadata emit) still publishes the full picture.
-                from .session_router import _compose_full_text
-                _base = options.system_prompt or ""
-                _pending["base_full_text"] = _base
-                _pending["full_text"] = _compose_full_text(
-                    _base, self.all_query_prefixes()
-                )
+                prompt_parts.publish(_pending, self)
                 _pending["project_agent"] = self.project_agent_fact()
                 session_registry.system_prompt_metadata[self.session_id] = _pending
                 # One-shot: a later respawn must publish ITS own turn's metadata,
                 # never re-publish this one.
                 self._pending_prompt_metadata = None
-            _pending_recall = self._pending_recall_snapshot
-            if _pending_recall is not None and self.session_id:
-                session_registry.recall_snapshot[self.session_id] = _pending_recall
-                self._pending_recall_snapshot = None
         except Exception:  # noqa: BLE001 — a panel publish must never break spawn
             logger.debug(
                 "session_unit.spawn session_id=%s — prompt metadata publish skipped",
@@ -4837,6 +4788,8 @@ class SessionUnit:
             return query_content
         note, self._stop_context = self._stop_context, ""
         if isinstance(query_content, str):
+            from . import prompt_parts
+            prompt_parts.carry(self, [prompt_parts.part("resume", note)])
             return f"{note}\n\n---\n\n{query_content}"
         return query_content
 
@@ -5620,30 +5573,8 @@ class SessionUnit:
         # not leak onto a later turn's query prefix. send() also clears it per-turn,
         # but reset on teardown too so a recycle mid-send never carries it forward.
         self._resume_query_block = None
-        # TSCC/security-scan alignment (run_380413c5): clear the delivered
-        # query-channel prefix on teardown too (send() writes it every turn, but a
-        # recycle mid-send must not carry a stale prefix into the next turn's
-        # full_text).
-        self._delivered_query_prefix = None
-        self._steer_query_prefixes = {}   # same lifecycle (design chat-steer M7)
-        # Clear the TSCC recall snapshot, on the unit AND in the registry. The
-        # subprocess is gone, so no prompt is in force and there is no recall to
-        # report; leaving the registry entry behind paired a pre-restart snapshot
-        # with a post-restart prompt that carries no recall block (review
-        # run_abab234c, MED #9 — the unit attribute was cleared but the registry
-        # copy the panel actually reads was not).
-        #
-        # Safe against the same-send recycle case: if recall ran THIS turn, the
-        # router armed _pending_recall_snapshot, and the respawn in this same
-        # send republishes it. _pending_recall_snapshot is deliberately NOT
-        # cleared here for that reason.
-        self._recall_snapshot = None
-        try:
-            from . import session_registry
-            session_registry.recall_snapshot.pop(self.session_id, None)
-        except Exception:  # noqa: BLE001 — teardown must never raise on cleanup
-            logger.debug("_cleanup_internal: suppressed exception on a fail-safe path", exc_info=True)
-            pass
+        # _given_parts stays: the transcript the next process resumes still holds them. A
+        # process started without one drops them itself (prompt_parts.new_process).
         # Reset shared active-project cache (run_6ebf6479) — a new subprocess must
         # re-detect (the editor/project context may have changed across the restart).
         self._active_project = None

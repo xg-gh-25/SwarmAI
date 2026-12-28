@@ -145,7 +145,7 @@ def test_sealed_prompt_has_no_personal_context(tmp_path, monkeypatch):
 
     def full_text(cfg: dict) -> str:
         asyncio.run(_make_builder().build_system_prompt(agent_config=cfg, working_directory=str(ws)))
-        return (cfg.get("_system_prompt_metadata", {}).get("full_text", "")
+        return (cfg.get("system_prompt", "")
                 + cfg.get("_session_context_block", ""))
     sealed = full_text({"sealed_context": True})
     for marker in [*markers.values(), "DAILY-MARKER"]:
