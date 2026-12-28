@@ -42,8 +42,8 @@
 /* ── actions ── */
 .lk-act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 16px; font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 600; white-space: nowrap; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 11%, transparent); transition: background .12s, filter .12s; }
 .lk-act:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 18%, transparent); }
-.lk-act[data-main] { color: var(--color-on-accent); background: var(--color-primary); }
-.lk-act[data-main]:hover:not(:disabled) { background: var(--color-primary); filter: brightness(1.12); }
+.lk-act[data-main] { color: var(--color-on-primary); background: var(--color-primary-fill); }
+.lk-act[data-main]:hover:not(:disabled) { background: var(--color-primary-fill); filter: brightness(1.12); }
 .lk-act[data-danger] { color: var(--ink-error); }
 .lk-act[data-danger]:hover:not(:disabled) { background: color-mix(in srgb, var(--ink-error) 14%, transparent); }
 .lk-act:disabled { opacity: .5; }

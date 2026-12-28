@@ -202,7 +202,7 @@ export default function OnboardingPage({ onComplete }: OnboardingPageProps) {
             <div key={s.id} className="flex items-center gap-3">
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
                 s.done ? 'bg-green-500 text-white' :
-                step === s.id ? 'bg-[var(--color-primary)] text-white' :
+                step === s.id ? 'bg-[var(--color-primary-fill)] text-[var(--color-on-primary)]' :
                 'bg-[var(--color-card)] text-[var(--color-text-muted)] border border-[var(--color-border)]'
               }`}>
                 {s.done ? (

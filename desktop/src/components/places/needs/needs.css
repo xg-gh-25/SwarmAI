@@ -38,9 +38,9 @@
 .ny-choice :is(b, small) { display: block; }
 .ny-choice b { font-weight: 600; }
 .ny-choice small { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
-.ny-choice[data-pick] { color: var(--color-on-accent); background: var(--color-primary); }
-.ny-choice[data-pick]:hover:not(:disabled) { background: var(--color-primary); filter: brightness(1.1); }
-.ny-choice[data-pick] small { color: color-mix(in srgb, var(--color-on-accent) 88%, transparent); }
+.ny-choice[data-pick] { color: var(--color-on-primary); background: var(--color-primary-fill); }
+.ny-choice[data-pick]:hover:not(:disabled) { background: var(--color-primary-fill); filter: brightness(1.1); }
+.ny-choice[data-pick] small { color: color-mix(in srgb, var(--color-on-primary) 88%, transparent); }
 .ny-choice[data-danger] > .material-symbols-outlined { color: var(--color-status-error); }
 .ny-hero .lk-foot { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 

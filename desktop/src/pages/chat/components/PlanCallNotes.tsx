@@ -25,6 +25,9 @@ export function PlanCallNotes({ block, nameOf, went, dropped, has, live }: {
   for (const n of block.notSent) {
     if (!n.maybeSent && n.detail && !(live && (went(n.wp) || dropped(n.wp)))) why.set(n.detail, [...(why.get(n.detail) ?? []), n.wp]);
   }
+  // the same number of files: said once, of all of them
+  const files = new Map<number, string[]>();
+  for (const d of block.dirty) files.set(d.count, [...(files.get(d.count) ?? []), d.wp]);
   const unsure = block.notSent.filter((n) => n.maybeSent && !went(n.wp));
   // a call that got no answer: not sure of any run it stands for, until the plan has them all
   const noAnswer = block.did === 'unsure' && !(block.sent.length > 0 && block.sent.every((s) => has(s.dispatchId)));
@@ -34,8 +37,8 @@ export function PlanCallNotes({ block, nameOf, went, dropped, has, live }: {
     ...(noAnswer ? [{ key: 'u', kind: 'unsure' as const, icon: 'help', text: t('chat.swarmOut.plan.unsureDo') }] : []),
     ...[...why].map(([detail, wps]) => ({ key: `f${wps[0]}`, kind: 'failed' as const, icon: 'error', said: t('chat.swarmOut.plan.did.failed', { count: wps.length }),
       text: <><b>{names(wps)}</b>{t('chat.swarmOut.plan.colon')}{detail}</> })),
-    ...block.dirty.map((d) => ({ key: `d${d.wp}`, kind: 'files' as const, icon: 'warning',
-      text: t('chat.swarmOut.plan.dirty', { name: names([d.wp]), count: d.count }) })),
+    ...[...files].map(([count, wps]) => ({ key: `d${wps[0]}`, kind: 'files' as const, icon: 'warning',
+      text: t('chat.swarmOut.plan.dirty', { name: wps.length > 1 ? t('chat.swarmOut.plan.runs', { count: wps.length }) : names(wps), count }) })),
   ];
   if (!lines.length) return null;
   return (

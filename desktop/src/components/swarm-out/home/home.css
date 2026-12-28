@@ -172,7 +172,7 @@
 /* a button whose words are long (a price and an account, a group's name) wraps in a narrow page */
 .lk-act:is([data-testid="so-hive-add-go"], [data-testid="history-group-chip"]) { max-width: 100%; height: auto; min-height: 28px; padding-block: 5px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 /* the page's main button keeps its colour while what it opened is there */
-.sh-settings .lk-act[data-main][aria-expanded="true"] { background: var(--color-primary); }
+.sh-settings .lk-act[data-main][aria-expanded="true"] { background: var(--color-primary-fill); }
 .sh-mono { font-family: var(--font-family-mono); font-size: var(--text-small); line-height: var(--text-small--line-height); overflow-wrap: anywhere; user-select: text; }
 .sh-mono:is([data-testid="so-ssh-command"], [data-testid="so-hive-url"]) { user-select: all; }
 .sh-whole, .sh-line { flex: 1 0 100%; min-width: 0; }

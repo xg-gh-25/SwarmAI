@@ -81,8 +81,8 @@ function BrainPreview({ name, filled }: { name: string; filled: Record<PreviewSe
           </g>
         );
       })}
-      <polygon points={hexPoints(cx, cy, R)} className="fill-[var(--color-primary)] stroke-[var(--color-primary)]" />
-      <text x={cx} y={cy + 4} textAnchor="middle" className="text-small font-semibold fill-[var(--color-on-accent)]">{label}</text>
+      <polygon points={hexPoints(cx, cy, R)} className="fill-[var(--color-primary-fill)] stroke-[var(--color-primary-fill)]" />
+      <text x={cx} y={cy + 4} textAnchor="middle" className="text-small font-semibold fill-[var(--color-on-primary)]">{label}</text>
     </svg>
   );
 }

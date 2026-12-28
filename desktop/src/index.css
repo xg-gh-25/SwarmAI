@@ -360,14 +360,18 @@
   --color-muted: var(--color-text-muted);
 }
 
+/* A button filled with the accent, and what is written on it: >= 4.5:1 for each accent. White
+   does not read on green and orange, so they take dark text; purple and rose fill a step
+   darker. Never write white on --color-primary: use these two. */
+:root { --color-primary-fill: var(--color-primary); --color-on-primary: #fff; }
 /* Accent color overrides — applied via data-accent attribute on <html>.
  * Each preset overrides --color-primary, --color-primary-hover, --color-primary-light
  * which flow through @theme into Tailwind utilities (bg-primary, text-primary, etc.)
  * AND into var(--color-primary) references in component styles. */
-:root[data-accent="purple"] { --color-primary: #8b5cf6; --color-primary-hover: #7c3aed; --color-primary-light: #a78bfa; }
-:root[data-accent="green"]  { --color-primary: #10b981; --color-primary-hover: #059669; --color-primary-light: #34d399; }
-:root[data-accent="orange"] { --color-primary: #f59e0b; --color-primary-hover: #d97706; --color-primary-light: #fbbf24; }
-:root[data-accent="rose"]   { --color-primary: #f43f5e; --color-primary-hover: #e11d48; --color-primary-light: #fb7185; }
+:root[data-accent="purple"] { --color-primary-fill: #7c3aed; --color-primary: #8b5cf6; --color-primary-hover: #7c3aed; --color-primary-light: #a78bfa; }
+:root[data-accent="green"]  { --color-on-primary: #1b1d22; --color-primary: #10b981; --color-primary-hover: #059669; --color-primary-light: #34d399; }
+:root[data-accent="orange"] { --color-on-primary: #1b1d22; --color-primary: #f59e0b; --color-primary-hover: #d97706; --color-primary-light: #fbbf24; }
+:root[data-accent="rose"]   { --color-primary-fill: #e11d48; --color-primary: #f43f5e; --color-primary-hover: #e11d48; --color-primary-light: #fb7185; }
 /* blue = default, no override needed */
 
 /* Theme transition — smooth toggle, no flash on startup.
@@ -532,7 +536,7 @@ body {
    (design left-nav-backend-and-visual-system.md V2, S7). Overlays use these names,
    never the literal values. */
 :root {
-  --color-on-accent: #fff;                         /* text on a filled accent / status */
+  --color-on-accent: #fff;                         /* text on a filled status colour */
   --color-scrim: rgba(0, 0, 0, 0.15);               /* behind an open overlay */
   --color-scrim-medium: rgba(0, 0, 0, 0.3);         /* behind a side drawer */
   --color-scrim-strong: rgba(0, 0, 0, 0.5);         /* behind a modal dialog */
@@ -611,7 +615,7 @@ body {
   font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; flex-shrink: 0;
 }
 @utility btn-primary {
-  background: var(--color-primary); color: #fff; border: 1px solid transparent;
+  background: var(--color-primary-fill); color: var(--color-on-primary); border: 1px solid transparent;
   &:hover:not(:disabled) { filter: brightness(1.1); }
 }
 @utility btn-secondary {

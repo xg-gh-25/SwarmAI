@@ -78,7 +78,7 @@ select.st-field option { color: var(--color-text); background: var(--color-card)
 /* its list is open below */
 .st .lk-go[aria-expanded="true"] > .material-symbols-outlined { transform: rotate(180deg); }
 .st-dots { display: flex; flex-wrap: wrap; gap: 10px; }
-.st-dots button { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--color-on-accent); }
+.st-dots button { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--color-on-primary); }
 .st-dots button:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
 
 /* a few fields sent together: their own button is under them */

@@ -879,7 +879,7 @@ export function ChatInput({
                             className={clsx(
                               'w-full px-3 py-2 flex items-start gap-3 text-left transition-colors',
                               globalIndex === selectedCommandIndex
-                                ? 'bg-primary text-white'
+                                ? 'bg-[var(--color-primary-fill)] text-[var(--color-on-primary)]'
                                 : 'text-[var(--color-text)] hover:bg-[var(--color-hover)]'
                             )}
                           >
@@ -889,7 +889,7 @@ export function ChatInput({
                               <p
                                 className={clsx(
                                   'text-xs truncate',
-                                  globalIndex === selectedCommandIndex ? 'text-white/70' : 'text-[var(--color-text-muted)]'
+                                  globalIndex === selectedCommandIndex ? 'opacity-75' : 'text-[var(--color-text-muted)]'
                                 )}
                               >
                                 {cmd.descriptionKey ? t(cmd.descriptionKey) : cmd.description}
@@ -918,7 +918,7 @@ export function ChatInput({
                             className={clsx(
                               'w-full px-3 py-2 flex items-start gap-3 text-left transition-colors',
                               globalIndex === selectedCommandIndex
-                                ? 'bg-primary text-white'
+                                ? 'bg-[var(--color-primary-fill)] text-[var(--color-on-primary)]'
                                 : 'text-[var(--color-text)] hover:bg-[var(--color-hover)]'
                             )}
                           >
@@ -928,7 +928,7 @@ export function ChatInput({
                               <p
                                 className={clsx(
                                   'text-xs truncate',
-                                  globalIndex === selectedCommandIndex ? 'text-white/70' : 'text-[var(--color-text-muted)]'
+                                  globalIndex === selectedCommandIndex ? 'opacity-75' : 'text-[var(--color-text-muted)]'
                                 )}
                               >
                                 {cmd.descriptionKey ? t(cmd.descriptionKey) : cmd.description}
@@ -1145,7 +1145,7 @@ export function ChatInput({
                     'icon-btn-lg transition-colors',
                     !canSend || disabled
                       ? 'bg-[var(--color-hover)] text-[var(--color-text-dim)] cursor-not-allowed'
-                      : 'bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white'
+                      : 'bg-[var(--color-primary-fill)] text-[var(--color-on-primary)] hover:brightness-110'
                   )}
                   title={
                     isStreaming

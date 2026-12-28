@@ -275,6 +275,14 @@ describe('what the call did', () => {
     expect(screen.getAllByTestId('plan-card-files').map((e) => e.lastChild!.textContent))
       .toEqual(['Edit in place: 2 uncommitted files here were not sent', 'Comments kept: 1 uncommitted file here was not sent']);
   });
+
+  it('says the same number of files once, for all the runs it is about', async () => {
+    serve();
+    await shown(block({ dirty: [{ wp: 'W4', count: 2 }, { wp: 'W2', count: 2 }, { wp: 'W1', count: 1 }] }));
+    expect(screen.getAllByTestId('plan-card-files').map((e) => e.lastChild!.textContent!.replace(/^[^:]*: /, '')))
+      .toEqual(['2 uncommitted files here were not sent', '1 uncommitted file here was not sent']);
+    expect(screen.getAllByTestId('plan-card-files')[0].textContent).toContain('2 runs');
+  });
 });
 
 describe('what cannot be read', () => {
