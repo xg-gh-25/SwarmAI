@@ -109,13 +109,18 @@ UV_RETRY=""
 SWARM_GIT_NAME="Swarm"
 SWARM_GIT_EMAIL="swarm@swarmai.dev"
 
-# The shell's libraries, by the soname ldd reported missing: libatk-1.0 (atk), libatspi
-# (at-spi2-core), libasound (alsa-lib), libX11, libxcb, libXcomposite, libXdamage, libXext,
-# libXfixes, libXrandr, libxkbcommon, libgbm (mesa-libgbm), libnss3 and libnssutil3 (nss),
-# libnspr4 (nspr). An image that already has nss installed never shows the last two
-# missing; one without it does, and then the shell does not start. dnf resolves their own
-# dependencies.
-BROWSER_LIBRARIES="atk at-spi2-core alsa-lib libX11 libxcb libXcomposite libXdamage libXext libXfixes libXrandr libxkbcommon mesa-libgbm nss nspr"
+# The shared libraries the headless shell itself declares (readelf -d, NEEDED), glibc's own left
+# out. Asked of dnf by the library, never by a package: which package has one changes with the
+# distribution's repository (libatk-bridge moved into a package of its own there), and a list of
+# what ldd misses on one image leaves out what that image happens to have. Read it again when
+# PLAYWRIGHT_VERSION (backend/core/feature_map/runtime.py) moves.
+BROWSER_LIBRARIES=""
+for lib in libasound.so.2 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 libdbus-1.so.3 libexpat.so.1 \
+           libgbm.so.1 libgcc_s.so.1 libgio-2.0.so.0 libglib-2.0.so.0 libgobject-2.0.so.0 libnspr4.so \
+           libnss3.so libnssutil3.so libudev.so.1 libX11.so.6 libxcb.so.1 libXcomposite.so.1 libXdamage.so.1 \
+           libXext.so.6 libXfixes.so.3 libxkbcommon.so.0 libXrandr.so.2; do
+    BROWSER_LIBRARIES="$BROWSER_LIBRARIES $lib()(64bit)"
+done
 # Text in screenshots: fontconfig (the shell reads /etc/fonts) and fonts for Latin, CJK and emoji.
 BROWSER_FONTS="fontconfig liberation-sans-fonts liberation-serif-fonts liberation-mono-fonts google-noto-sans-cjk-ttc-fonts google-noto-emoji-color-fonts"
 # What the boundary itself needs: a host's firewall rule, or a container's private namespaces.
@@ -276,14 +281,14 @@ git_identity() {
 install_packages() {
     local pkgs="$BROWSER_LIBRARIES $BROWSER_FONTS $BOUNDARY_PACKAGES"
     # shellcheck disable=SC2086
-    if rpm -q $pkgs >/dev/null 2>&1; then
+    if rpm -q --whatprovides $pkgs >/dev/null 2>&1; then
         echo "replay host: browser libraries, fonts and $BOUNDARY_PACKAGES already installed"
         return 0
     fi
     # shellcheck disable=SC2086
     if timeout "$DNF_DEADLINE_S" dnf install -y -q $pkgs 2>&1 | tail -5; then
         # shellcheck disable=SC2086
-        rpm -q $pkgs >/dev/null 2>&1 && { echo "replay host: browser libraries, fonts and $BOUNDARY_PACKAGES installed"; return 0; }
+        rpm -q --whatprovides $pkgs >/dev/null 2>&1 && { echo "replay host: browser libraries, fonts and $BOUNDARY_PACKAGES installed"; return 0; }
     fi
     warn "dnf could not install the browser packages within ${DNF_DEADLINE_S}s"
     return 1

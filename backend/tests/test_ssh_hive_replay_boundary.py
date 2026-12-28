@@ -105,7 +105,7 @@ def test_the_namespace_mode_installs_bubblewrap_and_makes_the_shared_folder(tmp_
     assert r.returncode == 0, r.stdout + r.stderr
     calls = log.read_text()
     [asked] = [c for c in calls.splitlines() if c.startswith("rpm -q ")]
-    assert " bubblewrap" in asked and " nss " in asked and "fontconfig" in asked and "nftables" not in asked
+    assert " bubblewrap" in asked and "libnss3.so()(64bit)" in asked and "fontconfig" in asked and "nftables" not in asked
     assert re.search(rf"^install -d -o swarm -g \d+ -m 0750 {re.escape(str(tmp_path / 'state' / 'replay'))}$", calls, re.M)
     assert not re.search(r"^(useradd|visudo|nft|systemctl|setfacl|runuser) ", calls, re.M)
     stubs = Path(env["PATH"].split(":")[0])

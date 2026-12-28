@@ -164,24 +164,25 @@ def test_the_deadlines_fit_inside_the_update_wait():
     assert steps + UPDATE_START_WAIT_S < wait
 
 
-def test_the_package_set_is_the_measured_one():
+def test_what_is_installed_for_the_browser_is_what_it_declares():
     r = _sh("packages")
     assert r.returncode == 0
+    # NEEDED of the pinned headless shell without glibc's, asked for by the library: the package
+    # that has one is the repository's to change
+    libraries = ("libasound.so.2 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 libdbus-1.so.3 libexpat.so.1 "
+                 "libgbm.so.1 libgcc_s.so.1 libgio-2.0.so.0 libglib-2.0.so.0 libgobject-2.0.so.0 libnspr4.so "
+                 "libnss3.so libnssutil3.so libudev.so.1 libX11.so.6 libxcb.so.1 libXcomposite.so.1 libXdamage.so.1 "
+                 "libXext.so.6 libXfixes.so.3 libxkbcommon.so.0 libXrandr.so.2").split()
     assert set(r.stdout.split()) == {
-        # libraries the shell's ldd reported missing on AL2023 arm64, by package
-        "atk", "at-spi2-core", "alsa-lib", "libX11", "libxcb", "libXcomposite", "libXdamage",
-        "libXext", "libXfixes", "libXrandr", "libxkbcommon", "mesa-libgbm",
-        # libnss3, libnssutil3, libnspr4: missing on an image without nss (an image that
-        # has it never shows them in ldd)
-        "nss", "nspr",
+        *(f"{name}()(64bit)" for name in libraries),
         # text in screenshots (without them every glyph renders blank)
         "fontconfig", "liberation-sans-fonts", "liberation-serif-fonts", "liberation-mono-fonts",
         "google-noto-sans-cjk-ttc-fonts", "google-noto-emoji-color-fonts",
         # the firewall rule
         "nftables"}
     text = SCRIPT.read_text()
-    # installed only when one is missing, under the dnf deadline
-    assert re.search(r"if rpm -q \$pkgs", text)
+    # installed only when one is missing, under the dnf deadline; a library is no package name
+    assert re.search(r"if rpm -q --whatprovides \$pkgs", text) and "rpm -q $pkgs" not in text
     assert 'timeout "$DNF_DEADLINE_S" dnf install -y' in text
 
 
