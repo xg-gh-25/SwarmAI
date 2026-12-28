@@ -82,3 +82,15 @@ def test_pipeline_code_review_never_picks_a_content_expert():
         assert not ids & CONTENT, (profile, ids)
     with pytest.raises(FileNotFoundError):
         expert_prompt("content-copy")
+
+
+def test_native_review_hands_over_before_the_minor_findings():
+    """The step that handles findings sorts them first: what blocks the hand-over is fixed in
+    one pass, the rest follows as its own change, so nobody waits for minor findings."""
+    text = " ".join((BACKEND / "skills" / "s_expert-review" / "INSTRUCTIONS.md").read_text(
+        encoding="utf-8").split())
+    step = text.split("## 3. Handle findings", 1)[1].split("## 4.", 1)[0]
+    order = [step.index(w) for w in ("Sort the real ones before you fix any", "**Before the hand-over:** "
+                                     "CRITICAL and HIGH", "**Then hand over**", "**After it:**")]
+    assert order == sorted(order)
+    assert "- Fix what is real," not in step
