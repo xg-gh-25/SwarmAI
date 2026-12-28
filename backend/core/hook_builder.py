@@ -23,6 +23,7 @@ from claude_agent_sdk import HookMatcher
 
 from .security_hooks import (
     create_dangerous_command_gate,
+    judged_even_when_it_fails,
     create_external_approval_gate,
     background_command_guard,
     create_active_run_commit_gate,
@@ -513,10 +514,10 @@ async def build_hooks(
     # ── PreToolUse: dangerous command gate (Bash-scoped) ─────
     # session_key / hook_session_context resolved once at the top of this function.
     enable_human_approval = agent_config.get("enable_human_approval", True)
-    gate = create_dangerous_command_gate(
+    gate = judged_even_when_it_fails(create_dangerous_command_gate(
         hook_session_context, session_key, permission_manager,
         enable_human_approval=enable_human_approval,
-    )
+    ))
     # no_timeout=True: this gate blocks up to 4h (PERMISSION_ANSWER_TIMEOUT_SECONDS)
     # in wait_for_permission_decision awaiting the user's approve/deny. It shares the
     # Bash matcher slot with the fast guards → chained → without this flag the chain's

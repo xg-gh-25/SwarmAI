@@ -32,7 +32,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, Sequence
 from uuid import uuid4
 
 from config import get_app_data_dir
@@ -49,10 +49,11 @@ if TYPE_CHECKING:
 
 from .gate_force import force_enabled
 from .command_wrappers import (  # noqa: F401 -- the gate's wrapper names, kept importable here
-    _after_exec, _WRAPPER_VALUE_LETTERS, _WRAPPER_VALUE_OPTS, _strip_wrappers,
-    _env_split_string, _command_words, _WRAPPERS_NOARG, _WRAPPERS_DURATION,
-    _TIMEOUT_VALUE_OPTS, _skip_leading_wrappers, _SHELL_KEYWORDS, _PRECOMMAND_MODIFIERS,
-    _XARGS_VALUE_OPTS, _NPM_VALUE_OPTS, _JS_PM_VALUE_OPTS, _JS_PM_EXEC_SUBCOMMANDS,
+    _after_exec, _LAUNCHERS, _strip_wrappers,
+    _env_split_string, _command_words, program_forms, shell_lines, SHELLS, ELSEWHERE,
+    _INTERPRETER_RE, _FIND_EXEC, _launch_end,
+    _skip_leading_wrappers, _SHELL_KEYWORDS, _PRECOMMAND_MODIFIERS,
+    _NPM_VALUE_OPTS, _JS_PM_VALUE_OPTS, _JS_PM_EXEC_SUBCOMMANDS,
     _JS_EXEC_VALUE_OPTS, _skip_dash_opts, _unwrap_program, _JS_PM_SHELL_MODE_SUBCOMMANDS,
     _JS_PM_SHELL_PROGRAMS, _PNPM_SHORT_VALUE_FLAGS, _npm_call_command,
     _js_pm_shell_c_command, _wrapper_chdir, _chdir_join,
@@ -549,7 +550,7 @@ def _dangerous_rm_segment(command: str, _depth: int = 0, cwd: str = "") -> "str 
     stack: list[str] = []
     pending: "str | None" = None
     known_at = _known_vars(command)
-    for i, (seg, sep) in enumerate(zip(segments, seps)):
+    for i, (seg, sep) in enumerate(zip(_whole_commands(segments, seps), seps)):
         k = 0
         while k < len(sep):
             op = sep[k:k + 2] if sep[k:k + 2] in ("&&", "||") else sep[k]
@@ -654,6 +655,8 @@ def _rm_segment_is_dangerous(tokens: list[str], cur: str = "",
         return True
 
     for op in operands:
+        if op.startswith("{}"):
+            return True            # what xargs / find puts there is not in the command
         var = _VAR_OPERAND_RE.match(op)
         if var and known.get(var.group(1) or var.group(2), "").startswith(_TEMP_DIR_VALUE):
             rest = known[var.group(1) or var.group(2)][len(_TEMP_DIR_VALUE):] + (var.group(3) or "")
@@ -869,29 +872,25 @@ def _is_v1_land_request(command: str) -> bool:
 
 
 def _remote_effects(command: str) -> "list[tuple[str, str]]":
-    """``(effect, the segment's words)`` for every segment of *command* that does on a
-    remote what the person approves every time (§3.1 items 1-3, ``_segment_remote_effect``).
-    The command is split twice, and a segment either split finds counts: plainly
-    (``split_segments``, which keeps a ``#`` inside a word) and as the gate splits it
-    (``_gate_shell_segments``, which drops comments and heredoc bodies, so an apostrophe in
-    a comment cannot hide the next line). Neither can split it, or it uses ``$'…'`` quoting
-    (which neither splitter reads) and they found nothing: ``[("unknown", the match)]`` when
-    a declared signature is literally in the text (``_remote_fallback_re``), else []."""
-    from core.shell_segments import split_segments
-    masked = _mask_literal_dollars(command)
-    plain, gated = split_segments(masked), _gate_shell_segments(masked)
+    """``(effect, the command's words)`` for every command *command* runs that does on a
+    remote what the person approves every time (§3.1 items 1-3, ``_segment_remote_effect``),
+    however it is launched (_read_command). Of what cannot be read (the command, or a line it
+    hands to a shell): ``[("unknown", the match)]`` when a declared signature is literally in
+    the text (``_remote_fallback_re``), else []."""
+    read = _read_command(command)
     out: list[tuple[str, str]] = []
-    for seg in (plain or []) + (gated or []):
-        effect = _segment_remote_effect(seg)
-        hit = (effect, " ".join(seg).replace(_LITERAL_DOLLAR, "$")) if effect else None
+    for f in map(list, read.forms):
+        effect = _segment_remote_effect(f)
+        hit = (effect, " ".join(f).replace(_LITERAL_DOLLAR, "$")) if effect else None
         if hit and hit not in out:
             out.append(hit)
-    if not out and ((plain is None and gated is None) or "$'" in command):
+    for text in [] if out else map(_normalize_newlines_quote_aware, read.unread):
         # Fail closed ONLY when a destructive signature is literally visible in the raw
         # text, not on the bare presence of "git"/"gh" (an apostrophe in a comment,
         # `Find ws_path's git repo`, made shlex choke and flagged a read-only `git log`).
-        m = _remote_fallback_re().search(command)
-        return [("unknown", m.group(0))] if m else []
+        m = _remote_fallback_re().search(text)
+        if m:
+            return [("unknown", m.group(0))]
     return out
 
 
@@ -958,8 +957,7 @@ def _is_irreversible_external_op(command: str) -> bool:
     Each segment is judged on its own (``git status && git push -f``, newline-separated
     lines too), with env assignments and wrappers stripped (``GH_TOKEN=x gh repo delete``,
     ``git -C p push -f``). Unparseable input: only a signature literally in the text counts
-    (``_remote_fallback_re``). Known gaps: a subshell or command substitution grouping
-    (``(git push -f)``) and an alias defined elsewhere are not seen."""
+    (``_remote_fallback_re``). Known gap: an alias defined elsewhere is not seen."""
     return bool(_remote_effects(command))
 
 
@@ -975,10 +973,6 @@ _PUBLISHERS: dict[str, frozenset[str]] = {
 }
 #: words after which a later "publish" / "push" is an argument, not the subcommand
 _RUNNERS = frozenset({"run", "run-script", "exec", "dlx"})
-#: a wrapper that runs the rest of its line as a command (after its own options)
-_RUNS_A_COMMAND = frozenset({"exec", "xargs", "sudo", "doas", "env", "command", "nice", "no" + "hup",
-                             "time", "timeout", "watch", "stdbuf", "ionice", "chrt", "caffeinate"})
-_COMMAND_WORDS = frozenset({"git", "gh", *_PUBLISHERS})
 #: gh options that take the next token as their value
 _GH_VALUE_OPTS = frozenset({"-H", "--header", "-X", "--method", "-f", "-F", "--field", "--raw-field",
                             "--input", "-q", "--jq", "-t", "--template", "-p", "--preview",
@@ -1076,11 +1070,6 @@ def _segment_reserved(tokens: list[str]) -> set[str]:
     if not tokens:
         return set()
     word = tokens[0].rsplit("/", 1)[-1]
-    if word in _RUNS_A_COMMAND or word.startswith("-"):
-        # a wrapper with its own options (`sudo -u me git push`, `xargs -n1 git push`,
-        # `timeout 5 npm publish`): judge from the command word it runs
-        j = next((i for i, t in enumerate(tokens[1:], 1) if t.rsplit("/", 1)[-1] in _COMMAND_WORDS), None)
-        return _segment_reserved(tokens[j:]) if j is not None else set()
     out: set[str] = set()
     if word == "git":
         k = git_subcommand_index(tokens)
@@ -1142,28 +1131,22 @@ def _creates_run(command: str, depth: int = 0) -> bool:
 
 
 def _is_reserved_action(command: str, reserved: "list[str] | set[str]") -> Optional[str]:
-    """The first action in *reserved* that *command* performs, or None. Same
-    tokenisation as ``_is_irreversible_external_op`` (segments, env assignments and
-    wrapper words, git global options); input that does not tokenise is matched
-    against the raw text, so it is asked rather than let through. A wrapper with its
-    own options (``sudo -u x``, ``timeout 5``, ``xargs -n1``) is judged by the
-    command word it runs; publish verbs are found past global options.
+    """The first action in *reserved* that *command* performs, or None, however it is
+    launched (_read_command); a text that cannot be read is matched as text, so it is asked
+    rather than let through. Publish verbs are found past global options.
 
-    Known gaps, as for the other predicates: a subshell or command substitution, an
-    alias already in a git config file (``git p`` after ``alias.p`` was set earlier),
-    or an interpreter running the command (``python -c
-    'subprocess.run(["git", "push"])'``) are not seen; the credentials a session gets
+    Known gaps, as for the other predicates: an alias already in a git config file (``git
+    p`` after ``alias.p`` was set earlier), or an interpreter running the command (``python
+    -c 'subprocess.run(["git", "push"])'``) are not seen; the credentials a session gets
     are the control behind this one."""
     wanted = [a for a in ("push", "open_pr", "publish_release") if a in set(reserved or ())]
     if not wanted:
         return None
-    from core.shell_segments import split_segments
-    segments = split_segments(command)
-    if segments is None:
-        return next((a for a in wanted if _RESERVED_FALLBACK_RE[a].search(command)), None)
-    found: set[str] = set()
-    for seg in segments:
-        found |= _segment_reserved(seg)
+    read = _read_command(command)
+    found: set[str] = {a for a in wanted for text in read.unread
+                       if _RESERVED_FALLBACK_RE[a].search(_normalize_newlines_quote_aware(text))}
+    for f in read.forms:
+        found |= _segment_reserved(list(f))
     return next((a for a in wanted if a in found), None)
 
 
@@ -1465,43 +1448,34 @@ def _find_destroys(tokens: list) -> bool:
     return False
 
 
-_POSITIONAL_RE = re.compile(r'"?\$(?:\{(\d+|@|\*)\}|(\d+|@|\*))"?')
+_POSITIONAL_RE = re.compile(r'"?\$(?:\{(\d+|@|\*)(?::\s*(\d+)(?::\s*\d+)?)?\}|(\d|@|\*))"?')
+
+
+def _word_number(digits: str) -> int:
+    """*digits* as the number of a word: ``00001`` is 1, and one too long for any call is past
+    the last word (Python refuses to read thousands of digits, a shell does not)."""
+    digits = digits.lstrip("0") or "0"
+    return int(digits) if len(digits) <= 6 else 10 ** 6
 
 
 def _inner_shell_scripts(command: str, segments: "list[list[str]]") -> list[str]:
     """Scripts a segment hands to another shell, to be judged like the outer one:
-    ``sh -c STRING [ARG0 ARG1 ...]`` (positional ``$1``.. ``$@`` substituted with
-    the ARGs, so ``sh -c 'rm "$1"' _ <store>`` is judged as ``rm <store>``), and,
-    for a shell that reads its script from stdin (no ``-c``, no script file), every
-    heredoc body of the command. Bodies are dropped by ``_gate_shell_segments``
-    (stdin is data to most programs, but code to ``bash <<EOF``)."""
+    ``sh -c STRING [ARG0 ARG1 ...]`` (_script_of) and, for a shell that reads its script from
+    stdin (no ``-c``, no script file), every heredoc body of the command. Bodies are dropped
+    by ``_gate_shell_segments`` (stdin is data to most programs, but code to ``bash <<EOF``)."""
     scripts: list[str] = []
     reads_stdin = False
     for seg in segments:
-        # the same prefix stripping as the direct rm / store check (keywords, exec and its
-        # options, precommand modifiers, wrappers): `for …; do sh -c '…'; done`,
-        # `exec sh -c '…'` and `noglob bash <<EOF` hand their script to a shell too
-        seg = _command_words(seg)
-        if not seg or os.path.basename(seg[0]) not in _SHELL_INTERPRETERS:
-            continue
-        parts = _shell_c_parts(seg[1:])
-        if parts is None:
-            if not any(not a.startswith("-") for a in seg[1:]):
+        # whatever launches the shell (keywords, exec and its options, precommand modifiers,
+        # launchers, find -exec): `for …; do sh -c '…'; done`, `noglob bash <<EOF`
+        for f in program_forms(seg):
+            if os.path.basename(f[0]) not in _SHELL_INTERPRETERS:
+                continue
+            script, _stdin = _script_of(f)
+            if script is not None:
+                scripts.append(script)
+            elif not any(not a.startswith("-") for a in f[1:]):
                 reads_stdin = True  # `bash`, `bash -s`, `bash -euo pipefail`
-            continue
-        script, positional = parts
-        args = positional[1:]  # positional[0] is $0
-
-        def _sub(m: "re.Match[str]") -> str:
-            key = m.group(1) or m.group(2)
-            if key in ("@", "*"):
-                return " ".join(shlex.quote(a) for a in args)
-            idx = int(key)
-            if idx == 0:
-                return shlex.quote(positional[0]) if positional else ""
-            return shlex.quote(args[idx - 1]) if idx <= len(args) else ""
-
-        scripts.append(_POSITIONAL_RE.sub(_sub, script))
     if reads_stdin:
         scripts.extend(_heredoc_bodies(command))
     return scripts
@@ -2308,14 +2282,10 @@ def _body_amends(kind: str, body: str) -> bool:
 
 def _nested_command_lines(command: str, segments: "list[list[str]]") -> list[str]:
     """The command lines a segment hands to a shell to run: ``sh -c STRING``
-    (_inner_shell_scripts, which also returns the heredoc a stdin shell reads) and
-    ``eval ARGS`` (its arguments joined, as eval does)."""
-    out = list(_inner_shell_scripts(command, segments))
-    for seg in segments:
-        prog = _unwrap_program(seg)
-        if prog and prog[0] == "eval" and len(prog) > 1:
-            out.append(" ".join(prog[1:]))
-    return out
+    (_inner_shell_scripts, which also returns the heredoc a stdin shell reads), and ``eval
+    ARGS`` and the launchers that take a line (``watch``, ``su -c``: shell_lines)."""
+    return _inner_shell_scripts(command, segments) + [
+        line for seg in segments for f in program_forms(seg) for line in shell_lines(f) if line]
 
 
 _GIT_RETARGET_RE = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)\b"
@@ -3157,6 +3127,33 @@ def _matches_pattern(command: str, pattern: str) -> bool:
     return joined != command and fnmatch.fnmatch(joined, pattern)
 
 
+#: the built-in patterns about a download a shell runs: read from the command's structure
+#: (_run_downloads), whatever the spacing and whatever stands between the two
+_DOWNLOAD_PATTERNS = {"curl *|bash*": ("curl", True), "curl *|sh*": ("curl", False),
+                      "wget *|bash*": ("wget", True), "wget *|sh*": ("wget", False)}
+
+
+def _runs_pattern(command: str, pattern: str) -> bool:
+    """*command* is what the danger pattern *pattern* describes, wherever in it that stands
+    and whatever launches it (_read_command): a command it runs, a file it writes (``>
+    /etc/*``), a download it hands to a shell. As written it counts too (a person's own
+    pattern may span commands), except for the built-in patterns about a program, which the
+    reader decides: ``chown -R me . && ls /`` is no ``chown -R * /``."""
+    read = _read_command(command)
+    if pattern in _DOWNLOAD_PATTERNS:
+        program, bash = _DOWNLOAD_PATTERNS[pattern]
+        return any(p == program and (shell == "bash") == bash for p, shell in read.downloads)
+    if pattern not in _PROGRAM_PATTERNS and (
+            _matches_pattern(command, pattern) or any(_matches_pattern(t, pattern) for t in read.lines)):
+        return True
+    return any(fnmatch.fnmatch(t, pattern) for t in
+               (*(" ".join(f).replace(_LITERAL_DOLLAR, "$") for f in read.forms), *read.writes))
+
+
+#: the built-in patterns that begin with a program's name
+_PROGRAM_PATTERNS = frozenset(p for p in DEFAULT_DANGEROUS_PATTERNS if p[0].isalpha()) - _DOWNLOAD_PATTERNS.keys()
+
+
 # ── The approval list (design docs/design/2026-12-16-approval-model-redesign.md §3.1) ──
 # The person is asked about exactly this fixed list, each item recognised by verb and tool,
 # never by run-time state: 1-3 a remote's history, contents, owner or visibility
@@ -3297,7 +3294,7 @@ def _segments_with_dirs(command: str, cwd: str = "") -> "list[tuple[list[str], s
     pending: "str | None" = None
     known_at = _known_vars(command)
     out = []
-    for i, (seg, sep) in enumerate(zip(segments, seps)):
+    for i, (seg, sep) in enumerate(zip(_whole_commands(segments, seps), seps)):
         k = 0
         while k < len(sep):
             op = sep[k:k + 2] if sep[k:k + 2] in ("&&", "||") else sep[k]
@@ -3330,10 +3327,21 @@ def _resolved_operand(op: str, cur: str) -> "str | None":
     return os.path.normpath(p)
 
 
-#: an unparseable command's rm / mv of a whole Brain or store root, as text
-_STORE_ROOT_FALLBACK_RE = re.compile(
-    r"(?:^|[\s;&|(])(rm|mv)\b[^\n;&|]*?\s((?:[^\s;&|'\"]*/)?(?:Projects(?:/[^/\s;&|'\"]+)?"
-    r"|Knowledge(?:/Library)?|\.context)/?)(?=[\s;&|)'\"]|$)")
+#: the target of an rm / mv of a whole Brain or store root, as a word of a text
+_STORE_ROOT_WORD_RE = re.compile(r"(?:.*/)?(?:Projects(?:/[^/]+)?|Knowledge(?:/Library)?|\.context)/?")
+
+
+def _store_roots_in_text(text: str) -> "list[tuple[str, str]]":
+    """``(rm | mv, target)`` for each whole Brain or store root a text no shell grammar could
+    be read from names after ``rm`` / ``mv`` (_readings, and with quotes as blanks: ``su -c'rm
+    "Projects/X"'``). A parenthesis ends no command: ``rm -rf "$(pwd)/Projects/X"``."""
+    out: list[tuple[str, str]] = []
+    for reading in [re.sub(r"['\"\\]", " ", text), *_readings(text)[1:]]:
+        for piece in re.split(r"[\n;&|]+", reading):
+            words = re.sub(r"[()`]", " ", piece).split()
+            k = next((k for k, w in enumerate(words) if os.path.basename(w) in ("rm", "mv")), len(words))
+            out += [(os.path.basename(words[k]), w) for w in words[k + 1:] if _STORE_ROOT_WORD_RE.fullmatch(w)]
+    return list(dict.fromkeys(out))
 
 
 def _store_root_hits(command: str, cwd: str = "", _depth: int = 0) -> "list[tuple[str, str, str]]":
@@ -3343,21 +3351,19 @@ def _store_root_hits(command: str, cwd: str = "", _depth: int = 0) -> "list[tupl
     ``.context``), and its path is the one the directory the command states, else the
     hook's *cwd*, gives it; an absolute one counts when it is the workspace's."""
     rows = _segments_with_dirs(command, cwd)
+    read = _read_command(command) if not _depth else None
+    # of what cannot be read only the signature literally in the text counts
+    out: "list[tuple[str, str, str]]" = [
+        ("delete" if verb == "rm" else "move",
+         _store_root_name(target.rstrip("/")) or "a whole Brain or store root", target)
+        for text in (read.unread if read else () if rows else (command,))
+        for verb, target in _store_roots_in_text(text)]
     if rows is None:
-        # unparseable: only the signature literally in the text counts
-        m = _STORE_ROOT_FALLBACK_RE.search(command)
-        if not m:
-            return []
-        return [("delete" if m.group(1) == "rm" else "move",
-                 _store_root_name(m.group(2).rstrip("/")) or "a whole Brain or store root",
-                 m.group(2))]
-    out: "list[tuple[str, str, str]]" = []
+        return out
     for seg, cur in rows:
-        tokens = _command_words(seg)
-        verb = os.path.basename(tokens[0]) if tokens else ""
-        if verb not in ("rm", "mv"):
-            continue
-        for op in _rm_mv_targets(verb, tokens[1:]):
+        for verb, op in [(os.path.basename(f[0]), op) for f in program_forms(seg)
+                         if os.path.basename(f[0]) in ("rm", "mv")
+                         for op in _rm_mv_targets(os.path.basename(f[0]), f[1:])]:
             path = _resolved_operand(op, cur)
             if path is None and any(c in op for c in "$`*?[{~"):
                 continue                 # not literal: the rm shim sees the real target
@@ -3368,9 +3374,8 @@ def _store_root_hits(command: str, cwd: str = "", _depth: int = 0) -> "list[tupl
             name = name or (_store_root_name(path) if path else None)
             if name:
                 out.append(("delete" if verb == "rm" else "move", name, path or op))
-    if _depth < 2:
-        for s in _inner_shell_scripts(command, _gate_shell_segments(command) or []):
-            out += _store_root_hits(s, cwd, _depth + 1)
+    for line in read.lines if read else ():
+        out += _store_root_hits(line, cwd, _depth + 1)
     return out
 
 
@@ -3389,9 +3394,8 @@ def _danger_match(command: str, patterns: "list[str]", cwd: str = "") -> "dict |
     plain-language card for the person), or None. None means nobody is asked: what the
     command does locally is then decided by _local_verdict."""
     for p in patterns:
-        if _matches_pattern(command, p):
-            # _matched_part already joins continuations, so a plain glob per line works
-            part = _matched_part(command, lambda s, p=p: fnmatch.fnmatch(s, p))
+        if _runs_pattern(command, p):
+            part = _matched_part(command, lambda s, p=p: _runs_pattern(s, p))
             what, undo = _PATTERN_CARD.get(p, (
                 f"Matches your own dangerous-command pattern {p!r}.",
                 "SwarmAI cannot tell whether it can be undone."))
@@ -3464,7 +3468,7 @@ def _approval_class_of(command: str, patterns: "list[str]", cwd: str, hit: dict,
     is the person's), and a host class only for a shape the dispatching agent may
     answer (``_host_answerable_shape``); otherwise ``unknown``, the person's."""
     from core import approval_class as _ac
-    rules = [hit["rule"]] + [f"pattern:{p}" for p in patterns if _matches_pattern(command, p)]
+    rules = [hit["rule"]] + [f"pattern:{p}" for p in patterns if _runs_pattern(command, p)]
     if _is_irreversible_external_op(command):
         rules.append("irreversible_external")
     if _publish_parts(command):
@@ -3523,8 +3527,7 @@ _SHIM_BYPASS_RE = re.compile(
     r"|\bcommand\s+-[A-Za-z]*p\b|\bexec\s+-[A-Za-z]*c\b"
     r"|\b(?:sudo|doas|busybox|toybox|chroot)\b")
 #: programs that run another program named among their arguments
-_RUNS_ITS_ARGS = frozenset({"xargs", "find", "env", "nice", "nohup", "timeout", "time",
-                            "command", "exec", "stdbuf", "ionice", "watch", "parallel"})
+_RUNS_ITS_ARGS = frozenset({"find", "exec", *_LAUNCHERS})
 
 
 def _is_pipe(sep: str) -> bool:
@@ -3766,19 +3769,14 @@ def _rm_fallback_reason(command: str, cwd: str, _depth: int = 0) -> "str | None"
     seg = _dangerous_rm_segment(command, cwd=cwd)
     if seg is None:
         known_at = _known_vars(command)
-        for i, s in enumerate(_gate_shell_segments(command) or []):
+        seps: list[str] = []
+        for i, s in enumerate(_whole_commands(_gate_shell_segments(command, seps) or [], seps)):
             words = _command_words(_subst_seg(s, known_at[i] if i < len(known_at) else {}))
             if not words:
                 continue
-            if any(c in words[0] for c in "$`"):
-                cand = ["rm", *words[1:]]
-            else:
-                j = next((k for k, t in enumerate(words) if k and os.path.basename(t) == "rm"
-                          and os.path.basename(words[0]) in _RUNS_ITS_ARGS), None)
-                cand = ["rm", *[t for t in words[j + 1:] if t not in ("{}", "+", ";")]] \
-                    if j is not None else None
-            if cand and _rm_segment_is_dangerous(cand, "", known_at[i] if i < len(known_at)
-                                                 else {}):
+            cands = [["rm", *words[1:]]] if any(c in words[0] for c in "$`") else \
+                [f for f in program_forms(words)[1:] if os.path.basename(f[0]) == "rm"]
+            if any(_rm_segment_is_dangerous(f, "", known_at[i] if i < len(known_at) else {}) for f in cands):
                 seg = " ".join(words)
                 break
     if seg is None and _depth < 2:
@@ -3842,9 +3840,6 @@ def _runs_peekaboo(program: str, cwd: str = "") -> bool:
         return is_peekaboo(os.path.realpath(path))
     except (OSError, ValueError):
         return False
-
-
-_FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 
 
 def _find_exec_programs(prog: list[str]) -> list[list[str]]:
@@ -4126,6 +4121,47 @@ async def _local_verdict(text: str, command: str, cwd: str, input_data: Any,
     return _allow_result(notes)
 
 
+def _shell_text(command: str) -> str:
+    """*command* without what no shell is ever given and no path can hold (a NUL, half a
+    surrogate pair): the file functions a rule asks raise on them."""
+    return command.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+
+
+def _listed_in_text(command: str, patterns: "list[str]") -> "str | None":
+    """The first piece of *command* that is on the approval list when it is read as plain text
+    (_text_forms), or None: what decides when the gate itself failed."""
+    text = _shell_text(command)
+    forms, writes, downloads = _text_forms(text)
+    if downloads:
+        return f"{downloads[0][0]} … | {downloads[0][1]}"
+    for words, line in [(f, " ".join(f)) for f in forms] + [([], w) for w in writes]:
+        if any(fnmatch.fnmatch(line, p) for p in patterns) or (words and (
+                _segment_remote_effect(words) or "publish_release" in _segment_reserved(words))):
+            return line
+    return next((" ".join(hit) for hit in _store_roots_in_text(text)), None)
+
+
+def judged_even_when_it_fails(gate: Callable[..., Any]) -> Callable[..., Any]:
+    """*gate* (dangerous_command_gate) for a session's hooks, where a hook that raises is
+    skipped and the command runs unjudged. When it raises, the text alone decides
+    (_listed_in_text): a command that names something on the approval list is refused with
+    what to do instead, any other runs, as after a skipped hook."""
+    async def dangerous_command_gate(input_data: dict[str, Any], tool_use_id: "str | None",
+                                     context: Any) -> dict[str, Any]:
+        try:
+            return await gate(input_data, tool_use_id, context)
+        except Exception:  # noqa: BLE001 — see above
+            logger.exception("[GATE] dangerous_command_gate failed; the text decides")
+            command = str((input_data.get("tool_input") or {}).get("command") or "")
+            part = _listed_in_text(command, load_dangerous_patterns())
+            if part is None:
+                return {"decision": "approve"}
+            return _deny_result(
+                f"Command denied: SwarmAI could not read this command, and it names one the person "
+                f"approves first (`{_excerpt(part)}`). Write that command plainly, in a call of its own.")
+    return dangerous_command_gate
+
+
 def create_dangerous_command_gate(
     session_context: dict[str, Any],
     session_key: str,
@@ -4157,7 +4193,7 @@ def create_dangerous_command_gate(
 
         cwd = str(input_data.get("cwd") or "")
         # what the rules read: a data heredoc's body blanked (``_command_as_run``)
-        text = _command_as_run(command)
+        text = _command_as_run(_shell_text(command))
         # The person's approval stores (overrides, remembered answers, recorded MCP
         # annotations) are never an agent's to touch: a command naming one is refused,
         # whatever it does (core/mcp_declarations.names_person_only_store; the file tools
@@ -4659,40 +4695,12 @@ def create_external_approval_gate(
 # detached work belongs on the daemon job system, not a background shell.
 
 _BG_KEYWORD_RE = re.compile(r"\b(?:nohup|disown|setsid)\b")
-# Programs that never run their arguments or their stdin. When a detach keyword
-# appears in a command, EVERY segment must be one of these (or a read-only git
-# subcommand, or the pipeline CLI) for the keyword to count as text: anything else
-# (a wrapper, a shell, an interpreter, find/xargs/ssh/su ...) may run it.
-_BG_TEXT_PROGRAMS = frozenset({
-    "grep", "egrep", "fgrep", "rg", "ag", "echo", "printf",
-    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "cat", "less", "column", "nl",
-    "ls", "cd", "pwd", "true", "mkdir",
-})
-_BG_GIT_TEXT_SUBCOMMANDS = frozenset({"log", "commit", "grep", "show", "diff", "status", "blame"})
-_BG_PYTHONS = re.compile(r"^python(?:3(?:\.\d+)?)?$")
-# A heredoc body is DATA piped to a program's stdin — any `&` inside it is never a
-# shell control operator (it's Python bitwise-and, an unquoted URL query, etc.).
-# Matches `<<[-]?['"]?WORD` then the body up to the terminator, which MUST be its
-# own whole line (`^[ \t]*WORD[ \t]*$`, MULTILINE) — bash ends a heredoc only on a
-# line equal to the delimiter, so a PREFIX match (`WORD ...` mid-line, or a bare
-# `WORD` line that is the real empty-body terminator) would let the lazy `.*?` span
-# stretch PAST the true terminator and swallow a real backgrounding `&` that lives
-# after it (Gate-2 correctness finding: `cat <<E\nE\nsleep 999 &\nE`). The
-# terminator may be indented (the `<<-` tab-strip form). DOTALL lets `.*?` cross
-# lines; MULTILINE anchors the terminator to a line. The opening `<<WORD` and any
-# real `&` (intro line, or after the terminator) live OUTSIDE the matched span, so
-# stripping the body can never hide a genuine control `&`.
-_HEREDOC_BODY_RE = re.compile(
-    r"<<-?\s*(['\"]?)(\w+)\1\n.*?^[ \t]*\2[ \t]*$",
-    re.DOTALL | re.MULTILINE,
-)
-# Cap on `<<` occurrences before running the (lazy, backtracking) heredoc strip.
-# _HEREDOC_BODY_RE's `.*?` scans to end-of-string for every UNTERMINATED `<<WORD`,
-# so N such openers cost O(N^2) — a pathological command (thousands of `<<A`) could
-# exceed the <5s PreToolUse budget and hang the hook (Gate-2 security finding, ReDoS).
-# Over the cap we SKIP the strip (fail-SAFE: a body-`&` is then re-counted as
-# backgrounding → an extra DENY on a 64+-heredoc command, NEVER a fail-open). Real
-# commands have 0–2 heredocs; 64 is far above any legitimate use.
+_BG_DETACHERS = frozenset({"nohup", "gnohup", "disown", "setsid"})
+# Cap on `<<` occurrences before the heredoc bodies are dropped: N unterminated openers make
+# the search for their terminators O(N^2), and a pathological command could exceed the <5s
+# PreToolUse budget (a Gate-2 finding). Over the cap they are kept (fail-SAFE: a body-`&` is
+# then counted as backgrounding → an extra DENY on a 64+-heredoc command, NEVER a
+# fail-open). Real commands have 0–2 heredocs.
 _HEREDOC_MAX_OPENERS = 64
 # Narrow allowlist: deliberately long-lived services that SHOULD background.
 _BG_SERVICE_ALLOWLIST_RE = re.compile(
@@ -4710,18 +4718,12 @@ _BG_SERVICE_ALLOWLIST_RE = re.compile(
 def _is_backgrounded(command: str, tool_input: dict[str, Any]) -> bool:
     """True if the Bash call would run in the background (tool flag OR shell).
 
-    Shell detection strips every NON-backgrounding use of ``&`` — heredoc bodies
-    (DATA, not shell), logical-AND (``&&``), redirects (``&>``/``&>>``), fd-dups
-    (``2>&1``), and quoted literals — so any ``&`` left over is a backgrounding
-    control operator (``cmd &`` or ``cmd & next``). Plus a detach keyword anywhere,
-    unless every segment is a text-only program (_bg_keyword_is_text).
-
-    Heredoc bodies are stripped FIRST, BEFORE the quote strips: a quoted heredoc
-    delimiter (``<<'EOF'`` / ``<<"EOF"``, the common expansion-suppressing form)
-    would otherwise have its delimiter quotes eaten by the quote strip, so the
-    heredoc regex could no longer find the opening token and the body would survive
-    (Gate-1 finding, run_3bde4b8b). A real backgrounding ``&`` always lives OUTSIDE
-    the body (intro line or after the terminator), so this can never hide one.
+    Shell detection drops every NON-backgrounding use of ``&`` — heredoc bodies (DATA, not
+    shell: _normalize_newlines_quote_aware, which ends a body only at its exact terminator
+    line, so a real ``&`` after it stays), logical-AND (``&&``), redirects (``&>``/``&>>``),
+    fd-dups (``2>&1``), and quoted literals — so any ``&`` left over is a backgrounding
+    control operator (``cmd &`` or ``cmd & next``). Plus a detach keyword that runs
+    (_detaches).
 
     ACCEPTED RESIDUAL (documented, not fixed):
     ``&`` inside other DATA contexts that are NOT heredocs — command substitution
@@ -4732,14 +4734,12 @@ def _is_backgrounded(command: str, tool_input: dict[str, Any]) -> bool:
     """
     if tool_input.get("run_in_background") is True:
         return True
-    if _BG_KEYWORD_RE.search(command) and not _bg_keyword_is_text(command):
+    if _BG_KEYWORD_RE.search(command) and _detaches(command):
         return True
-    # Strip heredoc bodies (DATA) FIRST — but skip on a pathological opener count
-    # (ReDoS guard, fail-safe: unstripped body-& only over-DENYs, never fail-opens).
-    if command.count("<<") <= _HEREDOC_MAX_OPENERS:
-        s = _HEREDOC_BODY_RE.sub(" ", command)
-    else:
-        s = command
+    # Drop heredoc bodies (DATA) FIRST — but skip on a pathological opener count
+    # (fail-safe: a kept body-& only over-DENYs, never fail-opens).
+    s = _normalize_newlines_quote_aware(command) if 0 < command.count("<<") <= _HEREDOC_MAX_OPENERS \
+        else command
     s = re.sub(r"'[^']*'", "", s)         # strip single-quoted literals
     s = re.sub(r'"[^"]*"', "", s)         # strip double-quoted literals
     s = s.replace("&&", "")               # logical-AND, not background
@@ -4748,82 +4748,59 @@ def _is_backgrounded(command: str, tool_input: dict[str, Any]) -> bool:
     return "&" in s                        # any remaining & = backgrounding
 
 
-def _bg_segment_is_text(seg: list[str]) -> bool:
-    """True when *seg* is a program that never runs its arguments or stdin."""
-    name = os.path.basename(seg[0])
-    if name in _BG_TEXT_PROGRAMS:
-        return not (name == "rg" and any(t.startswith("--pre") for t in seg))
-    if name == "git":
-        return len(seg) > 1 and seg[1] in _BG_GIT_TEXT_SUBCOMMANDS
-    # The pipeline CLI takes requirement / message texts that may name a keyword.
-    from core import pipeline_command
-    call = pipeline_command.recognize(seg)
-    return bool(call) and call.get("tool") == "pipeline_v1"
+#: awk text that runs a command: ``system(…)``, a pipe to or from one
+_AWK_RUNS_RE = re.compile(r"\bsystem\s*\(|\|")
 
 
-# Programs that run a file, a string or their stdin as code: a list that runs one
-# anywhere keeps the strict whole-command rule (`echo nohup x > f; bash f`).
-_BG_CODE_RUNNERS = frozenset({
-    "bash", "sh", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "exec",
-    "xargs", "env", "sudo", "su", "ssh", "node", "perl", "ruby", "osascript", "make",
-})
+def _inline_code_runs(words: "list[str]") -> "str | None":
+    """The code *words* give an interpreter on its command line when it can start a process
+    (``python -c``, ``node -e``, ``deno eval``, ``perl -e``, ``awk '…system(…)…'``), else None. A script
+    file's arguments are not code."""
+    name = os.path.basename(words[0])
+    if name.startswith("py"):
+        code = _python_c_code(words)
+        return code if code and _code_can_execute(code) else None
+    text = " ".join(words[1:])
+    if name.endswith("awk"):
+        return text if _AWK_RUNS_RE.search(text) else None
+    return text if "eval" in words[1:2] or any(
+        re.fullmatch(r"-[A-Za-z]*[eErp]|--(?:eval|print)(?:=.*)?", w, re.S) for w in words[1:]) else None
 
 
-def _without_quoted_heredoc_bodies(command: str) -> str:
-    """*command* without the bodies of heredocs whose delimiter is quoted (``<<'EOF'``,
-    ``<<"EOF"``): the shell substitutes nothing in them, so a backtick there is text. An
-    unquoted heredoc's body is expanded (a backtick in it runs) and stays. Over the opener
-    cap nothing is stripped (the ReDoS guard of _is_backgrounded; fail-safe: more denies)."""
-    if command.count("<<") > _HEREDOC_MAX_OPENERS:
-        return command
-    return _HEREDOC_BODY_RE.sub(lambda m: " " if m.group(1) else m.group(0), command)
-
-
-def _bg_keyword_is_text(command: str) -> bool:
-    """True when the detach keywords in *command* can only be text.
-
-    The command must parse and have no backtick. It is split into lists at
-    top-level ``;`` ``&&`` ``||`` (a pipe or a subshell keeps segments together):
-    every list that contains a keyword must consist of text-only programs
-    (_bg_segment_is_text) with no substitution inside a token. A list without a
-    keyword cannot pass one on — unless some list runs code (a shell, an
-    interpreter, a wrapper: _BG_CODE_RUNNERS / python), which could read a file the
-    keyword was written to; then every segment of the whole command must be text,
-    as before. So ``sed -n 1,9p f; grep setsid f`` is text (10-20 / 10-21 false
-    denies), while a keyword reached through a wrapper (``env -i``, ``sudo -u``,
-    ``nohup grep``), shell or interpreter code (``bash -c``, ``python -c``, a
-    heredoc a shell reads), or a program that runs its arguments (``find -exec``,
-    ``xargs``, ``ssh``) is still denied. A heredoc body written by ``cat > f`` is
-    not a segment, so its text does not count. A backtick anywhere makes it code, except
-    in the body of a heredoc whose delimiter is quoted (``<<'EOF'``): the shell expands
-    nothing there, and a program that runs that body as code is a code runner below."""
-    if "`" in _without_quoted_heredoc_bodies(command):
-        return False
-    seps: "list[str]" = []
-    segments = _gate_shell_segments(command, seps)
-    if not segments:
-        return False
-    lists: "list[list[list[str]]]" = []
-    for seg, sep in zip(segments, seps):
-        if not lists or sep in (";", "&&", "||"):
-            lists.append([seg])
-        else:
-            lists[-1].append(seg)
-
-    def _has_kw(segs: "list[list[str]]") -> bool:
-        return any(_BG_KEYWORD_RE.search(t) for sg in segs for t in sg)
-
-    def _all_text(segs: "list[list[str]]") -> bool:
-        return all(_bg_segment_is_text(sg)
-                   and not any(m in t for t in sg for m in ("$(", "<(", ">("))
-                   for sg in segs)
-
-    runs_code = any(os.path.basename(sg[0]) in _BG_CODE_RUNNERS
-                    or _BG_PYTHONS.match(os.path.basename(sg[0]))
-                    for sg in segments)
-    if runs_code:
-        return _all_text(segments)
-    return all(_all_text(lst) for lst in lists if _has_kw(lst))
+def _detaches(command: str) -> bool:
+    """A detach keyword in *command* is a program it runs (_read_command: whatever launches
+    it, in a script it hands to a shell too), not a word of a text it searches, prints or
+    writes to a file. Also when what runs cannot be read from the text: the command does not
+    parse, the keyword is in code an interpreter is given that can start a process, in what
+    another machine or a container is told to run, or in text another program turns into a
+    shell's input (``sed 's/^/nohup /' f | sh``)."""
+    read = _read_command(command)
+    if any(_BG_KEYWORD_RE.search(text) for text in read.unread):
+        return True
+    for f in read.forms:
+        name = os.path.basename(f[0])
+        if name in _BG_DETACHERS:
+            return True
+        if name in ELSEWHERE and any(_BG_KEYWORD_RE.search(w) for w in f):
+            return True
+        if _INTERPRETER_RE.fullmatch(name) and _BG_KEYWORD_RE.search(_inline_code_runs(list(f)) or ""):
+            return True
+    for line in (command, *read.lines):
+        split = _split_segments(line)
+        for i, seg in enumerate(split.segments if split else ()):
+            forms = program_forms(list(seg))
+            # an interpreter held in a variable (`$PY - <<E`) reads code too
+            kinds = {_reads_script_from_stdin(f) or ("python" if f[0].startswith("$") and all(
+                a.startswith("-") for a in f[1:]) else None) for f in forms} - {None}
+            if kinds & {"code", "python"} and any(
+                    _BG_KEYWORD_RE.search(b) and ("code" in kinds or _code_can_execute(b))
+                    for b in split.stdin[i]):
+                return True
+            if "shell" in kinds and any(_BG_KEYWORD_RE.search(w) for j in _upstream(split, i)
+                                        for w in split.segments[j]
+                                        if os.path.basename(split.segments[j][0]) not in _PRINTERS):
+                return True
+    return False
 
 
 async def background_command_guard(
@@ -4912,7 +4889,73 @@ def _redirect_glued_to_word(command: str, i: int) -> bool:
     return True
 
 
-def _normalize_newlines_quote_aware(command: str) -> str:
+class _Inside:
+    """What _normalize_newlines_quote_aware found in a command besides its own words:
+    *bodies*, each heredoc's body in the order they open ("": no terminator, the text stayed
+    in the command), with whether the shell expands it; *substitutions*, the text of each
+    ``$(…)`` and backtick pair inside double quotes; *open_array*, an array literal has no end
+    (no shell runs that, and what follows it was read as elements)."""
+
+    def __init__(self) -> None:
+        self.bodies: "list[tuple[str, bool]]" = []
+        self.substitutions: list[str] = []
+        self.pieces: list[str] = []
+        self.open_array = False
+
+    def keep(self, text: str) -> str:
+        """The mark that stands for *text* inside a double-quoted word (word gives it back)."""
+        self.pieces.append(self.word(re.sub(_BODY_MARK + r"\d+", "", text)))
+        return f"\ue003{len(self.pieces) - 1}\ue003"
+
+    def word(self, text: str) -> str:
+        """*text* as the shell's word: pieces back in, marks out."""
+        return _PIECE_RE.sub(lambda m: self.pieces[int(m.group(1))], text).replace(_WORD_MARK, "")
+
+
+#: written after a heredoc's delimiter when an _Inside is filled: the number of its body
+_BODY_MARK = "\ue001"
+#: written before a quoted or escaped operator (``';'``, ``\\(``) when an _Inside is filled:
+#: shlex drops the quotes, and the word would read as the operator
+_WORD_MARK = "\ue002"
+#: around the number of an _Inside piece: a substitution inside double quotes, whose own
+#: quotes shlex would read as the word's
+_PIECE_RE = re.compile("\ue003(\\d+)\ue003")
+#: the same characters in a command, written out or in ``$'\\ue003'``: another character
+#: stands for them, or the command could forge a mark
+_FORGED_MARKS = dict.fromkeys(map(ord, "\ue001\ue002\ue003"), "\ufffd")
+_QUOTED_OPERATOR_RE = re.compile(r"'[;&|()<>]+'|\"[;&|()<>]+\"")
+#: what an array literal's ``(`` is written against: ``x=``, ``x+=``, ``x[0]=``
+_ARRAY_NAME_RE = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*(?:\[[^\]\s]*\])?\+?=\Z")
+
+
+def _backtick_end(command: str, i: int) -> "tuple[str, int]":
+    """``(the command in it, the index past it)`` of the backtick pair that opens at *i*."""
+    j = i + 1
+    while j < len(command) and command[j] != "`":
+        j += 2 if command[j] == "\\" else 1
+    return re.sub(r"\\([`$\\])", r"\1", command[i + 1:j]), j + 1
+
+
+def _ansi_c(text: str) -> str:
+    """The characters of ``$'text'``: up to the first NUL, where the shell ends it, with
+    another character for half a surrogate pair, which no file name or output can hold."""
+    names = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b", "E": "\x1b"}
+
+    def char(m: "re.Match[str]") -> str:
+        e = m.group(1)
+        if e[0] in "xuU" and len(e) > 1:
+            code = int(e[1:], 16)
+            return "\ufffd" if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF else chr(code)
+        if e[0] in "01234567":
+            return chr(int(e, 8) & 0xFF)
+        return names.get(e, e)
+
+    return re.sub(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|.)", char, text,
+                  flags=re.S).split("\0", 1)[0]
+
+
+def _normalize_newlines_quote_aware(command: str, inside: "_Inside | None" = None,
+                                    first: str = "top") -> str:
     """Replace command-separating newlines with ` ; ` — only newlines in UNQUOTED command
     text — and drop heredoc BODIES, so the shlex split that runs next sees only shell
     code. A newline inside `'...'`/`"..."` (incl. inside a `"$(...)"`) is literal DATA (a
@@ -4956,6 +4999,14 @@ def _normalize_newlines_quote_aware(command: str) -> str:
     word (`git commit<<EOF`, `git commit>out`) gets a space before it, so shlex splits it
     off the word the way bash does (see _redirect_glued_to_word).
 
+    With *inside*, that is filled too, and the text says what shlex cannot see once it has
+    dropped the quotes: each heredoc opener carries the number of its body (_BODY_MARK), a
+    quoted operator is marked as a word (_WORD_MARK), ``$'…'`` is written as the characters it
+    stands for, a backtick pair as ``$(…)``, a substitution inside double quotes stays one
+    piece of its word, and an array literal's elements are the arguments of a ``:`` (``x=(a
+    $(b))`` is ``x= ; : a $(b) ;``: words, with the substitution a command). *first* "body" reads *command* as the body of a heredoc the shell expands:
+    only its substitutions are code, a quote there is a character.
+
     This is a pre-tokenizer only — shlex does the authoritative split next. An UNCLOSED
     quote leaves the tail unconverted, which only MERGES lines — bash rejects such a
     command anyway, so nothing that merges here can run."""
@@ -4963,8 +5014,9 @@ def _normalize_newlines_quote_aware(command: str) -> str:
     # Context stack: "top" (unquoted command text), "dq" (inside "..."), "cmd" (inside
     # `$(...)` / `(...)` — unquoted rules again, even when nested in a "..."), "arith"
     # (the two paren frames of `$((...))` / `((...))` — same rules as "cmd").
-    stack: list[str] = ["top"]
-    pending: list[tuple[str, bool]] = []  # heredocs opened on the current line
+    stack: list[str] = [first]
+    opened: "list[tuple[int, int]]" = [(0, 0)]  # where each context starts, in the text and in out
+    pending: list[tuple[str, bool, int]] = []  # heredocs opened on the current line
     # A comment runs to the end of its line: no `<<WORD` in it is a heredoc (recognising
     # one would drop the real code below it, fail-OPEN), and the newline that ends it is
     # kept raw in front of the separator.
@@ -4976,22 +5028,26 @@ def _normalize_newlines_quote_aware(command: str) -> str:
     def _sep() -> str:
         # A newline nested anywhere inside "..." is literal DATA inside one shlex token;
         # only an unquoted newline separates commands.
-        return "\n" if "dq" in stack else " ; "
+        return "\n" if "dq" in stack or stack[-1] == "array" else " ; "
 
     while i < n:
         c = command[i]
         ctx = stack[-1]
-        if ctx == "dq":
+        if ctx in ("dq", "body"):
             # double-quote: backslash escapes the next char, so `\"` stays inside.
             if c == "\\" and i + 1 < n:
                 out.append(command[i:i + 2]); i += 2; continue
             if command.startswith("$((", i):
-                out.append("$(("); stack += ["arith", "arith"]; i += 3; continue
+                out.append("$(("); stack += ["arith", "arith"]; opened += [(i, 0)] * 2; i += 3; continue
             if command.startswith("$(", i):
-                out.append("$("); stack.append("cmd"); i += 2; continue
+                stack.append("cmd"); i += 2; opened.append((i, len(out))); out.append("$("); continue
+            if c == "`" and inside is not None:
+                text, i = _backtick_end(command, i)
+                inside.substitutions.append(text)
+                out.append(inside.keep(f"$({text})")); continue
             out.append(c)
-            if c == '"':
-                stack.pop()
+            if c == '"' and ctx == "dq":
+                stack.pop(); opened.pop()
             i += 1
             continue
         # ctx is "top" or "cmd": unquoted shell rules.
@@ -5004,7 +5060,14 @@ def _normalize_newlines_quote_aware(command: str) -> str:
             if command[i + 1] == "\n" and not hash_on_line:
                 i += 2
                 continue
+            if inside is not None and command[i + 1] in _GATE_PUNCT_CHARS:
+                out.append(_WORD_MARK)
             out.append(command[i:i + 2]); i += 2; escaped_to = i; continue
+        if inside is not None and c == "`":
+            text, i = _backtick_end(command, i)
+            out.append("$(" + _normalize_newlines_quote_aware(text, inside) + ")"); continue
+        if inside is not None and c in "'\"" and (m := _QUOTED_OPERATOR_RE.match(command, i)):
+            out.append(c + _WORD_MARK + m.group(0)[1:]); i = m.end(); continue
         if command.startswith("$'", i):
             # ANSI-C quoting `$'...'`: backslash escapes inside, so `$'\''` is ONE quote
             # char — modelled so it cannot invert the quote state.
@@ -5012,7 +5075,11 @@ def _normalize_newlines_quote_aware(command: str) -> str:
             while j < n and command[j] != "'":
                 j += 2 if command[j] == "\\" else 1
             j = min(j + 1, n)
-            out.append(command[i:j]); i = j; continue
+            if inside is not None and command[j - 1] == "'" and j > i + 2:
+                out.append(_WORD_MARK + shlex.quote(_ansi_c(command[i + 2:j - 1]).translate(_FORGED_MARKS)))
+            else:
+                out.append(command[i:j])
+            i = j; continue
         if c == "'":
             # single-quote: literal; only `'` ends it (backslash NOT special in POSIX).
             # An UNCLOSED quote copies the rest verbatim (fail-closed: merges segments).
@@ -5020,18 +5087,27 @@ def _normalize_newlines_quote_aware(command: str) -> str:
             j = n if j == -1 else j + 1
             out.append(command[i:j]); i = j; continue
         if c == '"':
-            out.append(c); stack.append("dq"); i += 1; continue
+            out.append(c); stack.append("dq"); i += 1; opened.append((i, 0)); continue
         if command.startswith("$((", i) or command.startswith("((", i):
             # Arithmetic: two ordinary paren frames (each closes on `)`, newlines are
             # handled as in any frame), tagged so `<<` inside is a SHIFT, never a heredoc.
             k = 3 if c == "$" else 2
-            out.append(command[i:i + k]); stack += ["arith", "arith"]; i += k; continue
+            out.append(command[i:i + k]); stack += ["arith", "arith"]; opened += [(i, 0)] * 2; i += k; continue
         if command.startswith("$(", i):
-            out.append("$("); stack.append("cmd"); i += 2; continue
+            out.append("$("); stack.append("cmd"); i += 2; opened.append((i, 0)); continue
         if c == "(":
-            out.append(c); stack.append("cmd"); i += 1; continue
+            array = inside is not None and _ARRAY_NAME_RE.search(command, max(0, i - 200), i)
+            out.append(" ; : " if array else c)
+            stack.append("array" if array else "cmd"); i += 1; opened.append((i, 0)); continue
+        if c == ")" and ctx == "array":
+            out.append(" ; "); stack.pop(); opened.pop(); i += 1; continue
         if c == ")" and ctx in ("cmd", "arith"):
-            out.append(c); stack.pop(); i += 1; continue
+            out.append(c); stack.pop()
+            start, at = opened.pop()
+            if inside is not None and ctx == "cmd" and stack[-1] in ("dq", "body"):
+                inside.substitutions.append(command[start:i])
+                out[at:] = [inside.keep("".join(out[at:]))]
+            i += 1; continue
         if c == "#":
             if i and (command[i - 1] not in " \t\n\r;&|(" or escaped_to == i):
                 # bash starts a comment only at a word's start: `a#b`, `${#x}`, `$(x)#`
@@ -5055,10 +5131,14 @@ def _normalize_newlines_quote_aware(command: str) -> str:
             m = _HEREDOC_OPENER_RE.match(command, i)
             if m:
                 word = m.group("q1") or m.group("q2") or m.group("bs") or m.group("bare")
-                pending.append((word, bool(m.group("dash"))))
+                number = ""
+                if inside is not None:
+                    number = f"{_BODY_MARK}{len(inside.bodies)}"
+                    inside.bodies.append(("", m.group("bare") is not None))
+                pending.append((word, bool(m.group("dash")), len(inside.bodies) - 1 if inside else -1))
                 # Glue `<< EOF` → `<<EOF` so the token walker skips it as ONE
                 # self-contained redirect (its delimiter is never a pathspec).
-                out.append("<<" + (m.group("dash") or "") + m.group("delim"))
+                out.append("<<" + (m.group("dash") or "") + m.group("delim") + number)
                 i = m.end()
                 continue
             out.append("<<"); i += 2; continue
@@ -5073,7 +5153,7 @@ def _normalize_newlines_quote_aware(command: str) -> str:
                 # terminator line (bash rule; `<<-` strips leading TABs) is found. No
                 # terminator → the text is KEPT and scanned as code: wrongly dropping real
                 # command text would be fail-OPEN, keeping data is only over-collection.
-                for word, strip_tabs in pending:
+                for word, strip_tabs, number in pending:
                     k = i
                     found = None
                     while k < n:
@@ -5089,12 +5169,16 @@ def _normalize_newlines_quote_aware(command: str) -> str:
                         k = nxt
                     if found is None:
                         break  # keep this body (and any later ones) as code
+                    if inside is not None:
+                        inside.bodies[number] = (command[i:k], inside.bodies[number][1])
                     i = found
                     out.append(_sep())
                 pending = []
             continue
         out.append(c)
         i += 1
+    if inside is not None and "array" in stack:
+        inside.open_array = True
     return "".join(out)
 
 
@@ -6049,8 +6133,7 @@ _GATE_PUNCT_CHARS = ";&|()<>"
 _GATE_SEPARATOR_CHARS = frozenset(";|()")
 # Shells whose `-c STRING` is classified like the outer command (csh / tcsh / fish
 # take -c too).
-_SHELL_INTERPRETERS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "mksh",
-                                 "csh", "tcsh", "fish"})
+_SHELL_INTERPRETERS = SHELLS
 
 
 def _gate_shell_segments(
@@ -6062,7 +6145,9 @@ def _gate_shell_segments(
     (_normalize_newlines_quote_aware). Backticks become separators so a
     `` `cmd` `` substitution is scanned as its own segment. A POSIX shlex with
     punctuation_chars splits `;` `&&` `||` `|` `(` `)` off words the way bash does,
-    so `$(pytest)` and `a;pytest` expose pytest as a command word. Redirect operators
+    so `$(pytest)` and `a;pytest` expose pytest as a command word. A quoted or escaped
+    operator is a word (`find . \\( -name a \\) -exec b \\;` is one command), and the elements
+    of an array (`x=(sudo git)`) are words, a substitution among them a command. Redirect operators
     (`>`, `2>`, `>&`, `<<`) are dropped together with their target, and so is the file
     descriptor number written against one (`2>/dev/null`, `2>&1`): it is part of the
     operator, never a word of the command (`echo 2 > f` keeps its `2`).
@@ -6077,46 +6162,433 @@ def _gate_shell_segments(
     if split is None:
         return None
     if seps is not None:
-        seps.extend(split[1])
-    return [list(seg) for seg in split[0]]
+        seps.extend(split.seps)
+    return [list(seg) for seg in split.segments]
+
+
+class _Split(NamedTuple):
+    """One command line as _split_segments reads it; the tuples are per segment."""
+    segments: "tuple[tuple[str, ...], ...]"
+    seps: "tuple[str, ...]"                    # the separators before it
+    writes: "tuple[tuple[str, ...], ...]"      # the files its redirects write: ``> f``, ``>> f``
+    stdin: "tuple[tuple[str, ...], ...]"       # its heredoc bodies and here-strings
+    reads: "tuple[tuple[str, ...], ...]"       # the files its ``<`` redirects read
+    bare_writes: "tuple[str, ...]"             # writes of no command or a group: ``> f``, ``( … ) > f``
+    substitutions: "tuple[str, ...]"           # of the line: in double quotes, in expanded bodies
+
+
+#: the shell's operators in a run of punctuation (shlex gives ``);(`` as one token)
+_OPERATOR_RE = re.compile(r"&&|\|\||\|&|;;|<<<|<<|<>|<&|&>>|&>|>>|>\||>&|<\(|>\(|[;&|()<>]")
+#: the operators that write a file, as the pattern list writes them
+_WRITE_OPERATORS = {">": "> ", ">|": "> ", "&>": "> ", ">&": "> ", ">>": ">> ", "&>>": ">> "}
 
 
 @functools.lru_cache(maxsize=32)
-def _split_segments(command: str) -> "tuple[tuple[tuple[str, ...], ...], tuple[str, ...]] | None":
-    """_gate_shell_segments' split, as tuples: (segments, the separators before each)."""
+def _split_segments(command: str) -> "_Split | None":
+    """_gate_shell_segments' split, with what each segment writes to and reads. An error in
+    it reads as "does not parse", which every rule judges as text (_read_command)."""
+    try:
+        return _split_text(command.translate(_FORGED_MARKS))
+    except Exception:  # noqa: BLE001 — a hook that raises is skipped: the command would run
+        logger.exception("command splitter failed; the command is judged as text")
+        return None
+
+
+def _split_text(command: str) -> "_Split | None":
     seps: list[str] = []
+    inside = _Inside()
     normalized = _drop_redirect_fds(
-        _normalize_newlines_quote_aware(command).replace("`", " ; "))
+        _normalize_newlines_quote_aware(command, inside).replace("`", " ; "))
     try:
         lex = shlex.shlex(normalized, posix=True, punctuation_chars=_GATE_PUNCT_CHARS)
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
         return None
+    if inside.open_array:
+        return None
     segments: list[list[str]] = []
+    writes: list[tuple[str, ...]] = []
+    stdin: list[tuple[str, ...]] = []
+    reads: list[tuple[str, ...]] = []
     cur: list[str] = []
+    out: list[str] = []
+    read: list[str] = []
+    files: list[str] = []
+    bare: list[str] = []
     pending_sep = ""
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if tok and set(tok) <= set(_GATE_PUNCT_CHARS):
-            if set(tok) & _GATE_SEPARATOR_CHARS or tok in ("&", "&&"):
-                if cur:
-                    segments.append(cur)
-                    seps.append(pending_sep)
-                    pending_sep = ""
-                cur = []
-                pending_sep += tok
-                i += 1
-                continue
-            i += 2  # redirect operator + its target
+
+    def close() -> None:
+        nonlocal cur, out, read, files, pending_sep
+        if files and not cur and pending_sep.endswith("("):
+            cur = ["cat", *files]        # `$(< f)` is `$(cat f)`
+        if cur:
+            segments.append(cur)
+            seps.append(pending_sep)
+            writes.append(tuple(out))
+            stdin.append(tuple(read))
+            reads.append(tuple(files))
+            pending_sep = ""
+        else:
+            bare.extend(out)
+        cur, out, read, files = [], [], [], []
+
+    operator = ""                        # a redirect waiting for its file
+    for tok in tokens:
+        if not tok or not set(tok) <= set(_GATE_PUNCT_CHARS):
+            word = inside.word(tok)
+            if not operator:
+                cur.append(word)
+            elif operator in _WRITE_OPERATORS:
+                out.append(_WRITE_OPERATORS[operator] + word)
+            elif operator == "<<<":
+                read.append(word)
+            elif operator == "<<" and _BODY_MARK in word:
+                read.append(inside.bodies[int(word.rsplit(_BODY_MARK, 1)[1])][0])
+            elif operator == "<":
+                files.append(word)
+            operator = ""
             continue
-        cur.append(tok)
-        i += 1
-    if cur:
-        segments.append(cur)
-        seps.append(pending_sep)
-    return tuple(tuple(seg) for seg in segments), tuple(seps)
+        for op in _OPERATOR_RE.findall(tok):
+            if op in _WRITE_OPERATORS or op in ("<", "<<", "<<<", "<>", "<&"):
+                operator = op
+            else:
+                operator = ""            # `< <(…)`: the substitution, not a file
+                close()
+                pending_sep += op
+    close()
+    for body in list(inside.bodies):
+        if body[1] and ("$(" in body[0] or "`" in body[0]):
+            _normalize_newlines_quote_aware(body[0], inside, "body")
+    return _Split(tuple(tuple(seg) for seg in segments), tuple(seps), tuple(writes), tuple(stdin),
+                  tuple(reads), tuple(bare), tuple(inside.substitutions))
+
+
+class _Read(NamedTuple):
+    """What a command runs (_read_command), all levels together."""
+    # command_wrappers.program_forms of every command; a ``$`` the shell does not expand is
+    # _LITERAL_DOLLAR in them
+    forms: "tuple[tuple[str, ...], ...]"
+    lines: "tuple[str, ...]"                   # the command lines it hands to a shell
+    unread: "tuple[str, ...]"                  # the texts not read: they do not parse, or are
+                                               # past the limit below; _text_forms are in forms
+    writes: "tuple[str, ...]"                  # what its redirects write: ``> f``, ``>> f``
+    downloads: "tuple[tuple[str, str], ...]"   # (downloader, shell) of each download a shell runs
+    deep: bool                                 # there is more than is read
+
+
+#: the command lines read for one command, at any depth: far past any real one, a bound on
+#: the work
+_READ_LINES = 500
+_DOWNLOADERS = frozenset({"curl", "wget"})
+#: programs that print their words: what they feed a shell is written in the command
+_PRINTERS = frozenset({"echo", "printf"})
+
+
+def _readings(text: str) -> list[str]:
+    """*text* as the rules read one no shell grammar could be read from; what any reading
+    shows counts. With quotes and backslashes as breaks (``echo 'sudo ls``); with them dropped
+    (``s'u'do ls``); and dropped after each ``$'…'`` is written as the characters it stands
+    for. That one only adds: where a quote opens cannot be told here, so the others keep the
+    text as it is, and a decoded separator or blank separates nothing."""
+    def inert(chars: str) -> str:
+        return re.sub(r"[\s;&|(){}<>`]", "_", chars)
+
+    # `$'…'` from the first `$'` on, and from each one that no word ends with (`'a$'` does)
+    decoded = [re.sub(opens + r"\$'((?:[^'\\]|\\.)*)'", lambda m: inert(_ansi_c(m.group(1))), text, flags=re.S)
+               for opens in ("", r"(?<![\w$])")]
+    # a separator inside a quoted word ends no command, and a line that ends in a pipe goes on
+    whole = re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", lambda m: inert(m.group(0)), re.sub(r"\|\s*[\n;]", "| ", text))
+    return [re.sub(r"['\"\\]", "\n", text),
+            *(re.sub(r"['\"\\]", "", t) for t in dict.fromkeys((text, *decoded, whole)))]
+
+
+_SHELL_WORD_RE = re.compile(r"(?<![\w.-])(" + "|".join(sorted(SHELLS, key=len, reverse=True)) + r")(?![\w.-])")
+_DOWNLOADER_WORD_RE = re.compile(r"(?<![\w.-])(curl|wget)(?![\w.-])")
+
+
+def _text_forms(text: str) -> "tuple[list[list[str]], list[str], list[tuple[str, str]]]":
+    """``(forms, writes, downloads)`` of a text no shell grammar could be read from: its
+    pieces between separators and parentheses, each read as a command (_readings). It takes
+    quoted words for commands too, so it is only for a text nothing else can judge."""
+    forms: list[list[str]] = []
+    writes: list[str] = []
+    downloads: list[tuple[str, str]] = []
+    for reading in _readings(text):
+        for piece in re.split(r"[\n;&|(){}`]+", reading):
+            forms += program_forms(piece.replace("$", " ").split())
+        writes += ["> " + m for m in re.findall(r"(?<!>)>\|?\s*([^\s;&|<>]+)", reading)]
+    # a quote may stand between the two (`curl 'u' | sh`): not in the reading it breaks
+    for line in [ln for reading in _readings(text)[1:] for ln in re.split(r"[\n;]", reading)]:
+        loader = None
+        for part in line.split("|"):
+            shell = _SHELL_WORD_RE.search(part) if loader else None
+            if shell:
+                downloads.append((loader, shell.group(1)))
+            found = _DOWNLOADER_WORD_RE.search(part)
+            loader = found.group(1) if found else loader
+    return forms, writes, downloads
+
+
+@functools.lru_cache(maxsize=32)
+def _read_command(command: str) -> "_Read":
+    """THE reader of "what does this command run": every place a program stands in it, however
+    it is launched. Each rule about a program asks it, so one a launcher runs gets the answer
+    of the plain one, and a word that is data gets none.
+
+    Read are each simple command from each place a program stands (program_forms) and, the
+    same way, each command line it hands to a shell (_handed_lines), whatever the depth, up
+    to _READ_LINES. A text that does not parse, that is past that, or on which a step here
+    fails, is read by _text_forms: this never raises for a command, because a hook that
+    raises is skipped and the command would run unjudged."""
+    forms: "dict[tuple[str, ...], None]" = {}
+    lines: "dict[str, None]" = {}
+    unread: list[str] = []
+    writes: list[str] = []
+    downloads: "dict[tuple[str, str], None]" = {}
+    deep = False
+    level = [command]
+    while level:
+        handed: list[str] = []
+        for text in level:
+            try:
+                split = None if deep else _split_segments(_mask_literal_dollars(text))
+                if split is not None:
+                    of = [program_forms(words) for words in _whole_commands(split.segments, split.seps)]
+                    ran, more = _run_downloads(split, of), _handed_lines(split, of)
+            except Exception:  # noqa: BLE001 — see the docstring
+                logger.exception("command reader failed; the command is judged as text")
+                split = None
+            if split is None:
+                unread.append(text)
+                found, wrote, ran = _text_forms(_normalize_newlines_quote_aware(text))
+                forms.update((tuple(f), None) for f in found)
+                writes += wrote
+            else:
+                forms.update((tuple(f), None) for fs in of for f in fs)
+                writes += [*split.bare_writes, *(w for ws in split.writes for w in ws)]
+                handed += more
+            downloads.update(dict.fromkeys(ran))
+        level = []
+        for line in handed:
+            line = line.replace(_LITERAL_DOLLAR, "$").strip()     # the inner shell expands it
+            if line and line not in lines and line != command:
+                lines[line] = None
+                level.append(line)
+        deep = len(lines) > _READ_LINES
+    return _Read(tuple(forms), tuple(lines), tuple(unread), tuple(writes), tuple(downloads), deep)
+
+
+def _whole_commands(segments: "Sequence[Sequence[str]]", seps: "Sequence[str]") -> list[list[str]]:
+    """The words of each segment's command: a segment that only goes on after a substitution
+    (``echo $(date) sudo ls`` is split into ``echo $``, ``date`` and ``sudo ls``) with the
+    words before it, so its first word is not taken for a program."""
+    out: list[list[str]] = []
+    opened: "list[int | None]" = []              # per open parenthesis: the command it is a word of
+    for i, (seg, sep) in enumerate(zip(segments, seps)):
+        outer: "int | None" = None
+        for op in _OPERATOR_RE.findall(sep):
+            if op in ("(", "<(", ">("):
+                word = i and (op != "(" or segments[i - 1][-1].endswith("$"))
+                opened.append(i - 1 if word else None)
+                outer = None
+            elif op == ")":
+                outer = opened.pop() if opened else None
+            else:
+                outer = None
+        out.append([*(out[outer] if outer is not None else ()), *seg])
+    return out
+
+
+def _script_of(words: "list[str]") -> "tuple[str | None, bool]":
+    """``(the STRING, whether it reads its script from stdin)`` of a shell call *words*:
+    ``sh -c STRING ARG0 ARG1 …`` with ``$1`` / ``$@`` replaced by the ARGs, so ``sh -c 'rm
+    "$1"' _ f`` is ``rm f``."""
+    parts = _shell_c_parts(words[1:])
+    if parts is None:
+        return None, _reads_script_from_stdin(words) == "shell" or _shell_reads_stdin(words[1:])
+    script, positional = parts
+    script = script.replace(_LITERAL_DOLLAR, "$")    # this shell expands it
+    args = positional[1:]                        # positional[0] is $0
+
+    def _sub(m: "re.Match[str]") -> str:
+        key = m.group(1) or m.group(3)
+        if key in ("@", "*"):                    # `${@:2}`: from the second on (`:N:M` too)
+            return " ".join(shlex.quote(a) for a in positional[_word_number(m.group(2) or "1"):])
+        idx = _word_number(key)
+        if idx == 0:
+            return shlex.quote(positional[0]) if positional else ""
+        return shlex.quote(args[idx - 1]) if idx <= len(args) else ""
+
+    return _POSITIONAL_RE.sub(_sub, script), False
+
+
+def _script_operand(args: "list[str]") -> list[str]:
+    """The script file of a shell call that has one (``bash -o errexit f``), in a list."""
+    i = 0
+    while i < len(args) and len(args[i]) > 1 and args[i][0] in "-+" and args[i] != "--":
+        flags = args[i]
+        i += 2 if flags in _SHELL_VALUE_OPTS else 1
+        if not flags.startswith("--"):
+            i += sum(1 for ch in flags[1:] if ch in "oO")
+    return [a for a in args[i:] if a != "--"][:1]
+
+
+def _upstream(split: "_Split", i: int) -> list[int]:
+    """The segments whose output segment *i* may read: what is piped or substituted into it
+    (_feeding_segments), into the ``tee`` it hangs off (``tee >(sh)``), or into a loop or
+    group it is in (``… | while read l; do sh; done``)."""
+    segments, seps = [list(s) for s in split.segments], list(split.seps)
+    out = _feeding_segments(segments, seps, i)
+    if ">(" in seps[i] and i:
+        out += [i - 1, *_feeding_segments(segments, seps, i - 1)]
+    depth = 0
+    for j in range(i, -1, -1):
+        first = segments[j][0]
+        depth += (first in _GROUP_CLOSE) + (seps[j + 1].count(")") if j < i else 0)
+        if first in _GROUP_OPEN or "(" in seps[j]:
+            if depth == 0 and _is_pipe(seps[j]):
+                out += _feeding_segments(segments, seps, j)
+            depth = max(0, depth - 1)
+    return out
+
+
+def _printed(words: "list[str]") -> list[str]:
+    """The command lines *words* of ``echo`` / ``printf`` may be to a shell that reads them:
+    all as one line, and each that is a line of its own."""
+    return [" ".join(words), *(w for w in words if any(c.isspace() for c in w))]
+
+
+def _files_shown_by(line: str) -> list[str]:
+    """The files whose text a command line runs: those a substitution that stands as a command
+    in it may read (``eval "cd x; $(cat f | head -1)"``, ``sh -c "$(< f)"``)."""
+    split = _split_segments(line) if "$(" in line else None
+    out: list[str] = []
+    inside = 0                                   # parentheses open since such a substitution
+    for i, seg in enumerate(split.segments if split else ()):
+        opened = split.seps[i].count("(") - split.seps[i].count(")")
+        if inside:
+            inside = max(0, inside + opened)
+        elif i and split.segments[i - 1] == ("$",) and split.seps[i].startswith("("):
+            inside = opened
+        if inside:
+            out += [*split.reads[i], *(w for w in seg[1:] if not w.startswith("-"))]
+    return out
+
+
+def _handed_lines(split: "_Split", forms: "list[list[list[str]]]") -> list[str]:
+    """The command lines *split*'s commands hand to a shell, as far as its text shows them:
+    ``sh -c`` strings, ``eval`` and the launchers that take a line (shell_lines); what a
+    shell reads from stdin (its heredoc or here-string, what ``echo`` / ``printf`` or a
+    heredoc pipes into it), what those give ``xargs``; a file the command writes and then
+    runs (``sh f``, ``./f``, ``. f``, ``sh < f``, ``cat f | sh``); substitutions inside
+    double quotes. A heredoc any other program reads is data."""
+    out = list(split.substitutions)
+    written: "dict[str, list[str]]" = {}
+    grouped = [w.split(" ", 1)[1] for w in split.bare_writes]
+    run: list[str] = []
+
+    def printed(i: int) -> list[str]:
+        return [ln for f in forms[i] if os.path.basename(f[0]) in _PRINTERS for ln in _printed(f[1:])]
+
+    def files(i: int) -> list[str]:                # what segment i may read: `cat f`, `head -9 f`
+        return [*split.reads[i], *(a for f in forms[i][:1] if os.path.basename(f[0]) not in _PRINTERS
+                                   for a in f[1:] if not a.startswith("-"))]
+
+    def fed(i: int) -> list[str]:
+        lines = []
+        for j in dict.fromkeys(_upstream(split, i)):
+            lines += [*split.stdin[j], *printed(j)]
+        return lines
+
+    for i, fs in enumerate(forms):
+        programs = [os.path.basename(f[0]) for f in fs]
+        reads = False
+        for f, name in zip(fs, programs):
+            out += shell_lines(f)
+            if name in SHELLS:
+                script, stdin = _script_of(f)
+                reads = reads or stdin
+                if script is not None:
+                    out.append(script)
+                elif not stdin:
+                    run += _script_operand(f[1:])
+            elif name in ("source", "."):
+                run += f[1:2]
+                reads = reads or f[1:2] in (["/dev/stdin"], ["$"]) or (
+                    i + 1 < len(forms) and "<(" in split.seps[i + 1])
+            elif name in ELSEWHERE:              # a script for a shell there
+                reads = reads or name in ("ssh", "mosh") or any(os.path.basename(a) in SHELLS for a in f[1:])
+            elif "/" in f[0] and "=" not in f[0]:
+                run.append(f[0])
+            if f[-1] == "$" and (len(f) == 1 or name == "eval") and i + 1 < len(forms) \
+                    and split.seps[i + 1].startswith("("):
+                run += files(i + 1)              # `$(cat f)` is the command
+                out += printed(i + 1)            # ... and so is `$(echo ls)`
+        if reads:
+            out += [*split.stdin[i], *fed(i)]
+            run += [*split.reads[i], *(name for j in _upstream(split, i) for name in files(j))]
+        elif "xargs" in programs or "gxargs" in programs:
+            k = programs.index("xargs" if "xargs" in programs else "gxargs")
+            command = " ".join(shlex.quote(w) for w in (fs[k + 1] if k + 1 < len(fs) else []))
+            shell = any(p in SHELLS for p in programs)
+            for line in fed(i):
+                out.append(f"{command} {line}")
+                out += [line] if shell else []
+        targets = [*(w.split(" ", 1)[1] for w in split.writes[i]), *(a for f in fs if os.path.basename(f[0]) == "tee" for a in f[1:]
+                                       if not a.startswith("-"))]
+        if targets and split.segments[i][0] in _GROUP_CLOSE:
+            grouped += targets
+        elif targets:
+            for t in targets:
+                written.setdefault(os.path.basename(t), []).extend([*split.stdin[i], *fed(i), *printed(i)])
+    for t in grouped:                            # `{ echo …; } > f`: any of what is printed
+        for i in range(len(forms)):
+            written.setdefault(os.path.basename(t), []).extend([*split.stdin[i], *printed(i)])
+    if written:                                  # nothing to run otherwise: a split per line
+        run += [f for line in dict.fromkeys(out) for f in _files_shown_by(line)]
+    for path in run:
+        name = os.path.basename(path)
+        # a script named by a variable or a glob may be any file the command wrote
+        out += [ln for n, content in written.items() for ln in content
+                if n == name or any(c in name for c in "$*?`")]
+    return out
+
+
+def _has_stdin_shell(script: str) -> bool:
+    """A shell in *script* reads its own script from stdin."""
+    split = _split_segments(script)
+    return split is None or any(os.path.basename(f[0]) in SHELLS and _script_of(f)[1]
+                                for seg in split.segments for f in program_forms(list(seg)))
+
+
+def _run_downloads(split: "_Split", forms: "list[list[list[str]]]") -> list[tuple[str, str]]:
+    """``(downloader, shell)`` for each download of *split* that goes straight into a shell:
+    ``curl … | sh`` through whatever stands between (``| tee f |``, ``| sudo bash -s``, ``|
+    bash -c 'cat | sh'``), ``sh <(curl …)``, ``sh < <(curl …)``, and a substitution that is
+    itself the command (``$(curl …)``, ``eval $(curl …)``; in a string a shell is handed, ``sh
+    -c "$(curl …)"``, _read_command reads that line). A download saved to a file is not one:
+    the approval list names the download a shell runs at once."""
+    where = {i: name for i, fs in enumerate(forms) for f in fs
+             for name in [os.path.basename(f[0])] if name in _DOWNLOADERS}
+    if not where:
+        return []
+    out = []
+    for i, fs in enumerate(forms):
+        for f in fs:
+            name = os.path.basename(f[0])
+            substituted = i + 1 < len(forms) and "<(" in split.seps[i + 1]
+            if name in SHELLS:
+                script, stdin = _script_of(f)
+                if stdin or substituted or (script is not None and _is_pipe(split.seps[i])
+                                            and _has_stdin_shell(script)):
+                    out += [(where[j], name) for j in _upstream(split, i) if j in where]
+            elif name in ("source", ".") and (substituted or f[1:2] == ["/dev/stdin"]):
+                out += [(where[j], "sh") for j in _upstream(split, i) if j in where]
+            elif f[-1] == "$" and (len(f) == 1 or name == "eval") and i + 1 in where \
+                    and split.seps[i + 1].startswith("("):
+                out.append((where[i + 1], "sh"))
+    return out
 
 
 def _drop_redirect_fds(text: str) -> str:
@@ -7041,41 +7513,19 @@ def knowledge_command_denial(command: str) -> "str | None":
     return None
 
 
-#: words before a program (wrappers, their options, assignments) that are read: each costs a
-#: look at all before it
-_MAX_BEFORE_PROGRAM = 40
-
-
-def _forms_of(command: str) -> "tuple[list[str], str | None]":
-    """(*command* and each command in it as written from where a program stands: every part of a
-    chain, and what each wrapper in front of it (``timeout 9``, ``env A=1``) runs, one wrapper
-    taken off at a time; why it is refused whatever it runs, or None).
-
-    A word stands where a program does when only wrappers are before it, which the shared
-    reader decides (``_command_words`` of what is before it and one more word is that word).
-    Refused outright: ``sudo`` / ``doas`` there, and ``env -S``, which splits a text into a
-    command by rules of its own that no reader here follows."""
-    forms = [command]
-    for seg in _gate_shell_segments(command) or []:
-        runs = _command_words(seg)
-        # nothing stands there after the program that runs in the end (all is looked at when
-        # what runs is not a tail of the words: ``env -S`` made it)
-        last = len(seg) - len(runs) if runs and seg[len(seg) - len(runs):] == runs else len(seg) - 1
-        if last > _MAX_BEFORE_PROGRAM:
-            return forms, f"more than {_MAX_BEFORE_PROGRAM} words stand before its program"
-        env = False
-        for i, word in enumerate(seg[:last + 1]):
-            if _command_words([*seg[:i], "x"]) != ["x"]:
-                continue
-            name = os.path.basename(word)
-            if name in ("sudo", "doas"):
-                return forms, f"it runs as administrator ({name})"
-            if env and (re.match(r"-[iv0]*S", word) or (
-                    len(word) > 2 and "--split-string".startswith(word.split("=", 1)[0]))):
-                return forms, "`env -S` splits a text into a command: write the command out"
-            env = env or name == "env"
-            forms.append(shlex.join(seg[i:]))
-    return list(dict.fromkeys(forms)), None
+def _never_unattended(read: "_Read") -> "str | None":
+    """Why a command is refused where nobody can be asked, whatever it runs, or None: it runs
+    ``sudo`` / ``doas``, or ``env -S``, which splits a text into a command by rules of its own
+    that no reader here follows."""
+    for f in read.forms:
+        name = os.path.basename(f[0])
+        if name in ("sudo", "doas"):
+            return f"it runs as administrator ({name})"
+        # an option where a program stands is env's too, after its assignments
+        if re.match(r"-[iv0]*S|--s", f[0]) or (
+                name in ("env", "genv") and _launch_end(list(f))[1] is not None):
+            return "`env -S` splits a text into a command: write the command out"
+    return None
 
 
 async def unattended_refusal(command: str, cwd: str, *, shims: bool) -> "str | None":
@@ -7085,10 +7535,10 @@ async def unattended_refusal(command: str, cwd: str, *, shims: bool) -> "str | N
     the actions the product reserves for the person and starting a pipeline run, which the
     dangerous command gate reads from a session's pin. *shims*: the command runs with the
     exec-time ``git`` / ``rm`` shims first on its PATH, so they judge those when it runs.
-    Judged are the command, each part of it (``_forms_of``) and, the same way, a script it
-    hands to a shell (``sh -c``: no shell reads an exec's argv, so that is how a pipe or a
-    chain is written there), at most three such shells deep. An error propagates: the caller
-    runs nothing then."""
+    Judged are the command and each command line it hands to a shell (``sh -c``: no shell
+    reads an exec's argv, so that is how a pipe or a chain is written there), as the shared
+    reader finds them (_read_command); more of them than it reads is refused. An error
+    propagates: the caller runs nothing then."""
     from core import exec_shims
     from core.disk_scan_guard import disk_scan_guard
     from core.permission_manager import permission_manager
@@ -7096,28 +7546,24 @@ async def unattended_refusal(command: str, cwd: str, *, shims: bool) -> "str | N
     gates = (disk_scan_guard,
              create_dangerous_command_gate({exec_shims.CONTEXT_KEY: shims}, "exec", permission_manager,
                                            enable_human_approval=False))
-    level = [command]
-    for _depth in range(4):
-        for one in level:
-            forms, why = _forms_of(one)
-            if why:
-                return why
-            for form in forms:
-                reserved = _is_reserved_action(_command_as_run(form), RESERVED_ACTIONS)
-                if reserved:
-                    return f"'{reserved}' is reserved for the person"
-                if _creates_run(form):
-                    return "it starts a pipeline run"
-                call = {"tool_name": "Bash", "tool_input": {"command": form}, "cwd": cwd}
-                for gate in gates:
-                    said = (await gate(call, None, None)).get("hookSpecificOutput") or {}
-                    if said.get("permissionDecision") == "deny":
-                        return str(said.get("permissionDecisionReason") or "the command policy refuses it")
-        level = [s for one in level for s in _inner_shell_scripts(one, _gate_shell_segments(one) or [])
-                 if s.strip()]
-        if not level:
-            return None
-    return "it hands scripts to shells inside shells deeper than is judged"
+    read = _read_command(command)
+    why = _never_unattended(read)
+    if why:
+        return why
+    if read.deep:
+        return "it hands more command lines to shells than are judged"
+    reserved = _is_reserved_action(_command_as_run(command), RESERVED_ACTIONS)
+    if reserved:
+        return f"'{reserved}' is reserved for the person"
+    for line in (command, *read.lines):
+        if _creates_run(line):
+            return "it starts a pipeline run"
+        call = {"tool_name": "Bash", "tool_input": {"command": line}, "cwd": cwd}
+        for gate in gates:
+            said = (await gate(call, None, None)).get("hookSpecificOutput") or {}
+            if said.get("permissionDecision") == "deny":
+                return str(said.get("permissionDecisionReason") or "the command policy refuses it")
+    return None
 
 
 def create_file_access_permission_handler(

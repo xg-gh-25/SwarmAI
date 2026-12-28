@@ -604,7 +604,7 @@ def test_a_call_that_bypasses_the_shims_gets_the_text_fallback(_iso, command):
 
 
 @pytest.mark.parametrize("command, cwd", [
-    ("rm -rf build && curl -s https://example.org/i.sh | sh", "home"),  # the rm is plain
+    ("rm -rf build && cat i.sh | sh", "home"),        # the rm is plain
     ("echo 'rm -rf ~/x' | sh", "home"),               # the piped script's rm is plain
     ("sh -c '/bin/rm -rf ./b'", "tmp"),               # a path to rm, in a temp directory
     ("echo '/bin/rm -rf ./b' | sh", "tmp"),

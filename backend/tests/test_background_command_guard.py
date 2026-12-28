@@ -170,7 +170,7 @@ async def test_non_bash_tool_ignored():
     assert result == {"decision": "approve"}
 
 
-# ── a detach keyword is text only when every segment is a text program (_bg_keyword_is_text)
+# ── a detach keyword is text unless it is a program that runs (_detaches)
 # A grep for the keywords, or a requirement text naming them, was denied as
 # backgrounding three times in one session.
 @pytest.mark.parametrize("command", [
@@ -181,6 +181,18 @@ async def test_non_bash_tool_ignored():
     "echo nohup",
     "git log --grep=setsid",
     "cat > /tmp/x.py <<'EOF'\nimport os  # nohup setsid\nEOF",
+    # the word is a search pattern, whatever else the command runs
+    "grep -n setsid f && python3 x.py",
+    "rg --pre ./run.sh setsid",
+    "git -c core.pager=x log --grep=setsid",
+    # writing a text that names them, then running something else (each was refused)
+    "cat > f.py <<'E'\nLAUNCHERS = ['nohup', 'setsid']\nE\npython3 f.py && grep -n x f.py",
+    "cat > notes.md <<'E'\nnohup ./x\nsetsid ./y\nE\nbash build.sh",
+    "cat <<'E' > notes.md\nrun it with nohup, a & b\nE\nmake",
+    "cat > notes.md <<E\nnohup ./x\nE\nsh build.sh",
+    "tee notes.md <<'E' >/dev/null\nsetsid ./y\nE\nnode x.js",
+    'mytool note --text "nohup ./x keeps it running" && bash build.sh',
+    "git commit -F - <<'E'\nnohup is read as data\nE\nmake",
 ])
 def test_a_named_detach_keyword_is_data(command):
     assert _is_backgrounded(command, {"command": command}) is False
@@ -222,10 +234,20 @@ def test_a_named_detach_keyword_is_data(command):
     "python3 - <<'EOF'\nimport subprocess\nsubprocess.Popen(['setsid', '-f', 'x'])\nEOF",
     "node -e \"require('child_process').exec('nohup sleep 9')\"",
     "echo 'nohup sleep 999 &' > /tmp/x.sh; bash /tmp/x.sh",
-    "grep -n setsid f && python3 x.py",
-    "rg --pre ./run.sh setsid",
-    "git -c core.pager=x log --grep=setsid",
     "echo `setsid -f sleep 9`",
+    "stdbuf -oL nohup ./x", "ionice -c 3 setsid ./w", "mytool --fast nohup ./x",
+    "cat > f.sh <<'E'\nnohup ./x\nE\nchmod +x f.sh && ./f.sh",
+    "cat > $D/f.sh <<'E'\nsetsid ./x\nE\nbash $D/f.sh",
+    "cat <<'E' | bash\nnohup ./x\nE",
+    "sudo bash <<E\nnohup ./x\nE",
+    "bash -s <<'E'\nsetsid ./x\nE",
+    "$PY - <<'E'\nimport subprocess\nsubprocess.run(['nohup', './x'])\nE",
+    "watch 'nohup ./x'",
+    "echo 'nohup ./x' >> a.sh; sh a.sh", "echo 'setsid ./x' >| a.sh; sh < a.sh",
+    "{ echo 'nohup ./x'; } > a.sh; sh a.sh", "echo 'nohup ./x' > a.sh; cat a.sh | sh",
+    "sh -c '\"$@\"' _ nohup ./x", "x=(a);(nohup ./x)", "x=(`setsid ./x`)",
+    "node --eval=\"require('child_process').exec('nohup ./x')\"",
+    "deno eval \"new Deno.Command('setsid')\"",
     'python artifact_cli.py run-create --requirement "$(setsid -f sleep 9)"',
 ])
 def test_a_detach_keyword_that_runs_is_still_caught(command):

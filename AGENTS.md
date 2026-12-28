@@ -255,7 +255,16 @@ implementations in `security_hooks.py`). By category:
    a whole Brain or store root (`Projects`, `Projects/<Brain>`, `Knowledge`,
    `Knowledge/Library`, `.context`), the system-level patterns (`sudo`, `chmod 777`, `kill
    -9`, `curl | sh`, …, plus the person's `dangerous_commands.json`) and a Pipeline v1
-   authorization. `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
+   authorization. What a command runs is read in one place (`security_hooks._read_command`,
+   on `command_wrappers.program_forms` and its one launcher table): each item is found by
+   where it stands, whatever launches it (`stdbuf`, `xargs`, `find -exec`, a launcher the
+   table does not name, `sh -c`, a heredoc a shell reads), and the same words as data
+   (`echo`, `grep`, a quoted string, a heredoc written to a file) are not. What it cannot
+   follow (text that does not parse, hundreds of nested command lines) is judged as text, and
+   so is a command on which the gate itself fails (`judged_even_when_it_fails`). Not
+   seen: a program held in a variable, one an interpreter's code starts, what runs on another
+   machine or in a container, a download saved to a file first. A new rule about a program
+   asks that reader, never the command text. `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
    route those through `PermissionManager` (`permission_manager.py`): a card in plain words
    (what it does, the target, whether it can be undone; Deny / Approve), pending requests
    persisted to `~/.swarm-ai/pending_approvals.json`, 4h answer timeout; a cancelled card is
