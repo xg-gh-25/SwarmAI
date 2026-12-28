@@ -12,9 +12,9 @@
  * evaluates cron in UTC); the expression itself, labelled UTC, is in the tooltip, and the New
  * Job form says the words live under its cron field.
  *
- * @exports JobsPage
+ * @exports JobsPage, forgetRuns
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from '../layout/overlayQueries';
@@ -87,13 +87,13 @@ function lastRunText(iso: string | null, t: T): string {
 type Filter = 'all' | 'user' | 'system';
 
 /** Jobs that failed for the same reason, together; one that gave none stands alone. */
-function byReason(jobs: JobRosterRow[]): JobRosterRow[][] {
+function byReason(jobs: JobRosterRow[]): Array<[string, JobRosterRow[]]> {
   const groups = new Map<string, JobRosterRow[]>();
   for (const j of jobs) {
     const why = j.lastError?.trim() || `:${j.id}`;
     groups.set(why, [...(groups.get(why) ?? []), j]);
   }
-  return [...groups.values()];
+  return [...groups];
 }
 
 export function JobsPage() {
@@ -110,10 +110,11 @@ export function JobsPage() {
   const roster = q.data;
   const fits = (j: JobRosterRow, f: Filter) => f === 'all' || j.source === f;
   const find = words.trim().toLowerCase();
-  const found = roster.filter((j) => !find || j.name.toLowerCase().includes(find));
-  const failed = byReason(found.filter((j) => jobHealth(j) === 'failing'));
+  const named = (j: JobRosterRow) => !find || j.name.toLowerCase().includes(find);
+  // a reason stays whole: what is offered on it covers every job it stopped
+  const failed = byReason(roster.filter((j) => jobHealth(j) === 'failing')).filter(([, g]) => g.some(named));
   const others = roster.filter((j) => jobHealth(j) !== 'failing');
-  const jobs = found.filter((j) => jobHealth(j) !== 'failing' && fits(j, filter))
+  const jobs = others.filter((j) => named(j) && fits(j, filter))
     .sort((a, b) => ORDER[jobHealth(a)] - ORDER[jobHealth(b)] || Number(a.source === 'system') - Number(b.source === 'system'));
   const failing = roster.filter((j) => jobHealth(j) === 'failing').length;
   return (
@@ -125,9 +126,9 @@ export function JobsPage() {
       <div data-testid="jobs-roster">
         {failed.length > 0 && (
           <section className="mb-7">
-            <Section title={t('ui.Bots.jobsFilter_failing')} icon="error" hue="error" count={failing} />
+            <Section title={t('ui.Bots.jobsFilter_failing')} icon="error" hue="error" count={failed.reduce((n, [, g]) => n + g.length, 0)} />
             <div className="lk-focus bt-fails" data-hue="error">
-              {failed.map((g) => <Failed key={g[0].id} jobs={g} roster={roster} open={g.some((j) => j.id === picked.job)} onToggle={(is) => pick('job', is ? null : g[0].id)} />)}
+              {failed.map(([why, g]) => <Failed key={why} jobs={g} roster={roster} open={g.some((j) => j.id === picked.job)} onToggle={(is) => pick('job', is ? null : g[0].id)} />)}
             </div>
           </section>
         )}
@@ -143,7 +144,7 @@ export function JobsPage() {
             <Find value={words} onChange={(e) => setWords(e.target.value)} placeholder={t('ui.Bots.jobsFind')} aria-label={t('ui.Bots.jobsFind')} data-testid="jobs-find" onKeyDown={clearOnEscape(words, setWords)} />
           </div>
         )}
-        {jobs.length === 0 && failed.length === 0 && <p className="bt-note" data-testid="jobs-empty">{roster.length ? t('ui.Bots.jobsFindNone') : t('ui.JobsPane.empty')}</p>}
+        {jobs.length === 0 && (failed.length === 0 || filter !== 'all') && <p className="bt-note" data-testid="jobs-empty">{roster.length ? t('ui.Bots.jobsFindNone') : t('ui.JobsPane.empty')}</p>}
         {jobs.length > 0 && (
           <div className="lk-card">
             <div className="bt-job-cols" aria-hidden>
@@ -191,7 +192,7 @@ function Failed({ jobs, roster, open, onToggle }: { jobs: JobRosterRow[]; roster
         <b title={jobs.map((j) => j.name).join(sep)}>{jobs.map((j) => shortName(j.name)).join(sep)}</b>
         {first.lastError && <p className={open ? undefined : 'lk-cut2'}>{first.lastError}</p>}
         <small><span title={rawSchedule(t, first.schedule)} data-testid="job-when">{jobs.map((j) => jobSchedule(t, j, roster)).join(sep)}</span>
-          {' · '}{t('ui.Bots.jobLastFailed', { time: lastRunText(last, t) })}</small>
+          {' · '}{first.lastStatus === 'auth_failed' && `${statusLabel(t, first.lastStatus)} · `}{t('ui.Bots.jobLastFailed', { time: lastRunText(last, t) })}</small>
         <RunNote state={state} />
       </div>
       <div className="lk-acts">
@@ -207,23 +208,36 @@ function Failed({ jobs, roster, open, onToggle }: { jobs: JobRosterRow[]; roster
 }
 
 type RunState = 'idle' | 'running' | 'alreadyRunning' | 'error';
-/** Runs the jobs once, one after the other, and says when one could not be started. */
+/** What "run now" came to, per job, for as long as the app runs: a job that left its reason
+ *  (it worked) takes no other's answer with it, and leaving the page ends no run. */
+let runs: Record<string, RunState> = {};
+const watchers = new Set<() => void>();
+const watch = (fn: () => void) => { watchers.add(fn); return () => { watchers.delete(fn); }; };
+const setRun = (ids: string[], state: RunState) => { runs = { ...runs, ...Object.fromEntries(ids.map((id) => [id, state])) }; watchers.forEach((fn) => fn()); };
+/** Tests start without the last one's. */
+export const forgetRuns = () => { runs = {}; };
+
+/** Runs the jobs once, one after the other; a press while one of them runs does nothing. */
 function useRunNow(jobs: JobRosterRow[]): { state: RunState; runNow: () => Promise<void> } {
   const qc = useQueryClient();
-  const [state, setState] = useState<RunState>('idle');
+  const now = useSyncExternalStore(watch, () => runs);
+  const state = (['running', 'error', 'alreadyRunning'] as const).find((s) => jobs.some((j) => now[j.id] === s)) ?? 'idle';
   const runNow = async () => {
-    setState('running');
-    let end: RunState = 'idle';
-    for (const j of jobs) {
+    const ids = jobs.map((j) => j.id);
+    if (ids.some((id) => runs[id] === 'running')) return;
+    setRun(ids, 'running');
+    const ends: Record<string, RunState> = {};
+    for (const id of ids) {
       try {
-        await jobsService.runJob(j.id);
+        await jobsService.runJob(id);
+        ends[id] = 'idle';
       } catch (e) {
         // 409: it runs already, and no second run was started
-        end = isApiError(e) && e.statusCode === 409 ? (end === 'error' ? end : 'alreadyRunning') : 'error';
+        ends[id] = isApiError(e) && e.statusCode === 409 ? 'alreadyRunning' : 'error';
       }
     }
     await invalidateOverlay(qc, 'jobs');
-    setState(end);
+    ids.forEach((id) => setRun([id], ends[id]));
   };
   return { state, runNow };
 }

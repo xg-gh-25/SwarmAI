@@ -11,7 +11,7 @@
  *
  * @exports ReviewPage, useReviewGroups
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
@@ -33,6 +33,9 @@ const REFRESH_POLL_MS = 1500;
 /** Problems merged unfixed that are listed before "more". */
 const FIRST_UNFIXED = 6;
 
+/** Where an opened one is: from the overview it may be further down than what is listed at first. */
+const groupsAt = (merged: Unfixed[], id: string | null | undefined) => merged.findIndex((u) => unfixedId(u) === id);
+
 /** What the Bot said of the change as a whole. */
 const saidOf = (r: ReviewedChange) => {
   const top = r.findings.find(isSummary);
@@ -53,6 +56,12 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
   const { q, groups: g } = useReviewGroups(bot.id, bot.last_wake_at);
   const keptQ = useQuery(overlayQuery.botKeptComments(bot.id));
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLDivElement | null>(null);
+  // asked for by the keyboard, the next row is where it goes on
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (asked) list.current?.querySelectorAll<HTMLElement>('button.lk-row')[FIRST_UNFIXED]?.focus(); }, [asked]);
+  const further = groupsAt(g.merged, picked.merged) >= FIRST_UNFIXED;
+  useEffect(() => { if (further) setAll(true); }, [further]);
   const tracked = trackedOf(bot, gone);
   const asks = asksOf(bot, gone).length + proposalsOf(bot, gone).length + (bot.waits?.records ?? 0);
 
@@ -84,9 +93,7 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
   );
   const status = (r: ReviewedChange) => t(`ui.BotReviewTable.status_${r.status}`);
 
-  // one opened from the overview may be further down than what is listed at first
-  const opened = g.merged.findIndex((u) => unfixedId(u) === picked.merged);
-  const merged = all || opened >= FIRST_UNFIXED ? g.merged : g.merged.slice(0, FIRST_UNFIXED);
+  const merged = all || further ? g.merged : g.merged.slice(0, FIRST_UNFIXED);
   const title = [g.approve.length > 0 && t('ui.Bots.long_approve', { count: g.approve.length }),
     g.merged.length > 0 && t('ui.Bots.long_unfixed', { count: g.merged.length }),
     asks > 0 && t('ui.Bots.long_asks', { count: asks })].filter(Boolean).join(t('ui.Bots.comma'));
@@ -110,14 +117,14 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
         <section className={g.approve.length ? 'mt-7' : undefined}>
           <Section title={t('ui.Bots.sec_unfixed')} icon="report" hue="error" count={g.merged.length} />
           <div className="lk-card">
-            <div className="lk-rows" data-testid="bot-reviews-merged">
+            <div className="lk-rows" ref={list} data-testid="bot-reviews-merged">
               {merged.map((u) => (
                 <UnfixedRow key={unfixedId(u)} u={u} open={picked.merged === unfixedId(u)} onToggle={() => pick('merged', picked.merged === unfixedId(u) ? null : unfixedId(u))}
                   onFollow={() => follow(u)} onLeave={u.f.item ? () => choose(u.f.item!, 'no_follow', t('ui.Bots.left')) : undefined} />
               ))}
             </div>
             {merged.length < g.merged.length && (
-              <div className="bt-more"><Go down onClick={() => setAll(true)} data-testid="bot-reviews-more">{t('ui.Bots.moreN', { count: g.merged.length - merged.length })}</Go></div>
+              <div className="bt-more"><Go down onClick={() => { setAll(true); setAsked(true); }} data-testid="bot-reviews-more">{t('ui.Bots.moreN', { count: g.merged.length - merged.length })}</Go></div>
             )}
           </div>
         </section>

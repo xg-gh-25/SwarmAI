@@ -220,7 +220,7 @@
 .bt-bulk { display: flex; justify-content: flex-end; padding: 10px 12px 0; }
 .bt-ask { margin: 12px 0 10px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); text-wrap: pretty; }
 .bt-ask-cut { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.bots-page :is(h3, .lk-row) { scroll-margin: 90px 0 220px; }
+.bots-page :is(h3, .lk-row, .bt-line > button) { scroll-margin: 90px 0 220px; }
 /* what they wrote */
 .bt-said { padding: 11px 14px; border-radius: 4px 16px 16px; background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 /* what is written for the person, and can be changed */
@@ -358,6 +358,8 @@
 .bt-toast button { text-decoration: underline; }
 
 @container bots-work (max-width: 860px) {
+  .bt-fail { grid-template-columns: 34px minmax(0, 1fr); }
+  .bt-fail > .lk-acts { grid-column: 2; margin-top: 10px; }
   .bt-two, .lk-focus.bt-pair { grid-template-columns: minmax(0, 1fr); }
   .bt-line > button { grid-template-columns: 120px minmax(0, 1fr) auto auto; }
   .bt-line-body { padding-left: 14px; }
@@ -365,8 +367,6 @@
   .bt-job-cols > :nth-child(4), .bt-job > .lk-row > :nth-child(4) { display: none; }
 }
 @container bots-work (max-width: 600px) {
-  .bt-fail { grid-template-columns: 34px minmax(0, 1fr); }
-  .bt-fail > .lk-acts { grid-column: 2; margin-top: 10px; }
   .bt-in { padding-left: 16px; padding-right: 14px; }
   .bt-job-cols { display: none; }
   .bt-job > .lk-row { grid-template-columns: minmax(0, 1fr) auto 16px; }

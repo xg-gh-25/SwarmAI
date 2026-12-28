@@ -79,7 +79,12 @@ describe('the roster and the overview', () => {
   it('done on the overview puts it away as in the Inbox: the next one comes, and it can be taken back', async () => {
     const { inbox } = serve({ roster: [INBOX], items: { ...items }, details: [detail('inbox')] });
     openBots();
-    fireEvent.click(await screen.findByTestId('bots-first-done'));
+    const done = await screen.findByTestId('bots-first-done');
+    done.focus();
+    fireEvent.click(done, { detail: 1 });
+    expect(byId('bots-first').getAttribute('data-item-id')).toBe('r2');
+    expect(document.activeElement).not.toBe(byId('bots-first-done'));     // a held key does not go on to the next one
+    fireEvent.click(byId('bots-first-done'), { detail: 2 });
     expect(byId('bots-first').getAttribute('data-item-id')).toBe('r2');
     expect(text('bot-title')).toBe('2 things wait for you');
     fireEvent.click(byId('bots-undo'));
@@ -96,6 +101,13 @@ describe('the roster and the overview', () => {
     await waitFor(() => expect(screen.getAllByTestId('bots-part-unread')[0].textContent).toContain('cannot be read'));
     fireEvent.click(byId('bots-part-go-reply-inbox'));
     expect(showing()).toBe('inbox');
+  });
+
+  it('a number whose rows went meanwhile is read again, not said to be loading', async () => {
+    const { bots } = serve({ roster: [INBOX], details: [detail('inbox')] });
+    openBots();
+    await waitFor(() => expect(screen.getAllByTestId('bots-part-unread')[0].textContent).toContain('just changed'));
+    await waitFor(() => expect(bots.roster.mock.calls.length).toBeGreaterThan(1));
   });
 
   it('a quiet Bot takes one line, and an unknown count shows no number', async () => {

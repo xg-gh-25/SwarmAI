@@ -80,6 +80,21 @@ describe('the page', () => {
     expect(said(byId('bot-rest-silent'))).toBe('Nothing wrong4');
   });
 
+  it('more than six problems: the rest once asked for, and one opened further down does not go when closed', async () => {
+    const base = TABLE.rows.find((r) => r.advice === 'fix_after_merge')!;
+    const f = base.findings.find((x) => isBlocking(x))!;
+    const many = { ...TABLE, rows: [{ ...base, findings: Array.from({ length: 9 }, (_, i) => ({ ...f, item: `i${i}`, ref: `r${i}`, title: `Problem ${i}` })) }] } as ReviewTable;
+    page(many);
+    const rows = () => within(byId('bot-reviews-merged')).getAllByRole('button').filter((b) => b.classList.contains('lk-row'));
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    fireEvent.click(byId('bot-reviews-more'));
+    expect(rows()).toHaveLength(9);
+    expect(document.activeElement).toBe(rows()[6]);
+    fireEvent.click(rows()[7]);
+    fireEvent.click(rows()[7]);
+    expect(rows()).toHaveLength(9);
+  });
+
   it('approving only opens the change', async () => {
     const { bots } = page();
     fireEvent.click(await screen.findByTestId('bot-reviews-go-approve-CR-1006'));

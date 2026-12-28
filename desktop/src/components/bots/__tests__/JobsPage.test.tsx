@@ -8,7 +8,7 @@
  *     yaml, and only the fix is sent at once; SwarmAI's own jobs offer no edit.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../../../services/api';
 import { jobHealth } from '../jobHealth';
 import { job, openBots, serve } from './harness';
@@ -42,6 +42,7 @@ describe('the list', () => {
     openBots({ startOn: 'jobs' });
     fireEvent.click(await screen.findByTestId('jobs-filter-system'));
     expect(await cards()).toEqual(['b', 'sys']);          // what failed stays in sight
+    fireEvent.click(screen.getByTestId('jobs-filter-all'));
     fireEvent.click(screen.getByTestId('jobs-filter-all'));
     fireEvent.change(screen.getByTestId('jobs-find'), { target: { value: 'nightly' } });
     expect(await cards()).toEqual(['b']);
@@ -131,16 +132,29 @@ describe('one job', () => {
   it('jobs that failed for one reason are one entry: fixed together, run one after the other', async () => {
     const why = { lastStatus: 'failed' as const, consecutiveFailures: 2, lastError: 'the CLI is too old' };
     s.world.jobs = [job('m', { ...why, name: 'Morning scan' }), job('e', { ...why, name: 'Evening scan' }), job('x', { ...why, lastError: 'another' }), job('ok')];
-    const { onDispatch } = openBots({ startOn: 'jobs' });
+    const { onDispatch, qc } = openBots({ startOn: 'jobs' });
     expect(await cards()).toEqual(['m', 'x', 'ok']);
     const entry = within(screen.getAllByTestId('job-card')[0]);
     expect(entry.getByText('Morning scan, Evening scan')).toBeTruthy();
-    s.jobs.runJob.mockRejectedValueOnce(new ApiError({ code: 'x', message: 'x' } as never, 500));
-    fireEvent.click(entry.getByTestId('job-action-run-now'));
-    expect(await entry.findByTestId('job-run-error')).toBeTruthy();
-    expect(s.jobs.runJob.mock.calls.map(([id]) => id)).toEqual(['m', 'e']);      // one refused does not stop the other
+    // found by the name of one, it is still the whole of it
+    fireEvent.change(screen.getByTestId('jobs-find'), { target: { value: 'evening' } });
+    expect(await cards()).toEqual(['m']);
+    expect(entry.getByText('Morning scan, Evening scan')).toBeTruthy();
     fireEvent.click(entry.getByTestId('job-action-fix'));
     expect(onDispatch).toHaveBeenLastCalledWith(expect.stringMatching(/m, e[\s\S]*the CLI is too old/), { autoSend: true });
+    fireEvent.change(screen.getByTestId('jobs-find'), { target: { value: '' } });
+    // the first works and leaves the reason; the second is refused, and that is still said
+    let first: () => void = () => undefined;
+    s.jobs.runJob.mockImplementation((id: string) => (id === 'm' ? new Promise<void>((ok) => { first = ok; }) : Promise.reject(new ApiError({ code: 'x', message: 'x' } as never, 500))));
+    fireEvent.click(entry.getByTestId('job-action-run-now'));
+    s.world.jobs = s.world.jobs.map((j) => (j.id === 'm' ? job('m', { name: 'Morning scan' }) : j));
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['overlay', 'jobs'] }); });
+    await waitFor(async () => expect(await cards()).toEqual(['e', 'x', 'm', 'ok']));
+    const left = within(screen.getAllByTestId('job-card')[0]);
+    expect((left.getByTestId('job-action-run-now') as HTMLButtonElement).disabled).toBe(true);      // read again meanwhile, it is still running
+    await act(async () => { first(); });
+    expect(await left.findByTestId('job-run-error')).toBeTruthy();
+    expect(s.jobs.runJob.mock.calls.map(([id]) => id)).toEqual(['m', 'e']);
   });
 });
 

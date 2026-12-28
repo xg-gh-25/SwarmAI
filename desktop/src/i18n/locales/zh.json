@@ -5756,7 +5756,10 @@
       "jobLastFailed": "上次失败 {{time}}",
       "jobDetails": "详情",
       "jobsFailingShort_one": "{{count}} 个任务没跑成",
-      "jobsFailingShort_other": "{{count}} 个任务没跑成"
+      "jobsFailingShort_other": "{{count}} 个任务没跑成",
+      "partReading": "正在读取…",
+      "partWent": "这里刚有变化，数字马上更新",
+      "recordsChanged": "它的文件被改过，要你确认"
     },
     "Outputs": {
       "open": "打开",

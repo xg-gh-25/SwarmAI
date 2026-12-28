@@ -8,9 +8,9 @@
  * The numbers are the roster's (`waits`), the rows each page's own: a section whose rows are
  * still being read, or cannot be, says so and still leads to its Bot.
  */
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
 import { inboxService, type ItemOut, type TrendSummaryOut } from '../../services/inbox';
 import { statusReason } from '../layout/botsText';
@@ -137,10 +137,14 @@ function Part({ r, kind, more = 0, plain, beside, children }: { r: BotRow; kind:
   );
 }
 
-/** The rows are being read, or could not be: the number above stands, and the Bot has them. */
-function NoRows({ failed }: { failed: boolean }) {
+/** No row for a number above: they are being read, could not be, or went meanwhile. For the
+ *  last the numbers are read again, once. */
+function NoRows({ q }: { q: { isPending: boolean; isError: boolean } }) {
   const { t } = useTranslation();
-  return <p className="bt-note px-3 py-2" role="status" data-testid="bots-part-unread">{t(failed ? 'ui.Bots.partUnread' : 'ui.BotsOverlay.listLoading')}</p>;
+  const qc = useQueryClient();
+  const went = !q.isPending && !q.isError;
+  useEffect(() => { if (went) void qc.invalidateQueries({ queryKey: overlayQuery.botsRoster().queryKey }); }, [went, qc]);
+  return <p className="bt-note px-3 py-2" role="status" data-testid="bots-part-unread">{t(q.isError ? 'ui.Bots.partUnread' : went ? 'ui.Bots.partWent' : 'ui.Bots.partReading')}</p>;
 }
 
 function InboxFirst({ r }: { r: BotRow }) {
@@ -154,9 +158,9 @@ function InboxFirst({ r }: { r: BotRow }) {
     <div className="bt-two" data-even>
       {waits && (
         <Part r={r} kind="reply" plain>
-          {!first ? <div className="lk-card"><NoRows failed={reply.isError} /></div> : (
+          {!first ? <div className="lk-card"><NoRows q={reply} /></div> : (
             <>
-              <First item={first} />
+              <First key={first.id} item={first} />
               {others.length > 0 && (
                 <div className="lk-card mt-2.5">
                   <div className="lk-rows">
@@ -176,7 +180,7 @@ function InboxFirst({ r }: { r: BotRow }) {
       )}
       {dues && (
         <Part r={r} kind="due" beside={waits} more={week.length - ROWS}>
-          {!week.length && <NoRows failed={aware.isError} />}
+          {!week.length && <NoRows q={aware} />}
           {week.slice(0, ROWS).map(({ item }) => (
             <button key={item.id} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'week', id: item.id })} data-testid="bots-card-thing">
               <DateTile {...dueTile(item, i18n.language, t)} />
@@ -207,16 +211,15 @@ function First({ item }: { item: ItemOut }) {
         </div>
       </div>
       <h3 className="bt-ask bt-ask-cut">{item.ask || item.excerpt}</h3>
-      {text.trim() && (
-        <div className="bt-paper">
-          <div className="bt-paper-head"><Icon n="edit_note" />{t('ui.Bots.hasDraft')}</div>
-          <p className="lk-cut2">{text}</p>
-        </div>
-      )}
+      <div className="bt-paper" data-testid="bots-first-draft">
+        <div className="bt-paper-head"><Icon n="edit_note" />{t(text.trim() ? 'ui.Bots.hasDraft' : 'ui.Bots.draft')}</div>
+        <p className="lk-cut2">{text.trim() ? text : t(draft.isPending ? 'ui.InboxOverlay.reply.drafting' : 'ui.Bots.noDraft')}</p>
+      </div>
       <div className="lk-acts mt-3.5">
         <Act main icon="rate_review" onClick={open} data-testid="bots-first-open">{t(text.trim() ? 'ui.Bots.readDraft' : 'ui.Bots.openIt')}</Act>
         <Act icon="check" title={t('ui.Bots.doneElsewhere')} data-testid="bots-first-done"
-          onClick={() => putAway({ ids: [item.id], write: (asOf) => inboxService.action(item.id, 'dismiss', undefined, asOf), said: t('ui.Bots.done'), counted: { bot: INBOX_BOT, kind: 'reply' } })}>
+          // the next one stands here at once: the second click of a double click is not for it
+          onClick={(e) => e.detail < 2 && putAway({ ids: [item.id], write: (asOf) => inboxService.action(item.id, 'dismiss', undefined, asOf), said: t('ui.Bots.done'), counted: { bot: INBOX_BOT, kind: 'reply' } })}>
           {t('ui.Bots.done')}</Act>
       </div>
     </article>
@@ -234,7 +237,7 @@ function Approve({ r }: { r: BotRow }) {
   };
   return (
     <Part r={r} kind="approve" more={groups.approve.length - ROWS}>
-      {!groups.approve.length && <NoRows failed={q.isError} />}
+      {!groups.approve.length && <NoRows q={q} />}
       {groups.approve.slice(0, ROWS).map((x) => (
         <div key={changeId(x)} className="lk-row" data-testid="bots-approve">
           <Face name={x.author || x.change} small />
@@ -251,7 +254,7 @@ function Unfixed({ r }: { r: BotRow }) {
   const { q, groups } = useReviewGroups(r.key, r.row?.last_wake_at);
   return (
     <Part r={r} kind="unfixed" more={groups.merged.length - ROWS}>
-      {!groups.merged.length && <NoRows failed={q.isError} />}
+      {!groups.merged.length && <NoRows q={q} />}
       {groups.merged.slice(0, ROWS).map((u) => (
         <button key={unfixedId(u)} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'merged', id: unfixedId(u) })} data-testid="bots-card-thing">
           <span className="lk-bar" data-hue="error" />
@@ -270,10 +273,10 @@ function Asks({ r, kind }: { r: BotRow; kind: 'asks' | 'draft' }) {
   const things = kind === 'draft' ? [{ id: r.key, zone: '', text: r.row?.keeps || t('ui.Bots.long_draft') }]
     : [...(q.data ? asksOf(q.data, gone) : []).map((e) => ({ id: e.escalation, zone: 'ask', text: e.summary })),
       ...(q.data ? proposalsOf(q.data, gone) : []).map((p) => ({ id: p.id, zone: 'ask', text: t('ui.Bots.wantsNewWay') }))];
-  if (kind === 'asks' && q.data && !things.length) things.push({ id: r.key, zone: '', text: (r.row && waitsLong(r.row, t)) || '' });
+  if (kind === 'asks' && (r.row?.waits.records ?? 0) > 0) things.push({ id: r.key, zone: '', text: t('ui.Bots.recordsChanged') });
   return (
     <Part r={r} kind={kind} more={things.length - ROWS}>
-      {!things.length && <NoRows failed={q.isError} />}
+      {!things.length && <NoRows q={q} />}
       {things.slice(0, ROWS).map((x) => (
         <button key={x.id} type="button" className="lk-row text-left" onClick={() => go(r.key, x.zone ? { zone: x.zone, id: x.id } : undefined)} data-testid="bots-card-thing">
           <Mark icon={r.icon} hue={r.hue} small tone={r.tone} label={r.toneLabel} />
