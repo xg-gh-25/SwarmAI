@@ -160,7 +160,7 @@ def test_a_certificate_that_ends_within_the_hour_is_renewed_once_with_the_agent(
     _answer(world, now - 60, now)
     assert _round(now) == ["dev-dsk"]
     assert world["calls"] == [(HOST, COMMAND, "certificate renewal", str(world["sock"]))]
-    assert world["probed"] == ["s1"] and sp.last_mint("s1")[1] is True
+    assert world["probed"] == ["s1"] and sp._MINTED["s1"][1] is True
     assert _round(now + 60) == []                                     # not again within MINT_EVERY_S
     # it worked: not again while that certificate holds, whatever end within the hour is reported
     _answer(world, now + 1800, now)
@@ -196,11 +196,11 @@ def test_a_failed_renewal_is_recorded_and_tried_again_later(world):
     _answer(world, now - 60, now)
     world["fail"] = True
     assert _round(now) == ["dev-dsk"]
-    assert sp.last_mint("s1")[1] is False and "s1" not in sp._MINTING and world["probed"] == []
+    assert sp._MINTED["s1"][1] is False and "s1" not in sp._MINTING and world["probed"] == []
     _answer(world, now + 1800, now)
     assert _round(now + sp.MINT_EVERY_S + 1) == ["dev-dsk"]            # a failure does not hold it back
     world["fail"] = False
-    assert _round(now + 2 * sp.MINT_EVERY_S + 2) == ["dev-dsk"] and sp.last_mint("s1")[1] is True
+    assert _round(now + 2 * sp.MINT_EVERY_S + 2) == ["dev-dsk"] and sp._MINTED["s1"][1] is True
 
 
 def test_nothing_is_renewed_where_the_declaration_does_not_apply(world, monkeypatch):

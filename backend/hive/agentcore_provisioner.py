@@ -32,7 +32,7 @@ the carrier offers a row only once it has a runtime ARN and is not changing, and
 whether that runtime is READY at this Host's build every time. A transient status left by
 a SwarmAI that quit is settled from the runtime's live state (``ElasticHive.status``). The row never takes an EC2 status (``running``,
 ``stopped``, ``updating``, ``deleting``, ``error``): EC2 offers, idle stop, the interrupted-claim release (hive/claims)
-and the EC2 routes act on those, so the elastic row keeps its own (``STATUSES``). It does not
+and the EC2 routes act on those, so the elastic row keeps its own (``ENABLING`` .. ``FAILED``). It does not
 count toward MAX_HIVES (``hive.accounts.COUNTED_SQL``).
 
 The standby round reads each row's runtime (``_seen``): a READY row whose runtime is gone
@@ -126,7 +126,6 @@ SIZE = {"vcpu_base": 2, "memory_gib_base": 8, "vcpu_peak": 8, "memory_gib_peak":
 SDK_FIELDS = ("platformVersion", "allowedPorts", "resourceConfigurations")
 
 ENABLING, READY, UPGRADING, DISABLING, FAILED = "enabling", "ready", "upgrading", "disabling", "failed"
-STATUSES = (ENABLING, READY, UPGRADING, DISABLING, FAILED)
 TRANSIENT = (ENABLING, UPGRADING, DISABLING)   # the carrier skips these (ac.CHANGING_ROW_STATUSES)
 
 #: the spike measured about 6 minutes to READY after a create, 3.5 after an update
@@ -1339,7 +1338,7 @@ class ElasticHive:
         _STANDBY_TRIED.add((key, version))
         return True
 
-    async def reconcile(self, retry: bool = False, adopt_legacy: bool = False) -> str:
+    async def reconcile(self, retry: bool = False) -> str:
         """Keep Elastic Workers on standby (design 2026-11-20-swarm-out-multi-carrier
         §6.8): update every Elastic Workers there is to this Host's build and repair a
         failed one once per process and version (*retry*: once more, an agent's round; a
@@ -1348,15 +1347,14 @@ class ElasticHive:
         before every change: a round waits minutes on AWS) it turns off one that is still
         there: a turn-on or update that was running when the person said off ends ready,
         and only this round turns it off then. Nothing while a change is in progress, or
-        while this version has no published image. One round at a time. *adopt_legacy*: the
-        round is the person's own turn-on (PUT /api/hive/elastic/standby), so it may take over
-        a runtime no Host owns; no other round does, unless the person's take-over still holds
-        where it is used (``grant_take_over``: their round found a change running). Returns
+        while this version has no published image. One round at a time. A
+        runtime no Host owns is taken over only while the person's own turn-on
+        (PUT /api/hive/elastic/standby) holds where it is used (``grant_take_over``). Returns
         what it did, for the log, the agent and the tests."""
         async with _ROUND_LOCK:
-            return await self._round(retry, adopt_legacy)
+            return await self._round(retry)
 
-    async def _round(self, retry: bool, adopt_legacy: bool = False) -> str:
+    async def _round(self, retry: bool) -> str:
         if not standby_on():
             return await self._off()
         await _warm()
@@ -1401,13 +1399,13 @@ class ElasticHive:
             except ElasticRefused as exc:   # nothing was made: say why (a missing permission)
                 return f"refused: {exc}"
             try:
-                await self.provision(row["id"], adopt_legacy)
+                await self.provision(row["id"])
             except ElasticOwnedElsewhere as exc:    # the row is failed and says why
                 return f"refused: {exc}"
             return "enabled"
         did = []
         for row in rows:
-            did.append(await self._keep(row, version, retry, adopt_legacy))
+            did.append(await self._keep(row, version, retry))
         return "; ".join(did)
 
     async def _off(self) -> str:
@@ -1541,7 +1539,7 @@ class ElasticHive:
             await self._set(row["id"], error_message=None)
             row["error_message"] = None
 
-    async def _keep(self, row: dict, version: str, retry: bool, adopt_legacy: bool = False) -> str:
+    async def _keep(self, row: dict, version: str, retry: bool) -> str:
         """One Elastic Workers kept at *version* (this Host's image tag), or repaired once.
         With no image of this Host's build published, the Host makes one (``_own_image``) and
         the runtime moves to it, or to the released image of the Host's version when it cannot;
@@ -1564,8 +1562,8 @@ class ElasticHive:
         runtime no Host owns is tagged as this Host's (``_stamp``). A failed row with no runtime
         while another Host owns the account's runtime (``_account_owner``) stays failed with
         why and spends no repair: once that runtime is gone, the repair turns Elastic Workers on
-        here. So does one no Host owns, unless the round is the person's turn-on
-        (*adopt_legacy*), whose repair takes it over. A read that cannot be made leaves the
+        here. So does one no Host owns, unless the person's turn-on holds
+        (``grant_take_over``): then the repair takes it over. A read that cannot be made leaves the
         row as it is."""
         from core import build_identity
         current = (row.get("version") or "").removeprefix("v")
@@ -1602,7 +1600,7 @@ class ElasticHive:
             # turning on again would only be refused while another Host owns the account's
             # runtime: say so, spend no repair, and turn on by itself once it is gone
             held, other = await self._account_owner(row)
-            if held == "other" or (held == "legacy" and not (adopt_legacy or _take_over_granted())):
+            if held == "other" or (held == "legacy" and not _take_over_granted()):
                 why = (_owned_elsewhere(other, await asyncio.to_thread(_host_id)) if held == "other"
                        else _legacy_refusal())[:300]
                 if row.get("error_message") != why and not await self._set_if(row["id"], FAILED, error_message=why):
@@ -1616,7 +1614,7 @@ class ElasticHive:
         account = arn["account"] if arn else None
         region = arn["region"] if arn else row.get("region")
         if status == FAILED and arn is None:
-            return await self._turn_on_again(row, key, version, current, adopt_legacy)
+            return await self._turn_on_again(row, key, version, current)
         try:
             target, why, building = await self._image_for(
                 await self._account(row["account_ref"]), account, region, version)
@@ -1652,8 +1650,7 @@ class ElasticHive:
             return f"failed at {current}: {exc}"
         return "repaired"
 
-    async def _turn_on_again(self, row: dict, key: str, version: str, current: str,
-                             adopt_legacy: bool = False) -> str:
+    async def _turn_on_again(self, row: dict, key: str, version: str, current: str) -> str:
         """The repair of a failed row with no runtime: turn it off, then on again. A step that
         meets an unreachable account (``_unreachable``: turning off puts the row back failed,
         a turn-on that made no runtime leaves its new row failed) is not counted as the try."""
@@ -1671,7 +1668,7 @@ class ElasticHive:
             except ElasticRefused as exc:   # nothing was made: say why (a missing permission)
                 return f"refused: {exc}"
             try:
-                await self.provision(new["id"], adopt_legacy)
+                await self.provision(new["id"])
             except ElasticOwnedElsewhere as exc:    # the new row is failed and says why: not
                 _STANDBY_TRIED.discard((key, version))      # a try (on once that runtime is gone)
                 return f"refused: {exc}"

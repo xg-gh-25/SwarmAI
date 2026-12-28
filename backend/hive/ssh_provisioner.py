@@ -140,11 +140,6 @@ from hive import ssh_identity, ssh_seccomp
 logger = logging.getLogger(__name__)
 
 CARRIER = "ssh"
-#: the container's name on the machine (one Hive per machine)
-CONTAINER = "swarmai-hive"
-IMAGE = "swarmai-hive-ssh"
-#: where the Hive keeps its files on the machine
-HIVE_DIR = "~/.swarmai-hive"
 #: local ports the Host's tunnels are given (core/carriers/ssh_tunnel), one per machine
 LOCAL_PORTS = range(28400, 29000)
 #: hang guards, per step (a step that never finishes; a slow one is normal)
@@ -1467,7 +1462,6 @@ def _region(acct_row: dict[str, Any]) -> str:
 async def _install(machine_id: str) -> None:
     """Steps 1-6 (module docstring); each failure ends the row in 'error' with why."""
     from core.carriers.ssh import config
-    from hive import accounts
     row = await _row(machine_id)
     raw = json.loads(row.get("carrier_config") or "{}")
     cfg = config(row)
@@ -1495,7 +1489,7 @@ async def _install(machine_id: str) -> None:
                               "disk; free some space there, then Retry")
     uid, gid, user, home = _who(facts)
     desc = f"{facts.get('arch', '?')} · {facts.get('cores', '?')} vCPU · {facts.get('mem_gb', '?')} GB"
-    found: dict[str, Any] = {"_home": home}
+    found: dict[str, Any] = {}
     if raw.get("mounts_auto"):                 # added without mounts: the machine's own, found now
         found["mounts"] = cfg["mounts"] = _found_mounts(facts, home)
     await _set(machine_id, instance_type=desc)
@@ -2339,11 +2333,6 @@ async def mint(machine_id: str, name: str, host: str, decl: Any) -> None:
     _MINTED[machine_id] = (time.time(), True)
     logger.info("ssh_provisioner: %s has a new SSH certificate from this computer's sign-in", name)
     ssh.probe_soon(machine_id, name)
-
-
-def last_mint(machine_id: str) -> Optional[tuple[float, bool]]:
-    """(when, whether it worked) of the machine's last certificate renewal, or None."""
-    return _MINTED.get(str(machine_id))
 
 
 async def remove(machine_id: str) -> dict[str, Any]:

@@ -380,24 +380,11 @@ def test_the_update_script_takes_the_lock_before_it_touches_anything():
 def test_every_script_that_edits_the_caddyfile_takes_the_same_lock_first():
     """The origin guard (apply, remove) and the access list edit the Caddyfile the update also
     edits: each holds the Hive's script lock before its first change."""
-    from unittest.mock import MagicMock
     from hive import user_data as ud
-    from hive.provisioner import UPDATE_LOCK_SH, HiveProvisioner, _origin_guard_script
-    p = HiveProvisioner(Path("/tmp/x.db"))
-    session = MagicMock()
-    ssm = session.client.return_value
-    ssm.send_command.return_value = {"Command": {"CommandId": "c-1"}}
-    ssm.get_command_invocation.return_value = {"Status": "Success", "StandardOutputContent": ""}
-    with patch.object(p, "_get_instance", new=AsyncMock(return_value={
-            "name": "h", "account_ref": "a", "region": "us-east-1", "ec2_instance_id": "i-1"})), \
-         patch.object(p, "_get_account", new=AsyncMock(return_value={})), \
-         patch.object(p, "_session", new=AsyncMock(return_value=session)):
-        asyncio.run(p.update_caddyfile("h1", [{"path": "/api/x"}]))
-    sent = [ssm.send_command.call_args.kwargs["Parameters"]["commands"][0]]
+    from hive.provisioner import UPDATE_LOCK_SH, _origin_guard_script
     scripts = {"apply": _origin_guard_script("apply", "A" * 43),
                "remove": _origin_guard_script("remove", None),
-               "access": ud.access_apply_sh([("host", "$2a$14$" + "a" * 53)], "host"),
-               "routes": sent[0]}
+               "access": ud.access_apply_sh([("host", "$2a$14$" + "a" * 53)], "host")}
     for name, script in scripts.items():
         at = script.index(UPDATE_LOCK_SH)
         first_change = min(i for i in (script.find("cp "), script.find("mv "), script.find("ACCESS_LIST="))

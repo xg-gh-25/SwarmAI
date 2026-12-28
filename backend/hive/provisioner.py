@@ -78,7 +78,6 @@ AMI_ID_RE = re.compile(r"^ami-[0-9a-f]{8,}$")
 MANAGED_TAG = {"Key": "swarmai:managed", "Value": "true"}
 # The bucket name rule lives in hive/bucket_name.py (stdlib only: release.sh runs it too).
 bucket_owner = _bucket_name.owner
-swarmai_bucket_name = _bucket_name.canonical
 
 # IAM policy for Hive instances
 HIVE_IAM_POLICY = {
@@ -375,7 +374,7 @@ def _set_origin_header(config: dict, secret: Optional[str]) -> None:
 
 def _origin_guard_script(mode: str, secret: Optional[str]) -> str:
     """The SSM script that adds (``apply``) or removes (``remove``) the origin guard in an
-    existing Hive's Caddyfile, the way update_caddyfile edits it: back up, edit, ``caddy
+    existing Hive's Caddyfile, the way every edit goes: back up, edit, ``caddy
     validate``, restart, and put the previous file back when validate fails. After the
     restart it checks that a request without the header gets 403 (apply) or 401 (remove,
     basic auth), and restores the previous file and restarts again when it does not.
@@ -1148,8 +1147,8 @@ class HiveProvisioner:
 
     # ── IAM ────────────────────────────────────────────────────────
 
-    async def _create_iam_role(self, session, name: str) -> str:  # noqa: C901
-        """Create IAM role for Hive instance. Returns role ARN."""
+    async def _create_iam_role(self, session, name: str) -> None:  # noqa: C901
+        """Create IAM role for Hive instance (one that exists already is used)."""
         role_name = f"SwarmAI-Hive-{name}"
 
         def _create():
@@ -1159,17 +1158,15 @@ class HiveProvisioner:
             if boundary:  # an account set up from the permission template requires it
                 kwargs["PermissionsBoundary"] = boundary
             try:
-                resp = iam.create_role(
+                iam.create_role(
                     RoleName=role_name,
                     AssumeRolePolicyDocument=json.dumps(EC2_TRUST_POLICY),
                     Description=f"SwarmAI Hive instance role for {name}",
                     Tags=[{"Key": "HiveName", "Value": name}, MANAGED_TAG],
                     **kwargs,
                 )
-                role_arn = resp["Role"]["Arn"]
             except iam.exceptions.EntityAlreadyExistsException:
-                resp = iam.get_role(RoleName=role_name)
-                role_arn = resp["Role"]["Arn"]
+                pass
 
             _put_hive_role_policy(iam, role_name)
             # SSM managed policy (for updates via SSM Run Command)
@@ -1177,9 +1174,8 @@ class HiveProvisioner:
                 RoleName=role_name,
                 PolicyArn="arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
             )
-            return role_arn
 
-        return await asyncio.to_thread(_create)
+        await asyncio.to_thread(_create)
 
     async def _create_instance_profile(self, session, name: str) -> str:
         """Create instance profile and attach role. Returns profile ARN."""
@@ -1740,7 +1736,7 @@ class HiveProvisioner:
                                            build=host_build)
 
             # Step 3: IAM
-            role_arn = await self._create_iam_role(session, name)
+            await self._create_iam_role(session, name)
             created_resources["iam_role"] = f"SwarmAI-Hive-{name}"
             await self._update_instance(instance_id, iam_role_name=f"SwarmAI-Hive-{name}")
 
@@ -2088,17 +2084,14 @@ class HiveProvisioner:
         await self._ensure_cloudfront_enabled(session, instance.get("cloudfront_dist_id"))
 
         # Health check via SSM (SG blocks non-CloudFront HTTP traffic)
-        if ec2_id:
-            healthy = await self._wait_healthy_via_ssm(session, ec2_id, region, timeout=180)
-            if healthy:
-                await self._update_instance(instance_id, status="running", came_up=True)
-            else:
-                await self._update_instance(
-                    instance_id, status="error",
-                    error_message="Failed to become healthy after start",
-                )
-        else:
+        healthy = await self._wait_healthy_via_ssm(session, ec2_id, region, timeout=180)
+        if healthy:
             await self._update_instance(instance_id, status="running", came_up=True)
+        else:
+            await self._update_instance(
+                instance_id, status="error",
+                error_message="Failed to become healthy after start",
+            )
 
     async def claim_update(self, instance_id: str) -> None:
         """G6: atomic status gate running → updating; raises RuntimeError when the Hive is
@@ -2277,7 +2270,7 @@ rm -f "$ensure_node"
 # NOTE: /etc/caddy/Caddyfile and /usr/bin/caddy live OUTSIDE /opt/swarmai/ — never touched
 # by rsync. The Caddyfile imports the access list (/etc/swarmai-auth/hive-users). It changes
 # only through its own edits: the /health and access list steps at the top of this script,
-# the origin guard (_origin_guard_script) and update_caddyfile; the binary only through the
+# the origin guard (_origin_guard_script); the binary only through the
 # step after the /health one; the list only through those steps and hive/access.py.
 
 # ── MIGRATION (idempotent): backfill /etc/swarmai/hive-auth.env for hives provisioned
@@ -2487,118 +2480,6 @@ echo "=== Update to v{version} verified ==="
                 except Exception:
                     logger.error("Failed to reset status after update error for %s", instance_id)
             raise
-
-    # ── Caddy config management (G5) ─────────────────────────────
-
-    async def update_caddyfile(
-        self, instance_id: str, new_routes: list[dict] | None = None
-    ) -> None:
-        """Update Caddy config on a running Hive via SSM (G5).
-
-        Adds new route handles to the Caddyfile. Each route dict:
-          {"path": "/api/new/endpoint", "flush": True, "timeout": 120}
-
-        Uses Python on the instance for safe file manipulation.
-        Validates via `caddy validate` and rolls back on failure.
-        """
-        instance = await self._get_instance(instance_id)
-        account = await self._get_account(instance["account_ref"])
-        session = await self._session(account, instance["region"], "manage")
-        ec2_id = instance.get("ec2_instance_id")
-        region = instance["region"]
-
-        if not ec2_id:
-            raise ValueError("No EC2 instance ID")
-
-        # Build route insertion snippet
-        route_lines = []
-        _SAFE_PATH = re.compile(r'^/[a-zA-Z0-9/_\-.*]+$')
-        for route in (new_routes or []):
-            path = route["path"]
-            if not _SAFE_PATH.match(path):
-                raise ValueError(f"Invalid route path: {path!r} — must be /alphanumeric")
-            if len(path) > 200:
-                raise ValueError(f"Route path too long: {len(path)} chars (max 200)")
-            if route.get("flush"):
-                timeout = route.get("timeout", 120)
-                route_lines.append(
-                    f'    handle {path} {{\n'
-                    f'        reverse_proxy 127.0.0.1:18321 {{\n'
-                    f'            flush_interval -1\n'
-                    f'            transport http {{\n'
-                    f'                read_timeout {timeout}s\n'
-                    f'            }}\n'
-                    f'        }}\n'
-                    f'    }}'
-                )
-            else:
-                route_lines.append(
-                    f'    handle {path} {{\n'
-                    f'        reverse_proxy 127.0.0.1:18321\n'
-                    f'    }}'
-                )
-
-        import base64
-        routes_b64 = base64.b64encode('\n'.join(route_lines).encode()).decode()
-
-        update_script = f"""#!/bin/bash
-set -euo pipefail
-{UPDATE_LOCK_SH}
-CADDYFILE="/etc/caddy/Caddyfile"
-cp "$CADDYFILE" "$CADDYFILE.bak"
-ROUTES=$(echo '{routes_b64}' | base64 -d)
-python3 -c "
-import sys
-routes = sys.argv[1]
-with open('/etc/caddy/Caddyfile') as f:
-    content = f.read()
-# Insert new routes before the generic /api/* catch-all
-marker = '    # CUSTOM_ROUTES_ABOVE — do not remove this marker'
-generic_api = '    handle /api/* {{'
-# P1-12: Use dedicated marker if present, fall back to handle /api/* catch-all
-target = marker if marker in content else generic_api
-if target in content:
-    content = content.replace(target, routes + '\\n' + target, 1)
-    with open('/etc/caddy/Caddyfile', 'w') as f:
-        f.write(content)
-    print('Routes inserted')
-else:
-    print('WARNING: catch-all marker not found, routes not inserted', file=sys.stderr)
-" "$ROUTES"
-if caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1; then
-  systemctl restart caddy
-  rm -f "$CADDYFILE.bak"
-  echo "Caddyfile updated"
-else
-  mv "$CADDYFILE.bak" "$CADDYFILE"
-  echo "ERROR: validation failed, rolled back" >&2
-  exit 1
-fi
-"""
-
-        def _run():
-            ssm = session.client("ssm", region_name=region)
-            resp = ssm.send_command(
-                InstanceIds=[ec2_id],
-                DocumentName="AWS-RunShellScript",
-                Parameters={"commands": [update_script]},
-                TimeoutSeconds=30,
-                Comment="SwarmAI Hive Caddyfile update",
-            )
-            command_id = resp["Command"]["CommandId"]
-            for _ in range(12):
-                result = ssm.get_command_invocation(
-                    CommandId=command_id, InstanceId=ec2_id
-                )
-                if result["Status"] in ("Success", "Failed", "Cancelled", "TimedOut"):
-                    return result["Status"], result.get("StandardOutputContent", "")
-                time.sleep(5)
-            return "TimedOut", ""
-
-        status, output = await asyncio.to_thread(_run)
-        if status != "Success":
-            raise RuntimeError(f"Caddyfile update failed: {status}. {output[:200]}")
-        logger.info("Hive %s Caddyfile updated", instance["name"])
 
     # ── Origin secret on an existing Hive (§3.C1) ───────────────────
 

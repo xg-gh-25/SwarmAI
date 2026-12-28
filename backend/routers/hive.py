@@ -9,7 +9,6 @@ from core import executors
 import json
 import logging
 import os
-import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -567,7 +566,6 @@ async def verify_account(account_id: str):
         return identity["Account"], checks
 
     try:
-        import asyncio
         # five AWS API calls (each up to boto3's own timeouts and retries): not on a
         # 'nav' thread every overlay read waits on
         aws_account_id, checks = await executors.run_nav_action(_run_checks)
@@ -917,8 +915,6 @@ async def delete_instance(instance_id: str):
         found = await cursor.fetchone()
         if not found:
             raise HTTPException(status_code=404, detail="Instance not found")
-    if _is_elastic(dict(found)):
-        raise HTTPException(status_code=409, detail=ELASTIC_NOT_EC2)
     from hive import fleet
     from hive.agentcore_provisioner import standby_on
     if (hive_accounts.swarmai_account() is not None and not standby_on()
@@ -949,11 +945,6 @@ async def replace_instance(instance_id: str):
     """Build a new Hive like this one; when it runs, this one is deleted."""
     _require_desktop()
     await _refuse_not_ec2(instance_id)
-    async with _conn() as c:
-        cursor = await c.execute("SELECT * FROM hive_instances WHERE id = ?", (instance_id,))
-        found = await cursor.fetchone()
-    if found and _is_elastic(dict(found)):
-        raise HTTPException(status_code=409, detail=ELASTIC_NOT_EC2)
     from hive import fleet
     try:
         return await fleet.replace(db.db_path, instance_id, start_deploy=start_deploy)

@@ -43,11 +43,10 @@ def test_candidates_find_the_4_digit_name_first_and_create_the_whole_id_one():
 
 
 def test_one_rule_names_the_bucket():
-    """Nothing else builds an account's bucket name: the provisioner's names are the
+    """Nothing else builds an account's bucket name: the provisioner's owner rule is the
     module's, and release.sh / aws_permissions call it."""
     from core import aws_permissions
     from hive import provisioner
-    assert provisioner.swarmai_bucket_name is bucket_name.canonical
     assert provisioner.bucket_owner is bucket_name.owner
     assert aws_permissions.BUCKET_PREFIX == bucket_name.PREFIX
     built = re.compile(r"swarmai-hive-(\$\{|\{)|\{BUCKET_PREFIX\}\{|S3_ACCT: -4")

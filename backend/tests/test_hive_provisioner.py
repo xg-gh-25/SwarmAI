@@ -1365,17 +1365,6 @@ class TestG4UnifiedCaddyfile:
         assert "roll_size" in result
 
 
-class TestG5UpdateCaddyfileMethod:
-    """G5: update_caddyfile() method must exist."""
-
-    def test_method_exists(self):
-        """HiveProvisioner must have update_caddyfile method."""
-        from hive.provisioner import HiveProvisioner
-
-        assert hasattr(HiveProvisioner, "update_caddyfile")
-        assert callable(getattr(HiveProvisioner, "update_caddyfile"))
-
-
 class TestG6AtomicUpdateLock:
     """G6: update() must use atomic status gate."""
 
@@ -1979,67 +1968,6 @@ class TestDeployFailureCleanup:
         p._cleanup_resources.assert_not_called()
 
 
-# ═══════════════════════════════════════════════════════════════════
-# update_caddyfile() Behavioral Tests
-# ═══════════════════════════════════════════════════════════════════
-
-
-class TestUpdateCaddyfileBehavioral:
-    """Behavioral tests for update_caddyfile()."""
-
-    @pytest.mark.asyncio
-    async def test_rejects_invalid_path(self):
-        """update_caddyfile must reject paths with shell-special characters."""
-        from hive.provisioner import HiveProvisioner
-        p = HiveProvisioner(Path("/tmp/test.db"))
-        p._get_instance = AsyncMock(return_value={
-            "id": "i1", "name": "t", "account_ref": "a1",
-            "region": "us-east-1", "ec2_instance_id": "i-123",
-        })
-        p._get_account = AsyncMock(return_value={
-            "auth_method": "access_keys",
-            "auth_config": '{"access_key_id": "AK", "secret_access_key": "SK"}',
-        })
-        p._get_session = MagicMock()
-
-        with pytest.raises(ValueError, match="Invalid route path"):
-            await p.update_caddyfile("i1", [{"path": "* { import /etc/shadow }", "flush": False}])
-
-    @pytest.mark.asyncio
-    async def test_rejects_path_too_long(self):
-        """update_caddyfile must reject paths over 200 chars."""
-        from hive.provisioner import HiveProvisioner
-        p = HiveProvisioner(Path("/tmp/test.db"))
-        p._get_instance = AsyncMock(return_value={
-            "id": "i1", "name": "t", "account_ref": "a1",
-            "region": "us-east-1", "ec2_instance_id": "i-123",
-        })
-        p._get_account = AsyncMock(return_value={
-            "auth_method": "access_keys",
-            "auth_config": '{"access_key_id": "AK", "secret_access_key": "SK"}',
-        })
-        p._get_session = MagicMock()
-
-        with pytest.raises(ValueError, match="too long"):
-            await p.update_caddyfile("i1", [{"path": "/" + "a" * 201, "flush": False}])
-
-    @pytest.mark.asyncio
-    async def test_no_ec2_raises(self):
-        """update_caddyfile must raise if no EC2 instance ID."""
-        from hive.provisioner import HiveProvisioner
-        p = HiveProvisioner(Path("/tmp/test.db"))
-        p._get_instance = AsyncMock(return_value={
-            "id": "i1", "name": "t", "account_ref": "a1",
-            "region": "us-east-1", "ec2_instance_id": None,
-        })
-        p._get_account = AsyncMock(return_value={
-            "auth_method": "access_keys",
-            "auth_config": '{}',
-        })
-        p._get_session = MagicMock()
-
-        with pytest.raises(ValueError, match="No EC2"):
-            await p.update_caddyfile("i1", [{"path": "/api/new", "flush": False}])
 
 
 # ═══════════════════════════════════════════════════════════════════

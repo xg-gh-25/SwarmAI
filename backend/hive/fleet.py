@@ -30,7 +30,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 import aiosqlite
 
@@ -61,8 +61,7 @@ def _save_config(fleet: dict) -> None:
 
 
 def new_row(*, name: str, account_ref: str, region: str, instance_type: str,
-            owner_name: Optional[str] = None, hive_type: str = "shared",
-            version: Optional[str] = None, custom_ami_id: Optional[str] = None) -> dict:
+            owner_name: Optional[str] = None, hive_type: str = "shared") -> dict:
     """A ``pending`` hive_instances row (the one shape every creation path inserts). Pending
     is a claim until its deploy ends: it records this boot (hive/claims), so a release that
     runs while this backend does keeps it."""
@@ -75,8 +74,8 @@ def new_row(*, name: str, account_ref: str, region: str, instance_type: str,
         "security_group_id": None, "iam_role_name": None, "iam_instance_profile_arn": None,
         "cloudfront_dist_id": None, "cloudfront_domain": None, "s3_bucket": None,
         "ssh_key_name": None, "auth_user": None, "auth_password": None,
-        "status": "pending", "claim_boot": BOOT_ID, "version": version, "error_message": None,
-        "custom_ami_id": custom_ami_id, "seed_data": None, "shared_content": None,
+        "status": "pending", "claim_boot": BOOT_ID, "version": None, "error_message": None,
+        "custom_ami_id": None, "seed_data": None, "shared_content": None,
         "created_at": now, "updated_at": now,
     }
 

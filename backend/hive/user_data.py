@@ -150,7 +150,6 @@ cat > /etc/caddy/Caddyfile << 'CADDY'
             }
         }
     }
-    # CUSTOM_ROUTES_ABOVE — do not remove this marker
     handle /api/* {
         reverse_proxy 127.0.0.1:18321
     }
@@ -878,7 +877,7 @@ print(len(users))
 
 
 # One script that changes the install or the Caddyfile at a time on a Hive (the update, the
-# origin guard, the access list, update_caddyfile's route edit): each holds this lock (flock on fd 9, given
+# origin guard, the access list): each holds this lock (flock on fd 9, given
 # back when the script's shell exits) from its first step. The SSM script of an update goes
 # on on the Hive when the SwarmAI that sent it stops, and the next start releases that
 # update's claim at once (hive/claims), so an update sent then could otherwise run beside it
@@ -1315,7 +1314,6 @@ def render_user_data(
         s3_bucket=s3_bucket,
         version=version,
         auth_user=auth_user,
-        auth_hash=auth_hash,
         auth_hash_b64=auth_hash_b64,
         access_b64=access_b64,
         region=region,
@@ -1349,7 +1347,7 @@ def render_user_data(
 
     # M13: Catch misspelled template variables — safe_substitute leaves them as-is.
     # Only check for our known template vars (shell vars like ${i}, ${HASH} are expected).
-    _TEMPLATE_VARS = {"s3_bucket", "version", "auth_user", "auth_hash", "auth_hash_b64",
+    _TEMPLATE_VARS = {"s3_bucket", "version", "auth_user", "auth_hash_b64",
                       "access_b64", "region",
                       "origin_secret", "tmp_on_disk", "package_check", "caddy_install",
                       "tree_sitter_grammars", "replay_host", "backend_install",

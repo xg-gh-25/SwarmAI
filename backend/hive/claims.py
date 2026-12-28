@@ -17,8 +17,8 @@ the daemon's start every claim of another boot, or of none (written by a daemon 
 the column existed), is one this Host runs nothing under any more, and
 ``release_other_boots`` releases it at once. What that work had started outside the process
 can still be running: an EC2 update's SSM script goes on on the Hive, so the update script
-and every other script that edits the Caddyfile (the origin guard, the access list, the
-route edit) take the Hive's own lock (hive/user_data ``UPDATE_LOCK_SH``), and one sent while
+and every other script that edits the Caddyfile (the origin guard, the access list)
+take the Hive's own lock (hive/user_data ``UPDATE_LOCK_SH``), and one sent while
 another still runs stops before it touches anything.
 
 A claim of the running boot is never released by its age: each wait under a claim has its
