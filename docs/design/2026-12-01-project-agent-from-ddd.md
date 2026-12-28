@@ -84,6 +84,7 @@ user 的现行条目，约 21k 字（PROJECT 21 条、IMPROVEMENT 3 条、PRODUC
 每轮注入的文件同一个标准。政策通道由此成为第四扇"只收人的话"的门，P8 下与 STEERING、MEMORY、EVOLUTION 一致。
 
 政策的大小在渲染时记录，不设上限、不截断（R23）；变大时由 CDF 的覆盖声明保持精简。
+> **2026-12-28 取代**：提示词只带标题，最多 40 条（`2026-12-28-evolution-prompt-form.md` §3）。
 
 ## 3. 逐字段
 

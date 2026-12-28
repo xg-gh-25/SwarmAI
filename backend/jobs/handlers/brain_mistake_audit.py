@@ -143,8 +143,8 @@ def _context_files() -> tuple[list[str], list[str]]:
     """(injected whole, injected in part): the context files the system prompt is built
     from, as the prompt builder lists them (``CONTEXT_FILES``), so a file added there is
     searched here too. A file with an injection budget (TIMELINE: whole events chosen to
-    fit it) is injected in part; MEMORY / EVOLUTION go through a selector that keeps the
-    whole file."""
+    fit it) is injected in part; MEMORY is whole; of EVOLUTION, listed with the
+    whole ones, ``_delivered`` asks what the prompt carries."""
     from core.context_directory_loader import CONTEXT_FILES
     whole = [s.filename for s in CONTEXT_FILES if s.inject_budget_tokens is None]
     part = [s.filename for s in CONTEXT_FILES if s.inject_budget_tokens is not None]
@@ -366,8 +366,22 @@ def _recalled(conn: sqlite3.Connection, anchor: str, day: str) -> bool:
                         "AND at < ? LIMIT 1", (anchor, day + "T23:59:59.999")).fetchone() is not None
 
 
+def _in_evolution_prompt(path: Path, text: str) -> bool:
+    """Whether the prompt carries the EVOLUTION entry *text*: its rule or its title."""
+    from core.memory_injection import evolution_prompt, evolution_title
+    title = evolution_title(text)
+    try:
+        return bool(title) and title in evolution_prompt(path.read_text(encoding="utf-8"))[0]
+    except (OSError, UnicodeError):
+        return False
+
+
 def _delivered(conn: sqlite3.Connection, ws: Path, item: dict, cand: dict) -> Optional[bool]:
     """Whether the entry reached the context the mistake was made in; None if unknown."""
+    if cand["store"] == "context" and Path(cand["path"]).name == "EVOLUTION.md":
+        # the rule of a kind and the newest one-time titles are in every prompt; a repeat's
+        # own line and an older entry stay in the file, and no record says who read them
+        return True if _in_evolution_prompt(Path(cand["path"]), cand["text"]) else None
     if cand["store"] == "context":
         return True                      # injected whole into the prompt every turn
     if cand["store"] == "repo":

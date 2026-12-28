@@ -175,7 +175,8 @@ class TestMaybeInjectRecall:
         assert snap["ran"] is True, "the leg DID run — only the match was empty"
         assert snap["hits"] == [], "no hits to report"
         assert snap["body"] == "", "and no rendered body either"
-        assert snap["keywords"], "the keywords that missed are the useful signal"
+        # words, not the letters of the query string (the panel shows each as a chip)
+        assert {"evolution", "pipeline"} <= {k.lower() for k in snap["keywords"]}
         # The re-search nudge is prompt text, not recalled knowledge.
         assert snap["tokens"] == 0
 

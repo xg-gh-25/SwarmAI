@@ -1,7 +1,9 @@
 """Working and episodic memory injection.
 
-- ``select_context_file``: MEMORY.md / EVOLUTION.md whole, every unit (no budget, no
-  score: design 2026-10-30-cdf-agent-decides D11).
+- ``select_context_file``: MEMORY.md whole, every unit (no budget, no score: design
+  2026-10-30-cdf-agent-decides D11). Of EVOLUTION.md, which is a record like TIMELINE,
+  the rule of every kind of mistake made more than once, and the newest one-time entries
+  by title (``evolution_prompt``: design 2026-12-28-evolution-prompt-form).
 - ``select_daily_activity`` admits the complete session rows of the two most recent
   days that have rows, newest first, with no follow-up lines (design
   docs/design/2026-10-31-continue-lookback-todo.md D1).
@@ -32,7 +34,18 @@ from core.daily_activity_writer import parse_frontmatter, read_jsonl_sidecar
 # The rows of the two most recent days that have rows, one per session-day, whole rows
 # newest first; what does not fit is named in the suffix. The budgets are the loader's, which reserves the same room
 # (EPHEMERAL_HEADROOM): one number, so the reservation and the selection never differ.
-SELECTION_VERSION = "cdf-whole-v1"     # the recorded selection: every unit of the file
+SELECTION_VERSION = "cdf-whole-v2"     # the recorded selection: MEMORY whole, EVOLUTION's kinds
+
+#: how many one-time EVOLUTION entries the prompt names, newest first: the title only
+EVOLUTION_ONCE_SHOWN = 12
+#: the sections whose ``###`` blocks are entries (the last three: files of older versions);
+#: a block under any other heading is prose about the registry
+_EVO_SECTIONS = frozenset({"Corrections Captured", "Competence Learned", "Failed Evolutions",
+                           "Capabilities Built", "Optimizations Learned"})
+_EVO_HEAD = re.compile(r"^### +(?:([A-Z]\d+)\b)?[ \t|—–:-]*(\d{4}-\d{2}-\d{2})?[ \t|·—–:-]*([^\n]*)")
+_EVO_HOLDS = re.compile(r"[ \t]*\*\*(?:Also )?[Hh]olds:\*\*[ \t]*[CK]\d+(?:[ \t]*,[ \t]*[CK]\d+)*\.?")
+_EVO_REPEAT = re.compile(r"^- [CK]\d+ \([^)\n]*\): [^\n]*?<!--\s*cand:\S+?\s*-->[ \t]*(?:\n|$)", re.MULTILINE)
+_EVO_TITLE = re.compile(r"^- \*\*[^*\n]+\*\*:\s*\*\*(.+?)\*\*", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -173,6 +186,70 @@ def _prompt_form(text: str) -> str:
     return cleaned
 
 
+def evolution_title(text: str) -> str:
+    """The title of the EVOLUTION entry *text*: the writer's bold title, else what its
+    heading says, else its first line of text (an entry written by hand or by an older
+    version). "" when *text* is no entry (a repeat's own line)."""
+    head = _EVO_HEAD.match(text)
+    if head is None:
+        return ""
+    title = _EVO_TITLE.search(text)
+    if title:
+        return title.group(1).strip()
+    if head.group(3).strip():
+        return head.group(3).strip()
+    body = (_HTML_COMMENT_RE.sub("", line).strip() for line in text.splitlines()[1:])
+    return next((line.removeprefix("- ") for line in body if line), "(no title)")
+
+
+def evolution_prompt(raw: str) -> tuple[str, tuple[str, ...]]:
+    """(what the prompt carries of the EVOLUTION.md text *raw*, the anchors of the entries
+    it carries whole).
+
+    The file is the record of every correction; the prompt needs what to do differently.
+    So a kind of mistake (an entry with a ``**Holds:**`` list, made more than once) gives
+    its rule, without the list and without the one line each repeat added: another repeat
+    adds nothing to the prompt. An entry seen once gives its title, for the newest
+    ``EVOLUTION_ONCE_SHOWN``; it gives its rule when it happens again (the writer's fold
+    makes it a kind). The rest is counted, with the command that reads it. An external
+    unit is fenced by the store's record, as everywhere (``untrusted_fence``)."""
+    from core.ingestion.units import parse_text
+    from core.ingestion.untrusted_fence import fence_many
+    kinds, once = [], []
+    for unit in parse_text(raw, "EVOLUTION.md", rel=".context/EVOLUTION.md"):
+        if unit.section not in _EVO_SECTIONS:
+            continue
+        head = _EVO_HEAD.match(unit.text)
+        if _EVO_HOLDS.search(unit.text):
+            rule = _EVO_HOLDS.sub("", _EVO_REPEAT.sub("", unit.text))
+            kinds.append((unit.anchor, re.sub(r"\n{2,}", "\n", rule)))
+        else:
+            once.append((head.group(2) or "", len(once), head.group(1) or "", evolution_title(unit.text),
+                         "\n".join(re.findall(r"<!--\s*cand:\S+.*?-->", unit.text))))
+    if not kinds and not once:
+        return fence_many([(raw, "EVOLUTION.md")])[0], ()      # no entry yet: the file as it is
+    parts: list[str] = []
+    if kinds:
+        parts.append("### Mistakes made more than once: the rule for each kind\n\n" + "\n\n".join(
+            text.strip() for text in fence_many([(t, "EVOLUTION.md") for _a, t in kinds])))
+    newest = sorted(once, reverse=True)[:EVOLUTION_ONCE_SHOWN]
+    if newest:
+        # every marker of the block goes to the fence: one external unit in it fences it
+        titles = [(number, title, marks) for _day, _i, number, title, marks in newest]
+        # fenced as the block they come from (the fence parser knows an EVOLUTION block, not
+        # a list line); what no fence replaced is shown as a list line
+        blocks = [f"### {number}\n{title}\n{mark}".rstrip() for number, title, mark in titles]
+        shown = [fenced if fenced != block else f"- {number}: {title}" if number else f"- {title}"
+                 for (number, title, _m), block, fenced
+                 in zip(titles, blocks, fence_many([(block, "EVOLUTION.md") for block in blocks]))]
+        parts.append("### Seen once, newest first (titles)\n\n" + "\n".join(shown))
+    older = len(once) - len(newest)
+    parts.append(f"({f'{older} older entries, the' if older else 'The'} text of the ones above and every repeat are in "
+                 ".context/EVOLUTION.md and its archives: `\"$SWARM_BACKEND_BIN\" cognition find "
+                 "--in evolution --query \"<words>\"`)")
+    return "\n\n".join(parts), tuple(anchor for anchor, _t in kinds)
+
+
 def select_context_file(
     path: Path,
     *,
@@ -180,10 +257,11 @@ def select_context_file(
     now: datetime | date | None = None,
     conn: Any = None,
 ) -> Selection:
-    """MEMORY.md / EVOLUTION.md as the prompt carries them: the whole file, every unit
-    (design 2026-10-30-cdf-agent-decides D11: value first; what is in a main file is the
-    valid set, kept lean by the agent's same / adds / overrides declarations, so nothing
-    is chosen by a score or cut to a budget). Only the private metadata comments are
+    """MEMORY.md / EVOLUTION.md as the prompt carries them. MEMORY: the whole file, every
+    unit (design 2026-10-30-cdf-agent-decides D11: value first; what is in a main file is
+    the valid set, kept lean by the agent's same / adds / overrides declarations, so
+    nothing is chosen by a score or cut to a budget). EVOLUTION: ``evolution_prompt``, the
+    rule of each kind of mistake, so that a repeat adds nothing. The private metadata comments are
     removed, after each unit CDF's store records as external is put in an UNTRUSTED
     fence (``core.ingestion.untrusted_fence``: the store decides, never the comment).
     Which units were carried is recorded once per file version (recall's "outside the
@@ -192,8 +270,13 @@ def select_context_file(
     if path.name not in {"MEMORY.md", "EVOLUTION.md"} or not path.is_file():
         return Selection("", 0, 0)
     raw = path.read_bytes()
-    from core.ingestion.untrusted_fence import fence
-    text = _prompt_form(fence(raw.decode("utf-8"), path.name))
+    carried: tuple[str, ...] | None = None
+    if path.name == "EVOLUTION.md":
+        body, carried = evolution_prompt(raw.decode("utf-8"))
+        text = _prompt_form(body)
+    else:
+        from core.ingestion.untrusted_fence import fence
+        text = _prompt_form(fence(raw.decode("utf-8"), path.name))
     file_hash = hashlib.sha256(raw).hexdigest()
     file_path = str(path.resolve(strict=False))
     from core.ingestion import standing
@@ -204,8 +287,11 @@ def select_context_file(
         cached = standing.latest_selection(conn, file_path) if conn is not None else None
         if cached is not None and cached.file_hash == file_hash and cached.version == SELECTION_VERSION:
             return Selection(text, 0, estimate(text), cached.anchors, False)
-        from core.ingestion.units import parse_units
-        anchors = tuple(unit.anchor for unit in parse_units(path, root=path.parent.parent))
+        if carried is None:
+            from core.ingestion.units import parse_units
+            anchors = tuple(unit.anchor for unit in parse_units(path, root=path.parent.parent))
+        else:
+            anchors = carried
         if conn is not None:
             standing.record_selection(conn, file_path=file_path, file_hash=file_hash, anchors=anchors,
                                       version=SELECTION_VERSION,

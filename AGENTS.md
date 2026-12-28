@@ -186,9 +186,11 @@ Key behaviors:
 - `ContextDirectoryLoader.ensure_directory()` runs at session start — two-mode copy
   (system files overwrite; user/agent files preserve).
 - Dynamic token budget: **150K for ≥500K** models, 50K for ≥200K, 30K for ≥64K, instance
-  default for <64K (L0 compact path). Generic assembly never slices text. MEMORY and
-  EVOLUTION are injected whole through the CDF selector (no budget, no score); over budget
-  the loader warns, it never cuts.
+  default for <64K (L0 compact path). Generic assembly never slices text. MEMORY is
+  injected whole through the CDF selector (no budget, no score); of EVOLUTION, the rule of each
+  kind of mistake made more than once and the titles of the newest one-time entries
+  (`memory_injection.evolution_prompt`), so a repeat adds nothing to the prompt; of TIMELINE,
+  the month summaries. Over budget the loader warns, it never cuts.
 - Selection is independent of the user query. It is recomputed only when the file hash changes
   or at a UTC day boundary, persisted in `ingestion.db`, and included in the L1 cache header.
   Within a day, identical source bytes produce identical fixed-layer prompt bytes.

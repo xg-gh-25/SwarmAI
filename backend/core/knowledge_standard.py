@@ -66,10 +66,11 @@ WRITE_WHEN = (
     "A todo is exactly one piece of work of one project, with what is to be done, why it is "
     "not done yet and its first concrete step; a release step (push, build, restart, deploy) "
     "is never a todo, and a note on the progress of the work is not one.",
-    "An event is a decision (and why), a milestone or an incident (and how it was resolved) "
+    "An event is a decision (and why), a milestone reached beyond the work itself (a release, a "
+    "launch, first use by others, a sign-off) or an incident (and how it was resolved) "
     "that a session looking back a month later would still need; a step begun and finished "
     "within the same piece of work (a defect found and fixed while building it, a sync, a "
-    "rebuild, a rollup of where things stand) is not one, nor is publishing, a minor edit or "
+    "rebuild, a rollup of where things stand) is not one, nor is a feature or document that landed, a minor edit or "
     "an admin action, and a later step of work an event already records (designed, approved, "
     "landed, verified) adds to that event instead of being a new one.",
     "A project's knowledge takes one unit per durable lesson or decision that changes a future "

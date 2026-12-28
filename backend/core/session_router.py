@@ -1679,7 +1679,7 @@ async def _maybe_inject_recall_inner(
                     "body": recalled if not _structured_hits else "",
                     "tokens": _recall_tok,
                     "latency_ms": _recall_ms or 0.0,
-                    "keywords": list(keywords[:32]),
+                    "keywords": keywords.split()[:32],
                 }
             except Exception:  # noqa: BLE001 — snapshot must never break recall
                 logger.debug("_maybe_inject_recall_inner: suppressed exception on a fail-safe path", exc_info=True)
@@ -1727,7 +1727,7 @@ async def _maybe_inject_recall_inner(
                     "body": "",
                     "tokens": 0,
                     "latency_ms": _recall_ms or 0.0,
-                    "keywords": list(keywords[:32]),
+                    "keywords": keywords.split()[:32],
                 }
             except Exception:  # noqa: BLE001 — snapshot must never break recall
                 logger.debug("_maybe_inject_recall_inner: suppressed exception on a fail-safe path", exc_info=True)

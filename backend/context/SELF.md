@@ -33,9 +33,9 @@ authority over model output — **model proposes, OS disposes.** (What I *am* as
 Each flow is live-verified; re-trace to source before quoting a detail (drift guard).
 - **System-prompt build** (`context_directory_loader` → `prompt_builder`) — assembles the 11
   governed files (across 10 priority slots; SOUL + SELF share slot 2) by priority, measures a
-  live token budget (never a stored size). No file is cut: over budget it WARNs; MEMORY and
-  EVOLUTION are injected whole, TIMELINE and DailyActivity as whole units chosen within their
-  budgets (Memory management below). Applies session-type exclusions: a group channel and a
+  live token budget (never a stored size). No file is cut: over budget it WARNs; MEMORY is
+  injected whole; EVOLUTION and TIMELINE are records, of which the prompt carries the rules and
+  the month summaries; DailyActivity as whole units chosen within its budget (Memory management below). Applies session-type exclusions: a group channel and a
   non-owner DM drop USER/MEMORY/EVOLUTION/TOOLS wholesale (`WHOLE_FILE_PRIVATE`); the
   owner's own DM gets them.
   Desktop path = fresh assembly (L1 cache bypassed).
@@ -58,9 +58,11 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
 - **Memory management** (`core/ingestion` + `core/memory_injection`) — CDF is the one writer of
   MEMORY / EVOLUTION / TIMELINE / DDD: its sources submit candidates to an Inbox, each
   unit declared by the agent that produced it (type, scope, relation to what exists); code
-  checks facts only (no model second-guesses it) and the writer appends whole units. MEMORY.md and
-  EVOLUTION.md are injected **whole** (no budget, no score, no daily write budget: value
-  first); what a main file holds is the valid set, kept lean by the producing agent's
+  checks facts only (no model second-guesses it) and the writer appends whole units. MEMORY.md is
+  injected **whole** (no budget, no score, no daily write budget: value first). EVOLUTION.md is
+  the record of every correction: the prompt carries the rule of each kind of mistake made more
+  than once and the titles of the newest one-time entries, so **a repeat adds nothing to the
+  prompt**; the rest is read with `cognition find --in evolution`. What a main file holds is the valid set, kept lean by the producing agent's
   declarations (same / adds / overrides / repeats), never by truncation; query-independent,
   so the prefix cache and prewarm stay stable; the carried set is recorded in
   `injection_selection` per file version. Their size and the first-token time are measured

@@ -287,11 +287,8 @@ class TestEvolutionUnconditionalLoad:
     """
 
     def _assembled_text(self, agent_config: dict) -> str:
-        """The ASSEMBLED context text — this reflects exclusion. The metadata
-        `files` list does NOT (it iterates all CONTEXT_FILES specs regardless of
-        exclude_filenames), so asserting against it would be vacuous (Gate-2
-        test-theater trap, caught run_6d2cc624). The section header only appears
-        when the file actually made it into the prompt."""
+        """The ASSEMBLED context text: a section header only appears when the file
+        actually made it into the prompt."""
         meta = agent_config.get("_system_prompt_metadata", {})
         return meta.get("full_text", "")
 
@@ -326,6 +323,20 @@ class TestEvolutionUnconditionalLoad:
             "EVOLUTION.md excluded from a non-coding desktop session — "
             "the O2 coding-gate must be removed"
         )
+
+    def test_the_viewer_counts_what_a_file_puts_in_not_its_size_on_disk(self, tmp_path):
+        """TIMELINE's events stay in the file; counting the file showed a 100K prompt as
+        276K, over budget. A file a channel does not get is not listed for it."""
+        ctx = tmp_path / ".context"
+        ctx.mkdir(parents=True, exist_ok=True)
+        (ctx / "TIMELINE.md").write_text("# Timeline\n\n## 2020-01\n\n" + "".join(
+            f"### 2020-01-02 Event {i}\n- what: {'word ' * 60}\n<!-- cand:cand-{i}.unit | event_kind:event -->\n\n"
+            for i in range(200)), encoding="utf-8")
+        sizes = {f["filename"]: f["tokens"] for f in
+                 self._run_build(tmp_path)["_system_prompt_metadata"]["files"]}
+        assert 0 < sizes["TIMELINE.md"] < 200
+        group = self._run_build(tmp_path, channel_context={"is_group": True})
+        assert "MEMORY.md" not in {f["filename"] for f in group["_system_prompt_metadata"]["files"]}
 
     # Assembled-prompt SECTION HEADERS for the whole-file-private files. The
     # `_system_prompt_metadata.files[]` list is NOT the right signal — it is a

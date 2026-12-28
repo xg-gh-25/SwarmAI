@@ -8,7 +8,7 @@ it (``core.ingestion.health.overview``) and what waits on the person
 - ``headline``: three short lines, and a fourth on where execution ran, in chats or on Hives,
   when the week has any (``core.placement_measure``), injected into every desktop prompt (the prompt reads
   the file only; it never reads a database: SwarmAI TECH, system-prompt purity). The CDF
-  line ends with the sizes of MEMORY and EVOLUTION, injected whole with no budget, so the
+  line ends with what MEMORY and EVOLUTION put in every prompt, with no budget, so the
   agent sees a rise and consolidates by declaration (``_every_turn_sizes``);
 - ``detail``: the full picture, printed by ``python -m scripts.north_star``: the
   correction classes that received new corrections per week, each changed class's new
@@ -227,7 +227,7 @@ def _cdf(overview: dict) -> tuple[str, list[str], dict]:
     return line, detail, measures
 
 
-# The every-turn files injected whole with no budget, as prompt_metrics names their sections.
+# The every-turn files with no injection budget, as prompt_metrics names their sections.
 _EVERY_TURN = (("EVOLUTION", "Evolution Registry"), ("MEMORY", "Memory"))
 SIZE_DAYS = 8          # today and the 7 days before it
 
@@ -239,7 +239,7 @@ def _k(tokens: int) -> str:
 def _every_turn_sizes(now: datetime) -> tuple[str, dict, dict]:
     """``("; every-turn files: EVOLUTION 24.3K tokens (18.1K 7 days ago), ...", measures, days)``.
 
-    MEMORY and EVOLUTION are injected whole; a clear rise is answered by the agent
+    MEMORY is injected whole and EVOLUTION by its rules; a clear rise is answered by the agent
     consolidating the file by declaration (design 2026-10-30-cdf-agent-decides §4), which
     it can do only if it sees the size in every prompt (design
     2026-11-02-knowledge-reaches-judgment ⑤). The newest and the oldest day on record in

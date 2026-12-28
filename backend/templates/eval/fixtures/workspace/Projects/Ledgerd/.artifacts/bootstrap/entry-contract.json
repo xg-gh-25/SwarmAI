@@ -2,7 +2,7 @@
  "schema": "swarmai.bootstrap-entry-contract",
  "version": 1,
  "file": ".artifacts/bootstrap/bootstrap-entries.json",
- "file_format": "one JSON document: a list of entry objects separated by commas (or {\"entries\": [...]}); bare objects one after another (JSON Lines) are refused; at most 500 entries",
+ "file_format": "one JSON document: a list of entry objects separated by commas (or {\"entries\": [...]}); bare objects one after another (JSON Lines) are refused",
  "kinds": {
   "cognition": {
    "fields": [
@@ -93,7 +93,7 @@
   "Commit hashes, run ids, version numbers of a document and approval dates are evidence, not knowledge: they stay out of a unit's text.",
   "The general knowledge takes a unit only when its rule can be stated in one sentence that still holds with every project, document and incident taken out.",
   "A todo is exactly one piece of work of one project, with what is to be done, why it is not done yet and its first concrete step; a release step (push, build, restart, deploy) is never a todo, and a note on the progress of the work is not one.",
-  "An event is a decision (and why), a milestone or an incident (and how it was resolved) that a session looking back a month later would still need; a step begun and finished within the same piece of work (a defect found and fixed while building it, a sync, a rebuild, a rollup of where things stand) is not one, nor is publishing, a minor edit or an admin action, and a later step of work an event already records (designed, approved, landed, verified) adds to that event instead of being a new one.",
+  "An event is a decision (and why), a milestone reached beyond the work itself (a release, a launch, first use by others, a sign-off) or an incident (and how it was resolved) that a session looking back a month later would still need; a step begun and finished within the same piece of work (a defect found and fixed while building it, a sync, a rebuild, a rollup of where things stand) is not one, nor is a feature or document that landed, a minor edit or an admin action, and a later step of work an event already records (designed, approved, landed, verified) adds to that event instead of being a new one.",
   "A project's knowledge takes one unit per durable lesson or decision that changes a future judgment in that project (a decision, a model, a pitfall with the sign that it is coming); the particulars of one incident, one module's wiring or a construction step are not a unit: what a piece of work did is in git and the run records, not in the project's knowledge."
  ],
  "sections": [

@@ -23,10 +23,14 @@ Brain is and what the person requires of it is read here, at the moment it is re
   with the file and line it starts at, in file then line order. An entry with no marker,
   or no record, or another basis is no policy: the store decides, never a comment in the
   file. A policy CDF overrides, or the person withdraws, leaves its main file and so leaves
-  the next rendering; nothing is redrafted. No size limit and no cut (R23): the size is
-  kept lean by CDF's override declarations.
-- ``policy_texts(project_dir)``: the texts alone, what a spec, a pin and a run contract
-  carry (a Hive renders only that text and never reads its own copy of the DDD).
+  the next rendering; nothing is redrafted.
+- ``policy_texts(project_dir)``: what every prompt carries of them (a chat's contract, a
+  spec, a pin, a run's reviewers): the title of each, at most ``POLICIES_SHOWN``. Carried
+  whole they grew with the DDD (26 entries, then 64 a month later: 17K tokens in every
+  chat, every Hive task and every reviewer), and most are decisions about one screen or
+  one mechanism. A title states the requirement; the whole entry is recalled with a
+  message about its subject, or read with ``cognition find`` (design
+  docs/design/2026-12-28-evolution-prompt-form.md §3).
 
 Neither value enters ``project_agent.revision``: a CDF write never makes a dispatched spec
 stale (design §4). Both never raise: what cannot be read gives "" or [].
@@ -209,6 +213,21 @@ def policies(project_dir: Path) -> list[dict[str, Any]]:
             if uid in user and seen[uid] == 1]
 
 
+#: how many policies a prompt names; the rest are found with ``cognition find``
+POLICIES_SHOWN = 40
+_TITLED = re.compile(r"\A(?:\[(\w+)\]\s*)?\*\*(.+?)\*\*")
+
+
 def policy_texts(project_dir: Path) -> list[str]:
-    """The texts of ``policies``, in order: what a spec, a pin and a run contract carry."""
-    return [p["text"] for p in policies(project_dir)]
+    """The policies as a prompt carries them, one line each: ``[type] title``, or the whole
+    text of an entry with no title. First how the person wants the work done (every type
+    but ``decision``), then the decisions, the last written first (a file is appended to),
+    ``POLICIES_SHOWN`` in all: a decision is about one part of the product and is recalled
+    with it, so it is what a long list leaves out."""
+    how, decided = [], []
+    for policy in policies(project_dir):
+        titled = _TITLED.match(policy["text"])
+        kind = titled.group(1) if titled else None
+        line = policy["text"] if titled is None else (f"[{kind}] " if kind else "") + titled.group(2).strip()
+        (decided if kind == "decision" else how).append(line)
+    return (how[::-1] + decided[::-1])[:POLICIES_SHOWN]

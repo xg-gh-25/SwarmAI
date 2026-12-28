@@ -63,7 +63,7 @@ SYSTEM_APPENDIX_NOTICE = (
     "where they conflict, follow the product rules."
 )
 _SYSTEM_APPENDIX_FILES = frozenset({"STEERING.md", "USER.md", "TOOLS.md"})
-_L1_LAYOUT_VERSION = 4
+_L1_LAYOUT_VERSION = 5
 
 
 def live_templates_dir() -> Path:
@@ -354,9 +354,11 @@ CONTEXT_FILES: list[ContextFileSpec] = [
     ContextFileSpec("TOOLS.md",             6,  "Tools",              True,  True),
     # ── Agent-owned (agent writes via hooks, never overwritten) ──────
     # NOTE: `truncatable`/`direction` remain LEGACY metadata. Generic budget
-    # enforcement never slices a section. MEMORY/EVOLUTION are injected whole through
-    # the CDF selector (private metadata comments removed; no budget, no score:
-    # design 2026-10-30-cdf-agent-decides D11). `truncatable` is not flipped to False
+    # enforcement never slices a section. MEMORY is injected whole through the CDF
+    # selector (private metadata comments removed; no budget, no score: design
+    # 2026-10-30-cdf-agent-decides D11), and so is the rule of each kind of mistake in
+    # EVOLUTION, whose repeats stay in the file (design 2026-12-28-evolution-prompt-form).
+    # `truncatable` is not flipped to False
     # because core_section_names() uses that flag for conceptual-core classification.
     ContextFileSpec("MEMORY.md",            7,  "Memory",             True,  True,
                     selector="cdf"),
@@ -1486,7 +1488,7 @@ class ContextDirectoryLoader:
             # L1 cache: skip ONLY when files are excluded (group/non-owner channels
             # produce session-specific content that would poison a shared cache).
             #
-            # MEMORY / EVOLUTION are injected whole (no score, no cap), so the fixed
+            # What MEMORY / EVOLUTION put in depends on the file alone, so the fixed
             # layer is a pure function of file bytes with no session/user-query input
             # and stays cache-safe; exclusions remain the only session-specific
             # cache-poison boundary.

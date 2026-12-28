@@ -1,7 +1,7 @@
 """How big the every-turn context files are, and how long the first token takes.
 
 Design docs/design/2026-10-30-cdf-agent-decides.md §4: the five files injected into
-every turn (MEMORY, EVOLUTION, STEERING, USER, TOOLS) are injected whole, with no
+every turn (MEMORY, EVOLUTION by its rules, STEERING, USER, TOOLS) are injected with no
 budget; what keeps them lean is the agent's same / adds / overrides declarations.
 Whether that holds is measured, not capped: each time the live workspace's prompt is
 assembled from its source files, the tokens of those sections are recorded (a prompt

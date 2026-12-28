@@ -489,7 +489,7 @@ work either. (SOUL P3)
 **R21. MEMORY.md + EVOLUTION.md are agent-owned** — user directs content, agent decides
 structure, operations silent. (SOUL P1)
 
-**R22. Memory is written by CDF and injected whole.** Every entry in MEMORY.md /
+**R22. Memory is written by CDF; the prompt carries what is in force.** Every entry in MEMORY.md /
 EVOLUTION.md is written by CDF: its sources only submit candidates. The person's own edits,
 and their verdicts on governance proposals, go through the governed edit path
 (`governed_edit.apply_user_edit`). The agent that produced a
@@ -501,7 +501,8 @@ user's own words (a `user_quote` found verbatim in a cited user message) or a me
 show; a unit that also cites external content only when user_check confirms the person's words
 carry it; anything else goes to the project's DDD or the
 General Brain, read on demand. Value comes first: there is no daily write budget and no
-injection budget — MEMORY / EVOLUTION / STEERING / USER / TOOLS are injected whole and
+injection budget — MEMORY / STEERING / USER / TOOLS are injected whole, EVOLUTION by the rule of
+each kind of mistake (its repeats and one-time entries stay in the file, read on demand), all
 query-independent, kept lean by those declarations (the same entry reinforced, a replaced one
 overridden), never by truncation. Their size and the first-token time are measured; when
 they rise clearly, the agent consolidates the file by declaration. Promote recurring themes /

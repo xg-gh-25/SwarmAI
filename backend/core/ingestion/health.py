@@ -101,7 +101,8 @@ DESTINATIONS: dict[str, tuple[str, float, str]] = {
     "TIMELINE": ("on_demand", 0.9,
                  "the timeline of events, read when the work looks back (retrospectives, when and "
                  "why something changed); only its month summaries reach every session. Useful "
-                 "when it records a decision (and why), a milestone, an incident (and how it was "
+                 "when it records a decision (and why), a milestone reached beyond the work itself "
+                 "(a release, a launch, first use by others, a sign-off), an incident (and how it was "
                  "resolved) or real rework that no other event of the timeline already records; "
                  "a copy of a commit line, one step of a larger deliverable, or a status (where "
                  "the work sits: pushed, on local main, under review, in progress) is not useful. "

@@ -381,7 +381,9 @@ SEMANTIC_FIELDS: dict[str, tuple[str, ...]] = {
 # resolved), led by what it is, one per piece of work. The CDF judge found the timeline's
 # dominant miss was the construction log: a defect found and fixed in the same session, a
 # sync or rebuild, a rollup of where things stand; SAME_WORK_STEP says so where the agent
-# extracts. The second miss was the same work recorded again by each session that
+# extracts. "A deliverable the user asked for landed" once counted as a milestone: every
+# session delivers one, so a month recorded over 300 events, nearly all features already
+# in the version history. The second miss was the same work recorded again by each session that
 # touched it (designed, approved, landed, verified, each its own event): LATER_STEP says
 # such a step is ``adds`` to the event already recorded, which the decision step resolves
 # to that event (not written again); it applies where recorded events are shown (the
@@ -404,8 +406,9 @@ LATER_STEP = ("When the recorded events are shown and one of them records the pi
               "of that work.")
 EVENT_RULE = ("An event is recorded only when a session a month later, looking back at when and "
               "why something changed, would still need it, and it is one of three things: a "
-              "decision or change of direction (and why); a milestone, such as a deliverable "
-              "the user asked for landed; an incident, something that went wrong beyond the "
+              "decision or change of direction (and why); a milestone, reached beyond the "
+              "work itself: a release, a launch, a first use by others, a sign-off, a "
+              "commitment to other people; an incident, something that went wrong beyond the "
               "work in progress, with real loss or rework (and how it was resolved). It is "
               "worded as it stands at the end, and leads with what it is: the title names "
               "the decision, milestone or "
@@ -421,6 +424,9 @@ EVENT_RULE = ("An event is recorded only when a session a month later, looking b
               "says where the work sits (on local main, pushed, under review, in progress, "
               "waiting for a build) is a status, so state what changed instead, or record "
               "no event. A title states what changed, never a commit subject (fix(x): ...). "
+              "Work that was asked for and delivered is no milestone by itself: a feature, a "
+              "fix, a page, a document or a tool that landed is already in the version "
+              "history and in the day's session record. So most sessions record no event. "
               "Work left for later is a todo unit (its own kind), never an event: no ToDo is "
               "written from an event.\n")
 # A conventional-commit subject: a commit type (``fix: …``, ``test(conftest): …``,

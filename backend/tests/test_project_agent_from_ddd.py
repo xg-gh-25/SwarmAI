@@ -122,7 +122,8 @@ def test_policies_are_the_user_basis_entries_in_file_and_line_order(ws, tmp_path
     text = " ".join(p["text"] for p in got)
     for absent in ("inferred", "External", "Measured", "Unrecorded", "Hand written", "cand:", "<!--"):
         assert absent not in text, absent
-    assert policy_texts(d) == [p["text"] for p in got]
+    # a prompt carries them by title, the last written decision first
+    assert policy_texts(d) == ["[decision] Third policy", "[decision] Second policy", "[decision] Product policy"]
     # a marker copied onto other text proves neither entry: both are left out
     tech = d / "2-understanding" / "TECH.md"
     tech.write_text(tech.read_text(encoding="utf-8")
@@ -149,6 +150,25 @@ def test_policies_are_the_user_basis_entries_in_file_and_line_order(ws, tmp_path
     assert policies(ws / "Knowledge" / "Library") == [] and policies(ws / "Projects" / "Nope") == []
 
 
+def test_what_a_prompt_carries_of_the_policies_stops_growing(ws):
+    """26 whole entries became 64 in a month: 17K tokens in every chat, Hive task and
+    reviewer. A prompt names them, how the work is done before the decisions, bounded."""
+    from core.project_agent import render_contract
+    from core.project_agent_ddd import POLICIES_SHOWN, policies, policy_texts
+    d = ws / "Projects" / "Demo"
+    tech = d / "2-understanding" / "TECH.md"
+    ids = {f"cand-m{i}": "user" for i in range(POLICIES_SHOWN + 20)}
+    tech.write_text(tech.read_text(encoding="utf-8") + "".join(
+        _entry("decision", f"Decision {i}", f"cand-m{i}", "why " * 200) for i in range(POLICIES_SHOWN + 20))
+        + _entry("guideline", "How to work", "cand-g1", "body " * 50), encoding="utf-8")
+    _basis({**ids, "cand-g1": "user"})
+    lines = policy_texts(d)
+    assert len(policies(d)) > POLICIES_SHOWN == len(lines) and lines[0] == "[guideline] How to work"
+    assert "why why" not in "".join(lines)
+    block = render_contract(d, "Demo")
+    assert "How to work" in block and "cognition find --project" in block and "body body" not in block
+
+
 # ── 2 ─────────────────────────────────────────────────────────────────────────
 
 def test_a_policy_that_leaves_the_file_is_not_rendered_again(ws):
@@ -156,7 +176,7 @@ def test_a_policy_that_leaves_the_file_is_not_rendered_again(ws):
     from core.project_agent import contract_for_run, render_contract
     d = ws / "Projects" / "Demo"
     yaml_before = (d / "project-agent.yaml").read_bytes()
-    second = "[decision] **Second policy** Second policy holds."
+    second = "[decision] Second policy"
 
     def carried() -> tuple[str, list, list, str]:
         block = render_contract(d, "Demo")

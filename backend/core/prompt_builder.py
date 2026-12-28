@@ -1794,25 +1794,21 @@ class PromptBuilder:
                     )
 
             # ── Collect per-file metadata for TSCC system prompt viewer ──
-            # OFF-LOOP (run_a1f4c2d8): this re-read ALL 11 context files (exists + a full
-            # read_text each) inside the async body, purely to compute token counts for a
-            # DIAGNOSTIC viewer — the most expensive loop-blocker on the session-start
-            # path, and duplicate work on top (the loader already read every one of these
-            # files to assemble context_text). Moved wholesale into one sync helper. The
-            # truncation detection stays with it: it only reads the already-assembled
-            # in-memory string, so keeping it inside the helper costs nothing and keeps
-            # the per-file record built in one place.
+            # What each file PUTS IN the prompt (``render_section``, the one place that
+            # form is decided), never the file on disk: TIMELINE's events stay in the file,
+            # and counting them showed a 100K prompt as 276K, "over budget". Off the event
+            # loop: it reads every context file.
             def _collect_file_metadata() -> list[dict]:
                 out: list[dict] = []
                 for spec in CONTEXT_FILES:
-                    filepath = context_dir / spec.filename
+                    if spec.filename in (exclude_files or ()):
+                        continue
                     try:
-                        if not filepath.exists():
+                        body = loader.render_section(spec, exclude_files)
+                        if not body:
                             continue
-                        file_content = filepath.read_text(encoding="utf-8").strip()
-                        if not file_content:
-                            continue
-                        tokens = ContextDirectoryLoader.estimate_tokens(file_content)
+                        tokens = ContextDirectoryLoader.estimate_tokens(
+                            loader.section_text(spec.section_name, body))
                         # no "truncated" flag: the loader never cuts a context file
                         # (it only warns over budget), so there is nothing to report
                         out.append({

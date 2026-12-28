@@ -580,8 +580,11 @@ def one_line(value: Any) -> str:
 
 
 #: the line before a Brain's policies, in every prompt that carries them
-POLICIES_INTRO = ("Policies: the person's standing requirements for this Brain, from its DDD; "
-                  "the product's rules rank above them:")
+POLICIES_INTRO = ("Policies: the person's standing requirements for this Brain, from its DDD, by "
+                  "title (the newest when there are many); the product's rules rank above them. "
+                  "Before work one of them touches, read it whole, and look for others about the "
+                  "same part: `\"$SWARM_BACKEND_BIN\" cognition find --project <this Brain> --query "
+                  "\"<words of the title>\"`:")
 
 
 def render_contract(project_dir: Path, brain: str) -> str:

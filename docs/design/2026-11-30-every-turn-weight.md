@@ -2,7 +2,7 @@
 title: 每轮必带的分量：EVOLUTION 按类沉淀、技能宁缺毋滥、pre_send 变慢的根因
 created: 2026-11-30
 updated: 2026-12-24
-status: draft r2 (premise review applied); §1.3 ② rule for standalone corrections superseded 2026-12-24
+status: draft r2 (premise review applied); §1.3 ② rule for standalone corrections superseded 2026-12-24; what the prompt carries of EVOLUTION superseded by 2026-12-28-evolution-prompt-form.md
 ---
 
 # 每轮必带的分量

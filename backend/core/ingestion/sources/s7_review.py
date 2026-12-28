@@ -485,7 +485,7 @@ concluded is in what you said; that is what to record from.{runs}
    kind of judgment that went wrong: the rule that would have prevented it and the sign
    that you are about to make it again, true in any project. A correction's title states
    both, the rule and the signal seen just before the mistake: when it is filed under an
-   entry of its kind, the title is all of it that stays in the file read every turn. Not
+   entry of its kind, the title is all of it that stays in that file. Not
    the story of this incident: the incident's particulars (the screen, API, file or
    project it happened in) go in a unit of their own for that project, when they are worth
    keeping.
