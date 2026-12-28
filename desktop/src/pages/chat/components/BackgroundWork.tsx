@@ -1,7 +1,7 @@
 /**
  * What goes on in the background of a chat (agents, commands, Hive runs), always on the
  * line above the input (TaskStateLine), with the same words whether or not a turn runs:
- * how many, the first two with how long they have run, and a list that opens above the
+ * how many (Hive runs called that, apart from what runs here), the first two with how long they have run, and a list that opens above the
  * line, one row each, where one is brought into view or stopped by itself.
  *
  * - The list lies over the transcript: opening it moves nothing.
@@ -22,7 +22,7 @@ import { openCanvasRuns } from '../../../utils/canvasRuns';
 import { focusAgent } from '../agentFocus';
 import { durationText } from '../durationText';
 import type { TaskItem } from '../taskState';
-import { named } from '../taskStateText';
+import { backgroundCount, named } from '../taskStateText';
 import { tf } from '../tf';
 import { RUNNING_TEXT } from './TabStatusIndicator';
 
@@ -91,7 +91,7 @@ export function BackgroundWork({ tabId, sessionId, items, brief, inTurn, onStopA
         </div>
       )}
       <button {...toggle} data-testid="background-count" className={`flex-shrink-0 rounded-sm cursor-pointer ${FOCUS}`}>
-        <span role="status">{tf(t, 'chat.taskState.background', '{{count}} in background', { count: items.length })}</span>
+        <span role="status">{backgroundCount(t, items)}</span>
       </button>
       {shown.map((i) => (
         <Fragment key={`${i.type}:${i.id}`}>

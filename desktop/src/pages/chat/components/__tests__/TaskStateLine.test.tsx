@@ -53,7 +53,8 @@ describe('the header and the line say one thing', () => {
     ['a question', { kind: 'waits_for_you', what: { type: 'question', id: 'q', title: 'Which way?' } }, 'Waiting for you: Which way?'],
     ['an approval', { kind: 'waits_for_you', what: { type: 'permission', id: 'p', title: 'Bash' } }, 'Waiting for you: approve Bash'],
     ['an unnamed question', { kind: 'waits_for_you', what: { type: 'question', id: null, title: '' } }, 'Waiting for you: your answer'],
-    ['work that goes on', { kind: 'background', items: [AGENT, CMD, RUN] }, '3 in background: Review the parser, Build the app'],
+    ['work that goes on', { kind: 'background', items: [AGENT, CMD, RUN] }, '2 in background, 1 Hive run: Review the parser, Build the app'],
+    ['Hive runs alone', { kind: 'background', items: [RUN, { ...RUN, id: 'so_2', title: 'Clean the docs' }] }, '2 Hive runs: Port the tests, Clean the docs'],
     ['work with no name', { kind: 'background', items: [{ ...CMD, title: '' }] }, '1 in background'],
     ['a turn waiting for the network', { kind: 'waits_network', why: 'network' }, 'Paused: continues by itself when the model can be reached'],
     ['a turn waiting for a sign-in', { kind: 'waits_network', why: 'credentials' }, 'Paused: continues by itself once the model sign-in works'],
@@ -220,6 +221,13 @@ describe('what goes on in the background', () => {
   it('next to a question or a finished-looking state: the state first, then how many', () => {
     both(task({ kind: 'waits_for_you', what: { type: 'question', id: 'q', title: 'Which way?' } }, { background: [agent] }));
     expect(shown()).toBe('?Waiting for you: Which way?·1 in background');
+  });
+
+  it('Hive runs are called that, in Chinese too', async () => {
+    both(task({ kind: 'running' }, { background: [RUN] }));
+    expect(shown()).toBe('1 Hive run·Port the tests');
+    await act(async () => { await i18n.changeLanguage('zh'); });
+    expect(shown()).toBe('1 个 Hive run·Port the tests');
   });
 
   it('the list opens on a click, over the transcript, and Escape or a press outside closes it', () => {

@@ -2,7 +2,7 @@
  * The words of a task state (./taskState), one set for the line above the input and the
  * tab header's label, in the person's language (`chat.taskState`).
  *
- * @exports taskStateLead, waitTitle, named, taskStateText
+ * @exports backgroundCount, taskStateLead, waitTitle, named, taskStateText
  */
 import type { TFunction } from 'i18next';
 import type { TaskItem, TaskState } from './taskState';
@@ -32,6 +32,17 @@ function why(t: TFunction, s: Extract<TaskState, { kind: 'stopped_early' }>): st
   return key ? tf(t, `chat.taskState.error.${key}`, ERROR_TEXT[key]) : tf(t, `chat.taskState.why.${s.why}`, WHY_TEXT[s.why]);
 }
 
+/** How much goes on: this machine's agents and commands are "in background", a Hive run is
+ *  called one. The order is the items' own (./taskState). */
+export function backgroundCount(t: TFunction, items: TaskItem[]): string {
+  const runs = items.filter((i) => i.type === 'run').length;
+  const here = items.length - runs;
+  return [
+    here > 0 && tf(t, 'chat.taskState.background', '{{count}} in background', { count: here }),
+    runs > 0 && tf(t, 'chat.taskState.runs', '{{count}} Hive runs', { count: runs }),
+  ].filter(Boolean).join(tf(t, 'chat.taskState.sep', ', '));
+}
+
 /** What the state says before the things it names; '' for a state with no words. */
 export function taskStateLead(t: TFunction, s: TaskState): string {
   switch (s.kind) {
@@ -39,8 +50,7 @@ export function taskStateLead(t: TFunction, s: TaskState): string {
     case 'waits_network': return s.why === 'credentials'
       ? tf(t, 'chat.taskState.waitsSignIn', 'Paused: continues by itself once the model sign-in works')
       : tf(t, 'chat.taskState.waitsNetwork', 'Paused: continues by itself when the model can be reached');
-    case 'background':
-      return tf(t, 'chat.taskState.background', '{{count}} in background', { count: s.items.length });
+    case 'background': return backgroundCount(t, s.items);
     case 'stopped_early': return tf(t, 'chat.taskState.stopped', 'Stopped before finishing: {{why}}', { why: why(t, s) });
     case 'left': return tf(t, 'chat.taskState.left', '{{count}} still open', { count: s.items.length });
     case 'finished': return tf(t, 'chat.taskState.finished', 'Finished');

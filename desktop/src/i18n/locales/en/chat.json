@@ -147,6 +147,8 @@
     "waitsSignIn": "Paused: continues by itself once the model sign-in works",
     "background_one": "{{count}} in background",
     "background_other": "{{count}} in background",
+    "runs_one": "{{count}} Hive run",
+    "runs_other": "{{count}} Hive runs",
     "stopped": "Stopped before finishing: {{why}}",
     "left_one": "{{count}} still open",
     "left_other": "{{count}} still open",
