@@ -113,7 +113,7 @@ def _group_count(target, tests: int) -> int:
     try:
         import psutil
         room = psutil.virtual_memory().available // GROUP_MEMORY
-    except Exception:  # noqa: BLE001 — not known: no second app
+    except (ImportError, OSError):         # not known: no second app
         room = 1
     return max(1, min(MAX_GROUPS, tests // GROUP_TESTS, (os.cpu_count() or 1) // GROUP_CPUS, room))
 
