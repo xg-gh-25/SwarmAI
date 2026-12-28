@@ -46,14 +46,14 @@ DAEMON_PORT = os.environ.get("SWARM_BACKEND_PORT", "18321")   # set by the daemo
 THUMB_URL_PREFIX = f"http://localhost:{DAEMON_PORT}/api/workspace/file/raw?path="
 
 # ── Audience/outcome/context/tone → desired style traits ─────────────────────
-# Each maps to (formality_pref, mood_keywords, scheme_pref-or-None). Scores are
+# Each maps to (formality_pref, mood_keywords). Scores are
 # additive; nothing is hard-excluded (a low match just ranks lower).
 AUDIENCE_PREF = {
-    "leadership":           (["high", "medium-high"], ["professional", "considered", "authoritative", "editorial", "corporate", "consulting"], None),
-    "customer":             (["medium-high", "medium"], ["professional", "bold", "confident", "editorial", "clean"], None),
-    "team":                 (["medium", "medium-low"], ["clear", "functional", "friendly", "direct"], None),
-    "developer_community":  (["medium", "medium-low", "low"], ["technical", "bold", "playful", "retro", "geeky", "energetic"], None),
-    "social_followers":     (["low", "medium-low"], ["playful", "bold", "loud", "energetic", "expressive", "dramatic", "fun"], None),
+    "leadership":           (["high", "medium-high"], ["professional", "considered", "authoritative", "editorial", "corporate", "consulting"]),
+    "customer":             (["medium-high", "medium"], ["professional", "bold", "confident", "editorial", "clean"]),
+    "team":                 (["medium", "medium-low"], ["clear", "functional", "friendly", "direct"]),
+    "developer_community":  (["medium", "medium-low", "low"], ["technical", "bold", "playful", "retro", "geeky", "energetic"]),
+    "social_followers":     (["low", "medium-low"], ["playful", "bold", "loud", "energetic", "expressive", "dramatic", "fun"]),
 }
 OUTCOME_PREF = {
     "awareness":     ["bold", "loud", "dramatic", "poster", "expressive"],
@@ -194,7 +194,6 @@ def load_cards():
             "mood": [x.strip().lower() for x in field("Mood").split(",") if x.strip()],
             "tone": [x.strip().lower() for x in field("Tone").split(",") if x.strip()],
             "formality": field("Formality").lower(),
-            "density": field("Density").lower(),
             "scheme": field("Scheme").lower(),
             "tagline": field("Tagline"),
             "best_for": field("Best for").lower(),
@@ -219,7 +218,7 @@ def score(card, audience, outcome, context, tone):
             reasons.append(f"{label}: {', '.join(sorted(set(hits))[:3])}")
 
     if audience and audience in AUDIENCE_PREF:
-        forms, moods, _ = AUDIENCE_PREF[audience]
+        forms, moods = AUDIENCE_PREF[audience]
         if card["formality"] in forms:
             s += 2.0; reasons.append(f"formality {card['formality']} fits {audience}")
         kw_hits(moods, 1.5, f"audience {audience}")

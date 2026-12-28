@@ -81,9 +81,9 @@ except ImportError:
 
 
 def _section_dir(project_dir: "Path", section_key: str) -> "Path":
-    """Resolve a six-section dir (③ gates / ④ capabilities / ② knowledge),
-    strangler-aware: new numbered layout (3-gates/, 4-capabilities/,
-    2-understanding/knowledge/) if present, else the old bare dir. Guarded so the
+    """Resolve a six-section dir (③ gates / ④ capabilities),
+    strangler-aware: new numbered layout (3-gates/, 4-capabilities/)
+    if present, else the old bare dir. Guarded so the
     gate stays PORTABLE (a distributed DDD off-host has no SwarmAI core)."""
     try:  # ddd-six-section-fallback
         from core.ddd_paths import ddd_path
@@ -93,12 +93,9 @@ def _section_dir(project_dir: "Path", section_key: str) -> "Path":
         _new = {
             "gates": "3-gates",
             "capabilities": "4-capabilities",
-            "skills": "4-capabilities",
-            "knowledge": "2-understanding/knowledge",
         }.get(section_key, section_key)
         _old = {
             "gates": "gates", "capabilities": "skills",
-            "skills": "skills", "knowledge": "Knowledge",
         }.get(section_key, section_key)
         cand_new = _P(project_dir) / _new
         return cand_new if cand_new.exists() else _P(project_dir) / _old
@@ -446,12 +443,9 @@ def _check_delivery(d: Path, assets: list[dict[str, Any]]) -> tuple[str, str, st
         return ("⑤ Delivery Contract", STATUS_FAIL,
                 "created to govern, not bound yet (P3 bind): " + ", ".join(unbound[:5]))
     has_bindings = (d / "bindings.yaml").exists()
-    if not has_bindings and not assets:
+    if not has_bindings:   # the assets are read from bindings.yaml: none without it
         return ("⑤ Delivery Contract", STATUS_NA, "0-asset pure-knowledge brain — no ⑤ (complete)")
-    if not has_bindings and assets:
-        # assets discovered some other way but no file — shouldn't happen, flag it
-        return ("⑤ Delivery Contract", STATUS_FAIL, "governed assets present but no bindings.yaml")
-    if has_bindings and not assets:
+    if not assets:
         # bindings.yaml exists but declares no governed_assets — could be a bindings: repo project
         return ("⑤ Delivery Contract", STATUS_PASS, "bindings.yaml present (repo/empty governed_assets)")
     # Format each asset as kind:name so two distinct same-kind assets (e.g. two

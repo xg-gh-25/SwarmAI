@@ -660,9 +660,6 @@ class ScenePage:
         """the value of a JavaScript expression in the page (a promise is awaited)"""
         return (await self._call("eval", page=self.id, expr=expr))[0]
 
-    async def seek(self, t, caption=None):
-        await self._call("seek", page=self.id, t=t, caption=caption)
-
     async def jpeg(self):
         return (await self._call("shot", page=self.id, quality=JPEG_Q))[1]
 

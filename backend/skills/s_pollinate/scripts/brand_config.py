@@ -129,11 +129,6 @@ def signature(brand: dict | None = None, user_file: Path | str | None = None) ->
     }
 
 
-def qr_basenames(sig: dict) -> list[str]:
-    """File names of the configured QR images (how an output references them)."""
-    return [Path(p).name for p in sig["qr"].values() if p]
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--signature", action="store_true", help="print the resolved signature only")

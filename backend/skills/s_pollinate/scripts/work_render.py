@@ -91,7 +91,6 @@ FONT_FETCH_WORKERS = 8         # font files of one stylesheet downloaded at the 
 FONT_PROGRESS_MIN = 8          # more files than this to download: one progress line on stderr
 STALE_TMP_S = 3600             # a temporary download this old belongs to a run that was killed
 _READ_CHUNK = 1 << 16
-NAV_TIMEOUT_MS = 60_000
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -1822,7 +1821,6 @@ class _Browser:
             reason = (hello or {}).get("error") or self._stderr_tail() or "the driver printed nothing"
             self._stop(kill=True)
             raise RenderEnvError(f"Chromium did not start ({_one_line(reason, 300)})")
-        self.version = hello.get("version")
 
     def _read(self) -> None:
         stdout = self._proc.stdout

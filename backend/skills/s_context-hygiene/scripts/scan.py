@@ -65,13 +65,6 @@ def _swarmws() -> Path:
 # static map so the scanner still runs — but the live path is preferred so the
 # routing can never drift from context_directory_loader.py (Gate-1 F1 + R30#1).
 # ─────────────────────────────────────────────────────────────────────────────
-_AUTO_GENERATED = {
-    # PROJECTS.md removed 2026-08-14 (in-prompt index deleted — no longer a context file).
-    # KNOWLEDGE.md was retired as a context file 2026-11-24 (SWARMAI.md § My Workspace
-    # is the Knowledge/ map).
-}
-
-
 # CDF's writer is the only writer of these two: an entry leaves only by an override
 # its deciding context declares, or by a withdrawal on the person's words (AGENT R24).
 _CDF_WRITTEN = ("MEMORY.md", "EVOLUTION.md")
@@ -107,9 +100,6 @@ def _load_routing() -> tuple[list[dict], str]:
                 owner = "runtime"
                 sot = ".context/%s (copy-if-missing; the workspace copy IS the real store)" % fn
                 effect = _runtime_effect(fn)
-            if fn in _AUTO_GENERATED:
-                owner = "auto"
-                effect = "AUTO-GENERATED (%s) — never hand-edit the auto part" % _AUTO_GENERATED[fn]
             rows.append({"file": fn, "owner": owner, "source_of_truth": sot, "edit_effect": effect})
         return rows, "live:CONTEXT_FILES (context_directory_loader.py)"
     except Exception as exc:  # noqa: BLE001 — fall back, never crash the scan
@@ -126,10 +116,9 @@ def _load_routing() -> tuple[list[dict], str]:
                          "source_of_truth": "backend/context/%s (overwrite+chmod0444)" % fn,
                          "edit_effect": "EDIT SOURCE + BUILD + RESTART"})
         for fn in runtime:
-            rows.append({"file": fn, "owner": "auto" if fn in _AUTO_GENERATED else "runtime",
-                         "source_of_truth": _AUTO_GENERATED.get(fn, ".context/%s" % fn),
-                         "edit_effect": "AUTO-GENERATED — don't hand-edit" if fn in _AUTO_GENERATED
-                                        else _runtime_effect(fn)})
+            rows.append({"file": fn, "owner": "runtime",
+                         "source_of_truth": ".context/%s" % fn,
+                         "edit_effect": _runtime_effect(fn)})
         # PROJECTS.md row removed 2026-08-14 (no longer a context file).
         return rows, "FALLBACK static map (live import failed: %s)" % type(exc).__name__
 

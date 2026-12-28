@@ -117,7 +117,7 @@ function loadState() {
   if (!existsSync(STATE_FILE)) return null;
   try {
     const s = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
-    return (s?.cdpUrl || s?.wsEndpoint) ? s : null;
+    return s?.cdpUrl ? s : null;
   } catch { return null; }
 }
 
@@ -302,10 +302,6 @@ async function compressDOM(page, maxDepth = 15) {
         if (tag === 'form') {
           const act = node.getAttribute('action');
           if (act) open += ` action="${act}"`;
-        }
-        if (tag === 'a') {
-          const href = node.getAttribute('href');
-          if (href) open += ` href="${href.substring(0,60)}"`;
         }
         open += '>';
         // Skip div wrappers that add no semantic value
@@ -827,7 +823,7 @@ async function main() {
         const opts = {
           sendBtnSel: flag('--send-btn'),
           stopBtnSel: flag('--stop-btn'),
-          busyContainerSel: flag('--busy') || flag('--container'),
+          busyContainerSel: flag('--busy'),
           maxMs: parseInt(flag('--max-ms')) || 60000,
           quietMs: parseInt(flag('--quiet-ms')) || 800,
         };

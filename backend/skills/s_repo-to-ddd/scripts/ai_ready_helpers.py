@@ -322,8 +322,6 @@ def _build_file_tree(repo_path: Path, max_depth: int = 4) -> list[str]:
 def _detect_tech_stack(repo_path: Path) -> dict[str, Any]:
     """Detect languages, frameworks, and build tools from config files."""
     # Count language by file extension
-    lang_counter: Counter = Counter()
-
     try:
         result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "ls-files"],
@@ -641,9 +639,7 @@ def extract_import_graph(repo_path: Path) -> dict[str, Any]:
         # Python: imports always at top (200 lines sufficient)
         # TypeScript: require() can appear anywhere — scan full file (capped at 500 lines)
         scan_limit = 500 if primary_lang in _SEARCH_LANGS else 200
-        pattern = _IMPORT_PATTERNS.get(primary_lang)
-        if not pattern:
-            continue
+        pattern = _IMPORT_PATTERNS[primary_lang]
 
         for line_num, line in enumerate(content.split("\n")[:scan_limit], 1):
             # TypeScript/JS uses search() (require can be mid-line)

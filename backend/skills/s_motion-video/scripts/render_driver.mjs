@@ -25,9 +25,9 @@
 //         every WebSocket is closed (one not under base is listed as blocked); init runs before
 //         any page script; opens url and waits for load. Value: {page}.
 //   eval  {page, expr}                  evaluates the expression (a promise is awaited). Value: its result.
-//   seek  {page, t, caption}            awaits window.__mvSeek(t), or __mvSeek(t, caption) when caption is not null.
 //   shot  {page, quality}               JPEG screenshot of the viewport (CDP, as the frames). Bytes: the JPEG.
-//   frame {page, t, caption, quality}   seek, then shot, in one request. Bytes: the JPEG.
+//   frame {page, t, caption, quality}   awaits window.__mvSeek(t), or __mvSeek(t, caption) when caption is not
+//                                       null, then takes the shot, in one request. Bytes: the JPEG.
 //   cdp   {page, method, params}        one Chrome DevTools Protocol command on the page. Value: its result.
 //   close {page}                        closes the page's context.
 import readline from 'node:readline';
@@ -143,11 +143,6 @@ const OPS = {
   async eval(req) {
     const entry = entryOf(req);
     return { value: await entry.page.evaluate(String(req.expr)), entry };
-  },
-  async seek(req) {
-    const entry = entryOf(req);
-    await seek(entry, req);
-    return { value: null, entry };
   },
   async shot(req) {
     const entry = entryOf(req);

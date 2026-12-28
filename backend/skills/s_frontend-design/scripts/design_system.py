@@ -10,7 +10,6 @@ Usage:
 """
 
 import csv
-import json
 import os
 from core import search, DATA_DIR
 
@@ -19,7 +18,6 @@ from core import search, DATA_DIR
 REASONING_FILE = "ui-reasoning.csv"
 
 SEARCH_CONFIG = {
-    "product": {"max_results": 1},
     "style": {"max_results": 3},
     "color": {"max_results": 2},
     "landing": {"max_results": 2},
@@ -79,38 +77,25 @@ class DesignSystemGenerator:
 
         return {}
 
-    def _apply_reasoning(self, category: str, search_results: dict) -> dict:
-        """Apply reasoning rules to search results."""
+    def _apply_reasoning(self, category: str) -> dict:
+        """The reasoning rule of a product category."""
         rule = self._find_reasoning_rule(category)
 
         if not rule:
             return {
                 "pattern": "Hero + Features + CTA",
                 "style_priority": ["Minimalism", "Flat Design"],
-                "color_mood": "Professional",
                 "typography_mood": "Clean",
                 "key_effects": "Subtle hover transitions",
-                "anti_patterns": "",
-                "decision_rules": {},
-                "severity": "MEDIUM"
+                "anti_patterns": ""
             }
-
-        # Parse decision rules JSON
-        decision_rules = {}
-        try:
-            decision_rules = json.loads(rule.get("Decision_Rules", "{}"))
-        except json.JSONDecodeError:
-            pass
 
         return {
             "pattern": rule.get("Recommended_Pattern", ""),
             "style_priority": [s.strip() for s in rule.get("Style_Priority", "").split("+")],
-            "color_mood": rule.get("Color_Mood", ""),
             "typography_mood": rule.get("Typography_Mood", ""),
             "key_effects": rule.get("Key_Effects", ""),
-            "anti_patterns": rule.get("Anti_Patterns", ""),
-            "decision_rules": decision_rules,
-            "severity": rule.get("Severity", "MEDIUM")
+            "anti_patterns": rule.get("Anti_Patterns", "")
         }
 
     def _select_best_match(self, results: list, priority_keywords: list) -> dict:
@@ -164,12 +149,11 @@ class DesignSystemGenerator:
             category = product_results[0].get("Product Type", "General")
 
         # Step 2: Get reasoning rules for this category
-        reasoning = self._apply_reasoning(category, {})
+        reasoning = self._apply_reasoning(category)
         style_priority = reasoning.get("style_priority", [])
 
         # Step 3: Multi-domain search with style priority hints
         search_results = self._multi_domain_search(query, style_priority)
-        search_results["product"] = product_result  # Reuse product search
 
         # Step 4: Select best matches from each domain using priority
         style_results = self._extract_results(search_results.get("style", {}))
@@ -200,8 +184,6 @@ class DesignSystemGenerator:
             },
             "style": {
                 "name": best_style.get("Style Category", "Minimalism"),
-                "type": best_style.get("Type", "General"),
-                "effects": style_effects,
                 "keywords": best_style.get("Keywords", ""),
                 "best_for": best_style.get("Best For", ""),
                 "performance": best_style.get("Performance", ""),
@@ -221,9 +203,6 @@ class DesignSystemGenerator:
                 "destructive": best_color.get("Destructive", ""),
                 "ring": best_color.get("Ring", ""),
                 "notes": best_color.get("Notes", ""),
-                # Keep legacy keys for backward compat in MASTER.md
-                "cta": best_color.get("Accent", "#F97316"),
-                "text": best_color.get("Foreground", "#1E293B"),
             },
             "typography": {
                 "heading": best_typography.get("Heading Font", "Inter"),
@@ -234,9 +213,7 @@ class DesignSystemGenerator:
                 "css_import": best_typography.get("CSS Import", "")
             },
             "key_effects": combined_effects,
-            "anti_patterns": reasoning.get("anti_patterns", ""),
-            "decision_rules": reasoning.get("decision_rules", {}),
-            "severity": reasoning.get("severity", "MEDIUM")
+            "anti_patterns": reasoning.get("anti_patterns", "")
         }
 
 
@@ -541,18 +518,3 @@ def generate_design_system(query: str, project_name: str = None, output_format: 
     if output_format == "markdown":
         return format_markdown(design_system)
     return format_ascii_box(design_system)
-
-
-# ============ CLI SUPPORT ============
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Generate Design System")
-    parser.add_argument("query", help="Search query (e.g., 'SaaS dashboard')")
-    parser.add_argument("--project-name", "-p", type=str, default=None, help="Project name")
-    parser.add_argument("--format", "-f", choices=["ascii", "markdown"], default="ascii", help="Output format")
-
-    args = parser.parse_args()
-
-    result = generate_design_system(args.query, args.project_name, args.format)
-    print(result)

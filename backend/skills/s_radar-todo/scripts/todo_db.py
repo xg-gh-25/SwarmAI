@@ -56,7 +56,6 @@ DB_PATH = _app_data_dir() / "data.db"
 WORKSPACE_ID = "swarmws"
 
 VALID_STATUSES = ("pending", "overdue", "in_discussion", "handled", "cancelled", "deleted")
-VALID_PRIORITIES = ("high", "medium", "low", "none")
 #: what a new ToDo may have (core/todo_admission: none is never written)
 ADD_PRIORITIES = ("high", "medium", "low")
 OWNERS = ("person", "swarm")
@@ -375,16 +374,8 @@ def _print_work_packet(todo: dict) -> None:
 
     # Also emit JSON for machine consumption
     print("---JSON---")
-    full = _row_to_dict_safe(todo)
-    full["linked_context_parsed"] = ctx
-    print(json.dumps(full, indent=2, default=str))
-
-
-def _row_to_dict_safe(row) -> dict:
-    """Convert sqlite3.Row or dict to plain dict."""
-    if isinstance(row, dict):
-        return row
-    return {k: row[k] for k in row.keys()}
+    todo["linked_context_parsed"] = ctx
+    print(json.dumps(todo, indent=2, default=str))
 
 
 def _add_condition_args(parser: argparse.ArgumentParser, clearable: bool = False,

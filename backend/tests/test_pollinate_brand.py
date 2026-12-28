@@ -40,7 +40,6 @@ def my_brand(tmp_path, monkeypatch):
 def test_shipped_default_carries_no_brand(no_brand):
     sig = brand_config.signature()
     assert sig["watermark"] is None and sig["link"] is None and sig["link_text"] is None
-    assert brand_config.qr_basenames(sig) == []
     assert not brand_config.load_brand()["brand"]["name"]
 
 
@@ -52,7 +51,6 @@ def test_user_file_merges_over_defaults(my_brand):
     assert sig["link_text"] == "acme.example/blog"
     assert sig["qr"]["dark_on_light"] == str(my_brand.parent / "qr" / "acme-dark.png")
     assert sig["qr"]["light_on_dark"] is None
-    assert brand_config.qr_basenames(sig) == ["acme-dark.png"]
 
 
 @pytest.mark.parametrize("body", ["signature: {qr: just-a-string.png}", "signature: [", "- a list"])

@@ -205,12 +205,6 @@ export async function waitForReplyComplete(page, opts = {}) {
     signals.push(quiescence(page, busyContainerSel, quietMs, remaining(), start).catch(() => null));
   }
 
-  if (signals.length === 0) {
-    // No signal to key on — degrade to a bounded settle so we never hang.
-    await sleep(Math.min(quietMs, maxMs));
-    return { done: false, signal: null, timedOut: false, reason: 'no-signal-selectors' };
-  }
-
   // Race all provided signals against the hang-guard cap.
   const winner = await race(firstNonNull(signals), remaining());
   if (winner && winner !== '__timeout__') {

@@ -62,8 +62,6 @@ class BaseSchemaValidator:
         "chart": "ISO-IEC29500-4_2016/dml-chart.xsd",
         # Theme files (common across document types)
         "theme": "ISO-IEC29500-4_2016/dml-main.xsd",
-        # Drawing and media files
-        "drawing": "ISO-IEC29500-4_2016/dml-main.xsd",
     }
 
     # Unified namespace constants
@@ -641,12 +639,11 @@ class BaseSchemaValidator:
                 )
             return True
 
-    def validate_file_against_xsd(self, xml_file, verbose=False):
+    def validate_file_against_xsd(self, xml_file):
         """Validate a single XML file against XSD schema, comparing with original.
 
         Args:
             xml_file: Path to XML file to validate
-            verbose: Enable verbose output
 
         Returns:
             tuple: (is_valid, new_errors_set) where is_valid is True/False/None (skipped)
@@ -673,43 +670,25 @@ class BaseSchemaValidator:
         new_errors = current_errors - original_errors
 
         if new_errors:
-            if verbose:
-                relative_path = xml_file.relative_to(unpacked_dir)
-                print(f"FAILED - {relative_path}: {len(new_errors)} new error(s)")
-                for error in list(new_errors)[:3]:
-                    truncated = error[:250] + "..." if len(error) > 250 else error
-                    print(f"  - {truncated}")
             return False, new_errors
         else:
             # All errors existed in original
-            if verbose:
-                print(
-                    f"PASSED - No new errors (original had {len(current_errors)} errors)"
-                )
             return True, set()
 
     def validate_against_xsd(self):
         """Validate XML files against XSD schemas, showing only new errors compared to original."""
         new_errors = []
-        original_error_count = 0
         valid_count = 0
         skipped_count = 0
 
         for xml_file in self.xml_files:
             relative_path = str(xml_file.relative_to(self.unpacked_dir))
-            is_valid, new_file_errors = self.validate_file_against_xsd(
-                xml_file, verbose=False
-            )
+            is_valid, new_file_errors = self.validate_file_against_xsd(xml_file)
 
             if is_valid is None:
                 skipped_count += 1
                 continue
-            elif is_valid and not new_file_errors:
-                valid_count += 1
-                continue
             elif is_valid:
-                # Had errors but all existed in original
-                original_error_count += 1
                 valid_count += 1
                 continue
 
@@ -725,8 +704,6 @@ class BaseSchemaValidator:
             print(f"Validated {len(self.xml_files)} files:")
             print(f"  - Valid: {valid_count}")
             print(f"  - Skipped (no schema): {skipped_count}")
-            if original_error_count:
-                print(f"  - With original errors (ignored): {original_error_count}")
             print(
                 f"  - With NEW errors: {len(new_errors) > 0 and len([e for e in new_errors if not e.startswith('    ')]) or 0}"
             )
@@ -845,7 +822,7 @@ class BaseSchemaValidator:
             with open(xml_file, "r") as f:
                 xml_doc = lxml.etree.parse(f)
 
-            xml_doc, _ = self._remove_template_tags_from_text_nodes(xml_doc)
+            xml_doc = self._remove_template_tags_from_text_nodes(xml_doc)
             xml_doc = self._preprocess_for_mc_ignorable(xml_doc)
 
             # Clean ignorable namespaces if needed
@@ -907,33 +884,23 @@ class BaseSchemaValidator:
             return errors if errors else set()
 
     def _remove_template_tags_from_text_nodes(self, xml_doc):
-        """Remove template tags from XML text nodes and collect warnings.
+        """Remove template tags from XML text nodes.
 
         Template tags follow the pattern {{ ... }} and are used as placeholders
         for content replacement. They should be removed from text content before
         XSD validation while preserving XML structure.
 
         Returns:
-            tuple: (cleaned_xml_doc, warnings_list)
+            the cleaned xml_doc
         """
-        warnings = []
         template_pattern = re.compile(r"\{\{[^}]*\}\}")
 
         # Create a copy of the document to avoid modifying the original
         xml_string = lxml.etree.tostring(xml_doc, encoding="unicode")
         xml_copy = lxml.etree.fromstring(xml_string)
 
-        def process_text_content(text, content_type):
-            if not text:
-                return text
-            matches = list(template_pattern.finditer(text))
-            if matches:
-                for match in matches:
-                    warnings.append(
-                        f"Found template tag in {content_type}: {match.group()}"
-                    )
-                return template_pattern.sub("", text)
-            return text
+        def process_text_content(text):
+            return template_pattern.sub("", text) if text else text
 
         # Process all text nodes in the document
         for elem in xml_copy.iter():
@@ -944,10 +911,10 @@ class BaseSchemaValidator:
             if tag_str.endswith("}t") or tag_str == "t":
                 continue
 
-            elem.text = process_text_content(elem.text, "text content")
-            elem.tail = process_text_content(elem.tail, "tail content")
+            elem.text = process_text_content(elem.text)
+            elem.tail = process_text_content(elem.tail)
 
-        return lxml.etree.ElementTree(xml_copy), warnings
+        return lxml.etree.ElementTree(xml_copy)
 
 
 if __name__ == "__main__":

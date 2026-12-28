@@ -389,12 +389,7 @@ def create_grid(
                 regions = placeholder_regions[start_slide_num + i]
 
                 # Calculate scale factors using actual slide dimensions
-                if slide_dimensions:
-                    slide_width_inches, slide_height_inches = slide_dimensions
-                else:
-                    # Fallback: estimate from image size at CONVERSION_DPI
-                    slide_width_inches = orig_w / CONVERSION_DPI
-                    slide_height_inches = orig_h / CONVERSION_DPI
+                slide_width_inches, slide_height_inches = slide_dimensions
 
                 x_scale = orig_w / slide_width_inches
                 y_scale = orig_h / slide_height_inches

@@ -30,14 +30,6 @@ import tempfile
 import shutil
 
 
-NS = {
-    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
-    "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
-}
-
-
 def extract_colors(root: Any) -> list[str]:
     """Extract all srgbClr values from a slide XML."""
     colors = []
@@ -217,7 +209,6 @@ def aggregate_style(slides_data: list[dict]) -> dict:
                 all_sizes[f["size_pt"]] += 1
 
         for s in sd["shapes"]:
-            name = s.get("name", "").lower()
             # Detect background images (full-slide sized pictures)
             if s.get("type") == "pic" and s.get("cx", 0) > 8000000 and s.get("cy", 0) > 4000000:
                 bg_images.append({

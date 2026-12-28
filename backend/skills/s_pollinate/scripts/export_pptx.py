@@ -95,7 +95,6 @@ P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"  # slide sec
 # The long side of a slide without a template: 13.333 in, the standard 16:9 width.
 LONG_SIDE_EMU = 12192000
 MIN_SIDE_EMU = 914400        # 1 in, the smallest slide side PowerPoint allows
-MAX_SIDE_EMU = 51206400      # 56 in, the largest
 
 # Placeholder types that can hold the page picture.
 CONTENT_PH = {

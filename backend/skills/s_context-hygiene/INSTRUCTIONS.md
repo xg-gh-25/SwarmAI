@@ -36,7 +36,6 @@ The three classes (read out of `user_customized` + the auto-gen set):
 | **System** (`user_customized=False`) | SWARMAI · IDENTITY · SOUL · AGENT | `backend/context/<F>.md` | Startup **always-overwrites** `.context/` from source + `chmod 0444`. **Edit the SOURCE in `backend/context/`, then BUILD + RESTART.** Editing `.context/` is silently overwritten. |
 | **Runtime** (`user_customized=True`) | SELF · USER · STEERING · TOOLS | `.context/<F>.md` (copy-if-missing) | The `.context/` copy IS the real store. **Edit `.context/` directly — instant effect next session, no build.** |
 | **Runtime, CDF-written** (`user_customized=True`) | MEMORY · EVOLUTION | `.context/<F>.md` (copy-if-missing) | CDF's writer is their only writer: never edit an entry in place. An entry leaves only by an override its deciding context declares, or by a withdrawal the person asks for in this turn's message: `"$SWARM_BACKEND_BIN" py -m scripts.knowledge_withdraw --at <path>:<line> --said "<their words>"` (AGENT R24). |
-| **Auto-generated** | none today — PROJECTS.md (2026-08-14) and KNOWLEDGE.md (2026-11-24) were retired as context files | — | The `Knowledge/` directory map is SWARMAI.md § My Workspace. |
 
 **Discriminator code (cite, re-verify — do not memorize a frozen list):**
 - `backend/core/context_directory_loader.py` seeding block (~L490-526): `spec.user_customized`
