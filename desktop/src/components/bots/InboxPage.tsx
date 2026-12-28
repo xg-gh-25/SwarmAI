@@ -1,8 +1,9 @@
 /**
  * InboxPage — the person's work messages: who waits for an answer, one of them large with the
- * draft ready to send, and beside it what must be done within the week, by day. The rest is
- * counted at the end and listed only once asked for: to do later, past its date, promised or
- * waited for, only to know. Messages of GitHub and the feeds are other Bots'
+ * draft ready to send, and beside it what must be done within the week, by day; then what the
+ * groups the person is in said lately (./followed). The rest is counted at the end and listed
+ * only once asked for: to do later, past its date, promised or waited for, only to know, and
+ * what the person already answered outside the app. Messages of GitHub and the feeds are other Bots'
  * (docs/design/2026-12-27-bots-redesign.md).
  *
  * Replies keep the server's order (newest first); J / K or a click makes another one large.
@@ -24,6 +25,7 @@ import { inboxChatPrompt } from '../inbox/chatPrompt';
 import { Act, Chevron, type Hue, DateTile, Face, Open, Section } from '../look';
 import { dueTile, dueWithin, type Due } from './agenda';
 import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
+import { AnsweredRow, GroupsLately, checkedText } from './followed';
 import { DraftBox, SendButton, sameSender, useItemKeys, useReply, useDiscuss } from './reply';
 import { Decisions, Loops, Tracked, loopsOf, trackedOf } from './decisions';
 
@@ -48,6 +50,8 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   const { picked, pick, hold, passOn, putAway, toChat, gone } = useBots();
   const { reply, aware, replies, others, week } = useInboxItems();
   const trend = useQuery(overlayQuery.inboxItems('trend', 'inbox'));
+  const groups = useQuery(overlayQuery.inboxGroups('inbox'));
+  const answered = useQuery(overlayQuery.inboxAnswered('inbox'));
   const counts = useQuery(overlayQuery.inboxCounts('inbox'));
   const sources = useQuery(overlayQuery.inboxSources());
   const sendRef = useRef<() => void>(() => undefined);
@@ -90,6 +94,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   const row = (zone: string, x: ItemOut, ids: string[], when: string, isLate = false) => (
     <LineRow key={x.id} zone={zone} id={x.id} who={x.author} what={x.ask || x.excerpt} when={when} late={isLate}>
       <Quote text={x.excerpt} small />
+      <p className="bt-note">{checkedText(x, t)}</p>
       <div className="bt-acts">
         <Act small icon="check" onClick={() => seen(ids, t('ui.Bots.done'))} data-testid="inbox-row-done">
           {x.needs_action ? t('ui.Bots.done') : t('ui.Bots.seen')}</Act>
@@ -105,7 +110,8 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
   };
   const know = [...others.filter((x) => !x.when), ...(trend.data ?? []).filter((x) => !gone.has(x.id))];
   const kept = bot ? loopsOf(bot, gone).length + trackedOf(bot, gone).length : 0;
-  const groups: RestGroup[] = [
+  const already = answered.data ?? [];
+  const rest: RestGroup[] = [
     dueGroup('later', t('ui.Bots.restLater'), 'pending_actions', 0),
     dueGroup('late', t('ui.Bots.restLate'), 'event_busy', 'error'),
     { key: 'loops', icon: 'handshake', label: t('ui.Bots.restLoops'), count: kept, body: () => bot && (
@@ -116,6 +122,8 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
     ) },
     { key: 'know', icon: 'visibility', label: t('ui.Bots.restKnow'), count: know.length, body: () => know.map((x) => row('inbox-later', x, [x.id], relTime(x.received_at, t))),
       bulk: { label: t('ui.Bots.allSeen'), run: () => seen(know.map((x) => x.id), t('ui.Bots.seenMany', { count: know.length })) } },
+    { key: 'answered', icon: 'mark_chat_read', label: t('ui.Bots.restAnswered'), count: already.length,
+      body: () => already.map((x) => <AnsweredRow key={x.id} zone="inbox-later" item={x} />) },
   ];
   const channels = [...new Set(mine.map((s) => s.channel_label))].join(t('ui.Bots.listSep'));
   const at = clockTime(counts.data?.updated_at);
@@ -144,7 +152,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
                   <button key={x.id} type="button" className="lk-row text-left" onClick={() => pick('reply', x.id)} data-testid="inbox-item" data-item-id={x.id}>
                     <Face name={x.author} badge={channelIcon(x.source_kind)} />
                     <span className="lk-say">
-                      <span className="lk-cut"><b className="font-semibold">{x.author}</b><small className="ml-2">{x.channel_label} · {relTime(x.received_at, t)}</small></span>
+                      <span className="lk-cut"><b className="font-semibold">{x.author}</b><small className="ml-2">{[x.channel_label, relTime(x.received_at, t), checkedText(x, t)].join(' · ')}</small></span>
                       <span className="lk-cut2 text-[var(--color-text-secondary)]">{x.ask || x.excerpt}</span>
                     </span>
                     <Chevron />
@@ -166,7 +174,8 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
         )}
       </div>
       {aware.isError && !aware.data && <OverlayError compact message={t('ui.InboxOverlay.loadError')} onRetry={() => { void aware.refetch(); }} />}
-      <Rest zone="inbox-rest" groups={groups} />
+      <GroupsLately groups={(groups.data ?? []).filter((g) => !gone.has(g.id))} onSeen={(g) => seen([g.id], t('ui.Bots.seen'))} />
+      <Rest zone="inbox-rest" groups={rest} />
     </>
   );
 }
@@ -187,6 +196,7 @@ function DueRow({ due: { item, ids }, onDone }: { due: Due; onDone: () => void }
         </span>
       </>}>
       <Quote text={item.excerpt} cut={84} small />
+      <p className="bt-note">{checkedText(item, t)}</p>
       <div className="bt-acts">
         <Act small icon="check" onClick={onDone} data-testid="inbox-due-done">{t('ui.Bots.done')}</Act>
         <OpenLink small url={item.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
@@ -216,7 +226,7 @@ function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
         <div className="min-w-0 flex-1">
           <b className="truncate" title={item.author}>{item.author}</b>
           <span className="bt-from-meta">{[item.author_role, item.where || item.channel_label, relTime(item.received_at, t),
-            item.thread_count > 1 && t('ui.InboxOverlay.threadMore', { count: item.thread_count - 1 })].filter(Boolean).join(' · ')}</span>
+            item.thread_count > 1 && t('ui.InboxOverlay.threadMore', { count: item.thread_count - 1 }), checkedText(item, t)].filter(Boolean).join(' · ')}</span>
         </div>
         <OpenLink small url={item.url} label={t('ui.InboxOverlay.reply.openOriginal')} testid="inbox-open-original" />
       </div>

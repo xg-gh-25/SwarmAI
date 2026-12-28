@@ -26,7 +26,8 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
    - ``draft_reply(thread, notes)``: ``core.inbox.drafting.prepare_draft`` with the
      research notes, made by ``bots:<bot id>``: an ordinary Inbox draft of ``ref``'s
      item, which the overlay opens and the send path sends from unchanged. Once per
-     item: a second wake on the same item does not draft again;
+     item, and again when others wrote on after it (``store.draft_outdated``): a second wake
+     on the same item does not draft again;
    - ``close_item(thread)``: marks done the thread's open AWARE items that are past
      their due date or that the person answered elsewhere (``answered_at``); any other
      item stays as it is, whatever was proposed;
@@ -282,8 +283,10 @@ class InboxAdapter:
         item = await db.inbox_get_item(str(thread.ref.get("item_id") or ""))
         if item is None or item["state"] not in _OPEN:
             return "not done: the item is no longer open"
-        if any(str(m or "").startswith(drafting.BOT_MAKER_PREFIX)
-               for m in await db.inbox_item_draft_models(item["id"])):
+        latest = await db.inbox_latest_draft(item["id"])
+        if latest is not None and not store.draft_outdated(item, latest) and any(
+                str(m or "").startswith(drafting.BOT_MAKER_PREFIX)
+                for m in await db.inbox_item_draft_models(item["id"])):
             return "already prepared"
         bot = str(thread.ref.get("bot") or "bot")
         try:
@@ -355,15 +358,19 @@ class InboxAdapter:
         open is opened again (meta ``woken_at``: its one-week age counts from then), so the
         person can send the follow-up from the app; one they dismissed is not, while one
         the one-week window dismissed (meta ``expired_at``, ``store.sweep_items``) is.
-        Never a send."""
+        A group conversation nobody named the person in gets none (its messages are in no
+        list, ``core.inbox.groups``). Never a send."""
         from database import db
         sid, tk = str(thread.ref.get("source_id") or ""), str(thread.ref.get("thread_key") or "")
         if not sid or not tk:
             return "not done: not an Inbox thread"
         rows = await db.inbox_thread_rows(sid, tk, 1)
-        if not rows:
+        item = rows[-1] if rows and rows[-1]["lane"] != "skip" else (
+            await db.inbox_group_item(sid, tk) or (rows[-1] if rows else None))
+        if item is None:
             return "not done: no item of this thread is stored"
-        item = rows[-1]
+        if item["lane"] == "skip" and _meta(item).get("is_group"):
+            return "not done: a group conversation that does not name you gets no draft"
         maker = f"{drafting.BOT_MAKER_PREFIX}{thread.ref.get('bot') or 'bot'}:follow-up:{loop_item}"
         if maker in await db.inbox_item_draft_models(item["id"]):
             return "already prepared"

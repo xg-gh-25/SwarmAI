@@ -51,7 +51,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from core import caller_identity, caller_policy, executors
-from core.inbox import connect, drafting, feedback, heat, runner, send, store
+from core.inbox import connect, drafting, feedback, groups, heat, runner, send, store
 from core.inbox.models import ItemState, Lane, Message, SendStatus
 from schemas.inbox import (
     AvailableSourceOut,
@@ -60,6 +60,7 @@ from schemas.inbox import (
     DraftShownRequest,
     FeedOut,
     FeedsOut,
+    GroupOut,
     InboxCounts,
     ItemActionRequest,
     ItemHeat,
@@ -141,8 +142,29 @@ async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Quer
                      q: str = Query("", max_length=200)) -> list[ItemOut]:
     from database import db
     await store.settle_items()   # snoozed items due again woken, old items swept
-    return [ItemOut(**store.item_out(r))
+    sources = {s["id"]: s for s in await db.inbox_list_sources()}
+    return [ItemOut(**store.item_out(r, sources.get(r["source_id"])))
             for r in await db.inbox_list_items(lane, owner=bot, query=q.strip())]
+
+
+def _week_ago() -> str:
+    return store.ts(store.now() - timedelta(days=store.ITEM_TTL_DAYS))
+
+
+@router.get("/answered", response_model=list[ItemOut])
+async def list_answered(bot: Optional[BotName] = None) -> list[ItemOut]:
+    """What the person answered outside the app in the last week, newest first."""
+    from database import db
+    return [ItemOut(**store.item_out(r)) for r in await db.inbox_answered(_week_ago(), bot)]
+
+
+@router.get("/groups", response_model=list[GroupOut])
+async def list_groups(bot: Optional[BotName] = None) -> list[GroupOut]:
+    """What groups said lately without naming the person, one entry a group."""
+    from database import db
+    sources = {s["id"]: s for s in await db.inbox_list_sources()}
+    rows = await db.inbox_group_entries(state=ItemState.OPEN.value, since=_week_ago(), owner=bot)
+    return [GroupOut(**store.group_out(r, sources.get(r["source_id"]))) for r in rows]
 
 
 @router.get("/items/{item_id}/target", response_model=TargetOut)
@@ -167,10 +189,12 @@ def _evidence(raw: object) -> list[dict]:
             for r in rows if isinstance(r, dict) and r.get("text")] if isinstance(rows, list) else []
 
 
-def _draft_out(row: dict) -> DraftOut:
+async def _draft_out(row: dict) -> DraftOut:
+    from database import db
+    item = await db.inbox_get_item(row["item_id"]) or {}
     return DraftOut(id=row["id"], item_id=row["item_id"], text=row["text"], lang=row["lang"] or "",
                     note=row["note"] or "", created_at=row["created_at"],
-                    evidence=_evidence(row.get("evidence")))
+                    evidence=_evidence(row.get("evidence")), read_at=store.draft_read_at(item, row))
 
 
 async def _make_draft(item: dict) -> dict:
@@ -185,18 +209,21 @@ async def _make_draft(item: dict) -> dict:
 
 @router.get("/items/{item_id}/draft", response_model=DraftOut)
 async def get_draft(item_id: str) -> DraftOut:
-    """The latest draft; the first read makes one (one at a time per item)."""
+    """The latest draft; the first read makes one (one at a time per item), and so does one
+    after others wrote on in the conversation: a draft from before is never offered."""
     from database import db
     item = await _item(item_id)
     lock = _draft_locks.setdefault((id(asyncio.get_running_loop()), item_id), asyncio.Lock())
     async with lock:
         latest = await db.inbox_latest_draft(item_id)
-        return _draft_out(latest or await _make_draft(item))
+        if latest is not None and store.draft_outdated(item, latest):
+            latest = None
+        return await _draft_out(latest or await _make_draft(item))
 
 
 @router.post("/items/{item_id}/redraft", response_model=DraftOut)
 async def redraft(item_id: str) -> DraftOut:
-    return _draft_out(await _make_draft(await _item(item_id)))
+    return await _draft_out(await _make_draft(await _item(item_id)))
 
 
 def _text_sha(text: str) -> str:
@@ -249,7 +276,9 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
       which the next triage of the source reads as an example.
     - ``mute_sender`` (REPLY only): ``to_aware``, plus the sender joins the source's
       ``quiet_senders`` and every open or snoozed REPLY item of that sender moves to AWARE.
-    - ``reopen`` (a dismissed TREND item only): see below, taken back.
+    - ``reopen``: a dismissed TREND item, taken back (below); or a ``replied`` item the
+      person answered outside the app, still open after all: with it the items of its thread
+      closed by the same answer, which closes none of them again (``db.inbox_take_back``).
 
     A dismissed feed item asks for less like it: the next day's pick reads it
     (``trends.summarize``), and it is no measure of the Inbox Bot's. Any other action has no
@@ -257,6 +286,11 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
     from database import db
     item = await _item(item_id)
     stamp = store.now()
+    if body.action == "reopen" and item["state"] == ItemState.REPLIED.value:
+        if not await db.inbox_take_back(item_id, store.ts(stamp)):
+            raise HTTPException(status_code=409, detail={
+                "code": "not_answered", "message": "the reply went out from the app"})
+        return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
     if body.action == "reopen":
         if item["lane"] != Lane.TREND.value or not await db.inbox_update_item(
                 item_id, store.ts(stamp), expect_state=ItemState.DISMISSED.value, state=ItemState.OPEN.value):
@@ -371,6 +405,9 @@ async def items_action(body: ItemsActionRequest) -> ItemsActionOut:
         item = await db.inbox_get_item(item_id)
         if item is None or item["state"] != ItemState.OPEN.value or item_id in handled:
             continue
+        if item["origin"] == groups.ORIGIN and body.as_of is not None \
+                and (store.parse_ts(item["updated_at"]) or body.as_of) > body.as_of:
+            continue        # the group said more, or its lines were made, after the press: not seen yet
         rows = [item] if item["lane"] == Lane.PROPOSED.value else [item] + await db.inbox_thread_items(
             item["source_id"], item["thread_key"], item["lane"], ItemState.OPEN.value)
         for row in rows:

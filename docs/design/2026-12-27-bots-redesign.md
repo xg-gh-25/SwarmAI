@@ -30,6 +30,15 @@ wake failed.
   definition, no wake and no message of their own.
 - **A connected work channel is always listed.** Without an Inbox Bot (the person deleted it)
   the Inbox shows as a channel Bot does (`roster.inbox_alone`), and what waits there counts.
+- **An item follows what happens after it arrived** (`core/inbox/follow_up.py`,
+  `2026-11-20-inbox.md` §11.6): answered in another place or with a reaction it goes, and stands
+  in "You already answered" with where, when and "Still open", which is written at once and never
+  undone by the same answer. When others wrote on, its sentence, date and draft are made again;
+  a draft from before is never offered. It says when it was last checked, or that its channel
+  cannot be read.
+- **A group is no person waiting.** Only a message that names the person can wait for a reply.
+  What a group said is one row in "Groups lately", after what waits and what is due: who, how
+  many messages, a few lines, "Seen". It is in no number, here or on the overview.
 - **What is put away can be taken back** for a few seconds: it is hidden and uncounted at
   once, and written only when the way back is over (its line went, something else was put
   away, the page or the window was left). Taking it back therefore needs no reverse action on
@@ -140,6 +149,8 @@ Nobody resolves a comment after the merge, so the review site calls it open for 
 - Storing the owner on each source: a migration, and items that could end up with none.
 - Asking the model at every round whether a problem is gone, or trusting a later change's title:
   the first costs without news, the second says fixed when only the file was touched.
+- Reading the Inbox again by itself while its page is open: the reply being written could move
+  away under the person. It is read when the page opens and after each action.
 - Making the channel Bots full Bots with a definition and wakes: nothing they do needs one.
 - A Bot switcher in the bar, or a menu: with twenty Bots nobody sees which ones exist.
 - A list and a detail pane for every Bot: every page then reads as a tree of rows.

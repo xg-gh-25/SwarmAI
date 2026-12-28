@@ -8,8 +8,13 @@ Routes:
 - ``GET  /api/inbox/counts``                    -> ``InboxCounts``   (tab counts and the nav badge)
 - ``GET  /api/inbox/items?lane=reply|proposed|aware|trend`` -> ``list[ItemOut]`` (open items, one row per
   thread (its newest open item, ``thread_count`` = the open items of the thread in that lane), newest first)
+- ``GET  /api/inbox/answered``                  -> ``list[ItemOut]`` (closed in the last week because the
+  person answered outside the app: ``answered`` says how; ``reopen`` takes it back)
+- ``GET  /api/inbox/groups``                    -> ``list[GroupOut]`` (what groups said lately without naming
+  the person, one entry a group, newest first; in no lane and no count)
 - ``GET  /api/inbox/items/{id}/target``         -> ``TargetOut``     (resolved fresh from the source)
-- ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft; made on first read)
+- ``GET  /api/inbox/items/{id}/draft``          -> ``DraftOut``      (the latest draft; made on first read,
+  and again when others wrote on in the conversation since)
 - ``POST /api/inbox/items/{id}/redraft``        -> ``DraftOut``
 - ``POST /api/inbox/items/{id}/draft/shown`` ``DraftShownRequest`` -> ``DraftShownOut`` (the desktop UI
   displayed that draft with that text; 403 caller is not the person, 409 ``draft_mismatch`` /
@@ -81,6 +86,17 @@ class InboxCounts(BaseModel):
     updated_at: Optional[str] = None  # the latest successful pull of any source
 
 
+class AnsweredOut(BaseModel):
+    """How the person answered outside the app (``core/inbox/follow_up.py``)."""
+    # chat: in their 1:1 DM with the author · thread: in the same thread · group: at the top
+    # level of the same group · mail: by mail · reaction: they reacted to the message
+    how: Literal["chat", "thread", "group", "mail", "reaction"]
+    at: str
+    url: str = ""
+    where: str = ""              # the group's name (thread, group)
+    emoji: str = ""              # the reaction's name
+
+
 class ItemOut(BaseModel):
     id: str
     lane: LaneName
@@ -113,6 +129,27 @@ class ItemOut(BaseModel):
     when: str = ""
     batch: str = ""
     confidence: Optional[int] = None  # PROPOSED items: how sure their producer is, 0-10
+    checked_at: str = ""         # when its conversation was last read (its arrival until then)
+    source_down: bool = False    # its source cannot be read now: it may have changed since `checked_at`
+    moved_at: Optional[str] = None  # others wrote on then: a draft with an earlier `read_at` is out of date
+    answered: Optional[AnsweredOut] = None  # a `replied` item the person answered outside the app
+
+
+class GroupOut(BaseModel):
+    """What one group said lately without naming the person (``core/inbox/groups.py``).
+    ``POST /items/actions`` ``done`` with its id puts it away until something new is said."""
+    id: str
+    source_id: str
+    source_kind: str
+    channel_label: str
+    name: str                    # "#team", or the members of a group DM
+    people: list[str] = Field(default_factory=list)  # who spoke, the latest first
+    messages: int = 0            # in the day up to the newest, those already seen left out
+    summary: str = ""            # 2 to 4 lines; "" until it is made
+    summary_until: Optional[str] = None  # the newest message the lines are about
+    received_at: str             # the newest message
+    url: str = ""
+    source_down: bool = False
 
 
 class TargetOut(BaseModel):
@@ -141,6 +178,7 @@ class DraftOut(BaseModel):
     created_at: str
     #: the research notes of a draft a Bot prepared ahead (design 2026-11-27-bots §8.2 B)
     evidence: list[DraftEvidence] = []
+    read_at: str = ""            # when the conversation was read for it (against ItemOut.moved_at)
 
 
 class DraftShownRequest(BaseModel):
@@ -191,7 +229,8 @@ class ItemActionRequest(BaseModel):
     # later: snooze (``until``, default 3h) · dismiss: handled elsewhere / not sending ·
     # done: seen (需要知道) · to_aware: no reply expected, keep it in 需要知道 ·
     # mute_sender: this sender never waits on a reply again (the source's ``quiet_senders``)
-    # reopen: a dismissed feed item only: less like it is not asked for any more
+    # reopen: a dismissed feed item (less like it is not asked for any more), or an item closed
+    # because the person answered outside the app (it is still open)
     action: Literal["later", "dismiss", "done", "to_aware", "mute_sender", "reopen"]
     until: Optional[Literal["3h", "tomorrow", "next_week"]] = None
     # when the person pressed it: what came to its thread after that is not theirs to close yet

@@ -16,6 +16,7 @@ Key public symbols:
 - ``Identity``    who the person is inside one source (ids, handles, mail aliases)
 - ``Message``     one message as a source returns it (normalised)
 - ``Thread``      a thread fetched fresh, with the resolved reply target
+- ``Look``        an open item's conversation read again, with the person's reactions on it
 - ``ReplyTarget`` the resolved recipients of a reply and the flags a person must see
 - ``PullResult``  what one ``pull`` returns: new messages and the next cursor
 - ``SendReceipt`` what a source returns after sending, or after finding a sent reply
@@ -40,12 +41,15 @@ class Lane(str, Enum):
     PROPOSED = "proposed"  # 代拟: a draft a job or skill submitted; sent only on a click
     AWARE = "aware"        # 需要知道: worth knowing, no answer expected
     TREND = "trend"        # 趋势: feed and watched-repo items
-    SKIP = "skip"          # bots, bulk mail, calendar invites: counted only
+    SKIP = "skip"          # bots, bulk mail, calendar invites: counted only; and what a group
+                           # said without naming the person, shown as one entry (core.inbox.groups)
 
 
 class ItemState(str, Enum):
     OPEN = "open"
-    REPLIED = "replied"      # sent from the Inbox, or the person replied elsewhere (seen on pull)
+    # sent from the Inbox, or the person answered elsewhere (seen on pull: meta ``answered``
+    # says how, core.inbox.follow_up)
+    REPLIED = "replied"
     DONE = "done"            # 知道了 / 已完成
     # 不用回 / 不发; also an open item past the one-week window (meta ``expired_at``) and the
     # product's own Slack notice (meta ``product_notice``), neither the person's action
@@ -98,6 +102,18 @@ class ThreadRef:
         data = {k: v for k, v in self.data.items() if k not in self.PER_MESSAGE_FIELDS}
         return f"{self.source_kind}:{json.dumps(data, sort_keys=True, ensure_ascii=False)}"
 
+    def conversation(self) -> str:
+        """The conversation the thread is in: a chat channel (``channel``) holds many threads;
+        any other source's thread is a conversation of its own."""
+        channel = self.data.get("channel")
+        return f"{self.source_kind}:{channel}" if channel else self.key()
+
+    def of_one(self, message_ts: str) -> "ThreadRef":
+        """The ref of a message at the top level of a group chat as an item of its own: several
+        talks run side by side there, so answering one must not end another. ``at`` is only part
+        of the key; a reply still goes to the top level."""
+        return ThreadRef(self.source_kind, {**self.data, "at": message_ts})
+
 
 @dataclass(frozen=True)
 class Identity:
@@ -127,8 +143,9 @@ class Message:
     url: str = ""
     title: str = ""  # a mail subject, an issue title, a feed headline
     # Facts the deterministic rules read; a source fills what it knows.
-    is_direct: bool = False        # a DM, or mail with the person in To
-    mentions_me: bool = False      # @me, review requested, GitHub reason "mention"
+    is_direct: bool = False        # a 1:1 DM, or mail with the person in To
+    mentions_me: bool = False      # @me by name, review requested, GitHub reason "mention"
+    is_group: bool = False         # said in a chat of several people (a channel, a group DM)
     is_bot: bool = False           # bot, no-reply, automated sender
     is_bulk: bool = False          # list mail, the person only in Cc/Bcc, large DL
     is_invite: bool = False        # calendar invite
@@ -156,6 +173,16 @@ class Thread:
     ref: ThreadRef
     messages: tuple[Message, ...]
     target: Optional[ReplyTarget]  # None when the source cannot reply here
+
+
+@dataclass(frozen=True)
+class Look:
+    """What an open item's conversation holds now (``core.inbox.follow_up``). ``messages``: the
+    conversation from the item on, the person's own included. ``reactions``: the names of the
+    person's own reactions on the item's message; None when they could not be read."""
+
+    messages: tuple[Message, ...] = ()
+    reactions: Optional[tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)

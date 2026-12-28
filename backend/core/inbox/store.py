@@ -58,6 +58,17 @@ Rules this module keeps:
   triage examples never see it) and never touches ``inbox_sends``; an expired item may be
   opened again (``bot_input.follow_up_draft``), one the person dismissed may not. The
   runner sweeps every cycle, and ``settle_items`` before the list and the counts answer.
+- **How it was answered, and since when it is known** (``core/inbox/follow_up.py``): an item
+  closed because the person answered outside the app keeps how in its meta (``answered``:
+  ``how``, ``at``, ``url``, ``where``, ``emoji``, ``id``), shown while it is ``replied``;
+  ``checked_at`` is the last time its conversation was read (its arrival before that), and
+  ``source_down`` says its source cannot be read now. ``moved_at``: others wrote on after it; a
+  draft made before that is out of date (``draft_outdated``).
+  ``draft_read`` is when the thread was read for the latest draft.
+- **Each message to the person at the top level of a group is an item of its own**
+  (``item_ref``): two people asking there are two rows, and answering one leaves the other.
+- **A group's talk is one entry** (``core/inbox/groups.py``, ``group_out``): in no lane and in no
+  count.
 - **The product's own notices are never items.** The Inbox Bot posts through the SwarmAI
   Slack bot into its DM with the person, which the person's Slack source pulls back. The
   bot's ids are kept in that source's config (``delivery_bot_ids``, written by
@@ -70,7 +81,7 @@ Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel
 ``ensure_sources_loaded``, ``sync_feed_source``, ``open_source``, ``identity_from_row``,
 ``message_to_item_row``, ``item_message``, ``item_out``, ``quiet_senders``, ``send_out``, ``source_out``,
 ``counts``, ``settle_items``, ``sweep_items``, ``woken_meta``, ``delivery_bot_ids``,
-``remember_delivery_bot``, ``ITEM_TTL_DAYS``, ``mark_auth_failed``, ``delete_source_rows``,
+``remember_delivery_bot``, ``group_out``, ``item_ref``, ``draft_outdated``, ``draft_read_at``, ``ITEM_TTL_DAYS``, ``mark_auth_failed``, ``delete_source_rows``,
 ``purge_send``, ``SendInFlight``,
 ``latency_by_source``, ``latency_overall``, ``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
 """
@@ -348,6 +359,14 @@ def _heat(value: Any) -> Optional[dict]:
     return {"value": number, "unit": unit} if isinstance(unit, str) and unit else None
 
 
+def item_ref(msg: Message) -> ThreadRef:
+    """The thread an item of *msg* is grouped by and answered in (module docstring)."""
+    data = msg.thread.data
+    if msg.is_group and msg.mentions_me and data.get("channel") and not data.get("thread_ts"):
+        return msg.thread.of_one(msg.external_id.partition(":")[2])
+    return msg.thread
+
+
 def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optional[Lane],
                         *, origin: str = "pull", state: ItemState = ItemState.OPEN,
                         reason: str = "", producer: Optional[str] = None,
@@ -357,10 +376,12 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
     excerpt is the first 2,000 characters (drafts and sends fetch the thread again).
     ``product_notice``: written by the product's own Slack delivery bot (meta
     ``product_notice``)."""
-    stamp = ts(now())
+    stamp, ref = ts(now()), item_ref(msg)
     meta = {"is_direct": msg.is_direct, "mentions_me": msg.mentions_me, "is_bot": msg.is_bot,
-            "is_bulk": msg.is_bulk, "watched": msg.watched,
+            "is_bulk": msg.is_bulk, "watched": msg.watched, "is_group": msg.is_group,
             "where": _short(msg.extra.get("where")), "author_role": _short(msg.extra.get("author_role"))}
+    if msg.is_group:
+        meta.update(group_name=_short(msg.extra.get("channel_name")), group_dm=bool(msg.extra.get("group_dm")))
     if msg.extra.get("external"):
         meta["external"] = True     # the source says the author is outside the organisation
     if msg.extra.get("automatic"):
@@ -379,8 +400,8 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
         meta["product_notice"] = True
     return {
         "id": new_id("it"), "source_id": source_id, "external_id": msg.external_id,
-        "source_kind": msg.thread.source_kind, "thread_key": msg.thread.key(),
-        "thread_ref": ref_to_json(msg.thread), "origin": origin,
+        "source_kind": ref.source_kind, "thread_key": ref.key(),
+        "thread_ref": ref_to_json(ref), "origin": origin,
         "author": _short(msg.author_name or msg.author_id), "author_id": _short(msg.author_id),
         "received_at": ts(msg.received_at), "title": _short(msg.title, 500),
         "excerpt": (msg.text or "")[:EXCERPT_CHARS], "url": _short(msg.url, 2_000),
@@ -437,6 +458,7 @@ def item_message(row: dict) -> Message:
         url=row["url"], title=row["title"], is_direct=bool(meta.get("is_direct")),
         mentions_me=bool(meta.get("mentions_me")), is_bot=bool(meta.get("is_bot")),
         is_bulk=bool(meta.get("is_bulk")), watched=bool(meta.get("watched")),
+        is_group=bool(meta.get("is_group")),
         extra={"heat": heat} if heat is not None else {})
 
 
@@ -458,13 +480,45 @@ def _where(row: dict, meta: dict) -> str:
     if meta.get("is_direct"):
         return _t("dm", label=label)
     if meta.get("mentions_me"):
-        return _t("mention", label=label)
+        return _t("mention", label=group_label(meta) or label)
     return label
 
 
-def item_out(row: dict) -> dict:
+def group_label(meta: dict) -> str:
+    """A group as people name it: ``#channel``, or the members of a group DM; "" unknown."""
+    name = str(meta.get("group_name") or "")
+    return f"#{name}" if name and not meta.get("group_dm") and not name.startswith("#") else name
+
+
+def source_down(source: Optional[dict]) -> bool:
+    """Whether the source cannot be read now: what is stored of it may have changed since."""
+    return bool(source) and source.get("health") in (SourceHealth.AUTH_FAILED.value, SourceHealth.ERROR.value)
+
+
+def draft_outdated(item: dict, draft: dict) -> bool:
+    """Whether others wrote on in the conversation after it was read for *draft* (``moved_at``)."""
+    moved = str(json.loads(item.get("meta") or "{}").get("moved_at") or "")
+    return bool(moved) and draft_read_at(item, draft) < moved
+
+
+def draft_read_at(item: dict, draft: dict) -> str:
+    """When the conversation was read for *draft*: kept for the latest one (meta
+    ``draft_read``), else when the draft was stored."""
+    read = json.loads(item.get("meta") or "{}").get("draft_read") or {}
+    return str((read.get("at") if read.get("id") == draft.get("id") else "") or draft.get("created_at") or "")
+
+
+def _answered(row: dict, meta: dict) -> Optional[dict]:
+    answered = meta.get("answered")
+    if row["state"] != ItemState.REPLIED.value or not isinstance(answered, dict):
+        return None
+    return {k: str(answered.get(k) or "") for k in ("how", "at", "url", "where", "emoji")}
+
+
+def item_out(row: dict, source: Optional[dict] = None) -> dict:
     """An item as ``schemas.inbox.ItemOut`` fields (a mail item's title and excerpt, and
-    the ``ask`` made from them, repaired as in ``_repaired``)."""
+    the ``ask`` made from them, repaired as in ``_repaired``). *source*: its source's row, for
+    whether it can be read now."""
     row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
     received = parse_ts(row["received_at"]) or now()
@@ -486,7 +540,20 @@ def item_out(row: dict) -> dict:
         "floor_reason": str(meta.get("floor_reason") or ""),
         "when": agenda.when(row), "batch": agenda.batch(row),
         "confidence": _confidence(row, meta),
+        "checked_at": max(str(meta.get("checked_at") or ""), row["created_at"]),
+        "source_down": source_down(source), "moved_at": meta.get("moved_at"),
+        "answered": _answered(row, meta),
     }
+
+
+def group_out(row: dict, source: Optional[dict] = None) -> dict:
+    """A group's entry (``core/inbox/groups.py``) as ``schemas.inbox.GroupOut`` fields."""
+    group = json.loads(row.get("meta") or "{}").get("group") or {}
+    return {"id": row["id"], "source_id": row["source_id"], "source_kind": row["source_kind"],
+            "channel_label": channel_label(row["source_kind"]), "name": row["title"],
+            "people": [str(p) for p in group.get("people") or []], "messages": int(group.get("messages") or 0),
+            "summary": row["excerpt"], "summary_until": group.get("summary_until"),
+            "received_at": row["received_at"], "url": row["url"], "source_down": source_down(source)}
 
 
 #: a proposal's confidence as a producer wrote it into its question before submissions had a
@@ -567,15 +634,17 @@ async def remember_delivery_bot(source_id: str, ids: Any) -> bool:
 
 def woken_meta(row: dict, at: datetime) -> str:
     """The item's meta for opening it again at *at*: ``woken_at`` set (its age counts from
-    then), ``expired_at`` removed."""
+    then), ``still_open_at`` too (only what the person says after it answers it), and how it
+    ended before (``expired_at``, ``answered``) removed."""
     try:
         meta = json.loads(row.get("meta") or "{}")
     except ValueError:
         meta = {}
     if not isinstance(meta, dict):
         meta = {}
-    meta["woken_at"] = ts(at)
-    meta.pop("expired_at", None)
+    meta["woken_at"] = meta["still_open_at"] = ts(at)
+    for ended in ("expired_at", "answered", "reactions_seen"):
+        meta.pop(ended, None)
     return json.dumps(meta, ensure_ascii=False)
 
 

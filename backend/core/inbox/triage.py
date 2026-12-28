@@ -21,6 +21,9 @@ carries, and that call is only parsed. Afterwards these checks decide:
   as AWARE for such an answer: nothing lifts an answer nobody waits on into REPLY. Measured
   on the owner's install: a third of the reply lane carried a reason saying no reply was
   needed, under a prompt that told the model to keep the suggested lane;
+- in a group (``Message.is_group``: a channel, a room, a group DM) only a message that names the
+  person can wait for their reply. Every other one is SKIP by rule, never sent to the model, and
+  shows in its group's one entry (``core.inbox.groups``). No floor and no history raises it;
 - no item ends below its ``floor``: a DM, an @mention or mail with the person in To may be
   lowered to AWARE, never to TREND or SKIP; and when the person replied to its author on the
   same source in the last ``HISTORY_DAYS`` days its floor is REPLY (for an answer whose
@@ -96,10 +99,11 @@ def rule_lane(msg: Message, me: Identity, category: SourceCategory,
     verdict. Direct messages, mentions and mail with the person in To get lane REPLY with
     floor AWARE: the model may lower them to AWARE, never to SKIP.
 
-    Order matters when a message carries several flags: a feed is always TREND; a bot,
+    Order matters when a message carries several flags: a feed is always TREND; what is said in
+    a group without naming the person is SKIP, sure (a bot's too: it is in the group's entry); a bot,
     no-reply sender or calendar invite is SKIP even when it addresses the person (it expects
     no answer), and so is a build run's notice (``BUILD_REASONS``, not sent to the model); a direct message or mention is REPLY even in list mail or a watched channel
-    (an explicit ask is never dropped below AWARE); bulk mail, watched channels and any other
+    (an explicit ask is never dropped below AWARE); bulk mail and any other
     conversation message are AWARE with no floor, for the model to judge. A sender in
     *quiet* (the person said this sender never waits on a reply) is AWARE with no floor; the
     runner keeps it out of REPLY whatever the model answers (``runner.clamp_lane``)."""
@@ -107,6 +111,8 @@ def rule_lane(msg: Message, me: Identity, category: SourceCategory,
         return None
     if category == SourceCategory.FEED:
         return RuleVerdict(Lane.TREND, None)
+    if msg.is_group and not msg.mentions_me:
+        return RuleVerdict(Lane.SKIP, Lane.SKIP)
     if msg.is_bot or msg.is_invite:
         return RuleVerdict(Lane.SKIP, None)
     if msg.extra.get("reason") in BUILD_REASONS:

@@ -85,11 +85,12 @@ async def record(item: dict, action: str, *, origin: str = "",
         return False
 
 
-async def record_thread_replied(source_id: str, thread_key: str, until: str, *,
-                                origin: str = "elsewhere") -> int:
+async def record_thread_replied(source_id: str, thread_key: str, until: str, *, origin: str = "elsewhere",
+                                waiting_only: bool = False) -> int:
     """The person wrote in a thread at *until*: a ``replied`` row for every open item of
     it received at or before then that waited on them. Call it before the items are
-    closed. Returns the rows written."""
+    closed. An item they took back after that is not one it answers. *waiting_only*: not the AWARE items without a date, for an answer given in another
+    place than the thread. Returns the rows written."""
     from database import db
     try:
         rows = await db.inbox_open_thread_rows(source_id, thread_key, until)
@@ -98,6 +99,10 @@ async def record_thread_replied(source_id: str, thread_key: str, until: str, *,
         return 0
     written = 0
     for row in rows:
+        meta = json.loads(row.get("meta") or "{}")
+        if (origin == "elsewhere" and str(meta.get("still_open_at") or "") >= until) \
+                or (waiting_only and row["lane"] == "aware" and not meta.get("due")):
+            continue
         written += bool(await record(row, "replied", origin=origin))
     return written
 

@@ -302,6 +302,18 @@ export const overlayQuery = {
     staleTime: OVERLAY_STALE_MS,
     retry: false,
   }),
+  inboxAnswered: (bot: InboxBot) => ({
+    queryKey: ['overlay', 'inbox', 'answered', bot] as const,
+    queryFn: () => inboxService.answered(bot),
+    staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
+  inboxGroups: (bot: InboxBot) => ({
+    queryKey: ['overlay', 'inbox', 'groups', bot] as const,
+    queryFn: () => inboxService.groups(bot),
+    staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
   inboxSends: (filter: SendsFilter, bot: InboxBot) => ({
     queryKey: ['overlay', 'inbox', 'sends', bot, filter] as const,
     queryFn: () => inboxService.sends(filter, bot),

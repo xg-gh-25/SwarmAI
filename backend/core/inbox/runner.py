@@ -20,9 +20,11 @@ One pull of a source:
    (``send.reconcile_unknown``, before the pull, so a pull that takes its whole budget never
    leaves an unknown send unsettled).
 2. ``pull(cursor)``.
-3. Each message: the person's own (``Identity.is_me``) is never stored; it closes the open
-   REPLY / PROPOSED items of its thread received at or before it (``replied``), after a
-   ``replied`` owner-feedback row is written for each open item it answers, any lane
+3. The open items an older version stored are sorted once by today's rules
+   (``groups.resort``). Then each message: the person's own (``Identity.is_me``) is never
+   stored; it closes what it answers by rule (``follow_up.answered_by``: the items of its
+   thread that wait on them, received at or before it; the rest of a 1:1 DM is step 7's), after a
+   ``replied`` owner-feedback row is written for each open item it answers
    (``core.inbox.feedback``), and goes, in memory only, to the Bots' open loops
    (``core.inbox.open_loops.hand_off``, with the others' messages of a conversation
    source, without their text). A message of the product's own Slack delivery bot (an
@@ -33,6 +35,9 @@ One pull of a source:
    items and items an earlier batch did not cover go to ``triage.triage`` in batches, each
    candidate id being the item's row id. The answer's lane is applied, never below the
    rule's floor and never to PROPOSED (only ``inbox submit`` makes those).
+   A message said in a group without naming the person is stored as SKIP, triaged, with no
+   candidate: ``groups.update`` keeps one entry a group, after step 7. One whose mention only a
+   later search shows becomes an item then (``db.inbox_raise_mention``).
 4. Health: ``SourceAuthError`` -> ``auth_failed`` with its ``fix`` (Needs You shows it),
    any other error -> ``error``; neither is retried before the next interval. An ``error``
    of an ``mcp:<server>`` source that most likely means an expired sign-in (an
@@ -62,6 +67,12 @@ One pull of a source:
    ``BUDGET_CUT_NOTE`` as its ``last_error``; its health stands the first time, and the
    second pull in a row cut that way is an ``error`` (with the fix and the failing streak
    above): a call that hangs on every pull is a failure the person sees.
+
+7. Follow-up (the Inbox Bot's own sources, ``core.inbox.owners``), once the pull's cursor and
+   health are stored: the open items are followed (``follow_up.run``: answered elsewhere, by a
+   reaction, or moved on), its reads in what the pull left of the source's budget; then the
+   groups' entries (``groups.update``). Neither can fail the pull, change the source's health or
+   put off its next pull.
 
 Triage floors: a direct message or mention whose author the person replied to on the same
 source in the last ``triage.HISTORY_DAYS`` days (an item of theirs closed as replied, or a
@@ -99,7 +110,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.inbox import health as source_health
-from core.inbox import feedback, send, store, triage, trends
+from core.inbox import feedback, follow_up, groups, send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
 from core.inbox.owners import INBOX, SIGNALS, owner_of
 from core.inbox.sources.base import SourceAuthError
@@ -122,6 +133,7 @@ REMOVE_WAIT_S = 15.0   # how long a removal waits for a running pull before answ
 BACKOFF_BASE_S = 300.0       # the first rate-limit backoff without Retry-After (2x the 150 s interval)
 BACKOFF_CAP_S = 1800.0       # the longest backoff without Retry-After
 RETRY_AFTER_CAP_S = 3600.0   # the longest Retry-After honoured as given
+
 
 _LANE_RANK = {Lane.REPLY: 0, Lane.AWARE: 1, Lane.TREND: 2, Lane.SKIP: 3}
 
@@ -397,13 +409,18 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
         # every call of this pull shares its budget, those before and after the pull too:
         # a server that hangs on the first call fails the pull at the budget's end, never
         # after the hang guard (common.operation_budget)
-        with operation_budget(store.pull_budget_s(row)):
+        with operation_budget(store.pull_budget_s(row)) as budget:
             source = await store.open_source(row)
             me = await source.whoami()
             can_send = category is SourceCategory.CONVERSATION and bool(await source.can_send())
             await send.reconcile_unknown(row, source)
             result = await source.pull(row.get("cursor"))
             await _check_proposed(row, source)
+            left = budget.remaining()
+        try:
+            await groups.resort(row, source)
+        except Exception:  # noqa: BLE001 — the pull goes on; sorted at the next one
+            logger.warning("inbox: sorting the older items of %s failed", sid, exc_info=True)
         await ingest(row, me, category, list(result.messages))
         health = (SourceHealth.OK if category is SourceCategory.FEED or can_send
                   else SourceHealth.READ_ONLY).value
@@ -433,6 +450,8 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
             sid, stamp, cursor=result.cursor if result.cursor is not None else row.get("cursor"),
             me=store.identity_to_json(me), can_send=1 if can_send else 0, health=health,
             fix=detail, last_error=note, last_pull_at=stamp, failing_s=failing)
+        if category is SourceCategory.CONVERSATION and owner_of(row["kind"]) == INBOX:
+            await _follow_up(row, source, me, 0.0 if limited is not None or cut else left)
         return health
     except RateLimited as exc:
         # not the person's to fix: no Needs You, the next pull waits. The backend answered,
@@ -472,6 +491,24 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
                 await source.close()
             except Exception:  # noqa: BLE001
                 logger.debug("inbox: source close failed", exc_info=True)
+
+
+async def _follow_up(row: dict, source, me, left: float) -> None:
+    """Step 7. *left*: the seconds of the source's budget its pull did not use; with none, what
+    is known already still closes items, and no conversation is read."""
+    profile = await store.run_blocking(_user_profile)
+    try:
+        with operation_budget(left):
+            done = await follow_up.run(row, source, me, profile=profile)
+        if done["closed"] or done["changed"]:
+            from core.bots.triggers import check_now
+            check_now("inbox")
+    except Exception:  # noqa: BLE001 — the pull itself stands; followed up at the next one
+        logger.warning("inbox: following up the open items of %s failed", row["id"], exc_info=True)
+    try:
+        await groups.update(row, profile=profile)
+    except Exception:  # noqa: BLE001 — as above
+        logger.warning("inbox: the group entries of %s failed", row["id"], exc_info=True)
 
 
 # ── ingest ───────────────────────────────────────────────────────────────────
@@ -566,6 +603,9 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     by_thread: dict[str, list[Message]] = {}
     for msg, lane, floor in kept:
         item_id, inserted = stored[msg.external_id]
+        if not inserted and msg.is_group and msg.mentions_me:
+            inserted = await db.inbox_raise_mention(
+                item_id, store.ts(store.now()), store.message_to_item_row(sid, msg, lane, floor))
         context = tuple(by_thread.get(msg.thread.key(), [])[-3:])
         by_thread.setdefault(msg.thread.key(), []).append(msg)
         if floor is Lane.SKIP:
@@ -583,16 +623,13 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
             id=left["id"], source_kind=left["source_kind"], message=store.item_message(left),
             rule_lane=Lane(left["rule_lane"]),
             floor=Lane(left["floor"]) if left["floor"] else None))
-    # the person's own messages close their threads: REPLY / PROPOSED items at once (by
-    # rule a direct ask the person has now answered); an item of another lane no triage
+    # the person's own messages close what they answer (core.inbox.follow_up): items that wait
+    # on them at once (by rule an ask, now answered); an item of another lane no triage
     # answer covers yet is marked answered, so an answer raising it to REPLY (now or at a
     # later pull) closes it instead of making an already answered item owed again
     closed = 0
-    stamp = store.ts(store.now())
     for msg in own:
-        # what the person answered, before it closes (core.inbox.feedback: the Bot's measures)
-        await feedback.record_thread_replied(sid, msg.thread.key(), store.ts(msg.received_at))
-        closed += await db.inbox_close_thread(sid, msg.thread.key(), store.ts(msg.received_at), stamp)
+        closed += await follow_up.answered_by(sid, msg)
     # the Bots' open loops (core.inbox.open_loops; design 2026-11-27-bots §8.2 C): the
     # person's own messages with their text, in memory only, the others' without it
     handed = 0

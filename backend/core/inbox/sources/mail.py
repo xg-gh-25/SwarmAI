@@ -424,7 +424,8 @@ class _MailSource:
             thread=self._ref_for(rec),
             author_id=rec.from_addr,
             author_name=rec.from_name or rec.from_addr,
-            received_at=rec.received_at or datetime.now(timezone.utc),
+            # the sender writes this date: never later than now, or nothing could follow it
+            received_at=min(rec.received_at or datetime.now(timezone.utc), datetime.now(timezone.utc)),
             text=strip_mail_quotes(_without_banner(rec.body)) or rec.body,
             url=rec.url,
             title=rec.subject,

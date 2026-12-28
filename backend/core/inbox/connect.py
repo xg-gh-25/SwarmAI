@@ -226,7 +226,8 @@ async def available(*, refresh: bool = False) -> list[dict]:
         if not names:
             continue
         for kind, family, cls in families:
-            if not frozenset(getattr(cls, "READ_TOOLS", frozenset())) <= names:
+            if not frozenset(getattr(cls, "READ_TOOLS", frozenset())) \
+                    - frozenset(getattr(cls, "OPTIONAL_TOOLS", frozenset())) <= names:
                 continue
             backend = f"mcp:{server_id}"
             out.append({"kind": kind, "backend": backend, "channel_label": store.channel_label(kind),

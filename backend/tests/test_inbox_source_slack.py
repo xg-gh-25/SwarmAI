@@ -613,3 +613,29 @@ async def test_a_post_the_client_never_sent_is_send_failed():
     with pytest.raises(SendFailed):
         await SlackMcpSource(_config(), client=mcp).reply(
             ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": "1.5"}), "ok")
+
+
+async def test_web_look_reads_the_thread_from_the_message_on_and_the_persons_reactions():
+    asked = ts(600)
+
+    def api(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        form = dict(httpx.QueryParams(request.content.decode()))
+        calls.append((method, form))
+        parent = {"ts": ts(5000), "user": "U0CAT", "text": "root", "reply_count": 2}
+        message = {"ts": asked, "user": "U0ANA", "text": f"<@{ME}> ok?", "thread_ts": ts(5000),
+                   "reactions": [{"name": "eyes", "users": ["U0CAT"]}, {"name": "+1", "users": ["U0CAT", ME]}]}
+        data = {"auth.test": {"ok": True, "user_id": ME, "user": "me", "url": "https://acme.slack.com/"},
+                "conversations.replies": {"ok": True, "messages": [parent, message, {"ts": ts(60), "user": ME, "text": "yes"}]}}
+        return httpx.Response(200, json=data[method])
+    calls: list = []
+    src = _web(api)
+    try:
+        look = await src.look(ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": ts(5000)}), f"C0TEAM:{asked}")
+        gone = await src.look(ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": ts(5000)}), f"C0TEAM:{ts(700)}")
+    finally:
+        await src.close()
+    assert look.reactions == ("+1",) and [m.text for m in look.messages] == [f"<@{ME}> ok?", "yes"]
+    assert look.messages[1].url == f"https://acme.slack.com/archives/C0TEAM/p{ts(60).replace('.', '')}"
+    assert calls[1][1]["oldest"] == asked
+    assert gone.reactions is None, "a message that was not there: unknown, never none"

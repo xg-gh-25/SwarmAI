@@ -603,6 +603,18 @@ features:
       - desktop/src/components/bots/reviewGroups.ts
       - .swarmai/features/fixtures/review_bot/
     spec: specs/bots-review-work-page-t6vn.spec.ts
+  - id: bots-inbox-follows-q3zd
+    title: What was already answered is out of the way, and groups are only told about
+    reach: Click Bots in the left nav, then Inbox; look at Groups lately; open "You already answered", then an entry, and press Still open; press Seen on a group
+    expect: One person waits, though two groups talk; the answered question says where it was answered and is back among those that wait after Still open; the group goes after Seen
+    target: app
+    owns:
+      - backend/core/inbox/
+      - backend/routers/inbox.py
+      - desktop/src/components/bots/InboxPage.tsx
+      - desktop/src/components/bots/followed.tsx
+      - .swarmai/features/fixtures/inbox_followed/
+    spec: specs/bots-inbox-follows-q3zd.spec.ts
   - id: bots-inbox-while-slow-m8qd
     title: The Inbox shows while the Bots are slow to answer
     reach: Click Bots in the left nav, then Inbox, while the Bots endpoints do not answer yet

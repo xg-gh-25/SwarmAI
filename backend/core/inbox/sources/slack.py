@@ -18,7 +18,9 @@ Pull, since the cursor:
    ``max_dms`` per pull, least recently checked first;
 2. messages that mention the person (search for ``<@me>``);
 3. new replies in threads the person took part in (search for the person's own messages of
-   the last ``thread_lookback_days``, then each thread's replies);
+   the last ``thread_lookback_days``, then each thread's replies). Those own messages are kept
+   on ``own_recent``, whatever their age against the cursor (a search result lags behind
+   posting): ``core.inbox.follow_up`` finds the answers to open items among them;
 4. messages in ``options["watched_channels"]`` (names or ids), marked ``watched``.
 
 Histories and searches are read page by page (``max_pages``), so a busy channel is not cut
@@ -35,6 +37,20 @@ returns what it has, keeps its overall position and saves the DMs it finished. A
 limited) ends the pull the same way, and the pull leaves it on ``self.rate_limited``
 (``common.RateLimited``, with the Retry-After seconds when Slack sent them): the runner then
 waits at least that long before the next pull of this source (``runner.pull_source``).
+
+**A group is not a direct message.** ``is_direct`` is true for a 1:1 DM only (its id starts
+with D); a group DM, though the backend lists it among the DMs, a channel or a room is
+``is_group``. ``mentions_me`` is an @mention of the person by name (``<@id>`` in the text, or a
+hit of the mention search whose text names no @here, @channel or user group instead).
+
+``look(ref, external_id)`` reads one open item's conversation from its message on: its thread;
+in a 1:1 DM, and for a group DM's message outside a thread, the DM since then with the replies
+under the message; and the
+person's own reactions on it, from the message as Slack returns it, else (slack-mcp) from the
+read-only tool ``get_reactions`` when the server offers it, with the argument names its own
+schema gives. Reactions that cannot be read are None, never "none"; a server that refuses the
+sign-in for them, or cannot give them for ``REACTIONS_FAILS`` messages, is asked again after
+``REACTIONS_RETRY_S``. A DM is read one page deep.
 
 The cursor is ``{"v": 2, "ts": <newest ts>, "dm": {<dm id>: [<ts read up to>, <checked
 at>]}}`` as JSON; a bare ts from an older pull is read as ``ts``.
@@ -82,6 +98,7 @@ from urllib.parse import parse_qs, urlparse
 
 from core.inbox.models import (
     Identity,
+    Look,
     Message,
     PullResult,
     ReplyTarget,
@@ -111,9 +128,15 @@ from core.inbox.sources.common import (
 logger = logging.getLogger(__name__)
 
 KIND = "slack"
+REACTIONS_RETRY_S = 1800.0       # an MCP server whose reactions cannot be read is asked again after this
+REACTIONS_FAILS = 3              # different messages in a row: the server's fault, not a message's
 SEARCH_OVERLAP_S = 600.0
 _PAGE = 100
 _CHANNEL_ID = re.compile(r"^[CDG][A-Z0-9]{6,}$")
+#: a message that calls everyone, or a user group: no mention of the person
+_BROADCAST = re.compile(r"<!(?:here|channel|everyone)\b|<!subteam\^|(?<!\S)@(?:here|channel|everyone)\b")
+_GROUP_DM_NAME = re.compile(r"\Ampdm-(.+?)(?:-\d+)?\Z")
+_ARCHIVE_LINK = re.compile(r"\A(https://[^/\s]+)/archives/")
 
 
 def _ts(value: Any) -> float:
@@ -195,6 +218,32 @@ def _author_team(raw: dict) -> str:
                or _first(user, "team_id", "teamId", "team") or "")
 
 
+def _reactions_in(data: Any, depth: int = 3) -> Optional[list[dict]]:
+    """The list under ``reactions`` in a Slack-shaped answer; None when it holds none."""
+    if not isinstance(data, dict) or depth < 0:
+        return None
+    if isinstance(data.get("reactions"), list):
+        return [r for r in data["reactions"] if isinstance(r, dict)]
+    for value in data.values():
+        found = _reactions_in(value, depth - 1)
+        if found is not None:
+            return found
+    return None
+
+
+def _reacted_by(reactions: list[dict], me: Identity) -> tuple[str, ...]:
+    """The names of the reactions *me* put there."""
+    out = []
+    for r in reactions:
+        users = _first(r, "users", "user", "userId", "user_id") or []
+        users = users if isinstance(users, list) else [users]
+        ids = [str((u.get("id") if isinstance(u, dict) else u) or "") for u in users]
+        name = str(_first(r, "name", "emoji", "reaction") or "").strip(":")
+        if name and any(i and me.is_me(i) for i in ids):
+            out.append(name)
+    return tuple(out)
+
+
 def _as_aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
@@ -251,6 +300,15 @@ class _SlackSource:
         self._me_id = ""
         #: the person's own workspace id, when the backend says it (``_auth``)
         self._team_id = ""
+        #: what the backend said about the conversations it named: their names, the other
+        #: person of a 1:1 DM, which ids its DM list holds (1:1 and group)
+        self._names: dict[str, str] = {}
+        self._peers: dict[str, str] = {}
+        self._dms: set[str] = set()
+        #: the workspace's address, for a link to a message that came without one
+        self._site = ""
+        #: the person's own messages of the last ``thread_lookback_days`` (after a pull)
+        self.own_recent: list[Message] = []
         #: the rate limit that ended the last pull early, None when it ran to the end
         self.rate_limited: Optional[RateLimited] = None
         #: why the last pull ended at its time budget before every read (the runner notes it)
@@ -279,14 +337,27 @@ class _SlackSource:
     async def _search_page(self, query: str, count: int, page: int) -> list[dict]:
         raise NotImplementedError
 
-    async def _replies(self, channel: str, thread_ts: str) -> list[dict]:
+    async def _replies(self, channel: str, thread_ts: str, oldest: Optional[str] = None) -> list[dict]:
+        """A thread's messages; ``oldest`` (a ts): only from there on, where the backend can."""
         raise NotImplementedError
+
+    async def _read_reactions(self, channel: str, ts: str, *, known: bool) -> Optional[list[dict]]:
+        """The reactions on one message whose own answer (*known*: there was one) did not hold
+        them; None: unknown."""
+        return None
 
     async def _post(self, channel: str, text: str, thread_ts: Optional[str]) -> tuple[str, str]:
         raise NotImplementedError
 
     async def _resolve_channel(self, name: str) -> Optional[str]:
         return name
+
+    def _know_dm(self, channel: str, peer: str, name: str) -> None:
+        """Keep what the DM list says of a conversation."""
+        if peer and channel.startswith("D"):
+            self._peers[channel] = peer
+        if name:
+            self._names[channel] = name
 
     def _from_other_team(self, raw: dict) -> bool:
         """Whether the author is from another workspace than the person's own (Slack
@@ -375,9 +446,10 @@ class _SlackSource:
         complete = True
         self.rate_limited = None
         self._deadline = Deadline(self._budget_s)
+        own: dict[str, Message] = {}
         try:
             dms = await self._list_dms()
-            listed = {d for d, _ in dms}
+            listed = self._dms = {d for d, _ in dms}
             dm_state = {d: v for d, v in dm_state.items() if d in listed}
             for d in listed:
                 dm_state.setdefault(d, [f"{since:.6f}", 0.0])  # a DM first seen keeps this position
@@ -402,6 +474,9 @@ class _SlackSource:
             after = (datetime.fromtimestamp(since - self._thread_lookback_s, tz=timezone.utc) - timedelta(days=1)).date()
             threads: list[tuple[str, str]] = []
             for raw in await self._search(f"from:<@{self._me_id}> after:{after.isoformat()}", since - self._thread_lookback_s):
+                m = self._to_message(raw, None)
+                if m is not None and self._me.is_me(m.author_id):
+                    own[m.external_id] = m
                 key = self._thread_of(raw)
                 if key and key not in threads:
                     threads.append(key)
@@ -428,6 +503,8 @@ class _SlackSource:
         finally:
             self._deadline = None
         messages = tuple(sorted(collected.values(), key=lambda m: m.received_at))
+        own.update((m.external_id, m) for m in messages if self._me.is_me(m.author_id))
+        self.own_recent = sorted(own.values(), key=lambda m: m.received_at)
         newest_all = max([since] + [_ts(m.extra.get("ts")) for m in messages])
         position = newest_all if complete else since_old
         out = {"v": 2, "ts": f"{position:.6f}" if position else None, "dm": dm_state}
@@ -436,6 +513,38 @@ class _SlackSource:
     async def thread(self, ref: ThreadRef) -> Thread:
         messages = await self._thread_messages(ref, time.time() - 7 * 86400)
         return Thread(ref=ref, messages=messages, target=await self._target(ref, messages))
+
+    async def look(self, ref: ThreadRef, external_id: str) -> Look:
+        """The item's conversation from its message on, and the person's reactions on it
+        (module docstring)."""
+        me = await self.whoami()
+        channel, thread_ts = self._ref_parts(ref)
+        ts = external_id.partition(":")[2]
+        raws = await self._replies(channel, thread_ts, oldest=ts) if thread_ts else []
+        if not thread_ts or channel.startswith("D"):    # a 1:1 DM is one talk, threads or not
+            raws = [*raws, *await self._history_page(channel, _ts(ts) - 1, None, _PAGE)]
+        raw = next((r for r in raws if _slack_ts(r) == ts), None)
+        if not thread_ts and raw is not None and _first(raw, "reply_count", "replyCount"):
+            raws = [*raws, *await self._replies(channel, ts)]
+        found = _reactions_in(raw, 0) if raw is not None else None
+        if found is None:
+            found = await self._read_reactions(channel, ts, known=raw is not None)
+        out: dict[str, Message] = {}
+        for r in raws:
+            m = self._to_message(r, channel)
+            if m is not None and _ts(m.extra.get("ts")) >= _ts(ts):
+                out.setdefault(m.external_id, m)
+        return Look(messages=tuple(sorted(out.values(), key=lambda m: m.received_at)),
+                    reactions=None if found is None else _reacted_by(found, me))
+
+    def facts_of(self, msg: Message) -> Message:
+        """A stored message by today's rules (an older version took a group DM for a direct
+        message); call it after ``whoami``."""
+        channel = str(msg.thread.data.get("channel") or "")
+        direct = channel.startswith("D")
+        return replace(msg, is_direct=direct, is_group=not direct,
+                       mentions_me=self._mentioned(msg.text, msg.mentions_me),
+                       extra={**msg.extra, **self._about(channel, "")})
 
     async def reply(self, ref: ThreadRef, text: str) -> SendReceipt:
         channel, thread_ts = self._ref_parts(ref)
@@ -512,10 +621,14 @@ class _SlackSource:
         channel, thread_ts = self._ref_parts(ref)
         others = [m.author_name for m in messages if not me.is_me(m.author_id) and m.author_name]
         channel_name = next((m.extra.get("channel_name") for m in messages if m.extra.get("channel_name")), "")
-        direct = channel.startswith("D") or any(m.is_direct for m in messages)
+        group_dm = next((m for m in messages if m.extra.get("group_dm")), None)
+        # by what Slack says of the conversation, never by its name: a channel can be called anything
+        direct = channel.startswith("D") or any(m.extra.get("listed_dm") for m in messages)
         if channel.startswith("D"):
             who = others[-1] if others else await self._dm_peer_label(channel, me)
             label = source_text("slack_dm", who=who)
+        elif group_dm is not None and channel_name:
+            label = source_text("slack_dm", who=channel_name)
         else:
             label = source_text("slack_thread", channel=channel_name or channel)
         recipient = f"{channel}:{thread_ts}" if thread_ts else channel
@@ -553,14 +666,47 @@ class _SlackSource:
         values = parse_qs(urlparse(link).query).get("thread_ts")
         return values[0] if values else None
 
+    def _mentioned(self, text: str, searched: bool) -> bool:
+        """Whether *text* names the person. *searched*: the mention search found it (its text
+        may show the name instead of the id), which counts unless the text calls everyone or a
+        user group."""
+        if self._me_id and re.search(rf"<@{re.escape(self._me_id)}(?:\|[^>]*)?>", text or ""):
+            return True
+        return searched and not _BROADCAST.search(text or "")
+
+    def _about(self, channel: str, name: str, group_dm: bool = False) -> dict:
+        """What is known of a conversation, for a message's ``extra``: its name as people read
+        it (a group DM's is its members, without the person), whether it is a group DM, and the
+        other person's id of a 1:1 DM."""
+        name = name or self._names.get(channel, "")
+        if channel.startswith("D"):
+            peer = self._peers.get(channel) or (name if re.fullmatch(r"[UW][A-Z0-9]{2,}", name) else "")
+            return {"channel_name": "" if peer == name else name, "group_dm": False, "peer": peer}
+        found = _GROUP_DM_NAME.match(name)
+        if found:
+            me = self._me.ids if self._me else frozenset()
+            name = ", ".join(h for h in found.group(1).split("--") if h and h not in me)
+        listed = bool(group_dm or channel in self._dms)
+        return {"channel_name": name, "group_dm": listed or bool(found), "listed_dm": listed}
+
+    def _link(self, raw: dict, channel: str, ts: str) -> str:
+        link = str(raw.get("permalink") or "")
+        found = _ARCHIVE_LINK.match(link)
+        if found:
+            self._site = self._site or found.group(1)
+        return link or (f"{self._site}/archives/{channel}/p{ts.replace('.', '')}" if self._site else "")
+
     def _to_message(self, raw: dict, channel_hint: Optional[str], *, is_dm: bool = False) -> Optional[Message]:
+        """*is_dm*: the backend's DM list holds the conversation (1:1 or a group DM)."""
         ts = _slack_ts(raw)
         channel = raw.get("channel")
         channel_name = ""
         shared = bool(raw.get("is_ext_shared_channel"))
+        one_to_one = bool(raw.get("is_im"))
         if isinstance(channel, dict):
             channel_name = str(channel.get("name") or "")
-            is_dm = is_dm or bool(channel.get("is_im") or channel.get("is_mpim"))
+            one_to_one = one_to_one or bool(channel.get("is_im"))
+            is_dm = is_dm or one_to_one or bool(channel.get("is_mpim"))
             shared = shared or bool(channel.get("is_ext_shared") or channel.get("isExtShared"))
             channel = channel.get("id")
         channel = channel or _first(raw, "channel_id", "channelId") or channel_hint
@@ -585,7 +731,10 @@ class _SlackSource:
             or user_id
         )
         text = _plain_text(raw.get("text"))
-        is_dm = is_dm or channel.startswith("D") or bool(raw.get("is_im"))
+        if channel_name:
+            self._names.setdefault(channel, channel_name)
+        one_to_one = one_to_one or channel.startswith("D")
+        is_dm = is_dm or one_to_one or channel in self._dms
         thread_ts = _first(raw, "thread_ts", "threadTs") or self._thread_ts_from_link(raw)
         thread_ts = str(thread_ts) if thread_ts else None
         ref = ThreadRef(KIND, {"channel": channel, "thread_ts": thread_ts or (None if is_dm else ts)})
@@ -596,12 +745,13 @@ class _SlackSource:
             author_name=user_name,
             received_at=datetime.fromtimestamp(_ts(ts), tz=timezone.utc),
             text=text,
-            url=str(raw.get("permalink") or ""),
-            is_direct=is_dm,
-            mentions_me=bool(self._me_id) and f"<@{self._me_id}>" in text,
+            url=self._link(raw, channel, ts),
+            is_direct=one_to_one,
+            is_group=not one_to_one,
+            mentions_me=self._mentioned(text, False),
             is_bot=is_bot,
-            extra={"ts": ts, "thread_ts": thread_ts, "channel_name": channel_name,
-                   "external": shared or self._from_other_team(raw)},
+            extra={"ts": ts, "thread_ts": thread_ts, "external": shared or self._from_other_team(raw),
+                   **self._about(channel, channel_name, is_dm and not one_to_one)},
         )
 
     def _collect(
@@ -619,12 +769,13 @@ class _SlackSource:
         if m is None or _ts(m.extra.get("ts")) <= after:
             return None
         if mention or watched:
-            m = replace(m, mentions_me=m.mentions_me or mention, watched=m.watched or watched)
+            m = replace(m, mentions_me=self._mentioned(m.text, mention), watched=m.watched or watched)
         old = collected.get(m.external_id)
         if old is not None:
             m = replace(
                 old,
                 is_direct=old.is_direct or m.is_direct,
+                is_group=old.is_group and m.is_group,
                 mentions_me=old.mentions_me or m.mentions_me,
                 watched=old.watched or m.watched,
                 url=old.url or m.url,
@@ -638,17 +789,28 @@ class _SlackSource:
 # ---------------------------------------------------------------------------
 
 
+#: per MCP server: ``get_reactions``' own names of (channel, message ts), () while it cannot be
+#: used, and until when that is not tried again (monotonic; this process)
+_reaction_args: dict[str, tuple[tuple[str, ...], float]] = {}
+#: per MCP server: the messages whose reactions could not be read since the last that could
+_reaction_fails: dict[str, set[str]] = {}
+
+
 class SlackMcpSource(_SlackSource):
-    """The ``slack-mcp`` tool mapping: search, list_dms, get_messages, get_thread, post_message."""
+    """The ``slack-mcp`` tool mapping: search, list_dms, get_messages, get_thread,
+    get_reactions (when the server has it), post_message."""
 
     FAMILY: ClassVar[str] = "slack-mcp"
-    READ_TOOLS: ClassVar[frozenset[str]] = frozenset({"search", "list_dms", "get_messages", "get_thread"})
+    READ_TOOLS: ClassVar[frozenset[str]] = frozenset({"search", "list_dms", "get_messages", "get_thread", "get_reactions"})
+    OPTIONAL_TOOLS: ClassVar[frozenset[str]] = frozenset({"get_reactions"})
     WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({"post_message"})
     ALLOWED_ARGS: ClassVar[dict[str, frozenset[str]]] = {
         "search": frozenset({"query", "sort", "sort_dir", "count", "scope", "page"}),
         "list_dms": frozenset({"limit"}),
         "get_messages": frozenset({"channel", "since", "until", "limit", "includeThreadReplies", "maxThreadsToFetch"}),
         "get_thread": frozenset({"channel", "threadTs", "limit"}),
+        "get_reactions": frozenset({"channel", "channelId", "channel_id",
+                                    "timestamp", "ts", "messageTs", "message_ts"}),
         "post_message": frozenset({"channel", "text", "asUser", "replyTo", "reply_broadcast"}),
     }
 
@@ -723,8 +885,51 @@ class SlackMcpSource(_SlackSource):
                 channel = channel.get("id")
             if not channel:
                 continue
+            self._know_dm(str(channel), str(_first(item, "userId", "user", "user_id") or ""),
+                          str(_first(item, "name", "channelName", "channel_name") or ""))
             out.append((str(channel), _latest_of(item)))
         return out
+
+    async def _read_reactions(self, channel: str, ts: str, *, known: bool) -> Optional[list[dict]]:
+        from core.mcp_stdio_client import McpError
+
+        if not known:
+            return None         # the message was not there: deleted, or beyond the page read
+        names, until = _reaction_args.get(self.server_id, (None, 0.0))
+        if names is None or (not names and time.monotonic() >= until):
+            names = await self._reaction_arg_names()
+            _reaction_args[self.server_id] = (names, time.monotonic() + REACTIONS_RETRY_S)
+        if not names:
+            return None
+        try:
+            data = await self._call("get_reactions", {names[0]: channel, names[1]: ts})
+        except RateLimited:
+            raise
+        except (SourceAuthError, SourceUnavailable, BudgetExhausted, McpError) as exc:
+            logger.info("slack source %s: reactions cannot be read (%s)", self.config.id, type(exc).__name__)
+            failed = _reaction_fails.setdefault(self.server_id, set())
+            failed.add(f"{channel}:{ts}")
+            if isinstance(exc, SourceAuthError) or len(failed) >= REACTIONS_FAILS:
+                failed.clear()
+                _reaction_args[self.server_id] = ((), time.monotonic() + REACTIONS_RETRY_S)
+            return None
+        _reaction_fails.pop(self.server_id, None)
+        return _reactions_in(data) or []
+
+    async def _reaction_arg_names(self) -> tuple[str, ...]:
+        """How this server's ``get_reactions`` names the channel and the message, from its own
+        schema; () when it has no such tool or names them otherwise."""
+        timeout, _ = self._timeout()
+        try:
+            tools = await (await self._get_client()).list_tools(timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 — an unreadable tool list: reactions stay unknown
+            logger.info("slack source %s: tool list unreadable (%s)", self.config.id, type(exc).__name__)
+            return ()
+        tool = next((t for t in tools if isinstance(t, dict) and t.get("name") == "get_reactions"), {})
+        props = (tool.get("inputSchema") or {}).get("properties") or {}
+        channel = next((n for n in ("channel", "channelId", "channel_id") if n in props), None)
+        ts = next((n for n in ("timestamp", "ts", "messageTs", "message_ts") if n in props), None)
+        return (channel, ts) if channel and ts else ()
 
     async def _dm_peer(self, channel: str) -> Optional[tuple[str, str]]:
         data = await self._call("list_dms", {"limit": max(1, min(self._max_dms, 500))})
@@ -757,7 +962,8 @@ class SlackMcpSource(_SlackSource):
         args = {"query": query, "sort": "timestamp", "sort_dir": "desc", "count": count, "scope": "messages", "page": page}
         return messages_in(await self._call("search", args))
 
-    async def _replies(self, channel: str, thread_ts: str) -> list[dict]:
+    async def _replies(self, channel: str, thread_ts: str, oldest: Optional[str] = None) -> list[dict]:
+        # get_thread has no "since": the whole thread comes back
         return messages_in(await self._call("get_thread", {"channel": channel, "threadTs": thread_ts, "limit": 200}))
 
     async def _post(self, channel: str, text: str, thread_ts: Optional[str]) -> tuple[str, str]:
@@ -844,7 +1050,7 @@ class SlackWebSource(_SlackSource):
         "auth.test": frozenset(),
         "conversations.list": frozenset({"types", "exclude_archived", "limit", "cursor"}),
         "conversations.history": frozenset({"channel", "oldest", "latest", "limit", "inclusive"}),
-        "conversations.replies": frozenset({"channel", "ts", "limit"}),
+        "conversations.replies": frozenset({"channel", "ts", "limit", "oldest", "inclusive"}),
         "search.messages": frozenset({"query", "sort", "sort_dir", "count", "page"}),
         "chat.getPermalink": frozenset({"channel", "message_ts"}),
         "chat.postMessage": frozenset({"channel", "text", "thread_ts"}),
@@ -915,6 +1121,7 @@ class SlackWebSource(_SlackSource):
     async def _auth(self) -> tuple[str, str]:
         data = await self._api("auth.test", {})
         self._team_id = str(data.get("team_id") or "")
+        self._site = str(data.get("url") or "").rstrip("/")
         return str(data.get("user_id") or ""), str(data.get("user") or "")
 
     async def _paged_list(self, types: str, pages: int = 5) -> list[dict]:
@@ -933,7 +1140,10 @@ class SlackWebSource(_SlackSource):
     async def _list_dms(self) -> list[tuple[str, Optional[float]]]:
         # conversations.list does not say when a DM last had a message (its ``updated`` is
         # a metadata change), so every DM's activity is "unknown": read in rotation.
-        return [(str(c["id"]), None) for c in await self._paged_list("im,mpim") if c.get("id")]
+        found = [c for c in await self._paged_list("im,mpim") if c.get("id")]
+        for c in found:
+            self._know_dm(str(c["id"]), str(c.get("user") or ""), str(c.get("name") or ""))
+        return [(str(c["id"]), None) for c in found]
 
     async def _dm_peer(self, channel: str) -> Optional[tuple[str, str]]:
         found = next((c for c in await self._paged_list("im") if str(c.get("id") or "") == channel), None)
@@ -954,8 +1164,14 @@ class SlackWebSource(_SlackSource):
         )
         return messages_in(data)
 
-    async def _replies(self, channel: str, thread_ts: str) -> list[dict]:
-        return messages_in(await self._api("conversations.replies", {"channel": channel, "ts": thread_ts, "limit": 200}))
+    async def _read_reactions(self, channel: str, ts: str, *, known: bool) -> Optional[list[dict]]:
+        return [] if known else None    # Slack puts a message's reactions on the message
+
+    async def _replies(self, channel: str, thread_ts: str, oldest: Optional[str] = None) -> list[dict]:
+        params: dict[str, Any] = {"channel": channel, "ts": thread_ts, "limit": 200}
+        if oldest:
+            params.update(oldest=oldest, inclusive=True)
+        return messages_in(await self._api("conversations.replies", params))
 
     async def _resolve_channel(self, name: str) -> Optional[str]:
         bare = name.lstrip("#")

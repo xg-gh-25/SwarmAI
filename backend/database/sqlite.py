@@ -4893,7 +4893,7 @@ class SQLiteDatabase(BaseDatabase):
                                    "interval_s", "cursor", "me", "can_send", "health", "fix",
                                    "last_pull_at", "last_attempt_at", "last_error", "failing_s"))
     _INBOX_ITEM_SET = frozenset(("lane", "priority", "reason", "state", "snooze_until",
-                                 "triaged_at", "meta", "title"))
+                                 "triaged_at", "meta", "title", "excerpt"))
     #: origin: only a resend of a failed automatic send changes it, to ``click``
     _INBOX_SEND_SET = frozenset(("status", "external_msg_id", "url", "error", "sent_at", "origin"))
 
@@ -5067,9 +5067,10 @@ class SQLiteDatabase(BaseDatabase):
         return await self._inbox_fetch("SELECT id, thread_key, thread_ref FROM inbox_items",
                                        (), ("id", "thread_key", "thread_ref"))
 
-    async def inbox_set_thread_key(self, item_id: str, thread_key: str) -> None:
+    async def inbox_set_thread_key(self, item_id: str, thread_key: str, thread_ref: Optional[str] = None) -> None:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            await conn.execute("UPDATE inbox_items SET thread_key = ? WHERE id = ?", (thread_key, item_id))
+            await conn.execute("UPDATE inbox_items SET thread_key = ?, thread_ref = COALESCE(?, thread_ref) "
+                               "WHERE id = ?", (thread_key, thread_ref, item_id))
             await conn.commit()
 
     async def inbox_thread_items(self, source_id: str, thread_key: str, lane: str,
@@ -5164,41 +5165,209 @@ class SQLiteDatabase(BaseDatabase):
         return await self._inbox_update("inbox_items", self._INBOX_ITEM_SET, item_id, now, fields,
                                         " AND state = ?", (expect_state,))
 
-    async def inbox_close_thread(self, source_id: str, thread_key: str, until: str, now: str) -> int:
-        """The person wrote in a thread at ``until``: every open or snoozed REPLY / PROPOSED
-        item of that thread received at or before then is replied, triaged or not (by rule
-        a direct ask, now answered; a later answer lowering it to AWARE leaves it replied).
-        An item of another lane no triage answer has covered yet is only marked
-        ``answered_at``: it becomes replied if its answer later puts it in REPLY / PROPOSED
-        (``inbox_close_if_answered``), and stays open where it is otherwise."""
-        where = ("WHERE source_id = ? AND thread_key = ? AND received_at <= ? "
-                 "AND state IN ('open', 'snoozed') ")
+    #: an item's meta as a JSON object to set keys on (a row whose meta is not JSON starts again)
+    _INBOX_META = "CASE WHEN json_valid(meta) THEN meta ELSE '{}' END"
+    #: what waits on the person and an answer of theirs closes: a reply owed, a proposed reply,
+    #: something to do by a date
+    _INBOX_WAITS = (f"(lane IN ('reply', 'proposed') OR (lane = 'aware' AND "
+                    f"COALESCE(json_extract({_INBOX_META}, '$.due'), '') != ''))")
+    #: what a group said without naming the person (core/inbox/groups.py)
+    _INBOX_GROUP_TALK = (f"(lane = 'skip' AND origin = 'pull' AND COALESCE(json_extract({_INBOX_META}, '$.is_group'), 0) = 1 "
+                         f"AND COALESCE(json_extract({_INBOX_META}, '$.mentions_me'), 0) = 0)")
+
+    async def inbox_close_thread(self, source_id: str, thread_key: str, until: str, now: str, *,
+                                 said_at: Optional[str] = None, answered: str = "{}") -> int:
+        """The person answered a thread as it stood at ``until``: every open or snoozed item of
+        it that waits on them (``_INBOX_WAITS``) received at or before then is replied, triaged
+        or not (by rule a direct ask, now answered; a later answer lowering it to AWARE leaves
+        it replied). An item of another lane no triage answer has covered yet is only marked
+        ``answered_at``: it becomes replied if its answer later makes it wait
+        (``inbox_close_if_answered``), and stays open where it is otherwise. An item the person
+        took back (meta ``still_open_at``) is closed only by what they did after that:
+        ``said_at``, now when not given. ``answered``: how, a JSON object kept as the meta
+        ``answered`` of both (core/inbox/follow_up.py)."""
+        meta = self._INBOX_META
+        where = ("WHERE source_id = ? AND thread_key = ? AND received_at <= ? AND state IN ('open', 'snoozed') "
+                 f"AND COALESCE(json_extract({meta}, '$.still_open_at'), '') < ? ")
+        which = (source_id, thread_key, until, said_at or now)
+        keep = f"meta = json_set({meta}, '$.answered', json(?))" if answered != "{}" else "meta = meta"
+        said = (answered,) if answered != "{}" else ()
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             cursor = await conn.execute(
-                "UPDATE inbox_items SET state = 'replied', snooze_until = NULL, updated_at = ? "
-                + where + "AND lane IN ('reply', 'proposed')",
-                (now, source_id, thread_key, until))
+                f"UPDATE inbox_items SET state = 'replied', snooze_until = NULL, updated_at = ?, {keep} "
+                + where + f"AND {self._INBOX_WAITS}", (now, *said, *which))
             closed = cursor.rowcount
             await conn.execute(
-                "UPDATE inbox_items SET answered_at = ?, updated_at = ? " + where
+                f"UPDATE inbox_items SET answered_at = ?, updated_at = ?, {keep} " + where
                 + "AND triaged_at IS NULL AND (answered_at IS NULL OR answered_at < ?)",
-                (until, now, source_id, thread_key, until, until))
+                (until, now, *said, *which, until))
             await conn.commit()
             return closed
 
-    async def inbox_close_if_answered(self, item_id: str, now: str) -> bool:
-        """After a triage answer: an item the person answered in its thread while it was
-        untriaged, now in REPLY / PROPOSED, is replied."""
+    async def inbox_raise_mention(self, item_id: str, now: str, row: dict) -> bool:
+        """A stored group message turns out to name the person (the search that says so came
+        later): it becomes the item *row* describes, for triage. False when it is no such one."""
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             cursor = await conn.execute(
-                "UPDATE inbox_items SET state = 'replied', snooze_until = NULL, updated_at = ? "
-                "WHERE id = ? AND answered_at IS NOT NULL AND lane IN ('reply', 'proposed') "
-                "AND state IN ('open', 'snoozed')", (now, item_id))
+                "UPDATE inbox_items SET thread_key = ?, thread_ref = ?, meta = ?, lane = ?, rule_lane = ?, floor = ?, "
+                f"state = 'open', triaged_at = NULL, updated_at = ? WHERE id = ? AND {self._INBOX_GROUP_TALK}",
+                (*(row[c] for c in ("thread_key", "thread_ref", "meta", "lane", "rule_lane", "floor")), now, item_id))
             await conn.commit()
             return cursor.rowcount == 1
 
-    #: an item's meta as a JSON object to set keys on (a row whose meta is not JSON starts again)
-    _INBOX_META = "CASE WHEN json_valid(meta) THEN meta ELSE '{}' END"
+    async def inbox_follow_items(self, source_id: str, limit: int = 200) -> list[dict]:
+        """The open items of a source that wait on the person, as its lists show them: one a
+        thread and lane (the newest, with ``oldest``: when the first of the row came), each
+        proposed reply its own. Newest first."""
+        cols = ", ".join(self.INBOX_ITEM_COLS)
+        row = "PARTITION BY lane, CASE WHEN lane = 'proposed' THEN id ELSE thread_key END"
+        return await self._inbox_fetch(
+            f"SELECT {cols}, oldest FROM (SELECT {cols}, MIN(received_at) OVER ({row}) AS oldest, "
+            f"ROW_NUMBER() OVER ({row} ORDER BY received_at DESC, id DESC) AS rn "
+            f"FROM inbox_items WHERE source_id = ? AND state = 'open' AND {self._INBOX_WAITS}) WHERE rn = 1 "
+            "ORDER BY received_at DESC, id DESC LIMIT ?", (source_id, limit), (*self.INBOX_ITEM_COLS, "oldest"))
+
+    async def inbox_group_item(self, source_id: str, thread_key: str) -> Optional[dict]:
+        """The newest message to the person at the top level of a group, by the group's own
+        thread key: each is an item of its own there (``store.item_ref``: ``at`` in its ref)."""
+        try:
+            data = json.loads(thread_key.partition(":")[2])
+        except ValueError:
+            return None
+        if not data.get("channel") or data.get("thread_ts"):
+            return None
+        rows = await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? AND lane != 'skip' "
+            "AND json_extract(thread_ref, '$.data.at') IS NOT NULL AND json_extract(thread_ref, '$.data.channel') = ? "
+            "ORDER BY received_at DESC, id DESC LIMIT 1", (source_id, data["channel"]), self.INBOX_ITEM_COLS)
+        return rows[0] if rows else None
+
+    async def inbox_unsorted_items(self, source_id: str, limit: int = 500) -> list[dict]:
+        """Open or snoozed items of a source an older version stored: their meta does not say
+        whether they were said in a group."""
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE source_id = ? AND origin = 'pull' "
+            "AND state IN ('open', 'snoozed') AND lane IN ('reply', 'aware') "
+            f"AND json_extract({self._INBOX_META}, '$.is_group') IS NULL ORDER BY received_at DESC, id LIMIT ?",
+            (source_id, limit), self.INBOX_ITEM_COLS)
+
+    async def inbox_patch_meta(self, item_id: str, now: str, values: dict, *,
+                               expect_state: str = "open", **fields: Any) -> bool:
+        """Set keys of one item's meta (a dotted key is a path; None removes it), and *fields*
+        with them, in one statement while the item is in ``expect_state``: what another writer
+        set meanwhile is kept."""
+        bad = set(fields) - self._INBOX_ITEM_SET
+        if bad or "meta" in fields or not values:
+            raise ValueError(f"inbox_items: cannot set {sorted(bad) or 'nothing'}")
+        expr, params = self._INBOX_META, []
+        for key, value in values.items():
+            if value is None:
+                expr = f"json_remove({expr}, ?)"
+                params.append(f"$.{key}")
+            else:
+                expr = f"json_set({expr}, ?, json(?))"
+                params += [f"$.{key}", json.dumps(value, ensure_ascii=False)]
+        cols = sorted(fields)
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                f"UPDATE inbox_items SET {''.join(f'{c} = ?, ' for c in cols)}meta = {expr}, updated_at = ? "
+                "WHERE id = ? AND state = ?", (*(fields[c] for c in cols), *params, now, item_id, expect_state))
+            await conn.commit()
+            return cursor.rowcount == 1
+
+    async def inbox_take_back(self, item_id: str, now: str) -> int:
+        """The person says an item closed as answered is still open: it and the items of its
+        thread closed by the same answer are open again (meta ``still_open_at`` and ``woken_at``
+        = ``now``: only a later answer closes them, and their age counts from now), and what
+        was learned from the answer goes. Returns how many; 0 when it is not such an item."""
+        meta = self._INBOX_META
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            rows = await (await conn.execute(
+                f"SELECT i.id, json_extract({meta.replace('meta', 'i.meta')}, '$.answered.all') FROM inbox_items i JOIN inbox_items x ON x.id = ? AND i.source_id = x.source_id "
+                "AND i.thread_key = x.thread_key WHERE i.state = 'replied' AND x.state = 'replied' "
+                f"AND json_extract({meta.replace('meta', 'x.meta')}, '$.answered.id') IS NOT NULL "
+                f"AND json_extract({meta.replace('meta', 'i.meta')}, '$.answered.id') "
+                f"= json_extract({meta.replace('meta', 'x.meta')}, '$.answered.id')", (item_id,))).fetchall()
+            for row_id, reactions in rows:
+                # the reactions there when one closed it are known; else the next look notes them
+                await conn.execute(
+                    "UPDATE inbox_items SET state = 'open', answered_at = NULL, updated_at = ?, meta = json_remove("
+                    f"json_set({meta}, '$.still_open_at', ?, '$.woken_at', ?, '$.reactions_seen', json(?)), "
+                    "'$.answered', '$.expired_at') WHERE id = ?", (now, now, now, reactions or "null", row_id))
+                await conn.execute("DELETE FROM inbox_owner_feedback WHERE item_id = ? AND action = 'replied'", (row_id,))
+            await conn.commit()
+            return len(rows)
+
+    async def inbox_answered(self, since: str, owner: Optional[str] = None, limit: int = 100) -> list[dict]:
+        """The items closed since ``since`` because the person answered outside the app (meta
+        ``answered``), one a thread, newest closed first."""
+        owned, params = self._inbox_owned(owner)
+        cols = ", ".join(self.INBOX_ITEM_COLS)
+        return await self._inbox_fetch(
+            f"SELECT {cols} FROM (SELECT {cols}, ROW_NUMBER() OVER (PARTITION BY source_id, thread_key "
+            "ORDER BY received_at DESC, id DESC) AS rn FROM inbox_items WHERE state = 'replied' "
+            f"AND json_extract({self._INBOX_META}, '$.answered.id') IS NOT NULL AND updated_at >= ?{owned}) "
+            "WHERE rn = 1 ORDER BY updated_at DESC, id LIMIT ?", (since, *params, limit), self.INBOX_ITEM_COLS)
+
+    # what groups said (core/inbox/groups.py): the messages are SKIP rows, each conversation's
+    # one entry is a row of origin 'group', in no lane any list, count or Bot reads
+    async def inbox_group_newest(self, source_id: str, since: str) -> dict[str, tuple[str, str]]:
+        """Per conversation (its channel): when its newest message without a mention was sent,
+        and when the last one was stored (a message may come in late)."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
+            rows = await (await conn.execute(
+                "SELECT json_extract(thread_ref, '$.data.channel') AS place, MAX(received_at), MAX(created_at) "
+                f"FROM inbox_items WHERE source_id = ? AND received_at >= ? AND {self._INBOX_GROUP_TALK} GROUP BY place",
+                (source_id, since))).fetchall()
+        return {str(p): (sent, stored) for p, sent, stored in rows if p}
+
+    async def inbox_group_talk(self, source_id: str, channel: str, after: str, stored_after: str = "",
+                               limit: int = 200) -> list[dict]:
+        """The newest messages of one group sent after ``after`` and stored after
+        ``stored_after`` that name nobody the person is, oldest first, each with ``total``: how
+        many there are."""
+        rows = await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)}, COUNT(*) OVER () FROM inbox_items WHERE source_id = ? "
+            f"AND received_at > ? AND created_at > ? AND {self._INBOX_GROUP_TALK} "
+            "AND json_extract(thread_ref, '$.data.channel') = ? ORDER BY received_at DESC, id DESC LIMIT ?",
+            (source_id, after, stored_after, channel, limit),
+            (*self.INBOX_ITEM_COLS, "total"))
+        return list(reversed(rows))
+
+    async def inbox_group_entries(self, *, source_id: Optional[str] = None, state: Optional[str] = None,
+                                  since: str = "", owner: Optional[str] = None) -> list[dict]:
+        owned, params = self._inbox_owned(owner)
+        where = "origin = 'group' AND received_at >= ?"
+        args: list = [since]
+        for column, value in (("source_id", source_id), ("state", state)):
+            if value is not None:
+                where += f" AND {column} = ?"
+                args.append(value)
+        return await self._inbox_fetch(
+            f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE {where}{owned} "
+            "ORDER BY received_at DESC, id", (*args, *params), self.INBOX_ITEM_COLS)
+
+    async def inbox_put_group(self, row: dict) -> None:
+        """Write a group's entry: a new one, or what it says now (open again)."""
+        cols = self.INBOX_ITEM_COLS
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            await conn.execute(
+                f"INSERT INTO inbox_items ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)}) "
+                "ON CONFLICT(source_id, external_id) DO UPDATE SET title = excluded.title, url = excluded.url, excerpt = excluded.excerpt, "
+                "meta = excluded.meta, received_at = excluded.received_at, state = 'open', "
+                "updated_at = excluded.updated_at", self._inbox_values(cols, row))
+            await conn.commit()
+
+    async def inbox_close_if_answered(self, item_id: str, now: str) -> bool:
+        """After a triage answer: an item the person answered in its thread while it was
+        untriaged, and that waits on them now (``_INBOX_WAITS``), is replied."""
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                "UPDATE inbox_items SET state = 'replied', snooze_until = NULL, updated_at = ? "
+                f"WHERE id = ? AND answered_at IS NOT NULL AND {self._INBOX_WAITS} "
+                "AND state IN ('open', 'snoozed')", (now, item_id))
+            await conn.commit()
+            return cursor.rowcount == 1
 
     async def inbox_wake_snoozed(self, now: str) -> int:
         """Snoozed items whose time came are open again, with meta ``woken_at`` = ``now``:
@@ -5261,7 +5430,8 @@ class SQLiteDatabase(BaseDatabase):
 
     async def inbox_item_counts(self, skipped_since: str, owner: Optional[str] = None) -> dict[str, int]:
         """Threads with an open item per lane (the rows ``inbox_list_items`` returns), and
-        SKIP items received since ``skipped_since``; ``owner``: only that Bot's."""
+        SKIP items received since ``skipped_since`` (not what groups said, which has its own
+        list); ``owner``: only that Bot's."""
         owned, params = self._inbox_owned(owner)
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             rows = await (await conn.execute(
@@ -5269,7 +5439,8 @@ class SQLiteDatabase(BaseDatabase):
                 "CASE WHEN lane = 'proposed' THEN id ELSE source_id || char(31) || thread_key END "
                 f"FROM inbox_items WHERE state = 'open'{owned}) GROUP BY lane", params)).fetchall()
             skipped = await (await conn.execute(
-                f"SELECT COUNT(*) FROM inbox_items WHERE lane = 'skip' AND received_at >= ?{owned}",
+                f"SELECT COUNT(*) FROM inbox_items WHERE lane = 'skip' AND received_at >= ?{owned} "
+                f"AND origin != 'group' AND NOT {self._INBOX_GROUP_TALK}",
                 (skipped_since, *params))).fetchone()
         out = {lane: int(n) for lane, n in rows}
         out["skipped"] = int(skipped[0])

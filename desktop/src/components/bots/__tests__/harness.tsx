@@ -3,7 +3,7 @@
 import { vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { inboxService, type ItemOut, type LaneName } from '../../../services/inbox';
+import { inboxService, type GroupOut, type ItemOut, type LaneName } from '../../../services/inbox';
 import { botsService, type BotDetail, type RosterRow } from '../../../services/bots';
 import { jobsService, type JobRosterRow } from '../../../services/jobs';
 import { BotsContent } from '../BotsContent';
@@ -47,6 +47,9 @@ export interface World {
   roster: RosterRow[];
   /** `<bot>/<lane>`: its open items; an action on one takes it out */
   items: Record<string, ItemOut[]>;
+  /** what the Inbox's groups said; what was answered outside the app, back in a list once reopened */
+  groups: GroupOut[];
+  answered: ItemOut[];
   details: BotDetail[];
   jobs: JobRosterRow[];
 }
@@ -60,7 +63,7 @@ export function serve(over: Partial<World> = {}) {
   forgetRuns();
   forgetVisits();
   localStorage.clear();
-  const world: World = { roster: [], items: {}, details: [], jobs: [], ...over };
+  const world: World = { roster: [], items: {}, groups: [], answered: [], details: [], jobs: [], ...over };
   const inbox = spies(inboxService);
   const bots = spies(botsService);
   const jobs = spies(jobsService);
@@ -69,8 +72,18 @@ export function serve(over: Partial<World> = {}) {
   };
   inbox.items.mockImplementation(async (lane: LaneName, bot: string, words?: string) =>
     (world.items[`${bot}/${lane}`] ?? []).filter((x) => !words || x.ask.toLowerCase().includes(words.toLowerCase())));
-  inbox.action.mockImplementation(async (id: string) => { away(id); return item(id); });
-  inbox.actMany.mockImplementation(async (ids: string[]) => { ids.forEach(away); return ids.length; });
+  inbox.groups.mockImplementation(async () => world.groups);
+  inbox.answered.mockImplementation(async () => world.answered);
+  inbox.action.mockImplementation(async (id: string, action: string) => {
+    away(id);
+    if (action === 'reopen') world.answered = world.answered.filter((x) => x.id !== id);
+    return item(id);
+  });
+  inbox.actMany.mockImplementation(async (ids: string[]) => {
+    ids.forEach(away);
+    world.groups = world.groups.filter((g) => !ids.includes(g.id));
+    return ids.length;
+  });
   inbox.counts.mockResolvedValue({ reply: 0, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: now() });
   inbox.sources.mockResolvedValue([{ id: 'slack-1', kind: 'slack', bot: 'inbox', channel_label: 'Slack', backend: 'b', identity: 'me', interval_s: 300,
     health: 'ok', fix: '', last_pull_at: now(), last_error: '', can_send: true, detail: '', status_detail: '', enabled: true, options: {} }]);

@@ -73,7 +73,7 @@ def _in_pull(msg: Message, me: Identity, others: list[Message]) -> Optional[Part
 async def _stored(source_id: str, msg: Message, me: Identity) -> Optional[Participant]:
     from database import db
     item_id = await db.inbox_later_item(source_id, msg.thread.key(), "")
-    item = await db.inbox_get_item(item_id) if item_id else None
+    item = await db.inbox_get_item(item_id) if item_id else await db.inbox_group_item(source_id, msg.thread.key())
     if item and item.get("author_id") and not me.is_me(item["author_id"]):
         return Participant(id=item["author_id"], name=item.get("author") or item["author_id"])
     return None

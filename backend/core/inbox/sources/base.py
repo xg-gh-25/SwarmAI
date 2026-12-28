@@ -30,6 +30,14 @@ Optional members (a source without them works; callers look them up with ``getat
   a reply would reach anyone else (a channel thread, a Reply-To that differs). Drafting
   uses them for the person's voice; they hold only text the person wrote, and the caller
   drops any message by someone else again.
+- ``look(ref, external_id) -> Look``: the conversation of one open item from its message on,
+  with the person's own reactions on that message. Without it ``core.inbox.follow_up`` reads
+  ``thread(ref)`` and knows no reactions.
+- ``own_recent``: after a pull, the person's own messages of the last days wherever they wrote
+  them (``Message`` list, kept in memory only). Never items: they say what was answered.
+- ``facts_of(message) -> Message``: a stored message with ``is_direct``, ``mentions_me`` and
+  ``is_group`` as the source sets them today, for an item an older version stored.
+- ``OPTIONAL_TOOLS``: the ``READ_TOOLS`` a server may lack; the source then does without them.
 - ``SECRET_NAMES``: the secrets the backend reads from ``sources/credentials.py`` under
   ``<source id>:<name>`` (``user_token`` for the Slack Web API, ``password`` for IMAP).
 

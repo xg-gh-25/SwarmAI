@@ -53,7 +53,8 @@ export type SendStatusName = 'reserved' | 'sent' | 'failed' | 'unknown';
 export type SourceHealthName = 'ok' | 'auth_failed' | 'error' | 'read_only';
 export type ItemStateName = 'open' | 'replied' | 'done' | 'dismissed' | 'snoozed';
 export type SendsFilter = 'all' | 'mine' | 'auto';
-/** `reopen` takes back a later, dismiss or done, with every row that action changed. */
+/** `reopen`: a feed item asked less of is taken back; an item closed because the person answered
+ *  outside the app is still open after all. */
 export type ItemAction = 'later' | 'dismiss' | 'done' | 'to_aware' | 'mute_sender' | 'reopen';
 /** The Bot a source, an item or a send belongs to (backend core/inbox/owners.py): each in exactly one. */
 export type InboxBot = 'inbox' | 'github' | 'signals';
@@ -110,6 +111,46 @@ export interface ItemOut {
   batch?: string;
   /** How sure the producer of a proposed comment is, 0-10; null when it did not say. */
   confidence?: number | null;
+  /** When its conversation was last read (its arrival until then). */
+  checked_at?: string;
+  /** Its source cannot be read now: it may have changed since `checked_at`. */
+  source_down?: boolean;
+  /** Others wrote on in the conversation then: a draft with an earlier `read_at` is out of date. */
+  moved_at?: string | null;
+  /** A `replied` item the person answered outside the app: how. */
+  answered?: AnsweredOut | null;
+}
+
+/** chat: in the 1:1 DM with the author; thread: in the same thread; group: at the top level of the
+ *  same group; mail; reaction: they reacted to the message. */
+export interface AnsweredOut {
+  how: 'chat' | 'thread' | 'group' | 'mail' | 'reaction';
+  at: string;
+  url: string;
+  /** the group's name (thread, group) */
+  where: string;
+  /** the reaction's name */
+  emoji: string;
+}
+
+/** What one group said lately without naming the person; put away with `actMany`. */
+export interface GroupOut {
+  id: string;
+  source_id: string;
+  source_kind: string;
+  channel_label: string;
+  /** "#team", or the members of a group DM */
+  name: string;
+  /** who spoke, the latest first */
+  people: string[];
+  messages: number;
+  /** 2 to 4 lines; '' until they are made */
+  summary: string;
+  /** the newest message the lines are about */
+  summary_until: string | null;
+  received_at: string;
+  url: string;
+  source_down: boolean;
 }
 
 export interface TargetOut {
@@ -128,6 +169,8 @@ export interface DraftOut {
   lang: string;
   note: string;
   created_at: string;
+  /** When the conversation was read for it (against `ItemOut.moved_at`). */
+  read_at?: string;
   /** The research notes of a draft a Bot prepared ahead, each with its Brain unit. */
   evidence?: Array<{ text: string; brain: string; unit: string }>;
 }
@@ -432,6 +475,14 @@ export const inboxService = {
   async items(lane: LaneName, bot?: InboxBot, query?: string): Promise<ItemOut[]> {
     return list<ItemOut>((await api.get(
       `/inbox/items?lane=${enc(lane)}${ofBot(bot, '&')}${query ? `&q=${enc(query)}` : ''}`)).data);
+  },
+  /** What the person answered outside the app in the last week, newest first. */
+  async answered(bot: InboxBot): Promise<ItemOut[]> {
+    return list<ItemOut>((await api.get(`/inbox/answered${ofBot(bot, '?')}`)).data);
+  },
+  /** What groups said lately, one entry a group, newest first. */
+  async groups(bot: InboxBot): Promise<GroupOut[]> {
+    return list<GroupOut>((await api.get(`/inbox/groups${ofBot(bot, '?')}`)).data);
   },
   async target(id: string): Promise<TargetOut> {
     return (await api.get<TargetOut>(`/inbox/items/${enc(id)}/target`)).data;

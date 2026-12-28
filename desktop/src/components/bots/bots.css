@@ -214,6 +214,10 @@
 :is(.bt-work, .pl-work) .btn-ghost { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 :is(.bt-work, .pl-work) .btn-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
 .bt-more { padding: 0 8px 8px; }
+/* a group's row reads from the top: its lines stand under its name */
+.lk-row.bt-group { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
+.lk-row.bt-group > .lk-say { flex: 1 1 260px; }
+.bt-group-said { margin-top: 4px; white-space: pre-line; color: var(--color-text-secondary); }
 .bt-bulk { display: flex; justify-content: flex-end; padding: 10px 12px 0; }
 .bt-ask { margin: 12px 0 10px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); text-wrap: pretty; }
 .bt-ask-cut { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

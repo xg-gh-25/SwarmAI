@@ -19,6 +19,7 @@ import { openExternal } from '../../utils/openExternal';
 import { Act, Chevron, DateTile, Face, Go, Icon, Section, Tally, type Hue, type TallyPart } from '../look';
 import { dueTile } from './agenda';
 import { asksOf, proposalsOf } from './decisions';
+import { checkedText } from './followed';
 import { useInboxItems } from './InboxPage';
 import { useDiscuss, useDraft } from './reply';
 import { useReviewGroups } from './ReviewPage';
@@ -199,7 +200,7 @@ function InboxFirst({ r }: { r: BotRow }) {
 function First({ item }: { item: ItemOut }) {
   const { t } = useTranslation();
   const { go, putAway } = useBots();
-  const { stored: draft, text } = useDraft(item);
+  const { text, making } = useDraft(item);
   const discuss = useDiscuss(item);
   const open = () => go(INBOX_BOT, { zone: 'reply', id: item.id });
   return (
@@ -208,13 +209,13 @@ function First({ item }: { item: ItemOut }) {
         <Face name={item.author} badge={channelIcon(item.source_kind)} />
         <div className="min-w-0">
           <b className="truncate">{item.author}</b>
-          <span className="bt-from-meta">{[item.author_role, item.where || item.channel_label, relTime(item.received_at, t)].filter(Boolean).join(' · ')}</span>
+          <span className="bt-from-meta">{[item.author_role, item.where || item.channel_label, relTime(item.received_at, t), checkedText(item, t)].filter(Boolean).join(' · ')}</span>
         </div>
       </div>
       <h3 className="bt-ask bt-ask-cut">{item.ask || item.excerpt}</h3>
       <div className="bt-paper" data-testid="bots-first-draft">
         <div className="bt-paper-head"><Icon n="edit_note" />{t(text.trim() ? 'ui.Bots.hasDraft' : 'ui.Bots.draft')}</div>
-        <p>{text.trim() ? text : t(draft.isPending ? 'ui.InboxOverlay.reply.drafting' : 'ui.Bots.noDraft')}</p>
+        <p>{text.trim() ? text : t(making ? 'ui.InboxOverlay.reply.drafting' : 'ui.Bots.noDraft')}</p>
       </div>
       <div className="lk-acts mt-3.5">
         <Act main icon="rate_review" onClick={open} data-testid="bots-first-open">{t(text.trim() ? 'ui.Bots.readDraft' : 'ui.Bots.openIt')}</Act>

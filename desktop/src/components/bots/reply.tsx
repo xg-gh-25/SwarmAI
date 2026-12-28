@@ -14,6 +14,8 @@
  *   sends nothing twice;
  * - an outcome that comes after the person went on to something else is said in the page's
  *   confirmation line;
+ * - a draft made before others wrote on in the conversation is not offered: another is asked for
+ *   (`useDraft`); what the person wrote themselves stays;
  * - the stored draft shown as it is stored is reported as shown, once per draft (its
  *   history: how much is sent unedited).
  *
@@ -71,13 +73,19 @@ export interface Reply {
   refusal: SendRefusal | null;
 }
 
-/** The draft as it stands: being written here, else the stored one. */
+/** The draft as it stands: being written here, else the stored one; none stored while it is out
+ *  of date (`ItemOut.moved_at`) and another is made. */
 export function useDraft(item: ItemOut) {
   const { edits } = useBots();
-  const stored = useQuery(overlayQuery.inboxDraft(item.id));
+  const q = useQuery(overlayQuery.inboxDraft(item.id));
+  const { refetch } = q;
+  const old = !!q.data && !!item.moved_at && Date.parse(q.data.read_at || q.data.created_at) < Date.parse(item.moved_at);
+  useEffect(() => { if (old) void refetch(); }, [old, item.moved_at, refetch]);
+  const stored = old ? undefined : q.data;
   const held = edits[item.id];
-  const edit = held?.handed && stored.data && stored.data.id !== held.draftId ? undefined : held;
-  return { stored, edit, text: edit?.text ?? stored.data?.text ?? '', draftId: edit?.draftId ?? stored.data?.id ?? null };
+  const edit = held?.handed && q.data && q.data.id !== held.draftId ? undefined : held;
+  return { stored, making: q.isPending || (old && !q.isError), failed: q.isError, refetch,
+    edit, text: edit?.text ?? stored?.text ?? '', draftId: edit?.draftId ?? stored?.id ?? null };
 }
 
 /** Work the reply out in a chat, from the draft as it stands. */
@@ -95,7 +103,8 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
   const qc = useQueryClient();
   const { setEdit, editOf, notify, settled } = useBots();
   const target = useQuery(overlayQuery.inboxTarget(item.id));
-  const { stored: draft, edit, text, draftId } = useDraft(item);
+  const draft = useDraft(item);
+  const { stored, edit, text, draftId } = draft;
   const [busy, setBusy] = useState(false);
   const [redrafting, setRedrafting] = useState(false);
   const [refusal, setRefusal] = useState<SendRefusal | null>(null);
@@ -104,7 +113,6 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
   const onPage = useRef(true);
   useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
 
-  const stored = draft.data;
   const showsStored = !!stored && !!stored.text.trim() && text === stored.text && draftId === stored.id;
   const reported = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -153,8 +161,9 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
       const d = await inboxService.redraft(item.id);
       // what was written since it was asked for is what the way back gives
       const before = editOf(item.id) ?? { text, draftId };
-      setEdit(item.id, { text: d.text, draftId: d.id });
+      // the stored draft again, no words of the person's: it goes out of date like any other
       qc.setQueryData(overlayQuery.inboxDraft(item.id).queryKey, d);
+      setEdit(item.id, null);
       if (before.text.trim()) notify(t('ui.Bots.redrafted'), () => setEdit(item.id, before));
     } catch {
       setError(t('ui.InboxOverlay.reply.redraftError'));
@@ -166,11 +175,11 @@ export function useReply(item: ItemOut, said: string, onSent: () => void): Reply
   return {
     text,
     setText: (value) => { setEdit(item.id, { text: value, draftId }); setRefusal(null); setError(null); },
-    drafting: (draft.isPending && !edit) || redrafting,
-    noDraft: draft.isError && !edit,
+    drafting: (draft.making && !edit) || redrafting,
+    noDraft: draft.failed && !edit,
     retryDraft: () => { void draft.refetch(); },
-    note: draft.data?.note ?? '',
-    evidence: draft.data?.evidence ?? [],
+    note: stored?.note ?? '',
+    evidence: stored?.evidence ?? [],
     to: target.isError ? { state: 'unknown', label: '' }
       : !fresh ? { state: 'checking', label: '' } : { state: 'ready', label: target.data?.label ?? '' },
     flags: target.data?.flags ?? [],

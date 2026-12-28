@@ -17,6 +17,9 @@ this thread reaches (the source returns none when a reply reaches anyone else: a
 channel thread, a Reply-To elsewhere). Any message by someone else is dropped before
 drafting (``drafts.make_draft`` drops them again).
 
+When its thread was read is kept with the item (meta ``draft_read``): a message that came after
+that puts the draft out of date (``store.draft_outdated``), and it is made again.
+
 A failure raises ``DraftUnavailable`` with the HTTP status and code the route answers
 with: ``cannot_send`` (409, the item's source is not configured), ``source_unavailable``
 (503, the source cannot be opened), ``draft_unavailable`` (503, signed out, no model).
@@ -85,6 +88,7 @@ async def prepare_draft(item: dict, *, notes: Sequence[drafts.ResearchNote] = ()
     try:
         me = store.identity_from_row(source_row) or await source.whoami()
         ref = store.ref_from_json(item["thread_ref"])
+        read_at = store.ts(store.now())
         thread = await source.thread(ref)
         history = list(thread.messages) + await own_messages_to(source, thread)
         # only the person's own words: whatever a source returns, nobody else's text is drafted from
@@ -107,4 +111,7 @@ async def prepare_draft(item: dict, *, notes: Sequence[drafts.ResearchNote] = ()
            "target": json.dumps(asdict(thread.target), ensure_ascii=False) if thread.target else "{}",
            "target_sha": target_sha(thread.target, ref) if thread.target else ""}
     await db.inbox_insert_draft(row)
+    current = await db.inbox_get_item(item["id"]) or item
+    await db.inbox_patch_meta(item["id"], row["created_at"], {"draft_read": {"id": row["id"], "at": read_at}},
+                              expect_state=current["state"])
     return row
