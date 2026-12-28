@@ -4,8 +4,8 @@ Calls the local daemon's /api/swarm-out routes on loopback; Hive credentials sta
 inside the daemon. Used by the agent of the person's own session (desktop, or their own
 channel DM): a non-owner channel session is refused (``knowledge_cli.RESTRICTED_ENV``,
 and the Bash permission handler denies the command there too). Without ``--hive`` the
-daemon places it (core/carriers/placement: Elastic Workers first, then the least busy
-running Hive, then a stopped one). A dispatch's result is shown as a card the
+daemon places it (core/carriers/placement: the person's own SSH machine with room, then
+Elastic Workers, then a running EC2 Hive, then a stopped one). A dispatch's result is shown as a card the
 backend builds from the dispatch log (core/swarm_out_card).
 
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
@@ -13,7 +13,7 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--source-ref <kind:id>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--source-ref <kind:id>] [--plan <pl_…> | --new] [--todo <todo id>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}> [--plan <pl_…> | --new] [--todo <todo id>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…> | --new]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", "files", ...}]}> [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan dispatch [--plan <pl_…>] W1 W2 … | --again W --note-file <f> [--todo <todo id>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan finish --plan <pl_…>
@@ -44,7 +44,7 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<text>" | --clear
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--note <text>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--here <the part that needs this machine or the person> --rest <where the rest goes>] [--note <text>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out job-message --job <name> --text-file <f|->
 
 ``job-message`` is a scheduled script job's command, not an agent's: it hands the job's
@@ -245,7 +245,7 @@ def _http_error(e: urllib.error.HTTPError) -> dict:
 #: (core/dispatch_plan.SESSION_KEYS); a ``revision`` from an earlier ``spec`` is not
 #: needed (each package's spec is run here) and is left out
 _MANY_KEYS = ("wp", "title", "brief", "brain", "acceptance", "mode", "execution", "why", "returns",
-              "needs_private", "hive", "after", "repos", "source_ref")
+              "needs_private", "hive", "after", "repos", "source_ref", "files")
 
 
 def _repo_list(text: str) -> list[str]:
@@ -396,7 +396,8 @@ def _dispatch_many(args) -> int:
     repository), each naming the plan and its ``wp``. A package that waits for another
     stays in the plan unsent (its result says ``sent: false`` and what it waits for);
     ``plan dispatch`` sends it once its upstream is done (``accept`` names it then), or
-    before, when the agent chooses to. A session that answers for a plan
+    before, when the agent chooses to. What packages that would run at the same time both
+    change is in the answer (``_shared``). A session that answers for a plan
     names it (``--plan``) or says this is another piece of work (``--new``). A package is
     retried with ``plan dispatch --again``. Prints ``{"ok", "plan", "results": [{index,
     wp, title, ok, dispatch_id | detail}]}`` in the file's order, then the plan's text
@@ -504,7 +505,8 @@ def _dispatch_many(args) -> int:
         return 1
     ok = all(r.get("ok") is True for r in results)
     todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
-    print(json.dumps({"ok": ok, "plan": pid, "results": results, **({"todo": todo} if todo else {})},
+    print(json.dumps({"ok": ok, "plan": pid, "results": results, **_shared(wrote),
+                      **({"todo": todo} if todo else {})},
                      ensure_ascii=False, indent=2))
     text = _plan_text(session, pid)
     if text:
@@ -640,6 +642,24 @@ def _await_todo(todo_id: "str | None", *, dispatch_id: str = "", plan: str = "")
             **({"done_when": got["done_when"]} if got.get("done_when") else {})}
 
 
+def _shared(got: dict) -> dict:
+    """What an answer says of the paths packages share (core/swarm_out_plans.overlaps): the parts
+    that say something."""
+    return {k: got[k] for k in ("overlaps", "overlap_advice", "files_wanted") if got.get(k)}
+
+
+def _print_shared(got: dict) -> None:
+    """``_shared`` as ``plan write`` prints it, after the plan's text."""
+    said = _shared(got)
+    if said.get("overlaps"):
+        print("\noverlaps:")
+        for o in said["overlaps"]:
+            print(f"  {o.get('path')}: {', '.join(str(w) for w in o.get('packages') or [])}")
+        print(said.get("overlap_advice") or "")
+    if said.get("files_wanted"):
+        print("\n" + said["files_wanted"])
+
+
 def _no_session() -> int:
     print(json.dumps({"ok": False, "detail": (
         "this command has no session id (SWARM_APP_SESSION_ID); run it as one plain "
@@ -697,6 +717,7 @@ def _plan(args) -> int:
                 print(json.dumps(out, ensure_ascii=False))
                 return 1
             print(str((out.get("plan") or {}).get("text") or ""))
+            _print_shared(out)
             _print_decisions(out.get("decisions") or {})
             return 0
         return _call("POST", "/plans", body, reply=wrote)
@@ -737,8 +758,9 @@ def _plan_dispatch(args, session: str) -> int:
     run here, all of them in one ``POST /dispatch/batch`` naming the plan and the package
     (core/dispatch_plan.send_batch, what ``dispatch-many`` and a lead run's children go
     out with too); a package whose spec is refused says why and the others go out. A
-    package whose upstream is not done goes out too, and its result says so."""
-    from core import dispatch_plan
+    package whose upstream is not done goes out too, and its result says so. The answer names
+    the paths the packages sent share with each other and with those still running."""
+    from core import dispatch_plan, swarm_out_plans
     # a named plan by its id: also one done long ago (every package accepted or dropped),
     # which this session's listing no longer shows, so `--again` on a dropped package works
     listed = _json("GET", f"/plans?plan={urllib.parse.quote(str(args.plan))}" if args.plan
@@ -782,6 +804,7 @@ def _plan_dispatch(args, session: str) -> int:
             f"name packages of {pid} ({', '.join(items)})" + (f"; not in it: {', '.join(unknown)}" if unknown else ""))}))
         return 1
     chosen = [items[w] for w in wps]
+    shared = _shared(swarm_out_plans.overlaps(view, wps))
     results = dispatch_plan.send_batch(
         _json, chosen, brain_of=lambda c: str(c.get("brain") or ""), session=session, link={"plan": pid},
         note=note, again_of=str(items[args.again].get("dispatch_id") or "") if args.again else "",
@@ -799,7 +822,7 @@ def _plan_dispatch(args, session: str) -> int:
     text = _plan_text(session, pid)
     ok = all(r.get("ok") for r in results)
     todo = _await_todo(args.todo, plan=pid if _went_out(results) else "")
-    print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or [],
+    print(json.dumps({"ok": ok, "plan": pid, "dispatched": results, "notes": view.get("notes") or [], **shared,
                       **({"todo": todo} if todo else {})},
                      ensure_ascii=False, indent=2))
     if text:
@@ -1009,7 +1032,7 @@ def _parser() -> argparse.ArgumentParser:
     many.add_argument("--file", required=True, help=(
         "a JSON list of tasks, or {\"title\", \"items\": [...]}: each with title, brief, brain, task or "
         "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base, "
-        "repos (a list of repository names, or \"A,B\")]"))
+        "repos (a list of repository names, or \"A,B\"), files (the paths or folders it expects to change)]"))
     _todo_flag(many)
     jm = sub.add_parser("job-message", help="from a scheduled job: hand work to the Swarm Out "
                         "session, whose agent dispatches it (needs no session id)")
@@ -1020,6 +1043,10 @@ def _parser() -> argparse.ArgumentParser:
     st.add_argument("--why", required=True, choices=placement_record.WHY,
                     help="person: it needs the person along the way; local: this machine's data, build or "
                          "daemon; private: internal access no machine has now; small; finishing; other")
+    st.add_argument("--here", help="the part that needs this machine or the person (required with --why "
+                                   f"{' or '.join(placement_record.SPLIT_WHY)}; at most {placement_record.NOTE_MAX} characters)")
+    st.add_argument("--rest", help="where the rest goes: run ids, or why nothing else stands alone (required "
+                                   "with the same two)")
     st.add_argument("--note", help=f"at most {placement_record.NOTE_MAX} characters")
     sub.add_parser("runs")
     sub.add_parser("hives")
@@ -1590,7 +1617,12 @@ def main(argv: list[str] | None = None) -> int:
                                            "session": session},
                      timeout=DISPATCH_TIMEOUT_S, reply=sent, timed_out_todo=lost)
     if args.cmd == "stay":
-        return _call("POST", "/stay", {"session": _session(), "why": args.why, "note": args.note})
+        from core.placement_record import split_missing
+        missing = split_missing(args.why, args.here, args.rest)
+        if missing:
+            return _refused(missing)
+        return _call("POST", "/stay", {"session": _session(), "why": args.why, "note": args.note,
+                                       "here": args.here, "rest": args.rest})
     if args.cmd == "job-message":
         return _job_message(args)
     if args.cmd == "hives":

@@ -534,6 +534,42 @@ def view(doc: dict[str, Any], log: Iterable[dict], snapshot: Optional[dict], *, 
     return out
 
 
+def overlaps(view: dict[str, Any], going: Optional[Iterable[str]] = None) -> dict[str, Any]:
+    """``dispatch_plan.overlaps`` for a plan as ``view`` shows it: two packages work on one
+    repository when their Brains bind the same clone URL (its ``https``, ``git@`` and ``ssh://``
+    forms are one), each limited to its ``repos``. Reads the Brains' bindings; a Brain that
+    cannot be read counts as one repository. Never raises: what is shared is advice."""
+    from core.project_agent import _bindings
+    from core.project_agent_session import brain_dir
+    from core.project_registry import get_swarmws
+    from core.task_repos import TaskRepoError, repo_dir
+    bound: dict[str, dict[str, str]] = {}
+
+    def key(brain: str, name: str, url: str) -> str:
+        try:
+            return repo_dir(url)
+        except TaskRepoError:
+            return f"{brain}/{name}"
+
+    def repos_of(item: dict[str, Any]) -> Iterable[str]:
+        brain = str(item.get("brain") or "")
+        if brain not in bound:
+            try:
+                got = _bindings(brain_dir(Path(get_swarmws()), brain))
+                bound[brain] = {n: key(brain, n, str(b.clone or "")) for n, b in got.items()}
+            except Exception as exc:  # noqa: BLE001 — advice only
+                logger.debug("swarm_out_plans: the bindings of %s are unreadable (%s)", brain, type(exc).__name__)
+                bound[brain] = {}
+        names = bound[brain]
+        return [k for n, k in names.items() if n in (item.get("repos") or names)] if names else [brain]
+    try:
+        return dispatch_plan.overlaps([i for i in view.get("packages") or [] if isinstance(i, dict) and i.get("wp")],
+                                      repos_of, going)
+    except Exception:  # noqa: BLE001 — a help to the reader; the plan is written or sent without it
+        logger.warning("swarm_out_plans: the packages of %s were not compared", view.get("plan"), exc_info=True)
+        return {"overlaps": []}
+
+
 def attempts(wp: str, rows: list[dict], facts: dict) -> list[dict[str, Any]]:
     """Every dispatch of package *wp* among *rows* (the plan's own: ``plan`` or
     ``parent_run`` already matched), in the log's order: ``{dispatch_id, sent_at, hive,
@@ -557,7 +593,7 @@ def _derived(packages: list[dict], rows: list[dict], facts: dict, now: Any) -> d
     for i in out["packages"]:
         c = by[i["wp"]]
         i.update({k: c.get(k) for k in ("brief", "task", "acceptance", "returns", "execution", "brain", "mode",
-                                        "base", "repos", "why", "hive", "needs_private", "source_ref")
+                                        "base", "repos", "why", "hive", "needs_private", "source_ref", "files")
                   if c.get(k) is not None})
         f = facts.get(str(i.get("dispatch_id") or "")) or {}
         if f.get("done_at"):

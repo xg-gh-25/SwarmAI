@@ -106,8 +106,8 @@ def test_a_running_hive_is_named_with_the_dispatch_step(tmp_path, monkeypatch, l
     ((("box", "ready", "ec2"),), None),                     # only an agentcore "ready" counts
 ])
 def test_elastic_workers_on_standby_can_take_the_run(tmp_path, monkeypatch, local, rows, named):
-    """Placement takes Elastic Workers first (status ready, carrier agentcore), so a
-    person whose only Hive is Elastic Workers gets the hint too."""
+    """Placement takes Elastic Workers (status ready, carrier agentcore) when no SSH machine has
+    room, so a person whose only Hive is Elastic Workers gets the hint too."""
     daemon = _Daemon(_hives(*rows))
     try:
         out = _create(tmp_path, monkeypatch, daemon.port)

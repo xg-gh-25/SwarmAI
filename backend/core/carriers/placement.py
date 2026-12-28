@@ -4,6 +4,9 @@
 ``open_with_failover`` tries the chosen offer and then the next candidates, moving on only
 after ``LocationUnavailable`` (raised before anything was written to the location) and only
 while the shared dispatch deadline leaves enough time for the next candidate's start.
+
+The order (``rank``): the person's own SSH machine that is running and has room, then Elastic
+Workers, then a running EC2 Hive with room, then a stopped EC2 Hive.
 """
 from __future__ import annotations
 
@@ -11,7 +14,7 @@ import dataclasses
 from typing import Awaitable, Callable, Optional
 
 from core.carriers import capacity
-from core.carriers.base import (TIER_COLD, TIER_ELASTIC, TIER_WARM, LocationUnavailable,
+from core.carriers.base import (SSH, TIER_COLD, TIER_ELASTIC, TIER_WARM, LocationUnavailable,
                                 Needs, Offer, Placement, RunHandle, offer_capabilities)
 
 #: why a stopped EC2 Hive was left out although nothing filtered it (D5)
@@ -22,32 +25,46 @@ RUNNING_NOT_FULL = "running_not_full"  # a running Hive is unusable for a reason
 AT_CAPACITY = "at_capacity"
 
 
-#: placement order of the tiers: Elastic Workers first (each run gets its own microVM, and
-#: runs dispatched together never crowd one machine), then a running Hive or SSH machine with
-#: room, then a stopped EC2 Hive (XG 2026-11-27, replacing D4's warm-first order)
-_RANK = {TIER_ELASTIC: 0, TIER_WARM: 1, TIER_COLD: 2}
+def rank(o: Offer) -> Optional[int]:
+    """The place of *o* in the order placement tries offers in, from its carrier and tier; None
+    for a tier it does not know. The person's own SSH machine comes first: it runs already and
+    costs nothing more, a run starts there without a cold start, and its capacity
+    (core/carriers/capacity) keeps runs dispatched together from crowding it, so what does not
+    fit goes on to Elastic Workers (one microVM per run), then to a running EC2 Hive, a small
+    machine, then to a stopped one that has to start (2026-12-28, replacing elastic-first)."""
+    if o.tier == TIER_WARM:
+        return 0 if o.carrier == SSH else 2
+    return {TIER_ELASTIC: 1, TIER_COLD: 3}.get(o.tier)
 
 
 def _order(o: Offer) -> tuple:
     # load_key ends with the name; carrier and id break a tie between equal names so the
     # order never depends on the input order
-    return (_RANK[o.tier], o.load_key(), o.carrier, o.location_id)
+    return (rank(o), o.load_key(), o.carrier, o.location_id)
 
 
 def _busy(o: Offer) -> int:
     return max(o.open_runs + o.in_flight, o.streaming)
 
 
-def _reason(o: Offer, usable_warm: int) -> str:
-    """The card's word for choosing ``o`` among ``usable_warm`` warm offers."""
+def _reason(o: Offer, usable: list[Offer]) -> str:
+    """The card's word for choosing ``o`` among the ``usable`` offers (``o`` one of them). An
+    SSH machine is taken before the others whatever their load, so it is ``only_free`` only
+    when nothing else could take the task, ``least_busy`` only when another running machine
+    could and none is less busy, and ``own_machine`` otherwise."""
     if o.tier == TIER_ELASTIC:
         return "elastic"
     if o.tier == TIER_COLD:
         return "started"
-    if usable_warm == 1:
+    warm = [x for x in usable if x.tier == TIER_WARM]
+    if len(usable if o.carrier == SSH else warm) == 1:
         return "only_free"
     busy = _busy(o)
-    return "idle" if busy == 0 else f"least_busy:{busy}"
+    if busy == 0:
+        return "idle"
+    if o.carrier == SSH and (len(warm) == 1 or any(_busy(x) < busy for x in warm)):
+        return f"own_machine:{busy}"
+    return f"least_busy:{busy}"
 
 
 def _filtered(needs: Needs, o: Offer) -> Optional[str]:
@@ -64,7 +81,7 @@ def _filtered(needs: Needs, o: Offer) -> Optional[str]:
         return "held"
     if needs.named is not None and needs.named not in (o.name, o.location_id):
         return "not_named"
-    if o.tier not in _RANK:
+    if rank(o) is None:
         return "unknown_tier"
     if o.blocked:
         return str(o.blocked)
@@ -83,8 +100,8 @@ def _filtered(needs: Needs, o: Offer) -> Optional[str]:
 def place(needs: Needs, offers: list[Offer]) -> Placement:
     """Filter (private reach, the task's capability needs, Brain lock by machine, a named
     location, a blocked offer, a running offer at its capacity unless it is named), then
-    order by tier (elastic, a running Hive with room, stopped EC2) and within a tier by
-    ``Offer.load_key``. A stopped EC2 Hive is a candidate only when no running EC2 Hive can
+    order by ``rank`` (a running SSH machine, elastic, a running EC2 Hive, a stopped one) and
+    within a rank by ``Offer.load_key``. A stopped EC2 Hive is a candidate only when no running EC2 Hive can
     take the task and either none was offered or every blocked one was left out as
     saturated, not out of date or unreachable (D5; one at its capacity is full too, so
     a stopped Hive is started when every running one is at capacity); it always
@@ -118,15 +135,12 @@ def place(needs: Needs, offers: list[Offer]) -> Placement:
         if cold_why is not None:
             skipped.extend((o.name, cold_why) for o in usable if o.tier == TIER_COLD)
             usable = [o for o in usable if o.tier != TIER_COLD]
-        usable_warm = len(warm)
-    else:
-        usable_warm = 1
 
     skipped.sort()
     if not usable:
         return Placement(offer=None, layer=None, reason="none", candidates=(), skipped=tuple(skipped))
     best = usable[0]
-    reason = "named" if needs.named is not None else _reason(best, usable_warm)
+    reason = "named" if needs.named is not None else _reason(best, usable)
     return Placement(offer=best, layer=best.tier, reason=reason, candidates=tuple(usable[1:]),
                      skipped=tuple(skipped))
 
@@ -153,7 +167,6 @@ async def open_with_failover(placement: Placement,
         names = "; ".join(f"{n}: {why}" for n, why in placement.skipped) or "no location offered"
         raise _unavailable(f"no location can take the task ({names})", placement)
     order = (placement.offer, *placement.candidates)
-    usable_warm = sum(1 for o in order if o.tier == TIER_WARM)
     tried: list[tuple[str, str]] = []
     passed: list[str] = []
     for i, o in enumerate(order):
@@ -172,7 +185,7 @@ async def open_with_failover(placement: Placement,
             done = dataclasses.replace(placement, tried=tuple(tried))
         else:
             done = dataclasses.replace(placement, offer=o, layer=o.tier,
-                                       reason=_reason(o, usable_warm), candidates=order[i + 1:],
+                                       reason=_reason(o, list(order)), candidates=order[i + 1:],
                                        tried=tuple(tried))
         return handle, done
     parts = [f"{n}: {why}" for n, why in tried] + passed

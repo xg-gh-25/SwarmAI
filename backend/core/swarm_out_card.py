@@ -425,6 +425,9 @@ def hive_reason_text(code: Optional[str]) -> Optional[str]:
         return "idle"
     if code == "started":
         return "started for this task (every Hive was stopped)"
+    m = re.fullmatch(r"own_machine:(\d+)", code)
+    if m:
+        return f"your own machine, with room ({m.group(1)} running)"
     m = re.fullmatch(r"least_busy:(\d+)", code)
     return f"the least busy ({m.group(1)} running)" if m else code
 

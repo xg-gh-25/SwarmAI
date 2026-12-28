@@ -119,6 +119,9 @@ _STATIC: "tuple[Op, ...]" = (
     # why the work of the caller's turn stays on this machine (core/placement_nudge
     # .record_stay): a line in this machine's own record, nothing else changes
     _op("placement.stay", "POST", f"{_SO}/stay", (OWNER,), "change"),
+    # which machines have room, for the caller's turn as its local code work starts
+    # (core/placement_nudge.at_start, read by ``session_worktree create``)
+    _op("placement.view", "GET", f"{_SO}/placement", (OWNER,), "read"),
     # ── the Swarm Out session the backend sends to (core/swarm_hub) ──
     # the session it started while the tab had none, and the tab's adoption of it
     _op("hub.view", "GET", f"{_SO}/hub", _P, "read"),

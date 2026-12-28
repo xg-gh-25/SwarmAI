@@ -34,14 +34,15 @@ AGENTCORE = "agentcore"
 SSH = "ssh"
 KINDS = (EC2, AGENTCORE, SSH)
 
-#: offer tiers (the ids a placement records as its layer; the order placement tries them in
-#: is core/carriers/placement._RANK: elastic, warm, cold)
+#: offer tiers (the ids a placement records as its layer). The order placement tries offers in
+#: is core/carriers/placement.rank, from the carrier and the tier: a running SSH machine,
+#: elastic, a running EC2 Hive, a stopped one
 TIER_WARM = 1        # a running Hive or SSH machine with room: starts now, already paid for
 TIER_ELASTIC = 2     # Elastic Workers (AgentCore): cold start plus transfer, one microVM per run
 TIER_COLD = 3        # a stopped EC2 Hive: up to START_TIMEOUT_S to start, then runs to idle stop
 
 #: placement reasons the run card words (core/swarm_out_card, the desktop card)
-REASONS = ("named", "only_free", "idle", "least_busy", "elastic", "started")
+REASONS = ("named", "only_free", "idle", "least_busy", "own_machine", "elastic", "started")
 
 #: the machine-level duties a carrier may have (design §4.5). A carrier lists the ones it
 #: has in ``duties`` (an optional attribute: none when absent); every timer and machine
@@ -98,7 +99,7 @@ class Offer:
     capacity: Optional[int] = None
 
     def load_key(self) -> tuple:
-        """The within-tier order: busier last, then name (design §4.4 step 2)."""
+        """The order within one rank: busier last, then name (design §4.4 step 2)."""
         mem = self.memory_percent if isinstance(self.memory_percent, (int, float)) else 101.0
         if self.tier == TIER_COLD:
             return (self.open_runs + self.in_flight, self.name)

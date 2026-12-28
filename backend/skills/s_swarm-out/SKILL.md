@@ -52,7 +52,7 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out idle-stop --hive <name> --minutes always|default|<30-480>
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out alias --hive <name> --alias "<short name>" | --clear
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out elastic-standby
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--note "<text>"]   # when a [Placement] reminder came and work stays here: record why
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out stay --why person|local|private|small|finishing|other [--here "<the part that needs this machine or the person>" --rest "<where the rest goes>"] [--note "<text>"]   # record why work stays here; person and local need --here and --rest
 ```
 
 A machine may have an alias, the short name the person gave it (`"alias"` on each machine in
@@ -85,6 +85,16 @@ repository's ship grant is `auto`. A run on the person's own SSH machine Hive (i
 private-network setting on) delivers itself on that machine, under the person's grants
 synced from here, and its results still come back here. A pull request, a release or a
 message outside still need the person.
+
+**Split first, before the first line is written.** `session_worktree create` answers with
+`placement` when a Hive has room and this turn has not said where its work runs (a
+`[Placement]` note asks the same later in the turn): name the parts of the work, send out now
+what stands alone, and record what stays with `stay`. `person` and `local` seldom hold for all of
+it, so they need both `--here` (the part that needs this machine or the person) and `--rest`
+(where the rest goes: the run ids, or why nothing else stands alone); without them `stay` is
+refused. Work that has to be seen here is split the same way: a mockup, screenshots or a sample
+of real data go with the task as files in the Brain, the writing goes out, and what stays is the
+look at the result on real data.
 
 ## A dispatched ToDo
 
@@ -179,9 +189,9 @@ before asking** (step 4): a task a Hive cannot do is refused at once, not after 
 | `route` is not `certain` of the Brain | do not ask: pick from its `choices` the Brain whose `identity` and modes' `when` fit the task; none clearly fits → `General` (its last choice). After dispatching, say in one line which Brain you chose and why, and that the person can tell you another |
 | the task fits two modes whose results differ (a report vs commits) | do not ask: take the lighter, the one whose result changes no repository (`--returns answer` or `document`) over the one that returns commits. After dispatching, say in one line which you chose and what the other would have produced, and that the person can ask for it |
 | you cannot write a checkable acceptance from what was said | ask what done looks like |
-| which Hive | do not ask: leave out `--hive` (the daemon places it: Elastic Workers first, then the least busy running Hive whose version can take the task and is below its capacity, then a stopped one) unless the person named one. `hives` shows each machine's `load` (`load_runs/capacity`); a running one at its capacity is passed over (`at_capacity:<n>/<capacity>` in a refusal). Name a full one with `--hive` only when the task must run there: it is used past its capacity, and the card says so |
+| which Hive | do not ask: leave out `--hive` (the daemon places it: the person's own running SSH machine with room, the least busy when several can take the task, then Elastic Workers, then the least busy running EC2 Hive whose version can take it and is below its capacity, then a stopped one) unless the person named one. `hives` shows each machine's `load` (`load_runs/capacity`); a running one at its capacity is passed over (`at_capacity:<n>/<capacity>` in a refusal). Name a full one with `--hive` only when the task must run there: it is used past its capacity, and the card says so |
 | no Hive can take it: "no running Hive has this version yet" | do not ask: `update-hive` one (it refuses a Hive that holds open runs, and waits until the Hive runs again), then dispatch |
-| no Hive is running | do not ask: dispatch anyway. Placement takes Elastic Workers (`carrier` `agentcore`, status `ready` in `hives`) or starts a stopped Hive itself; only when it refuses, `start-hive` one, wait until `hives` says `running`, then dispatch |
+| no Hive is running | do not ask: dispatch anyway. Placement takes a running SSH machine, Elastic Workers (`carrier` `agentcore`, status `ready` in `hives`) or starts a stopped Hive itself; only when it refuses, `start-hive` one, wait until `hives` says `running`, then dispatch |
 | Elastic Workers is missing or `failed` while `hives.elastic_standby.on` is true | do not ask: the Host keeps it on standby by itself (every few minutes); to have it now, or to try a failed repair once more, run `elastic-standby`, then read `hives` (`elastic_standby.did` says what the round did or why it could not, e.g. no image for this version). A `refused:` that names missing permissions is the person's to grant (their AWS identity needs SwarmAI's current permission template): tell them which, once; the next round turns it on by itself. It is refused when the person turned Elastic Workers off (`on` false): only they turn it on again, in Swarm Out › settings |
 | the person asks to keep a Hive on, or to change when one stops | do not ask: `idle-stop` it (`always`: the Host never stops it when idle; `default`: it follows Swarm Out › settings; or 30-480 minutes). It sets the policy only and starts nothing: a stopped Hive you were asked to keep on also needs `start-hive`. Elastic Workers and machines the Host never stops are refused (they have no idle stop). Say in one line what you set |
 | a Hive needs a restart (a change that takes effect at its next boot, a Hive that misbehaves with nothing running on it) | do not ask: `restart-hive` it, with a Bash timeout of 600000 ms. The daemon stops and starts it (a few minutes) and refuses one that is not running, holds open runs of this Host, has a session streaming or does not answer its status check; say in one line that you restarted it and why. If the command ends before the Hive runs again, the daemon carries on: read `hives` |
@@ -369,8 +379,9 @@ numbered text options ("reply with a number"). Only this question.
        "execution": "pipeline:full", "why": "...", "returns": "commits", "base": "<ref>"}]
      ```
 
-     (`hive`, `mode`, `needs_private`, `wp`, `after`, `source_ref` too: give each item about
-     one outside object its `source_ref` as above.) Run `dispatch-many --title
+     (`hive`, `mode`, `needs_private`, `wp`, `after`, `source_ref`, `files` too: give each item
+     about one outside object its `source_ref` as above, and each that returns commits its `files`,
+     below.) Run `dispatch-many --title
      "<the piece of work>" --file <file>` once (or put `{"title": "...", "items": [...]}`
      in the file), in the foreground with a Bash `timeout` of 590000 ms, alone in its
      command. Without a title it is refused and nothing is sent. It writes the plan (each
@@ -382,19 +393,31 @@ numbered text options ("reply with a number"). Only this question.
      "...", "packages": [{"wp": "W1", "title": "...", "brain": "<B>", "task": "<the whole
      task>", "acceptance": "...", "execution": "native", "why": "...", "returns":
      "commits", "after": []}, {"wp": "W2", ..., "after": ["W1"]}]}` to a file (`brief`,
-     `mode`, `base`, `hive`, `needs_private`, `source_ref` too) and run `plan write --file <file>`: it
+     `mode`, `base`, `hive`, `needs_private`, `source_ref`, `files` too) and run `plan write --file <file>`: it
      is refused when a package waits for itself or the packages make a cycle (the cycle
      is named). Then `plan dispatch W1` sends the ready packages and prints the graph.
 
    What a package waits for is another package's result it builds on: its code, its
-   contract, its data. Two packages that only touch the same lines of one repository (its
-   version number, a README or changelog entry, the same few lines of a file) wait for
+   contract, its data. Two packages that only touch the same lines of one repository, when
+   those are its version number, a README entry or locale lines, wait for
    nothing: send both at once, and write into each task that it rebases onto the newest
    mainline before it delivers and raises the version from the one mainline has then.
    The second to land replays its change in minutes; a queue of "after X merges" makes
-   every package wait for the slowest review. Order them only when a replay would mean
-   redoing the work. A large change across many modules that do not depend on each other
-   goes out as several packages whose files do not overlap, not as one long package.
+   every package wait for the slowest review.
+   **Two packages that change the same source file do not go out at once**: the second to come
+   back conflicts and is landed by hand. Put the part they share into a first package the
+   others wait for (`after`), or join them into one. A large change across many modules that
+   do not depend on each other goes out as several packages whose files do not overlap, not
+   as one long package.
+   Give every package that returns commits its `files`: the repository paths or folders it
+   expects to change (`"files": ["src/page.tsx", "docs"]`). `plan write`, `plan dispatch` and
+   `dispatch-many` compare the packages that would run at the same time, those of the plan
+   still running included, and name each shared path with its packages in `overlaps`.
+   `plan write` and `dispatch-many` also ask, in `files_wanted`, for the `files` of packages
+   that could not be compared for want of them. Nothing is refused for it, and
+   `dispatch-many` sends in the same call: when packages may share files, `plan write` first,
+   read its `overlaps`, change the plan, then `plan dispatch`. `files` may be changed later,
+   also for a package that went out.
 
    What changes with a plan, and what you tell the person when it matters:
    - The whole file is checked before anything goes out: one bad item (a task over
@@ -643,6 +666,9 @@ numbered text options ("reply with a number"). Only this question.
      here before the landing is qualified. Lock files (`uv.lock`, `package-lock.json` and
      the like) are not generated files in this sense: they record a dependency decision, so
      they land with the change.
+     **A returned run that merges cleanly is landed with `return-land` first**, as it came back;
+     your own corrections follow as your own commit. By hand is for a real conflict, never for
+     adding your own edits to it.
      When `return-land` answers a conflict (or a change larger than its review shows),
      land it by hand: `"$SWARM_BACKEND_BIN" py -m scripts.session_worktree create <repo>`,
      bring the run's commits in from the `refs/hive/...` ref it names (`git cherry-pick

@@ -158,6 +158,8 @@ export interface DispatchPlanPackage {
   stage?: string | null;
   dispatch_id?: string | null;
   waits_for?: string[];
+  /** the repository paths or folders it expects to change (backend core/dispatch_plan.overlaps) */
+  files?: string[];
   closed_upstream?: string[];
   /** the packages it waits for that were not done when it was sent */
   early?: string[];

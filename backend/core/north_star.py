@@ -6,7 +6,7 @@ it (``core.ingestion.health.overview``) and what waits on the person
 (``core.attention_authority.collect``) — are computed here into one snapshot:
 
 - ``headline``: three short lines, and a fourth on where long turns' work ran when the week
-  has such a turn (``core.placement_measure``), injected into every desktop prompt (the prompt reads
+  has such a turn or a recorded stay (``core.placement_measure``), injected into every desktop prompt (the prompt reads
   the file only; it never reads a database: SwarmAI TECH, system-prompt purity). The CDF
   line ends with the sizes of MEMORY and EVOLUTION, injected whole with no budget, so the
   agent sees a rise and consolidates by declaration (``_every_turn_sizes``);
@@ -334,8 +334,9 @@ def compute(now: datetime | None = None) -> dict:
         from core import placement_measure
         placed = placement_measure.report(now)
         if placed is not None:      # nothing at all for a person without a Hive
-            if placed["turns"]:
-                lines.append(placement_measure.headline(placed))
+            line = placement_measure.headline(placed)
+            if line:
+                lines.append(line)
             detail += placement_measure.detail(placed) + [""]
             measures["placement"] = placed
     except Exception:  # noqa: BLE001 -- where work ran is an extra, never fatal

@@ -463,8 +463,14 @@ class SshLocation:
         if _signs_in(needs) and signin_reason(rec["id"]) == SIGNIN_EXPIRED:
             raise swarm_out.HiveUnavailable(
                 f"SSH machine {self.name}: {_w('en', 'health_signin')}; nothing was sent", SIGNIN_EXPIRED)
-        body = await swarm_out._within(deadline, f"checking SSH machine {self.name}", 2 * swarm_out.PROBE_TIMEOUT_S,
-                                       lambda: swarm_out._require_work_orders(rec, needs))
+        try:
+            body = await swarm_out._within(deadline, f"checking SSH machine {self.name}", 2 * swarm_out.PROBE_TIMEOUT_S,
+                                           lambda: swarm_out._require_work_orders(rec, needs))
+        except swarm_out.HiveUnavailable:
+            raise
+        except swarm_out.SwarmOutError as e:
+            # the check itself ran out of time: a read only, so the next candidate is tried
+            raise swarm_out.HiveUnavailable(str(e), UNREACHABLE) from None
         until = body.get("ssh_cert_valid_until")
         if isinstance(until, (int, float)) and not isinstance(until, bool) and until <= _now():
             raise swarm_out.HiveUnavailable(

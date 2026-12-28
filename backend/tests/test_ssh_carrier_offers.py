@@ -143,6 +143,30 @@ def test_open_run_is_unavailable_when_the_tunnel_or_certificate_fails(tmp_path, 
     assert h.carrier == SSH and h.location_id == "s1" and h.address is None and h.auth_ref == "hive_instances:s1"
 
 
+def test_a_check_that_stalls_when_the_machine_is_opened_is_unavailable(tmp_path, monkeypatch):
+    """A machine that answers too slowly at open was only read, so placement goes on to the
+    next candidate; it used to end the whole dispatch."""
+    import pytest
+
+    from core import swarm_out
+    from core.carriers import ssh, ssh_tunnel
+    from core.carriers.base import LocationUnavailable
+    db = store.make(tmp_path, monkeypatch)
+    store.add(db, "s1", "dev-dsk", carrier="ssh", carrier_config=store.ssh_config(28411))
+
+    async def up(*a, **k):
+        return "http://127.0.0.1:28411"
+
+    async def stall(inst, needs=None):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(ssh_tunnel, "ensure", up)
+    monkeypatch.setattr(swarm_out, "PROBE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(swarm_out, "_require_work_orders", stall)
+    with pytest.raises(LocationUnavailable) as e:
+        asyncio.run(ssh.SshLocation("s1").open_run("so_aaaaaaaaaaaa", 1))
+    assert e.value.why == ssh.UNREACHABLE and "checking SSH machine dev-dsk" in str(e.value)
+
+
 def test_fleet_probe_never_waits_for_a_tunnel(tmp_path, monkeypatch):
     """The fleet's probe of an SSH machine whose tunnel is not up answers None at once and
     starts the tunnel in the background; it never waits for ssh (a dead machine would hold

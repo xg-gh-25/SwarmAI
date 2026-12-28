@@ -2,7 +2,7 @@
 title: Swarm Out 第三种执行面：SSH 机器（首个实例：内部 Cloud Desktop）
 date: 2026-11-24
 created: 2026-11-24
-updated: 2026-12-14
+updated: 2026-12-28
 project: SwarmAI
 status: 定稿（r3）：D1–D8 全部已定（XG 2026-11-24，D8 改为默认放开）；r3 在 pipeline THINK 时删掉了 r2 的“发布包按 GitHub 校验”（§7 第 3 条）；零上下文审查一轮，§14 记了改了什么；spike 已做完（§2）。下一步按 §12 落地
 related: docs/design/2026-11-20-swarm-out-multi-carrier.md（派发层、执行面契约，本设计在其上加第三种）；docs/design/2026-10-30-dispatch-center.md（准入、§2.2 私有网络）；Knowledge/Designs/2026-10-08-swarm-hive-mind-TECH-DESIGN.md（A2 载体 = 带身份的执行基座）
@@ -21,7 +21,7 @@ brazil 和内网。
 Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的一个隧道端口；机器不由 Host 起停；它带着人的身份，能访问私有网络。
 
 和 EC2、AgentCore 最大的不同在安全上：**在这台机器上跑的任务就是以这个人的身份在跑**（SSH 证书、Midway、AWS 凭据）。
-任务照常按负载放到这台机器上（D8，"能跑就能用"）；每台机器有一个开关，人可以把它收窄到只接需要内网的任务。
+任务也放到这台机器上，它有空时排在最前（D8，"能跑就能用"；顺序见 2026-12-28 的 D4）；每台机器有一个开关，人可以把它收窄到只接需要内网的任务。
 
 ### 要定的决定
 
@@ -34,7 +34,7 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 | D5 | SSH 证书（Cloud Desktop 上是 Midway）过期 | 派发时已过期：不接新任务；跑到一半过期：不加门槛，run 里的命令失败、照常提问 | §4.2 | **已定**（XG 2026-11-24） |
 | D6 | 需要私有网络的任务 | 准入不再一律拒绝；交给调度，只放到能访问私有网络的位置；放不下时仍按"私有网络"拒收、计数 | §4.4 | **已定**（XG 2026-11-24） |
 | D7 | 自动更新 | 空闲且版本落后 Host 时自动换新镜像 | §5.4 | **已定**（XG 2026-11-24） |
-| D8 | 不需要私有网络的任务能不能放到这台机器上 | 能，默认放开，和在跑的 EC2 一起按负载排；每台机器有一个开关，可以收窄到只接需要私有网络的或点名到它的 | §4.4、§7 | **已定**（XG 2026-11-24：默认放开） |
+| D8 | 不需要私有网络的任务能不能放到这台机器上 | 能，默认放开；有空时排在弹性和 EC2 前面（XG 2026-12-28，此前和在跑的 EC2 一起按负载排）；每台机器有一个开关，可以收窄到只接需要私有网络的或点名到它的 | §4.4、§7 | **已定**（XG 2026-11-24：默认放开） |
 
 ## 1. 为什么做，做到哪
 
@@ -181,7 +181,8 @@ ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=10 \
 2. **D5（启动停着的 EC2）只看同一种执行面。** 今天 `place` 在"有在跑的 offer 被挡住、原因不是满了"时不启动停着的 EC2
    （`placement.py:81-85`）。SSH 机器的 offer 也是 `TIER_WARM`，它的 `cert_expired` / `not_general` 不该挡住启动一台停着的
    EC2 Hive。改成只数和停着的那台同一个执行面的在跑 offer。
-3. **D8：不需要私有网络的任务也放到这台机器上**（XG："能在上面跑的就可以用"），和在跑的 EC2 一起按负载排（`load_key`）。
+3. **D8：不需要私有网络的任务也放到这台机器上**（XG："能在上面跑的就可以用"）。有空的 SSH 机器排第一，满了到弹性，
+   再到在跑的 EC2（XG 2026-12-28，见 2026-11-20-swarm-out-multi-carrier.md §4.4）；几台 SSH 机器之间按负载排（`load_key`）。
    人把这台机器的 `general_tasks` 关掉后，offer 在 `needs.private` 为空、也没点名时 `blocked = not_general`，这台机器就只接
    需要私有网络的任务（§7 第 1 条说什么时候值得关）。
 
@@ -448,7 +449,7 @@ concurrency + security（隧道、孤儿进程、地址来源）；S4 做 correc
 
 | 原因 | 审查发现 | 改法 |
 |---|---|---|
-| 人的身份太宽 | Admin profile 能写任何 Hive 的 `answer/`、能改发布包（`provisioner.py:713-716` 见到包就信）；不需要内网的任务也会按负载落到人的身份上；包在可写的 `$HOME` 下 | D4 窄角色、包进只读镜像（§5、§7）；D8 加每台机器的开关（r2 建议默认关，XG 定为默认开）；r2 的"发布包按 GitHub 校验"在 r3 删掉（§7 第 3 条） |
+| 人的身份太宽 | Admin profile 能写任何 Hive 的 `answer/`、能改发布包（`provisioner.py:713-716` 见到包就信）；不需要内网的任务也会落到人的身份上；包在可写的 `$HOME` 下 | D4 窄角色、包进只读镜像（§5、§7）；D8 加每台机器的开关（r2 建议默认关，XG 定为默认开）；r2 的"发布包按 GitHub 校验"在 r3 删掉（§7 第 3 条） |
 | EC2 专用路径会作用到 SSH 行 | `/instances/{id}` 的 stop/start/restart/update/reset-password/retry 没有执行面检查；`release_stale_updates`；账户切换的两处；状态词用错（`failed` 应为 `error`） | §6 第一张表补全，统一检查；状态词和 EC2 一致；重试走 `/ssh` |
 | 到达 run 的路径不全 | `client_for(RunHandle)` 走 `carrier.client`；"可能已发出"时不写 round，读时当 EC2；`_first_round`、`_order_state` 写死 EC2 | §4.5 两条路径都接，round 一律写 |
 | 隧道的生命周期 | 在 offers 里建隧道会让 `_place` 的 20 秒总预算超时、丢掉所有 offer；端口换了以后长期持有的记录连错；ControlMaster 让 pid 跟踪失效 | offers 不建隧道、`_offers` 按执行面计时、端口固定、`ControlMaster=no` |

@@ -58,8 +58,7 @@ def can_take(row: Any) -> bool:
     (``cert_missing``), core/carriers/ssh.PRIVATE_ONLY, is not counted: the machine still takes a
     general run, and placement sends a private one elsewhere) and not at its capacity
     (``load_runs`` >= ``capacity``: placement passes it over, core/carriers/capacity), or
-    Elastic Workers on standby (carrier ``agentcore``, status ``ready``: placement takes it
-    first). Pure."""
+    Elastic Workers on standby (carrier ``agentcore``, status ``ready``). Pure."""
     from core.carriers.ssh import PRIVATE_ONLY
     if not isinstance(row, dict) or not row.get("name"):
         return False

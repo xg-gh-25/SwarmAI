@@ -6,14 +6,16 @@ a time. Each line is ``{at, session, turn, event}`` and:
 - ``reminded``: the turn grew long or fanned out while a Hive had room (core/placement_nudge),
   with ``trigger`` (``subagents`` / ``long``) and ``machines``;
 - ``stayed``: the agent recorded why the work stays here (``swarm_out stay``), with ``why``
-  (``WHY``) and, when given, ``note``;
+  (``WHY``) and, when given, ``note``, ``here`` (the part that needs this machine or the person)
+  and ``rest`` (where the rest goes: run ids, or why nothing else stands alone). ``person`` and
+  ``local`` need both (``split_missing``); a row from before 2026-12-28 has neither;
 - ``ended``: a reminded turn ended.
 
 A dispatch has no line here: the dispatch log holds it (``dispatched_from``, ``sent_at``).
 ``at`` is UTC to the second, as ``sent_at`` is, so the two files compare. Rows older than
 ``KEEP_DAYS`` are dropped by a write, at most once a day. Read by core/placement_measure.
 
-Public: ``WHY``, ``NOTE_MAX``, ``path``, ``stamp``, ``when``, ``append``, ``rows``.
+Public: ``WHY``, ``SPLIT_WHY``, ``NOTE_MAX``, ``split_missing``, ``path``, ``stamp``, ``when``, ``append``, ``rows``.
 """
 from __future__ import annotations
 
@@ -31,11 +33,30 @@ logger = logging.getLogger(__name__)
 #: why work stays on this machine: it needs the person along the way; this machine's data, build
 #: or daemon; internal access no machine has now; a small change; about to finish; anything else
 WHY = ("person", "local", "private", "small", "finishing", "other")
+#: the reasons that hold for a part of the work, seldom for all of it: they say what was split
+SPLIT_WHY = ("person", "local")
+#: the most characters of ``note``, ``here`` and ``rest`` each
 NOTE_MAX = 200
 KEEP_DAYS = 90
 
 _LOCK = threading.Lock()
 _PRUNED_ON: Optional[date] = None
+
+
+def split_missing(why: str, here: Optional[str], rest: Optional[str]) -> Optional[str]:
+    """Why a ``stay`` is refused: *why* is one of ``SPLIT_WHY`` and it does not say what was
+    split. None when it may be recorded. The one rule of the CLI and the route."""
+    if why not in SPLIT_WHY:
+        return None
+    missing = [flag for flag, v in (("--here", here), ("--rest", rest)) if not (v or "").strip()]
+    if not missing:
+        return None
+    return (f"--why {why} also needs {' and '.join(missing)}; nothing was recorded. Name the parts of the work "
+            "first: --here \"<the part that needs this machine or the person>\" --rest \"<where the rest goes: "
+            "run ids, or why nothing else stands alone>\". Needing to see it here seldom keeps the writing here: "
+            "a mockup, screenshots or a sample of real data can go with the task as files in the Brain; what "
+            "stays is the look at the result on real data. Send the rest out first (s_swarm-out), then record "
+            "its run ids")
 
 
 def path() -> Path:

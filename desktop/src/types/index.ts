@@ -409,7 +409,7 @@ export interface SwarmOutDispatchContent {
   title: string;
   brief: string | null;
   hive: string | null;
-  /** placement's code (core/carriers/placement): named / only_free / idle / least_busy:<n>, or started (dispatch_spec started a stopped Hive) */
+  /** placement's code (core/carriers/placement): named / only_free / idle / least_busy:<n> / own_machine:<n>, or started (dispatch_spec started a stopped Hive) */
   hiveReason: string | null;
   /** the runs open on the chosen machine with this one, and the runs it carries at once
    *  (backend core/carriers/capacity); null for Elastic Workers, a machine of unknown size

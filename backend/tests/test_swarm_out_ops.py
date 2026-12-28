@@ -281,7 +281,7 @@ _CLI_ARGS = {
                  "--returns", "answer", "--title", "t", "--revision", "r"],
     "runs": [],
     "hives": [], "elastic-standby": [],
-    "stay": ["--why", "local", "--note", "n"],
+    "stay": ["--why", "local", "--here", "h", "--rest", "r", "--note", "n"],
     "update-hive": ["--hive", "h1"],
     "read": ["so_0123456789ab"],
     "diagnose": ["so_0123456789ab"],

@@ -66,8 +66,8 @@ def test_a_card_comes_from_the_dispatch_log_never_from_the_printed_row(monkeypat
     assert "• Runs: native" in native["text"]
     older = card.from_row({**ROW, "project_agent": {**ROW["project_agent"], "execution": "x"}})
     assert older["execution"] is None and "• Runs:" not in older["text"]   # a row from before the choice
-    assert [card.hive_reason_text(c) for c in ("named", None, "only_free", "least_busy:2", "odd")] == [
-        None, None, "the only one free", "the least busy (2 running)", "odd"]
+    assert [card.hive_reason_text(c) for c in ("named", None, "only_free", "least_busy:2", "own_machine:3", "odd")] == [
+        None, None, "the only one free", "the least busy (2 running)", "your own machine, with room (3 running)", "odd"]
     # an id the log does not hold is no card at all
     assert card.card(CMD, json.dumps({**ROW, "dispatch_id": "so_" + "f" * 12})) is None
     assert card.card(CMD, json.dumps({"runs": []})) is None

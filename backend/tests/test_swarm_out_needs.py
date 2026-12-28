@@ -20,7 +20,7 @@ def test_placement_leaves_out_machine_without_capability():
     ec2 = _offer("ec2-1", carrier="ec2")
     desk = _offer("desk-1", private=True)
     offers = [elastic, ec2, desk]
-    assert place(Needs(), offers).offer.name == "elastic"            # nothing needed: elastic first
+    assert place(Needs(), offers).offer.name == "desk-1"             # nothing needed: their own machine first
     chosen = place(Needs(capabilities=("internal_login",)), offers)
     assert chosen.offer.name == "desk-1"
     assert ("elastic", "capability:internal_login") in chosen.skipped

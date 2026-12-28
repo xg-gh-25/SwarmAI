@@ -20,6 +20,8 @@ When another session has uncommitted edits in the same checkout
   host profile matches the repo with a build workspace provider, its build dir is made
   (core/build_workspace ``ensure_session``) and given as ``build_dirs``; build there.
   The daemon sweep removes that workspace once the worktree is gone (``land`` keeps it).
+  When one of the person's Hives has room and this turn has not said where its work runs, the
+  answer also carries ``placement`` (``_placement``): this is where local code work starts.
 - land: the worktree must have no uncommitted changes; then it asks core/upstream_start
   ``landing_point`` (one bounded fetch; design
   docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.5). When the
@@ -168,6 +170,28 @@ def create(repo: str, name: "str | None") -> dict:
     if built:
         out["build_dirs"] = built
     return out
+
+
+#: how long ``create`` waits for the daemon's word on where the work can run
+PLACEMENT_TIMEOUT_S = 3
+
+
+def _placement() -> "dict | None":
+    """``{"machines", "instruction"}`` when the daemon says a Hive has room and this turn has not
+    said where its work runs (``GET /api/swarm-out/placement``, core/placement_nudge.at_start:
+    it knows the turn and who may be told). None on a Hive, in another person's channel
+    session, without a session, and when the daemon does not answer: the worktree is made
+    either way."""
+    from core.aws_account import is_hive_mode
+    from core.knowledge_cli import RESTRICTED_ENV
+    if is_hive_mode() or os.environ.get(RESTRICTED_ENV) or not os.environ.get("SWARM_APP_SESSION_ID"):
+        return None
+    try:
+        from scripts.swarm_out import _json
+        got = _json("GET", "/placement", timeout=PLACEMENT_TIMEOUT_S).get("placement")
+    except Exception:  # noqa: BLE001 — a help to the agent, never a failed create
+        return None
+    return got if isinstance(got, dict) else None
 
 
 def _build_dirs(path: Path) -> "dict | None":
@@ -701,6 +725,9 @@ def main(argv=None) -> int:
     try:
         out = (create(a.repo, a.name) if a.cmd == "create"
                else land(a.worktree) if a.cmd == "land" else remove(a.worktree))
+        where = _placement() if a.cmd == "create" else None
+        if where:
+            out["placement"] = where
     except (Refused, rw.WorktreeError) as exc:
         print(json.dumps({"ok": False, "error": getattr(exc, "message", None) or str(exc)}))
         return 1

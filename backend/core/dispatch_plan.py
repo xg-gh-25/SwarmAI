@@ -6,7 +6,8 @@ why, returns, mode, base, repos, after}`` (``repos``: the names of the repositor
 package needs, core/task_spec; left out, every one the Brain binds) (a session's package adds ``brain``: the packages of one
 session plan may go under different Brains; a lead run's go under the run's project; and
 ``hive`` and ``needs_private``, what a dispatch takes of them: design
-docs/design/2026-11-30-runs-grouped-by-plan.md §4.1).
+docs/design/2026-11-30-runs-grouped-by-plan.md §4.1; and ``files``, the repository paths or
+folders a package that returns commits expects to change).
 ``after`` names the packages a package waits for. Dependencies are hints, not gates: an
 unready package may still be dispatched, and what the plan shows marks it (decision: the
 agent can change ``after`` or use no plan at all, so a block would stop nothing).
@@ -16,6 +17,8 @@ Everything here is deterministic and reads no file:
 - ``validate(items, session=…)``: the plan checked whole (today's ``child plan`` rules,
   plus no self-dependency and no cycle: the packages on a cycle are named). Raises
   PlanError.
+- ``overlaps(items, repos_of, going)``: the paths packages that would run at the same time
+  both expect to change (``files``), named before they go out; advice, never a refusal.
 - ``frozen_changes(old, new, keys)``: what a rewrite changes of a package that went out.
 - ``derive(packages, rows, facts, now)``: what the plan looks like now, computed and never
   stored: each package's layer, its state (ready / waits for X / upstream closed, or sent
@@ -48,8 +51,10 @@ PLAN_KEYS = ("wp", "title", "brief", "task", "acceptance", "execution", "why", "
              "base", "repos", "after")
 #: a session plan's package: the Brain it goes under too, the Hive it asks for (none: the
 #: dispatch layer places it), why it needs a private network (core/task_spec) and the
-#: outside object it works on (``source_ref``, core/source_ref: one open dispatch each)
-SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private", "source_ref")
+#: outside object it works on (``source_ref``, core/source_ref: one open dispatch each), and the
+#: paths it expects to change (``files``: only compared here, ``overlaps``; no dispatch takes
+#: them, so they may change after the package went out)
+SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private", "source_ref", "files")
 #: what a package that went out keeps when the plan is written again: the work it was
 #: given (a renamed or rewritten package would be a new one under an old count). A
 #: session package's ``needs_private`` is part of its work (it decides where the task may
@@ -72,6 +77,9 @@ MAX_BASE_REFS = 8
 #: a package's ``repos``: what a task carries at most (core/task_repos.MAX_REPOS, the
 #: route's own limit; pinned equal by tests/test_task_spec_named_repos.py)
 MAX_PACKAGE_REPOS = 32
+#: a package's ``files``: how many paths, and how long each
+MAX_PACKAGE_FILES = 100
+MAX_FILE_CHARS = 300
 #: dispatches of one work package, corrections and replacements included
 MAX_WP_DISPATCHES = 3
 #: the Swarm Out stages a package's latest dispatch can be in (core/swarm_out_settle.STAGES)
@@ -147,10 +155,21 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
                             "(left out: every one the Brain binds)", i)
         if repos is not None and len(repos) > MAX_PACKAGE_REPOS:
             raise PlanError(f"{wp}: repos names at most {MAX_PACKAGE_REPOS} repositories", i)
+        files = c.get("files") if session else None
+        if files is not None:
+            try:
+                files = _clean_files(files)
+            except ValueError as e:
+                raise PlanError(f"{wp}: {e}", i) from None
+            if files and c["returns"] != "commits":
+                raise PlanError(f"{wp}: files are what a package that returns commits changes; this one "
+                                f"returns {c['returns'][:20]}", i)
         for key in ("brief", "why", "mode") if session else ():
             if c.get(key) is not None and not isinstance(c[key], str):
                 raise PlanError(f"{wp}: {key} is a text", i)
         kept = {k: c[k] for k in keys if k in c}
+        if files is not None:
+            kept["files"] = files
         if session and "source_ref" in kept:
             from core import source_ref
             try:
@@ -174,6 +193,28 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
             f"{a} waits for {b}" for a, b in zip(loop, loop[1:] + loop[:1]))
             + " (packages on the cycle: " + ", ".join(loop) + ")", first)
     return out
+
+
+def _clean_files(files: Any) -> list[str]:
+    """``files`` as kept: each a repository path or folder with ``/`` between its parts, without
+    a leading ``./`` or a trailing ``/``, each once; a pattern stands for the folder above its
+    first ``*`` (``src/*.py``: ``src``), which can only name more. ValueError otherwise."""
+    say = ('files is a list of repository paths or folders like ["src/a.py", "docs"], relative to the '
+           "repository's root")
+    if not isinstance(files, list) or not all(isinstance(f, str) and f.strip() for f in files):
+        raise ValueError(say)
+    if len(files) > MAX_PACKAGE_FILES:
+        raise ValueError(f"files names at most {MAX_PACKAGE_FILES} paths (a folder stands for all in it)")
+    out = []
+    for f in files:
+        parts = [p for p in f.strip().split("/") if p != "."]
+        if parts and parts[-1] == "":
+            parts.pop()
+        parts = parts[:next((n for n, p in enumerate(parts) if "*" in p), len(parts))]
+        if not parts or "" in parts or ".." in parts or len(f) > MAX_FILE_CHARS:
+            raise ValueError(f"{say}; not {f[:80]!r}")
+        out.append("/".join(parts))
+    return list(dict.fromkeys(out))
 
 
 def cycle(packages: list[dict[str, Any]]) -> Optional[list[str]]:
@@ -226,6 +267,87 @@ def layers(packages: list[dict[str, Any]]) -> dict[str, int]:
     for c in packages:
         layer(c["wp"])
     return out
+
+
+#: said once with ``overlaps``
+OVERLAP_ADVICE = (
+    "Packages that change the same paths at the same time conflict when they come back: the second one is landed "
+    "by hand. Put the shared part into a first package the others wait for (`after`), or join them into one. "
+    "Only a version number, a README entry or locale lines are fine to change in both. This is advice: nothing "
+    "was refused")
+
+
+def overlaps(items: Iterable[dict[str, Any]], repos_of: Callable[[dict[str, Any]], Iterable[str]],
+             going: Optional[Iterable[str]] = None) -> dict[str, Any]:
+    """What the packages of one plan that would run at the same time both expect to change.
+    *items*: the plan's packages as its view has them (``derive``'s ``state`` and ``dropped`` with
+    ``after``, ``returns`` and ``files``); *repos_of*: the repositories a package works on, by one
+    key each. *going*: the packages a dispatch sends now, compared with each other and with those
+    still running; None (the plan was written): every package not over yet, two that wait for one
+    another left out unless both run already. A pair that both went out before is left out: it is
+    too late to say. Only packages that return commits to one repository are compared.
+
+    ``{"overlaps": [{"path", "packages"}], "overlap_advice", "files_wanted"}``: each shared path
+    (the narrower one when a folder holds a file) with the packages in the plan's order; the
+    advice when there is one; and, for a plan that was written, one sentence asking for ``files``
+    when packages that would run together in one repository could not be compared for want of it."""
+    items = list(items)
+    after = {i["wp"]: i.get("after") or [] for i in items}       # a wait may pass through a document
+    items = [i for i in items if i.get("returns") == "commits"]
+    sends = None if going is None else set(going)
+    live = [i for i in items if i["wp"] in (sends or ()) or i.get("state") == "sent"
+            or (sends is None and i.get("state") not in ("done", "closed") and not i.get("dropped"))]
+    repos = {i["wp"]: set(repos_of(i)) for i in live}
+    files = {i["wp"]: set(i.get("files") or ()) for i in live}
+
+    def out(i: dict[str, Any]) -> bool:
+        return i["wp"] in (sends or ()) or i.get("state") == "sent"
+
+    def waits(a: str, b: str) -> bool:
+        seen, todo = set(), [a]
+        while todo:
+            for u in after.get(todo.pop(), ()):
+                if u == b:
+                    return True
+                if u not in seen:
+                    seen.add(u)
+                    todo.append(u)
+        return False
+
+    def inside(some: set, others: set) -> set:
+        """The paths of *some* that *others* holds, itself or a folder above it."""
+        return {f for f in some if any(f[:n] in others for n in
+                                       [k for k, ch in enumerate(f) if ch == "/"] + [len(f)])}
+    shared: dict[tuple[str, str], set[str]] = {}
+    bare: set[str] = set()
+    for n, a in enumerate(live):
+        for b in live[n + 1:]:
+            both = repos[a["wp"]] & repos[b["wp"]]
+            if not both or (out(a) and out(b) if sends is None else not {a["wp"], b["wp"]} & sends):
+                continue
+            if not (out(a) and out(b)) and (waits(a["wp"], b["wp"]) or waits(b["wp"], a["wp"])):
+                continue
+            fa, fb = files[a["wp"]], files[b["wp"]]
+            bare |= {i["wp"] for i, f in ((a, fa), (b, fb)) if not f}
+            for path in inside(fa, fb) | inside(fb, fa):
+                for repo in both:
+                    shared.setdefault((path, repo), set()).update((a["wp"], b["wp"]))
+    order = [i["wp"] for i in live]
+    # the same path of two repositories is two conflicts, unless the same packages share both
+    at: dict[str, list[set[str]]] = {}
+    for (path, _repo), wps in sorted(shared.items(), key=lambda kv: (kv[0][0], -len(kv[1]), kv[0][1])):
+        if not any(wps <= more for more in at.setdefault(path, [])):
+            at[path].append(wps)
+    found = [{"path": path, "packages": [w for w in order if w in wps]} for path in at for wps in at[path]]
+    got: dict[str, Any] = {"overlaps": found}
+    if found:
+        got["overlap_advice"] = OVERLAP_ADVICE
+    if bare and sends is None:
+        got["files_wanted"] = (
+            f"{', '.join(w for w in order if w in bare)}: no `files` on a package that would return commits to a "
+            "repository another one changes at the same time, so what they share is not known. Write the paths or "
+            "folders each expects to change into the plan (\"files\": [\"src/a.py\", \"docs\"])")
+    return got
 
 
 def frozen_changes(old: dict[str, Any], new: Optional[dict[str, Any]], keys: Iterable[str]) -> list[str]:

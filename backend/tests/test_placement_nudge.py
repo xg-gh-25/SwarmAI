@@ -1,9 +1,9 @@
 """The one mid-turn reminder to judge again where work runs (core/placement_nudge).
 
-Questions: does it come once per turn, on the second sub-agent or after 20 minutes, also with
+Questions: does it come once per turn, on the first sub-agent that can write or after 20 minutes, also with
 parallel calls and a steered message; not on a wake, a sub-agent's call, a worker, a session
 nobody watches or a run's session; not when the turn dispatched, is dispatching or recorded
-``stay``; are the reviewers of one's own change and a refused call not counted; does an answered
+``stay``; are the sub-agents that only read not counted; does an answered
 question leave the 20 minutes running; is the turn's end recorded once; does an error in the hook
 never touch the tool call; and is a person without a Hive never reminded?
 """
@@ -95,13 +95,14 @@ def _events():
 # ── when it comes ────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_the_second_sub_agent_brings_one_reminder():
+async def test_the_first_sub_agent_that_can_write_brings_one_reminder():
     t = Turn()
-    assert await t.call("Agent", subagent_type="Explore") is None
     text = await t.call("Task", prompt="x")
-    assert "has started several sub-agents" in text and "elastic; desk-1 (private network)" in text
+    assert "has started a sub-agent that can write" in text and "elastic; desk-1 (private network)" in text
     assert "AGENT R1" in text and "swarm_out stay --why person|local|private|small|finishing|other" in text
-    assert len(text.split()) <= 65
+    assert "Name the parts" in text and "--here" in text and "--rest" in text
+    assert "often right" not in text
+    assert len(text.split()) <= 80
     assert await t.call("Agent") is None and await t.call() is None
     _flush()
     [row] = placement_record.rows()
@@ -111,13 +112,12 @@ async def test_the_second_sub_agent_brings_one_reminder():
 
 @pytest.mark.asyncio
 async def test_a_foreground_agents_start_is_enough():
-    """Two foreground agents run at once: neither has ended, so only their starts are known when
-    the next result comes."""
+    """A foreground agent that has not ended: only its start is known when the next result
+    comes."""
     t = Turn()
-    for _ in range(2):
-        call = t.use("Agent")
-        await t.count(call, call["tool_use_id"], None)
-    assert "several sub-agents" in await t.call("Read")
+    call = t.use("Agent", subagent_type="general-purpose")
+    await t.count(call, call["tool_use_id"], None)
+    assert "a sub-agent that can write" in await t.call("Read")
 
 
 @pytest.mark.asyncio
@@ -151,7 +151,6 @@ async def test_a_system_note_read_mid_turn_does_not_undo_whose_turn_it_is():
     t = Turn()
     assert await t.call() is None
     ledger_for(t.ctx).start(None)
-    await t.call("Agent")
     assert await t.call("Agent") is not None
 
 
@@ -178,12 +177,13 @@ async def test_not_where_the_hive_line_may_not_go():
 
 
 @pytest.mark.asyncio
-async def test_the_reviewers_of_ones_own_change_are_not_counted():
+async def test_sub_agents_that_only_read_are_not_counted():
     t = Turn()
-    for _ in range(2):
-        assert await t.call("Agent", subagent_type="pipeline-expert") is None
-    assert await t.call("Agent", subagent_type="Explore") is None
-    assert await t.call("Agent") is not None
+    for kind in ("pipeline-expert", "Explore", "Plan", "Explore"):
+        assert await t.call("Agent", subagent_type=kind) is None
+    assert await t.call("Agent", subagent_type="fork") is not None
+    t.begin("t2", "M2")                                  # an earlier turn's writer is not this turn's
+    assert await t.call() is None
 
 
 @pytest.mark.asyncio
@@ -391,8 +391,8 @@ async def _run(hooks, event, call):
 
 @pytest.mark.asyncio
 async def test_a_refused_start_is_not_counted():
-    """The restatement gate refuses the first call of a turn that has no text; the agent then
-    makes the same call again: one sub-agent, not two."""
+    """The restatement gate refuses the first call of a turn that has no text: no sub-agent
+    started. The same call made again starts one."""
     t = Turn()
     hooks = await _hooks(t.ctx)
     ledger = ledger_for(t.ctx)
@@ -401,7 +401,7 @@ async def test_a_refused_start_is_not_counted():
         got = await _run(hooks, "PreToolUse", {"tool_name": "Agent", "tool_use_id": tid, "tool_input": {}})
         refused = any((g.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny" for g in got)
         assert refused is (tid == "a1")
-    assert pn._started(t.ctx, "t1") == 1
+        assert t.ctx.get(pn._WRITER) == (None if refused else "t1")
 
 
 @pytest.mark.asyncio
@@ -484,3 +484,54 @@ async def test_a_reminded_turns_end_is_recorded_once_and_a_question_is_not_its_e
     assert _events() == [("ended", first)]              # it waits for an answer
     unit._reset_turn_state()                            # stopped there; another turn begins
     assert _events() == [("ended", first), ("ended", asked)]
+
+
+# ── before local code work starts (session_worktree create) ──────────────────
+
+def _runs(monkeypatch, t, state=SessionState.STREAMING):
+    from core import session_registry
+    monkeypatch.setattr(session_registry, "session_router", SimpleNamespace(
+        get_unit=lambda s: SimpleNamespace(_hook_session_context=t.ctx, state=state) if s == SID else None))
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_starts_code_is_asked_where_its_parts_run(monkeypatch):
+    t = Turn()
+    _runs(monkeypatch, t)
+    got = await pn.at_start(SID)
+    assert got["machines"] == ["elastic", "desk-1"]
+    for said in ("Before the first line is written", "elastic; desk-1 (private network)", "Name the parts",
+                 "send out now what stands alone", "record what stays", "swarm_out stay --why"):
+        assert said in got["instruction"], said
+    assert await pn.at_start(SID) == got and _events() == []         # nothing recorded, nothing used up
+    assert await t.call("Agent") is not None                          # the reminder on the way still comes
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_asked_at_the_start_when_it_was_said_or_may_not_be_told(monkeypatch):
+    t = Turn()
+    _runs(monkeypatch, t)
+    assert await pn.at_start(None) is None and await pn.at_start("another-session") is None
+    assert await pn.record_stay(SID, "small") and await pn.at_start(SID) is None          # a stay of this turn
+    t.begin("t2", "M2")
+    assert await pn.at_start(SID) is not None
+    _sent(time.time())
+    assert await pn.at_start(SID) is None                             # it dispatched
+    index._reset()
+    monkeypatch.setattr(ps, "_FACTS", ps.Facts(time.time(), (), 0, True))
+    assert await pn.at_start(SID) is None                             # none has room
+    monkeypatch.setattr(ps, "_FACTS", None)
+    assert await pn.at_start(SID) is None                             # not known
+    ps.note({"hives": [{"name": "h1", "status": "running", "carrier": "ec2"}]})
+    assert (await pn.at_start(SID))["machines"] == ["h1"]
+    t.ctx[pn.AUDIENCE_KEY] = False                                    # a channel's, or one nobody watches
+    assert await pn.at_start(SID) is None
+    t.ctx[pn.AUDIENCE_KEY] = True
+    _runs(monkeypatch, t, SessionState.IDLE)
+    assert await pn.at_start(SID) is None
+    _runs(monkeypatch, t)
+
+    async def a_run(ctx):
+        return True
+    monkeypatch.setattr(pn, "_has_a_run", a_run)
+    assert await pn.at_start(SID) is None

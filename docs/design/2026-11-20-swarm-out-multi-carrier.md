@@ -2,7 +2,7 @@
 title: Swarm Out 多执行面：派发层、AgentCore 弹性 Hive、工具层
 date: 2026-11-20
 created: 2026-11-20
-updated: 2026-12-21
+updated: 2026-12-28
 project: SwarmAI
 status: 评审完成，D1–D9 全部已定（XG 2026-11-20）；AgentCore spike 已做完（2026-11-20，结果在 §6.1）。下一步按 §12 第 1–3 步落地
 related: docs/design/2026-10-30-dispatch-center.md（派单中心）；Projects/SwarmAI/2-understanding/knowledge/designs/2026-10-27-swarm-out-hive-hld.md（Swarm Out v0）；Knowledge/Designs/2026-10-08-swarm-hive-mind-TECH-DESIGN.md（D1 载体、D2 记录先落共享层）；docs/design/2026-10-29-hive-run-record-and-worker-role.md（run record）；图：Knowledge/Designs/2026-11-20-agentcore-carrier-e2e.html
@@ -32,8 +32,8 @@ Swarm Out 今天只有一种执行机：一台台常驻的 EC2 Hive。本设计�
 | D1 | 派发层放在 Host 进程里，还是做成云上控制面 | Host 进程里（A） | §3 | **已定**（XG 2026-11-20） |
 | D2 | 第二种执行面用 AgentCore Runtime microVM，跑现在的 Hive 包 | 是 | §6.1 | **已定**（XG 2026-11-20） |
 | D3 | AgentCore run 的结果怎么活过 microVM | run record 封存时写 S3（B），不用 session storage | §6.2 | **已定**（XG 2026-11-20） |
-| D4 | 调度顺序 | 弹性 → 在跑有空的 Hive（EC2、SSH 机器）→ 停着的 EC2，层内按负载 | §4.4 | **已定**（XG 2026-11-27，改自 2026-11-20 的「在跑有空的 EC2 → 弹性 → 停着的 EC2」） |
-| D5 | 在跑的 EC2 都满、**且这时用不了弹性 Hive**（没开通、到配额、被限流、镜像版本不对）时，启动停着的 EC2 | 是（改 `pick_stopped` 的旧规则）。弹性 Hive 本来就排在最前（D4 第 1 层） | §4.4 | **已定**（XG 2026-11-20） |
+| D4 | 调度顺序 | 在跑有空的 SSH 机器 → 弹性 → 在跑有空的 EC2 → 停着的 EC2，同一位内按负载 | §4.4 | **已定**（XG 2026-12-28，改自 2026-11-27 的「弹性 → 在跑有空的 Hive → 停着的 EC2」，更早是 2026-11-20 的「在跑有空的 EC2 → 弹性 → 停着的 EC2」） |
+| D5 | 在跑的 EC2 都满、**且这时用不了弹性 Hive**（没开通、到配额、被限流、镜像版本不对）时，启动停着的 EC2 | 是（改 `pick_stopped` 的旧规则）。弹性 Hive 本来就排在 EC2 前面（D4） | §4.4 | **已定**（XG 2026-11-20） |
 | D6 | 开 run 前位置不可用时换一个 | 只在对那台机器还没写任何东西时换 | §4.4 | **已定**（XG 2026-11-20） |
 | D7 | AgentCore 上的修正 | microVM 在就发进原 session；不在就新起一台，从上一轮带回的提交接着做 | §6.6 | **已定**（XG 2026-11-20） |
 | D8 | Gateway | 不进执行面这一层；工具层单独设计 | §7 | **已定**（XG 2026-11-20） |
@@ -213,20 +213,28 @@ handle = {carrier, location_id, round, run_ref, address, auth_ref}
 
 **2. 排序：先按"多久能开始"，再按负载（D4）**
 
-| 层 | 候选 | 多久能开始 | 层内怎么排 |
+| 顺序 | 候选 | 多久能开始 | 同一位内怎么排 |
 |---|---|---|---|
-| 1 | 弹性 offer | 冷启动 + 传 Brain 和 repo bundle（spike 实测） | 只有一个 |
-| 2 | 在跑、有空的 Hive（EC2、SSH 机器） | 马上 | (没结的 run 数 + 正在派发数, 在流数, 内存, 名字) |
-| 3 | 停着的 EC2 | 启动时间（最多 270 秒） | (没结的 run 数 + 正在派发数, 名字) |
+| 1 | 在跑、有空的 SSH 机器 | 马上 | (没结的 run 数 + 正在派发数, 在流数, 内存, 名字) |
+| 2 | 弹性 offer | 冷启动 + 传 Brain 和 repo bundle（spike 实测） | 只有一个 |
+| 3 | 在跑、有空的 EC2 Hive | 马上 | 同第 1 位 |
+| 4 | 停着的 EC2 | 启动时间（最多 270 秒） | (没结的 run 数 + 正在派发数, 名字) |
 
-弹性排第一（XG 2026-11-27）：每个 run 一台专属 microVM，run 之间不共用机器（§1.1 的隔离），同时派出的几个任务也不会挤到同一台
+顺序由执行面和层一起决定（`placement.rank`）；派发记录里的层 id（`TIER_WARM` / `TIER_ELASTIC` / `TIER_COLD`）不变。
+
+人自己的 SSH 机器排第一（XG 2026-12-28：「改成优先派到空闲的云桌面，满了再用 Elastic」）。实测：一台 64 核的机器一直是
+16 个位子里 0 个在用，任务却全去了弹性；同一套前端测试在它上面 40 秒，在弹性上中位数 138 秒（75 次）。它本来就开着，没有冷启动，
+不另外花钱；同时派出的几个任务由容量（`Offer.capacity`）挡住，满了就到下一位，不会挤在一起。它连不上、证书过期、被收窄成只接
+内网任务（`general_tasks` 关）时照旧被过滤掉；打开 run 时才发现不可用，接着试弹性。
+
+弹性排第二，在 EC2 前面（XG 2026-11-27）：每个 run 一台专属 microVM，run 之间不共用机器（§1.1 的隔离），同时派出的几个任务也不会挤到同一台
 EC2 上。代价是每个 run 多一两分钟冷启动，以及按用量计费（一个 2 小时的 run 约 $0.24，§10）；在跑的 EC2 本来就在花钱，
 没有弹性 Hive 或它用不了（到配额、被限流、镜像不对）时接着用；冷 EC2 按秒计费，但启动后一直开到空闲 120 分钟自动停，
 一个 2 小时的 run 实际开约 4 小时。需要内网的任务过滤掉弹性 Hive（它到不了内网），照旧去 SSH 机器。
 
 两处行为变化：
 
-- **D5（G2）**：在跑的 EC2 都满、**而且用不了排在第 1 层的弹性 Hive**（这个账户没开通、到配额、被限流、runtime 镜像不是本 Host 的版本），才轮到第 3 层停着的 EC2。版本不够不算满，不会因此启动一台更旧的。Hive 的台数是人定的
+- **D5（G2）**：在跑的 EC2 都满、**而且用不了排在它前面的弹性 Hive**（这个账户没开通、到配额、被限流、runtime 镜像不是本 Host 的版本），才轮到最后一位停着的 EC2。版本不够不算满，不会因此启动一台更旧的。Hive 的台数是人定的
   （当时是 `hive_fleet.desired_count`；2026-12-21 起期望数量已删除，台数就是人一台台加出来的，见
   2026-10-31-swarmai-aws-account §7.3 的说明），用上它们在人的同意之内；空闲 120 分钟后仍会自动停。
 - **G4**：排序键加"正在派发数"。`_IN_FLIGHT` 改成只按 hive id 记，在调度选定时加一次（今天派发 spec 时套了两层
@@ -252,7 +260,8 @@ EC2 上。代价是每个 run 多一两分钟冷启动，以及按用量计费�
 Placement = {offer, layer, reason, tried: [{offer, error}], skipped: [{offer, why}]}
 ```
 
-`reason` 沿用今天卡片认识的词（`named`、`only_free`、`idle`、`least_busy:<n>`、`started`），加上 `elastic`。成功时写进
+`reason` 沿用今天卡片认识的词（`named`、`only_free`、`idle`、`least_busy:<n>`、`started`），加上 `elastic` 和
+`own_machine:<n>`（人自己的 SSH 机器按顺序先选中，当时有 n 个在跑，而别处也能接：这时说"唯一能接"或"最空闲"都不真）。成功时写进
 派发记录，卡片默认不显示，展开才看；全部候选都不行时写进拒收记录（`_record_refusal`）并放在返回的错误里。
 
 ### 4.5 按执行面运行的后台任务
@@ -589,7 +598,7 @@ sequenceDiagram
 1. 第 1 步后，`swarm_out`、`swarm_out_results`、`swarm_out_settle`、`hive_return`、`hive_records`、`usage_hive_sync`、
    `hive_idle` 的现有测试全绿，断言不改。
 2. `core/`、`routers/`、`jobs/` 里除 `core/carriers/` 外，没有匹配 `(^|[^a-zA-Z_])_instance(_up)?\(` 的调用。
-3. `place` 确定：同样输入两次结果相同；层次顺序是弹性 → 在跑有空的 Hive → 停着的 EC2。
+3. `place` 确定：同样输入两次结果相同；顺序是在跑有空的 SSH 机器 → 弹性 → 在跑有空的 EC2 → 停着的 EC2。
 4. 在跑的都满、有一台上次 capable 的停着、没有弹性 offer 时，选停着的；在跑的只是版本不够时不选（D5）。
 5. 两个派发同时进行时，第二个看到的负载包含第一个，每个派发只记一次（G4）。
 6. `LocationUnavailable` 时换下一个，`tried` 有原因；写操作开始后的任一步失败、启动失败、剩余时间不够时都不换（D6）。
@@ -611,7 +620,7 @@ security 重点看 §6.3 的凭据传递和 §6.7 的 IAM。
 
 | # | 问题 | 怎么定 |
 |---|---|---|
-| Q1 | 弹性 offer 的"多久能开始"取多少 | spike：首次调用 17 秒 + 后端 37 秒 ≈ 1 分钟，再加传 Brain 和 bundle；比冷 EC2（≤270 秒）快，比在跑的 EC2 慢，D4 的顺序成立 |
+| Q1 | 弹性 offer 的"多久能开始"取多少 | spike：首次调用 17 秒 + 后端 37 秒 ≈ 1 分钟，再加传 Brain 和 bundle；比冷 EC2（≤270 秒）快，比在跑的机器慢 |
 | Q2 | 镜像怎么分发：用户在自己账户构建推 ECR（需要 Docker/Finch 或 CodeBuild），还是产品发公共镜像、用户复制 | 已定：产品发公共镜像，用户直接拉，不用复制（§6.8） |
 | Q3 | ~~默认规格~~ 已定（XG 2026-11-20）：弹性 Hive 默认 `minimumMemoryInMiB: 8192`（基线 2 vCPU/8 GB、峰值 8 vCPU/32 GB、盘 32 GB）。默认规格（2 vCPU/8 GB、盘约 10 GB，扣掉镜像后约 5.9 GB）对编码偏小。设了规格就按基线计到 session 结束（较低单价），超出基线的部分按秒另算；一个 runtime 只有一种规格（[文档](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-how-it-works.html#runtime-v2-resource-configurations)）。已实测（§6.1 的 8192 表）：SwarmAI repo 全套装好只用 5.2 GB，冷启动加准备约 2 分钟 | 已定，已实测 |
 | Q4 | ~~更新 runtime 版本时正在跑的 session 会怎样~~ 已答：不受影响，留在原 microVM 和旧版本上 | spike |

@@ -96,6 +96,22 @@ def test_only_the_week_is_on_the_headline_and_four_weeks_in_the_detail(log):
     assert r["reasons"] == {"private": 1}
 
 
+def test_a_stay_counts_as_split_only_when_its_rest_was_sent(log):
+    log("a", 80)                                                # so_000000000000
+    log("a", 70)
+    _row("stayed", "a", "a1", 60, why="local", here="the look", rest="so_000000000000, so_000000000001 write it")
+    _row("stayed", "a", "a1", 50, why="person", here="the choice", rest="nothing else stands alone")   # one turn
+    _row("stayed", "b", "b1", 60, why="local", here="all", rest="so_ffffffffffff")        # no such run
+    _row("stayed", "c", "c1", 60, why="local", here="all", rest="nothing else stands alone")
+    _row("stayed", "d", "d1", 60, why="local")                  # a row from before --rest
+    _row("stayed", "e", "e1", 60 * 24 * 10, why="small")        # last week's
+    _row("stayed", "f", "f1", 60, why="local", here="看结果", rest="其余由so_000000000001做")
+    r = pm.report(NOW)
+    assert _counts(r) == (0, 0, 0, 0) and (r["stays"], r["stays_split"]) == (5, 2)
+    assert [(w["stays"], w["stays_split"]) for w in r["weeks"]] == [(0, 0), (0, 0), (1, 0), (5, 2)]
+    assert pm.headline(r) == ("Where work ran (7 days): 5 turns recorded a stay, 2 naming a part that was sent out.")
+
+
 # ── the north star ───────────────────────────────────────────────────────────
 
 def test_the_north_star_has_a_fourth_line_when_the_week_has_such_a_turn(parts, log):  # noqa: F811
@@ -107,10 +123,10 @@ def test_the_north_star_has_a_fourth_line_when_the_week_has_such_a_turn(parts, l
     assert snap["headline"][3:] == [
         "Where work ran (7 days): 2 turns were reminded (long or fanned out, a Hive had room, "
         "nothing decided yet): 1 then sent work out, "
-        "1 stayed with a reason, 0 not decided."]
+        "1 stayed with a reason, 0 not decided; 1 turn recorded a stay, 0 naming a part that was sent out."]
     assert snap["measures"]["placement"]["sent_out"] == 1
     text = "\n".join(snap["detail"])
-    assert "2026-W52: 2; 1 sent work out, 1 stayed with a reason, 0 not decided" in text
+    assert "2026-W52: 2; 1 sent work out, 1 stayed with a reason, 0 not decided; 1 turn recorded a stay, 0 naming" in text
     assert "why work stayed (4 weeks): local 1" in text
 
 

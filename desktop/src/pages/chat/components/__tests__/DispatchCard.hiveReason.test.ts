@@ -1,6 +1,6 @@
 /**
  * Why this Hive, in words (DispatchCard hiveReasonLabel): every code pick_hive and
- * dispatch_spec give (named / only_free / idle / least_busy:<n> / started) is worded in
+ * dispatch_spec give (named / only_free / idle / least_busy:<n> / own_machine:<n> / started) is worded in
  * both locales, never shown as the raw code.
  */
 import { describe, it, expect } from 'vitest';
@@ -22,7 +22,7 @@ describe('hiveReasonLabel', () => {
   for (const [name, tree] of [['en', en], ['zh', zh]] as const) {
     it(`words every reason code in ${name}`, () => {
       const t = lookup(tree as unknown as Tree) as never;
-      for (const code of ['named', 'only_free', 'idle', 'least_busy:2', 'started']) {
+      for (const code of ['named', 'only_free', 'idle', 'least_busy:2', 'own_machine:2', 'started']) {
         const label = hiveReasonLabel(t, code);
         expect(label, code).toBeTruthy();
         expect(label, code).not.toBe(code);

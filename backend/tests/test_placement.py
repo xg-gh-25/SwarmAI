@@ -11,6 +11,7 @@ record the calling session's turn?
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 import uuid
@@ -566,33 +567,68 @@ def test_stay_records_the_calling_sessions_turn(monkeypatch):
              "sess-idle": SimpleNamespace(_hook_session_context={"_turn_id": "t1"}, state=SessionState.IDLE),
              "sess-new": SimpleNamespace(_hook_session_context=None, state=SessionState.COLD)}
     monkeypatch.setattr(session_registry, "session_router", SimpleNamespace(get_unit=units.get))
-    body = routes.StayBody(why="local", note="needs  this\nmachine's build")
+    split = {"here": "the look at\n the page", "rest": "so_0123456789ab"}
+    body = routes.StayBody(why="local", note="needs  this\nmachine's build", **split)
     assert asyncio.run(routes.stay(body, _as("sess-a"))) == {"ok": True, "why": "local"}
     [row] = placement_record.rows()
-    assert (row["session"], row["turn"], row["event"], row["why"], row["note"]) == (
-        "sess-a", "t1", "stayed", "local", "needs this machine's build")
+    assert (row["session"], row["turn"], row["event"], row["why"], row["note"], row["here"], row["rest"]) == (
+        "sess-a", "t1", "stayed", "local", "needs this machine's build", "the look at the page", "so_0123456789ab")
     # another session named in the body, a session with no turn, a code or a note it does not take
     with pytest.raises(HTTPException) as e:
-        asyncio.run(routes.stay(routes.StayBody(why="local", session="sess-b"), _as("sess-a")))
+        asyncio.run(routes.stay(routes.StayBody(why="local", session="sess-b", **split), _as("sess-a")))
     assert e.value.status_code == 403
     for sid in ("sess-new", "sess-idle", "sess-gone"):
         with pytest.raises(HTTPException) as e:
             asyncio.run(routes.stay(body, _as(sid)))
         assert e.value.status_code == 409
-    for bad in ({"why": "lazy"}, {"why": "other", "note": "x" * 201}):
+    # a part's reason that does not say what was split: refused by the route itself, saying how
+    for why, more, missing in (("local", {}, "--here and --rest"), ("person", {"here": "the talk"}, "needs --rest"),
+                               ("local", {"here": " ", "rest": "nothing else"}, "needs --here;")):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(routes.stay(routes.StayBody(why=why, **more), _as("sess-a")))
+        assert e.value.status_code == 400 and missing in e.value.detail and "sample of real data" in e.value.detail
+    for bad in ({"why": "lazy"}, {"why": "other", "note": "x" * 201}, {"why": "local", "here": "x" * 201},
+                {"why": "local", "rest": "x" * 201}):
         with pytest.raises(ValueError):
             routes.StayBody(**bad)
     assert len(placement_record.rows()) == 1
+    for why in ("private", "small", "finishing", "other"):               # the others need neither
+        assert asyncio.run(routes.stay(routes.StayBody(why=why), _as("sess-a")))["ok"]
+    assert not {"here", "rest"} & set(placement_record.rows()[-1])
 
 
-def test_the_stay_command_sends_its_reason(monkeypatch):
+def test_the_placement_route_answers_the_calling_sessions_turn(monkeypatch):
+    from core import placement_nudge
+    from routers import swarm_out as routes
+    monkeypatch.delenv("SWARMAI_MODE", raising=False)
+    asked = []
+
+    async def at_start(session):
+        asked.append(session)
+        return {"machines": ["desk"], "instruction": "x"} if session == "sess-a" else None
+    monkeypatch.setattr(placement_nudge, "at_start", at_start)
+    assert asyncio.run(routes.placement(_as("sess-a"))) == {
+        "ok": True, "placement": {"machines": ["desk"], "instruction": "x"}}
+    assert asyncio.run(routes.placement(_as("sess-b"))) == {"ok": True, "placement": None}
+    assert asked == ["sess-a", "sess-b"]
+
+
+def test_the_stay_command_sends_its_reason(monkeypatch, capsys):
     from core.knowledge_cli import RESTRICTED_ENV
     from scripts import swarm_out as cli
     monkeypatch.delenv(RESTRICTED_ENV, raising=False)
     monkeypatch.setenv("SWARM_APP_SESSION_ID", "sess-a")
     calls = []
     monkeypatch.setattr(cli, "_call", lambda *a, **k: calls.append(a) or 0)
-    assert cli.main(["stay", "--why", "person", "--note", "design talk"]) == 0
-    assert calls == [("POST", "/stay", {"session": "sess-a", "why": "person", "note": "design talk"})]
+    assert cli.main(["stay", "--why", "person", "--note", "design talk"]) == 1
+    said = json.loads(capsys.readouterr().out)
+    assert said["ok"] is False and "--here and --rest" in said["detail"] and calls == []
+    assert cli.main(["stay", "--why", "person", "--note", "design talk", "--here", "the design",
+                     "--rest", "so_0123456789ab builds it"]) == 0
+    assert cli.main(["stay", "--why", "small"]) == 0
+    assert calls == [
+        ("POST", "/stay", {"session": "sess-a", "why": "person", "note": "design talk", "here": "the design",
+                           "rest": "so_0123456789ab builds it"}),
+        ("POST", "/stay", {"session": "sess-a", "why": "small", "note": None, "here": None, "rest": None})]
     with pytest.raises(SystemExit):
         cli.main(["stay", "--why", "lazy"])

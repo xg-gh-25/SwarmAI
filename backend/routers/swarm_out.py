@@ -895,16 +895,33 @@ class StayBody(BaseModel):
     session: Optional[str] = Field(default=None, max_length=80)
     why: Literal[placement_record.WHY]
     note: Optional[str] = Field(default=None, max_length=placement_record.NOTE_MAX)
+    # required for the reasons in placement_record.SPLIT_WHY: the part that needs this machine
+    # or the person, and where the rest goes (run ids, or why nothing else stands alone)
+    here: Optional[str] = Field(default=None, max_length=placement_record.NOTE_MAX)
+    rest: Optional[str] = Field(default=None, max_length=placement_record.NOTE_MAX)
 
 
 @router.post("/stay")
 async def stay(body: StayBody, request: Request) -> dict[str, Any]:
-    """Record why this turn's work stays here (core/placement_nudge.record_stay). Asks nothing
-    and changes nothing else."""
+    """Record why this turn's work stays here (core/placement_nudge.record_stay). Refused (400)
+    when a reason that holds for a part of the work does not say what was split; changes
+    nothing else."""
     _require_desktop()
-    if not await placement_nudge.record_stay(_session_of(request, body.session), body.why, body.note):
+    missing = placement_record.split_missing(body.why, body.here, body.rest)
+    if missing:
+        raise HTTPException(status_code=400, detail=missing)
+    if not await placement_nudge.record_stay(_session_of(request, body.session), body.why, body.note,
+                                             body.here, body.rest):
         raise HTTPException(status_code=409, detail="this session has no turn running here; nothing was recorded")
     return {"ok": True, "why": body.why}
+
+
+@router.get("/placement")
+async def placement(request: Request) -> dict[str, Any]:
+    """What the calling session's turn is asked as its local code work starts
+    (core/placement_nudge.at_start; ``session_worktree create`` reads it); None: nothing to ask."""
+    _require_desktop()
+    return {"ok": True, "placement": await placement_nudge.at_start(_session_of(request, None))}
 
 
 class PlanBody(BaseModel):
@@ -929,7 +946,9 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
     """Check and keep a session plan; the answer is the plan as ``GET /plans`` shows it,
     with its text DAG. Refused (400) with the rule it breaks: a self-dependency or a cycle
     names its packages; a package that went out keeps its work. ``decisions``: for each
-    package not sent yet, what its Brain already decided about it (``_decisions``)."""
+    package not sent yet, what its Brain already decided about it (``_decisions``).
+    ``overlaps`` (with ``overlap_advice``) and ``files_wanted``: what packages that would run at
+    the same time both change (core/swarm_out_plans.overlaps); advice, never a refusal."""
     _require_desktop()
     import asyncio
     from core import swarm_out_plans
@@ -947,7 +966,8 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
             of_brain = [p for p in unsent if p["brain"] == brain]
             found = _decisions(brain, [f"{p['title']}\n{p.get('acceptance') or ''}" for p in of_brain])
             decided.update({p["wp"]: d for p, d in zip(of_brain, found) if d})
-        return {"plan": swarm_out_plans.view(doc, log, swarm_out.snapshot()), "decisions": decided}
+        shown = swarm_out_plans.view(doc, log, swarm_out.snapshot())
+        return {"plan": shown, "decisions": decided, **swarm_out_plans.overlaps(shown)}
     try:
         return {"ok": True, **await asyncio.to_thread(write)}
     except swarm_out_plans.PlanRefused as e:
