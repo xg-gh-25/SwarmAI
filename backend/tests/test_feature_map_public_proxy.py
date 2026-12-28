@@ -13,7 +13,9 @@ from __future__ import annotations
 import http.server
 import socket
 import sys
+import tempfile
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -91,10 +93,21 @@ def upstream():
 
 
 @pytest.fixture
-def proxy(tmp_path):
-    # a folder path longer than a unix socket's name may be
-    folder = tmp_path / ("long-" * 20) if sys.platform.startswith("linux") else tmp_path
-    folder.mkdir(exist_ok=True)
+def folder(tmp_path):
+    """The socket's folder. Linux: a path longer than a unix socket's name may be, which the
+    proxy gets round. Elsewhere it cannot (replay runs it on Linux only), and pytest's own
+    folder is already too long on macOS: a short one."""
+    if sys.platform.startswith("linux"):
+        long = tmp_path / ("long-" * 20)
+        long.mkdir()
+        yield long
+        return
+    with tempfile.TemporaryDirectory(dir="/tmp") as short:
+        yield Path(short)
+
+
+@pytest.fixture
+def proxy(folder):
     p = PublicProxy(folder / "proxy.sock")
     p.start()
     relay = Relay(p.path if not sys.platform.startswith("linux") else _short(folder))
