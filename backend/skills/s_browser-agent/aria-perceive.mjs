@@ -103,19 +103,26 @@ export async function resolveAriaLocator(page, descriptor) {
   return base.first();
 }
 
+/** A snapshot line's level in the tree: 1 = right under the body, two spaces a level. */
+const levelOf = (line) => Math.floor(line.search(/\S|$/) / 2) + 1;
+
 /**
- * ariaPerceive(page, sel='body') — the a11y perception entry point.
+ * ariaPerceive(page, maxDepth = Infinity) — the a11y perception entry point.
  * Produces the compressDOM-compatible perception object from the a11y tree.
+ *
+ * maxDepth limits only what the body PRINTS. The whole tree is read and every element keeps
+ * its index and its nth/total: a snapshot cut at a depth would miss a deeper element of the
+ * same role+name, and click <idx> would then act on the wrong one.
  */
-export async function ariaPerceive(page, sel = 'body') {
-  const yaml = await page.locator(sel).ariaSnapshot();
+export async function ariaPerceive(page, maxDepth = Infinity) {
+  const yaml = await page.locator('body').ariaSnapshot();
   const lines = yaml.split('\n');
 
   // First pass: collect interactive (role,name) nodes in document order.
   const parsed = [];
   for (const line of lines) {
     const node = parseAriaLine(line);
-    if (node) parsed.push(node);
+    if (node) parsed.push({ ...node, level: levelOf(line) });
   }
 
   // Count occurrences per (role|name) so duplicates get nth-disambiguated.
@@ -170,12 +177,13 @@ export async function ariaPerceive(page, sel = 'body') {
       rect: rects[i], // boundingBox (computeSig field + coord fallback)
     });
     const nthLabel = nth >= 0 ? ` (#${nth + 1})` : '';
-    bodyLines.push(`[${index}] ${n.role} "${n.name}"${nthLabel}`);
+    if (n.level <= maxDepth) bodyLines.push(`[${index}] ${n.role} "${n.name}"${nthLabel}`);
   }
 
   // Body = the raw a11y YAML tree (full structural context for the model) + an
   // indexed interactive summary (so click/type <idx> maps to a node, like before).
-  const body = yaml + '\n\n--- Interactive elements ---\n' + bodyLines.join('\n');
+  const shown = lines.filter((line) => levelOf(line) <= maxDepth).join('\n');
+  const body = shown + '\n\n--- Interactive elements ---\n' + bodyLines.join('\n');
 
   // Under-parse signal — the caller (readDOM) falls back to compressDOM when
   // a11y perception would drop interactive elements. Two miss modes, both measured

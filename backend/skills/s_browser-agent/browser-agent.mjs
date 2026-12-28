@@ -24,7 +24,7 @@
  *   scroll <up|down> [amount]   Scroll page (default: 3 units)
  *
  * Reading:
- *   read [--max-depth N]        Get a11y-tree read with element indices
+ *   read [--max-depth N]        Get a11y-tree read with element indices, N levels deep
  *   screenshot [path]           Screenshot (default: /tmp/browser-screenshot.png)
  *   extract <css-selector>      Extract text from matching elements
  *
@@ -337,14 +337,15 @@ function truncateDOM(body, maxChars = 12000) {
 // (AC5), persist both the element map (for click/type index lookup) and the
 // signature snapshot (for the next diff), and mark new elements with a `*` prefix
 // in the rendered body so the model sees what an action changed.
-async function readDOM(page, maxDepth = 15) {
+// maxDepth: how many levels of the tree to print (not given: all of it).
+async function readDOM(page, maxDepth) {
   // Perception layer: a11y-tree via ariaPerceive (default). compressDOM is kept
   // as an escape-hatch fallback (strangler-fig, R26) — if ariaPerceive throws or
   // yields zero interactive nodes on a page that clearly has interactive content,
   // fall back to the legacy self-built traversal so perception never goes dark.
   let dom;
   try {
-    dom = await ariaPerceive(page);
+    dom = await ariaPerceive(page, maxDepth);
     if (!dom || !Array.isArray(dom.elementMap)) throw new Error('ariaPerceive returned no elementMap');
     // Under-parse guard (#2): a11y tree named interactive roles but we parsed zero
     // (wrapped-name miss / unexpected YAML shape) → don't perceive nothing, fall back.
@@ -524,7 +525,8 @@ async function main() {
       // ── Reading ──────────────────────────────────────────────────
       case 'read': case 'dom': {
         const maxDepth = args.includes('--max-depth')
-          ? parseInt(args[args.indexOf('--max-depth') + 1]) : 15;
+          ? parseInt(args[args.indexOf('--max-depth') + 1], 10) : undefined;
+        if (maxDepth !== undefined && !(maxDepth > 0)) throw new Error('Usage: read [--max-depth N] (N: 1 or more)');
         const { browser, page } = await connect();
         const dom = await readDOM(page, maxDepth);
         out({
