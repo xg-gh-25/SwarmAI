@@ -252,7 +252,7 @@ class ChannelGateway:
         self._prewarm_task: Optional[asyncio.Task] = None
         # Message counter for lazy rate-limiter eviction (G8/PE6)
         self._msg_counter: int = 0
-        # Per-conversation message queues for human mode (Slack channels).
+        # Per-conversation message queues (Slack channels).
         # Key: (channel_id, external_chat_id) — same as conv_locks.
         self._message_queues: dict[tuple[str, str], ChannelMessageQueue] = {}
         # Per-channel message counter for status reporting

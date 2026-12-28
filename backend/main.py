@@ -2281,8 +2281,6 @@ from routers.usage import router as usage_router  # noqa: E402
 app.include_router(usage_router, tags=["usage"])  # prefix /api/usage set in router
 app.include_router(apps_router, prefix="/api/apps", tags=["apps"])
 
-# Memory compliance router (no prefix — router defines /api internally)
-
 # Code Intelligence API
 from routers.code_intel import router as code_intel_router
 app.include_router(code_intel_router, prefix="/api/code-intel", tags=["code-intel"])

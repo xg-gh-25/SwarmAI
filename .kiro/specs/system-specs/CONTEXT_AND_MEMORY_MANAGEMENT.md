@@ -393,7 +393,6 @@ The memory system forms a closed loop: conversations produce DailyActivity → D
 │       → Retrieves conversation log from DB (limit=500 messages)     │
 │       → SummarizationPipeline extracts topics, decisions, files     │
 │       → write_daily_activity() appends to YYYY-MM-DD.md (flock)    │
-│       → ComplianceTracker records success/failure                   │
 │                                                                     │
 │    Hook 2: WorkspaceAutoCommitHook                                  │
 │       → git diff --stat → categorize files → conventional commit    │

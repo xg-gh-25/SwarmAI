@@ -1,11 +1,11 @@
 """Thread-reply routing (run_45187d49).
 
 Bug: the Slack bot replied to a group-channel message in the channel MAIN STREAM
-instead of a thread — because human-mode reply sites passed raw external_thread_id
+instead of a thread — because the reply sites passed raw external_thread_id
 (None for a top-level @mention) straight to chat_postMessage(thread_ts=None).
 
 Fix: a single pure rule, _resolve_reply_thread_ts, used for BOTH the reply target
-AND session identity / thread_follow lookup so they can't drift:
+AND session identity / engaged-thread lookup so they can't drift:
   * explicit inbound thread → reply there
   * group + no thread → root a thread under the user's message (external_message_id)
   * DM (not group) → unchanged (None → top-level)
@@ -46,9 +46,9 @@ class TestResolveReplyThreadTs:
 
 
 class TestReplyTargetEqualsSessionKey:
-    """The reply target and the session/thread_follow key MUST be the SAME value
+    """The reply target and the session/engaged-thread key MUST be the SAME value
     (Gate-1: else the user's next in-thread message keys a different session and
-    thread_follow never re-engages). Both derive from the one helper."""
+    an engaged thread is never found again). Both derive from the one helper."""
 
     def test_group_reply_target_and_session_key_agree(self):
         thr = _resolve_reply_thread_ts(None, "1720000000.001", True)   # reply target
