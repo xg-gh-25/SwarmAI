@@ -75,7 +75,7 @@ def test_the_loader_carries_the_rules_and_records_them(tmp_path):
     path.parent.mkdir()
     kind = writer._fold_into(_once(1).rstrip(), "- C002 (2026-12-02): Again <!-- cand:cand-2.unit -->", "C002")
     path.write_text(HEAD + kind + "\n\n" + _once(3), encoding="utf-8")
-    sel = mi.select_context_file(path, estimate=len, conn=None)
+    sel = mi.select_context_file(path, conn=None)
     assert "Body of 1." in sel.text and "cand:" not in sel.text and "Again" not in sel.text
     assert sel.anchors == (".context/EVOLUTION.md#Corrections Captured#cand:cand-1.unit",)
 
