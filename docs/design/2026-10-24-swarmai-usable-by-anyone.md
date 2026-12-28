@@ -1,7 +1,7 @@
 ---
 title: SwarmAI 让别人装上就能用 — 产品原则、安装包、通用 pipeline（Sev-1）
 created: 2026-10-24
-updated: 2026-11-01
+updated: 2026-12-28
 project: SwarmAI
 status: 已实施（v2.4.0 发布）— S1–S6 全部落地；REFLECT 去向已由 CDF 取代，LG-1 已由 2026-11-01-pipeline-delivery-friction 放宽；修订记录见末尾
 ---
@@ -161,7 +161,6 @@ r8：要做到"不需要系统 Python"，只加两个子命令不够。打包版
   - LG-1 另外要求当前 patch id 等于某次 REVIEW 完成记下的 patch id。和 §3.3.3 写的"tree 相等"不同：用 patch id 比较，这样 DELIVER 里 main 移动后干净的 rebase 仍然算审查过，而对 run 自己改动的任何修改都不算。
   - R2 的 handout 每次 address 一个新 attempt（原来固定 2），reopen 后可以再派 R2。
   - `reported_test`：fix handoff 的 proof 写 `{"evidence_type": "reported_test", "command": "<报告里的命令>"}`；engine 在该 finding 所在仓库、当前 tree 上的验证报告里找这条命令且结果是 pass（REVIEW 里可以用 `report-tests` 记一份 `review` 阶段的报告），找到才记 `proof` 事件，并把报告的 `tests_changed`、`rationale` 交给 R2。finding 先是 closed_proven；R2 判 ADEQUATE 保持关闭，TEST_INADEQUATE 变成 invalid_test。只接受 behavior/contract 类。
-  - `scripts/lint_problem_values.py` 去掉已删除的 `evidence_seal` loader。
   S6-3 实现（2026-10-25）：
   - 事件不再签名：`EventAuthority` 不带密钥，每条事件带 `checksum`（去掉自身后的 sha256）和固定的格式标识 `authority_id`；只用来发现截断和损坏。最后一行写了一半照旧丢掉继续；中间记录校验和不对，CLI 返回 `log_damaged`、gate 拒绝写命令并说明日志损坏，run 停下等人处理，日志不再追加。
   - 删除：`run_protocol/keys.py`（`authority.key`）、`events.allow_hook_writer` / `restrict_process` / 进程写入者限制、`auth_consumed` 的 oracle 回执、`run_protocol/daemon_exec.py`（socket、队列、代执行）、`core/hook_token.py`、`run_protocol/cli_scope.py`、`request_ctx.take_scope`、`engine._consume_token`、`not_landed(needs_hooked_session)`、infra 组件 `hook_token`、`pipeline_command.is_ours`、`run_owner_gate` 发 token 的逻辑（`_needs_token`、`_is_our_script`、`_resolves_into_scripts`）、`main.py` 里 oracle 和 daemon_exec 的启停。
