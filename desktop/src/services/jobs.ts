@@ -80,14 +80,10 @@ export interface JobRosterRow extends JobStatus {
 export interface JobRun {
   date: string;
   status: string;
-  tokens: number;
-  duration: number;
-  hasOutput: boolean;
 }
 
 /** Per-job run history from GET /api/jobs/{id}/runs. */
 export interface JobRunsResult {
-  jobId: string;
   lastOutput: string | null;
   recent: JobRun[];
 }
@@ -111,13 +107,9 @@ export const jobsService = {
     return rows.map(jobToRosterRow);
   },
 
-  /** Force-run a job now (POST /api/jobs/run). Returns the run status/summary. */
-  async runJob(jobId: string): Promise<{ status: string; summary: string }> {
-    const response = await api.post<Record<string, unknown>>('/jobs/run', { job_id: jobId });
-    return {
-      status: (response.data?.status as string) ?? 'unknown',
-      summary: (response.data?.summary as string) ?? '',
-    };
+  /** Force-run a job now (POST /api/jobs/run). */
+  async runJob(jobId: string): Promise<void> {
+    await api.post('/jobs/run', { job_id: jobId });
   },
 
   /** Per-job run history (GET /api/jobs/{id}/runs). Fail-soft empty on error. */
@@ -127,18 +119,14 @@ export const jobsService = {
       const d = response.data ?? {};
       const recentRaw = Array.isArray(d.recent) ? (d.recent as Record<string, unknown>[]) : [];
       return {
-        jobId: (d.job_id as string) ?? jobId,
         lastOutput: (d.last_output as string) ?? null,
         recent: recentRaw.map((r) => ({
           date: (r.date as string) ?? '',
           status: (r.status as string) ?? 'unknown',
-          tokens: (r.tokens as number) ?? 0,
-          duration: (r.duration as number) ?? 0,
-          hasOutput: (r.has_output as boolean) ?? false,
         })),
       };
     } catch {
-      return { jobId, lastOutput: null, recent: [] };
+      return { lastOutput: null, recent: [] };
     }
   },
 };

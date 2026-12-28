@@ -10,11 +10,9 @@
  *                  move, a choice / Escape (the layer stack, hooks/useLayer) / a click
  *                  outside / Tab close it; a letter or Cmd/Ctrl+Enter typed in it is
  *                  marked handled, so the page's shortcuts never act behind it
- * - `CategoryRail` the left rail of 需要知道 / 趋势 / 已发: groups of categories with
+ * - `CategoryRail` the categories of 已发 as a row of chips above the content, with
  *                  counts; the chosen one is `aria-pressed`, each titled group a
- *                  `role="group"`. An entry with `link` opens another page (a chevron
- *                  after it, its label says so). Below 720 px it is one scrolling row of
- *                  chips above the content, groups apart by a thin rule
+ *                  `role="group"`, groups apart by a thin rule
  * - `feedLabel`    a trend item's feed name from its `feed:<type>` source kind
  * - `relTime` / `clockTime` / `dayKey` / `dayLabel` / `intervalLabel` / `minutesOf` /
  *   `durationLabel`  time text
@@ -40,14 +38,14 @@ export function hueOf(name: string): string {
 
 const CJK = /^[㐀-鿿]/;
 
-/** Two letters fit the 36 px avatar, one the 28 px one. A CJK name shows its last
- *  characters (the given name); a Latin one the first letter of each word. */
-export function initials(name: string, n = 2): string {
+/** The avatar's one letter: a CJK name shows its last character (of the given name), a
+ *  Latin one its first letter. */
+export function initials(name: string): string {
   const s = name.trim();
   if (!s) return '?';
-  if (CJK.test(s)) return [...s].slice(-n).join('');
-  const words = s.split(/[\s/#._-]+/).filter(Boolean);
-  return words.slice(0, n).map((w) => [...w][0].toUpperCase()).join('') || '?';
+  if (CJK.test(s)) return [...s].slice(-1).join('');
+  const word = s.split(/[\s/#._-]+/).find(Boolean);
+  return word ? [...word][0].toUpperCase() : '?';
 }
 
 const CHANNEL_ICON: Record<ChannelKey, string> = {
@@ -69,26 +67,24 @@ export function channelIcon(kind: string): string {
 
 const tint = (v: string, pct: number, base = 'transparent') => `color-mix(in srgb, var(${v}) ${pct}%, ${base})`;
 
-export function Avatar({ name, size = 'md', icon, colorVar, testid }: {
-  name: string; size?: 'md' | 'sm'; icon?: string; colorVar?: string; testid?: string;
-}) {
+export function Avatar({ name, icon, colorVar }: { name: string; icon?: string; colorVar?: string }) {
   const v = colorVar ?? (icon ? '--color-zone-system' : hueOf(name));
   return (
-    <span aria-hidden data-testid={testid}
-      className={`relative flex shrink-0 items-center justify-center rounded-full font-semibold ${size === 'sm' ? 'h-7 w-7 text-meta' : 'h-9 w-9 text-small'}`}
+    <span aria-hidden
+      className="relative flex shrink-0 items-center justify-center rounded-full font-semibold h-7 w-7 text-meta"
       style={{ color: `var(${v})`, background: tint(v, 15, 'var(--color-card)') }}>
       {icon
         ? <span className="material-symbols-outlined icon-sm">{icon}</span>
-        : initials(name, size === 'sm' ? 1 : 2)}
+        : initials(name)}
     </span>
   );
 }
 
-export function ChannelPill({ kind, label, large = false }: { kind: string; label: string; large?: boolean }) {
+export function ChannelPill({ kind, label }: { kind: string; label: string }) {
   const v = channelVar(kind);
   return (
     <span data-testid="inbox-channel-pill" data-channel={channelKey(kind)}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-md font-semibold ${large ? 'h-6 pl-[7px] pr-[9px] text-small' : 'h-5 pl-1.5 pr-[7px] text-meta'}`}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md font-semibold h-5 pl-1.5 pr-[7px] text-meta"
       style={{ color: `var(${v})`, background: tint(v, 13) }}>
       <span className="material-symbols-outlined icon-xs" aria-hidden>{channelIcon(kind)}</span>
       {label}
@@ -105,8 +101,8 @@ export interface MenuEntry {
 
 /** A small ghost button (icon + text + ▾) that opens a menu of choices below it, aligned
  *  to its right edge. Opening focuses the first choice (ArrowUp: the last). */
-export function MenuButton({ label, icon, items, disabled, testid, title, labelClassName }: {
-  label: string; icon?: string; items: MenuEntry[]; disabled?: boolean; testid?: string; title?: string;
+export function MenuButton({ label, icon, items, disabled, testid, labelClassName }: {
+  label: string; icon?: string; items: MenuEntry[]; disabled?: boolean; testid?: string;
   /** The label's own class (e.g. one that folds it to an icon in a narrow pane). */
   labelClassName?: string;
 }) {
@@ -154,7 +150,7 @@ export function MenuButton({ label, icon, items, disabled, testid, title, labelC
   return (
     <span ref={wrapRef} className="relative inline-flex">
       <button ref={btnRef} type="button" className="btn-sm btn-ghost disabled:opacity-40" disabled={disabled}
-        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} title={title}
+        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         onClick={() => { startAt.current = 'first'; setOpen((o) => !o); }} onKeyDown={onButtonKey} data-testid={testid}>
         {icon && <span className="material-symbols-outlined icon-xs" aria-hidden>{icon}</span>}
         {labelClassName ? <span className={labelClassName}>{label}</span> : label}
@@ -237,14 +233,14 @@ export function dayLabel(key: string, t: TFunction, lang = 'en', now = new Date(
   return new Intl.DateTimeFormat(lang.startsWith('zh') ? 'zh-CN' : 'en-US', opts).format(d);
 }
 
-/** Whole local days from today to a YYYY-MM-DD date (0 today, negative when past), and
- *  its short "12/24" form; null when it is not a date. */
-export function daysUntil(ymd: string | null | undefined, now = new Date()): { days: number; short: string } | null {
+/** Whole local days from today to a YYYY-MM-DD date (0 today, negative when past); null
+ *  when it is not a date. */
+export function daysUntil(ymd: string | null | undefined, now = new Date()): number | null {
   const m = YMD.exec(ymd ?? '');
   if (!m) return null;
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return { days: Math.round((d.getTime() - today.getTime()) / DAY), short: `${Number(m[2])}/${Number(m[3])}` };
+  return Math.round((d.getTime() - today.getTime()) / DAY);
 }
 
 /** "每 15 分钟" / "每 6 小时". */
@@ -268,58 +264,39 @@ export function durationLabel(seconds: number, t: TFunction): string {
 
 export interface RailItem<K extends string> {
   key: K; label: string; count?: number | string; tone?: 'alert'; testid?: string;
-  /** Opens another page instead of narrowing this one: a chevron, and `linkLabel` read out. */
-  link?: boolean; linkLabel?: string;
 }
 export interface RailGroup<K extends string> { title?: string; items: RailItem<K>[] }
 
-/** The left rail of a lane: what part of it the content on the right shows. A row is
- *  its label and, when given, a count (an alert count in the error colour). */
-export function CategoryRail<K extends string>({ groups, value, onChange, narrow, label, testid }: {
-  groups: RailGroup<K>[]; value: K; onChange: (k: K) => void; narrow: boolean; label: string; testid?: string;
+/** The parts of a lane as a row of chips: what the content below shows. A chip is its label
+ *  and, when given, a count (an alert count in the error colour). */
+export function CategoryRail<K extends string>({ groups, value, onChange, label, testid }: {
+  groups: RailGroup<K>[]; value: K; onChange: (k: K) => void; label: string; testid?: string;
 }) {
   const shown = groups.map((g) => ({ ...g, items: g.items.filter(Boolean) })).filter((g) => g.items.length);
-  const row = (it: RailItem<K>, chip: boolean) => {
-    const on = it.key === value && !it.link;
+  const row = (it: RailItem<K>) => {
+    const on = it.key === value;
     return (
-      <button key={it.key} type="button" onClick={() => onChange(it.key)}
-        aria-pressed={it.link ? undefined : on} aria-label={it.link ? it.linkLabel : undefined}
+      <button key={it.key} type="button" onClick={() => onChange(it.key)} aria-pressed={on}
         data-testid={it.testid ?? `inbox-rail-${it.key}`} data-on={on || undefined}
-        className={chip
-          ? `inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-small ${on ? 'bg-[var(--color-card)] font-semibold text-[var(--color-text)] shadow-sm' : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]'}`
-          : `flex w-full items-center gap-2 rounded-[10px] px-3 py-2 text-left text-body ${on ? 'bg-[var(--color-card)] font-semibold text-[var(--color-text)] shadow-sm' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)]'}`}>
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-small ${on ? 'bg-[var(--color-card)] font-semibold text-[var(--color-text)] shadow-sm' : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]'}`}>
         <span className="min-w-0 flex-1 truncate">{it.label}</span>
         {it.count != null && (
           <span className={`shrink-0 text-meta tabular-nums ${it.tone === 'alert' ? 'font-semibold text-[var(--color-status-error)]' : 'text-[var(--color-text-dim)]'}`}>
             {it.count}
           </span>
         )}
-        {it.link && <span className="material-symbols-outlined icon-xs shrink-0 text-[var(--color-text-dim)]" aria-hidden>chevron_right</span>}
       </button>
     );
   };
-  if (narrow) {
-    return (
-      <nav aria-label={label} data-testid={testid} data-narrow
-        // wraps rather than scrolls sideways: a chip past the edge of a hidden-scrollbar
-        // row could only be reached with a trackpad, and nothing said it was there
-        className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--color-border)] px-4 py-2">
-        {shown.map((g, i) => (
-          <div key={g.title ?? i} role={g.title ? 'group' : undefined} aria-label={g.title}
-            className={`flex min-w-0 flex-wrap gap-1 ${i ? 'border-l border-[var(--color-border)] pl-1' : ''}`}>
-            {g.items.map((it) => row(it, true))}
-          </div>
-        ))}
-      </nav>
-    );
-  }
   return (
     <nav aria-label={label} data-testid={testid}
-      className="flex w-[220px] shrink-0 flex-col overflow-y-auto border-r border-[var(--color-border)] bg-[var(--color-bg)] px-2 pb-4 pt-3">
+      // wraps rather than scrolls sideways: a chip past the edge of a hidden-scrollbar
+      // row could only be reached with a trackpad, and nothing said it was there
+      className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--color-border)] px-4 py-2">
       {shown.map((g, i) => (
-        <div key={g.title ?? i} className={i ? 'mt-4' : ''} role={g.title ? 'group' : undefined} aria-label={g.title}>
-          {g.title && <div className="px-3 pb-1 text-meta text-[var(--color-text-dim)]" aria-hidden>{g.title}</div>}
-          <div className="flex flex-col gap-0.5">{g.items.map((it) => row(it, false))}</div>
+        <div key={g.title ?? i} role={g.title ? 'group' : undefined} aria-label={g.title}
+          className={`flex min-w-0 flex-wrap gap-1 ${i ? 'border-l border-[var(--color-border)] pl-1' : ''}`}>
+          {g.items.map(row)}
         </div>
       ))}
     </nav>

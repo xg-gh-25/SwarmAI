@@ -22,7 +22,7 @@ import { INJECT_CHAT_INPUT, type InjectChatInputDetail } from '../../../pages/ch
 
 vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
-const md = { filePath: 'docs/b.md', fileName: 'b.md', workspaceId: '', initialContent: '# Title\n\nalpha beta\ngamma\n', variant: 'panel' as const,
+const md = { filePath: 'docs/b.md', fileName: 'b.md', initialContent: '# Title\n\nalpha beta\ngamma\n',
   onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn() };
 let injected: InjectChatInputDetail[];
 let reply: InjectChatInputDetail['outcome'];

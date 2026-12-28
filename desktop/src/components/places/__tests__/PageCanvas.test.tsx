@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CanvasShown } from '../../file-viewer/CanvasBeside';
 import { PlacePage } from '../kit';
 import { PageCanvasFrame, PageFileViewers, usePageCanvas, usePageFileOrder } from '../PageCanvas';
-import { pageFiles, type PageFile } from '../pageFiles';
+import { pageFiles, sameOutput, type PageFile } from '../pageFiles';
 
 const t = (k: string) => k;
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t }) }));
@@ -42,10 +42,10 @@ const B: PageFile = { path: 'Knowledge/b.md', title: 'B' };
 
 let pageMounts = 0;
 function Page({ files = [A, B] }: { files?: PageFile[] }) {
-  const { isOpen, open } = usePageCanvas();
+  const { file, open } = usePageCanvas();
   useEffect(() => { pageMounts += 1; }, []);
   usePageFileOrder(useMemo(() => files, [files]));
-  return <>{files.map((f) => <button key={f.path} data-testid={`row-${f.title}`} aria-pressed={isOpen(f)} onClick={() => open(f)}>{f.title}</button>)}<input data-testid="search" /></>;
+  return <>{files.map((f) => <button key={f.path} data-testid={`row-${f.title}`} aria-pressed={sameOutput(file, f)} onClick={() => open(f)}>{f.title}</button>)}<input data-testid="search" /></>;
 }
 function App({ shown = true }: { shown?: boolean }) {
   return <><PageFileViewers shown={shown ? 'outputs' : null} />{shown && <PageCanvasFrame place="outputs"><PlacePage testid="page"><Page /></PlacePage></PageCanvasFrame>}</>;

@@ -165,7 +165,7 @@ export function SettingsView({ fleet = null, onConnected }: {
           )}
           {ec2.map((h) => <Ec2Row key={h.id} h={h} c={rows} />)}
           <SshMachinesSection onError={setError} onMachines={onMachines} fleet={fleet} again={again}
-            adding={addMode === 'ssh'} onAddingChange={(v) => { if (v) setAddMode('ssh'); else closeAdd(); }} />
+            adding={addMode === 'ssh'} onClose={closeAdd} />
         </div>
       </section>
 

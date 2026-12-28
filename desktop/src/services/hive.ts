@@ -281,15 +281,13 @@ export const hiveService = {
     return toCamel(data) as unknown as HiveAccessGrant;
   },
 
-  async revokeAccess(id: string, user: string): Promise<{ ok: boolean }> {
-    const { data } = await api.delete(`/hive/instances/${id}/access/${encodeURIComponent(user)}`);
-    return { ok: data?.ok === true };
+  async revokeAccess(id: string, user: string): Promise<void> {
+    await api.delete(`/hive/instances/${id}/access/${encodeURIComponent(user)}`);
   },
 
   /** Replaces the Host's own machine key (only this app's connection to the Hive). */
-  async rotateHostKey(id: string): Promise<{ ok: boolean }> {
-    const { data } = await api.post(`/hive/instances/${id}/rotate-host-key`);
-    return { ok: data?.ok === true };
+  async rotateHostKey(id: string): Promise<void> {
+    await api.post(`/hive/instances/${id}/rotate-host-key`);
   },
 
   /** Builds a failed Hive that has no instance again. One whose instance still exists is
@@ -342,8 +340,6 @@ export interface SshMachine {
     reaches_private: boolean | null;
     general_tasks: boolean | null;
     mounts: string[] | null;
-    /** the mounts are the machine's own top-level directories, found at each install and update */
-    mounts_auto: boolean | null;
     /** 'rolesanywhere' once the machine has its own AWS identity; null before (installed on a
      *  profile of the person's, it moves at its next update) */
     identity: string | null;
@@ -367,8 +363,6 @@ export interface SshMachine {
    *  that needs the private network or names it, general tasks still go there);
    *  null when nothing is wrong or it was not looked at yet */
   blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | 'signin_expired' | 'cert_missing' | null;
-  /** the blocked reason in the backend's words, with the numbers (its PIDs, its disk) */
-  blocked_detail?: string;
   /** its Hive's process table now (backend core/hive_pids.summary); null when not known */
   pids?: HivePids | null;
   /** the smaller free space (GB) of its home's and docker's disks, from that look */

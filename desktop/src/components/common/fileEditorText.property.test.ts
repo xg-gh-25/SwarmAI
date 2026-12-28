@@ -1,23 +1,23 @@
 /**
- * Property-Based Tests for FileEditorModal
+ * Property-Based Tests for file editor
  *
  * **Feature: three-column-layout**
  * **Properties 23-26: File Editor**
  * **Validates: Requirements 9.1, 9.6, 9.7, 9.8**
  *
- * These tests validate the pure functions and state logic used by the FileEditorModal.
+ * These tests validate the pure functions and state logic used by the file editor.
  * The actual React component behavior is tested through integration tests.
  */
 
 import { describe, it, expect } from 'vitest';
 import * as fc from 'fast-check';
-import { detectLanguage, isDirtyState } from './FileEditorModal';
+import { detectLanguage, isDirtyState } from './fileEditorText';
 
 // ============== Pure Functions Under Test ==============
 
 /**
  * Simulates the file editor state machine for property testing.
- * This represents the core logic of the FileEditorModal without React.
+ * This represents the core logic of the file editor without React.
  */
 interface FileEditorStateMachine {
   isOpen: boolean;
@@ -121,7 +121,7 @@ const contentEditArb = fc.tuple(
 
 // ============== Property-Based Tests ==============
 
-describe('FileEditorModal - Property-Based Tests', () => {
+describe('file editor - Property-Based Tests', () => {
   /**
    * Property 23: File Editor Opens on Double-Click
    * **Feature: three-column-layout, Property 23: File Editor Opens on Double-Click**

@@ -52,7 +52,7 @@ const TIMING = {
 
 type StartupStatus = 'starting' | 'connecting' | 'fetching_status' | 'waiting_for_ready' | 'connected' | 'error';
 
-type InitStepStatus = 'pending' | 'in_progress' | 'success' | 'error';
+type InitStepStatus = 'in_progress' | 'success' | 'error';
 
 interface InitStep {
   id: string;
@@ -65,7 +65,6 @@ interface ReadinessCheckResult {
   agentReady: boolean;
   workspaceReady: boolean;
   allReady: boolean;
-  error?: string;
 }
 
 // ============================================================================
@@ -107,7 +106,7 @@ function Spinner({ size = 'md' }: SpinnerProps) {
 /**
  * SVG status icon component replacing text-character indicators.
  * Renders a filled green checkmark (success), animated spinner (in_progress),
- * filled red X (error), or open circle (pending).
+ * or filled red X (error).
  */
 function StatusIcon({ status }: { status: InitStepStatus }) {
   if (status === 'in_progress') return <Spinner size="sm" />;
@@ -117,15 +116,10 @@ function StatusIcon({ status }: { status: InitStepStatus }) {
       <path d="M5 8l2 2 4-4" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
-  if (status === 'error') return (
+  return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
       <circle cx="8" cy="8" r="8" fill="var(--color-error, #ef4444)" />
       <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="white" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-      <circle cx="8" cy="8" r="7" stroke="var(--color-text-muted)" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -150,14 +144,7 @@ export function checkReadiness(systemStatus: SystemStatus): ReadinessCheckResult
   const workspaceReady = systemStatus.swarmWorkspace.ready === true;
   const allReady = agentReady && workspaceReady;
 
-  let error: string | undefined;
-  if (!agentReady && systemStatus.agent.error) {
-    error = systemStatus.agent.error;
-  } else if (!workspaceReady && systemStatus.swarmWorkspace.error) {
-    error = systemStatus.swarmWorkspace.error;
-  }
-
-  return { agentReady, workspaceReady, allReady, error };
+  return { agentReady, workspaceReady, allReady };
 }
 
 /** The log directory as shown: under the backend's data dir once a status reported
@@ -312,14 +299,12 @@ export default function BackendStartupOverlay({ onReady }: BackendStartupOverlay
     {
       id: 'agent',
       label: t('ui.BackendStartupOverlay.stepPreparingAgent'),
-      status: getStepStatus(systemStatus.agent.ready, systemStatus.agent.error),
-      error: systemStatus.agent.error,
+      status: getStepStatus(systemStatus.agent.ready),
     },
     {
       id: 'workspace',
       label: t('ui.BackendStartupOverlay.stepSettingUpWorkspace'),
-      status: getStepStatus(systemStatus.swarmWorkspace.ready, systemStatus.swarmWorkspace.error),
-      error: systemStatus.swarmWorkspace.error,
+      status: getStepStatus(systemStatus.swarmWorkspace.ready),
     },
   ], [getStepStatus, t]);
 

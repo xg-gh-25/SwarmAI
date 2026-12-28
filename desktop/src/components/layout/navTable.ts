@@ -4,14 +4,13 @@
  *
  * A PLACE is one entry of the left nav, named by the question it answers (what waits on
  * me, what was made, what Swarm knows, …). A SURFACE is one OverlayId: one page with its
- * own content. A place holds one surface or several, shown as the tabs of its header, so
- * a new surface becomes a tab of a place and the nav does not grow. Every surface keeps
- * its own id: a deep link, the agent's `ui_action` and a chat link open the surface, and
+ * own content. A place holds one surface or several, so the nav does not grow with them.
+ * Every surface keeps its own id: a deep link, the agent's `ui_action` and a chat link open the surface, and
  * the place around it follows.
  *
  * Key exports:
- * - `PLACES`           Record<PlaceId, Place>: label, colour, tabs, in nav order
- * - `SURFACES`         Record<OverlayId, Surface>: each id's place and title (compile-time
+ * - `PLACES`           Record<PlaceId, Place>: label, colour, in nav order
+ * - `SURFACES`         Record<OverlayId, Surface>: each id's place (compile-time
  *                      complete: an id without a row does not build)
  * - `placeOf(id)`      the place a surface belongs to (null for an unknown id)
  *
@@ -34,9 +33,7 @@ export interface Place {
   labelKey: string;
   /** The surface a click on the nav entry opens; none for Swarm Out (a chat tab). */
   home?: OverlayId;
-  /** The surfaces its header offers as tabs, in order. Absent: one surface, no tabs. */
-  tabs?: OverlayId[];
-  /** Its pages are a grouped list on the left (settingsPages) instead of tabs. */
+  /** Its pages are a grouped list on the left (settingsPages). */
   rail?: true;
   /** A file opened on its pages is shown beside them (places/PageCanvas). */
   files?: true;
@@ -54,33 +51,34 @@ export const PLACES: Record<PlaceId, Place> = {
 
 export interface Surface {
   place: PlaceId;
-  /** i18n key of its own name: its tab in the place's header, and the panel's label. */
-  labelKey: string;
-  /** The surface this one is opened from: the header shows the way back to it instead of
-   *  the place's tabs (New Brain → All Brains). */
+  /** i18n key of its own name, for a surface the header names: one opened from another
+   *  (`parent`), and that other one. */
+  labelKey?: string;
+  /** The surface this one is opened from: the header shows the way back to it (New Brain →
+   *  All Brains). */
   parent?: OverlayId;
 }
 
 export const SURFACES: Record<OverlayId, Surface> = {
-  'needs-you': { place: 'needs-you', labelKey: 'ui.navTable.needYou' },
-  todo: { place: 'needs-you', labelKey: 'ui.navTable.todo' },
-  history: { place: 'chats', labelKey: 'ui.navTable.history' },
-  artifacts: { place: 'outputs', labelKey: 'ui.navTable.artifacts' },
-  pollinate: { place: 'outputs', labelKey: 'ui.navTable.pollinate' },
-  swarmws: { place: 'outputs', labelKey: 'ui.navTable.workspace' },
-  pipeline: { place: 'swarm-out', labelKey: 'ui.navTable.pipeline' },
-  bots: { place: 'bots', labelKey: 'ui.navTable.bots' },
-  jobs: { place: 'bots', labelKey: 'ui.navTable.jobsRuns' },
+  'needs-you': { place: 'needs-you' },
+  todo: { place: 'needs-you' },
+  history: { place: 'chats' },
+  artifacts: { place: 'outputs' },
+  pollinate: { place: 'outputs' },
+  swarmws: { place: 'outputs' },
+  pipeline: { place: 'swarm-out' },
+  bots: { place: 'bots' },
+  jobs: { place: 'bots' },
   'brain-hub': { place: 'brain', labelKey: 'ui.navTable.brainHub' },
   'new-brain': { place: 'brain', labelKey: 'ui.navTable.newBrain', parent: 'brain-hub' },
-  context: { place: 'brain', labelKey: 'ui.navTable.memory' },
-  library: { place: 'brain', labelKey: 'ui.navTable.library' },
-  learning: { place: 'brain', labelKey: 'ui.navTable.learning' },
-  health: { place: 'brain', labelKey: 'ui.navTable.health' },
-  settings: { place: 'settings', labelKey: 'ui.navTable.settings' },
-  capabilities: { place: 'settings', labelKey: 'ui.navTable.capabilities' },
-  eval: { place: 'settings', labelKey: 'ui.navTable.osEval' },
-  usage: { place: 'settings', labelKey: 'ui.navTable.usage' },
+  context: { place: 'brain' },
+  library: { place: 'brain' },
+  learning: { place: 'brain' },
+  health: { place: 'brain' },
+  settings: { place: 'settings' },
+  capabilities: { place: 'settings' },
+  eval: { place: 'settings' },
+  usage: { place: 'settings' },
 };
 
 const own = <T extends object>(o: T, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);

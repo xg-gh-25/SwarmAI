@@ -28,9 +28,7 @@ function renderCore(fileName: string, initialContent: string) {
     <FileEditorCore
       filePath={`src/${fileName}`}
       fileName={fileName}
-      workspaceId="ws"
       initialContent={initialContent}
-      variant="panel"
       onSave={vi.fn().mockResolvedValue(undefined)}
       onClose={vi.fn()}
     />,

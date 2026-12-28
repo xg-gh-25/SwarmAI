@@ -50,11 +50,11 @@ describe('closed stage', () => {
 
   it('an updating Hive has its own label', () => {
     const updating = stateLabel(run({ state: 'unknown', state_reason: 'hive_updating' }));
-    const silent = stateLabel(run({ state: 'unknown', state_reason: 'hive_silent' }));
-    expect(updating).not.toBe(silent);
+    const unnamed = stateLabel(run({ state: 'unknown', session_unknown: true }));
+    expect(updating).not.toBe(unnamed);
     expect(updating).not.toMatch(/^swarmOut\./);
     expect(updating).toBe(i18n.t('swarmOut.state.unknownUpdating'));
-    expect(silent).toBe(i18n.t('swarmOut.state.unknown'));
+    expect(unnamed).toBe(i18n.t('swarmOut.state.sessionUnknown'));
   });
 
   it('no locale has why.paused', () => {

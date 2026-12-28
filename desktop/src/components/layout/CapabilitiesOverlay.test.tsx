@@ -89,7 +89,6 @@ function skill(partial: Partial<Skill> & { folderName: string }): Skill {
     description: 'desc',
     version: '1.0.0',
     sourceTier: 'built-in',
-    readOnly: true,
     category: 'Utilities',
     visibility: 'public',
     tier: 'lazy',

@@ -9,7 +9,7 @@
  */
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { SwarmOutAsk, SwarmOutFleet, SwarmOutRun } from '../../../services/swarmOut';
+import type { SwarmOutFleet, SwarmOutRun } from '../../../services/swarmOut';
 import { Chevron, Icon, Tag } from '../../look';
 import { EndLine } from '../EndLine';
 import { outcomeOf, personSteps } from '../historyStats';
@@ -43,9 +43,9 @@ function RunMeta({ r, fleet }: { r: SwarmOutRun; fleet: SwarmOutFleet | null }) 
 
 /** "11/23 14:02 · Worked 18 min · waiting on agent 2 h": when it started and its minutes,
  *  each named for what it measures (where.runTime). */
-export function StartAndTime({ r, now, asks = [] }: { r: SwarmOutRun; now: number; asks?: SwarmOutAsk[] }) {
+export function StartAndTime({ r, now }: { r: SwarmOutRun; now: number }) {
   const { t } = useTranslation();
-  const rt = runTime(r, now, asks);
+  const rt = runTime(r, now);
   const worked = rt.phase === 'running' ? null : (
     <>
       <b>{t(rt.partial ? 'swarmOut.board.time.workedAtLeast' : 'swarmOut.board.time.worked', { min: minutesText(t, rt.worked) })}</b>

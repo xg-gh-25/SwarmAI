@@ -6,9 +6,6 @@
  *    a user browsing a doc sees formatted content, not source.
  *  - Code files (.ts/.py/.json) STILL open in EDIT (textarea) — preview default
  *    is markdown/svg only.
- *  - autoDiff (initialShowDiff=true) STILL wins over the new preview default —
- *    a Radar "Changes" click opens on the diff, and after "Back to Edit" it lands
- *    on EDIT, not preview (Gate-1 Risk 4: preview must NOT be sticky under autoDiff).
  *  - A LARGE .md (> HIGHLIGHT_MAX_CHARS) does NOT default to preview (would
  *    full-parse ReactMarkdown and jank) — it defaults to edit; and a manual
  *    preview toggle on a huge file renders a plain <pre> + notice, not
@@ -26,8 +23,6 @@ interface Opts {
   fileName: string;
   filePath?: string;
   initialContent?: string;
-  committedContent?: string;
-  initialShowDiff?: boolean;
 }
 
 function renderCore(o: Opts) {
@@ -35,13 +30,7 @@ function renderCore(o: Opts) {
     <FileEditorCore
       filePath={o.filePath ?? `src/${o.fileName}`}
       fileName={o.fileName}
-      workspaceId="ws"
       initialContent={o.initialContent ?? '# Title\n\nsome **markdown** body'}
-      committedContent={o.committedContent}
-      initialShowDiff={o.initialShowDiff}
-      // The modal header's preview / show-changes toggles; the panel's view switch
-      // is covered in FileEditorCore.panelbar.test.tsx.
-      variant="modal"
       onSave={vi.fn().mockResolvedValue(undefined)}
       onClose={vi.fn()}
     />,
@@ -83,44 +72,17 @@ describe('FileEditorCore default view — md/svg preview default', () => {
   });
 });
 
-describe('FileEditorCore default view — autoDiff priority preserved (Gate-1 Risk 4)', () => {
-  it('AC3: a .md opened with autoDiff=true shows DIFF, not preview', () => {
-    const { container } = renderCore({
-      fileName: 'notes.md',
-      initialContent: 'line1\nline2-changed\nline3',
-      committedContent: 'line1\nline2\nline3',
-      initialShowDiff: true,
-    });
-    expect(screen.getByTestId('diff-view')).toBeInTheDocument();
-    expect(hasMarkdownPreview(container)).toBe(false);
-  });
-
-  it('AC3b: after "Back to Edit" from an autoDiff .md, it lands on EDIT (not preview — no sticky preview)', () => {
-    const { container } = renderCore({
-      fileName: 'notes.md',
-      initialContent: 'line1\nline2-changed\nline3',
-      committedContent: 'line1\nline2\nline3',
-      initialShowDiff: true,
-    });
-    // Toggle diff off via the show-changes toggle (title flips to "Back to edit").
-    fireEvent.click(screen.getByTestId('show-changes-toggle'));
-    // Must land on the edit textarea, NOT the markdown preview.
-    expect(screen.getByTestId('file-editor-textarea')).toBeInTheDocument();
-    expect(hasMarkdownPreview(container)).toBe(false);
-  });
-});
-
 describe('FileEditorCore default view — toggle works both ways', () => {
   it('AC5: preview(default) → Edit → Preview toggles correctly for a .md', () => {
     const { container } = renderCore({ fileName: 'notes.md' });
     // Starts in preview.
     expect(hasMarkdownPreview(container)).toBe(true);
-    // Click the preview toggle → edit source.
-    fireEvent.click(screen.getByTestId('preview-toggle'));
+    // Click Edit → edit source.
+    fireEvent.click(screen.getByTestId('editor-view-source'));
     expect(screen.getByTestId('file-editor-textarea')).toBeInTheDocument();
     expect(hasMarkdownPreview(container)).toBe(false);
-    // Click again → back to preview.
-    fireEvent.click(screen.getByTestId('preview-toggle'));
+    // Click Preview → back to preview.
+    fireEvent.click(screen.getByTestId('editor-view-preview'));
     expect(hasMarkdownPreview(container)).toBe(true);
   });
 });
@@ -136,7 +98,7 @@ describe('FileEditorCore default view — large-file guard (perf)', () => {
 
   it('AC6b: manually toggling preview ON for a huge .md renders a large-file notice, NOT MarkdownRenderer', () => {
     const { container } = renderCore({ fileName: 'archive.md', initialContent: huge });
-    fireEvent.click(screen.getByTestId('preview-toggle'));
+    fireEvent.click(screen.getByTestId('editor-view-preview'));
     // Guard: large-file preview fallback is shown, MarkdownRenderer is NOT mounted.
     expect(screen.getByTestId('large-preview-fallback')).toBeInTheDocument();
     expect(hasMarkdownPreview(container)).toBe(false);
@@ -152,7 +114,7 @@ describe('FileEditorCore default view — large-file guard (perf)', () => {
   it('AC6d: manually toggling preview ON for a huge .svg renders the large-svg fallback, NOT the img', () => {
     const hugeSvg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<rect/>'.repeat(HIGHLIGHT_MAX_CHARS / 7 + 100) + '</svg>';
     renderCore({ fileName: 'huge.svg', initialContent: hugeSvg });
-    fireEvent.click(screen.getByTestId('preview-toggle'));
+    fireEvent.click(screen.getByTestId('editor-view-preview'));
     expect(screen.getByTestId('large-preview-fallback')).toBeInTheDocument();
     expect(screen.queryByTestId('svg-preview')).not.toBeInTheDocument();
   });

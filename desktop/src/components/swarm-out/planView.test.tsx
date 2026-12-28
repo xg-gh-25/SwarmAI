@@ -6,7 +6,6 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { swarmOutService, type DispatchPlanView, type SwarmOutRun } from '../../services/swarmOut';
 import { SessionRuns } from './list/SessionRuns';
-import { planDuration } from './PlanView';
 import { _resetSharedPolls } from './runsPoll';
 import i18n from '../../i18n';
 
@@ -67,10 +66,5 @@ describe('dispatch plans', () => {
     expect(screen.getAllByTestId('rl-run').map((e) => `${e.dataset.n}:${e.dataset.state}`)).toEqual(['1:done', '2:review', '3:run', '4:waits']);
     // sent before the run it waits for was done: said on its row
     expect(within(screen.getAllByTestId('rl-run')[2]).getByTestId('rl-why').textContent).toContain('1');
-  });
-
-  it('says durations as the text DAG does', () => {
-    expect([planDuration(2100), planDuration(4320), planDuration(6420), planDuration(3600), planDuration(null)])
-      .toEqual(['35m', '1h12m', '1h47m', '1h', '—']);
   });
 });

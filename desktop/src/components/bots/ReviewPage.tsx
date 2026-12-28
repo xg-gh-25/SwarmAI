@@ -77,9 +77,9 @@ const saidOf = (r: ReviewedChange) => {
   return [r.what, r.summary || top?.body || top?.title || '', r.direction?.why].filter(Boolean).join('\n\n');
 };
 
-export function useReviewGroups(botId: string, lastWake: string | null | undefined, enabled = true) {
+export function useReviewGroups(botId: string, lastWake: string | null | undefined) {
   const { gone } = useBots();
-  const q = useQuery({ ...overlayQuery.botReviews(botId, lastWake), enabled,
+  const q = useQuery({ ...overlayQuery.botReviews(botId, lastWake),
     refetchInterval: (x) => (x.state.data?.refreshing ? REFRESH_POLL_MS : false) });
   return { q, groups: groupsOf(q.data?.rows ?? [], gone) };
 }

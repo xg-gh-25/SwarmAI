@@ -19,10 +19,10 @@ export function isoWeek(d: Date): string {
   return `${t.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-/** The last ``n`` ISO weeks ending with the one ``now`` is in, oldest first. */
-export function lastWeeks(now: Date, n = 12): string[] {
+/** The last 12 ISO weeks ending with the one ``now`` is in, oldest first. */
+export function lastWeeks(now: Date): string[] {
   const out: string[] = [];
-  for (let i = n - 1; i >= 0; i--) out.push(isoWeek(new Date(now.getTime() - i * 7 * 86400000)));
+  for (let i = 11; i >= 0; i--) out.push(isoWeek(new Date(now.getTime() - i * 7 * 86400000)));
   return out;
 }
 

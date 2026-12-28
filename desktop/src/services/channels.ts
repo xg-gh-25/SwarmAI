@@ -99,12 +99,8 @@ export const channelsService = {
     return toStatusCamelCase(response.data);
   },
 
-  async stop(id: string): Promise<{ channelId: string; status: string }> {
-    const response = await api.post<Record<string, unknown>>(`/channels/${id}/stop`);
-    return {
-      channelId: response.data.channel_id as string,
-      status: response.data.status as string,
-    };
+  async stop(id: string): Promise<void> {
+    await api.post(`/channels/${id}/stop`);
   },
 
   async restart(id: string): Promise<ChannelStatusResponse> {

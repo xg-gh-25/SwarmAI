@@ -72,7 +72,7 @@ const review = (name = 'widget', over: object = {}) => ({ key: `k-${name}`, tip:
 
 function show(r: SwarmOutRun, over: Partial<Parameters<typeof RunOverlay>[0]> = {}, rec: object = {}) {
   svc.result.mockResolvedValue({ dispatch_id: r.dispatch_id, record: { result: r.result }, host_answers: [], decisions: [], ...rec } as never);
-  const props = { runs: [r], asks: [], order: [r.dispatch_id], id: r.dispatch_id, now: NOW, onSelect: vi.fn(), onSettled: vi.fn(), onClose: vi.fn(), onFileOpened: vi.fn(), onReload: vi.fn(), ...over };
+  const props = { runs: [r], asks: [], order: [r.dispatch_id], id: r.dispatch_id, now: NOW, onSelect: vi.fn(), onSettled: vi.fn(), onClose: vi.fn(), onReload: vi.fn(), ...over };
   const tree = (p: typeof props) => <OpenSessionContext.Provider value={vi.fn()}><RunOverlay {...p} /></OpenSessionContext.Provider>;
   const view = render(tree(props));
   return { ...props, again: (p: Partial<typeof props>) => view.rerender(tree({ ...props, ...p })) };

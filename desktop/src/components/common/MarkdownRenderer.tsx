@@ -114,7 +114,6 @@ const MermaidModal = memo(function MermaidModal({
   const { t } = useTranslation();
   const [scale, setScale] = useState(1);
   const [scaledSvg, setScaledSvg] = useState(svg);
-  const containerRef = useRef<HTMLDivElement>(null);
 
   // Viewport padding for modal content
   const VIEWPORT_HORIZONTAL_PADDING = 80;
@@ -244,7 +243,6 @@ const MermaidModal = memo(function MermaidModal({
 
       {/* Diagram area - scrollable */}
       <div
-        ref={containerRef}
         className="flex-1 overflow-auto flex items-center justify-center p-4"
         onClick={(e) => e.target === e.currentTarget && onClose()}
       >
@@ -332,7 +330,6 @@ function mermaidConfig(resolvedTheme: string) {
 // Mermaid diagram component
 const MermaidDiagram = memo(function MermaidDiagram({ chart }: { chart: string }) {
   const { t } = useTranslation();
-  const containerRef = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const cacheKey = `${resolvedTheme}|${chart}`;
   // Still streaming: a source that does not parse yet is unfinished, not broken.
@@ -547,7 +544,6 @@ const MermaidDiagram = memo(function MermaidDiagram({ chart }: { chart: string }
         </div>
         {/* Diagram content */}
         <div
-          ref={containerRef}
           className="p-4 overflow-x-auto flex justify-center-safe"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
@@ -702,7 +698,7 @@ const CodeBlock = memo(function CodeBlock({
 
 /**
  * Custom event name dispatched when a clickable file path is clicked in chat.
- * ThreeColumnLayout listens for this to open the FileEditorModal.
+ * The Canvas host (hooks/useCanvasHost) listens for this and opens the file.
  */
 export const OPEN_FILE_EVENT = 'swarm:open-file';
 
@@ -828,7 +824,7 @@ export function buildOpenFileDetail(
 
 // Inline code component (supports multiline with whitespace-pre-wrap)
 // When content looks like a workspace file path, renders as a clickable link
-// that dispatches OPEN_FILE_EVENT for ThreeColumnLayout to handle.
+// that dispatches OPEN_FILE_EVENT (the Canvas opens it).
 const InlineCode = memo(function InlineCode({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const content = String(children);
@@ -991,7 +987,7 @@ const baseMarkdownComponents: Record<string, React.ComponentType<any>> = {
 
   // Links — workspace file paths open in FileEditor, external URLs open in browser.
   // Detection reuses isWorkspaceFilePath() so `<a>` links and inline `<code>` paths
-  // share the same open-file behavior (dispatch OPEN_FILE_EVENT → ThreeColumnLayout).
+  // share the same open-file behavior (dispatch OPEN_FILE_EVENT → Canvas).
   //
   // IMPORTANT: External links render WITHOUT href to prevent native webview navigation.
   // Tauri webview can race React's e.preventDefault() and navigate away from the app,

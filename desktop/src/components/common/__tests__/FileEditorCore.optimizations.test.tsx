@@ -25,9 +25,7 @@ function renderCore(props: Partial<React.ComponentProps<typeof FileEditorCore>> 
     <FileEditorCore
       filePath="src/mod.ts"
       fileName="mod.ts"
-      workspaceId="ws"
       initialContent={props.initialContent ?? 'const a = 1;'}
-      variant="panel"
       onSave={vi.fn().mockResolvedValue(undefined)}
       onClose={vi.fn()}
       {...props}
@@ -65,12 +63,10 @@ describe('E — large-file notice + disabled search', () => {
   });
 });
 
-// Reload is a modal-header button (the Canvas panel has none: the editor reloads
-// itself on an agent write and on window focus).
-describe('F — reload guards unsaved edits (modal)', () => {
+describe('F — reload guards unsaved edits', () => {
   it('reload with unsaved edits surfaces the unsaved warning, does not silently refetch', () => {
     const getSpy = vi.spyOn(hljs, 'highlight'); // sanity: component mounts
-    renderCore({ initialContent: 'original', variant: 'modal' });
+    renderCore({ initialContent: 'original' });
     getSpy.mockRestore();
 
     // Make the editor dirty by typing into the textarea.
@@ -87,7 +83,7 @@ describe('F — reload guards unsaved edits (modal)', () => {
   });
 
   it('reload warning offers a "Discard & Reload" action (not just discard-and-close)', () => {
-    renderCore({ initialContent: 'original', variant: 'modal' });
+    renderCore({ initialContent: 'original' });
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'edited-unsaved' } });
     fireEvent.click(screen.getByTitle(/reload/i));

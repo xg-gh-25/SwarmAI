@@ -46,8 +46,7 @@ vi.mock('../../services/jobs', () => ({
 }));
 vi.mock('../../services/pipelines', () => ({
   pipelinesService: {
-    fetchAnalytics: vi.fn().mockResolvedValue({ overall: null, trend: [], byProject: [] }),
-    fetchActivePipelines: vi.fn().mockResolvedValue([]),
+    fetchAnalytics: vi.fn().mockResolvedValue({ byProject: [] }),
   },
 }));
 vi.mock('../../services/pollinate', () => ({
@@ -67,7 +66,6 @@ vi.mock('../../services/api', async (importOriginal) => {
 vi.mock('../../services/chat', () => ({
   chatService: {
     listSessions: vi.fn().mockResolvedValue([]),
-    getSessionMessagesPaginated: vi.fn().mockResolvedValue([]),
     getSessionMessagesPage: vi.fn().mockResolvedValue({ messages: [], hasMore: false }),
   },
 }));

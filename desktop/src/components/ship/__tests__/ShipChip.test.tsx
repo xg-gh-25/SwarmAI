@@ -35,7 +35,7 @@ const st = (o: Partial<ShipStatus> = {}): ShipStatus => ({ repo: REPO, branch: '
 beforeEach(() => { status.mockReset(); ciStatus.mockReset(); status.mockResolvedValue(st()); });
 afterEach(cleanup);
 
-const chip = () => render(<ShipChip owner={{ kind: 'run', id: 'run_a' }} landed landedAt="2026-12-01T10:00:00Z" repoNames={['swarmai']} />);
+const chip = () => render(<ShipChip owner={{ kind: 'run', id: 'run_a' }} landedAt="2026-12-01T10:00:00Z" repoNames={['swarmai']} />);
 
 describe('ShipChip', () => {
   const cases: [string, CiStatus, ShipStatus | null, string, string][] = [

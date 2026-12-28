@@ -85,7 +85,7 @@ export default function UpdateNotification() {
 
   return (
     <Modal
-      isOpen={!dismissed && (state === 'available' || state === 'downloading' || state === 'ready' || state === 'error')}
+      isOpen
       onClose={handleDismiss}
       title={t('ui.UpdateNotification.title')}
       size="md"

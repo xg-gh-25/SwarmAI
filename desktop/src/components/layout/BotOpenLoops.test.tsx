@@ -75,17 +75,17 @@ describe('BotOpenLoops', () => {
 
   it('shows each row with its age, and makes a due date that has come stand out', () => {
     const now = Date.parse('2026-11-28T12:00:00Z');
-    render(<BotOpenLoops loops={PAGE.open_loops} busy={false} onClose={() => {}} now={now} />);
+    render(<BotOpenLoops loops={PAGE.open_loops} onClose={() => {}} now={now} />);
     expect(screen.getByTestId('bot-loop-age-w-1f2e3d4c5b6a').textContent).toMatch(/4/);
     expect(screen.getByTestId('bot-loop-due-p-0a1b2c3d4e5f').className).toMatch(/status-error/);
     cleanup();
-    render(<BotOpenLoops loops={PAGE.open_loops} busy={false} onClose={() => {}}
+    render(<BotOpenLoops loops={PAGE.open_loops} onClose={() => {}}
       now={Date.parse('2026-11-26T12:00:00Z')} />);
     expect(screen.getByTestId('bot-loop-due-p-0a1b2c3d4e5f').className).not.toMatch(/status-error/);
   });
 
   it('is not shown when nothing is open', () => {
-    const { container } = render(<BotOpenLoops loops={{ promised: [], waiting: [] }} busy={false} onClose={() => {}} />);
+    const { container } = render(<BotOpenLoops loops={{ promised: [], waiting: [] }} onClose={() => {}} />);
     expect(container).toBeEmptyDOMElement();
   });
 });

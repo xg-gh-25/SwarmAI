@@ -5,24 +5,21 @@
  * - opens and closes with activeOverlay, a fresh content instance each time;
  * - its geometry reads no measured coordinate (the app's CSS zoom cannot shift it);
  * - Escape, focus, and Tab left to the browser (the left nav beside it stays usable);
- * - the place's tabs, the way back to a parent surface, a surface's breadcrumb and its own
- *   controls in the bar;
+ * - the way back to a parent surface and a surface's own controls in the bar;
  * - a surface that throws shows its error in its own place.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { lazy, useContext, useEffect, useState } from 'react';
-import { OverlayCrumbsContext, useOverlayCrumbs } from './overlayCrumbs';
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react';
 import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import { OverlayHost } from './OverlayHost';
 import { registerOverlay } from './overlayRegistry';
-import { PLACES } from './navTable';
 import { pageBar } from './pageBar';
 import { createPortal } from 'react-dom';
 import { HeaderSlotContext, ViewSwitch } from '../overlay';
 
 // Test surfaces registered under REAL ids (this file does not import overlaySurfaces,
-// so the registry holds only these): the host takes the place's name and tabs from
+// so the registry holds only these): the host takes the place's name from
 // navTable, as it does for every surface.
 registerOverlay({
   id: 'todo',
@@ -97,7 +94,7 @@ describe('OverlayHost — fresh mount per open (replaces NewBrain reset-on-reope
   });
 });
 
-describe('OverlayHost — the page and its tabs', () => {
+describe('OverlayHost — the page and its bar', () => {
   it('writes no measured geometry: the class alone places it (index.css .page-stage)', () => {
     renderHost();
     act(() => screen.getByTestId('open').click());
@@ -106,32 +103,13 @@ describe('OverlayHost — the page and its tabs', () => {
     expect(stage.getAttribute('style')).toBeNull();
   });
 
-  /** A place whose surfaces are tabs, whichever places of the app have them today. */
-  const withTabs = () => { PLACES['needs-you'].tabs = ['needs-you', 'todo']; };
-  afterEach(() => { delete PLACES['needs-you'].tabs; });
-
-  it('the place\'s tabs switch the surface in place; the shown one is selected', () => {
-    withTabs();
-    registerOverlay({ id: 'needs-you', render: () => <div data-testid="decisions" /> });
-    renderHost();
-    act(() => screen.getByTestId('open').click());
-    const tab = (id: string) => screen.getByTestId(`page-tab-${id}`);
-    expect(tab('todo')).toHaveAttribute('aria-selected', 'true');
-    act(() => tab('needs-you').click());
-    expect(screen.getByTestId('decisions')).toBeInTheDocument();
-    expect(screen.queryByTestId('test-surface-content')).toBeNull();
-    expect(tab('needs-you')).toHaveAttribute('aria-selected', 'true');
-    expect(tab('todo')).toHaveAttribute('aria-selected', 'false');
-  });
-
   it('with a bar on screen its part is drawn there, and no second header appears', () => {
-    withTabs();
     const bar = document.createElement('div');
     document.body.appendChild(bar);
     act(() => pageBar.ref(bar));
     renderHost();
     act(() => screen.getByTestId('open').click());
-    expect(bar.querySelector('[data-testid="page-tab-todo"]')).not.toBeNull();
+    expect(bar.querySelector('[data-testid="page-slot"]')).not.toBeNull();
     expect(screen.queryByTestId('page-header')).toBeNull();
     act(() => pageBar.ref(null));
     expect(screen.getByTestId('page-header')).toBeInTheDocument();
@@ -246,75 +224,17 @@ describe('OverlayHost — the way back to a parent surface (navTable parent)', (
     );
   }
 
-  it('New Brain shows the way back to the Brain page instead of tabs, and it opens it', () => {
+  it('New Brain shows the way back to the Brain page, and it opens it', () => {
     render(<OverlayProvider><H /></OverlayProvider>);
     act(() => screen.getByTestId('open-nb').click());
     const parent = screen.getByTestId('page-parent');
     expect(parent.textContent).toContain('Brain overview');
-    expect(screen.queryByTestId('page-tabs')).toBeNull();
     act(() => parent.click());
     expect(screen.getByTestId('brain-hub-content')).toBeInTheDocument();
     expect(screen.queryByTestId('page-parent')).toBeNull();
   });
 });
 
-
-describe('OverlayHost — a surface’s breadcrumb (overlayCrumbs)', () => {
-  function Crumbing() {
-    const [page, setPage] = useState('Waiting on you');
-    useOverlayCrumbs([{ label: 'Inbox Bot', onClick: () => setPage('Waiting on you'), testid: 'c-bot' },
-      { label: page, testid: 'c-page' }]);
-    return <button type="button" data-testid="go-report" onClick={() => setPage('Weekly report')}>r</button>;
-  }
-  registerOverlay({ id: 'bots', render: () => <Crumbing /> });
-  function H() {
-    const { openOverlay } = useOverlay();
-    return (
-      <div>
-        <button data-testid="open-bots" onClick={() => openOverlay('bots')}>b</button>
-        <button data-testid="open-todo" onClick={() => openOverlay('todo')}>t</button>
-        <OverlayHost />
-      </div>
-    );
-  }
-
-  it('shows its crumbs after the name; follows the surface; another surface has none', () => {
-    render(<OverlayProvider><H /></OverlayProvider>);
-    act(() => screen.getByTestId('open-bots').click());
-    expect(screen.getAllByTestId('page-crumb').map((c) => c.textContent)).toEqual(['›Inbox Bot', '›Waiting on you']);
-    expect(screen.getByTestId('c-page').getAttribute('aria-current')).toBe('page');
-    act(() => screen.getByTestId('go-report').click());
-    expect(screen.getByTestId('c-page').textContent).toBe('Weekly report');
-    act(() => screen.getByTestId('c-bot').click());          // the Bot level: back to its default
-    expect(screen.getByTestId('c-page').textContent).toBe('Waiting on you');
-    act(() => screen.getByTestId('open-todo').click());
-    expect(screen.queryAllByTestId('page-crumb')).toHaveLength(0);
-  });
-
-  it('crumbs belong to the surface that set them: the next overlay never shows them', () => {
-    // a surface that sets crumbs and never clears them (its cleanup runs only after the
-    // next surface is painted, so the host cannot rely on it)
-    function Sticky() {
-      const set = useContext(OverlayCrumbsContext);
-      useEffect(() => { set?.([{ label: 'Stale' }]); }, [set]);
-      return null;
-    }
-    registerOverlay({ id: 'needs-you', render: () => <Sticky /> });
-    function H2() {
-      const { openOverlay } = useOverlay();
-      return (<div>
-        <button data-testid="open-history" onClick={() => openOverlay('needs-you')}>h</button>
-        <button data-testid="open-todo" onClick={() => openOverlay('todo')}>t</button>
-        <OverlayHost />
-      </div>);
-    }
-    render(<OverlayProvider><H2 /></OverlayProvider>);
-    act(() => screen.getByTestId('open-history').click());
-    expect(screen.getAllByTestId('page-crumb').map((c) => c.textContent)).toEqual(['›Stale']);
-    act(() => screen.getByTestId('open-todo').click());
-    expect(screen.queryAllByTestId('page-crumb')).toHaveLength(0);
-  });
-});
 
 describe('OverlayHost — a surface that throws stays inside its page', () => {
   function Boom(): never { throw new Error('l.data.recurrence is undefined'); }

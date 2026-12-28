@@ -64,7 +64,7 @@ describe('8 — swarm:file-changed is coalesced', () => {
   it('a burst is one read; an event during the read schedules one more; the newest wins', async () => {
     vi.useFakeTimers();
     mode = 'hold-file';
-    render(<FileEditorCore variant="panel" filePath="src/x.ts" fileName="x.ts" workspaceId="" initialContent="v0\n" onSave={vi.fn()} onClose={vi.fn()} />);
+    render(<FileEditorCore filePath="src/x.ts" fileName="x.ts" initialContent="v0\n" onSave={vi.fn()} onClose={vi.fn()} />);
     await act(async () => { for (let i = 0; i < 5; i++) changed(); });
     expect(reads()).toBe(0);
     await act(async () => { vi.advanceTimersByTime(FILE_CHANGE_COALESCE_MS); });

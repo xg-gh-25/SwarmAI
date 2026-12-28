@@ -13,13 +13,10 @@
  *
  * A Swarm Out item about where tasks run (`dispatch.context.kind` = "swarm_out" with
  * `view` "settings": an SSH machine, the Hive count) is not a prompt: either action opens
- * the Swarm Out tab on its settings view, then `onOpened` (the overlay closes over the
- * tab). A Swarm Out run, a pipeline run and a Bot are never Needs You items: each waits on
+ * the Swarm Out tab on its settings view. A Swarm Out run, a pipeline run and a Bot are never Needs You items: each waits on
  * its own surface, whose nav entry counts it. A SwarmAI account item (`kind` =
  * "aws_account": sign in again) opens its settings page (design
- * 2026-10-31-swarmai-aws-account §7.1); Settings is itself the overlay, so it replaces this
- * one and `onOpened` is not called: closing after it would close Settings in the same
- * tick. An item the Needs You page decides itself (places/needs/item `decides`: a staged
+ * 2026-10-31-swarmai-aws-account §7.1). An item the Needs You page decides itself (places/needs/item `decides`: a staged
  * change, an escalation, a ToDo said to be done, ...) opens that page, where it has its own
  * buttons. A job that cannot sign in opens
  * Settings on the page where the sign-in is renewed, as an account item does.
@@ -59,9 +56,6 @@ export interface NeedsYouRowProps {
   lead?: ReactNode;
   /** Draw the divider above this row (every row but the first in a card). */
   divider?: boolean;
-  /** After an item opened the Swarm Out tab (the overlay closes itself); never after an
-   *  opener that replaces the overlay (Settings). */
-  onOpened?: () => void;
   testid?: string;
 }
 
@@ -96,13 +90,13 @@ export function runOpener(opener: ItemOpener, onOpened?: () => void): void {
   if (!opener.replacesOverlay) onOpened?.();
 }
 
-export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testid = 'needs-you-row', onOpened }: NeedsYouRowProps) {
+export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testid = 'needs-you-row' }: NeedsYouRowProps) {
   const { t } = useTranslation();
   const prompt = needsYouPrompt(item);
   const opener = itemOpener(item);
   const settingsTab = opener?.kind === 'settings';
   const swarmOut = !!opener;
-  const openSwarmOut = () => { if (opener) runOpener(opener, onOpened); };
+  const openSwarmOut = () => { opener?.open(); };
   const row = (
     <div
       data-testid={testid}

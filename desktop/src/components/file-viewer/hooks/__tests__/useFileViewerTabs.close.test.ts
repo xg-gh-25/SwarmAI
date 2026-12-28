@@ -26,7 +26,7 @@ describe('useFileViewerTabs — dirty-guard close contract', () => {
     expect(result.current.activeTab?.filePath).toBe('/ws/b.ts'); // still there
 
     // Confirmed discard clears the flag (what handleDiscardChanges now does via
-    // onContentChange→markDirty(false)) → closeTab removes it.
+    // onDirtyChange→markDirty(false)) → closeTab removes it.
     act(() => { result.current.markDirty(bId, false); });
     act(() => { result.current.closeTab(bId); });
     expect(result.current.activeTab).toBeNull();

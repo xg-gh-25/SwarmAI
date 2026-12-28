@@ -7,8 +7,7 @@
  * (./runReview funnelWord). Pure: every word goes through the ``t`` it is given.
  *
  *  - Running on its Hive: "On the Hive · BUILD 2/5" (a pipeline task's live stage, else
- *    how it executes), then the attempt when the package was sent again; the card adds the
- *    live tool line after it. Sent and not started yet: "Sent, waiting for the Hive to take
+ *    how it executes); the card adds the live tool line after it. Sent and not started yet: "Sent, waiting for the Hive to take
  *    it". An older dispatch whose session was never named: "Sent; its session is not known"
  *    and who has it, below (the Hive will not take it up by itself).
  *  - Back, or stopped, on this side: what the Hive did ("The Hive worked 91 min and handed
@@ -53,15 +52,13 @@ export function liveWords(t: T, n: SwarmOutLiveNow | null | undefined): string |
   return t(`swarmOut.board.doing.${kind === 'edit' || kind === 'read' ? 'tool' : kind}`, { tool: n.tool });
 }
 
-/** The sentence (see the header), null when the card says it otherwise. *attempt*: which
- *  attempt of its package this run is (said from the second on). */
-export function nowSentence(t: T, r: SwarmOutRun, now: number, asks: SwarmOutAsk[] = [], attempt?: number): string | null {
+/** The sentence (see the header), null when the card says it otherwise. */
+export function nowSentence(t: T, r: SwarmOutRun, now: number, asks: SwarmOutAsk[] = []): string | null {
   const { at, kind } = dispatchTrack(r);
   if (kind === 'you') return null;
   const rt = runTime(r, now, asks);
-  const nth = attempt && attempt > 1 ? t('swarmOut.group.attempt', { n: attempt }) : null;
-  if (at === 'sent' && rt.phase === 'running' && !r.session_unknown) return [t('swarmOut.board.now.sent'), nth].filter(Boolean).join(' · ');
-  if (rt.phase === 'running') return [t('swarmOut.board.now.onHive'), liveStage(r) ?? r.project_agent?.execution, nth].filter(Boolean).join(' · ');
+  if (at === 'sent' && rt.phase === 'running' && !r.session_unknown) return t('swarmOut.board.now.sent');
+  if (rt.phase === 'running') return [t('swarmOut.board.now.onHive'), liveStage(r) ?? r.project_agent?.execution].filter(Boolean).join(' · ');
   const stage = stageOf(r);
   const did = r.session_unknown ? t('swarmOut.board.now.unknownSession')
     : stage === 'needs_answer' ? t('swarmOut.board.now.asked')

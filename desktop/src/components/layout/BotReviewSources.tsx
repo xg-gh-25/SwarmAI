@@ -98,7 +98,7 @@ function SourceRow({ source: s }: { source: ReviewSource }) {
     <li data-testid={`bots-review-source-${s.source}`}
       data-state={failing ? 'failing' : ready ? 'ready' : s.configured ? 'not_read' : 'not_set_up'}>
       <div className="flex items-center gap-3.5 p-3">
-        <Avatar name={name} size="sm" icon={s.source === GITHUB ? channelIcon(GITHUB) : 'rate_review'}
+        <Avatar name={name} icon={s.source === GITHUB ? channelIcon(GITHUB) : 'rate_review'}
           colorVar={s.source === GITHUB ? channelVar(GITHUB) : undefined} />
         <span className="min-w-0 flex-1">
           <span className="block text-body font-semibold text-[var(--color-text)]">{name}</span>

@@ -194,15 +194,6 @@ interface LibraryTreeProps {
    *  true = Brain Hub full-tree browse: the REAL complete tree, infra files kept
    *  but rendered DIMMED (never hidden). Per-instance so Library stays filtered. */
   showAllFiles?: boolean;
-  /** Constrain the tree to a bounded left column instead of spanning full width
-   *  (run_cfb460ac). A CSS max-width value (e.g. '420px'). DEFAULT undefined =
-   *  full width (Library bookshelf, unchanged). Brain Hub passes a bound so the
-   *  tree doesn't stretch across the whole overlay. */
-  maxWidth?: string;
-  /** Lower bound for the tree column width (run_4de3103f). A CSS min-width value
-   *  (e.g. '320px') so deep DDD paths aren't truncated when maxWidth is a small %.
-   *  DEFAULT undefined = no floor (Library bookshelf, unchanged). */
-  minWidth?: string;
   /** Hug the tree to its CONTENT height instead of filling all available height
    *  (run_4de3103f). DEFAULT false = fill (Library bookshelf: the tree owns the
    *  whole panel). true = Brain Hub Browse: the List height becomes
@@ -222,7 +213,7 @@ interface LibraryTreeProps {
  * Brain-Hub DDD detail (Projects/<name> root), with the noise filter (isNoiseNode)
  * hiding infra junk so a project root shows only real browsable content.
  */
-export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, onListed, showAllFiles = false, maxWidth, minWidth, hugContent = false }: LibraryTreeProps) {
+export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, onListed, showAllFiles = false, hugContent = false }: LibraryTreeProps) {
   const { t } = useTranslation();
   const [roots, setRoots] = useState<TreeNode[] | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -378,14 +369,10 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, o
   // hugContent only shrinks the List, never the measured value (Gate-0 constraint).
   const listHeight = hugActive ? Math.min(height, rows.length * ROW_HEIGHT) : height;
 
-  // Container style: maxWidth/minWidth bound the column. When hugContent, the box
-  // takes exactly listHeight (so a short tree hugs its rows and the sibling below
-  // follows immediately); available height is measured off the parent instead.
-  const containerStyle: React.CSSProperties = {
-    ...(maxWidth ? { maxWidth } : {}),
-    ...(minWidth ? { minWidth } : {}),
-    ...(hugActive && rows.length > 0 ? { height: listHeight, flexShrink: 0 } : {}),   // a message is as high as it is
-  };
+  // When hugContent, the box takes exactly listHeight (so a short tree hugs its rows and
+  // the sibling below follows immediately); available height is measured off the parent instead.
+  const containerStyle: React.CSSProperties | undefined =
+    hugActive && rows.length > 0 ? { height: listHeight, flexShrink: 0 } : undefined;   // a message is as high as it is
   // Default / no-parent fallback: flex-1 min-h-0 (fill the available space). hugActive
   // (hugContent WITH a parent to measure): content-sized box via inline height, so a
   // sibling below hugs the tree — no flex-1 (that fill is what pinned it), and no
@@ -393,7 +380,7 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, o
   const containerClass = hugActive ? '' : 'flex-1 min-h-0';
 
   return (
-    <div ref={containerRef} data-testid="library-tree" data-own-arrows onKeyDown={onKeyDown} className={containerClass} style={Object.keys(containerStyle).length ? containerStyle : undefined}>
+    <div ref={containerRef} data-testid="library-tree" data-own-arrows onKeyDown={onKeyDown} className={containerClass} style={containerStyle}>
       {error ? (
         <OverlayError
           testid="library-tree-error"

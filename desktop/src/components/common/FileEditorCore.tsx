@@ -1,17 +1,13 @@
 /**
- * FileEditorCore — The shared editor surface used by both FileEditorModal
- * (fullscreen overlay) and FileEditorPanel (side panel).
- *
- * Extracted from FileEditorModal to enable dual-mount without duplicating
- * editor logic. Owns all editing state: content, syntax highlighting,
+ * FileEditorCore — the text editor of the Canvas and of a file open beside a page
+ * (file-viewer/FileViewer). Owns all editing state: content, syntax highlighting,
  * search, diff view, markdown preview, unsaved-changes guard.
  *
  * Key exports:
  * - `FileEditorCore`      — Main component (default export)
  * - `FileEditorCoreProps`  — Public prop interface
  *
- * Sub-components (module-private, carried over from FileEditorModal):
- * - `BreadcrumbBar`  — Breadcrumb path display
+ * Sub-components (module-private):
  * - `LineGutter`     — Synchronized line-number gutter
  * - `DiffView`       — Inline diff renderer
  * - `SearchBar`      — Floating Cmd+F search bar
@@ -22,16 +18,12 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { useHighlighter } from '../../utils/lazyLibs';
 import Button from './Button';
-import type { GitStatus } from '../../types';
-import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
-import { gitStatusBadge } from '../../utils/fileUtils';
-import { FileTypeIcon } from './FileTypeIcon';
 import { computeLineDiff } from '../../utils/lineDiff';
 import type { DiffLine } from '../../utils/lineDiff';
 import { DiffRow, diffGutterWidth } from './DiffRow';
 import api from '../../services/api';
-import { useDialogLayer, useEscape } from '../../hooks/useLayer';
-import { CopyPathButton, copyPathNow } from './CopyPathButton';
+import { useDialogLayer } from '../../hooks/useLayer';
+import { copyPathNow } from './CopyPathButton';
 import { previewKindOf, canDrawPreview, PreviewBody } from './filePreviews';
 import { FLOATS, useBlockEdit } from './blockEdit/useBlockEdit';
 import { BlockEditSurface } from './blockEdit/BlockEditSurface';
@@ -46,8 +38,8 @@ import { useTextRound } from './changes/useTextRound';
 import { openInSystemApp } from '../../utils/openExternal';
 import { isMac } from '../../utils/platform';
 import { subscribeFileChanged } from '../../hooks/fileChangedBroker';
-import { detectLanguage, isDirtyState, findAllMatches } from './FileEditorModal';
-import type { SearchMatch } from './FileEditorModal';
+import { detectLanguage, isDirtyState, findAllMatches } from './fileEditorText';
+import type { SearchMatch } from './fileEditorText';
 import { useReviewMode } from '../../hooks/useReviewMode';
 import type { DiffContext, ReviewComment } from '../../hooks/useReviewMode';
 import { quoted } from '../../utils/reviewMessage';
@@ -85,7 +77,7 @@ import type { CanvasFileViewReport, CanvasFileView } from '../../utils/uiContext
  */
 export const HIGHLIGHT_DEBOUNCE_MS = 150;
 
-/** Panel only: bottom padding of every content scroll layer, so the last lines
+/** Bottom padding of every content scroll layer, so the last lines
  *  scroll clear of the floating bar (a ~30px group + 10px inset + breathing room); more
  *  when the bar is higher. */
 export const PANEL_FLOAT_PAD = 56;
@@ -153,7 +145,6 @@ function withoutGone(range: Range): string | null {
 export interface FileEditorCoreProps {
   filePath: string;
   fileName: string;
-  workspaceId: string;
   initialContent?: string;
   /** Rejects with `SaveConflict` when the file on disk is not the one being edited;
    *  `overwrite` then writes over exactly the version that was found there. */
@@ -162,34 +153,13 @@ export interface FileEditorCoreProps {
    *  next save is checked against. */
   onDiskRead?: (content: string, revision: string | undefined) => void;
   onClose: () => void;
-  gitStatus?: GitStatus;
-  onAttachToChat?: (item: FileTreeItem) => void;
   /** No chat belongs to this view (a file beside a page): no comments, no review, no quote. */
   noChat?: boolean;
-  isAttached?: boolean;
   readonly?: boolean;
   committedContent?: string;
   /** The committed baseline is still loading (FileViewer renders the content first
    *  and passes `committedContent` when it lands). Changes stays off until then. */
   baselinePending?: boolean;
-  /**
-   * When true, the editor opens with the diff view already shown (instead of
-   * the default edit view). Used by the Radar ✍ Changes section so clicking a
-   * changed file lands directly on its diff. Honored both on mount AND on the
-   * file-switch reset effect (see below) — a prop-only useState init would be
-   * clobbered by that effect, so the effect reads this too.
-   */
-  initialShowDiff?: boolean;
-  /** 'panel' keeps editor open after save; 'modal' closes after save. */
-  variant: 'panel' | 'modal';
-  /** Toggle between panel ↔ modal mode. */
-  onToggleMode?: () => void;
-  /** Called after save when diff is non-empty (L2 auto-diff).
-   *  Second arg is the fileName captured at save time to avoid stale closures. */
-  onSaveWithDiff?: (diffSummary: string, fileName?: string) => void;
-  /** Called on every content change so parent can track live edits.
-   *  Used to preserve content across panel ↔ modal mode switches. */
-  onContentChange?: (content: string) => void;
   /** Reports whether the editor holds unsaved edits: its content differs from its
    *  saved baseline. The editor is the one authority on this, because only it knows
    *  that baseline — a save or a reload from disk moves it, and a reload is not an
@@ -197,9 +167,7 @@ export interface FileEditorCoreProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Imperative close trigger from a parent-owned header (run_f49d3ff3 R2). When this
    *  counter INCREASES, FileEditorCore runs its OWN guarded close (handleCloseAttempt),
-   *  so the unsaved-changes dialog is reused (not reimplemented). Used by FileViewer's
-   *  unified file-chrome header in panel variant, where FileEditorCore's own filename+
-   *  close chrome is suppressed. Undefined/0 = no external close (mount baseline). */
+   *  so the unsaved-changes dialog is reused (not reimplemented). Undefined/0 = no external close (mount baseline). */
   closeSignal?: number;
   /** Called when the SHOWN view changes (preview / edit / changes, Review on/off) —
    *  not on typing or scrolling. A huge file whose preview falls back to the raw
@@ -217,42 +185,6 @@ export interface FileEditorCoreProps {
   bar?: ReactNode;
   /** Something else in the file's place (an older version of it): the bar has only `bar` then. */
   over?: ReactNode;
-}
-
-/* ------------------------------------------------------------------ */
-/*  BreadcrumbBar                                                       */
-/* ------------------------------------------------------------------ */
-
-function BreadcrumbBar({ filePath }: { filePath: string }) {
-  const segments = filePath.split('/').filter(Boolean);
-  return (
-    <div
-      className="flex items-center gap-1 text-xs min-w-0 overflow-hidden"
-      style={{ direction: 'rtl' }}
-      title={filePath}
-    >
-      <span style={{ direction: 'ltr', whiteSpace: 'nowrap' }} className="flex items-center gap-1">
-        {segments.map((seg, i) => {
-          const isLast = i === segments.length - 1;
-          return (
-            <span key={i} className="flex items-center gap-1 shrink-0">
-              {i > 0 && (
-                <span className="text-[var(--color-text-muted)]">&rsaquo;</span>
-              )}
-              <span
-                className={isLast
-                  ? 'font-semibold text-[var(--color-text)]'
-                  : 'text-[var(--color-text-muted)]'
-                }
-              >
-                {seg}
-              </span>
-            </span>
-          );
-        })}
-      </span>
-    </div>
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -616,23 +548,14 @@ function SearchBar({
 export default function FileEditorCore({
   filePath,
   fileName,
-  workspaceId,
   initialContent = '',
   onSave,
   onDiskRead,
   onClose,
-  gitStatus,
-  onAttachToChat,
   noChat,
-  isAttached,
   readonly,
   committedContent,
   baselinePending,
-  initialShowDiff,
-  variant,
-  onToggleMode,
-  onSaveWithDiff,
-  onContentChange,
   onDirtyChange,
   closeSignal,
   onViewChange,
@@ -664,13 +587,11 @@ export default function FileEditorCore({
   // What the unsaved-changes question is about: closing, the Reload button, or a save
   // refused because the file on disk is a newer one, or is gone.
   const [unsavedAsk, setUnsavedAsk] = useState<'close' | 'reload' | 'conflict' | 'gone'>('close');
-  const [showDiff, setShowDiff] = useState(initialShowDiff ?? false);
+  const [showDiff, setShowDiff] = useState(false);
   // md/svg default to PREVIEW (view), not the raw edit textarea — a user opening
-  // a doc in Canvas sees rendered content first. Guards: (1) a file opened with
-  // autoDiff shows the diff, so preview must NOT also be on (Gate-1 Risk 4: else
-  // "Back to Edit" would land on preview, not edit) — hence `!(initialShowDiff)`;
-  // (2) a huge .md defaults to edit, never preview (perf — canPreviewInitial).
-  const [previewOn, setPreviewOn] = useState(canPreviewInitial && !initialShowDiff);
+  // a doc in Canvas sees rendered content first. A huge .md defaults to edit, never
+  // preview (perf — canPreviewInitial).
+  const [previewOn, setPreviewOn] = useState(canPreviewInitial);
   const [searchOpen, setShowSearch] = useState(false);
   // Edit and the Markdown preview have a find; in another view the bar waits until they are back.
   const inPreview = previewKind === 'markdown' && previewOn && !showDiff;
@@ -696,7 +617,6 @@ export default function FileEditorCore({
   // surface is kept here and frozen into `commentMark` when Comment is clicked.
   const lastSelectionRef = useRef<CommentMark | null>(null);
   const [commentMark, setCommentMark] = useState<CommentMark | null>(null);
-  const [attachFeedback, setAttachFeedback] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   // Viewport height of the scroll area — drives the virtualized gutter's window.
   // Seeded from window.innerHeight so the FIRST paint never under-fills a tall
@@ -760,15 +680,7 @@ export default function FileEditorCore({
     return ws ? `${ws}/${filePath}` : filePath;
   }, [filePath]);
 
-  // Panel variant (Canvas) uses a compact icon-only header — buttons drop their
-  // text spans and carry the label in `title` (hover tooltip) instead, grouped by
-  // vertical dividers. Stateful toggles keep their active-tint so the state signal
-  // survives without text. Modal variant keeps the roomy icon+text header. `iconOnly`
-  // gates the text spans; label always lives in `title` so nothing is lost.
-  const iconOnly = variant === 'panel';
-  // Header toolbar buttons: an icon button (icon-btn + icon-sm, index.css scale) in
-  // the panel, a labelled chip in the modal. One definition for every button below.
-  const toolBtn = iconOnly ? 'icon-btn' : 'flex items-center gap-1 px-2 py-1 rounded-lg text-xs';
+  const toolBtn = 'icon-btn';
 
   // The markdown preview renders from a deferred copy (C5): parsing a large document
   // or one the agent is rewriting never blocks typing, scrolling or the panel; React
@@ -784,8 +696,6 @@ export default function FileEditorCore({
   contentRef.current = content;
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits);
   hasUnsavedEditsRef.current = hasUnsavedEdits;
-  const onContentChangeRef = useRef(onContentChange);
-  onContentChangeRef.current = onContentChange;
   const onDiskReadRef = useRef(onDiskRead);
   onDiskReadRef.current = onDiskRead;
   const tookFromDisk = useCallback((text: string, revision: string | undefined) => {
@@ -827,7 +737,6 @@ export default function FileEditorCore({
         if (freshContent !== contentRef.current) {
           setHighlightedLines(changedLineSet(contentRef.current || '', freshContent));
           setContent(freshContent);
-          onContentChangeRef.current?.(freshContent);
           clearTimeout(highlightTimerRef.current);
           highlightTimerRef.current = setTimeout(() => setHighlightedLines(new Set()), 5000);
           lastFetchRef.current = Date.now();
@@ -869,7 +778,6 @@ export default function FileEditorCore({
         if (fresh !== contentRef.current) {
           setHighlightedLines(changedLineSet(contentRef.current || '', fresh));
           setContent(fresh);
-          onContentChangeRef.current?.(fresh);
           clearTimeout(highlightTimerRef.current);
           highlightTimerRef.current = setTimeout(() => setHighlightedLines(new Set()), 5000);
           lastFetchRef.current = Date.now();
@@ -891,7 +799,7 @@ export default function FileEditorCore({
   // are in the chat's one list; where there is no chat, in the hook.
   const commentList = useCommentList();
   const review = useReviewMode(content, filePath, noChat ? null : commentList);
-  const sendComments = useSendComments(commentList, variant === 'modal');
+  const sendComments = useSendComments(commentList);
 
   // Direct edits in the Markdown preview (blockEdit/useBlockEdit): which text to write is
   // decided there; the text, the save and the conflict question stay this editor's.
@@ -899,7 +807,6 @@ export default function FileEditorCore({
     contentRef.current = text; // `save` and a read from disk look here before the next render
     hasUnsavedEditsRef.current = isDirtyState(text, savedContent ?? initialContent);
     setContent(text);
-    onContentChange?.(text);
   };
   // Asked because a direct edit's block is not there any more: the person's own version.
   // It becomes the text only when they choose it; until then the newer one stays.
@@ -927,7 +834,7 @@ export default function FileEditorCore({
     setUnsavedAsk(about);
     setShowUnsavedWarning(true);
   };
-  const markdownDrawn = variant === 'panel' && previewKind === 'markdown';
+  const markdownDrawn = previewKind === 'markdown';
   const endRoundRef = useRef<(() => void) | undefined>(undefined);
   const direct = useBlockEdit({
     on: markdownDrawn && previewOn && !showDiff && !review.isReviewMode && !over,
@@ -1101,10 +1008,9 @@ export default function FileEditorCore({
   // ── Send review comment with full context (filePath + selectedText + comment) ──
   // Review feedback goes to the chat with autoSend + append: sent when the chat box is
   // empty, added after the person's draft (not sent) when they were typing. What
-  // happened is said whenever the chat may not show it: a kept draft, the full-screen
-  // editor (the chat is behind it), or no chat input at all (a read-only tab), in
-  // which case the caller keeps the comments.
-  const sayOutcome = useSayOutcome(variant === 'modal');
+  // happened is said whenever the chat may not show it: a kept draft, or no chat input at
+  // all (a read-only tab), in which case the caller keeps the comments.
+  const sayOutcome = useSayOutcome();
   const deliverReview = useCallback((text: string): InjectOutcome =>
     sayOutcome(dispatchInjectChatInput({ text, focus: true, autoSend: true, append: true })), [sayOutcome]);
 
@@ -1210,9 +1116,7 @@ export default function FileEditorCore({
     setPendingRangesVersion((v) => v + 1);
   }, [filePath]);
 
-  const reviewTray = commentList ? (
-    <SessionCommentsTray chatHidden={variant === 'modal'} />
-  ) : (
+  const reviewTray = (
     <ReviewCommentsTray
       comments={review.comments}
       onUpdate={review.updateComment}
@@ -1366,8 +1270,8 @@ export default function FileEditorCore({
     }
   }, [hasUnsavedEdits, onClose]);
 
-  // R2 (run_f49d3ff3): a parent-owned unified header (FileViewer, panel variant)
-  // triggers this editor's GUARDED close by increasing closeSignal. Reuse the existing
+  // R2 (run_f49d3ff3): the parent (FileViewer) triggers this
+  // editor's GUARDED close by increasing closeSignal. Reuse the existing
   // guard so the unsaved-changes dialog is preserved (no reimpl, no dialog-lift).
   // Amendment 1: skip the mount/0 baseline so a fresh mount (or a tab-switch remount —
   // FileViewer keys FileEditorCore on filePath) never auto-closes. Amendment 2: read the
@@ -1408,27 +1312,6 @@ export default function FileEditorCore({
       // (Or typed in a block's box that was opened meanwhile.)
       if (contentRef.current !== text || directDirtyRef.current) onDirtyChangeRef.current?.(true);
 
-      savingRef.current = false; // what follows is not the save
-      // L2: Auto-diff feedback — fetch diff after save and notify parent
-      if (onSaveWithDiff) {
-        try {
-          const diffResp = await api.get<{ summary: string; hunks: unknown[] }>(
-            '/workspace/file/diff',
-            { params: { path: filePath } },
-          );
-          if (diffResp.data.hunks && diffResp.data.hunks.length > 0) {
-            onSaveWithDiff(diffResp.data.summary, fileName);
-          }
-        } catch {
-          // Diff fetch failure is non-critical — save still succeeded
-        }
-      }
-
-      // In modal mode: close after save (legacy behavior), unless there is more to save.
-      // In panel mode: stay open so user can see Swarm's response
-      if (variant === 'modal' && contentRef.current === text) {
-        onClose();
-      }
     } catch (error) {
       if (error instanceof SaveConflict) {
         askWhichStays(error.gone ? 'gone' : 'conflict');
@@ -1443,7 +1326,7 @@ export default function FileEditorCore({
       saveAgainRef.current = false;
       setIsSaving(false);
     }
-  }, [onSave, onClose, variant, filePath, fileName, onSaveWithDiff, toast, t]); // eslint-disable-line react-hooks/exhaustive-deps -- askWhichStays reads only fileName, toast and t
+  }, [onSave, fileName, toast, t]); // eslint-disable-line react-hooks/exhaustive-deps -- askWhichStays reads only fileName, toast and t
   const handleSave = useCallback(() => save(false), [save]);
   const handleOverwrite = useCallback(() => {
     askedRef.current = null;
@@ -1477,30 +1360,23 @@ export default function FileEditorCore({
   // back what this editor saved or reloaded, sometimes later than the person typed on.
   // The first run is skipped by the same comparison: the state's initial values already
   // equal what this resets, and React runs it after the paint, over an edit made in that gap.
-  const resetForRef = useRef({ filePath, fileName, initialShowDiff });
+  const resetForRef = useRef({ filePath, fileName });
   useEffect(() => {
     const last = resetForRef.current;
-    if (last.filePath === filePath && last.fileName === fileName && last.initialShowDiff === initialShowDiff) return;
-    resetForRef.current = { filePath, fileName, initialShowDiff };
+    if (last.filePath === filePath && last.fileName === fileName) return;
+    resetForRef.current = { filePath, fileName };
     setContent(initialContent);
     setOriginalContent(committedContent ?? initialContent);
     setSavedContent(null);
     setShowUnsavedWarning(false);
-    // Honor initialShowDiff on file-switch too — a bare `false` here would
-    // clobber the auto-diff intent the moment the file's content loads
-    // (this effect's deps include filePath/committedContent). Switching to a
-    // file opened WITHOUT autoDiff still resets to edit view (prop is false).
-    setShowDiff(initialShowDiff ?? false);
+    setShowDiff(false);
     // Re-apply the md/svg preview default on file-switch (same formula as the
-    // initializers). `!initialShowDiff` keeps preview OFF when the file opened on
-    // the diff, so toggling the diff off lands on EDIT, not a sticky preview
-    // (Gate-1 Risk 4). A huge .md re-defaults to edit via canPreviewInitial.
-    setPreviewOn(canPreviewInitial && !initialShowDiff);
+    // initializer). A huge .md re-defaults to edit via canPreviewInitial.
+    setPreviewOn(canPreviewInitial);
     setShowSearch(false);
     setSearchQuery('');
     setCurrentMatchIndex(0);
     setActiveLineNumber(undefined);
-    setAttachFeedback(false);
     // L3: Hard-reset review mode on file switch (no dependency on isReviewMode)
     review.resetReviewMode();
     // Clear diff comment state
@@ -1511,7 +1387,7 @@ export default function FileEditorCore({
     // this adds no extra fires but removes a latent stale-closure (Gate-2 MED).
     // committedContent is NOT a dep: it can land after the content (C5) and must not
     // reset what the user is doing; the effect below takes it on its own.
-  }, [filePath, fileName, initialShowDiff, review.resetReviewMode]); // eslint-disable-line react-hooks/exhaustive-deps -- review object stable
+  }, [filePath, fileName, review.resetReviewMode]); // eslint-disable-line react-hooks/exhaustive-deps -- review object stable
 
   // The committed baseline landing after the content: it only changes what Changes
   // compares against, never the text, the view or the unsaved state.
@@ -1560,29 +1436,23 @@ export default function FileEditorCore({
     return () => clearTimeout(highlightDebounceRef.current);
   }, [content, language, showDiff, previewOn, hljs]);
 
-  // Focus-gate helper: in panel mode, only handle keyboard events that
-  // originate from within the editor surface. In modal mode, the overlay
-  // blocks interaction with the rest of the page so global capture is safe.
+  // Focus-gate helper: only handle keyboard events that originate from within the
+  // editor surface.
   const isFocusWithinEditor = useCallback(
-    (e: KeyboardEvent) => {
-      if (variant === 'modal') return true;
-      return !!rootRef.current?.contains(e.target as Node);
-    },
-    [variant],
+    (e: KeyboardEvent) => !!rootRef.current?.contains(e.target as Node),
+    [],
   );
 
   // Escape — close search first, then the editor (through the unsaved-changes guard).
   // The search box, a comment box and the editor itself take Escape first and mark it
-  // handled. In the modal the editor is a layer on the shared stack (hooks/useLayer),
-  // so a dialog over it gets Escape before it does; in the panel it is not a layer and
-  // answers only an Escape that reached its own root (handleRootKeyDown).
+  // handled. The editor is not a layer on the shared stack (hooks/useLayer): it answers
+  // only an Escape that reached its own root (handleRootKeyDown).
   const handleEscape = useCallback(() => {
     if (showSearch) handleSearchClose();
     else handleCloseAttempt();
   }, [showSearch, handleSearchClose, handleCloseAttempt]);
-  useEscape(variant === 'modal', handleEscape, rootRef);
   const handleRootKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (variant === 'modal' || e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
     // React also hands over keys pressed in what this editor draws outside itself (the
     // comment box, the unsaved question): those are layers and answer Escape themselves.
     if (!rootRef.current?.contains(e.target as Node)) return;
@@ -1590,7 +1460,7 @@ export default function FileEditorCore({
     if ((!showSearch || over) && onEscape?.()) return;
     if (over) return;
     handleEscape();
-  }, [variant, handleEscape, showSearch, onEscape, over]);
+  }, [handleEscape, showSearch, onEscape, over]);
   // The unsaved-changes question is a layer of its own: Escape is "continue editing".
   const unsavedRef = useRef<HTMLDivElement>(null);
 
@@ -1607,9 +1477,8 @@ export default function FileEditorCore({
   }, [showDiff, readonly, handleSave, isFocusWithinEditor]);
 
   // Cmd+F / Ctrl+F — open search
-  // Always intercept when editor is visible: in modal mode the overlay blocks
-  // other interactions anyway; in panel mode, the editor is the primary editing
-  // surface so CMD+F should target it regardless of current focus.
+  // Always intercept when editor is visible: it is the primary editing surface, so
+  // CMD+F should target it regardless of current focus.
   // Skipped in diff view, in a preview that is not Markdown, while a block is edited in place,
   // and in an editor that is mounted and not shown.
   const canFind = hasFind && shown && !(inPreview && boxOpen);
@@ -1643,14 +1512,6 @@ export default function FileEditorCore({
     setSelectionLines(null);
   }, [shown, showSelectionComment]);
 
-  const handleCancel = useCallback(() => {
-    if (hasUnsavedEdits) {
-      setShowUnsavedWarning(true);
-    } else {
-      onClose();
-    }
-  }, [hasUnsavedEdits, onClose]);
-
   const handleDiscardChanges = useCallback(() => {
     setShowUnsavedWarning(false);
     // Revert to the last-saved baseline (savedContent) if there was an in-session
@@ -1658,7 +1519,6 @@ export default function FileEditorCore({
     // prior save isn't visually lost on discard.
     const baseline = savedContent ?? initialContent;
     setContent(baseline);
-    onContentChange?.(baseline);
     // CLEAR the parent's dirty flag BEFORE onClose. The parent (FileViewer) tracks
     // per-tab isDirty from onDirtyChange, and useFileViewerTabs.closeTab NO-OPS on a
     // dirty tab ("caller must confirm first"). The confirmed discard IS that
@@ -1667,7 +1527,7 @@ export default function FileEditorCore({
     // clean synchronously here.
     onDirtyChangeRef.current?.(false);
     onClose();
-  }, [savedContent, initialContent, onClose, onContentChange]);
+  }, [savedContent, initialContent, onClose]);
 
   const handleContinueEditing = useCallback(() => {
     askedRef.current = null;
@@ -1712,7 +1572,6 @@ export default function FileEditorCore({
           if (oldLines[i] !== newLines[i]) changed.add(i + 1);
         }
         setContent(fresh);
-        onContentChange?.(fresh);
         if (changed.size > 0) {
           setHighlightedLines(changed);
           clearTimeout(highlightTimerRef.current);
@@ -1720,7 +1579,7 @@ export default function FileEditorCore({
         }
       }
     } catch { /* file gone — ignore */ }
-  }, [filePath, onContentChange, tookFromDisk]);
+  }, [filePath, tookFromDisk]);
 
   // Written by a program the turn ran, which tells nobody: the turn's version says so.
   useEffect(() => { if (behind && !hasUnsavedEditsRef.current) void doReload('behind'); }, [behind]); // eslint-disable-line react-hooks/exhaustive-deps -- once each time
@@ -1826,29 +1685,6 @@ export default function FileEditorCore({
     }
   }, [content, showSelectionComment, layout]);
 
-  const handleAttachToChat = useCallback(() => {
-    if (!onAttachToChat || isAttached || attachFeedback) return;
-    const item: FileTreeItem = {
-      id: filePath,
-      name: fileName,
-      type: 'file',
-      path: filePath,
-      workspaceId,
-      workspaceName: '',
-    };
-    try {
-      onAttachToChat(item);
-      setAttachFeedback(true);
-      setTimeout(() => setAttachFeedback(false), 2000);
-    } catch (err) {
-      console.error('Failed to attach file to chat:', err);
-    }
-  }, [onAttachToChat, isAttached, attachFeedback, filePath, fileName, workspaceId]);
-
-  const handleToggleDiff = useCallback(() => {
-    setShowDiff((prev) => !prev);
-  }, []);
-
   // Scroll textarea so the current search match is visible.
   // Does NOT steal focus — the search input keeps focus so user can
   // press Enter repeatedly to navigate matches.
@@ -1879,7 +1715,7 @@ export default function FileEditorCore({
     setCurrentMatchIndex((prev) => (prev - 1 + searchMatches.length) % searchMatches.length);
   }, [searchMatches.length]);
 
-  // File actions shared by the modal header and the panel's floating bar.
+  // File actions of the floating bar.
   const reviewBtn = noChat ? null : (
     <button
       onClick={() => {
@@ -1898,7 +1734,6 @@ export default function FileEditorCore({
       title={review.isReviewMode ? t('ui.FileEditorCore.exitReviewModeTitle') : t('ui.FileEditorCore.reviewModeTitle')}
     >
       <span className="material-symbols-outlined icon-sm">rate_review</span>
-      {!iconOnly && (review.isReviewMode ? t('ui.FileEditorCore.exitReview') : t('ui.FileEditorCore.review'))}
     </button>
   );
   const openExternalBtn = (() => {
@@ -1925,7 +1760,6 @@ export default function FileEditorCore({
         title={useBrowser ? t('ui.FileEditorCore.openInBrowser') : t('ui.FileEditorCore.openWithSystemApp')}
       >
         <span className="material-symbols-outlined icon-sm">open_in_browser</span>
-        {!iconOnly && t('ui.FileEditorCore.open')}
       </button>
     );
   })();
@@ -1948,32 +1782,6 @@ export default function FileEditorCore({
       <span className="material-symbols-outlined icon-sm">refresh</span>
     </button>
   );
-  const copyPathBtn = (
-    <CopyPathButton
-      path={getAbsolutePath()}
-      label={iconOnly ? undefined : t('common.copy.path')}
-      className={clsx(toolBtn, 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]')}
-    />
-  );
-  const attachBtn = onAttachToChat ? (
-    <button
-      onClick={handleAttachToChat}
-      disabled={isAttached || attachFeedback}
-      className={clsx(
-        toolBtn, 'transition-colors',
-        isAttached || attachFeedback
-          ? 'text-[var(--color-success)] cursor-default'
-          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]'
-      )}
-      data-testid="attach-to-chat-btn"
-      title={isAttached || attachFeedback ? t('ui.FileEditorCore.attachedToChat') : t('ui.FileEditorCore.attachToChat')}
-    >
-      <span className="material-symbols-outlined icon-sm">
-        {isAttached || attachFeedback ? 'check_circle' : 'attach_file'}
-      </span>
-      {!iconOnly && (isAttached || attachFeedback ? t('ui.FileEditorCore.attached') : t('ui.FileEditorCore.attach'))}
-    </button>
-  ) : null;
 
   // ── Panel bar (Super Canvas, docs/design/super-canvas.md commit 3) ──
   // The panel has no header or footer: the controls FLOAT over the bottom of the
@@ -1994,7 +1802,7 @@ export default function FileEditorCore({
     ro.observe(bar);
     return () => ro.disconnect();
   }, []);
-  const floatPad = iconOnly ? { paddingBottom: Math.max(PANEL_FLOAT_PAD, barHeight + 10) } : undefined;
+  const floatPad = { paddingBottom: Math.max(PANEL_FLOAT_PAD, barHeight + 10) };
   const hasPreview = !!previewKind;
   const view: 'preview' | 'source' | 'changes' = showDiff ? 'changes' : previewOn ? 'preview' : 'source';
   // What the user actually sees: a preview too large to draw shows the raw source.
@@ -2116,110 +1924,12 @@ export default function FileEditorCore({
       <div
         ref={rootRef}
         tabIndex={-1}
-        className={iconOnly
-          // Panel: the Canvas content card is the frame; no second card inside it.
-          ? 'relative bg-[var(--color-card)] flex flex-col h-full w-full overflow-hidden outline-none'
-          : 'bg-[var(--color-card)] border border-[var(--color-border)] shadow-2xl flex flex-col h-full w-full rounded-xl overflow-hidden outline-none'}
+        // the Canvas content card is the frame; no second card inside it
+        className="relative bg-[var(--color-card)] flex flex-col h-full w-full overflow-hidden outline-none"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={handleRootKeyDown}
         data-testid="file-editor-core"
       >
-        {/* Header — modal only. In the panel (Super Canvas) the Canvas list names the
-            file and the editor's controls float at the bottom (PanelBar below). */}
-        {!iconOnly && (
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--color-border)] shrink-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            {!iconOnly && (
-              <>
-                <FileTypeIcon name={fileName} />
-                {gitStatus && (() => {
-                  const badge = gitStatusBadge(gitStatus);
-                  if (!badge) return null;
-                  return (
-                    <span
-                      className="text-[11px] font-bold px-1 py-0.5 rounded shrink-0"
-                      style={{ color: badge.color, backgroundColor: badge.bg }}
-                    >
-                      {badge.label}
-                    </span>
-                  );
-                })()}
-                <BreadcrumbBar filePath={filePath} />
-                {hasUnsavedEdits && (
-                  <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--color-warning)] bg-opacity-20 text-[var(--color-warning)] shrink-0">
-                    {t('ui.FileEditorCore.modified')}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-1 shrink-0 ml-2">
-            {/* Preview toggle (modal) — one for every preview kind */}
-            {previewKind && (
-              <button
-                onClick={() => { setPreviewOn((p) => !p); if (showDiff) setShowDiff(false); }}
-                title={previewOn ? t('ui.FileEditorCore.editSource') : t('ui.FileEditorCore.preview')}
-                className={clsx(
-                  toolBtn, 'transition-colors',
-                  previewOn
-                    ? 'bg-blue-500/20 text-[var(--color-primary)] font-medium'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]'
-                )}
-                data-testid="preview-toggle"
-              >
-                <span className="material-symbols-outlined icon-sm">
-                  {previewOn ? 'edit' : 'visibility'}
-                </span>
-                {!iconOnly && (previewOn ? t('common.button.edit') : t('ui.FileEditorCore.preview'))}
-              </button>
-            )}
-            {reloadBtn}
-            {reviewBtn}
-            {/* Show Changes toggle */}
-            <button
-              onClick={handleToggleDiff}
-              disabled={!isDirty && !showDiff}
-              className={clsx(
-                toolBtn, 'transition-colors',
-                showDiff
-                  ? 'bg-blue-500/20 text-[var(--color-primary)] font-medium'
-                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)]',
-                !isDirty && !showDiff && 'opacity-40 cursor-not-allowed'
-              )}
-              data-testid="show-changes-toggle"
-              title={showDiff ? t('ui.FileEditorCore.backToEditTitle') : t('ui.FileEditorCore.showChangesTitle')}
-            >
-              <span className="material-symbols-outlined icon-sm">
-                {showDiff ? 'edit' : 'difference'}
-              </span>
-              {!iconOnly && (showDiff ? t('ui.FileEditorCore.backToEdit') : t('ui.FileEditorCore.showChanges'))}
-            </button>
-            {openExternalBtn}
-            {copyPathBtn}
-            {attachBtn}
-            {/* Mode toggle: panel ↔ modal */}
-            {onToggleMode && (
-              <button
-                onClick={onToggleMode}
-                className="icon-btn text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] transition-colors"
-                aria-label={t('ui.FileEditorCore.dockAsPanel')}
-                title={t('ui.FileEditorCore.dockAsSidePanel')}
-                data-testid="mode-toggle"
-              >
-                <span className="material-symbols-outlined icon-sm">close_fullscreen</span>
-              </button>
-            )}
-            <button
-              onClick={handleCloseAttempt}
-              className="p-1 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] transition-colors"
-              aria-label={t('common.button.close')}
-            >
-              <span className="material-symbols-outlined icon-md">close</span>
-            </button>
-          </div>
-        </div>
-        )}
-
         {/* Selection toolbar + comment popover (round 2, G3/G4) — one for the source
             view and the markdown preview. */}
         {shown && !noChat && selectionText && selectionPopoverPos && !showSelectionComment && (
@@ -2281,7 +1991,7 @@ export default function FileEditorCore({
                 onCancelPopover={handleDiffCancelPopover}
                 getCommentForDiffIndex={getCommentForDiffIndex}
                 editingComment={editingDiffComment}
-                bottomPad={floatPad?.paddingBottom}
+                bottomPad={floatPad.paddingBottom}
                 round={roundInLines ? {
                   at: roundRows[round.at] ?? null, moves: round.moves, ends: new Map(roundRows.map(([, end], k) => [end, k])), takeBack: takeBackChange,
                 } : null}
@@ -2293,7 +2003,7 @@ export default function FileEditorCore({
               <div
                 ref={previewRef}
                 className="flex-1 relative overflow-auto p-6 bg-[var(--color-background)]"
-                style={floatPad && { ...floatPad, scrollPaddingBottom: FLOATS }}
+                style={{ ...floatPad, scrollPaddingBottom: FLOATS }}
                 onMouseUp={handlePreviewSelect}
                 onKeyUp={handlePreviewSelect}
                 {...direct.view}
@@ -2503,7 +2213,7 @@ export default function FileEditorCore({
                 <textarea
                   ref={textareaRef}
                   value={content}
-                  onChange={(e) => { if (!readonly && !review.isReviewMode) { endRoundRef.current?.(); setContent(e.target.value); onContentChange?.(e.target.value); } }}
+                  onChange={(e) => { if (!readonly && !review.isReviewMode) { endRoundRef.current?.(); setContent(e.target.value); } }}
                   onScroll={handleScroll}
                   onSelect={handleSelect}
                   onClick={handleSelect}
@@ -2534,71 +2244,10 @@ export default function FileEditorCore({
           )}
         </div>
 
-        {/* Diff review hint — shown when in diff mode with no comments yet */}
-        {!iconOnly && showDiff && review.comments.length === 0 && (
-          <div className="flex items-center gap-2 px-4 py-1.5 border-t border-[var(--color-border)] bg-[var(--color-hover)]/50 shrink-0">
-            <span className="material-symbols-outlined icon-xs text-[var(--color-text-muted)]">touch_app</span>
-            <span className="text-xs text-[var(--color-text-muted)]">
-              {t('ui.FileEditorCore.clickAnyLineToReview')}
-            </span>
-          </div>
-        )}
-
-
         {over && <div className="absolute inset-0 z-[1]" data-testid="editor-over">{over}</div>}
-        {iconOnly && <BlockEditBar {...direct.bar} />}
-        {iconOnly && panelBar}
+        <BlockEditBar {...direct.bar} />
+        {panelBar}
 
-        {/* Footer — modal only (the panel's Save floats in panelBar). */}
-        {!iconOnly && (
-        <div className="flex items-center justify-between px-4 py-2.5 border-t border-[var(--color-border)] shrink-0">
-          <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
-            {language !== 'plaintext' && (
-              <span className="px-2 py-1 rounded bg-[var(--color-hover)]">
-                {language}
-              </span>
-            )}
-            {syncDisabled && (
-              <span
-                className="px-2 py-1 rounded bg-[var(--color-hover)] text-[var(--color-warning,#d97706)]"
-                title={t('ui.FileEditorCore.largeFileTitle')}
-                data-testid="large-file-notice"
-              >
-                {t('ui.FileEditorCore.largeFileFooter')}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {reviewTray}
-            {/* Footer Close/Cancel — suppressed in PANEL variant (run_f49d3ff3 R2):
-                the unified FileViewer file-chrome header owns the ONE close there, so a
-                footer "Close" would be a SECOND close affordance for editor types (the
-                exact non-unification the refactor removes). Save STAYS (editor-specific).
-                MODAL keeps "Cancel" (its header close + this are the modal's own chrome). */}
-            {!iconOnly && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleCancel}
-                disabled={isSaving}
-                data-testid="file-editor-cancel"
-              >
-                {t('common.button.cancel')}
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleSave}
-              isLoading={isSaving}
-              disabled={!hasUnsavedEdits || showDiff || readonly}
-              data-testid="file-editor-save"
-            >
-              {t('common.button.save')}
-            </Button>
-          </div>
-        </div>
-        )}
       </div>
 
       {showUnsavedWarning && (

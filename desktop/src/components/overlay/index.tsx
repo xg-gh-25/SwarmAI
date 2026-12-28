@@ -7,7 +7,7 @@
  * Exports:
  * - `SectionLabel`  a block heading: meta, 600, uppercase, muted
  * - `Tabs`          underline tabs, optional count per tab
- * - `ViewSwitch`    a few views of one thing in a bar (a page's tabs, a surface's views)
+ * - `ViewSwitch`    a few views of one thing in a bar
  * - `StatusBadge`   dot + text in one of five tones
  * - `Hint`          one line of muted explanatory text, no box
  * - `TableHead`     a table header row cell style (`tableHeadClass`)
@@ -87,8 +87,8 @@ export function Tabs<K extends string>({ items, value, onChange, label, controls
 export const HeaderSlotContext = createContext<HTMLElement | null>(null);
 
 /** A few views of one thing, in a bar: one track, the shown view a fill (`.view-switch`). */
-export function ViewSwitch<K extends string>({ items, value, onChange, label, testid }: {
-  items: Array<Pick<TabItem<K>, 'key' | 'label' | 'testid'>>; value: K; onChange: (k: K) => void; label?: string; testid?: string;
+export function ViewSwitch<K extends string>({ items, value, onChange, label }: {
+  items: Array<Pick<TabItem<K>, 'key' | 'label' | 'testid'>>; value: K; onChange: (k: K) => void; label?: string;
 }) {
   // the arrows move along the switch, Enter or Space chooses: choosing a page moves the
   // focus into it, so a choice made by an arrow would end the walk along the switch
@@ -102,7 +102,7 @@ export function ViewSwitch<K extends string>({ items, value, onChange, label, te
     all[to].focus();
   };
   return (
-    <div role="tablist" aria-label={label} data-testid={testid} className="view-switch">
+    <div role="tablist" aria-label={label} className="view-switch">
       {items.map((i) => (
         <button key={i.key} type="button" role="tab" aria-selected={i.key === value}
           tabIndex={i.key === value ? 0 : -1} onKeyDown={move} data-testid={i.testid} onClick={() => onChange(i.key)}>

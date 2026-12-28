@@ -11,10 +11,6 @@ export interface DatabaseStatus {
 
 export interface AgentStatus {
   ready: boolean;
-  name?: string;
-  skillsCount: number;
-  mcpServersCount: number;
-  error?: string;
 }
 
 export interface ChannelGatewayStatus {
@@ -24,9 +20,6 @@ export interface ChannelGatewayStatus {
 
 export interface SwarmWorkspaceStatus {
   ready: boolean;
-  name?: string;
-  path?: string;
-  error?: string;
 }
 
 /** One machine prerequisite check from /api/system/status (backend core/prerequisites.py). */
@@ -38,18 +31,13 @@ export interface Prerequisite {
   hint: string;
 }
 
+/** Every value is in the start-up log line (BackendStartupOverlay). */
 export interface SystemStatus {
   database: DatabaseStatus;
   agent: AgentStatus;
   channelGateway: ChannelGatewayStatus;
   swarmWorkspace: SwarmWorkspaceStatus;
-  initialized: boolean;
-  initializationMode: string;  // 'first_run', 'quick_validation', or 'reset'
-  initializationComplete: boolean;  // The persistent flag value
   onboardingComplete: boolean;  // True after first-run onboarding wizard
-  startupTimeMs: number | null;                    // Total backend startup duration in ms
-  phaseTimings: Record<string, number> | null;     // Per-phase durations (database_ms, workspace_ms, etc.)
-  timestamp: string;
   prerequisites: Prerequisite[];  // Machine checks; missing ones warn in onboarding, never block
   dataDir: string;                // The backend's app data directory ('' from an older backend)
 }
@@ -77,8 +65,6 @@ function deepSnakeToCamel(obj: unknown): unknown {
  * Convert snake_case API response to camelCase for TypeScript consumption.
  *
  * Backend response (snake_case):
- * - skills_count -> skillsCount
- * - mcp_servers_count -> mcpServersCount
  * - channel_gateway -> channelGateway
  * - swarm_workspace -> swarmWorkspace
  * - data_dir -> dataDir
@@ -96,10 +82,6 @@ const toCamelCase = (data: Record<string, unknown>): SystemStatus => {
     },
     agent: {
       ready: agent.ready as boolean,
-      name: agent.name as string | undefined,
-      skillsCount: (agent.skills_count as number) ?? 0,
-      mcpServersCount: (agent.mcp_servers_count as number) ?? 0,
-      error: agent.error as string | undefined,
     },
     channelGateway: {
       running: channelGateway.running as boolean,
@@ -107,17 +89,8 @@ const toCamelCase = (data: Record<string, unknown>): SystemStatus => {
     },
     swarmWorkspace: {
       ready: swarmWorkspace.ready as boolean,
-      name: swarmWorkspace.name as string | undefined,
-      path: swarmWorkspace.path as string | undefined,
-      error: swarmWorkspace.error as string | undefined,
     },
-    initialized: data.initialized as boolean,
-    initializationMode: (data.initialization_mode as string) ?? 'unknown',
-    initializationComplete: (data.initialization_complete as boolean) ?? false,
     onboardingComplete: (data.onboarding_complete as boolean) ?? false,
-    startupTimeMs: (data.startup_time_ms as number) ?? null,
-    phaseTimings: (data.phase_timings as Record<string, number>) ?? null,
-    timestamp: data.timestamp as string,
     prerequisites: toPrerequisites(data.prerequisites),
     dataDir: typeof data.data_dir === 'string' ? data.data_dir : '',
   };
@@ -148,8 +121,6 @@ export const RESTORE_STALL_TIMEOUT_MS = 90_000;
 export interface VerifyAuthResponse {
   success: boolean;
   model?: string;
-  bedrockModel?: string;
-  region?: string;
   latencyMs?: number;
   error?: string;
   errorType?: string;
@@ -157,13 +128,8 @@ export interface VerifyAuthResponse {
 }
 
 export interface AuthHintResponse {
-  hasAdaDir: boolean;
-  hasSsoCache: boolean;
   deploymentContext: 'internal' | 'external';
-  // "high" when a positive internal/SSO signal was detected; "low" when we only
-  // DEFAULTED to external (no signal). Frontend elevates the context toggle on "low".
-  detectionConfidence?: 'high' | 'low';
-  suggestedMethod: 'ada' | 'sso' | 'iam_role' | 'bedrock_api_key';
+  suggestedMethod: 'ada' | 'sso' | 'iam_role';
   adaDetails?: {
     accountId?: string;
     roleName?: string;
@@ -216,8 +182,6 @@ export const systemService = {
     return {
       success: d.success as boolean,
       model: d.model as string | undefined,
-      bedrockModel: d.bedrock_model as string | undefined,
-      region: d.region as string | undefined,
       latencyMs: d.latency_ms as number | undefined,
       error: d.error as string | undefined,
       errorType: d.error_type as string | undefined,
@@ -479,7 +443,6 @@ export interface RestoreEvent {
   progress: number;
   detail?: string;
   error?: string;
-  tablesImported?: number;
   messagesCount?: number;
   sessionsCount?: number;
   todosCount?: number;

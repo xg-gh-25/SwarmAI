@@ -109,24 +109,14 @@ export function lessonsLine(res: SwarmOutResult): string | null {
   return extra.length ? i18n.t('swarmOut.lessons.withExtra', { line, extra: extra.join(i18n.t('swarmOut.sep.clause')) }) : line;
 }
 
-/** What a run's state means to the person, in the words the cards use. */
+/** Why a run's state cannot be told: its session is not known, or its Hive is updating (not
+ *  a silent one: the person waits, the run continues after it). */
 export function stateLabel(r: SwarmOutRun): string {
-  switch (r.state) {
-    case 'waiting': return i18n.t('swarmOut.state.waiting');
-    case 'running': return r.state_reason === 'background'
-      ? i18n.t('swarmOut.review.stateReason.background')
-      : r.state_reason && r.state_reason !== 'streaming'
-        ? i18n.t('swarmOut.state.runningWhy', { reason: r.state_reason }) : i18n.t('swarmOut.state.running');
-    case 'stopped': return r.state_reason === 'hive_stopped' ? i18n.t('swarmOut.state.stoppedHiveOff')
-      : r.state_reason === 'hive_gone' ? i18n.t('swarmOut.state.stoppedHiveGone') : i18n.t('swarmOut.state.stopped');
-    // an updating Hive is not a silent one: the person waits, the run continues after it
-    default: return r.session_unknown ? i18n.t('swarmOut.state.sessionUnknown')
-      : r.state_reason === 'hive_updating' ? i18n.t('swarmOut.state.unknownUpdating') : i18n.t('swarmOut.state.unknown');
-  }
+  return i18n.t(r.session_unknown ? 'swarmOut.state.sessionUnknown' : 'swarmOut.state.unknownUpdating');
 }
 
 /** The Hive statuses the locale names (core/hive_manager's states); any other is shown as is. */
-export const HIVE_STATUSES = ['running', 'stopped', 'starting', 'stopping', 'updating', 'deploying', 'provisioning', 'error', 'failed',
+export const HIVE_STATUSES = ['running', 'stopped', 'starting', 'stopping', 'updating', 'provisioning', 'error', 'failed',
   'pending', 'installing', 'deleting',
   // an SSH machine whose stopped Hive the Host is starting again (hive/ssh_provisioner.restart)
   'restarting'];
@@ -243,7 +233,7 @@ export function when(iso: string | null | undefined): string {
 
 /** One of a card's facts, shown as a label over a value. */
 export interface RunStat {
-  key: 'time' | 'human' | 'cost' | 'failed' | 'rework' | 'tokens' | 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cacheHit';
+  key: 'time' | 'human' | 'cost' | 'failed' | 'tokens' | 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cacheHit';
   label: string;
   value: string;
   /** a second, smaller line under the value (e.g. how many questions went unanswered) */
@@ -367,7 +357,7 @@ export function agentFacts(r: SwarmOutOpenRun): { brain: string; agent: string; 
   return { brain, agent: [mode, profile].filter(Boolean).join(' · ') || i18n.t('swarmOut.card.agentDefault'), title: parts.join('\n') || undefined, none: false };
 }
 
-/** A pipeline run's five audit verdicts in the JudgeTag's dimension order (one the run does not
+/** A pipeline run's five audit verdicts in the dimensions' order (one the run does not
  *  carry is N/A), or null for any other run. */
 export function verdictsOf(res: Pick<SwarmOutRunResult, 'pipeline'>): RunJudge['verdicts'] | null {
   const audit = res.pipeline?.audit ?? [];
@@ -376,14 +366,13 @@ export function verdictsOf(res: Pick<SwarmOutRunResult, 'pipeline'>): RunJudge['
   return DIMENSIONS.map((d) => norm(audit.find((a) => a.dim === d)?.verdict ?? null)) as RunJudge['verdicts'];
 }
 
-/** The same with each dimension's detail, as the JudgeTag's shape. */
+/** The same with each dimension's detail. */
 export function runJudge(res: SwarmOutResult): RunJudge | null {
   const verdicts = verdictsOf(res);
   const p = res.pipeline;
   if (!verdicts || !p) return null;
   const row = (d: string) => p.audit.find((a) => a.dim === d);
   return {
-    outcome: [p.status, p.landing, p.landed_sha].filter(Boolean).join(' · ').toUpperCase(),
     verdicts,
     numbers: DIMENSIONS.map((d) => row(d)?.detail ?? '') as RunJudge['numbers'],
   };

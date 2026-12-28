@@ -311,17 +311,17 @@ describe('the added folders', () => {
       } finally { said.stop(); vi.useRealTimers(); }
     });
 
-  it('what came of it is said: nothing to read, refused, no folder picker here', async () => {
+  it('what came of it is said: being read, refused, no folder picker here', async () => {
     const said = toasts();
     open();
     await show();
     (openDialog as unknown as Mock).mockResolvedValue('/x/a');
-    post.mockResolvedValueOnce({ data: { kind: 'docs', chunks: 0 } }).mockRejectedValueOnce(new Error('already added'));
+    post.mockResolvedValueOnce({ data: { kind: 'docs', status: 'indexing' } }).mockRejectedValueOnce(new Error('already added'));
     for (const n of [1, 2]) { click('library-add-folder'); await waitFor(() => expect(said.seen).toHaveLength(n)); await waitFor(() => expect(screen.getByTestId('library-add-folder')).toBeEnabled()); }
     (openDialog as unknown as Mock).mockRejectedValue(new Error('no dialog'));
     click('library-add-folder');
     await waitFor(() => expect(said.seen).toHaveLength(3));
-    expect(said.seen[0]).toContain('no text in it');
+    expect(said.seen[0]).toContain('being read in the background');
     expect(said.seen[1]).toBe('already added');
     expect(said.seen[2]).toContain('in chat');
     said.stop();

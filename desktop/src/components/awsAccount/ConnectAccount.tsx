@@ -251,10 +251,6 @@ export default function ConnectAccount({
     const acct = groupAccount(g);
     if (isAda(r) && r.ada) {
       void connect({ ...base('ada'), account_id: acct ?? undefined, ada: r.ada });
-    } else if (r.kind === 'sso') {
-      startSsoFor(r);
-    } else if (r.kind === 'login') {
-      setScreen({ kind: 'login' });
     } else {
       void connect({ ...base('profile'), profile: r.profile, ...(acct ? { account_id: anchor ?? acct } : {}) });
     }

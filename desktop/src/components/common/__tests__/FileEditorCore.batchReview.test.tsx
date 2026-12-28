@@ -18,8 +18,7 @@
  * - B7: Clear all asks once before clearing.
  * - B8: a pending preview mark is dropped once its range no longer covers the quote,
  *   also when only the content changed.
- * - B9: the outcome is said in a toast: no chat, a kept draft, and sent from the
- *   full-screen editor (the chat is behind it); a sent message in the panel needs none.
+ * - B9: the outcome is said in a toast: no chat, a kept draft; a sent message needs none.
  * - B10: the selection comment box follows the selection when the source view scrolls.
  *
  * The real component; api stubbed; jsdom selection APIs driven directly.
@@ -37,7 +36,7 @@ vi.mock('../../../services/api', () => ({
   default: { get: vi.fn().mockResolvedValue({ data: {} }), put: vi.fn(), post: vi.fn() },
 }));
 
-const base = { workspaceId: '', onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn(), variant: 'panel' as const };
+const base = { onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn() };
 const md = { ...base, filePath: 'docs/b.md', fileName: 'b.md', initialContent: '# Title\n\nalpha beta\ngamma\n\n## Two\n\ndelta\n' };
 
 let injected: InjectChatInputDetail[];
@@ -202,7 +201,7 @@ describe('B5 — a gutter comment sent on its own leaves the batch', () => {
 describe('Escape in the comment box', () => {
   it('cancels the comment and leaves the file open', () => {
     const onClose = vi.fn();
-    render(<FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={'one\ntwo'} variant="panel"
+    render(<FileEditorCore filePath="a.ts" fileName="a.ts" initialContent={'one\ntwo'}
       onSave={vi.fn()} onClose={onClose} />);
     fireEvent.click(screen.getByTestId('review-mode-toggle'));
     fireEvent.click(within(screen.getByTestId('review-gutter-line-numbers')).getAllByRole('button')[0]);
@@ -216,7 +215,7 @@ describe('Escape in the comment box', () => {
 
 describe('Escape in a comment on a selection', () => {
   it('ends with the selection: the toolbar does not come back', () => {
-    render(<FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={'one\ntwo'} variant="panel"
+    render(<FileEditorCore filePath="a.ts" fileName="a.ts" initialContent={'one\ntwo'}
       onSave={vi.fn()} onClose={vi.fn()} />);
     selectInTextarea(0, 3);
     fireEvent.click(screen.getByTestId('selection-comment-btn'));
@@ -230,7 +229,7 @@ describe('an editor that is mounted and not shown (the Canvas is folded)', () =>
   it('draws no toolbar over the page and leaves Cmd+F alone', () => {
     const ui = (shown: boolean) => (
       <CanvasShown.Provider value={shown}>
-        <FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={'one\ntwo'} variant="panel" onSave={vi.fn()} onClose={vi.fn()} />
+        <FileEditorCore filePath="a.ts" fileName="a.ts" initialContent={'one\ntwo'} onSave={vi.fn()} onClose={vi.fn()} />
       </CanvasShown.Provider>
     );
     const { rerender } = render(ui(true));
@@ -402,14 +401,10 @@ describe('B9 — the outcome is said', () => {
     addAndSend();
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'info' }));
   });
-  it('sent from the panel: no toast; from the full-screen editor: a success toast', () => {
+  it('sent: no toast', () => {
     const panel = renderWithToasts();
     addAndSend();
     expect(panel).not.toHaveBeenCalled();
-    cleanup();
-    const modal = renderWithToasts({ variant: 'modal', filePath: 'docs/b.txt', fileName: 'b.txt' });
-    addAndSend();
-    expect(modal).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }));
   });
 });
 

@@ -63,6 +63,3 @@ export function hiveTone(h: Pick<SwarmOutHive, 'status'> & { reachable?: boolean
   if (!h.reachable) return 'error';
   return h.saturated ? 'attention' : 'ok';
 }
-
-/** A small round status dot in a tone. */
-export const dotStyle = (tone: Tone): { background: string } => ({ background: TONE_VAR[tone] });

@@ -24,7 +24,7 @@ describe('overlayShell — fmtTs', () => {
 
 describe('overlayShell — OverlayDrawer', () => {
   it('is an absolute right-anchored drawer with the given width, cap and z', () => {
-    render(<OverlayDrawer testid="dr" widthPx={420} maxWidthPct={75} z={20}><div>body</div></OverlayDrawer>);
+    render(<OverlayDrawer testid="dr" widthPx={420} maxWidthPct={75}><div>body</div></OverlayDrawer>);
     const dr = screen.getByTestId('dr');
     expect(dr.className).toContain('absolute');
     expect(dr.className).toContain('inset-y-0');
@@ -36,18 +36,11 @@ describe('overlayShell — OverlayDrawer', () => {
     expect(screen.getByText('body')).toBeInTheDocument();
   });
 
-  it('defaults to z-10 and a 90% cap', () => {
-    render(<OverlayDrawer testid="dr" widthPx={360}><div /></OverlayDrawer>);
-    const dr = screen.getByTestId('dr');
-    expect(dr.style.zIndex).toBe('10');
-    expect(dr.style.maxWidth).toBe('90%');
-  });
-
-  it('stops click propagation by default (drawer over a click-to-dismiss board)', () => {
+  it('stops click propagation (drawer over a click-to-dismiss board)', () => {
     const outer = vi.fn();
     render(
       <div onClick={outer}>
-        <OverlayDrawer testid="dr" widthPx={360}><button>hit</button></OverlayDrawer>
+        <OverlayDrawer testid="dr" widthPx={360} maxWidthPct={75}><button>hit</button></OverlayDrawer>
       </div>,
     );
     fireEvent.click(screen.getByText('hit'));

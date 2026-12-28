@@ -105,7 +105,7 @@ export function Loops({ bot }: { bot: BotDetail }) {
   const { t } = useTranslation();
   const { gone, putAway } = useBots();
   const kept = <L extends { item: string }>(rows: L[] | undefined) => (rows ?? []).filter((l) => !gone.has(l.item));
-  return <BotOpenLoops loops={{ promised: kept(bot.open_loops?.promised), waiting: kept(bot.open_loops?.waiting) }} busy={false}
+  return <BotOpenLoops loops={{ promised: kept(bot.open_loops?.promised), waiting: kept(bot.open_loops?.waiting) }}
     onClose={(item) => putAway({ ids: [item], bot: bot.id, said: t('ui.Bots.done'), write: () => botsService.closeLoop(bot.id, item) })} />;
 }
 

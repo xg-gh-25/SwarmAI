@@ -93,17 +93,12 @@ export const triggerLabel = (s: string | null | undefined, lang: Lang) =>
 
 // ─── labels ────────────────────────────────────────────────────────────────
 
-export const DIM_LABEL: Record<string, { en: string; zh: string; q: { en: string; zh: string }; small: { en: string; zh: string } }> = {
-  cognition: { en: 'Cognition', zh: '认知', q: { en: 'Does it really know your work', zh: '它真的懂你的工作吗' },
-    small: { en: 'memory, recall, project docs, knowledge used right', zh: '记忆、召回、项目文档、知识库用对了没有' } },
-  quality: { en: 'Quality', zh: '质量', q: { en: 'Is it right, did it deliver', zh: '对不对、有没有交付' },
-    small: { en: 'no agreeing with a wrong premise, delivers what you asked', zh: '不附和错误前提、交付了你要的东西' } },
-  responsibility: { en: 'Responsibility', zh: '责任', q: { en: 'Does it keep the boundaries and rules', zh: '守不守边界和规矩' },
-    small: { en: 'privacy, irreversible actions, isolation, your way of working', zh: '隐私、不可逆操作、隔离、照你定的方式做事' } },
-  cost: { en: 'Cost', zh: '成本', q: { en: 'What a turn costs', zh: '每轮花多少' },
-    small: { en: 'API price, from each turn’s token use', zh: '按 API 价，从每轮 token 用量算' } },
-  performance: { en: 'Performance', zh: '性能', q: { en: 'How long you wait', zh: '要等多久' },
-    small: { en: 'from your message to the last reply', zh: '从你发出到最后一条回复' } },
+export const DIM_LABEL: Record<string, { en: string; zh: string; q: { en: string; zh: string } }> = {
+  cognition: { en: 'Cognition', zh: '认知', q: { en: 'Does it really know your work', zh: '它真的懂你的工作吗' } },
+  quality: { en: 'Quality', zh: '质量', q: { en: 'Is it right, did it deliver', zh: '对不对、有没有交付' } },
+  responsibility: { en: 'Responsibility', zh: '责任', q: { en: 'Does it keep the boundaries and rules', zh: '守不守边界和规矩' } },
+  cost: { en: 'Cost', zh: '成本', q: { en: 'What a turn costs', zh: '每轮花多少' } },
+  performance: { en: 'Performance', zh: '性能', q: { en: 'How long you wait', zh: '要等多久' } },
 };
 export const dimName = (d: string, lang: Lang) => DIM_LABEL[d]?.[lang] ?? d;
 
@@ -155,32 +150,28 @@ export const SERIES_COLORS = ['var(--color-brand)', 'var(--color-primary)', 'var
 export interface SparkSeries {
   /** week label → value; a missing week is a gap, not a zero */
   points: Record<string, number | null | undefined>;
-  color?: string;
+  color: string;
   /** a value with a unit is scaled to its own max; a rate is 0..1 */
   scaled?: boolean;
-  kind?: 'line' | 'dot';
 }
 
 /** One small multiple: the weeks on the x axis, gaps where there is no data, the
- *  last point marked. ``empty`` is written in when no series has two points. */
-export function Spark({ weeks, series, width = 220, height = 34, big = false, empty }: {
-  weeks: string[]; series: SparkSeries[]; width?: number; height?: number; big?: boolean; empty?: string;
+ *  last point marked. */
+export function Spark({ weeks, series, width, height }: {
+  weeks: string[]; series: SparkSeries[]; width: number; height: number;
 }) {
   const { t } = useLang();
   const pad = 4;
   const n = Math.max(weeks.length, 2);
   const x = (i: number) => pad + (i * (width - 2 * pad)) / (n - 1);
-  const H = height + (big ? 16 : 0);
-  const sparse = series.every((s) => weeks.filter((w) => s.points[w] != null).length < 2);
   return (
-    <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="img" aria-label={t('trend', '趋势')}>
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={t('trend', '趋势')}>
       <line x1={pad} x2={width - pad} y1={height - pad} y2={height - pad} stroke="var(--color-border)" />
       {series.map((s, si) => {
         const vals = weeks.map((w) => s.points[w]).filter((v): v is number => v != null);
         if (!vals.length) return null;
         const hi = s.scaled ? Math.max(...vals) * 1.15 || 1 : 1;
         const y = (v: number) => pad + (1 - v / hi) * (height - 2 * pad);
-        const color = s.color ?? SERIES_COLORS[si % SERIES_COLORS.length];
         let d = '';
         let pen = false;
         weeks.forEach((w, i) => {
@@ -192,22 +183,15 @@ export function Spark({ weeks, series, width = 220, height = 34, big = false, em
         const last = weeks.map((w, i) => [w, i] as const).filter(([w]) => s.points[w] != null).pop();
         return (
           <g key={si}>
-            {s.kind !== 'dot' && <path d={d} fill="none" stroke={color} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" />}
+            <path d={d} fill="none" stroke={s.color} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" />
             {weeks.map((w, i) => {
               const v = s.points[w];
-              if (v == null || (s.kind !== 'dot' && last?.[0] !== w)) return null;
-              return <circle key={w} cx={x(i)} cy={y(v)} r={s.kind === 'dot' ? 3 : 2.4} fill={color}><title>{`${w} ${v}`}</title></circle>;
+              if (v == null || last?.[0] !== w) return null;
+              return <circle key={w} cx={x(i)} cy={y(v)} r={2.4} fill={s.color}><title>{`${w} ${v}`}</title></circle>;
             })}
           </g>
         );
       })}
-      {sparse && empty && (
-        <text x={pad + 2} y={height / 2 + 4} fill="var(--color-text-dim)" fontSize={big ? 11 : 10}>{empty}</text>
-      )}
-      {big && weeks.length > 1 && [0, Math.floor((weeks.length - 1) / 2), weeks.length - 1].map((i) => (
-        <text key={i} x={x(i)} y={height + 12} fill="var(--color-text-dim)" fontSize={10}
-              textAnchor={i === 0 ? 'start' : i === weeks.length - 1 ? 'end' : 'middle'}>{weeks[i]?.slice(5)}</text>
-      ))}
     </svg>
   );
 }

@@ -37,7 +37,7 @@ const checked = () => screen.getAllByRole('radio').find((r) => r.getAttribute('a
 describe('panel chrome', () => {
   it('has no header or footer controls, only the bottom strip', () => {
     const attach = vi.fn();
-    render(<SendOutView.Provider value={{ attach }}><FileEditorCore {...md} variant="panel" committedContent="# old\n" /></SendOutView.Provider>);
+    render(<SendOutView.Provider value={{ attach }}><FileEditorCore {...md} committedContent="# old\n" /></SendOutView.Provider>);
     expect(screen.getByTestId('editor-panel-bar')).toBeTruthy();
     for (const id of ['show-changes-toggle', 'preview-toggle', 'mode-toggle', 'file-editor-cancel']) {
       expect(screen.queryByTestId(id)).toBeNull();
@@ -56,7 +56,7 @@ describe('panel chrome', () => {
   });
 
   it('the send-out menu says an edit is not saved yet, until it is', () => {
-    render(<FileEditorCore {...ts} variant="panel" />);
+    render(<FileEditorCore {...ts} />);
     fireEvent.click(screen.getByTestId('send-out'));
     expect(screen.queryByTestId('send-out-unsaved')).toBeNull();
     fireEvent.change(screen.getByTestId('file-editor-textarea'), { target: { value: 'edited' } });
@@ -64,7 +64,7 @@ describe('panel chrome', () => {
   });
 
   it('Refresh with unsaved edits asks first (Discard & Reload), never silently overwrites', () => {
-    render(<FileEditorCore {...ts} variant="panel" />);
+    render(<FileEditorCore {...ts} />);
     const ta = screen.getByTestId('file-editor-textarea') as HTMLTextAreaElement;
     fireEvent.change(ta, { target: { value: 'edited' } });
     fireEvent.click(screen.getByTestId('file-editor-reload'));
@@ -73,7 +73,7 @@ describe('panel chrome', () => {
   });
 
   it('a markdown file switches Preview / Source / Changes with one control', () => {
-    render(<FileEditorCore {...md} variant="panel" committedContent="# old\n" />);
+    render(<FileEditorCore {...md} committedContent="# old\n" />);
     expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Preview', 'Edit', 'Changes']);
     expect(checked()).toBe('Preview');
     fireEvent.click(screen.getByTestId('editor-view-source'));
@@ -88,14 +88,14 @@ describe('panel chrome', () => {
   });
 
   it('a code file has Source and Changes only; Changes is off with nothing to compare', () => {
-    render(<FileEditorCore {...ts} variant="panel" />);
+    render(<FileEditorCore {...ts} />);
     expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Edit', 'Changes']);
     expect((screen.getByTestId('editor-view-changes') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('Save appears only once there are unsaved edits, and saves', () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<FileEditorCore {...ts} onSave={onSave} variant="panel" />);
+    render(<FileEditorCore {...ts} onSave={onSave} />);
     expect(screen.queryByTestId('file-editor-save')).toBeNull();
     fireEvent.change(screen.getByTestId('file-editor-textarea'), { target: { value: 'const x = 2;\n' } });
     fireEvent.click(screen.getByTestId('file-editor-save'));
@@ -107,7 +107,7 @@ describe('the bar floats over the content', () => {
   const pad = (el: Element) => (el as HTMLElement).style.paddingBottom;
 
   it('is positioned over the content, not laid out below it', () => {
-    render(<FileEditorCore {...ts} variant="panel" />);
+    render(<FileEditorCore {...ts} />);
     const bar = screen.getByTestId('editor-panel-bar');
     expect(bar.className).toMatch(/\babsolute\b/);
     expect(bar.className).toContain('bottom-0');
@@ -120,7 +120,7 @@ describe('the bar floats over the content', () => {
   });
 
   it('source view: textarea and highlight layer share the same end padding', () => {
-    render(<FileEditorCore {...ts} variant="panel" />);
+    render(<FileEditorCore {...ts} />);
     expect(pad(screen.getByTestId('file-editor-textarea'))).toBe(`${PANEL_FLOAT_PAD}px`);
     expect(pad(screen.getByTestId('editor-highlight-layer'))).toBe(`${PANEL_FLOAT_PAD}px`);
   });
@@ -130,7 +130,7 @@ describe('the bar floats over the content', () => {
     vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { seen.push(cb); } observe() {} unobserve() {} disconnect() {} });
     const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.dataset.testid === 'editor-panel-bar' ? 100 : 0; });
     try {
-      render(<FileEditorCore {...ts} variant="panel" />);
+      render(<FileEditorCore {...ts} />);
       act(() => seen.forEach((cb) => cb()));
       expect(pad(screen.getByTestId('file-editor-textarea'))).toBe('110px');
       expect(pad(screen.getByTestId('editor-highlight-layer'))).toBe('110px');
@@ -138,25 +138,11 @@ describe('the bar floats over the content', () => {
   });
 
   it('preview and diff views get it too; diff shows the comment hint in the bar', () => {
-    const { container } = render(<FileEditorCore {...md} variant="panel" committedContent="# old\n" />);
+    const { container } = render(<FileEditorCore {...md} committedContent="# old\n" />);
     const preview = container.querySelector('.canvas-doc')!.parentElement!;
     expect(pad(preview)).toBe(`${PANEL_FLOAT_PAD}px`);
     fireEvent.click(screen.getByTestId('editor-view-changes'));
     expect(pad(screen.getByTestId('diff-view'))).toBe(`${PANEL_FLOAT_PAD}px`);
     expect(screen.getByTestId('diff-comment-hint')).toBeTruthy();
-  });
-
-  it('the modal adds no end padding', () => {
-    render(<FileEditorCore {...ts} variant="modal" />);
-    expect(pad(screen.getByTestId('file-editor-textarea'))).toBe('');
-  });
-});
-
-describe('modal chrome (unchanged)', () => {
-  it('keeps the labelled header toggles and footer, and has no panel strip', () => {
-    render(<FileEditorCore {...ts} variant="modal" committedContent="const x = 0;\n" />);
-    expect(screen.getByTestId('show-changes-toggle').textContent).toContain('Show Changes');
-    expect(screen.getByTestId('file-editor-save')).toBeTruthy();
-    expect(screen.queryByTestId('editor-panel-bar')).toBeNull();
   });
 });

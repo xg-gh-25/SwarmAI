@@ -127,7 +127,7 @@ export function ChannelSettings({ bot, notify }: { bot: InboxBot; notify: (msg: 
               <li key={s.id} data-testid="inbox-source-row" data-health={s.health} data-enabled={isOn(s) ? 'true' : 'false'}
                 className="rounded-xl hover:bg-[var(--color-hover)]">
                 <div className={`flex items-center gap-3.5 p-3 ${isOn(s) ? '' : 'opacity-60'}`}>
-                  <Avatar name={s.channel_label} size="sm" icon={channelIcon(s.kind)} colorVar={channelVar(s.kind)} />
+                  <Avatar name={s.channel_label} icon={channelIcon(s.kind)} colorVar={channelVar(s.kind)} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-body font-semibold text-[var(--color-text)]">{s.channel_label}</span>
                     <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">

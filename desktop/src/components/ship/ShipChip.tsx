@@ -21,9 +21,8 @@ const TONE: Record<ChipKind, Tone> = {
 
 const WHY_MAX = 90;
 
-export function ShipChip({ owner, landed, landedAt, repoNames, testid = 'ship-chip' }: {
+export function ShipChip({ owner, landedAt, repoNames, testid = 'ship-chip' }: {
   owner: ShipOwner;
-  landed: boolean;
   landedAt: string | null;
   repoNames: string[];
   testid?: string;
@@ -42,12 +41,12 @@ export function ShipChip({ owner, landed, landedAt, repoNames, testid = 'ship-ch
       await Promise.all(shipReposToRead(ci, owner, list).map(async (repo) => {
         try { statuses[repo] = await shipService.status(repo); } catch { /* no reason, no pass: the chip says less */ }
       }));
-      if (alive) setState(shipChip({ owner, landed, landedAt, repoNames: list, ci, statuses }));
+      if (alive) setState(shipChip({ owner, landedAt, repoNames: list, ci, statuses }));
     })().catch(() => { if (alive) setState(null); });
     return () => { alive = false; };
     // owner is compared by its fields: a new object each render must not read again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner.kind, owner.id, landed, landedAt, names]);
+  }, [owner.kind, owner.id, landedAt, names]);
 
   if (!state) return null;
   const why = state.why ? (state.why.length > WHY_MAX ? `${state.why.slice(0, WHY_MAX - 1)}…` : state.why) : null;

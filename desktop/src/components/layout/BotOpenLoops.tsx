@@ -24,8 +24,8 @@ function localDay(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function LoopRow({ loop, now, busy, onClose }: {
-  loop: OpenLoop; now: number; busy: boolean; onClose: (item: string) => void;
+function LoopRow({ loop, now, onClose }: {
+  loop: OpenLoop; now: number; onClose: (item: string) => void;
 }) {
   const { t } = useTranslation();
   const since = Date.parse(loop.since);
@@ -44,14 +44,14 @@ function LoopRow({ loop, now, busy, onClose }: {
           {days === 0 ? t('ui.BotOpenLoops.today') : t('ui.BotOpenLoops.age', { count: days })}
         </span>
       )}
-      <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-loop-close-${loop.item}`}
+      <button type="button" className="btn-sm btn-ghost" data-testid={`bot-loop-close-${loop.item}`}
         onClick={() => onClose(loop.item)}>{t('ui.BotOpenLoops.close')}</button>
     </li>
   );
 }
 
-function LoopList({ title, loops, testid, now, busy, onClose }: {
-  title: string; loops: OpenLoop[]; testid: string; now: number; busy: boolean; onClose: (item: string) => void;
+function LoopList({ title, loops, testid, now, onClose }: {
+  title: string; loops: OpenLoop[]; testid: string; now: number; onClose: (item: string) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -59,16 +59,15 @@ function LoopList({ title, loops, testid, now, busy, onClose }: {
       <span className={`text-small font-semibold ${muted}`}>{title}</span>
       {loops.length === 0 ? <Hint>{t('ui.BotOpenLoops.none')}</Hint> : (
         <ul className="flex flex-col gap-1.5">
-          {loops.map((l) => <LoopRow key={l.item} loop={l} now={now} busy={busy} onClose={onClose} />)}
+          {loops.map((l) => <LoopRow key={l.item} loop={l} now={now} onClose={onClose} />)}
         </ul>
       )}
     </div>
   );
 }
 
-export function BotOpenLoops({ loops, busy, onClose, now = Date.now() }: {
+export function BotOpenLoops({ loops, onClose, now = Date.now() }: {
   loops: { promised: OpenLoop[]; waiting: OpenLoop[] } | undefined;
-  busy: boolean;
   onClose: (item: string) => void;
   now?: number;
 }) {
@@ -80,9 +79,9 @@ export function BotOpenLoops({ loops, busy, onClose, now = Date.now() }: {
     <section className="flex flex-col gap-3" data-testid="bot-open-loops">
       <SectionLabel>{t('ui.BotOpenLoops.title')}</SectionLabel>
       <LoopList title={t('ui.BotOpenLoops.promised')} loops={promised} testid="bot-loops-promised"
-        now={now} busy={busy} onClose={onClose} />
+        now={now} onClose={onClose} />
       <LoopList title={t('ui.BotOpenLoops.waiting')} loops={waiting} testid="bot-loops-waiting"
-        now={now} busy={busy} onClose={onClose} />
+        now={now} onClose={onClose} />
     </section>
   );
 }

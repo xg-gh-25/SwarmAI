@@ -8,15 +8,11 @@
     "confirm": "确认",
     "close": "关闭",
     "refresh": "刷新",
-    "create": "创建",
     "sync": "同步",
-    "upload": "上传",
     "clear": "清除",
     "retry": "重试",
     "saving": "保存中...",
-    "creating": "创建中...",
-    "saveChanges": "保存更改",
-    "ok": "确定"
+    "creating": "创建中..."
   },
   "status": {
     "loading": "加载中...",
@@ -25,14 +21,8 @@
   "label": {
     "name": "名称",
     "description": "描述",
-    "status": "状态",
-    "actions": "操作",
     "type": "类型",
-    "updated": "更新时间",
     "optional": "可选"
-  },
-  "placeholder": {
-    "search": "搜索..."
   },
   "loading": "加载中...",
   "copy": {

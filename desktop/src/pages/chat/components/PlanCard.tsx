@@ -208,7 +208,7 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
         {body}
       </div>
       {popUp && plan && (
-        <TimedOverlay runs={runs} asks={asks} answered={answer.data?.answered ?? []} order={popUp.order} walk="runs" id={popUp.id}
+        <TimedOverlay runs={runs} asks={asks} answered={answer.data?.answered ?? []} order={popUp.order} id={popUp.id}
           {...placesOf(plan)} onSelect={(id) => setPopUp((o) => (o ? { ...o, id } : o))} onSettled={() => undefined}
           onClose={() => setPopUp(null)} onReload={reloadRuns} />
       )}

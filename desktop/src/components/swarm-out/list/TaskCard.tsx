@@ -75,7 +75,7 @@ export function TaskList({ task, now, onOpen, onReload, settling, asksElsewhere,
 
 /** ``from``: the chat the task was sent from, on the title's hover (where a list has tasks of
  *  several chats). */
-export function TaskCard({ task, brief, side, from, focus, ...rest }: ListProps & { brief?: boolean; focus?: boolean; side?: ReactNode; from?: string | null }) {
+export function TaskCard({ task, brief, from, focus, ...rest }: ListProps & { brief?: boolean; focus?: boolean; from?: string | null }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const still = task.rows.filter((x) => !MOVES.includes(x.state)).length;
@@ -85,7 +85,7 @@ export function TaskCard({ task, brief, side, from, focus, ...rest }: ListProps 
   return (
     <article className={`rl-card ${focus ? 'lk-focus' : 'lk-card'}`} data-hue={focus ? 'run' : undefined} data-testid="rl-card" data-task={task.key}>
       {!one && <header><h3 title={from ? t('swarmOut.group.from', { title: from }) : undefined}>{name}
-        {from && <span className="sr-only"> · {t('swarmOut.group.from', { title: from })}</span>}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
+        {from && <span className="sr-only"> · {t('swarmOut.group.from', { title: from })}</span>}</h3><small>{t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
       {!one && <TaskTally task={task} />}
       <TaskList task={task} {...rest} only={short ? (x) => MOVES.includes(x.state) : undefined} />
       {brief && still > 0 && !one && (

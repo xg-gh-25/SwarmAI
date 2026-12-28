@@ -1,25 +1,15 @@
 {
   "history": "所有会话",
-  "artifacts": "成品",
   "needYou": "待你处理",
-  "library": "Library",
   "brainHub": "Brain 总览",
   "newBrain": "新建 Brain",
   "inbox": "Inbox",
   "bots": "Bots",
-  "todo": "待办",
-  "workspace": "工作区",
-  "pipeline": "Pipeline",
-  "pollinate": "Pollinate",
-  "jobsRuns": "定时任务",
   "capabilities": "能力",
   "usage": "用量",
   "osEval": "质量",
   "settings": "设置",
   "outputs": "产出",
   "swarmOut": "Swarm Out",
-  "brain": "Brain",
-  "memory": "记忆",
-  "learning": "学到的",
-  "health": "健康"
+  "brain": "Brain"
 }

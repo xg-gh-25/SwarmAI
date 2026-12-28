@@ -16,27 +16,20 @@ export const OVERLAY_CHUNK = {
   history: () => import('../places/chats/ChatsPage'),
   artifacts: () => import('../places/outputs/OutputsPage'),
   'needs-you': () => import('../places/needs/NeedsPage'),
-  // the Brain page's five ids
   'brain-hub': () => import('../places/brain/BrainPage'),
-  context: () => import('../places/brain/BrainPage'),
-  library: () => import('../places/brain/BrainPage'),
-  learning: () => import('../places/brain/BrainPage'),
-  health: () => import('../places/brain/BrainPage'),
   'new-brain': () => import('./NewBrainOverlay'),
   bots: () => import('../bots/BotsContent'),
-  todo: () => import('../places/needs/NeedsPage'),
   // a view of Swarm Out (overlayIds.ROUTED_IDS): its evaluation, opened from the last 7 days
   pipeline: () => import('./PipelineEval'),
-  pollinate: () => import('../places/outputs/OutputsPage'),
   swarmws: () => import('../places/outputs/OutputsPage'),
-  jobs: () => import('../bots/BotsContent'),
   capabilities: () => import('./CapabilitiesOverlay'),
   usage: () => import('./UsageOverlay'),
   eval: () => import('../../pages/eval/EvalOverlay'),
   settings: () => import('../../pages/SettingsPage'),
 } satisfies Partial<Record<OverlayId, () => Promise<unknown>>>;
 
-/** Start loading an overlay's code (no-op when loaded). Never throws. */
+/** Start loading an overlay's code (no-op when loaded, or for an id the nav never
+ *  prefetches). Never throws. */
 export function loadOverlayChunk(id: OverlayId): void {
   const load = (OVERLAY_CHUNK as Partial<Record<OverlayId, () => Promise<unknown>>>)[id];
   void load?.().catch(() => { /* the lazy() render reports it */ });

@@ -17,7 +17,6 @@ export interface RepoChanges {
   /** the last two parts of its directory or address */
   name: string;
   ref: string | null;
-  head: string | null;
   commits: string[];
   commitsTotal: number;
   care: ChangedFile[];
@@ -59,7 +58,7 @@ export function repoChanges(full: SwarmOutResult | null, reviews: SwarmOutReview
     const careful = new Set(rev?.protected_files ?? reviews.find((v) => v.url === x.url)?.protected_files ?? []);
     const total = rev?.files_total ?? x.files_total;
     return {
-      url: x.url, dir: x.dir ?? x.url ?? '', name: shortName(x), ref: x.ref, head: x.head,
+      url: x.url, dir: x.dir ?? x.url ?? '', name: shortName(x), ref: x.ref,
       commits: x.commits, commitsTotal: x.commits_total,
       care: files.filter((f) => careful.has(f.path)),
       code: files.filter((f) => !careful.has(f.path) && !isTestPath(f.path)),

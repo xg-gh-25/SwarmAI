@@ -163,23 +163,18 @@ export const workspaceService = {
    * Read file content
    * @param agentId The agent ID
    * @param path Relative path to the file
-   * @param basePath Optional custom base path (e.g., from "work in a folder" selection)
    */
-  async readFile(agentId: string, path: string, basePath?: string): Promise<WorkspaceFileContent> {
-    const params: Record<string, string> = { path };
-    if (basePath) {
-      params.base_path = basePath;
-    }
+  async readFile(agentId: string, path: string): Promise<WorkspaceFileContent> {
     const response = await api.get<Record<string, unknown>>(`/workspace/${agentId}/read`, {
-      params,
+      params: { path },
     });
     return fileContentToCamelCase(response.data);
   },
 
   /**
    * Lightweight metadata (size, mime, absolute path) WITHOUT reading content —
-   * for the unsupported-file card's OS-level actions (open/reveal/copy). The
-   * base_path-aware counterpart of readFile; never fetches a large binary.
+   * for the unsupported-file card's OS-level actions (open/reveal/copy); never
+   * fetches a large binary.
    */
   async readFileMeta(
     agentId: string,
@@ -216,9 +211,9 @@ export const workspaceLocationsService = {
   async list(): Promise<WorkspaceLocation[]> {
     return (await api.get<WorkspaceLocation[]>('/workspace/locations', { timeout: WORKSPACE_READ_TIMEOUT_MS })).data;
   },
-  async summary(key: string, fresh = false): Promise<WorkspaceSummary> {
+  async summary(key: string): Promise<WorkspaceSummary> {
     const { data } = await api.get<{ changed: number; last_commit_at?: number | null }>(
-      '/workspace/summary', { params: { location: key, ...(fresh ? { fresh: true } : {}) }, timeout: WORKSPACE_READ_TIMEOUT_MS });
+      '/workspace/summary', { params: { location: key }, timeout: WORKSPACE_READ_TIMEOUT_MS });
     return { changed: data.changed, lastCommitAt: data.last_commit_at ?? null };
   },
   /** A repo location's tree (first level by default). */

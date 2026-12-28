@@ -8,7 +8,7 @@
  * - every plural `_one` has its `_other`
  * - every static key the source passes to t() / tf() / i18n.t() exists, in every
  *   namespace (as itself or as a plural pair); every template-literal key family
- *   has keys; dynamic families (sub-agent status, settings tabs,
+ *   has keys; dynamic families (settings tabs,
  *   knowledge source types, privileged capability types) are complete
  * - chat.turn strings never hardcode the assistant's name or say "AI": the name
  *   comes from ASSISTANT_NAME via `{{name}}`, at most once per container

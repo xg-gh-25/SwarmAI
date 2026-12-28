@@ -30,13 +30,14 @@ import { SshMachineRow } from './SshMachineRow';
 /** How long the rows are read again every few seconds after a renewal was started here. */
 const RENEW_WATCH_MS = 10 * 60_000;
 
-export function SshMachinesSection({ onError, onMachines, fleet = null, adding = false, onAddingChange, again = 0 }: {
+export function SshMachinesSection({ onError, onMachines, fleet = null, adding = false, onClose, again = 0 }: {
   onError: (message: string | null) => void;
   onMachines?: (machines: SshMachine[] | null, failed: boolean) => void;
   fleet?: SwarmOutFleet | null;
   /** the form that connects a machine is open (the page's "Add a machine" opens it) */
   adding?: boolean;
-  onAddingChange?: (adding: boolean) => void;
+  /** close that form: a machine was added, or not after all */
+  onClose?: () => void;
   /** a larger number asks for the machines again */
   again?: number;
 }) {
@@ -46,7 +47,6 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<string | null>(null);
-  const setAdding = (v: boolean) => onAddingChange?.(v);
   const [host, setHost] = useState('');
   const [now, setNow] = useState(() => Date.now());
   // machines whose renewal was started here (id -> when): read again until it shows
@@ -105,7 +105,7 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
   const add = () => act(async () => {
     // only the host: the install finds the AWS profile and the directories on the machine
     await hiveService.addSsh({ ssh_host: host.trim() });
-    setAdding(false);
+    onClose?.();
     setHost('');
   });
   const list = machines ?? [];
@@ -126,7 +126,7 @@ export function SshMachinesSection({ onError, onMachines, fleet = null, adding =
           <p data-tone="soon" data-testid="so-ssh-identity">{t('swarmOut.ssh.identityNote')}</p>
           <div className="lk-acts">
             <Act main icon="link" data-testid="so-ssh-add-go" disabled={busy || !host.trim()} onClick={() => void add()}>{t('swarmOut.ssh.addConfirm')}</Act>
-            <Act onClick={() => setAdding(false)}>{t('swarmOut.setup.cancel')}</Act>
+            <Act onClick={onClose}>{t('swarmOut.setup.cancel')}</Act>
           </div>
         </div>
       )}

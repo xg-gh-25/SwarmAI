@@ -73,7 +73,8 @@ const ofBots = <T,>(fn: (s: BotsService) => Promise<T>) => async (ctx: Ctx): Pro
 /** A JSON GET whose body is the data (typed by the overlay that reads it). */
 const getJson = <T,>(url: string) => asks(async (): Promise<T> => (await api.get<T>(url)).data);
 
-/** The workspace Artifacts reads (one workspace today). */
+/** The workspace Artifacts reads (one workspace today). Today's backend ignores it; the one
+ *  a failed upgrade goes back to refuses the read without it. */
 export const ARTIFACTS_WORKSPACE = 'default';
 
 import type { OverlayId } from './overlayIds';
@@ -105,7 +106,7 @@ export const overlayQuery = {
     queryFn: asks(async () => {
       // active + windowed terminal, fetched together (the page merges them)
       const [list, hist] = await Promise.all([
-        todosService.list('swarmws', undefined, TODO_FETCH_CAP),
+        todosService.list('swarmws', TODO_FETCH_CAP),
         todosService.history(TODO_FETCH_CAP, windowDays ?? undefined),
       ]);
       return { list, history: hist.todos };
@@ -149,12 +150,6 @@ export const overlayQuery = {
   pipelineAnalytics: () => ({
     queryKey: ['overlay', 'pipeline', 'analytics'] as const,
     queryFn: asks(() => pipelinesService.fetchAnalytics()),
-    staleTime: OVERLAY_STALE_MS,
-  }),
-  pipelineRunning: () => ({
-    queryKey: ['overlay', 'pipeline', 'running'] as const,
-    // a light, window-independent read: how many runs are running now
-    queryFn: asks(async () => (await pipelinesService.fetchActivePipelines()).filter((r) => r.status === 'running').length),
     staleTime: OVERLAY_STALE_MS,
   }),
   jobsRoster: () => ({
@@ -303,8 +298,8 @@ export const overlayQuery = {
   // badge shares), the lists and the sends together. A failed read is not retried on its
   // own: the overlay shows Retry, and a backend without the routes stays quiet.
   // `bot`: only what belongs to that Bot (each item belongs to exactly one)
-  inboxCounts: (bot?: InboxBot) => ({
-    queryKey: ['overlay', 'inbox', 'counts', bot ?? 'all'] as const,
+  inboxCounts: (bot: InboxBot) => ({
+    queryKey: ['overlay', 'inbox', 'counts', bot] as const,
     queryFn: asks(() => inboxService.counts(bot)),
     staleTime: OVERLAY_STALE_MS,
     retry: false,
@@ -520,7 +515,6 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   'brain-hub': () => [brainsWithPinnedQuery(), overlayQuery.brainRecent()],
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS), overlayQuery.needsYou()],
   pollinate: () => [overlayQuery.artifactsProducts(), overlayQuery.pollinateWorks()],
-  pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],
   jobs: () => [overlayQuery.botsRoster(), overlayQuery.jobsRoster()],
   capabilities: () => [overlayQuery.capabilitiesApps()],
   // one page: what is to decide, and the person's own list beside it

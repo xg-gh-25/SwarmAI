@@ -1,25 +1,15 @@
 {
   "history": "All Chats",
-  "artifacts": "Artifacts",
   "needYou": "Needs You",
-  "library": "Library",
   "brainHub": "Brain overview",
   "newBrain": "New Brain",
   "inbox": "Inbox",
   "bots": "Bots",
-  "todo": "ToDo",
-  "workspace": "Workspace",
-  "pipeline": "Pipelines",
-  "pollinate": "Pollinate",
-  "jobsRuns": "On a schedule",
   "capabilities": "Capabilities",
   "usage": "Usage",
   "osEval": "Quality",
   "settings": "Settings",
   "outputs": "Outputs",
   "swarmOut": "Swarm Out",
-  "brain": "Brain",
-  "memory": "Memory",
-  "learning": "Learning",
-  "health": "Health"
+  "brain": "Brain"
 }

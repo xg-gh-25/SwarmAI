@@ -47,8 +47,6 @@ export type ChipKind = 'landed' | 'held' | 'pushed' | 'ci_running' | 'shipped' |
 
 export interface ShipChipState {
   kind: ChipKind;
-  /** the bound checkout the state is read from */
-  repo: string;
   /** pushed: the landing's last commit */
   sha?: string;
   /** held: the reason the ledger holds it (its owner's words or the engine's), as data */
@@ -110,10 +108,9 @@ export function shipReposToRead(ci: CiStatus, owner: ShipOwner, names: string[])
   return relevant(ci, owner, names).map((r) => r.repo);
 }
 
+/** Where the change of a run or dispatch that landed on this machine stands. */
 export function shipChip(input: {
   owner: ShipOwner;
-  /** the run or dispatch landed its change on this machine */
-  landed: boolean;
   /** when it landed (ISO); null when not known */
   landedAt: string | null;
   /** the repository names the run carries (its commits' or the dispatch's) */
@@ -127,24 +124,23 @@ export function shipChip(input: {
     const lg = ownerLanding(r, owner);
     if (!lg) continue;
     // its commits left the branch and its change is not on origin: never waiting to ship
-    if (lg.left_branch) return { kind: 'left_branch', repo: r.repo };
+    if (lg.left_branch) return { kind: 'left_branch' };
     switch (lg.state) {
       case 'held': {
         const row = statuses[r.repo]?.unshipped.find((u) => u.id === lg.id);
-        return { kind: 'held', repo: r.repo, why: row?.hold?.why ?? null };
+        return { kind: 'held', why: row?.hold?.why ?? null };
       }
       case 'red':
       case 'infra':
-        return { kind: 'ci_red', repo: r.repo };
+        return { kind: 'ci_red' };
       case 'pushed':
-        return r.pending.length > 0 ? { kind: 'ci_running', repo: r.repo } : { kind: 'pushed', repo: r.repo, sha: lg.last };
+        return r.pending.length > 0 ? { kind: 'ci_running' } : { kind: 'pushed', sha: lg.last };
       case 'shipped':
-        return { kind: 'shipped', repo: r.repo };
+        return { kind: 'shipped' };
       default:
-        return { kind: 'landed', repo: r.repo };
+        return { kind: 'landed' };
     }
   }
-  if (!input.landed) return null;
   const repos = relevant(ci, owner, input.repoNames);
   if (!repos.length) return null;
   const at = input.landedAt ? Date.parse(input.landedAt) : NaN;
@@ -152,10 +148,10 @@ export function shipChip(input: {
     const pass = statuses[r.repo]?.last_pass;
     if (pass && typeof pass.at === 'number' && !Number.isNaN(at) && pass.at * 1000 >= at
         && !!pass.outcome && !BLIND_PASS.has(pass.outcome) && complete(r)) {
-      return { kind: 'shipped', repo: r.repo };
+      return { kind: 'shipped' };
     }
   }
-  return { kind: 'landed', repo: repos[0].repo };
+  return { kind: 'landed' };
 }
 
 /** How long ago a unix-seconds time was, as an i18n key and its count. */

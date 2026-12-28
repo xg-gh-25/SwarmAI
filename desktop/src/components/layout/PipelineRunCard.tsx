@@ -284,7 +284,7 @@ function Deliverable({ view }: { view: PipelineRunView }) {
       {(d.commits.length > 0 || landed.length > 0) && (
         <ItemBox title={t('ui.PipelineOverlay.landedCommits')} testId="pipeline-card-commits"
           // where the landed change stands after DELIVER (pushed, CI, shipped)
-          tail={isLanded ? <Suspense fallback={null}><ShipChip owner={{ kind: 'run', id: d.id }} landed landedAt={view.summary.finishedAt}
+          tail={isLanded ? <Suspense fallback={null}><ShipChip owner={{ kind: 'run', id: d.id }} landedAt={view.summary.finishedAt}
             repoNames={repoNames} testid="pipeline-card-ship" /></Suspense> : undefined}>
           {d.commits.map((c) => (
             <ItemRow key={`${c.repo}${c.sha}`} testId="pipeline-card-commit" badge={<span className={muted}>⎇</span>}

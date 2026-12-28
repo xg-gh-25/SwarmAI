@@ -1,14 +1,9 @@
 /**
- * Pipeline dashboard API service layer.
- *
- * Read access to autonomous-pipeline runs for the Radar sidebar's attention
- * queue (paused runs → 🔔) and the bottom FYI bar (running runs). This is the
- * first frontend consumer of the /api/pipelines dashboard endpoint, which has
- * existed backend-side with zero UI consumers.
+ * Pipeline API service: this machine's pipeline runs and what a person does to one.
  *
  * Exports:
- * - pipelinesService  — fetch runs / analytics / detail; resumeRun, answerDecision
- * - PipelineRun       — camelCase frontend representation of one run
+ * - pipelinesService  — analytics (every run of the window), one run's view; resumeRun,
+ *   answerDecision, confirmLanded
  * - PipelinePauseKind, PipelineDecision — what a run needs from the user
  *   (docs/design/pipeline-v1-human-loop.md)
  */
@@ -38,7 +33,6 @@ export interface PipelineDecisionOption {
 /** The question a v1 run is waiting on a person to answer. */
 export interface PipelineDecision {
   requestId: string;
-  kind: string | null;
   question: string;
   whyEvidenceInsufficient: string | null;
   options: PipelineDecisionOption[];
@@ -50,7 +44,6 @@ function decisionToCamel(d: unknown): PipelineDecision | null {
   if (typeof r.request_id !== 'string') return null;
   return {
     requestId: r.request_id,
-    kind: (r.kind as string | null) ?? null,
     question: (r.question as string) ?? '',
     whyEvidenceInsufficient: (r.why_evidence_insufficient as string | null) ?? null,
     options: ((r.options as Record<string, unknown>[]) ?? []).map((o) => ({
@@ -63,44 +56,7 @@ function decisionToCamel(d: unknown): PipelineDecision | null {
   };
 }
 
-/** camelCase frontend representation of a pipeline run (subset the Radar needs). */
-export interface PipelineRun {
-  id: string;
-  project: string;
-  requirement: string;
-  status: 'running' | 'paused' | 'completed' | 'failed' | 'abandoned';
-  /** What the run needs from the user (see PipelinePauseKind). */
-  pauseKind: PipelinePauseKind;
-  /** Stage progress string "N/M" (backend key ``progress``), e.g. "5/8". */
-  progress: string;
-  /**
-   * ISO timestamp of the last update (backend key ``updated_at``). The backend
-   * sorts runs by this and trims completed to the 5 most-recent per project, so
-   * it IS the "recently completed" recency signal — used to order the Jobs &
-   * Runs run list. Empty string when absent.
-   */
-  updatedAt: string;
-  /** Renderer-owned five-dimension audit card, present after completion. */
-  auditCard: string | null;
-}
-
-/** Convert a backend snake_case pipeline run to camelCase PipelineRun. */
-export function pipelineToCamelCase(r: Record<string, unknown>): PipelineRun {
-  return {
-    id: r.id as string,
-    project: r.project as string,
-    requirement: r.requirement as string,
-    status: r.status as PipelineRun['status'],
-    pauseKind: (r.pause_kind as PipelineRun['pauseKind']) ?? null,
-    progress: (r.progress as string) ?? '',
-    updatedAt: (r.updated_at as string) ?? '',
-    auditCard: (r.audit_card as string | null) ?? null,
-  };
-}
-
-// ── Retro-Analytics dashboard types (run_f8494370) ──────────────────────────
-// The WORK-zone Pipeline NavCard is a RETROSPECTIVE surface — these back
-// GET /api/pipelines/analytics + GET /api/pipelines/{run_id}.
+// ── GET /api/pipelines/analytics + GET /api/pipelines/{run_id}/view ──
 
 export interface PipelineRunSummary {
   id: string;
@@ -121,29 +77,19 @@ export interface PipelineRunSummary {
   checkpointReason: string | null;
   /** v1: the chat session that drives the run now. */
   ownerSessionId: string | null;
-  /** the kind of work of the Brain's Project Agent the run was created under; null: none */
-  agentMode: string | null;
   /** A completed run whose change did not land (it is not on main). */
   notLanded: boolean;
-  /** Workspace-relative REPORT.md path if the run has a report, else null. The row's
-   *  report button dispatches swarm:open-file{path} to render it in Canvas. Presence
-   *  IS "has a report" — no separate bool (run_929024a8). */
-  reportPath: string | null;
-  auditCard: string | null;
   /** The facts a Run's card shows beside a Hive run's (design 2026-10-30-brain-runs-
    *  one-card); null when the run never recorded them (an older daemon too). */
   finishedAt: string | null;
-  activeS: number | null;
   billedTokens: number | null;
   costUsd: number | null;
-  humanDecisions: number | null;
   /** how often a person stepped in, by kind (core/run_interventions); null when the
    *  chat store could not be read (total unknown) or an older daemon */
   interventions: RunInterventions | null;
   landing: string | null;
-  notLandedReason: string | null;
   rework: number | null;
-  audit: { dim: string; verdict: string; detail: string }[];
+  audit: { dim: string; verdict: string }[];
   /** the stage the run is at (run.json); null when not recorded */
   stage: string | null;
   /** the profile's stages in order, each with its status and attempt count */
@@ -193,35 +139,10 @@ function interventionsOf(v: unknown): RunInterventions | null {
 
 export interface PipelineProjectGroup {
   project: string;
-  runCount: number;
-  completionRate: number;
-  avgCycleMin: number | null;
-  abortedCount: number;
   runs: PipelineRunSummary[];
 }
 
-export interface PipelineTrendPoint {
-  week: string;
-  runs: number;
-  completed: number;
-  avgCycleMin: number | null;
-  tokens: number | null;
-}
-
-export interface PipelineOverall {
-  totalRuns: number;
-  completed: number;
-  completionRate: number;
-  avgCycleMin: number | null;
-  /** Measured tokens; null when the run (or any run in the total) was never measured. */
-  tokensActual: number | null;
-  profileMix: Record<string, number>;
-  abortedCount: number;
-}
-
 export interface PipelineAnalytics {
-  overall: PipelineOverall;
-  trend: PipelineTrendPoint[];
   byProject: PipelineProjectGroup[];
 }
 
@@ -239,7 +160,6 @@ export interface PipelineRunDetail {
   requirement: string;
   status: string;
   profile: string;
-  cycleTimeMin: number | null;
   reportMd: string;
   /** Workspace-relative REPORT.md path if present, else null. The detail drawer's
    *  "View report in Canvas" button dispatches swarm:open-file{path} (run_929024a8). */
@@ -247,17 +167,13 @@ export interface PipelineRunDetail {
   reflectLessons: string[];
   commits: PipelineCommit[];
   checkpointReason: string | null;
-  pauseKind: PipelinePauseKind;
-  /** The pending question when pauseKind is 'decision'. */
+  /** The pending question when the run waits on a decision. */
   decision: PipelineDecision | null;
   /** v1: the chat session that drives the run now. */
   ownerSessionId: string | null;
-  /** The user has to act on this run (backend core.pipeline_metrics.needs_you). */
-  needsYou: boolean;
   /** An abandoned run whose change is on main all the same: repo -> commit. */
   landedAs: Record<string, string> | null;
   createdAt: string;
-  updatedAt: string;
   auditCard: string | null;
 }
 
@@ -287,24 +203,17 @@ export function runSummaryToCamel(r: Record<string, unknown>): PipelineRunSummar
     landedAs: landedAsOf(r.landed_as),
     checkpointReason: (r.checkpoint_reason as string | null) ?? null,
     ownerSessionId: (r.owner_session_id as string | null) ?? null,
-    agentMode: typeof r.agent_mode === 'string' && r.agent_mode ? r.agent_mode : null,
     notLanded: r.not_landed === true,
-    reportPath: (r.report_path as string | null) ?? null,
-    auditCard: (r.audit_card as string | null) ?? null,
     finishedAt: typeof r.finished_at === 'string' ? r.finished_at : null,
-    activeS: num(r.active_s),
     billedTokens: num(r.billed_tokens),
     costUsd: num(r.cost_usd),
-    humanDecisions: num(r.human_decisions),
     interventions: interventionsOf(r.interventions),
     landing: typeof r.landing === 'string' ? r.landing : null,
-    notLandedReason: typeof r.not_landed_reason === 'string' ? r.not_landed_reason : null,
     rework: num(r.rework),
     audit: Array.isArray(r.audit)
-      ? (r.audit as { dim?: unknown; verdict?: unknown; detail?: unknown }[])
+      ? (r.audit as { dim?: unknown; verdict?: unknown }[])
         .filter((a) => typeof a?.dim === 'string')
-        .map((a) => ({ dim: a.dim as string, verdict: typeof a.verdict === 'string' ? a.verdict : '',
-          detail: typeof a.detail === 'string' ? a.detail : '' }))
+        .map((a) => ({ dim: a.dim as string, verdict: typeof a.verdict === 'string' ? a.verdict : '' }))
       : [],
     stage: typeof r.stage === 'string' && r.stage ? r.stage : null,
     stages: stagesOf(r.stages),
@@ -335,50 +244,16 @@ export const pipelinesService = {
   },
 
   /**
-   * Fetch active (running + paused) pipeline runs across all projects.
-   * Returns [] on any shape surprise — the sidebar must never crash on this.
-   */
-  async fetchActivePipelines(): Promise<PipelineRun[]> {
-    const response = await api.get<{ pipelines?: Record<string, unknown>[] }>(
-      '/pipelines?active=true',
-    );
-    const rows = response.data?.pipelines ?? [];
-    return rows.map(pipelineToCamelCase);
-  },
-
-  /**
-   * Fetch the retro-analytics payload over the 30-day run window: overall rollup +
-   * weekly trend + by-project grouping. A part missing from the answer reads as empty; a
-   * failed read throws, so nobody takes it for "no runs".
+   * The runs of the 30-day window, by project. A part missing from the answer reads as
+   * empty; a failed read throws, so nobody takes it for "no runs".
    */
   async fetchAnalytics(): Promise<PipelineAnalytics> {
     const { data } = await api.get<Record<string, unknown>>(
       '/pipelines/analytics', { background: ['swarm-out', 'pipeline', 'brain-hub'] },
     );
-    const o = (data?.overall as Record<string, unknown>) ?? {};
     return {
-      overall: {
-        totalRuns: (o.total_runs as number) ?? 0,
-        completed: (o.completed as number) ?? 0,
-        completionRate: (o.completion_rate as number) ?? 0,
-        avgCycleMin: (o.avg_cycle_min as number | null) ?? null,
-        tokensActual: typeof o.tokens_actual === 'number' ? o.tokens_actual : null,
-        profileMix: (o.profile_mix as Record<string, number>) ?? {},
-        abortedCount: (o.aborted_count as number) ?? 0,
-      },
-      trend: ((data?.trend as Record<string, unknown>[]) ?? []).map((t) => ({
-        week: (t.week as string) ?? '',
-        runs: (t.runs as number) ?? 0,
-        completed: (t.completed as number) ?? 0,
-        avgCycleMin: (t.avg_cycle_min as number | null) ?? null,
-        tokens: typeof t.tokens === 'number' ? t.tokens : null,
-      })),
       byProject: ((data?.by_project as Record<string, unknown>[]) ?? []).map((g) => ({
         project: (g.project as string) ?? 'unknown',
-        runCount: (g.run_count as number) ?? 0,
-        completionRate: (g.completion_rate as number) ?? 0,
-        avgCycleMin: (g.avg_cycle_min as number | null) ?? null,
-        abortedCount: (g.aborted_count as number) ?? 0,
         runs: ((g.runs as Record<string, unknown>[]) ?? []).map(runSummaryToCamel),
       })),
     };
@@ -479,7 +354,6 @@ function detailToCamel(raw: unknown): PipelineRunDetail | null {
     requirement: (data.requirement as string) ?? '',
     status: (data.status as string) ?? '',
     profile: (data.profile as string) ?? '',
-    cycleTimeMin: (data.cycle_time_min as number | null) ?? null,
     reportMd: (data.report_md as string) ?? '',
     reportPath: (data.report_path as string | null) ?? null,
     reflectLessons: (data.reflect_lessons as string[]) ?? [],
@@ -489,14 +363,11 @@ function detailToCamel(raw: unknown): PipelineRunDetail | null {
       files: (c.files as string[]) ?? [],
     })),
     checkpointReason: (data.checkpoint_reason as string | null) ?? null,
-    pauseKind: (data.pause_kind as PipelinePauseKind) ?? null,
     decision: decisionToCamel(data.decision),
     ownerSessionId: (data.owner_session_id as string | null) ?? null,
-    needsYou: data.needs_you === true,
     landedAs: landedAsOf(data.landed_as),
     continuePrompt: (data.continue_prompt as string) ?? '',
     createdAt: (data.created_at as string) ?? '',
-    updatedAt: (data.updated_at as string) ?? '',
     auditCard: (data.audit_card as string | null) ?? null,
   };
 }

@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const api = vi.hoisted(() => ({ analytics: vi.fn(), view: vi.fn(), resume: vi.fn(), answer: vi.fn(), landed: vi.fn(), patch: vi.fn(), go: vi.fn() }));
 vi.mock('../../../../services/pipelines', () => ({
-  pipelinesService: { fetchAnalytics: () => api.analytics(), fetchRunView: (id: string) => api.view(id), fetchActivePipelines: () => Promise.resolve([]),
+  pipelinesService: { fetchAnalytics: () => api.analytics(), fetchRunView: (id: string) => api.view(id),
     resumeRun: (id: string) => api.resume(id), answerDecision: (id: string, req: string, opt: string) => api.answer(id, req, opt),
     confirmLanded: (id: string, c: Record<string, string>) => api.landed(id, c) },
 }));

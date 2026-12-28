@@ -209,7 +209,7 @@ export function taskOfDone(p: DonePiece): TaskView {
     return { key: p.key, title: p.title, plan: null, rows: [row], steps: [{ rows: [row], after: [], met: true }], ordered: false };
   }
   const items: GroupItem[] = p.kind === 'line' ? [p.item] : p.lines;
-  return taskOfGroup({ key: p.key, kind: 'plan', id: p.plan.plan, plan: p.plan, items, you: false, done: 0, total: 0, dropped: 0, changedAt: p.endAt });
+  return taskOfGroup({ key: p.key, kind: 'plan', id: p.plan.plan, plan: p.plan, items, changedAt: p.endAt });
 }
 
 const TALLY: RowState[] = ['you', 'stopped', 'run', 'asked', 'checking', 'review', 'merged', 'done', 'ready', 'waits', 'sent', 'dropped', 'closed', 'never'];

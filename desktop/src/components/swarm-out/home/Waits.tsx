@@ -62,7 +62,7 @@ export function Waits({ home, fleet, now, tinted = true, onOpenRun, onOpenLocal,
           {r.stuck && <p data-testid="sh-wait-stuck">{t('swarmOut.board.stuck')}</p>}
           {w.asks.map((a) => <SwarmOutWaitCard key={a.request_id} wait={a} mine onAnswered={onReload} />)}
           {w.unasked && <p data-testid="sh-wait-unasked">{t('swarmOut.waiting.unasked')} {hivePage}</p>}
-          {!w.asks.length && !w.unasked && !r.stuck && <p>{r.why ? stageLabel(stageOf(r), r.why) : taskTag(r)?.text ?? t('swarmOut.board.waitsYou')}</p>}
+          {!w.asks.length && !w.unasked && !r.stuck && <p>{r.why ? stageLabel(stageOf(r), r.why) : taskTag(r) ?? t('swarmOut.board.waitsYou')}</p>}
         </>
       ),
       // the button that answers is in the question's own card: the run's is beside the point then

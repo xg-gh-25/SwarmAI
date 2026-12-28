@@ -76,7 +76,6 @@
   },
   "card": {
     "acceptance": "验收：{{text}}",
-    "agent": "Agent",
     "noBrain": "无",
     "noAgent": "没走 Project Agent",
     "generalBrain": "通用",
@@ -144,10 +143,7 @@
   "state": {
     "waiting": "在等你",
     "running": "在跑",
-    "runningWhy": "在跑 · {{reason}}",
     "stopped": "不在跑了",
-    "stoppedHiveOff": "不在跑了 · Hive 已关机",
-    "stoppedHiveGone": "不在跑了 · Hive 已删除",
     "sessionUnknown": "会话未确认，可能在跑",
     "unknown": "状态未知 · Hive 没回答",
     "unknownUpdating": "Hive 正在更新 · 更新完 run 会接着跑"
@@ -158,7 +154,6 @@
     "starting": "启动中",
     "stopping": "关机中",
     "updating": "更新中",
-    "deploying": "部署中",
     "provisioning": "部署中",
     "error": "出错",
     "failed": "出错",
@@ -190,8 +185,6 @@
     "gave_up": "重试用尽",
     "no_record": "没有结束记录",
     "daemon_stopped": "这个 turn 运行时 Hive 停了",
-    "noRecordExited": "没有结束记录：这个 turn 没走到结束（进程中途退出）",
-    "noRecordUnknown": "结束方式不知道：这台 Hive 的版本不记录，或 turn 没走到结束",
     "provisional": " · 暂定"
   },
   "work": {
@@ -327,13 +320,9 @@
   },
   "review": {
     "ago": {
-      "now": "刚刚",
-      "m": "{{n}}m",
-      "h": "{{n}}h",
-      "d": "{{n}}d"
+      "now": "刚刚"
     },
     "autonomy": {
-      "judge": "Judge {{state}}",
       "full": "全自主",
       "steppedIn_one": "介入 {{count}} 次",
       "steppedIn_other": "介入 {{count}} 次",
@@ -526,8 +515,6 @@
     "previousRun": "上一条",
     "nextRun": "下一条",
     "positionRecords": "记录 {{n}} / {{total}}",
-    "previousRecord": "上一条记录",
-    "nextRecord": "下一条记录",
     "stateReason": {
       "answer_sent": "已回答，等 Hive 接收",
       "answer_refused": "回答没用上",
@@ -830,9 +817,7 @@
     "groupTip_other": "{{name}} · {{count}} 件 · 无人介入就接受 {{un}} / {{count}} · Hive 工作中位数 {{min}} · 花费 {{cost}}"
   },
   "setup": {
-    "region": "Region",
     "copied": "已复制",
-    "change": "换账户",
     "connect": "连接账户",
     "cancel": "取消",
     "changeWarn": "换了以后，模型调用（Bedrock）也会用新账户；现有 Hive 留在旧账户，会列在下面「别的账户里的 Hive」。",
@@ -980,12 +965,10 @@
     "droppedUpstream": "上游 {{wps}} 已丢弃",
     "task": "任务",
     "acceptance": "验收",
-    "notSent": "还没派",
     "unreadable": "不知道这几件的先后：{{why}}"
   },
   "group": {
-    "from": "来自「{{title}}」",
-    "attempt": "第 {{n}} 次"
+    "from": "来自「{{title}}」"
   },
   "pop": {
     "turn": {

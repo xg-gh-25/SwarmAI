@@ -144,9 +144,6 @@ export function minutesText(t: T, m: number | null): string {
   return m < 1 ? t('swarmOut.list.time.under') : t('swarmOut.list.time.m', { m });
 }
 
-/** "4444 5555 6666": an AWS Account ID in groups of four, to read it back. */
-export const groupedId = (id: string): string => id.replace(/(\d{4})(?=\d)/g, '$1 ');
-
 /** A wait: minutes under an hour, whole hours under two days, else whole days. */
 export function waitText(t: T, m: number | null): string {
   if (m == null) return '—';

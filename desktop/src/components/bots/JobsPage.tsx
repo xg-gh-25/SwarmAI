@@ -253,11 +253,11 @@ function RunNote({ state }: { state: RunState }) {
 function JobBody({ job, acted }: { job: JobRosterRow; /** fixing and running it are offered above */ acted?: boolean }) {
   const { t } = useTranslation();
   const { toChat } = useBots();
-  const [runs, setRuns] = useState<JobRunsResult | null | undefined>(undefined);
+  const [runs, setRuns] = useState<JobRunsResult | undefined>(undefined);
   const { state, runNow } = useRunNow([job]);
   useEffect(() => {
     let alive = true;
-    void jobsService.fetchJobRuns(job.id).then((r) => { if (alive) setRuns(r); }, () => { if (alive) setRuns(null); });
+    void jobsService.fetchJobRuns(job.id).then((r) => { if (alive) setRuns(r); });
     return () => { alive = false; };
   }, [job.id, job.lastRun]);
   const said = `the "${job.name}" job (id: ${job.id})`;
@@ -265,7 +265,7 @@ function JobBody({ job, acted }: { job: JobRosterRow; /** fixing and running it 
     <div className="bt-job-body" data-testid="job-detail">
       <p>{t('ui.Bots.jobAbout', { name: job.name, kind: typeLabel(t, job.type), count: job.totalRuns })}</p>
       {runs === undefined ? <p className="bt-note">{t('ui.JobsRunsOverlay.loading')}</p>
-        : runs?.lastOutput ? <pre className="bt-output" data-testid="job-output">{runs.lastOutput}</pre> : <p className="bt-note">{t('ui.JobsRunsOverlay.noOutput')}</p>}
+        : runs.lastOutput ? <pre className="bt-output" data-testid="job-output">{runs.lastOutput}</pre> : <p className="bt-note">{t('ui.JobsRunsOverlay.noOutput')}</p>}
       {!!runs?.recent.length && (
         <p className="bt-note" data-testid="job-runs">{t('ui.JobsRunsOverlay.recentRuns')}: {runs.recent.slice(0, 8).map((r) => `${r.date} ${statusLabel(t, r.status)}`).join(' · ')}</p>
       )}
@@ -340,7 +340,7 @@ function NewJobForm({ onDispatch, onCreated, onCancel }: {
   }, [name, schedule, type, prompt, onDispatch, onCreated, t]);
 
   return (
-    <OverlayDrawer widthPx={420} maxWidthPct={75} z={20} testid="jobs-new-form">
+    <OverlayDrawer widthPx={420} maxWidthPct={75} testid="jobs-new-form">
       <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--color-border)] shrink-0">
         <span className="flex-1 text-body font-semibold text-[var(--color-text)]">{t('ui.JobsRunsOverlay.newJob')}</span>
         <button type="button" onClick={onCancel} aria-label={t('common.button.cancel')} data-testid="jobs-new-cancel" className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]">

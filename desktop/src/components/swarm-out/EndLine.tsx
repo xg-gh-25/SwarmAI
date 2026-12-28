@@ -10,13 +10,13 @@ import type { SwarmOutRun } from '../../services/swarmOut';
 import { endWord, whyNotLine } from './stage';
 import { TONE_VAR } from './tone';
 
-export function EndLine({ r, testId, className = '' }: { r: SwarmOutRun; testId: string; className?: string }) {
+export function EndLine({ r, testId }: { r: SwarmOutRun; testId: string }) {
   const { t } = useTranslation();
   const end = endWord(t, r);
   const held = whyNotLine(t, r);
   if (!end && !held) return null;
   return (
-    <div className={`text-small text-[var(--color-text-muted)] ${className}`}>
+    <div className="text-small text-[var(--color-text-muted)]">
       {end && <div className="truncate" data-testid={`${testId}-end`} data-reason={r.end?.reason}>{end}</div>}
       {held && <div className="truncate" style={{ color: TONE_VAR.attention }} data-testid={`${testId}-why-not`}>{held}</div>}
     </div>

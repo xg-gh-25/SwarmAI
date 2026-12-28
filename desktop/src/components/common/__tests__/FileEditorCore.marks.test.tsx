@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import FileEditorCore, { matchParts } from '../FileEditorCore';
-import { findAllMatches } from '../FileEditorModal';
+import { findAllMatches } from '../fileEditorText';
 import { loadHighlighter } from '../../../utils/lazyLibs';
 
 let disk = '';
@@ -24,7 +24,7 @@ vi.mock('../../../services/api', () => ({
 beforeAll(async () => { await loadHighlighter(); });
 
 const show = (content: string) => render(
-  <FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={content} variant="panel"
+  <FileEditorCore filePath="a.ts" fileName="a.ts" initialContent={content}
     onSave={vi.fn()} onClose={vi.fn()} />,
 );
 

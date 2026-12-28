@@ -59,7 +59,7 @@ afterEach(() => {
 const long = 'x'.repeat(45); // 3 rows
 const heights = (id: string) => Array.from(screen.getByTestId(id).children, (c) => (c as HTMLElement).style.height);
 const show = (content: string) => render(
-  <FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent={content} variant="panel"
+  <FileEditorCore filePath="a.ts" fileName="a.ts" initialContent={content}
     onSave={vi.fn()} onClose={vi.fn()} />,
 );
 

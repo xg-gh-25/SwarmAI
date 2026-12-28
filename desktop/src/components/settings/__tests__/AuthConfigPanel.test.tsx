@@ -164,30 +164,6 @@ describe('AuthConfigPanel — AC2 context-filtered method cards', () => {
   });
 });
 
-describe('AuthConfigPanel — F3 low-confidence detection makes the toggle prominent', () => {
-  it('low confidence: shows a discoverable "which environment?" prompt near the toggle', async () => {
-    mockGetAuthHint.mockResolvedValue({
-      deploymentContext: 'external', suggestedMethod: 'sso', hasAdaDir: false,
-      detectionConfidence: 'low', runMode: 'desktop',
-    });
-    render(<AuthConfigPanel mode="onboarding" />);
-    await waitFor(() => screen.getByText('Verify Connection'));
-    // A low-confidence hint surfaces a prominent confirm-your-environment prompt
-    // (not just the tiny dotted link), so a pre-mwinit Amazon employee finds it.
-    expect(screen.getByText(/couldn't detect|not sure|which environment|confirm your environment/i)).toBeInTheDocument();
-  });
-
-  it('high confidence: does NOT show the prominent prompt (toggle stays subtle)', async () => {
-    mockGetAuthHint.mockResolvedValue({
-      deploymentContext: 'internal', suggestedMethod: 'ada', hasAdaDir: true,
-      detectionConfidence: 'high', runMode: 'desktop',
-    });
-    render(<AuthConfigPanel mode="onboarding" />);
-    await waitFor(() => screen.getByText('Verify Connection'));
-    expect(screen.queryByText(/couldn't detect|which environment|confirm your environment/i)).not.toBeInTheDocument();
-  });
-});
-
 describe('AuthConfigPanel — AC4 SSO account input', () => {
   it('SSO with a probed account shows a READ-ONLY account (no editable textbox)', async () => {
     mockGetAuthHint.mockResolvedValue({

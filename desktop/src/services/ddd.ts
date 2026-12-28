@@ -38,10 +38,6 @@ export interface DetailHealth {
    *  value is null today; typed number|null so a future score fits without a
    *  breaking change. `experimental` gates the UI chip. */
   recall: { value: number | null; experimental: boolean };
-  /** "is it growing?" — how many units CDF wrote into this DDD in the last 30 days
-   *  (counted in the CDF write journal). A sedimentation signal, not a size. Present
-   *  (0 with no journal yet); OPTIONAL in the type only for pre-deploy daemon skew. */
-  recentActivity?: number;
 }
 
 export interface BrainSummary {
@@ -73,9 +69,6 @@ export interface BrainSummary {
    *  scan). OPTIONAL for daemon-skew: an old daemon / a brain without a description in
    *  aim.json omits it → the card simply renders no briefing line. */
   description?: string;
-  /** CDF writes into this DDD in the last 30 days (the Hub's LEARNED total).
-   *  OPTIONAL for daemon skew: an old daemon omits it and the Hub shows UNKNOWN. */
-  recentActivity?: number;
   /** entries CDF wrote into this Brain in the last 7 days (core/brain_knowledge).
    *  OPTIONAL for daemon skew: absent on an old daemon or when the count failed. */
   learnedWeek?: number;
@@ -90,9 +83,6 @@ export interface SectionMember {
    *  pre-deploy daemon omits it everywhere — consumers MUST guard (undefined →
    *  render nothing), same contract as BrainDetail.health. */
   mtime?: string;
-  /** ② knowledge members ONLY: this doc's own entry count (per-file, not the
-   *  project total). OPTIONAL — same daemon-skew guard as mtime. */
-  entryCount?: number;
 }
 
 export type EntryType =
@@ -101,7 +91,6 @@ export type EntryType =
 
 export interface KnowledgeEntry {
   title: string;
-  entryType: EntryType;
   section: string;
   source: string;
   file: string;
@@ -111,8 +100,6 @@ export interface BrainSection {
   key: SectionKey;
   num: string;          // circled number ①..⑥
   label: string;
-  ownGovern: 'OWN' | 'GOVERN';
-  curator: string;
   members: SectionMember[];
   entries: KnowledgeEntry[];   // populated for ② knowledge only
   /** R31: an empty section (esp. ③Gates) is COMPLETE, not degraded */
@@ -313,7 +300,6 @@ export interface LocalRoot {
   path: string;
   state: 'confirmed';
   source?: string | null;        // 'agent' | 'new-brain' | 'migrated'
-  addedAt?: string | null;
   graphBuilt: boolean;
 }
 
@@ -450,7 +436,7 @@ export async function getBrainKnowledge(name: string, since: KnowledgeRange): Pr
  *  null with its count; a store that could not be read is null, never 0. */
 export interface BrainEvalCited { id: string; head: string; rel: string; line: number }
 export interface BrainEvalReport {
-  project: string; computed_at: string; window_days: number;
+  project: string; window_days: number;
   health: {
     target: number; min_sample: number; rate: number | null; scored: number | null; since: string | null;
     counts: { useful: number; weak: number; withdraw: number } | null;
@@ -459,9 +445,9 @@ export interface BrainEvalReport {
   };
   used: {
     min_sample: number; runs: number; citing: number; rate: number | null; since: string | null;
-    shown: { run_id: string; created_at: string | null; requirement: string; cited: BrainEvalCited[]; other_refs: number }[];
+    shown: { run_id: string; created_at: string | null; requirement: string; cited: BrainEvalCited[] }[];
     missed: { unit_id: string; run_id: string; at: string; title: string }[] | null; missed_total: number | null;
-    written_used: { rate: number | null; mature_written: number; mature_used: number; young_written: number; window_days: number } | null;
+    written_used: { rate: number | null; mature_written: number; mature_used: number; window_days: number } | null;
   };
 }
 
@@ -506,11 +492,10 @@ export function brainsBehind(q: { state: { data?: BrainsList } }): number | fals
 }
 
 /** Cached GET /ddd/runner-agent — the Runner Agent (the General Brain's Project Agent). */
-export function useRunnerAgent(enabled = true) {
+export function useRunnerAgent() {
   return useQuery<ProjectAgent | null>({
     queryKey: ['runner-agent'],
     queryFn: getRunnerAgent,
-    enabled,
     staleTime: BRAIN_STALE_MS,
   });
 }

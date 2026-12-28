@@ -17,15 +17,8 @@ export type SourceGroup = 'S1' | 'S3' | 'S4' | 'S6' | 'S7' | 'other';
 export interface FlowOverview {
   window: IngestionWindow;
   since: string;
-  totalUnits: number;
-  denominatorUnits: number;
-  writtenRate: number;
-  reinforcedRate: number;
-  rejectedRate: number;
   outcomes: Record<string, number>;
   extractionCoverage: Record<string, { attempts: number; zeroUnitAttempts: number; unitsEmitted: number; unitsInvalid: number }>;
-  linkStatus: Record<string, number>;
-  sameOriginRerouteCount: number;
   lanes: Record<string, number>;
   sources: Record<string, number>;
   states: Record<string, number>;
@@ -109,7 +102,6 @@ export interface FlowUnit {
   path: string | null;
   section: string | null;
   movedFrom: string | null;
-  relation: 'same' | 'adds' | null;
   target: string | null;
   basis: string | null;
   /** The entry's visible number (an Evolution C/K number), when it has one. */
@@ -131,10 +123,8 @@ export interface IngestionDetail {
   units: Array<Record<string, unknown>>;
   writes: Array<Record<string, unknown>>;
   relations: Array<Record<string, unknown>>;
-  detailOffset: number;
   hasMore: boolean;
   nextOffset: number | null;
-  pagedFields: string[];
 }
 
 export interface IngestionStats {
@@ -161,14 +151,11 @@ export interface ReviewHealth {
   byType: Record<'code' | 'files' | 'conversation', ReviewTypeStats>;
   agentSelfWritten: number;
   agentSelfWithdrawn: number;
-  agentSelfWithdrawnRate: number | null;
 }
 
 export interface IngestionHealth {
   lanes: Record<string, { backlog: number; oldestWaitSeconds: number | null }>;
   events: Array<Record<string, unknown>>;
-  lastCleanupAt: string | null;
-  inboxCount: number;
   inboxBytes: number;
   memoryBytes: number;
   evolutionBytes: number;
@@ -183,7 +170,7 @@ export type CheckStatus = 'pass' | 'fail' | 'no_data';
 export interface WeekRate { week: string; rate: number | null; scored: number }
 export interface HealthSample {
   unitId: string; title: string; project: string | null; verdict: HealthVerdict; klass: string | null;
-  reasonEn: string; reasonZh: string; userVerdict: HealthVerdict | null; writtenAt: string;
+  reasonEn: string; reasonZh: string; userVerdict: HealthVerdict | null;
 }
 export interface HealthDestination {
   key: string; group: 'every_turn' | 'on_demand' | 'other'; target: number; scored: number;
@@ -198,14 +185,12 @@ export interface CognitionHealth {
   value: { rate: number | null; target: number; scored: number; trend: WeekRate[]; destinations: HealthDestination[] };
   used: { usedRate: number | null; matureWritten: number; matureUsed: number; windowDays: number };
   checks: HealthCheck[];
-  checksTrend: Array<{ at: string; passed: number; measured: number; total: number }>;
   cost: {
     cdfUsd: number; systemUsd: number; share: number | null; unpricedCalls: number; perUsefulUsd: number | null;
     features: HealthCostFeature[]; days: Array<{ day: string; systemUsd: number; cdfUsd: number }>;
   };
-  reading: { en: HealthReadingPart; zh: HealthReadingPart; at: string; inputHash: string; model: string;
+  reading: { en: HealthReadingPart; zh: HealthReadingPart; at: string; model: string;
     basis: { scored: number; checks: number; window: string } } | null;
-  readingFailed: boolean;
   agreement: { judgedByPerson: number; agreed: number; rate: number | null };
   /** Check id → the Needs You item kinds that carry it (backend health.CARRIED_BY_KINDS:
    *  C8's alarm kinds, C4's stall); every other row is carried by its own cdf_health item. */
@@ -215,8 +200,7 @@ export interface CognitionHealth {
 /** GET /ingestion/cognition-level — Swarm's cognition level (backend core/ingestion/cognition_level.py). */
 export interface LevelWeek {
   week: string; start: string; sessions: number; judged: number; corrected: number;
-  notCorrectedRate: number | null; corrections: number; repeats: number; repeatRate: number | null;
-  recordCorrected: number; recordClean: number;
+  notCorrectedRate: number | null; corrections: number; repeats: number;
 }
 /** One window of the trend: pooled weeks, ``rate`` the plain corrected share, ``evenRate``
  *  the corrected share at the length mix both windows are weighted to (over ``compared`` of
@@ -245,11 +229,9 @@ export interface MessageRate {
 export interface CognitionLevelData {
   weeks: LevelWeek[];
   trend: LevelTrend | null;
-  messages: { weeks: number; messages: number; beforeMessages: number; corrections: MessageRate; repeats: MessageRate } | null;
+  messages: { weeks: number; messages: number; corrections: MessageRate; repeats: MessageRate } | null;
   marks: Array<{ at: string; kind: string; label: string }>;
-  coveredFrom: string | null;
   latest: LevelWeek | null;
-  earliest: LevelWeek | null;
   audit: { month: string; baseline: boolean; outcomes: Record<string, number>; total: number;
     previous: { month: string; outcomes: Record<string, number>; total: number; baseline?: boolean } | null } | null;
   used: { usedRate: number | null; matureWritten: number; matureUsed: number; windowDays: number };

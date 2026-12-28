@@ -477,7 +477,6 @@ function Step3Channels({ onContinue, onSkip }: { onContinue: () => void; onSkip:
               <ChannelConfigForm
                 channelType="slack"
                 existingConfig={existingSlack}
-                compact
                 onSave={() => { setSlackDone(true); setShowSlack(false); }}
                 onCancel={() => setShowSlack(false)}
               />

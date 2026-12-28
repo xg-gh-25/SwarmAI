@@ -381,9 +381,7 @@ describe('BackendStartupOverlay - Property-Based Tests', () => {
    */
   describe('Property 9: i18n Keys Used for All Messages', () => {
     const STARTUP_I18N_KEYS = [
-      'startup.connectingToBackend', 'startup.waitingForReady', 'startup.waitingForAgent',
-      'startup.databaseInitialized', 'startup.swarmAgentReady', 'startup.swarmWorkspaceInitialized',
-      'startup.initializationTimeout', 'startup.initializationFailed',
+      'startup.connectingToBackend', 'startup.waitingForReady', 'startup.initializationTimeout',
     ];
 
     function isValidI18nKeyFormat(key: string): boolean {

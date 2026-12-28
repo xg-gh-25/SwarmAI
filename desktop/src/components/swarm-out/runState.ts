@@ -10,7 +10,7 @@
  * what the run alone tells. The words a Hive or a session wrote are data, quoted as
  * plain text (its markdown marks taken off).
  *
- * @exports runPopState, POP_TONE, DONE_ROWS
+ * @exports runPopState
  */
 import { liveWords } from './runNow';
 import type { SwarmOutAsk, SwarmOutOpenRun, SwarmOutOwner, SwarmOutRun } from '../../services/swarmOut';
@@ -18,7 +18,6 @@ import { actionsOf, clock, DONE_STAGES, stageLabel, stageOf, waitingSince, waits
 import { endWord, isDiscarded, whyNotWords } from './stage';
 import { agoText, durText } from './runText';
 import { stateLabel } from './live';
-import { TONE_VAR } from './tone';
 
 type T = (key: string, o?: Record<string, unknown>) => string;
 
@@ -26,9 +25,6 @@ export type PopRow = 'cleanup' | 'done' | 'closed' | 'keep' | 'question' | 'your
   | 'ownerAsks' | 'nobody' | 'owner';
 export type PopTone = 'you' | 'agent' | 'run' | 'ok' | 'off';
 
-export const POP_TONE: Record<PopTone, string> = {
-  you: TONE_VAR.attention, agent: 'var(--line-judge)', run: TONE_VAR.busy, ok: TONE_VAR.ok, off: 'var(--color-text-muted)',
-};
 
 export interface PopState {
   row: PopRow;

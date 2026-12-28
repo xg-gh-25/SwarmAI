@@ -1,23 +1,12 @@
 /**
- * Reading dispatch plans (GET /swarm-out/plans) and wording their durations. What draws them
+ * Reading dispatch plans (GET /swarm-out/plans). What draws them
  * is ./list (a task's runs as one numbered list).
  *
- * Exports: usePlans, usePlansRead, planDuration, placesOf
+ * Exports: usePlans, usePlansRead, placesOf
  */
 import { useCallback, useEffect, useState } from 'react';
 import { swarmOutService, type DispatchPlanAttempt, type DispatchPlanView } from '../../services/swarmOut';
 import { PLANS_POLL_MS } from './runsPoll';
-
-/** "35m", "1h12m", "2d3h" (the backend's text DAG says the same: core/dispatch_plan.duration). */
-export function planDuration(seconds: number | null | undefined): string {
-  if (seconds == null) return '—';
-  const m = Math.floor(seconds / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  const mm = m % 60;
-  if (h < 48) return mm ? `${h}h${String(mm).padStart(2, '0')}m` : `${h}h`;
-  return `${Math.floor(h / 24)}d${h % 24}h`;
-}
 
 type PlansQuery = { session?: string | null; run?: string | null; scope?: 'all' | null };
 

@@ -135,15 +135,11 @@ function normalize(raw: RawAttention): AttentionResult {
 }
 
 export const attentionService = {
-  /**
-   * Fetch the unified Need You queue.
-   * @param brain optional — scope to one project (governance/OS-level excluded).
-   */
-  async fetchAttention(brain?: string): Promise<AttentionResult> {
-    const q = brain ? `?brain=${encodeURIComponent(brain)}` : '';
+  /** Fetch the unified Need You queue. */
+  async fetchAttention(): Promise<AttentionResult> {
     // Shared `api` instance's interceptor already prepends /api (api.ts) — pass a
     // BARE path here, never `/api/...` (that double-prefixes → /api/api → 404).
-    const response = await api.get<RawAttention>(`/attention${q}`, { background: ['needs-you', 'todo'] });
+    const response = await api.get<RawAttention>('/attention', { background: ['needs-you', 'todo'] });
     return normalize(response.data ?? {});
   },
 };

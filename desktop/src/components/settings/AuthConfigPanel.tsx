@@ -55,7 +55,6 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
         // Map backend suggestion to UI method (iam_role → sso for Hive)
         const methodMap: Record<string, AuthMethod> = {
           'ada': 'ada', 'sso': 'sso', 'iam_role': 'sso',
-          'bedrock_api_key': 'bedrock_api_key',
         };
         setMethod(methodMap[hint.suggestedMethod] || 'sso');
         // Pre-fill from probed credentials — IAM details take priority (Hive),
@@ -208,8 +207,6 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
           <div className="st-said" data-hue="error"><Icon n="error" />
             <div>
               <b>{verifyResult.errorType === 'expired_credentials' ? t('ui.AuthConfigPanel.errExpired') :
-                verifyResult.errorType === 'missing_key' ? t('ui.AuthConfigPanel.errMissingKey') :
-                verifyResult.errorType === 'invalid_key' ? t('ui.AuthConfigPanel.errInvalidKey') :
                 verifyResult.errorType === 'access_denied' ? t('ui.AuthConfigPanel.errAccessDenied') :
                 t('ui.AuthConfigPanel.errFailed')}</b>
               {verifyResult.fixHint && <p>{verifyResult.fixHint}</p>}
@@ -309,17 +306,11 @@ export default function AuthConfigPanel({ mode, region: mainRegion, onVerifySucc
 
       {/* One-click deployment-context switch, for an internal employee on a
           machine that hasn't run ada/mwinit yet, or an external user misdetected
-          as internal. Auto-detection is a default, not a lock (AC2).
-          When detection was LOW-confidence (we only DEFAULTED to external, no
-          ~/.ada|~/.midway|SSO signal), the question stands before it, so a
-          pre-mwinit Amazon employee finds it (F3). */}
+          as internal. Auto-detection is a default, not a lock (AC2). */}
       {mode === 'onboarding' && authHint?.runMode !== 'hive' && (
         <div className="lk-acts">
-          {authHint?.detectionConfidence === 'low' && <span>{t('ui.AuthConfigPanel.detectQuestion')}</span>}
           <Act small icon="swap_horiz" onClick={toggleContext}>
-            {authHint?.detectionConfidence === 'low'
-              ? t(context === 'external' ? 'ui.AuthConfigPanel.iAmInternal' : 'ui.AuthConfigPanel.iAmExternal')
-              : t(context === 'external' ? 'ui.AuthConfigPanel.switchInternal' : 'ui.AuthConfigPanel.switchExternal')}
+            {t(context === 'external' ? 'ui.AuthConfigPanel.switchInternal' : 'ui.AuthConfigPanel.switchExternal')}
           </Act>
         </div>
       )}

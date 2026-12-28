@@ -39,14 +39,11 @@ export interface RowInterventions { answers: number; corrections: number | null;
 export interface PipelineRow {
   /** local: the run id; Hive: the dispatch id */
   key: string;
-  runId: string | null;
   where: Where;
   /** where a Hive run ran, as the person calls the machine (swarm-out/where runWhere); null locally */
   hive: string | null;
   title: string;
   brain: string;
-  /** the kind of work of the Brain's Project Agent the run went under; null: none recorded */
-  agentMode: string | null;
   profile: string;
   stage: RowStage;
   task: RowTask | null;
@@ -60,7 +57,6 @@ export interface PipelineRow {
   tokens: number | null;
   costUsd: number | null;
   interventions: RowInterventions | null;
-  audit: { dim: string; verdict: string }[];
   ownerSessionId: string | null;
   /** the pipeline stage it is at (a local run); null when not recorded or on a Hive */
   pipelineStage: string | null;
@@ -68,9 +64,6 @@ export interface PipelineRow {
   stages: PipelineStageInfo[] | null;
   /** per stage entered: when, and seconds working / waiting on a person; null if none */
   timeline: Record<string, PipelineStageTime> | null;
-  /** a Swarm Run's work package: the lead pipeline run's id, and the package */
-  parentRun: string | null;
-  wp: string | null;
   /** entries given and written back (a local run); null when not read */
   knowledge: { used: number | null; new: number | null } | null;
   local?: PipelineRunSummary;
@@ -99,22 +92,21 @@ export function fromLocal(r: PipelineRunSummary, project: string): PipelineRow {
           : r.status === 'failed' ? 'failed' : 'other';
   const iv = r.interventions;
   return {
-    key: r.id, runId: r.id, where: 'local', hive: null, title: r.requirement || r.id, brain: project,
-    agentMode: r.agentMode ?? null, profile: r.profile, stage, task, outcome, createdAt: r.createdAt, endedAt: r.finishedAt,
+    key: r.id, where: 'local', hive: null, title: r.requirement || r.id, brain: project,
+    profile: r.profile, stage, task, outcome, createdAt: r.createdAt, endedAt: r.finishedAt,
     since: r.updatedAt || r.createdAt, durationMin: r.cycleTimeMin, tokens: r.billedTokens ?? r.tokensActual,
     costUsd: r.costUsd,
     interventions: iv ? { answers: iv.answers, corrections: iv.corrections, rescues: iv.rescues, total: iv.total } : null,
-    audit: r.audit.map((a) => ({ dim: a.dim, verdict: a.verdict })), ownerSessionId: r.ownerSessionId,
+    ownerSessionId: r.ownerSessionId,
     pipelineStage: r.stage ?? null, stages: r.stages ?? null, timeline: r.stageTimeline ?? null,
-    parentRun: null, wp: null, knowledge: r.knowledge ?? null, local: r,
+    knowledge: r.knowledge ?? null, local: r,
   };
 }
 
 /** A Hive run that ran a pipeline (null for a native one: it stays in Swarm Out). */
 export function fromHive(r: SwarmOutRun, asks: SwarmOutAsk[] = []): PipelineRow | null {
   const res = r.result;
-  const runId = res?.pipeline?.run_id ?? null;
-  if (!runId) return null;
+  if (!res?.pipeline?.run_id) return null;
   const s = stageOf(r);
   const live = !DONE_STAGES.includes(s);
   // Swarm Out's one judgment (runReview.waitsOnPerson): when the dispatching session
@@ -140,8 +132,8 @@ export function fromHive(r: SwarmOutRun, asks: SwarmOutAsk[] = []): PipelineRow 
   const human = res?.work.human;
   return {
     // the machine as the person calls it (its alias, else its name: swarm-out/where)
-    key: r.dispatch_id, runId, where: 'hive', hive: runWhere(r, null).name, title: r.title, brain: brainLabel(r),
-    agentMode: r.project_agent?.mode ?? res?.project_agent?.mode ?? null, profile: res?.pipeline?.profile ?? r.project_agent?.profile ?? '', stage, task, outcome,
+    key: r.dispatch_id, where: 'hive', hive: runWhere(r, null).name, title: r.title, brain: brainLabel(r),
+    profile: res?.pipeline?.profile ?? r.project_agent?.profile ?? '', stage, task, outcome,
     createdAt: r.sent_at, endedAt: s === 'running' ? null : ended, since: hiveWaitingSince(r, asks) ?? r.sent_at,
     durationMin: Number.isNaN(start) || Number.isNaN(end) || s === 'running' ? null : Math.round((end - start) / 60000),
     tokens: res ? tokenTotal(res) : null, costUsd: res?.cost_usd ?? null,
@@ -151,12 +143,11 @@ export function fromHive(r: SwarmOutRun, asks: SwarmOutAsk[] = []): PipelineRow 
       // uses (runReview.autonomyWord); the counts from the session only for older records
       total: r.person_decisions ?? interventionsOf(res),
     } : null,
-    audit: (res?.pipeline?.audit ?? []).map((a) => ({ dim: a.dim, verdict: a.verdict ?? '' })),
     ownerSessionId: r.session_id,
     // the stage it is in while it runs, as this host last read it (never guessed)
     pipelineStage: live ? r.live_stage?.stage ?? null : null,
     stages: live && r.live_stage ? r.live_stage.stages.map((name) => ({ name, status: null, attempts: null })) : null,
-    timeline: null, parentRun: r.parent_run ?? null, wp: r.wp ?? null, knowledge: null, hive_run: r,
+    timeline: null, knowledge: null, hive_run: r,
   };
 }
 
@@ -218,8 +209,6 @@ export function sections(rows: PipelineRow[]): RowSections {
 
 export interface Lane {
   key: string;
-  runId: string | null;
-  where: Where;
   /** local: "local"; Hive: the Hive's name */
   place: string;
   title: string;
@@ -228,7 +217,6 @@ export interface Lane {
   /** stage progress of a local run ("5/8" from the engine); null for a Hive run, whose
    *  stage the Hive does not report until it ends: no dots are drawn for it */
   progress: { done: number; total: number } | null;
-  row: PipelineRow;
 }
 
 export interface BrainLanes { lanes: Lane[]; more: number; total: number }
@@ -241,14 +229,14 @@ function progressOf(r: PipelineRow): Lane['progress'] {
 }
 
 /** The runs of *brain* going now (waiting on you first, then the newest running), at
- *  most *max* lanes; ``more`` counts the rest, ``total`` all of them. A done run is not
+ *  most three lanes; ``more`` counts the rest, ``total`` all of them. A done run is not
  *  a lane: the loop shows what is under way. */
-export function brainLanes(rows: PipelineRow[], brain: string, max = 3): BrainLanes {
+export function brainLanes(rows: PipelineRow[], brain: string): BrainLanes {
   const s = sections(rows.filter((r) => r.brain === brain));
   const live = [...s.you, ...s.running];
-  const lanes = live.slice(0, max).map((r): Lane => ({
-    key: r.key, runId: r.runId, where: r.where, place: r.where === 'hive' ? (r.hive || 'Hive') : 'local',
-    title: r.title, waiting: s.you.includes(r), progress: progressOf(r), row: r,
+  const lanes = live.slice(0, 3).map((r): Lane => ({
+    key: r.key, place: r.where === 'hive' ? (r.hive || 'Hive') : 'local',
+    title: r.title, waiting: s.you.includes(r), progress: progressOf(r),
   }));
   return { lanes, more: Math.max(0, live.length - lanes.length), total: live.length };
 }
@@ -272,26 +260,15 @@ export function tokenM(n: number | null | undefined): string {
 
 export interface Autonomy {
   /** finished runs whose interventions are known, and how many of them nobody stepped into */
-  known: number; unattended: number; finished: number;
-  avg: number | null;
-  bars: { key: string; title: string; answers: number; corrections: number; rescues: number }[];
+  known: number; unattended: number;
 }
 
-/** Did it run on its own: of the finished runs, how many nobody stepped into, and how
- *  often a person stepped in on average (a run whose count is unknown is left out). */
+/** Did it run on its own: of the finished runs, how many nobody stepped into (a run
+ *  whose count is unknown is left out). */
 export function autonomy(rows: PipelineRow[]): Autonomy {
   const finished = rows.filter((r) => r.stage !== 'running' && r.outcome !== 'running');
   const known = finished.filter((r) => r.interventions?.total != null);
-  const total = known.reduce((s, r) => s + (r.interventions!.total as number), 0);
-  return {
-    known: known.length, finished: finished.length,
-    unattended: known.filter((r) => r.interventions!.total === 0).length,
-    avg: known.length ? total / known.length : null,
-    bars: known.filter((r) => (r.interventions!.total as number) > 0).map((r) => ({
-      key: r.key, title: r.title, answers: r.interventions!.answers,
-      corrections: r.interventions!.corrections ?? 0, rescues: r.interventions!.rescues,
-    })),
-  };
+  return { known: known.length, unattended: known.filter((r) => r.interventions!.total === 0).length };
 }
 
 const quantile = (xs: number[], q: number): number | null => {
@@ -302,25 +279,14 @@ const quantile = (xs: number[], q: number): number | null => {
   return Math.round(s[lo] + (s[hi] - s[lo]) * (i - lo));
 };
 
-export interface Speed {
-  median: number | null; p90: number | null; n: number;
-  points: { key: string; title: string; profile: string; min: number }[];
-}
-
-/** Was it fast: the median time a finished run took, and the P90 (never the mean: one
- *  run of hours would skew it). */
-export function speed(rows: PipelineRow[]): Speed {
-  const done = rows.filter((r) => r.durationMin != null && r.stage !== 'running');
-  const mins = done.map((r) => r.durationMin as number);
-  return {
-    median: quantile(mins, 0.5), p90: quantile(mins, 0.9), n: done.length,
-    points: done.map((r) => ({ key: r.key, title: r.title, profile: r.profile || '—', min: r.durationMin as number })),
-  };
+/** Was it fast: the median time a finished run took (never the mean: one run of hours
+ *  would skew it). */
+export function speed(rows: PipelineRow[]): number | null {
+  return quantile(rows.filter((r) => r.durationMin != null && r.stage !== 'running').map((r) => r.durationMin as number), 0.5);
 }
 
 /** The pipeline stages, the same for every Brain. */
 export const PIPELINE_STATIONS = ['evaluate', 'think', 'plan', 'build', 'review', 'test', 'deliver', 'reflect'] as const;
-export type Station = typeof PIPELINE_STATIONS[number];
 
 const median = (xs: number[]): number | null => {
   if (!xs.length) return null;
@@ -361,45 +327,29 @@ export function wilson(k: number, n: number): { lo: number; hi: number } | null 
 export interface EvalPeriod {
   /** ① autonomous: k of n finished runs with a known count; rate null when n is 0 */
   autonomous: { k: number; n: number; rate: number | null; range: { lo: number; hi: number } | null };
-  /** ② per run with a known count: answers, and unplanned (corrections + rescues) */
-  human: { answers: number | null; unplanned: number | null; n: number };
   /** ③ per run that records it: entries given (used) and cognition units written back
-   *  (new); each average null when no run records it, with how many runs it covers */
-  knowledge: { used: number | null; new: number | null; n: number; newRuns: number };
-  /** ④ per run where recorded, and how many runs that covers */
-  cost: { usd: number | null; usdRuns: number; tokens: number | null; tokenRuns: number; runs: number };
+   *  (new); each average null when no run records it */
+  knowledge: { used: number | null; new: number | null };
+  /** ④ per run where recorded */
+  cost: { usd: number | null; tokens: number | null };
   /** ⑥ runs started in the period */
   started: number;
   /** ⑤ minutes, finished runs */
-  cycle: { median: number | null; p90: number | null; n: number };
-  /** where runs waited on a person: per station, how many runs waited there */
-  waitedAt: { station: Station; runs: number }[];
+  cycle: { median: number | null };
 }
 
 function periodOf(rows: PipelineRow[]): EvalPeriod {
   const a = autonomy(rows);
-  const known = rows.filter((r) => r.stage !== 'running' && r.interventions?.total != null);
-  const withCorr = known.filter((r) => r.interventions!.corrections != null);
-  const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
-  const usd = rows.filter((r) => r.costUsd != null), tok = rows.filter((r) => r.tokens != null);
-  const sp = speed(rows);
-  const waitedAt = PIPELINE_STATIONS.map((st) => ({
-    station: st as Station,
-    runs: rows.filter((r) => (r.timeline?.[st]?.waitS ?? 0) > 0).length,
-  })).filter((x) => x.runs > 0).sort((x, y) => y.runs - x.runs);
+  const avg = (of: (r: PipelineRow) => number | null | undefined) => {
+    const xs = rows.map(of).filter((x): x is number => x != null);
+    return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+  };
   return {
     autonomous: { k: a.unattended, n: a.known, rate: a.known ? a.unattended / a.known : null, range: wilson(a.unattended, a.known) },
-    human: { answers: avg(known.map((r) => r.interventions!.answers)),
-      unplanned: avg(withCorr.map((r) => (r.interventions!.corrections as number) + r.interventions!.rescues)), n: known.length },
-    knowledge: (() => {
-      const k = rows.filter((r) => r.knowledge?.used != null), w = rows.filter((r) => r.knowledge?.new != null);
-      return { used: avg(k.map((r) => r.knowledge!.used as number)), new: avg(w.map((r) => r.knowledge!.new as number)), n: k.length, newRuns: w.length };
-    })(),
-    cost: { usd: avg(usd.map((r) => r.costUsd as number)), usdRuns: usd.length,
-      tokens: avg(tok.map((r) => r.tokens as number)), tokenRuns: tok.length, runs: rows.length },
+    knowledge: { used: avg((r) => r.knowledge?.used), new: avg((r) => r.knowledge?.new) },
+    cost: { usd: avg((r) => r.costUsd), tokens: avg((r) => r.tokens) },
     started: rows.length,
-    cycle: { median: sp.median, p90: sp.p90, n: sp.n },
-    waitedAt,
+    cycle: { median: speed(rows) },
   };
 }
 

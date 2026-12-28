@@ -1,4 +1,4 @@
-import { ReactNode, useState, useCallback, useRef, useEffect } from 'react';
+import { ReactNode, useEffect } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -15,9 +15,7 @@ import { terminalLocation } from '../../stores/terminalLocation';
 import { keyOfCwd } from '../../stores/TerminalStore';
 import { openShellWithCommand } from '../../stores/terminalRun';
 import { EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
-import SwarmWorkspaceWarningDialog from '../common/SwarmWorkspaceWarningDialog';
 import { OPEN_BOT_EVENT, OPEN_SETTINGS_EVENT, TERMINAL_RUN_EVENT, openBotTarget } from '../common/settingsEvents';
-import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
 import api from '../../services/api';
 import { isDesktop } from '../../services/tauri';
 
@@ -244,36 +242,7 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
   // listener + the agent's send-time Canvas snapshot (getCanvasSnapshotFor) now
   // live in ChatPage via useCanvasHost — so Canvas
   // renders BELOW the tab bar and remembers state per tab. ThreeColumnLayout no
-  // longer owns any Canvas panel state. The explorer's file double-click now
-  // dispatches `swarm:open-file` (handled by ChatPage's useCanvasHost), the same
-  // path chat clicks use — one open path, no duplicate listener (Gate-1 Risk 1).
-
-  // Swarm workspace warning state - Requirement 4.3
-  const [swarmWarning, setSwarmWarning] = useState<{
-    isOpen: boolean;
-    pendingFile: FileTreeItem | null;
-  }>({ isOpen: false, pendingFile: null });
-
-  // Ref for file open routing — assigned after handleFileDoubleClick is defined below
-  const handleFileDoubleClickRef = useRef<(file: FileTreeItem, autoDiff?: boolean) => Promise<void>>(null!);
-
-
-  // Handle file double-click (explorer) — now dispatches swarm:open-file, the
-  // SAME event chat file-clicks use, so ChatPage's useCanvasHost is the ONE
-  // open-file path (no duplicate listener — Gate-1 Risk 1). The resolve step
-  // moved into useCanvasHost. Swarm-workspace files still go through the warning.
-  const handleFileDoubleClick = useCallback(async (file: FileTreeItem, autoDiff?: boolean) => {
-    if (file.isSwarmWorkspace) {
-      setSwarmWarning({ isOpen: true, pendingFile: file });
-      return;
-    }
-    document.dispatchEvent(new CustomEvent('swarm:open-file', {
-      detail: { path: file.path, autoDiff: autoDiff || undefined, gitStatus: file.gitStatus, workspaceId: file.workspaceId },
-    }));
-  }, []);
-
-  // Assign ref now that handleFileDoubleClick is defined
-  handleFileDoubleClickRef.current = handleFileDoubleClick;
+  // longer owns any Canvas panel state.
 
   // Keyboard shortcut: Cmd+O (open file dialog). (Cmd+Shift+P copy-active-path
   // was removed with the Canvas move — the active file now lives in ChatPage's
@@ -288,21 +257,6 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Handle Swarm workspace warning confirmation — dispatch swarm:open-file so the
-  // ChatPage Canvas opens it (same one path).
-  const handleSwarmWarningConfirm = useCallback(async () => {
-    if (swarmWarning.pendingFile) {
-      document.dispatchEvent(new CustomEvent('swarm:open-file', {
-        detail: { path: swarmWarning.pendingFile.path, gitStatus: swarmWarning.pendingFile.gitStatus, workspaceId: swarmWarning.pendingFile.workspaceId },
-      }));
-    }
-    setSwarmWarning({ isOpen: false, pendingFile: null });
-  }, [swarmWarning.pendingFile]);
-
-  const handleSwarmWarningCancel = useCallback(() => {
-    setSwarmWarning({ isOpen: false, pendingFile: null });
   }, []);
 
   return (
@@ -348,16 +302,6 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
         {/* Bottom status bar */}
         <ErrorBoundary variant="region"><BottomBar composer={activeOverlay === null} /></ErrorBoundary>
       </>
-
-      {/* Swarm Workspace Warning Dialog */}
-      <SwarmWorkspaceWarningDialog
-        isOpen={swarmWarning.isOpen}
-        action="edit"
-        fileName={swarmWarning.pendingFile?.name}
-        onConfirm={handleSwarmWarningConfirm}
-        onCancel={handleSwarmWarningCancel}
-      />
-
     </div>
   );
 }

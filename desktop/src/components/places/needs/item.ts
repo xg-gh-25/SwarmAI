@@ -57,7 +57,7 @@ export const keyOf = (it: AttentionEntry): string =>
 
 /** Kinds whose title says what is asked, and whose summary only adds to it. */
 const TITLE_SAYS = new Set(['governance', 'context_staged', 'template_drift', 'db_recovery', 'ship_hold', 'ship',
-  'aws_account', 'swarm_out', 'inbox_auth', 'bot_input_health', 'needs_account']);
+  'aws_account', 'swarm_out', 'inbox_auth', 'bot_input_health']);
 
 /** Longer than this it is a paragraph, not a heading. */
 const HEAD_MAX = 160;

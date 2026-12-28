@@ -100,19 +100,12 @@ describe('LibraryTree — rootPath + noise filter', () => {
     expect(screen.getByText('IMPROVEMENT-archive.md')).toBeInTheDocument();
     expect(screen.getByText('.project.json')).toBeInTheDocument();
     expect(screen.getByText('TECH.md.lock')).toBeInTheDocument();
-    // …and dimmed: TreeNodeRow applies the hidden text color to a forceDim'd row.
-    // The infra file's row text uses --color-hidden-text (dim), the normal file does not.
+    // …and dimmed: TreeNodeRow draws a forceDim'd row fainter.
     const infraRow = screen.getByText('code_intel.db').closest('.tree-node-row') as HTMLElement;
     const normalRow = screen.getByText('AGENTS.md').closest('.tree-node-row') as HTMLElement;
     // dim rows carry reduced opacity (0.7) vs 1 for a normal row (TreeNodeRow rowOpacity).
     expect(infraRow.style.opacity).toBe('0.7');
     expect(normalRow.style.opacity).toBe('1');
-  });
-
-  it('AC3: maxWidth bounds the tree column (not full-width)', async () => {
-    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" maxWidth="420px" />);
-    await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
-    expect((screen.getByTestId('library-tree') as HTMLElement).style.maxWidth).toBe('420px');
   });
 
   it('empty/aria copy derives from the root leaf (not hardcoded "Knowledge")', async () => {
@@ -176,18 +169,6 @@ describe('LibraryTree — rootPath + noise filter', () => {
     const box = screen.getByTestId('library-tree') as HTMLElement;
     expect(box.className).toContain('flex-1');   // still fills
     expect(box.style.height).toBe('');           // no inline content-height
-  });
-
-  it('responsive width: maxWidth + minWidth both applied to the tree column', async () => {
-    // NB: jsdom's CSSOM rejects CSS math funcs like min() (→ ''), so this test uses
-    // plain values to prove BOTH props are threaded onto the container style. The
-    // production caller passes maxWidth="min(38%, 560px)" — valid in a real browser;
-    // the threading (not the specific value) is what this pins.
-    render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" hugContent maxWidth="560px" minWidth="320px" />);
-    await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());
-    const box = screen.getByTestId('library-tree') as HTMLElement;
-    expect(box.style.maxWidth).toBe('560px');
-    expect(box.style.minWidth).toBe('320px');
   });
 });
 

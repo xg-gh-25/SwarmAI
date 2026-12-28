@@ -89,8 +89,8 @@ export interface NorthStar {
   measures: { cdf?: { every_turn?: Record<string, [number, number]>; every_turn_days?: Record<string, number> } | null } & Record<string, unknown>;
 }
 export interface ContextLite { token_block?: TokenBlock | null; north_star?: NorthStar | null }
-export interface ArchiveList { files: Array<{ name: string; period?: string; entry_count: number }>; total_files: number }
-export interface ArchiveHit { title: string; snippet: string; source_file: string; shard: string }
+export interface ArchiveList { files: Array<{ name: string; period?: string; entry_count: number }> }
+export interface ArchiveHit { title: string; snippet: string; shard: string }
 
 export const OWNERS_BAR = ['system', 'user', 'agent', 'auto'];
 /** what changes first */

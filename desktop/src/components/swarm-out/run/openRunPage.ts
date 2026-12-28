@@ -12,8 +12,8 @@
  */
 import { createContext, useSyncExternalStore } from 'react';
 
-/** what the order is: the runs that wait for the person, a list of runs, the history's records */
-export type RunWalk = 'waiting' | 'runs' | 'records';
+/** what the order is: a list of runs, the history's records */
+export type RunWalk = 'runs' | 'records';
 export interface OpenRun {
   id: string; order: string[]; walk: RunWalk;
   /** opened with no order to walk: the page looks for its task's */

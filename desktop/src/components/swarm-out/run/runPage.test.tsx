@@ -136,6 +136,18 @@ describe('the page', () => {
     expect(document.activeElement).toBe(title);
   });
 
+  it('opened from the history, settling a record closes the page, never on to the next record', async () => {
+    runs = [run('d1', { ...ENDED, plan: null, wp: null }), run('d2', { ...ENDED, plan: null, wp: null })];
+    svc.plans.mockResolvedValue([]);
+    svc.accept.mockResolvedValue({} as never);
+    render(<Page now={NOW} onOpenSession={vi.fn()} />);
+    await act(async () => { openRunPage('d1', ['d1', 'd2'], 'records'); });
+    await waitFor(() => expect((screen.getByTestId('swarm-out-cmd-accept') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
+    await waitFor(() => expect(readRunPage().open).toBeNull());
+    expect(svc.accept).toHaveBeenCalledTimes(1);
+  });
+
   it('a run opened with no order is walked with the runs of its task', async () => {
     const page = await open('d1');
     fireEvent.click(await within(page).findByTestId('run-page-next'));

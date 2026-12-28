@@ -48,14 +48,14 @@ describe('needsQuestion', () => {
 });
 
 describe('shipChip', () => {
-  const base = { owner: RUN, landed: true, landedAt: '2026-12-01T10:00:00Z', repoNames: ['swarmai'], statuses: {} };
+  const base = { owner: RUN, landedAt: '2026-12-01T10:00:00Z', repoNames: ['swarmai'], statuses: {} };
 
   it('held, with the reason from GET /ship/status', () => {
     const c = ci(repo({ landings: [landing({ state: 'held' })] }));
     const st = status({ unshipped: [{ id: 'l_1', owner: null, state: 'held', hold: { why: 'not sure the migration is safe', by: 'owner' }, at: 1, new: 'b', commits: 2 }] });
     expect(shipChip({ ...base, ci: c, statuses: { '/u/code/SwarmAI': st } }))
-      .toEqual({ kind: 'held', repo: '/u/code/SwarmAI', why: 'not sure the migration is safe' });
-    expect(shipChip({ ...base, ci: c })).toEqual({ kind: 'held', repo: '/u/code/SwarmAI', why: null });
+      .toEqual({ kind: 'held', why: 'not sure the migration is safe' });
+    expect(shipChip({ ...base, ci: c })).toEqual({ kind: 'held', why: null });
   });
 
   it('red and infra are CI red', () => {
@@ -68,12 +68,12 @@ describe('shipChip', () => {
     expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ state: 'pushed' })], pending: [{ sha: 'b'.repeat(40) }] })) })?.kind)
       .toBe('ci_running');
     expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ state: 'pushed' })] })) }))
-      .toEqual({ kind: 'pushed', repo: '/u/code/SwarmAI', sha: 'bbbbbbbbbbbb' });
+      .toEqual({ kind: 'pushed', sha: 'bbbbbbbbbbbb' });
   });
 
   it('left_branch: the owner\'s landing left the branch with its change not on origin, never landed', () => {
     expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ state: 'held', left_branch: true })] })) }))
-      .toEqual({ kind: 'left_branch', repo: '/u/code/SwarmAI' });
+      .toEqual({ kind: 'left_branch' });
     expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ left_branch: false })] })) })?.kind).toBe('landed');
   });
 
@@ -141,8 +141,7 @@ describe('shipChip', () => {
     }
   });
 
-  it('nothing for a run that did not land, or with no repository it can be matched to', () => {
-    expect(shipChip({ ...base, landed: false, ci: ci(repo()) })).toBeNull();
+  it('nothing with no repository it can be matched to', () => {
     expect(shipChip({ ...base, repoNames: ['other'], ci: ci(repo()) })).toBeNull();
     expect(shipChip({ ...base, ci: ci() })).toBeNull();
   });

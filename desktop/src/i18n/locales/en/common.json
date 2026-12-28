@@ -8,15 +8,11 @@
     "confirm": "Confirm",
     "close": "Close",
     "refresh": "Refresh",
-    "create": "Create",
     "sync": "Sync",
-    "upload": "Upload",
     "clear": "Clear",
     "retry": "Retry",
     "saving": "Saving...",
-    "creating": "Creating...",
-    "saveChanges": "Save Changes",
-    "ok": "OK"
+    "creating": "Creating..."
   },
   "status": {
     "loading": "Loading...",
@@ -25,14 +21,8 @@
   "label": {
     "name": "Name",
     "description": "Description",
-    "status": "Status",
-    "actions": "Actions",
     "type": "Type",
-    "updated": "Updated",
     "optional": "Optional"
-  },
-  "placeholder": {
-    "search": "Search..."
   },
   "loading": "Loading...",
   "copy": {

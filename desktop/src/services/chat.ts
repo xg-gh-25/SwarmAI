@@ -114,45 +114,26 @@ export interface StreamLivenessOpts {
 
 export interface TranscribeResult {
   transcript: string;
-  language: string;
-  durationMs: number;
-}
-
-// snake_case → camelCase for transcribe response (backend returns duration_ms)
-interface TranscribeRawResponse {
-  transcript: string;
-  language: string;
-  duration_ms: number;
 }
 
 /**
  * Send recorded audio to backend for transcription via Amazon Transcribe.
  *
  * @param audioBlob - Recorded audio blob from MediaRecorder
- * @param language - Optional BCP-47 language code (default: server decides)
- * @returns Transcribed text, language, and duration (camelCase)
+ * @returns Transcribed text
  */
-export async function transcribeAudio(
-  audioBlob: Blob,
-  language?: string,
-): Promise<TranscribeResult> {
+export async function transcribeAudio(audioBlob: Blob): Promise<TranscribeResult> {
   const form = new FormData();
   form.append('audio', audioBlob, 'recording.webm');
-  if (language) form.append('language', language);
 
   // Do NOT set Content-Type manually — Axios detects FormData and sets
   // the correct multipart/form-data header with boundary automatically.
   // Explicit Content-Type breaks the boundary string.
-  const res = await api.post<TranscribeRawResponse>('/chat/transcribe', form, {
+  const res = await api.post<TranscribeResult>('/chat/transcribe', form, {
     timeout: 60_000, // 60s for long recordings + Transcribe processing
   });
 
-  // Convert snake_case → camelCase per project convention
-  return {
-    transcript: res.data.transcript,
-    language: res.data.language,
-    durationMs: res.data.duration_ms,
-  };
+  return { transcript: res.data.transcript };
 }
 
 // Convert content blocks from camelCase to snake_case for API
@@ -699,13 +680,10 @@ export const chatService = {
   },
 
   // List chat sessions
-  async listSessions(agentId?: string, limit?: number): Promise<ChatSession[]> {
-    const params: Record<string, string | number> = {};
+  async listSessions(agentId?: string): Promise<ChatSession[]> {
+    const params: Record<string, string> = {};
     if (agentId) {
       params.agent_id = agentId;
-    }
-    if (limit !== undefined) {
-      params.limit = limit;
     }
     const response = await api.get<Record<string, unknown>[]>('/chat/sessions', { params });
     return response.data.map(toSessionCamelCase);
@@ -812,11 +790,6 @@ export const chatService = {
     return response.data.title;
   },
 
-  // ── Per-session ETag cache for message endpoint ──
-  // Messages are append-only → ETag "session:count" changes only on new
-  // messages.  Avoids refetching identical history on tab switches / restarts.
-  _messageEtags: new Map<string, { etag: string; messages: ChatMessage[] }>(),
-
   /** One file's diff on a turn's "files changed" card (core/turn_changes); null
    *  when it is gone for good (404: the trees were pruned, or the request was
    *  refused). Any other failure (network, 503) throws, so the card can retry. */
@@ -829,70 +802,9 @@ export const chatService = {
     return response.status === 200 ? (response.data?.diff ?? null) : null;
   },
 
-  // Get messages for a session
-  async getSessionMessages(sessionId: string): Promise<ChatMessage[]> {
-    const cached = this._messageEtags.get(sessionId);
-    const headers: Record<string, string> = {};
-    if (cached?.etag) headers['If-None-Match'] = cached.etag;
-
-    const response = await api.get<Record<string, unknown>[]>(
-      remotePath(sessionId, `/chat/sessions/${sessionId}/messages`),
-      { headers, validateStatus: (s: number) => s === 200 || s === 304 },
-    );
-
-    // 304 = unchanged. Guard: if cache was cleared between send and
-    // response (race), fall through to empty array instead of crash.
-    if (response.status === 304) {
-      return cached?.messages ?? [];
-    }
-
-    const messages = (response.data ?? []).map(toMessageCamelCase);
-    const etag = response.headers?.['etag'];
-    if (etag) {
-      this._messageEtags.set(sessionId, { etag, messages });
-    }
-    return messages;
-  },
-
-  // Get messages for a session with cursor-based pagination
-  async getSessionMessagesPaginated(
-    sessionId: string,
-    limit?: number,
-    beforeId?: string,
-  ): Promise<ChatMessage[]> {
-    const params = new URLSearchParams();
-    if (limit !== undefined) params.set('limit', String(limit));
-    if (beforeId !== undefined) params.set('before_id', beforeId);
-    const url = remotePath(sessionId, `/chat/sessions/${sessionId}/messages?${params.toString()}`);
-
-    // ETag only for non-cursor queries (initial load)
-    const cached = !beforeId ? this._messageEtags.get(sessionId) : undefined;
-    const headers: Record<string, string> = {};
-    if (cached?.etag) headers['If-None-Match'] = cached.etag;
-
-    const response = await api.get<Record<string, unknown>[]>(url, {
-      headers,
-      validateStatus: (s: number) => s === 200 || s === 304,
-    });
-
-    if (response.status === 304) {
-      return cached?.messages ?? [];
-    }
-
-    const messages = (response.data ?? []).map(toMessageCamelCase);
-    // Only cache non-cursor responses (full initial loads)
-    if (!beforeId) {
-      const etag = response.headers?.['etag'];
-      if (etag) {
-        this._messageEtags.set(sessionId, { etag, messages });
-      }
-    }
-    return messages;
-  },
-
   /** Cache for the turn-measured first page: ETag + body + hasMore (a 304 must
-   *  restore hasMore too). Separate from `_messageEtags`: the backend ETag names
-   *  the page shape (`:t20`), so the two never answer for each other. */
+   *  restore hasMore too). The ETag names the transcript rev, the live prompts and the page
+   *  shape (`:t20`), so an unchanged page is not fetched again. */
   _pageEtags: new Map<string, { etag: string; messages: ChatMessage[]; hasMore: boolean }>(),
 
   /**
@@ -931,24 +843,11 @@ export const chatService = {
 
   /**
    * Turn-end RECONCILE tail fetch — the newest `limit` rows, deliberately
-   * BYPASSING the ETag cache (never sends If-None-Match, never writes the
-   * shared cache slot).
-   *
-   * WHY reconcile must NOT touch the cache: the single per-session cache slot
-   * (`_messageEtags`) is keyed by the backend ETag `"session:count"`, which is
-   * LIMIT-AGNOSTIC (chat.py:1158-1163 computes it from count only and returns
-   * 304 on a match regardless of `limit`). If a `limit`-capped reconcile wrote
-   * its small slice into that slot, a subsequent FULL initial-load
-   * (`getSessionMessagesPaginated(sid, 200)`) would send the same etag, get a
-   * 304 (count unchanged), and receive the cached *50-row* slice instead of 200
-   * — silently truncating visible history on tab-switch/restore AND hiding the
-   * "Load earlier messages" button (len === 200 → false). The bug surfaces
-   * OUTSIDE the reconcile path, so a persist-lag regression test can't catch it.
+   * BYPASSING the first page's ETag cache (never sends If-None-Match, never writes
+   * the cache): its small slice must never own the slot of the page a tab switch loads.
    *
    * Cost of bypassing: ~zero. Reconcile always runs after a send + a preceding
-   * `invalidateMessageCache`, so the count has changed and a 304 would almost
-   * never hit anyway. Leaving the cache exclusively to initial-load removes the
-   * poisoning vector entirely.
+   * `invalidateMessageCache`, so a 304 would almost never hit anyway.
    */
   /** What changed in a session's transcript after `sinceRev` (backend GET
    *  /chat/sessions/{id}/transcript): the current rev, whether a row was removed
@@ -974,7 +873,7 @@ export const chatService = {
     limit: number,
   ): Promise<{ messages: ChatMessage[]; rev: number }> {
     // No If-None-Match header → backend never returns 304 → always 200 with the
-    // capped tail. No cache write → the shared slot stays owned by initial-load.
+    // capped tail. No cache write → the page cache stays owned by initial-load.
     const response = await api.get<Record<string, unknown>[]>(
       remotePath(sessionId, `/chat/sessions/${sessionId}/messages?limit=${limit}`),
       { validateStatus: (s: number) => s === 200 },
@@ -985,13 +884,11 @@ export const chatService = {
 
   // Invalidate ETag cache for a session (call after sending a message)
   invalidateMessageCache(sessionId: string): void {
-    this._messageEtags.delete(sessionId);
     this._pageEtags.delete(sessionId);
   },
 
   // Delete chat session
   async deleteSession(sessionId: string): Promise<void> {
-    this._messageEtags.delete(sessionId);
     this._pageEtags.delete(sessionId);
     await api.delete(`/chat/sessions/${sessionId}`);
   },
@@ -1048,12 +945,11 @@ export const chatService = {
   // Trigger manual compaction of a session's context window. A manual compact
   // never passes through a stream, so tell subscribers to refetch the backend
   // context usage once it succeeds.
-  async compactSession(sessionId: string, instructions?: string): Promise<{ status: string; message: string }> {
-    const body = instructions ? { instructions } : undefined;
+  async compactSession(sessionId: string): Promise<{ status: string; message: string }> {
     const remote = remoteWrite(sessionId);
     const response = remote
-      ? await api.post<{ status: string; message: string }>(remotePath(sessionId, `/chat/compact/${sessionId}`), body ?? {}, remote)
-      : await api.post<{ status: string; message: string }>(`/chat/compact/${sessionId}`, body);
+      ? await api.post<{ status: string; message: string }>(remotePath(sessionId, `/chat/compact/${sessionId}`), {}, remote)
+      : await api.post<{ status: string; message: string }>(`/chat/compact/${sessionId}`);
     notifyContextUsageStale(sessionId);
     return response.data;
   },

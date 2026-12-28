@@ -45,7 +45,7 @@ export function heroFile(it: AttentionEntry): PageFile | null {
 const SIGN_IN: [string, Hue] = ['login', 0], CHECK: [string, Hue] = ['monitor_heart', 5];
 const MARK: Record<string, [string, Hue]> = {
   escalation: ['help', 'soon'], governance: ['gavel', 2], context_staged: ['edit_document', 0], template_drift: ['difference', 0], db_recovery: ['database', 3], ship_hold: ['front_hand', 'soon'],
-  todo_confirm: ['task_alt', 1], aws_account: SIGN_IN, inbox_auth: SIGN_IN, bot_input_health: SIGN_IN, needs_account: SIGN_IN, swarm_out: ['hive', 3],
+  todo_confirm: ['task_alt', 1], aws_account: SIGN_IN, inbox_auth: SIGN_IN, bot_input_health: SIGN_IN, swarm_out: ['hive', 3],
   job: ['schedule', 5], job_digest: ['schedule', 5], ingestion: CHECK, cdf_health: CHECK, repeat_class: ['replay', 5], ship: ['rocket_launch', 5],
 };
 /** The mark of a kind of thing, else of where it comes from. */

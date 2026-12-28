@@ -2,7 +2,7 @@
  * Shared file-display utilities for icon selection, coloring, and git status badges.
  *
  * These functions were extracted from `TreeNodeRow.tsx` so they can be reused
- * across the Workspace Explorer and the FileEditorModal without creating a
+ * across the Workspace Explorer and the file editor without creating a
  * component-level dependency between the two.
  *
  * Key exports:

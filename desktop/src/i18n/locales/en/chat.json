@@ -17,7 +17,6 @@
     "resumed": "The model couldn't be reached here. The reply went on when it could."
   },
   "restartContinued": "Continued after a restart",
-  "title": "Chat",
   "welcome": {
     "needsYou": "Needs you",
     "openAll": "Open all",
@@ -70,9 +69,6 @@
     "contextRefreshed": "Context Refreshed",
     "sessionResumed": "Session Resumed",
     "errorFallback": "An error occurred"
-  },
-  "escalation": {
-    "recommended": "Recommended"
   },
   "permission": {
     "title": "Permission Required",

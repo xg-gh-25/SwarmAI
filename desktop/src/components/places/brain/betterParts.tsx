@@ -52,13 +52,13 @@ export function Legend({ parts, testid }: { parts: Part[]; testid?: string }) {
 /** `group`: the testid of the whole, when it is not the one its items start with. */
 export function Choice<K extends string>({ value, onChange, items, label, testid, group = testid, disabled }: {
   value: K | null; onChange: (k: K) => void; label: string; testid: string; group?: string; disabled?: boolean;
-  items: Array<{ key: K; label: string; n?: number; hue?: Hue }>;
+  items: Array<{ key: K; label: string; n?: number }>;
 }) {
   return (
     <div className="lk-seg bv-choice" role="group" aria-label={label} data-testid={group}>
       {items.map((x) => (
         <button key={x.key} type="button" aria-pressed={x.key === value} disabled={disabled} data-testid={`${testid}-${x.key}`} onClick={() => onChange(x.key)}>
-          {x.label}{x.n != null && <>{' '}<span className="lk-count" data-hue={x.hue}>{x.n.toLocaleString()}</span></>}</button>
+          {x.label}{x.n != null && <>{' '}<span className="lk-count">{x.n.toLocaleString()}</span></>}</button>
       ))}
     </div>
   );

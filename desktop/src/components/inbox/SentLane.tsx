@@ -3,11 +3,10 @@
  * (design docs/design/2026-11-20-inbox.md §7). The data is `inbox_sends` as the API
  * returns it (`GET /api/inbox/sends`), nothing stored apart.
  *
- * The left rail (`CategoryRail`):
+ * The chips on top (`CategoryRail`):
  * - 要你处理 (only when there is one, an alert count): the sends that need the person,
- *   alone; once none is left, the rail goes back to 全部.
+ *   alone; once none is left, the choice goes back to 全部.
  * - 已发: 全部 (the default) · 我发的 · 自动, the server's filter of the sent list.
- * Below 720 px the rail is a row of chips on top.
  *
  * Content: 要你处理 cards first (a tinted card per send: `unknown` (warning) 去看看 +
  * 确认没发出去; `failed` (error) 再发一次, disabled with 修复渠道 beside it when the failure
@@ -25,9 +24,9 @@ import { Avatar, CategoryRail, ChannelPill, clockTime, dayKey, dayLabel, webUrl,
 
 type Part = SendsFilter | 'need';
 
-export function SentLane({ bot, onGotoItem, onFixChannels, notify, narrow = false }: {
+export function SentLane({ bot, onGotoItem, onFixChannels, notify }: {
   bot: InboxBot;
-  onGotoItem: (itemId: string) => void; onFixChannels: () => void; notify: (msg: string) => void; narrow?: boolean;
+  onGotoItem: (itemId: string) => void; onFixChannels: () => void; notify: (msg: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
@@ -81,11 +80,11 @@ export function SentLane({ bot, onGotoItem, onFixChannels, notify, narrow = fals
   }
 
   return (
-    <div className={`flex min-h-0 flex-1 ${narrow ? 'flex-col' : ''}`}>
-      <CategoryRail groups={rail} value={part} onChange={setPart} narrow={narrow}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <CategoryRail groups={rail} value={part} onChange={setPart}
         label={t('ui.InboxOverlay.railLabel')} testid="inbox-sent-rail" />
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="inbox-sent">
-      <div className={`mx-auto max-w-[760px] pb-14 pt-7 transition-opacity ${narrow ? 'px-6' : 'px-10'} ${q.isPlaceholderData ? 'opacity-60' : ''}`}
+      <div className={`mx-auto max-w-[760px] pb-14 pt-7 transition-opacity px-6 ${q.isPlaceholderData ? 'opacity-60' : ''}`}
         aria-busy={q.isPlaceholderData || undefined}>
         <p className="text-display font-semibold text-[var(--color-text)]">
           {need.length ? t('ui.InboxOverlay.sent.leadNeed', { count: need.length }) : t('ui.InboxOverlay.sent.leadAll')}
@@ -107,7 +106,7 @@ export function SentLane({ bot, onGotoItem, onFixChannels, notify, narrow = fals
             <ul className="flex flex-col gap-1">
               {sent.filter((s) => dayKey(s.sent_at ?? s.created_at) === d).map((s) => (
                 <li key={s.id} data-testid="inbox-sent-row" className="group flex items-center gap-3.5 rounded-xl p-3 hover:bg-[var(--color-hover)]">
-                  <Avatar name={s.to_label} size="sm" />
+                  <Avatar name={s.to_label} />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
                       <span className="text-body font-semibold text-[var(--color-text)]">{s.to_label}</span>

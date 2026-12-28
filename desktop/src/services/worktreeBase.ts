@@ -13,8 +13,6 @@ export interface WorktreeBaseStatus {
   configured: string;
   /** the base in effect (the app data folder until the switch) */
   effective: string;
-  runRoot: string;
-  sessionRoot: string;
   /** the configured base is the one in effect */
   active: boolean;
   /** why the configured base cannot be used, or null */
@@ -29,8 +27,6 @@ export const worktreeBaseService = {
     return {
       configured: String(d.configured ?? ''),
       effective: String(d.effective ?? ''),
-      runRoot: String(d.run_root ?? ''),
-      sessionRoot: String(d.session_root ?? ''),
       active: d.active === true,
       problem: typeof d.problem === 'string' ? d.problem : null,
       pending: Array.isArray(d.pending) ? d.pending.map(String) : [],

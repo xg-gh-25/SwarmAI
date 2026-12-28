@@ -85,15 +85,13 @@ interface PageCanvasApi {
   file: PageFile | null;
   /** The one already open: closed again, so a row is a switch. */
   open: (file: PageFile) => void;
-  /** Whether a row's file, or another file of the same output, is the one open: the row is lit. */
-  isOpen: (file: PageFile) => boolean;
   close: () => void;
   setOrder: (files: PageFile[]) => void;
   setSession: (id: string | null) => void;
 }
 
 const nothing = () => undefined;
-const NONE: PageCanvasApi = { file: null, open: nothing, isOpen: () => false, close: nothing, setOrder: nothing, setSession: nothing };
+const NONE: PageCanvasApi = { file: null, open: nothing, close: nothing, setOrder: nothing, setSession: nothing };
 const PageCanvasContext = createContext<PageCanvasApi>(NONE);
 const PageRowContext = createContext<{ place: PlaceId; row: RefObject<HTMLDivElement | null> } | null>(null);
 const nowhere: RefObject<HTMLDivElement | null> = { current: null };
@@ -141,7 +139,7 @@ export function PageCanvasFrame({ place, children }: { place: PlaceId; children:
   const setOrder = useCallback((files: PageFile[]) => { order.current = files; }, []);
   const session = useRef<string | null>(null);
   const setSession = useCallback((id: string | null) => { session.current = id; }, []);
-  const page = useMemo<PageCanvasApi>(() => ({ file, open, isOpen: (f) => sameOutput(file, f), close, setOrder, setSession }),
+  const page = useMemo<PageCanvasApi>(() => ({ file, open, close, setOrder, setSession }),
     [file, open, close, setOrder, setSession]);
 
   // a link inside the page (module docstring). Capture on the window: before the chat's listener

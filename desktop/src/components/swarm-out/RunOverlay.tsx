@@ -18,7 +18,7 @@
  * @exports RunOverlay
  */
 import './run/run.css';
-import { useCallback, useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { DispatchPlanAttempt, SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
@@ -29,21 +29,12 @@ import { muted } from './popParts';
 import { stripWp } from './runGroups';
 import { RunBody } from './run/RunBody';
 import { RunFacts } from './run/RunFacts';
-import type { RunWalk } from './run/openRunPage';
 import { useOwnClick } from './run/useOwnClick';
 import { useRunFrame } from './run/useRunFrame';
 import { useRunScroll } from './run/useRunScroll';
 import { useWholeRun } from './run/useWholeRun';
 
-/** The position label and the previous / next labels of each walk: "waiting for you"
- *  only where the order is the runs that wait for the person. */
-const WALK_KEYS = {
-  waiting: { position: 'swarmOut.review.position', previous: 'swarmOut.review.previous', next: 'swarmOut.review.next' },
-  runs: { position: 'swarmOut.review.positionRuns', previous: 'swarmOut.review.previousRun', next: 'swarmOut.review.nextRun' },
-  records: { position: 'swarmOut.review.positionRecords', previous: 'swarmOut.review.previousRecord', next: 'swarmOut.review.nextRecord' },
-} as const;
-
-export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting', id, onSelect, onSettled, onClose, onFileOpened, onReload, now, places, attempts }: {
+export function RunOverlay({ runs, asks, answered = [], order, id, onSelect, onSettled, onClose, onReload, now, places, attempts }: {
   runs: SwarmOutRun[]; asks: SwarmOutAsk[];
   /** a package's run -> its plan's title and its package id (the run board's groups) */
   places?: Map<string, { plan: string; wp: string }>;
@@ -51,18 +42,13 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   attempts?: Map<string, DispatchPlanAttempt[]>;
   /** the waits answered from here: each stays as its one line */
   answered?: SwarmOutAsk[];
-  /** the runs J / K walk, frozen when it opened: the runs waiting for you, a board's runs
-   *  as listed (``runs``), or the history's records as listed (``walk``) */
+  /** the runs J / K walk, frozen when it opened: the runs of the list it was opened from */
   order: string[];
-  walk?: RunWalk;
   id: string;
   onSelect: (id: string) => void;
   /** a run was settled from here: drop it from the order */
   onSettled?: (id: string) => void;
   onClose: () => void;
-  /** a file or a session was opened from here (it has closed): the host steps aside too, so
-   *  what opened is in view (a Brain page's overlay) */
-  onFileOpened?: () => void;
   onReload: () => void;
   now: number;
 }) {
@@ -73,7 +59,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   // focus goes back to what opened it when it closes (it closes by unmounting)
   const opener = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null);
   useEffect(() => () => { const el = opener.current; if (el && el.isConnected) el.focus(); }, []);
-  const frame = useRunFrame({ id, order, walk, onSelect, onSettled, onClose, onReload, scope: dialogRef });
+  const frame = useRunFrame({ id, order, walk: 'runs', onSelect, onSettled, onClose, onReload, scope: dialogRef });
   const { keeps, stepBack, step, pos } = frame;
   const { onReview, scroll } = useRunScroll(id);
   const keepsRef = useRef(keeps);
@@ -84,14 +70,13 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   // a file opened by a click inside it opens in the Canvas, beneath: the pop-up steps aside.
   // One an agent sends is not the person's.
   const { mark, mine } = useOwnClick();
-  const leave = useCallback(() => { onClose(); onFileOpened?.(); }, [onClose, onFileOpened]);
   useEffect(() => {
     const onOpenFile = (e: Event) => {
-      if (mine(e) && !keepsRef.current) leave();
+      if (mine(e) && !keepsRef.current) onClose();
     };
     document.addEventListener('swarm:open-file', onOpenFile);
     return () => document.removeEventListener('swarm:open-file', onOpenFile);
-  }, [leave, mine]);
+  }, [onClose, mine]);
 
   useDialogLayer(true, dialogRef, () => { if (!stepBack.current()) onClose(); });
 
@@ -117,14 +102,12 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
             <RunFacts r={r} plan={place && place.plan.trim() !== title.trim() ? place.plan : null} now={now} />
           </div>
           <div className={`rp-top-acts text-small ${muted}`}>
-            {pos >= 0 && (walk === 'waiting' || order.length > 1) && <>
-              <span className="mr-1 whitespace-nowrap tabular-nums" data-testid="swarm-out-review-position">{place && walk === 'runs'
+            {pos >= 0 && order.length > 1 && <>
+              <span className="mr-1 whitespace-nowrap tabular-nums" data-testid="swarm-out-review-position">{place
                 ? t('swarmOut.review.positionPlan', { plan: place.plan, wp: place.wp, n: pos + 1, total: order.length })
-                : t(WALK_KEYS[walk].position, { n: pos + 1, total: order.length })}</span>
-              {order.length > 1 && <>
-                {iconBtn('chevron_left', t(WALK_KEYS[walk].previous), () => step(-1), 'swarm-out-review-previous', keeps, 'K')}
-                {iconBtn('chevron_right', t(WALK_KEYS[walk].next), () => step(1), 'swarm-out-review-next', keeps, 'J')}
-              </>}
+                : t('swarmOut.review.positionRuns', { n: pos + 1, total: order.length })}</span>
+              {iconBtn('chevron_left', t('swarmOut.review.previousRun'), () => step(-1), 'swarm-out-review-previous', keeps, 'K')}
+              {iconBtn('chevron_right', t('swarmOut.review.nextRun'), () => step(1), 'swarm-out-review-next', keeps, 'J')}
             </>}
             {iconBtn('refresh', t('swarmOut.detail.refresh'), () => { void frame.refresh(); }, 'swarm-out-review-refresh', frame.refreshing)}
             {iconBtn('close', t('swarmOut.review.close'), onClose, 'swarm-out-review-close', false, keeps ? undefined : 'Esc')}
@@ -135,7 +118,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
           <div className="rp-in">
             {/* its own per run: nothing typed, opened or on its way for one run is another's */}
             <RunBody key={id} frame={frame} rootRef={dialogRef} r={r} runs={runs} asks={asks} answered={answered} attempts={attempts?.get(id) ?? []} now={now}
-              onReload={onReload} onClose={onClose} onLeave={leave} onReview={onReview} />
+              onReload={onReload} onClose={onClose} onLeave={onClose} onReview={onReview} />
           </div>
         </div>
       </div>

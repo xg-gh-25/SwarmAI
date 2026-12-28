@@ -246,12 +246,11 @@ export function SwarmToastBridge() {
   const { addToast } = useToast();
   useEffect(() => {
     const onToast = (e: Event) => {
-      const detail = (e as CustomEvent<{ message?: string; severity?: ToastSeverity; durationMs?: number; id?: string }>).detail;
+      const detail = (e as CustomEvent<{ message?: string; severity?: ToastSeverity; id?: string }>).detail;
       if (!detail?.message) return;
       addToast({
         severity: detail.severity ?? 'info',
         message: detail.message,
-        ...(detail.durationMs !== undefined ? { durationMs: detail.durationMs } : {}),
         ...(detail.id ? { id: detail.id } : {}),
       });
     };

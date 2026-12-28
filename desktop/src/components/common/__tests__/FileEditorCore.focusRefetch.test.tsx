@@ -16,8 +16,8 @@ vi.mock('../../../services/api', () => ({ default: { get: (...a: unknown[]) => g
 import FileEditorCore from '../FileEditorCore';
 
 const props = {
-  filePath: 'src/x.ts', fileName: 'x.ts', workspaceId: '', initialContent: 'old\n',
-  onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn(), variant: 'panel' as const,
+  filePath: 'src/x.ts', fileName: 'x.ts', initialContent: 'old\n',
+  onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn(),
 };
 const fileReads = () => get.mock.calls.filter((c) => c[0] === '/workspace/file').length;
 

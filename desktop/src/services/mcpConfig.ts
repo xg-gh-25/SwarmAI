@@ -21,20 +21,12 @@ export interface ConfigEntry {
   description?: string;
   /** builtin: a capability SwarmAI runs itself (computer use); nothing is launched */
   connectionType: 'stdio' | 'sse' | 'http' | 'builtin';
-  config: Record<string, unknown>;
   enabled: boolean;
   /** Load timing (orthogonal to `enabled`): always=loaded at session spawn /
    *  channel=only in channel sessions / ondemand=loaded when a session requests it. */
   tier: 'always' | 'channel' | 'ondemand';
-  rejectedTools?: string[];
-  category?: string;
-  source?: string;
-  pluginId?: string;
   layer: 'catalog' | 'dev';
   // Catalog-only
-  requiredEnv?: Array<{ key: string; label: string; placeholder?: string; secret?: boolean }>;
-  optionalEnv?: Array<{ key: string; label: string; default?: string }>;
-  presets?: Record<string, { label: string; env: Record<string, string>; setup_hint?: string }>;
   /** The platforms the entry runs on (macos / linux / windows; absent: all). */
   platforms?: string[];
   /** False when this system is not one of `platforms`: shown as not available, no
@@ -62,17 +54,9 @@ const toCamelCase = (data: Record<string, unknown>): ConfigEntry => ({
   name: data.name as string,
   description: data.description as string | undefined,
   connectionType: data.connection_type as ConfigEntry['connectionType'],
-  config: data.config as Record<string, unknown>,
   enabled: data.enabled as boolean,
   tier: (data.tier as ConfigEntry['tier']) ?? 'always',
-  rejectedTools: data.rejected_tools as string[] | undefined,
-  category: data.category as string | undefined,
-  source: data.source as string | undefined,
-  pluginId: data.plugin_id as string | undefined,
   layer: data.layer as 'catalog' | 'dev',
-  requiredEnv: data.required_env as ConfigEntry['requiredEnv'],
-  optionalEnv: data.optional_env as ConfigEntry['optionalEnv'],
-  presets: data.presets as ConfigEntry['presets'],
   platforms: (data.platforms as string[] | null | undefined) ?? undefined,
   available: data.available !== false,
   install: (data.install as string | null | undefined) ?? undefined,

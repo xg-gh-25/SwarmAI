@@ -74,7 +74,7 @@ export function GearPage({ id, name, bot, tab, onTab, onGotoItem }: {
           {bot && isReviewBot(bot) && <ReviewSourcesGroup />}
         </>
       )}
-      {shown === 'sent' && owner && <SentLane bot={owner} notify={notify} onGotoItem={onGotoItem} onFixChannels={() => onTab('settings')} narrow />}
+      {shown === 'sent' && owner && <SentLane bot={owner} notify={notify} onGotoItem={onGotoItem} onFixChannels={() => onTab('settings')} />}
       {shown === 'runs' && bot && <Runs bot={bot} />}
       {shown === 'report' && bot && <BotReportPanel bot={bot} t={t} onWriteGoal={() => { onTab('settings'); setGoalFocus((n) => n + 1); }} />}
     </div>

@@ -97,12 +97,6 @@ export interface RunGroup {
   /** the plan document, when it was read */
   plan: DispatchPlanView | null;
   items: GroupItem[];
-  /** one of its runs waits on the person */
-  you: boolean;
-  /** packages done, of its packages not dropped (a dropped one has ended: counted apart) */
-  done: number;
-  total: number;
-  dropped: number;
   /** when it last changed (ms) */
   changedAt: number;
 }
@@ -113,10 +107,8 @@ export type Piece =
   | { kind: 'loose'; key: string; run: SwarmOutRun; you: boolean; wp?: string; attempt?: number };
 
 /** A plan with no live run that is not finished: one line of the board's folded "never
- *  sent" line. ``wps``: its packages that can still be sent (ready, waiting), in dependency
- *  order; ``out``: its packages sent whose run is not on this board (still out, as far as
- *  the plan knows); ``since``: when the plan was last written (ms, 0 when unknown). */
-export interface UnsentPlan { key: string; plan: DispatchPlanView; wps: string[]; out: string[]; since: number }
+ *  sent" line. ``since``: when the plan was last written (ms, 0 when unknown). */
+export interface UnsentPlan { key: string; plan: DispatchPlanView; since: number }
 
 export type LineItem = Extract<GroupItem, { kind: 'line' }>;
 
@@ -214,10 +206,8 @@ export function groupOf(key: string, rows: SwarmOutRun[], plan: DispatchPlanView
   }
   // the run that waits on the person first; the rest keep the dependency order
   const sorted = [...items.filter((x) => x.kind === 'run' && x.you), ...items.filter((x) => !(x.kind === 'run' && x.you))];
-  const done = items.filter((x) => x.kind === 'line' && x.mark === 'ok').length;
-  const dropped = items.filter(isDroppedItem).length;
   const changed = Math.max(0, ms(plan?.updated_at), ...rows.map((r) => Math.max(ms(r.sent_at), ms(waitingSince(r, asks)))));
-  return { key, kind, id, plan, items: sorted, you: sorted.some((x) => x.kind === 'run' && x.you), done, total: items.length - dropped, dropped, changedAt: changed };
+  return { key, kind, id, plan, items: sorted, changedAt: changed };
 }
 
 /** What the board draws (see the header). *live*, *recent* and *you*: the board's own
@@ -259,7 +249,7 @@ export function boardPieces({ live, recent, you, all, plans, asks = [], now }: {
     const canSend = doc.done ? [] : g.items.filter((x) => x.kind === 'ghost' && x.pkg.state !== 'upstream_closed');
     const out = doc.done ? [] : g.items.filter((x) => x.kind === 'line' && x.mark === 'open');
     if (canSend.length || out.length) {
-      unsent.push({ key: k, plan: doc, wps: canSend.map((x) => x.wp), out: out.map((x) => x.wp), since: ms(doc.updated_at) });
+      unsent.push({ key: k, plan: doc, since: ms(doc.updated_at) });
       // its runs that ended stay in Recently done, one row each
       done.push(...rows.map(loneRow));
       continue;
@@ -356,7 +346,7 @@ export function doneOutcome(p: DonePiece): 'accepted' | 'discarded' {
 
 /** One row of a day: a piece, or (``count`` > 1) the pieces of the same shown title, the
  *  latest one's (``piece``, ``run``: the run its row opens, null when none is here). */
-export interface DoneRowItem { key: string; piece: DonePiece; title: string; count: number; endAt: number; run: SwarmOutRun | null }
+export interface DoneRowItem { key: string; piece: DonePiece; count: number; endAt: number; run: SwarmOutRun | null }
 
 /** One local calendar day of Recently done (see the header). ``day``: its local midnight
  *  (ms); ``n``: its pieces, before same-title rows merge. */
@@ -393,7 +383,7 @@ export function doneDays(done: DonePiece[], now: number, bucket: (t: number) => 
     const seen = alone ? undefined : merged.get(same);
     if (seen) { seen.count += 1; continue; }                // the list is the latest first
     const run = p.kind === 'run' ? p.run : p.kind === 'line' ? p.item.run : null;
-    const row: DoneRowItem = { key: p.key, piece: p, title, count: 1, endAt: end, run };
+    const row: DoneRowItem = { key: p.key, piece: p, count: 1, endAt: end, run };
     list.push(row);
     if (!alone) merged.set(same, row);
   }

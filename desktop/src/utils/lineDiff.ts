@@ -2,7 +2,7 @@
  * Line-based diff computation using the Longest Common Subsequence (LCS) algorithm.
  *
  * This module provides a lightweight, dependency-free diff utility that compares
- * two text strings at line granularity. It is used by the FileEditorModal's
+ * two text strings at line granularity. It is used by the file editor's
  * inline diff view to highlight added and removed lines.
  *
  * Key exports:

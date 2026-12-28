@@ -61,8 +61,8 @@ export function SetPage({ title, sub, at, ready = true, children }: {
   );
 }
 
-export function Card({ children, testid }: { children: ReactNode; testid?: string }) {
-  return <div className="lk-card lk-settings" data-testid={testid}>{children}</div>;
+export function Card({ children }: { children: ReactNode }) {
+  return <div className="lk-card lk-settings">{children}</div>;
 }
 
 export function Part({ id, title, icon, hue, count, side, bare, children, testid }: {

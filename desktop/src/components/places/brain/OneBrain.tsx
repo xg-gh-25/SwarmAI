@@ -42,20 +42,20 @@ type Fold = 'knowledge' | 'map' | 'agent' | 'eval' | 'distribute' | 'repos';
 /** The main card of a Brain's page: what it is, and under that the search in it and what can be
  *  done. `title`: its name and, while the list is folded, the way to another (BrainList
  *  `Switch`). */
-export function BrainHead({ title, icon = 'hexagon', tag, about, facts, search, children }: {
-  title: ReactNode; icon?: string; tag?: string; about: ReactNode; facts?: string; search: ReactNode; children?: ReactNode;
+export function BrainHead({ title, tag, about, facts, search, children }: {
+  title: ReactNode; tag?: string; about: ReactNode; facts?: string; search: ReactNode; children?: ReactNode;
 }) {
   return (
     <header className="lk-focus br-head" data-hue={1}>
       <div className="br-who">
-        <span className="lk-mark"><Icon n={icon} size="md" /></span>
+        <span className="lk-mark"><Icon n="hexagon" size="md" /></span>
         <div>
           <h2 tabIndex={-1} data-testid="place-title">{title}</h2>
           <div className="br-about" data-testid="brain-about">{about}</div>
           {(tag || facts) && <p className="br-facts" data-testid="brain-status">{tag && <Tag hue={1}>{tag}</Tag>}{facts}</p>}
         </div>
       </div>
-      {(search || children) && <div className="lk-acts lk-foot">{search}<span className="lk-gap" />{children}</div>}
+      <div className="lk-acts lk-foot">{search}<span className="lk-gap" />{children}</div>
     </header>
   );
 }

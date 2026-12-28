@@ -130,10 +130,10 @@ describe('ToDos Service', () => {
     it('list should call GET /todos with query params', async () => {
       vi.mocked(api.get).mockResolvedValue({ data: [] });
 
-      await todosService.list('ws-1', 'pending', 10, 0);
+      await todosService.list('ws-1', 10);
 
       expect(api.get).toHaveBeenCalledWith(
-        '/todos?workspace_id=ws-1&status=pending&limit=10&offset=0'
+        '/todos?workspace_id=ws-1&limit=10'
       );
     });
 

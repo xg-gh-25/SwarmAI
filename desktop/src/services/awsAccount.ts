@@ -80,11 +80,7 @@ export interface ElasticHive {
   region: string;
   status: 'enabling' | 'ready' | 'upgrading' | 'disabling' | 'failed';
   error_message: string | null;
-  /** the runtime's live state in AWS (READY, CREATING, UPDATING, ..., NOT_FOUND), null when not read */
-  runtime_status: string | null;
   image_version: string | null;
-  /** the runtime's image is this SwarmAI's version (only then does it take runs) */
-  up_to_date: boolean;
   /** runs this machine opened there that have not ended */
   open_runs: number;
   /** a task in this SwarmAI is changing it now (false for a change a quit SwarmAI left) */
@@ -93,8 +89,7 @@ export interface ElasticHive {
 
 export interface ElasticStatus {
   host_version: string;
-  /** whether it can be turned on here; `reason` says why not (no image configured, ...) */
-  can_enable: boolean;
+  /** why it cannot be turned on here (no image configured, ...); null when it can */
   reason: string | null;
   /** kept on standby: SwarmAI turns it on and keeps it updated by itself; false once the
    *  person turned it off here (only their turn-on sets it again) */
@@ -103,7 +98,7 @@ export interface ElasticStatus {
   standby_last: string | null;
   /** with several accounts (the old mode): the one the person chose for it, or null */
   chosen_account?: string | null;
-  size: { vcpu_base: number; memory_gib_base: number; vcpu_peak: number; memory_gib_peak: number; disk_gib: number };
+  size: { vcpu_peak: number; memory_gib_peak: number; disk_gib: number };
   hives: ElasticHive[];
 }
 
@@ -135,7 +130,6 @@ export interface DetectResult {
 export interface VerifyRowResult {
   status: 'verified' | 'invalid' | 'needs_login' | 'failed' | 'timeout' | 'check';
   account_id?: string;
-  arn?: string;
   detail?: string;
 }
 

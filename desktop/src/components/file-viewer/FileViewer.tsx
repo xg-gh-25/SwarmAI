@@ -731,7 +731,7 @@ function FileViewerImpl({
   const escapeHere = useCallback(() => leaveVersion() || (reviewRef.current?.escape.current?.() ?? false) || (onEscape?.() ?? false), [leaveVersion, onEscape]);
 
   /** Attach a file to the chat: the decoupled swarm:attach-file window event ChatPage
-   *  listens to. One builder for the editor, the bar and the unsupported renderer
+   *  listens to. One builder for the bar and the unsupported renderer
    *  (super-canvas-fixing.md C3). */
   const attachFile = useCallback((path: string, name: string) => {
     const item: FileTreeItem = {
@@ -744,10 +744,6 @@ function FileViewerImpl({
     };
     window.dispatchEvent(new CustomEvent('swarm:attach-file', { detail: item }));
   }, []);
-  const attachForEditor = useCallback(
-    (item: FileTreeItem) => attachFile(item.path, item.name),
-    [attachFile],
-  );
 
   /** Close the file and with it the viewer (used by FileEditorCore's onClose). */
   const handleCloseActive = useCallback(() => {
@@ -838,22 +834,17 @@ function FileViewerImpl({
           key={filePath}
           filePath={filePath}
           fileName={fileName}
-          workspaceId=""
           initialContent={cached.content}
           committedContent={cached.committedContent}
           baselinePending={cached.baselinePending}
           onSave={handleSave}
           onDiskRead={handleDiskRead}
           onClose={handleCloseActive}
-          onAttachToChat={noChat ? undefined : attachForEditor}
           noChat={noChat}
           readonly={cached.readonly}
-          variant="panel"
           onDirtyChange={handleEditorDirty}
-          // R2: the unified file-chrome header (panel) owns close.
-          // FileEditorCore suppresses its OWN filename+close (keeps its control cluster),
-          // and the header's close bumps closeSignal → FileEditorCore runs its existing
-          // guarded close (handleCloseAttempt), so the unsaved-changes dialog is preserved.
+          // An outside close bumps closeSignal → FileEditorCore runs its guarded close
+          // (handleCloseAttempt), so the unsaved-changes dialog is preserved.
           closeSignal={closeSignal}
           onViewChange={onViewChange}
           onEscape={escapeHere}

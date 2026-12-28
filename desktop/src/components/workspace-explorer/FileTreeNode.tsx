@@ -25,6 +25,5 @@ export interface FileTreeItem {
   path: string;
   workspaceId: string;
   workspaceName: string;
-  isSwarmWorkspace?: boolean;
   gitStatus?: GitStatus;
 }

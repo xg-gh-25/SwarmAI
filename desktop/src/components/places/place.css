@@ -31,14 +31,13 @@
 .pl-search[data-size="big"] input { font-size: var(--text-heading); }
 
 .pl-kinds { margin: 0 0 18px; }
-.pl-zone { margin: 40px 0 14px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
-.pl-zone[data-first] { margin-top: 0; }
+.pl-zone { margin: 0 0 14px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
 .pl-quiet { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .pl-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 
-/* a state in words with a dot: working, waiting on the person, done */
+/* a state in words with a dot: working, waiting on the person */
 .pl-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
-.pl-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-status-success); }
+.pl-state i { width: 7px; height: 7px; border-radius: 50%; }
 .pl-state[data-state="working"] i { background: var(--color-primary); animation: pl-pulse 1.4s infinite; }
 .pl-state[data-state="waiting"] { color: var(--bt-soon); }
 .pl-state[data-state="waiting"] i { background: var(--color-waits); }
@@ -63,6 +62,6 @@
   .pl-search { width: 100%; }
   .pl-search[data-size="big"] { height: 42px; margin-bottom: 14px; padding: 0 14px; }
   .pl-kinds { margin-bottom: 12px; }
-  .pl-zone { margin: 20px 0 6px; font-size: var(--text-body); color: var(--color-text-muted); }
+  .pl-zone { margin: 0 0 6px; font-size: var(--text-body); color: var(--color-text-muted); }
 }
 @media (prefers-reduced-motion: reduce) { .pl-state i { animation: none; } }

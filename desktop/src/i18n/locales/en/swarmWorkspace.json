@@ -1,9 +1,0 @@
-{
-  "warning": {
-    "continueAnyway": "Continue Anyway",
-    "deleteTitle": "Cannot Delete System Workspace",
-    "deleteMessage": "The Swarm Workspace is a protected system workspace and cannot be deleted. It is required for SwarmAI's internal operations.",
-    "editTitle": "System Workspace Warning",
-    "editMessage": "You are about to modify a file in the Swarm Workspace. This is a protected system workspace used by SwarmAI for internal operations. Modifying these files may affect SwarmAI's functionality."
-  }
-}

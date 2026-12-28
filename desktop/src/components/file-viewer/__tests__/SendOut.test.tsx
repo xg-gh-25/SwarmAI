@@ -236,7 +236,7 @@ describe('keyboard and focus', () => {
   });
 
   it('a click in the document of the editor closes it', () => {
-    render(<FileEditorCore filePath="a.ts" fileName="a.ts" workspaceId="" initialContent="x" variant="panel" onSave={vi.fn()} onClose={vi.fn()} />);
+    render(<FileEditorCore filePath="a.ts" fileName="a.ts" initialContent="x" onSave={vi.fn()} onClose={vi.fn()} />);
     fireEvent.click(screen.getByTestId('send-out'));
     expect(screen.getByTestId('send-out-menu')).toBeTruthy();
     fireEvent.mouseDown(screen.getByTestId('file-editor-textarea'));

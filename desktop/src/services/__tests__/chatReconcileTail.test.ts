@@ -1,21 +1,12 @@
 /**
- * Regression tests for chatService.getSessionMessagesReconcileTail (#4 — reconcile
- * tail-increment fetch, run_acaa53ea).
+ * Regression tests for chatService.getSessionMessagesReconcileTail: the turn-end
+ * reconcile fetches only the newest RECONCILE_TAIL rows instead of the full history.
  *
- * The turn-end reconcile sites fetch only the newest RECONCILE_TAIL rows instead
- * of the full history (O(N)→constant per turn). The SUBTLE hazard the fix must
- * NOT introduce: the per-session ETag cache slot (_messageEtags) is keyed by the
- * backend ETag "session:count", which is LIMIT-AGNOSTIC (chat.py:1158-1163 →
- * 304 on count-match regardless of ?limit). If a capped reconcile wrote its
- * small slice into that shared slot, a later FULL initial-load would send the
- * same etag, get a 304, and receive the truncated 50-row slice — silently
- * cutting visible history on tab-switch AND hiding "Load earlier messages".
- *
- * These tests lock the two properties that make the fix safe:
- *   1. The reconcile tail fetch NEVER sends If-None-Match and NEVER writes cache.
- *   2. The poisoning chain is broken: reconcile-then-initial-load returns the
- *      FULL list, not the reconcile slice (the cross-tab truncation the fix
- *      exists to avoid, and which a persist-lag-only test would miss).
+ * That capped slice must never own the slot of the first page's ETag cache: a page answered
+ * from it would silently lose visible history. These tests lock the two properties that
+ * make the fetch safe:
+ *   1. It NEVER sends If-None-Match and NEVER writes the cache.
+ *   2. Reconcile-then-page-load returns the whole page, not the reconcile slice.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -60,7 +51,7 @@ describe('chatService.getSessionMessagesReconcileTail (#4 cache isolation)', () 
       data: rows(200, 1),
       headers: { etag: '"sess-heavy:1299"' },
     });
-    await chatService.getSessionMessagesPaginated('sess-heavy', 200); // seeds cache
+    await chatService.getSessionMessagesPage('sess-heavy', 20); // seeds cache
 
     vi.mocked(api.get).mockResolvedValueOnce({ status: 200, data: rows(50, 1250), headers: {} });
     await chatService.getSessionMessagesReconcileTail('sess-heavy', 50);
@@ -85,7 +76,7 @@ describe('chatService.getSessionMessagesReconcileTail (#4 cache isolation)', () 
     //    reconcile did NOT write the cache, there is no poisoned etag to send,
     //    so this is a fresh 200 with the full history — NOT a 304 → 50 rows.
     vi.mocked(api.get).mockResolvedValueOnce({ status: 200, data: rows(200, 1100), headers: { etag: '"sess-heavy:1299"' } });
-    const initial = await chatService.getSessionMessagesPaginated('sess-heavy', 200);
+    const { messages: initial } = await chatService.getSessionMessagesPage('sess-heavy', 20);
 
     // THE ASSERTION THAT WOULD FAIL under the poisoning bug: full history, not 50.
     expect(initial).toHaveLength(200);

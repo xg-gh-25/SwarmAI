@@ -44,10 +44,6 @@ export function stageWord(t: T, stage: SwarmOutStage, why?: string | null): stri
   return word(t, `swarmOut.review.stage.${stage}`, stage);
 }
 
-/** The glyph of a plan package that ended on purpose (``dropped``): neither closed (–,
- *  red, for its agent to decide) nor not sent (✕), so a compact node says it without colour. */
-export const DROPPED_GLYPH = '⊘';
-
 /** A plan package that ended on purpose (backend core/dispatch_plan.derive ``dropped``)
  *  in the person's words, its ``dropped_why`` said: a discarded one "Discarded: <its
  *  discard's reason>" ("Discarded" alone when none was given), one not sent behind

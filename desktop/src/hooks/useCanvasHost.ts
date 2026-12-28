@@ -26,9 +26,6 @@
  *                                   runs mark, a dispatch card's "View in Canvas"):
  *                                   the tab's Canvas opens on its Runs tab.
  *   Auto-surface reads the slice directly (pinned, canvasTab, file.auto) — no event.
- * Fullscreen (FileEditorModal) stays in ThreeColumnLayout; when the user asks to
- * fullscreen a Canvas file we re-dispatch `swarm:open-file-fullscreen` (window)
- * which ThreeColumnLayout owns — nothing about the modal moves here.
  *
  * @exports useCanvasHost
  */

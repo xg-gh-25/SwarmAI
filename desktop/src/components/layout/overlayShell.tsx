@@ -36,29 +36,23 @@ export function fmtTs(iso: string | null | undefined): string {
  * the frame + width + z-order + click-stop; each drawer passes its own header+body
  * as `children` (and its own `data-testid` for the tests that assert it).
  *
- * z: 10 = detail drawer (default); 20 = a create form that must sit ABOVE a detail
- * drawer (Jobs' New Job over a selected job — mutual-exclusion is the surface's job,
- * the z just guarantees stacking order if both ever render).
+ * It sits above the surface's own floating parts (z 20) and stops clicks from bubbling to
+ * what is behind it.
  */
-export function OverlayDrawer({
-  widthPx, maxWidthPct = 90, z = 10, testid, children, stopPropagation = true,
-}: {
-  /** Fixed drawer width in px (per-surface: 360 ToDo, 420 Jobs/Pipeline, 460 Pollinate). */
+export function OverlayDrawer({ widthPx, maxWidthPct, testid, children }: {
+  /** Fixed drawer width in px. */
   widthPx: number;
   /** Cap as a % of the surface so it never overflows on a narrow panel. */
-  maxWidthPct?: number;
-  z?: 10 | 20;
+  maxWidthPct: number;
   testid?: string;
   children: ReactNode;
-  /** Detail/create drawers stop clicks from bubbling to a scrim/board behind them. */
-  stopPropagation?: boolean;
 }) {
   return (
     <div
       className="absolute inset-y-0 right-0 bg-[var(--color-card)] border-l border-[var(--color-border)] shadow-2xl flex flex-col"
-      style={{ width: widthPx, maxWidth: `${maxWidthPct}%`, zIndex: z }}
+      style={{ width: widthPx, maxWidth: `${maxWidthPct}%`, zIndex: 20 }}
       data-testid={testid}
-      onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
+      onClick={(e) => e.stopPropagation()}
     >
       {children}
     </div>

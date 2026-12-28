@@ -25,7 +25,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import type { DispatchPlanPackage, DispatchPlanView, SwarmOutRun } from '../../services/swarmOut';
 import i18n from '../../i18n';
 import { en, zh } from '../../i18n/locales';
-import { boardPieces, doneDays, groupKey } from './runGroups';
+import { boardPieces, doneDays, donePieceTitle, groupKey } from './runGroups';
 import { boardParts } from './runReview';
 import { displayTitle } from './title';
 import { nowSentence } from './runNow';
@@ -96,7 +96,7 @@ describe('what counts as running', () => {
     const p = pieces([], [plan('pl_00000002', [unsentPkg('W1'), unsentPkg('W2')])]);
     expect(p.running).toHaveLength(0);
     expect(p.done).toHaveLength(0);
-    expect(p.unsent.map((u) => [u.plan.plan, u.wps])).toEqual([['pl_00000002', ['W1', 'W2']]]);
+    expect(p.unsent.map((u) => u.plan.plan)).toEqual(['pl_00000002']);
   });
 
   it('12 pieces with one live run: running is 1, six are done, five are on the folded line', () => {
@@ -156,9 +156,9 @@ describe('Recently done, grouped by day', () => {
     expect(days.map((d) => d.day)).toEqual([0, 1, 2].map((b) => { const d = new Date(today); d.setDate(d.getDate() - b); return d.getTime(); }));
     const [t0, t1, t2] = days;
     expect([t0.n, t0.ok.length, t0.off.length]).toEqual([5, 2, 2]);
-    expect(t0.off.map((x) => [x.title, x.count])).toEqual([['Revert me', 1], ['Same task', 2]]);
+    expect(t0.off.map((x) => [donePieceTitle(x.piece), x.count])).toEqual([['Revert me', 1], ['Same task', 2]]);
     expect(t0.off[1].run?.dispatch_id).toBe('r1');                   // the latest of the two
-    expect(t0.ok.map((x) => x.title)).toEqual(['task a1', 'task a2']);
+    expect(t0.ok.map((x) => donePieceTitle(x.piece))).toEqual(['task a1', 'task a2']);
     expect([t1.ok.length, t1.off.length, t2.ok.length, t2.off.length]).toEqual([1, 0, 0, 1]);
     // two pipelines of this machine with one name are two rows: neither is listed anywhere else
     const mine = (key: string, min: number) => ({ kind: 'local' as const, key, title: 'Same task', ended: 'merged' as const, word: '', minutes: 1, hint: '', endAt: NOW - min * 60_000 });
@@ -215,14 +215,14 @@ describe('review round 1: every run and plan in exactly one place', () => {
   it('a plan on the folded line keeps its ended runs in Recently done', () => {
     const rows = [ended('w1', 'accepted', 20, { plan: 'pl_0000000c', wp: 'W1' })];
     const p = pieces(rows, [plan('pl_0000000c', [pkg('W1', { state: 'done', dispatch_id: 'w1' }), unsentPkg('W2')])]);
-    expect(p.unsent.map((u) => [u.key, u.wps, u.out])).toEqual([['plan:pl_0000000c', ['W2'], []]]);
+    expect(p.unsent.map((u) => u.key)).toEqual(['plan:pl_0000000c']);
     expect(p.done.map((x) => [x.kind, x.key])).toEqual([['run', 'w1']]);
   });
 
   it('a package sent whose run is not here keeps its plan out of Recently done', () => {
     const p = pieces([], [plan('pl_0000000d', [pkg('W1', { state: 'sent', dispatch_id: 'gone', stage: 'running' })], { updated_at: at(30) })]);
     expect(p.done).toHaveLength(0);
-    expect(p.unsent.map((u) => [u.wps, u.out])).toEqual([[[], ['W1']]]);
+    expect(p.unsent.map((u) => u.key)).toEqual(['plan:pl_0000000d']);
   });
 
   it('a package whose upstream closed, or a finished plan, never holds a plan on the folded line', () => {

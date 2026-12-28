@@ -61,7 +61,7 @@ export function SessionRuns({ sessionId, data: all, failed, reload, now, onShowA
       <p className="rl-foot" data-testid="so-session-footer">{t('sessionRuns.footer')}
         {onShowAll && <Go onClick={onShowAll} data-testid="so-session-all">{t('sessionRuns.allInSwarmOut')}</Go>}</p>
       {open && (
-        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={open.order} walk="runs" id={open.id} now={at}
+        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={open.order} id={open.id} now={at}
           places={pieces.places} attempts={pieces.attempts}
           onSelect={(id) => setOpen((o) => (o ? { ...o, id } : o))}
           onSettled={(id) => setOpen((o) => (o ? { ...o, order: o.order.filter((x) => x !== id) } : o))}

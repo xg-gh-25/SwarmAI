@@ -1,11 +1,6 @@
 {
   "connectingToBackend": "Waking up your SwarmAI...",
-  "databaseInitialized": "Database initialized",
-  "swarmAgentReady": "Swarm is ready",
-  "swarmWorkspaceInitialized": "Swarm Workspace initialized",
-  "initializationFailed": "Initialization failed",
   "waitingForReady": "Almost there...",
-  "waitingForAgent": "Waiting for Swarm to be ready...",
   "initializationTimeout": "Initialization timed out after {{seconds}} seconds",
   "checkLogsAt": "Please check the logs at:",
   "notResponding": "SwarmAI's background service is not responding ({{base}}, {{attempts}} attempts with no reply)."

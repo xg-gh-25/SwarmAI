@@ -39,7 +39,7 @@ export function local(id: string, over: Partial<PipelineRunSummary> = {}, stage 
   return {
     id, requirement: `pipeline ${id}`, status: 'running', profile: 'bugfix', progress: '3/7', cycleTimeMin: null, tokensActual: null,
     createdAt: at(50), updatedAt: at(2), pauseKind: null, needsYou: false, landedAs: null, checkpointReason: null, ownerSessionId: `chat-${id}`,
-    notLanded: false, reportPath: null, auditCard: null, finishedAt: null, activeS: null, billedTokens: null, costUsd: null, humanDecisions: 0,
+    notLanded: false, finishedAt: null, billedTokens: null, costUsd: null,
     interventions: null, landing: null, notLandedReason: null, rework: 0, audit: [], stage,
     stages: STAGES.map((name, i) => ({ name, status: name === stage ? 'open' : i < STAGES.indexOf(stage) ? 'completed' : 'pending', attempts: i <= STAGES.indexOf(stage) ? 1 : null })),
     stageTimeline: { [stage]: { enteredAt: at(12), activeS: 0, waitS: 0 } }, knowledge: null, ...over,

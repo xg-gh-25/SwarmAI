@@ -62,13 +62,7 @@ export type InboxBot = 'inbox' | 'github' | 'signals';
 export type SnoozeUntil = '3h' | 'tomorrow' | 'next_week';
 
 export interface InboxCounts {
-  reply: number;
-  proposed: number;
-  aware: number;
-  trend: number;
   sends_need_you: number;
-  skipped: number;
-  unhealthy_sources: string[];
   updated_at: string | null;
 }
 
@@ -100,9 +94,6 @@ export interface ItemOut {
   due_passed?: boolean;
   /** Open items of this thread in this lane, this row included (the list shows one row per thread). */
   thread_count: number;
-  /** Why triage could not lower it: 'replied_recently' = the person replied to this author on
-   *  this channel in the last 30 days, so a direct message or mention stays in 等你回复. */
-  floor_reason?: string;
   /** Whose it is (`InboxBot`). */
   bot?: InboxBot;
   /** An item to act on, by its due date: past, within a week, later or no date; '' asks nothing. */
@@ -202,7 +193,6 @@ export interface SendOut {
   id: string;
   item_id: string;
   origin: 'click' | 'auto';
-  producer: string | null;
   status: SendStatusName;
   to_label: string;
   source_kind: string;
@@ -374,15 +364,13 @@ export interface FeedsOut {
  *  reason (`target_changed`, `redacted`, `not_open`, `cannot_send`, `source_removed`,
  *  `forbidden` for a 403); `message` its text for the person; `spans` the [start, end)
  *  code-point ranges of the draft redaction would change (only for `redacted`);
- *  `target` the fresh target (only for `target_changed`); `reason` the code of the caller
- *  check that refused (403: `not_the_person`, `caller_refused`). */
+ *  `target` the fresh target (only for `target_changed`). */
 export interface SendRefusal {
   status: number;
   code: string;
   message: string;
   spans: Array<{ start: number; end: number }>;
   target?: TargetOut | null;
-  reason?: string;
 }
 
 export type SendResult = { ok: true; send: SendOut } | { ok: false; refusal: SendRefusal };
@@ -435,20 +423,17 @@ function detailOf(body: unknown): Record<string, unknown> {
 
 /** Read a 409 body of a sending route (`{detail: SendRefusalOut}`), or the 403 of a caller
  *  the route refused (`{detail: <sentence>, code: 'not_the_person' | 'caller_refused'}`,
- *  backend middleware/error_handler.caller_refused_handler): its sentence is the message
- *  and its code the `reason`. Malformed spans are dropped, never trusted. */
+ *  backend middleware/error_handler.caller_refused_handler): its sentence is the message.
+ *  Malformed spans are dropped, never trusted. */
 export function parseSendRefusal(status: number, body: unknown): SendRefusal {
   const d = detailOf(body);
   const target = d.target && typeof d.target === 'object' ? (d.target as TargetOut) : null;
-  const callerCode = status === 403 && body && typeof body === 'object'
-    ? str((body as Record<string, unknown>).code) : '';
   return {
     status,
     code: str(d.code) || (status === 403 ? 'forbidden' : 'conflict'),
     message: str(d.message),
     spans: spansOf(d.spans),
     ...(target ? { target } : {}),
-    ...(callerCode ? { reason: callerCode } : {}),
   };
 }
 
@@ -460,15 +445,8 @@ export function parseSourceRefusal(status: number, body: unknown): SourceRefusal
 
 function toCounts(raw: unknown): InboxCounts {
   const d = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Partial<InboxCounts>;
-  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   return {
-    reply: n(d.reply),
-    proposed: n(d.proposed),
-    aware: n(d.aware),
-    trend: n(d.trend),
-    sends_need_you: n(d.sends_need_you),
-    skipped: n(d.skipped),
-    unhealthy_sources: Array.isArray(d.unhealthy_sources) ? d.unhealthy_sources.filter((s): s is string => typeof s === 'string') : [],
+    sends_need_you: typeof d.sends_need_you === 'number' && Number.isFinite(d.sends_need_you) ? d.sends_need_you : 0,
     updated_at: typeof d.updated_at === 'string' ? d.updated_at : null,
   };
 }
@@ -478,7 +456,7 @@ const picks = (raw: unknown): TrendPoint[] => list<TrendPoint>(raw).map((p) => (
 
 
 export const inboxService = {
-  async counts(bot?: InboxBot): Promise<InboxCounts> {
+  async counts(bot: InboxBot): Promise<InboxCounts> {
     return toCounts((await api.get(`/inbox/counts${ofBot(bot, '?')}`)).data);
   },
   /** The open items of a lane, one row per thread, newest first (at most 200); `query`: only
@@ -596,8 +574,8 @@ export const inboxService = {
   async setSourceSecret(id: string, name: string, value: string): Promise<SourceOut> {
     return (await api.post<SourceOut>(`/inbox/sources/${enc(id)}/secret`, { name, value })).data;
   },
-  async refresh(): Promise<InboxCounts> {
-    return toCounts((await api.post('/inbox/refresh')).data);
+  async refresh(): Promise<void> {
+    await api.post('/inbox/refresh');
   },
 
   // ── feed configuration (config.yaml `feeds:`) ──

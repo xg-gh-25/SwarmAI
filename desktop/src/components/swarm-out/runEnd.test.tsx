@@ -86,7 +86,7 @@ describe('in English', () => {
     expect(screen.getByTestId('so-done-why-not').textContent).toMatch(/lessons/i);
     unmount();
     render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
-      onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
+      onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />);
     // the pop-up: a normal ending is nothing to say; what is missing is
     expect(screen.queryByTestId('swarm-out-review-end')).toBeNull();
     expect(screen.getByTestId('swarm-out-review-why-not').textContent).toMatch(/lessons/i);
@@ -96,7 +96,7 @@ describe('in English', () => {
     const r = run({ stage: 'stopped', why: 'hive_stopped', state_reason: 'hive_stopped', result: null,
       result_status: 'pending', end: null, settle: { code: 'none', why_not: ['verdict'], settled: null } });
     render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
-      onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
+      onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />);
     const bar = screen.getByTestId('swarm-out-review-stage');
     expect(bar.dataset.stage).toBe('stopped');
     expect(bar.dataset.row).not.toBe('running');
@@ -135,7 +135,7 @@ describe('in Chinese', () => {
   it('a stopped-Hive run says so in Chinese', () => {
     const r = run({ stage: 'stopped', why: 'hive_stopped', state_reason: 'hive_stopped', result: null, end: null });
     render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
-      onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
+      onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />);
     expect(screen.getByTestId('swarm-out-review-stage').textContent).toMatch(/Hive.*停/);
   });
 });

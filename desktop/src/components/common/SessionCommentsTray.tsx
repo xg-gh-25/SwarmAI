@@ -19,8 +19,8 @@ import ReviewCommentsTray, { type TrayComment } from './ReviewCommentsTray';
 import RoundComments, { useRoundComments, useRoundWords } from './RoundComments';
 
 /** Say what the chat did with the comments when the person may not see it: kept behind a
- *  draft, no chat input at all (a read-only tab), or a chat hidden by the full screen. */
-export function useSayOutcome(chatHidden = false): (outcome: InjectOutcome) => InjectOutcome {
+ *  draft, or no chat input at all (a read-only tab). */
+export function useSayOutcome(): (outcome: InjectOutcome) => InjectOutcome {
   const { t } = useTranslation();
   const toast = useContext(ToastContext);
   return useCallback((outcome) => {
@@ -30,16 +30,14 @@ export function useSayOutcome(chatHidden = false): (outcome: InjectOutcome) => I
       toast?.addToast({ severity: 'warning', message: t('ui.ReviewCommentsTray.elsewhere') });
     } else if (outcome === 'appended') {
       toast?.addToast({ severity: 'info', message: t('ui.ReviewCommentsTray.appendedToDraft') });
-    } else if (chatHidden) {
-      toast?.addToast({ severity: 'success', message: t('ui.ReviewCommentsTray.sent') });
     }
     return outcome;
-  }, [toast, t, chatHidden]);
+  }, [toast, t]);
 }
 
 /** Send the session's pending comments, or only `ids`, and say what happened. */
-export function useSendComments(session: string | null, chatHidden = false): (ids?: string[]) => void {
-  const say = useSayOutcome(chatHidden);
+export function useSendComments(session: string | null): (ids?: string[]) => void {
+  const say = useSayOutcome();
   const tabId = useContext(CanvasChat)?.tabId;
   return useCallback((ids) => {
     const outcome = session ? sendCanvasComments(session, ids, tabId) : 'none';
@@ -47,10 +45,10 @@ export function useSendComments(session: string | null, chatHidden = false): (id
   }, [session, say, tabId]);
 }
 
-export default function SessionCommentsTray({ className, chatHidden }: { className?: string; chatHidden?: boolean }) {
+export default function SessionCommentsTray({ className }: { className?: string }) {
   const session = useCommentList();
   const { pending, going, cutting } = useCanvasComments(session);
-  const send = useSendComments(session, chatHidden);
+  const send = useSendComments(session);
   const comments = useMemo<TrayComment[]>(
     () => byFile(pending).flatMap((f) => {
       const marked = onPage(f.comments);

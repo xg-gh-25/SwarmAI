@@ -1,5 +1,4 @@
 {
-  "swarmcore": "SwarmCore",
   "shellsOpen_one": "{{count}} shell open",
   "shellsOpen_other": "{{count}} shells open",
   "terminalShortcut": "Terminal ({{mod}}`)",

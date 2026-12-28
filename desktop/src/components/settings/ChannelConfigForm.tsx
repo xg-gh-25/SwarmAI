@@ -1,7 +1,7 @@
 /**
  * Shared channel configuration form.
  *
- * Used by both OnboardingPage (compact mode) and Settings, Channels (full mode).
+ * Used by both OnboardingPage and Settings, Channels.
  * Handles token input, verify, and save for Slack channels.
  */
 import { useState } from 'react';
@@ -15,7 +15,6 @@ import './settings.css';
 interface ChannelConfigFormProps {
   channelType: 'slack';
   existingConfig?: Channel | null;
-  compact?: boolean;   // true = onboarding (tokens only), false = settings (full config)
   onSave: () => void;
   onCancel: () => void;
   /** it is being connected: how it ends is said in the form */
@@ -25,7 +24,6 @@ interface ChannelConfigFormProps {
 export default function ChannelConfigForm({
   channelType,
   existingConfig,
-  compact: _compact = false,
   onSave,
   onCancel,
   onBusy,

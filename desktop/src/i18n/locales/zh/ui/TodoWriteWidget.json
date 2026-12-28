@@ -1,7 +1,0 @@
-{
-  "toolCall": "任务清单",
-  "noTasks": "没有任务",
-  "completedCount": "已完成 {{done}}/{{total}}",
-  "hideRawJson": "隐藏原始 JSON",
-  "viewRawJson": "查看原始 JSON"
-}

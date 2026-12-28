@@ -262,8 +262,7 @@ export function ChatInput({
     setMinHeightPx(computeCollapsedMinHeight(lineHeight, padTop, padBottom));
   }, []);
 
-  // L2: Listen for auto-diff injection from FileEditorPanel save
-  // and L3 review feedback. Updates both the visible textarea AND the
+  // Listen for text sent to the input (review feedback, a quote). Updates both the visible textarea AND the
   // per-tab draft storage so the text survives tab switches.
   // Supports `autoSend: true` to immediately dispatch the message to the agent; with
   // `append` too it sends only when the box was empty (a typed draft is kept, the text

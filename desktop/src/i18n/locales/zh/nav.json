@@ -1,5 +1,4 @@
 {
-  "swarmcore": "SwarmCore",
   "shellsOpen_one": "{{count}} 个终端开着",
   "shellsOpen_other": "{{count}} 个终端开着",
   "terminalShortcut": "终端（{{mod}}`）",

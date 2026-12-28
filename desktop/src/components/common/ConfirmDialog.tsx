@@ -11,7 +11,7 @@ interface ConfirmDialogProps {
   message: ReactNode;
   confirmText?: string;
   cancelText?: string;
-  variant?: 'danger' | 'warning' | 'info';
+  variant?: 'danger' | 'warning';
   isLoading?: boolean;
 }
 
@@ -32,7 +32,6 @@ export default function ConfirmDialog({
   const iconMap = {
     danger: { icon: 'delete', color: 'text-status-error', bg: 'bg-status-error/10' },
     warning: { icon: 'warning', color: 'text-status-warning', bg: 'bg-status-warning/10' },
-    info: { icon: 'info', color: 'text-primary', bg: 'bg-primary/10' },
   };
 
   const { icon, color, bg } = iconMap[variant];

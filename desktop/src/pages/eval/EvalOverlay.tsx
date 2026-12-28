@@ -30,13 +30,11 @@ export interface EvalOverlayProps {
   close?: () => void;
   /** Go to the Outputs page, at the decks and videos. */
   onOutputs?: () => void;
-  /** The view it opens on (a deep link); Overview by default. */
-  initialTab?: TabId;
 }
 
-export default function EvalOverlay({ dispatchPrompt, resumeSession, close, onOutputs, initialTab }: EvalOverlayProps) {
+export default function EvalOverlay({ dispatchPrompt, resumeSession, close, onOutputs }: EvalOverlayProps) {
   const { t } = useLang();
-  const [tab, setTab] = useState<TabId>(initialTab ?? 'overview');
+  const [tab, setTab] = useState<TabId>('overview');
   const [notice, setNotice] = useState<string | null>(null);
   /** What a cross-link points at inside the view it opens (an anchor id, or ``case:<id>``). */
   const [focus, setFocus] = useState<string | undefined>(undefined);

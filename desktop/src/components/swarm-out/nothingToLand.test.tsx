@@ -48,7 +48,7 @@ function nothingBack(over: Partial<SwarmOutRun> = {}): SwarmOutRun {
 }
 
 const card = (r: SwarmOutRun) => render(<RunOverlay runs={[r]} asks={[]} order={[r.dispatch_id]} id={r.dispatch_id} now={NOW}
-  onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onFileOpened={vi.fn()} onReload={vi.fn()} />);
+  onSelect={vi.fn()} onSettled={vi.fn()} onClose={vi.fn()} onReload={vi.fn()} />);
 
 const states = () => within(screen.getByTestId('swarm-out-card-track')).getAllByTestId('swarm-out-card-station')
   .map((s) => `${s.dataset.station}:${s.dataset.state}`);

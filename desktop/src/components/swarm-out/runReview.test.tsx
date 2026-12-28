@@ -7,7 +7,7 @@
  *  - the commands: does the pop-up offer exactly the backend's actions, and does each call
  *    its route (accept on the result shown, landed by hand, stop, a correction with its
  *    text, discard with the note); a single key never fires while typing;
- *  - opened from a list: J walks the runs waiting for you, a settled run moves the card on,
+ *  - opened from a list: J walks the runs of the list, a settled run moves the card on,
  *    and what is half written or half answered is never lost;
  *  - does an accepted run open its session read-only;
  *  - does the tab's count follow the stage, and does it read the panel's own judgment
@@ -328,19 +328,20 @@ const list = (runs: SwarmOutRun[], open: ((s: string, t: string, ro?: boolean) =
 };
 
 describe('the card, opened from a list', () => {
-  it('a click opens the card; J walks the runs waiting for you; a settled run moves the card on', async () => {
+  it('a click opens the card; J walks the runs of the list; a settled run moves the card on', async () => {
     readable();
     list([run('a1', 'awaiting'), run('a2', 'awaiting'), run('r1', 'running')]);
     fireEvent.click(screen.getAllByTestId('row')[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
-    expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
+    expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Run 1 / 2');
     fireEvent.keyDown(window, { key: 'j' });
-    expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 2 / 2');
+    expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Run 2 / 2');
     await canAccept();
     fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-accept'));
     await waitFor(() => expect(svc.accept).toHaveBeenCalledTimes(1));
     // the accepted run leaves the order: one left
-    await waitFor(() => expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 1'));
+    await waitFor(() => expect(screen.queryByTestId('swarm-out-review-position')).toBeNull());
+    expect(screen.getByTestId('swarm-out-review-title').textContent).toContain('a1');
     await canAccept();
     fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
     await waitFor(() => expect(svc.accept).toHaveBeenCalledTimes(2));
@@ -357,7 +358,7 @@ describe('the card, opened from a list', () => {
     fireEvent.click(within(overlay).getByTestId('swarm-out-review-state'));   // focus off the box
     fireEvent.keyDown(window, { key: 'j' });
     fireEvent.mouseDown(overlay);
-    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
+    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Run 1 / 2');
     expect((screen.getByTestId('swarm-out-review-box') as HTMLTextAreaElement).value).toBe('half written');
     fireEvent.keyDown(screen.getByTestId('swarm-out-review-box'), { key: 'Escape' });
     expect(screen.getByTestId('swarm-out-command-panel')).toBeTruthy();       // back to the commands, card still open
@@ -377,7 +378,7 @@ describe('the card, opened from a list', () => {
     fireEvent.keyDown(document.body, { key: 'j' });
     fireEvent.mouseDown(overlay);
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
+    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Run 1 / 2');
     expect((within(overlay).getByPlaceholderText(/Enter your custom answer/) as HTMLInputElement).value).toBe('80');
     expect(within(overlay).getByTestId('swarm-out-review-waits')).toBeTruthy()
   });
@@ -464,25 +465,14 @@ describe('the big card', () => {
   const record = (result: unknown) => ({ dispatch_id: 'x1', record: { result, fetch_error: null, checked_at: ENDED, fetched_at: ENDED } }) as never;
   const card = (r: SwarmOutRun, over: Partial<Parameters<typeof RunOverlay>[0]> = {}) => {
     const props = { runs: [r], asks: [], order: [r.dispatch_id], id: r.dispatch_id, now: NOW,
-      onSelect: vi.fn(), onSettled: vi.fn(), onClose: vi.fn(), onFileOpened: vi.fn(), onReload: vi.fn(), ...over };
+      onSelect: vi.fn(), onSettled: vi.fn(), onClose: vi.fn(), onReload: vi.fn(), ...over };
     render(<RunOverlay {...props} />);
     return props;
   };
   const withFile = () => record({ ...run('x1', 'awaiting').result, report: 'Done.', report_chars: 5,
     work: { ...run('x1', 'awaiting').result!.work, files: [{ path: '/hive/r.md', kind: 'content', local: 'Projects/P/deliverables/hive/x/r.md' }] } });
 
-  it('opened from the history, settling a record closes the card and drops it from J / K', async () => {
-    readable();
-    const p = card(run('x1', 'awaiting'), { walk: 'records', order: ['x0', 'x1', 'x2'] });
-    await canAccept();
-    fireEvent.click(screen.getByTestId('swarm-out-cmd-accept'));
-    await waitFor(() => expect(p.onClose).toHaveBeenCalled());
-    expect(p.onSettled).toHaveBeenCalledWith('x1');
-    expect(p.onSelect).not.toHaveBeenCalled();   // never on to the next record
-    expect(screen.getByTestId('swarm-out-review-position').textContent).toBe('Record 2 / 3');
-  });
-
-  it('a file opened by a click inside closes it (and the host); one an agent opens does not', async () => {
+  it('a file opened by a click inside closes it; one an agent opens does not', async () => {
     svc.result.mockResolvedValue(withFile());
     const p = card(run('x1', 'awaiting'));
     const row = await screen.findByTestId('swarm-out-review-file');
@@ -491,7 +481,6 @@ describe('the big card', () => {
     expect(p.onClose).not.toHaveBeenCalled();
     fireEvent.click(row.querySelector('button')!);
     expect(p.onClose).toHaveBeenCalledTimes(1);
-    expect(p.onFileOpened).toHaveBeenCalledTimes(1);
   });
 
   it('a record read with no result says why, never "loading" forever', async () => {

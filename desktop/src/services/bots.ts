@@ -120,9 +120,6 @@ export interface PublishedComment {
   at: string;
 }
 
-/** What the person should do about a reviewed change, computed by rule in the backend
- *  (core/bots/review_table.advice): never a model's opinion. */
-export type ReviewAdvice = 'fix_after_merge' | 'wait' | 'dont_approve' | 'approve' | 'none';
 /** A Bot comment's state now: fixed, open (the source says not fixed), kept (not written
  *  on the change) or unknown (no live state for it). */
 export type FindingState = 'open' | 'fixed' | 'kept' | 'unknown';
@@ -222,16 +219,12 @@ export interface ReviewedChange {
   read_late?: boolean;
   /** oldest first */
   changes?: ReviewNews[];
-  /** false: the state is what the records last saw (``live_error`` says why) */
+  /** false: the state is what the records last saw */
   live: boolean;
-  live_error: string;
-  advice: ReviewAdvice;
   /** the stored state is older than a few polls, or was never read: never offered for approval */
   stale?: boolean;
   /** when the Bot runtime last read the change's state (null: never; absent: a final row) */
   live_at?: string | null;
-  /** open, not approved, no newer version, advice approve and its state fresh: the only rows offered for approval */
-  can_approve?: boolean;
 }
 
 export interface ReviewTable {
@@ -255,7 +248,6 @@ export interface WakeRecord {
   reason?: string;
   /** a review Bot's wake also carries one review row per change it reviewed */
   actions?: Array<WakeAction | ReviewRow>;
-  threads?: Array<{ thread: string; input: string; external: boolean }>;
   measures?: Record<string, number | null>;
 }
 
@@ -392,8 +384,7 @@ export interface ReviewBar {
 export interface BotDetail extends BotCard {
   /** a review Bot only (it names a method or reads code_review): the accepted method copy,
    *  whether its skill holds a newer one, and the packages or repositories it reviews */
-  method?: { name: string; text: string | null; sha: string | null; newer: boolean;
-    upstream_sha: string | null; why: string } | null;
+  method?: { name: string; text: string | null; sha: string | null; newer: boolean; why: string } | null;
   review_scope?: string[];
   /** a review Bot only: its review bar (bot.yaml `review`) */
   review?: ReviewBar;
@@ -428,7 +419,6 @@ export interface BotDetail extends BotCard {
     method?: { name: string; text: string | null; sha: string | null; why?: string } | null };
   watch?: WatchList;
   summary: {
-    failure_streak: number;
     /** what the Bot keeps track of; an open loop has ``loop`` (promised / waiting) */
     open_items: Array<{ item: string; thread: string; what: string; due: string; loop?: string }>;
     open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string;
@@ -546,30 +536,30 @@ export const botsService = {
     return (await api.put<CruxSetup>('/bots/review-sources/crux',
       { alias, host, own_changes: ownChanges })).data;
   },
-  /** The person answered (or dismissed) what the Bot asked. */
-  async closeEscalation(id: string, escalation: string, why: 'answered' | 'dismissed' = 'answered'): Promise<void> {
-    await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why });
+  /** The person answered what the Bot asked. */
+  async closeEscalation(id: string, escalation: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/escalations/${enc(escalation)}/close`, { why: 'answered' });
   },
-  /** The person closed something the Bot keeps track of that is not an open loop. */
   /** The comments the Bot's reviews kept for the person, the last 30 days, newest first. */
   async keptComments(id: string): Promise<KeptComment[]> {
     return (await api.get<{ comments: KeptComment[] }>(`/bots/${enc(id)}/kept-comments`)).data.comments;
   },
-  async closeTracked(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
-    await api.post(`/bots/${enc(id)}/tracked/${enc(item)}/close`, { why });
+  /** The person closed something the Bot keeps track of that is not an open loop. */
+  async closeTracked(id: string, item: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/tracked/${enc(item)}/close`, { why: 'done' });
   },
-  /** The person closed an open loop (done, or not needed any more). */
-  async closeLoop(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
-    await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why });
+  /** The person closed an open loop. */
+  async closeLoop(id: string, item: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why: 'done' });
   },
-  /** A review Bot's changes of the last *days* days with their state as the Bot runtime
+  /** A review Bot's changes of the last 7 days with their state as the Bot runtime
    *  keeps it (never read from the review source on this call; the person's own read: it
    *  sends the caller key, services/callerKey.ts). */
-  async reviews(id: string, days = 7): Promise<ReviewTable> {
+  async reviews(id: string): Promise<ReviewTable> {
     const data = (await api.get<ReviewTable>(`/bots/${enc(id)}/reviews`,
-      { params: { days }, callerKeyOnRead: true })).data;
+      { params: { days: 7 }, callerKeyOnRead: true })).data;
     return {
-      days: data?.days ?? days,
+      days: data?.days ?? 7,
       rows: Array.isArray(data?.rows) ? data.rows : [],
       counts: data?.counts ?? { reviewed: 0, need_you: 0, approve: 0, done: 0 },
       read_at: data?.read_at ?? null,
@@ -582,9 +572,9 @@ export const botsService = {
     await api.post(`/bots/${enc(id)}/reviews/refresh`, null);
   },
   /** The person's choice about one comment or kept item of the Work page (recorded in the
-   *  Bot's ledger); `todo`: the ToDo made to follow it up. */
-  async reviewChoice(id: string, item: string, choice: ReviewChoice, todo?: string): Promise<void> {
-    await api.post(`/bots/${enc(id)}/reviews/choice`, todo ? { item, choice, todo } : { item, choice });
+   *  Bot's ledger). */
+  async reviewChoice(id: string, item: string, choice: ReviewChoice): Promise<void> {
+    await api.post(`/bots/${enc(id)}/reviews/choice`, { item, choice });
   },
   /** The comments a review Bot published in the person's name, newest first, last 30 days. */
   async publishedComments(id: string): Promise<PublishedComment[]> {

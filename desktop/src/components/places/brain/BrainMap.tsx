@@ -21,8 +21,8 @@ import type { SectionKey } from '../../../services/ddd';
 import { SECTION_ORDER } from '../../layout/brainMapModel';
 
 export type BrainMapTarget = 'need' | 'agent' | 'reflect' | 'eval' | 'browse' | 'runs';
-/** A part's status dot: healthy, attention, needs you, busy; undefined = no dot. */
-export type MapTone = 'ok' | 'attention' | 'needs' | 'busy';
+/** A part's status dot: healthy, attention, needs you; undefined = no dot. */
+export type MapTone = 'ok' | 'attention' | 'needs';
 /** One Runs lane (``pipelineRows.Lane`` without the row it came from). */
 export interface MapLane {
   key: string;
@@ -80,7 +80,6 @@ const DOT_FILL: Record<MapTone, string> = {
   ok: 'fill-[var(--color-status-success)]',
   attention: 'fill-[var(--color-status-warning)]',
   needs: 'fill-[var(--color-status-error)]',
-  busy: 'fill-[var(--color-primary)]',
 };
 /** Part outlines: 1.5px on screen at any map width (the viewBox scales down to ~0.85). */
 const OUTLINE = { strokeWidth: 1.5, vectorEffect: 'non-scaling-stroke' as const };

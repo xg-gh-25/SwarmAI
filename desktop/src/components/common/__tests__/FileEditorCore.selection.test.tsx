@@ -27,7 +27,7 @@ vi.mock('../../../services/api', () => ({
   default: { get: vi.fn().mockResolvedValue({ data: {} }), put: vi.fn(), post: vi.fn() },
 }));
 
-const base = { workspaceId: '', onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn(), variant: 'panel' as const };
+const base = { onSave: vi.fn().mockResolvedValue(undefined), onClose: vi.fn() };
 const md = { ...base, filePath: 'docs/a.md', fileName: 'a.md', initialContent: '# Title\n\nalpha beta\ngamma\n' };
 
 let injected: InjectChatInputDetail[];

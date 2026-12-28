@@ -17,7 +17,6 @@
     "resumed": "这里曾连不上模型，恢复后回复继续。"
   },
   "restartContinued": "重启后自动继续",
-  "title": "对话",
   "welcome": {
     "needsYou": "需要你",
     "openAll": "全部打开",
@@ -70,9 +69,6 @@
     "contextRefreshed": "上下文已刷新",
     "sessionResumed": "会话已恢复",
     "errorFallback": "出错了"
-  },
-  "escalation": {
-    "recommended": "建议"
   },
   "permission": {
     "title": "需要你批准",

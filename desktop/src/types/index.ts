@@ -24,19 +24,9 @@ export interface Agent {
   name: string;
   description?: string;
   model?: string;
-  permissionMode: 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-  allowedTools: string[];
   pluginIds: string[];
   allowedSkills: string[];
   allowAllSkills: boolean;
-  enableBashTool: boolean;
-  enableFileTools: boolean;
-  enableWebTools: boolean;
-  enableSafetyChecks: boolean;
-  globalUserMode: boolean;
-  enableHumanApproval: boolean;
-  // sandboxEnabled removed — sandbox is app-level (config.json), not per-agent
-  isSystemAgent: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,8 +38,6 @@ export interface Skill {
   description: string;
   version: string;
   sourceTier: 'built-in' | 'ddd' | 'user' | 'plugin';  // 'ddd' = DDD-owned domain skill (backend has it; was missing here)
-  readOnly: boolean;        // true for built-in and plugin
-  content?: string;         // only present in detail endpoint
   category: string;         // user-facing group (Capabilities domain); 'Utilities' fallback
   visibility: 'public' | 'internal';  // internal = owner-only (backend-filtered for non-owner)
   tier: 'always' | 'lazy';  // load tier (Capabilities panel faint marker); 'lazy' fallback

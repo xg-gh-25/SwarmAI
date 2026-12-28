@@ -4,8 +4,7 @@
  * Drawn from ../look (docs/design/2026-12-28-page-look.md). Styles: ./place.css, and
  * ../bots/bots.css for what looks the same on the Bots page.
  *
- * - `PlacePage`     the scrolling page; `width="text"` for a page that is read, `side` for a
- *                   list of its own on the left (Brain)
+ * - `PlacePage`     the scrolling page; `width="text"` for a page that is read
  * - `PlaceHead`     the page's first line answers its question ("6 made today"); the bar above
  *                   already says which page it is
  * - `PlaceSearch`   the search, plain or (`big`) the first thing on the page; Escape clears it
@@ -14,7 +13,7 @@
  * - `Rows`          the card that rows stand in: `Entry`, `FileRow`, or the look's own rows
  * - `Entry`         a sentence that opens in place
  * - `FileRow`       one file, lit while it is open beside the page
- * - `State`         working / waiting / done, in words
+ * - `State`         working / waiting, in words
  * - `usePressed`    what was pressed last on it
  * - `Marked`        a text with the searched words marked
  */
@@ -46,8 +45,8 @@ export const pressedIn = (el: Element, at: RefObject<Element | null>) => (at.cur
 /** The page in its narrow form is another length: opening a file keeps its row in sight, and
  *  closing it brings back the scroll the page had before. */
 /** `scrollRef`: the scrolling element, for a page that keeps a place of its own in it. */
-export function PlacePage({ children, width, side, testid, scrollRef }: {
-  children: ReactNode; width?: 'text'; side?: ReactNode; testid: string; scrollRef?: RefObject<HTMLDivElement | null>;
+export function PlacePage({ children, width, testid, scrollRef }: {
+  children: ReactNode; width?: 'text'; testid: string; scrollRef?: RefObject<HTMLDivElement | null>;
 }) {
   const beside = !!usePageCanvas().file;
   const own = useRef<HTMLDivElement>(null);
@@ -64,7 +63,6 @@ export function PlacePage({ children, width, side, testid, scrollRef }: {
   }, [beside, ref, pressed]);
   return (
     <div className="place-page" data-testid={testid}>
-      {side}
       <div ref={ref} className="pl-work" onScroll={(e) => { if (!beside && e.target === e.currentTarget) was.current = e.currentTarget.scrollTop; }}><div className="pl-in" data-width={width}>{children}</div></div>
     </div>
   );
@@ -92,13 +90,13 @@ export function PlaceSearch({ value, onChange, label, big, testid }: {
 }
 
 export function Kinds<K extends string>({ value, onChange, items, label, testid }: {
-  value: K; onChange: (k: K) => void; label: string; testid: string; items: Array<{ key: K; label: string; icon?: string }>;
+  value: K; onChange: (k: K) => void; label: string; testid: string; items: Array<{ key: K; label: string }>;
 }) {
   return (
     <div className="lk-seg pl-kinds" role="group" aria-label={label} data-testid={testid}>
       {items.map((x) => (
         <button key={x.key} type="button" aria-pressed={x.key === value} data-testid={`${testid}-${x.key}`}
-          onClick={() => onChange(x.key)}>{x.icon && <Icon n={x.icon} />}{x.label}</button>
+          onClick={() => onChange(x.key)}>{x.label}</button>
       ))}
     </div>
   );
@@ -137,8 +135,8 @@ export function Quiet({ groups, testid, title, openKey: held, onOpenKey }: {
   );
 }
 
-export function Rows({ children, testid }: { children: ReactNode; testid?: string }) {
-  return <div className="lk-card"><div className="lk-rows" data-testid={testid}>{children}</div></div>;
+export function Rows({ children }: { children: ReactNode }) {
+  return <div className="lk-card"><div className="lk-rows">{children}</div></div>;
 }
 
 /** Closed by default; `open`/`onToggle` when the page holds which one is open. */
@@ -166,7 +164,7 @@ export function FileRow({ icon = 'description', hue = 0, title, side, open, onOp
   );
 }
 
-export function State({ state, children }: { state: 'working' | 'waiting' | 'done'; children: ReactNode }) {
+export function State({ state, children }: { state: 'working' | 'waiting'; children: ReactNode }) {
   return <span className="pl-state" data-state={state}><i aria-hidden />{children}</span>;
 }
 

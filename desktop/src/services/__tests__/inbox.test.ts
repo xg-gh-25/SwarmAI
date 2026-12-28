@@ -54,7 +54,7 @@ describe('inbox client: the schema is covered', () => {
     expect(routes.length).toBeGreaterThan(20); // the scan really reads the docstring
     expect(routes).toContainEqual({ method: 'PATCH', path: '/api/inbox/sources/{id}' });
     respond.mockImplementation(() => ({ data: {}, status: 200 }));
-    await inboxService.counts();
+    await inboxService.counts('inbox');
     for (const lane of ['reply', 'proposed', 'aware', 'trend'] as const) await inboxService.items(lane);
     await inboxService.answered('inbox');
     await inboxService.groups('inbox');
@@ -140,12 +140,11 @@ describe('inbox client: send', () => {
     expect([400, 500, 502].map(cfg.validateStatus)).toEqual([false, false, false]);
   });
 
-  it("a refused caller's 403 carries its reason code", async () => {
+  it("a refused caller's 403 carries its sentence", async () => {
     // middleware/error_handler.caller_refused_handler: {detail: <sentence>, code}
     respond.mockImplementation(() => ({ status: 403, data: { detail: "sending a message is the person's decision (asked by: agent)", code: 'not_the_person' } }));
     const r = await inboxService.send('i1', { draft_id: null, text: 'x', target_sha: 's' });
-    expect(r).toEqual({ ok: false, refusal: { status: 403, code: 'forbidden', message: "sending a message is the person's decision (asked by: agent)", spans: [], reason: 'not_the_person' } });
-    expect(parseSendRefusal(403, { detail: 'a job may not do this', code: 'caller_refused' }).reason).toBe('caller_refused');
+    expect(r).toEqual({ ok: false, refusal: { status: 403, code: 'forbidden', message: "sending a message is the person's decision (asked by: agent)", spans: [] } });
   });
 
   it('a 403 with a sentence is a forbidden refusal carrying that sentence', async () => {
@@ -164,7 +163,6 @@ describe('inbox client: send', () => {
     const target = { label: 'x', recipients: ['a@b'], public: false, flags: [], target_sha: 'n', can_send: true };
     expect(parseSendRefusal(409, { detail: { code: 'target_changed', message: 'm', spans: [], target, reason: '' } }))
       .toEqual({ status: 409, code: 'target_changed', message: 'm', spans: [], target });
-    // a refusal of the contract carries no caller reason (SendRefusalOut.reason is unused)
     expect(parseSendRefusal(409, { detail: { code: 'not_open', message: 'the item is done', spans: [], target: null, reason: 'x' } }))
       .toEqual({ status: 409, code: 'not_open', message: 'the item is done', spans: [] });
     expect(parseSendRefusal(409, null).code).toBe('conflict');
@@ -198,9 +196,7 @@ describe('inbox client: sources', () => {
 describe('inbox client: tolerant reads', () => {
   it('counts from a body that is not the schema are zeros', async () => {
     respond.mockImplementation(() => ({ status: 200, data: [] }));
-    expect(await inboxService.counts()).toEqual({
-      reply: 0, proposed: 0, aware: 0, trend: 0, sends_need_you: 0, skipped: 0, unhealthy_sources: [], updated_at: null,
-    });
+    expect(await inboxService.counts('inbox')).toEqual({ sends_need_you: 0, updated_at: null });
   });
 
   it('feeds are read from {sources} and mapped to the FeedSource shape', async () => {

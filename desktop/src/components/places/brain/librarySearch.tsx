@@ -58,7 +58,7 @@ export function LibrarySearch({ typed, words, waiting, more }: { typed: string; 
   };
   return (
     <section data-testid="library-found" aria-busy={pending}>
-      <h3 className="pl-zone" data-first role="status" data-testid="library-found-status">
+      <h3 className="pl-zone" role="status" data-testid="library-found-status">
         {pending ? t('ui.LibraryView.searching') : failed ? typed : t('ui.LibraryView.hits', { count: hits.length, query: typed })}
       </h3>
       {failed && <OverlayError testid="library-search-error" retryTestid="library-search-retry" message={t('ui.LibraryView.searchFailed')} onRetry={() => { void q.refetch(); }} />}

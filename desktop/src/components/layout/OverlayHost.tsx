@@ -4,12 +4,12 @@
  * A page is not a panel over the chat: it takes the whole content row, on the window's own
  * colour, the way the Swarm Out dashboard does. Its bar takes the tab strip's row
  * (ChatHeader draws it: the way back to the chats, the place's name in its colour), and
- * this component fills that bar's slot (pageBar) with the page's own part: the place's
- * tabs, where the person is inside the shown surface (overlayCrumbs), and at the right end
- * the surface's own controls (through HeaderSlotContext). With no bar on screen
+ * this component fills that bar's slot (pageBar) with the page's own part: the way back to
+ * the surface it was opened from, and at the right end the surface's own controls (through
+ * HeaderSlotContext). With no bar on screen
  * (a test, a host rendered on its own) the same part is a header above the content.
  *
- * What a page is called, its tabs and its colour come from navTable (PLACES, SURFACES); its
+ * What a page is called and its colour come from navTable (PLACES, SURFACES); its
  * content from the registry (overlayRegistry). Only one page shows at a time, and pages hold
  * no message box: talking happens in the chat tabs and in Swarm Out, and a page that needs
  * words sends its item there (overlayRegistry.dispatchPrompt).
@@ -22,7 +22,7 @@
  * A surface that throws shows its error in its own place (ErrorBoundary): the bar, the nav
  * and the rest of the app keep working.
  */
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -30,14 +30,12 @@ import { useOverlay } from '../../contexts/OverlayContext';
 import type { OverlayId } from './overlayIds';
 import { getOverlaySpec, getOverlayCtxBridge } from './overlayRegistry';
 import { PLACES, placeOf, surfaceOf } from './navTable';
-import { prefetchNav } from './overlayQueries';
-import { HeaderSlotContext, ViewSwitch } from '../overlay';
+import { HeaderSlotContext } from '../overlay';
 import { SettingsRail } from './SettingsRail';
 import { pageBar } from './pageBar';
 import { overlayTiming, timingOpen, timingMounted, timingClose } from './overlayTiming';
 import { useEscape, useLayerFocus } from '../../hooks/useLayer';
 import { ErrorBoundary } from '../common/ErrorBoundary';
-import { OverlayCrumbsContext, type Crumb } from './overlayCrumbs';
 import { PageCanvasFrame, PageFileViewers } from '../places/PageCanvas';
 import { pageFiles } from '../places/pageFiles';
 
@@ -61,12 +59,6 @@ function Page() {
   // the bar's place for the shown surface's own controls (state, so a surface that mounted
   // first draws there once it exists)
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-
-  // the shown surface's breadcrumb, kept with the id that set it: another surface starts
-  // without one (the old surface's cleanup runs after the new one is painted)
-  const [crumbState, setCrumbState] = useState<{ id: OverlayId | null; crumbs: Crumb[] | null }>({ id: null, crumbs: null });
-  const setCrumbs = useCallback((c: Crumb[] | null) => setCrumbState({ id, crumbs: c }), [id]);
-  const crumbs = crumbState.id === id ? crumbState.crumbs : null;
 
   // dev-only timing table (overlayTiming): open → code mounted, open → data. A layout
   // effect: content that is already loaded marks its mount in the same commit, after this
@@ -93,33 +85,17 @@ function Page() {
   const framed = (content: ReactNode) => (placeId && place?.files ? <PageCanvasFrame place={placeId}>{content}</PageCanvasFrame> : content);
   const parent = surface?.parent;
   const title = place ? t(place.labelKey) : id;
-  const tabs = !parent ? place?.tabs : undefined;
-  const chooseTab = (next: OverlayId) => { if (next !== id) openOverlay(next); };
 
   const head = (
     <>
       {parent && (
         <button type="button" onClick={() => openOverlay(parent)} className="swarm-out-back" data-testid="page-parent"
-          aria-label={t('ui.OverlayHost.backTo', { name: t(surfaceOf(parent)!.labelKey) })}>
+          aria-label={t('ui.OverlayHost.backTo', { name: t(surfaceOf(parent)!.labelKey!) })}>
           <span className="material-symbols-outlined icon-sm" aria-hidden>arrow_back</span>
-          {t(surfaceOf(parent)!.labelKey)}
+          {t(surfaceOf(parent)!.labelKey!)}
         </button>
       )}
-      {parent && <Step>{surface ? t(surface.labelKey) : id}</Step>}
-      {tabs && (
-        // loaded on hover, like the nav entry itself
-        <div className="flex-none" onMouseOver={(e) => {
-          const over = (e.target as Element).closest('[data-testid^="page-tab-"]')?.getAttribute('data-testid')?.slice('page-tab-'.length);
-          if (over && queryClient && surfaceOf(over)) prefetchNav(queryClient, over as OverlayId, { agentId });
-        }}>
-          <ViewSwitch label={title} testid="page-tabs" value={id} onChange={chooseTab}
-            items={tabs.map((k) => ({ key: k, label: t(surfaceOf(k)!.labelKey), testid: `page-tab-${k}` }))} />
-        </div>
-      )}
-      {crumbs?.map((c, i) => (
-        <Step key={`${i}:${c.label}`} testid={c.testid} current={i === crumbs.length - 1}
-          onClick={i < crumbs.length - 1 ? c.onClick : undefined}>{c.label}</Step>
-      ))}
+      {parent && <Step>{t(surface!.labelKey!)}</Step>}
       <div ref={setSlot} className="page-slot" data-testid="page-slot" />
     </>
   );
@@ -146,11 +122,9 @@ function Page() {
             )}>
               {/* ctx = the host's close + the reactive agentId (OverlayContext) + ChatPage's
                   ref-backed handlers (the module bridge: stable, never stale) */}
-              <OverlayCrumbsContext.Provider value={setCrumbs}>
-                <HeaderSlotContext.Provider value={slot}>
-                  {framed(spec.render({ close: closeOverlay, agentId, ...getOverlayCtxBridge() }))}
-                </HeaderSlotContext.Provider>
-              </OverlayCrumbsContext.Provider>
+              <HeaderSlotContext.Provider value={slot}>
+                {framed(spec.render({ close: closeOverlay, agentId, ...getOverlayCtxBridge() }))}
+              </HeaderSlotContext.Provider>
               {overlayTiming.enabled && <ContentMountMark id={id} />}
             </Suspense>
           </ErrorBoundary>
@@ -160,16 +134,12 @@ function Page() {
   );
 }
 
-/** One step of where the person is inside the page, after its name. */
-function Step({ children, current, onClick, testid }: { children: ReactNode; current?: boolean; onClick?: () => void; testid?: string }) {
+/** Where the person is inside the page, after the way back. */
+function Step({ children }: { children: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-2.5 text-body" data-testid="page-crumb">
       <span className="text-[var(--color-text-muted)]" aria-hidden>›</span>
-      {onClick ? (
-        <button type="button" onClick={onClick} data-testid={testid} className="truncate text-[var(--color-text-secondary)] hover:text-[var(--color-text)]">{children}</button>
-      ) : (
-        <span className="truncate font-semibold text-[var(--color-text)]" data-testid={testid} aria-current={current ? 'page' : undefined}>{children}</span>
-      )}
+      <span className="truncate font-semibold text-[var(--color-text)]">{children}</span>
     </span>
   );
 }

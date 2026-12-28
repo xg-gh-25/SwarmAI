@@ -28,7 +28,7 @@ export function BetterRecall({ onOpen }: { onOpen: (id: OverlayId) => void }) {
   }
   const { contexts, stores: s } = q.data;
   const first = contexts.session_prompt ?? NONE;
-  const places: Array<{ key: string; name: string; value: string | null; to?: OverlayId }> = [
+  const places: Array<{ key: string; name: string; value: string | null; to: OverlayId }> = [
     { key: 'projects', name: s.projects ? t('ui.BetterView.storeProjects', { count: s.projects.brains }) : t('ui.BetterView.storeProjectsName'), value: s.projects && t('ui.BetterView.entries', { count: s.projects.entries }), to: 'brain-hub' },
     { key: 'general', name: t('ui.BetterView.storeGeneral'), value: s.general && t('ui.BetterView.files', { count: s.general.files }), to: 'library' },
     { key: 'sessions', name: t('ui.BetterView.storeSessions'), value: s.sessions != null ? t('ui.BetterView.chats', { count: s.sessions }) : null, to: 'history' },
@@ -52,7 +52,7 @@ export function BetterRecall({ onOpen }: { onOpen: (id: OverlayId) => void }) {
         );
       })}
       <h4 className="bv-label">{t('ui.BetterView.stores')}</h4>
-      <div className="bv-flush">{places.map((p) => <NumberRow key={p.key} title={p.name} n={p.value ?? '—'} onClick={() => p.to && onOpen(p.to)} testid={`better-store-${p.key}`} />)}</div>
+      <div className="bv-flush">{places.map((p) => <NumberRow key={p.key} title={p.name} n={p.value ?? '—'} onClick={() => onOpen(p.to)} testid={`better-store-${p.key}`} />)}</div>
     </div>
   );
 }

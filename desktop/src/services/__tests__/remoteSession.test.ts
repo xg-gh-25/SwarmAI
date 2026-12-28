@@ -42,7 +42,6 @@ beforeEach(() => {
     m.mockReset();
     m.mockResolvedValue(okResponse() as never);
   }
-  chatService._messageEtags.clear();
   chatService._pageEtags.clear();
 });
 
@@ -103,12 +102,6 @@ const msgHeaders = {};
 const ROWS: Row[] = [
   { name: 'getSession', verb: 'get', call: (s) => chatService.getSession(s),
     local: (s) => [`/chat/sessions/${s}`], path: (s) => `/chat/sessions/${s}` },
-  { name: 'getSessionMessages', verb: 'get', call: (s) => chatService.getSessionMessages(s),
-    local: (s) => [`/chat/sessions/${s}/messages`, { headers: msgHeaders, validateStatus: expect.any(Function) }],
-    path: (s) => `/chat/sessions/${s}/messages` },
-  { name: 'getSessionMessagesPaginated', verb: 'get', call: (s) => chatService.getSessionMessagesPaginated(s, 50, 'm1'),
-    local: (s) => [`/chat/sessions/${s}/messages?limit=50&before_id=m1`, { headers: msgHeaders, validateStatus: expect.any(Function) }],
-    path: (s) => `/chat/sessions/${s}/messages?limit=50&before_id=m1` },
   { name: 'getSessionMessagesPage', verb: 'get', call: (s) => chatService.getSessionMessagesPage(s, 20, 'm2'),
     local: (s) => [`/chat/sessions/${s}/messages?turns=20&before_id=m2`, { headers: msgHeaders, validateStatus: expect.any(Function) }],
     path: (s) => `/chat/sessions/${s}/messages?turns=20&before_id=m2` },
@@ -143,11 +136,8 @@ const ROWS: Row[] = [
     local: (s) => [`/chat/stop/${s}`], path: (s) => `/chat/stop/${s}`, body: {} },
   { name: 'stopTask', verb: 'post', call: (s) => chatService.stopTask(s, 'task-1'),
     local: (s) => [`/chat/stop/${s}/task/task-1`], path: (s) => `/chat/stop/${s}/task/task-1`, body: {} },
-  { name: 'compactSession (no instructions)', verb: 'post', call: (s) => chatService.compactSession(s),
-    local: (s) => [`/chat/compact/${s}`, undefined], path: (s) => `/chat/compact/${s}`, body: {} },
-  { name: 'compactSession (instructions)', verb: 'post', call: (s) => chatService.compactSession(s, 'keep it'),
-    local: (s) => [`/chat/compact/${s}`, { instructions: 'keep it' }], path: (s) => `/chat/compact/${s}`,
-    body: { instructions: 'keep it' } },
+  { name: 'compactSession', verb: 'post', call: (s) => chatService.compactSession(s),
+    local: (s) => [`/chat/compact/${s}`], path: (s) => `/chat/compact/${s}`, body: {} },
   { name: 'refreshSession', verb: 'post', call: (s) => chatService.refreshSession(s),
     local: (s) => [`/chat/refresh/${s}`], path: (s) => `/chat/refresh/${s}`, body: {} },
   { name: 'cancelPending', verb: 'delete', call: (s) => chatService.cancelPending(s, 'cid-1'),

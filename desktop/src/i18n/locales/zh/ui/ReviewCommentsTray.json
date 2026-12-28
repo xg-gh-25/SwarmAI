@@ -11,7 +11,6 @@
   "confirmClear_other": "确定清除 {{count}} 条？",
   "noChat": "这里没有可发送的聊天，评论已保留。",
   "appendedToDraft": "已加到你聊天草稿的后面，按 Enter 发送。",
-  "sent": "已发送到聊天。",
   "previewSelection": "预览中的选中内容",
   "line": "第 {{line}} 行",
   "lines": "第 {{start}}-{{end}} 行",

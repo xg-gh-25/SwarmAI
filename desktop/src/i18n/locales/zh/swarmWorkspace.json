@@ -1,9 +1,0 @@
-{
-  "warning": {
-    "continueAnyway": "仍然继续",
-    "deleteTitle": "无法删除系统工作区",
-    "deleteMessage": "Swarm 工作区是受保护的系统工作区，不能删除。SwarmAI 的内部运行依赖它。",
-    "editTitle": "系统工作区警告",
-    "editMessage": "你正要修改 Swarm 工作区里的文件。这是 SwarmAI 内部运行使用的受保护系统工作区，修改这些文件可能影响 SwarmAI 的功能。"
-  }
-}

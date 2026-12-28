@@ -53,5 +53,5 @@ export const DECK_VIEW: PollinateWorkView = {
   brief: '# Brief\nWho: ACME leadership\nThesis: one line',
   outputs: [{ path: `${DECK_DIR}/out/deck.html`, name: 'deck.html', bytes: 2_400_000, files: null }, { path: null, name: 'slides', bytes: null, files: 31 }],
   slides: [{ n: 1, id: 's-1', image: `${DECK_DIR}/out/slides/01-s-1.png`, changed: false }, { n: 2, id: 's-7f3a', image: `${DECK_DIR}/out/slides/02-s-7f3a.png`, changed: true }],
-  scenes: [], session: 'chat-deck',
+  scenes: [],
 };

@@ -1,6 +1,6 @@
 /**
  * The Swarm Out run card's shared parts (design docs/design/2026-10-28-swarm-out-run-results.md):
- * ``Dot`` (a status dot in a tone) and ``Stats`` (a run's facts as cells, on its cost
+ * ``Stats`` (a run's facts as cells, on its cost
  * record, ./RunRecord; styles: run/run.css).
  * The Swarm Out run view itself is RunBoard.
  *
@@ -11,13 +11,7 @@
  */
 
 import { type RunStat } from './live';
-import { dotStyle, TONE_VAR, type Tone } from './tone';
-
-
-/** A small status dot in a tone (./tone). */
-export function Dot({ tone, className = '' }: { tone: Tone; className?: string }) {
-  return <span aria-hidden className={`inline-block w-[7px] h-[7px] rounded-full flex-shrink-0 ${className}`} style={dotStyle(tone)} data-tone={tone} />;
-}
+import { TONE_VAR } from './tone';
 
 /** The card's facts as cells (label over value), wrapping to as many columns as fit; a
  *  strong cell (the total cost, the billed tokens) reads a size up. */

@@ -66,7 +66,7 @@ export function useAct(it: AttentionEntry) {
   }, [busy, toHead]);
   /** Run `fn` for button `key`. `said`: the item is decided by it, in these words; without it
    *  the item stays (a recovery is only recorded, more changes are left) and is read again. */
-  const run = async (key: string, fn: () => Promise<unknown>, said?: string): Promise<boolean> => {
+  const run = async (key: string, fn: () => Promise<unknown>, said?: string): Promise<void> => {
     pressed.current = focusFree() ? null : document.activeElement as HTMLElement;
     setBusy(key);
     setError('');
@@ -74,10 +74,8 @@ export function useAct(it: AttentionEntry) {
       await fn();
       if (said !== undefined) settle(qc, it, said);
       else await invalidateOverlay(qc, 'needs-you');
-      return true;
     } catch (e) {
       setError(extractErrorResponse(e).message);
-      return false;
     } finally {
       setBusy(null);
     }

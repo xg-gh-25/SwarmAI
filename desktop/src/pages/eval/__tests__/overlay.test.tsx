@@ -60,7 +60,8 @@ describe('Eval overlay', () => {
   it('closes when a chat tab takes the prompt, and stays open with a notice when none can', async () => {
     const close = vi.fn();
     const dispatchPrompt = vi.fn(() => false);
-    mount({ close, dispatchPrompt, resumeSession: vi.fn(() => true), initialTab: 'online' });
+    mount({ close, dispatchPrompt, resumeSession: vi.fn(() => true) });
+    fireEvent.click(screen.getByTestId('eval-tab-online'));
     fireEvent.click(await screen.findByText('T'));   // open the low-scored session in place
     fireEvent.click(await screen.findByText('Ask Swarm'));
     expect(dispatchPrompt).toHaveBeenCalledWith(expect.stringContaining('Review session gone'));
@@ -75,7 +76,8 @@ describe('Eval overlay', () => {
 
   it('says so when a session cannot be opened, instead of closing', async () => {
     const close = vi.fn();
-    mount({ close, resumeSession: vi.fn(() => true), initialTab: 'online' });
+    mount({ close, resumeSession: vi.fn(() => true) });
+    fireEvent.click(screen.getByTestId('eval-tab-online'));
     fireEvent.click(await screen.findByText('Open session'));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Session gone could not be opened'));
     expect(close).not.toHaveBeenCalled();
@@ -87,7 +89,8 @@ describe('Ways between the views', () => {
     let answer = (_: unknown) => {};
     const judges = routes['GET /eval/judges'];
     routes['GET /eval/judges'] = () => new Promise((r) => { answer = r; });
-    mount({ initialTab: 'method' });
+    mount({});
+    fireEvent.click(screen.getByTestId('eval-tab-method'));
     const observe = screen.getByText('Observe', { selector: 'li b' }).closest('li')!;
     fireEvent.click(within(screen.getByTestId('guide-g-judge')).getByRole('button', { name: /Judges, below/ }));
     answer(judges);

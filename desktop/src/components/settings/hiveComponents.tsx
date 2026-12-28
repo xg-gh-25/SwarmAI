@@ -313,7 +313,7 @@ export function AccountCard({ account: acc, onDelete }: { account: HiveAccount; 
     }
   };
 
-  const detail = acc.role === 'swarmai' ? t('ui.hiveComponents.roleSwarmai') : acc.role === 'disconnected' ? t('ui.hiveComponents.roleDisconnected')
+  const detail = acc.role === 'disconnected' ? t('ui.hiveComponents.roleDisconnected')
     : acc.role === 'other' ? t('ui.hiveComponents.roleOther', { count: acc.hiveCount }) : `${acc.authMethod} · ${acc.defaultRegion}`;
   const merged = (verifyResult?.checks?.sts as { merged?: boolean } | undefined)?.merged;
   return (
@@ -326,7 +326,7 @@ export function AccountCard({ account: acc, onDelete }: { account: HiveAccount; 
           <Act small icon="close" onClick={() => setError(null)} aria-label={t('swarmOut.setup.dismiss')} /></span>}
       </>}>
       <Act small icon="fact_check" onClick={() => void handleVerify()} disabled={verifying}>{t(verifying ? 'ui.hiveComponents.verifying' : 'ui.hiveComponents.verify')}</Act>
-      {acc.role !== 'swarmai' && acc.role !== 'disconnected' && (
+      {acc.role !== 'disconnected' && (
         <Act small danger icon="delete" onClick={() => void handleDelete()} disabled={deleting} aria-label={t('ui.hiveComponents.deleteAccount')} title={t('ui.hiveComponents.deleteAccount')} />
       )}
     </Setting>

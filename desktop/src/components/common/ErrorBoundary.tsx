@@ -1,4 +1,4 @@
-import React, { Component } from 'react';
+import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
@@ -7,20 +7,18 @@ interface Props {
   children: ReactNode;
   /** tab: one chat tab · panel: one surface (an overlay, the Canvas) · region: one strip of
    *  the layout (nav, bars, terminal) · app: the whole app */
-  variant?: 'tab' | 'panel' | 'region' | 'app' | 'default';
+  variant?: 'tab' | 'panel' | 'region' | 'app';
+  /** without a variant: what stands in for the failed part (null: nothing) */
   fallback?: ReactNode;
   /** The region is kept mounted but is not on screen (a panel that belongs to another
    *  tab): a caught error renders nothing while hidden and shows once it is shown, so
    *  one tab's broken panel never puts its error line on every other tab. */
   hidden?: boolean;
-  onError?: (error: Error, errorInfo: ErrorInfo) => void;
-  onRetry?: () => void;
 }
 
 interface State {
   hasError: boolean;
   error: Error | null;
-  errorInfo: ErrorInfo | null;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -29,7 +27,6 @@ export class ErrorBoundary extends Component<Props, State> {
     this.state = {
       hasError: false,
       error: null,
-      errorInfo: null,
     };
   }
 
@@ -38,22 +35,18 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    this.setState({ errorInfo });
-    this.props.onError?.(error, errorInfo);
-
     // Always log error details for debugging
     console.error('ErrorBoundary caught an error:', error, errorInfo);
   }
 
   handleRetry = (): void => {
-    this.setState({ hasError: false, error: null, errorInfo: null });
-    this.props.onRetry?.();
+    this.setState({ hasError: false, error: null });
   };
 
   render(): ReactNode {
     if (this.state.hasError) {
       if (this.props.hidden) return null;
-      const variant = this.props.variant ?? 'default';
+      const { variant } = this.props;
 
       if (variant === 'tab') {
         return (
@@ -120,59 +113,9 @@ export class ErrorBoundary extends Component<Props, State> {
         );
       }
 
-      // variant === 'default'. Three cases, deliberately distinguished:
-      //   • prop omitted          → fall through to full-screen ErrorFallback
-      //   • fallback={undefined}  → fall through to full-screen ErrorFallback
-      //   • fallback={null}|node  → render it (deliberate "render nothing"/custom)
-      //
-      // Use `'fallback' in props` NOT truthiness, so an explicit `fallback={null}`
-      // (App-root banner isolation degrading a crash to "render nothing") is honored
-      // — a truthiness check would treat null as "no fallback" and escalate a single
-      // banner crash to the whole-app "Something went wrong". BUT an explicit
-      // `fallback={undefined}` (e.g. `fallback={cond ? <X/> : undefined}`) must NOT
-      // silently render empty and swallow the crash to blank — undefined is treated
-      // as "no fallback", identical to omitting the prop. Only null / a real node
-      // is a deliberate render instruction.
-      if ('fallback' in this.props && this.props.fallback !== undefined) {
-        return this.props.fallback;
-      }
-
-      return (
-        <ErrorFallback
-          error={this.state.error}
-          onRetry={this.handleRetry}
-        />
-      );
+      return this.props.fallback ?? null;
     }
 
     return this.props.children;
   }
-}
-
-interface ErrorFallbackProps {
-  error: Error | null;
-  onRetry?: () => void;
-}
-
-export function ErrorFallback({ error, onRetry }: ErrorFallbackProps): React.ReactElement {
-  const errorMessage = error?.message || i18n.t('ui.ErrorBoundary.unexpected');
-
-  return (
-    <div className="flex flex-col items-center justify-center min-h-[400px] p-8 text-center">
-      <div className="w-16 h-16 mb-4 rounded-full bg-red-500/10 flex items-center justify-center">
-        <span className="material-symbols-outlined icon-lg text-red-500">error</span>
-      </div>
-      <h2 className="text-xl font-semibold text-[var(--color-text)] mb-2">{i18n.t('ui.ErrorBoundary.somethingWrong')}</h2>
-      <p className="text-[var(--color-text-muted)] mb-6 max-w-md">{errorMessage}</p>
-      {onRetry && (
-        <button
-          onClick={onRetry}
-          className="btn-lg btn-primary transition-colors"
-        >
-          <span className="material-symbols-outlined icon-md">refresh</span>
-          {i18n.t('ui.ErrorBoundary.tryAgain')}
-        </button>
-      )}
-    </div>
-  );
 }

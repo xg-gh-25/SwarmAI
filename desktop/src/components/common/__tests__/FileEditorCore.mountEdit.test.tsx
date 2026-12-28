@@ -68,8 +68,8 @@ describe('an edit right after mount', () => {
     });
     root.render(
       <FileEditorCore
-        filePath="notes.txt" fileName="notes.txt" workspaceId="" initialContent="first version"
-        onSave={vi.fn().mockResolvedValue(undefined)} onClose={vi.fn()} variant="panel"
+        filePath="notes.txt" fileName="notes.txt" initialContent="first version"
+        onSave={vi.fn().mockResolvedValue(undefined)} onClose={vi.fn()}
         onDirtyChange={onDirtyChange}
       />,
     );
@@ -97,8 +97,8 @@ describe('an edit right after mount', () => {
     });
     root.render(
       <FileEditorCore
-        filePath="notes.txt" fileName="notes.txt" workspaceId="" initialContent="first version"
-        onSave={vi.fn().mockResolvedValue(undefined)} onClose={vi.fn()} variant="panel"
+        filePath="notes.txt" fileName="notes.txt" initialContent="first version"
+        onSave={vi.fn().mockResolvedValue(undefined)} onClose={vi.fn()}
         onDirtyChange={onDirtyChange}
       />,
     );

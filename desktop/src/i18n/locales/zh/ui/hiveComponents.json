@@ -24,7 +24,6 @@
   "rotateHostKeyGo": "更换",
   "rotateHostKeyDone": "Host 密钥已更换",
   "confirmDeleteAccount": "删除这个账号和它所有的 Hive？每个 Hive 的实例和上面的所有内容（工作区、记忆、聊天记录）都会被删除，无法撤销。",
-  "roleSwarmai": "新 Hive 会创建在这里 · 在 设置 > 账号和模型 中更改",
   "roleDisconnected": "SwarmAI 账号未连接 · 在 设置 > 账号和模型 中连接后才能管理这些 Hive",
   "roleOther_one": "另一个 AWS 账号：它的 {{count}} 个 Hive 只能停止或删除。如果它就是 SwarmAI 账号，请验证。",
   "roleOther_other": "另一个 AWS 账号：它的 {{count}} 个 Hive 只能停止或删除。如果它就是 SwarmAI 账号，请验证。",

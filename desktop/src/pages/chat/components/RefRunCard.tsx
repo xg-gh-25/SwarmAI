@@ -33,7 +33,7 @@ export function RefRunCard({ dispatchId, onShown, onClose }: { dispatchId: strin
   }, [listed, data, failed, onShown]);
   if (!data || !listed) return null;
   return (
-    <TimedOverlay runs={data.runs} asks={data.asks ?? []} answered={data.answered ?? []} order={[dispatchId]} walk="runs"
+    <TimedOverlay runs={data.runs} asks={data.asks ?? []} answered={data.answered ?? []} order={[dispatchId]}
       id={dispatchId} onSelect={() => undefined} onSettled={() => undefined} onClose={onClose} onReload={reloadRuns} />
   );
 }

@@ -81,13 +81,10 @@ function AddFolder({ onReading }: { onReading: () => void }) {
   const qc = useQueryClient();
   const add = async (path: string) => {
     try {
-      const { data: d } = await api.post<{ kind: string; status?: string; symbols?: number; chunks?: number }>(`/library/mounts?path=${encodeURIComponent(path)}`);
-      const code = d.kind === 'code', n = (code ? d.symbols : d.chunks) ?? 0;
-      if (d.status === 'indexing') onReading();
-      // a folder with nothing to read is not found by any search: said
-      toast(d.status === 'indexing' ? t(code ? 'ui.LibraryView.addedCodeReading' : 'ui.LibraryView.addedDocsReading')
-        : n === 0 ? t(code ? 'ui.LibraryView.addedCodeEmpty' : 'ui.LibraryView.addedDocsEmpty')
-          : t(code ? 'ui.LibraryView.addedCode' : 'ui.LibraryView.addedDocs', { count: n }));
+      // it is only taken in here: a process of its own reads the folder
+      const { data: d } = await api.post<{ kind: string }>(`/library/mounts?path=${encodeURIComponent(path)}`);
+      onReading();
+      toast(t(d.kind === 'code' ? 'ui.LibraryView.addedCodeReading' : 'ui.LibraryView.addedDocsReading'));
       void qc.invalidateQueries({ queryKey: overlayQuery.libraryMounts().queryKey });
     } catch (e) {
       toast(errorText(e) || t('ui.LibraryView.addFailed'), 'warning');

@@ -104,7 +104,7 @@ export function Face({ name, small, badge }: { name: string; small?: boolean; ba
   for (const ch of name) n = (n * 31 + (ch.codePointAt(0) ?? 0)) % 9973;
   return (
     <span className="lk-face" data-tint={n % TINTS} data-small={small || undefined} aria-hidden>
-      {initials(name, 1)}{badge && <em><Icon n={badge} size="xs" /></em>}
+      {initials(name)}{badge && <em><Icon n={badge} size="xs" /></em>}
     </span>
   );
 }

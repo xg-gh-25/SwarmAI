@@ -127,12 +127,3 @@ button.rl-row:focus-visible { outline: 2px solid var(--color-text); outline-offs
 .rl-bare .rl-card.lk-card { padding: 0; border-radius: 0; background: none; box-shadow: none; }
 .rl-bare .rl-card + .rl-card { margin-top: 26px; }
 .rl-bare .rl-days { margin: 22px -6px 0; }
-
-/* a row another page draws itself on this grid (../home/InChats) */
-.rl-card:not(.lk-focus, .lk-card) { padding: 18px 20px 12px; border-radius: 20px; background: var(--color-card); }
-.rl-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 600; color: var(--color-text); }
-.rl-state .material-symbols-outlined { color: var(--c, var(--color-text-dim)); }
-.rl-fold { display: flex; align-items: center; gap: 4px; padding: 7px 0 5px; text-align: left; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
-.rl-fold:hover { color: var(--color-text); }
-.rl-done:not(.lk-row) { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 10px; align-items: center; width: 100%; padding: 8px 0; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
-.rl-done:not(.lk-row) small { font-size: var(--text-small); }

@@ -19,7 +19,7 @@ const run = (o: Record<string, unknown>) => ({
   tokensActual: null, createdAt: '2026-10-31T10:00:00Z', updatedAt: '2026-10-31T10:20:00Z', pauseKind: null,
   needsYou: false, landedAs: null, checkpointReason: null, ownerSessionId: 'owner-1', notLanded: false,
   reportPath: null, auditCard: null, finishedAt: '2026-10-31T10:20:00Z', activeS: null, billedTokens: 2_000_000,
-  costUsd: null, humanDecisions: 0, interventions: { answers: 0, corrections: 0, rescues: 0, total: 0 },
+  costUsd: null, interventions: { answers: 0, corrections: 0, rescues: 0, total: 0 },
   landing: 'landed', notLandedReason: null, rework: 0, audit: [], ...o,
 }) as never;
 const NOW = Date.parse('2026-11-01T12:00:00Z');

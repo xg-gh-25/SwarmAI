@@ -59,7 +59,7 @@ export interface EvalLines {
   quick: { last_run: string | null; passed: number | null; total: number | null; days?: QuickDay[] };
   full: { last_run: string | null; release: ReleaseVerdict | null; next_run: string | null };
   online: { last_run: string | null; sessions_checked: number | null; next_run: string | null };
-  golden_set: { product: number; private: number; total: number; product_cap: number; total_cap: number };
+  golden_set: { product: number; private: number; total: number };
 }
 export interface EvalHealth {
   release: ReleaseBlock | null;
@@ -68,8 +68,7 @@ export interface EvalHealth {
     run_id: string; triggered_by: string; triggered_at: string;
     /** "failed" = the run crashed before it had a result */
     status?: string | null; error?: string | null;
-    cases_passed: number; cases_failed: number; cases_skipped: number;
-    cases_error?: number; cases_timeout?: number;
+    cases_passed: number;
   } | null;
   total_cases: number;
   follow_ups?: FollowUp[];
@@ -99,8 +98,6 @@ export interface EvalRun {
   cases_passed: number;
   cases_failed: number;
   cases_skipped: number;
-  cases_error?: number;
-  cases_timeout?: number;
   duration_seconds: number;
 }
 export interface RunStep { tool: string; input?: string | null; output?: string | null; is_error?: boolean }
@@ -122,7 +119,6 @@ export interface RunDetail {
   triggered_at?: string;
   release?: ReleaseBlock | null;
   total_cases?: number;
-  duration_seconds?: number;
   cases?: RunCaseResult[];
   status?: string;
 }
@@ -146,7 +142,6 @@ export interface GoldenCase {
 }
 export interface GoldenSet { total_cases: number; cases: GoldenCase[] }
 export interface CaseDetail extends GoldenCase {
-  gating?: string;
   redline?: boolean;
   verification?: { command?: string; expected_contains?: string; negative_command?: string;
                    negative_expected_contains?: string; [k: string]: unknown };
@@ -200,7 +195,7 @@ export interface CalibrationRates {
   calibrated: boolean;
   min_labels: number;
 }
-export interface OnlineTrendWeek { week: string; at?: string | null; rates: Record<string, number>; metrics: OnlineMetrics; repeat_rate?: number | null; backfilled?: boolean; judge_calibrated?: boolean | null }
+export interface OnlineTrendWeek { week: string; at?: string | null; rates: Record<string, number>; metrics: OnlineMetrics }
 export interface OnlineScoring {
   last_run: string | null;
   window_days: number | null;
@@ -238,7 +233,6 @@ export interface JudgeInfo {
   sample_cap?: number;
   low_threshold?: number;
   prompt_sha?: string;
-  random_slots?: number;
   calibration: ({ prompt_sha: string; labels: number; agree: number; agreement: number | null } & Partial<CalibrationRates>) | null;
 }
 export interface JudgesPage {

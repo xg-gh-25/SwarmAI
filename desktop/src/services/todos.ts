@@ -6,7 +6,6 @@ import type {
   ToDo,
   ToDoCreateRequest,
   ToDoUpdateRequest,
-  ToDoStatus,
   ToDoAttachment,
   ToDoCondition,
   ToDoClosedBy,
@@ -118,17 +117,10 @@ export function toSnakeCase(
 
 export const todosService = {
   /** List ToDos with optional filters. */
-  async list(
-    workspaceId?: string,
-    status?: ToDoStatus,
-    limit?: number,
-    offset?: number
-  ): Promise<ToDo[]> {
+  async list(workspaceId?: string, limit?: number): Promise<ToDo[]> {
     const params = new URLSearchParams();
     if (workspaceId) params.append('workspace_id', workspaceId);
-    if (status) params.append('status', status);
     if (limit !== undefined) params.append('limit', String(limit));
-    if (offset !== undefined) params.append('offset', String(offset));
 
     const queryString = params.toString();
     const url = queryString ? `/todos?${queryString}` : '/todos';
@@ -174,11 +166,6 @@ export const todosService = {
   /** Mark a ToDo as cancelled (dismissed). */
   async markCancelled(id: string): Promise<void> {
     await api.post(`/todos/${id}/mark-cancelled`);
-  },
-
-  /** Bind a ToDo to a chat session (drag-to-chat). */
-  async bindToSession(sessionId: string, todoId: string): Promise<void> {
-    await api.post(`/todos/bind-session/${sessionId}`, { todo_id: todoId });
   },
 
   // ── Attachments (run_162b8817) — files on disk, metadata in todo_attachments ──
@@ -245,12 +232,12 @@ export const todosService = {
   },
 
   /** History rows (DB recent + archive), most-recent-first, absolute timestamps. */
-  async history(limit?: number, windowDays?: number): Promise<{ todos: ToDo[]; count: number }> {
+  async history(limit?: number, windowDays?: number): Promise<{ todos: ToDo[] }> {
     const params = new URLSearchParams();
     if (limit !== undefined) params.append('limit', String(limit));
     if (windowDays !== undefined) params.append('window_days', String(windowDays));
     const qs = params.toString();
     const response = await api.get(qs ? `/todos/history?${qs}` : '/todos/history');
-    return { todos: (response.data.todos ?? []).map(toCamelCase), count: response.data.count ?? 0 };
+    return { todos: (response.data.todos ?? []).map(toCamelCase) };
   },
 };

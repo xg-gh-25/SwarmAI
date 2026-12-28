@@ -113,14 +113,13 @@ const isOpen = () => screen.queryByTestId('page-stage') != null;
 const count = (prefixes: string[]) => calls.filter((u) => prefixes.some((p) => u.startsWith(p))).length;
 
 function checkSurface(id: OverlayId, fail: (check: string) => void) {
-  const { place, parent } = SURFACES[id];
+  const { place } = SURFACES[id];
   const stage = screen.queryByTestId('page-stage');
   if (stage?.dataset.page !== id) { fail('opens'); return; }
   if (stage.getAttribute('aria-label') !== PLACES[place].labelKey) fail('title');
   const pressed = [...screen.getByTestId('left-sidebar').querySelectorAll<HTMLElement>('[aria-pressed="true"]')].map((e) => e.dataset.navId);
   // Needs You's row is ChatPage's, not rendered here
   if (JSON.stringify(pressed) !== JSON.stringify(place === 'needs-you' ? [] : [place])) fail('selected');
-  if (!parent && PLACES[place].tabs && screen.queryByTestId(`page-tab-${id}`)?.getAttribute('aria-selected') !== 'true') fail('tab');
 }
 
 async function checkPlace(place: PlaceId, fetches: string[], fail: (check: string) => void) {

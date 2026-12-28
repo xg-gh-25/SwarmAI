@@ -13,14 +13,12 @@ import { getApiBaseUrl } from './tauri';
  *
  * @param text - Text to speak (max 3000 chars)
  * @param language - BCP-47 language code (default "en-US")
- * @param voiceId - Optional Polly voice ID override
  * @returns MP3 audio as ArrayBuffer
  * @throws Error if synthesis fails
  */
 export async function synthesizeSpeech(
   text: string,
   language?: string,
-  voiceId?: string,
 ): Promise<ArrayBuffer> {
   const apiBase = getApiBaseUrl();
   const response = await fetch(`${apiBase}/api/voice/synthesize`, {
@@ -29,7 +27,6 @@ export async function synthesizeSpeech(
     body: JSON.stringify({
       text,
       language: language || 'en-US',
-      voice_id: voiceId || null,
     }),
   });
 

@@ -86,14 +86,6 @@ export function waitingSince(r: SwarmOutRun, asks: SwarmOutAsk[] = []): string |
   return r.result?.ended_at ?? r.sent_at;
 }
 
-/** When the run ended on its Hive (its last turn's end): null while it runs or waits on
- *  an answer, since that end is not final. */
-export function endedAt(r: SwarmOutRun): string | null {
-  const stage = stageOf(r);
-  if (stage === 'running' || stage === 'needs_answer') return null;
-  return r.result?.ended_at ?? null;
-}
-
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** A row's start or end, in local time: "09:32" today, "11-01 21:10" another day,
@@ -201,9 +193,8 @@ export function boardParts(runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number
 export const interventions = interventionsOf;
 
 export interface AutonomyWord {
-  kind: 'judge' | 'full' | 'interventions';
-  text: string;
-  /** a pipeline run's Judge state */
+  text?: string;
+  /** a pipeline run's Judge state, instead of the text */
   state?: JudgeState;
 }
 
@@ -215,27 +206,26 @@ export function autonomyWord(res: SwarmOutRunResult | null | undefined,
   if (!res) return null;
   const verdicts = verdictsOf(res);
   if (verdicts) {
-    const { state } = judgeState(verdicts);
-    return { kind: 'judge', state, text: i18n.t('swarmOut.review.autonomy.judge', { state }) };
+    return { state: judgeState(verdicts) };
   }
   // the run's decision record counts the person's own decisions (an agent's
   // corrections and answers are not the person stepping in); an older record cannot
   const n = typeof personDecisions === 'number' ? personDecisions : interventions(res);
   if (n == null) return null;          // an older record cannot tell
-  return n === 0 ? { kind: 'full', text: i18n.t('swarmOut.review.autonomy.full') }
-    : { kind: 'interventions', text: i18n.t('swarmOut.review.autonomy.steppedIn', { count: n }) };
+  return n === 0 ? { text: i18n.t('swarmOut.review.autonomy.full') }
+    : { text: i18n.t('swarmOut.review.autonomy.steppedIn', { count: n }) };
 }
 
 /** What the run asks of the person, as the row's one tag: answer the question, accept
  *  (what came back), or that it stopped. Null while running or done. */
-export function taskTag(r: SwarmOutRun): { key: 'answer' | 'awaiting' | 'stopped' | 'ask'; text: string } | null {
+export function taskTag(r: SwarmOutRun): string | null {
   const stage = stageOf(r);
-  if (r.funnel?.ask?.state === 'open') return { key: 'ask', text: i18n.t('swarmOut.review.tag.ask') };
+  if (r.funnel?.ask?.state === 'open') return i18n.t('swarmOut.review.tag.ask');
   if (r.needs_person === false) return null;          // the agent's: the row says where it is
-  if (stage === 'needs_answer') return { key: 'answer', text: i18n.t('swarmOut.review.tag.answer') };
-  if (stage === 'stopped') return { key: 'stopped', text: stageLabel('stopped') };
+  if (stage === 'needs_answer') return i18n.t('swarmOut.review.tag.answer');
+  if (stage === 'stopped') return stageLabel('stopped');
   if (stage !== 'awaiting') return null;
-  return { key: 'awaiting', text: i18n.t('swarmOut.review.tag.awaiting', { what: deliveredWhat(r) }) };
+  return i18n.t('swarmOut.review.tag.awaiting', { what: deliveredWhat(r) });
 }
 
 /** What came back, in a word: the commits (with their count), a document, an answer. */

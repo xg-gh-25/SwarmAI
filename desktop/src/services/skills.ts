@@ -21,8 +21,6 @@ export const toCamelCase = (data: Record<string, unknown>): Skill => {
     description: (data.description as string) || '',
     version: (data.version as string) || '1.0.0',
     sourceTier: (data.source_tier as 'built-in' | 'ddd' | 'user' | 'plugin') || 'user',
-    readOnly: (data.read_only as boolean) ?? false,
-    content: data.content as string | undefined,
     category: (data.category as string) || 'Utilities',
     visibility: (data.visibility as 'public' | 'internal') || 'public',
     tier: (data.tier as 'always' | 'lazy') || 'lazy',

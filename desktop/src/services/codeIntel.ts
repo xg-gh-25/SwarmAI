@@ -6,11 +6,7 @@ import api from './api';
 
 export interface CodeIntelSummary {
   symbolCount: number;
-  edgeCount: number;
-  fileCount: number;
-  languages: Record<string, number>;
   lastIndexedAt: string | null;
-  indexedCommit: string | null;
   /** The graph's commit against the repo's HEAD (one git call): stale = behind. */
   /** rebuilding: an older parser wrote the graph; a rebuild child was asked for */
   freshnessStatus: 'fresh' | 'stale' | 'unknown' | 'rebuilding';
@@ -18,22 +14,14 @@ export interface CodeIntelSummary {
 
 interface RawCodeIntelSummary {
   symbol_count: number;
-  edge_count: number;
-  file_count: number;
-  languages: Record<string, number>;
   last_indexed_at: string | null;
-  indexed_commit: string | null;
   freshness_status: 'fresh' | 'stale' | 'unknown' | 'rebuilding';
 }
 
 function toCamelCase(raw: RawCodeIntelSummary): CodeIntelSummary {
   return {
     symbolCount: raw.symbol_count,
-    edgeCount: raw.edge_count,
-    fileCount: raw.file_count,
-    languages: raw.languages,
     lastIndexedAt: raw.last_indexed_at,
-    indexedCommit: raw.indexed_commit,
     freshnessStatus: raw.freshness_status,
   };
 }

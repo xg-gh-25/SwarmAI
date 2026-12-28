@@ -76,7 +76,6 @@
   },
   "card": {
     "acceptance": "Acceptance: {{text}}",
-    "agent": "Agent",
     "noBrain": "None",
     "noAgent": "No Project Agent",
     "generalBrain": "General",
@@ -144,10 +143,7 @@
   "state": {
     "waiting": "Waiting for you",
     "running": "Running",
-    "runningWhy": "Running · {{reason}}",
     "stopped": "Not running",
-    "stoppedHiveOff": "Not running · Hive is off",
-    "stoppedHiveGone": "Not running · Hive deleted",
     "sessionUnknown": "Session not confirmed, may be running",
     "unknown": "State unknown · the Hive didn't answer",
     "unknownUpdating": "The Hive is updating · the run continues after it"
@@ -158,7 +154,6 @@
     "starting": "Starting",
     "stopping": "Stopping",
     "updating": "Updating",
-    "deploying": "Deploying",
     "provisioning": "Deploying",
     "error": "Error",
     "failed": "Error",
@@ -190,8 +185,6 @@
     "gave_up": "Retries used up",
     "no_record": "No end record",
     "daemon_stopped": "The Hive stopped while this turn ran",
-    "noRecordExited": "No end record: this turn never reached its end (the process exited midway)",
-    "noRecordUnknown": "How it ended is not known: this Hive's version does not record it, or the turn never reached its end",
     "provisional": " · provisional"
   },
   "work": {
@@ -327,13 +320,9 @@
   },
   "review": {
     "ago": {
-      "now": "now",
-      "m": "{{n}}m",
-      "h": "{{n}}h",
-      "d": "{{n}}d"
+      "now": "now"
     },
     "autonomy": {
-      "judge": "Judge {{state}}",
       "full": "Fully autonomous",
       "steppedIn_one": "Stepped in {{count}}×",
       "steppedIn_other": "Stepped in {{count}}×",
@@ -526,8 +515,6 @@
     "previousRun": "Previous run",
     "nextRun": "Next run",
     "positionRecords": "Record {{n}} / {{total}}",
-    "previousRecord": "Previous record",
-    "nextRecord": "Next record",
     "stateReason": {
       "answer_sent": "Answered, waiting for the Hive",
       "answer_refused": "Answer not used",
@@ -830,9 +817,7 @@
     "groupTip_other": "{{name}} · {{count}} runs · accepted with no one stepping in {{un}} / {{count}} · Hive work median {{min}} · spend {{cost}}"
   },
   "setup": {
-    "region": "Region",
     "copied": "Copied",
-    "change": "Change account",
     "connect": "Connect account",
     "cancel": "Cancel",
     "changeWarn": "After the change, model calls (Bedrock) use the new account too; existing Hives stay in the old one and are listed under “Hives in other accounts”.",
@@ -980,12 +965,10 @@
     "droppedUpstream": "upstream {{wps}} discarded",
     "task": "Task",
     "acceptance": "Acceptance",
-    "notSent": "Not dispatched yet",
     "unreadable": "The order of these runs is not known: {{why}}"
   },
   "group": {
-    "from": "from “{{title}}”",
-    "attempt": "attempt {{n}}"
+    "from": "from “{{title}}”"
   },
   "pop": {
     "turn": {

@@ -88,10 +88,7 @@ describe('System Service - Unit Tests', () => {
       expect(result).toBeDefined();
       expect(result.database).toBeDefined();
       expect(result.agent).toBeDefined();
-      expect(result.channelGateway).toBeDefined();
       expect(result.swarmWorkspace).toBeDefined();
-      expect(result.initialized).toBe(true);
-      expect(result.timestamp).toBe('2024-01-15T10:30:00.000Z');
     });
   });
 
@@ -100,103 +97,6 @@ describe('System Service - Unit Tests', () => {
    * **Validates: Requirements 3.2**
    */
   describe('Case conversion', () => {
-    it('should convert skills_count to skillsCount', async () => {
-      const mockResponse: AxiosResponse = {
-        data: {
-          database: { healthy: true },
-          agent: { ready: true, name: 'TestAgent', skills_count: 7, mcp_servers_count: 4 },
-          channel_gateway: { running: true },
-          swarm_workspace: { ready: true, name: 'Default', path: '/test' },
-          initialized: true,
-          timestamp: '2024-01-15T10:30:00.000Z',
-        },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config: {} as never,
-      };
-
-      vi.mocked(api.get).mockResolvedValue(mockResponse);
-
-      const result = await systemService.getStatus();
-
-      expect(result.agent.skillsCount).toBe(7);
-      expect((result.agent as unknown as Record<string, unknown>)['skills_count']).toBeUndefined();
-    });
-
-    it('should convert mcp_servers_count to mcpServersCount', async () => {
-      const mockResponse: AxiosResponse = {
-        data: {
-          database: { healthy: true },
-          agent: { ready: true, name: 'TestAgent', skills_count: 3, mcp_servers_count: 10 },
-          channel_gateway: { running: true },
-          swarm_workspace: { ready: true, name: 'Default', path: '/test' },
-          initialized: true,
-          timestamp: '2024-01-15T10:30:00.000Z',
-        },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config: {} as never,
-      };
-
-      vi.mocked(api.get).mockResolvedValue(mockResponse);
-
-      const result = await systemService.getStatus();
-
-      expect(result.agent.mcpServersCount).toBe(10);
-      expect((result.agent as unknown as Record<string, unknown>)['mcp_servers_count']).toBeUndefined();
-    });
-
-    it('should convert channel_gateway to channelGateway', async () => {
-      const mockResponse: AxiosResponse = {
-        data: {
-          database: { healthy: true },
-          agent: { ready: true, name: 'TestAgent', skills_count: 0, mcp_servers_count: 0 },
-          channel_gateway: { running: false },
-          swarm_workspace: { ready: false },
-          initialized: false,
-          timestamp: '2024-01-15T10:30:00.000Z',
-        },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config: {} as never,
-      };
-
-      vi.mocked(api.get).mockResolvedValue(mockResponse);
-
-      const result = await systemService.getStatus();
-
-      expect(result.channelGateway).toBeDefined();
-      expect(result.channelGateway.running).toBe(false);
-      expect((result as unknown as Record<string, unknown>)['channel_gateway']).toBeUndefined();
-    });
-
-    it('should handle zero counts correctly', async () => {
-      const mockResponse: AxiosResponse = {
-        data: {
-          database: { healthy: true },
-          agent: { ready: false, skills_count: 0, mcp_servers_count: 0 },
-          channel_gateway: { running: false },
-          swarm_workspace: { ready: false },
-          initialized: false,
-          timestamp: '2024-01-15T10:30:00.000Z',
-        },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config: {} as never,
-      };
-
-      vi.mocked(api.get).mockResolvedValue(mockResponse);
-
-      const result = await systemService.getStatus();
-
-      expect(result.agent.skillsCount).toBe(0);
-      expect(result.agent.mcpServersCount).toBe(0);
-    });
-
     it('should handle optional error field in database status', async () => {
       const mockResponse: AxiosResponse = {
         data: {
@@ -219,30 +119,6 @@ describe('System Service - Unit Tests', () => {
 
       expect(result.database.healthy).toBe(false);
       expect(result.database.error).toBe('Connection failed');
-    });
-
-    it('should handle optional name field in agent status', async () => {
-      const mockResponse: AxiosResponse = {
-        data: {
-          database: { healthy: true },
-          agent: { ready: false, name: undefined, skills_count: 0, mcp_servers_count: 0 },
-          channel_gateway: { running: false },
-          swarm_workspace: { ready: false },
-          initialized: false,
-          timestamp: '2024-01-15T10:30:00.000Z',
-        },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config: {} as never,
-      };
-
-      vi.mocked(api.get).mockResolvedValue(mockResponse);
-
-      const result = await systemService.getStatus();
-
-      expect(result.agent.ready).toBe(false);
-      expect(result.agent.name).toBeUndefined();
     });
   });
 
@@ -303,19 +179,9 @@ describe('System Service - Unit Tests', () => {
 
       // Verify agent structure
       expect(typeof result.agent.ready).toBe('boolean');
-      expect(typeof result.agent.name).toBe('string');
-      expect(typeof result.agent.skillsCount).toBe('number');
-      expect(typeof result.agent.mcpServersCount).toBe('number');
-
-      // Verify channelGateway structure
-      expect(typeof result.channelGateway.running).toBe('boolean');
 
       // Verify swarmWorkspace structure
       expect(typeof result.swarmWorkspace.ready).toBe('boolean');
-
-      // Verify top-level fields
-      expect(typeof result.initialized).toBe('boolean');
-      expect(typeof result.timestamp).toBe('string');
     });
   });
 });

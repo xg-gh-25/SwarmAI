@@ -25,10 +25,10 @@ type Dated = Pick<ItemOut, 'due' | 'due_passed'>;
  *  "Tomorrow", "Overdue", else the weekday). */
 export function dueTile({ due, due_passed: passed }: Dated, lang: string, t: T): { top: string; day: string; tone?: 'soon' | 'late' } {
   const d = daysUntil(due);
-  if (!d || !due) return { top: '', day: '·' };
+  if (d === null || !due) return { top: '', day: '·' };
   const [y, m, day] = due.split('-').map(Number);
-  if (passed || d.days < 0) return { top: t('ui.Bots.overdue'), day: String(day), tone: 'late' };
-  if (d.days <= 1) return { top: d.days === 0 ? t('ui.InboxOverlay.time.today') : t('ui.Bots.tomorrow'), day: String(day), tone: 'soon' };
+  if (passed || d < 0) return { top: t('ui.Bots.overdue'), day: String(day), tone: 'late' };
+  if (d <= 1) return { top: d === 0 ? t('ui.InboxOverlay.time.today') : t('ui.Bots.tomorrow'), day: String(day), tone: 'soon' };
   return { top: new Intl.DateTimeFormat(lang.startsWith('zh') ? 'zh-CN' : 'en-US', { weekday: 'short' }).format(new Date(y, m - 1, day)), day: String(day) };
 }
 

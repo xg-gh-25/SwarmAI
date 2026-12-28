@@ -7,14 +7,13 @@
  *   border, radius, a primary left bar; a header line (icon, title that
  *   names Swarm, grey meta on the right: a question's tag, a timeout, a severity),
  *   the body, and a footer whose buttons sit on the right.
- * - `ActOption`: the one selectable option box (recommended ones say so).
+ * - `ActOption`: the one selectable option box.
  * - `ActDone`: once answered, the card becomes ONE grey line that still carries the
  *   decision (what was asked → what was chosen / approved / denied).
  *
  * @exports ActFrame, ActOption, ActDone
  */
 import type { ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 
 export function ActFrame({ icon, title, meta, children, footer, testId, promptId }: {
   icon: string; title: ReactNode; meta?: ReactNode; children: ReactNode; footer?: ReactNode; testId?: string;
@@ -39,11 +38,10 @@ export function ActFrame({ icon, title, meta, children, footer, testId, promptId
   );
 }
 
-export function ActOption({ label, description, selected, recommended, recommendedLabel, onClick, disabled, round = true }: {
-  label: ReactNode; description?: ReactNode; selected?: boolean; recommended?: boolean; recommendedLabel?: string;
+export function ActOption({ label, description, selected, onClick, disabled, round = true }: {
+  label: ReactNode; description?: ReactNode; selected?: boolean;
   onClick?: () => void; disabled?: boolean; round?: boolean;
 }) {
-  const { t } = useTranslation();
   return (
     <button type="button" onClick={onClick} disabled={disabled} data-selected={selected ? 'true' : 'false'}
       className={`w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-[7px] border transition-colors ${
@@ -55,7 +53,6 @@ export function ActOption({ label, description, selected, recommended, recommend
         <span className="text-[13px] text-[var(--color-text)]">{label}</span>
         {description && <span className="block text-[12px] text-[var(--color-text-dim)]">{description}</span>}
       </span>
-      {recommended && <span className="shrink-0 text-[11px] text-primary">{recommendedLabel ?? t('chat.escalation.recommended')}</span>}
     </button>
   );
 }

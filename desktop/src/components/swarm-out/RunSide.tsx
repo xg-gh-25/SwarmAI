@@ -47,7 +47,7 @@ export function RunSide({ r, res, hue, owner, decisions, task, records, open, on
               {s.key === 'land' && r.settle?.code === 'landed' && (
                 <Suspense fallback={null}>
                   <span className="rp-ship">
-                    <ShipChip owner={{ kind: 'dispatch', id: r.dispatch_id }} landed landedAt={r.settle.settled?.at ?? null}
+                    <ShipChip owner={{ kind: 'dispatch', id: r.dispatch_id }} landedAt={r.settle.settled?.at ?? null}
                       repoNames={(r.repos ?? []).map((x) => x.name || x.dir.split(/[\\/]/).filter(Boolean).pop() || x.dir)} testid="swarm-out-card-ship" />
                   </span>
                 </Suspense>

@@ -24,7 +24,6 @@ import type { Product } from '../../services/radar';
 
 /** `deck`: decks and videos */
 export type OutcomeKind = 'document' | 'deck' | 'mockup' | 'screenshot';
-export const OUTCOME_KINDS: OutcomeKind[] = ['document', 'deck', 'mockup', 'screenshot'];
 
 export interface Outcome {
   key: string;

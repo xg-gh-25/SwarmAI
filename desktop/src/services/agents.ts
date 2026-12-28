@@ -8,18 +8,9 @@ const toCamelCase = (data: Record<string, unknown>): Agent => {
     name: data.name as string,
     description: data.description as string | undefined,
     model: data.model as string | undefined,
-    permissionMode: (data.permission_mode as Agent['permissionMode']) ?? 'default',
-    allowedTools: (data.allowed_tools as string[]) || [],
     pluginIds: (data.plugin_ids as string[]) || [],
     allowedSkills: (data.allowed_skills as string[]) || [],
     allowAllSkills: (data.allow_all_skills as boolean) ?? false,
-    enableBashTool: (data.enable_bash_tool as boolean) ?? true,
-    enableFileTools: (data.enable_file_tools as boolean) ?? true,
-    enableWebTools: (data.enable_web_tools as boolean) ?? false,
-    enableSafetyChecks: (data.enable_safety_checks as boolean) ?? true,
-    globalUserMode: (data.global_user_mode as boolean) ?? false,
-    enableHumanApproval: (data.enable_human_approval as boolean) ?? true,
-    isSystemAgent: (data.is_system_agent as boolean) ?? false,
     createdAt: (data.created_at as string) ?? '',
     updatedAt: (data.updated_at as string) ?? '',
   };
@@ -39,13 +30,10 @@ export const agentsService = {
   },
 
   // Get agent's effective working directory
-  async getWorkingDirectory(id: string): Promise<{ path: string; isGlobalMode: boolean }> {
-    const response = await api.get<{ path: string; is_global_mode: boolean }>(
+  async getWorkingDirectory(id: string): Promise<{ path: string }> {
+    const response = await api.get<{ path: string }>(
       `/agents/${id}/working-directory`
     );
-    return {
-      path: response.data.path,
-      isGlobalMode: response.data.is_global_mode,
-    };
+    return { path: response.data.path };
   },
 };

@@ -1,8 +1,0 @@
-{
-  "subtitle": "管理 Swarm 能连接的工具（MCP 服务器）。",
-  "addMcp": "添加 MCP",
-  "noMcps": "未找到 MCP 服务器",
-  "dev": {
-    "title": "开发 / 个人"
-  }
-}

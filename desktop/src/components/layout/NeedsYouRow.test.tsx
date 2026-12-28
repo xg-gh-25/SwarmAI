@@ -28,13 +28,12 @@ describe('NeedsYouRow', () => {
     const on = (e: Event) => opened.push(e.type);
     window.addEventListener('swarm:open-swarm-out-settings', on);
     try {
-      const onFill = vi.fn(); const onSend = vi.fn(); const onOpened = vi.fn();
-      render(<NeedsYouRow item={item()} onFill={onFill} onSend={onSend} onOpened={onOpened} />);
+      const onFill = vi.fn(); const onSend = vi.fn();
+      render(<NeedsYouRow item={item()} onFill={onFill} onSend={onSend} />);
       expect(screen.queryByTestId('needs-you-row-send')).toBeNull();
       fireEvent.click(screen.getByTestId('needs-you-row-fill'));
       expect(opened).toEqual(['swarm:open-swarm-out-settings']);
       expect(show).not.toHaveBeenCalled();
-      expect(onOpened).toHaveBeenCalledTimes(1);
       expect(onFill).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('swarm:open-swarm-out-settings', on);
@@ -104,16 +103,13 @@ describe('NeedsYouRow', () => {
     const listen = (e: Event) => opened.push((e as CustomEvent).detail);
     window.addEventListener('swarm:open-settings', listen);
     try {
-      const onFill = vi.fn(); const onOpened = vi.fn();
+      const onFill = vi.fn();
       render(<NeedsYouRow item={item({ id: 'aws_account:needs_login', source: 'aws_account',
         dispatch: { message: 'Open Settings', context: { kind: 'aws_account', settings_tab: 'aws-account' } } })}
-        onFill={onFill} onSend={vi.fn()} onOpened={onOpened} />);
+        onFill={onFill} onSend={vi.fn()} />);
       expect(screen.queryByTestId('needs-you-row-send')).toBeNull();
       fireEvent.click(screen.getByTestId('needs-you-row-fill'));
       expect(opened).toEqual([{ tab: 'aws-account' }]);
-      // Settings is itself the overlay and takes this one's place: closing after it would
-      // close Settings in the same tick
-      expect(onOpened).not.toHaveBeenCalled();
       expect(onFill).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('swarm:open-settings', listen);

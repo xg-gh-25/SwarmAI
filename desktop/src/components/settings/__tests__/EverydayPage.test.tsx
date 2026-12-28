@@ -21,7 +21,7 @@ vi.mock('../../../contexts/ThemeContext', () => ({
   ACCENT_PRESETS: [{ id: 'blue', labelKey: 'ui.ThemeContext.blue', color: 'blue' }, { id: 'rose', labelKey: 'ui.ThemeContext.rose', color: 'pink' }],
 }));
 
-const base = { configured: '~/SwarmAI', effective: '/home/u/.swarm-ai', runRoot: '', sessionRoot: '', active: false, problem: null, pending: [] as string[] };
+const base = { configured: '~/SwarmAI', effective: '/home/u/.swarm-ai', active: false, problem: null, pending: [] as string[] };
 const input = (id: string) => screen.getByTestId(id) as HTMLInputElement;
 const enter = async (id: string, value: string) => {
   await waitFor(() => expect(input(id).disabled).toBe(false));

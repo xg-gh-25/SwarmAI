@@ -12,7 +12,7 @@ process.env.TZ = 'Asia/Shanghai';
 import { describe, it, expect } from 'vitest';
 import type { SwarmOutFleet, SwarmOutRun } from '../../services/swarmOut';
 import i18n from '../../i18n';
-import { groupedId, minutesText, runTime, runWhere, stamp, waitText } from './where';
+import { minutesText, runTime, runWhere, stamp, waitText } from './where';
 
 const run = (over: Partial<SwarmOutRun> = {}): SwarmOutRun => ({
   dispatch_id: 'so_1', hive_id: 'h', hive: 'demo', session_id: 's', title: 't', origin: 'swarm-out',
@@ -37,7 +37,6 @@ describe('where', () => {
     expect([waitText(t, 40), waitText(t, 125), waitText(t, 60 * 50), waitText(t, null)]).toEqual(['40 min', '2 h', '2 d', '—']);
     // no English unit in a Chinese row
     expect([minutesText(zh, 0), minutesText(zh, 18), waitText(zh, 125), waitText(zh, 60 * 50)]).toEqual(['不到 1 分', '18 分', '2 小时', '2 天']);
-    expect(groupedId('444455556666')).toBe('4444 5555 6666');
   });
 });
 

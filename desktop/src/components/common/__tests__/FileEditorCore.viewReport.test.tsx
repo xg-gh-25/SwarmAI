@@ -24,7 +24,7 @@ const pick = (label: string) => fireEvent.click(screen.getAllByRole('radio').fin
 describe('FileEditorCore onViewChange', () => {
   it('reports preview, then each switch once, and nothing while typing', () => {
     const onViewChange = vi.fn();
-    render(<FileEditorCore {...md} variant="panel" committedContent="# old\n" onViewChange={onViewChange} />);
+    render(<FileEditorCore {...md} committedContent="# old\n" onViewChange={onViewChange} />);
     expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'preview', review: false });
     pick('Edit');
     expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'edit', review: false });
@@ -38,7 +38,7 @@ describe('FileEditorCore onViewChange', () => {
 
   it('Review from Preview reports edit + review', () => {
     const onViewChange = vi.fn();
-    render(<FileEditorCore {...md} variant="panel" onViewChange={onViewChange} />);
+    render(<FileEditorCore {...md} onViewChange={onViewChange} />);
     fireEvent.click(screen.getByTestId('review-mode-toggle'));
     expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'edit', review: true });
   });
@@ -46,7 +46,7 @@ describe('FileEditorCore onViewChange', () => {
   it('a preview too large to draw reports edit', () => {
     const onViewChange = vi.fn();
     const big = '# big\n' + 'line of markdown text\n'.repeat(60_000);
-    render(<FileEditorCore {...md} initialContent={big} variant="panel" onViewChange={onViewChange} />);
+    render(<FileEditorCore {...md} initialContent={big} onViewChange={onViewChange} />);
     pick('Preview');
     expect(screen.getByTestId('large-preview-fallback')).toBeTruthy();
     expect(onViewChange).toHaveBeenLastCalledWith({ path: 'docs/a.md', view: 'edit', review: false });

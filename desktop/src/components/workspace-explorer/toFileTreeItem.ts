@@ -10,8 +10,6 @@
  *   single-workspace model, and `LayoutContext.attachFile` deduplicates by id).
  * - `workspaceId` and `workspaceName` are empty strings — the single-workspace
  *   model does not use these fields.
- * - `isSwarmWorkspace` is intentionally omitted (defaults to undefined/falsy);
- *   the SwarmWorkspace warning is handled at the ThreeColumnLayout level.
  */
 
 import type { TreeNode } from '../../types';

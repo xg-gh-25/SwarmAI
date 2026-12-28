@@ -58,7 +58,6 @@ export interface SettingsConfig extends Record<string, unknown> {
   // runs with. Optional: absent on an older backend.
   readonly supportedThinkingModes?: Array<'adaptive' | 'enabled' | 'disabled'>;
   readonly effectiveThinkingMode?: 'adaptive' | 'enabled' | 'disabled';
-  readonly awsCredentialsConfigured: boolean;
 }
 
 /** One discovered Bedrock model (GET /settings/bedrock/models). */

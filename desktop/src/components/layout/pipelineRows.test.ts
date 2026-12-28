@@ -32,7 +32,7 @@ const run = (o: Partial<PipelineRunSummary>): PipelineRunSummary => ({
   cycleTimeMin: 40, tokensActual: null, createdAt: '2026-10-31T10:00:00Z', updatedAt: '2026-10-31T11:00:00Z',
   pauseKind: null, needsYou: false, landedAs: null, checkpointReason: null, ownerSessionId: 's1',
   notLanded: false, reportPath: null, auditCard: null, finishedAt: '2026-10-31T10:40:00Z', activeS: null,
-  billedTokens: 50_000_000, costUsd: null, humanDecisions: 0,
+  billedTokens: 50_000_000, costUsd: null,
   interventions: { answers: 0, corrections: 0, rescues: 0, total: 0 }, landing: 'landed',
   notLandedReason: null, rework: 0, audit: [], stage: 'reflect', stages: null, stageTimeline: null, knowledge: null, ...o,
 });
@@ -76,7 +76,7 @@ describe('pipelineRows', () => {
     expect(fromLocal(run({ notLanded: true, landing: 'not_landed' }), 'P').outcome).toBe('not_landed');
     expect(fromLocal(run({ status: 'paused', pauseKind: 'stopped', needsYou: true }), 'P').task).toBe('resume');
     const h = fromHive(hive())!;
-    expect([h.where, h.hive, h.runId, h.outcome, h.brain, h.durationMin]).toEqual(['hive', 'demo', 'run_h', 'landed', 'SwarmAI', 30]);
+    expect([h.where, h.hive, h.outcome, h.brain, h.durationMin]).toEqual(['hive', 'demo', 'landed', 'SwarmAI', 30]);
     expect(h.interventions).toEqual({ answers: 1, corrections: 1, rescues: 0, total: 2 });     // approvals are not interventions
     // a stopped Hive run that only opens its session waits on nobody (Swarm Out's rule)
     const opensOnly = fromHive(hive({ stage: 'stopped', settle: null, actions: [{ key: 'open_session', primary: false }] }))!;
@@ -94,12 +94,6 @@ describe('pipelineRows', () => {
     expect(fromHive(hive({ person_decisions: 0 }))!.interventions?.total).toBe(0);
     expect(fromHive(hive({}, { pipeline: null }))).toBeNull();                                  // a native Hive run
     expect(fromHive(hive({}, null))).toBeNull();
-    // the Project Agent kind of work a run went under: the summary's (local), the dispatch's (Hive)
-    expect(fromLocal(run({ agentMode: 'code-change' }), 'P').agentMode).toBe('code-change');
-    expect(fromLocal(run({ agentMode: null }), 'P').agentMode).toBeNull();
-    expect(fromHive(hive())!.agentMode).toBe('change');
-    expect(fromHive(hive({ project_agent: null }, { project_agent: { brain: 'SwarmAI', mode: 'research' } }))!.agentMode).toBe('research');
-    expect(fromHive(hive({ project_agent: null }))!.agentMode).toBeNull();
   });
 
   it('waiting for you: to answer, then to confirm, then stopped, the longest waiting first', () => {
@@ -129,16 +123,13 @@ describe('pipelineRows', () => {
   it('autonomy and speed leave out what a run did not record, and tokens are in M', () => {
     const rows = [
       fromLocal(run({ id: 'a', cycleTimeMin: 10, billedTokens: 684_000_000, costUsd: 2 }), 'P'),
-      fromLocal(run({ id: 'b', cycleTimeMin: 30, billedTokens: null, tokensActual: null, interventions: null, landing: 'not_landed', notLanded: true,
-        audit: [{ dim: 'Speed', verdict: 'BLOCK', detail: '' }, { dim: 'Quality', verdict: 'PASS', detail: '' }] }), 'P'),
+      fromLocal(run({ id: 'b', cycleTimeMin: 30, billedTokens: null, tokensActual: null, interventions: null, landing: 'not_landed', notLanded: true }), 'P'),
       fromLocal(run({ id: 'c', cycleTimeMin: 116, billedTokens: 400_000, interventions: { answers: 1, corrections: 2, rescues: 1, total: 4 }, landing: 'human_override' }), 'P'),
       fromLocal(run({ id: 'go', status: 'running', cycleTimeMin: null }), 'P'),
     ];
     const aut = autonomy(rows);
-    expect([aut.finished, aut.known, aut.unattended, aut.avg]).toEqual([3, 2, 1, 2]);   // b unknown: left out, not 0
-    expect(aut.bars).toEqual([{ key: 'c', title: 'Fix it', answers: 1, corrections: 2, rescues: 1 }]);
-    const sp = speed(rows);
-    expect([sp.median, sp.p90, sp.n]).toEqual([30, 99, 3]);
+    expect([aut.known, aut.unattended]).toEqual([2, 1]);   // b unknown: left out, not 0
+    expect(speed(rows)).toBe(30);
     expect([tokenM(684_000_000), tokenM(400_000), tokenM(12_400_000), tokenM(null)]).toEqual(['684M', '0.4M', '12M', '—']);
   });
 });
@@ -158,7 +149,7 @@ describe('brainLanes', () => {
       fromLocal(run({ id: 'run_done' }), 'P'),
     ];
     const out = brainLanes(rows, 'P');
-    expect(out.lanes.map((l) => l.runId)).toEqual(['run_ask', 'run_new', 'run_mid']);
+    expect(out.lanes.map((l) => l.key)).toEqual(['run_ask', 'run_new', 'run_mid']);
     expect(out.lanes[0].waiting).toBe(true);
     expect(out.lanes[1].waiting).toBe(false);
     expect(out.more).toBe(1);
@@ -170,7 +161,7 @@ describe('brainLanes', () => {
     const remote = { ...live('run_h', '2026-11-01T09:00:00Z'), where: 'hive' as const, hive: 'us-east', local: undefined };
     const odd = live('run_x', '2026-11-01T07:00:00Z', { progress: 'review' });
     const out = brainLanes([local, remote, odd], 'P');
-    const byId = Object.fromEntries(out.lanes.map((l) => [l.runId, l]));
+    const byId = Object.fromEntries(out.lanes.map((l) => [l.key, l]));
     expect(byId.run_a.progress).toEqual({ done: 5, total: 8 });
     expect(byId.run_a.place).toBe('local');
     expect(byId.run_h.progress).toBeNull();
@@ -255,7 +246,7 @@ describe('Eval', () => {
     ];
     const { cur, prev } = evalMeasures(rows, NOW);
     expect(cur.autonomous).toEqual({ k: 0, n: 0, rate: null, range: null });
-    expect([cur.human.answers, cur.cost.usd, cur.cost.tokens, cur.knowledge.used, cur.knowledge.new]).toEqual([null, null, null, null, null]);
+    expect([cur.cost.usd, cur.cost.tokens, cur.knowledge.used, cur.knowledge.new]).toEqual([null, null, null, null]);
     expect(cur.started).toBe(1);
     expect(prev.started).toBe(0);
     expect(prev.cycle.median).toBeNull();
@@ -269,7 +260,6 @@ describe('Eval', () => {
     ];
     const { cur, prev } = evalMeasures(rows, NOW);
     expect([cur.autonomous.k, cur.autonomous.n, prev.autonomous.n]).toEqual([1, 2, 1]);
-    expect([cur.human.answers, cur.human.unplanned]).toEqual([1, 0.5]);
     const w = wilson(17, 19)!;
     expect([Math.round(w.lo * 100), Math.round(w.hi * 100)]).toEqual([69, 97]);
     expect(wilson(0, 0)).toBeNull();
@@ -278,6 +268,6 @@ describe('Eval', () => {
       fromLocal(run({ id: 'k1', createdAt: '2026-10-30T10:00:00Z', knowledge: { used: 8, new: 3 } }), 'P'),
       fromLocal(run({ id: 'k2', createdAt: '2026-10-30T11:00:00Z', knowledge: { used: 4, new: null } }), 'P'),
     ], NOW).cur.knowledge;
-    expect(k).toEqual({ used: 6, new: 3, n: 2, newRuns: 1 });        // a run before REFLECT has no 'new'
+    expect(k).toEqual({ used: 6, new: 3 });        // a run before REFLECT has no 'new'
   });
 });

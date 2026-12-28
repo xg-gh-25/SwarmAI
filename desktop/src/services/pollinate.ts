@@ -23,11 +23,8 @@ type Raw = Record<string, unknown>;
 
 export interface PollinateOpenRevision {
   scope: string[];
-  remove: string[];
-  add: number;
   note: string | null;
   at: string | null;
-  base: string | null;
   /** the chat session that opened it (Open session) */
   session: string | null;
 }
@@ -38,7 +35,6 @@ export interface PollinateVersion {
   status: 'ok' | 'failed' | null;
   at: string | null;
   scope: string[];
-  base: string | null;
   note: string | null;
   /** a hand edit absorbed by work.py open */
   foundOnDisk: boolean;
@@ -63,8 +59,6 @@ export interface PollinateWork {
   title: string;
   brain: string;
   style: string | null;
-  width: number | null;
-  height: number | null;
   slideCount: number | null;
   /** The last version that passed; null before one did. */
   current: string | null;
@@ -78,7 +72,6 @@ export interface PollinateWork {
   /** The file to open in Canvas; null when nothing is rendered yet. */
   mainOutput: string | null;
   durationS: number | null;
-  sceneCount: number | null;
   /** Being made: an open revision or no passed version yet; a video with no film. */
   inProgress: boolean;
   /** A video's stage; null for other kinds. */
@@ -89,8 +82,6 @@ export interface PollinateWork {
 
 export interface PollinateWorksResponse {
   works: PollinateWork[];
-  /** Registry entries left out because a file was missing or broken. */
-  skipped: number;
 }
 
 export interface PollinateVersionDetail extends PollinateVersion {
@@ -109,7 +100,7 @@ export interface PollinateFinding {
 
 export interface PollinateOutput { path: string | null; name: string; bytes: number | null; files: number | null }
 export interface PollinateSlide { n: number; id: string; image: string | null; changed: boolean }
-export interface PollinateScene { id: string; title: string | null; startS: number; durationS: number | null; image: string | null }
+export interface PollinateScene { id: string; title: string | null; startS: number; image: string | null }
 
 export interface PollinateWorkView {
   work: PollinateWork;
@@ -120,7 +111,6 @@ export interface PollinateWorkView {
   outputs: PollinateOutput[];
   slides: PollinateSlide[];
   scenes: PollinateScene[];
-  session: string | null;
 }
 
 export interface PollinateRate { passed: number; revisions: number; pct: number }
@@ -150,7 +140,6 @@ function versionToCamel(v: Raw): PollinateVersion {
     status: status(v.status),
     at: str(v.at),
     scope: strs(v.scope),
-    base: str(v.base),
     note: str(v.note),
     foundOnDisk: Boolean(v.found_on_disk),
     session: str(v.session),
@@ -161,8 +150,7 @@ function openToCamel(o: unknown): PollinateOpenRevision | null {
   if (!o || typeof o !== 'object') return null;
   const r = o as Raw;
   return {
-    scope: strs(r.scope), remove: strs(r.remove), add: num(r.add) ?? 0,
-    note: str(r.note), at: str(r.at), base: str(r.base), session: str(r.session),
+    scope: strs(r.scope), note: str(r.note), at: str(r.at), session: str(r.session),
   };
 }
 
@@ -174,8 +162,6 @@ export function workToCamel(w: Raw): PollinateWork {
     title: str(w.title) ?? str(w.path) ?? '',
     brain: str(w.brain) ?? 'General',
     style: str(w.style),
-    width: num(w.width),
-    height: num(w.height),
     slideCount: num(w.slide_count),
     current: str(w.current),
     latest: str(w.latest),
@@ -186,7 +172,6 @@ export function workToCamel(w: Raw): PollinateWork {
     thumbnail: str(w.thumbnail),
     mainOutput: str(w.main_output),
     durationS: num(w.duration_s),
-    sceneCount: num(w.scene_count),
     inProgress: Boolean(w.in_progress),
     progress: progressToCamel(w.progress),
     session: str(w.session),
@@ -223,9 +208,8 @@ function viewToCamel(d: Raw): PollinateWorkView {
     outputs: list(d.outputs).map((o) => ({ path: str(o.path), name: str(o.name) ?? '', bytes: num(o.bytes), files: num(o.files) })),
     slides: list(d.slides).map((s) => ({ n: num(s.n) ?? 0, id: str(s.id) ?? '', image: str(s.image), changed: Boolean(s.changed) })),
     scenes: list(d.scenes).map((s) => ({
-      id: str(s.id) ?? '', title: str(s.title), startS: num(s.start_s) ?? 0, durationS: num(s.duration_s), image: str(s.image),
+      id: str(s.id) ?? '', title: str(s.title), startS: num(s.start_s) ?? 0, image: str(s.image),
     })),
-    session: str(d.session),
   };
 }
 
@@ -269,7 +253,7 @@ export const pollinateService = {
   async fetchWorks(): Promise<PollinateWorksResponse> {
     const { data } = await api.get('/pollinate/works');
     const d = data as Raw;
-    return { works: list(d.works).map(workToCamel), skipped: num(d.skipped) ?? 0 };
+    return { works: list(d.works).map(workToCamel) };
   },
 
   /** One work's big card; null when the path is not a registered work (404). */
@@ -285,7 +269,8 @@ export const pollinateService = {
   },
 
   /** Days are the person's local days: tz is their offset in minutes east of UTC. */
-  async fetchEval(days = 15, tz = -new Date().getTimezoneOffset()): Promise<PollinateEval> {
+  async fetchEval(days: number): Promise<PollinateEval> {
+    const tz = -new Date().getTimezoneOffset();
     const { data } = await api.get('/pollinate/eval', { params: { days, tz } });
     return evalToCamel(data as Raw);
   },

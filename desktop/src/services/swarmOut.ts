@@ -172,10 +172,6 @@ export interface SwarmOutOpenRun extends SwarmOutRun {
   result_status?: 'fetched' | 'pending' | 'failed' | 'not_applicable';
   /** why the last check failed: session_gone, hive_silent, http_502, ... */
   result_error?: string | null;
-  result_checked_at?: string | null;
-  /** a child: its lead run's commands on it (accept is variant ``child``); the backend
-   *  checks a lead run's command against these */
-  lead_actions?: SwarmOutAction[];
   project_agent?: (SwarmOutRunAgent & Partial<SwarmOutAgent>) | null;
   /** no reply text, no error message */
   result?: SwarmOutRunResult | SwarmOutResult | null;
@@ -309,7 +305,6 @@ export interface SwarmOutAskPerson {
   why: string;
   landed: { commits: string[]; files: string[] };
   at?: string;
-  answered_at?: string;
   note?: string;
 }
 
@@ -467,7 +462,6 @@ export interface SwarmOutAgent {
   gates?: string[];
   /** how the dispatching agent chose to run it, and why (absent before execution choice) */
   execution?: 'native' | 'pipeline' | string;
-  execution_why?: string;
 }
 
 /** ran: the run's test record or a Bash call ran the check's command and did not error;
@@ -530,8 +524,6 @@ export interface SwarmOutResult {
   kinds: ('pipeline' | 'code' | 'files' | 'answer')[];
   work: {
     repos: SwarmOutRepoFact[] | null;
-    /** repositories past what a task carries at most, counted (never dropped unsaid) */
-    repos_omitted?: number;
     /** /runs: root null, repo null unless a plain name */
     changes: { root: string | null; repo: string | null; files: number; added: number; deleted: number; landed: string[] }[];
     /** /runs: kind only; /result: with the Hive path */
@@ -547,8 +539,6 @@ export interface SwarmOutResult {
     human: { approved: number; denied: number; unanswered: number; answered_questions: number; said?: number };
     /** waits the dispatching agent answered itself: its own decisions, not the person stepping in */
     host_handled?: number;
-    /** messages the Host's agent sent the session (a lead run's corrections): never the person's */
-    host_said?: number;
   };
   pipeline: { run_id: string | null; profile: string | null; status: string | null; landing: string | null;
     landed_sha: string | null; audit: SwarmOutAuditRow[] } | null;
@@ -701,7 +691,6 @@ export interface SwarmOutAsk {
   chosen?: string;
   /** answered: the question (a decision's or a question's) or an approval's command */
   question_text?: string;
-  answered_at?: string;
   /** questions / options the Host did not list */
   omitted?: { questions: number; options: number };
   /** decision: the run, its question, why the evidence was not enough, its options */
@@ -882,12 +871,9 @@ export interface SwarmOutReturn {
  *  binary or too large to show (no content then). The text is the Hive's: data only. */
 export interface SwarmOutFileVersions {
   path: string;
-  base_sha: string;
   tip_sha: string;
   base: string | null;
   tip: string | null;
-  base_exists: boolean;
-  tip_exists: boolean;
   binary: boolean;
   too_large: boolean;
 }

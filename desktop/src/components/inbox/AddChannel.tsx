@@ -110,7 +110,7 @@ export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot
           {rows.map((a) => (
             <li key={keyOf(a)} data-testid="inbox-available-row" className="p-3">
               <div className="flex items-center gap-3.5">
-                <Avatar name={a.channel_label} size="sm" icon={channelIcon(a.kind)} colorVar={channelVar(a.kind)} />
+                <Avatar name={a.channel_label} icon={channelIcon(a.kind)} colorVar={channelVar(a.kind)} />
                 <span className="min-w-0 flex-1">
                   <span className="block text-body font-semibold text-[var(--color-text)]">{a.channel_label} · {a.label}</span>
                   <span className="mt-0.5 block truncate text-small text-[var(--color-text-dim)]">

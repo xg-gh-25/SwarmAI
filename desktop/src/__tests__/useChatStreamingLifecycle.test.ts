@@ -2818,7 +2818,7 @@ describe('TabStatusIndicator component', () => {
         } as unknown as Awaited<ReturnType<typeof chatService.getStreamingState>>);
       const msgsSpy = vi
         .spyOn(chatService, 'getSessionMessagesReconcileTail')
-        .mockResolvedValue([] as unknown as Awaited<ReturnType<typeof chatService.getSessionMessages>>);
+        .mockResolvedValue([]);
       vi.spyOn(chatService, 'invalidateMessageCache').mockImplementation(() => {});
       try {
         const tabId = 'tab-dc-done';

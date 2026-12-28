@@ -2,7 +2,7 @@
  * overlayRegistry — the single declarative source of truth for every fullscreen
  * surface (OverlayHost subsystem, design 2026-08-04). Each surface is a DATA entry,
  * not a bespoke mounted component: id + chrome params + a `render(ctx)` that returns
- * the CONTENT only. The OverlayHost provides the page around it (its bar, tabs, Esc,
+ * the CONTENT only. The OverlayHost provides the page around it (its bar, Esc,
  * focus); the registry provides what is inside.
  *
  * One host, not one mount per surface, and one `activeOverlay` value, not a window-event
@@ -36,17 +36,10 @@ export interface OverlayRenderCtx {
   dispatchTodo?: (todo: unknown) => boolean;
   /** Land a ToDo work-packet in a chat tab for the person (ChatPage.handleDispatchTodoToTab). */
   dispatchTodoToTab?: (todo: unknown) => boolean;
-  /** Open a workspace file in the Canvas (ChatPage useCanvasHost / swarm:open-file). */
-  openFile?: (file: unknown, autoDiff?: boolean) => void;
   /** Resume a session in a chat tab (ChatPage.handleResumeSession). Returns true if
    *  it landed. Session-list DATA is NOT bridged — All Chats self-fetches it from the
    *  shared TanStack Query cache so it stays reactive (a ref-bridge would go stale). */
   resumeSession?: (session: unknown) => boolean;
-  /** Delete a session (ChatPage's delete-confirm flow). */
-  deleteSession?: (session: unknown) => void;
-  /** Open a dispatched run's Hive session in the Hive tab (ChatPage.openHiveSession):
-   *  a Hive run card outside Swarm Out (the Canvas's runs, a chat) opens it through this. */
-  openHiveSession?: (sessionId: string, title: string, readOnly?: boolean) => void;
   /** Current agent scope (ChatPage.selectedAgentId) — All Chats' session query key.
    *  Sourced by the host from OverlayContext (REACTIVE), NOT the module bridge: an open
    *  All Chats page re-renders + re-queries when the agent switches while open
@@ -64,9 +57,11 @@ export interface OverlayCtxBridge {
   dispatchPrompt?: DispatchPrompt;
   dispatchTodo?: (todo: unknown) => boolean;
   dispatchTodoToTab?: (todo: unknown) => boolean;
-  openFile?: (file: unknown, autoDiff?: boolean) => void;
   resumeSession?: (session: unknown) => boolean;
+  /** Delete a session (ChatPage's delete-confirm flow). */
   deleteSession?: (session: unknown) => void;
+  /** Open a dispatched run's Hive session in the Hive tab (ChatPage.openHiveSession):
+   *  a Hive run card outside Swarm Out (the Canvas's runs, a chat) opens it through this. */
   openHiveSession?: (sessionId: string, title: string, readOnly?: boolean) => void;
   /** Show Swarm Out's list of runs (a dispatch card's "View in Swarm Out"). */
   showSwarmOut?: () => void;
@@ -84,7 +79,6 @@ export function setOverlayCtxBridge(b: OverlayCtxBridge): void {
   _bridge.dispatchPrompt = b.dispatchPrompt;
   _bridge.dispatchTodo = b.dispatchTodo;
   _bridge.dispatchTodoToTab = b.dispatchTodoToTab;
-  _bridge.openFile = b.openFile;
   _bridge.resumeSession = b.resumeSession;
   _bridge.deleteSession = b.deleteSession;
   _bridge.openHiveSession = b.openHiveSession;

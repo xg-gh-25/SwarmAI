@@ -2,13 +2,13 @@ import clsx from 'clsx';
 import LoadingSpinner from './LoadingSpinner';
 
 /**
- * Button — a labelled button on the app's button scale (index.css: btn-sm / btn-md /
- * btn-lg for size, btn-primary / -secondary / -ghost / -danger for look). The icon
- * takes the tier glyph of its size (icon-xs / icon-sm / icon-md).
+ * Button — a labelled button on the app's button scale (index.css: btn-sm / btn-md
+ * for size, btn-primary / -secondary / -ghost / -danger for look). The icon
+ * takes the tier glyph of its size (icon-xs / icon-sm).
  */
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md';
   isLoading?: boolean;
   icon?: string;
   children: React.ReactNode;
@@ -17,7 +17,6 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 const ICON = {
   sm: 'material-symbols-outlined icon-xs',
   md: 'material-symbols-outlined icon-sm',
-  lg: 'material-symbols-outlined icon-md',
 } as const;
 
 export default function Button({
@@ -42,7 +41,7 @@ export default function Button({
       {...props}
     >
       {isLoading ? (
-        <LoadingSpinner size="sm" />
+        <LoadingSpinner />
       ) : icon ? (
         <span className={ICON[size]}>{icon}</span>
       ) : null}

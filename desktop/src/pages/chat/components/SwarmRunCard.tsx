@@ -102,7 +102,7 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
         </TaskFrame>
       )}
       {popUp && (
-        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={popUp.order} walk="runs"
+        <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={popUp.order}
           id={popUp.id} now={now} {...(plan ? placesOf(plan) : {})} onSelect={(id) => setPopUp((o) => (o ? { ...o, id } : o))} onSettled={() => undefined}
           onClose={() => setPopUp(null)} onReload={onReload} />
       )}

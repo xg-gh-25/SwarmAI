@@ -1,7 +1,0 @@
-{
-  "toolCall": "Task list",
-  "noTasks": "No tasks to display",
-  "completedCount": "{{done}}/{{total}} completed",
-  "hideRawJson": "Hide Raw JSON",
-  "viewRawJson": "View Raw JSON"
-}

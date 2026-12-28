@@ -15,10 +15,7 @@ import FileViewer from '../FileViewer';
 import api from '../../../services/api';
 
 vi.mock('../../common/FileEditorCore', () => ({
-  default: ({ onAttachToChat }: { onAttachToChat?: (i: { path: string; name: string }) => void }) => (
-    <button data-testid="file-editor-core-stub" data-attach={onAttachToChat ? 'yes' : 'no'}
-      onClick={() => onAttachToChat?.({ path: '/ws/out/app.ts', name: 'app.ts' })} />
-  ),
+  default: () => <div data-testid="file-editor-core-stub" />,
 }));
 const html = vi.hoisted(() => ({ props: {} as Record<string, unknown> }));
 vi.mock('../renderers/HtmlRenderer', () => ({ default: (props: Record<string, unknown>) => { html.props = props; return <div data-testid="html-stub" />; } }));
@@ -98,21 +95,5 @@ describe('FileViewer — non-text file-op cluster', () => {
     fireEvent.click(screen.getByTestId('send-out'));
     expect(screen.getByTestId('send-out-copy')).toBeTruthy();
     for (const id of ['send-out-attach', 'send-out-word', 'send-out-mail', 'send-out-add']) expect(screen.queryByTestId(id)).toBeNull();
-  });
-
-  it('text file: the editor gets attach, which dispatches swarm:attach-file (C3)', async () => {
-    const events: CustomEvent[] = [];
-    const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('swarm:attach-file', listener);
-    try {
-      render(<FileViewer {...base('app.ts')} />);
-      const ed = await screen.findByTestId('file-editor-core-stub');
-      expect(ed.getAttribute('data-attach')).toBe('yes');
-      fireEvent.click(ed);
-      expect(events).toHaveLength(1);
-      expect(events[0].detail).toMatchObject({ path: '/ws/out/app.ts', name: 'app.ts', type: 'file' });
-    } finally {
-      window.removeEventListener('swarm:attach-file', listener);
-    }
   });
 });
