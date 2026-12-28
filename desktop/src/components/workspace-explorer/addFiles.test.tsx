@@ -16,8 +16,8 @@ const scrollToRow = vi.hoisted(() => vi.fn());
 // every row is drawn; what was scrolled to is told by its path (TreeRows.test has the real one)
 vi.mock('./TreeRows', async (importOriginal) => ({ ...await importOriginal<object>(), TreeRows: ({ count, keyOf, Row, rowProps, handle }: { count: number; keyOf: (i: number) => string; Row: (p: object) => ReactNode; rowProps: object; handle: (h: object | null) => void }) =>
   <div role="tree" ref={(el) => handle(el && { scrollToRow: (i: number) => scrollToRow(keyOf(i)) })}>{Array.from({ length: count }, (_, i) => <Row key={keyOf(i)} index={i} style={{}} {...rowProps} />)}</div> }));
-const svc = vi.hoisted(() => ({ addFile: vi.fn(), getTree: vi.fn(), refreshTree: vi.fn(), expandDirectory: vi.fn(), setCachedTree: vi.fn() }));
-vi.mock('../../services/workspace', () => ({ folderService: { addFile: svc.addFile }, workspaceService: svc }));
+const svc = vi.hoisted(() => ({ addFile: vi.fn(), createFolder: vi.fn(), renameItem: vi.fn(), getTree: vi.fn(), refreshTree: vi.fn(), expandDirectory: vi.fn(), setCachedTree: vi.fn() }));
+vi.mock('../../services/workspace', () => ({ folderService: svc, workspaceService: svc }));
 vi.mock('../../services/api', async (importOriginal) => ({ ...await importOriginal<object>(), default: { get: vi.fn(async () => ({ data: {} })) } }));
 import { ApiError } from '../../services/api';
 import { ExplorerProvider } from '../../contexts/ExplorerContext';
@@ -94,6 +94,23 @@ describe('the button over the tree', () => {
 });
 
 describe('what is shown afterwards', () => {
+  it('a folder made here, and one that got another name, are selected and in sight: in a long folder they can be far away', async () => {
+    const has = (...names: string[]) => { tree = [dir('Attachments', names.map((n) => dir(`Attachments/${n}`))), dir('Knowledge', [dir('Knowledge/Designs')])]; };
+    has('a'); svc.createFolder.mockImplementation(async () => has('a', 'new')); svc.renameItem.mockImplementation(async () => has('a', 'other'));
+    await show();
+    const name = async (item: string, of: string, value: string) => {
+      fireEvent.contextMenu(row(of));
+      fireEvent.click(await screen.findByTestId(`context-menu-${item}`));
+      const input = await screen.findByTestId('inline-rename-input');
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(row(value)).toHaveAttribute('aria-selected', 'true'));
+      expect(scrollToRow).toHaveBeenLastCalledWith(`Attachments/${value}`);
+    };
+    await name('new-folder', 'Attachments', 'new');
+    await name('rename', 'new', 'other');
+  });
+
   it('a folder two levels down that was never read is read and unfolded, the file is selected; what the person folds stays folded', async () => {
     const put = () => { tree = [dir('Knowledge', [dir('Knowledge/Designs', null), file('Knowledge/note.md')]), dir('Attachments')]; };
     put();

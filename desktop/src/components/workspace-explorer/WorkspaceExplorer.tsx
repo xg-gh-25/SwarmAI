@@ -60,7 +60,7 @@ function TreeErrorState({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-export interface WorkspaceExplorerProps extends Omit<VirtualizedTreeProps, 'reveal' | 'onRevealed' | 'showChanged' | 'onAddFiles' | 'onDropFiles'> {
+export interface WorkspaceExplorerProps extends Omit<VirtualizedTreeProps, 'reveal' | 'onRevealed' | 'onMade' | 'showChanged' | 'onAddFiles' | 'onDropFiles'> {
   /** Draws the tools where they belong; `onChanged` unfolds the folders that hold changes. */
   bar?: (tools: ReactNode, onChanged: () => void) => ReactNode;
   /** Where the button that adds files is drawn; null: not there yet. */
@@ -75,10 +75,11 @@ export default function WorkspaceExplorer({ bar, addSlot, active = true, ...tree
   // what came in last: brought into sight once the tree has it
   const [reveal, setReveal] = useState<{ path: string } | null>(null);
   const [showChanged, setShowChanged] = useState<object | null>(null);
-  const onAdded = useCallback((paths: string[]) => {
-    setReveal({ path: paths[0] });
-    void refreshTree(paths[0].slice(0, paths[0].lastIndexOf('/')));
+  const show = useCallback((path: string) => {
+    setReveal({ path });
+    void refreshTree(path.slice(0, Math.max(0, path.lastIndexOf('/'))));
   }, [refreshTree]);
+  const onAdded = useCallback((paths: string[]) => show(paths[0]), [show]);
   // a filter unfolds folders of its own and folds them again when it goes: it goes first
   const onChanged = () => {
     if (!searchQuery) { setShowChanged({}); return; }
@@ -105,7 +106,7 @@ export default function WorkspaceExplorer({ bar, addSlot, active = true, ...tree
       )}
 
       {!isLoading && !error && treeData.length > 0 && (
-        <VirtualizedTree {...tree} active={active} reveal={reveal} onRevealed={onRevealed} showChanged={showChanged} onAddFiles={pick} onDropFiles={drop} />
+        <VirtualizedTree {...tree} active={active} reveal={reveal} onRevealed={onRevealed} onMade={show} showChanged={showChanged} onAddFiles={pick} onDropFiles={drop} />
       )}
     </div>
   );

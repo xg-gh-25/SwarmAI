@@ -123,6 +123,9 @@ export interface VirtualizedTreeProps {
   active?: boolean;
   /** The file open beside the page. */
   openPath?: string | null;
+  /** Something made or renamed here has this path now: read the tree again and show it, which in
+   *  a long folder can be far away. Without it the tree is only read again. */
+  onMade?: (path: string) => void;
   /** A file that was just added: its folders unfold and it is selected and brought into sight.
    *  `onRevealed`: that is done, or the person went on. */
   reveal?: { path: string } | null;
@@ -682,7 +685,7 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, reveal, onRevealed, showChanged, onAddFiles, onDropFiles, onFiles, onLeave }) => {
+const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, reveal, onRevealed, showChanged, onAddFiles, onDropFiles, onFiles, onLeave, onMade }) => {
   const { t } = useTranslation();
   const { treeData, refreshTree } = useTreeData();
   const { expandedPaths, matchedPaths, selectedPath, toggleExpand, setSelectedPath, sortMode, setSortMode } =
@@ -828,7 +831,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
       try {
         await folderService.renameItem(oldPath, newPath);
         onMoved?.(oldPath, newPath);
-        refreshTree();
+        if (onMade) onMade(newPath); else refreshTree();
       } catch (err) {
         console.error('Rename failed:', err);
         toastCtx?.addToast({
@@ -838,7 +841,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
       }
       setRenamingPath(null);
     },
-    [refreshTree, onMoved, free, toastCtx, t],
+    [refreshTree, onMade, onMoved, free, toastCtx, t],
   );
 
   /** Inline input cancelled → clear rename state. */
@@ -949,7 +952,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
         } else {
           await folderService.createFile(fullPath);
         }
-        refreshTree();
+        if (onMade) onMade(fullPath); else refreshTree();
       } catch (err) {
         console.error('Create failed:', err);
         toastCtx?.addToast({
@@ -959,7 +962,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
       }
       setCreatingItem(null);
     },
-    [creatingItem, refreshTree, toastCtx, t],
+    [creatingItem, refreshTree, onMade, toastCtx, t],
   );
 
   const handleCreateCancel = useCallback(() => {
