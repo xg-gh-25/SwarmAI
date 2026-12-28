@@ -134,7 +134,7 @@ def _only_the_hives(calls, keep: str) -> None:
     by its id, and a build."""
     for _, argv in calls:
         if argv.startswith(("buildx version", "buildx du --verbose", "images --format", "image inspect", "inspect",
-                            "info", "build ", "run ", "stop swarmai-hive", "rename swarmai-hive", "start swarmai-hive")):
+                            "info", "version -f ", "build ", "run ", "stop swarmai-hive", "rename swarmai-hive", "start swarmai-hive")):
             continue
         if argv == "image prune -f --filter label=swarmai.hive-image":
             continue
@@ -144,6 +144,8 @@ def _only_the_hives(calls, keep: str) -> None:
         if argv.startswith("rmi "):
             img = argv.split(" ", 1)[1]
             assert img.startswith("swarmai-hive-ssh:") and img != f"swarmai-hive-ssh:{keep}", argv
+            continue
+        if argv == "volume rm swarmai-hive-replay":        # the Hive's own tools and caches
             continue
         if argv.startswith("rm -f "):
             assert set(argv.split()[2:]) <= {"swarmai-hive", "swarmai-hive-old"}, argv

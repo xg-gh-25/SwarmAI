@@ -228,6 +228,7 @@ docker run -d --name swarmai-hive --restart unless-stopped --network host \
 - 环境文件不放在 `$HOME` 里：`$HOME` 可写、run 和 Hive 同一个 uid，放在那里的文件 run 能改（往里加 `PYTHONPATH` 或换密码哈希都能活过重启）。启动和更新的脚本从 stdin 收 Host 这次送来的环境，写进 `/tmp` 下一个私有临时目录，`docker run` 读完就删；docker 把环境存在容器自己的配置里，重启不需要这个文件。挂载不许露出 `/tmp`、docker socket 或它们上面的目录。配置里的挂载写成 `path:ro` 时按 `-v path:path:ro` 挂。
 - Hive 的数据放在 `SWARM_DATA_DIR=~/.swarmai-hive/data`（`config.py:47-62` 的覆盖），不碰人可能有的 `~/.swarm-ai`。
 - `--network host`：Hive 只绑 127.0.0.1，隧道才能到；代价见 §7 最后一条。
+- 功能回放（Feature Map）在容器里用 bubblewrap 给每次回放一个私有的网络、进程和文件视图，要 docker 放行两样：`--security-opt seccomp=<docker 自己的默认配置加 bubblewrap 用的五个调用>`（`backend/hive/ssh_seccomp.py`，不是 `unconfined`）和 `--security-opt systempaths=unconfined`；docker 低于 19.03 时两样都不加，Hive 照常启动，回放说明为什么跑不了。浏览器、任务工具和包缓存在卷 `swarmai-hive-replay`（挂在 `/var/lib/swarmai/replay`），更新换容器时留下，移除机器时一起删。设计见 `docs/design/2026-11-18-feature-map.md` §6.3。
 
 ### 5.2 Hive 包里要改的（只在 `SWARMAI_CARRIER=ssh` 时生效）
 

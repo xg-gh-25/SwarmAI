@@ -1,5 +1,6 @@
 """The replay user: who a replay's processes run as on a machine with an instance metadata
-service (design §6.3).
+service (design §6.3), where a private namespace (``core.feature_map.replay_ns``, tried
+first) is not to be had.
 
 On a cloud machine the metadata service (169.254.169.254, and fd00:ec2::254 on EC2) hands
 the instance role's credentials to any process that asks; emptying the environment does not
@@ -31,9 +32,9 @@ a probe that could fail open: a Hive (``SWARMAI_MODE=hive``) and a Linux machine
 replay user exists always do; only elsewhere does a TCP connect to the metadata service
 decide (a desktop: it does not answer, and the sandbox runs as the person, as before). That
 "not needed" answer is never cached. Where the replay user is needed, the unit that loads its
-network rule must be active (``network_rule_loaded``, a fixed fact: a container image such as
-the Elastic Workers one has no systemd and no root at run time, so it never is) before the
-probe runs at all. Those fixed facts (``precheck``) are checked before replay fetches the pinned
+network rule must be active (``network_rule_loaded``, a fixed fact: a container such as an
+Elastic Workers microVM has no systemd and no root at run time, so it never is; it replays in
+a private namespace) before the probe runs at all. Those fixed facts (``precheck``) are checked before replay fetches the pinned
 runtime, the rule before the user: a machine that can never run the repo's code as the replay
 user downloads nothing for it, and its walks say why (on a machine systemd did not start, that
 the rule can never be loaded there, ``NO_RULE_WITHOUT_SYSTEMD``).
@@ -107,11 +108,9 @@ NO_NETWORK_RULE = (f"the network rule that keeps {REPLAY_USER} off the instance 
 SYSTEMD_RUN_DIR = Path("/run/systemd/system")
 #: why a replay user cannot be used on a machine systemd did not start
 NO_RULE_WITHOUT_SYSTEMD = (
-    "this machine was not started by systemd (a container, such as an Elastic Workers microVM "
-    "or the Hive container on an SSH machine), so nothing here can load the network rule that "
-    f"keeps {REPLAY_USER} off the instance metadata service, and replay never runs the repo's "
-    f"code without it; these features replay only where {NETWORK_RULE_UNIT} is active: an EC2 "
-    "Hive (hive/replay-host.sh loads the rule at boot) or the person's own computer")
+    f"no {REPLAY_USER} either: this machine was not started by systemd (a container), so "
+    f"nothing can load the network rule ({NETWORK_RULE_UNIT}) that keeps that user off the "
+    "instance metadata service; a container replays in a private namespace only")
 #: where the pinned runtime and the task tools live on a machine that uses the replay user,
 #: outside the Hive user's home: hive/replay-host.sh makes it as root (its SHARED_DIR), owned
 #: by the Hive user with the replay user's group. SWARM_REPLAY_SHARED_DIR names another
@@ -563,12 +562,13 @@ def _no_rule_reason() -> str:
     return NO_NETWORK_RULE if SYSTEMD_RUN_DIR.is_dir() else NO_RULE_WITHOUT_SYSTEMD
 
 
-def _fixed_facts():
+def _fixed_facts(needed: bool | None = None):
     """The fixed facts of the boundary, before anything is locked, stopped or probed: None
-    when this machine does not need the replay user; else ``(its passwd entry, sudo)``.
+    when this machine does not need the replay user (*needed*: what ``needs_replay_user``
+    said moments before in the same replay; None: asked here); else ``(its passwd entry, sudo)``.
     Raises ``Unavailable`` when it is needed and one of them rules it out. The network rule
     comes before the user: without it the user could never be used, whatever else is there."""
-    if not needs_replay_user():
+    if not (needs_replay_user() if needed is None else needed):
         return None
     if not sys.platform.startswith("linux"):
         raise Unavailable("this machine has an instance metadata service, and replay keeps "
@@ -595,15 +595,16 @@ def _fixed_facts():
 _UNSET = object()
 
 
-def precheck():
+def precheck(needed: bool | None = None):
     """Raise ``Unavailable`` when this machine needs the replay user and a fixed fact rules it
     out (``_fixed_facts``); nothing is locked, stopped or probed, and nothing is remembered.
     Replay calls it before it fetches the pinned runtime, so a machine that can never run the
     repo's code as the replay user downloads nothing for it and reports the boundary's reason.
     Returns what it found, for the same replay's ``resolve(..., facts=)`` (worked out once per
-    replay, never kept across replays); None when a replay user is already resolved."""
+    replay, never kept across replays); None when a replay user is already resolved.
+    *needed*: see ``_fixed_facts``."""
     if _current is None:
-        return _fixed_facts()
+        return _fixed_facts(needed)
     return None
 
 

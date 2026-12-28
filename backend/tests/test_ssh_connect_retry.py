@@ -272,5 +272,6 @@ def test_a_swap_runs_twice_only_as_a_no_op(tmp_path, old, running, label, skips)
     if skips:
         assert calls and all(c.startswith("inspect") for c in calls), calls
     else:
-        assert [c.split()[0] for c in calls if not c.startswith("inspect")] == ["rm", "stop", "rename", "run"], calls
+        assert [c.split()[0] for c in calls if not c.startswith(("inspect", "version"))] == [
+            "rm", "stop", "rename", "run"], calls
         assert any("--label swarmai.attempt=a1b2" in c for c in calls if c.startswith("run"))

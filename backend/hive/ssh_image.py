@@ -6,11 +6,11 @@ SSH (hive/ssh_provisioner).
 """
 from __future__ import annotations
 
-#: the image, built on the machine from a context of this file and the checked package. It
-#: carries no Feature Map browser (Chromium, its libraries and fonts, the replay user): the
-#: container has no systemd and no root at run time, so the network rule that keeps the replay
-#: user off the machine's metadata service can never be loaded in it, and replay refuses there
-#: before it fetches anything, saying so (core/feature_map/replay_user.NO_RULE_WITHOUT_SYSTEMD).
+#: the image, built on the machine from a context of this file and the checked package. Feature
+#: Map replay runs in its container in a private namespace (core/feature_map/replay_ns): the
+#: image has bubblewrap and the pinned Chromium's libraries and fonts, the container is started
+#: with what bubblewrap needs of docker (hive/ssh_provisioner _RUN_HIVE), and the browser itself
+#: is downloaded at the first replay, into the volume that outlives the container.
 DOCKERFILE = r"""# The SSH-machine Hive image (design docs/design/2026-11-24-swarm-out-ssh-machine.md §5.1, D2):
 # the Hive release package installed the way hive/agentcore/Dockerfile installs it, on
 # Amazon Linux 2023, so it runs on a machine whose own system is too old for the Hive's
@@ -82,13 +82,16 @@ RUN mkdir -p /opt/swarmai \
     && test -s /opt/swarmai/hive/init.py \
     && bash /opt/swarmai/hive/ensure-node.sh
 
-# What the product's own checks need on this machine (hive/replay-host.sh steps 5 and 6, as
-# root, from the package just unpacked into root's /opt/swarmai): the pinned uv in
-# /usr/local/bin and git's fallback identity for SwarmAI's commits in the image's system config
-# (the person's own ~/.gitconfig, mounted with their home, still wins). Warn-only: an update
-# without GitHub still builds.
-RUN bash /opt/swarmai/hive/replay-host.sh tools \
-    || echo "WARN: the Hive's tools (uv, git identity) not set up; the next update tries again"
+# What the product's own checks need on this machine (hive/replay-host.sh namespace, as root,
+# from the package just unpacked into root's /opt/swarmai): for Feature Map replay bubblewrap,
+# the pinned Chromium's libraries and fonts, and the folder outside the home for the browser and
+# the task tools (/var/lib/swarmai/replay, the Hive user's; the container's volume there takes
+# its owner from it); the pinned uv in /usr/local/bin; git's fallback identity for SwarmAI's
+# commits in the image's system config (the person's own ~/.gitconfig, mounted with their home,
+# still wins). Warn-only: an update without these still builds, and replay says what is missing.
+RUN (SWARM_USER="${HIVE_USER}" REPLAY_HOST_DNF_DEADLINE_S=600 bash /opt/swarmai/hive/replay-host.sh namespace \
+        || echo "WARN: Feature Map replay or the Hive's tools (uv, git identity) not fully set up; the next update tries again") \
+    && dnf clean all && rm -rf /var/cache/dnf
 
 # The backend's dependencies at exactly the versions its uv.lock locks (hive/install-backend.sh)
 WORKDIR /opt/swarmai/backend

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from core.feature_map import ledger
 from core.feature_map.replay import contained
@@ -48,6 +51,54 @@ def test_evidence_only_from_inside_the_sandbox(tmp_path):
     link = sb / "out" / "link.png"
     link.symlink_to(outside)
     assert contained([str(inside), str(outside), str(link), str(sb / "missing.png")], sb) == [str(inside.resolve())]
+
+
+def test_no_evidence_name_loses_the_replays_record(tmp_path, app_data, monkeypatch, capsys):  # noqa: F811
+    """The replayed code names its files: one that is not UTF-8, or as long as a name may be, is
+    copied under a short name that is text, and every result is recorded."""
+    root = make_repo(tmp_path / "r", specs={"title.spec.ts": SPEC}, features=FEATURES)
+    sb = tmp_path / "sb"
+    sb.mkdir()
+    names = [b"\x80.png", b"n" * 251 + b".png", b"shot.png"]
+    try:
+        for name in names:
+            (sb / os.fsdecode(name)).write_bytes(b"x")
+    except OSError:                              # a file system that takes only UTF-8 (macOS)
+        names = names[1:]
+    result = {**_r("title-a1", "t", "regular", "fail"), "evidence": [str(sb / os.fsdecode(n)) for n in names]}
+    monkeypatch.setattr(cli, "replay", lambda *a, **k: ([result], sb))
+    assert cli.main(["replay", "--repo-root", str(root), "--project", "B", "--repo", "app"]) == 1
+    [row] = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["results"]
+    copies = [Path(f) for f in row["evidence_files"]]
+    assert len(copies) == len(names) and all(c.is_file() and c.suffix == ".png" for c in copies)
+    assert copies[-1].name == f"{len(names) - 1}-shot.png"
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads every file")
+def test_evidence_that_cannot_be_copied_never_loses_the_result(tmp_path, app_data, monkeypatch, capsys):  # noqa: F811
+    root = make_repo(tmp_path / "r", specs={"title.spec.ts": SPEC}, features=FEATURES)
+    sb = tmp_path / "sb"
+    sb.mkdir()
+    (sb / "folder").mkdir()
+    for name in ("closed.png", "shot.png", "folder/in-closed.png"):
+        (sb / name).write_bytes(b"x")
+    (sb / "loop.png").symlink_to("loop.png")
+    (sb / "closed.png").chmod(0)
+    (sb / "folder").chmod(0)
+    names = ("folder/in-closed.png", "loop.png", "closed.png", "shot.png", "no\0name")
+    result = {**_r("title-a1", "t", "regular", "fail"), "evidence": [f"{sb}/{n}" for n in names]}
+    monkeypatch.setattr(cli, "replay", lambda *a, **k: ([result], sb))
+    try:
+        assert contained(result["evidence"], sb) == [str((sb / n).resolve()) for n in ("closed.png", "shot.png")]
+        assert cli.main(["replay", "--repo-root", str(root), "--project", "B", "--repo", "app"]) == 1
+    finally:
+        if (sb / "folder").exists():
+            (sb / "folder").chmod(0o700)
+    out = capsys.readouterr()
+    [row] = json.loads(out.out.strip().splitlines()[-1])["results"]
+    assert [Path(f).name for f in row["evidence_files"]] == ["1-shot.png"]
+    assert "'closed.png' not kept: PermissionError" in out.err
+    assert [p.name for p in Path(row["evidence"]).iterdir()] == ["1-shot.png"]
 
 
 def test_brain_key_is_shared():

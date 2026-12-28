@@ -43,6 +43,13 @@ def no_metadata_service(monkeypatch) -> None:
     monkeypatch.setattr(replay_user, "_current", None)
 
 
+def no_namespace(monkeypatch) -> None:
+    """A machine without bubblewrap, for the tests of the replay user: one with it takes a
+    private namespace first (tests/test_feature_map_replay_ns.py)."""
+    from core.feature_map import replay_ns
+    monkeypatch.setattr(replay_ns, "find_bwrap", lambda: None)
+
+
 def unentered_sandbox(root: Path, **overrides):
     """A real ``Sandbox`` that was never entered (no folder, no ports, no person key, no
     replay user), with *overrides* set on it: a test that drives one sandbox method

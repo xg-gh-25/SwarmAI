@@ -339,9 +339,9 @@ def _fake_uv(folder: Path, version: str) -> None:
 
 def test_the_image_mode_sets_up_everything_but_the_firewall(tmp_path):
     """An image (Elastic Workers) is built as root but runs as the Hive user, with no systemd
-    and no way to load an nftables rule: its mode installs the packages, the replay user and
-    sudoers, loads no firewall, and fails the build when one of those fails. Replay there then
-    finds the metadata service open to the replay user and reports not_run."""
+    and no way to load an nftables rule: its mode installs the packages (bubblewrap among them,
+    for replay's private namespaces), the replay user and sudoers, loads no firewall, and fails
+    the build when one of those fails."""
     env, log = _stub_host(tmp_path)
     r = subprocess.run(["bash", str(SCRIPT), "image"], capture_output=True, text=True, timeout=30, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -752,12 +752,12 @@ def test_every_mode_runs_the_tool_steps_after_the_boundary():
     main = text[text.index('status=0\n'):]
     tools_branch = main[:main.index("install_packages")]
     assert "host_tools\n    exit $?" in tools_branch
-    rest = main[main.index("install_packages"):]
+    rest = main[main.index("ensure_user"):]
     assert rest.index("install_firewall") < rest.index("host_tools")
     fn = text[text.index("host_tools() {"):]
     fn = fn[:fn.index("\n}\n")]
     assert "install_uv || s=1" in fn and "git_identity || s=1" in fn
-    assert "setup|image|tools) ;;" in text
+    assert "setup|image|namespace|tools) ;;" in text
 
 
 def test_a_tool_step_that_fails_never_fails_the_boundary_or_an_image_build(tmp_path):
@@ -784,7 +784,7 @@ def test_the_uv_download_fits_the_steps_deadline_after_dnf():
     assert '--max-time "$UV_DOWNLOAD_DEADLINE_S"' in curl and "--retry" not in curl, curl
     assert "$UV_RETRY" in curl and 'UV_RETRY=""\n' in text
     main = text[text.index("status=0\n"):]
-    assert 'case "${1:-setup}" in image|tools) UV_RETRY="--retry 2" ;; esac' in main
+    assert 'case "${1:-setup}" in image|namespace|tools) UV_RETRY="--retry 2" ;; esac' in main
     assert REPLAY_HOST_DNF_DEADLINE_S + int(_pinned_num("UV_DOWNLOAD_DEADLINE_S")) <= REPLAY_HOST_DEADLINE_S - 10
 
 
@@ -829,14 +829,15 @@ def test_the_image_mode_installs_the_tools(tmp_path):
 
 
 def test_the_ssh_image_runs_the_tools_from_its_own_package():
-    """The SSH-machine image has no replay user: it runs only the tool steps, as root, from
-    the package it unpacked into root's /opt/swarmai, warn-only (the update still builds)."""
+    """The SSH-machine image has no replay user: it runs the namespace mode (replay's packages
+    and shared folder, then the tool steps), as root, from the package it unpacked into root's
+    /opt/swarmai, warn-only (the update still builds)."""
     from hive.ssh_image import DOCKERFILE
     lines = _logical(DOCKERFILE)
-    run = [ln for ln in lines if "replay-host.sh tools" in ln]
+    run = [ln for ln in lines if ln.startswith("RUN ") and "replay-host.sh namespace" in ln]
     assert len(run) == 1, run
-    assert "bash /opt/swarmai/hive/replay-host.sh tools" in run[0]
+    assert "bash /opt/swarmai/hive/replay-host.sh namespace" in run[0]
     assert re.search(r"\|\|\s*echo \"WARN:", run[0]), run[0]
     text = DOCKERFILE
-    at = text.index("replay-host.sh tools")
+    at = text.index("bash /opt/swarmai/hive/replay-host.sh namespace")
     assert text.index("tar xzf /tmp/hive.tar.gz") < at < text.index("USER ${HIVE_UID}")

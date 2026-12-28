@@ -135,7 +135,7 @@ from typing import Any, Optional
 
 from core import process_group
 from core.carriers import ssh_tunnel
-from hive import ssh_identity
+from hive import ssh_identity, ssh_seccomp
 
 logger = logging.getLogger(__name__)
 
@@ -734,6 +734,24 @@ awk -v b="$begin" -v e="$end" 'index($0, b) == 1 {skip = 1; next} skip && index(
 # there could be changed by a run (a PYTHONPATH or a password hash that holds across
 # restarts). docker keeps the environment in the container's own configuration, so a
 # restart needs no file. check_settings refuses a mount that would show /tmp in a container.
+#
+# Two security options let a Feature Map replay in the container make its private namespace
+# with bubblewrap (core/feature_map/replay_ns), which is what keeps the replayed code off the
+# machine's metadata service, its network and the person's home:
+# - seccomp: docker's own default profile plus the five calls bubblewrap makes (hive/ssh_seccomp),
+#   not "unconfined": the rest of what docker blocks stays blocked. The docker client reads the
+#   file and docker keeps it in the container's configuration, so it lives in the same temporary
+#   directory. Given only where docker filters calls at all (a kernel without seccomp refuses a
+#   profile, and needs none);
+# - systempaths=unconfined: docker covers a few files of /proc, and the kernel then refuses a
+#   new PID namespace its own /proc. The covered ones (/proc/kcore, keys, timer_list, sysrq, ...)
+#   are root's to read or write, and the container runs as the person's uid with no capability.
+# A docker older than 19.03 knows neither: the Hive starts without them and replay says why it
+# cannot run. The volume keeps what a replay runs, the pinned browser runtime, the task tools
+# and the package cache, outside the home (core/feature_map/replay_user.SHARED_DIR) and across
+# updates, each of which replaces the container; a volume, not a folder of the home, because a
+# run could point a folder there at another path of the machine. Docker gives a new volume the
+# owner and mode of the image's folder at that path (hive/replay-host.sh namespace).
 _ENV_IN = r'''
 dir="$HOME/.swarmai-hive"; mkdir -p "$dir/data"; chmod 700 "$dir"; rm -f "$dir/hive.env"
 tmp="$(mktemp -d /tmp/swarmai-hive-env.XXXXXXXX)"; trap 'rm -rf "$tmp"' EXIT
@@ -778,8 +796,23 @@ case "$home_real" in
   "$HOME"|*" "*) ;;
   /?*) mounts="$mounts -v $home_real:$home_real" ;;
 esac
+sec=""
+docker_major="$(docker version -f '{{.Client.Version}}' 2>/dev/null | cut -d. -f1 || true)"
+case "$docker_major" in
+  ''|*[!0-9]*) ;;
+  *) if [ "$docker_major" -ge 19 ]; then
+       sec="--security-opt systempaths=unconfined"
+       if docker info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=seccomp'; then
+         cat > "$tmp/seccomp.json" <<'SECCOMP'
+''' + ssh_seccomp.profile() + r'''
+SECCOMP
+         sec="$sec --security-opt seccomp=$tmp/seccomp.json"
+       fi
+     fi ;;
+esac
 # shellcheck disable=SC2086
-docker run -d --name swarmai-hive --restart unless-stopped --network host -u "$(id -u):$(id -g)" \
+docker run -d --name swarmai-hive --restart unless-stopped --network host -u "$(id -u):$(id -g)" $sec \
+  --mount type=volume,src=swarmai-hive-replay,dst=/var/lib/swarmai/replay \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
   -v "$HOME:$HOME" $mounts --env-file "$env" -e HOME="$HOME" ${attempt:+--label swarmai.attempt=$attempt} \
   "swarmai-hive-ssh:$ver" >/dev/null
@@ -940,6 +973,7 @@ REMOVE_SH = r'''
 set -u
 keep=""
 docker rm -f swarmai-hive swarmai-hive-old >/dev/null 2>&1 || true
+docker volume rm swarmai-hive-replay >/dev/null 2>&1 || true   # downloaded tools and caches only
 ''' + _OLD_IMAGES_SH + _CACHE_SH + r'''
 rm -rf "$HOME/.swarmai-hive/ctx"
 rm -f "$HOME/.swarmai-hive/hive.env"

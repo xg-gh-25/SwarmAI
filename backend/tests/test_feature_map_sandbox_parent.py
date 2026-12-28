@@ -29,11 +29,16 @@ import pytest
 from core.feature_map import files, replay as replay_mod, replay_user
 from core.feature_map.replay import Selection, replay
 from core.feature_map.sandbox import Sandbox
-from tests.feature_map_fixtures import make_repo
+from tests.feature_map_fixtures import make_repo, no_namespace
 from tests.test_feature_map_replay_user import TARGET, WALKS, _fake_sudo, _user
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"),
                                 reason="the replay user exists on Linux")
+
+
+@pytest.fixture(autouse=True)
+def _no_namespace(monkeypatch):
+    no_namespace(monkeypatch)
 
 
 @pytest.fixture

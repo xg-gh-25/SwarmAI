@@ -29,7 +29,7 @@ import pytest
 
 from core.feature_map import files, replay_user, sandbox
 from core.feature_map.replay import Selection, replay
-from tests.feature_map_fixtures import make_repo
+from tests.feature_map_fixtures import make_repo, no_namespace
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"),
                                 reason="the replay user exists on Linux")
@@ -40,6 +40,11 @@ def _rule_loaded(monkeypatch):
     """The network rule's unit counts as active (a real one needs systemd and root); the test
     of the check itself puts the real one back."""
     monkeypatch.setattr(replay_user, "network_rule_loaded", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def _no_namespace(monkeypatch):
+    no_namespace(monkeypatch)
 
 
 @pytest.fixture
@@ -1043,7 +1048,8 @@ def test_a_ruled_out_boundary_fetches_no_runtime(tmp_path, fresh, monkeypatch):
     assert sbdir is None
     assert [(r["feature"], r["result"], r["reason"]) for r in results] == [
         ("title-a1", "not_run", "runtime unavailable")]
-    assert results[0]["error"] == replay_user.NO_RULE_WITHOUT_SYSTEMD
+    assert results[0]["error"].endswith(replay_user.NO_RULE_WITHOUT_SYSTEMD)
+    assert "bubblewrap (bwrap) is not installed" in results[0]["error"]
     assert "absent-user" not in results[0]["error"]
     assert replay_user.current() is None
 
@@ -1059,7 +1065,7 @@ def test_the_rule_reason_says_when_it_can_never_load_here(tmp_path, fresh, monke
         replay_user.precheck()
     reason = exc.value.reason
     assert reason == replay_user.NO_RULE_WITHOUT_SYSTEMD
-    assert "not started by systemd" in reason and "EC2 Hive" in reason
+    assert "not started by systemd" in reason and "private namespace" in reason
     assert replay_user.NETWORK_RULE_UNIT in reason and "next update" not in reason
     monkeypatch.setattr(replay_user, "SYSTEMD_RUN_DIR", tmp_path)
     with pytest.raises(replay_user.Unavailable) as exc:

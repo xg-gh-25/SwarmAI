@@ -34,14 +34,18 @@ other ``Host`` stays, so what a server refuses it refuses in every group.
 Limits, by design: an https sandbox service gets no key from the browser (its CONNECT
 tunnel is TLS; ``sandbox_url`` admits https for curl, which adds the header itself); the
 replay's own backend, the one that reads the key, is served over http. The upstream
-connection is made by the process that runs the replay (on a Hive the Hive user, not the
-replay user): a firewall rule matched on the replay user's uid does not see these
+connection is made by the process that drives the sandbox (with the replay user: the Hive
+user, not the replay user; in a private namespace, ``replay_ns``: a process inside it, whose
+loopback is the namespace's own): a firewall rule matched on the replay user's uid does not see these
 connections. The proxy reaches only loopback, so the metadata service rule it would
 otherwise bypass is never in its way; a future loopback rule keyed on the replay user
 would have to be applied here too. The key is no secret from code that runs in the
 sandbox (the services hold it in their environment, curl reads it from the header file):
 it opens only the throwaway replay backend; what this proxy keeps is the key off every
 other server.
+
+``core.feature_map.public_proxy`` builds the prepare steps' way out on the same request
+handling (``_bind``, ``_address``, ``_connect``, ``_head`` and ``_refuse`` are what it changes).
 
 Exports: KeyProxy.
 """
@@ -89,14 +93,23 @@ class KeyProxy:
     def start(self) -> str:
         if self._sock is not None:
             return self.url
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.bind(("127.0.0.1", 0))
+        sock = self._bind()
         sock.listen(128)
         sock.settimeout(0.5)            # the accept loop sees close() within this
         self._sock = sock
-        self.port = sock.getsockname()[1]
         threading.Thread(target=self._accept, name="feature-map-key-proxy", daemon=True).start()
         return self.url
+
+    def _bind(self) -> socket.socket:
+        """The bound socket ``start`` listens on."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        self.port = sock.getsockname()[1]
+        return sock
+
+    def _refuse(self, client: socket.socket, status: str) -> None:
+        """What a refused or failed request is answered before its connection closes: nothing
+        here (the page sees a network error); the prepare proxy says *status*."""
 
     @property
     def url(self) -> str:
@@ -162,9 +175,11 @@ class KeyProxy:
                 port = self._port_map.get(asked, asked)
                 addr = self._address(host, port)
                 if addr is None:
+                    self._refuse(client, "403 Forbidden")
                     return
                 upstream = self._connect(addr)
                 if upstream is None:
+                    self._refuse(client, "502 Bad Gateway")
                     return
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 out = self._tunnel_start(client, rest, host, port, asked)
@@ -183,6 +198,7 @@ class KeyProxy:
                 port = self._port_map.get(asked, asked)
                 addr = self._address(parts.hostname, port)
                 if addr is None:
+                    self._refuse(client, "403 Forbidden")
                     return
                 path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
                 host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
@@ -192,6 +208,7 @@ class KeyProxy:
                 out += rest
                 upstream = self._connect(addr)
                 if upstream is None:
+                    self._refuse(client, "502 Bad Gateway")
                     return
             if out:
                 upstream.sendall(out)

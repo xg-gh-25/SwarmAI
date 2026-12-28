@@ -51,25 +51,31 @@
 #      config is read whatever HOME a process has, and no GIT_CONFIG_* variable is needed
 #      (the pipeline's own git drops those).
 #
-# An image (the Elastic Workers image, hive/agentcore/Dockerfile) runs steps 1-3, 5 and 6 at
-# build time, as root (`replay-host.sh image`): its container then runs as the Hive user with no
-# systemd, so nothing could load step 4's rule at run time, and replay there finds the metadata
-# service open to the replay user and reports its walks not_run with that reason. A failed step
-# 1-3 fails the image build instead of only warning; steps 5 and 6 only warn in every mode but
-# `tools` (they need GitHub, the boundary does not). The SSH-machine image (backend/hive/
-# ssh_image.py), which has no replay user, runs steps 5 and 6 only (`replay-host.sh tools`).
+# A container has no systemd and no root at run time, so nothing could load step 4's rule in
+# it: there each replay runs in a private network, process and file view of its own instead
+# (backend/core/feature_map/replay_ns.py), which bubblewrap (bwrap) makes with no privilege.
+# Step 1 then installs bubblewrap in place of nftables. Two images, both at build time as root:
+# - the Elastic Workers image (hive/agentcore/Dockerfile) runs steps 1-3, 5 and 6
+#   (`replay-host.sh image`). A failed step 1-3 fails the image build instead of only warning;
+#   steps 5 and 6 only warn in every mode but `tools` (they need GitHub, the boundary does not);
+# - the SSH-machine image (backend/hive/ssh_image.py), which runs as the person's own user, has
+#   no replay user: `replay-host.sh namespace` makes the shared location for that user alone
+#   (before the packages, so tools have their place also when dnf fails), then step 1 and steps
+#   5 and 6.
 # On a Hive every commit is SwarmAI's: a task's writable clone already carries this identity in
 # its own config (core/hive_workspace), and the system fallback gives the same one to any other
 # repository there, a test's temporary repo included.
 #
 # Usage: replay-host.sh                       the steps above (idempotent)
 #        replay-host.sh image                 steps 1-3, 5, 6, for an image build (no firewall)
+#        replay-host.sh namespace             the shared location, steps 1, 5 and 6, for an image
+#                                       without a replay user
 #        replay-host.sh tools                 steps 5 and 6 only
 #        replay-host.sh render-nft <uid>        print the nftables ruleset for that uid
 #        replay-host.sh render-sudoers <user> [classic|rs]   print the sudoers drop-in for the
 #                                       Hive user (default: the dialect of the installed sudo)
 #        replay-host.sh render-unit <nft>       print the systemd unit that loads the ruleset
-#        replay-host.sh packages                print the package set
+#        replay-host.sh packages [image|namespace]   print the package set (default: a host's)
 # Environment: SWARM_USER (the Hive user, default swarm), REPLAY_HOST_DNF_DEADLINE_S (default 200),
 # REPLAY_HOST_STATE_DIR (root's state folder, default /var/lib/swarmai; the tests use a temp one),
 # REPLAY_HOST_TOOL_DIR (where uv goes, default /usr/local/bin; the tests use a temp one).
@@ -112,7 +118,11 @@ SWARM_GIT_EMAIL="swarm@swarmai.dev"
 BROWSER_LIBRARIES="atk at-spi2-core alsa-lib libX11 libxcb libXcomposite libXdamage libXext libXfixes libXrandr libxkbcommon mesa-libgbm nss nspr"
 # Text in screenshots: fontconfig (the shell reads /etc/fonts) and fonts for Latin, CJK and emoji.
 BROWSER_FONTS="fontconfig liberation-sans-fonts liberation-serif-fonts liberation-mono-fonts google-noto-sans-cjk-ttc-fonts google-noto-emoji-color-fonts"
-BOUNDARY_PACKAGES="nftables"
+# What the boundary itself needs: a host's firewall rule, or a container's private namespaces.
+case "${1:-setup}${2:+ $2}" in
+    image|namespace|"packages image"|"packages namespace") BOUNDARY_PACKAGES="bubblewrap" ;;
+    *) BOUNDARY_PACKAGES="nftables" ;;
+esac
 
 render_nft() {
     # One transaction: declare (so the delete never fails), delete, define. Loading it again
@@ -267,13 +277,13 @@ install_packages() {
     local pkgs="$BROWSER_LIBRARIES $BROWSER_FONTS $BOUNDARY_PACKAGES"
     # shellcheck disable=SC2086
     if rpm -q $pkgs >/dev/null 2>&1; then
-        echo "replay host: browser libraries, fonts and nftables already installed"
+        echo "replay host: browser libraries, fonts and $BOUNDARY_PACKAGES already installed"
         return 0
     fi
     # shellcheck disable=SC2086
     if timeout "$DNF_DEADLINE_S" dnf install -y -q $pkgs 2>&1 | tail -5; then
         # shellcheck disable=SC2086
-        rpm -q $pkgs >/dev/null 2>&1 && { echo "replay host: browser libraries, fonts and nftables installed"; return 0; }
+        rpm -q $pkgs >/dev/null 2>&1 && { echo "replay host: browser libraries, fonts and $BOUNDARY_PACKAGES installed"; return 0; }
     fi
     warn "dnf could not install the browser packages within ${DNF_DEADLINE_S}s"
     return 1
@@ -304,14 +314,15 @@ owner_home() {
 }
 
 shared_location() {
+    local group="$1"
     if [ -L "$STATE_DIR" ] || [ -L "$SHARED_DIR" ]; then
         warn "$STATE_DIR or $SHARED_DIR is a symbolic link; not used"
         return 1
     fi
     install -d -o root -g root -m 0755 "$STATE_DIR" \
-        && install -d -o "$OWNER" -g "$REPLAY_USER" -m 0750 "$SHARED_DIR" \
+        && install -d -o "$OWNER" -g "$group" -m 0750 "$SHARED_DIR" \
         || { warn "$SHARED_DIR could not be made (the runtime and the task tools stay out of the replay user's reach)"; return 1; }
-    echo "replay host: $SHARED_DIR holds the pinned runtime and the task tools ($OWNER writes, $REPLAY_USER reads)"
+    echo "replay host: $SHARED_DIR holds the pinned runtime and the task tools ($OWNER writes, group $group reads)"
 }
 
 private_home() {
@@ -388,8 +399,8 @@ case "${1:-setup}" in
     render-sudoers) render_sudoers "${2:-}" "${3:-}"; exit $? ;;
     render-unit) render_unit "${2:-/usr/sbin/nft}"; exit $? ;;
     packages) echo "$BROWSER_LIBRARIES $BROWSER_FONTS $BOUNDARY_PACKAGES"; exit 0 ;;
-    setup|image|tools) ;;
-    *) echo "usage: $0 [setup|image|tools|render-nft <uid>|render-sudoers <user> [classic|rs]|render-unit <nft>|packages]" >&2; exit 2 ;;
+    setup|image|namespace|tools) ;;
+    *) echo "usage: $0 [setup|image|namespace|tools|render-nft <uid>|render-sudoers <user> [classic|rs]|render-unit <nft>|packages]" >&2; exit 2 ;;
 esac
 
 if [ "$(id -u)" != 0 ]; then
@@ -398,19 +409,25 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 status=0
-case "${1:-setup}" in image|tools) UV_RETRY="--retry 2" ;; esac
+case "${1:-setup}" in image|namespace|tools) UV_RETRY="--retry 2" ;; esac
 if [ "${1:-setup}" = tools ]; then
     host_tools
     exit $?
 fi
+if [ "${1:-setup}" = namespace ]; then
+    shared_location "$(id -g "$OWNER")" || status=1
+    install_packages || status=1
+    host_tools || status=1
+    exit "$status"
+fi
 install_packages || status=1
 ensure_user || status=1
-shared_location || status=1
+shared_location "$REPLAY_USER" || status=1
 private_home || status=1
 tighten_data || status=1
 install_sudoers || status=1
 if [ "${1:-setup}" = image ]; then
-    echo "replay host: no firewall rule in an image (it is loaded as root at boot, and an image has no root at run time)"
+    echo "replay host: no firewall rule in an image (a container has no root at run time to load it: replay uses private namespaces there)"
 else
     install_firewall || status=1
 fi

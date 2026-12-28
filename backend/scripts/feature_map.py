@@ -48,7 +48,7 @@ if str(BACKEND) not in sys.path:
 
 from core import process_group
 from core.feature_map import files, ledger, reach  # noqa: E402
-from core.feature_map.replay import Selection, replay  # noqa: E402
+from core.feature_map.replay import Selection, contained, replay  # noqa: E402
 from core.feature_map.replay_user import remove_tree  # noqa: E402
 
 
@@ -163,16 +163,22 @@ def _record(brain: str, repo: str, fmap, results, *, root: Path, trigger: str, r
         line_id = f"{stamp}-{uuid.uuid4().hex[:6]}-{i}"
         copied = []
         # evidence is copied only from the replay's own sandbox folder
-        sources = [Path(src).resolve() for src in r.get("evidence") or []]
-        sources = [p for p in sources if sandbox and p.is_relative_to(Path(sandbox).resolve())]
+        sources = [Path(p) for p in contained(r.get("evidence") or [], sandbox)] if sandbox else []
         if sources:
             dest = ledger.evidence_dir(brain, repo, line_id)
             dest.mkdir(parents=True, exist_ok=True)
             for j, p in enumerate(sources):
-                if p.is_file():
-                    target = dest / f"{j}-{p.name}"
+                # the replayed code chose the name: kept short, and as text the ledger can hold
+                name = p.name.encode("utf-8", "replace").decode("utf-8")[-60:]
+                target = dest / f"{j}-{name}"
+                try:
                     shutil.copy2(p, target)
-                    copied.append(str(target))
+                except OSError as exc:           # one file less, never the result it belongs to
+                    target.unlink(missing_ok=True)
+                    print(f"feature_map: evidence {name!r} not kept: {type(exc).__name__}: "
+                          f"{exc.strerror}", file=sys.stderr)
+                    continue
+                copied.append(str(target))
         lines.append({
             "feature": r["feature"], "walk": r["walk"], "project": r["project"],
             "key": ledger.walk_key(r["feature"], r["walk"], r["project"]),

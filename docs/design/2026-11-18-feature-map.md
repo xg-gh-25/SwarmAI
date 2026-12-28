@@ -2,7 +2,7 @@
 title: Feature Map — a Brain knows what its product does, and can prove each feature still works
 date: 2026-11-18
 created: 2026-11-18
-updated: 2026-12-16
+updated: 2026-12-28
 project: SwarmAI
 status: v3 — layered (own the knowledge and the loop, rent the execution) and scoped (the core loop now, the rest on measured triggers); supersedes v2.1. Owner direction 2026-11-19: "按这个分层改设计文档；先做核心闭环，walk 用 Playwright spec 格式".
 related: core/code_intel; core/brain_bootstrap; skills s_browser-agent, s_qa, s_autonomous-pipeline (TEST); core/run_protocol (validation reports, checks); core/attention_authority; jobs; hive
@@ -313,8 +313,9 @@ the replayed app, and keeps the **browser** off the network: Chromium and the re
 fixture use the sandbox's proxy for every request (loopback too), which connects only to
 127.0.0.1, [::1] and a localhost that resolves to loopback, so a page cannot reach any other
 host, by name or by IP address; a stub is the way to give a page an outside response. The
-proxy runs in the replaying process, so on a Hive these loopback connections are the Hive
-user's, not the replay user's: a firewall rule matched on the replay user's uid (today only
+proxy runs in the process that drives the sandbox (inside the private namespace where there is
+one), so with the replay user these loopback connections are the Hive user's, not the replay
+user's: a firewall rule matched on the replay user's uid (today only
 the metadata service's, which the proxy cannot reach) does not see them. An https sandbox
 service gets no key from the browser (its tunnel is TLS); the replay's own backend is http.
 (DNS-only blocking was considered and rejected: a literal IP address bypasses it.) It does **not** contain the app's own
@@ -324,21 +325,94 @@ skill.
 
 **A machine with an instance metadata service** (a Hive, any cloud machine): the metadata
 service hands the instance role's credentials (on a Hive: Bedrock) to any local process, and
-an emptied environment does not stop that. So on a machine that needs it every process the
-sandbox starts (prepare, setup, services, command walks, Playwright and its browser) runs as
-the unprivileged **replay user** `swarm-replay`, through `sudo -n -u swarm-replay`, and only
+an emptied environment does not stop that. Such a machine needs a boundary around every
+process that runs the repo's code (prepare, setup, services, command walks, Playwright and its
+browser). Which machines need one is decided from fixed facts first, never only from a probe
+that a slow connect would turn into "no": a Hive (`SWARMAI_MODE=hive`) and a Linux machine
+where the replay user exists always do; elsewhere a TCP connect to the metadata service decides
+(a desktop: it does not answer), and that "no" is never remembered. A machine that needs none
+runs the sandbox as the person. There are two boundaries, tried in this order
+(`core/feature_map/replay_ns.choose`), and no setting turns them off; where neither holds, every
+selected walk is `not_run: runtime unavailable` with both reasons, nothing is downloaded and
+nothing of the repo starts:
+
+| Boundary | Needs | Where |
+|---|---|---|
+| a private namespace per replay | bubblewrap, and a kernel (and container settings) that let an ordinary user make namespaces | Elastic Workers, the Hive container on an SSH machine, any other Linux cloud machine with `bwrap` |
+| the replay user `swarm-replay` | root and systemd once, at set-up (`hive/replay-host.sh`) | an EC2 Hive |
+
+**The private namespace** (`core/feature_map/replay_ns.py`; inside it
+`core/feature_map/replay_inside.py`). bubblewrap gives each replay its own view of the machine,
+with no root and no firewall rule:
+
+- *network*: only its own loopback. The metadata service, the private network and the internet
+  are not filtered, they are not there. Everything of one replay shares that loopback;
+- *processes*: it sees and signals only its own; the kernel ends all of them with the first;
+- *files*: an allowlist, never a denylist: the system folders and the few files of `/etc`
+  programs need, read-only; a private `/tmp`, `/proc`, `/dev`; the sandbox folder and the
+  repository's own package cache (`replay-cache/<repository>` beside the pinned runtime; never
+  the person's, and never another repository's, whose code could have changed a package in it),
+  read-write; the pinned runtime, the engine's few modules and their Python, read-only; the
+  task tools the PATH names read-only (never the shared folder they are in: other repositories'
+  caches are in it too). The home, the data folder, `/run` and
+  every mount of the machine are absent (a socket in the file system crosses a network
+  namespace, which is why `/run` matters). No machine's own path is ever named in the product;
+- *kernel objects no namespace covers*: a small seccomp filter refuses the kernel's keyrings
+  (every process of one uid shares them, and a sign-in tool may keep credentials there; a key of
+  the person's session was readable from inside before this) and AF_VSOCK, a virtual machine's
+  line to its host, and io_uring, which opens sockets past such a filter.
+
+The services, their readiness probes, Playwright and the browser's key proxy must share one
+loopback, so the whole inner part of the replay is one helper process inside. The process outside
+copies the checkout, hands the plan and the sandbox key over a pipe (never on a command line),
+and takes back a result file and evidence paths. The helper has the uid of the code it runs, so
+what it hands back is data: only the features asked for, known fields and outcomes, and as
+evidence only regular files inside the sandbox reached without a link (`checked`,
+`evidence_file`), read after the kernel reports the namespace's first process, and with it all
+the others, as ended.
+
+The groups of §6.2 run in the helper too, in the same namespace: each group's services, its
+browser proxy and its Playwright share that one loopback, a group's `HOME` and state folder
+(`group-N/`, made in the sandbox before the namespace starts) are inside the sandbox folder it
+writes, and the helper measures the room for groups itself (cores, and free memory through
+`psutil`, bound with the engine's modules: without it a namespace would run one group). The
+seconds each walk took last time come in with the plan, as numbers only.
+
+*Prepare needs the internet* (`npm ci`, `uv sync`). While the prepare steps run, a forward proxy
+in the process outside (`core/feature_map/public_proxy.py`) is reachable through a unix socket
+bound into the namespace; only prepare commands are told of it (`HTTPS_PROXY`). It connects to
+public addresses only: it resolves a name once, refuses it when any answer is loopback,
+link-local, private, unique-local, shared, multicast, reserved or unspecified (also wrapped in
+an IPv6 address), and connects to the address it checked. All targets are prepared first, then it
+is closed for good; the helper starts no service until it has seen it refuse a connection.
+
+Before every replay a probe runs in a namespace built exactly as the replay's: it must differ
+from the machine's in every namespace, hold nothing but the allowlist, fail to connect to
+169.254.169.254 and [fd00:ec2::254], reach none of the private paths, and be refused the
+keyrings, AF_VSOCK and io_uring. Replays in namespaces
+share nothing but their repository's package cache, so several run at once.
+
+*What the machine gives it.* The Elastic Workers image and the SSH-machine image install
+bubblewrap with the browser's libraries and fonts (`hive/replay-host.sh image` / `namespace`).
+Docker refuses namespaces by default, so the SSH machine's container starts with two options
+(`backend/hive/ssh_provisioner.py` `_RUN_HIVE`): docker's own default seccomp profile plus the
+five calls bubblewrap makes (`backend/hive/ssh_seccomp.py`; not `unconfined`, which would also
+open the keyring, bpf, perf events and io_uring), and `systempaths=unconfined`, because the
+kernel refuses a new `/proc` where parts of the old one are covered. The runtime, tools and
+cache live in a volume at `/var/lib/swarmai/replay`, so an update, which replaces the
+container, keeps them. A machine whose docker applies an AppArmor profile that forbids mounts
+(Ubuntu's `docker-default`) still refuses: its walks say so.
+
+Limits: the app under test has no network in its services, so a server-side call to a live
+outside service fails there (a scripted stand-in on loopback is the way, as the SwarmAI target's
+model is); a machine that itself reaches the internet only through a proxy cannot run prepare steps; which public
+hosts prepare talks to is the repo's choice.
+
+**The replay user** (`core/feature_map/replay_user.py`), as before on an EC2 Hive: every process
+runs as the unprivileged `swarm-replay`, through `sudo -n -u swarm-replay`, and only
 after a probe run as that user fails to connect to 169.254.169.254 and [fd00:ec2::254] and
-reaches the pinned runtime; otherwise every selected walk is `not_run: runtime unavailable`
-and nothing of the repo starts (`core/feature_map/replay_user.py`). Which machines need it
-is decided from fixed facts first, never only from a probe that a slow connect would turn
-into "no": a Hive (`SWARMAI_MODE=hive`) and a Linux machine where the replay user exists
-always do; elsewhere a TCP connect to the metadata service decides (a desktop: it does not
-answer), and that "no" is never remembered. These fixed facts (the replay user is needed, the rule's unit is active,
-the user and sudo are there) are checked before the pinned runtime is fetched, the rule first:
-a machine that can never run the repo's code as that user downloads nothing for it, and on a
-machine systemd did not start (a container Hive: the Elastic Workers microVM, the SSH machine's
-Hive container; no root and no `CAP_NET_ADMIN` at run time either) the reason says the rule can
-never be loaded there and that such walks replay on an EC2 Hive or the person's own computer. One replay at a time uses the replay user on a
+reaches the pinned runtime. Its fixed facts (the rule's unit is active,
+the user and sudo are there) are checked before the pinned runtime is fetched, the rule first. One replay at a time uses the replay user on a
 machine (a lock its CLI process holds); every process of that user is stopped before the
 replay starts (replay is refused if one survives) and again when its sandbox closes, so
 nothing a replay started outlives it, also a process that cleared its environment. The host sets the user up as root:
@@ -358,11 +432,12 @@ readable for that user before each probe (the service runs with `UMask=0077`), g
 PATH without folders inside the home, and refuses the replay (`not_run`) when the probe as
 that user can open the app data folder's `data.db`, list or pass through that folder, or
 pass through the Hive user's home. The update also makes the existing `~/.swarm-ai` and `~/.claude` private once,
-as the Hive user. Before this boundary the replayed app ran as the Hive user itself. A
-separate uid is what holds: a
-network namespace without network breaks prepare and the app's own calls, and a process
-that stays the Hive user can ptrace the backend or rewrite the code it runs; a group
-(`newgrp`) or a delegated cgroup can be left by the process itself. One start of the
+as the Hive user. Before this boundary the replayed app ran as the Hive user itself. Without
+namespaces a separate uid is what holds: a process that stays the Hive user can ptrace the
+backend or rewrite the code it runs, and a group (`newgrp`) or a delegated cgroup can be left by
+the process itself. (A private namespace was first rejected here because a network namespace
+without network breaks prepare, and a process of the Hive user reaches the backend; the prepare
+proxy answers the first, the process and file namespaces the second.) One start of the
 sandbox is stopped by a spawn tag in its processes' environment (also one that left its
 process group), all of them when the sandbox closes, and the sandbox's files are removed as
 that user first. The sandbox folder is shared with that user, so once a process of it has

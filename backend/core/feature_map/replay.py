@@ -19,6 +19,10 @@ the repo's own config — that sets:
   rule), judged again on every redirect hop. Neither the browser nor the request fixture
   holds the key, and the Playwright process has none in its environment (``_pw`` drops it).
 
+On a machine that needs a boundary around the repo's code, everything from the prepare steps to
+Playwright runs inside a private namespace (``core.feature_map.replay_ns``; this module's
+``_target`` is then called there, by ``replay_inside``) or as the replay user.
+
 The sandbox copy of the feature folder gets ``node_modules/@playwright/test`` linked to
 the pinned package, so a spec's ``import '@playwright/test'`` resolves the product's copy
 even when the repo has its own (Node takes the nearest ``node_modules``; the link
@@ -44,6 +48,7 @@ Exports: replay, Selection.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -227,13 +232,18 @@ _RESULT = {"expected": "pass", "unexpected": "fail", "flaky": "flaky", "skipped"
 
 def contained(paths: list[str], folder: Path) -> list[str]:
     """The paths that are files inside *folder* (a spec may name any file as an
-    attachment; only what the replay itself wrote is evidence)."""
+    attachment; only what the replay itself wrote is evidence). The one place an evidence path
+    is looked at: the replayed code chose it, so one that cannot be examined (its folder closed,
+    a link to itself, no name at all) is left out, never raised."""
     root = Path(folder).resolve()
     out = []
     for raw in paths:
-        p = Path(raw).resolve()
-        if p.is_file() and p.is_relative_to(root):
-            out.append(str(p))
+        try:
+            p = Path(raw).resolve()
+            if p.is_file() and p.is_relative_to(root):
+                out.append(str(p))
+        except (OSError, ValueError, RuntimeError):     # RuntimeError: a loop of links
+            continue
     return out
 
 
@@ -435,7 +445,37 @@ def _command(target, feature: Feature, sb: Sandbox) -> dict:
         result, error = "fail", exc.detail
     return {"feature": feature.id, "walk": feature.title, "project": "command", "result": result,
             "reason": "", "error": error[:1200], "duration_s": round(time.monotonic() - started, 2),
-            "evidence": [str(log)] if log.is_file() else []}
+            "evidence": contained([str(log)], sb.dir)}
+
+
+def _seconds(took: Mapping[str, float]) -> dict[str, float]:
+    """*took* as the plan carries it into a namespace: a walk's key and its seconds, a finite
+    number not below 0, nothing else."""
+    out = {}
+    for key, value in took.items():
+        if isinstance(key, str) and isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and math.isfinite(value) and value >= 0:
+            out[key] = float(value)
+    return out
+
+
+def _inside(ns, root: Path, sb: Sandbox, features: list[Feature], folder_copy: Path,
+            rt: Runtime | None, took: Mapping[str, float]) -> tuple[list[dict], bool]:
+    """Every selected walk in the private namespace *ns* (``replay_ns.run``), over the sandbox
+    this process made: a result for each feature, and whether the namespace has ended.
+    *took* goes in with the plan, so the groups are evened there as outside (``_share_out``)."""
+    from core.feature_map import replay_ns
+    plan = {"features": folder_copy.relative_to(sb.dir).as_posix(), "ids": [f.id for f in features],
+            "web": rt is not None, "key": sb.person_key, "took": _seconds(took)}
+    try:
+        results, ended = replay_ns.run(ns, root, sb.dir, plan,
+                                       rt.folder if rt is not None else None)
+    except (replay_ns.InsideFailed, replay_user.Unavailable, OSError) as exc:
+        return _not_run(features, "launch failed", str(exc)), True      # no evidence to trust
+    have = {r["feature"] for r in results}
+    results += _not_run([f for f in features if f.id not in have], "launch failed",
+                        "the replay's namespace gave no result for it")
+    return results, ended
 
 
 def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
@@ -452,14 +492,14 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
     root = Path(root)
     needs_web = any(f.spec for f in sel.features)
     rt = runtime
-    facts = replay_user._UNSET
+    from core.feature_map import replay_ns     # not at the top: its inside part imports this module
+    # the boundary first: a machine that has none for the repo's code fetches no runtime for
+    # it, and every walk says why
+    try:
+        ns, facts = replay_ns.choose()
+    except replay_user.Unavailable as exc:
+        return _not_run(sel.features, "runtime unavailable", exc.reason), None
     if needs_web and rt is None:
-        # the boundary's fixed facts first: a machine that can never run the repo's code as
-        # the replay user fetches no runtime for it, and every walk says why
-        try:
-            facts = replay_user.precheck()
-        except replay_user.Unavailable as exc:
-            return _not_run(sel.features, "runtime unavailable", exc.reason), None
         try:
             rt = ensure()
         except RuntimeUnavailable as exc:
@@ -470,19 +510,21 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
                 more, sbdir = replay(fmap, root, Selection(rest), runtime=None, keep=keep, took=took)
                 return results + more, sbdir
             return results, None
-    # who the sandbox's processes run as: the person, or (the machine's metadata service
-    # answers) the replay user, checked first; it must reach the pinned runtime too
+    # who the sandbox's processes run as: the person (in a private namespace, ns, where the
+    # machine needs a boundary and has them), or the replay user, checked first; it must reach
+    # the pinned runtime too
     reach = ([rt.node, rt.playwright_cli, *filter(None, [headless_shell(rt)])]
              if rt is not None else [])
     parent = replay_user.sandbox_parent()
     if parent is not None:
         reach.append(parent)              # the sandbox is made there (Sandbox.__enter__)
     try:
-        user = replay_user.resolve(reach, facts=facts)
+        user = replay_user.resolve(reach, facts=facts) if ns is None else None
     except replay_user.Unavailable as exc:
         return _not_run(sel.features, "runtime unavailable", exc.reason), None
     in_repo = fmap.folder.resolve().is_relative_to(root.resolve())
     results: list[dict] = []
+    ended = True                # every process of a private namespace is gone (none was made)
     sb = Sandbox(root, keep=True, user=user)
     try:
         sb.__enter__()
@@ -500,15 +542,18 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
         else:
             folder_copy = sb.dir / "features"
             shutil.copytree(fmap.folder, folder_copy, ignore=shutil.ignore_patterns("node_modules"))
-        sb.features = folder_copy               # fixtures are copied from here
-        if needs_web:
-            _link_pinned(folder_copy, rt)
-        by_target: dict[str, list[Feature]] = {}
-        for f in sel.features:
-            by_target.setdefault(f.target, []).append(f)
-        for tid in sorted(by_target):
-            results += _target(fmap, fmap.targets[tid], by_target[tid], sb, rt, folder_copy,
-                               took or {})
+        if ns is not None:
+            results, ended = _inside(ns, root, sb, sel.features, folder_copy, rt, took or {})
+        else:
+            sb.features = folder_copy               # fixtures are copied from here
+            if needs_web:
+                _link_pinned(folder_copy, rt)
+            by_target: dict[str, list[Feature]] = {}
+            for f in sel.features:
+                by_target.setdefault(f.target, []).append(f)
+            for tid in sorted(by_target):
+                results += _target(fmap, fmap.targets[tid], by_target[tid], sb, rt, folder_copy,
+                                   took or {})
     except BaseException as exc:
         # nothing is returned, so no caller can remove it: stop its services, then remove
         # it, or (keep) name it on the exception so the caller can report where it is
@@ -521,15 +566,17 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
         raise
     finally:
         sb.halt()
-        clean = sb.stop_user()  # nothing the replay user started outlives the replay
+        clean = sb.stop_user() and ended   # nothing the replay user started outlives the replay
         sb.close_proxy()
         sb.close_logs()
     if not clean:
-        # a process of the replay user may still be changing the sandbox: its files are not
-        # copied out as evidence (a link swapped in would copy one of the person's files)
+        # a process of the replay user, or of the namespace, may still be changing the
+        # sandbox: its files are not copied out as evidence (a link swapped in would copy one
+        # of the person's files)
         for r in results:
             if r.get("evidence"):
                 r["evidence"] = []
                 r["error"] = ((r.get("error") or "") + " [evidence dropped: a process of the "
-                              "replay user outlived the replay]").strip()
+                              + ("replay user" if ns is None else "namespace")
+                              + " outlived the replay]").strip()
     return results, sb.dir

@@ -50,9 +50,11 @@ The repo's commands do not decide it:
   The browser of every group is given the first group's ports (``browser_env``: a build may
   hold them) and the group's own proxy sends each to the group's service;
 - removed after the run unless ``keep``;
-- on a machine that needs it (a Hive, a Linux machine where the replay user exists, one
-  whose instance metadata service answers), every process it starts runs as the replay
-  user (``user``, ``core.feature_map.replay_user``),
+- on a machine that needs a boundary (a Hive, a Linux machine where the replay user exists,
+  one whose instance metadata service answers), every process it starts runs in a private
+  network, process and file view (``core.feature_map.replay_ns``: the process that uses this
+  class is then inside it too, ``contained``), or, where namespaces are not to be had, as the
+  replay user (``user``, ``core.feature_map.replay_user``),
   whose traffic to the metadata service the host's firewall rejects: the folder is given to
   that user (ACL), each start goes through sudo with a spawn tag, stopping a start stops
   every process with its tag as that user, closing stops every process of that user, and
@@ -69,7 +71,8 @@ The repo's commands do not decide it:
 What it does not contain: the app's own server-side network calls and the repo's own
 files (a repo-local ``.env`` is part of the checkout) — the trust of running the repo's
 tests; on a machine with a metadata service, the instance's credentials are out of reach
-(the replay user). The browser is kept off the network by the replay's proxy (``replay``).
+(the private namespace or the replay user), and in a private namespace the app has no
+network at all but its own loopback. The browser is kept off the network by the replay's proxy (``replay``).
 
 Failures raise ``SandboxError`` whose ``reason`` is a not_run reason: ``dependencies
 missing``, ``needs <command>``, ``launch failed``, ``not ready``, ``port taken``.
@@ -261,7 +264,7 @@ def allowed_env(sandbox: Path, real_home: Path, extra: Mapping[str, str] | None 
     fixed ``FEATURE_MAP_MAX_TABS`` and, with *person_key*, ``FEATURE_MAP_PERSON_KEY`` and
     ``SWARM_CALLER_KEY`` set to it (a target cannot change them). It writes nothing:
     the folders and the empty file are ``make_env_files``'s. *own_caches* False (another
-    user runs the services): the caches under *real_home* only, never the person's own
+    user, or a private namespace, runs the services): the caches under *real_home* only, never the person's own
     cache variables, and no proxy variables."""
     names = _POSIX_ALLOW + (_WIN_ALLOW if sys.platform == "win32" else ())
     if not own_caches:
@@ -473,10 +476,15 @@ class Sandbox:
     sb.setup(fmap, target, "home")``."""
 
     def __init__(self, root: Path, *, keep: bool = False, real_home: Path | None = None,
-                 folder_copy: Path | None = None, user: ReplayUser | None = None):
+                 folder_copy: Path | None = None, user: ReplayUser | None = None,
+                 contained: bool = False):
         self.root = Path(root)
         self.keep = keep
         self.user = user                        # who its processes run as (None: the person)
+        # this process and all it starts are inside a private namespace (replay_ns), its
+        # folder taken over with ``adopt``: *real_home* is then the replay's own cache folder
+        self.contained = contained
+        self.prepare_env: dict[str, str] = {}   # added to the prepare commands' environment only
         self.real_home = Path(user.home if user else (real_home or Path.home()))
         self._spawns = 0
         self.folder_copy = folder_copy          # a Brain-home feature folder to copy in
@@ -519,8 +527,7 @@ class Sandbox:
         self.checkout = self.dir / "checkout"
         _copy_checkout(self.root, self.checkout)
         (self.dir / "logs").mkdir()
-        if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
-            self._logs_fd = os.open(self.dir / "logs", os.O_RDONLY | os.O_DIRECTORY)
+        self._open_logs()
         self.state_dir = self.dir / "state" / PREPARE_STATE
         self.state_dir.mkdir(parents=True)
         self.person_key = secrets.token_urlsafe(32)
@@ -528,6 +535,21 @@ class Sandbox:
         if self.user is not None:
             self.user.grant(self.dir)
         return self
+
+    def adopt(self, folder: Path, person_key: str) -> None:
+        """Take over *folder*, a sandbox folder another process made (``__enter__``) and
+        nothing has run in yet, with the key it made: the part of a replay inside a private
+        namespace (``core.feature_map.replay_inside``), where the person's checkout, which
+        ``__enter__`` copies from, does not exist."""
+        self.dir = Path(folder)
+        self.checkout = self.dir / "checkout"
+        self.state_dir = self.dir / "state" / PREPARE_STATE
+        self.person_key = person_key
+        self._open_logs()
+
+    def _open_logs(self) -> None:
+        if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
+            self._logs_fd = os.open(self.dir / "logs", os.O_RDONLY | os.O_DIRECTORY)
 
     def __exit__(self, *_exc) -> None:
         self.close()
@@ -754,6 +776,8 @@ class Sandbox:
         if self.person_key is not None and self.dir is not None:
             argv = curl_with_key(argv, header_file(self.dir), set(self.ports.values()))
         if self.user is None:
+            if self.contained:             # this process's own stdin is its line to the outside
+                kwargs.setdefault("stdin", subprocess.DEVNULL)
             return subprocess.Popen(argv, cwd=str(cwd), env=dict(env), **kwargs, **NEW_GROUP)
         program = argv[0]
         if os.sep not in program:
@@ -788,7 +812,8 @@ class Sandbox:
     def env(self, target: Target, ports: Mapping[str, int] | None = None) -> dict[str, str]:
         env = allowed_env(self.dir, self.real_home,
                           {k: self.expand(v, ports) for k, v in target.env.items()},
-                          own_caches=self.user is None, person_key=self.person_key)
+                          own_caches=self.user is None and not self.contained,
+                          person_key=self.person_key)
         if self.n:
             # the group is a sandbox of its own to what runs in it: HOME and the state folder
             # are inside the one named here (core.resource_monitor.in_replay_backend)
@@ -810,7 +835,8 @@ class Sandbox:
     def _cwd(self, target: Target) -> Path:
         return self.checkout / target.root if target.root else self.checkout
 
-    def _run(self, argv: Iterable[str], target: Target, reason: str, label: str) -> None:
+    def _run(self, argv: Iterable[str], target: Target, reason: str, label: str,
+             extra_env: Mapping[str, str] | None = None) -> None:
         argv = [self.expand(a) for a in argv]
         log = f"{target.id}-{label}.log"
         withheld = curl_key_refusal(argv, set(self.ports.values())) if self.person_key else None
@@ -819,7 +845,8 @@ class Sandbox:
             os.write(self._log(log), f"[feature-map] this curl line runs without the sandbox's "
                                      f"caller key: {withheld}\n".encode("utf-8", "replace"))
         try:
-            proc = self.popen(argv, cwd=self._cwd(target), env=self.env(target),
+            proc = self.popen(argv, cwd=self._cwd(target),
+                              env={**self.env(target), **(extra_env or {})},
                               stdout=self._log(log), stderr=subprocess.STDOUT)
         except FileNotFoundError as exc:
             raise SandboxError(f"needs {argv[0]}", str(exc)) from exc
@@ -855,7 +882,8 @@ class Sandbox:
         current, self.state_dir = self.state_dir, self.dir / "state" / PREPARE_STATE
         try:
             for i, argv in enumerate(target.prepare):
-                self._run(argv, target, "dependencies missing", f"prepare-{i}")
+                self._run(argv, target, "dependencies missing", f"prepare-{i}",
+                          self.prepare_env)
         finally:
             self.state_dir = current
         self.prepared.add(target.id)

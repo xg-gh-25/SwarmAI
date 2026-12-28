@@ -96,6 +96,9 @@ test_hive_locked_install.py  # every Hive install path installs the backend at e
 test_elastic_image_codebuild.py  # Elastic image built by CodeBuild: role and project made once and refused when not SwarmAI's, the buildspec checks the package's sha256, keeps the ECR password off argv and extracts only the build files (fake AWS clients, GNU tar)
 test_hive_update.py  # Hive update from the desktop: failures end running with the reason, background update, stale updates released
 test_hive_retry.py  # Retry on an errored Hive: confirmation and disk snapshots before anything holding data is deleted
+test_feature_map_public_proxy.py  # the prepare steps' way out of a replay's private network: private, link-local and wrapped addresses refused, one lookup, closed for good
+test_feature_map_ns_command.py  # the walls of a replay's private namespace as bwrap is told them, and its seccomp filter run on every call it must refuse (no namespace needed)
+test_ssh_hive_replay_boundary.py  # the SSH machine's Hive container starts with what a replay's namespace needs and nothing more (fake docker)
 test_hive_replay_host.py  # Feature Map replay on a Hive: every setup and update path runs the bounded, warn-only replay host step; the replay user's nft rule and sudoers drop-in
 test_mcp_stdio_client.py  # MCP stdio client: server by exact configured id, call timeout kills the server, close, result parsing
 test_inbox_sources_common.py  # Inbox sources: pull/thread/find_sent use only READ_TOOLS, writes only in reply, all kinds registered, secrets only from the credential store

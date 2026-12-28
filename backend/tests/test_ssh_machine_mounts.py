@@ -180,7 +180,8 @@ def test_an_uncovered_machine_or_no_toolkit_starts_as_before(world, toolkit):  #
 # -- the start script -------------------------------------------------------------------------
 
 def _binds(argv: list[str]) -> list[str]:
-    return [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--mount")]
+    return [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--mount")
+            and not argv[i + 1].startswith("type=volume,src=swarmai-hive-replay,")]
 
 
 @pytest.mark.skipif(shutil.which("bash") is None or not Path("/usr/bin").is_dir(), reason="needs bash and /usr/bin")

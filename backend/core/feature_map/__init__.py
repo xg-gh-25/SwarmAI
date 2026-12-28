@@ -17,6 +17,10 @@ Modules:
 - ``runtime``  — the pinned Node + @playwright/test + Chromium, installed on first use
 - ``sandbox``  — the product-built environment a replay runs in
 - ``replay``   — verify / replay: sandbox → Playwright or commands → results → ledger
+- ``replay_ns`` / ``replay_inside`` / ``public_proxy`` — a cloud machine's boundary around the
+  repo's code: a private namespace per replay, what runs in it, and prepare's way out
+- ``replay_user`` — the boundary where there are no namespaces: a user the firewall keeps off
+  the metadata service
 - ``pipeline`` — the facts a pipeline run's TEST is decided from, and its REPORT lines
 
 The CLI is ``scripts/feature_map.py``. The daemon never runs a replay.

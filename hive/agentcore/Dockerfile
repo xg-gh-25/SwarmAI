@@ -34,15 +34,16 @@ RUN --mount=type=bind,source=swarmai-hive.tar.gz,target=/tmp/hive.tar.gz \
 # The host side of Feature Map replay, as an EC2 Hive's first boot and every update run it:
 # hive/replay-host.sh taken from the package itself (as the update takes it, never from a tree
 # the Hive user owns), run as root (no USER yet) in its image mode: the pinned Chromium's
-# system libraries and fonts, the swarm-replay user, the shared location for the runtime and
+# system libraries and fonts, bubblewrap, the swarm-replay user, the shared location for the runtime and
 # the task tools (outside the Hive user's home, which is 0700 with no way in for that user),
 # and the sudoers rule for the Hive user; then the machine's tools (the pinned uv in
 # /usr/local/bin, git's fallback identity for SwarmAI's commits), which only warn.
-# Its firewall rule (no metadata service for that user) needs root and nftables at run time,
-# which this image does not have: the container runs as the Hive user, with no systemd. So
-# replay here finds the unit that loads that rule inactive and reports its walks not_run with
-# the reason (core/feature_map/replay_user.py network_rule_loaded), whatever way the platform
-# hands out credentials, never running without it. A failed boundary step fails the build.
+# An EC2 Hive's firewall rule (no metadata service for that user) needs root at run time, which
+# a container run as the Hive user does not have. Replay here uses bubblewrap instead: each one
+# runs in a private network, process and file view, in which the metadata service does not
+# exist, proven by a probe before anything of the repo starts (core/feature_map/replay_ns.py);
+# a platform that refused the namespaces would get its walks reported not_run with the reason.
+# A failed boundary step fails the build.
 RUN --mount=type=bind,source=swarmai-hive.tar.gz,target=/tmp/hive.tar.gz \
     mkdir -p -m 0755 /usr/local/libexec/swarmai \
     && (umask 077; tar xzf /tmp/hive.tar.gz --wildcards --no-wildcards-match-slash -O '*/hive/replay-host.sh' > /usr/local/libexec/swarmai/replay-host.sh) \
@@ -70,8 +71,8 @@ RUN bash /opt/swarmai/hive/install-backend.sh install /opt/swarmai/backend pytho
 # A library missing from hive/replay-host.sh's list, or no fonts, fails the build here instead
 # of on an Elastic Worker. The runtime goes to a throwaway folder (no shared location, its own
 # data folder, npm cache and HOME, so nothing the browser or fontconfig writes reaches the Hive
-# user's home) removed in this same step, so the image carries none of it; replay itself still
-# never runs here (the replay step's comment above), this only checks the image.
+# user's home) removed in this same step, so the image carries none of it: a replay's first run
+# on a worker downloads it.
 RUN mkdir -p /tmp/launch-check/home \
     && HOME=/tmp/launch-check/home SWARM_REPLAY_SHARED_DIR= SWARM_DATA_DIR=/tmp/launch-check \
         npm_config_cache=/tmp/launch-check/npm timeout 900 .venv/bin/python -m core.feature_map.runtime --launch \
