@@ -163,7 +163,7 @@ def test_behavior_spawn_failures_are_not_a_judge_alert(tmp_path, _alert_state):
 
 def test_a_skipped_llm_case_is_not_judged(monkeypatch, tmp_path):
     monkeypatch.setattr(er, "eval_llm_judge",
-                        lambda case, ev: {"status": "skipped", "notes": "Empty scenario input"})
+                        lambda case: {"status": "skipped", "notes": "Empty scenario input"})
     r = er.evaluate_case({"id": "L", "eval_method": "llm", "evaluators": ["goal_success"]}, tmp_path)
     assert "judged" not in r
 
@@ -181,7 +181,7 @@ def test_judge_alert_ids_stay_out_of_the_fingerprint(tmp_path, _alert_state):
 
 def test_llm_judge_error_is_tagged(monkeypatch, tmp_path):
     monkeypatch.setattr(er, "eval_llm_judge",
-                        lambda case, ev: {"status": "error", "notes": "Judge call failed: creds"})
+                        lambda case: {"status": "error", "notes": "Judge call failed: creds"})
     r = er.evaluate_case({"id": "L", "eval_method": "llm", "evaluators": ["goal_success"]}, tmp_path)
     assert r["judged"] is True and r["status"] == "error"
 
