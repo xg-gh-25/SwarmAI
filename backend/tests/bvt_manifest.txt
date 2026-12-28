@@ -160,3 +160,7 @@ test_eval_runner_split.py  # eval runner: the product set merged with a workspac
 test_eval_gate.py  # eval gate: the code digest and the BVT block (throwaway git repos in tmp_path)
 test_recall_suite.py  # recall benchmark: scoring on a pinned corpus; every seed section exists in the documents SwarmAI ships
 test_scenario_runner.py  # real-agent eval cases: stream parsing, infra failure is never a behaviour failure (the spawn replaced)
+test_prod_backend_tests_step.py  # prod.sh release and preflight stop on a failing backend test (the step run from prod.sh with a stand-in python)
+test_swarm_select_tests.py  # the test selector; every test that scans *.py is registered (repo files, throwaway git repos)
+test_skill_data_dir_resolver.py  # skill scripts resolve the data dir one way (repo files only)
+test_skill_health.py  # skill health folding, and the frontend maps bound to the backend's names

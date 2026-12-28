@@ -34,6 +34,7 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 
@@ -192,13 +193,15 @@ def bundled():
     return out
 
 
+def _app_data_dir() -> Path:
+    """The app data dir, resolved exactly as backend config.get_app_data_dir (a skill
+    script cannot import backend config): $SWARM_DATA_DIR, then ~/.swarm-ai."""
+    return Path(os.environ.get("SWARM_DATA_DIR") or Path.home() / ".swarm-ai")
+
+
 def font_cache_dir():
     """Pollinate's font cache (its work_render.font_cache_dir, read only)"""
-    env = os.environ.get("POLLINATE_FONT_CACHE")
-    if env:
-        return env
-    return os.path.join(os.environ.get("SWARM_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".swarm-ai"),
-                        "cache", "fonts")
+    return os.environ.get("POLLINATE_FONT_CACHE") or str(_app_data_dir() / "cache" / "fonts")
 
 
 def cache_key(url):
