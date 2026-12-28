@@ -287,3 +287,4 @@ de9d5a644e36070b  # 33bbfce21 desktop/src/i18n/locales/en/ui/hiveComponents.json
 963160ac9f9dfa4c  # 33bbfce21 desktop/src/i18n/locales/zh/ui/InboxOverlay.json:124: a screen label moved from the one locale file as it was, no secret
 951e35984e4d36c2  # 33bbfce21 desktop/src/i18n/locales/zh/ui/hiveComponents.json:47: a screen label moved from the one locale file as it was, no secret
 c76345a48955d058  # 1e7f036fd desktop/src/i18n/locales/en/ui/AutoReply.json:55: the words of a reason on the page (a subject the Bot never answers), no secret
+efe89e34b2e55350  # fd94941b8 commit message: the id of the merged commit in git's own merge line, no secret
