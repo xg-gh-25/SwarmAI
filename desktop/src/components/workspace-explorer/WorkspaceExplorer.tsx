@@ -1,18 +1,21 @@
 /**
- * WorkspaceExplorer — the SwarmWS file tree: its tools (ExplorerHeader) and the virtualized,
- * zoned tree (VirtualizedTree) at the size of the space it has. Loading, failed (with a way
- * to try again) and empty are told apart.
+ * WorkspaceExplorer — the SwarmWS file tree: its tools (ExplorerHeader) and the trees
+ * (VirtualizedTree), as long as their rows, in the scroll of the page. Loading, failed (with a
+ * way to try again) and empty are told apart.
+ *
+ * Its tools stand in the bar of the page (`bar`) and the button that adds files beside the
+ * page's title (`addSlot`); without those both are above the tree.
  *
  * The data is ExplorerProvider's, mounted by the SwarmWS pane (WorkspaceOverlay): read when the
  * pane is first shown, on refresh and after a write, never polled.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { useSelection, useTreeData } from '../../contexts/ExplorerContext';
 import { folderFor, useAddFiles } from './addFiles';
-import ExplorerHeader from './ExplorerHeader';
+import ExplorerHeader, { AddFiles } from './ExplorerHeader';
 import VirtualizedTree, { type VirtualizedTreeProps } from './VirtualizedTree';
 import { OverlayError } from '../layout/OverlayState';
 
@@ -33,7 +36,7 @@ function TreeSkeleton() {
     { indent: 0, width: '68%' },
   ];
   return (
-    <div className="p-3 space-y-2" data-testid="tree-skeleton">
+    <div className="lk-card p-4 space-y-3" data-testid="tree-skeleton">
       {lines.map((line, i) => (
         <div
           key={i}
@@ -57,51 +60,46 @@ function TreeErrorState({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-export default function WorkspaceExplorer(tree: Omit<VirtualizedTreeProps, 'height' | 'width' | 'reveal' | 'onRevealed' | 'onAddFiles' | 'onDropFiles'>) {
+export interface WorkspaceExplorerProps extends Omit<VirtualizedTreeProps, 'reveal' | 'onRevealed' | 'showChanged' | 'onAddFiles' | 'onDropFiles'> {
+  /** Draws the tools where they belong; `onChanged` unfolds the folders that hold changes. */
+  bar?: (tools: ReactNode, onChanged: () => void) => ReactNode;
+  /** Where the button that adds files is drawn; null: not there yet. */
+  addSlot?: HTMLElement | null;
+}
+
+export default function WorkspaceExplorer({ bar, addSlot, active = true, ...tree }: WorkspaceExplorerProps) {
   const { t } = useTranslation();
   const { treeData, isLoading, error, refreshTree } = useTreeData();
   const { selectedPath } = useSelection();
   // what came in last: brought into sight once the tree has it
   const [reveal, setReveal] = useState<{ path: string } | null>(null);
+  const [showChanged, setShowChanged] = useState<object | null>(null);
   const onAdded = useCallback((paths: string[]) => {
     setReveal({ path: paths[0] });
     void refreshTree(paths[0].slice(0, paths[0].lastIndexOf('/')));
   }, [refreshTree]);
-  const onRevealed = useCallback(() => setReveal(null), []);
+  const onRevealed = useCallback(() => { setReveal(null); setShowChanged(null); }, []);
   const { pick, drop, busy, input } = useAddFiles(onAdded);
+  const add = <AddFiles addTo={folderFor(selectedPath, treeData)} onAdd={pick} adding={busy} />;
+  const tools = <ExplorerHeader />;
 
   return (
-    <div
-      className="relative h-full w-full flex flex-col"
-      data-testid="workspace-explorer"
-    >
+    <div data-testid="workspace-explorer">
       {input}
-      <ExplorerHeader addTo={folderFor(selectedPath, treeData)} onAdd={pick} adding={busy} />
+      {bar ? bar(tools, () => setShowChanged({})) : tools}
+      {addSlot === undefined ? add : addSlot && active && createPortal(add, addSlot)}
 
-      {/* Tree content area — fills remaining vertical space.
-          min-h-0 is CRITICAL: without it, flex items default to min-height:auto
-          which means the content won't shrink below its intrinsic size, causing
-          overflow instead of scroll within react-window. */}
-      <div className="flex-1 overflow-hidden min-h-0">
-        {isLoading && <TreeSkeleton />}
+      {isLoading && <TreeSkeleton />}
 
-        {!isLoading && error && <TreeErrorState onRetry={() => { void refreshTree(); }} />}
+      {!isLoading && error && <TreeErrorState onRetry={() => { void refreshTree(); }} />}
 
-        {!isLoading && !error && treeData.length === 0 && (
-          <div
-            className="flex items-center justify-center h-full px-4 text-center text-body text-[var(--color-text-muted)]"
-            data-testid="explorer-empty"
-          >
-            {t('ui.WorkspaceExplorer.empty')}
-          </div>
-        )}
+      {!isLoading && !error && treeData.length === 0 && (
+        <p className="lk-card px-4 py-8 text-center text-body text-[var(--color-text-muted)]" data-testid="explorer-empty">{t('ui.WorkspaceExplorer.empty')}</p>
+      )}
 
-        {!isLoading && !error && treeData.length > 0 && (
-          // height 0 is drawn too: refusing it would leave the space at 0 for good
-          <AutoSizer renderProp={({ height, width }) => (height === undefined || width === undefined ? null
-            : <VirtualizedTree {...tree} reveal={reveal} onRevealed={onRevealed} onAddFiles={pick} onDropFiles={drop} height={height} width={width} />)} />
-        )}
-      </div>
+      {!isLoading && !error && treeData.length > 0 && (
+        <VirtualizedTree {...tree} active={active} reveal={reveal} onRevealed={onRevealed} showChanged={showChanged} onAddFiles={pick} onDropFiles={drop} />
+      )}
     </div>
   );
 }

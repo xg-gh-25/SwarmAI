@@ -1,6 +1,7 @@
 /**
- * DayList — chats by day, the date at the left; or, for what a search found, best first, how
- * many at the left and each with its own date.
+ * DayList — chats by day, the day at the left as a calendar leaf; or, for what a search found,
+ * best first under how many there are, each with its own date (those of a group at the end
+ * without: its tile has the number).
  *
  * It says which chats it shows (`onShown`) while it is there, so ↑ and ↓ walk the files of the
  * list on screen (ChatsPage).
@@ -10,7 +11,8 @@
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSession } from '../../../types';
-import { byDay, clock, dayName, whenText } from './chatDays';
+import { DateTile, Section } from '../../look';
+import { byDay, clock, dayTile, whenText } from './chatDays';
 
 export type RowOf = (c: ChatSession, when: string) => ReactNode;
 
@@ -21,20 +23,20 @@ export function DayList({ chats, group, found, row, onShown }: {
   useEffect(() => { onShown(group, chats); return () => onShown(group, null); }, [group, chats, onShown]);
   if (found) {
     return (
-      <section className="ch-day" data-testid="chats-found">
-        <h3><b>{chats.length}</b><span>{t('ui.ChatsPage.found', { count: chats.length })}</span></h3>
-        <div>{chats.map((c) => row(c, whenText(c.lastAccessedAt, i18n.language)))}</div>
+      <section data-testid="chats-found">
+        {group === 'main' && <Section icon="search" hue={5} title={`${chats.length} ${t('ui.ChatsPage.found', { count: chats.length })}`} />}
+        <div className="ch-rows">{chats.map((c) => row(c, whenText(c.lastAccessedAt, i18n.language)))}</div>
       </section>
     );
   }
   return (
     <>
       {byDay(chats).map((d) => {
-        const { big, small } = dayName(d.key, i18n.language, t('ui.ChatsPage.today'));
+        const { full, year, ...tile } = dayTile(d.key, i18n.language, t('ui.ChatsPage.today'));
         return (
           <section key={d.key} className="ch-day" data-testid="chats-day">
-            <h3><b>{big}</b><span>{small}</span></h3>
-            <div>{d.chats.map((c) => row(c, clock(c.lastAccessedAt)))}</div>
+            <h3 title={full}><span aria-hidden><DateTile {...tile} />{year && <small>{year}</small>}</span><span className="ch-full sr-only">{full}</span></h3>
+            <div className="ch-rows">{d.chats.map((c) => row(c, clock(c.lastAccessedAt)))}</div>
           </section>
         );
       })}

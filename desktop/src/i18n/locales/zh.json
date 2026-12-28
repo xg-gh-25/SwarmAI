@@ -2557,9 +2557,6 @@
     "decide": {
       "sure": "确定吗？",
       "cancel": "取消",
-      "escalation": {
-        "recommended": "（Swarm 建议）"
-      },
       "governance": {
         "accept": "批准",
         "reject": "驳回",
@@ -2617,7 +2614,6 @@
       "none": "还没有月度错误倒查：下个月 1 号跑第一次。"
     },
     "thisWeekNone": "本周对话还太少",
-    "of": "近 4 周 · {{n}} 个对话",
     "pts_one": "{{sign}} {{count}} 个百分点",
     "pts_other": "{{sign}} {{count}} 个百分点",
     "was": "同等对话长度下 {{now}}，前 4 周 {{before}}",
@@ -2735,7 +2731,8 @@
       "cdf_user_check": "核对你的原话",
       "cdf_health": "读写下的条目",
       "cdf": "其他",
-      "cdf_s4": "代码变更"
+      "cdf_s4": "代码变更",
+      "cdf_s4_correction": "按代码改动修正旧知识"
     },
     "reading": {
       "title": "读这些条目的模型怎么说",
@@ -3727,7 +3724,10 @@
       "olderFailed": "没读到，再试一次",
       "closeFile": "关上文件",
       "messages": "对话内容",
-      "onlyAuto": "只有 Bot 和自动运行的会话里有"
+      "onlyAuto": "只有 Bot 和自动运行的会话里有",
+      "last": "接着上次",
+      "read": "看看说过什么",
+      "quiet": "更早的和自动跑的"
     },
     "OfficeRenderer": {
       "truncatedRows": "仅显示前 {{shown}} 行（共 {{total}} 行）。打开文件查看其余内容。",
@@ -4602,8 +4602,8 @@
     },
     "TreeNodeRow": {
       "linkedFolder": "链接的文件夹",
-      "newItem": "新建",
-      "moreActions": "更多操作"
+      "moreActions": "更多操作",
+      "changed": "有改动"
     },
     "VirtualizedTree": {
       "unsaved": "「{{name}}」正开着，有没保存的改动。先保存或放弃改动。",
@@ -4611,11 +4611,13 @@
       "knowledge": "知识",
       "projects": "项目",
       "other": "其他",
-      "system": "系统",
+      "system": "系统文件",
       "renameFailed": "重命名失败：{{reason}}",
       "moveFailed": "移动失败：{{reason}}",
       "createFailed": "创建失败：{{reason}}",
-      "unknownError": "未知错误"
+      "unknownError": "未知错误",
+      "quiet": "平时用不到的",
+      "systemNote": "SwarmAI 自己用的文件，改动它们可能让功能停掉。"
     },
     "hiveComponents": {
       "deployNew": "部署新 Hive",
@@ -4701,7 +4703,8 @@
       "justNow": "刚刚",
       "minutesAgo": "{{n}} 分钟前",
       "hoursAgo": "{{n}} 小时前",
-      "daysAgo": "{{n}} 天前"
+      "daysAgo": "{{n}} 天前",
+      "showChanged": "打开有改动的文件夹"
     },
     "ErrorBoundary": {
       "tabError": "这个标签页出错了",
@@ -6182,7 +6185,7 @@
     },
     "BetterView": {
       "name": "它在变好吗",
-      "title": "近 4 周，{{pct}}% 的对话不用你纠正",
+      "title": "的对话不用你纠正，近 4 周",
       "comma": "，",
       "tooEarly": "还看不出它有没有变好",
       "theLevel": "它的变化",
@@ -6202,13 +6205,13 @@
       "learned": "这周学到的",
       "fixes": "Swarm 在修",
       "causes": "错从哪里来",
-      "checks": "检查：{{n}} 项里 {{passed}} 项通过",
+      "checks": "检查通过",
       "checksNone": "检查：还没跑过",
       "check_pass": "通过",
       "check_fail": "没通过",
       "check_no_data": "还没有数据",
-      "cost7d": "花费 7 天 {{usd}}",
-      "cost30d": "花费 30 天 {{usd}}",
+      "cost7d": "花费，7 天",
+      "cost30d": "花费，30 天",
       "perUseful": "每条有用的知识 {{usd}}",
       "recall": "查的时候查得到吗",
       "how": "它是怎么学的",
@@ -6239,7 +6242,9 @@
       "checksName": "检查",
       "costName": "花费",
       "learnedName": "学到的",
-      "storeProjectsName": "项目 Brain"
+      "storeProjectsName": "项目 Brain",
+      "recentWeeks_one": "绿色是近 {{count}} 周",
+      "recentWeeks_other": "绿色是近 {{count}} 周"
     },
     "BrainPage": {
       "title": "Swarm 知道什么",
@@ -6265,7 +6270,6 @@
       "toOverview": "回到总览",
       "comma": "，",
       "colon": "：",
-      "stop": "。",
       "fromThisWeek": "本周 {{n}} 条",
       "entries_one": "{{n}} 条",
       "entries_other": "{{n}} 条",
@@ -6281,8 +6285,7 @@
       "markNoRunner": "还没有 Runner Agent",
       "describePrompt": "给 {{name}} 这个 Brain 写一句说明（{{file}} 里的 description）。它是：",
       "markName": "名字和内置的 General 重了：请改名",
-      "deeper": "颜色越深，它知道的东西里这周新学的越多。",
-      "dotMeans": "橙点：那里有事没弄好，指着它会说是什么。",
+      "dotMeans": "有事没弄好",
       "brainsLoading": "正在读取 Brain…",
       "brainsFailed": "读不到 Brain：{{error}}",
       "searchAll": "问它知道什么：搜全部 Brain、记忆和资料",
@@ -6537,7 +6540,11 @@
       "runnerNone": "还没有 Runner Agent：工作区启动时会写好。",
       "flowBody": "消息会发到聊天里。Swarm 会问你目的地（哪种包、发到哪里、只生成还是发布），检查包里有没有不该外传的内容，然后生成。Brain 里不会预先定好发到哪里。",
       "emitNotPublish": "<strong>生成不等于发布：</strong>只生成时，会做出一个包给你看；发布是发到外部，内容检查只要发现问题（密钥、本机路径、内部内容）就会拦下它。",
-      "cloudUnsupported": "云存储（如 S3）→ <b>暂不支持</b>。"
+      "cloudUnsupported": "云存储（如 S3）→ <b>暂不支持</b>。",
+      "seeMore": "还想看更多",
+      "share": "这周新学的占比",
+      "shareLess": "少",
+      "shareMore": "多"
     },
     "NeedsPage": {
       "reading": "正在读取等你的事…",
@@ -6593,7 +6600,6 @@
       "saidDone": "做完了：{{title}}",
       "undo": "撤回",
       "toSwarm": "交给 Swarm",
-      "toSwarmLabel": "交给 Swarm：{{title}}",
       "toChat": "在会话里做",
       "toChatHint": "把它和它的背景放进一个空闲的会话，你看过再发",
       "markDone": "做完了",
@@ -6682,7 +6688,13 @@
       "unsaved": "有没保存的修改",
       "noSession": "那个会话已经不在了。",
       "changedMeanwhile": "你编辑的时候，别处也改了它。{{what}}。再点一次保存，就用你的替换。",
-      "sessionUnread": "那个会话打不开，请再试一次。"
+      "sessionUnread": "那个会话打不开，请再试一次。",
+      "swarmPick": "Swarm 建议",
+      "oneDecides": "点一个就算决定",
+      "next": "接着还有",
+      "write": "记下",
+      "quiet": "不用你管的",
+      "goBots": "去 Bots"
     },
     "chatPictures": {
       "open": "在 Canvas 里打开，可以圈出来评论",

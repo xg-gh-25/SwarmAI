@@ -1,12 +1,13 @@
 /**
- * decisions — the verbs of each kind of item the page decides itself, each calling its
- * source's own person-only route (services/needsYouActions, services/todos):
- * - an escalation: one button per option, Swarm's pick marked
+ * decisions — the ways to decide each kind of item the page decides itself, each a button of the
+ * card's width calling its source's own person-only route (services/needsYouActions,
+ * services/todos):
+ * - an escalation: one per option, Swarm's pick filled
  * - a rule Swarm suggests: the rule, what it was checked against, up to three times it was
  *   needed; approve, reject, later
  * - a push an agent held back: let it go, or revert the commits. Reverting is code work: after
  *   a confirmation the choice goes to a chat with the item's prompt
- * - a ToDo said to be done: confirm, reopen; and what the ToDo's row has: edit, delete
+ * - a ToDo said to be done: confirm, reopen; in the foot what the ToDo's row has: edit, delete
  * - a file: FileDecisions; a staged change: StagedChanges
  */
 import { useContext, useState, type ReactNode } from 'react';
@@ -25,7 +26,8 @@ import { StagedChanges } from './StagedChanges';
 import { TodoEdit } from './TodoEdit';
 import { TodoFacts } from './TodoFacts';
 import { keepTodo } from './useTodos';
-import { Acts, Confirm, ErrorLine } from './parts';
+import { Act } from '../../look';
+import { Choice, Choices, Confirm, ErrorLine, Foot } from './parts';
 
 interface Props {
   it: AttentionEntry;
@@ -58,17 +60,17 @@ function Escalation({ it, aside }: Props) {
   const recommended = str(c.recommended);
   return (
     <>
-      <Acts aside={aside}>
+      <Choices>
         {picks.map((o) => {
           const id = str(o.id), label = str(o.label), best = id === recommended;
           return (
-            <button key={id} type="button" className={`btn-md ${best ? 'btn-primary' : 'btn-secondary'}`} disabled={busy !== null} data-testid="needs-you-option" data-id={id}
-              onClick={() => { void run(id, () => needsYouActions.answerEscalation(str(c.project), str(c.escalation_id), id), label); }}>
-              {label}{best ? t('needYou.decide.escalation.recommended') : ''}</button>
+            <Choice key={id} pick={best} icon={best ? 'recommend' : 'check'} label={label} sub={best && t('ui.NeedsPage.swarmPick')} disabled={busy !== null} data-testid="needs-you-option" data-id={id}
+              onClick={() => { void run(id, () => needsYouActions.answerEscalation(str(c.project), str(c.escalation_id), id), label); }} />
           );
         })}
-      </Acts>
+      </Choices>
       <ErrorLine error={error} />
+      <Foot say={t('ui.NeedsPage.oneDecides')}>{aside}</Foot>
     </>
   );
 }
@@ -79,23 +81,21 @@ function Rule({ it, aside }: Props) {
   const { busy, error, run } = useAct(it);
   const rule = str(c.rule), checked = str(c.checked);
   const evidence = (Array.isArray(c.evidence) ? c.evidence : []).filter((e): e is string => typeof e === 'string').slice(0, 3);
-  const verb = (d: 'accept' | 'reject' | 'defer', label: string, look = 'btn-secondary') => (
-    <button type="button" className={`btn-md ${look}`} disabled={busy !== null} data-testid={`needs-you-governance-${d}`}
-      onClick={() => { void run(d, () => needsYouActions.decideGovernance(str(c.proposal_id), d), label); }}>{label}</button>
-  );
+  const verb = (d: 'accept' | 'reject' | 'defer', icon: string) => {
+    const label = t(`needYou.decide.governance.${d}`);
+    return <Choice pick={d === 'accept'} icon={icon} label={label} disabled={busy !== null} data-testid={`needs-you-governance-${d}`}
+      onClick={() => { void run(d, () => needsYouActions.decideGovernance(str(c.proposal_id), d), label); }} />;
+  };
   return (
     <>
-      <div className="bt-quote" data-testid="needs-you-governance">
+      <div className="ny-rule" data-testid="needs-you-governance">
         {rule && rule !== faceOf(it).head && <p>{rule}</p>}
-        {evidence.length > 0 && <><p className="bt-label">{t('ui.NeedsPage.evidence')}</p><ul className="ny-list">{evidence.map((e, i) => <li key={i}>{e}</li>)}</ul></>}
+        {evidence.length > 0 && <><p><b>{t('ui.NeedsPage.evidence')}</b></p><ul>{evidence.map((e, i) => <li key={i}>{e}</li>)}</ul></>}
         {checked && <p className="bt-note">{t('needYou.decide.governance.checked', { checked })}</p>}
       </div>
-      <Acts aside={aside}>
-        {verb('accept', t('needYou.decide.governance.accept'), 'btn-primary')}
-        {verb('reject', t('needYou.decide.governance.reject'))}
-        {verb('defer', t('needYou.decide.governance.defer'))}
-      </Acts>
+      <Choices>{verb('accept', 'check')}{verb('reject', 'close')}{verb('defer', 'schedule')}</Choices>
       <ErrorLine error={error} />
+      <Foot say={t('ui.NeedsPage.oneDecides')}>{aside}</Foot>
     </>
   );
 }
@@ -109,17 +109,18 @@ function HeldPush({ it, aside, onSend }: Props) {
   const release = t('needYou.decide.ship.release'), revert = t('needYou.decide.ship.revert');
   return (
     <>
-      <Acts aside={aside}>
-        <button type="button" className="btn-md btn-primary" disabled={off} data-testid="needs-you-ship-release"
-          onClick={() => { void run('release', () => needsYouActions.releaseHold(str(c.repo), str(c.landing)), release); }}>{release}</button>
-        <button type="button" className="btn-md btn-secondary" disabled={off} data-testid="needs-you-ship-revert" onClick={() => setAsking(true)}>{revert}</button>
-      </Acts>
+      <Choices>
+        <Choice pick icon="publish" label={release} disabled={off} data-testid="needs-you-ship-release"
+          onClick={() => { void run('release', () => needsYouActions.releaseHold(str(c.repo), str(c.landing)), release); }} />
+        <Choice icon="undo" label={revert} disabled={off} data-testid="needs-you-ship-revert" onClick={() => setAsking(true)} />
+      </Choices>
       {asking && (
         <Confirm testid="needs-you-ship-revert" what={revert} consequence={t('needYou.decide.ship.revertConfirm')} busy={busy !== null}
           onCancel={() => setAsking(false)}
           onConfirm={() => { setAsking(false); onSend(`${promptOf(it)}\n\n${t('needYou.decide.ship.revertChoice')}`); }} />
       )}
       <ErrorLine error={error} />
+      <Foot>{aside}</Foot>
     </>
   );
 }
@@ -141,15 +142,18 @@ function TodoDone({ it, aside, todo }: Props) {
   return (
     <>
       {todo && <TodoFacts todo={todo} part="decide" />}
-      <Acts aside={aside}>
-        <button type="button" className="btn-md btn-primary" disabled={off} onClick={() => act('confirm', () => todosService.confirm(id), confirm)} data-testid="needs-you-todo-confirm">{confirm}</button>
-        <button type="button" className="btn-md btn-secondary" disabled={off} title={t('ui.NeedsPage.reopenHint')} onClick={() => act('reopen', () => todosService.reopen(id), reopen)} data-testid="needs-you-todo-reopen">{reopen}</button>
-        {todo && <button type="button" className="btn-md btn-ghost" disabled={off} onClick={() => todoDrafts.start(todo)} data-testid="needs-you-todo-edit">{t('common.button.edit')}</button>}
-        <button type="button" className="btn-md btn-ghost" disabled={off} onClick={() => setDeleting(true)} data-testid="needs-you-todo-delete">{t('common.button.delete')}</button>
-      </Acts>
+      <Choices>
+        <Choice pick icon="check" label={confirm} disabled={off} onClick={() => act('confirm', () => todosService.confirm(id), confirm)} data-testid="needs-you-todo-confirm" />
+        <Choice icon="undo" label={reopen} sub={t('ui.NeedsPage.reopenHint')} disabled={off} onClick={() => act('reopen', () => todosService.reopen(id), reopen)} data-testid="needs-you-todo-reopen" />
+      </Choices>
       {deleting && <Confirm testid="needs-you-todo-delete" what={t('common.button.delete')} consequence={t('ui.NeedsPage.deleteConfirm')} busy={busy !== null}
         onCancel={() => setDeleting(false)} onConfirm={() => { act('delete', () => todosService.delete(id), t('common.button.delete')); setDeleting(false); }} />}
       <ErrorLine error={error} />
+      <Foot>
+        {todo && <Act small icon="edit" disabled={off} onClick={() => todoDrafts.start(todo)} data-testid="needs-you-todo-edit">{t('common.button.edit')}</Act>}
+        <Act small icon="delete" disabled={off} onClick={() => setDeleting(true)} data-testid="needs-you-todo-delete">{t('common.button.delete')}</Act>
+        {aside}
+      </Foot>
     </>
   );
 }

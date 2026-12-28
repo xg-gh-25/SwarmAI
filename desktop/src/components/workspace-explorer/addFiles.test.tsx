@@ -13,11 +13,9 @@ const file = (path: string): TreeNode => ({ name: path.split('/').pop()!, path, 
 const dir = (path: string, children: TreeNode[] | null = []): TreeNode => ({ name: path.split('/').pop()!, path, type: 'directory', children } as TreeNode);
 let tree: TreeNode[];
 const scrollToRow = vi.hoisted(() => vi.fn());
-vi.mock('react-virtualized-auto-sizer', () => ({ AutoSizer: ({ renderProp }: { renderProp: (s: object) => ReactNode }) => renderProp({ height: 400, width: 400 }) }));
-vi.mock('react-window', () => ({
-  List: ({ rowCount, rowComponent: Row, rowProps, listRef }: { rowCount: number; rowComponent: (p: object) => ReactNode; rowProps: object; listRef: { current: object | null } }) =>
-    <div ref={(element) => { listRef.current = element && { element, scrollToRow }; }}>{Array.from({ length: rowCount }, (_, index) => <Row key={index} index={index} style={{}} ariaAttributes={{}} {...rowProps} />)}</div>,
-}));
+// every row is drawn; what was scrolled to is told by its path (TreeRows.test has the real one)
+vi.mock('./TreeRows', async (importOriginal) => ({ ...await importOriginal<object>(), TreeRows: ({ count, keyOf, Row, rowProps, handle }: { count: number; keyOf: (i: number) => string; Row: (p: object) => ReactNode; rowProps: object; handle: (h: object | null) => void }) =>
+  <div role="tree" ref={(el) => handle(el && { scrollToRow: (i: number) => scrollToRow(keyOf(i)) })}>{Array.from({ length: count }, (_, i) => <Row key={keyOf(i)} index={i} style={{}} {...rowProps} />)}</div> }));
 const svc = vi.hoisted(() => ({ addFile: vi.fn(), getTree: vi.fn(), refreshTree: vi.fn(), expandDirectory: vi.fn(), setCachedTree: vi.fn() }));
 vi.mock('../../services/workspace', () => ({ folderService: { addFile: svc.addFile }, workspaceService: svc }));
 vi.mock('../../services/api', async (importOriginal) => ({ ...await importOriginal<object>(), default: { get: vi.fn(async () => ({ data: {} })) } }));

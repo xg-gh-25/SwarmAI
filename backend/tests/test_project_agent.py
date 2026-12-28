@@ -128,3 +128,17 @@ def test_status_for_the_hub_home(tmp_path):
     assert project_agent_status(tmp_path) == "invalid"
     f.write_text("- not\n- a mapping\n")
     assert project_agent_status(tmp_path) == "invalid"
+
+
+def test_a_brains_page_names_what_the_list_warns_of(tmp_path):
+    """The list and the page decide by one rule: a definition no Hive task can run on is never
+    shown as ready on its own page."""
+    from routers import ddd_brain as m
+    _identity(tmp_path)
+    assert m._agent_view(tmp_path) is None
+    f = tmp_path / "project-agent.yaml"
+    f.write_text(READY)
+    assert m._agent_view(tmp_path)["problems"] == []
+    f.write_text(READY.replace("research", "code-change"))              # well formed, but no check command
+    assert m._brain_summary(tmp_path)["projectAgentStatus"] == "invalid"
+    assert "no check command" in " ".join(m._agent_view(tmp_path)["problems"])

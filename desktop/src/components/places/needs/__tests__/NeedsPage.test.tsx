@@ -19,7 +19,7 @@ import { personCount } from '../../../../hooks/useAttentionQueue';
 import type { AttentionResult } from '../../../../services/attention';
 import { overlayQuery } from '../../../layout/overlayQueries';
 import { setOverlayCtxBridge } from '../../../layout/overlayRegistry';
-import { end, open, start } from './harness';
+import { end, open, start, words } from './harness';
 
 const esc = (id: string, over = {}) => item(`escalation:${id}`, 'escalation', { kind: 'escalation', project: 'P', escalation_id: id,
   options: [{ id: '0', label: 'SQLite' }, { id: '1', label: 'Postgres' }], recommended: '1' }, { brain: 'P', title: 'Answer a question', summary: `Which store for ${id}?`, ...over });
@@ -88,6 +88,19 @@ describe('the large one', () => {
     expect(document.activeElement).toBe(screen.getByTestId('place-title'));
   });
 
+  it('the second click of a double click decides nothing of the item that came up', async () => {
+    routes['GET /attention'] = answers(queue(esc('a'), esc('b')), queue(esc('b')));
+    routes['POST /escalations/P/a/decide'] = {}; routes['POST /escalations/P/b/decide'] = {};
+    open();
+    await screen.findByText('2 things for you to decide');
+    fireEvent.click(screen.getAllByTestId('needs-you-option')[1], { detail: 1 });
+    await waitFor(() => expect(heads()).toEqual(['Which store for b?']));
+    fireEvent.click(screen.getAllByTestId('needs-you-option')[1], { detail: 2 });
+    expect(sent('POST', '/escalations/P/b/decide')).toHaveLength(0);
+    fireEvent.click(screen.getAllByTestId('needs-you-option')[1], { detail: 1 });
+    await waitFor(() => expect(sent('POST', '/escalations/P/b/decide')).toHaveLength(1));
+  });
+
   it('what is typed elsewhere keeps the focus when the queue changes', async () => {
     routes['GET /attention'] = answers(queue(esc('a'), esc('b')), queue(esc('b')));
     const { qc } = open();
@@ -145,11 +158,11 @@ describe('the large one', () => {
     setOverlayCtxBridge({ showSwarmOut: show });
     routes['GET /attention'] = queue(item('acc', 'aws_account', { kind: 'aws_account', settings_tab: 'aws-account' }), item('ssh', 'swarm_out', { kind: 'swarm_out', view: 'settings' }));
     const { close } = open();
-    expect((await screen.findByTestId('needs-you-open')).textContent).toBe('Open the settings page');
+    expect(words(await screen.findByTestId('needs-you-open'))).toBe('Open the settings page');
     fireEvent.click(screen.getByTestId('needs-you-open'));
     expect(close).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('needs-you-peek'));
-    expect(screen.getByTestId('needs-you-open').textContent).toBe('Open Swarm Out');
+    expect(words(screen.getByTestId('needs-you-open'))).toBe('Open Swarm Out');
     fireEvent.click(screen.getByTestId('needs-you-open'));
     expect(close).toHaveBeenCalledTimes(1);
     expect(seen).toEqual(['swarm:open-settings', 'swarm:open-swarm-out-settings']);
@@ -207,7 +220,7 @@ describe('nothing to decide', () => {
     const on = (e: Event) => seen.push((e as CustomEvent).detail.bot);
     window.addEventListener('swarm:open-bot', on);
     const { openBots } = open();
-    expect((await screen.findByTestId('needs-you-open-bots')).textContent).toBe('18things wait for you in Bots');
+    expect(words(await screen.findByTestId('needs-you-elsewhere-bots'))).toMatch(/^18things wait for you in BotsGo to Bots/);
     fireEvent.click(await screen.findByTestId('needs-you-bot-cr'));
     window.removeEventListener('swarm:open-bot', on);
     expect(seen).toEqual(['cr']);
@@ -224,13 +237,15 @@ describe('nothing to decide', () => {
     routes['GET /attention'] = answers(queue(esc('a')), queue());
     routes['POST /escalations/P/a/decide'] = {};
     open();
-    expect((await screen.findByTestId('needs-you-also-bots')).textContent).toBe('2 more in Bots');
-    expect(screen.getByTestId('needs-you-also-swarm-out').textContent).toBe('3 more in Swarm Out');
+    expect(words(await screen.findByTestId('needs-you-also-bots'))).toBe('2 more in Bots');
+    expect(words(screen.getByTestId('needs-you-also-swarm-out'))).toBe('3 more in Swarm Out');
     expect(sent('GET', '/bots/roster')).toHaveLength(0);
     fireEvent.click(screen.getAllByTestId('needs-you-option')[0]);
     await waitFor(() => expect(sent('GET', '/bots/roster').length).toBeGreaterThan(0));
-    expect(screen.getByTestId('needs-you-open-bots').textContent).toContain('2');
-    expect(screen.getByTestId('needs-you-open-swarm-out').textContent).toBe('3things wait for you in Swarm Out');
+    expect(words(screen.getByTestId('needs-you-elsewhere-bots'))).toMatch(/^2things/);
+    expect(words(screen.getByTestId('needs-you-elsewhere-swarmOut'))).toMatch(/^3things wait for you in Swarm Out/);
+    // one tinted card a page
+    expect(document.querySelectorAll('.lk-focus')).toHaveLength(1);
   });
 });
 
@@ -269,7 +284,7 @@ describe('what asks nothing of the person', () => {
       agent('d', auto('resolved', { note: 'learned 2' })));
     open();
     const chip = await screen.findByTestId('needs-quiet-swarm');
-    expect(chip.textContent).toBe('Swarm is handling3');
+    expect(words(chip)).toBe('Swarm is handling3');
     expect(screen.queryByTestId('needs-you-swarm-row')).toBeNull();
     fireEvent.click(chip);
     const rows = screen.getAllByTestId('needs-you-swarm-row');

@@ -1,26 +1,17 @@
 /**
- * TreeNodeRow — renders a single tree node row inside the virtualized explorer list.
+ * TreeNodeRow — one row of a file tree: the SwarmWS tree (VirtualizedTree) and the Library's
+ * (layout/LibraryTree). It reads no context: what it shows and does comes by its props, its
+ * place by `style`.
  *
- * This component is the leaf renderer for `VirtualizedTree`. It receives its
- * position and dimensions from `react-window` via the `style` prop and all
- * semantic data via explicit props (no context subscriptions — the parent
- * `VirtualizedTree` reads context and passes values down).
+ * - Indented by its depth (16 px each), with a line for each folder it is in; a folder has a
+ *   chevron that turns.
+ * - What git says: a changed file has the colour and the letter of its change, a folder that
+ *   holds changes says so in words.
+ * - Dot files, lock files and the like are quieter.
+ * - With `hasMenu` a button at its end opens the menu that a right-click opens; it is seen while
+ *   the row is pointed at or focused.
  *
- * Key exports:
- * - `TreeNodeRow`          — The memoised row component
- * - `TreeNodeRowProps`     — Prop interface consumed by `VirtualizedTree`
- *
- * Visual behaviour:
- * - Depth-based indentation (depth × 16 px) with optional indent guides
- * - Font-weight 500 at depth 0, 400 at depth 1+
- * - System-managed items show a lock badge and muted text; no CRUD actions
- * - User-managed items show accent colour on hover and CRUD icons on hover
- * - Search-matched rows get a highlight background
- * - Selected rows get a primary-colour background at 20 % opacity
- * - Chevron rotates with a 150 ms CSS transition
- * - Full ARIA tree-item attributes for accessibility
- *
- * Requirements: 11.2, 11.3, 14.1, 14.2, 14.4, 14.5, 14.6
+ * @exports TreeNodeRow, InlineRenameInput, TreeNodeRowProps
  */
 
 import React, { useCallback, useEffect, useRef } from 'react';
@@ -29,7 +20,7 @@ import type { TreeNode } from '../../types';
 import type { FileTreeItem } from './FileTreeNode';
 import { fileTypeBadge, gitStatusColor, gitStatusBadge } from '../../utils/fileUtils';
 import { FileTypeIcon } from '../common/FileTypeIcon';
-import { SYSTEM_NAMES } from './VirtualizedTree';
+import { Tag } from '../look';
 
 /* ------------------------------------------------------------------ */
 /*  Props                                                              */
@@ -48,6 +39,8 @@ export interface TreeNodeRowProps {
   onToggle: () => void;
   onSelect: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  /** Its menu has a button of its own. */
+  hasMenu?: boolean;
   onDoubleClick?: () => void;
   /** Opens a file by one click, or Enter. Without it a click only selects. */
   onOpen?: () => void;
@@ -202,6 +195,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
   onToggle,
   onSelect,
   onContextMenu,
+  hasMenu,
   onDoubleClick,
   onOpen,
   isOpen,
@@ -289,6 +283,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;      // its menu button's own key
       if (e.key === 'Enter') {
         e.preventDefault();
         if (isDirectory) {
@@ -300,6 +295,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
         e.preventDefault();
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
         onContextMenu({
+          currentTarget: e.currentTarget,
           clientX: rect.left + rect.width / 2,
           clientY: rect.top + rect.height / 2,
           preventDefault: () => {},
@@ -320,38 +316,23 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
 
   /* ---- derived styles ---- */
 
-  const paddingLeft = depth * INDENT_PX + 8; // 8 px base padding
-  const fontWeight = depth === 0 ? 500 : 400;
+  const paddingLeft = depth * INDENT_PX + 8;
 
-  // Build the background colour — priority: selected or open > matched > default
   let backgroundColor: string | undefined;
   if (isSelected || isOpen) {
-    // --color-sidebar-icon-active is the primary accent; 20 % opacity
-    backgroundColor = 'color-mix(in srgb, var(--color-sidebar-icon-active) 20%, transparent)';
+    backgroundColor = 'color-mix(in srgb, var(--color-text) 11%, transparent)';
   } else if (isMatched) {
     backgroundColor = 'var(--color-explorer-search-highlight)';
   }
 
-  // Git status drives text color; fall back to default
-  const statusColor = gitStatusColor(node.gitStatus);
-  // forceDim: caller explicitly requests the dimmed style (Brain Hub full-tree
-  // browse showing infra files muted). Git status still wins — a modified .db
-  // should show its status color, not be flattened to hidden-grey.
+  // a folder says in words that it holds changes; its name stays as it is
+  const changed = isDirectory && !!node.gitStatus && node.gitStatus !== 'ignored';
+  const statusColor = isDirectory && changed ? undefined : gitStatusColor(node.gitStatus);
+  const badge = changed ? null : gitStatusBadge(node.gitStatus);
   const isHidden = !statusColor && (isHiddenNode(node.name) || !!forceDim);
-  const textColor = statusColor
-    ?? (isHidden ? 'var(--color-hidden-text)' : 'var(--color-text)');
-  const badge = gitStatusBadge(node.gitStatus);
-  const isSystemFile = depth === 0 && SYSTEM_NAMES.has(node.name);
-  // System files: dimmed at rest but interactive (hover restores opacity via CSS class)
-  const rowOpacity = isSystemFile ? 0.5 : (node.gitStatus === 'ignored' || isHidden) ? 0.7 : 1;
-
-  // Icon color: git status > hidden dimming > file-type color
-  const iconColor = statusColor
-    ?? (isHidden
-      ? 'var(--color-hidden-icon)'
-      : (isDirectory
-        ? (isExpanded ? 'var(--color-icon-folder-open)' : 'var(--color-icon-folder)')
-        : undefined));
+  const textColor = statusColor ?? (isHidden ? 'var(--color-text-muted)' : 'var(--color-text)');
+  const rowOpacity = node.gitStatus === 'ignored' || (forceDim && isHidden) ? 0.7 : 1;
+  const iconColor = isDirectory ? 'var(--color-text-muted)' : statusColor ?? (isHidden ? 'var(--color-hidden-icon)' : undefined);
 
   /* ---- render ---- */
 
@@ -364,7 +345,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
       aria-expanded={isDirectory ? isExpanded : undefined}
       aria-selected={isSelected}
       tabIndex={tabStop ? 0 : -1}
-      className={`tree-node-row text-small${isDragOver ? ' drag-over' : ''}`}
+      className={`tree-node-row text-body${isDragOver ? ' drag-over' : ''}`}
       draggable
       onDragStart={handleDragStart}
       onDragOver={onDragOver}
@@ -373,14 +354,13 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
       style={{
         ...style,
         paddingLeft,
-        fontWeight,
         backgroundColor,
         color: textColor,
         opacity: rowOpacity,
         display: 'flex',
         alignItems: 'center',
-        gap: '4px',
-        paddingRight: '12px',
+        gap: '8px',
+        paddingRight: '10px',
         cursor: 'pointer',
         userSelect: 'none',
         lineHeight: '32px',
@@ -424,6 +404,7 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
+            color: 'var(--color-text-muted)',
           }}
         >
           chevron_right
@@ -512,41 +493,14 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(function TreeNodeRow(
         </span>
       )}
 
-      {/* CRUD action icons — visible on hover only */}
-      <span
-          className="tree-node-actions"
-          data-testid="crud-actions"
-          aria-label={t('common.label.actions')}
-          style={{
-            display: 'none', /* shown via CSS :hover on parent */
-            gap: '2px',
-            flexShrink: 0,
-            alignItems: 'center',
-          }}
-        >
-          {isDirectory && (
-            <span
-              className="material-symbols-outlined icon-xs"
-              style={{
-                color: 'var(--color-explorer-accent)',
-                cursor: 'pointer',
-              }}
-              title={t('ui.TreeNodeRow.newItem')}
-            >
-              add
-            </span>
-          )}
-          <span
-            className="material-symbols-outlined icon-xs"
-            style={{
-              color: 'var(--color-explorer-accent)',
-              cursor: 'pointer',
-            }}
-            title={t('ui.TreeNodeRow.moreActions')}
-          >
-            more_horiz
-          </span>
-        </span>
+      {changed && <Tag hue="soon" data-testid="tree-changed">{t('ui.TreeNodeRow.changed')}</Tag>}
+
+      {hasMenu && !isRenaming && (
+        <button type="button" className="icon-btn tree-node-menu" tabIndex={-1} title={t('ui.TreeNodeRow.moreActions')} aria-label={t('ui.TreeNodeRow.moreActions')}
+          data-testid="tree-more" onClick={(e) => { e.stopPropagation(); onContextMenu(e); }} onDoubleClick={(e) => e.stopPropagation()}>
+          <span className="material-symbols-outlined icon-sm" aria-hidden>more_horiz</span>
+        </button>
+      )}
     </div>
   );
 });

@@ -16,7 +16,7 @@ import { agoText } from '../../layout/needYouParts';
 import { OverlayError } from '../../layout/OverlayState';
 import { contextFile, stagedIds } from './item';
 import { useAct } from './deciding';
-import { Acts, Diff, ErrorLine, OpenFile, bodyOf } from './parts';
+import { Choice, Choices, Diff, ErrorLine, Foot, OpenFile, bodyOf } from './parts';
 
 const STAGED_KEY = ['overlay', 'needs-you', 'context-staging'] as const;
 
@@ -36,7 +36,7 @@ export function StagedChanges({ it, aside }: { it: AttentionEntry; aside: ReactN
           : changes.length === 0 ? <p className="bt-note">{t('needYou.staged.none')}</p>
             : changes.map((c, i) => <Change key={c.id} change={c} index={i} total={changes.length} act={act} error={asked === c.id ? act.error : ''} onAct={() => setAsked(c.id)} />)}
       {/* a change to the product's own template is not in the workspace: no file to open */}
-      <Acts aside={<>{isWorkspaceFile(changes[0]) && <OpenFile file={contextFile(changes[0].name)} />}{aside}</>} />
+      <Foot>{isWorkspaceFile(changes[0]) && <OpenFile file={contextFile(changes[0].name)} />}{aside}</Foot>
     </div>
   );
 }
@@ -61,14 +61,10 @@ function Change({ change, index, total, act: { busy, run }, error, onAct }: { ch
       </p>
       <Diff diff={change.diff} testid="staged-diff" />
       {!change.adoptable && change.why_not_adoptable && <p className="bt-note" data-tone="warning">{change.why_not_adoptable}</p>}
-      <Acts>
-        {change.adoptable && (
-          <button type="button" className="btn-md btn-primary" disabled={busy !== null} data-testid="staged-adopt"
-            onClick={() => act('adopt', adopt)}>{busy === `adopt:${change.id}` ? t('needYou.staged.adopting') : adopt}</button>
-        )}
-        <button type="button" className="btn-md btn-secondary" disabled={busy !== null} data-testid="staged-discard"
-          onClick={() => act('discard', discard)}>{busy === `discard:${change.id}` ? t('needYou.staged.discarding') : discard}</button>
-      </Acts>
+      <Choices>
+        {change.adoptable && <Choice pick icon="check" label={busy === `adopt:${change.id}` ? t('needYou.staged.adopting') : adopt} disabled={busy !== null} data-testid="staged-adopt" onClick={() => act('adopt', adopt)} />}
+        <Choice icon="delete" label={busy === `discard:${change.id}` ? t('needYou.staged.discarding') : discard} disabled={busy !== null} data-testid="staged-discard" onClick={() => act('discard', discard)} />
+      </Choices>
       <ErrorLine error={error || change.last_error || ''} testid="staged-error" />
     </div>
   );

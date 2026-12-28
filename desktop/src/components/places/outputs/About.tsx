@@ -7,6 +7,7 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Act, Chevron } from '../../look';
 import { useMaker } from './chat';
 import type { Made } from './model';
 import { WorkPanel } from './WorkPanel';
@@ -21,12 +22,11 @@ export function About({ o, onFile, onChat }: { o: Made; onFile: (path: string) =
     <div className="ou-about" data-testid="outputs-about">
       <div className="ou-about-line">
         {o.work && (
-          <button type="button" className="ou-about-more" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="outputs-about-more">
-            <span className="material-symbols-outlined icon-sm" aria-hidden>{open ? 'expand_less' : 'expand_more'}</span>
-            <span>{[kindWord(o, t), amount(o, t), versionOf(o.work, t), stageOf(o.work, t)].filter(Boolean).join(' · ')}</span>
+          <button type="button" className="ou-about-more text-left" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="outputs-about-more">
+            <span>{[kindWord(o, t), amount(o, t), versionOf(o.work, t), stageOf(o.work, t)].filter(Boolean).join(' · ')}</span><Chevron down />
           </button>
         )}
-        {!name && !asking && <button type="button" className="btn-sm btn-ghost" onClick={onChat} data-testid="outputs-about-chat">{t('ui.Outputs.inChat')}</button>}
+        {!name && !asking && <Act small icon="edit" onClick={onChat} data-testid="outputs-about-chat">{t('ui.Outputs.inChat')}</Act>}
       </div>
       {open && o.work && <WorkPanel work={o.work} onFile={onFile} />}
     </div>

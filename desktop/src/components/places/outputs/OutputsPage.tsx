@@ -2,18 +2,20 @@
  * OutputsPage — the Outputs place: what was made (docs/design/2026-12-27-places.md).
  *
  * - The first line says how many outcomes were made today, else in seven days, else in all.
- *   Search beside it; the kinds as chips, and "by folder".
+ *   Search beside it. Under it the kinds, one of them; the starred ones and "by folder" are
+ *   buttons, lit while they are on and pressed again to go back.
  * - The newest outcome that can be opened is large; the rest by day as cards. Two weeks are
  *   listed, older ones wait behind one line and come some at a time.
  * - The search reads every file of the product list, whatever its kind, role or age: outcomes
  *   that hold the words as cards, single files (a note, a pipeline's report) as lines under
- *   them. So the chips say "all" while it finds; choosing a kind ends it. The starred ones can
+ *   them. So the kinds say "all" while it finds; choosing a kind ends it. The starred ones can
  *   be searched among themselves.
  * - A click opens the outcome's file beside the page (useBeside); a work with no output yet
  *   unfolds under its card instead.
- * - By folder is the workspace explorer (workspace-explorer/WorkspaceOverlay) in the page.
+ * - By folder is the workspace explorer (workspace-explorer/WorkspaceOverlay) in the page; its
+ *   button that adds files stands where the search is.
  *
- * `view` is the id the page was opened by; a chip that leads to another view opens its id.
+ * `view` is the id the page was opened by; a choice that leads to another view opens its id.
  *
  * @exports OutputsPage, OutputsView
  */
@@ -28,6 +30,7 @@ import { prefetchNav } from '../../layout/overlayQueries';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
 import { Calm, StopLine } from '../../bots/kit';
 import WorkspaceOverlay from '../../workspace-explorer/WorkspaceOverlay';
+import { Act } from '../../look';
 import { Kinds, PlaceHead, PlacePage, PlaceSearch } from '../kit';
 import { usePageFileOrder } from '../PageCanvas';
 import { pageFiles, type PageFile } from '../pageFiles';
@@ -46,7 +49,7 @@ const SEARCH_AFTER_MS = 200;
 const SHOWN = 100;
 
 export type OutputsView = 'artifacts' | 'pollinate' | 'swarmws';
-type Chip = Kind | 'folders';
+type Choice = Kind | 'folders';
 
 export interface OutputsPageProps {
   view: OutputsView;
@@ -83,7 +86,7 @@ export function OutputsPage({ view, onView, close, onDispatch, resumeSession, no
   }, [typed]);
   const list = `${view} ${kind} ${words}`;
   useLayoutEffect(() => { setOlder(0); setUnfolded(null); }, [list]);
-  const choose = (next: Chip) => {
+  const choose = (next: Choice) => {
     if (next !== 'folders') setPicked(next);
     // one kind is a list of its own, not a narrower search
     if (next !== 'folders' && next !== 'all' && next !== 'starred') { setTyped(''); setWords(''); }
@@ -179,29 +182,31 @@ export function OutputsPage({ view, onView, close, onDispatch, resumeSession, no
   };
   const sub = folders ? t('ui.Outputs.byFolderSub') : found || state !== 'ready' || !count.n ? undefined
     : [making, t('ui.Outputs.window', { recent: count.recent, total: count.total })].filter(Boolean).join(' · ');
-  const chips: Array<{ key: Chip; label: string; icon?: string }> = [
-    ...KINDS.map((k) => ({ key: k, label: t(`ui.Outputs.kind_${k}`), icon: k === 'starred' ? 'star' : undefined })),
-    { key: 'folders', label: t('ui.Outputs.byFolder'), icon: 'folder_open' },
-  ];
+  const kinds = KINDS.filter((k) => k !== 'starred').map((k) => ({ key: k as Choice, label: t(`ui.Outputs.kind_${k}`) }));
+  const starredOn = !folders && kind === 'starred';
+  const [addSlot, setAddSlot] = useState<HTMLElement | null>(null);
 
-  // by folder has reads of its own: asked for as soon as its chip is pointed at
-  const soon = (e: { target: EventTarget }) => {
-    if ((e.target as Element).closest('[data-testid="outputs-kind-folders"]')) prefetchNav(qc, 'swarmws');
-  };
+  // by folder has reads of its own: asked for as soon as its button is pointed at
+  const soon = () => prefetchNav(qc, 'swarmws');
 
   return (
     <PlacePage testid="outputs-page" scrollRef={page}>
+      <div className={folders ? 'ou-folders' : undefined} data-testid={folders ? 'outputs-folders' : undefined}>
       <div className="ou-top" data-testid="outputs-view" data-view={view}>
         <PlaceHead title={title()} sub={sub}>
-          {!folders && <PlaceSearch value={typed} onChange={setTyped} label={t('ui.Outputs.search')} testid="outputs-search" />}
+          {folders ? <div ref={setAddSlot} className="ou-head-slot" /> : <PlaceSearch value={typed} onChange={setTyped} label={t('ui.Outputs.search')} testid="outputs-search" />}
         </PlaceHead>
         {/* what the search found is said: it changes while the focus is in the search box */}
         <p className="sr-only" role="status" data-testid="outputs-said">{!folders && words && state === 'ready' ? title() : ''}</p>
-        <div onPointerOver={soon} onFocus={soon}>
-          <Kinds value={folders ? 'folders' : words && kind !== 'starred' ? 'all' : kind} onChange={choose} items={chips} label={t('ui.Outputs.kinds')} testid="outputs-kind" />
+        <div className="ou-kinds">
+          <Kinds value={folders ? 'folders' : words && kind !== 'starred' ? 'all' : kind} onChange={choose} items={kinds} label={t('ui.Outputs.kinds')} testid="outputs-kind" />
+          <div className="lk-acts">
+            <span className="ou-star"><Act icon="star" aria-pressed={starredOn} onClick={() => choose(starredOn ? 'all' : 'starred')} data-testid="outputs-kind-starred">{t('ui.Outputs.kind_starred')}</Act></span>
+            <Act icon="folder_open" data-hue={0} aria-pressed={folders} onClick={() => choose(folders ? kind : 'folders')} onPointerEnter={soon} onFocus={soon} data-testid="outputs-kind-folders">{t('ui.Outputs.byFolder')}</Act>
+          </div>
         </div>
       </div>
-      {folders && <div className="ou-folders" data-testid="outputs-folders"><WorkspaceOverlay leave={close} /></div>}
+      {folders && <WorkspaceOverlay leave={close} addSlot={addSlot} />}
       {!folders && state === 'loading' && <OverlayLoading testid="outputs-loading" />}
       {!folders && state === 'failed' && <OverlayError testid="outputs-error" retryTestid="outputs-retry" message={t('ui.Outputs.loadErrorWhy')} onRetry={onRetry} />}
       {!folders && state === 'ready' && (
@@ -214,9 +219,10 @@ export function OutputsPage({ view, onView, close, onDispatch, resumeSession, no
             onOpen={onOpen} onOpenFile={toggleFile} onStar={onStar} onStarFile={onStarFile} onPart={onPart} onChat={goToChat} going={going} />
           {found && total > cards.length + lines.length && <p className="pl-quiet ou-capped" data-testid="outputs-capped">{t('ui.Outputs.capped', { shown: cards.length + lines.length, total })}</p>}
           {!cards.length && !lines.length && <Nothing kind={kind} words={words} />}
-          {more > 0 && <button type="button" className="bt-chip ou-older" onClick={showOlder} data-testid="outputs-older">{t('ui.Outputs.older', { count: more })}</button>}
+          {more > 0 && <div className="ou-older"><Act icon="expand_more" onClick={showOlder} data-testid="outputs-older">{t('ui.Outputs.older', { count: more })}</Act></div>}
         </>
       )}
+      </div>
     </PlacePage>
   );
 }

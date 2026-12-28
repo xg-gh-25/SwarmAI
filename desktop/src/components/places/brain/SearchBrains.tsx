@@ -47,7 +47,7 @@ export function SearchBrains({ words, brain, within }: { words: string; brain?: 
         <OverlayError compact testid="brain-search-unread" onRetry={() => { void q.refetch(); }}
           message={t('ui.BrainPage.notSearched', { stores: data.unread.map((s) => t(STORE[s] ?? s)).join(t('ui.BrainPage.comma')) })} />
       )}
-      <KnowledgeEntries key={data.query} hits={hits} first={MAX} words={data.query} within={within} preview testid="brain-hits" />
+      <KnowledgeEntries card key={data.query} hits={hits} first={MAX} words={data.query} within={within} preview testid="brain-hits" />
     </section>
   );
 }

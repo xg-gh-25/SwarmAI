@@ -1,22 +1,22 @@
 /**
- * betterUseful — how much of what was written down is useful, in BetterView: the share
- * against its target with its weeks, then each place it was written to as one bar (useful,
- * weak, should be withdrawn; a tick at that place's target). A place opens on the entries
+ * betterUseful — how much of what was written down is useful, in BetterView: the share as the
+ * section's name with 7 or 30 days beside it; in its card how it stands against its target,
+ * its weeks and the last check, then each place it was written to as one bar (useful, weak,
+ * should be withdrawn; a tick at that place's target). A place opens on the entries
  * that were read for it, each with why, and the person's own verdict on them (PUT
  * /ingestion/cognition-health/verdicts). A second model only scores; nothing here removes an
  * entry. A place with too few read is never called low.
  *
  * @exports BetterUseful, MIN_SCORED, isLow
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ingestionService, type CognitionHealth, type HealthDestination, type HealthVerdict, type HealthWindow } from '../../../services/ingestion';
-import { Segmented } from '../../overlay';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { agoText } from '../../layout/needYouParts';
-import { Entry } from '../kit';
-import { Legend, Split, toast, errorText } from './betterParts';
+import { Act, Open, Section, Tag } from '../../look';
+import { Choice, Legend, Split, Unfold, errorText, toast } from './betterParts';
 
 export const MIN_SCORED = 10;
 const VERDICTS = ['useful', 'weak', 'withdraw'] as const;
@@ -45,30 +45,32 @@ export function BetterUseful({ q, window, onWindow }: { q: UseQueryResult<Cognit
   const rate = data?.value.rate ?? null;
   const gap = data && rate != null ? pct(data.value.target) - Math.round(rate * 1000) / 10 : 0;
   return (
-    <section data-testid="better-useful">
-      <div className="bv-zone">
-        <h3 className="pl-zone" data-testid="better-useful-line">
-          {!data ? t('ui.BetterView.usefulName') : rate == null ? t('cogHealth.line.notEnough') : t('ui.BetterView.useful', { pct: Math.round(rate * 1000) / 10 })}</h3>
-        <div role="group" aria-label={t('ui.BetterView.usefulName')}><Segmented<HealthWindow> value={window} onChange={onWindow}
-          options={[{ key: '7d', label: t('cogHealth.w7d'), testid: 'better-window-7d' }, { key: '30d', label: t('cogHealth.w30d'), testid: 'better-window-30d' }]} /></div>
-      </div>
+    <section className="bv-below" data-testid="better-useful">
+      <Section icon={gap > 0 ? 'flag' : 'verified'} hue={rate == null ? 5 : gap > 0 ? 'soon' : 1} title={<span data-testid="better-useful-line">
+        {!data ? t('ui.BetterView.usefulName') : rate == null ? t('cogHealth.line.notEnough') : t('ui.BetterView.useful', { pct: Math.round(rate * 1000) / 10 })}</span>}>
+        <Choice<HealthWindow> value={window} onChange={onWindow} label={t('ui.BetterView.usefulName')} testid="better-window"
+          items={[{ key: '7d', label: t('cogHealth.w7d') }, { key: '30d', label: t('cogHealth.w30d') }]} />
+      </Section>
       {!data && (q.isError
         ? <OverlayError testid="better-health-error" retryTestid="better-health-retry" message={t('cogHealth.loadFailed')} onRetry={() => { void q.refetch(); }} />
         : <OverlayLoading testid="better-health-loading" />)}
       {data && (
-        <>
+        <div className="lk-card">
           <div className="bv-under">
-            {rate != null && <span data-testid="better-target"><b className="bv-tone" data-tone={gap > 0 ? 'soon' : 'good'}>{gap > 0 ? t('cogHealth.below', { pts: gap.toFixed(1).replace(/\.0$/, '') }) : t('cogHealth.onTarget')}</b>
-              {' · '}{t('cogHealth.target', { pct: pct(data.value.target) })} · {t('cogHealth.scored', { n: data.value.scored })}</span>}
+            {rate != null && <span data-testid="better-target"><Tag icon={gap > 0 ? 'south' : 'check'} hue={gap > 0 ? 'soon' : 'good'}>
+              {gap > 0 ? t('cogHealth.below', { pts: gap.toFixed(1).replace(/\.0$/, '') }) : t('cogHealth.onTarget')}{' · '}{t('cogHealth.target', { pct: pct(data.value.target) })}</Tag>
+              {' '}{t('cogHealth.scored', { n: data.value.scored })}</span>}
             <Trend weeks={data.value.trend} target={data.value.target} />
+            <span className="lk-gap" />
             <Stamp at={data.generatedAt} lang={i18n.language} />
-            <button type="button" className="bt-link" disabled={running} onClick={() => recheck.mutate()} data-testid="better-recheck">{running ? t('cogHealth.running') : t('cogHealth.recheck')}</button>
+            <Act small icon="refresh" disabled={running} onClick={() => recheck.mutate()} data-testid="better-recheck">{running ? t('cogHealth.running') : t('cogHealth.recheck')}</Act>
           </div>
+          <div className="lk-rows">
           {[...data.value.destinations].sort((a, b) => Number(enough(b)) - Number(enough(a)) || (enough(a) ? (b.rate ?? 0) - (a.rate ?? 0) : b.scored - a.scored))
             .map((d) => <Place key={d.key} d={d} open={open.has(d.key)} onToggle={() => turn(d.key)} />)}
-          <Legend testid="better-verdict-legend" parts={VERDICTS.map((v) => ({ key: v, size: 0, tint: TINT[v], label: t(`cogHealth.verdict.${v}`) }))} />
-          <Reading data={data} />
-        </>
+          </div>
+          <Reading data={data}><Legend testid="better-verdict-legend" parts={VERDICTS.map((v) => ({ key: v, size: 0, tint: TINT[v], label: t(`cogHealth.verdict.${v}`) }))} /></Reading>
+        </div>
       )}
     </section>
   );
@@ -99,20 +101,18 @@ function Place({ d, open, onToggle }: { d: HealthDestination; open: boolean; onT
   const name = t(`cogHealth.dest.${d.key}`, { defaultValue: d.key });
   const said = VERDICTS.map((v) => `${t(`cogHealth.verdict.${v}`)} ${d[v]}`).join(' · ');
   return (
-    <div className="bv-place" data-open={open || undefined}>
-      <button type="button" aria-expanded={open} onClick={onToggle} data-testid={`better-place-${d.key}`}>
+    <Open className="bv-place" open={open} onToggle={onToggle} buttonTestid={`better-place-${d.key}`} data-few={enough(d) ? undefined : ''}
+      row={<>
         <span>{name}</span>
-        <span data-few={!enough(d) || undefined}><Split label={said} tick={d.target} parts={VERDICTS.map((v) => ({ key: v, size: d[v], tint: TINT[v] }))} /></span>
+        <Split label={said} tick={d.target} parts={VERDICTS.map((v) => ({ key: v, size: d[v], tint: TINT[v] }))} />
         <b className="bv-tone" data-tone={isLow(d) ? 'soon' : undefined}>{enough(d) ? `${pct(d.rate ?? 0)}%` : t('cogHealth.fewSamples')}</b>
         <small>{t('cogHealth.scored', { n: d.scored })}</small>
-      </button>
-      {open && (
-        <div className="bv-samples" data-testid={`better-samples-${d.key}`}>
-          <p className="pl-quiet">{[t(`cogHealth.group.${d.group}`), t('cogHealth.target', { pct: pct(d.target) }), said, t('ui.BetterView.written', { count: d.written, n: d.written.toLocaleString() })].join(' · ')}</p>
-          {d.samples.length ? d.samples.map((s) => <Sample key={s.unitId} s={s} />) : <p className="bv-none">{t('cogHealth.value.noSamples')}</p>}
-        </div>
-      )}
-    </div>
+      </>}>
+      <div data-testid={`better-samples-${d.key}`}>
+        <p className="pl-quiet">{[t(`cogHealth.group.${d.group}`), t('cogHealth.target', { pct: pct(d.target) }), said, t('ui.BetterView.written', { count: d.written, n: d.written.toLocaleString() })].join(' · ')}</p>
+        {d.samples.length ? d.samples.map((s) => <Sample key={s.unitId} s={s} />) : <p className="bv-none">{t('cogHealth.value.noSamples')}</p>}
+      </div>
+    </Open>
   );
 }
 
@@ -129,28 +129,32 @@ function Sample({ s }: { s: HealthDestination['samples'][number] }) {
       <p><span className="bv-tone" data-tone={TONE[shown]}>{t(`cogHealth.verdict.${shown}`)}</span>{' · '}
         {s.userVerdict && <>{t('cogHealth.value.judgeSaid', { verdict: t(`cogHealth.verdict.${s.verdict}`) })} · </>}
         {s.klass && s.verdict === 'withdraw' && <>{t(`cogHealth.klass.${s.klass}`)} · </>}{zh ? s.reasonZh || s.reasonEn : s.reasonEn || s.reasonZh}</p>
-      <div role="group" aria-label={t('ui.BetterView.yourVerdict')}>
-        <span>{t('ui.BetterView.yourVerdict')}</span>
-        {VERDICTS.map((v) => (
-          <button key={v} type="button" className="bt-chip" aria-pressed={s.userVerdict === v} disabled={set.isPending} onClick={() => set.mutate(v)} data-testid={`better-verdict-${s.unitId}-${v}`}>{t(`cogHealth.verdict.${v}`)}</button>
-        ))}
+      <div className="lk-acts">
+        <span className="pl-quiet">{t('ui.BetterView.yourVerdict')}</span>
+        <Choice<HealthVerdict> value={s.userVerdict ?? null} onChange={(v) => set.mutate(v)} disabled={set.isPending} label={t('ui.BetterView.yourVerdict')} testid={`better-verdict-${s.unitId}`}
+          items={VERDICTS.map((v) => ({ key: v, label: t(`cogHealth.verdict.${v}`) }))} />
       </div>
     </article>
   );
 }
 
-/** What the model that scored them says about them, on what it rests, and how often the person agreed. */
-function Reading({ data }: { data: CognitionHealth }) {
+/** What the model that scored them says about them, on what it rests, and how often the person
+ *  agreed; opened under the line it stands on (`children`: what the colours mean). */
+function Reading({ data, children }: { data: CognitionHealth; children: ReactNode }) {
   const { t, i18n } = useTranslation();
-  if (!data.reading) return null;
+  const [open, setOpen] = useState(false);
+  if (!data.reading) return <div className="bv-reading">{children}</div>;
   const part = (i18n.language || '').startsWith('zh') ? data.reading.zh : data.reading.en;
   const { rate, judgedByPerson: n } = data.agreement;
   return (
-    <div className="bv-aside-entry"><Entry testid="better-reading" title={t('cogHealth.reading.title')}>
+    <div className="bv-reading" data-testid="better-reading">
+      <div>{children}<Unfold open={open} onClick={() => setOpen(!open)} testid="better-reading-toggle">{t('cogHealth.reading.title')}</Unfold></div>
+      {open && <div className="bv-said">
       {[...part.seen, ...part.why].map((p, i) => <p key={i}>{p}</p>)}
       {part.suggest.length > 0 && <ol className="bv-list">{part.suggest.map((p, i) => <li key={i}>{p}</li>)}</ol>}
       <p className="pl-quiet">{t('cogHealth.reading.basis', { scored: data.reading.basis.scored, checks: data.reading.basis.checks })}{' '}
         {rate == null ? t('cogHealth.reading.noAgreement', { n }) : t('cogHealth.reading.agreement', { pct: pct(rate), n })}</p>
-    </Entry></div>
+      </div>}
+    </div>
   );
 }

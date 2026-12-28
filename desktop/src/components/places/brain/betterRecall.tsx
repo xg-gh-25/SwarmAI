@@ -1,8 +1,8 @@
 /**
  * betterRecall — when knowledge is needed, is it found: the share of chats whose first
  * look-up brought something back against last week, the three moments something is looked up,
- * and how much there is to find in each place (each leads there). Under BetterView's quiet
- * line. A place that could not be read is a dash, never 0.
+ * and how much there is to find in each place (each leads there). Behind one of BetterView's
+ * tiles. A place that could not be read is a dash, never 0.
  *
  * @exports BetterRecall
  */
@@ -12,7 +12,7 @@ import { classifyLoadError } from '../../../services/api';
 import type { OverlayId } from '../../layout/overlayIds';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { Split } from './betterParts';
+import { NumberRow, Split } from './betterParts';
 import { LEGS, type RecallKnowledge } from './betterRecallData';
 
 const pctOf = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
@@ -35,7 +35,7 @@ export function BetterRecall({ onOpen }: { onOpen: (id: OverlayId) => void }) {
     { key: 'archives', name: t('ui.BetterView.storeArchives'), value: s.archives && `${t('ui.BetterView.files', { count: s.archives.files })} · ${t('ui.BetterView.entries', { count: s.archives.entries })}`, to: 'context' },
   ];
   return (
-    <div data-testid="better-recall">
+    <div className="bv-pad" data-testid="better-recall">
       {first.runs > 0 ? (
         <p className="bv-lead" data-testid="better-recall-first"><b>{pctOf(first.hits, first.runs)}%</b> {t('ui.BetterView.firstHit')}
           <small>{t('ui.BetterView.firstHitOf', { hits: first.hits, runs: first.runs })}{first.prev_runs > 0 && ` · ${t('ui.BetterView.lastWeek', { pct: pctOf(first.prev_hits, first.prev_runs) })}`}</small></p>
@@ -46,16 +46,13 @@ export function BetterRecall({ onOpen }: { onOpen: (id: OverlayId) => void }) {
         return (
           <div key={leg} className="bv-row" data-testid={`better-leg-${leg}`}>
             <span>{t(`ui.BetterView.leg_${leg}`)}<small>{t(`ui.BetterView.legW_${leg}`)}</small></span>
-            <Split thin of={w.runs} parts={[{ key: 'hits', size: w.hits, tint: 'var(--color-zone-cognitive)' }]} />
+            <Split thin of={w.runs} parts={[{ key: 'hits', size: w.hits, hue: 1 }]} />
             <b>{w.hits} / {w.runs}</b>
           </div>
         );
       })}
       <h4 className="bv-label">{t('ui.BetterView.stores')}</h4>
-      {places.map((p) => (
-        <button key={p.key} type="button" className="pl-file" onClick={() => p.to && onOpen(p.to)} data-testid={`better-store-${p.key}`}>
-          <span>{p.name}</span><small>{p.value ?? '—'}</small></button>
-      ))}
+      <div className="bv-flush">{places.map((p) => <NumberRow key={p.key} title={p.name} n={p.value ?? '—'} onClick={() => p.to && onOpen(p.to)} testid={`better-store-${p.key}`} />)}</div>
     </div>
   );
 }

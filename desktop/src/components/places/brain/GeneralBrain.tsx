@@ -14,7 +14,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useRunnerAgent, type GeneralBrain as General } from '../../../services/ddd';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { PlacePage, PlaceSearch, Quiet } from '../kit';
+import { Chevron, Icon, Section } from '../../look';
+import { PlacePage, PlaceSearch, Quiet, Rows } from '../kit';
 import { AllKnowledge } from './AllKnowledge';
 import { FileOrder } from './FileOrder';
 import { useBrainPage } from './brainPageApi';
@@ -47,17 +48,21 @@ export function GeneralBrain({ general, title }: { general: General | null; titl
           <div className="pl-columns">
             <LastDecided data={recent.data} error={recent.isError} onRetry={() => { void recent.refetch(); }} within={GENERAL} brain={NAME} />
             <section>
-              <h3 className="pl-zone" data-first>{t('ui.BrainPage.madeOf')}</h3>
-              <button type="button" className="br-part text-left" data-row onClick={() => go(LIBRARY)} data-testid="general-open-library">
-                <b>{t('ui.BrainPage.library')}</b>
-                <small data-testid="general-library-count">{documents === null ? t('ui.BrainPage.libraryIs') : t('ui.BrainPage.libraryCount', { count: documents })}</small>
-              </button>
-              <div className="br-part"><b>{t('ui.BrainPage.generalWhat')}</b><small>{t('ui.BrainPage.generalWhatIs')}</small></div>
+              <Section icon="category" hue={1} title={t('ui.BrainPage.madeOf')} />
+              <Rows>
+                <button type="button" className="lk-row text-left" onClick={() => go(LIBRARY)} data-testid="general-open-library">
+                  <span className="lk-mark" data-hue={0}><Icon n="menu_book" size="xs" /></span>
+                  <span className="lk-say"><b>{t('ui.BrainPage.library')}</b>
+                    <small data-testid="general-library-count">{documents === null ? t('ui.BrainPage.libraryIs') : t('ui.BrainPage.libraryCount', { count: documents })}</small></span><Chevron />
+                </button>
+                <div className="lk-row"><span className="lk-mark" data-hue={5}><Icon n="badge" size="xs" /></span>
+                  <span className="lk-say"><b>{t('ui.BrainPage.generalWhat')}</b><small>{t('ui.BrainPage.generalWhatIs')}</small></span></div>
+              </Rows>
             </section>
           </div>
-          <Quiet testid="brain-more" groups={[
-            { key: 'knowledge', label: t('ui.BrainPage.allKnowledge'), count: general?.entries || undefined, body: () => <AllKnowledge name={NAME} root="Knowledge/Library" /> },
-            { key: 'agent', label: t('ui.BrainPage.runnerAgent'), count: bad ? t(general.projectAgentStatus ? 'ui.BrainPage.hasProblem' : 'ui.BrainPage.notThere') : undefined, body: () => <Runner /> },
+          <Quiet testid="brain-more" title={t('ui.BrainPage.seeMore')} groups={[
+            { key: 'knowledge', icon: 'library_books', hue: 0, label: t('ui.BrainPage.allKnowledge'), count: general?.entries || undefined, body: () => <AllKnowledge name={NAME} root="Knowledge/Library" /> },
+            { key: 'agent', icon: 'smart_toy', hue: bad ? 'soon' : 1, label: t('ui.BrainPage.runnerAgent'), count: bad ? t(general.projectAgentStatus ? 'ui.BrainPage.hasProblem' : 'ui.BrainPage.notThere') : undefined, body: () => <div className="br-pad"><Runner /></div> },
           ]} />
         </>
       )}

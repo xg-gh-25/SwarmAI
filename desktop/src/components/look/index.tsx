@@ -35,11 +35,11 @@ export function Chevron({ down }: { down?: boolean }) {
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'>;
 
-/** `out`: it opens outside the app. With no children it is its icon, named by `aria-label`. */
-export const Act = forwardRef<HTMLButtonElement, ButtonProps & { icon?: string; main?: boolean; small?: boolean; out?: boolean }>(
-  function Act({ icon, main, small, out, children, ...rest }, ref) {
+/** `out`: it opens outside the app. `submit`: it sends the form it stands in. With no children it is its icon, named by `aria-label`. */
+export const Act = forwardRef<HTMLButtonElement, ButtonProps & { icon?: string; main?: boolean; small?: boolean; out?: boolean; danger?: boolean; submit?: boolean }>(
+  function Act({ icon, main, small, out, danger, submit, children, ...rest }, ref) {
   return (
-    <button {...rest} ref={ref} type="button" className="lk-act" data-main={main || undefined} data-small={small || undefined} data-bare={!children || undefined}>
+    <button {...rest} ref={ref} type={submit ? 'submit' : 'button'} className="lk-act" data-danger={danger || undefined} data-main={main || undefined} data-small={small || undefined} data-bare={!children || undefined}>
       {icon && <Icon n={icon} size={small ? 'xs' : 'sm'} />}{children}{out && <Icon n="arrow_outward" size={small ? 'xs' : 'sm'} />}
     </button>
   );

@@ -13,15 +13,15 @@ vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<object>())
 import api from '../../../../services/api';
 import { BetterView } from '../BetterView';
 import { needsYouItem, served, type Served } from './viewFixtures';
-import { asked, click, mount, serve, serveInstead } from './viewHarness';
+import { asked, click, mount, said, serve, serveInstead } from './viewHarness';
 
 const { get, post, put } = api as unknown as Record<'get' | 'post' | 'put', Mock>;
 let data: Served;
 let done: () => void = () => {};
 const onDispatch = vi.fn(() => true), close = vi.fn(), onOpen = vi.fn();
-const start = () => { ({ done } = mount(<BetterView onDispatch={onDispatch} close={close} onOpen={onOpen} />)); };
-const open = () => { serve(get, data); start(); };
-const text = (id: string) => screen.getByTestId(id).textContent;
+const start = () => { const m = mount(<BetterView onDispatch={onDispatch} close={close} onOpen={onOpen} />); done = m.done; return m; };
+const open = () => { serve(get, data); return start(); };
+const text = (id: string) => said(screen.getByTestId(id));
 const trend = (extra: Record<string, unknown>) => { data.level.trend = { ...data.level.trend, ...extra }; };
 
 beforeEach(() => { data = served(); [onDispatch, close, onOpen].forEach((f) => f.mockClear()); post.mockReset().mockResolvedValue({ data: { started: true } }); put.mockReset().mockResolvedValue({ data: {} }); });
@@ -30,10 +30,24 @@ afterEach(() => done());
 describe('the first line', () => {
   it('is the backend’s own share, and worse in its colour, with what it is compared to', async () => {
     open();
-    await waitFor(() => expect(text('place-title')).toBe('In the last 4 weeks, 45% of conversations needed no correction, worse'));
+    await waitFor(() => expect(text('place-title')).toBe('45% of conversations needed no correction in the last 4 weeks, worse'));
     expect(screen.getByTestId('better-verdict').dataset.tone).toBe('soon');
     // the change is between the two shares at equal length (46 and 59), not from 45
-    expect(text('better-line')).toBe('▼ 13 points · at equal length 46%, 4 weeks before 59% · last 4 weeks · 169 conversations');
+    expect(text('better-line')).toBe('▼ 13 points · at equal length 46%, 4 weeks before 59% · 169 conversations');
+  });
+
+  it('the share, the weeks and the numbers are the page’s one tinted card, in the colour of what is said', async () => {
+    const { container } = open();
+    await screen.findByTestId('better-weeks');
+    const [card, ...more] = container.querySelectorAll<HTMLElement>('.lk-focus');
+    expect(more).toEqual([]);
+    for (const id of ['place-title', 'better-weeks', 'better-numbers', 'better-rates']) expect(card).toContainElement(screen.getByTestId(id));
+    expect(card.dataset.hue).toBe('soon');
+    done();
+    trend({ direction: 'same' });
+    open();
+    await screen.findByTestId('better-weeks');
+    expect(screen.getByTestId('better-level').dataset.hue).toBe('3');
   });
 
   it('better is said in the good colour', async () => {
@@ -106,9 +120,9 @@ describe('the weeks and the three numbers', () => {
   it('the two rates per 100 messages; amber only when the backend says worse; none with too few', async () => {
     open();
     await screen.findByTestId('better-rates');
-    expect(text('better-rate-corrections')).toBe('Of 100 messages you send, 29.1 correct Swarm · 4 weeks before 25.4 · no visible change (±5.3)');
+    expect(text('better-rate-corrections')).toBe('Of 100 messages you send, 29.1 correct Swarm 4 weeks before 25.4 · no visible change (±5.3)');
     expect(screen.getByTestId('better-rate-corrections').querySelector('b')?.dataset.tone).toBeUndefined();
-    expect(text('better-rate-repeats')).toContain('4.7 say something again · 4 weeks before 2 · worse');
+    expect(text('better-rate-repeats')).toContain('4.7 say something again 4 weeks before 2 · worse');
     expect(screen.getByTestId('better-rate-repeats').querySelector('b')?.dataset.tone).toBe('soon');
     done();
     const none = { now: null, before: null, difference: null, low: null, high: null, margin: null, direction: null };
@@ -137,7 +151,7 @@ describe('how much is useful', () => {
   it('against its target; each place with its own, low ones amber, too few never called low', async () => {
     open();
     await waitFor(() => expect(text('better-useful-line')).toBe('Of what was written down, 92.7% is useful'));
-    expect(text('better-target')).toBe('2.3 points below · target 95% · 396 scored');
+    expect(text('better-target')).toBe('2.3 points below · target 95% 396 scored');
     const places = screen.getAllByTestId(/^better-place-/);
     expect(places.map((p) => p.dataset.testid?.slice(13))).toEqual(['EVOLUTION', 'DDD', 'TIMELINE', 'REFERENCE', 'GENERAL', 'MEMORY']);
     expect(places.map((p) => p.querySelector('b')?.dataset.tone ?? '')).toEqual(['', '', 'soon', 'soon', 'soon', '']);
@@ -177,7 +191,7 @@ describe('how much is useful', () => {
     expect(screen.getByTestId('better-quiet-list-cost')).toBeInTheDocument();
     expect(text('better-quiet-fixes')).toBe('Swarm is fixing');
     await act(async () => { answer30(); });
-    await waitFor(() => expect(text('better-quiet-cost')).toBe('Cost, 30 days: $248'));
+    await waitFor(() => expect(text('better-quiet-cost')).toBe('Cost, 30 days$248'));
     expect(screen.getByTestId('better-samples-GENERAL')).toBeInTheDocument();
   });
 
@@ -265,7 +279,7 @@ describe('what Swarm is fixing', () => {
     serve(get, data);
     serveInstead(get, /attention/, () => Promise.reject(new Error('down')));
     start();
-    expect((await screen.findByTestId('better-quiet-fixes')).textContent).toBe('Swarm is fixing');
+    expect(said((await screen.findByTestId('better-quiet-fixes')))).toBe('Swarm is fixing');
     click('better-quiet-fixes');
     expect((await screen.findByTestId('better-fixes-error')).textContent).toContain('may be incomplete');
   });
@@ -283,7 +297,7 @@ describe('what Swarm is fixing', () => {
     const stuck = screen.getAllByTestId('better-stuck');
     expect(stuck).toHaveLength(6);
     expect(within(stuck[0]).queryByRole('button')).toBeNull();
-    expect(within(stuck[1]).getByRole('button').textContent).toBe('Open the settings page');
+    expect(said(within(stuck[1]).getByRole('button'))).toBe('Open the settings page');
     act(() => within(stuck[2]).getByRole('button').click());
     expect(onDispatch).toHaveBeenLastCalledWith('about ingestion:user_race:1', { autoSend: true });
     expect(close).toHaveBeenCalledTimes(1);
@@ -309,7 +323,7 @@ describe('what Swarm is fixing', () => {
 describe('the other quiet lists', () => {
   it('the checks: one with nothing to measure is never counted as passed', async () => {
     open();
-    await waitFor(() => expect(text('better-quiet-checks')).toBe('Checks: 1 of 3 pass'));
+    await waitFor(() => expect(text('better-quiet-checks')).toBe('Checks passed1 / 3'));
     click('better-quiet-checks');
     expect(within(screen.getByTestId('better-check-C10')).getByRole('img').getAttribute('aria-label')).toBe('nothing to measure yet');
     expect(text('better-check-C10')).toContain('no data yet');
@@ -318,7 +332,7 @@ describe('the other quiet lists', () => {
 
   it('the cost: of all spending, per useful entry, by what and by day', async () => {
     open();
-    await waitFor(() => expect(text('better-quiet-cost')).toBe('Cost, 7 days: $248'));
+    await waitFor(() => expect(text('better-quiet-cost')).toBe('Cost, 7 days$248'));
     click('better-quiet-cost');
     expect(text('better-cost')).toContain('12% of all spending · $0.07 per useful entry');
     expect(text('better-cost')).toContain('After-session review420 calls$180');

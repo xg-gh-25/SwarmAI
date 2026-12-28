@@ -55,16 +55,28 @@ describe('the overview', () => {
     show();
     await cell('SwarmAI');
     const facts = screen.getByTestId('brain-facts');
-    expect(facts).toHaveTextContent('3 Brains, 910 entries, 43 from this week.');
-    expect(facts).toHaveTextContent('The deeper the colour');
-    expect(facts).not.toHaveTextContent('orange dot');
+    expect(facts).toHaveTextContent('3 Brains, 910 entries, 43 from this week');
+    expect(facts).toHaveTextContent('Share from this week less');
+    expect(facts.querySelectorAll('[data-tone^="depth-"]')).toHaveLength(5);
+    expect(facts).not.toHaveTextContent('not finished');
+    expect(screen.queryByTestId('brain-unfinished')).toBeNull();
     cleanup();
     resetBackend([brain('bad', 5, 0, { projectAgentStatus: 'invalid' })]);
     show();
     expect(await screen.findByTestId('cell-mark-bad')).toBeInTheDocument();
-    expect(screen.getByTestId('brain-facts')).toHaveTextContent('orange dot');
+    expect(screen.getByTestId('brain-facts')).toHaveTextContent('something is not finished there');
     expect(screen.getByTestId('cell-bad')).toHaveAccessibleName('bad, 5 entries, Its Project Agent has a problem');
     expect(screen.getByTestId('cell-bad').title).toContain('Its Project Agent has a problem');
+  });
+
+  it('a Brain with something unfinished is a row that says what and opens it', async () => {
+    resetBackend([brain('fine', 9), brain('bad', 5, 0, { projectAgentStatus: 'invalid' }), brain('new', 1, 0, { setupState: 'setting-up' })]);
+    show();
+    const rows = within(await screen.findByTestId('brain-unfinished'));
+    expect(rows.getAllByRole('button').map((b) => b.dataset.testid)).toEqual(['unfinished-bad', 'unfinished-new']);
+    expect(rows.getByTestId('unfinished-new')).toHaveTextContent('new Setup is not finished');
+    fireEvent.click(rows.getByTestId('unfinished-bad'));
+    expect(view()).toBe('bad');
   });
 
   it('one tab stop: the arrows go from cell to cell, Enter is the button\'s own', async () => {
@@ -284,10 +296,22 @@ describe('the list and the switch', () => {
     expect(view()).toBe('team-17');
   });
 
+  it('a file beside the page: the row it was opened from stays in sight, not the list that is open above it', async () => {
+    const into = vi.fn();
+    HTMLElement.prototype.scrollIntoView = into;   // jsdom has none
+    show();
+    fireEvent.click(await cell('SwarmAI'));
+    fireEvent.click(await screen.findByTestId('part-file-TECH.md'));
+    await screen.findByTestId('viewer');
+    expect(into.mock.contexts.at(-1)).toBe(screen.getByTestId('part-file-TECH.md'));
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+  });
+
   it('a file beside the page folds the list; the title opens it as a menu, Escape closes only that', async () => {
     const { close } = show();
     fireEvent.click(await cell('SwarmAI'));
     fireEvent.click(await screen.findByTestId('part-open-identity'));
+    fireEvent.click(screen.getByTestId('part-file-AGENTS.md'));
     expect(await screen.findByTestId('viewer')).toHaveTextContent('Projects/SwarmAI/AGENTS.md');
     expect(screen.getByTestId('brain-page').dataset.list).toBe('folded');
     fireEvent.click(screen.getByTestId('brain-switch'));

@@ -27,6 +27,7 @@ import { invalidateOverlay, overlayQuery } from '../../layout/overlayQueries';
 import type { DispatchPrompt } from '../../layout/overlayRegistry';
 import { OverlayLoading } from '../../layout/OverlayState';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
+import { Act } from '../../look';
 import { PlaceHead, PlacePage } from '../kit';
 import { usePageCanvas, usePageEscape } from '../PageCanvas';
 import { BetterView } from './BetterView';
@@ -40,6 +41,9 @@ import { LibraryView } from './LibraryView';
 import { MemoryView } from './MemoryView';
 import { OneBrain } from './OneBrain';
 import { errorText } from './betterParts';
+
+/** Longer than the Canvas takes to its width (`canvas-width-reveal`). */
+const EASE_MS = 600;
 
 export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () => void; onDispatch?: DispatchPrompt }) {
   const { t } = useTranslation();
@@ -92,6 +96,21 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     (box.current?.querySelector<HTMLElement>('[data-testid="place-title"]') ?? box.current)?.focus({ preventScroll: true });
   }, [view]);
 
+  // the page gets narrow: what the file was opened from stays in sight (PlacePage goes to the
+  // first thing that is open, which here is often a list), also while the width still eases and
+  // the lines above it wrap
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!file || !el) return undefined;
+    const keep = () => el.querySelector('.pl-file[data-open], .lk-act[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    keep();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const eases = new ResizeObserver(keep);
+    eases.observe(el);
+    const done = setTimeout(() => eases.disconnect(), EASE_MS);
+    return () => { clearTimeout(done); eases.disconnect(); };
+  }, [file]);
+
   const list = listQ.data;
   const rows = useMemo(() => brainRows(list, t), [list, t]);
   const facts = useMemo(() => {
@@ -99,7 +118,7 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     const all = list.brains.reduce((n, b) => n + entriesOf(b), 0) + (list.general?.entries ?? 0);
     const week = [...list.brains, ...(list.general ? [list.general] : [])].reduce((n, b) => n + (b.learnedWeek ?? 0), 0);
     return [t('ui.BrainPage.brains', { count: rows.length }), all > 0 && t('ui.BrainPage.entries', { count: all, n: all.toLocaleString() }),
-      week > 0 && t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() })].filter(Boolean).join(t('ui.BrainPage.comma')) + t('ui.BrainPage.stop');
+      week > 0 && t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() })].filter(Boolean).join(t('ui.BrainPage.comma'));
   }, [list, rows.length, t]);
 
   // a view is a step inside the page: Escape goes back to the overview before the page closes
@@ -127,7 +146,7 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
 
   const error = listQ.isError ? errorText(listQ.error) : null;
   const retry = () => { void listQ.refetch(); };
-  const note = error && !list ? <p role="alert">{t('ui.BrainPage.brainsFailed', { error })} <button type="button" className="bt-link" onClick={retry} data-testid="brain-list-retry">{t('common.button.retry')}</button></p>
+  const note = error && !list ? <p role="alert">{t('ui.BrainPage.brainsFailed', { error })} <Act small icon="refresh" onClick={retry} data-testid="brain-list-retry">{t('common.button.retry')}</Act></p>
     : !list ? <p data-testid="brain-list-loading">{t('ui.BrainPage.brainsLoading')}</p> : null;
   const listProps = { rows, own, current: view, onOpen: go, note };
   const named = (key: ViewKey) => own.find((o) => o.key === key)?.name ?? rows.find((r) => r.key === key)?.name ?? key;
@@ -139,8 +158,8 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     if (view === ALL) {
       return (
         <PlacePage width="text" testid="brain-all">
-          <PlaceHead title={t('ui.BrainPage.brains', { count: rows.length })}><button type="button" className="btn-md btn-secondary" onClick={() => go(HOME)} data-testid="brain-back">{t('ui.BrainPage.toOverview')}</button></PlaceHead>
-          <CellList rows={rows} own={own} onOpen={go} onlyBrains />
+          <PlaceHead title={t('ui.BrainPage.brains', { count: rows.length })}><Act icon="arrow_back" onClick={() => go(HOME)} data-testid="brain-back">{t('ui.BrainPage.toOverview')}</Act></PlaceHead>
+          <div className="lk-card"><CellList rows={rows} own={own} onOpen={go} onlyBrains /></div>
         </PlacePage>
       );
     }

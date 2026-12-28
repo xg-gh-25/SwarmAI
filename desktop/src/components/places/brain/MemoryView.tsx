@@ -1,11 +1,12 @@
 /**
  * MemoryView — what every reply carries, a view of the Brain page
  * (docs/design/2026-12-27-places.md): the entries themselves, to be read. What the person
- * corrected first, then what was concluded across chats, then the person's own rules; each
- * opens in place, with where it is written and "This is not right" (Withdraw).
+ * corrected is the page's one tinted card; below it, side by side, what was concluded across
+ * chats and the person's own rules. Each opens in place, with where it is written and "This is
+ * not right" (Withdraw).
  *
- * The search goes through the entries' whole text and the archives (memorySearch). Under a
- * quiet line: the files and their size (memoryFiles), the archives, how a reply is put
+ * The search goes through the entries' whole text and the archives (memorySearch). Behind the
+ * tiles at the end: the files and their size (memoryFiles), the archives, how a reply is put
  * together (memoryHow). A prompt over its budget is said above the entries, because nothing
  * is cut and only shortening a file helps. Rules waiting for approval are Needs You's.
  *
@@ -15,14 +16,14 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { classifyLoadError } from '../../../services/api';
-import { rich } from '../../layout/cdfText';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
+import { Act, Section, type Hue } from '../../look';
 import { StopLine } from '../../bots/kit';
-import { Kinds, PlaceHead, PlacePage, PlaceSearch, Quiet, type QuietGroup } from '../kit';
+import { PlaceHead, PlacePage, PlaceSearch, Quiet, type QuietGroup } from '../kit';
 import { usePageCanvas } from '../PageCanvas';
-import { useListed, useWords } from './betterParts';
-import { EntryList } from './memoryEntries';
+import { Choice, useListed, useWords } from './betterParts';
+import { EntriesMore, EntryList, useLeft } from './memoryEntries';
 import { MemoryArchives, MemoryFiles } from './memoryFiles';
 import { MemoryHow } from './memoryHow';
 import { MemorySearch } from './memorySearch';
@@ -32,6 +33,9 @@ import {
 } from './memoryData';
 
 const NO_FILES: never[] = [];
+const LOOK: Record<Group, { icon: string; hue: Hue }> = {
+  corrections: { icon: 'school', hue: 3 }, judgments: { icon: 'lightbulb', hue: 0 }, rules: { icon: 'rule', hue: 2 },
+};
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 /** The order of the filter: corrections, then the seven types, then the rest. */
 const TYPE_ORDER = ['correction', 'class', 'principle', 'decision', 'model', 'guideline', 'pitfall', 'process', 'competence'];
@@ -78,15 +82,15 @@ export function MemoryView() {
 
   const typeName = (k: string) => t(`ui.MemoryView.type_${typeKey(k)}`, { defaultValue: k });
   const kinds = [{ key: 'all', label: t('ui.MemoryView.all') },
-    ...[...counts].sort(([a], [b]) => rank(a) - rank(b)).map(([k, n]) => ({ key: k, label: `${typeName(k)} ${n}` }))];
+    ...[...counts].sort(([a], [b]) => rank(a) - rank(b)).map(([k, n]) => ({ key: k, label: typeName(k), n }))];
   const quiet: QuietGroup[] = [
-    { key: 'files', label: t('ui.MemoryView.files'), count: block?.per_file.length, body: () => <MemoryFiles lite={lite} more={more} /> },
-    { key: 'archives', label: t('ui.MemoryView.archives'), count: archivesUnread ? undefined : archives.length, body: () => <MemoryArchives files={archives} unread={shards.filter((a) => a.isError && !a.data)} more={more} /> },
-    { key: 'how', label: t('ui.MemoryView.how'), body: () => <MemoryHow /> },
+    { key: 'files', icon: 'description', label: t('ui.MemoryView.files'), count: block?.per_file.length, body: () => <MemoryFiles lite={lite} more={more} /> },
+    { key: 'archives', icon: 'inventory_2', label: t('ui.MemoryView.archives'), count: archivesUnread ? undefined : archives.length, body: () => <MemoryArchives files={archives} unread={shards.filter((a) => a.isError && !a.data)} more={more} /> },
+    { key: 'how', icon: 'layers', label: t('ui.MemoryView.how'), body: () => <MemoryHow /> },
   ];
 
   return (
-    <PlacePage testid="memory-view" width="text">
+    <PlacePage testid="memory-view">
       <div className="bv-page">
       <PlaceHead
         title={pending || failed.length ? t('ui.MemoryView.name') : entries.length ? t('ui.MemoryView.title', { count: entries.length }) : t('ui.MemoryView.titleNone')}
@@ -98,11 +102,11 @@ export function MemoryView() {
       </PlaceHead>
 
       {over.length > 0 && block && (
-        <StopLine testid="memory-over" action={t('ui.MemoryView.openFile', { name: over[0].name })} onAction={() => open(contextFile(over[0].name))}>
+        <StopLine testid="memory-over">
           <b className="font-semibold">{t('ui.MemoryView.over', { amount: k1(block.total_tokens - block.budget) })}</b>{' '}
-          {rich(t, 'ui.MemoryView.overWhy', { files: over.map((f, i) => (
-            // the first has the button beside this
-            <span key={f.name}>{i > 0 && ', '}{i ? <button type="button" className="bt-link" onClick={() => open(contextFile(f.name))} data-testid="memory-over-next">{f.name}</button> : f.name} {k1(f.tokens)}</span>)) })}
+          {t('ui.MemoryView.overWhy', { files: over.map((f) => `${f.name} ${k1(f.tokens)}`).join(', ') })}
+          <span className="lk-acts mt-2">{over.map((f, i) => (
+            <Act key={f.name} small icon="description" onClick={() => open(contextFile(f.name))} data-testid={i ? 'memory-over-next' : 'memory-over-action'}>{t('ui.MemoryView.openFile', { name: f.name })}</Act>))}</span>
         </StopLine>
       )}
       {failed.length > 0 && (
@@ -113,13 +117,14 @@ export function MemoryView() {
 
       {typed.trim() ? <MemorySearch entries={entries} reading={pending} unread={failed.length > 0} typed={typed.trim()} words={words} waiting={waiting} more={more} /> : (
         <>
-          {counts.size > 1 && <Kinds value={type} onChange={setPicked} label={t('ui.MemoryView.kinds')} testid="memory-type" items={kinds} />}
+          {counts.size > 1 && <Choice value={type} onChange={setPicked} label={t('ui.MemoryView.kinds')} testid="memory-type" items={kinds} />}
           {pending && <OverlayLoading testid="memory-loading" />}
-          {zones.map(([g, list], i) => <Zone key={`${g}:${type}`} group={g} entries={list} first={i === 0} />)}
-          {!pending && !failed.length && entries.length === 0 && <p className="bv-none" data-testid="memory-none">{t('ui.MemoryView.none')}</p>}
+          {zones.filter(([g]) => g === 'corrections').map(([g, list]) => <Zone key={`${g}:${type}`} group={g} entries={list} />)}
+          <div className="lk-half bv-below">{zones.filter(([g]) => g !== 'corrections').map(([g, list]) => <Zone key={`${g}:${type}`} group={g} entries={list} />)}</div>
+          {!pending && !failed.length && entries.length === 0 && <p className="lk-card bv-none bv-pad" data-testid="memory-none">{t('ui.MemoryView.none')}</p>}
         </>
       )}
-      <Quiet testid="memory-quiet" groups={quiet} />
+      <Quiet testid="memory-quiet" title={t('ui.BrainPage.seeMore')} groups={quiet} />
       </div>
     </PlacePage>
   );
@@ -127,12 +132,18 @@ export function MemoryView() {
 
 const rank = (k: string) => (TYPE_ORDER.indexOf(k) + 1) || (k === 'rule' ? 99 : 50);
 
-function Zone({ group, entries, first }: { group: Group; entries: BrainEntry[]; first: boolean }) {
+function Zone({ group, entries }: { group: Group; entries: BrainEntry[] }) {
   const { t } = useTranslation();
+  const [whole, setWhole] = useState(false);
+  const count = useLeft(entries).length;
+  const { icon, hue } = LOOK[group];
   return (
     <section data-testid={`memory-zone-${group}`}>
-      <h3 className="pl-zone" data-first={first || undefined}>{t(`ui.MemoryView.zone_${group}`)}</h3>
-      <EntryList entries={entries} plain={group === 'corrections' ? 'correction' : group === 'rules' ? 'rule' : undefined} />
+      <Section title={t(`ui.MemoryView.zone_${group}`)} icon={icon} hue={hue} count={count} />
+      <div className={group === 'corrections' ? 'lk-focus bv-first' : 'lk-card bv-first'} data-hue={group === 'corrections' ? hue : undefined}>
+        <EntryList entries={entries} all={whole} plain={group === 'corrections' ? 'correction' : group === 'rules' ? 'rule' : undefined} />
+        <EntriesMore count={count} whole={whole} onWhole={setWhole} />
+      </div>
     </section>
   );
 }

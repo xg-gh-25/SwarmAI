@@ -13,6 +13,7 @@ import type { IngestionStats, IngestionWindow, LandedOverview } from '../../../s
 import { bytes, fmt } from '../../layout/cdfText';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError } from '../../layout/OverlayState';
+import { Unfold } from './betterParts';
 
 function weekOf(day: string): string {
   const date = new Date(`${day}T00:00:00Z`);
@@ -53,7 +54,7 @@ export function BetterAudit({ overview, window }: { overview?: LandedOverview; w
         {h && <><span>{t('cdf.health.calls')} <b>{fmt(calls.reduce((n, r) => n + r.calls, 0))}</b></span>
           <span>{t('cdf.health.tokens')} <b>{tokens >= 1e6 ? `${(tokens / 1e6).toFixed(1)}M` : fmt(tokens)}</b></span>
           <span>{t('cdf.health.memory')} <b>{bytes(h.memoryBytes)}</b></span><span>{t('cdf.health.evolution')} <b>{bytes(h.evolutionBytes)}</b></span></>}
-        <button type="button" className="bt-link" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="better-audit-toggle">{open ? t('cdf.health.hide') : t('cdf.health.details')}</button>
+        <Unfold open={open} onClick={() => setOpen(!open)} testid="better-audit-toggle">{open ? t('cdf.health.hide') : t('cdf.health.details')}</Unfold>
       </p>
       {[store, ...(open ? [flow, stats] : [])].some((q) => q.isError) && (
         <OverlayError compact testid="better-audit-error" message={t('ingestion.loadFailed')} onRetry={() => { [store, flow, stats].filter((q) => q.isError).forEach((q) => { void q.refetch(); }); }} />
@@ -83,7 +84,7 @@ export function BetterAudit({ overview, window }: { overview?: LandedOverview; w
           {weeks.length > 0 && (
             <Part title={t('cdf.details.history')}>
               <div className="bv-hist" data-many={weeks.length > 6 || undefined}>{weeks.map(([week, n]) => (
-                <div key={week} title={`${week}: ${fmt(n)}`}><b>{fmt(n)}</b><span><i style={{ height: `${Math.max(3, (n / most) * 100)}%`, background: 'var(--color-zone-cognitive)' }} /></span><small>{week.slice(5)}</small></div>))}</div>
+                <div key={week} title={`${week}: ${fmt(n)}`}><b>{fmt(n)}</b><span><i data-hue={1} style={{ height: `${Math.max(3, (n / most) * 100)}%`, background: 'var(--h)' }} /></span><small>{week.slice(5)}</small></div>))}</div>
             </Part>
           )}
         </div>

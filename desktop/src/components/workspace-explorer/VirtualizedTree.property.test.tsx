@@ -16,7 +16,7 @@
  * - **Property 11: Virtualization Renders Fewer DOM Nodes** — for any
  *   flattened row list with 500+ items, the VirtualizedTree renders fewer
  *   DOM row elements than the total item count, bounded by
- *   ceil(containerHeight / rowHeight) + overscanCount.
+ *   ceil(height of what it scrolls in / rowHeight) + the rows drawn beyond it.
  *
  * Testing methodology: Property-based testing with fast-check.
  * Property 1 runs with `{ numRuns: 100 }`, Property 11 with `{ numRuns: 20 }`.
@@ -281,6 +281,7 @@ vi.mock('../../contexts/ExplorerContext', () => ({
 
 import { useTreeData, useSelection } from '../../contexts/ExplorerContext';
 import VirtualizedTree from './VirtualizedTree';
+import { ROW_HEIGHT } from './TreeRows';
 
 const mockedUseTreeData = vi.mocked(useTreeData);
 const mockedUseSelection = vi.mocked(useSelection);
@@ -395,14 +396,13 @@ describe('Property 11: Virtualization Renders Fewer DOM Nodes', () => {
    *
    * For any flattened row list with 500+ items, the VirtualizedTree
    * component shall render fewer DOM row elements than the total item
-   * count. The number of rendered rows shall be bounded by
-   * ceil(containerHeight / rowHeight) + overscanCount.
+   * count. The number of rendered rows of each tree shall be bounded by
+   * ceil(height of what it scrolls in / rowHeight) + the rows drawn beyond it.
    */
   it('renders fewer DOM nodes than total items for large trees', () => {
     // Feature: swarmws-explorer-ux, Property 11: Virtualization Renders Fewer DOM Nodes
-    const CONTAINER_HEIGHT = 300;
-    const ROW_HEIGHT = 32;
-    const OVERSCAN_COUNT = 3; // react-window v2 default
+    // with no scroller around them the window is what the rows are seen in
+    const OVERSCAN_COUNT = 8;
 
     fc.assert(
       fc.property(arbLargeWorkspaceTree, ({ tree, expandedPaths, totalFlatCount }) => {
@@ -428,22 +428,18 @@ describe('Property 11: Virtualization Renders Fewer DOM Nodes', () => {
         });
 
         const { container } = render(
-          <VirtualizedTree height={CONTAINER_HEIGHT} width={400} />,
+          <VirtualizedTree />,
         );
 
-        // Count rendered DOM rows: tree-row (TreeNodeRow) + zone-separator (ZoneSeparator) + section-header + secondary-label
-        const treeRows = container.querySelectorAll('[data-testid="tree-row"]');
-        const separators = container.querySelectorAll('[data-testid="zone-separator"]');
-        const sectionHeaders = container.querySelectorAll('[data-testid="section-header"]');
-        const secondaryLabels = container.querySelectorAll('[data-testid="secondary-label"]');
-        const renderedCount = treeRows.length + separators.length + sectionHeaders.length + secondaryLabels.length;
+        const renderedCount = container.querySelectorAll('[data-testid="tree-row"]').length;
 
         // Virtualization: rendered count must be less than total
         expect(renderedCount).toBeLessThan(totalFlatCount);
 
         // Upper bound: visible rows + overscan on both sides
-        const maxVisible = Math.ceil(CONTAINER_HEIGHT / ROW_HEIGHT) + OVERSCAN_COUNT * 2;
-        expect(renderedCount).toBeLessThanOrEqual(maxVisible);
+        // in each of the two trees, which jsdom puts at the top of the window
+        const maxVisible = Math.ceil(window.innerHeight / ROW_HEIGHT) + OVERSCAN_COUNT * 2;
+        expect(renderedCount).toBeLessThanOrEqual(2 * maxVisible);
 
         cleanup();
       }),

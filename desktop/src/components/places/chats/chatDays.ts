@@ -2,7 +2,7 @@
  * chatDays — the chats of All Chats by day: which are shown at once, and how a day and a
  * time are written. Pure.
  *
- * @exports ChatDay, splitRecent, byDay, dayName, clock, whenText
+ * @exports ChatDay, splitRecent, byDay, dayTile, clock, whenText
  */
 import type { ChatSession } from '../../../types';
 import { clockTime, dayKey } from '../../inbox/parts';
@@ -37,16 +37,19 @@ export function byDay(chats: ChatSession[]): ChatDay[] {
   return days;
 }
 
-/** A day as the list's left column writes it: large ("Today", "25"), and the small line that
- *  places it ("Sun", "Dec Fri"; "Dec 2025" in another year). */
-export function dayName(key: string, lang: string, today: string, now = new Date()): { big: string; small: string } {
+/** A day as the calendar leaf at the list's left: the weekday over its number while that says
+ *  which day it is, further back the month, in another year with the year under it. `full` is
+ *  the whole date, heard and shown on hover. */
+export function dayTile(key: string, lang: string, today: string, now = new Date()): { top: string; day: string; tone?: 'soon'; year?: string; full: string } {
   const [y, m, d] = key.split('-').map(Number);
-  if (!d) return { big: '', small: '' };
+  if (!d) return { top: '', day: '·', full: '' };
   const day = new Date(y, m - 1, d);
   const say = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale(lang), o).format(day);
-  if (key === dayKey(now.toISOString())) return { big: today, small: say({ weekday: 'short' }) };
-  if (y !== now.getFullYear()) return { big: String(d), small: say({ month: 'short', year: 'numeric' }) };
-  return { big: String(d), small: `${say({ month: 'short' })} ${say({ weekday: 'short' })}` };
+  const far = y !== now.getFullYear();
+  const full = say({ weekday: 'short', month: 'short', day: 'numeric', ...(far ? { year: 'numeric' } : {}) });
+  if (key === dayKey(now.toISOString())) return { top: today, day: String(d), tone: 'soon', full: `${today} · ${full}` };
+  const near = day >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - (RECENT_DAYS - 1));
+  return { top: say(near ? { weekday: 'short' } : { month: 'short' }), day: String(d), ...(far && !near ? { year: String(y) } : {}), full };
 }
 
 export const clock = clockTime;

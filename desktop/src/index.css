@@ -60,8 +60,6 @@
   --color-status-offline: #94a3b8;
 
   /* Explorer theme variables */
-  --color-explorer-zone-label: #94a3b8;
-  --color-explorer-zone-separator: #dce1e8;
   --color-explorer-indent-guide: #dce1e8;
   --color-explorer-search-highlight: rgba(43, 108, 238, 0.12);
   --color-explorer-accent: #2b6cee;
@@ -202,8 +200,6 @@
   --color-status-offline: #6b7280;
 
   /* Explorer theme variables */
-  --color-explorer-zone-label: #6b7280;
-  --color-explorer-zone-separator: #2a3040;
   --color-explorer-indent-guide: #2a3040;
   --color-explorer-search-highlight: rgba(43, 108, 238, 0.2);
   --color-explorer-accent: #3d7ef0;
@@ -1825,11 +1821,6 @@ body {
    (selected and matched rows set backgroundColor inline, which takes priority) */
 .tree-node-row:hover {
   background-color: var(--color-hover);
-}
-
-/* Show CRUD action icons only on row hover */
-.tree-node-row:hover .tree-node-actions {
-  display: flex !important;
 }
 
 /* Drag-over highlight for drop target directories */

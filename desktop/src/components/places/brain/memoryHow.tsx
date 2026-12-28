@@ -1,7 +1,7 @@
 /**
  * memoryHow — how one reply is put together: what the model receives, top to bottom in five
- * layers, where each comes from, and what of the chat comes back into them. The last quiet
- * line of MemoryView. Its numbers are the pages' own: the size of the prompt, how often
+ * layers, where each comes from, and what of the chat comes back into them. The last of
+ * MemoryView's tiles. Its numbers are the pages' own: the size of the prompt, how often
  * something was looked up this week, what was written this week.
  *
  * @exports MemoryHow
@@ -14,7 +14,7 @@ import { placeTotals } from '../../layout/cdfText';
 import { Split } from './betterParts';
 import { LEGS, type RecallKnowledge } from './betterRecallData';
 import {
-  OWNERS_BAR, OWNERS_LIST, baseName, groupsOf, kRound, ownerTint, partlyInjected, type ContextLite, type TokenFileRow,
+  OWNERS_BAR, OWNERS_LIST, baseName, groupsOf, kRound, ownerHue, partlyInjected, type ContextLite, type TokenFileRow,
 } from './memoryData';
 
 /** The files in the order they are put in: the same priority joined by " · ". */
@@ -61,7 +61,7 @@ export function MemoryHow() {
     [t('ui.MemoryView.srcRepo'), t('ui.MemoryView.srcRepoW')],
   ];
   return (
-    <div className="bv-how" data-testid="memory-how">
+    <div className="bv-how bv-pad" data-testid="memory-how">
       <h4 className="bv-label">{t('ui.MemoryView.howLabel')}</h4>
       <div className="bv-how-two">
         <dl className="bv-pairs" data-testid="memory-how-sources">
@@ -72,7 +72,7 @@ export function MemoryHow() {
             right={block && <>{kRound(block.total_tokens)} / {kRound(block.budget)}</>}>
             {block && (
               <>
-                <Split thin parts={groupsOf(rows, OWNERS_BAR).map((g) => ({ key: g.owner, size: g.total, tint: ownerTint(g.owner) }))} />
+                <Split thin parts={groupsOf(rows, OWNERS_BAR).map((g) => ({ key: g.owner, size: g.total, hue: ownerHue(g.owner) }))} />
                 <p data-testid="memory-how-order">{t('ui.MemoryView.l1Order', { files: fileOrder(rows) })}</p>
                 <p>{partial.length ? t('ui.MemoryView.l1Partial', { files: partial.join(' · ') }) : t('ui.MemoryView.l1Whole')}</p>
               </>

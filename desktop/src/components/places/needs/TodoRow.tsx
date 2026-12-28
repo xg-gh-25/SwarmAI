@@ -1,7 +1,7 @@
 /**
  * TodoRow — one ToDo of the person's list, or a finished one: a round that says "done", its
- * title, when it is due, and handing it to Swarm. Opened in place it shows everything it holds
- * (TodoFacts) with every action its state allows:
+ * title and when it is due (a finished one: how it ended, and a way to open it again). Opened in
+ * place it shows everything it holds (TodoFacts) with every action its state allows:
  *   open       hand to Swarm · do it in a chat · edit · done · cancel · delete, and back to
  *              pending once somebody works on it. While Swarm Out holds it, it cannot be handed
  *              over again (the backend refuses): back to pending first
@@ -11,11 +11,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ToDo } from '../../../types/todo';
-import { Ic } from '../../bots/kit';
+import { Act, Chevron, Icon } from '../../look';
 import { draftChanged, todoDrafts, useTodoDraft } from './drafts';
 import { TodoEdit } from './TodoEdit';
 import { TodoFacts } from './TodoFacts';
-import { Acts, Confirm, ErrorLine, focusFree } from './parts';
+import { Confirm, ErrorLine, focusFree, once } from './parts';
 import type { TodoActs, TodoStep } from './useTodos';
 import { canDoInTab, deriveStatus, dueDay, dueState, isDone, isSettled, waitOf, withSwarmOut } from './todo';
 
@@ -60,43 +60,44 @@ export function TodoRow({ todo, part, open, onToggle, acts, onStep, hand }: {
     unsaved && !open && t('ui.NeedsPage.unsaved'),
   ].filter(Boolean).join(' · ');
   const step = (s: TodoStep) => () => onStep(todo, s);
-  const button = (s: TodoStep, label: string, look = 'btn-ghost') => (
-    <button type="button" className={`btn-md ${look}`} disabled={busy} onClick={step(s)} data-testid={`todo-${s}`}>{label}</button>
+  const button = (s: TodoStep, icon: string, label: string, main = false) => (
+    <Act small main={main} icon={icon} disabled={busy} onClick={once(step(s))} data-testid={`todo-${s}`}>{label}</Act>
   );
+  const [mark, hue] = !finished ? ['help', 'soon'] as const : status === 'Completed' ? ['check', 1] as const : ['close', 5] as const;
   return (
-    <div className="ny-todo" data-open={open || undefined} data-finished={finished || undefined} data-id={todo.id} data-testid="todo-row">
+    <div className="lk-open ny-todo" data-open={open || undefined} data-finished={finished || undefined} data-id={todo.id} data-testid="todo-row">
       <div className="ny-todo-line">
-        {isSettled(status) ? <span className="ny-round" data-done={status === 'Completed' || undefined} data-asks={!finished || undefined} aria-hidden>{finished && <Ic n={status === 'Completed' ? 'check' : 'close'} />}</span> : (
-          <button type="button" className="ny-round" disabled={busy} onClick={step('done')} data-testid="todo-round"
-            title={t('ui.NeedsPage.markDone')} aria-label={t('ui.NeedsPage.markDoneLabel', { title: todo.title })} />
+        {isSettled(status) ? <span className="lk-mark" data-hue={hue}><Icon n={mark} size="xs" /></span> : (
+          <button type="button" className="ny-round" disabled={busy} onClick={once(step('done'))} data-testid="todo-round"
+            title={t('ui.NeedsPage.markDone')} aria-label={t('ui.NeedsPage.markDoneLabel', { title: todo.title })}><Icon n="check" size="xs" /></button>
         )}
-        <button ref={title} type="button" className="ny-todo-title text-left" aria-expanded={open} onClick={onToggle} data-testid="todo-title">
-          <span>{todo.title}</span>
-          {side && <small data-late={late === 'late' || late === 'soon' || undefined}>{side}</small>}
+        <button ref={title} type="button" className="lk-row text-left" aria-expanded={open} onClick={onToggle} data-testid="todo-title">
+          <span className="lk-say"><span className={open ? undefined : 'lk-cut2'}>{todo.title}</span>
+            {side && <small data-late={late === 'late' || late === 'soon' || undefined}>{side}</small>}</span><Chevron down />
         </button>
-        {/* not while something in it is not saved: Swarm would get what is stored */}
-        {!isSettled(status) && !withSwarmOut(todo) && !open && !unsaved && (
-          <button type="button" className="btn-sm btn-ghost" disabled={busy} onClick={() => hand.toSwarm(todo)} data-testid="todo-hand"
-            aria-label={t('ui.NeedsPage.toSwarmLabel', { title: todo.title })}>{t('ui.NeedsPage.toSwarm')}</button>
-        )}
+        {finished && !open && button('reopen', 'undo', t('ui.NeedsPage.reopen'))}
       </div>
       {error && <ErrorLine error={error} testid="todo-error" />}
-      {open && (draft ? <TodoEdit todo={todo} onDone={() => title.current?.focus()} /> : (
-        <div className="ny-todo-body" data-testid="todo-body">
-          <TodoFacts todo={todo} part={part} />
-          <Acts>
-            {!isSettled(status) && !withSwarmOut(todo) && <button type="button" className="btn-md btn-primary" disabled={busy} onClick={() => hand.toSwarm(todo)} data-testid="todo-hand-open">{t('ui.NeedsPage.toSwarm')}</button>}
-            {canDoInTab(todo) && <button type="button" className="btn-md btn-secondary" disabled={busy} onClick={() => hand.toChat(todo)} title={t('ui.NeedsPage.toChatHint')} data-testid="todo-chat">{t('ui.NeedsPage.toChat')}</button>}
-            {status === 'To Confirm' && button('confirm', t(`ui.NeedsPage.confirm_${waitOf(todo)}`), 'btn-primary')}
-            {isSettled(status) && button('reopen', t('ui.NeedsPage.reopen'), 'btn-secondary')}
-            {status === 'In Progress' && button('back', t('ui.NeedsPage.back'), 'btn-secondary')}
-            <button type="button" className="btn-md btn-ghost" disabled={busy} onClick={() => todoDrafts.start(todo)} data-testid="todo-edit-open">{t('common.button.edit')}</button>
-            {!isSettled(status) && <>{button('done', t('ui.NeedsPage.markDone'))}{button('cancel', t('ui.NeedsPage.cancelIt'))}</>}
-            <button type="button" className="btn-md btn-ghost" disabled={busy || deleting} onClick={() => setDeleting(true)} data-testid="todo-delete">{t('common.button.delete')}</button>
-          </Acts>
-          {deleting && <Confirm testid="todo-delete" what={t('common.button.delete')} consequence={t('ui.NeedsPage.deleteConfirm')} busy={busy} onCancel={() => setDeleting(false)} onConfirm={step('delete')} />}
+      {open && (
+        <div className="ny-todo-body">
+          {draft ? <TodoEdit todo={todo} onDone={() => title.current?.focus()} /> : (
+            <div data-testid="todo-body">
+              <TodoFacts todo={todo} part={part} />
+              <div className="lk-acts">
+                {!isSettled(status) && !withSwarmOut(todo) && <Act small icon="bolt" disabled={busy} onClick={once(() => hand.toSwarm(todo))} data-testid="todo-hand-open">{t('ui.NeedsPage.toSwarm')}</Act>}
+                {canDoInTab(todo) && <Act small icon="forum" disabled={busy} onClick={once(() => hand.toChat(todo))} title={t('ui.NeedsPage.toChatHint')} data-testid="todo-chat">{t('ui.NeedsPage.toChat')}</Act>}
+                {status === 'To Confirm' && button('confirm', 'check', t(`ui.NeedsPage.confirm_${waitOf(todo)}`), true)}
+                {isSettled(status) && button('reopen', 'undo', t('ui.NeedsPage.reopen'))}
+                {status === 'In Progress' && button('back', 'undo', t('ui.NeedsPage.back'))}
+                <Act small icon="edit" disabled={busy} onClick={() => todoDrafts.start(todo)} data-testid="todo-edit-open">{t('common.button.edit')}</Act>
+                {!isSettled(status) && <>{button('done', 'check', t('ui.NeedsPage.markDone'))}{button('cancel', 'close', t('ui.NeedsPage.cancelIt'))}</>}
+                <Act small icon="delete" disabled={busy || deleting} onClick={() => setDeleting(true)} data-testid="todo-delete">{t('common.button.delete')}</Act>
+              </div>
+              {deleting && <Confirm testid="todo-delete" what={t('common.button.delete')} consequence={t('ui.NeedsPage.deleteConfirm')} busy={busy} onCancel={() => setDeleting(false)} onConfirm={step('delete')} />}
+            </div>
+          )}
         </div>
-      ))}
+      )}
     </div>
   );
 }

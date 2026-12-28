@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { ingestionService } from '../../../services/ingestion';
 import { isApiError } from '../../../services/api';
 import { modKeyLabel } from '../../../utils/platform';
+import { Act } from '../../look';
 import { say, useBrainPage } from './brainPageApi';
 import { errorText } from './betterParts';
 
@@ -77,8 +78,8 @@ export function NotRight({ entry, onGone, testid = 'entry-wrong' }: { entry: Wit
 
   return (
     <>
-      <button ref={button} type="button" className="btn-sm btn-ghost" aria-expanded={anchor ? asking : undefined} data-testid={testid}
-        onClick={() => (asking ? leave() : ask())}>{t('ui.BrainPage.notRight')}</button>
+      <Act ref={button} small icon="flag" aria-expanded={anchor ? asking : undefined} data-testid={testid}
+        onClick={() => (asking ? leave() : ask())}>{t('ui.BrainPage.notRight')}</Act>
       {asking && (
         <div ref={question} className="br-ask" data-testid="withdraw-ask">
           <p>{t('ui.BrainPage.withdrawText', { doc: entry.doc })}</p>
@@ -86,9 +87,9 @@ export function NotRight({ entry, onGone, testid = 'entry-wrong' }: { entry: Wit
             placeholder={t('ui.BrainPage.withdrawWhy')} aria-label={t('ui.BrainPage.withdrawWhy')} data-testid="withdraw-reason"
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void withdraw(); } }} />
           {error && <p className="bt-note" data-tone="error" role="alert" data-testid="withdraw-error">{error}</p>}
-          <div className="bt-acts">
-            <button type="button" className="btn-sm btn-danger" disabled={busy} title={`${modKeyLabel()}↵`} onClick={() => void withdraw()} data-testid="withdraw-yes">{t('ui.BrainPage.withdraw')}</button>
-            <button type="button" className="btn-sm btn-ghost" disabled={busy} onClick={leave} data-testid="withdraw-no">{t('common.button.cancel')}</button>
+          <div className="lk-acts br-acts">
+            <Act small main icon="remove_circle" disabled={busy} title={`${modKeyLabel()}↵`} onClick={() => void withdraw()} data-testid="withdraw-yes">{t('ui.BrainPage.withdraw')}</Act>
+            <Act small disabled={busy} onClick={leave} data-testid="withdraw-no">{t('common.button.cancel')}</Act>
           </div>
         </div>
       )}

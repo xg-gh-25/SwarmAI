@@ -6,6 +6,7 @@
  * @exports Unfolded
  */
 import { useTranslation } from 'react-i18next';
+import { Act } from '../../look';
 import { useMaker } from './chat';
 import type { Made } from './model';
 import { WorkPanel } from './WorkPanel';
@@ -20,8 +21,8 @@ export function Unfolded({ o, onPart, onChat, going }: { o: Made; onPart: (o: Ma
       <WorkPanel work={o.work} onFile={(p) => onPart(o, p)} />
       <div className="ou-unfold-foot">
         {name && <span className="pl-quiet">{t('ui.Outputs.fromChat', { name })}</span>}
-        <button type="button" className="btn-sm btn-secondary" disabled={going} onClick={() => onChat(o)} data-testid="outputs-unfolded-chat">
-          {t(name || asking ? 'ui.Outputs.toChat' : 'ui.Outputs.inChat')}</button>
+        <Act small icon={name || asking ? 'forum' : 'edit'} disabled={going} onClick={() => onChat(o)} data-testid="outputs-unfolded-chat">
+          {t(name || asking ? 'ui.Outputs.toChat' : 'ui.Outputs.inChat')}</Act>
       </div>
     </div>
   );

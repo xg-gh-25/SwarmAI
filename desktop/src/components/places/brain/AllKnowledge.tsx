@@ -13,6 +13,7 @@ import { LibraryTree } from '../../layout/LibraryTree';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { Kinds } from '../kit';
 import { useBrainPage, useOpenDoc } from './brainPageApi';
+import { Fold } from './Fold';
 import { KnowledgeEntries, typeName } from './KnowledgeEntry';
 import { whenText } from './when';
 import { errorText } from './betterParts';
@@ -35,7 +36,6 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
   const doc = useOpenDoc();
   const [range, setRange] = useState<KnowledgeRange>('week');
   const [type, setType] = useState('');
-  const [files, setFiles] = useState(false);
   const { data, error, refetch } = useBrainKnowledge(name, range);
   const items = useMemo(() => (data?.layers ?? []).flatMap((l) => l.items).filter((i) => !i.anchor || !gone.has(i.anchor))
     .sort((a, b) => (Date.parse(b.written_at ?? '') || 0) - (Date.parse(a.written_at ?? '') || 0)), [data, gone]);
@@ -55,7 +55,7 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
   const byHand = inAll != null && data ? inAll - data.counts.all - (data.counts.replaced ?? 0) : 0;
   const out = data?.withdrawn;
   return (
-    <div data-testid="brainhub-learned">
+    <div className="br-pad" data-testid="brainhub-learned">
       <Kinds value={range} onChange={setRange} label={t('ui.BrainPage.rangeLabel')} testid="learned-range"
         items={(['week', 'month', 'all'] as const).map((r) => ({ key: r, label: t(RANGE_KEY[r]) }))} />
       {error && !data ? <OverlayError testid="learned-error" message={t('ui.BrainPage.learnedFailed', { error: errorText(error) })} onRetry={() => { void refetch(); }} />
@@ -67,9 +67,8 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
               : <KnowledgeEntries key={`${range}${kind}`} hits={hits} first={PAGE} within={name} note={note} testid="learned-entries" />}
             {byHand > 0 && <p className="pl-quiet br-written" data-testid="learned-by-hand">{t('ui.BrainPage.byHand', { count: byHand, n: byHand.toLocaleString() })}</p>}
             {out && (out.count === 0 ? <p className="pl-quiet br-written" data-testid="learned-withdrawn-line">{t('ui.BrainPage.withdrawnNone')}</p> : (
-              <details className="br-written" data-testid="learned-withdrawn">
-                <summary className="pl-quiet" data-testid="learned-withdrawn-line">{t('ui.BrainPage.withdrawnLine', { count: out.count, written: (data.counts.all + out.count).toLocaleString() })}</summary>
-                {out.items.map((w, i) => (
+              <Fold icon="remove_circle" hue={5} testid="learned-withdrawn" title={t('ui.BrainPage.withdrawnLine', { count: out.count, written: (data.counts.all + out.count).toLocaleString() })}>
+                {() => out.items.map((w, i) => (
                   <div key={`${w.at}-${i}`} className="br-out">
                     <p>{[typeName(w.type, t), w.title].filter(Boolean).join(t('ui.BrainPage.colon'))}</p>
                     <p className="pl-quiet">{t(w.carried_by === 'agent' ? 'ui.BrainPage.withdrawnOnYourWords' : 'ui.BrainPage.withdrawnMeta', {
@@ -77,15 +76,14 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
                       reason: w.reason || '—', said: w.said || w.reason || '—' })}</p>
                   </div>
                 ))}
-              </details>
+              </Fold>
             ))}
           </>
         )}
-      <section className="br-fold">
-        <button type="button" className="br-part text-left" data-row aria-expanded={files} onClick={() => setFiles(!files)} data-testid="brain-files-toggle"><b>{t('ui.BrainPage.files')}</b><small>{root}</small></button>
+      <Fold icon="folder_open" hue={5} title={t('ui.BrainPage.files')} side={root} testid="brain-files">
         {/* the frame gives the tree the height it may use; a shorter one is as high as its rows */}
-        {files && <div className="br-tree" data-testid="brain-files"><LibraryTree rootPath={root} onFileOpen={(p) => doc.open(p)} hugContent /></div>}
-      </section>
+        {() => <div className="br-tree"><LibraryTree rootPath={root} onFileOpen={(p) => doc.open(p)} hugContent /></div>}
+      </Fold>
     </div>
   );
 }

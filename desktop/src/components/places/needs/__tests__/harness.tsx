@@ -20,6 +20,12 @@ export async function start(): Promise<void> {
     'GET /bots/attention-count': { bots: [] }, 'GET /pipelines/analytics': { by_project: {} },
   });
 }
+/** Its text without the icons' names, which are text too. */
+export const words = (el: Element): string => {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelectorAll('.material-symbols-outlined').forEach((x) => x.remove());
+  return copy.textContent ?? '';
+};
 export function end(): void {
   act(() => { pageFiles.reset(); decidedLog.reset(); todoDrafts.reset(); });
 }

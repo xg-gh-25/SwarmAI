@@ -2,14 +2,17 @@
  * WorkspaceOverlay — "by folder" on the Outputs page: browse your working directories by hand
  * (design docs/design/workspace-working-location.md v5).
  *
- * Locations are STANDALONE: SwarmWS (default, first) and each declared local repo are chosen
- * by a chip; each has its own stats, tree, filter, open folders, scroll and error. Only the
- * location being looked at is fetched; a pane, once shown, stays mounted (hidden) for as long
- * as this view is open, so switching back is instant and keeps its state. Nothing here polls;
- * nothing reads runs or sessions.
+ * One bar on top: the locations, then the path, the facts and the tools of the one that is
+ * shown, which its pane draws into the bar. The trees are under it, in the scroll of the page.
+ *
+ * Locations are STANDALONE: SwarmWS (default, first) and each declared local repo are one choice
+ * of several; each has its own stats, tree, filter, open folders and error. Only the location
+ * being looked at is fetched; a pane, once shown, stays mounted (hidden) for as long as this view
+ * is open, so switching back is instant and keeps its state. Nothing here polls; nothing reads
+ * runs or sessions.
  *
  * - SwarmWS pane: its own `ExplorerProvider` (fetch on first show, refresh, writes) around
- *   `WorkspaceExplorer` (sections, write actions), under the shared `LocationHeader`.
+ *   `WorkspaceExplorer` (sections, write actions), with the shared `LocationHeader`.
  * - Repo pane: `RepoPane` (read-only).
  * A file opens beside the page by a click; ↑ and ↓ walk the files of the shown pane.
  * Keys: `/` focuses the shown location's filter. (⌘1…⌘9 is not used: it switches chat tabs,
@@ -18,6 +21,7 @@
  * Exports: `WorkspaceOverlay` (default), `fitTabs`.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ExplorerProvider, useTreeData } from '../../contexts/ExplorerContext';
@@ -33,7 +37,6 @@ import { pageFiles } from '../places/pageFiles';
 import { FileWalk } from './FileWalk';
 
 const SWARMWS: WorkspaceLocation = { key: 'swarmws', label: 'SwarmWS', kind: 'default', path: '' };
-export const SWARMWS_FOOT = 'Knowledge · Projects · Attachments';
 
 const showFile = (path: string) => pageFiles.open('outputs', { path });
 
@@ -59,7 +62,7 @@ function follow(from: string, to: string | null): void {
   pageFiles.setSide('outputs', side);
 }
 
-function SwarmWsInner({ loc, active, leave }: { loc: WorkspaceLocation; active: boolean; leave: () => void }) {
+function SwarmWsInner({ loc, active, leave, bar, addSlot }: { loc: WorkspaceLocation; active: boolean; leave: () => void; bar: HTMLElement | null; addSlot?: HTMLElement | null }) {
   const qc = useQueryClient();
   const { file, open } = usePageCanvas();
   const [files, setFiles] = useState<string[]>([]);
@@ -89,30 +92,20 @@ function SwarmWsInner({ loc, active, leave }: { loc: WorkspaceLocation; active: 
   }, [refreshTree, qc, loc.key]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="swarmws-pane">
-      <LocationHeader loc={loc} onRefresh={() => void onRefresh()} refreshing={refreshing}
-        refreshFailed={!!error && treeData.length > 0} />
-      <div className="flex-1 min-h-0">
-        <WorkspaceExplorer onOpenFile={onOpenFile} onShowFile={showFile} onMoved={follow} heldBy={heldBy} active={active} openPath={file?.path ?? null} onFiles={setFiles} onLeave={leave} />
-      </div>
-      <PaneFooter left={SWARMWS_FOOT} updatedAt={updatedAt} />
+    <div data-testid="swarmws-pane">
+      <WorkspaceExplorer onOpenFile={onOpenFile} onShowFile={showFile} onMoved={follow} heldBy={heldBy} active={active} openPath={file?.path ?? null} onFiles={setFiles} onLeave={leave} addSlot={addSlot}
+        bar={(tools, onChanged) => active && bar && createPortal(
+          <LocationHeader loc={loc} onRefresh={() => void onRefresh()} refreshing={refreshing} refreshFailed={!!error && treeData.length > 0} onChanged={onChanged}>{tools}</LocationHeader>, bar)} />
+      <PaneFooter updatedAt={updatedAt} />
       {active && <FileWalk paths={files} />}
     </div>
   );
 }
 
-/** A location's chip; the measuring copy has the same content. */
-function Name({ loc }: { loc: WorkspaceLocation }) {
-  return (
-    <>
-      <span className="material-symbols-outlined icon-sm" aria-hidden>{loc.kind === 'default' ? 'home_storage' : 'code'}</span>
-      <span className="min-w-0 truncate">{loc.label}</span>
-    </>
-  );
-}
-
+/** What the choice of locations has around its buttons (look.css, lk-seg). */
+const SEG_PAD = 3;
 /** Room kept for the "N more" menu button when not every tab fits. */
-const MORE_W = 96;
+const MORE_W = 116;
 
 /**
  * Which tabs are shown in a strip `room` px wide, given each tab's natural width (in
@@ -139,8 +132,9 @@ export function fitTabs(widths: number[], room: number, current: number): number
   return shown.sort((a, b) => a - b);
 }
 
-/** `leave`: the person asked for something that happens in the chat. */
-export default function WorkspaceOverlay({ leave }: { leave: () => void }) {
+/** `leave`: the person asked for something that happens in the chat. `addSlot`: where the button
+ *  that adds files is drawn, beside the title of the page; null: not there yet. */
+export default function WorkspaceOverlay({ leave, addSlot }: { leave: () => void; addSlot?: HTMLElement | null }) {
   const { t } = useTranslation();
   const locs = useQuery(overlayQuery.workspaceLocations());
   const list: WorkspaceLocation[] = locs.data?.length ? locs.data : [SWARMWS];
@@ -154,7 +148,8 @@ export default function WorkspaceOverlay({ leave }: { leave: () => void }) {
   const listFailed = wantsRepo && locs.isError && !locs.isFetching;
   const waiting = wantsRepo && !listFailed;
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
-  const rootRef = useRef<HTMLDivElement>(null);
+  /** the part of the bar that is the shown pane's */
+  const [bar, setBar] = useState<HTMLElement | null>(null);
   // the tab strip shows the tabs that fit and lists the rest under "N more": measured
   // from a hidden copy of every tab at its natural width, and the strip's own width
   const stripRef = useRef<HTMLDivElement>(null);
@@ -164,12 +159,12 @@ export default function WorkspaceOverlay({ leave }: { leave: () => void }) {
   const listKey = list.map((l) => l.key + l.label).join('|');
   useLayoutEffect(() => {
     const kids = measureRef.current?.children;
-    if (kids) setWidths(Array.from(kids, (k) => (k as HTMLElement).offsetWidth + 6)); // + the 6 px gap
+    if (kids) setWidths(Array.from(kids, (k) => (k as HTMLElement).offsetWidth));
   }, [listKey]);
   useEffect(() => {
     const el = stripRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setRoom(el.clientWidth));
+    const ro = new ResizeObserver(() => setRoom(el.clientWidth - 2 * SEG_PAD));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -199,44 +194,42 @@ export default function WorkspaceOverlay({ leave }: { leave: () => void }) {
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
       if (e.key === '/' && !typing) {
-        const input = rootRef.current?.querySelector<HTMLInputElement>(
-          `[data-location-pane="${current.key}"] [data-workspace-filter]`);
+        const input = bar?.querySelector<HTMLInputElement>('[data-workspace-filter]');
         if (input) { e.preventDefault(); input.focus(); }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [current.key]);
+  }, [bar]);
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col" data-testid="workspace-overlay">
-      {/* the chips that fit at their full name (up to 240 px), the current one always among
-          them; the others are listed under "N more" at the end of the row */}
-      <div ref={stripRef} className="ou-places">
-        {/* the measuring copy sits in a box of no size that clips it: laid out at its
-            natural width (w-max), it never widens the row or anything around it */}
-        <div aria-hidden className="pointer-events-none invisible absolute left-0 top-0 h-0 w-0 overflow-hidden">
-          <div ref={measureRef} className="flex w-max gap-1.5">
-            {list.map((l) => <span key={l.key} className="bt-chip ou-place" data-measure><Name loc={l} /></span>)}
+    <div data-testid="workspace-overlay">
+      <div className="lk-focus ou-bar" data-hue={0}>
+        {/* the locations that fit at their full name (up to 240 px), the current one always among
+            them; the others are listed under "N more" beside them */}
+        <div ref={stripRef} className="ou-places">
+          {/* the measuring copy sits in a box of no size that clips it: laid out at its
+              natural width (w-max), it never widens the row or anything around it */}
+          <div aria-hidden className="pointer-events-none invisible absolute left-0 top-0 h-0 w-0 overflow-hidden">
+            <div ref={measureRef} className="lk-seg ou-measure">
+              {list.map((l) => <button key={l.key} type="button" tabIndex={-1} aria-pressed="true"><span className="lk-cut">{l.label}</span></button>)}
+            </div>
           </div>
+          <div role="group" aria-label={t('ui.WorkspaceOverlay.locations')} className="lk-seg" data-testid="workspace-locations">
+            {list.filter((_, i) => shownIdx.includes(i)).map((l) => (
+              <button key={l.key} type="button" aria-pressed={l.key === current.key} data-testid={`workspace-tab-${l.key}`}
+                title={l.label} onClick={() => select(l.key)}><span className="lk-cut">{l.label}</span></button>
+            ))}
+          </div>
+          {hiddenLocs.length > 0 && (
+            <span className="ou-more" data-testid="workspace-tabs-more">
+              <MenuButton label={t('ui.WorkspaceOverlay.moreLocations', { count: hiddenLocs.length })} testid="workspace-more"
+                items={hiddenLocs.map((l) => ({ key: l.key, testid: `workspace-more-${l.key}`, onSelect: () => select(l.key), label: <span className="lk-cut">{l.label}</span> }))} />
+            </span>
+          )}
         </div>
-        <div role="group" aria-label={t('ui.WorkspaceOverlay.locations')} className="flex min-w-0 items-center gap-1.5" data-testid="workspace-locations">
-          {list.filter((_, i) => shownIdx.includes(i)).map((l) => (
-            <button key={l.key} type="button" className="bt-chip ou-place" aria-pressed={l.key === current.key} data-testid={`workspace-tab-${l.key}`}
-              title={l.label} onClick={() => select(l.key)}><Name loc={l} /></button>
-          ))}
-        </div>
-        {hiddenLocs.length > 0 && (
-          <span className="ml-auto shrink-0" data-testid="workspace-tabs-more">
-            <MenuButton label={t('ui.WorkspaceOverlay.moreLocations', { count: hiddenLocs.length })} testid="workspace-more"
-              items={hiddenLocs.map((l) => ({
-                key: l.key, testid: `workspace-more-${l.key}`, onSelect: () => select(l.key),
-                label: <><Name loc={l} /></>,
-              }))} />
-          </span>
-        )}
+        <div ref={setBar} />
       </div>
-      <div className="flex-1 min-h-0">
         {/* the shown location is always mounted (also when the list arrives after
             the first render and moves `current` to a remembered repo) */}
         {waiting && <TreeSkeleton3 />}
@@ -245,13 +238,12 @@ export default function WorkspaceOverlay({ leave }: { leave: () => void }) {
             testid="workspace-locations-error" retryTestid="workspace-locations-retry" />
         )}
         {!waiting && !listFailed && list.filter((l) => visited.has(l.key) || l.key === current.key).map((l) => (
-          <div key={l.key} data-location-pane={l.key} hidden={l.key !== current.key} className="h-full">
+          <div key={l.key} data-location-pane={l.key} hidden={l.key !== current.key}>
             {l.kind === 'default'
-              ? <ExplorerProvider><SwarmWsInner loc={l} active={l.key === current.key} leave={leave} /></ExplorerProvider>
-              : <RepoPane loc={l} active={l.key === current.key} />}
+              ? <ExplorerProvider><SwarmWsInner loc={l} active={l.key === current.key} leave={leave} bar={bar} addSlot={addSlot} /></ExplorerProvider>
+              : <RepoPane loc={l} active={l.key === current.key} bar={bar} />}
           </div>
         ))}
-      </div>
     </div>
   );
 }

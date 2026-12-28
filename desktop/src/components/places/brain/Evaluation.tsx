@@ -12,7 +12,9 @@ import type { TFunction } from 'i18next';
 import type { BrainEvalReport } from '../../../services/ddd';
 import { openOverlayAt } from '../../../utils/overlayTarget';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
+import { Chevron } from '../../look';
 import { useOpenDoc } from './brainPageApi';
+import { inALine } from './Prose';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const day = (iso: string | null) => (iso ? iso.slice(5, 10) : '—');
@@ -53,7 +55,7 @@ export function Evaluation({ name, ev, failed, onRetry }: { name: string; ev: Br
   const wuText = wu == null ? none : wu.mature_written === 0 ? t('ui.BrainPage.writtenUsedYoung', { days: wu.window_days })
     : wu.rate == null ? t('ui.BrainPage.tooFew', { n: wu.mature_written }) : `${pct(wu.rate)} (${wu.mature_used} / ${wu.mature_written})`;
   return (
-    <div className="br-eval" data-testid="bm-eval">
+    <div className="br-eval br-pad" data-testid="bm-eval">
       <section data-testid="bm-eval-health">
         <Top q={t('ui.BrainPage.qHealthy')} v={health} testid="bm-eval-top-health" />
         <p className="pl-quiet">{t('ui.BrainPage.healthHow', { min: h.min_sample })}</p>
@@ -82,7 +84,7 @@ export function Evaluation({ name, ev, failed, onRetry }: { name: string; ev: Br
           <Look title={t('ui.BrainPage.runsCited', { n: u.runs })} testid="bm-eval-runs">
             {u.shown.map((r) => (
               <LookRow key={r.run_id} title={r.requirement || r.run_id} testid={`bm-eval-run-${r.run_id}`} onOpen={() => openRun(r.run_id)}
-                sub={r.cited.length ? `${t('ui.BrainPage.cited', { n: r.cited.length })} · ${r.cited.map((c) => c.head).join(' · ')}` : t('ui.BrainPage.citedNone')} />
+                sub={r.cited.length ? `${t('ui.BrainPage.cited', { n: r.cited.length })} · ${r.cited.map((c) => inALine(c.head).replace(/^\[\w+\]\s*/, '')).join(' · ')}` : t('ui.BrainPage.citedNone')} />
             ))}
           </Look>
         )}
@@ -92,7 +94,7 @@ export function Evaluation({ name, ev, failed, onRetry }: { name: string; ev: Br
 }
 
 function Top({ q, v: [big, vs, tone], testid }: { q: string; v: [string, string, Tone]; testid: string }) {
-  return <div data-testid={testid}><h4 className="br-h">{q}</h4><b className="br-big">{big}</b><p className="br-vs" data-tone={tone}>{vs}</p></div>;
+  return <div data-testid={testid}><h4 className="br-h">{q}</h4><b className="lk-fig">{big}</b><p className="br-vs" data-tone={tone}>{vs}</p></div>;
 }
 
 function Fact({ label, value, testid }: { label: string; value: string; testid?: string }) {
@@ -104,6 +106,11 @@ function Look({ title, children, testid }: { title: string; children: ReactNode;
   return <div className="br-look" data-testid={testid}><h5 className="br-h">{title}</h5>{children}</div>;
 }
 
+/** A run's request and what it cites can be a page long: two lines of each, the rest on hover. */
 function LookRow({ title, sub, open, onOpen, testid }: { title: string; sub?: string; open?: boolean; onOpen: () => void; testid?: string }) {
-  return <button type="button" className="br-part text-left" data-row data-open={open || undefined} onClick={onOpen} data-testid={testid}><b>{title}</b>{sub && <small>{sub}</small>}</button>;
+  return (
+    <button type="button" className="lk-row pl-file text-left" data-open={open || undefined} title={[title, sub].filter(Boolean).join('\n')} onClick={onOpen} data-testid={testid}>
+      <span className="lk-say"><span className="lk-cut2">{title}</span>{sub && <small className="lk-cut2">{sub}</small>}</span><Chevron />
+    </button>
+  );
 }

@@ -6,7 +6,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSession } from '../../../../types';
-import { byDay, dayName, splitRecent, whenText } from '../chatDays';
+import { byDay, dayTile, splitRecent, whenText } from '../chatDays';
 import { Found, startNear } from '../Found';
 import { Picture } from '../Picture';
 import { forgetPictures } from '../../pictures';
@@ -49,9 +49,14 @@ describe('which chats are shown at once', () => {
 
 describe('how a day and a time are written', () => {
   it.each([
-    ['2026-12-27', 'en', 'Today', 'Sun'], ['2026-12-25', 'en', '25', 'Dec Fri'], ['2025-03-01', 'en', '1', 'Mar 2025'],
-    ['2026-12-25', 'zh', '25', '12月 周五'], ['', 'en', '', ''],
-  ])('%s in %s', (key, lang, big, small) => expect(dayName(key, lang, 'Today', NOW)).toEqual({ big, small }));
+    ['2026-12-27', 'en', { top: 'Today', day: '27', tone: 'soon', full: 'Today · Sun, Dec 27' }],
+    ['2026-12-25', 'en', { top: 'Fri', day: '25', full: 'Fri, Dec 25' }],
+    ['2026-12-14', 'en', { top: 'Mon', day: '14', full: 'Mon, Dec 14' }],
+    ['2026-12-13', 'en', { top: 'Dec', day: '13', full: 'Sun, Dec 13' }],     // two weeks back: a weekday says no day
+    ['2025-03-01', 'en', { top: 'Mar', day: '1', year: '2025', full: 'Sat, Mar 1, 2025' }],
+    ['2026-12-25', 'zh', { top: '周五', day: '25', full: '12月25日周五' }],
+    ['', 'en', { top: '', day: '·', full: '' }],
+  ])('%s in %s', (key, lang, tile) => expect(dayTile(key, lang, 'Today', NOW)).toEqual(tile));
 
   it.each([
     ['2026-12-27T09:05:00', 'en', '09:05'], ['2026-12-25T22:48:00', 'en', 'Dec 25 22:48'], ['2026-12-25T22:48:00', 'zh', '12月25日 22:48'],

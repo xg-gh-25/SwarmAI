@@ -14,9 +14,10 @@
 import { useTranslation } from 'react-i18next';
 import type { AgentCommand, AgentPolicy, ProjectAgent as Agent } from '../../../services/ddd';
 import { copyToClipboard } from '../../../utils/clipboard';
-import { StatusBadge } from '../../overlay';
 import MarkdownRenderer from '../../common/MarkdownRenderer';
+import { Act, Tag } from '../../look';
 import { say, useBrainPage, useDraft, useOpenDoc } from './brainPageApi';
+import { Fold } from './Fold';
 
 /** What a run always leaves to the person. */
 const RESERVED_LABEL: Record<string, string> = {
@@ -45,15 +46,14 @@ function Policies({ base, rows }: { base: string; rows: AgentPolicy[] }) {
   const doc = useOpenDoc();
   if (!rows.length) return <p className="pl-quiet" data-testid="pa-policies-empty">{t('ui.ProjectAgentView.policiesEmpty')}</p>;
   return (
-    <details data-testid="pa-policies" open={rows.length <= POLICIES_OPEN}>
-      <summary className="br-h">{t('ui.ProjectAgentView.policies', { count: rows.length })}</summary>
+    <Fold icon="rule" hue={0} start={rows.length <= POLICIES_OPEN} title={t('ui.ProjectAgentView.policies', { count: rows.length })} testid="pa-policies">{() => (
       <ul className="br-policies">
         {rows.map((p, i) => (
-          <li key={`${p.path}:${p.line}`} data-testid={`pa-policy-${i}`}>{p.text}{' '}
-            <button type="button" className="bt-link" data-testid={`pa-policy-source-${i}`} onClick={() => doc.open(`${base}/${p.path}`)}>{p.path.split('/').pop()}:{p.line}</button>
+          <li key={`${p.path}:${p.line}`} data-testid={`pa-policy-${i}`}><span>{p.text}</span>
+            <Act small icon="article" aria-pressed={doc.path === `${base}/${p.path}`} data-testid={`pa-policy-source-${i}`} onClick={() => doc.open(`${base}/${p.path}`)}>{p.path.split('/').pop()}:{p.line}</Act>
           </li>))}
-      </ul>
-    </details>
+      </ul>)}
+    </Fold>
   );
 }
 
@@ -70,11 +70,11 @@ export function Definition({ brain, agent, onRevise }: {
   const revise = () => { if (note.trim() && onRevise(note.trim())) setNote(''); };
   return (
     <div data-testid="bm-agent-def" className="br-agent">
-      <div className="bt-acts">
-        <StatusBadge tone={problems.length ? 'error' : 'success'} testid="bm-agent-status">{t(problems.length ? 'ui.ProjectAgentView.hasProblems' : 'ui.ProjectAgentView.ready')}</StatusBadge>
+      <div className="lk-acts">
+        <Tag icon={problems.length ? 'error' : 'check'} hue={problems.length ? 'error' : 'good'} data-testid="bm-agent-status">{t(problems.length ? 'ui.ProjectAgentView.hasProblems' : 'ui.ProjectAgentView.ready')}</Tag>
         {agent.revision && <span className="pl-quiet" data-testid="pa-revision">{t('ui.ProjectAgentView.version', { revision: agent.revision.slice(0, 7) })}</span>}
-        <span className="bt-gap" />
-        <button type="button" className="btn-sm btn-secondary" data-testid="pa-open-file" onClick={() => doc.open(`${base}/project-agent.yaml`)}>{t('ui.ProjectAgentView.openYaml')}</button>
+        <span className="lk-gap" />
+        <Act small icon="description" aria-pressed={doc.path === `${base}/project-agent.yaml`} data-testid="pa-open-file" onClick={() => doc.open(`${base}/project-agent.yaml`)}>{t('ui.ProjectAgentView.openYaml')}</Act>
       </div>
       {problems.length > 0 && <p className="bt-note" data-tone="error" data-testid="bm-agent-problems">{problems.join(' · ')}</p>}
       {agent.identity
@@ -101,7 +101,7 @@ export function Definition({ brain, agent, onRevise }: {
       <div data-testid="pa-ask">
         <textarea className="bt-draft" value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder={t('ui.ProjectAgentView.notePlaceholder')} aria-label={t('ui.ProjectAgentView.notePlaceholder')}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); revise(); } }} data-testid="bm-agent-note" />
-        <div className="bt-acts"><button type="button" className="btn-sm btn-secondary" disabled={!note.trim()} onClick={revise} data-testid="bm-agent-revise">{t('ui.ProjectAgentView.askInChat')}</button></div>
+        <div className="lk-acts br-acts"><Act small icon="forum" disabled={!note.trim()} onClick={revise} data-testid="bm-agent-revise">{t('ui.ProjectAgentView.askInChat')}</Act></div>
       </div>
     </div>
   );
@@ -127,14 +127,14 @@ export function ProjectAgent({ name, agent, delivery }: { name: string; agent: A
     if (send(`Use the pipeline on ${name} for this change; choose its profile from the change itself.\nTitle: ${name60}\nRequirement: ${text}`, name60)) { setWork(''); setTitle(''); }
   };
   return (
-    <div data-testid="bm-panel-agent">
+    <div className="br-pad" data-testid="bm-panel-agent">
       {agent === undefined ? <p className="pl-quiet">{t('ui.BrainPage.deliveryFiles')} {delivery.join(', ') || t('ui.ProjectAgentView.none')}</p>
         : agent === null ? (
           <div data-testid="bm-agent-none">
             <p className="text-body">{t('ui.BrainPage.agentNone')}</p>
             <p className="pl-quiet">{t('ui.BrainPage.agentNoneHow')}</p>
-            <div className="bt-acts"><button type="button" className="btn-md btn-primary" data-testid="bm-agent-generate"
-              onClick={() => send(`Draft the Project Agent of the ${name} Brain from its DDD (s_project-manager P3b, artifact_cli project-agent-draft) and tell me what it holds.`, t('ui.BrainPage.labelDraft'))}>{t('ui.BrainPage.agentGenerate')}</button></div>
+            <div className="lk-acts br-acts"><Act main icon="edit_note" data-testid="bm-agent-generate"
+              onClick={() => send(`Draft the Project Agent of the ${name} Brain from its DDD (s_project-manager P3b, artifact_cli project-agent-draft) and tell me what it holds.`, t('ui.BrainPage.labelDraft'))}>{t('ui.BrainPage.agentGenerate')}</Act></div>
           </div>
         ) : <Definition brain={name} agent={agent}
           onRevise={(note) => send(`Change the Project Agent of the ${name} Brain (project-agent.yaml): ${note}\nGive each change its source, check it with project_agent.validate, and tell me what you changed.`, t('ui.BrainPage.labelChange'))} />}
@@ -142,9 +142,9 @@ export function ProjectAgent({ name, agent, delivery }: { name: string; agent: A
         <h4 className="br-h">{t('ui.BrainPage.sendWork')}</h4>
         <input className="bt-draft" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('ui.BrainPage.titlePlaceholder')} aria-label={t('ui.BrainPage.titlePlaceholder')} maxLength={60} data-testid="bm-agent-title" />
         <textarea className="bt-draft" value={work} onChange={(e) => setWork(e.target.value)} rows={3} placeholder={t('ui.BrainPage.reqPlaceholder', { name })} aria-label={t('ui.BrainPage.reqPlaceholder', { name })} data-testid="bm-agent-req" />
-        <div className="bt-acts">
+        <div className="lk-acts br-acts">
           <span className="pl-quiet flex-1">{t('ui.BrainPage.runsIn')}</span>
-          <button type="button" className="btn-md btn-primary" disabled={!work.trim()} onClick={submit} data-testid="bm-agent-submit">{t('ui.BrainPage.submit')}</button>
+          <Act main icon="send" disabled={!work.trim()} onClick={submit} data-testid="bm-agent-submit">{t('ui.BrainPage.submit')}</Act>
         </div>
       </section>
     </div>

@@ -2557,9 +2557,6 @@
     "decide": {
       "sure": "Sure?",
       "cancel": "Cancel",
-      "escalation": {
-        "recommended": " (Swarm's pick)"
-      },
       "governance": {
         "accept": "Approve",
         "reject": "Reject",
@@ -2617,7 +2614,6 @@
       "none": "No monthly mistake audit yet: the first one runs on the 1st of next month."
     },
     "thisWeekNone": "this week: too few conversations yet",
-    "of": "last 4 weeks · {{n}} conversations",
     "pts_one": "{{sign}} {{count}} point",
     "pts_other": "{{sign}} {{count}} points",
     "was": "at equal length {{now}}, 4 weeks before {{before}}",
@@ -2735,7 +2731,8 @@
       "cdf_user_check": "Checking your words",
       "cdf_health": "Reading what was written",
       "cdf": "Other",
-      "cdf_s4": "Code changes"
+      "cdf_s4": "Code changes",
+      "cdf_s4_correction": "Correcting old knowledge from code changes"
     },
     "reading": {
       "title": "What the model that read them says",
@@ -3727,7 +3724,10 @@
       "chatFailed": "This chat could not be read.",
       "noMessages": "No messages",
       "older": "Earlier messages",
-      "olderFailed": "Could not be read. Try again"
+      "olderFailed": "Could not be read. Try again",
+      "last": "Where you left off",
+      "read": "Read what was said",
+      "quiet": "Earlier and automatic"
     },
     "OfficeRenderer": {
       "truncatedRows": "Showing the first {{shown}} of {{total}} rows. Open the file for the rest.",
@@ -4602,8 +4602,8 @@
     },
     "TreeNodeRow": {
       "linkedFolder": "Linked folder",
-      "newItem": "New item",
-      "moreActions": "More actions"
+      "moreActions": "More actions",
+      "changed": "Changed"
     },
     "VirtualizedTree": {
       "unsaved": "“{{name}}” is open here with unsaved edits. Save or discard them first.",
@@ -4611,11 +4611,13 @@
       "knowledge": "Knowledge",
       "projects": "Projects",
       "other": "Other",
-      "system": "System",
+      "system": "System files",
       "renameFailed": "Rename failed: {{reason}}",
       "moveFailed": "Move failed: {{reason}}",
       "createFailed": "Create failed: {{reason}}",
-      "unknownError": "Unknown error"
+      "unknownError": "Unknown error",
+      "quiet": "Rarely needed",
+      "systemNote": "SwarmAI's own files. Changing them can stop parts of the app from working."
     },
     "hiveComponents": {
       "deployNew": "Deploy New Hive",
@@ -4701,7 +4703,8 @@
       "justNow": "just now",
       "minutesAgo": "{{n}} min ago",
       "hoursAgo": "{{n}} h ago",
-      "daysAgo": "{{n}} d ago"
+      "daysAgo": "{{n}} d ago",
+      "showChanged": "Open the folders with changes"
     },
     "ErrorBoundary": {
       "tabError": "This tab encountered an error",
@@ -6182,7 +6185,7 @@
     },
     "BetterView": {
       "name": "Is it getting better",
-      "title": "In the last 4 weeks, {{pct}}% of conversations needed no correction",
+      "title": "of conversations needed no correction in the last 4 weeks",
       "comma": ", ",
       "tooEarly": "Too early to say whether it is getting better",
       "theLevel": "how it is doing",
@@ -6202,13 +6205,13 @@
       "learned": "Learned this week",
       "fixes": "Swarm is fixing",
       "causes": "Where mistakes come from",
-      "checks": "Checks: {{passed}} of {{n}} pass",
+      "checks": "Checks passed",
       "checksNone": "Checks: not run yet",
       "check_pass": "passes",
       "check_fail": "fails",
       "check_no_data": "nothing to measure yet",
-      "cost7d": "Cost, 7 days: {{usd}}",
-      "cost30d": "Cost, 30 days: {{usd}}",
+      "cost7d": "Cost, 7 days",
+      "cost30d": "Cost, 30 days",
       "perUseful": "{{usd}} per useful entry",
       "recall": "Does looking things up find something",
       "how": "How it learns",
@@ -6239,7 +6242,9 @@
       "checksName": "Checks",
       "costName": "Cost",
       "learnedName": "What was learned",
-      "storeProjectsName": "Project Brains"
+      "storeProjectsName": "Project Brains",
+      "recentWeeks_one": "Green: the last {{count}} week",
+      "recentWeeks_other": "Green: the last {{count}} weeks"
     },
     "BrainPage": {
       "title": "What Swarm knows",
@@ -6265,7 +6270,6 @@
       "toOverview": "Back to the overview",
       "comma": ", ",
       "colon": ": ",
-      "stop": ".",
       "fromThisWeek": "{{n}} from this week",
       "entries_one": "{{n}} entry",
       "entries_other": "{{n}} entries",
@@ -6281,8 +6285,7 @@
       "markNoRunner": "It has no Runner Agent yet",
       "describePrompt": "Write one line that says what the {{name}} Brain is about (the description in {{file}}). It is: ",
       "markName": "Its name is taken by the built-in General: rename it",
-      "deeper": "The deeper the colour, the more of it is from this week.",
-      "dotMeans": "An orange dot: something there needs work; the cell says what.",
+      "dotMeans": "something is not finished there",
       "brainsLoading": "Reading the Brains…",
       "brainsFailed": "The Brains could not be read: {{error}}",
       "searchAll": "Ask what it knows: every Brain, memory and the library",
@@ -6537,7 +6540,11 @@
       "runnerNone": "There is no Runner Agent yet: it is written when the workspace starts.",
       "flowBody": "The message goes to chat. Swarm asks you for the destination (which package, where it goes, prepare it only or publish it), checks the package for anything that must not leave, and builds it. Nothing about where it goes is set in the Brain ahead of time.",
       "emitNotPublish": "<strong>Preparing is not publishing:</strong> preparing only builds a package for you to review; publishing sends it outside, and anything the content check finds (secrets, paths from this computer, internal text) stops it.",
-      "cloudUnsupported": "Cloud storage (e.g. S3) → <b>not supported yet</b>."
+      "cloudUnsupported": "Cloud storage (e.g. S3) → <b>not supported yet</b>.",
+      "seeMore": "More to look at",
+      "share": "Share from this week",
+      "shareLess": "less",
+      "shareMore": "more"
     },
     "NeedsPage": {
       "reading": "Reading what waits for you…",
@@ -6593,7 +6600,6 @@
       "saidDone": "Done: {{title}}",
       "undo": "Undo",
       "toSwarm": "Hand to Swarm",
-      "toSwarmLabel": "Hand to Swarm: {{title}}",
       "toChat": "Do it in a chat",
       "toChatHint": "Puts it, with everything it holds, into a free chat; you read it and send it",
       "markDone": "Done",
@@ -6682,7 +6688,13 @@
       "unsaved": "changes not saved",
       "noSession": "That conversation is not there any more.",
       "changedMeanwhile": "Changed by someone else while you were editing. {{what}}. Save again to replace it with yours.",
-      "sessionUnread": "Could not open that conversation. Try again."
+      "sessionUnread": "Could not open that conversation. Try again.",
+      "swarmPick": "Swarm's pick",
+      "oneDecides": "One press decides it",
+      "next": "After this",
+      "write": "Add",
+      "quiet": "Nothing for you to do",
+      "goBots": "Go to Bots"
     },
     "chatPictures": {
       "open": "Open in the Canvas to mark it up",

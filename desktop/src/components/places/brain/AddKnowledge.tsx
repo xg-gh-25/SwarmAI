@@ -7,6 +7,7 @@
  * @exports AddKnowledge
  */
 import { useTranslation } from 'react-i18next';
+import { Act } from '../../look';
 import { MaterialPicker, type MaterialRow } from '../../layout/StarterMaterial';
 import { buildAddKnowledgePrompt } from '../../../utils/newBrainDispatch';
 import { useBrainPage, useDraft } from './brainPageApi';
@@ -25,11 +26,11 @@ export function AddKnowledge({ name }: { name: string }) {
     <div className="flex flex-col gap-3" data-testid="bm-add">
       <p className="pl-quiet">{t('ui.BrainPage.addHint')}</p>
       <MaterialPicker items={items} setItems={setItems} draft={draft} setDraft={setDraft} testPrefix="bm-add" emptyText={t('ui.BrainPage.addEmpty')} />
-      <div className="bt-acts">
+      <div className="lk-acts">
         <span className="pl-quiet flex-1">
           {items.length ? t('ui.BrainPage.addCounts', { distill: counts('DISTILL'), shelf: counts('SHELF'), count: counts('GOVERN') }) : t('ui.BrainPage.addNothing')}
         </span>
-        <button type="button" className="btn-md btn-primary" disabled={!items.length} onClick={send} data-testid="bm-add-send">{t('ui.BrainPage.addSend')}</button>
+        <Act main icon="send" disabled={!items.length} onClick={send} data-testid="bm-add-send">{t('ui.BrainPage.addSend')}</Act>
       </div>
     </div>
   );

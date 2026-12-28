@@ -1,6 +1,6 @@
 /** libraryHow — where the library comes from and how it is used, in four steps with this
- *  library's own numbers: written, stored, made findable, found. The last quiet line of
- *  LibraryView.
+ *  library's own numbers: written, stored, made findable, found. The last of
+ *  LibraryView's tiles.
  *
  *  @exports LibraryHow */
 import { useTranslation } from 'react-i18next';
@@ -23,7 +23,7 @@ export function LibraryHow({ recent, counts, native, folders }: {
     { key: 'recalled', name: t('ui.LibraryView.howRecalled'), what: t('ui.LibraryView.howRecalledWhat'), more: [t('ui.LibraryView.howRecalled1'), t('ui.LibraryView.howRecalled2')] },
   ];
   return (
-    <ol className="bv-steps" data-testid="library-how">
+    <ol className="bv-steps bv-pad" data-testid="library-how">
       {steps.map((s) => (
         <li key={s.key} data-testid={`library-how-${s.key}`}><small>{s.name}</small><b>{s.what}</b>{s.more.map((x) => <span key={x}>{x}</span>)}</li>
       ))}

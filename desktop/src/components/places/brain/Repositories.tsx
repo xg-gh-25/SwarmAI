@@ -15,13 +15,16 @@ import { getCodeIntelGraphs, getCodeIntelSummary, triggerReindex, type CodeIntel
 import { CodeGraph } from '../../code-intel/CodeGraph';
 import { RepoShip } from '../../ship/RepoShip';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
+import { Act, Icon, Tag } from '../../look';
+import { FileRow } from '../kit';
 import { relativeTime } from '../time';
 import { agoText } from './when';
 import { errorText } from './betterParts';
+import { Fold } from './Fold';
 
 export function Repositories({ name, hasGraph, hasDocs }: { name: string; hasGraph: boolean; hasDocs: boolean }) {
   return (
-    <div data-testid="brain-repositories">
+    <div className="br-pad" data-testid="brain-repositories">
       <LocalRoots name={name} />
       {hasDocs && <RepoDocuments name={name} />}
       {hasGraph && <Graph name={name} />}
@@ -58,14 +61,18 @@ function LocalRoots({ name }: { name: string }) {
     <div data-testid="local-roots-card">
       {roots.map((r) => (
         <div key={r.path} className="br-root" data-testid="local-root">
+          <span className="lk-mark" data-hue={5}><Icon n="code" size="xs" /></span>
           <div>
-            <b>{r.path.split('/').filter(Boolean).pop() ?? r.path}</b>
-            <small>{t(r.graphBuilt ? 'ui.BrainPage.readIntoBrain' : 'ui.BrainPage.buildingGraph')}</small>
-            <button type="button" className="btn-sm btn-ghost" disabled={busy === r.path} onClick={() => remove(r.path)} data-testid="local-root-remove">{t('ui.BrainPage.remove')}</button>
+            <div className="lk-acts">
+              <b>{r.path.split('/').filter(Boolean).pop() ?? r.path}</b>
+              <Tag icon={r.graphBuilt ? 'check' : 'hourglass_empty'} hue={r.graphBuilt ? 'good' : undefined}>{t(r.graphBuilt ? 'ui.BrainPage.readIntoBrain' : 'ui.BrainPage.buildingGraph')}</Tag>
+              <span className="lk-gap" />
+              <Act small icon="link_off" disabled={busy === r.path} onClick={() => remove(r.path)} data-testid="local-root-remove">{t('ui.BrainPage.remove')}</Act>
+            </div>
+            <p className="pl-quiet">{r.path}</p>
+            <p className="pl-quiet">{t('ui.BrainPage.rootNote', { source: t(ROOT_SOURCE[r.source ?? ''] ?? 'ui.BrainPage.rootFromMachine') })}</p>
+            <RepoShip path={r.path} />
           </div>
-          <p className="pl-quiet br-path">{r.path}</p>
-          <p className="pl-quiet">{t('ui.BrainPage.rootNote', { source: t(ROOT_SOURCE[r.source ?? ''] ?? 'ui.BrainPage.rootFromMachine') })}</p>
-          <RepoShip path={r.path} />
         </div>
       ))}
       {error && <p className="bt-note" data-tone="error" role="alert" data-testid="local-root-refused">{error}</p>}
@@ -73,20 +80,9 @@ function LocalRoots({ name }: { name: string }) {
   );
 }
 
-/** What is large is read once it is unfolded. */
-function Fold({ title, testid, children, side }: { title: string; testid: string; side?: ReactNode; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <section className="br-fold" data-testid={testid}>
-      <button type="button" className="br-part text-left" data-row aria-expanded={open} onClick={() => setOpen(!open)} data-testid={`${testid}-toggle`}><b>{title}</b>{side && <small>{side}</small>}</button>
-      {open && <div className="br-fold-body">{children()}</div>}
-    </section>
-  );
-}
-
 function Graph({ name }: { name: string }) {
   const { t } = useTranslation();
-  return <Fold title={t('ui.BrainPage.codeGraph')} side={t('ui.BrainPage.codeGraphIs')} testid="codegraph">{() => <GraphBody name={name} />}</Fold>;
+  return <Fold icon="account_tree" hue={5} title={t('ui.BrainPage.codeGraph')} side={t('ui.BrainPage.codeGraphIs')} testid="codegraph">{() => <GraphBody name={name} />}</Fold>;
 }
 
 /** Several repositories with a graph: one is picked; the status and the graph follow it. */
@@ -146,11 +142,11 @@ function GraphStatus({ name, repo }: { name: string; repo?: string }) {
   const reindex = () => { setError(''); setIndexing(true); triggerReindex(name).catch((e: unknown) => { setIndexing(false); setError(errorText(e)); }); };
   if (!summary) return null;
   return (
-    <div className="bt-acts" data-testid="codeintel-status">
+    <div className="lk-acts" data-testid="codeintel-status">
       <span className="pl-quiet flex-1">{t('ui.BrainPage.symbols', { count: summary.symbolCount, n: summary.symbolCount.toLocaleString() })}
         <span data-tone={summary.freshnessStatus === 'stale' ? 'soon' : undefined} data-testid="codeintel-age"> · {summary.freshnessStatus === 'rebuilding' ? t('ui.BrainPage.rebuilding') : indexedAge(summary.lastIndexedAt, t)}</span>
       </span>
-      <button type="button" className="btn-sm btn-secondary" disabled={indexing} onClick={reindex} data-testid="codeintel-reindex">{t(indexing ? 'ui.BrainPage.indexing' : 'ui.BrainPage.reindex')}</button>
+      <Act small icon="refresh" disabled={indexing} onClick={reindex} data-testid="codeintel-reindex">{t(indexing ? 'ui.BrainPage.indexing' : 'ui.BrainPage.reindex')}</Act>
       {error && <p className="bt-note" data-tone="error" role="alert">{error}</p>}
     </div>
   );
@@ -163,7 +159,7 @@ const LATER: Array<{ tier: SpecDoc['tier']; labelKey: string }> = [
 
 function RepoDocuments({ name }: { name: string }) {
   const { t } = useTranslation();
-  return <Fold title={t('ui.BrainPage.repoDocuments')} side={t('ui.BrainPage.repoDocumentsIs')} testid="specs">{() => <Documents name={name} />}</Fold>;
+  return <Fold icon="description" hue={5} title={t('ui.BrainPage.repoDocuments')} side={t('ui.BrainPage.repoDocumentsIs')} testid="specs">{() => <Documents name={name} />}</Fold>;
 }
 
 function Documents({ name }: { name: string }) {
@@ -184,27 +180,23 @@ function Documents({ name }: { name: string }) {
 function RepoList({ repo, named, shown, onShow }: { repo: SpecRepo; named: boolean; shown: string | null; onShow: (path: string) => void }) {
   const { t } = useTranslation();
   const row = (path: string, side?: ReactNode, flags?: string[] | null) => (
-    <li key={path}>
-      <button type="button" className="pl-file font-mono" data-open={shown === path || undefined} data-testid="spec-doc" onClick={() => onShow(path)}
-        title={flags?.length ? t('ui.BrainPage.flaggedTitle', { flags: flags.join(', ') }) : path}>
-        <span>{path}</span>{side}
-        {!!flags?.length && <span className="material-symbols-outlined icon-xs" aria-label={t('ui.BrainPage.flagged')}>warning</span>}
-      </button>
-    </li>
+    <FileRow key={path} hue={5} side={side} open={shown === path} testid="spec-doc" onOpen={() => onShow(path)}
+      hint={flags?.length ? t('ui.BrainPage.flaggedTitle', { flags: flags.join(', ') }) : path}
+      title={<>{path}{!!flags?.length && <span className="material-symbols-outlined icon-xs br-flagged" role="img" aria-label={t('ui.BrainPage.flagged')}>warning</span>}</>} />
   );
   const first = repo.docs.filter((d) => d.tier === 1);
   return (
     <div data-testid="spec-repo">
       {named && <h5 className="br-h">{repo.repo}</h5>}
-      {first.length ? <ul>{first.map((d) => row(d.path, undefined, d.flags))}</ul> : <p className="pl-quiet">{t('ui.BrainPage.noReadme')}</p>}
+      {first.length ? first.map((d) => row(d.path, undefined, d.flags)) : <p className="pl-quiet">{t('ui.BrainPage.noReadme')}</p>}
       {LATER.map(({ tier, labelKey }) => {
         const docs = repo.docs.filter((d) => d.tier === tier);
-        return docs.length > 0 && <details key={tier} data-testid={`spec-tier-${tier}`}><summary className="pl-quiet">{t(labelKey)} ({docs.length})</summary><ul>{docs.map((d) => row(d.path, undefined, d.flags))}</ul></details>;
+        return docs.length > 0 && <Fold key={tier} title={`${t(labelKey)} (${docs.length})`} testid={`spec-tier-${tier}`}>{() => docs.map((d) => row(d.path, undefined, d.flags))}</Fold>;
       })}
       {repo.api_contracts.length > 0 && (
-        <details data-testid="spec-api"><summary className="pl-quiet">{t('ui.BrainPage.apiContracts')} ({repo.api_contracts.length})</summary>
-          <ul>{repo.api_contracts.map((a) => row(a.path, <small>{a.format}, {a.items}</small>))}</ul>
-        </details>
+        <Fold title={`${t('ui.BrainPage.apiContracts')} (${repo.api_contracts.length})`} testid="spec-api">
+          {() => repo.api_contracts.map((a) => row(a.path, <>{a.format}, {a.items}</>))}
+        </Fold>
       )}
     </div>
   );
@@ -216,7 +208,7 @@ function DocumentText({ name, repo, path, onClose }: { name: string; repo: strin
   const { data: text, error, refetch } = useBrainSpecDoc(name, repo, path);
   return (
     <div className="br-doc" data-testid="spec-doc-view">
-      <div className="bt-acts"><b className="font-mono text-small flex-1">{path}</b><button type="button" className="btn-sm btn-ghost" onClick={onClose} data-testid="spec-doc-close">{t('common.button.close')}</button></div>
+      <div className="lk-acts"><b className="font-mono text-small flex-1">{path}</b><Act small icon="close" onClick={onClose} data-testid="spec-doc-close">{t('common.button.close')}</Act></div>
       <p className="pl-quiet">{t('ui.BrainPage.plainText')}</p>
       {error ? <OverlayError compact message={t('ui.BrainPage.docOpenFailed')} onRetry={() => { void refetch(); }} /> : text === undefined ? <OverlayLoading /> : <pre>{text}</pre>}
     </div>

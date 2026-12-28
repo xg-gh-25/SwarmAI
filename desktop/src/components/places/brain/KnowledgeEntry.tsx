@@ -13,6 +13,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { BrainHit } from '../../../services/ddd';
+import { Act, Go, Tag, type Hue } from '../../look';
 import { Entry } from '../kit';
 import type { PageFile } from '../pageFiles';
 import { GENERAL, type ViewKey } from './brainRows';
@@ -24,6 +25,9 @@ import { whenText } from './when';
 const TYPES = new Set(['principle', 'correction', 'decision', 'model', 'guideline', 'pitfall', 'process']);
 /** A type in the person's words; '' for a paragraph of a document. */
 export const typeName = (type: string, t: TFunction) => (TYPES.has(type) ? t(`ui.BrainPage.type_${type}`) : '');
+
+/** What is decided and what was corrected are told apart at a glance; the rest is one colour. */
+const HUE: Record<string, Hue> = { decision: 0, correction: 3, pitfall: 4 };
 
 const isGeneral = (name: string | null) => name === 'General';
 /** Where it belongs: its Brain, or the store. */
@@ -54,18 +58,20 @@ export function KnowledgeEntry({ hit, words, within, preview, note }: {
   const [open, setOpen] = useState(false);
   const day = whenText(hit.date, i18n.language, t);
   const { path } = hit;
+  const type = within ? typeName(hit.type, t) : '';
   const where = [t(hit.section ? 'ui.BrainPage.writtenIn' : 'ui.BrainPage.writtenInDoc', { doc: hit.doc, section: hit.section }),
     hit.archived && t('ui.BrainPage.fromArchive')].filter(Boolean).join(t('ui.BrainPage.comma'));
   return (
     <Entry testid="brain-entry" open={open} onToggle={() => setOpen(!open)}
       title={<><FoundWords text={hit.title} words={words} />
         {preview && !open && hit.text && <span className="br-preview"><FoundWords text={inALine(hit.text)} words={words} /></span>}</>}
-      side={<>{typeName(hit.type, t) && within ? <span>{typeName(hit.type, t)}</span> : null}{!within && <span className="br-where">{storeName(hit, t)}</span>}{day && <span>{day}</span>}</>}>
+      side={<>{type && <Tag hue={HUE[hit.type] ?? 5}>{type}</Tag>}{!within && <span className="br-where">{storeName(hit, t)}</span>}{day && <span>{day}</span>}</>}>
       {hit.text ? <Prose text={hit.text} words={words} /> : <p className="pl-quiet">{t('ui.BrainPage.noMore')}</p>}
       <p className="pl-quiet br-written">{where}{note}</p>
-      <div className="bt-acts">
-        {path && <button type="button" className="btn-sm btn-secondary" aria-pressed={doc.path === path} onClick={() => doc.open(path, hit.doc)} data-testid="entry-doc">{t('ui.BrainPage.original')}</button>}
-        {hit.brain && !within && <button type="button" className="btn-sm btn-ghost" onClick={() => go(isGeneral(hit.brain) ? GENERAL : hit.brain!)} data-testid="entry-brain">{t('ui.BrainPage.openBrain', { name: storeName(hit, t) })}</button>}
+      <div className="lk-acts br-acts">
+        {path && <Act small icon="article" aria-pressed={doc.path === path} onClick={() => doc.open(path, hit.doc)} data-testid="entry-doc">{t('ui.BrainPage.original')}</Act>}
+        {hit.brain && !within && <Act small icon="hexagon" onClick={() => go(isGeneral(hit.brain) ? GENERAL : hit.brain!)} data-testid="entry-brain">{t('ui.BrainPage.openBrain', { name: storeName(hit, t) })}</Act>}
+        <span className="lk-gap" />
         {hit.store !== 'code' && hit.store !== 'repository' && <NotRight entry={hit} />}
       </div>
     </Entry>
@@ -74,8 +80,9 @@ export function KnowledgeEntry({ hit, words, within, preview, note }: {
 
 const keyOf = (h: BrainHit, i: number) => h.anchor ?? `${h.path ?? h.doc}:${h.line ?? i}:${h.title}`;
 
-export function KnowledgeEntries({ hits, first = 5, testid, ...each }: {
-  hits: BrainHit[]; first?: number; testid: string; words?: string; within?: ViewKey; preview?: boolean; note?: (h: BrainHit) => ReactNode;
+/** `card`: on a card of its own; without it the list stands in one already. */
+export function KnowledgeEntries({ hits, first = 5, testid, card, ...each }: {
+  hits: BrainHit[]; first?: number; testid: string; card?: boolean; words?: string; within?: ViewKey; preview?: boolean; note?: (h: BrainHit) => ReactNode;
 }) {
   const { t } = useTranslation();
   const { gone } = useBrainPage();
@@ -89,11 +96,12 @@ export function KnowledgeEntries({ hits, first = 5, testid, ...each }: {
     setLimit(limit + Math.max(first, 50));
     requestAnimationFrame(() => list.current?.querySelectorAll<HTMLElement>('.pl-entry > button')[limit]?.focus());
   };
-  return (
-    <div ref={list} data-testid={testid}>
+  if (!all.length) return null;
+  const rows = (
+    <div ref={list} className="lk-rows" data-testid={testid}>
       {all.slice(0, limit).map((h, i) => <KnowledgeEntry key={keyOf(h, i)} hit={h} {...same} note={note?.(h)} />)}
-      {more > 0 && <button type="button" className="bt-link br-more" onClick={showMore} data-testid={`${testid}-more`}>
-        {t('ui.BrainPage.showMore', { count: more, n: more.toLocaleString() })}</button>}
+      {more > 0 && <Go down onClick={showMore} data-testid={`${testid}-more`}>{t('ui.BrainPage.showMore', { count: more, n: more.toLocaleString() })}</Go>}
     </div>
   );
+  return card ? <div className="lk-card">{rows}</div> : rows;
 }

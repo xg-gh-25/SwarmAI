@@ -47,7 +47,8 @@ describe('WorkPanel', () => {
     expect(within(screen.getByTestId('work-brief')).getAllByText(/./).map((p) => p.textContent)).toEqual(['Brief', 'Who: ACME leadership', 'Thesis: one line']);
     tab('outputs');
     const [deck, slides] = within(screen.getByTestId('work-outputs')).getAllByRole('button');
-    expect([deck.textContent, slides.textContent]).toEqual(['deck.html2.3 MB', 'slides31 files']);
+    const said = (b: HTMLElement) => [...b.querySelectorAll(':scope > :not(.material-symbols-outlined)')].map((x) => x.textContent).join('');
+    expect([said(deck), said(slides)]).toEqual(['deck.html2.3 MB', 'slides31 files']);
     expect(slides).toBeDisabled();
     fireEvent.click(deck);
     expect(onFile).toHaveBeenCalledWith(`${DECK_DIR}/out/deck.html`);

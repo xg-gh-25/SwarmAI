@@ -4,10 +4,11 @@
  * the sizes of the files (GET /eval/context-health/lite). Pure; nothing is counted twice.
  *
  * @exports BrainEntry, EntryGraph, Source, SOURCES, FILE_OF, GROUPS, Group, groupOf, typeKey, withSource,
- *   entryTitle, matches, around, and for the files: TokenFileRow, TokenBlock, NorthStar,
- *   ContextLite, OWNERS_BAR, OWNERS_LIST, ownerTint, groupsOf, earlierOf, partlyInjected, k1,
+ *   entryTitle, shortTitle, matches, around, and for the files: TokenFileRow, TokenBlock, NorthStar,
+ *   ContextLite, OWNERS_BAR, OWNERS_LIST, ownerHue, groupsOf, earlierOf, partlyInjected, k1,
  *   kRound, pctOf, baseName, contextFile, ArchiveList, ArchiveHit
  */
+import type { Hue } from '../../look';
 import type { PageFile } from '../pageFiles';
 
 export type Source = 'memory' | 'evolution' | 'rules';
@@ -39,6 +40,10 @@ export const typeKey = (type: string) => type.replace(/-/g, '_');
 
 /** An entry with an id and no title of its own is called by the id. */
 export const entryTitle = (e: RawEntry) => e.label || (e.label === '' && e.id) || e.title;
+
+/** A title without what a correction is noticed by ("…; signal: …", "…; the signal is …"): that
+ *  part is for its opened row. */
+export const shortTitle = (title: string) => title.replace(/\s*[;；]\s*(?:the\s+)?signal(?:\s+is\b|\s*[:：]).*$/is, '') || title;
 
 /** The entries of a file, each with a key that stays its own when another one leaves. */
 export function withSource(source: Source, g: EntryGraph | undefined): BrainEntry[] {
@@ -90,12 +95,9 @@ export interface ArchiveHit { title: string; snippet: string; source_file: strin
 export const OWNERS_BAR = ['system', 'user', 'agent', 'auto'];
 /** what changes first */
 export const OWNERS_LIST = ['agent', 'user', 'system', 'auto'];
-const OWNER_TINT: Record<string, string> = {
-  system: 'var(--color-text-dim)', user: 'var(--color-primary)', agent: 'var(--color-zone-cognitive)',
-  // generated: never a second grey beside the built-in files'
-  auto: 'var(--line-judge)',
-};
-export const ownerTint = (o: string) => OWNER_TINT[o] ?? 'var(--color-text-muted)';
+// the person's and what Swarm learned as on the page above; generated: never a second grey
+const OWNER_HUE: Record<string, Hue> = { system: 5, user: 2, agent: 3, auto: 0 };
+export const ownerHue = (o: string): Hue => OWNER_HUE[o] ?? 1;
 
 /** A size in K with one decimal: 15269 → "15.3K". */
 export const k1 = (n: number) => `${(n / 1000).toFixed(1)}K`;

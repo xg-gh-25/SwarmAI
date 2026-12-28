@@ -5,21 +5,23 @@
  * Shows the repo's LOCAL MAIN checkout: first level from
  * `overlayQuery.workspaceRepoTree(key)`, each folder's children fetched the first
  * time it is opened (`workspaceLocationsService.expand`). It reads nothing of any
- * other location, run or session. State (open folders, filter, show-hidden, scroll,
+ * other location, run or session. State (open folders, filter, show-hidden,
  * selection) lives in this pane, which stays mounted while the overlay is open, so
- * switching away and back restores it.
+ * switching away and back restores it. Its facts and tools stand in the bar of the page (`bar`,
+ * WorkspaceOverlay); the tree is a card as long as its rows, in the scroll of the page.
  *
  * Rows: chevron, folder icon or `FileTypeIcon`, name, then `N changed` (folder) or
  * the M / U / D mark (file); hovering a file swaps that for Copy path. A click opens a file
- * beside the page.
+ * beside the page. "N changed" in the bar unfolds every folder that holds a change.
  * Keys: ↑ ↓ select (with a file open: open the one before or after), ← → collapse / expand,
  * ↵ open (folder: toggle), Shift+F10 or the menu key: the row's menu, as by right-click:
  * Open / Copy path. No write action exists here.
  *
  * Exports: `RepoPane`, `flattenRows` (pure, tested), `REPO_FOOT` (the footer text i18n key).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { overlayQuery } from '../layout/overlayQueries';
@@ -29,11 +31,13 @@ import { copyPathNow } from '../common/CopyPathButton';
 import { workspaceLocationsService, type WorkspaceLocation } from '../../services/workspace';
 import type { TreeNode, GitStatus } from '../../types';
 import { clearOnEscape } from '../bots/kit';
+import { Act, Find, Tag } from '../look';
 import { usePageCanvas } from '../places/PageCanvas';
 import { pageFiles } from '../places/pageFiles';
 import { FileWalk } from './FileWalk';
 import { resolvePath } from './openPath';
 import { RowMenu } from './RowMenu';
+import { useKeepInSight } from './TreeRows';
 import { LocationHeader, PaneFooter, TreeSkeleton3 } from './workspaceParts';
 
 /** i18n key of the pane footer text ("local main · read-only"). */
@@ -47,6 +51,9 @@ const MARK: Partial<Record<GitStatus, [string, string]>> = {
   renamed: ['R', 'var(--color-git-renamed)'],
   conflicting: ['C', 'var(--color-git-conflicting)'],
 };
+
+/** Most folders one press of "N changed" unfolds: each is a read. */
+const MAX_UNFOLD = 40;
 
 export interface Row { node: TreeNode; depth: number; open: boolean; loading: boolean }
 
@@ -75,7 +82,7 @@ export function flattenRows(
   return out;
 }
 
-export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: boolean }) {
+export function RepoPane({ loc, active, bar }: { loc: WorkspaceLocation; active: boolean; bar: HTMLElement | null }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const treeQ = useQuery(overlayQuery.workspaceRepoTree(loc.key));
@@ -88,8 +95,7 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
   const [menu, setMenu] = useState<{ x: number; y: number; node: TreeNode } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollTop = useRef(0);
+  const card = useRef<HTMLDivElement>(null);
 
   const abs = useCallback((rel: string) => `${loc.path}/${rel}`, [loc.path]);
   // what the file routes call this checkout: asked once, by one of its files; asked again with
@@ -113,13 +119,15 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
   }, [rootBy, openBeside]);
   const isOpen = (rel: string) => !!file && (file.path === root + rel || file.path === abs(rel));
 
-  const load = useCallback(async (path: string) => {
+  const load = useCallback(async (path: string): Promise<TreeNode[]> => {
     setLoading((s) => new Set(s).add(path));
     try {
       const children = await workspaceLocationsService.expand(loc.key, path);
       setKids((m) => new Map(m).set(path, children));
+      return children;
     } catch {
       setOpen((s) => { const n = new Set(s); n.delete(path); return n; });
+      return [];
     } finally {
       setLoading((s) => { const n = new Set(s); n.delete(path); return n; });
     }
@@ -134,6 +142,22 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
     });
     if (!open.has(n.path) && !kids.has(n.path) && !Array.isArray(n.children) && !n.isSymlink) void load(n.path);
   }, [open, kids, load]);
+
+  const showChanged = () => {
+    const holds = (n: TreeNode) => n.type === 'directory' && !!n.changedCount && !n.isSymlink;
+    const top = treeQ.data ?? [];
+    if (top.some((n) => n.hidden && (n.changedCount || n.gitStatus))) setShowHidden(true);
+    setQuery('');
+    let left = MAX_UNFOLD;
+    const unfold = async (nodes: TreeNode[]): Promise<void> => {
+      const next = nodes.filter(holds).slice(0, left);
+      left -= next.length;
+      if (!next.length) return;
+      setOpen((s) => new Set([...s, ...next.map((n) => n.path)]));
+      await Promise.all(next.map(async (n) => unfold(kids.get(n.path) ?? n.children ?? await load(n.path))));
+    };
+    void unfold(top);
+  };
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -178,13 +202,10 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
     if (!files.includes(path)) return;
     const rel = path.slice(root.length);
     setSelected(rel);
-    scrollRef.current?.querySelector(`[data-testid="${CSS.escape(`repo-row-${rel}`)}"]`)?.scrollIntoView?.({ block: 'nearest' });
+    card.current?.querySelector(`[data-testid="${CSS.escape(`repo-row-${rel}`)}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [active, path, files, root, treeQ.data]);
 
-  // keep the scroll position across a switch away and back (a hidden pane may lose it)
-  useLayoutEffect(() => {
-    if (active && scrollRef.current) scrollRef.current.scrollTop = scrollTop.current;
-  }, [active]);
+  useKeepInSight(card, active ? path : null, () => card.current?.querySelector('[data-open]')?.scrollIntoView?.({ block: 'nearest' }));
   const tree = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback((back: boolean) => { setMenu(null); if (back) tree.current?.focus(); }, []);
 
@@ -197,14 +218,14 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
       e.preventDefault();
       const j = Math.min(rows.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)));
       setSelected(rows[j].node.path);
-      scrollRef.current?.querySelector(`[data-row-index="${j}"]`)?.scrollIntoView?.({ block: 'nearest' });
+      card.current?.querySelector(`[data-row-index="${j}"]`)?.scrollIntoView?.({ block: 'nearest' });
     } else if (e.key === 'ArrowRight' && row.node.type === 'directory' && !row.open) {
       e.preventDefault(); toggle(row.node);
     } else if (e.key === 'ArrowLeft' && row.open) {
       e.preventDefault(); toggle(row.node);
     } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault();
-      const at = scrollRef.current?.querySelector(`[data-row-index="${i}"]`)?.getBoundingClientRect();
+      const at = card.current?.querySelector(`[data-row-index="${i}"]`)?.getBoundingClientRect();
       setSelected(row.node.path);
       setMenu({ x: (at?.left ?? 0) + 40, y: at?.bottom ?? 0, node: row.node });
     } else if (e.key === 'Enter') {
@@ -214,27 +235,15 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
     }
   };
 
+  const hiddenLabel = t(showHidden ? 'ui.RepoPane.hideHidden' : 'ui.RepoPane.showHidden');
   const header = (
-    <LocationHeader loc={loc} onRefresh={() => void refresh()} refreshing={refreshing} refreshFailed={refreshFailed} />
-  );
-  const toolbar = (
-    <div className="ou-tools">
-      <label className="ou-filter">
-        <span className="material-symbols-outlined icon-sm" aria-hidden>search</span>
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={clearOnEscape(query, setQuery)}
-          placeholder={t('ui.RepoPane.filterLoaded')} aria-label={t('ui.RepoPane.filterLabel', { label: loc.label })}
-          data-workspace-filter="" data-testid="repo-filter" />
-      </label>
-      <button type="button" onClick={() => setShowHidden((v) => !v)} data-testid="repo-show-hidden"
-        title={showHidden ? t('ui.RepoPane.hideHidden') : t('ui.RepoPane.showHidden')} aria-label={showHidden ? t('ui.RepoPane.hideHidden') : t('ui.RepoPane.showHidden')} aria-pressed={showHidden}
-        className={clsx('icon-btn hover:bg-[var(--color-hover)]', showHidden ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]')}>
-        <span className="material-symbols-outlined icon-sm">{showHidden ? 'visibility' : 'visibility_off'}</span>
-      </button>
-      <button type="button" onClick={() => setOpen(new Set())} title={t('ui.RepoPane.collapseAll')} aria-label={t('ui.RepoPane.collapseAll')} data-testid="repo-collapse-all"
-        className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)]">
-        <span className="material-symbols-outlined icon-sm">unfold_less</span>
-      </button>
-    </div>
+    <LocationHeader loc={loc} onRefresh={() => void refresh()} refreshing={refreshing} refreshFailed={refreshFailed} onChanged={showChanged}>
+      <Find type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={clearOnEscape(query, setQuery)}
+        placeholder={t('ui.RepoPane.filterLoaded')} aria-label={t('ui.RepoPane.filterLabel', { label: loc.label })}
+        data-workspace-filter="" data-testid="repo-filter" />
+      <Act icon={showHidden ? 'visibility' : 'visibility_off'} onClick={() => setShowHidden((v) => !v)} title={hiddenLabel} aria-label={hiddenLabel} aria-pressed={showHidden} data-testid="repo-show-hidden" />
+      <Act icon="unfold_less" onClick={() => setOpen(new Set())} title={t('ui.RepoPane.collapseAll')} aria-label={t('ui.RepoPane.collapseAll')} data-testid="repo-collapse-all" />
+    </LocationHeader>
   );
 
   let body;
@@ -249,7 +258,7 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
       : <OverlayEmpty testid="repo-empty">{t('ui.RepoPane.emptyFolder')}</OverlayEmpty>;
   } else {
     body = (
-      <div ref={tree} role="tree" aria-label={loc.label} tabIndex={0} onKeyDown={onKey} className="py-1 outline-none">
+      <div ref={tree} role="tree" aria-label={loc.label} tabIndex={0} onKeyDown={onKey} className="ou-tree outline-none">
         {rows.map((r, i) => {
           const n = r.node;
           const dir = n.type === 'directory';
@@ -261,19 +270,19 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
               onClick={(e) => { setSelected(n.path); if (dir) toggle(n); else if (e.detail < 2) void openFile(n.path); }}
               data-open={isOpen(n.path) || undefined}
               onContextMenu={(e) => { e.preventDefault(); setSelected(n.path); setMenu({ x: e.clientX, y: e.clientY, node: n }); }}
-              style={{ paddingLeft: 10 + r.depth * 16 }}
+              style={{ paddingLeft: 8 + r.depth * 16 }}
               className="ou-tree-row group">
-              <span aria-hidden="true" className={clsx('material-symbols-outlined icon-xs w-3.5 text-[var(--color-text-dim)] transition-transform duration-[120ms] motion-reduce:transition-none',
+              <span aria-hidden="true" className={clsx('material-symbols-outlined icon-sm w-4 text-[var(--color-text-muted)] transition-transform duration-[120ms] motion-reduce:transition-none',
                 r.open && 'rotate-90', !dir && 'invisible')}>chevron_right</span>
               <span className="file-icon-slot">
                 {dir
-                  ? <span className="material-symbols-outlined icon-sm text-[var(--color-icon-folder)]">{n.isSymlink ? 'folder_special' : r.open ? 'folder_open' : 'folder'}</span>
+                  ? <span className="material-symbols-outlined icon-sm text-[var(--color-text-muted)]">{n.isSymlink ? 'folder_special' : r.open ? 'folder_open' : 'folder'}</span>
                   : <FileTypeIcon name={n.name} />}
               </span>
-              <span className={clsx('flex-1 truncate', n.hidden ? 'text-[var(--color-text-dim)]' : 'text-[var(--color-text)]')}>{n.name}</span>
+              <span className={clsx('flex-1 truncate', n.hidden ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]')}>{n.name}</span>
               {r.loading && <span className="material-symbols-outlined icon-xs animate-spin motion-reduce:animate-none text-[var(--color-text-dim)]">progress_activity</span>}
               <span className={clsx('flex items-center', !dir && 'group-hover:hidden')}>
-                {dir && n.changedCount ? <span className="text-meta tabular-nums text-[var(--color-text-muted)]" data-testid="repo-changed-count">{t('ui.RepoPane.changedCount', { count: n.changedCount })}</span> : null}
+                {dir && n.changedCount ? <Tag hue="soon" data-testid="repo-changed-count">{t('ui.RepoPane.changedCount', { count: n.changedCount })}</Tag> : null}
                 {!dir && mark ? <span className="font-mono text-meta font-semibold w-3.5 text-center" style={{ color: mark[1] }}>{mark[0]}</span> : null}
               </span>
               {!dir && (
@@ -292,11 +301,9 @@ export function RepoPane({ loc, active }: { loc: WorkspaceLocation; active: bool
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid={`repo-pane-${loc.key}`}>
-      {header}
-      {toolbar}
-      <div ref={scrollRef} onScroll={(e) => { scrollTop.current = e.currentTarget.scrollTop; }}
-        className="flex-1 min-h-0 overflow-auto">{body}</div>
+    <div data-testid={`repo-pane-${loc.key}`}>
+      {active && bar && createPortal(header, bar)}
+      <div ref={card} className="lk-card ou-tree-card">{body}</div>
       <PaneFooter left={t(REPO_FOOT)} updatedAt={treeQ.dataUpdatedAt || null} />
       {active && <FileWalk paths={files} />}
       {menu && (

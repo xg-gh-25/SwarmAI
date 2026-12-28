@@ -12,7 +12,9 @@ import type { TFunction } from 'i18next';
 import type { FlowUnit } from '../../../services/ingestion';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError } from '../../layout/OverlayState';
+import { Act, Icon } from '../../look';
 import { usePageCanvas } from '../PageCanvas';
+import { Unfold } from './betterParts';
 import { kindLabel, reasonLabel, whenOf } from './betterUnitText';
 
 const EVERY_TURN = new Set(['MEMORY', 'EVOLUTION', 'STEERING', 'USER', 'TOOLS', 'TIMELINE']);
@@ -60,7 +62,7 @@ export function BetterTrace({ unit, place }: { unit: FlowUnit; place: string }) 
   const write = writes.find((row) => row.unitId === unit.unitId) ?? writes[0];
   const file = typeof write?.openFile === 'string' ? write.openFile : null;
   const rows: Array<[string, ReactNode]> = [
-    ['landed', kept ? <>{place}{file && <> <button type="button" className="bt-link" onClick={() => open({ path: unit.path ?? file })} data-testid="better-trace-file">{t('cdf.trace.openFile')}</button></>}</> : t('cdf.trace.notWritten')],
+    ['landed', kept ? <>{place}{file && <> <Act small icon="description" onClick={() => open({ path: unit.path ?? file })} data-testid="better-trace-file">{t('cdf.trace.openFile')}</Act></>}</> : t('cdf.trace.notWritten')],
     ['why', !unit.store ? t('cdf.whyDropped', { kind, about, reason: reasonLabel(t, unit) })
       : from ? t('cdf.whyMoved', { kind, about, from, place }) : t('cdf.whyRoute', { kind, about, place })],
     ['trust', !kept && !unit.store ? '—' : from ? t('cdf.trustMoved', { from, basis, place })
@@ -74,12 +76,12 @@ export function BetterTrace({ unit, place }: { unit: FlowUnit; place: string }) 
       {/* the way to its file comes from this read too: a failure is said outside the fold */}
       {q.isError && <OverlayError compact testid="better-trace-error" message={t('ingestion.loadFailed')} onRetry={() => { void q.refetch(); }} />}
       <details className="bv-raw">
-        <summary>{t('cdf.trace.raw')}</summary>
+        <summary className="lk-go">{t('cdf.trace.raw')}<Icon n="expand_more" /></summary>
         {q.isPending && <p className="bv-none">{t('cdf.trace.loading')}</p>}
         {pages.length > 0 && (
           <>
             <pre>{JSON.stringify(joined(pages.map((p) => ({ unit: p.units.find((row) => row.unitId === unit.unitId) ?? p.units[0], envelope: p.envelope, writes: p.writes, relations: p.relations }))), null, 2)}</pre>
-            {q.hasNextPage && <button type="button" className="bt-link" disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} data-testid="better-trace-more">{t('cdf.trace.loadMore')}</button>}
+            {q.hasNextPage && <Unfold disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} testid="better-trace-more">{t('cdf.trace.loadMore')}</Unfold>}
           </>
         )}
       </details>

@@ -1,6 +1,6 @@
 /**
- * betterFixes — what Swarm is fixing about its own knowledge, under BetterView's quiet line:
- * the checks that fail, the places below their target, what is stuck on the way in. Each is
+ * betterFixes — what Swarm is fixing about its own knowledge, behind one of BetterView's
+ * tiles: the checks that fail, the places below their target, what is stuck on the way in. Each is
  * carried without a click by an item of its own; the row says that item's state, tries and
  * note, the same as Needs You does. What only the person can answer keeps its own way there,
  * and a finding nothing carries yet can be handed to Swarm in a chat.
@@ -17,6 +17,7 @@ import { overlayQuery } from '../../layout/overlayQueries';
 import type { DispatchPrompt } from '../../layout/overlayRegistry';
 import { itemOpener, needsYouPrompt, runOpener } from '../../layout/NeedsYouRow';
 import { AutoState } from '../../layout/needYouParts';
+import { Act, Icon } from '../../look';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { bytes, fmt } from '../../layout/cdfText';
 import { isLow } from './betterUseful';
@@ -85,7 +86,7 @@ export function BetterFixes({ fixes, onDispatch, close }: { fixes: Fixes; onDisp
   const toChat = (prompt: string) => { if (onDispatch(prompt, { autoSend: true })) close(); };
   return (
     <div data-testid="better-fixes">
-      {fixes.unread.length > 0 && <OverlayError compact testid="better-fixes-error" retryTestid="better-fixes-retry" message={t('ui.BetterView.fixesUnread')} onRetry={() => { fixes.unread.forEach((q) => { void q.refetch(); }); }} />}
+      {fixes.unread.length > 0 && <OverlayError compact className="m-2" testid="better-fixes-error" retryTestid="better-fixes-retry" message={t('ui.BetterView.fixesUnread')} onRetry={() => { fixes.unread.forEach((q) => { void q.refetch(); }); }} />}
       {fixes.count === undefined && !fixes.unread.length && <OverlayLoading testid="better-fixes-loading" />}
       {fixes.rows.map((r) => (
         <Fix key={r.key} testid={`better-fix-${r.key}`} title={r.title} tag={r.tag} line={r.line}
@@ -100,10 +101,10 @@ export function BetterFixes({ fixes, onDispatch, close }: { fixes: Fixes; onDisp
       ))}
       {fixes.stuck.map((s) => {
         const opener = s.item && s.item.handler !== 'agent' ? itemOpener(s.item) : null;
-        const side = !s.item ? <button type="button" className="btn-sm btn-secondary" onClick={() => toChat(s.prompt)}>{t('needYou.hand')}</button>
+        const side = !s.item ? <Act small icon="forum" onClick={() => toChat(s.prompt)}>{t('needYou.hand')}</Act>
           : s.item.handler === 'agent' ? <AutoState it={s.item} testid="better-fix-state" />
-            : opener ? <button type="button" className="btn-sm btn-primary" onClick={() => runOpener(opener, close)}>{t(opener.kind === 'swarmOut' ? 'needYou.openSwarmOut' : opener.kind === 'settings' ? 'needYou.openSettings' : 'needYou.openToDecide')}</button>
-              : <button type="button" className="btn-sm btn-primary" onClick={() => toChat(s.prompt)}>{t('needYou.handle')}</button>;
+            : opener ? <Act small main icon="arrow_forward" onClick={() => runOpener(opener, close)}>{t(opener.kind === 'swarmOut' ? 'needYou.openSwarmOut' : opener.kind === 'settings' ? 'needYou.openSettings' : 'needYou.openToDecide')}</Act>
+              : <Act small main icon="forum" onClick={() => toChat(s.prompt)}>{t('needYou.handle')}</Act>;
         return <Fix key={s.key} testid="better-stuck" title={s.main} line={s.extra} side={side} />;
       })}
     </div>
@@ -112,7 +113,8 @@ export function BetterFixes({ fixes, onDispatch, close }: { fixes: Fixes; onDisp
 
 function Fix({ title, tag, line, side, children, testid }: { title: string; tag?: string; line?: string; side?: ReactNode; children?: ReactNode; testid: string }) {
   return (
-    <div className="bv-fix" data-testid={testid}>
+    <div className="lk-row bv-fix" data-testid={testid}>
+      <span className="lk-mark" data-hue={5}><Icon n="build" size="xs" /></span>
       <div><p><b>{title}</b>{tag && <span> {tag}</span>}</p>{line && <p>{line}</p>}{children}</div>
       <div>{side}</div>
     </div>

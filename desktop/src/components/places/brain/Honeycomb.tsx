@@ -64,7 +64,7 @@ export function Honeycomb({ rows, own, at, onOpen }: {
     came.current = undefined;
     if (document.activeElement !== document.body) return;
     if (key) { setStop(key); focus(key); }
-    const page = box.current?.parentElement;
+    const page = box.current?.closest('.pl-in');
     if (document.activeElement === document.body) page?.querySelector<HTMLElement>(`[data-testid="${CSS.escape(`brains-item-${from}`)}"]`)?.focus();
     if (document.activeElement === document.body) page?.querySelector<HTMLElement>('[data-testid="place-title"]')?.focus();
   }, [cells, rows.length]);

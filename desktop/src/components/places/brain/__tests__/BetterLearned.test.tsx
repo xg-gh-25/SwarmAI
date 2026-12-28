@@ -10,14 +10,14 @@ vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<object>())
 import api, { ApiError } from '../../../../services/api';
 import { BetterLearned } from '../betterLearned';
 import { CLASS_ENTRY, CORRECTION, UNIT, page, served, type Served } from './viewFixtures';
-import { asked, beside, click, mount, serve, serveInstead } from './viewHarness';
+import { asked, beside, click, mount, said, serve, serveInstead } from './viewHarness';
 
 const { get, post } = api as unknown as Record<'get' | 'post', Mock>;
 let data: Served;
 let done: () => void = () => {};
 const start = () => { ({ done } = mount(<BetterLearned />)); };
 const open = () => { serve(get, data); start(); };
-const text = (id: string) => screen.getByTestId(id).textContent;
+const text = (id: string) => said(screen.getByTestId(id));
 const lastUnits = () => (get.mock.calls.filter((c) => String(c[0]) === '/ingestion/units').at(-1)![1] as { params: Record<string, unknown> }).params;
 const units = () => screen.findAllByTestId('better-unit');
 const head = (row: HTMLElement) => within(row).getAllByRole('button')[0];
@@ -68,8 +68,8 @@ describe('where it went', () => {
     expect(text('better-moved')).toContain('3 items meant for every reply');
     const rows = screen.getAllByTestId(/^better-brain-(p-|general)/);
     expect(rows.map((r) => r.dataset.testid)).toEqual(['better-brain-p-SwarmAI', 'better-brain-general', 'better-brain-p-GitHub_Community']);
-    expect(rows[0].textContent).toBe('SwarmAITECH 6 · IMPROVEMENT 39');
-    expect(rows[1].textContent).toBe('General Brain1 subject · Taskei 22');
+    expect(said(rows[0])).toBe('SwarmAITECH 6 · IMPROVEMENT 39');
+    expect(said(rows[1])).toBe('General Brain1 subject · Taskei 22');
     expect(text('better-brains-idle')).toBe('2 Brains learned nothing in this time: AIDLC · gbrain');
   });
 
@@ -122,6 +122,15 @@ describe('every unit', () => {
     expect(rows[1].textContent).toContain('holds C079 · C081 · C115');
     fireEvent.change(screen.getByTestId('better-units-search'), { target: { value: 'C225' } });
     await waitFor(() => expect(lastUnits().keyword).toBe('C225'));
+  });
+
+  it('what a correction is noticed by is said once its row is open', async () => {
+    data.units = page([{ ...CORRECTION, title: 'Say what exists first; signal: a bare “none”' }]) as never;
+    open();
+    const [row] = await units();
+    expect(within(row).getByTestId('better-unit-title').textContent).toBe('C225Say what exists first');
+    act(() => head(row).click());
+    expect(within(row).getByTestId('better-unit-title').textContent).toContain('signal: a bare “none”');
   });
 
   it('is withdrawn with its reason, and marked so', async () => {

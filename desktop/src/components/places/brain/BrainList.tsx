@@ -3,9 +3,10 @@
  * person, every Brain (those with news in two lines, quiet ones in one). It stands left of any
  * view but the overview. With a file open, or on a narrow page, it is folded and the page's
  * title becomes the way to switch (`Switch`: the same rows in a menu). The look is the Bots
- * page's roster (bots.css) in the Brain's green.
+ * page's roster (bots.css) in the Brain's green; every name in it is in the full text colour.
  *
- * `CellList` is the honeycomb as rows, for a page too narrow for it.
+ * `CellList` is the honeycomb as rows, for a page too narrow for it: they stand on the page, so
+ * each has the chevron of what opens.
  *
  * @exports BrainList, Switch, CellList, useOwnCells
  */
@@ -13,6 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { useTranslation } from 'react-i18next';
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { clearOnEscape, Ic, Mark } from '../../bots/kit';
+import { Chevron } from '../../look';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { useEscape } from '../../../hooks/useLayer';
 import { BETTER, HOME, LIBRARY, MEMORY, type BrainRow, type ViewKey } from './brainRows';
@@ -46,8 +48,8 @@ export function useOwnCells(): OwnCell[] {
   }, [kept, library, t]);
 }
 
-function Row({ row, icon, hue, current, onOpen, overview }: {
-  row: Pick<BrainRow, 'key' | 'name' | 'says' | 'mark'> & { quiet?: boolean }; icon: string; hue?: number; current: ViewKey; onOpen: (key: ViewKey) => void; overview?: boolean;
+function Row({ row, icon, hue, current, onOpen, overview, onPage }: {
+  row: Pick<BrainRow, 'key' | 'name' | 'says' | 'mark'> & { quiet?: boolean }; icon: string; hue?: number; current: ViewKey; onOpen: (key: ViewKey) => void; overview?: boolean; onPage?: boolean;
 }) {
   const line = row.quiet ? '' : row.mark && !row.says ? row.mark : row.says;
   return (
@@ -56,6 +58,7 @@ function Row({ row, icon, hue, current, onOpen, overview }: {
       aria-label={[row.name, row.mark, row.says].filter(Boolean).join(', ')} onClick={() => onOpen(row.key)}>
       <Mark icon={icon} hue={hue} tone={row.mark ? 'warning' : undefined} label={row.mark} />
       <span className="bt-row-text"><span className="bt-row-name">{row.name}</span>{line && <span className="bt-row-line">{line}</span>}</span>
+      {onPage && <Chevron />}
     </button>
   );
 }
@@ -154,9 +157,9 @@ export function CellList({ rows, own, onOpen, onlyBrains }: Pick<ListProps, 'row
   const says = (r: BrainRow) => [r.says, r.mark].filter(Boolean).join(t('ui.BrainPage.comma'));
   return (
     <div className="br-cells" data-only={onlyBrains || undefined} data-testid="cell-list">
-      {!onlyBrains && own.map((o) => <Row key={o.key} row={o} icon={o.icon} hue={o.hue} current={MORE} onOpen={onOpen} />)}
-      {rows.map((r) => <Row key={r.key} row={{ ...r, quiet: false, says: says(r) }} icon="hexagon" hue={BRAIN_HUE} current={MORE} onOpen={onOpen} />)}
-      <Row row={{ key: NEW, name: t('ui.BrainPage.newBrain'), says: t('ui.BrainPage.newBrainIs') }} icon="add" current={MORE} onOpen={onOpen} />
+      {!onlyBrains && own.map((o) => <Row key={o.key} row={o} icon={o.icon} hue={o.hue} current={MORE} onOpen={onOpen} onPage />)}
+      {rows.map((r) => <Row key={r.key} row={{ ...r, quiet: false, says: says(r) }} icon="hexagon" hue={BRAIN_HUE} current={MORE} onOpen={onOpen} onPage />)}
+      <Row row={{ key: NEW, name: t('ui.BrainPage.newBrain'), says: t('ui.BrainPage.newBrainIs') }} icon="add" current={MORE} onOpen={onOpen} onPage />
     </div>
   );
 }

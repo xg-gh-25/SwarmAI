@@ -19,7 +19,7 @@ import { agoText } from '../../layout/needYouParts';
 import { OverlayError } from '../../layout/OverlayState';
 import { ctxOf, promptOf, str } from './item';
 import { useAct } from './deciding';
-import { Acts, Confirm, Diff, ErrorLine } from './parts';
+import { Choice, Choices, Confirm, Diff, ErrorLine, Foot } from './parts';
 
 export function DriftDecision({ it, onSend, aside }: { it: AttentionEntry; onSend: (p: string) => void; aside: ReactNode }) {
   const { t } = useTranslation();
@@ -36,19 +36,18 @@ export function DriftDecision({ it, onSend, aside }: { it: AttentionEntry; onSen
       {q.isPending && <p className="bt-note">{t('needYou.decide.drift.loading')}</p>}
       {q.isError && !q.data && <OverlayError compact className="mt-3" message={t('needYou.decide.drift.loadFailed')} retryTestid="needs-you-drift-retry" onRetry={() => { void q.refetch(); }} />}
       {q.data?.diff && <><p className="bt-note">{t('needYou.decide.drift.diffLabel')}</p><Diff diff={q.data.diff} testid="needs-you-drift-diff" /></>}
-      <Acts aside={aside}>
-        <button type="button" className="btn-md btn-primary" disabled={off} data-testid="needs-you-drift-merge"
-          onClick={() => onSend(promptOf(it))}>{t('needYou.decide.drift.merge')}</button>
-        <button type="button" className="btn-md btn-secondary" disabled={off} data-testid="needs-you-drift-replace" onClick={() => setAsking(true)}>{take}</button>
-        <button type="button" className="btn-md btn-secondary" disabled={off} data-testid="needs-you-drift-keep"
-          onClick={() => { void run('keep', () => needsYouActions.keepMyDrift(file), keep); }}>{keep}</button>
-      </Acts>
+      <Choices>
+        <Choice pick icon="merge" label={t('needYou.decide.drift.merge')} disabled={off} data-testid="needs-you-drift-merge" onClick={() => onSend(promptOf(it))} />
+        <Choice icon="sync_alt" label={take} disabled={off} data-testid="needs-you-drift-replace" onClick={() => setAsking(true)} />
+        <Choice icon="bookmark" label={keep} disabled={off} data-testid="needs-you-drift-keep" onClick={() => { void run('keep', () => needsYouActions.keepMyDrift(file), keep); }} />
+      </Choices>
       {asking && (
         <Confirm testid="needs-you-drift-replace" what={take} consequence={t('needYou.decide.drift.dropConfirm')} busy={busy !== null}
           onCancel={() => setAsking(false)}
           onConfirm={() => { void run('replace', () => needsYouActions.replaceDrift(file, sha), take).then(() => setAsking(false)); }} />
       )}
       <ErrorLine error={error} />
+      <Foot>{aside}</Foot>
     </>
   );
 }
@@ -82,20 +81,20 @@ export function RecoveryDecision({ it, aside }: { it: AttentionEntry; aside: Rea
       </p>
       {str(c.recover_error) && <p className="bt-note" data-tone="warning" data-testid="needs-you-db-last-error">{t('needYou.decide.db.lastTryFailed', { why: str(c.recover_error) })}</p>}
       {recorded && <p className="bt-note" data-tone="good" role="status" data-testid="needs-you-db-recorded">{t('needYou.decide.db.recorded')}</p>}
-      <Acts aside={aside}>
-        {isDb && !recorded && (
-          <button type="button" className="btn-md btn-primary" disabled={off} data-testid="needs-you-db-recover"
-            onClick={() => { void run('recover', () => needsYouActions.recoverDb(path)); }}>
-            {busy === 'recover' ? t('needYou.decide.db.checking') : t('needYou.decide.db.recover')}</button>
-        )}
-        {!recorded && <button type="button" className="btn-md btn-danger" disabled={off} data-testid="needs-you-db-discard" onClick={() => setAsking(true)}>{discard}</button>}
-      </Acts>
+      {!recorded && (
+        <Choices>
+          {isDb && <Choice pick icon="settings_backup_restore" label={t(busy === 'recover' ? 'needYou.decide.db.checking' : 'needYou.decide.db.recover')} disabled={off} data-testid="needs-you-db-recover"
+            onClick={() => { void run('recover', () => needsYouActions.recoverDb(path)); }} />}
+          <Choice danger icon="delete" label={discard} disabled={off} data-testid="needs-you-db-discard" onClick={() => setAsking(true)} />
+        </Choices>
+      )}
       {asking && (
         <Confirm testid="needs-you-db-discard" what={discard} consequence={t('needYou.decide.db.discardConfirm')} busy={busy !== null}
           onCancel={() => setAsking(false)}
           onConfirm={() => { void run('discard', () => needsYouActions.discardDb(path), discard).then(() => setAsking(false)); }} />
       )}
       <ErrorLine error={error} />
+      <Foot>{aside}</Foot>
     </>
   );
 }

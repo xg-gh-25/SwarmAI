@@ -1,8 +1,8 @@
 /**
  * NeedsPage — "what only I can decide" (docs/design/2026-12-27-places.md, Needs You), the page
  * of the ids `needs-you` and `todo`: how many things, the first of them large and decided right
- * there (Hero), the others under it; beside it the person's own list (OwnList); at the end, in
- * one line, what asks nothing of them (QuietLists). With nothing to decide it says where things
+ * there (Hero), the others as rows under it; beside it the person's own list (OwnList); at the
+ * end, as tiles, what asks nothing of them (QuietLists). With nothing to decide it says where things
  * do wait (Elsewhere): "nothing" is only said once every count was read.
  *
  * One number: the items of GET /attention that are the person's (overlayQuery.needsYou), a
@@ -26,7 +26,8 @@ import { invalidateOverlay, overlayQuery } from '../../layout/overlayQueries';
 import type { OverlayRenderCtx } from '../../layout/overlayRegistry';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
 import type { ToDo } from '../../../types/todo';
-import { PlaceHead, PlacePage } from '../kit';
+import { Go, Section } from '../../look';
+import { PlaceHead, PlacePage, Rows } from '../kit';
 import { usePageCanvas, usePageFileOrder } from '../PageCanvas';
 import type { PageFile } from '../pageFiles';
 import { useDecided } from './deciding';
@@ -168,11 +169,10 @@ export function NeedsPage({ at, close, dispatchPrompt, dispatchTodo, dispatchTod
     : !known ? t('ui.NeedsPage.noneHere') : decided.length > 0 ? t('ui.NeedsPage.allDecided') : t('ui.NeedsPage.none');
   const sub = nothing ? t(anywhere ? 'ui.NeedsPage.restElsewhere' : known ? 'ui.NeedsPage.noneElsewhere' : 'ui.NeedsPage.elsewhereUnread')
     : mine.length > 0 && anywhere && (
-      <>
-        {bots > 0 && <button type="button" className="bt-link" onClick={openBots} data-testid="needs-you-also-bots">{t('ui.NeedsPage.alsoBots', { count: bots })}</button>}
-        {bots > 0 && inSwarmOut > 0 && ' · '}
-        {inSwarmOut > 0 && <button type="button" className="bt-link" onClick={toSwarmOut} data-testid="needs-you-also-swarm-out">{t('ui.NeedsPage.alsoSwarmOut', { count: inSwarmOut })}</button>}
-      </>
+      <span className="ny-also">
+        {bots > 0 && <Go onClick={openBots} data-testid="needs-you-also-bots">{t('ui.NeedsPage.alsoBots', { count: bots })}</Go>}
+        {inSwarmOut > 0 && <Go onClick={toSwarmOut} data-testid="needs-you-also-swarm-out">{t('ui.NeedsPage.alsoSwarmOut', { count: inSwarmOut })}</Go>}
+      </span>
     );
   const own = <OwnList todos={todos} acts={acts} hand={hand} elsewhere={toDecide} lineRef={line} />;
 
@@ -189,12 +189,19 @@ export function NeedsPage({ at, close, dispatchPrompt, dispatchTodo, dispatchTod
                 : current ? (
                   <>
                     <Hero key={keyOf(current)} it={current} todo={about} acts={heroActs} titleRef={head} />
-                    {others.slice(0, allPeeks ? undefined : PEEKS).map((i) => <Peek key={i.id} it={i} onPick={() => { picked.current = true; pick(i); }} />)}
-                    {!allPeeks && others.length > PEEKS && <button type="button" className="bt-link ny-more" onClick={() => { go(`[data-testid="needs-you-peek"][data-id="${CSS.escape(others[PEEKS].id)}"]`); setAllPeeks(true); }} data-testid="needs-you-all">{t('ui.NeedsPage.showMore', { count: others.length - PEEKS })}</button>}
+                    {others.length > 0 && (
+                      <>
+                        <Section title={t('ui.NeedsPage.next')} count={others.length} />
+                        <Rows>
+                          {others.slice(0, allPeeks ? undefined : PEEKS).map((i) => <Peek key={i.id} it={i} onPick={() => { picked.current = true; pick(i); }} />)}
+                          {!allPeeks && others.length > PEEKS && <div className="ny-more"><Go down onClick={() => { go(`[data-testid="needs-you-peek"][data-id="${CSS.escape(others[PEEKS].id)}"]`); setAllPeeks(true); }} data-testid="needs-you-all">{t('ui.NeedsPage.showMore', { count: others.length - PEEKS })}</Go></div>}
+                        </Rows>
+                      </>
+                    )}
                   </>
                 ) : anywhere && <Elsewhere bots={bots} swarmOut={inSwarmOut} onBots={openBots} onSwarmOut={toSwarmOut} />}
           </div>
-          <aside className="bt-side">{own}</aside>
+          <aside>{own}</aside>
         </div>
         <QuietLists swarm={swarm} todos={todos} acts={acts} hand={hand} onOlder={() => setOlder(true)} />
       </PlacePage>

@@ -235,7 +235,7 @@ describe('all it learned', () => {
   it('newest first, by kind, and the range asks for that range', async () => {
     backend['/ddd/brains/SwarmAI/knowledge'] = learned([item('older', { written_at: new Date(Date.now() - 9e7).toISOString() }), item('newer'), item('trap', { type: 'pitfall', written_at: new Date(Date.now() - 8e7).toISOString() })]);
     await openAll();
-    await waitFor(() => expect(entries(list()).map((e) => e.querySelector('button span')?.textContent)).toEqual(['newer', 'trap', 'older']));
+    await waitFor(() => expect(entries(list()).map((e) => e.querySelector('.lk-say > span')?.textContent)).toEqual(['newer', 'trap', 'older']));
     fireEvent.click(screen.getByTestId('learned-type-pitfall'));
     expect(entries(list())).toHaveLength(1);
     fireEvent.click(screen.getByTestId('learned-range-all'));
@@ -258,7 +258,7 @@ describe('all it learned', () => {
     await waitFor(() => expect(entries(list())).toHaveLength(50));
     fireEvent.click(screen.getByTestId('learned-entries-more'));
     expect(entries(list())).toHaveLength(100);
-    await waitFor(() => expect(document.activeElement!.querySelector('span')?.textContent).toBe('e50'));
+    await waitFor(() => expect(document.activeElement!.querySelector('.lk-say > span')?.textContent).toBe('e50'));
   });
 
   it('nothing in the range, those written by hand, and what was taken out with its reason', async () => {
@@ -267,6 +267,9 @@ describe('all it learned', () => {
     expect(await screen.findByTestId('learned-empty')).toBeInTheDocument();
     expect(screen.getByTestId('learned-by-hand')).toHaveTextContent('100');   // 700 in its documents, 600 of them learned
     const out = screen.getByTestId('learned-withdrawn');
+    expect(out).toHaveTextContent('1 entry was withdrawn, of 601 written');
+    expect(out).not.toHaveTextContent('A wrong one');
+    fireEvent.click(within(out).getByTestId('learned-withdrawn-toggle'));
     expect(out).toHaveTextContent('A wrong one');
     expect(out).toHaveTextContent('drop that');
   });

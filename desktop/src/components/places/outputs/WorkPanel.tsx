@@ -14,6 +14,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { assetThumbUrl, type PollinateWork, type PollinateWorkView } from '../../../services/pollinate';
+import { Act, Chevron } from '../../look';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { Tabs } from '../../overlay';
@@ -68,8 +69,7 @@ export function WorkPanel({ work, onFile }: { work: PollinateWork; onFile: (path
     <div ref={box} className="ou-panel" data-testid="work-panel">
       <div className="ou-panel-top">
         <Tabs items={tabs.map((x) => ({ ...x, testid: `work-tab-${x.key}` }))} value={tab} onChange={setPicked} label={t('ui.Outputs.workParts')} />
-        <button type="button" className="icon-btn" onClick={() => { void q.refetch(); }} title={t('ui.Outputs.readAgain')} aria-label={t('ui.Outputs.readAgain')} data-testid="work-refresh">
-          <span className="material-symbols-outlined icon-sm" aria-hidden>refresh</span></button>
+        <Act small icon="refresh" onClick={() => { void q.refetch(); }} title={t('ui.Outputs.readAgain')} aria-label={t('ui.Outputs.readAgain')} data-testid="work-refresh" />
       </div>
       {(stage || w.open?.note) && <p className="pl-quiet" data-testid="work-now">{[stage, w.open?.note].filter(Boolean).join(' · ')}</p>}
       {tab === 'pages' && <Frames view={view} onFile={onFile} testid="work-pages"
@@ -81,10 +81,13 @@ export function WorkPanel({ work, onFile }: { work: PollinateWork; onFile: (path
       {tab === 'brief' && <div className="ou-brief" data-testid="work-brief">{plainLines(view.brief ?? '').map((l, i) => <p key={i}>{l}</p>)}</div>}
       {tab === 'outputs' && (view.outputs.length ? (
         <ul className="ou-rows" data-testid="work-outputs">
-          {view.outputs.map((o) => (
-            <li key={o.name}><button type="button" disabled={!o.path || !w.inWorkspace || o.files != null} onClick={() => o.path && onFile(o.path)}>
-              <span>{o.name}</span><small>{o.files != null ? t('ui.Outputs.files', { count: o.files }) : bytes(o.bytes)}</small></button></li>
-          ))}
+          {view.outputs.map((o) => {
+            const opens = !!o.path && w.inWorkspace && o.files == null;
+            return (
+              <li key={o.name}><button type="button" className="text-left" disabled={!opens} onClick={() => o.path && onFile(o.path)}>
+                <span>{o.name}</span><small>{o.files != null ? t('ui.Outputs.files', { count: o.files }) : bytes(o.bytes)}</small>{opens && <Chevron />}</button></li>
+            );
+          })}
         </ul>
       ) : <p className="pl-quiet">{t('ui.Outputs.nothingRendered')}</p>)}
     </div>

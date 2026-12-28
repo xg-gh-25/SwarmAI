@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import api from '../../../services/api';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { FileRow, Marked } from '../kit';
+import { FileRow, Marked, Rows } from '../kit';
 import { usePageCanvas } from '../PageCanvas';
 import { pageFiles } from '../pageFiles';
 import { toast, useMore, type More } from './betterParts';
@@ -63,14 +63,14 @@ export function LibrarySearch({ typed, words, waiting, more }: { typed: string; 
       </h3>
       {failed && <OverlayError testid="library-search-error" retryTestid="library-search-retry" message={t('ui.LibraryView.searchFailed')} onRetry={() => { void q.refetch(); }} />}
       {pending && hits.length === 0 && <OverlayLoading />}
-      {!pending && !failed && hits.length === 0 && <p className="bv-none" data-testid="library-found-none">{t('ui.LibraryView.noHits')}</p>}
+      {!pending && !failed && hits.length === 0 && <p className="lk-card bv-none bv-pad" data-testid="library-found-none">{t('ui.LibraryView.noHits')}</p>}
       {/* several passages of one file can match: the place in the list keeps the keys apart */}
-      {hits.map((h, i) => (
-        <FileRow key={`${h.source}#${i}`} testid="library-search-hit" icon={h.domain === 'codeintel' ? 'code' : 'description'} hint={h.source}
+      {hits.length > 0 && <Rows>{hits.map((h, i) => (
+        <FileRow key={`${h.source}#${i}`} testid="library-search-hit" icon={h.domain === 'codeintel' ? 'code' : 'description'} hue={h.domain === 'codeintel' ? 1 : 0} hint={h.source}
           open={i === lit} onOpen={() => show(h, i)}
-          title={<><Marked text={h.title || h.source} words={typed} />{h.title && h.title !== h.source && <span className="bv-role">{h.source}</span>}</>}
-          side={`${t(h.domain === 'codeintel' ? 'ui.LibraryView.kindCode' : 'ui.LibraryView.kindDocs')}${h.mount_id ? ` · ${t('ui.LibraryView.inMount')}` : ''}`} />
-      ))}
+          title={<Marked text={h.title || h.source} words={typed} />}
+          side={[t(h.domain === 'codeintel' ? 'ui.LibraryView.kindCode' : 'ui.LibraryView.kindDocs'), h.mount_id && t('ui.LibraryView.inMount'), h.title && h.title !== h.source && h.source].filter(Boolean).join(' · ')} />
+      ))}</Rows>}
     </section>
   );
 }

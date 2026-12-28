@@ -1,7 +1,7 @@
 /**
- * Parts — what a Brain is made of, in words: its six parts. A part that is one document opens
- * it beside the page; one that holds several lists them. A part may be empty and the Brain
- * complete without it.
+ * Parts — what a Brain is made of, in words: its six parts, each with its own mark. A part opens
+ * in place and lists its documents and skills, and each of those opens beside the page. A part
+ * may be empty and the Brain complete without it.
  *
  * `partFiles` is those documents in the order they are listed.
  *
@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { BrainDetail, BrainSection, SectionKey } from '../../../services/ddd';
+import { Icon, Open, type Hue } from '../../look';
 import { FileRow } from '../kit';
 import type { PageFile } from '../pageFiles';
 import { useOpenDoc } from './brainPageApi';
@@ -18,6 +19,10 @@ import { agoText } from './when';
 
 /** In the order a person asks: what it is, knows, may not do, can do, delivers, how it stays true. */
 const ORDER: SectionKey[] = ['identity', 'knowledge', 'gates', 'capabilities', 'delivery', 'refresher'];
+const LOOK: Record<SectionKey, { icon: string; hue: Hue }> = {
+  identity: { icon: 'badge', hue: 5 }, knowledge: { icon: 'menu_book', hue: 0 }, gates: { icon: 'shield', hue: 'error' },
+  capabilities: { icon: 'bolt', hue: 2 }, delivery: { icon: 'local_shipping', hue: 3 }, refresher: { icon: 'autorenew', hue: 1 },
+};
 /** What each document is read for. */
 const DOC_KEY: Record<string, string> = {
   'AGENTS.md': 'ui.BrainPage.doc_agents', 'PRODUCT.md': 'ui.BrainPage.doc_product', 'TECH.md': 'ui.BrainPage.doc_tech',
@@ -56,32 +61,27 @@ export function Parts({ detail, weekByDoc }: { detail: BrainDetail; weekByDoc: R
   };
 
   return (
-    <div data-testid="brain-parts">
+    <div className="lk-card"><div className="lk-rows" data-testid="brain-parts">
       {ORDER.map((k) => {
         const members = membersOf(detail, k, t);
-        const one = members.length === 1 && members[0].file ? members[0] : null;
-        const open = !one && members.length > 0 && unfolded.has(k);
-        const text = <><b>{t(`ui.BrainPage.part_${k}`)}</b><small>{line(k, members.length)}</small></>;
+        const { icon, hue } = LOOK[k];
+        const row = <><span className="lk-mark" data-hue={hue}><Icon n={icon} size="xs" /></span><span className="lk-say"><b>{t(`ui.BrainPage.part_${k}`)}</b><small>{line(k, members.length)}</small></span></>;
+        // nothing in it: said, and gone to from the map, but it opens nothing
+        if (!members.length) return <div key={k} tabIndex={-1} className="lk-row" data-testid={`part-${k}`}>{row}</div>;
         return (
-          <div key={k} tabIndex={members.length ? undefined : -1} data-testid={`part-${k}`}>
-            {members.length === 0 ? <div className="br-part">{text}</div> : (
-              <button type="button" className="br-part text-left" data-row data-open={(one && doc.path === one.file) || undefined} aria-expanded={one ? undefined : open} aria-pressed={one ? doc.path === one.file : undefined}
-                onClick={() => (one ? doc.open(one.file, one.title) : flip(k))} data-testid={`part-open-${k}`}>{text}</button>
-            )}
-            {open && (
-              <div className="br-members">
-                {members.map((m) => {
-                  const week = k === 'knowledge' ? weekByDoc[m.name] ?? 0 : 0;
-                  const ago = agoText(m.ago, t);
-                  const side = (week > 0 || ago) && <>{week > 0 && <span className="br-week-n">{t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() })}{ago && ' · '}</span>}{ago}</>;
-                  return m.file ? <FileRow key={m.path} title={m.title} hint={m.path} side={side} open={doc.path === m.file} onOpen={() => doc.open(m.file, m.title)} testid={`part-file-${m.name}`} />
-                    : <p key={m.path} className="pl-quiet br-folder">{m.name}</p>;
-                })}
-              </div>
-            )}
-          </div>
+          <Open key={k} open={unfolded.has(k)} onToggle={() => flip(k)} row={row} data-testid={`part-${k}`} buttonTestid={`part-open-${k}`}>
+            <div className="br-members">
+              {members.map((m) => {
+                const week = k === 'knowledge' ? weekByDoc[m.name] ?? 0 : 0;
+                const ago = agoText(m.ago, t);
+                const side = (week > 0 || ago) && <>{week > 0 && <span className="br-week-n">{t('ui.BrainPage.fromThisWeek', { n: week.toLocaleString() })}{ago && ' · '}</span>}{ago}</>;
+                return m.file ? <FileRow key={m.path} hue={hue} title={m.title} hint={m.path} side={side} open={doc.path === m.file} onOpen={() => doc.open(m.file, m.title)} testid={`part-file-${m.name}`} />
+                  : <p key={m.path} className="pl-quiet br-folder">{m.name}</p>;
+              })}
+            </div>
+          </Open>
         );
       })}
-    </div>
+    </div></div>
   );
 }

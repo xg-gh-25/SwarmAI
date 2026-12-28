@@ -14,7 +14,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { useTranslation } from 'react-i18next';
 import type { ChatSession } from '../../../types';
 import type { ChatOutput } from '../../../services/chat';
-import { Ic, isTextField } from '../../bots/kit';
+import { isTextField } from '../../bots/kit';
+import { Act } from '../../look';
 import { State } from '../kit';
 import { usePageCanvas, usePageFileOrder, usePageSession } from '../PageCanvas';
 import { usePageFile, type PageFile } from '../pageFiles';
@@ -76,7 +77,7 @@ export function ReadChat({ chat, chats, facts, agent, watch, titleRef, fileOf, o
   return (
     <div className="ch-read" data-file={beside || undefined} onKeyDown={onKeyDown} data-testid="chats-read">
       <nav ref={list} className="ch-side" data-scrolls aria-label={t('ui.ChatsPage.all')} data-testid="chats-side">
-        <button type="button" className="ch-all" onClick={onBack} data-testid="chats-all"><Ic n="arrow_back" />{t('ui.ChatsPage.all')}</button>
+        <div className="ch-all"><Act small icon="arrow_back" onClick={onBack} data-testid="chats-all">{t('ui.ChatsPage.all')}</Act></div>
         {chats.map((c) => (
           <button key={c.id} ref={watch} type="button" data-chat={c.id} className="ch-side-row text-left" title={c.title}
             aria-current={c.id === chat.id ? 'true' : undefined} onClick={() => onRead(c)} data-testid="chats-side-row">
@@ -86,17 +87,15 @@ export function ReadChat({ chat, chats, facts, agent, watch, titleRef, fileOf, o
       </nav>
       <section className="ch-chat" aria-label={name}>
         <header className="ch-head">
-          <button type="button" className="icon-btn-lg ch-back" onClick={beside ? closeFile : onBack} title={back} aria-label={back} data-testid="chats-back">
-            <Ic n="arrow_back" />
-          </button>
+          <span className="ch-back"><Act icon="arrow_back" onClick={beside ? closeFile : onBack} title={back} aria-label={back} data-testid="chats-back" /></span>
           <div className="ch-head-text">
             <h2 ref={titleRef} tabIndex={-1} title={named ? chat.title : undefined} data-testid="chat-title">{name}</h2>
-            <p>
+            <p className="ch-when">
               <span>{[whenText(chat.lastAccessedAt, i18n.language), agent, t('ui.ChatsPage.readOnly')].filter(Boolean).join(' · ')}</span>
               {state && <State state={state}>{t(state === 'working' ? 'ui.ChatsPage.working' : 'ui.ChatsPage.waiting')}</State>}
             </p>
           </div>
-          <button type="button" className="btn-md btn-primary" disabled={!ready} onClick={onContinue} data-testid="chat-continue">{t('ui.ChatsPage.continue')}</button>
+          <Act main icon="forum" disabled={!ready} onClick={onContinue} data-testid="chat-continue">{t('ui.ChatsPage.continue')}</Act>
           <ChatMenu name={name} onDelete={() => onDelete(chat)} />
           {summary && <MadeFiles key={chat.id} summary={summary} stamp={chat.lastAccessedAt} show={HEAD_FILES} unfold onOpen={(o) => canvas.open(fileOf(chat, o))} />}
         </header>

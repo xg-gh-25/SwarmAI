@@ -21,16 +21,6 @@ vi.mock('../../contexts/ExplorerContext', () => ({
   useTreeData: vi.fn(),
 }));
 
-// Mock AutoSizer to render children immediately
-vi.mock('react-virtualized-auto-sizer', () => ({
-  AutoSizer: ({ renderProp }: { renderProp: (size: { height: number; width: number }) => React.ReactNode }) => (
-    <div data-testid="auto-sizer">{renderProp({ height: 500, width: 280 })}</div>
-  ),
-  default: ({ renderProp }: { renderProp: (size: { height: number; width: number }) => React.ReactNode }) => (
-    <div data-testid="auto-sizer">{renderProp({ height: 500, width: 280 })}</div>
-  ),
-}));
-
 // Mock VirtualizedTree
 vi.mock('./VirtualizedTree', () => ({
   default: () => <div data-testid="virtualized-tree" />,
@@ -39,6 +29,7 @@ vi.mock('./VirtualizedTree', () => ({
 // Mock ExplorerHeader
 vi.mock('./ExplorerHeader', () => ({
   default: () => <div data-testid="explorer-header">ExplorerHeader</div>,
+  AddFiles: () => <button data-testid="add" />,
 }));
 
 // ---------- Imports (after mocks) ----------
@@ -112,7 +103,7 @@ describe('WorkspaceExplorer', () => {
     expect(screen.getByTestId('explorer-header')).toBeInTheDocument();
   });
 
-  it('renders VirtualizedTree via AutoSizer when data is present', () => {
+  it('renders VirtualizedTree when data is present', () => {
     render(<WorkspaceExplorer />);
     expect(screen.getByTestId('virtualized-tree')).toBeInTheDocument();
   });
@@ -129,18 +120,23 @@ describe('WorkspaceExplorer', () => {
     expect(screen.queryByTestId('show-archived-toggle')).not.toBeInTheDocument();
   });
 
-  // ── overlay-only render (A10, run_1aab916c): the explorer always fills its
-  //    parent — no collapse rail, no ResizeHandle, no fixed column width. ──
-  it('fills its parent (no fixed column width / border-r rail / collapse)', () => {
+  it('is as long as its trees: no height, width or scroll of its own', () => {
     render(<WorkspaceExplorer />);
     const root = screen.getByTestId('workspace-explorer');
-    expect(root.className).toContain('h-full');
-    expect(root.className).not.toContain('border-r');
-    expect(root.className).not.toContain('flex-shrink-0');
-    // no inline fixed width applied (overlay owns the width)
-    expect(root.style.width).toBe('');
-    // the deleted column-mode collapse rail must never appear
-    expect(screen.queryByTestId('workspace-explorer-collapsed')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('resize-handle')).not.toBeInTheDocument();
+    expect(root.className).toBe('');
+    expect(root.style.cssText).toBe('');
+  });
+
+  it('draws its tools where the page has its bar, and the adding button beside the title while it is the one shown', () => {
+    const slot = document.body.appendChild(document.createElement('div'));
+    const bar = (tools: React.ReactNode) => <nav data-testid="bar">{tools}</nav>;
+    const { rerender } = render(<WorkspaceExplorer bar={bar} addSlot={slot} />);
+    expect(screen.getByTestId('bar')).toContainElement(screen.getByTestId('explorer-header'));
+    expect(slot).toContainElement(screen.getByTestId('add'));
+    rerender(<WorkspaceExplorer bar={bar} addSlot={slot} active={false} />);
+    expect(screen.queryByTestId('add')).toBeNull();
+    rerender(<WorkspaceExplorer bar={bar} addSlot={null} />);
+    expect(screen.queryByTestId('add')).toBeNull();
+    slot.remove();
   });
 });

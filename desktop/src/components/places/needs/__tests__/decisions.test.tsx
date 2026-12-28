@@ -16,7 +16,7 @@ import { NeedsYouRow } from '../../../layout/NeedsYouRow';
 import type { AttentionEntry } from '../../../../services/attention';
 import { sizeText } from '../FileDecisions';
 import { bodyOf } from '../parts';
-import { end, open, start } from './harness';
+import { end, open, start, words } from './harness';
 
 const D = en.needYou.decide;
 /** Shown, and gone once it was decided. */
@@ -40,8 +40,8 @@ describe('a question', () => {
     expect((await card()).textContent).toContain('Two stores disagree.');
     expect(screen.getByTestId('needs-you-head').textContent).toBe('Which store?');
     const picks = screen.getAllByTestId('needs-you-option');
-    expect(picks.map((b) => b.textContent)).toEqual(['SQLite', `Postgres${D.escalation.recommended}`, 'Neither']);
-    expect(picks.map((b) => b.className.includes('btn-primary'))).toEqual([false, true, false]);
+    expect(picks.map(words)).toEqual(['SQLite', `Postgres${en.ui.NeedsPage.swarmPick}`, 'Neither']);
+    expect(picks.map((b) => b.dataset.pick)).toEqual([undefined, 'true', undefined]);
     fireEvent.click(picks[2]);
     await gone();
     expect(sent('POST', '/escalations/P/esc_1/decide')[0].body).toEqual({ option: '2' });
@@ -311,7 +311,7 @@ describe('a ToDo said to be done', () => {
     'waiting because it is %s, it asks just that', async (wait, kind, verb) => {
       show(waiting('t1', wait));
       await card();
-      expect([screen.getByTestId('needs-you-kind').textContent, screen.getByTestId('needs-you-todo-confirm').textContent]).toEqual([kind, verb]);
+      expect([screen.getByTestId('needs-you-kind').textContent, words(screen.getByTestId('needs-you-todo-confirm'))]).toEqual([kind, verb]);
     });
 
   it('a change not saved is still there when it comes up again', async () => {

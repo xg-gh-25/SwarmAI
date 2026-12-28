@@ -12,7 +12,7 @@ export function LibraryTopics({ more }: { more: More }) {
   const [paths, setPaths] = useState<string[]>([]);
   useMore(more, useMemo(() => paths.map((path) => ({ path })), [paths]));
   return (
-    <div className="bv-tree" data-testid="library-topics">
+    <div className="bv-tree bv-pad" data-testid="library-topics">
       <LibraryTree onFileOpen={(path) => open({ path })} openPath={file?.path} onListed={setPaths} />
     </div>
   );

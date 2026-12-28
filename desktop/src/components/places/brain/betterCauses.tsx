@@ -1,6 +1,6 @@
 /**
  * betterCauses — where mistakes come from: the monthly look back at each one (what should
- * have kept it from happening), as one bar in parts. Under BetterView's quiet line; its
+ * have kept it from happening), as one bar in parts. Behind one of BetterView's tiles; its
  * largest part is one of the page's three numbers (`topCause`).
  *
  * @exports BetterCauses, topCause
@@ -28,10 +28,10 @@ export function topCause(audit: Audit | null): { key: Cause; pct: number } | nul
 
 export function BetterCauses({ audit }: { audit: Audit | null }) {
   const { t } = useTranslation();
-  if (!audit) return <p className="bv-none" data-testid="better-causes-none">{t('cogLevel.chain.none')}</p>;
+  if (!audit) return <p className="bv-none bv-pad" data-testid="better-causes-none">{t('cogLevel.chain.none')}</p>;
   const parts = causesOf(audit).map((c) => ({ key: c.key, size: c.n, value: c.n, tint: TINT[c.key], label: t(`cogLevel.cause.${c.key}`) }));
   return (
-    <div data-testid="better-causes">
+    <div className="bv-pad" data-testid="better-causes">
       <p className="pl-quiet">{t(audit.baseline ? 'cogLevel.chain.baseline' : 'cogLevel.chain.month', { label: audit.month, month: audit.month, n: audit.total })}</p>
       <Split parts={parts} label={parts.map((p) => `${p.label} ${p.size}`).join(', ')} />
       <Legend parts={parts} testid="better-cause" />

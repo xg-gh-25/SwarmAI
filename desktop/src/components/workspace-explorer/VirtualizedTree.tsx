@@ -1,32 +1,23 @@
 /* eslint-disable react-refresh/only-export-components */
 /**
- * VirtualizedTree — renders the workspace explorer as a virtualized flat list.
+ * VirtualizedTree — the SwarmWS tree on the Outputs page, by folder: Knowledge and Projects as
+ * trees beside each other, the other folders under them, and what SwarmAI itself uses as a quiet
+ * tile that opens its own tree.
  *
- * This is the core rendering component for the SwarmWS Workspace Explorer.
- * It flattens the hierarchical `TreeNode[]` data into a list of
- * `FlattenedRow` entries, injecting semantic zone separators at the correct
- * positions, and delegates rendering to `react-window` v2 `List` for
- * efficient viewport-only DOM rendering.
+ * `flattenTree` turns the tree into one list of rows (what is unfolded, sorted, matched) and
+ * `partsOf` says which rows stand in which tree. Each tree draws only its rows on screen
+ * (./TreeRows) in the page's scroll.
  *
- * Key exports:
- * - `VirtualizedTree`   — The main component (default export)
- * - `flattenTree`       — Pure flattening algorithm (exported for property tests)
- * - `ROOT_FILES`        — Root-level file names displayed above zones
- * - `FlattenedRow`      — Discriminated union type for row data
+ * Here too: the menu of a row or a section (./FileContextMenu), renaming and making in place,
+ * moving by dragging, files of the computer dropped on a folder, following the file that is open
+ * beside the page, showing what was just added, and unfolding what git says has changed.
  *
- * Flattening algorithm (semantic zone ordering):
- * 1. Root-level files (system-prompts.md, context-L0.md, context-L1.md) first
- * 2. Zone separator "Shared Knowledge" → Knowledge/ folder and expanded children
- * 3. Zone separator "Active Work" → Projects/ folder and expanded children
- * 4. Remaining top-level directories not assigned to any zone
- * 5. Zone separator "System Settings" → .context/, .claude/, config.json, proactive_state.json
- *
- * Requirements: 10.1, 10.2, 10.3, 11.1, 11.4, 15.1, 15.2, 15.3
+ * @exports VirtualizedTree, flattenTree, partsOf, sortSiblings, failureReason, ROOT_FILES,
+ * SYSTEM_NAMES, EXPLORER_SECTIONS, FlattenedRow
  */
 
 import React, { useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { List, type ListImperativeAPI } from 'react-window';
 import { useTranslation } from 'react-i18next';
 import i18next from 'i18next';
 import type { TreeNode } from '../../types';
@@ -40,7 +31,10 @@ import { isApiError } from '../../services/api';
 import { EXPLORER_ATTACH_FILE, EXPLORER_ASK_ABOUT_FILE } from '../../constants/explorerEvents';
 import { ToastContext } from '../../contexts/ToastContext';
 import TreeNodeRow, { InlineRenameInput } from './TreeNodeRow';
-import ZoneSeparator, { SectionHeader } from './ZoneSeparator';
+import { SectionHeader } from './ZoneSeparator';
+import { TreeRows, useKeepInSight, type TreeRowsHandle } from './TreeRows';
+import { Section, type Hue } from '../look';
+import { Quiet } from '../places/kit';
 import FileContextMenu from './FileContextMenu';
 import { hasFiles } from '../../hooks/useStrayDrops';
 import { takesFiles } from './takesFiles';
@@ -62,10 +56,11 @@ export function failureReason(err: unknown): string {
 /** Root-level files displayed above the first zone separator. */
 export const ROOT_FILES: string[] = [];
 
-/** System files/directories pinned at explorer bottom — dimmed but fully interactive. */
+/** What SwarmAI itself uses: under the quiet tile at the end. */
 export const SYSTEM_NAMES = new Set(['.context', '.claude', 'config.json', 'proactive_state.json']);
 
-const ROW_HEIGHT = 32;
+/** Most folders one press of "N changed" unfolds. */
+const MAX_UNFOLD = 40;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 3-Tier Section Configuration
@@ -78,6 +73,8 @@ export interface SectionConfig {
   /** i18n key of the header text. */
   labelKey: string;
   paths: string[];
+  icon?: string;
+  hue?: Hue;
   dimmed?: boolean;
   defaultCollapsed?: boolean;
 }
@@ -88,11 +85,15 @@ export const EXPLORER_SECTIONS: SectionConfig[] = [
     id: 'Knowledge',
     labelKey: 'ui.VirtualizedTree.knowledge',
     paths: ['Knowledge'],
+    icon: 'menu_book',
+    hue: 0,
   },
   {
     id: 'Projects',
     labelKey: 'ui.VirtualizedTree.projects',
     paths: ['Projects'],
+    icon: 'hexagon',
+    hue: 1,
   },
 ];
 
@@ -104,17 +105,12 @@ const sectionFolder = (id: string) => EXPLORER_SECTIONS.find((s) => s.id === id)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type FlattenedRow =
-  | { kind: 'zone-separator'; zoneLabelKey: string }
   | { kind: 'section-header'; id: string; labelKey: string; childCount: number; isCollapsed: boolean; dimmed?: boolean; defaultCollapsed?: boolean }
   | { kind: 'secondary-label'; labelKey: string }
   | { kind: 'node'; node: TreeNode; depth: number; isMatched: boolean; isExpanded: boolean }
   | { kind: 'creating'; parentPath: string; itemType: 'file' | 'directory'; depth: number };
 
 export interface VirtualizedTreeProps {
-  /** Height of the tree container (from parent layout / AutoSizer). */
-  height: number;
-  /** Width of the tree container. */
-  width: number;
   /** A file was clicked or entered: open, or closed again when it is the open one. */
   onOpenFile?: (path: string) => void;
   /** "Open" was chosen in a file's menu, whether it is open or not. */
@@ -131,6 +127,9 @@ export interface VirtualizedTreeProps {
    *  `onRevealed`: that is done, or the person went on. */
   reveal?: { path: string } | null;
   onRevealed?: () => void;
+  /** "N changed" was pressed (a new object each time): the folders that hold changes unfold, each
+   *  once, as far down as they go. */
+  showChanged?: object | null;
   /** Ask for files of the computer and add them to a folder. */
   onAddFiles?: (folder: string) => void;
   /** Files of the computer were dropped on a folder. */
@@ -462,19 +461,52 @@ export function flattenTree(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Row renderer (react-window v2 rowComponent)
+// The rows by where they stand
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Custom props passed to the row component via List's rowProps. */
+type Head = Extract<FlattenedRow, { kind: 'section-header' }>;
+type Leaf = Extract<FlattenedRow, { kind: 'node' | 'creating' }>;
+export interface TreeParts {
+  /** Knowledge and Projects, their rows from depth 0 */
+  sections: Array<{ head: Head; rows: Leaf[] }>;
+  /** the other folders, then the root's own files, in two halves by their count */
+  other: { count: number; halves: [Leaf[], Leaf[]] };
+  system: { head: Head; rows: Leaf[] } | null;
+}
+
+export function partsOf(rows: FlattenedRow[]): TreeParts {
+  const lead: Leaf[] = [], dirs: Leaf[] = [];
+  const sections: TreeParts['sections'] = [];
+  let system: TreeParts['system'] = null;
+  let to = lead;
+  for (const r of rows) {
+    if (r.kind === 'secondary-label') to = dirs;
+    else if (r.kind === 'section-header') {
+      to = [];
+      if (sectionFolder(r.id)) sections.push({ head: r, rows: to }); else system = { head: r, rows: to };
+    } else to.push(r);
+  }
+  const all = [...dirs, ...lead];
+  const starts = all.flatMap((r, i) => (r.depth === 0 ? [i] : []));
+  const half = starts[Math.ceil(starts.length / 2)] ?? all.length;
+  return {
+    sections: sections.map((x) => ({ ...x, rows: x.rows.map((r) => ({ ...r, depth: r.depth - 1 })) })),
+    other: { count: starts.length, halves: [all.slice(0, half), all.slice(half)] },
+    system,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Row renderer
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** What every row of one tree gets. */
 interface RowCustomProps {
-  rows: FlattenedRow[];
+  rows: Leaf[];
   selectedPath: string | null;
   renamingPath: string | null;
   dragOverPath: string | null;
   toggleExpand: (path: string) => void;
-  onSectionToggle: (sectionId: string) => void;
-  onSectionContextMenu: (e: React.MouseEvent, sectionId: string) => void;
-  onSectionFiles: (folder: string, data: DataTransfer) => void;
   setSelectedPath: (path: string | null) => void;
   onOpenFile?: (path: string) => void;
   openPath?: string | null;
@@ -487,62 +519,23 @@ interface RowCustomProps {
   onCreateCancel: () => void;
 }
 
-/**
- * Row component for react-window v2 List.
- *
- * Receives `index`, `style`, and `ariaAttributes` from react-window,
- * plus our custom `RowCustomProps` via `rowProps`.
- */
-function RowRenderer(props: {
-  ariaAttributes: { 'aria-posinset': number; 'aria-setsize': number; role: 'listitem' };
-  index: number;
-  style: React.CSSProperties;
-} & RowCustomProps) {
+function RowRenderer(props: { index: number; style: React.CSSProperties } & RowCustomProps) {
   const {
     index, style, rows, selectedPath, renamingPath, dragOverPath,
     toggleExpand, setSelectedPath, onOpenFile, openPath, onContextMenu,
-    onSectionToggle, onSectionContextMenu, onSectionFiles,
     onRenameSubmit, onRenameCancel, onDragOverPath, onDropOnFolder,
     onCreateSubmit, onCreateCancel,
   } = props;
-  const { t } = useTranslation();
   const row = rows[index];
 
   if (!row) return null;
-
-  if (row.kind === 'zone-separator') {
-    return <ZoneSeparator label={t(row.zoneLabelKey)} style={style} />;
-  }
-
-  // ── Section header row (3-tier primary/system) ─────────────────────
-  if (row.kind === 'section-header') {
-    return (
-      <SectionHeader
-        label={t(row.labelKey)}
-        count={row.childCount}
-        isCollapsed={row.isCollapsed}
-        dimmed={row.dimmed}
-        onToggle={() => onSectionToggle(row.id)}
-        onContextMenu={(e) => onSectionContextMenu(e, row.id)}
-        onFiles={sectionFolder(row.id) ? (data) => onSectionFiles(sectionFolder(row.id)!, data) : undefined}
-        style={style}
-      />
-    );
-  }
-
-  // ── Secondary label row (Other) ────────────────────────────────────
-  if (row.kind === 'secondary-label') {
-    return (
-      <div data-testid="secondary-label" className="ou-section" style={style}><span>{t(row.labelKey)}</span></div>
-    );
-  }
 
   // ── Creating phantom row ────────────────────────────────────────────
   if (row.kind === 'creating') {
     const iconName = row.itemType === 'directory' ? 'folder' : 'note_add';
     const iconColor = row.itemType === 'directory'
-      ? 'var(--color-icon-folder)'
-      : 'var(--color-explorer-accent)';
+      ? 'var(--color-text-muted)'
+      : 'var(--color-text-secondary)';
     return (
       <div
         style={{
@@ -550,8 +543,8 @@ function RowRenderer(props: {
           paddingLeft: row.depth * 16 + 8,
           display: 'flex',
           alignItems: 'center',
-          gap: '4px',
-          paddingRight: '12px',
+          gap: '8px',
+          paddingRight: '10px',
           lineHeight: '32px',
           boxSizing: 'border-box',
         }}
@@ -672,6 +665,7 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
       onToggle={handleToggle}
       onSelect={handleSelect}
       onContextMenu={handleContextMenu_}
+      hasMenu
       onOpen={handleOpen}
       isOpen={openPath === node.path}
       onRenameSubmit={handleRenameSubmit}
@@ -688,10 +682,10 @@ function NodeRow({ row, selectedPath, renamingPath, dragOverPath, toggleExpand, 
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
 
-const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, reveal, onRevealed, onAddFiles, onDropFiles, onFiles, onLeave }) => {
+const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFile, onMoved, heldBy, active = true, openPath, reveal, onRevealed, showChanged, onAddFiles, onDropFiles, onFiles, onLeave }) => {
   const { t } = useTranslation();
   const { treeData, refreshTree } = useTreeData();
-  const { expandedPaths, matchedPaths, selectedPath, toggleExpand, setSelectedPath, sortMode } =
+  const { expandedPaths, matchedPaths, selectedPath, toggleExpand, setSelectedPath, sortMode, setSortMode } =
     useSelection();
   // Safe: useContext returns undefined when ToastProvider is missing (no throw in tests)
   const toastCtx = useContext(ToastContext);
@@ -779,7 +773,9 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
     (e: React.MouseEvent, node: TreeNode) => {
       e.preventDefault();
       e.stopPropagation();
-      returnFocusRef.current = e.currentTarget as HTMLElement;
+      // by its button, the row it is in: the button is seen only while the row is pointed at
+      const at = e.currentTarget as HTMLElement;
+      returnFocusRef.current = at.closest<HTMLElement>('[role="treeitem"]') ?? at;
       setContextMenu({
         isOpen: true,
         x: e.clientX,
@@ -918,25 +914,24 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
     [refreshTree, onMoved, free, onDropFiles, toastCtx, t],
   );
 
-  const handleSectionFiles = useCallback((folder: string, data: DataTransfer) => onDropFiles?.(folder, data), [onDropFiles]);
-
   // ── New file/folder handlers ───────────────────────────────────────────
+
+  /** The folder something is made in is unfolded: its row, or its section. */
+  const unfold = useCallback((path: string) => {
+    if (sectionCollapsed[path] && EXPLORER_SECTIONS.some((s) => s.paths.includes(path))) toggleSectionCollapse(path);
+    if (!expandedPaths.has(path)) toggleExpand(path);
+  }, [expandedPaths, toggleExpand, sectionCollapsed, toggleSectionCollapse]);
 
   /** Context menu "New File" or "New Folder" → show phantom row. */
   const handleNewFile = useCallback((item: FileTreeItem) => {
-    // Auto-expand the parent directory
-    if (!expandedPaths.has(item.path)) {
-      toggleExpand(item.path);
-    }
+    unfold(item.path);
     setCreatingItem({ parentPath: item.path, itemType: 'file' });
-  }, [expandedPaths, toggleExpand]);
+  }, [unfold]);
 
   const handleNewFolder = useCallback((item: FileTreeItem) => {
-    if (!expandedPaths.has(item.path)) {
-      toggleExpand(item.path);
-    }
+    unfold(item.path);
     setCreatingItem({ parentPath: item.path, itemType: 'directory' });
-  }, [expandedPaths, toggleExpand]);
+  }, [unfold]);
 
   /** Phantom row inline input submitted → create file or folder. */
   const handleCreateSubmit = useCallback(
@@ -979,7 +974,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
 
     // Find the parent directory row and inject phantom after it
     const parentIdx = base.findIndex(
-      (r) => r.kind === 'node' && r.node.path === creatingItem.parentPath,
+      (r) => (r.kind === 'node' ? r.node.path : r.kind === 'section-header' && sectionFolder(r.id)) === creatingItem.parentPath,
     );
     if (parentIdx === -1) return base;
 
@@ -998,27 +993,43 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
     return result;
   }, [treeData, expandedPaths, matchedPaths, creatingItem, sectionCollapsed, sortMode]);
 
+  const parts = useMemo(() => partsOf(rows), [rows]);
+  /** Every tree with its rows, in the order they stand on the page. */
+  const trees = useMemo(() => [
+    ...parts.sections.map((x) => ({ key: x.head.id, rows: x.rows })),
+    ...parts.other.halves.map((half, i) => ({ key: `other-${i}`, rows: half })),
+    ...(parts.system ? [{ key: 'System', rows: parts.system.rows }] : []),
+  ], [parts]);
+  const handles = useRef<Record<string, TreeRowsHandle | null>>({});
+  /** Brings the row of a path into sight; false: it is not among the rows. */
+  const show = useCallback((path: string): boolean => {
+    for (const { key, rows: own } of trees) {
+      const index = own.findIndex((r) => r.kind === 'node' && r.node.path === path);
+      if (index >= 0) { handles.current[key]?.scrollToRow(index); return true; }
+    }
+    return false;
+  }, [trees]);
+
   useEffect(() => {
-    onFiles?.(rows.flatMap((r) => (r.kind === 'node' && r.node.type === 'file' ? [r.node.path] : [])));
-  }, [rows, onFiles]);
+    onFiles?.(trees.flatMap((x) => x.rows.flatMap((r) => (r.kind === 'node' && r.node.type === 'file' ? [r.node.path] : []))));
+  }, [trees, onFiles]);
 
   // The open file is the selected row: ↑ and ↓ walk to files that may be out of sight. Once for
   // each file, when it was opened or this tree is shown again, never because a folder was
   // unfolded. The focus goes with it when it was in the tree (a row that scrolls away is taken
   // out).
-  const listRef = useRef<ListImperativeAPI>(null);
+  const root = useRef<HTMLDivElement>(null);
   const shown = useRef<string | null>(null);
   useEffect(() => {
     if (!openPath) { shown.current = null; return; }
-    if (!active || !height || shown.current === openPath) return;
+    if (!active || shown.current === openPath) return;
     shown.current = openPath;
-    const index = rows.findIndex((r) => r.kind === 'node' && r.node.path === openPath);
-    if (index < 0) return;
-    const el = listRef.current?.element;
+    if (!rows.some((r) => r.kind === 'node' && r.node.path === openPath)) return;
+    const el = root.current;
     const held = document.activeElement;
     const mine = !!el && el.contains(held) && held?.tagName !== 'INPUT';
     setSelectedPath(openPath);
-    listRef.current?.scrollToRow({ index, align: 'auto' });
+    show(openPath);
     if (!mine) return;
     // its row is drawn after the list has scrolled
     let tries = 0;
@@ -1027,7 +1038,8 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
       if (row) row.focus({ preventScroll: true }); else if ((tries += 1) < 10) requestAnimationFrame(take);
     };
     take();
-  }, [openPath, rows, setSelectedPath, active, height]);
+  }, [openPath, rows, show, setSelectedPath, active]);
+  useKeepInSight(root, active ? openPath : null, () => { if (openPath) show(openPath); });
 
   // What was just added is shown: its section and its folders unfold, each once (a folder the
   // person folds again stays folded; one that was not loaded reads its files then), and when its
@@ -1037,10 +1049,8 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
   useEffect(() => {
     if (!reveal) return;
     const { path } = reveal;
-    const index = rows.findIndex((r) => r.kind === 'node' && r.node.path === path);
-    if (index >= 0) {
+    if (show(path)) {
       setSelectedPath(path);
-      listRef.current?.scrollToRow({ index, align: 'auto' });
       onRevealed?.();
       return;
     }
@@ -1051,34 +1061,79 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ height, width, onOpen
     const folders = rest.reduce<string[]>((all, p) => [...all, `${all[all.length - 1] ?? root}/${p}`], []);
     const folded = [...(EXPLORER_SECTIONS.some((s) => s.paths.includes(root)) ? [] : [root]), ...folders].find((p) => !expandedPaths.has(p) && !done.has(p));
     if (folded) { done.add(folded); toggleExpand(folded); }
-  }, [reveal, onRevealed, rows, sectionCollapsed, toggleSectionCollapse, expandedPaths, toggleExpand, setSelectedPath]);
+  }, [reveal, onRevealed, show, sectionCollapsed, toggleSectionCollapse, expandedPaths, toggleExpand, setSelectedPath]);
 
-  // Stable rowProps object for the row renderer
-  const rowProps = useMemo<RowCustomProps>(
+  // What git says has changed is unfolded, the changed ones first. A folder that was not loaded
+  // is read when it unfolds, so this goes on with each answer.
+  const unfolded = useRef<{ of: object | null; paths: Set<string> }>({ of: null, paths: new Set() });
+  useEffect(() => {
+    if (!showChanged) return;
+    if (unfolded.current.of !== showChanged) {
+      unfolded.current = { of: showChanged, paths: new Set() };
+      setSortMode('git-first');
+    }
+    const done = unfolded.current.paths;
+    const walk = (nodes: TreeNode[]) => nodes.forEach((n) => {
+      if (n.type !== 'directory' || !n.gitStatus || n.gitStatus === 'ignored' || SYSTEM_NAMES.has(n.path)) return;
+      if (!done.has(n.path) && done.size < MAX_UNFOLD) {
+        done.add(n.path);
+        if (EXPLORER_SECTIONS.some((s) => s.paths.includes(n.path)) && sectionCollapsed[n.path]) toggleSectionCollapse(n.path);
+        if (!expandedPaths.has(n.path)) toggleExpand(n.path);
+      }
+      if (n.children) walk(n.children);
+    });
+    walk(treeData);
+  }, [showChanged, treeData, expandedPaths, sectionCollapsed, toggleExpand, toggleSectionCollapse, setSortMode]);
+
+  const rowProps = useMemo<Omit<RowCustomProps, 'rows'>>(
     () => ({
-      rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath,
+      selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath,
       onOpenFile, openPath, onContextMenu: handleContextMenu,
-      onSectionToggle: toggleSectionCollapse, onSectionContextMenu: handleSectionContextMenu, onSectionFiles: handleSectionFiles,
       onRenameSubmit: handleRenameSubmit, onRenameCancel: handleRenameCancel,
       onDragOverPath: setDragOverPath, onDropOnFolder: handleDropOnFolder,
       onCreateSubmit: handleCreateSubmit, onCreateCancel: handleCreateCancel,
     }),
-    [rows, selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onOpenFile, openPath, handleContextMenu, toggleSectionCollapse, handleSectionContextMenu, handleSectionFiles, handleRenameSubmit, handleRenameCancel, handleDropOnFolder, handleCreateSubmit, handleCreateCancel],
+    [selectedPath, renamingPath, dragOverPath, toggleExpand, setSelectedPath, onOpenFile, openPath, handleContextMenu, handleRenameSubmit, handleRenameCancel, handleDropOnFolder, handleCreateSubmit, handleCreateCancel],
   );
+  const tree = (key: string, own: Leaf[], label: string) => (
+    <TreeRows count={own.length} keyOf={(i) => { const r = own[i]; return r.kind === 'node' ? r.node.path : ':creating'; }}
+      Row={RowRenderer} rowProps={{ ...rowProps, rows: own }} label={label} handle={(h) => { handles.current[key] = h; }} />
+  );
+  const { sections, other, system } = parts;
 
   return (
-    // `contents`: the list is laid out as if this were not there
-    <div className="contents" onPointerDownCapture={reveal ? onRevealed : undefined} onKeyDownCapture={reveal ? onRevealed : undefined}>
-      <List
-        listRef={listRef}
-        style={{ height, width, overflow: 'auto' }}
-        rowCount={rows.length}
-        rowHeight={ROW_HEIGHT}
-        rowComponent={RowRenderer}
-        rowProps={rowProps}
-        role="tree"
-        aria-label={t('ui.VirtualizedTree.treeLabel')}
-      />
+    <div ref={root} role="group" aria-label={t('ui.VirtualizedTree.treeLabel')} onPointerDownCapture={reveal || showChanged ? onRevealed : undefined} onKeyDownCapture={reveal || showChanged ? onRevealed : undefined}>
+      <div className="lk-half">
+        {sections.map(({ head, rows: own }) => {
+          const { icon = 'folder', hue = 5 } = EXPLORER_SECTIONS.find((x) => x.id === head.id) ?? {};
+          return (
+            <section key={head.id}>
+              <SectionHeader label={t(head.labelKey)} icon={icon} hue={hue} count={head.childCount} isCollapsed={head.isCollapsed}
+                onToggle={() => toggleSectionCollapse(head.id)} onContextMenu={(e) => handleSectionContextMenu(e, head.id)}
+                onFiles={(data) => onDropFiles?.(sectionFolder(head.id)!, data)} />
+              {!head.isCollapsed && (
+                <div className="lk-card ou-tree-card">
+                  {own.length ? tree(head.id, own, t(head.labelKey)) : <p className="pl-quiet ou-tree-empty">{t('ui.RepoPane.emptyFolder')}</p>}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      {other.count > 0 && (
+        <section className="ou-other" data-testid="tree-other">
+          <Section title={t('ui.VirtualizedTree.other')} icon="folder" hue={5} count={other.count} />
+          <div className="lk-card ou-tree-card ou-tree-two">
+            {other.halves.map((half, i) => half.length > 0 && <div key={i}>{tree(`other-${i}`, half, t('ui.VirtualizedTree.other'))}</div>)}
+          </div>
+        </section>
+      )}
+      {system && (
+        <Quiet testid="tree-quiet" title={t('ui.VirtualizedTree.quiet')} openKey={system.head.isCollapsed ? null : 'system'} onOpenKey={() => toggleSectionCollapse('System')}
+          groups={[{ key: 'system', icon: 'settings', label: t(system.head.labelKey), count: system.head.childCount, body: () => (
+            <><p className="pl-quiet ou-tree-note">{t('ui.VirtualizedTree.systemNote')}</p>{tree('System', system.rows, t(system.head.labelKey))}</>
+          ) }]} />
+      )}
       {contextMenu.isOpen && contextMenu.item && createPortal(
         <FileContextMenu
           item={contextMenu.item}

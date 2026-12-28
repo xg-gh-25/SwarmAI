@@ -66,7 +66,7 @@ vi.mock('../../services/api', () => ({
       }
       if (path === '/workspace/file/resolve' && resolve) return resolve(String(params.path));
       if (path === '/workspace/file/resolve') return { data: { resolved_path: String(params.path).replace('/Users/me/swarmai/', linked) } };
-      if (path === '/workspace/tree/expand') return { data: BACKEND_KIDS, headers: {} };
+      if (path === '/workspace/tree/expand') return { data: params.path === '.kiro' ? [] : BACKEND_KIDS, headers: {} };
       return { data: {}, headers: {} };
     }),
     post: vi.fn(), put: vi.fn(), delete: vi.fn(),
@@ -86,11 +86,6 @@ vi.mock('./VirtualizedTree', () => ({
   },
 }));
 vi.mock('../file-viewer/FileViewer', () => ({ default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div> }));
-vi.mock('react-virtualized-auto-sizer', () => {
-  const A = ({ renderProp, children }: { renderProp?: (s: { height: number; width: number }) => React.ReactNode; children?: (s: { height: number; width: number }) => React.ReactNode }) =>
-    <div>{(renderProp ?? children)?.({ height: 400, width: 300 })}</div>;
-  return { AutoSizer: A, default: A };
-});
 
 import WorkspaceOverlay from './WorkspaceOverlay';
 import { flattenRows } from './RepoPane';
@@ -169,7 +164,7 @@ describe('T8 — each location is standalone', () => {
     expect(within(tabs).queryByText(/changed|ago/)).toBeNull();
     const header = screen.getAllByTestId('workspace-location-header')[0];
     expect(within(header).getByText('/Users/me/swarmai')).toBeTruthy();
-    expect((await within(header).findByTestId('workspace-changed')).textContent).toBe('2 changed');
+    expect(await within(header).findByTestId('workspace-changed')).toHaveTextContent('2 changed');
   });
 
   it('a repo keeps its open folders and filter across a switch; dot entries hidden until shown', async () => {
@@ -188,6 +183,28 @@ describe('T8 — each location is standalone', () => {
     expect((screen.getByTestId('repo-filter') as HTMLInputElement).value).toBe('main');
     expect(screen.getByTestId('repo-row-backend/main.py')).toBeTruthy();
     expect(of('/workspace/tree/expand')).toHaveLength(1);
+  });
+
+  it('one bar holds the locations and what is said of the shown one; "/" goes to its filter', async () => {
+    mount();
+    await screen.findByTestId('virtualized-tree');
+    const bar = screen.getByTestId('workspace-locations').closest('.lk-focus') as HTMLElement;
+    for (const id of ['workspace-location-path', 'explorer-search-input', 'workspace-refresh']) expect(within(bar).getByTestId(id)).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId(`workspace-tab-${REPO.key}`));
+    await screen.findByTestId('repo-row-backend');
+    expect(screen.queryByTestId('explorer-search-input')).toBeNull();
+    fireEvent.keyDown(document.body, { key: '/' });
+    expect(document.activeElement).toBe(within(bar).getByTestId('repo-filter'));
+  });
+
+  it('"N changed" of a repo unfolds what holds a change, hidden folders too, and nothing else', async () => {
+    setLastWorkspaceLocation(REPO.key);
+    mount();
+    await screen.findByTestId('repo-row-backend');
+    fireEvent.click(await screen.findByTestId('workspace-changed'));
+    expect(await screen.findByTestId('repo-row-backend/main.py')).toBeInTheDocument();
+    expect(screen.getByTestId('repo-row-.kiro')).toHaveAttribute('aria-expanded', 'true');
+    expect(of('/workspace/tree/expand').map((c) => c.params.path).sort()).toEqual(['.kiro', 'backend']);
   });
 
   it('a repo row offers no write action', async () => {

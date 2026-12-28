@@ -11,6 +11,7 @@ import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import api from '../../../services/api';
 import { overlayQuery } from '../../layout/overlayQueries';
+import { Act, Icon } from '../../look';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { pad } from '../../layout/libraryRecent';
 import { errorText, toast } from './betterParts';
@@ -32,9 +33,9 @@ export function LibraryMounts({ mounts, onReading }: { mounts: UseQueryResult<Mo
   return (
     <div data-testid="library-mounts">
       {rows ? rows.map((m) => <Mount key={m.id} m={m} />) : mounts.isError
-        ? <OverlayError compact className="mb-3" testid="library-mounts-error" retryTestid="library-mounts-retry" message={t('ui.LibraryView.mountsFailed')} onRetry={() => { void mounts.refetch(); }} />
+        ? <OverlayError compact className="m-2" testid="library-mounts-error" retryTestid="library-mounts-retry" message={t('ui.LibraryView.mountsFailed')} onRetry={() => { void mounts.refetch(); }} />
         : <OverlayLoading testid="library-mounts-loading" />}
-      {rows?.length === 0 && <p className="bv-none" data-testid="library-mounts-none">{t('ui.LibraryView.mountsNone')}</p>}
+      {rows?.length === 0 && <p className="bv-none bv-pad" data-testid="library-mounts-none">{t('ui.LibraryView.mountsNone')}</p>}
       <AddFolder onReading={onReading} />
     </div>
   );
@@ -65,9 +66,9 @@ function Mount({ m }: { m: MountRow }) {
       : days < 1 ? t('ui.LibraryView.readToday') : t('ui.LibraryView.readAgo', { count: days });
   }
   return (
-    <div className="bv-mount" data-testid={`library-mount-${m.id}`} data-indexed={!!m.last_synced} data-health={m.health}>
-      <i aria-hidden data-on={(!missing && !!m.last_synced && m.health === 'fresh') || undefined} />
-      <p><b>{nameOf(m)}</b><span title={m.path}>{m.path}</span></p>
+    <div className="lk-row bv-mount" data-testid={`library-mount-${m.id}`} data-indexed={!!m.last_synced} data-health={m.health}>
+      <span className="lk-mark" data-hue={!missing && m.last_synced && m.health === 'fresh' ? 1 : 5}><Icon n={m.kind === 'code' ? 'code' : m.kind === 'url' ? 'language' : 'folder'} size="xs" /></span>
+      <span className="lk-say"><span>{nameOf(m)}</span><small className="lk-cut" title={m.path}>{m.path}</small></span>
       <p><span data-testid={`library-mount-state-${m.id}`}>{t(`ui.LibraryView.mountKind_${m.kind}`)} · {state}</span>
         {when && <span data-testid={`library-mount-sync-${m.id}`}>{when}</span>}</p>
     </div>
@@ -105,8 +106,6 @@ function AddFolder({ onReading }: { onReading: () => void }) {
     }
   };
   return (
-    <button type="button" className="btn-sm btn-secondary mt-3" disabled={busy} onClick={() => { void pick(); }} data-testid="library-add-folder">
-      <span aria-hidden className="material-symbols-outlined icon-xs">add</span> {t('ui.LibraryView.addFolder')}
-    </button>
+    <div className="bv-pad"><Act small icon="create_new_folder" disabled={busy} onClick={() => { void pick(); }} data-testid="library-add-folder">{t('ui.LibraryView.addFolder')}</Act></div>
   );
 }

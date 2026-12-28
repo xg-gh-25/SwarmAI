@@ -1,18 +1,22 @@
 /**
- * ExplorerHeader — the tools of the SwarmWS tree, in one row: a filter over the names that are
- * loaded (ExplorerContext: setSearchQuery → matchedPaths, which VirtualizedTree marks; Escape
- * empties it), show hidden items, sort, fold and unfold all, open a file from the disk, and add files from the computer to the folder
- * that is selected (its name is on the button; ./addFiles). The
- * location's name and refresh are in the row above (LocationHeader).
+ * ExplorerHeader — the tools of the SwarmWS tree: a filter over the names that are loaded
+ * (ExplorerContext: setSearchQuery → matchedPaths, which VirtualizedTree marks; Escape empties
+ * it), show hidden items, sort, fold and unfold all, open a file from the disk. They stand in the
+ * page's one bar, between the location's facts and its refresh (LocationHeader).
+ * `AddFiles` is the button that adds files of the computer to the folder that is selected (its
+ * name is on it; ./addFiles); it stands beside the page's title.
  *
  * Sort: cycles default → name-asc → name-desc → git-first → default. 'default'
  * keeps the built-in ordering (dirs-first + date-desc for Knowledge/Attachments).
  * There is no mtime/size sort — TreeNode carries no timestamp field.
+ *
+ * @exports ExplorerHeader, AddFiles
  */
 
 import { useTreeData, useSearch, useSelection, type SortMode } from '../../contexts/ExplorerContext';
 import { useTranslation } from 'react-i18next';
 import { clearOnEscape } from '../bots/kit';
+import { Act, Find } from '../look';
 import { OpenFileButton } from './OpenFileButton';
 
 /** Sort cycle order + the icon/label (an i18n key) shown for each mode. */
@@ -24,35 +28,19 @@ const SORT_META: Record<SortMode, { icon: string; label: string }> = {
   'git-first': { icon: 'commit', label: 'ui.ExplorerHeader.sortGitFirst' },
 };
 
-/** Small icon button matching the existing header action style. */
-function HeaderIconButton({
-  icon, title, onClick, testId, active = false,
-}: {
-  icon: string;
-  title: string;
-  onClick: () => void;
-  testId: string;
-  active?: boolean;
-}) {
+/** `onAdd`: add files to `addTo`, a folder's path. `adding`: some are on their way. */
+export function AddFiles({ addTo, onAdd, adding = false }: { addTo: string; onAdd: (folder: string) => void; adding?: boolean }) {
+  const { t } = useTranslation();
   return (
-    <button
-      onClick={onClick}
-      title={title}
-      aria-label={title}
-      data-testid={testId}
-      className={`icon-btn transition-colors ${
-        active
-          ? 'text-[var(--color-text)] bg-[var(--color-hover)]'
-          : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]'
-      }`}
-    >
-      <span className="material-symbols-outlined icon-sm">{icon}</span>
-    </button>
+    <span className="ou-add" data-busy={adding || undefined}>
+      <Act icon={adding ? 'progress_activity' : 'upload_file'} onClick={() => onAdd(addTo)} disabled={adding} aria-busy={adding || undefined} title={addTo} data-testid="explorer-add-files">
+        <span className="lk-cut">{t('ui.ExplorerHeader.addTo', { folder: addTo.split('/').pop() })}</span>
+      </Act>
+    </span>
   );
 }
 
-/** `onAdd`: add files to `addTo`, a folder's path. `adding`: some are on their way. */
-export default function ExplorerHeader({ addTo, onAdd, adding = false }: { addTo: string; onAdd: (folder: string) => void; adding?: boolean }) {
+export default function ExplorerHeader() {
   const { t } = useTranslation();
   const { showHidden, setShowHidden } = useTreeData();
   const { searchQuery, setSearchQuery } = useSearch();
@@ -63,37 +51,20 @@ export default function ExplorerHeader({ addTo, onAdd, adding = false }: { addTo
     const next = SORT_CYCLE[(idx + 1) % SORT_CYCLE.length];
     setSortMode(next);
   };
+  const tool = (icon: string, label: string, onClick: () => void, testid: string, on?: boolean) => (
+    <Act icon={icon} title={label} aria-label={label} aria-pressed={on} onClick={onClick} data-testid={testid} />
+  );
 
   return (
     <div data-testid="explorer-header" className="ou-tools">
-      <label className="ou-filter">
-        <span className="material-symbols-outlined icon-sm" aria-hidden>search</span>
-        <input type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onKeyDown={clearOnEscape(searchQuery, setSearchQuery)}
-          placeholder={t('ui.ExplorerHeader.filterLoaded')} aria-label={t('ui.ExplorerHeader.searchWorkspace')}
-          data-testid="explorer-search-input" data-workspace-filter="" />
-      </label>
-      <HeaderIconButton
-        icon={showHidden ? 'visibility' : 'visibility_off'}
-        title={showHidden ? t('ui.ExplorerHeader.hideHidden') : t('ui.ExplorerHeader.showHidden')}
-        onClick={() => setShowHidden(!showHidden)}
-        testId="explorer-show-hidden"
-        active={showHidden}
-      />
-      <HeaderIconButton
-        icon={SORT_META[sortMode].icon}
-        title={t(SORT_META[sortMode].label)}
-        onClick={cycleSort}
-        testId="explorer-sort-toggle"
-        active={sortMode !== 'default'}
-      />
-      <HeaderIconButton icon="unfold_less" title={t('ui.ExplorerHeader.collapseAll')} onClick={collapseAll} testId="explorer-collapse-all" />
-      <HeaderIconButton icon="unfold_more" title={t('ui.ExplorerHeader.expandAll')} onClick={expandAll} testId="explorer-expand-all" />
+      <Find type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onKeyDown={clearOnEscape(searchQuery, setSearchQuery)}
+        placeholder={t('ui.ExplorerHeader.filterLoaded')} aria-label={t('ui.ExplorerHeader.searchWorkspace')}
+        data-testid="explorer-search-input" data-workspace-filter="" />
+      {tool(showHidden ? 'visibility' : 'visibility_off', t(showHidden ? 'ui.ExplorerHeader.hideHidden' : 'ui.ExplorerHeader.showHidden'), () => setShowHidden(!showHidden), 'explorer-show-hidden', !!showHidden)}
+      {tool(SORT_META[sortMode].icon, t(SORT_META[sortMode].label), cycleSort, 'explorer-sort-toggle', sortMode !== 'default')}
+      {tool('unfold_less', t('ui.ExplorerHeader.collapseAll'), collapseAll, 'explorer-collapse-all')}
+      {tool('unfold_more', t('ui.ExplorerHeader.expandAll'), expandAll, 'explorer-expand-all')}
       <OpenFileButton />
-      <button type="button" className="btn-sm btn-secondary ou-add" onClick={() => onAdd(addTo)} disabled={adding} aria-busy={adding || undefined}
-        title={addTo} data-testid="explorer-add-files">
-        <span className={`material-symbols-outlined icon-xs${adding ? ' animate-spin' : ''}`} aria-hidden>{adding ? 'progress_activity' : 'upload_file'}</span>
-        <span>{t('ui.ExplorerHeader.addTo', { folder: addTo.split('/').pop() })}</span>
-      </button>
     </div>
   );
 }

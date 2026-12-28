@@ -1,8 +1,12 @@
 /**
  * parts — the pieces an item to decide and an opened ToDo are built from.
  *
- * - `Acts`       a row of buttons; what is not a decision (the file, the session, asking first)
- *                sits at its right end
+ * - `Choice`     one way to decide, a button as wide as the card; `pick`: the one Swarm would take,
+ *                filled. They stand in `Choices`
+ * - `Foot`       the end of the large card: what is no decision (the file, the session, asking
+ *                first), at its right
+ * - `once`       a press for what it was made on: the second click of a double click does nothing,
+ *                or it would act on what took the place of the first
  * - `Confirm`    asked before what cannot be taken back; Escape or Cancel leaves it, and the
  *                focus goes back to the button that asked
  * - `ErrorLine`  why the last try was refused
@@ -14,13 +18,31 @@
  *
  * @exports the pieces above, bodyOf
  */
-import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, type ButtonHTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Act, Icon } from '../../look';
 import { usePageCanvas } from '../PageCanvas';
 import { usePageFile, type PageFile } from '../pageFiles';
 
-export function Acts({ children, aside }: { children?: ReactNode; aside?: ReactNode }) {
-  return <div className="bt-acts">{children}{aside && <><span className="bt-gap" />{aside}</>}</div>;
+export const once = (act: () => void) => (e: MouseEvent) => { if (e.detail < 2) act(); };
+
+export function Choices({ children }: { children: ReactNode }) {
+  return <div className="ny-choices">{children}</div>;
+}
+
+/** `sub`: what it means, in a line under its name. */
+export function Choice({ icon, label, sub, pick, danger, onClick, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'onClick'> & {
+  icon: string; label: ReactNode; sub?: ReactNode; pick?: boolean; danger?: boolean; onClick: () => void; 'data-testid'?: string; 'data-id'?: string;
+}) {
+  return (
+    <button {...rest} type="button" className="ny-choice text-left" data-pick={pick || undefined} data-danger={danger || undefined} onClick={once(onClick)}>
+      <Icon n={icon} /><span><b>{label}</b>{sub && <small>{sub}</small>}</span>
+    </button>
+  );
+}
+
+export function Foot({ say, children }: { say?: string; children: ReactNode }) {
+  return <div className="lk-foot lk-acts">{say && <span>{say}</span>}<span className="lk-gap" />{children}</div>;
 }
 
 export function ErrorLine({ error, testid = 'needs-you-decide-error' }: { error: string; testid?: string }) {
@@ -42,21 +64,23 @@ export function Confirm({ what, consequence, onConfirm, onCancel, busy, testid }
     <div className="ny-confirm" role="group" aria-label={what} data-testid={`${testid}-confirm`}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
       <span>{t('needYou.decide.sure')} {consequence}</span>
-      <button type="button" className="btn-md btn-danger" disabled={busy} data-testid={`${testid}-confirm-yes`} onClick={onConfirm}>{what}</button>
-      <button ref={no} type="button" className="btn-md btn-secondary" disabled={busy} data-testid={`${testid}-confirm-no`} onClick={onCancel}>{t('needYou.decide.cancel')}</button>
+      <div className="lk-acts">
+        <Act data-danger="" disabled={busy} data-testid={`${testid}-confirm-yes`} onClick={once(onConfirm)}>{what}</Act>
+        <Act ref={no} disabled={busy} data-testid={`${testid}-confirm-no`} onClick={onCancel}>{t('needYou.decide.cancel')}</Act>
+      </div>
     </div>
   );
 }
 
-export function OpenFile({ file, label }: { file: PageFile; label?: string }) {
+export function OpenFile({ file }: { file: PageFile }) {
   const { t } = useTranslation();
   const { file: shown, open } = usePageCanvas();
   // folded to the side it is not in sight: the button brings it back
   const on = usePageFile('needs-you').side !== 'folded' && shown?.path === file.path;
   return (
-    <button type="button" className="btn-md btn-ghost" aria-pressed={on} data-testid="needs-you-file" onClick={() => open(file)}>
-      {on ? t('ui.NeedsPage.closeFile') : label ?? t('ui.NeedsPage.seeFile')}
-    </button>
+    <Act small icon={on ? 'close' : 'description'} aria-pressed={on} data-testid="needs-you-file" onClick={() => open(file)}>
+      {on ? t('ui.NeedsPage.closeFile') : t('ui.NeedsPage.seeFile')}
+    </Act>
   );
 }
 

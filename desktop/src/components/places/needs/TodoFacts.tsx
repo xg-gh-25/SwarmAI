@@ -11,6 +11,7 @@ import type { ToDo, ToDoCondition } from '../../../types/todo';
 import { fmtTs } from '../../layout/overlayShell';
 import { parseWorkPacket } from '../../layout/todoWorkPacket';
 import { usePageCanvas } from '../PageCanvas';
+import { Act } from '../../look';
 import { FileRow } from '../kit';
 import { sizeText } from './FileDecisions';
 import { useListed } from './parts';
@@ -39,7 +40,8 @@ function waitsText(t: T, c: ToDoCondition): string {
 }
 
 function Fact({ label, children, testid }: { label: string; children: ReactNode; testid?: string }) {
-  return <div className="ny-fact" data-testid={testid}><dt>{label}</dt><dd>{children}</dd></div>;
+  const { t } = useTranslation();
+  return <div className="ny-fact" data-testid={testid}><dt>{label}{t('ui.Bots.colon')}</dt><dd>{children}</dd></div>;
 }
 
 /** `part`: which part of the page it is in (useListed). */
@@ -95,7 +97,7 @@ export function TodoFacts({ todo, part }: { todo: ToDo; part: string }) {
       )}
       {attached.isError && !attached.data && (
         <Fact label={t('ui.NeedsPage.attachments')}>{t('ui.NeedsPage.attachmentsUnread')}{' '}
-          <button type="button" className="bt-link" onClick={() => { void attached.refetch(); }} data-testid="todo-attachments-retry">{t('common.button.retry')}</button></Fact>
+          <Act small icon="refresh" onClick={() => { void attached.refetch(); }} data-testid="todo-attachments-retry">{t('common.button.retry')}</Act></Fact>
       )}
       <Fact label={t('ui.NeedsPage.dates')} testid="todo-dates">
         {[sourceLabel(t, todo.sourceType), todo.priority !== 'none' && `${t('ui.NeedsPage.priority')}: ${t(`ui.NeedsPage.priority_${todo.priority}`)}`,

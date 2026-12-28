@@ -22,7 +22,7 @@ vi.mock('../../../../services/radar', () => ({ radarService: svc }));
 vi.mock('../../../../services/chat', () => ({ chatService: { getSession: svc.getSession, shortTitles: async () => ({}) } }));
 vi.mock('../../../../services/pollinate', async (importOriginal) => ({ ...await importOriginal<object>(), pollinateService: { fetchWorks: svc.fetchWorks, fetchWorkView: svc.fetchWorkView } }));
 vi.mock('../../../swarm-out/live', () => ({ useRuns: () => ({ data: { runs: [{ dispatch_id: 'so_0123456789ab', title: 'Scan the market' }] }, failed: false, reload: () => {} }) }));
-vi.mock('../../../workspace-explorer/WorkspaceOverlay', () => ({ default: () => <div data-testid="tree" /> }));
+vi.mock('../../../workspace-explorer/WorkspaceOverlay', () => ({ default: ({ addSlot }: { addSlot?: HTMLElement | null }) => <div data-testid="tree" data-slot={addSlot?.closest('header') ? 'title' : ''} /> }));
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div> }));
 
 import { PAGE_HOME_EVENT } from '../../../layout/pageBar';
@@ -555,6 +555,26 @@ describe('by folder, and before there is a list', () => {
     expect(headline()).toBe('By folder');
     expect(screen.queryByTestId('outputs-search')).toBeNull();
     expect(screen.queryByTestId('outputs-loading')).toBeNull();
+  });
+
+  it('the button that adds files has its place beside the title', () => {
+    show('swarmws');
+    expect(screen.getByTestId('tree').dataset.slot).toBe('title');
+  });
+
+  it('starred and by folder are lit while they are on, and pressed again go back to where the person was', async () => {
+    show();
+    await ready();
+    const on = () => ['all', 'mockup', 'starred', 'folders'].filter((k) => screen.getByTestId(`outputs-kind-${k}`).getAttribute('aria-pressed') === 'true');
+    click('outputs-kind-mockup');
+    click('outputs-kind-folders');
+    expect(on()).toEqual(['folders']);
+    click('outputs-kind-folders');
+    expect([on(), titles()]).toEqual([['mockup'], ['Nav']]);
+    click('outputs-kind-starred');
+    expect(on()).toEqual(['starred']);
+    click('outputs-kind-starred');
+    expect(on()).toEqual(['all']);
   });
 
   it('loading, then an error with a Retry that reads again', async () => {

@@ -1,6 +1,6 @@
 /**
- * betterHow — how what happens becomes something Swarm knows, the last quiet line of
- * BetterView. Written from the running code: the sources only hand things in; one worker
+ * betterHow — how what happens becomes something Swarm knows, the last of
+ * BetterView's tiles. Written from the running code: the sources only hand things in; one worker
  * decides each unit in five steps (basic checks, the place, what it rests on, compare, write:
  * backend core/ingestion/pipeline_v2.run_unit_v2); the agent that was there decides the
  * meaning, code only checks facts (docs/design/2026-10-30-cdf-agent-decides.md).
@@ -86,8 +86,8 @@ function FlowDiagram({ data }: { data?: LandedOverview }) {
       {sources.map((key, i) => (
         <g key={key}>
           <rect x={0} y={sy(i)} width={210} height={50} rx={10} fill={CARD} stroke={LINE} />
-          <text x={14} y={sy(i) + 30} fill={TEXT} fontSize={15} fontWeight={600}>{srcName[key]}</text>
-          <text x={196} y={sy(i) + 30} fill={MUTED} fontSize={14} textAnchor="end">{n(data?.sources[key])}</text>
+          <text x={14} y={sy(i) + 30} fill={TEXT} fontSize={14} fontWeight={600}>{srcName[key]}</text>
+          <text x={202} y={sy(i) + 30} fill={MUTED} fontSize={14} textAnchor="end">{n(data?.sources[key])}</text>
           <path d={`M210,${sy(i) + 25} C260,${sy(i) + 25} 260,194 300,194`} fill="none" stroke={DIM} />
         </g>
       ))}
@@ -145,7 +145,7 @@ export function BetterHow() {
   ];
   const pairs = (rows: Array<[string, string]>) => <dl className="bv-pairs">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
   return (
-    <div className="bv-how" data-testid="better-how">
+    <div className="bv-how bv-pad" data-testid="better-how">
       <FlowDiagram data={landed.data} />
       <h4 className="bv-label">{say('What it keeps', '它留下什么')}</h4>
       {pairs(kinds)}

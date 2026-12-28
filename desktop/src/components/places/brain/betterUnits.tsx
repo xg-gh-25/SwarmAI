@@ -17,10 +17,12 @@ import type { TFunction } from 'i18next';
 import { ingestionService, type FlowUnit, type IngestionWindow, type UnitFilters, type UnitOutcome } from '../../../services/ingestion';
 import { fmt } from '../../layout/cdfText';
 import { OverlayEmpty, OverlayError, OverlayLoading } from '../../layout/OverlayState';
+import { Act } from '../../look';
 import { Entry, PlaceSearch } from '../kit';
 import { BetterTrace } from './betterTrace';
 import type { Focus } from './betterLearnedData';
-import { useWords } from './betterParts';
+import { Unfold, useWords } from './betterParts';
+import { shortTitle } from './memoryData';
 import { NotRight } from './Withdraw';
 import { kindLabel, placeLabel, reasonLabel, whenOf } from './betterUnitText';
 
@@ -63,9 +65,9 @@ export function BetterUnits({ window, focus, onClearFocus }: { window: Ingestion
         <PlaceSearch value={typed} onChange={setTyped} label={t('cdf.search')} testid="better-units-search" /></div>
       <div className="bv-filters">
         {label && <span className="bv-focus" data-testid="better-focus">{label}
-          <button type="button" className="icon-btn" aria-label={t('cdf.scope.clear', { label })} onClick={() => { onClearFocus(); head.current?.focus(); }} data-testid="better-focus-clear"><span className="material-symbols-outlined icon-sm" aria-hidden>close</span></button></span>}
-        <div role="radiogroup" aria-label={t('cdf.zone.entries')} data-testid="better-outcomes" onKeyDown={onKeyDown}>
-          {OUTCOMES.map((k) => <button key={k} type="button" role="radio" className="bt-chip" aria-checked={outcome === k} aria-pressed={outcome === k} tabIndex={outcome === k ? 0 : -1} onClick={() => setOutcome(k)} data-testid={`better-outcome-${k}`}>{t(`cdf.outcome.${k}`)}</button>)}
+          <Act small icon="close" aria-label={t('cdf.scope.clear', { label })} onClick={() => { onClearFocus(); head.current?.focus(); }} data-testid="better-focus-clear" /></span>}
+        <div role="radiogroup" className="lk-seg bv-choice" aria-label={t('cdf.zone.entries')} data-testid="better-outcomes" onKeyDown={onKeyDown}>
+          {OUTCOMES.map((k) => <button key={k} type="button" role="radio" aria-checked={outcome === k} aria-pressed={outcome === k} tabIndex={outcome === k ? 0 : -1} onClick={() => setOutcome(k)} data-testid={`better-outcome-${k}`}>{t(`cdf.outcome.${k}`)}</button>)}
         </div>
       </div>
       {/* unfiltered, the count is the number above: not said twice */}
@@ -73,9 +75,9 @@ export function BetterUnits({ window, focus, onClearFocus }: { window: Ingestion
       {q.isPending && <OverlayLoading testid="better-units-loading" />}
       {q.isError && <OverlayError compact className="my-3" testid="better-units-error" message={t('ingestion.loadFailed')} onRetry={() => { void q.refetch(); }} />}
       {q.data && units.length === 0 && <OverlayEmpty testid="better-units-empty">{t('cdf.feedEmpty')}</OverlayEmpty>}
-      {units.map((u) => <Unit key={u.unitId} unit={u} />)}
+      <div className="bv-flush">{units.map((u) => <Unit key={u.unitId} unit={u} />)}</div>
       {q.data?.pages[0]?.searchCapped && <p className="bv-none">{t('cdf.searchCapped', { n: '5,000' })}</p>}
-      {q.hasNextPage && <button type="button" className="bt-link bv-more" disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} data-testid="better-units-more">{t('cdf.showMore')}</button>}
+      {q.hasNextPage && <Unfold disabled={q.isFetchingNextPage} onClick={() => { void q.fetchNextPage(); }} testid="better-units-more">{t('cdf.showMore')}</Unfold>}
     </section>
   );
 }
@@ -99,6 +101,7 @@ function Unit({ unit }: { unit: FlowUnit }) {
   const { t, i18n } = useTranslation();
   const [withdrawnHere, setWithdrawnHere] = useState(false);
   const gone = withdrawnHere ? 'withdrawn' : unit.withdrawnAs;
+  const [open, setOpen] = useState(false);
   const place = placeLabel(t, unit);
   const d = decision(t, unit, gone);
   const anchor = unit.canRedact && !gone ? unit.redactionAnchor : null;
@@ -106,10 +109,10 @@ function Unit({ unit }: { unit: FlowUnit }) {
     unit.movedFrom && t('cdf.verbMoved', { store: t(`cdf.store.${unit.movedFrom}`, { defaultValue: unit.movedFrom }) }),
     t(`cdf.source.${unit.source}`, { defaultValue: unit.source }), whenOf(unit, i18n.language)].filter(Boolean).join(' · ');
   return (
-    <Entry testid="better-unit"
-      title={<><span data-testid="better-unit-title" data-gone={gone ? true : undefined}>{unit.entryId && <code className="bv-id" data-testid="better-unit-id">{unit.entryId}</code>}{unit.title}</span>
-        <small className="bv-hit" data-testid="better-unit-meta">{meta}</small></>}
-      side={<span className="bv-tone" data-tone={gone ? 'bad' : TONE[unit.group]} title={d.full} data-testid="better-unit-mark">{d.mark}<span className="sr-only"> · {d.full}</span></span>}>
+    <Entry testid="better-unit" open={open} onToggle={() => setOpen(!open)}
+      title={<span className="bv-title" data-testid="better-unit-title" data-gone={gone ? true : undefined}>{unit.entryId && <code className="bv-id" data-testid="better-unit-id">{unit.entryId}</code>}{open ? unit.title : shortTitle(unit.title)}</span>}
+      side={<><b className="bv-tone" data-tone={gone ? 'bad' : TONE[unit.group]} title={d.full} data-testid="better-unit-mark">{d.mark}<span className="sr-only"> · {d.full}</span></b>
+        {' · '}<span data-testid="better-unit-meta">{meta}</span></>}>
       {unit.text && <p className="bv-text">{unit.text}</p>}
       <BetterTrace unit={unit} place={place} />
       {anchor && <div className="bv-foot"><NotRight testid="better-unit-withdraw" onGone={() => setWithdrawnHere(true)}

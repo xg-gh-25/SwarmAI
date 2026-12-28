@@ -11,7 +11,8 @@ import { useTranslation } from 'react-i18next';
 import { classifyLoadError } from '../../../services/api';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError } from '../../layout/OverlayState';
-import { Entry } from '../kit';
+import { Act, Section } from '../../look';
+import { Entry, Rows } from '../kit';
 import { usePageCanvas } from '../PageCanvas';
 import { useMore, type More } from './betterParts';
 import { EntryList } from './memoryEntries';
@@ -37,16 +38,16 @@ export function MemorySearch({ entries, reading, unread, typed, words, waiting, 
   useMore(more, useMemo(() => [...new Set(hits.map((h) => h.shard))].map(contextFile), [hits]));
   return (
     <section data-testid="memory-found" aria-busy={pending}>
-      <EntryList all entries={main} words={typed} />
-      {hits.length > 0 && <h3 className="pl-zone">{t('ui.MemoryView.inArchives')}</h3>}
-      {hits.map((h, i) => (
+      {main.length > 0 && <Rows><EntryList all entries={main} words={typed} /></Rows>}
+      {hits.length > 0 && <Section title={t('ui.MemoryView.inArchives')} icon="inventory_2" hue={5} count={hits.length} />}
+      {hits.length > 0 && <Rows>{hits.map((h, i) => (
         <Entry key={`${h.shard}:${i}`} testid="memory-archive-hit" title={<Inline text={h.title || h.snippet} words={typed} />} side={baseName(h.shard)}>
           <EntryText text={h.snippet} words={typed} />
           <div className="bv-foot">
-            <button type="button" className="bt-link" aria-pressed={file?.path === `.context/${h.shard}`} onClick={() => open(contextFile(h.shard))} data-testid="memory-archive-file">{h.shard}</button>
+            <Act small icon="description" aria-pressed={file?.path === `.context/${h.shard}`} onClick={() => open(contextFile(h.shard))} data-testid="memory-archive-file">{h.shard}</Act>
           </div>
         </Entry>
-      ))}
+      ))}</Rows>}
       {failed && <OverlayError className="my-4" testid="memory-search-error" message={classifyLoadError(mem.error ?? evo.error, t('ui.MemoryView.theSearch'))}
         onRetry={() => { void mem.refetch(); void evo.refetch(); }} />}
       <p role="status" className="bv-none" data-testid="memory-found-status">

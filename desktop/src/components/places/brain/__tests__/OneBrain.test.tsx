@@ -120,12 +120,23 @@ describe('what it is made of', () => {
     backend['/ddd/brain/recent'] = { decisions: [], week_by_doc: { 'TECH.md': 12 } };
     await open();
     expect(screen.getAllByTestId(/^part-(identity|knowledge|gates|capabilities|delivery|refresher)$/)).toHaveLength(6);
-    await waitFor(() => expect(screen.getByTestId('part-file-TECH.md')).toHaveTextContent('How it is built12 from this week · 5 hours ago'));
+    await waitFor(() => expect(screen.getByTestId('part-file-TECH.md')).toHaveTextContent(/How it is built12 from this week · 5 hours ago/));
     expect(screen.getByTestId('part-file-PRODUCT.md')).not.toHaveTextContent('week');
     expect(within(screen.getByTestId('part-gates')).queryByRole('button')).toBeNull();   // nothing to open
   });
 
-  it('one document opens at once; a skill opens its SKILL.md; the open one is marked', async () => {
+  it('a part opens in place, also with one document in it; the document opens beside the page', async () => {
+    await open();
+    const part = screen.getByTestId('part-open-identity');
+    expect(part).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(part);
+    expect(part).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByTestId('viewer')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('part-identity')).getByTestId('part-file-AGENTS.md'));
+    expect(await screen.findByTestId('viewer')).toHaveTextContent('Projects/SwarmAI/AGENTS.md');
+  });
+
+  it('a document opens at once; a skill opens its SKILL.md; the open one is marked', async () => {
     await open();
     fireEvent.click(screen.getByTestId('part-file-TECH.md'));
     expect(await screen.findByTestId('viewer')).toHaveTextContent('Projects/SwarmAI/2-understanding/TECH.md');

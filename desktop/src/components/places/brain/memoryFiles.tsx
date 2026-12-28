@@ -1,6 +1,6 @@
 /**
  * memoryFiles — the files every reply carries and what they take, and the archives beside
- * them; under the quiet line of MemoryView. Each opens beside the page.
+ * them; behind the tiles of MemoryView. Each opens beside the page.
  *
  * - `MemoryFiles`     the size of it all against its budget, split by whose it is; then every
  *                     file, by whose it is and largest first, with what changed since the
@@ -18,7 +18,7 @@ import { FileRow } from '../kit';
 import { usePageCanvas } from '../PageCanvas';
 import { Legend, Split, useMore, type More } from './betterParts';
 import {
-  OWNERS_BAR, OWNERS_LIST, baseName, contextFile, earlierOf, groupsOf, k1, kRound, ownerTint, partlyInjected, pctOf,
+  OWNERS_BAR, OWNERS_LIST, baseName, contextFile, earlierOf, groupsOf, k1, kRound, ownerHue, partlyInjected, pctOf,
   type ArchiveList, type ContextLite, type NorthStar, type TokenBlock, type TokenFileRow,
 } from './memoryData';
 
@@ -32,11 +32,11 @@ export function MemoryFiles({ lite, more }: { lite: UseQueryResult<ContextLite>;
     return <OverlayError testid="memory-files-error" retryTestid="memory-files-retry" onRetry={() => { void lite.refetch(); }}
       message={classifyLoadError(lite.error, t('ui.MemoryView.theContext'), t('ui.MemoryView.loadError'))} />;
   }
-  if (!block) return <p className="bv-none">{t('ui.MemoryView.budgetNotAvailable')}</p>;
+  if (!block) return <p className="bv-none bv-pad">{t('ui.MemoryView.budgetNotAvailable')}</p>;
   return (
     <div data-testid="memory-files">
       <Load block={block} />
-      {groupsOf(block.per_file, OWNERS_LIST).map((g) => <Files key={g.owner} {...g} ns={lite.data.north_star} />)}
+      <div className="lk-half">{groupsOf(block.per_file, OWNERS_LIST).map((g) => <Files key={g.owner} {...g} ns={lite.data.north_star} />)}</div>
     </div>
   );
 }
@@ -44,11 +44,11 @@ export function MemoryFiles({ lite, more }: { lite: UseQueryResult<ContextLite>;
 function Load({ block }: { block: TokenBlock }) {
   const { t } = useTranslation();
   const parts = groupsOf(block.per_file, OWNERS_BAR).map((g) => ({
-    key: g.owner, size: g.total, tint: ownerTint(g.owner), value: k1(g.total),
+    key: g.owner, size: g.total, hue: ownerHue(g.owner), value: k1(g.total),
     label: t(`ui.MemoryView.owner_${g.owner}`, { defaultValue: g.owner }),
   }));
   return (
-    <div className="bv-block" data-testid="memory-load">
+    <div className="bv-pad" data-testid="memory-load">
       <p className="bv-lead"><b data-testid="memory-load-size">{kRound(block.total_tokens)}</b> {t('ui.MemoryView.loadWhat')}
         <small data-testid="memory-load-budget">{t('ui.MemoryView.ofBudget', { pct: pctOf(block.total_tokens, block.budget), budget: kRound(block.budget) })}</small></p>
       <Split parts={parts} of={block.budget} testid="memory-load-bar" />
@@ -66,7 +66,7 @@ function Files({ owner, files, total, ns }: { owner: string; files: TokenFileRow
   const ago = days != null && agos.every((v) => v?.days === days) ? agos.reduce((n, v) => n + (v?.tokens ?? 0), 0) : null;
   const daysAgo = (d: number, tokens: number) => t('ui.MemoryView.daysAgo', { days: d, tokens: k1(tokens) });
   return (
-    <section className="bv-block" data-testid={`memory-files-${owner}`}>
+    <section data-testid={`memory-files-${owner}`}>
       <h4 className="bv-label">{t(`ui.MemoryView.owner_${owner}`, { defaultValue: owner })}
         <span data-testid={`memory-files-total-${owner}`}>{k1(total)}{ago != null && ` · ${daysAgo(days as number, ago)}`}</span></h4>
       {files.map((f) => {
@@ -77,7 +77,7 @@ function Files({ owner, files, total, ns }: { owner: string; files: TokenFileRow
           !!f.health_counts?.duplicate && t('ui.MemoryView.dupCount', { count: f.health_counts.duplicate })].filter(Boolean).join(' · ');
         return (
           <FileRow key={f.name} testid={`memory-file-${f.name}`} open={file?.path === `.context/${f.name}`} onOpen={() => open(contextFile(f.name))}
-            icon={f.locked ? 'lock' : 'description'} hint={f.locked ? t('ui.MemoryView.lockTitle') : undefined}
+            icon={f.locked ? 'lock' : 'description'} hue={ownerHue(owner)} hint={f.locked ? t('ui.MemoryView.lockTitle') : undefined}
             title={<>{f.name}{what && <span className="bv-role">{what}</span>}</>}
             side={<><span data-testid="memory-file-tokens">{k1(f.tokens)}</span>
               {was && delta !== 0 && <span className="bv-apart" data-testid="memory-file-delta" title={daysAgo(was.days, was.tokens)}>{delta > 0 ? '+' : '−'}{Math.abs(delta).toFixed(1)}K</span>}
@@ -94,12 +94,12 @@ export function MemoryArchives({ files, unread, more }: { files: ArchiveList['fi
   useMore(more, useMemo(() => files.map((f) => contextFile(f.name)), [files]));
   return (
     <div data-testid="memory-archives">
-      {unread.length > 0 && <OverlayError compact testid="memory-archives-error" retryTestid="memory-archives-retry" onRetry={() => { unread.forEach((q) => { void q.refetch(); }); }}
+      {unread.length > 0 && <OverlayError compact className="m-2" testid="memory-archives-error" retryTestid="memory-archives-retry" onRetry={() => { unread.forEach((q) => { void q.refetch(); }); }}
         message={classifyLoadError(unread[0].error, t('ui.MemoryView.archives'))} />}
-      {files.map((f) => (
-        <FileRow key={f.name} testid={`memory-archive-${f.name}`} icon="inventory_2" title={f.name} open={file?.path === `.context/${f.name}`}
+      <div className="bv-two">{files.map((f) => (
+        <FileRow key={f.name} testid={`memory-archive-${f.name}`} icon="inventory_2" hue={5} title={f.name} open={file?.path === `.context/${f.name}`}
           onOpen={() => open(contextFile(f.name))} side={t('ui.MemoryView.entries', { count: f.entry_count })} />
-      ))}
+      ))}</div>
     </div>
   );
 }

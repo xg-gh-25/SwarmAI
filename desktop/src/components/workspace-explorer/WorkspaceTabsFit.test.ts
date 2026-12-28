@@ -12,16 +12,16 @@ describe('fitTabs', () => {
   });
 
   it('shows the leading tabs that fit beside the "more" button', () => {
-    // 400 px, 96 kept for the menu: 304 holds three 100 px tabs
-    expect(fitTabs([100, 100, 100, 100, 100], 400, 0)).toEqual([0, 1, 2]);
+    // 420 px, 116 kept for the menu: 304 holds three 100 px tabs
+    expect(fitTabs([100, 100, 100, 100, 100], 420, 0)).toEqual([0, 1, 2]);
   });
 
   it('always shows the current tab, in place of the last one that fit', () => {
-    expect(fitTabs([100, 100, 100, 100, 100], 400, 4)).toEqual([0, 1, 4]);
+    expect(fitTabs([100, 100, 100, 100, 100], 420, 4)).toEqual([0, 1, 4]);
   });
 
   it('drops as many leading tabs as a wide current tab needs', () => {
-    expect(fitTabs([100, 100, 100, 100, 240], 400, 4)).toEqual([4]);
+    expect(fitTabs([100, 100, 100, 100, 240], 420, 4)).toEqual([4]);
   });
 
   it('keeps the current tab even when nothing else fits', () => {

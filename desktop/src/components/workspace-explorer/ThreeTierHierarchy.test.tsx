@@ -19,7 +19,7 @@ import type { TreeNode } from '../../types';
 // Test 1-4: flattenTree with section headers
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { flattenTree, EXPLORER_SECTIONS, SYSTEM_NAMES } from './VirtualizedTree';
+import { flattenTree, partsOf, EXPLORER_SECTIONS, SYSTEM_NAMES } from './VirtualizedTree';
 import type { FlattenedRow } from './VirtualizedTree';
 
 /** Standard workspace tree fixture. */
@@ -360,5 +360,25 @@ describe('Section collapse hides children', () => {
       (r) => r.kind === 'node' && r.node.path.startsWith('Projects/'),
     );
     expect(projectChildren.length).toBeGreaterThan(0);
+  });
+});
+
+describe('partsOf: which rows stand in which tree', () => {
+  const paths = (rows: FlattenedRow[]) => rows.map((r) => (r.kind === 'node' ? `${r.depth} ${r.node.path}` : r.kind));
+
+  it('each section has its own rows from depth 0, the others stand in two halves with the root\'s files last, system apart', () => {
+    const p = partsOf(flattenTree(makeWorkspaceTree(), new Set(['Attachments']), new Set(), { System: false }));
+    expect(p.sections.map((x) => [x.head.id, paths(x.rows)])).toEqual([
+      ['Knowledge', ['0 Knowledge/Notes', '0 Knowledge/Library', '0 Knowledge/intro.md']], ['Projects', ['0 Projects/alpha', '0 Projects/beta']]]);
+    expect(p.other.count).toBe(3);
+    expect(p.other.halves.map(paths)).toEqual([['0 Attachments', '1 Attachments/file.pdf', '0 Services'], ['0 readme.md']]);
+    expect(p.system && paths(p.system.rows)).toEqual(['0 .context', '0 .claude', '0 config.json', '0 proactive_state.json']);
+  });
+
+  it('no row of the tree is lost or shown twice', () => {
+    const rows = flattenTree(makeWorkspaceTree(), new Set(['Knowledge', 'Attachments']), new Set(), { System: false });
+    const p = partsOf(rows);
+    const all = [...p.sections.flatMap((x) => x.rows), ...p.other.halves.flat(), ...(p.system?.rows ?? [])];
+    expect(all).toHaveLength(rows.filter((r) => r.kind === 'node').length);
   });
 });

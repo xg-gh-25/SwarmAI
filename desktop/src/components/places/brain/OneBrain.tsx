@@ -1,9 +1,10 @@
 /**
- * OneBrain — one Brain's page: its name, what it is, a search in it; what was decided last, and
- * beside it what it is made of (./Parts). An unfinished setup has a banner that goes on with it,
- * and what of the Brain waits for the person is one line that leads to Needs You, where it is
- * decided. What is asked for less often is behind one line at the end: all it learned, how it
- * runs, its Project Agent, the evaluation, distribution, its repositories.
+ * OneBrain — one Brain's page: its name, what it is, the search in it and adding to it in one
+ * card; what was decided last, and beside it what it is made of (./Parts). An unfinished setup
+ * has a banner that goes on with it, and what of the Brain waits for the person is one line that
+ * leads to Needs You, where it is decided. What is asked for less often is a row of tiles at the
+ * end, each opened in place: all it learned, how it runs, its Project Agent, the evaluation,
+ * distribution, its repositories.
  *
  * @exports OneBrain, BrainHead, LastDecided
  */
@@ -17,6 +18,7 @@ import { bornText, waitsOf } from '../../layout/brainMapModel';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { isApiError } from '../../../services/api';
+import { Act, Icon, Section, Tag } from '../../look';
 import { PlacePage, PlaceSearch, Quiet } from '../kit';
 import { AddKnowledge } from './AddKnowledge';
 import { AllKnowledge } from './AllKnowledge';
@@ -35,19 +37,23 @@ import { errorText } from './betterParts';
 
 type Fold = 'knowledge' | 'map' | 'agent' | 'eval' | 'distribute' | 'repos';
 
-/** The top of a Brain's page. `title`: its name and, while the list is folded, the way to
- *  another (BrainList `Switch`). */
-export function BrainHead({ title, tag, about, facts, search, children }: {
-  title: ReactNode; tag?: string; about: ReactNode; facts?: string; search: ReactNode; children?: ReactNode;
+/** The main card of a Brain's page: what it is, and under that the search in it and what can be
+ *  done. `title`: its name and, while the list is folded, the way to another (BrainList
+ *  `Switch`). */
+export function BrainHead({ title, icon = 'hexagon', tag, about, facts, search, children }: {
+  title: ReactNode; icon?: string; tag?: string; about: ReactNode; facts?: string; search: ReactNode; children?: ReactNode;
 }) {
   return (
-    <header className="pl-head">
-      <div>
-        <h2 tabIndex={-1} data-testid="place-title">{title}</h2>
-        <div className="br-about" data-testid="brain-about">{about}</div>
-        {(tag || facts) && <p className="br-facts" data-testid="brain-status">{tag && <span className="br-tag">{tag}</span>}{facts}</p>}
+    <header className="lk-focus br-head" data-hue={1}>
+      <div className="br-who">
+        <span className="lk-mark"><Icon n={icon} size="md" /></span>
+        <div>
+          <h2 tabIndex={-1} data-testid="place-title">{title}</h2>
+          <div className="br-about" data-testid="brain-about">{about}</div>
+          {(tag || facts) && <p className="br-facts" data-testid="brain-status">{tag && <Tag hue={1}>{tag}</Tag>}{facts}</p>}
+        </div>
       </div>
-      <div className="br-head-side">{search}{children}</div>
+      {(search || children) && <div className="lk-acts lk-foot">{search}<span className="lk-gap" />{children}</div>}
     </header>
   );
 }
@@ -59,8 +65,8 @@ export function LastDecided({ data, error, onRetry, within, brain }: {
   const { t } = useTranslation();
   return (
     <section data-testid="brain-last">
-      <h3 className="pl-zone" data-first>{t('ui.BrainPage.lastDecided')}</h3>
-      {data ? (data.decisions.length ? <KnowledgeEntries key={brain} hits={data.decisions} first={6} within={within} testid="brain-decisions" />
+      <Section icon="gavel" hue={0} title={t('ui.BrainPage.lastDecided')} />
+      {data ? (data.decisions.length ? <KnowledgeEntries card key={brain} hits={data.decisions} first={6} within={within} testid="brain-decisions" />
         : <p className="pl-quiet" data-testid="brain-decisions-none">{t('ui.BrainPage.lastDecidedNone')}</p>)
         : error ? <OverlayError compact testid="brain-last-error" message={t('ui.BrainPage.recentFailed')} onRetry={onRetry} /> : <OverlayLoading />}
     </section>
@@ -102,11 +108,11 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
   if (listed && !summary && detailQ.isError && isApiError(detailQ.error) && detailQ.error.statusCode === 404) {
     return (
       <PlacePage testid="one-brain"><Calm icon="search_off" title={t('ui.BrainPage.noSuchBrain', { name })}>
-        <div className="bt-acts justify-center"><button type="button" className="btn-md btn-secondary" onClick={() => go(HOME)} data-testid="brain-back">{t('ui.BrainPage.toOverview')}</button></div></Calm></PlacePage>
+        <div className="lk-acts br-acts justify-center"><Act icon="arrow_back" onClick={() => go(HOME)} data-testid="brain-back">{t('ui.BrainPage.toOverview')}</Act></div></Calm></PlacePage>
     );
   }
 
-  /** A group opens under the last line of the page: gone to, so what opened is seen. */
+  /** A group opens under the tiles at the end of the page: gone to, so what opened is seen. */
   const show = (key: Fold) => {
     setFold(key);
     requestAnimationFrame(() => {
@@ -133,10 +139,9 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
   return (
     <PlacePage width={undefined} testid="one-brain" scrollRef={page}>
       <BrainHead title={title} tag={self ? t('ui.BrainPage.selfTag') : undefined} facts={facts}
-        about={summary?.description ?? (summary && <>{t('ui.BrainPage.noDescription')} <button type="button" className="bt-link" onClick={() => toChat(t('ui.BrainPage.describePrompt', { name, file: aim }), false)} data-testid="brain-describe">{t('ui.BrainPage.describe')}</button></>)}
+        about={summary?.description ?? (summary && <>{t('ui.BrainPage.noDescription')} <Act small icon="edit" onClick={() => toChat(t('ui.BrainPage.describePrompt', { name, file: aim }), false)} data-testid="brain-describe">{t('ui.BrainPage.describe')}</Act></>)}
         search={!clash && <PlaceSearch value={words} onChange={setWords} label={t('ui.BrainPage.searchIn', { name })} testid="brain-search-in" />}>
-        <button ref={addButton} type="button" className="btn-md btn-secondary" aria-expanded={adding} onClick={() => setAdding(!adding)} data-testid="bm-add-open">
-          <span className="material-symbols-outlined icon-sm" aria-hidden>add</span>{t('ui.BrainPage.addKnowledge')}</button>
+        <Act ref={addButton} icon="add" aria-expanded={adding} onClick={() => setAdding(!adding)} data-testid="bm-add-open">{t('ui.BrainPage.addKnowledge')}</Act>
       </BrainHead>
       {clash && <p className="bt-note" data-tone="soon" data-testid="brain-clash">{t('ui.BrainPage.markName')}</p>}
       {settingUp && (
@@ -149,7 +154,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
             waits.other && t('ui.BrainPage.waitsOther', { count: waits.other })].filter(Boolean).join(t('ui.BrainPage.comma')) })}</StopLine>
       )}
       {adding && (
-        <section className="br-card" data-testid="bm-add-card" aria-label={t('ui.BrainPage.addKnowledge')}
+        <section className="lk-card br-add" data-testid="bm-add-card" aria-label={t('ui.BrainPage.addKnowledge')}
           onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); setAdding(false); addButton.current?.focus(); } }}>
           <AddKnowledge name={name} />
         </section>
@@ -160,22 +165,22 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
           <div className="pl-columns">
             {!clash && <LastDecided data={recent.data} error={recent.isError} onRetry={() => { void recent.refetch(); }} within={name} brain={name} />}
             <section>
-              <h3 className="pl-zone" data-first>{t('ui.BrainPage.madeOf')}</h3>
+              <Section icon="category" hue={1} title={t('ui.BrainPage.madeOf')} />
               {detail ? <Parts detail={detail} weekByDoc={recent.data?.week_by_doc ?? {}} />
                 : detailQ.isError ? <OverlayError compact testid="brain-detail-error" message={t('ui.BrainPage.brainFailed', { error: errorText(detailQ.error) })} onRetry={() => { void detailQ.refetch(); }} />
                   : <OverlayLoading testid="brain-detail-loading" />}
             </section>
           </div>
-          <Quiet testid="brain-more" openKey={fold} onOpenKey={(k) => (k ? show(k as Fold) : setFold(null))} groups={[
-            ...(clash ? [] : [{ key: 'knowledge', label: t('ui.BrainPage.allKnowledge'), count: all || undefined, body: () => <AllKnowledge name={name} root={`Projects/${name}`} inAll={all} /> }]),
-            { key: 'map', label: t('ui.BrainPage.howItRuns'), body: () => (
+          <Quiet testid="brain-more" title={t('ui.BrainPage.seeMore')} openKey={fold} onOpenKey={(k) => (k ? show(k as Fold) : setFold(null))} groups={[
+            ...(clash ? [] : [{ key: 'knowledge', icon: 'library_books', hue: 0 as const, label: t('ui.BrainPage.allKnowledge'), count: all || undefined, body: () => <AllKnowledge name={name} root={`Projects/${name}`} inAll={all} /> }]),
+            { key: 'map', icon: 'hub', hue: 2, label: t('ui.BrainPage.howItRuns'), body: () => (
               <HowItRuns name={name} detail={detail} week={week} waits={waits.total} ev={ev} onPart={(part, section) => (part === 'need' ? window.dispatchEvent(new CustomEvent('swarm:show-needs-you'))
                 : section ? showPart(section) : show(part === 'agent' ? 'agent' : part === 'eval' ? 'eval' : 'knowledge'))} />) },
-            { key: 'agent', label: t('ui.BrainPage.projectAgent'), count: problem ? t('ui.BrainPage.hasProblem') : undefined, body: () => (detail
+            { key: 'agent', icon: 'smart_toy', hue: problem ? 'soon' : 1, label: t('ui.BrainPage.projectAgent'), count: problem ? t('ui.BrainPage.hasProblem') : undefined, body: () => (detail
               ? <ProjectAgent name={name} agent={detail.projectAgent} delivery={detail.sections.find((s) => s.key === 'delivery')?.members.map((m) => m.path) ?? []} /> : <OverlayLoading />) },
-            { key: 'eval', label: t('ui.BrainPage.evaluation'), count: healthPct(ev), body: () => <Evaluation name={name} ev={ev} failed={evalQ.isError} onRetry={() => { void evalQ.refetch(); }} /> },
-            { key: 'distribute', label: t('ui.BrainPage.distribution'), body: () => <Distribution name={name} /> },
-            { key: 'repos', label: t('ui.BrainPage.repositories'), body: () => <Repositories name={name} hasGraph={detail?.hasCodeIntel === true} hasDocs={detail?.hasSpecs === true} /> },
+            { key: 'eval', icon: 'fact_check', hue: 3, label: t('ui.BrainPage.evaluation'), count: healthPct(ev), body: () => <Evaluation name={name} ev={ev} failed={evalQ.isError} onRetry={() => { void evalQ.refetch(); }} /> },
+            { key: 'distribute', icon: 'ios_share', hue: 5, label: t('ui.BrainPage.distribution'), body: () => <Distribution name={name} /> },
+            { key: 'repos', icon: 'code', hue: 5, label: t('ui.BrainPage.repositories'), body: () => <Repositories name={name} hasGraph={detail?.hasCodeIntel === true} hasDocs={detail?.hasSpecs === true} /> },
           ]} />
         </>
       )}

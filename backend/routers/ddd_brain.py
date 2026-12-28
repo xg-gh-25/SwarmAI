@@ -68,7 +68,12 @@ from core.ddd_entry_lifecycle import (
     parse_entries,
 )
 from core.ddd_paths import IDENTITY_FILE, ddd_path, section_dir
-from core.project_agent import PROJECT_AGENT_FILE, load_project_agent, project_agent_status
+from core.project_agent import (
+    PROJECT_AGENT_FILE,
+    dispatch_problems,
+    load_project_agent,
+    project_agent_status,
+)
 from core.ddd_setup_state import read_setup_progress, read_setup_state
 from core.project_registry import DDD_CANONICAL_DOCS, get_pinned_projects
 
@@ -837,8 +842,17 @@ def _brain_detail(project_dir: Path) -> dict:
     state["hasSpecs"] = survey_path(project_dir).is_file()
     # projectAgent = the ⑤ Project Agent definition (project-agent.yaml), parsed and
     # validated; None when the Brain has none yet. One small file read, on open only.
-    state["projectAgent"] = load_project_agent(project_dir, policies=True)
+    state["projectAgent"] = _agent_view(project_dir)
     return state
+
+
+def _agent_view(project_dir: Path) -> dict | None:
+    """The definition as a Brain's own page shows it. Its problems are the ones
+    ``projectAgentStatus`` is decided by, so the page names what the list warned of."""
+    agent = load_project_agent(project_dir, policies=True)
+    if agent is not None:
+        agent["problems"] = dispatch_problems(project_dir)
+    return agent
 
 
 def _knowledge_entries(
@@ -1392,6 +1406,6 @@ async def get_runner_agent() -> dict:
     from core.project_agent import general_brain_dir
 
     def _work() -> dict:
-        return {"projectAgent": load_project_agent(general_brain_dir(_workspace_root()), policies=True)}
+        return {"projectAgent": _agent_view(general_brain_dir(_workspace_root()))}
 
     return await executors.run_nav(_work)

@@ -9,7 +9,7 @@
 import { useRef, useState } from 'react';
 import { assetThumbUrl } from '../../../services/pollinate';
 import { fileBadge, isPage, isVideo } from '../../layout/outcomes';
-import { Ic } from '../../bots/kit';
+import { Icon } from '../../look';
 import { pictureOf, type Made } from './model';
 import { useFilePicture, useOnScreen } from '../pictures';
 
@@ -41,7 +41,7 @@ export function Picture({ o, note }: { o: Made; note?: string }) {
         {badge && <em>{badge}</em>}
       </span>
       {src && <img src={src} alt="" decoding="async" onError={() => setBroken(own)} />}
-      {film && <span className="ou-play" aria-hidden><Ic n="play_arrow" /></span>}
+      {film && <span className="ou-play" aria-hidden><Icon n="play_arrow" size="md" /></span>}
       {note && <span className="ou-note">{note}</span>}
     </span>
   );

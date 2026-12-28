@@ -2,8 +2,8 @@
  * LibraryView — the library, a view of the Brain page (docs/design/2026-12-27-places.md):
  * Swarm's own notes and documents (`Knowledge/`) and the folders the person added, which are
  * read where they are. The search comes first and finds what a chat would find (librarySearch);
- * then what is new this week, by who wrote it (libraryFresh). Under a quiet line: what
- * scheduled jobs wrote, everything by topic (libraryTopics), the added folders
+ * then how much is new this week and who wrote it, and the files day by day (libraryFresh).
+ * Behind the tiles at the end: what scheduled jobs wrote, everything by topic (libraryTopics), the added folders
  * (libraryMounts), how the library is used (libraryHow).
  *
  * @exports LibraryView
@@ -54,12 +54,12 @@ export function LibraryView() {
 
   const files = native.data?.categories.reduce((n, c) => n + c.file_count, 0);
   const quiet: QuietGroup[] = [
-    { key: 'jobs', label: t('ui.LibraryView.jobs'), count: recent.data ? counts.job : 0, body: () => <LibraryJobs items={jobs} total={counts.job} more={more} /> },
-    { key: 'topics', label: t('ui.LibraryView.topics'), body: () => <LibraryTopics more={more} /> },
+    { key: 'jobs', icon: 'schedule', label: t('ui.LibraryView.jobs'), count: recent.data ? counts.job : 0, body: () => <LibraryJobs items={jobs} total={counts.job} more={more} /> },
+    { key: 'topics', icon: 'folder', hue: 0, label: t('ui.LibraryView.topics'), body: () => <LibraryTopics more={more} /> },
     // no folder yet is no reason to hide where one is added
-    { key: 'mounts', label: t('ui.LibraryView.mounts'), count: mounts.data?.count || undefined,
+    { key: 'mounts', icon: 'folder_shared', hue: 1, label: t('ui.LibraryView.mounts'), count: mounts.data?.count || undefined,
       body: () => <LibraryMounts mounts={mounts} onReading={() => setWatchUntil(Date.now() + MOUNT_WATCH_MS)} /> },
-    { key: 'how', label: t('ui.LibraryView.howLink'), body: () => <LibraryHow recent={recent.data} counts={counts} native={native.data} folders={mounts.data?.count} /> },
+    { key: 'how', icon: 'help', label: t('ui.LibraryView.howLink'), body: () => <LibraryHow recent={recent.data} counts={counts} native={native.data} folders={mounts.data?.count} /> },
   ];
   return (
     <PlacePage testid="library-view" width="text">
@@ -70,7 +70,7 @@ export function LibraryView() {
           <LibraryFresh recent={recent} counts={counts} days={shown} earlier={allDays ? [] : days.slice(SHOWN_DAYS)} onEarlier={() => setAllDays(true)}
             picked={picked} onPick={setPicked} archived={health.data?.auto_archived} />
         )}
-        <Quiet testid="library-quiet" groups={quiet} />
+        <Quiet testid="library-quiet" title={t('ui.BrainPage.seeMore')} groups={quiet} />
       </div>
     </PlacePage>
   );

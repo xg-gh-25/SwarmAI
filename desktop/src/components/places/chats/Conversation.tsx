@@ -16,6 +16,7 @@ import { chatService } from '../../../services/chat';
 import { MessageBubble } from '../../../pages/chat/components/MessageBubble';
 import { PlanCardsContext, usePlanCardPlaces } from '../../../pages/chat/planCards';
 import { mergeOlderMessages, toDisplayMessage } from '../../../pages/chat/utils';
+import { Act } from '../../look';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { overlayQuery } from '../../layout/overlayQueries';
 
@@ -101,9 +102,9 @@ export function Conversation({ id, state, onReady }: { id: string; state?: ChatS
               <div ref={inner} className="ch-column">
                 {hasMore && (
                   <div className="ch-older">
-                    <button type="button" className="btn-md btn-secondary" disabled={asking === 'yes'} onClick={() => void askOlder()} data-testid="chat-older">
+                    <Act small icon="arrow_upward" disabled={asking === 'yes'} onClick={() => void askOlder()} data-testid="chat-older">
                       {t(asking === 'yes' ? 'ui.OverlayState.loading' : asking === 'failed' ? 'ui.ChatsPage.olderFailed' : 'ui.ChatsPage.older')}
-                    </button>
+                    </Act>
                   </div>
                 )}
                 <PlanCardsContext.Provider value={planCards}>

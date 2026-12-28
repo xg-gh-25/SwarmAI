@@ -13,7 +13,7 @@ vi.mock('../../../swarm-out/useSwarmOutActivity', () => ({ useSwarmOutActivity: 
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: ({ initialFile }: { initialFile: { filePath: string } }) => <div data-testid="viewer">{initialFile.filePath}</div> }));
 
 import { ApiError } from '../../../../services/api';
-import { end, open, start } from './harness';
+import { end, open, start, words } from './harness';
 
 const line = () => screen.getByTestId('todo-line') as HTMLInputElement;
 const type = (text: string, key: object = { key: 'Enter' }) => { fireEvent.change(line(), { target: { value: text } }); fireEvent.keyDown(line(), key); };
@@ -43,6 +43,23 @@ describe('a line typed', () => {
     await waitFor(() => expect(rows()).toEqual(['t1', 'n']));
     expect(sent('POST', '/todos')[0].body).toEqual({ workspace_id: 'swarmws', title: 'Call Bo', source_type: 'manual', priority: 'medium', owner: 'person' });
     expect(document.activeElement).toBe(line());
+  });
+
+  it('and the button beside it is the same; with nothing typed it leads to the field', async () => {
+    routes['POST /todos'] = todo('n', { title: 'Call Bo' });
+    open();
+    await screen.findByTestId('todo-none');
+    fireEvent.click(screen.getByTestId('todo-write'));
+    expect(sent('POST', '/todos')).toHaveLength(0);
+    expect(document.activeElement).toBe(line());
+    routes['GET /todos'] = [todo('n', { title: 'Call Bo' })];
+    fireEvent.change(line(), { target: { value: ' Call Bo ' } });
+    screen.getByTestId('todo-write').focus();
+    fireEvent.click(screen.getByTestId('todo-write'));
+    expect(line().value).toBe('');
+    expect(document.activeElement).toBe(line());
+    await waitFor(() => expect(rows()).toEqual(['n']));
+    expect(sent('POST', '/todos').map((c) => (c.body as { title: string }).title)).toEqual(['Call Bo']);
   });
 
   it('nothing typed makes nothing; Enter that picks a word of an input method is not the end of the line', async () => {
@@ -134,13 +151,24 @@ describe('a row', () => {
     open();
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(inRow('t1', 'todo-round'));
-    expect((await screen.findByTestId('todo-undo')).textContent).toBe('Undo');
+    expect(words(await screen.findByTestId('todo-undo'))).toBe('Undo');
     screen.getByTestId('todo-undo').focus();
     fireEvent.click(screen.getByTestId('todo-undo'));
     await waitFor(() => expect(sent('POST', '/todos/t1/dispatch')[0]?.body).toEqual({ tab_label: 'Tab 2', session_id: 's9' }));
     await waitFor(() => expect(document.activeElement).toBe(inRow('t1', 'todo-title')));
     fireEvent.click(inRow('t2', 'todo-round'));
-    await waitFor(() => expect(screen.getByTestId('todo-undo').textContent).toBe('Reopen'));
+    await waitFor(() => expect(words(screen.getByTestId('todo-undo'))).toBe('Reopen'));
+  });
+
+  it('the second click of a double click on a round does not finish the next one', async () => {
+    routes['GET /todos'] = answers([todo('t1'), todo('t2')], [todo('t2')]);
+    routes['POST /todos/t1/mark-handled'] = {}; routes['POST /todos/t2/mark-handled'] = {};
+    open();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(inRow('t1', 'todo-round'), { detail: 1 });
+    await waitFor(() => expect(rows()).toEqual(['t2']));
+    fireEvent.click(inRow('t2', 'todo-round'), { detail: 2 });
+    expect(sent('POST', '/todos/t2/mark-handled')).toHaveLength(0);
   });
 
   it('an undo that is refused can be tried again', async () => {
@@ -170,12 +198,11 @@ describe('a row', () => {
     routes['GET /todos'] = [todo('t1')];
     const { dispatchTodo, dispatchTodoToTab, close } = open();
     await waitFor(() => expect(rows()).toEqual(['t1']));
-    fireEvent.click(inRow('t1', 'todo-hand'));
+    fireEvent.click(inRow('t1', 'todo-title'));
+    fireEvent.click(inRow('t1', 'todo-hand-open'));
     expect(dispatchTodo).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
-    expect(none('t1', 'todo-body')).toBeNull();
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(close).not.toHaveBeenCalled();
-    fireEvent.click(inRow('t1', 'todo-title'));
     fireEvent.click(inRow('t1', 'todo-chat'));
     expect(dispatchTodoToTab).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
     expect(dispatchTodo).toHaveBeenCalledTimes(1);
@@ -187,7 +214,7 @@ describe('a row', () => {
     routes['POST /todos/t1/retreat'] = todo('t1');
     open();
     await openRow('t1');
-    for (const x of ['todo-hand-open', 'todo-chat', 'todo-hand']) expect(none('t1', x)).toBeNull();
+    for (const x of ['todo-hand-open', 'todo-chat']) expect(none('t1', x)).toBeNull();
     expect(inRow('t1', 'todo-title').textContent).toContain('with Swarm');
     inRow('t1', 'todo-back').focus();
     fireEvent.click(inRow('t1', 'todo-back'));
@@ -299,8 +326,6 @@ describe('editing', () => {
     put('title', 'typed');
     fireEvent.click(inRow('t1', 'todo-title'));
     expect(inRow('t1', 'todo-title').textContent).toContain('changes not saved');
-    // Swarm would get the stored one
-    expect(none('t1', 'todo-hand')).toBeNull();
     page.unmount();
     open({}, page.qc);
     await openRow('t1');
@@ -458,7 +483,7 @@ describe('the finished ones', () => {
     routes['GET /todos'] = [todo('t1')];
     routes['GET /todos/history'] = answers({ todos: [d1, d2], count: 2 }, { todos: [d1, d2, todo('old', { status: 'handled', completed_at: long(90) })], count: 3 });
     open();
-    expect((await screen.findByTestId('needs-quiet-finished')).textContent).toBe('Finished on your list2');
+    expect(words(await screen.findByTestId('needs-quiet-finished'))).toBe('Finished on your list2');
     expect(rows()).toEqual(['t1']);
     await finished();
     expect(rows()).toEqual(['t1', 'd2', 'd1']);
@@ -468,6 +493,19 @@ describe('the finished ones', () => {
     await waitFor(() => expect(rows()).toEqual(['t1', 'd2', 'd1', 'old']));
     expect(sent('GET', '/todos/history')[1].url).not.toContain('window_days');
     expect(screen.queryByTestId('todo-older')).toBeNull();
+  });
+
+  it('can be opened again from the row, unopened; the second click of a double click opens no other', async () => {
+    const d1 = todo('d1', { status: 'handled', completed_at: long(1) }), d2 = todo('d2', { status: 'cancelled', completed_at: long(2) });
+    routes['GET /todos/history'] = { todos: [d1, d2], count: 2 };
+    routes['POST /todos/d1/reopen'] = todo('d1'); routes['POST /todos/d2/reopen'] = todo('d2');
+    open();
+    await finished();
+    routes['GET /todos'] = [todo('d1')]; routes['GET /todos/history'] = { todos: [d2], count: 1 };
+    fireEvent.click(inRow('d1', 'todo-reopen'), { detail: 1 });
+    await waitFor(() => expect(within(screen.getByTestId('own-list')).queryByText('todo d1')).toBeTruthy());
+    fireEvent.click(inRow('d2', 'todo-reopen'), { detail: 2 });
+    expect(sent('POST', '/todos/d2/reopen')).toHaveLength(0);
   });
 
   it('one Swarm closed says on which fact, or what a check found, and can be reopened', async () => {

@@ -9,6 +9,8 @@ import { Fragment, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Product } from '../../../services/radar';
 import { dayName } from '../../layout/outcomes';
+import { Section } from '../../look';
+import { Rows } from '../kit';
 import { Card, FileLine } from './Cards';
 import { starOf, type Made } from './model';
 import { Unfolded } from './Unfolded';
@@ -48,8 +50,8 @@ export const Listed = memo(function Listed({ days, lines, flat, large, words, pa
   return (
     <>
       {days.map((d, n) => (
-        <section key={d.key || 'none'} data-testid="outputs-day" data-day={d.key} data-only-large={d.items.length === 1 && d.items[0] === large ? '' : undefined}>
-          {!flat && <h4 className="pl-zone" data-first={n === 0 && !large ? '' : undefined}>{dayName(d.key, now, t, lang, true)}</h4>}
+        <section key={d.key || 'none'} className="ou-day" data-first={n === 0 && !large ? '' : undefined} data-testid="outputs-day" data-day={d.key} data-only-large={d.items.length === 1 && d.items[0] === large ? '' : undefined}>
+          {!flat && <Section title={dayName(d.key, now, t, lang, true)} />}
           <div className="ou-grid">
             {d.items.map((o) => {
               const star = starOf(o, listed);
@@ -65,10 +67,10 @@ export const Listed = memo(function Listed({ days, lines, flat, large, words, pa
         </section>
       ))}
       {lines.length > 0 && (
-        <section data-testid="outputs-files">
-          {days.length > 0 && <h4 className="pl-zone">{t('ui.Outputs.otherFiles')}</h4>}
-          {lines.map(({ p, name }) => <FileLine key={p.path} p={p} name={name} words={words} when={dateOf(p.lastTouched, now, lang)}
-            open={path === p.path} onOpen={onOpenFile} onStar={onStarFile} />)}
+        <section className="ou-day" data-first={!days.length ? '' : undefined} data-testid="outputs-files">
+          {days.length > 0 && <Section title={t('ui.Outputs.otherFiles')} />}
+          <Rows>{lines.map(({ p, name }) => <FileLine key={p.path} p={p} name={name} words={words} when={dateOf(p.lastTouched, now, lang)}
+            open={path === p.path} onOpen={onOpenFile} onStar={onStarFile} />)}</Rows>
         </section>
       )}
     </>

@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Act } from '../look';
 import { pageFiles } from '../places/pageFiles';
 import { pathToOpen } from './openPath';
 
@@ -54,14 +55,6 @@ export function OpenFileButton() {
   }, []);
 
   return (
-    <button
-      onClick={handleClick}
-      className="icon-btn text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)] transition-colors"
-      title={t('explorer.openFileShortcut')}
-      aria-label={t('explorer.openFile')}
-      data-testid="open-file-button"
-    >
-      <span className="material-symbols-outlined icon-sm">folder_open</span>
-    </button>
+    <Act icon="folder_open" onClick={handleClick} title={t('explorer.openFileShortcut')} aria-label={t('explorer.openFile')} data-testid="open-file-button" />
   );
 }

@@ -1,5 +1,5 @@
 /**
- * betterLearned — what was learned in 24 hours, 7 or 30 days, under BetterView's quiet line:
+ * betterLearned — what was learned in 24 hours, 7 or 30 days, behind one of BetterView's tiles:
  * how much against the time before and where most of it came from; a bar for each day (hour)
  * split by source; the files every reply carries and what got into them; the Brains, most
  * first; then every unit (betterUnits). A file or a Brain chosen shows its units, whatever
@@ -11,12 +11,11 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { IngestionWindow, LandedOverview, SourceGroup } from '../../../services/ingestion';
-import { Segmented } from '../../overlay';
 import { fmt } from '../../layout/cdfText';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { BetterAudit } from './betterAudit';
-import { Legend, Split } from './betterParts';
+import { Choice, Legend, NumberRow, Split } from './betterParts';
 import { SOURCE_ORDER, SOURCE_TINT, bucketLabel, buildBrains, sourcesOf, verdictSentence, type Focus } from './betterLearnedData';
 import { BetterUnits } from './betterUnits';
 
@@ -31,9 +30,9 @@ export function BetterLearned() {
   const q = useQuery(overlayQuery.learned(window));
   const pick = (next: Focus) => setFocus((now) => (now.label === next.label ? {} : next));
   return (
-    <div data-testid="better-learned">
-      <div role="group" aria-label={t('ui.BetterView.learnedName')}><Segmented value={window} onChange={(w) => { setWindow(w); setFocus({}); }}
-        options={(['24h', '7d', '30d'] as const).map((key) => ({ key, label: t(`cdf.w${key}`), testid: `better-learned-${key}` }))} /></div>
+    <div className="bv-pad" data-testid="better-learned">
+      <Choice value={window} onChange={(w) => { setWindow(w); setFocus({}); }} label={t('ui.BetterView.learnedName')} testid="better-learned" group="better-learned-window"
+        items={(['24h', '7d', '30d'] as const).map((key) => ({ key, label: t(`cdf.w${key}`) }))} />
       {!q.data && (q.isError
         ? <OverlayError compact className="my-4" testid="better-learned-error" message={t('ingestion.loadFailed')} onRetry={() => { void q.refetch(); }} />
         : <OverlayLoading testid="better-learned-loading" />)}
@@ -88,15 +87,11 @@ function EveryTurn({ data, focus, onPick }: { data: LandedOverview; focus: Focus
   return (
     <section className="bv-block" data-testid="better-learned-every">
       <h4 className="bv-label">{t('cdf.zone.everyTurn')}</h4>
-      {[...EVERY_TURN_SHOWN, ...EVERY_TURN_MORE.filter((s) => into(s).n > 0)].map((store) => {
+      <div className="bv-flush">{[...EVERY_TURN_SHOWN, ...EVERY_TURN_MORE.filter((s) => into(s).n > 0)].map((store) => {
         const { n, path } = into(store);
         const label = t(`cdf.store.${store}`, { defaultValue: store });
-        return (
-          <button key={store} type="button" className="pl-file" data-open={focus.label === label || undefined} aria-pressed={focus.label === label}
-            onClick={() => onPick({ path, label })} data-testid={`better-every-${store}`}>
-            <span>{label}<span className="bv-role">{t(`cdf.everyTurn.${store}`)}</span></span><small>{fmt(n)}</small></button>
-        );
-      })}
+        return <NumberRow key={store} title={label} side={t(`cdf.everyTurn.${store}`)} n={fmt(n)} on={focus.label === label} onClick={() => onPick({ path, label })} testid={`better-every-${store}`} />;
+      })}</div>
       {data.steps.moved > 0 && <p className="bv-none" data-testid="better-moved">{t('cdf.movedNote', { n: fmt(data.steps.moved) })}</p>}
     </section>
   );
@@ -110,13 +105,11 @@ function Brains({ data, focus, onPick }: { data: LandedOverview; focus: Focus; o
     <section className="bv-block" data-testid="better-learned-brains">
       <h4 className="bv-label">{t('cdf.zone.brains')}</h4>
       {rows.length === 0 && <p className="bv-none">{t('cdf.landedEmpty')}</p>}
-      {rows.map((r) => (
-        <button key={r.key} type="button" className="bv-row" data-row data-open={focus.label === r.focus.label || undefined} aria-pressed={focus.label === r.focus.label}
-          onClick={() => onPick(r.focus)} data-testid={`better-brain-${r.key}`}>
-          <span>{r.name}<small data-testid="better-brain-files">{[r.sub, ...r.items.map((x) => `${x.label} ${fmt(x.n)}`)].filter(Boolean).join(' · ')}{r.more > 0 && ` · ${t('cdf.brains.moreSubjects', { count: r.more })}`}</small></span>
-          <Split thin of={max} parts={[{ key: 'n', size: r.count, tint: 'color-mix(in srgb, var(--color-zone-cognitive) 75%, transparent)' }]} /><b>{fmt(r.count)}</b>
-        </button>
-      ))}
+      <div className="bv-flush">{rows.map((r) => (
+        <NumberRow key={r.key} title={r.name} sideTestid="better-brain-files" on={focus.label === r.focus.label} onClick={() => onPick(r.focus)} testid={`better-brain-${r.key}`}
+          side={<>{[r.sub, ...r.items.map((x) => `${x.label} ${fmt(x.n)}`)].filter(Boolean).join(' · ')}{r.more > 0 && ` · ${t('cdf.brains.moreSubjects', { count: r.more })}`}</>}
+          bar={<Split thin of={max} parts={[{ key: 'n', size: r.count, hue: 1 }]} />} n={fmt(r.count)} />
+      ))}</div>
       {idle.length > 0 && <p className="bv-none" data-testid="better-brains-idle">{t('cdf.brains.idle', { count: idle.length, names: idle.join(' · ') })}</p>}
     </section>
   );

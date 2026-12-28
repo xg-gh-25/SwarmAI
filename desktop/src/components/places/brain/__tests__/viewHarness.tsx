@@ -39,5 +39,11 @@ export function mount(view: ReactElement, toChat: (prompt: string, send: boolean
   const r = render(<QueryClientProvider client={qc}><PageCanvasFrame place="brain"><Page toChat={toChat}>{view}</Page></PageCanvasFrame></QueryClientProvider>);
   return { qc, ...r, done: () => { document.removeEventListener('swarm:open-file', fired); expect(fired).not.toHaveBeenCalled(); r.unmount(); act(() => pageFiles.reset()); } };
 }
+/** What is read in it: an icon's name is part of `textContent`, and of nothing a person reads. */
+export function said(el: Element): string {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelectorAll('.material-symbols-outlined').forEach((i) => i.remove());
+  return copy.textContent ?? '';
+}
 export const beside = () => pageFiles.of('brain').file?.path ?? null;
 export const click = (id: string, at = 0) => act(() => { screen.getAllByTestId(id)[at].click(); });

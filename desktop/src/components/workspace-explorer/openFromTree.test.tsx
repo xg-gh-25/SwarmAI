@@ -14,18 +14,18 @@ const TREE: TreeNode[] = [{ name: 'Knowledge', path: 'Knowledge', type: 'directo
   { name: 'Notes', path: 'Knowledge/Notes', type: 'directory', children: [] }, file('Knowledge/2026-12-01-old.md'), file('Knowledge/2026-12-27-new.md')] }];
 const scrollToRow = vi.hoisted(() => vi.fn());
 const BARE: TreeNode[] = [{ ...TREE[0], children: [] }];
-vi.mock('react-window', () => ({
-  List: ({ rowCount, rowComponent: Row, rowProps, listRef }: { rowCount: number; rowComponent: (p: object) => ReactNode; rowProps: object; listRef: { current: object | null } }) =>
-    <div ref={(element) => { listRef.current = element && { element, scrollToRow }; }}>{Array.from({ length: rowCount }, (_, index) => <Row key={index} index={index} style={{}} ariaAttributes={{}} {...rowProps} />)}</div>,
-}));
+// every row is drawn; what was scrolled to is told by its path (TreeRows.test has the real one)
+vi.mock('./TreeRows', async (importOriginal) => ({ ...await importOriginal<object>(), TreeRows: ({ count, keyOf, Row, rowProps, handle }: { count: number; keyOf: (i: number) => string; Row: (p: object) => ReactNode; rowProps: object; handle: (h: object | null) => void }) =>
+  <div role="tree" ref={(el) => handle(el && { scrollToRow: (i: number) => scrollToRow(keyOf(i)) })}>{Array.from({ length: count }, (_, i) => <Row key={keyOf(i)} index={i} style={{}} {...rowProps} />)}</div> }));
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(async () => ({ data: {} })) }, isApiError: () => false }));
 let collapsed = false;
-const toggleExpand = vi.fn(), setSelectedPath = vi.fn();
+let given: TreeNode[] | null = null;
+const toggleExpand = vi.fn(), setSelectedPath = vi.fn(), setSortMode = vi.fn();
 const folder = vi.hoisted(() => ({ renameItem: vi.fn(async () => {}), moveItem: vi.fn(async () => {}), trashItem: vi.fn(async () => {}) }));
 vi.mock('../../services/workspace', () => ({ folderService: folder }));
 vi.mock('../../contexts/ExplorerContext', async (importOriginal) => ({ ...await importOriginal<object>(),
-  useTreeData: () => ({ treeData: collapsed ? BARE : TREE, refreshTree: vi.fn() }),
-  useSelection: () => ({ expandedPaths: new Set(), matchedPaths: new Set(), selectedPath: null, toggleExpand, setSelectedPath, sortMode: 'default' }) }));
+  useTreeData: () => ({ treeData: given ?? (collapsed ? BARE : TREE), refreshTree: vi.fn() }),
+  useSelection: () => ({ expandedPaths: new Set(), matchedPaths: new Set(), selectedPath: null, toggleExpand, setSelectedPath, setSortMode, sortMode: 'default' }) }));
 import { EXPLORER_ASK_ABOUT_FILE, EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
 import { ToastContext } from '../../contexts/ToastContext';
 import VirtualizedTree from './VirtualizedTree';
@@ -35,10 +35,10 @@ const NEW = 'Knowledge/2026-12-27-new.md';
 const row = (name: string) => screen.getByText(name).closest('[data-testid="tree-row"]') as HTMLElement;
 const heldBy = vi.fn((_: string): string | null => null);
 const addToast = vi.fn();
-const tree = (openPath: string | null, active = true) => <ToastContext.Provider value={{ addToast } as never}><VirtualizedTree active={active} heldBy={heldBy} height={400} width={300} onOpenFile={onOpenFile} onShowFile={onShowFile} onMoved={onMoved} openPath={openPath} onFiles={onFiles} onLeave={onLeave} /></ToastContext.Provider>;
+const tree = (openPath: string | null, active = true) => <ToastContext.Provider value={{ addToast } as never}><VirtualizedTree active={active} heldBy={heldBy} onOpenFile={onOpenFile} onShowFile={onShowFile} onMoved={onMoved} openPath={openPath} onFiles={onFiles} onLeave={onLeave} /></ToastContext.Provider>;
 let again: (openPath: string | null, active?: boolean) => void;
 beforeEach(() => {
-  vi.clearAllMocks(); collapsed = false;
+  vi.clearAllMocks(); collapsed = false; given = null;
   const { rerender } = render(tree(NEW));
   again = (p, active) => rerender(tree(p, active));
 });
@@ -75,11 +75,11 @@ describe('the SwarmWS tree', () => {
 
   it('walked to another file: it is selected and in sight, and the focus goes with it when the tree had it', () => {
     const OLD = 'Knowledge/2026-12-01-old.md';
-    expect(scrollToRow).toHaveBeenLastCalledWith({ index: 2, align: 'auto' });
+    expect(scrollToRow).toHaveBeenLastCalledWith(NEW);
     row('2026-12-27-new.md').focus();
     again(OLD);
     expect(setSelectedPath).toHaveBeenLastCalledWith(OLD);
-    expect(scrollToRow).toHaveBeenLastCalledWith({ index: 3, align: 'auto' });
+    expect(scrollToRow).toHaveBeenLastCalledWith(OLD);
     expect(document.activeElement).toBe(row('2026-12-01-old.md'));
     const calls = scrollToRow.mock.calls.length;
     again(OLD);
@@ -99,7 +99,7 @@ describe('the SwarmWS tree', () => {
     again(NEW, false);
     expect(scrollToRow).toHaveBeenCalledTimes(calls);
     again(NEW, true);
-    expect(scrollToRow).toHaveBeenLastCalledWith({ index: 2, align: 'auto' });
+    expect(scrollToRow).toHaveBeenLastCalledWith(NEW);
   });
 
   it('a file with unsaved edits is not renamed, moved or trashed, and the person is told why', async () => {
@@ -150,5 +150,40 @@ describe('the SwarmWS tree', () => {
     fireEvent.contextMenu(row('2026-12-27-new.md'));
     fireEvent.click(await screen.findByTestId('context-menu-attach'));
     expect(onLeave).not.toHaveBeenCalled();
+  });
+});
+
+describe('the parts of the tree', () => {
+  it('"New File" in a section\'s menu makes it there, also when the section was folded', async () => {
+    localStorage.setItem('explorer-section-Knowledge', 'true');
+    cleanup();
+    render(tree(null));
+    expect(screen.queryByText('Notes')).toBeNull();
+    fireEvent.contextMenu(screen.getAllByTestId('section-header')[0]);
+    fireEvent.click(await screen.findByTestId('context-menu-new-file'));
+    expect(await screen.findByTestId('inline-rename-input')).toBeInTheDocument();
+    expect(screen.getByText('Notes')).toBeInTheDocument();
+    localStorage.clear();
+  });
+
+  it('"N changed" unfolds the folders that hold a change, each once, the changed ones first', () => {
+    const changed = (n: TreeNode, children = n.children): TreeNode => ({ ...n, gitStatus: 'modified', children });
+    given = [changed(TREE[0], [changed(TREE[0].children![0], [changed({ name: 'Deep', path: 'Knowledge/Notes/Deep', type: 'directory', children: null })]), { name: 'Quiet', path: 'Knowledge/Quiet', type: 'directory', children: null }])];
+    cleanup();
+    const asked = {};
+    const { rerender } = render(<VirtualizedTree showChanged={asked} />);
+    expect(toggleExpand.mock.calls.flat()).toEqual(['Knowledge', 'Knowledge/Notes', 'Knowledge/Notes/Deep']);
+    expect(setSortMode).toHaveBeenCalledWith('git-first');
+    given = [...given];
+    rerender(<VirtualizedTree showChanged={asked} onFiles={() => {}} />);
+    expect(toggleExpand).toHaveBeenCalledTimes(3);
+  });
+
+  it('a menu opened by the button of a row gives the focus back to the row', async () => {
+    fireEvent.click(row('Notes').querySelector('[data-testid="tree-more"]')!);
+    expect(toggleExpand).not.toHaveBeenCalled();
+    fireEvent.keyDown(await screen.findByTestId('context-menu-new-file'), { key: 'Escape' });
+    expect(screen.queryByTestId('file-context-menu')).toBeNull();
+    expect(document.activeElement).toBe(row('Notes'));
   });
 });

@@ -10,9 +10,11 @@
 import { Trans, useTranslation } from 'react-i18next';
 import { useDistribution } from '../../../services/ddd';
 import { copyToClipboard } from '../../../utils/clipboard';
+import { Act } from '../../look';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { say, useBrainPage, useOpenDoc } from './brainPageApi';
 import { errorText } from './betterParts';
+import { Fold } from './Fold';
 
 /** Where each kind of package goes (label: an i18n key; how it is installed: a command). */
 const TARGETS = {
@@ -38,15 +40,14 @@ export function Distribution({ name }: { name: string }) {
   const fresh = !data.has_output ? 'ui.BrainPage.neverDistributed' : data.source_changed_since === true ? 'ui.BrainPage.sourceChanged'
     : data.source_changed_since === false ? 'ui.BrainPage.upToDate' : 'ui.BrainPage.freshnessUnknown';
   return (
-    <div data-testid="brainhub-distribute">
+    <div className="br-pad" data-testid="brainhub-distribute">
       <p className="text-body" data-tone={data.source_changed_since ? 'soon' : undefined} data-testid="distribute-freshness">{t(fresh)}</p>
       {data.has_output && <p className="pl-quiet">{t('ui.BrainPage.lastOutput', { path: data.output_path ?? '', day: data.last_distribute_time?.slice(0, 10) ?? '' })}</p>}
-      <div className="bt-acts">
-        <button type="button" className="btn-md btn-primary" onClick={start} title={t('ui.BrainPage.sendDistributeTitle')} data-testid="distribute-button">{t('ui.BrainPage.distributeThis')}</button>
-        <button type="button" className="btn-md btn-secondary" onClick={() => doc.open(`Projects/${name}/aim.json`)} data-testid="brain-aim">{t('ui.BrainPage.editAimJson')}</button>
+      <div className="lk-acts br-acts">
+        <Act main icon="forum" onClick={start} title={t('ui.BrainPage.sendDistributeTitle')} data-testid="distribute-button">{t('ui.BrainPage.distributeThis')}</Act>
+        <Act icon="edit" onClick={() => doc.open(`Projects/${name}/aim.json`)} data-testid="brain-aim">{t('ui.BrainPage.editAimJson')}</Act>
       </div>
-      <details className="br-how" data-testid="distribute-guideline">
-        <summary className="br-h">{t('ui.BrainPage.howItWorks')}</summary>
+      <Fold icon="help" hue={5} title={t('ui.BrainPage.howItWorks')} testid="distribute-guideline">{() => <div className="br-how">
         <p>{t('ui.BrainPage.flowBody')}</p>
         <p><Trans i18nKey="ui.BrainPage.emitNotPublish" components={{ strong: <b /> }} /></p>
         <h5 className="br-h">{t('ui.BrainPage.targetLegendTitle')}</h5>
@@ -56,7 +57,7 @@ export function Distribution({ name }: { name: string }) {
           ))}
           <li data-testid="distribute-cloud-unsupported"><Trans i18nKey="ui.BrainPage.cloudUnsupported" components={{ b: <b /> }} /></li>
         </ul>
-      </details>
+      </div>}</Fold>
     </div>
   );
 }

@@ -59,7 +59,7 @@ export function HowItRuns({ name, detail, week, waits, ev, onPart }: {
   const { t } = useTranslation();
   const runs = useLanes(name);
   return (
-    <div data-testid="brain-map-view">
+    <div className="br-pad" data-testid="brain-map-view">
       <p className="pl-quiet">{t('ui.BrainPage.mapHint')}</p>
       <div className="br-map">
         <BrainMap counts={sectionCounts(detail, t)} needs={waits} reflect={{ week }} agentLine={agentLine(detail?.projectAgent, t)}

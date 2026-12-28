@@ -16,7 +16,8 @@ import { reasonOf } from '../../bots/kit';
 import { attachmentsQuery } from './attachments';
 import { clashes, draftChanged, todoDrafts, useTodoDraft, type TodoFields } from './drafts';
 import { keepTodo } from './useTodos';
-import { Acts, ErrorLine, focusFree } from './parts';
+import { Act } from '../../look';
+import { ErrorLine, focusFree } from './parts';
 import { deriveStatus, endOfDay, mergeRows, mergeWorkPacket } from './todo';
 
 const LABEL = { title: 'ui.NeedsPage.title', priority: 'ui.NeedsPage.priority', due: 'ui.NeedsPage.due', description: 'common.label.description', next: 'ui.NeedsPage.nextStep' } as const;
@@ -116,9 +117,9 @@ export function TodoEdit({ todo, onDone }: { todo: ToDo; onDone: () => void }) {
       <div className="ny-pair">
         <div role="group" aria-label={t('ui.NeedsPage.priority')}>
           <span>{t('ui.NeedsPage.priority')}</span>
-          <div className="ny-pri">
+          <div className="lk-seg ny-pri">
             {PRIORITIES.map((p: Priority) => (
-              <button key={p} type="button" aria-pressed={now.priority === p} className="bt-chip" data-testid={`todo-edit-pri-${p}`}
+              <button key={p} type="button" aria-pressed={now.priority === p} data-testid={`todo-edit-pri-${p}`}
                 onClick={() => set('priority')(p)}><i data-priority={p} aria-hidden />{t(`ui.NeedsPage.priority_${p}`)}</button>
             ))}
           </div>
@@ -137,17 +138,19 @@ export function TodoEdit({ todo, onDone }: { todo: ToDo; onDone: () => void }) {
         <ul aria-label={t('ui.NeedsPage.attachments')}>
           {files.map((a) => (
             <li key={a.id} data-testid="todo-edit-file"><span>{a.filename}</span>
-              <button type="button" className="icon-btn" onClick={() => { void remove(a); }} title={t('ui.NeedsPage.removeFile', { name: a.filename })}
-                aria-label={t('ui.NeedsPage.removeFile', { name: a.filename })}><span className="material-symbols-outlined icon-sm" aria-hidden>close</span></button></li>
+              <Act small icon="close" onClick={() => { void remove(a); }} title={t('ui.NeedsPage.removeFile', { name: a.filename })} aria-label={t('ui.NeedsPage.removeFile', { name: a.filename })} /></li>
           ))}
         </ul>
       )}
       <input ref={pick} type="file" multiple hidden onChange={(e) => { void add(e.target.files); }} data-testid="todo-edit-pick" />
       <ErrorLine error={error} testid="todo-edit-error" />
-      <Acts aside={<button type="button" className="btn-md btn-ghost" disabled={busy !== null} onClick={() => pick.current?.click()} data-testid="todo-edit-attach">{t('ui.NeedsPage.addFiles')}</button>}>
-        <button type="submit" className="btn-md btn-primary" aria-disabled={busy !== null} data-testid="todo-edit-save">{busy === 'save' ? t('common.button.saving') : t('common.button.save')}</button>
-        <button ref={cancel} type="button" className="btn-md btn-secondary" aria-disabled={busy === 'save'} onClick={cancelIt} data-testid="todo-edit-cancel">{t('common.button.cancel')}</button>
-      </Acts>
+      <div className="lk-acts">
+        {/* an `Act` never submits a form: its shape only */}
+        <Act submit main small aria-disabled={busy !== null} data-testid="todo-edit-save">{busy === 'save' ? t('common.button.saving') : t('common.button.save')}</Act>
+        <Act ref={cancel} small aria-disabled={busy === 'save'} onClick={cancelIt} data-testid="todo-edit-cancel">{t('common.button.cancel')}</Act>
+        <span className="lk-gap" />
+        <Act small icon="attach_file" disabled={busy !== null} onClick={() => pick.current?.click()} data-testid="todo-edit-attach">{t('ui.NeedsPage.addFiles')}</Act>
+      </div>
     </form>
   );
 }

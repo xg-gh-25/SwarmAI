@@ -11,13 +11,13 @@ vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<object>())
 import api, { ApiError } from '../../../../services/api';
 import { MemoryView } from '../MemoryView';
 import { PER_FILE, isoDay, served, type Served } from './viewFixtures';
-import { asked, beside, click, mount, serve, serveInstead } from './viewHarness';
+import { asked, beside, click, mount, said, serve, serveInstead } from './viewHarness';
 
 const get = api.get as unknown as Mock;
 const post = api.post as unknown as Mock;
 let data: Served;
 let done: () => void = () => {};
-const open = () => { serve(get, data); ({ done } = mount(<MemoryView />)); };
+const open = () => { serve(get, data); const m = mount(<MemoryView />); done = m.done; return m; };
 const rows = (source: string) => screen.queryAllByTestId(`memory-entry-${source}`);
 const head = (row: HTMLElement) => within(row).getAllByRole('button')[0];
 const type = (v: string) => act(async () => { fireEvent.change(screen.getByTestId('memory-search'), { target: { value: v } }); });
@@ -32,9 +32,32 @@ describe('the entries', () => {
     expect(screen.getByText(/8 you corrected · 8 judgments across chats · 2 rules of yours · 5 from this week/)).toBeInTheDocument();
     const zones = screen.getAllByTestId(/^memory-zone-/);
     expect(zones.map((z) => z.dataset.testid)).toEqual(['memory-zone-corrections', 'memory-zone-judgments', 'memory-zone-rules']);
-    expect(head(rows('evolution')[0]).textContent).toBe(`Say where a number comes fromC261 · ${isoDay(0).slice(5)}`);
+    expect(said(head(rows('evolution')[0]))).toBe(`Say where a number comes fromC261 · ${isoDay(0).slice(5)}`);
     // what Swarm learned to do is no correction
     expect(within(zones[1]).getByText('Reading a long log from its end')).toBeInTheDocument();
+  });
+
+  it('what was corrected is the page’s one tinted card, each list says how many it holds, the other two stand side by side', async () => {
+    const { container } = open();
+    const zone = await screen.findByTestId('memory-zone-corrections');
+    expect([...container.querySelectorAll('.lk-focus')]).toEqual([zone.querySelector('.lk-focus')]);
+    expect(screen.getAllByTestId(/^memory-zone-/).map((z) => z.querySelector('.lk-count')?.textContent)).toEqual(['8', '8', '2']);
+    expect(screen.getByTestId('memory-zone-judgments').parentElement).toBe(screen.getByTestId('memory-zone-rules').parentElement);
+  });
+
+  it('what a correction is noticed by is said once its row is open', async () => {
+    data.memory.entries = [{ ...data.memory.entries[0], title: 'Ask before a push; the signal is a branch no one named' }] as never;
+    open();
+    await waitFor(() => expect(rows('memory')).toHaveLength(1));
+    const row = rows('memory')[0];
+    expect(head(row).textContent).toContain('Ask before a push');
+    expect(head(row).textContent).not.toContain('signal');
+    act(() => head(row).click());
+    expect(head(row).textContent).toContain('the signal is a branch no one named');
+    act(() => head(row).click());
+    // a search that finds those words shows them
+    await type('no one named');
+    expect(head(rows('memory')[0]).querySelector('mark')?.textContent).toBe('no one named');
   });
 
   it('opens in place on its whole text, which stays text, with the file beside the page', async () => {
@@ -205,7 +228,7 @@ describe('what was not read is not "nothing"', () => {
     serveInstead(get, /archive-list\?source=memory/, () => Promise.reject(new Error('down')));
     ({ done } = mount(<MemoryView />));
     await waitFor(() => expect(asked(get, 'archive-list')).toBe(2));
-    await waitFor(() => expect(screen.getByTestId('memory-quiet-archives').textContent).toBe('Archives'));
+    await waitFor(() => expect(said(screen.getByTestId('memory-quiet-archives'))).toBe('Archives'));
     click('memory-quiet-archives');
     expect(screen.getByTestId('memory-archive-EVOLUTION-archive-2026-11.md')).toBeInTheDocument();
     click('memory-archives-retry');
@@ -358,7 +381,7 @@ describe('the files and their size', () => {
 
   it('the archives, each with how much it holds, open beside the page', async () => {
     open();
-    await waitFor(() => expect(screen.getByTestId('memory-quiet-archives').textContent).toBe('Archives3'));
+    await waitFor(() => expect(said(screen.getByTestId('memory-quiet-archives'))).toBe('Archives3'));
     click('memory-quiet-archives');
     expect(screen.getByTestId('memory-archive-MEMORY-archive-2026-10.md').textContent).toContain('700 entries');
     click('memory-archive-MEMORY-archive-2026-10.md');

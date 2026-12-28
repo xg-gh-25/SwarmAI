@@ -16,7 +16,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { pageFiles } from '../../pageFiles';
 import { LibraryView } from '../LibraryView';
 import { served, type Served } from './viewFixtures';
-import { asked, beside, click, mount, serve, serveInstead } from './viewHarness';
+import { asked, beside, click, mount, said, serve, serveInstead } from './viewHarness';
 
 const get = api.get as unknown as Mock;
 const post = api.post as unknown as Mock;
@@ -45,12 +45,20 @@ describe('what is new', () => {
     expect(screen.getAllByTestId(/^library-day-/)).toHaveLength(3);
     expect(rows()).toHaveLength(4);
     expect(screen.queryByText(/smoke canary/)).toBeNull();
-    expect(screen.getByTestId('library-quiet-jobs').textContent).toBe('Written by scheduled jobs2');
-    expect(screen.getByTestId('library-recent-more').textContent).toBe('Earlier: 1 day · 1 file');
+    expect(said(screen.getByTestId('library-quiet-jobs'))).toBe('Written by scheduled jobs2');
+    expect(said(screen.getByTestId('library-recent-more'))).toBe('Earlier: 1 day · 1 file');
     click('library-recent-more');
     expect(rows()).toHaveLength(5);
     click('library-quiet-jobs');
     expect(within(screen.getByTestId('library-jobs')).getAllByTestId('library-recent-item')).toHaveLength(2);
+  });
+
+  it('the week in one bar by who wrote it, jobs too, in the page’s one tinted card', async () => {
+    const { container } = open();
+    await screen.findByTestId('library-week');
+    expect(container.querySelectorAll('.lk-focus')).toHaveLength(1);
+    expect([...screen.getByTestId('library-week-bar').querySelectorAll('i')].map((i) => i.dataset.part)).toEqual(['cdf', 'chat', 'job']);
+    expect(screen.getByTestId('library-week-by').textContent).toBe('Swarm distilled 2From chats 3Written by scheduled jobs 2');
   });
 
   it('a row says what the document is called, who wrote it and how many entries it got', async () => {

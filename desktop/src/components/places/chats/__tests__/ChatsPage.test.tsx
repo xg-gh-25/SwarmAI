@@ -1,5 +1,6 @@
 /**
- * All Chats (../ChatsPage; docs/design/2026-12-27-places.md): the list by day, the search and
+ * All Chats (../ChatsPage; docs/design/2026-12-27-places.md): the latest chat as a card, the
+ * others by day, the search and
  * the sentence it found, one chat to read, and what must never happen: a chat resumed by
  * reading it, anything asked for a row that is not on screen, a file that takes the page away.
  *
@@ -67,8 +68,11 @@ function open(over: { onResume?: () => boolean; frame?: boolean } = {}) {
   const view = render(at(true));
   return { ...props, qc, show: (shown: boolean) => view.rerender(at(shown)) };
 }
-const row = (id: string) => document.querySelector<HTMLElement>(`[data-row][data-chat="${id}"]`)!;
-const nameIn = (id: string) => within(row(id)).getByTestId('chat-name');
+const row = (id: string) => document.querySelector<HTMLElement>(`article[data-chat="${id}"]`)!;
+/** what opens a chat to read: a row's name, the large card's button */
+const nameIn = (id: string) => row(id).querySelector<HTMLElement>('[data-opens]')!;
+/** a glyph's name is text too */
+const textOf = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('.material-symbols-outlined').forEach((g) => g.remove()); return c.textContent!; };
 const names = () => screen.queryAllByTestId('chat-name').map((e) => e.textContent);
 const type = (v: string) => fireEvent.change(screen.getByTestId('chats-search'), { target: { value: v } });
 const press = (key: string, el: Element = document.activeElement!) => fireEvent.keyDown(el, { key });
@@ -94,10 +98,50 @@ describe('the list', () => {
     expect(names()).toEqual(['Kubernetes ingress', 'Docker notes']);
     expect(row('s1').title).toBe(K8S.title);                                 // one agent: its name says nothing
     expect(within(row('s2')).queryByTestId('chat-line')).toBeNull();
-    expect(screen.getAllByTestId('chats-day')).toHaveLength(2);
-    expect(screen.getAllByTestId('chats-day')[0].textContent).toMatch(/^Today/);
+    // the latest is the large card, and not among the days as well
+    expect(screen.getAllByTestId('chats-day')).toHaveLength(1);
+    expect(screen.getByTestId('chats-day').contains(row('s2'))).toBe(true);
+    expect(row('s1').querySelector('time')!.textContent).toMatch(/^Today \d\d:30$/);
     expect(within(row('s1')).getAllByTestId('chat-file').map((e) => e.textContent!.replace(/^(description|web)/, ''))).toEqual(['Ingress: what it is', 'Week', 'R3']);
     expect(within(row('s1')).getByTestId('chat-made').textContent).toContain('3 more files');
+  });
+
+  it('the latest chat: Continue goes on in a tab as in the open chat, the other button opens it to read', async () => {
+    const yes = open();
+    await waitFor(() => expect(row('s1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('chat-last-continue'));
+    expect(yes.onResume.mock.calls).toEqual([[expect.objectContaining({ id: 's1' })]]);
+    expect(yes.close).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('chats-read')).toBeNull();
+    cleanup();
+    const no = open({ onResume: () => false });                              // no tab could take it
+    await waitFor(() => expect(row('s1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('chat-last-continue'));
+    expect(no.close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('chat-last-read'));
+    expect(screen.getByTestId('chat-title').textContent).toBe('Kubernetes ingress');
+    expect(no.onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('a chat becomes the latest: it moves to the card, the one before to its day', async () => {
+    const { qc } = open();
+    await waitFor(() => expect(names()).toEqual(['Kubernetes ingress', 'Docker notes']));
+    act(() => { qc.setQueryData(['chatSessions', 'a1'], [K8S, { ...DOCKER, lastAccessedAt: daysAgo(0, 13) }, BOT]); });
+    await waitFor(() => expect(names()).toEqual(['Docker notes', 'Kubernetes ingress']));
+    expect(within(row('s2')).getByTestId('chat-last-continue')).toBeTruthy();
+    expect(textOf(screen.getByTestId('chats-day'))).toMatch(/^Today/);
+    expect(screen.getByTestId('chats-day').contains(row('s1'))).toBe(true);
+  });
+
+  it('the count of the other files opens the chat, from the card and from a row', async () => {
+    svc.summaries.mockImplementation(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, made(5, 6)])));
+    for (const id of ['s1', 's2']) {
+      open();
+      await waitFor(() => expect(within(row(id)).getByTestId('chat-more-files')).toBeTruthy());
+      fireEvent.click(within(row(id)).getByTestId('chat-more-files'));
+      expect(screen.getByTestId('chats-read').querySelector(`[aria-current][data-chat="${id}"]`)).toBeTruthy();
+      cleanup();
+    }
   });
 
   it('several agents: the hover says whose chat it is', async () => {
@@ -141,8 +185,9 @@ describe('the list', () => {
     open();
     await waitFor(() => expect(row('s2')).toBeTruthy());
     expect(row('s1').textContent).toContain('Working');
-    const heard = nameIn('s1').getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent);
-    expect(heard.slice(0, 2)).toEqual(['Working', screen.getAllByTestId('chat-row')[0].querySelector('time')!.textContent]);
+    const heard = (id: string) => nameIn(id).getAttribute('aria-describedby')!.split(' ').map((x) => document.getElementById(x)!.textContent);
+    expect(heard('s1').slice(0, 3)).toEqual(['Kubernetes ingress', 'Working', row('s1').querySelector('time')!.textContent]);
+    expect(heard('s2').slice(0, 2)).toEqual(['Waiting for your answer', row('s2').querySelector('time')!.textContent]);
     expect(row('s2').textContent).toContain('Waiting for your answer');
     await waitFor(() => expect(svc.summaries).toHaveBeenCalledTimes(1));
     states('');
@@ -165,7 +210,7 @@ describe('the list', () => {
   it('what started by itself is one count at the end, which lists it', async () => {
     open();
     await waitFor(() => expect(names()).toHaveLength(2));
-    expect(screen.getByTestId('chats-quiet-auto').textContent).toBe('Bots and automatic runs1');
+    expect(textOf(screen.getByTestId('chats-quiet-auto'))).toBe('Bots and automatic runs1');
     fireEvent.click(screen.getByTestId('chats-quiet-auto'));
     expect(names()).toContain('[Bot review] of a change');
     expect(names()).toContain('Kubernetes ingress');
@@ -205,7 +250,7 @@ describe('the search', () => {
     expect(within(row('s9')).getByTestId('chat-line').textContent).toBe('You: Why does the INGRESS fail, 性能瓶颈在哪?');
     expect([...row('s9').querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['INGRESS', '性能瓶颈']);
     expect(within(row('s1')).getByTestId('chat-line').textContent).toBe('The ingress is fixed.');
-    expect(screen.getByTestId('chats-found').textContent).toMatch(/^2chats found/);
+    expect(textOf(screen.getByTestId('chats-found'))).toMatch(/^2 chats found/);
     type('');
     expect(names()).toEqual(['Kubernetes ingress', 'Docker notes']);
   });
@@ -223,7 +268,7 @@ describe('the search', () => {
     svc.search.mockResolvedValue([found(K8S, null), found(BOT, null), found(chat('b2', '[Bot review] again', { unattended: true }), null)]);
     open();
     type('review');
-    await waitFor(() => expect(screen.getByTestId('chats-quiet-auto').textContent).toBe('Bots and automatic runs2'));
+    await waitFor(() => expect(textOf(screen.getByTestId('chats-quiet-auto'))).toBe('Bots and automatic runs2'));
     expect(names()).toEqual(['Kubernetes ingress']);
     fireEvent.click(screen.getByTestId('chats-quiet-auto'));
     expect(names()).toContain('[Bot review] again');
@@ -438,7 +483,7 @@ describe('a chat open for reading', () => {
     await readFirst();
     const files = within(screen.getByTestId('chats-read')).getAllByTestId('chat-file');
     expect(files).toHaveLength(4);
-    fireEvent.click(screen.getByTestId('chat-more-files'));
+    fireEvent.click(within(screen.getByTestId('chats-read')).getByTestId('chat-more-files'));
     expect(within(screen.getByTestId('chats-read')).getAllByTestId('chat-file')).toHaveLength(5);
     expect(within(screen.getByTestId('chats-read')).getByTestId('chat-made').textContent).toContain('1 more file');
     fireEvent.click(files[0]);
