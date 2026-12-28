@@ -23,6 +23,8 @@ import type { SwarmOutAction, SwarmOutAsk, SwarmOutRun, SwarmOutRuns } from '../
 import { swarmOutService } from '../../services/swarmOut';
 import i18n from '../../i18n';
 import { RunBoard } from './RunBoard';
+import { resetRunPage } from './run/runPage';
+import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { CanvasRuns, CanvasRunsTab } from '../file-viewer/CanvasRuns';
 import { setOverlayCtxBridge } from '../layout/overlayRegistry';
 import { DispatchCard } from '../../pages/chat/components/DispatchCard';
@@ -45,7 +47,7 @@ vi.mock('../../services/swarmOut', () => {
 const runsFn = vi.mocked(swarmOutService.runs);
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
-beforeEach(() => { runsFn.mockReset(); _resetSharedPolls(); });
+beforeEach(() => { runsFn.mockReset(); _resetSharedPolls(); resetRunPage(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const NOW = Date.parse('2026-11-24T06:00:00Z');
@@ -200,23 +202,24 @@ describe('2. one waitsOnPerson answer everywhere', () => {
   });
 });
 
-describe('3. the same big card from Canvas Runs and from Swarm Out', () => {
-  it('opens RunOverlay with the same commands', async () => {
+describe('3. the same run from Canvas Runs (a pop-up) and from Swarm Out (a page)', () => {
+  it('gives the same commands; the page has the session in its head', async () => {
     const r = run('b1', 'awaiting', { needs_person: true, title: 'Big card' });
     runsFn.mockResolvedValue(data([r]));
-    const commands = async () => {
+    const commands = async (frame: () => Promise<HTMLElement>) => {
       fireEvent.click(await screen.findByTestId(/^(rl-row|so-run-title)$/));
-      const dialog = await screen.findByRole('dialog');
-      return within(dialog).queryAllByTestId(/^swarm-out-cmd-/).map((b) => b.getAttribute('data-testid'));
+      return within(await frame()).queryAllByTestId(/^swarm-out-cmd-/).map((b) => b.getAttribute('data-testid'));
     };
     render(<CanvasRuns sessionId="S1" />);
-    const fromCanvas = await commands();
+    const fromCanvas = await commands(() => screen.findByRole('dialog'));
+    expect(screen.queryByTestId('run-page')).toBeNull();
     cleanup();
     _resetSharedPolls();
-    render(<RunBoard now={NOW} />);
-    const fromSwarmOut = await commands();
+    render(<SwarmOutDashboard now={NOW} />);
+    const fromSwarmOut = await commands(() => screen.findByTestId('run-page'));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(fromCanvas.length).toBeGreaterThan(0);
-    expect(fromCanvas).toEqual(fromSwarmOut);
+    expect(fromCanvas.filter((x) => x !== 'swarm-out-cmd-open_session')).toEqual(fromSwarmOut);
   });
 });
 

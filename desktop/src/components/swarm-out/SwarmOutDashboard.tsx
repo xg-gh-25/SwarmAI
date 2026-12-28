@@ -16,6 +16,10 @@
  *    `openOverlay('pipeline')`, so every link to a run or to a Brain's runs, opens it.
  *  - Settings (SwarmOutSettings): everything about where tasks run, the AWS account
  *    included; nothing here sends the person to the App's Settings.
+ * A run opened from any of them is a page in their place (./run/RunPage, what is open:
+ * ./run/runPage); they stay mounted behind it, so the list comes back as it was left. A view
+ * chosen in the bar, or by a link, closes that page. While a run's Hive session is at the right
+ * (``session``, from ChatPage) this side shows that run's page.
  * OPEN_SWARM_OUT_SETTINGS (any link to the Hives) opens the settings view, and
  * GO_SWARM_OUT_EVENT the view it names; ChatPage switches to this tab. An upgrading user who has a Hive sees one note, once, saying
  * what Elastic Workers is.
@@ -26,7 +30,7 @@
  * row with the chat column and the Canvas); below COMPACT_BELOW px type steps down.
  * Labels come from the locale files (swarmOut.*); status colours from ./tone.
  */
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { HiveGuide } from './HiveGuide';
@@ -37,6 +41,9 @@ import { OPEN_SWARM_OUT_SETTINGS } from '../common/settingsEvents';
 import { OpenSessionContext, PanelHiddenContext } from './openSession';
 import { useFleet } from './live';
 import { FleetPills } from './FleetPills';
+import { closeRunPage, leaveRunPage, useRunPage } from './run/runPage';
+import { RunPage } from './run/RunPage';
+import { NO_SESSION, RunSessionContext, useRunOfSession, type RunSession } from './run/runSession';
 import { RunBoard } from './RunBoard';
 import { SWARM_OUT_CHAT } from './SwarmOutChatResize';
 import { swarmOutBar } from './barSlot';
@@ -44,6 +51,7 @@ import { GO_SWARM_OUT_EVENT, type SwarmOutView } from '../../stores/mainPlaceSto
 import { getOverlayCtxBridge } from '../layout/overlayRegistry';
 import { continueInSession } from '../layout/continueInSession';
 import { OVERLAY_CHUNK } from '../layout/overlayChunks';
+import { takeOverlayTarget } from '../../utils/overlayTarget';
 
 const PipelineContent = lazy(() => OVERLAY_CHUNK.pipeline().then((m) => ({ default: m.PipelineContent })));
 const VIEWS: SwarmOutView[] = ['run', 'history', 'pipelines', 'settings'];
@@ -89,10 +97,12 @@ function useAccountConnected(hidden: boolean): [boolean | null, (v: boolean) => 
   return [connected, setConnected];
 }
 
-export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
+export function SwarmOutDashboard({ hidden = false, onOpenSession, session = NO_SESSION, now }: {
   hidden?: boolean;
-  /** Open a run's Hive session in the Hive tab (run titles become buttons). */
+  /** Open a run's Hive session at the right of its page (run titles become buttons). */
   onOpenSession?: (sessionId: string, title: string, readOnly?: boolean) => void;
+  /** the right side: the run's Hive session shown there, and the ways it changes */
+  session?: RunSession;
   now?: number;
 }) {
   const { t } = useTranslation();
@@ -103,13 +113,24 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
   const bar = swarmOutBar.use();
   const [showNote, setShowNote] = useState(() => !noteSeen());
   const [connected, setConnected] = useAccountConnected(hidden);
+  const page = useRunPage();
+  useRunOfSession(session.sid);
+  // a view takes the place of a run's page, and the page's session goes with it
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const show = useCallback((to: SwarmOutView, anew = false) => leaveRunPage(() => {
+    closeRunPage();
+    sessionRef.current.leave();
+    setView(to);
+    if (anew) setOpened((n) => n + 1);
+    // what a link pointed at goes with it when the person stays
+  }, () => { if (anew) takeOverlayTarget('pipeline'); }), []);
   useEffect(() => {
-    const settings = () => setView('settings');
+    const settings = () => show('settings');
     const go = (e: Event) => {
       const to = (e as CustomEvent<{ view?: SwarmOutView } | null>).detail?.view;
       if (!to || !VIEWS.includes(to)) return;
-      setView(to);
-      setOpened((n) => n + 1);
+      show(to, true);
     };
     window.addEventListener(OPEN_SWARM_OUT_SETTINGS, settings);
     window.addEventListener(GO_SWARM_OUT_EVENT, go);
@@ -117,7 +138,7 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
       window.removeEventListener(OPEN_SWARM_OUT_SETTINGS, settings);
       window.removeEventListener(GO_SWARM_OUT_EVENT, go);
     };
-  }, []);
+  }, [show]);
   const dismissNote = () => {
     try { window.localStorage.setItem(NOTE_SEEN_KEY, '1'); } catch { /* shown again next time */ }
     setShowNote(false);
@@ -126,13 +147,19 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
   const width = usePanelWidth(rootRef);
   const compact = width > 0 && width < COMPACT_BELOW;
   const padX = compact ? 'px-4' : 'px-6';
+  // the list comes back at its place: a hidden scroller loses it in some engines
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(0);
+  const covered = page.open !== null;
+  useEffect(() => { scrolled.current = 0; }, [view]);
+  useLayoutEffect(() => { if (!covered && scroller.current) scroller.current.scrollTop = scrolled.current; }, [covered]);
   const { data: fleet, failed: fleetFailed } = useFleet(hidden);
   const at = now ?? Date.now();
   const head = (
     <>
       <div className="view-switch" role="group" aria-label={t('ui.SwarmOutDashboard.views')} data-testid="swarm-out-views">
         {VIEWS.map((v) => (
-          <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} data-testid={`swarm-out-view-${v}`}>
+          <button key={v} type="button" onClick={() => show(v)} aria-pressed={view === v} data-testid={`swarm-out-view-${v}`}>
             {t(`swarmOut.view.${v}`)}
           </button>
         ))}
@@ -143,6 +170,7 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
   return (
     <OpenSessionContext.Provider value={onOpenSession ?? null}>
     <PanelHiddenContext.Provider value={hidden}>
+    <RunSessionContext.Provider value={session}>
     <div
       ref={rootRef}
       className="app-raised min-w-0 flex flex-col min-h-0 text-[var(--color-text)] text-body"
@@ -154,13 +182,18 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
       data-compact={compact || undefined}
     >
       {bar ? !hidden && createPortal(head, bar) : <div className={`flex flex-none items-center gap-3 py-3 ${padX}`}>{head}</div>}
+      {page.open && <RunPage open={page.open} asking={page.asking !== null} hidden={hidden} now={now} />}
+      <div className={page.open ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
       {view === 'pipelines' ? (
+        <PanelHiddenContext.Provider value={hidden || covered}>
         <Suspense fallback={<div className={`${padX} py-5 text-small ${muted}`}>{t('ui.OverlayHost.loading')}</div>}>
           <PipelineContent key={opened} onDispatch={(p) => getOverlayCtxBridge().dispatchPrompt?.(p) ?? false} close={stay}
             onContinue={(sessionId, prompt) => continueInSession(sessionId, prompt, getOverlayCtxBridge().resumeSession)} />
         </Suspense>
+        </PanelHiddenContext.Provider>
       ) : (
-      <div key={view} className={`so-view-in flex-1 overflow-y-auto overflow-x-hidden ${padX} ${compact ? 'pt-4 pb-6' : 'pt-5 pb-8'}`}
+      <div key={view} ref={scroller} tabIndex={-1} onScroll={(e) => { if (e.target === e.currentTarget) scrolled.current = e.currentTarget.scrollTop; }}
+        className={`so-view-in outline-none flex-1 overflow-y-auto overflow-x-hidden ${padX} ${compact ? 'pt-4 pb-6' : 'pt-5 pb-8'}`}
         data-testid="swarm-out-view" data-view={view}>
         {view === 'settings' ? <SwarmOutSettings fleet={fleet} compact={compact} onConnected={(v) => setConnected(v.state !== 'unconnected')} />
           : view === 'run'
@@ -177,12 +210,14 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
                     data-testid="swarm-out-single-entry-note-ok">{t('swarmOut.note.ok')}</button>
                 </div>
               )}
-              <RunBoard hidden={hidden} fleet={fleet} now={at} compact={compact} />
+              <RunBoard hidden={hidden || covered} fleet={fleet} now={at} compact={compact} />
             </>)
-          : <HistoryView hidden={hidden} now={at} compact={compact} fleet={fleet} />}
+          : <HistoryView hidden={hidden || covered} now={at} compact={compact} fleet={fleet} />}
       </div>
       )}
+      </div>
     </div>
+    </RunSessionContext.Provider>
     </PanelHiddenContext.Provider>
     </OpenSessionContext.Provider>
   );

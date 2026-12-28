@@ -14,7 +14,8 @@ import type React from 'react';
  * - does a local row open the big card, whose commands come from the backend, and do
  *   answering, resuming, cancelling and confirming a landing go through the run's routes
  *   (the run's session continues it)?
- * - does a Hive row open Swarm Out's card, and does a run the overlay was opened at open?
+ * - does a Hive row open the run's page on Swarm Out, and does a run the view was opened at
+ *   open, once (closed, it stays closed)?
  * - does the Eval tab read one verdict against the 15 days before, four numbers with their
  *   change, the runs someone stepped into (each opening its card) and a By-Brain table,
  *   with what nothing records said as such (never 0)?
@@ -47,13 +48,11 @@ vi.mock('../swarm-out/live', async (orig) => ({
   ...(await orig<typeof import('../swarm-out/live')>()),
   useRuns: () => ({ data: HIVE, failed: false, reload: () => {} }),
 }));
-vi.mock('../swarm-out/RunOverlay', () => ({
-  RunOverlay: ({ id }: { id: string }) => <div data-testid="hive-card">{id}</div>,
-}));
 let TARGET: string | null = null;
 vi.mock('../../utils/overlayTarget', () => ({ BRAIN_TARGET: 'brain:', takeOverlayTarget: () => { const t = TARGET; TARGET = null; return t; } }));
 
 import { PipelineContent } from './PipelineOverlay';
+import { closeRunPage, readRunPage, resetRunPage } from '../swarm-out/run/runPage';
 import { QueryClient as __QC, QueryClientProvider as __QCP } from '@tanstack/react-query';
 import { render as __render } from '@testing-library/react';
 const renderQ = (ui: React.ReactElement) =>
@@ -345,14 +344,15 @@ describe('PipelineOverlay', () => {
     await waitFor(() => expect(confirmLanded).toHaveBeenCalledWith('run_drop', { repo: 'abc1234' }));
   });
 
-  it('a Hive row opens Swarm Out\'s card; a run the overlay was opened at opens', async () => {
+  it('a Hive row opens the run\'s page; a run the overlay was opened at opens', async () => {
+    resetRunPage();
     TARGET = 'run_ask';
     open();
     await waitFor(() => expect(screen.getByTestId('pipeline-card')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('pipeline-card-close'));
     fireEvent.click(screen.getByTestId('pipeline-section-done'));
     fireEvent.click(screen.getByTestId('pipeline-run-d1'));
-    expect(screen.getByTestId('hive-card').textContent).toBe('d1');
+    expect(readRunPage().open?.id).toBe('d1');
   });
 
   it('a Hive run that ended before the 30 days is not listed or counted, but a link to it opens it', async () => {
@@ -360,11 +360,16 @@ describe('PipelineOverlay', () => {
     HIVE = { runs: [hiveRun('d1', true), { ...old, sent_at: '2026-09-01T09:00:00Z', result: { ...old.result, ended_at: '2026-09-01T09:30:00Z' } }], asks: [] };
     TARGET = 'd_old';
     open();
-    await waitFor(() => expect(screen.getByTestId('hive-card').textContent).toBe('d_old'));
+    await waitFor(() => expect(readRunPage().open?.id).toBe('d_old'));
     expect(screen.queryByTestId('pipeline-run-d_old')).toBeNull();
     await screen.findByTestId('pipeline-brain-filter');
     expect([...(screen.getByTestId('pipeline-brain-filter') as HTMLSelectElement).options].map((o) => o.textContent).join())
       .toContain('SwarmAI (4)');
+    // the link opens it once: closed, a list that changes does not bring it back
+    closeRunPage();
+    HIVE = { runs: [hiveRun('d1', true), hiveRun('d2', true), { ...old, sent_at: '2026-09-01T09:00:00Z' }], asks: [] };
+    fireEvent.click(screen.getByTestId('pipeline-tab-eval'));
+    expect(readRunPage().open).toBeNull();
   });
 
   it('opened at a Brain (the Brain map\'s Runs), the list is filtered to that Brain', async () => {

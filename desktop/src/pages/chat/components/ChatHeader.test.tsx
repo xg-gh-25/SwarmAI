@@ -187,13 +187,13 @@ describe('ChatHeader — Swarm Out and an open page take the row, in their own c
     expect(screen.getByTestId('back-waiting').textContent).toContain('1');
   });
 
-  it('a Hive session is Swarm Out\'s child: its tab is in that bar, beside the way back to Swarm Out', () => {
-    const onTabSelect = show(HIVE, { openTabs: [...tabs, hiveTab] });
-    expect(screen.queryByRole('tablist', { name: 'Session tabs' })).toBeNull();
-    expect(screen.getByTestId('hive-tab-icon').textContent).toBe('cloud');
-    expect(screen.getByRole('tab').getAttribute('title')).toContain('Swarm Out');
-    screen.getByTestId('back-to-swarm-out').click();
-    expect(onTabSelect).toHaveBeenCalledWith('swarm-out');
+  it('with a Hive session shown the bar is Swarm Out\'s own, with no tab for the session', () => {
+    show(HIVE, { openTabs: [...tabs, hiveTab] });
+    const bar = screen.getByTestId('swarm-out-bar');
+    expect(bar.querySelector('h1')!.textContent).toContain('Swarm Out');
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(bar.textContent).not.toContain('E2E run');
+    expect(heard(GO_CHATS_EVENT, () => screen.getByTestId('back-to-chats').click())).toBe(1);
   });
 
   it('an open page puts its name in the bar; the name goes to the first view of the place', () => {

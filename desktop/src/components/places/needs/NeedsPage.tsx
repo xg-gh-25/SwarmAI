@@ -152,7 +152,7 @@ export function NeedsPage({ at, close, dispatchPrompt, dispatchTodo, dispatchTod
   const bots = useBotsWaitingCount() ?? 0;
   const inSwarmOut = useSwarmOutCounts()?.waiting ?? 0;
   const known = useWaitingKnown();
-  const toSwarmOut = () => { close(); goSwarmOut(); };
+  const toSwarmOut = () => { close(); goSwarmOut('run'); };
   const toDecide = useMemo(() => new Set(mine.filter((i) => kindOf(i) === 'todo_confirm').map((i) => str(ctxOf(i).todo_id))), [mine]);
   const about = current && kindOf(current) === 'todo_confirm' ? todos.rows.find((x: ToDo) => x.id === ctxOf(current).todo_id) : undefined;
 

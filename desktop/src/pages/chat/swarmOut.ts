@@ -18,7 +18,8 @@
  *   message from the backend (./todoHandOff, backend core/todo_handoff): added to its
  *   conversation, never clearing it, and its agent decides where the work runs.
  *
- * The Hive tab (below) is its child: shown in the Swarm Out bar (ChatHeader).
+ * The Hive tab (below) is its child: shown in the same column, at the right of its run's
+ * page (components/swarm-out/run), with no tab in the bar.
  */
 
 export const SWARM_OUT_TAB_ID = 'swarm-out';
@@ -48,12 +49,12 @@ export function normalTabs<T extends { id: string }>(tabs: Iterable<T>): T[] {
 
 // ── The Hive tab (docs/design/2026-10-29-swarm-out-hive-session-tab.md §4) ──
 //
-// A dispatched run's Hive session opened in the app: a chat tab shown in the
-// Swarm Out bar. Its calls go to the Host proxy (services/remoteSession)
+// A dispatched run's Hive session opened in the app: a chat tab shown where the dispatch
+// chat is, at the right of the run's page. Its calls go to the Host proxy (services/remoteSession)
 // and its live events come from the Host relay. One at a time: opening another run
 // closes it and opens a new one. Each Hive session gets its own tab id, so a late
 // callback of the old tab has no tab to land on. Unlike Swarm Out it can be closed
-// (closing does not stop the run), takes no chat slot and is never a landing target.
+// (leaving it closes it, unless it holds a draft; that does not stop the run), takes no chat slot and is never a landing target.
 
 export const HIVE_TAB_PREFIX = 'hive-session:';
 

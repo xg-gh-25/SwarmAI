@@ -16,11 +16,12 @@
  *
  * @module ChatPage
  */
-import { useState, useRef, useEffect, useCallback, useMemo, useSyncExternalStore, lazy, Suspense } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useSyncExternalStore, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Message, ContentBlock, Agent, ChatSession, UnifiedAttachment } from '../types';
+import api from '../services/api';
 import { newClientId } from '../services/clientId';
 import { forgetCanvasComments, tabHasComments, tabList } from '../services/canvasComments';
 import { chatService } from '../services/chat';
@@ -84,17 +85,22 @@ const loadCloseWork = () => import('./chat/closeTabWork');
 import type { CloseAsk } from './chat/components/CloseTabDialog';
 // Shown only when a close is held: its own chunk, off the startup bundle.
 const CloseTabDialog = lazy(() => import('./chat/components/CloseTabDialog').then((m) => ({ default: m.CloseTabDialog })));
-import { isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
+import { isRemote, isRemoteId, startRelay, stopRelay } from '../services/remoteSession';
 import { sessionWorkStore } from '../stores/sessionWorkStore';
 import { RemoteContentContext } from './chat/remoteContentContext';
 import { ChatTabContext } from './chat/chatTabContext';
 import { ReadOnlyContext } from './chat/readOnlyContext';
-import { GO_CHATS_EVENT, GO_SWARM_OUT_EVENT, publishMainPlace } from '../stores/mainPlaceStore';
+import { GO_CHATS_EVENT, GO_SWARM_OUT_EVENT, goSwarmOut, publishMainPlace } from '../stores/mainPlaceStore';
 import { PLACES, placeOf } from '../components/layout/navTable';
 import { PAGE_HOME_EVENT } from '../components/layout/pageBar';
 import { SwarmOutDashboard } from '../components/swarm-out/SwarmOutDashboard';
 import { OPEN_SWARM_OUT_SETTINGS } from '../components/common/settingsEvents';
 import { SWARM_OUT_CHAT, useSwarmOutChatWidth, chatColumnStyle } from '../components/swarm-out/SwarmOutChatResize';
+import { ChatStrip, CHAT_STRIP_WIDTH, type StripState } from '../components/swarm-out/run/ChatStrip';
+import { readRunPage, useRunPage } from '../components/swarm-out/run/runPage';
+import { leaveForSession, type RunSession } from '../components/swarm-out/run/runSession';
+import { SessionEmpty, type SessionGap } from '../components/swarm-out/run/SessionEmpty';
+import { SessionHead } from '../components/swarm-out/run/SessionHead';
 import { SwarmOutNewSession, newSessionBlock } from '../components/swarm-out/SwarmOutNewSession';
 import { handOverWithRetry, noticeLongSession, planSwarmOutHandover, startSwarmOutFresh as startSwarmOutFreshImpl } from './chat/swarmOutFresh';
 import { dispatchInjectChatInput, injectDispatchedPrompt } from './chat/injectChatInput';
@@ -277,10 +283,16 @@ export default function ChatPage() {
   // The Hive session whose machine cannot be asked: closed for good after it handed its
   // work back (`ended`; `continued`: a correction went on in another session), or not
   // answering now (`unreachable`). What the tab shows is the copy this machine keeps, so a
-  // line says so instead of the input.
-  const [offHive, setOffHive] = useState<{ sid: string; why: 'ended' | 'continued' | 'unreachable' } | null>(null);
+  // line says so instead of the input. `closed`: the Host opens it no more (the run was
+  // discarded or expired, or its machine closed and nothing is kept).
+  const [offHive, setOffHive] = useState<{ sid: string; why: 'ended' | 'continued' | 'unreachable' | 'closed' } | null>(null);
+  // The Hive session whose conversation could not be read: said in its place (SessionEmpty).
+  const [unreadHiveSid, setUnreadHiveSid] = useState<string | null>(null);
   const offHiveRef = useRef(offHive);
   offHiveRef.current = offHive;
+  /** Nothing can be sent to it any more: words left in its box can only be dropped. */
+  const hiveOver = useCallback((sid: string | undefined): boolean => sid !== undefined
+    && (readOnlyHiveSid === sid || (offHive?.sid === sid && offHive.why !== 'unreachable')), [readOnlyHiveSid, offHive]);
 
   // LayoutContext — attachment state removed (now in useUnifiedAttachments)
 
@@ -493,6 +505,14 @@ export default function ChatPage() {
   inputValueRef.current = inputValue;
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
+  // the tab the values here belong to: after a switch they are its until the next drawing
+  // (a switch can run late: after a question to the person, or an answer of the backend)
+  const pendingQuestionRef = useRef(pendingQuestion);
+  pendingQuestionRef.current = pendingQuestion;
+  const pendingPermissionRef = useRef(pendingPermissionRequestId);
+  pendingPermissionRef.current = pendingPermissionRequestId;
+  const drawnTabRef = useRef(activeTabId);
+  drawnTabRef.current = activeTabId;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const openTabsRef = useRef(openTabs);
@@ -623,6 +643,7 @@ export default function ChatPage() {
         return;
       }
       const formattedMessages: Message[] = sessionMessages.map(toDisplayMessage);
+      if (isRemote(sid)) setUnreadHiveSid(null);
       setMessages(formattedMessages);
       setSessionId(sid);
       setPendingQuestion(null);
@@ -648,6 +669,7 @@ export default function ChatPage() {
       }
     } catch (error) {
       if (loadGenRef.current !== thisGen) return; // stale — discard
+      if (isRemote(sid)) setUnreadHiveSid(sid);
       console.error('Failed to load session messages:', error);
     } finally {
       if (loadGenRef.current === thisGen) {
@@ -1055,21 +1077,29 @@ export default function ChatPage() {
     // IMPORTANT: messages and sessionId are NOT written back — the stream handler
     // updates tabMapRef synchronously (authoritative), while messagesRef lags
     // behind React's async commit cycle. Overwriting would lose recent stream data.
+    // A second switch before the first was drawn saves nothing: the first did, and what React
+    // holds is still the tab before it.
     const currentTabId = activeTabIdRef.current;
-    if (currentTabId && tabMapRef.current.has(currentTabId)) {
+    if (currentTabId && currentTabId === drawnTabRef.current && tabMapRef.current.has(currentTabId)) {
       const currentTab = tabMapRef.current.get(currentTabId)!;
       // Only write messages/sessionId for IDLE tabs (React state is authoritative).
       // For streaming tabs, tabMapRef is already up-to-date from the stream handler.
       const isTabStreaming = currentTab.isStreaming;
       updateTabState(currentTabId, {
         ...(!isTabStreaming ? { messages: messagesRef.current, sessionId: sessionIdRef.current } : {}),
-        pendingQuestion: pendingQuestion,
-        pendingPermissionRequestId: pendingPermissionRequestId,
+        pendingQuestion: pendingQuestionRef.current,
+        pendingPermissionRequestId: pendingPermissionRef.current,
         isExpanded: isExpandedRef.current,
       });
       inputValueMapRef.current.set(currentTabId, inputValueRef.current);
     }
-    
+    // a Hive session still being read is not waited for once it is left
+    if (currentTabId !== tabId && isHiveTab(currentTabId)) {
+      loadGenRef.current++;
+      setIsLoadingHistory(false);
+      setMessagesReady(true);
+    }
+
     selectTab(tabId);
     
     // Try to restore from per-tab map first (authoritative)
@@ -1207,7 +1237,7 @@ export default function ChatPage() {
       setPendingQuestion(null);
       initTabState(tabId, []);
     }
-  }, [openTabs, selectTab, restoreTab, getTabState, initTabState, updateTabState, activeTabIdRef, tabMapRef, tabStatuses, updateTabStatus, pendingQuestion, setContextWarning]);
+  }, [openTabs, selectTab, restoreTab, getTabState, initTabState, updateTabState, activeTabIdRef, tabMapRef, tabStatuses, updateTabStatus, setContextWarning]);
 
   // R6b: shared close+release routine. Runs the FULL frontend cleanup, closes
   // the tab, then fires a best-effort backend slot release. Both the idle path
@@ -1280,8 +1310,8 @@ export default function ChatPage() {
   // confirm (closing stops them); Hive runs its session answers for that have not landed
   // → the close hands them to the Swarm Out tab's session first, or is refused (a Swarm
   // Run's parts, no Swarm Out session to take them). Idle → close silently.
-  // The Hive tab is the exception: no confirm and no slot release (its run goes on on
-  // the Hive); doCloseTab drops this window's relay hold instead.
+  // The Hive tab is closed by leaving it (closeHiveTab): no confirm and no slot release (its
+  // run goes on on the Hive); doCloseTab drops this window's relay hold instead.
   const tabStreaming = useCallback((tabId: string): boolean => {
     const tab = tabMapRef.current.get(tabId);
     return !!(tab?.isStreaming || tab?.localSending || pendingStreamTabs.has(tabId));
@@ -1295,14 +1325,8 @@ export default function ChatPage() {
   }, [tabMapRef, tabStreaming]);
 
   const handleTabClose = useCallback((tabId: string) => {
-    if (isSwarmOutTab(tabId)) return; // pinned: cannot be closed
-    const tab = tabMapRef.current.get(tabId);
-    // The Hive tab closes without the streaming confirm: closing it does not stop
-    // the run, which goes on on the Hive (design §4).
-    if (isHiveTab(tabId)) {
-      doCloseTab(tabId, tab?.sessionId, false);
-      return;
-    }
+    // not in the strip: Swarm Out is pinned, a Hive session is left from its own head
+    if (isSwarmOutTab(tabId) || isHiveTab(tabId)) return;
     if (closingRef.current) return;
     closingRef.current = true;
     void (async () => {
@@ -1717,9 +1741,17 @@ export default function ChatPage() {
 
   // ── The Hive tab (docs/design/2026-10-29-swarm-out-hive-session-tab.md §4) ──
 
+  /** Close the Hive tab `tabId`. Shown, it gives way to the dispatch chat first, the way a
+   *  tab is left: that chat's draft, scroll and prompt come back with it. */
+  const closeHiveTab = useCallback((tabId: string) => {
+    const sid = tabMapRef.current.get(tabId)?.sessionId;
+    if (activeTabIdRef.current === tabId) void handleTabSelect(SWARM_OUT_TAB_ID);
+    doCloseTab(tabId, sid, false);
+  }, [tabMapRef, activeTabIdRef, handleTabSelect, doCloseTab]);
+
   /** Start (or join) the Host relay of the Hive tab `tabId`. The tab is named before
    *  the await: a 404 (not a session this Host dispatched) closes that tab only, never
-   *  one opened since. */
+   *  one opened since. A closed session keeps its tab: its place says why (SessionEmpty). */
   const startHiveRelay = useCallback((tabId: string, sid: string) => {
     startRelay(sid).then((r) => {
       if (tabMapRef.current.get(tabId)?.sessionId === sid) {
@@ -1732,22 +1764,21 @@ export default function ChatPage() {
       // The api client answers an ApiError (statusCode); a raw axios error has response.status.
       const e = err as { statusCode?: number; response?: { status?: number } };
       const status = e?.statusCode ?? e?.response?.status;
-      if ((status === 404 || status === 409 || status === 410) && tabMapRef.current.get(tabId)?.sessionId === sid) {
-        doCloseTab(tabId, sid, false);
-        // 409: a session of this machine holds the run's id (core/swarm_out_remote.COLLIDES);
-        // 410: the run was discarded or expired, its session is closed (CLOSED)
-        const key = status === 409 ? 'swarmOut.hiveTab.collides' : status === 410 ? 'swarmOut.hiveTab.closed'
-          : 'swarmOut.hiveTab.notDispatched';
+      if ((status === 404 || status === 409) && tabMapRef.current.get(tabId)?.sessionId === sid) {
+        closeHiveTab(tabId);
+        // 409: a session of this machine holds the run's id (core/swarm_out_remote.COLLIDES)
+        const key = status === 409 ? 'swarmOut.hiveTab.collides' : 'swarmOut.hiveTab.notDispatched';
         document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t(key) } }));
         return;
       }
-      // the Host answers 502 only while no relay of the session is connected
-      if (status === 502 && tabMapRef.current.get(tabId)?.sessionId === sid) {
-        setOffHive({ sid, why: 'unreachable' });
+      // 410: the run was discarded or expired, or nothing is kept of it (CLOSED, ENDED); the
+      // Host answers 502 only while no relay of the session is connected
+      if ((status === 410 || status === 502) && tabMapRef.current.get(tabId)?.sessionId === sid) {
+        setOffHive({ sid, why: status === 410 ? 'closed' : 'unreachable' });
       }
       console.warn('[ChatPage] Hive relay start failed:', err);
     });
-  }, [doCloseTab, tabMapRef, activeTabIdRef, loadSessionMessages, t]);
+  }, [closeHiveTab, tabMapRef, activeTabIdRef, loadSessionMessages, t]);
   // The relay lost its Hive, or it never answered: ask why, and again until it is known. A
   // round that ended (the run handed its work back while its tab is open) turns the tab
   // read-only; a Hive that is back gets its input back.
@@ -1766,10 +1797,22 @@ export default function ChatPage() {
   const startHiveRelayRef = useRef(startHiveRelay);
   startHiveRelayRef.current = startHiveRelay;
 
+  // what the session at the right was called there: a kept one is named by it
+  const hiveNameRef = useRef('');
+  /** Whether a session other than *sid* is open and keeps its place because its box holds words
+   *  or files not sent: says which run's it is. */
+  const heldByDraft = useCallback((sid: string): boolean => {
+    const old = hiveTabOf(tabMapRef.current.values());
+    if (!old || old.sessionId === sid || hiveOver(old.sessionId)) return false;
+    if (!(old.id === activeTabIdRef.current ? activeTabHasDraft() : tabHasDraft(old.id) || old.attachments.length > 0)) return false;
+    document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('swarmOut.hiveTab.draft', { run: hiveNameRef.current || old.title }) } }));
+    return true;
+  }, [tabMapRef, activeTabIdRef, hiveOver, activeTabHasDraft, tabHasDraft, t]);
+
   /** Open a dispatched run's Hive session in the Hive tab: select it when it is already
    *  there, refuse while the Hive tab holds a draft, else close the old Hive tab and
    *  open a new one (a new tab id, so the old tab's late callbacks find no tab). */
-  const openHiveSession = useCallback((sid: string, title: string, readOnly = false) => {
+  const showHiveSession = useCallback((sid: string, title: string, readOnly: boolean) => {
     // Only a session the proxy accepts can be a Hive tab (addHiveTab refuses the rest):
     // checked first, so nothing of the current tabs changes for one it would refuse.
     if (!isRemoteId(sid)) return;
@@ -1781,22 +1824,16 @@ export default function ChatPage() {
       startHiveRelay(old.id, sid);     // its machine may have closed since the tab opened
       return;
     }
-    if (old) {
-      const draft = old.id === activeTabIdRef.current ? activeTabHasDraft() : tabHasDraft(old.id);
-      if (draft) {
-        document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('swarmOut.hiveTab.draft') } }));
-        return;
-      }
-    }
+    if (heldByDraft(sid)) return;
     // Save the outgoing tab's React state the way handleTabSelect does (not when it is
     // the old Hive tab: that one is closed below).
     const currentTabId = activeTabIdRef.current;
-    if (currentTabId && currentTabId !== old?.id && map.has(currentTabId)) {
+    if (currentTabId && currentTabId === drawnTabRef.current && currentTabId !== old?.id && map.has(currentTabId)) {
       const currentTab = map.get(currentTabId)!;
       updateTabState(currentTabId, {
         ...(!currentTab.isStreaming ? { messages: messagesRef.current, sessionId: sessionIdRef.current } : {}),
-        pendingQuestion,
-        pendingPermissionRequestId,
+        pendingQuestion: pendingQuestionRef.current,
+        pendingPermissionRequestId: pendingPermissionRef.current,
         isExpanded: isExpandedRef.current,
       });
       inputValueMapRef.current.set(currentTabId, inputValueRef.current);
@@ -1819,10 +1856,15 @@ export default function ChatPage() {
     setInputValue('');
     void loadSessionMessages(sid);
     startHiveRelay(tab.id, sid);
-  }, [tabMapRef, activeTabIdRef, handleTabSelect, activeTabHasDraft, tabHasDraft, t, updateTabState, messagesRef,
-      sessionIdRef, pendingQuestion, pendingPermissionRequestId, doCloseTab, addHiveTab, selectedAgentId, initTabState,
+  }, [tabMapRef, activeTabIdRef, handleTabSelect, heldByDraft, updateTabState, messagesRef,
+      sessionIdRef, doCloseTab, addHiveTab, selectedAgentId, initTabState,
       selectTab, setSessionId, setMessages, setPendingQuestion, setPendingPermissionRequestId, setContextWarning,
       setIsExpanded, loadSessionMessages, startHiveRelay]);
+  // ... at the right of its run's page (SwarmOutDashboard follows the session). Another run's
+  // page that holds words not sent asks first, unless a draft keeps the session there anyway.
+  const openHiveSession = useCallback((sid: string, title: string, readOnly = false) => {
+    if (!heldByDraft(sid)) leaveForSession(sid, () => showHiveSession(sid, title, readOnly));
+  }, [heldByDraft, showHiveSession]);
 
   // A restarted daemon has no relay: the Hive tab would get the local hub's resync and
   // then nothing. Start it again on recovery (idempotent on the Host).
@@ -1848,7 +1890,9 @@ export default function ChatPage() {
       resumeSession: (s) => handleResumeSession(s as ChatSession),
       deleteSession: (s) => startDeleteSession(s as ChatSession),
       openHiveSession,
-      showSwarmOut: () => { void handleTabSelect(SWARM_OUT_TAB_ID); },
+      // the list, whatever page was open there
+      showSwarmOut: () => { goSwarmOut('run'); },
+      showDispatchChat: () => { showDispatchChatRef.current(); },
     });
   }, [handleDispatchJobPrompt, handleDispatchTodo, handleDispatchTodoToTab, handleResumeSession, openHiveSession, handleTabSelect, startDeleteSession]);
 
@@ -2108,15 +2152,22 @@ export default function ChatPage() {
   // so the intermediate null is never painted.
   const activeTabTitle = openTabs.find(t => t.id === activeTabId)?.title;
   const agentName = selectedAgent?.name;
+  /** The side of Swarm Out a link to one of its views lands on: a run's session is left by the
+   *  dashboard (it hears of the link first), once the person agreed to leave what the page
+   *  holds; until then the session is the side that is shown. */
+  const swarmOutSide = useCallback(() => {
+    if (isHiveTab(activeTabIdRef.current)) return activeTabIdRef.current!;
+    return readRunPage().asking && tabMapRef.current.has(lastRightRef.current) ? lastRightRef.current : SWARM_OUT_TAB_ID;
+  }, [activeTabIdRef, tabMapRef]);
   // ── Swarm Out: a new session only when the person asks (its welcome / new-session
   // design ③④). Nothing else changes this tab's session: not a tab switch, not a timer.
   // Hives live in the Swarm Out tab's settings view (the left-nav Hive page is gone):
   // a link anywhere to it switches to the tab (the dashboard opens the view)
   useEffect(() => {
-    const go = () => { void handleTabSelect(SWARM_OUT_TAB_ID); };
+    const go = () => { void handleTabSelect(swarmOutSide()); };
     window.addEventListener(OPEN_SWARM_OUT_SETTINGS, go);
     return () => window.removeEventListener(OPEN_SWARM_OUT_SETTINGS, go);
-  }, [handleTabSelect]);
+  }, [handleTabSelect, swarmOutSide]);
   const handleResumeSessionRef = useRef(handleResumeSession);
   handleResumeSessionRef.current = handleResumeSession;
   const swarmOutActive = activeTabId === SWARM_OUT_TAB_ID;
@@ -2125,6 +2176,9 @@ export default function ChatPage() {
   const onSwarmOut = swarmOutActive || isHiveTab(activeTabId);
   const lastChatRef = useRef<string | null>(null);
   if (activeTabId && !onSwarmOut) lastChatRef.current = activeTabId;
+  // ...and back to what was at its right: the dispatch chat, or a run's session
+  const lastRightRef = useRef<string>(SWARM_OUT_TAB_ID);
+  if (activeTabId && onSwarmOut) lastRightRef.current = activeTabId;
   useEffect(() => {
     const toChats = () => {
       const now = activeTabIdRef.current;
@@ -2133,14 +2187,116 @@ export default function ChatPage() {
       const to = chats.find((x) => x.id === lastChatRef.current) ?? chats[0];
       if (to) void handleTabSelect(to.id); else handleNewSession();
     };
-    const toSwarmOut = () => { void handleTabSelect(SWARM_OUT_TAB_ID); };
+    const toSwarmOut = (e: Event) => {
+      if ((e as CustomEvent<{ view?: string } | null>).detail?.view) { void handleTabSelect(swarmOutSide()); return; }
+      // coming back from a chat, or from a page over it: as it was left. Pressed again: the
+      // dispatch chat
+      const away = !!activeOverlayRef.current || normalTabs([{ id: activeTabIdRef.current ?? '' }]).length > 0;
+      const back = away && tabMapRef.current.has(lastRightRef.current);
+      void handleTabSelect(back ? lastRightRef.current : SWARM_OUT_TAB_ID);
+    };
     window.addEventListener(GO_CHATS_EVENT, toChats);
     window.addEventListener(GO_SWARM_OUT_EVENT, toSwarmOut);
     return () => {
       window.removeEventListener(GO_CHATS_EVENT, toChats);
       window.removeEventListener(GO_SWARM_OUT_EVENT, toSwarmOut);
     };
-  }, [activeTabIdRef, handleTabSelect, handleNewSession]);
+  }, [activeTabIdRef, tabMapRef, handleTabSelect, handleNewSession, swarmOutSide]);
+
+  // ── The right side of Swarm Out: the dispatch chat, a run's Hive session, or a file ──
+  const runPageId = useRunPage().open?.id ?? null;
+  const runPageOpen = runPageId !== null;
+  // a file opened from a run's page while its session was at the right: the session waits
+  // behind it, and comes back when the file closes
+  const [behindFile, setBehindFile] = useState<string | null>(null);
+  const behindFileRef = useRef(behindFile);
+  behindFileRef.current = behindFile;
+  // Whichever way the dispatch chat came back, the session it took the place of is left: its
+  // tab closes and its relay ends. One that holds a draft is kept, and so is one behind a file.
+  useEffect(() => {
+    if (activeTabId !== SWARM_OUT_TAB_ID) return;
+    const hive = hiveTabOf(tabMapRef.current.values());
+    if (!hive || behindFile === hive.id) return;
+    if (hiveOver(hive.sessionId) || (!tabHasDraft(hive.id) && !hive.attachments.length)) closeHiveTab(hive.id);
+  }, [activeTabId, behindFile, tabMapRef, tabHasDraft, hiveOver, closeHiveTab]);
+  // it waits for the page it belongs to, a look at a chat between: once that shows another run,
+  // or none, it is left
+  const behindPage = useRef(runPageId);
+  useEffect(() => {
+    if (isHiveTab(activeTabId) || behindPage.current !== runPageId) setBehindFile(null);
+    behindPage.current = runPageId;
+  }, [activeTabId, runPageId]);
+  const canvasBeside = canvas.isOpen && !canvas.collapse.railed;
+  // beside a run's page the Canvas takes the chat's place: folded, it stays mounted (its draft,
+  // its turn and its scroll with it), and the person can bring it back
+  const [chatUnfolded, setChatUnfolded] = useState(false);
+  const chatPanelRef = useRef<HTMLDivElement>(null);
+  const chatFolded = swarmOutActive && runPageOpen && canvasBeside && !chatUnfolded;
+  // the person asked for the chat itself: it is not folded by the switch that brings it
+  const wantChat = useRef(false);
+  const wasBeside = useRef({ tab: activeTabId, beside: canvasBeside });
+  useLayoutEffect(() => {
+    const was = wasBeside.current;
+    if (was.tab === activeTabId && was.beside === canvasBeside) return;
+    wasBeside.current = { tab: activeTabId, beside: canvasBeside };
+    if (activeTabId !== SWARM_OUT_TAB_ID) return;
+    // a Canvas that opens by itself never folds the chat the person is typing in
+    const wanted = wantChat.current;
+    wantChat.current = false;
+    if (canvasBeside) setChatUnfolded(wanted || (was.tab === activeTabId && !!chatPanelRef.current?.contains(document.activeElement)));
+    else if (was.tab === activeTabId && behindFileRef.current && tabMapRef.current.has(behindFileRef.current)) void handleTabSelect(behindFileRef.current);
+  }, [activeTabId, canvasBeside, tabMapRef, handleTabSelect]);
+  /** What the person brought to the right gets the focus: the message box, or the strip. */
+  const focusRight = useCallback((what: 'box' | 'strip') => requestAnimationFrame(() => {
+    const box = document.querySelector<HTMLElement>('[data-testid="chat-input"]');
+    if (what === 'strip') document.querySelector<HTMLElement>('[data-testid="run-chat-strip"]')?.focus();
+    else (box ?? chatPanelRef.current?.querySelector<HTMLElement>('button'))?.focus();
+  }), []);
+  const fileAskedRef = useRef(0);
+  const showDispatchChatRef = useRef(() => {});
+  showDispatchChatRef.current = () => {
+    wantChat.current = !swarmOutActive;
+    setChatUnfolded(true);
+    setBehindFile(null);
+    void handleTabSelect(SWARM_OUT_TAB_ID);
+    focusRight('box');
+  };
+  const runSession = useMemo<RunSession>(() => ({
+    sid: activeHiveSid,
+    holdsDraft: () => activeTabHasDraft() && !hiveOver(activeHiveSid ?? undefined),
+    // what the person looks at now stays: a command answered late may close the page meanwhile
+    leave: () => {
+      const hive = hiveTabOf(tabMapRef.current.values());
+      if (isHiveTab(activeTabIdRef.current)) void handleTabSelect(SWARM_OUT_TAB_ID);
+      else if (hive && (hiveOver(hive.sessionId) || (!tabHasDraft(hive.id) && !hive.attachments.length))) closeHiveTab(hive.id);
+    },
+    showFile: (detail) => {
+      const from = activeTabIdRef.current;
+      const open = () => document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { ...detail, tabId: SWARM_OUT_TAB_ID } }));
+      // the session gives its place to a file that opens, never to one that cannot: the open
+      // itself says why (useCanvasHost)
+      const mine = ++fileAskedRef.current;
+      void api.get('/workspace/file/resolve', { params: { path: detail.path } }).then(() => true, (err) => {
+        const e = err as { statusCode?: number; response?: { status?: number } };
+        return ![400, 404, 409].includes(e?.statusCode ?? e?.response?.status ?? 0);
+      }).then((there) => {
+        if (mine !== fileAskedRef.current || activeTabIdRef.current !== from) return;     // the last one asked for
+        if (there) {
+          setBehindFile(from);
+          behindFileRef.current = from;
+          void handleTabSelect(SWARM_OUT_TAB_ID);
+        }
+        open();
+      });
+    },
+    closeFile: () => {
+      if (!canvasBeside) return false;
+      // edits not saved are the editor's to ask about
+      if (canvas.fileDirty) document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: t('ui.FileViewerPanel.unsavedChanges') } }));
+      else canvas.close();
+      return true;
+    },
+  }), [activeHiveSid, activeTabHasDraft, tabHasDraft, hiveOver, closeHiveTab, handleTabSelect, activeTabIdRef, tabMapRef, canvasBeside, canvas.fileDirty, canvas.close, t]);
   const swarmOutBlock = swarmOutActive
     ? newSessionBlock({ isStreaming: isStreaming || isSending, pendingQuestion, pendingPermissionRequestId })
     : null;
@@ -2899,7 +3055,7 @@ export default function ChatPage() {
   const taskStates = useTaskStates(openTabs.map((tab) => tab.id), (id) => tabMapRef.current.get(id));
   // ...what the left nav, the light strand and All Chats show of them (stores/mainPlaceStore)...
   const chatKinds = normalTabs(openTabs).map((tab) => `${tab.id}:${taskStates[tab.id]?.state.kind ?? ''}:${tab.title}`);
-  const strip = [activeTabId, hiveTabOf(openTabs)?.id, ...chatKinds, ...Object.values(tabStatuses)].join('|');
+  const strip = [activeTabId, ...chatKinds, ...Object.values(tabStatuses)].join('|');
   const chatsWorking = normalTabs(openTabs).some((tab) => taskStates[tab.id]?.state.kind === 'running');
   const swarmOutWaits = taskStates[SWARM_OUT_TAB_ID]?.state.kind === 'waits_for_you';
   const states = Object.values(taskStates).filter((s) => s.sessionId && (s.state.kind === 'running' || s.state.kind === 'waits_for_you'))
@@ -2911,6 +3067,17 @@ export default function ChatPage() {
   useStateNotifications(taskStates, health.status);
   const hiveOff = isHiveTab(activeTabId) && offHive !== null && offHive.sid === sessionId ? offHive : null;
   const inputReadOnly = hiveOff !== null || (isHiveTab(activeTabId) && readOnlyHiveSid !== null && readOnlyHiveSid === sessionId);
+  // in the conversation's place while a Hive session has none to show
+  const hiveGap: SessionGap = hiveOff ? hiveOff.why : unreadHiveSid !== null && unreadHiveSid === sessionId ? 'unread' : 'none';
+  const retryHive = useCallback(() => {
+    if (!activeHiveSid || !activeTabIdRef.current) return;
+    void loadSessionMessages(activeHiveSid);
+    startHiveRelay(activeTabIdRef.current, activeHiveSid);
+  }, [activeHiveSid, activeTabIdRef, loadSessionMessages, startHiveRelay]);
+  const hiveEmpty = useMemo(() => <SessionEmpty sid={activeHiveSid} gap={hiveGap} onRetry={retryHive} />, [activeHiveSid, hiveGap, retryHive]);
+  // what the folded dispatch chat's strip says, and the way back to it: a session that waits
+  // behind the file is left then
+  const dispatchState: StripState = swarmOutWaits ? 'waiting' : taskStates[SWARM_OUT_TAB_ID]?.state.kind === 'running' ? 'working' : 'idle';
   /** An accepted run says so even when its machine closed: nothing more is done to it. */
   const readOnlyLine = hiveOff && hiveOff.why !== 'ended' ? hiveOff.why : readOnlyHiveSid === sessionId ? 'readOnly' : 'ended';
   const inputDisabled = health.status === 'disconnected' || isLimited('/chat') || isWaitingForBusy || isRefreshing;
@@ -2964,7 +3131,7 @@ export default function ChatPage() {
           `data-sheet`: a chat and its Canvas share one sheet, so they read as one session;
           Swarm Out keeps its dashboard, its chat and its Canvas apart. */}
       <div className="app-row" data-strand="row" data-page={activeOverlay ? '' : undefined}
-        data-sheet={swarmOutActive ? undefined : ''}>
+        data-sheet={onSwarmOut ? undefined : ''}>
         {/* Delete Confirmation Dialog */}
         <ConfirmDialog
           isOpen={!!deleteConfirmSession}
@@ -2996,12 +3163,14 @@ export default function ChatPage() {
             is the same one every tab uses, so the Swarm Out conversation is a real chat
             session. The dashboard must stay the column's previous sibling: the drag
             ceiling measures it there. */}
+        {/* A run's Hive session is shown there too, in the same column: the dashboard then
+            shows that run's page (swarm-out/run). */}
         {/* Kept mounted (hidden on other tabs) so its view choice survives a tab switch.
             Its own region boundary: a render error in the dashboard shows one error line
-            where it was (only while its tab is active), never the app's Reload screen. */}
-        <ErrorBoundary variant="region" hidden={activeTabId !== SWARM_OUT_TAB_ID}>
-          <SwarmOutDashboard hidden={activeTabId !== SWARM_OUT_TAB_ID}
-            onOpenSession={openHiveSession} />
+            where it was (only while Swarm Out is shown), never the app's Reload screen. */}
+        <ErrorBoundary variant="region" hidden={!onSwarmOut}>
+          <SwarmOutDashboard hidden={!onSwarmOut}
+            onOpenSession={openHiveSession} session={runSession} />
         </ErrorBoundary>
 
         {/* Main Chat Area.
@@ -3019,25 +3188,33 @@ export default function ChatPage() {
             overflow-hidden, so its size is imposed by the row, not by content — plain
             `contain:layout` (NOT size) needs no explicit dimensions.
             `chat-panel`: the chat-column container (index.css explains why it is safe). */}
-        <div className="app-sheet chat-panel flex-1 flex flex-col min-w-0 overflow-hidden [contain:layout]"
+        <div className="app-sheet chat-panel flex-1 flex flex-col min-w-0 overflow-hidden [contain:layout]" ref={chatPanelRef}
           // Swarm Out active: the column takes the user's width (default 560px, drag
           // its left edge to widen) beside its dashboard, never below 360px and never
           // so wide the dashboard drops under 420px (SwarmOutChatResize).
-          style={activeTabId === SWARM_OUT_TAB_ID ? chatColumnStyle(swarmOutChat.width) : undefined}
+          style={chatFolded ? { display: 'none' } : onSwarmOut ? chatColumnStyle(swarmOutChat.width) : undefined}
           data-testid="chat-panel"
         >
-          {activeTabId === SWARM_OUT_TAB_ID && swarmOutChat.seam}
+          {onSwarmOut && swarmOutChat.seam}
           {/* Swarm Out's conversation is where work is sent out: it says so, with the one way
               to give it a new session */}
           {swarmOutActive && (
             <div className="flex h-11 flex-none items-center gap-2 pl-5 pr-3.5 text-body font-semibold" data-testid="swarm-out-chat-head">
               <span className="material-symbols-outlined icon-sm text-[var(--color-zone-work)]" aria-hidden>send</span>
               {t('swarmOut.chatTitle')}
-              <span className="ml-auto">
+              <span className="ml-auto flex items-center gap-1">
+                {runPageOpen && canvasBeside && (
+                  <button type="button" className="icon-btn" onClick={() => { setChatUnfolded(false); focusRight('strip'); }} title={t('swarmOut.runPage.fold')} aria-label={t('swarmOut.runPage.fold')} data-testid="run-chat-fold">
+                    <span className="material-symbols-outlined icon-sm" aria-hidden>chevron_right</span></button>
+                )}
                 <SwarmOutNewSession hasContent={messages.length > 0} block={swarmOutBlock}
                   long={swarmOutLong} onStart={startSwarmOutFresh} />
               </span>
             </div>
+          )}
+          {isHiveTab(activeTabId) && (
+            <SessionHead named={hiveNameRef} sid={activeHiveSid} title={activeTabTitle ?? ''} onBack={showDispatchChatRef.current}
+              state={hiveOff?.why === 'unreachable' ? 'away' : inputReadOnly ? 'readOnly' : isStreaming ? 'running' : 'open'} />
           )}
           <ErrorBoundary variant="tab">
           {agentLoadError ? (
@@ -3117,6 +3294,7 @@ export default function ChatPage() {
                     onRetrySend={handleRetrySend}
                     onContinue={handleContinue}
                     onRetryQueueTimeout={handleRetryQueueTimeout}
+                    empty={isHiveTab(tab.id) ? hiveEmpty : undefined}
                   />
                   </ChatTabContext.Provider>
                   </ReadOnlyContext.Provider>
@@ -3146,7 +3324,7 @@ export default function ChatPage() {
               )}
 
               {/* Input Area — an accepted Swarm Out run's Hive session is read-only */}
-              {inputReadOnly ? (
+              {inputReadOnly ? hiveOff !== null && messages.length === 0 && !isLoadingHistory ? null : (
                 <div className="chat-column py-3 text-[12.5px] text-[var(--color-text-muted)] text-center border-t border-[var(--color-border)]"
                   data-testid="hive-tab-read-only" data-why={readOnlyLine}>
                   {t(`swarmOut.hiveTab.${readOnlyLine}`)}
@@ -3193,12 +3371,17 @@ export default function ChatPage() {
                 voiceConversationState={voiceConversation.state}
                 onVoiceConversationToggle={voiceConversation.toggle}
                 onVoiceConversationInterrupt={voiceConversation.interrupt}
-                placeholder={swarmOutActive ? t('swarmOut.fresh.placeholder') : undefined}
+                placeholder={swarmOutActive ? t('swarmOut.fresh.placeholder') : isHiveTab(activeTabId) ? t('swarmOut.runPage.write') : undefined}
               />}
             </>
           )}
           </ErrorBoundary>
         </div>
+
+        {chatFolded && (
+          <ChatStrip state={dispatchState} onOpen={showDispatchChatRef.current}
+            onSession={behindFile ? () => { void handleTabSelect(behindFile); focusRight('box'); } : undefined} />
+        )}
 
         {/* Canvas — the session's output surface (bugs 2+3). Mounted HERE, inside
             the flex row BELOW ChatHeader and to the RIGHT of the chat area, so it
@@ -3248,7 +3431,8 @@ export default function ChatPage() {
             onRevealCanvas={canvas.reveal}
             // the chat's strip while the Canvas has the row (primitives: the memo holds)
             chatState={pendingQuestion || pendingPermissionRequestId ? 'waiting' : isStreaming ? 'working' : 'idle'}
-            leftMin={swarmOutActive ? SWARM_OUT_CHAT.MIN_WIDTH + SWARM_OUT_CHAT.DASHBOARD_MIN : undefined}
+            leftMin={chatFolded ? SWARM_OUT_CHAT.DASHBOARD_MIN + CHAT_STRIP_WIDTH
+              : onSwarmOut ? SWARM_OUT_CHAT.MIN_WIDTH + SWARM_OUT_CHAT.DASHBOARD_MIN : undefined}
           />
         </CanvasShown.Provider>
         </ErrorBoundary>

@@ -1,5 +1,5 @@
 /**
- * The run pop-up's state, said once (./runState): a dot in its tone, one sentence, one
+ * A run's state, said once (./runState): a dot in its tone, one sentence, one
  * quieter line, and the way to the session that has the run. While a correction is being
  * sent back, the second line is its progress, or why it was not sent.
  *
@@ -24,7 +24,7 @@ export function RunStateBar({ state, stage, correction, kept, children }: {
 }) {
   const color = POP_TONE[state.tone];
   return (
-    <div className="mx-6 grid grid-cols-[10px_minmax(0,1fr)] min-[640px]:grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-[10px] px-4 py-3"
+    <div className="so-state-bar mx-6 grid grid-cols-[10px_minmax(0,1fr)] @min-[600px]:grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-[10px] px-4 py-3"
       style={{ background: `color-mix(in srgb, ${color} 10%, transparent)` }}
       data-testid="swarm-out-review-stage" data-stage={stage} data-row={state.row} data-tone={state.tone} data-live={state.live || undefined}>
       <span aria-hidden className={`h-[9px] w-[9px] rounded-full ${state.live ? 'swarm-out-icon--busy' : ''}`} style={{ background: color }} />
@@ -36,7 +36,7 @@ export function RunStateBar({ state, stage, correction, kept, children }: {
           ))}
         </div>
       )}
-      {children && <div className="col-start-2 mt-1.5 min-[640px]:col-start-3 min-[640px]:row-span-2 min-[640px]:row-start-1 min-[640px]:mt-0">{children}</div>}
+      {children && <div className="col-start-2 mt-1.5 @min-[600px]:col-start-3 @min-[600px]:row-span-2 @min-[600px]:row-start-1 @min-[600px]:mt-0">{children}</div>}
     </div>
   );
 }
@@ -78,9 +78,9 @@ export function OwnerButton({ owner, sessionId, onLeave, held }: {
   const [failed, setFailed] = useState<'gone' | 'notNow' | null>(null);
   const [busy, setBusy] = useState(false);
   const bridge = getOverlayCtxBridge();
-  if (!(owner?.hub ? bridge.showSwarmOut : sessionId && bridge.resumeSession)) return null;
+  if (!(owner?.hub ? bridge.showDispatchChat : sessionId && bridge.resumeSession)) return null;
   const open = async () => {
-    if (owner?.hub) { bridge.showSwarmOut?.(); onLeave(); return; }
+    if (owner?.hub) { bridge.showDispatchChat?.(); onLeave(); return; }
     setBusy(true); setFailed(null);
     try {
       const session = await chatService.getSession(sessionId!);

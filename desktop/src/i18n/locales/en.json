@@ -492,7 +492,6 @@
       }
     },
     "swarmOut": {
-      "hiveTabFrom": "From Swarm Out · {{title}}",
       "dispatch": {
         "ok": "Dispatched to a Hive",
         "failed": "Not dispatched",
@@ -1077,18 +1076,18 @@
       "cacheHitTitle": "Cache reads ÷ (input + cache reads + cache writes): the share of the input side served from the prompt cache"
     },
     "hiveTab": {
-      "open": "Open {{title}} in the Hive tab",
-      "notDispatched": "This session is not one this machine sent to a Hive; the Hive tab was closed.",
+      "open": "Open the session of {{title}}",
+      "notDispatched": "This session is not one this machine sent to a Hive, so it was closed.",
       "collides": "This run cannot be opened: its session has the same id as a session on this machine.",
-      "draft": "The Hive tab has a draft. Send or clear it before opening another run.",
+      "draft": "The session of “{{run}}” holds words you have not sent. Open that run and send or clear them first.",
       "noLocalOpen": "This file is on the Hive, not on this machine.",
       "noLocalFile": "A file on this machine cannot be sent to a Hive session. Attach it as an upload instead.",
       "noTerminal": "This machine's terminal output cannot be sent to a Hive session.",
       "denyOnly": "This command is too long or hides characters: it can only be denied here.",
-      "closed": "This run's session is closed: the run was discarded or expired, or its machine closed and none of its conversation is kept here.",
+      "closed": "This run's session is closed: nothing more can be sent to it.",
       "readOnly": "This run is accepted: its session is read-only.",
       "ended": "This run's machine closed after it handed its work back. This is the conversation kept here; to go on, use \"Send back to the Hive\" on the run.",
-      "continued": "This run went on in a new session after it was sent back. Open it from the run's card.",
+      "continued": "This run went on in a new session after it was sent back. Open it from the run's page.",
       "unreachable": "This Hive does not answer now. This is the conversation kept on this machine.",
       "tryAgain": "Try again"
     },
@@ -1257,7 +1256,7 @@
         },
         "open": {
           "name": "Open Hive session",
-          "does": "Read the whole conversation in the Hive tab; while its machine is up, talk to it there"
+          "does": "Read the whole conversation beside the run; while its machine is up, talk to it there"
         },
         "openReadOnly": {
           "name": "Open Hive session (read only)",
@@ -2240,6 +2239,85 @@
       "run": "Run {{n}}",
       "untitled_one": "A task of {{count}} run",
       "untitled_other": "A task of {{count}} runs"
+    },
+    "runPage": {
+      "region": "A run",
+      "all": "All tasks",
+      "nth": "Run {{n}} of {{total}}",
+      "gone": "This run is no longer in the list.",
+      "failed": "The runs cannot be read right now.",
+      "openSession": "Open its session",
+      "closeSession": "Close its session",
+      "answerInSession": "Its question is answered in its session",
+      "draft": "The session at the right holds words you have not sent. Send or clear them first.",
+      "way": {
+        "label": "The way of this run",
+        "sent": "Sent",
+        "hive": "On the Hive",
+        "return": "Handed back",
+        "review": "Review",
+        "land": "Merge"
+      },
+      "tries": {
+        "title_one": "{{count}} try",
+        "title_other": "{{count}} tries",
+        "nth": "Try {{n}}",
+        "back": "{{by}} sent it back: {{why}}",
+        "backNoWhy": "{{by}} sent it back",
+        "by": {
+          "agent": "Swarm",
+          "person": "You",
+          "product": "SwarmAI"
+        },
+        "all": "Show all of it"
+      },
+      "leave": {
+        "title": "Leave what you have not sent?",
+        "says": "You wrote or picked something on “{{run}}” and did not send it. Words in a box are kept for the next time you open it; an answer you picked is not.",
+        "stay": "Keep it open",
+        "go": "Leave"
+      },
+      "dispatch": "Dispatch",
+      "session": "Its session",
+      "backToDispatch": "Back to the chat that sends work out",
+      "fold": "Fold this chat again",
+      "state": {
+        "running": "Running, you can write to it",
+        "open": "You can write to it",
+        "readOnly": "Read only",
+        "away": "Not answering now"
+      },
+      "empty": {
+        "nothingKept": {
+          "title": "This conversation is gone",
+          "says": "Its machine closed after it handed its work back, and none of the conversation was kept on this computer. What it did is on the left."
+        },
+        "discarded": {
+          "title": "This run was discarded",
+          "says": "Its session was closed with it, so the conversation can no longer be opened. What is known of it is on the left."
+        },
+        "closed": {
+          "title": "This session is closed",
+          "says": "The run was discarded or expired, or its machine closed and nothing of the conversation was kept on this computer."
+        },
+        "unreachable": {
+          "title": "Its machine does not answer now",
+          "says": "None of the conversation is kept on this computer yet, so there is nothing to show until it answers."
+        },
+        "unread": {
+          "title": "The conversation could not be read",
+          "says": "Something went wrong while reading it. The run itself is not affected."
+        },
+        "none": {
+          "title": "Nothing was said here yet",
+          "says": "The conversation appears here as soon as it starts."
+        },
+        "continued": {
+          "title": "It went on in a new session",
+          "says": "The run was sent back and worked on from there, and none of this conversation was kept on this computer. The new session opens from the run's page."
+        }
+      },
+      "write": "Write to it"
     }
   },
   "usage": {
@@ -3816,13 +3894,11 @@
       "outputs_one": "{{count}} output",
       "outputs_other": "{{count}} outputs",
       "backToChats": "Back to your chats",
-      "backToSwarmOut": "Back to Swarm Out",
       "chats": "Chats",
       "chatsWorking_one": "{{count}} chat working",
       "chatsWorking_other": "{{count}} chats working",
       "chatsWaiting_one": "{{count}} chat waits for you",
-      "chatsWaiting_other": "{{count}} chats wait for you",
-      "hiveSession": "Hive session"
+      "chatsWaiting_other": "{{count}} chats wait for you"
     },
     "SessionTab": {
       "close": "Close {{title}}"

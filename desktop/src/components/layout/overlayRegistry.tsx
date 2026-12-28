@@ -68,8 +68,10 @@ export interface OverlayCtxBridge {
   resumeSession?: (session: unknown) => boolean;
   deleteSession?: (session: unknown) => void;
   openHiveSession?: (sessionId: string, title: string, readOnly?: boolean) => void;
-  /** Select the pinned Swarm Out tab (a dispatch card's "View in Swarm Out"). */
+  /** Show Swarm Out's list of runs (a dispatch card's "View in Swarm Out"). */
   showSwarmOut?: () => void;
+  /** Show Swarm Out's own chat, the session that sends work out. */
+  showDispatchChat?: () => void;
 }
 const _bridge: OverlayCtxBridge = {};
 
@@ -87,6 +89,7 @@ export function setOverlayCtxBridge(b: OverlayCtxBridge): void {
   _bridge.deleteSession = b.deleteSession;
   _bridge.openHiveSession = b.openHiveSession;
   _bridge.showSwarmOut = b.showSwarmOut;
+  _bridge.showDispatchChat = b.showDispatchChat;
 }
 
 /** OverlayHost reads the current bridge handlers when assembling a render ctx. */

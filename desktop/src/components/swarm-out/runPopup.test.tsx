@@ -475,12 +475,12 @@ describe('the session that has it', () => {
     await act(async () => { await Promise.resolve(); });
     expect(svc.owner).not.toHaveBeenCalled();
     cleanup();
-    const showSwarmOut = vi.fn();
-    setOverlayCtxBridge({ showSwarmOut, resumeSession: vi.fn(() => true) });
+    const showDispatchChat = vi.fn();
+    setOverlayCtxBridge({ showDispatchChat, resumeSession: vi.fn(() => true) });
     svc.owner.mockResolvedValue(owner({ hub: true }));
     show(run({ needs_person: false }));
     fireEvent.click(await screen.findByText('Open the Swarm Out session'));
-    expect(showSwarmOut).toHaveBeenCalled();
+    expect(showDispatchChat).toHaveBeenCalled();
     cleanup();
     svc.owner.mockResolvedValue(owner());
     vi.mocked(chatService.getSession).mockRejectedValue(err(404, 'gone'));

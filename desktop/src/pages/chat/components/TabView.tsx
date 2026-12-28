@@ -231,7 +231,9 @@ export interface TabViewProps {
   onRetrySend?: (tabId: string, messageId: string) => void;
   onContinue: () => void;
   onRetryQueueTimeout: () => void;
-  /** Opens the Hive card (the Swarm Out tab's welcome offers it when no Hive runs). */
+  /** What stands in place of the welcome page while the tab has no messages (a Hive session:
+   *  why its conversation cannot be read). Memoised by the caller. */
+  empty?: React.ReactNode;
 }
 
 /** Each bubble's React key (and its view-memory scope): the client id when the row
@@ -282,6 +284,7 @@ function TabViewImpl({
   onRetrySend,
   onContinue,
   onRetryQueueTimeout,
+  empty,
 }: TabViewProps) {
   const { t } = useTranslation();
 
@@ -750,8 +753,8 @@ function TabViewImpl({
         </div>
       ) : messages.length === 0 ? (
         // The Swarm Out tab has its own empty state (what can be done here); every
-        // other tab the app's.
-        isSwarmOutTab(tabId) ? <SwarmOutWelcome hidden={!isActive} /> : <WelcomeScreen />
+        // other tab the app's, unless its owner says what stands there.
+        empty ?? (isSwarmOutTab(tabId) ? <SwarmOutWelcome hidden={!isActive} /> : <WelcomeScreen />)
       ) : (
         (() => {
         // Root 3 / 3A: derive the answerable question id from React state

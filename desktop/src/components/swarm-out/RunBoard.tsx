@@ -40,8 +40,8 @@
  * with what came back and for how long). No end line, and no pill for the agent. The stop
  * and open-session buttons show on hover. A card that waits on the person ends with its question or its
  * decide strip instead. Every title is shown without a tracker id (./title); the full
- * title is its hover title. A click opens the run's big card (RunOverlay), where every
- * command is.
+ * title is its hover title. A click opens the run, where every command is: its page on the
+ * Swarm Out page (./run), the pop-up (RunOverlay) in a chat tab's Canvas.
  *
  * Two scopes. ``all`` (the Swarm Out panel): every run, as above. ``session`` (a chat
  * tab's Canvas Runs tab; design "the runs this session dispatched, visible in the
@@ -72,6 +72,7 @@ import { agentFacts, errorLabel, useRuns, when } from './live';
 import { sessionScope } from './runsPoll';
 import { useOpenRun } from './openSession';
 import { RunOverlay } from './RunOverlay';
+import { openRunPage } from './run/runPage';
 import { actionOf, asksOf, boardParts, clock, stageLabel, stageOf, taskTag } from './runReview';
 import { SwarmOutWaitCard } from './SwarmOutWaitCard';
 import { EndLine } from './EndLine';
@@ -592,7 +593,7 @@ export function RunBoard({ hidden = false, fleet = null, now, source, scope = 'a
   const loaded = !!data;
   const freshLive = useFresh(live.map((r) => r.dispatch_id), loaded);
   const freshDone = useFresh(recent.map((r) => r.dispatch_id), loaded);
-  // the big card: which run, and the order it walks (frozen when it opened)
+  // the pop-up: which run, and the order it walks (frozen when it opened)
   const [open, setOpen] = useState<{ id: string; order: string[] } | null>(null);
   // the plan documents of this scope (the session's own in a chat tab, every plan of this
   // person in the Swarm Out panel): they only add what the rows do not have
@@ -601,7 +602,7 @@ export function RunBoard({ hidden = false, fleet = null, now, source, scope = 'a
   // the pieces of work (runGroups.boardPieces), from the same split each render
   const pieces = boardPieces({ live, recent, you: youIds, all: every ?? [], plans, asks, now: at });
   const days = doneDays(pieces.done, at);
-  const openRun = (id: string, order: string[]) => setOpen({ id, order });
+  const openRun = (id: string, order: string[]) => { if (session) setOpen({ id, order }); else openRunPage(id, order); };
   // the done plans opened in Recently done (in memory, per plan), and the days whose
   // accepted pieces are open
   const [openPlans, setOpenPlans] = useState<Set<string>>(() => new Set());
@@ -720,7 +721,7 @@ export function RunBoard({ hidden = false, fleet = null, now, source, scope = 'a
         </div>
       )}
 
-      {/* the same big card from either scope: it reads the whole answer (a lead run's
+      {/* a chat tab's pop-up: it reads the whole answer (a lead run's
           children, every wait), and walks the rows this board listed */}
       {open && (
         <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={open.order} walk="runs" id={open.id} now={at}

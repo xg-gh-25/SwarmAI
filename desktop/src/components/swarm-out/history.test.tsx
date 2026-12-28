@@ -18,6 +18,8 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutResult, type SwarmOutRun } from '../../services/swarmOut';
 import { HistoryView } from './HistoryView';
+import { readRunPage, resetRunPage } from './run/runPage';
+import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { bars, groups, inRange, matches, outcomeOf, previousRange, shownTitle, summarize, unattended } from './historyStats';
 import { TONE_VAR } from './tone';
 import i18n from '../../i18n';
@@ -127,6 +129,8 @@ const showAll = () => fireEvent.click(screen.getByTestId('history-show-all'));
 
 describe('the view', () => {
   beforeEach(() => {
+    resetRunPage();
+    vi.mocked(swarmOutService.fleet).mockResolvedValue({ hives: [], running: 0 });
     vi.mocked(swarmOutService.runs).mockResolvedValue({ runs: V, asks: [], errors: [], machines: MACHINES });
     vi.mocked(swarmOutService.result).mockResolvedValue({ dispatch_id: V[0].dispatch_id, record: { result: { ...V[0].result!, report: 'the reply' },
       fetch_error: null, checked_at: ago(0), fetched_at: ago(0) } });
@@ -252,19 +256,21 @@ describe('the view', () => {
     expect(screen.getByTestId('history-record-count').textContent).toBe('1');
   });
 
-  it('(6) a record opens the run\'s big card; J walks the records', async () => {
-    render(<HistoryView hidden={false} now={NOW} />);
+  it('(6) a record opens the run\'s page; J walks the records', async () => {
+    render(<SwarmOutDashboard now={NOW} />);
+    fireEvent.click(screen.getByTestId('swarm-out-view-history'));
     await screen.findByTestId('history-hero-share');
     showAll();
     const rows = screen.getAllByTestId('so-done-row');
     fireEvent.click(rows[0]);
-    const overlay = await screen.findByTestId('swarm-out-review-overlay');
-    expect((await within(overlay).findByTestId('swarm-out-review-report')).textContent).toContain('the reply');
-    expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe(`记录 1 / ${rows.length}`);
-    fireEvent.keyDown(window, { key: 'j' });
-    expect(within(overlay).getByRole('dialog').getAttribute('aria-label')).toContain(rows[1].dataset.title!);
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-close'));
-    expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull();
+    const page = await screen.findByTestId('run-page');
+    expect((await within(page).findByTestId('swarm-out-review-report')).textContent).toContain('the reply');
+    expect(within(page).getByTestId('run-page-position').textContent).toBe(`记录 1 / ${rows.length}`);
+    fireEvent.keyDown(page, { key: 'j' });
+    expect(page.getAttribute('aria-label')).toContain(rows[1].dataset.title!);
+    fireEvent.click(within(page).getByTestId('run-page-back'));
+    expect(screen.queryByTestId('run-page')).toBeNull();
+    expect(screen.getAllByTestId('so-done-row')).toHaveLength(rows.length);   // the list as it was left
   });
 
   it('stopped runs count as 丢弃 in the bars and the legend: two outcome colours, no amber', async () => {
@@ -377,9 +383,9 @@ describe('需要看一眼的', () => {
     expect(rows[1].textContent).toContain('已丢弃');
     expect(rows[2].textContent).toContain('已停止');
     expect(rows[0].textContent).toContain('explorer');
-    // a row opens the run's big card
+    // a row opens the run's page
     fireEvent.click(rows[0]);
-    expect(await screen.findByTestId('swarm-out-review-overlay')).toBeTruthy();
+    expect(readRunPage().open?.id).toBe(rs[1].dispatch_id);
   });
 
   it('with nothing to look at: one muted line and the same link', async () => {

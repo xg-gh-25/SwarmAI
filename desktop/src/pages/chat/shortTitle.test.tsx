@@ -1,7 +1,7 @@
 /**
  * The short title on a chat's tab: shown once the backend has one, with the first words
  * still on hover; the first words stay when there is none or it cannot be asked; a chat
- * that is not stored yet and a Hive session are never asked for.
+ * that is not stored yet is never asked for.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
@@ -14,11 +14,10 @@ vi.mock('../../services/chat', () => ({ chatService: { shortTitle: vi.fn() } }))
 const ask = vi.mocked(chatService.shortTitle);
 const FIRST = 'Look at the whole Bots experience and tell me what to simplify';
 
-function show(over: { sessionId?: string; variant?: 'hive' } = { sessionId: 's1' }) {
-  const { variant, ...tab } = over;
+function show(tab: { sessionId?: string } = { sessionId: 's1' }) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <SessionTab tab={{ id: 't', title: FIRST, agentId: 'a', isNew: false, ...tab }} variant={variant} isActive={false} onSelect={vi.fn()} onClose={vi.fn()} />
+      <SessionTab tab={{ id: 't', title: FIRST, agentId: 'a', isNew: false, ...tab }} isActive={false} onSelect={vi.fn()} onClose={vi.fn()} />
     </QueryClientProvider>,
   );
 }
@@ -75,10 +74,9 @@ describe('useShortTitle', () => {
     expect(ask).toHaveBeenCalledTimes(3);
   });
 
-  it('a chat not stored yet, and a Hive session, are not asked for', async () => {
+  it('a chat not stored yet is not asked for', async () => {
     vi.useFakeTimers();
     show({});
-    show({ sessionId: 's1', variant: 'hive' });
     await settle(60_000);
     expect(ask).not.toHaveBeenCalled();
   });

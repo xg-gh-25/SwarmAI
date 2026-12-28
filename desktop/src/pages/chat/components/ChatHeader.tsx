@@ -4,9 +4,8 @@ import type { OpenTab } from '../types';
 import type { TabStatus } from '../../../hooks/useUnifiedTabState';
 import type { TabTaskState } from '../useTaskStates';
 import { SessionTabBar } from './SessionTabBar';
-import { SessionTab } from './SessionTab';
 import { TabStatusIndicator } from './TabStatusIndicator';
-import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalTabs } from '../swarmOut';
+import { SWARM_OUT_TAB_ID, isHiveTab, isSwarmOutTab, normalTabs } from '../swarmOut';
 import { swarmOutBar } from '../../../components/swarm-out/barSlot';
 import { goChats } from '../../../stores/mainPlaceStore';
 import { closeOpenOverlays } from '../../../components/layout/useExclusiveOverlay';
@@ -97,8 +96,8 @@ function BackToChats({ tabs, taskStates }: { tabs: OpenTab[]; taskStates?: Recor
  * - **Swarm Out** (`swarm-out-bar`), while its tab or a Hive session opened from it is
  *   shown: its own colour instead of the tabs, so it never reads as one more chat. It holds
  *   the way back to the chats, the dashboard's views and where tasks can run (the dashboard
- *   fills `swarmOutBar`), and the open Hive session, which is Swarm Out's child: while it is
- *   the one shown, the way back leads to Swarm Out.
+ *   fills `swarmOutBar`). A Hive session has no tab here: its own head, at the right of its
+ *   run's page, says which it is and leads back (swarm-out/run/SessionHead).
  * - **An open page** (`page-bar`): the same bar in the place's own colour, with its name;
  *   the page fills the rest (`pageBar`: its tabs, its views; OverlayHost).
  *
@@ -129,16 +128,8 @@ export function ChatHeader({
   // nagged for the whole session.)
   const showOutputsPill = !page && outputCount > lastSeenOutputCount && !canvasOpen;
   const chats = normalTabs(openTabs);
-  const hiveTab = hiveTabOf(openTabs);
-  const inHive = isHiveTab(activeTabId);
-  const onSwarmOut = isSwarmOutTab(activeTabId) || inHive;
+  const onSwarmOut = isSwarmOutTab(activeTabId) || isHiveTab(activeTabId);
   const swarmOutTask = taskStates?.[SWARM_OUT_TAB_ID];
-  const hive = hiveTab && (
-    <div role="tablist" aria-label={t('ui.ChatHeader.hiveSession')} className="min-w-0">
-      <SessionTab tab={hiveTab} isActive={inHive} onSelect={onTabSelect} onClose={onTabClose}
-        status={tabStatuses?.[hiveTab.id]} task={taskStates?.[hiveTab.id]} variant="hive" />
-    </div>
-  );
 
   return (
     <div className={page || onSwarmOut ? 'app-bar swarm-out-bar' : 'app-bar'} data-testid={page ? 'page-bar' : onSwarmOut ? 'swarm-out-bar' : 'chat-bar'}
@@ -165,14 +156,6 @@ export function ChatHeader({
           onNewTab={onNewSession}
           isNewTabDisabled={isNewTabDisabled}
         />
-      ) : inHive ? (
-        <>
-          <button type="button" className="swarm-out-back" onClick={() => onTabSelect(SWARM_OUT_TAB_ID)}
-            title={t('ui.ChatHeader.backToSwarmOut')} data-testid="back-to-swarm-out">
-            <span className="material-symbols-outlined icon-sm" aria-hidden>arrow_back</span>{t(PLACES['swarm-out'].labelKey)}
-          </button>
-          {hive}
-        </>
       ) : (
         <>
           <BackToChats tabs={chats} taskStates={taskStates} />
@@ -181,7 +164,6 @@ export function ChatHeader({
             {swarmOutTask && <TabStatusIndicator state={swarmOutTask.state} />}
           </h1>
           <div ref={swarmOutBar.ref} className="flex flex-1 min-w-0 items-center gap-3" />
-          {hive}
         </>
       )}
 

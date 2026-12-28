@@ -492,7 +492,6 @@
       }
     },
     "swarmOut": {
-      "hiveTabFrom": "从 Swarm Out 打开 · {{title}}",
       "dispatch": {
         "ok": "已派出到 Hive",
         "failed": "没派出去",
@@ -1077,18 +1076,18 @@
       "cacheHitTitle": "缓存读 ÷（输入 + 缓存读 + 缓存写）：输入这一侧有多少是从缓存读的"
     },
     "hiveTab": {
-      "open": "在 Hive tab 里打开 {{title}}",
-      "notDispatched": "这个会话不是本机派到 Hive 的，Hive tab 已关闭。",
+      "open": "打开「{{title}}」的会话",
+      "notDispatched": "这个会话不是这台电脑派出去的，已关闭。",
       "collides": "打不开这个 run：它的会话和本机的一个会话编号相同。",
-      "draft": "Hive tab 里还有草稿，发送或清空后再打开别的 run。",
+      "draft": "「{{run}}」的会话里还有没发出的内容。先打开那件任务，发送或清空。",
       "noLocalOpen": "这个文件在 Hive 上，不在本机。",
       "noLocalFile": "本机的文件不能发给 Hive 会话，请改用上传附件。",
       "noTerminal": "本机终端的输出不能发给 Hive 会话。",
       "denyOnly": "这条命令太长或含有隐藏字符，这里只能拒绝。",
-      "closed": "会话打不开：这条任务已丢弃或已过期，或者机器已关且本机没有存下对话。",
+      "closed": "这件任务的会话已关闭，不能再发。",
       "readOnly": "这条任务已接受，会话只读。",
-      "ended": "这条任务的机器交回结果后已关闭。这里是本机保存的对话；要接着改，请在任务卡片上选「发回 Hive 修改」。",
-      "continued": "这条任务发回修改后，在新的会话里继续。请从任务卡片打开。",
+      "ended": "这条任务的机器交回结果后已关闭。这里是本机保存的对话；要接着改，请在它的任务页上选「发回 Hive 修改」。",
+      "continued": "这条任务发回修改后，在新的会话里继续。请从它的任务页打开。",
       "unreachable": "这台 Hive 现在连不上。这里是本机保存的对话。",
       "tryAgain": "重试"
     },
@@ -1257,7 +1256,7 @@
         },
         "open": {
           "name": "打开 Hive 会话",
-          "does": "在 Hive tab 看完整对话；机器还开着时可以直接跟它说"
+          "does": "在任务旁边看完整对话；机器还开着时，可以直接和它说"
         },
         "openReadOnly": {
           "name": "打开 Hive 会话（只读）",
@@ -2240,6 +2239,85 @@
       "run": "第 {{n}} 件",
       "untitled_one": "一个任务，{{count}} 件",
       "untitled_other": "一个任务，{{count}} 件"
+    },
+    "runPage": {
+      "region": "一件任务",
+      "all": "全部任务",
+      "nth": "第 {{n}} 件，共 {{total}} 件",
+      "gone": "这件任务已经不在列表里。",
+      "failed": "现在读不到任务。",
+      "openSession": "打开它的会话",
+      "closeSession": "关上会话",
+      "answerInSession": "它的问题在它的会话里回答",
+      "draft": "右边的会话里还有没发出的内容，先发送或清空。",
+      "way": {
+        "label": "这件任务走到哪一步",
+        "sent": "派出",
+        "hive": "在 Hive 上",
+        "return": "交回",
+        "review": "审查",
+        "land": "合入"
+      },
+      "tries": {
+        "title_one": "做了 {{count}} 次",
+        "title_other": "做了 {{count}} 次",
+        "nth": "第 {{n}} 次",
+        "back": "{{by}}退回：{{why}}",
+        "backNoWhy": "{{by}}退回",
+        "by": {
+          "agent": "Swarm ",
+          "person": "你",
+          "product": "SwarmAI "
+        },
+        "all": "展开全部"
+      },
+      "leave": {
+        "title": "还有没发出的内容，要离开吗？",
+        "says": "你在「{{run}}」里写了或选了，还没有发出。框里写的字会留着，下次打开还在；选好没提交的回答不会留。",
+        "stay": "先不离开",
+        "go": "离开"
+      },
+      "dispatch": "派活",
+      "session": "它的会话",
+      "backToDispatch": "回到派活的会话",
+      "fold": "把这个会话折起来",
+      "state": {
+        "running": "在跑，能插话",
+        "open": "能对它说话",
+        "readOnly": "只读",
+        "away": "现在连不上"
+      },
+      "empty": {
+        "nothingKept": {
+          "title": "这段对话已经没有了",
+          "says": "机器交回结果后关了，这台电脑上没有存下对话。它做了什么，看左边。"
+        },
+        "discarded": {
+          "title": "这件任务已丢弃",
+          "says": "会话随任务一起关闭，对话不能再打开。留下的记录在左边。"
+        },
+        "closed": {
+          "title": "这个会话已关闭",
+          "says": "任务已丢弃或过期，或者机器已关、这台电脑上没有存下对话。"
+        },
+        "unreachable": {
+          "title": "它的机器现在连不上",
+          "says": "这台电脑上还没有存下这段对话，等它应答后才能显示。"
+        },
+        "unread": {
+          "title": "对话没有读出来",
+          "says": "读取时出了问题，任务本身不受影响。"
+        },
+        "none": {
+          "title": "这里还没有对话",
+          "says": "一开始就会显示在这里。"
+        },
+        "continued": {
+          "title": "它在新的会话里继续了",
+          "says": "任务发回修改后换了会话，这台电脑上没有存下这段对话。新会话从它的任务页打开。"
+        }
+      },
+      "write": "对它说一句"
     }
   },
   "usage": {
@@ -3816,13 +3894,11 @@
       "outputs_one": "{{count}} 个产出",
       "outputs_other": "{{count}} 个产出",
       "backToChats": "回到会话",
-      "backToSwarmOut": "回到 Swarm Out",
       "chats": "会话",
       "chatsWorking_one": "{{count}} 个会话在工作",
       "chatsWorking_other": "{{count}} 个会话在工作",
       "chatsWaiting_one": "{{count}} 个会话在等你",
-      "chatsWaiting_other": "{{count}} 个会话在等你",
-      "hiveSession": "Hive 会话"
+      "chatsWaiting_other": "{{count}} 个会话在等你"
     },
     "SessionTab": {
       "close": "关闭 {{title}}"

@@ -12,9 +12,9 @@
  * - **Eval**: PipelineEval (design: Knowledge/Mockups/2026-11-24-pipeline-eval-redesign.html):
  *   the share nobody stepped into, four numbers against the 15 days before, the runs
  *   someone stepped into, and the same by Brain.
- * A click on a row opens its big card: a local run the new shell (PipelineRunCard,
- * GET /pipelines/{id}/view, its commands from the backend), a Hive run Swarm Out's card
- * (RunOverlay, with its asks). J / K in a card walk the runs waiting for you there.
+ * A click on a row opens the run: a local one its big card (PipelineRunCard,
+ * GET /pipelines/{id}/view, its commands from the backend), a Hive one its page on Swarm Out
+ * (swarm-out/run/runPage). J / K walk the runs waiting for you there.
  *
  * Data: the 30-day analytics (one cached overlay query: this machine's runs) and Swarm
  * Out's runs (polled every 30 s while open, as Swarm Out reads them). Writes go through
@@ -24,7 +24,7 @@
  *
  * @exports PipelineContent, PipelineContentProps
  */
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { PanelHiddenContext } from '../swarm-out/openSession';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -35,7 +35,7 @@ import { Tabs } from '../overlay';
 import { OverlayError } from './OverlayState';
 import { BRAIN_TARGET, takeOverlayTarget } from '../../utils/overlayTarget';
 import { useRuns } from '../swarm-out/live';
-import { RunOverlay } from '../swarm-out/RunOverlay';
+import { openRunPage } from '../swarm-out/run/runPage';
 import { PipelineRunCard } from './PipelineRunCard';
 import { PipelineEval } from './PipelineEval';
 import { PipelineLine } from './PipelineLine';
@@ -95,8 +95,10 @@ export function PipelineContent({ close, onContinue }: PipelineContentProps) {
 
   const openKey = useCallback((key: string) => {
     const row = rows.find((r) => r.key === key || r.runId === key);
-    if (!row) return;
-    setOpen({ key: row.key, order: s.you.filter((r) => r.where === row.where).map((r) => r.key) });
+    if (!row) return false;
+    const order = s.you.filter((r) => r.where === row.where).map((r) => r.key);
+    if (row.where === 'hive') openRunPage(row.key, order, 'waiting'); else setOpen({ key: row.key, order });
+    return true;
   }, [rows, s.you]);
 
   // opened AT a run (Brain Hub, Need You): its card, once the rows have it; opened at a
@@ -104,7 +106,8 @@ export function PipelineContent({ close, onContinue }: PipelineContentProps) {
   const [target] = useState(() => takeOverlayTarget('pipeline'));
   useEffect(() => { if (target?.startsWith(BRAIN_TARGET)) setFilter({ where: 'all', brain: target.slice(BRAIN_TARGET.length) }); },
     [target]);
-  useEffect(() => { if (target && !target.startsWith(BRAIN_TARGET) && rows.length && !open) openKey(target); },
+  const reached = useRef(false);   // once: closed, its run stays closed whatever the rows do
+  useEffect(() => { if (target && !target.startsWith(BRAIN_TARGET) && rows.length && !reached.current) reached.current = openKey(target); },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [target, rows.length]);
 
@@ -161,12 +164,6 @@ export function PipelineContent({ close, onContinue }: PipelineContentProps) {
         <PipelineRunCard id={open.key} order={open.order} onSelect={(key) => setOpen((o) => (o ? { ...o, key } : o))}
           onClose={() => setOpen(null)} onContinue={onContinue} onReload={reload} onLeave={close}
           onSettled={(key) => setOpen((o) => (o ? { ...o, order: o.order.filter((x) => x !== key) } : o))} />
-      )}
-      {open && openRow?.where === 'hive' && hive.data && (
-        <RunOverlay runs={hive.data.runs} asks={hive.data.asks ?? []} order={open.order} id={open.key} now={now}
-          onSelect={(key) => setOpen((o) => (o ? { ...o, key } : o))}
-          onSettled={(key) => setOpen((o) => (o ? { ...o, order: o.order.filter((x) => x !== key) } : o))}
-          onClose={() => setOpen(null)} onFileOpened={close} onReload={reload} />
       )}
     </div>
   );

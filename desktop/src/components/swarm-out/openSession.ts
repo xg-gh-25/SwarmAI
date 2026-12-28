@@ -1,5 +1,6 @@
 /**
- * Opens a run's Hive session in the Hive tab (ChatPage.openHiveSession, design
+ * Opens a run's Hive session at the right of Swarm Out, beside the run's page
+ * (ChatPage.openHiveSession: the Hive tab of
  * docs/design/2026-10-29-swarm-out-hive-session-tab.md §4). Provided by
  * SwarmOutDashboard; null outside ChatPage, where run titles stay plain text.
  *
@@ -11,16 +12,16 @@ import type { SwarmOutRun } from '../../services/swarmOut';
 import { runWhere } from './where';
 
 /** ``readOnly``: the run is accepted: its session can be read, nothing sent to it
- *  (the Host proxy refuses writes; the Hive tab shows a line instead of the input). */
+ *  (the Host proxy refuses writes; a line stands there instead of the input). */
 export type OpenSession = (sessionId: string, title: string, readOnly?: boolean) => void;
 
 export const OpenSessionContext = createContext<OpenSession | null>(null);
 
 /** True while the Swarm Out panel is not on screen (another tab is active): a run's big
- *  card, drawn above the page, closes then (SwarmOutDashboard provides it). */
+ *  card, drawn above the page, closes then (SwarmOutDashboard provides it). Its page stays, and reads nothing then. */
 export const PanelHiddenContext = createContext(false);
 
-/** Opens a run's Hive session in the Hive tab, or null when there is none this Host
+/** Opens a run's Hive session beside its page, or null when there is none this Host
  *  knows, or the run's commands do not include opening it (a closed run:
  *  backend core/swarm_out_settle; design 2026-10-31-swarm-out-run-review §3.4). The tab
  *  is titled run first, then its Hive: a narrow tab still shows which run it is, and

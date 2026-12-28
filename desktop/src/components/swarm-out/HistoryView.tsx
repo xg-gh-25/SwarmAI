@@ -15,7 +15,7 @@
  *    the full list and opens it);
  *  - the runs that need a look (discarded, stopped or stepped into), newest first, at most
  *    five; "see all" opens every run, the same rows as the run view's "recently done", with
- *    its filters and paging. A row opens the run's big card (RunOverlay; J / K walk the list).
+ *    its filters and paging. A row opens the run's page (./run; previous and next walk the list).
  * The spend is one total everywhere (costStats.costTotals): the hero, the cost card and the
  * table's facts. The numbers are ./historyStats over /runs (polled while shown). Motion:
  * the main number counts to its new value, the bars grow, a new list fades in; none under
@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { SwarmOutFleet, SwarmOutRun } from '../../services/swarmOut';
-import { RunOverlay } from './RunOverlay';
+import { openRunPage } from './run/runPage';
 import { DoneRow } from './RunBoard';
 import { useRuns } from './live';
 import { CostSection, money } from './CostSection';
@@ -326,7 +326,7 @@ export function HistoryView({ hidden, now, compact = false, fleet = null }: {
   hidden: boolean; now: number; compact?: boolean; fleet?: SwarmOutFleet | null;
 }) {
   const { t } = useTranslation();
-  const { data, failed, reload } = useRuns(hidden);
+  const { data, failed } = useRuns(hidden);
   const [days, setDays] = useState<Range>(DEFAULT_RANGE);
   const [dimKey, setDim] = useState<GroupDim>('brain');
   const [group, setGroup] = useState<string | null>(null);
@@ -334,7 +334,6 @@ export function HistoryView({ hidden, now, compact = false, fleet = null }: {
   const [shown, setShown] = useState(PAGE);
   const [costOpen, setCostOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
-  const [open, setOpen] = useState<{ id: string; order: string[] } | null>(null);
   const records = useRef<HTMLElement>(null);
   // a group picked above: bring the list it filters into view (it lies below the summary)
   useEffect(() => {
@@ -393,7 +392,7 @@ export function HistoryView({ hidden, now, compact = false, fleet = null }: {
                 <div className="flex flex-col">
                   {look.map((r) => (
                     <LookRow key={r.dispatch_id} r={r} fleet={fleet}
-                      onOpen={() => setOpen({ id: r.dispatch_id, order: look.map((x) => x.dispatch_id) })} />
+                      onOpen={() => openRunPage(r.dispatch_id, look.map((x) => x.dispatch_id), 'records')} />
                   ))}
                 </div>
               )}
@@ -428,7 +427,7 @@ export function HistoryView({ hidden, now, compact = false, fleet = null }: {
                   {rows.slice(0, shown).map((r) => (
                     <DoneRow key={r.dispatch_id} r={r} fleet={fleet} now={now} compact={compact}
                       cost={r.result?.cost_usd == null ? null : `${r.result.cost_partial ? '≥ ' : ''}$${r.result.cost_usd < 0.1 ? r.result.cost_usd.toFixed(2) : r.result.cost_usd.toFixed(1)}`}
-                      onOpen={() => setOpen({ id: r.dispatch_id, order: rows.slice(0, shown).map((x) => x.dispatch_id) })} />
+                      onOpen={() => openRunPage(r.dispatch_id, rows.slice(0, shown).map((x) => x.dispatch_id), 'records')} />
                   ))}
                 </div>
               )}
@@ -447,12 +446,6 @@ export function HistoryView({ hidden, now, compact = false, fleet = null }: {
         <div className={`mt-6 text-small ${muted}`} data-testid="history-refusals">
           {t('swarmOut.history.refusals', { count: data.refusals.total, private: data.refusals.private })}
         </div>
-      )}
-      {open && (
-        <RunOverlay runs={all} asks={data?.asks ?? []} answered={data?.answered ?? []} order={open.order} walk="records" id={open.id} now={now}
-          onSelect={(id) => setOpen((o) => (o ? { ...o, id } : o))}
-          onSettled={(id) => setOpen((o) => (o ? { ...o, order: o.order.filter((x) => x !== id) } : o))}
-          onClose={() => setOpen(null)} onReload={reload} />
       )}
     </div>
   );

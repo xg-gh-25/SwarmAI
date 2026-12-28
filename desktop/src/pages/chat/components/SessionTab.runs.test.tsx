@@ -38,12 +38,10 @@ describe('the runs mark', () => {
     expect(mark.getAttribute('style')).toContain('--color-status-warning');
   });
 
-  it('shows nothing with no unsettled run, and never on a Hive tab', () => {
+  it('shows nothing with no unsettled run', () => {
     const { rerender } = render(<SessionTab {...base} task={withRuns({ runs: 2, live: 0, waits: false })} />);
     expect(screen.queryByTestId('tab-runs-mark')).toBeNull();
     rerender(<SessionTab {...base} task={withRuns(null)} />);
-    expect(screen.queryByTestId('tab-runs-mark')).toBeNull();
-    rerender(<SessionTab {...base} variant="hive" task={withRuns({ runs: 1, live: 1, waits: true })} />);
     expect(screen.queryByTestId('tab-runs-mark')).toBeNull();
   });
 

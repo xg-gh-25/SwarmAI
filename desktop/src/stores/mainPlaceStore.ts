@@ -9,7 +9,8 @@
  *
  * The way back is events, handled by ChatPage:
  * - `GO_CHATS_EVENT`      show the person's own chats (from Swarm Out: the chat they left)
- * - `GO_SWARM_OUT_EVENT`  show Swarm Out; `detail.view` opens one of its views
+ * - `GO_SWARM_OUT_EVENT`  show Swarm Out as it was left, a run's page and its session with it;
+ *                         `detail.view` opens one of its views in their place
  *
  * @exports MainPlace, publishMainPlace, useMainPlace, ChatState, useChatStates, goChats, goSwarmOut, and the events
  */

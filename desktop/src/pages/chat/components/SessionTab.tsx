@@ -23,10 +23,7 @@ interface SessionTabProps {
    *  Absent: not known. */
   task?: TabTaskState;
   onKeyDown?: (e: React.KeyboardEvent) => void;
-  /** 'hive': a run's Hive session, shown in the Swarm Out bar (ChatHeader): the cloud icon,
-   *  no shortcut hint, and "from Swarm Out" on its hover. */
-  variant?: 'hive';
-  /** A chat tab only. While a run its session dispatched is unsettled (``task.runs``), a
+  /** While a run its session dispatched is unsettled (``task.runs``), a
    *  hexagon chip before the title (whose end the close button covers on hover) with their number, in the agent's colour, amber when one
    *  waits on the person; a click on it selects the tab and opens its Canvas on Runs. */
   onOpenRuns?: () => void;
@@ -56,20 +53,17 @@ function signOf(task: TabTaskState | undefined, unread: boolean): Sign {
  * `data-working` / `data-marked` are read by the light strand (SwarmFlow).
  */
 export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function SessionTab(
-  { tab, index, isActive, onSelect, onClose, status, task, onKeyDown, variant, onOpenRuns },
+  { tab, index, isActive, onSelect, onClose, status, task, onKeyDown, onOpenRuns },
   ref
 ) {
-  const hive = variant === 'hive';
   const { t } = useTranslation();
   const runsMark = task?.runs;
   const unread = !isActive && status === 'complete_unread';
   const sign = signOf(task, unread);
-  // a run's Hive session is named by the run, already short
-  const shortTitle = useShortTitle(hive ? undefined : tab.sessionId, sign === 'working');
+  const shortTitle = useShortTitle(tab.sessionId, sign === 'working');
   // Show shortcut hint for first 9 tabs (Cmd/Ctrl+1 through Cmd/Ctrl+9)
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-  const shortcut = !hive && index != null && index < 9 ? `${isMac ? '\u2318' : 'Ctrl+'}${index + 1}` : null;
-  const name = hive ? tf(t, 'chat.swarmOut.hiveTabFrom', 'From Swarm Out · {{title}}', { title: tab.title }) : tab.title;
+  const shortcut = index != null && index < 9 ? `${isMac ? '\u2318' : 'Ctrl+'}${index + 1}` : null;
 
   const select = () => { if (!isActive) onSelect(tab.id); };
 
@@ -84,14 +78,13 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); return; }
         onKeyDown?.(e);   // the arrows move along the strip (SessionTabBar)
       }}
-      className={`chat-tab group/tab${hive ? ' chat-tab--hive' : ''}`}
+      className="chat-tab group/tab"
       data-sign={sign ?? undefined}
       data-unread={unread || undefined}
       data-working={sign === 'working' || undefined}
       data-marked={sign ? true : undefined}
-      title={shortcut ? `${name}  ${shortcut}` : name}
+      title={shortcut ? `${tab.title}  ${shortcut}` : tab.title}
     >
-      {hive && <span className="material-symbols-outlined icon-xs flex-shrink-0" data-testid="hive-tab-icon" aria-hidden>cloud</span>}
       {/* Where its work is: running, waiting for the person, going on after the turn,
           stopped early (nothing when finished and read) */}
       {task && <TabStatusIndicator state={task.state} />}
@@ -101,7 +94,7 @@ export const SessionTab = forwardRef<HTMLDivElement, SessionTabProps>(function S
 
       {/* The runs this tab's session dispatched, still unsettled (the ring before
           the title counts what runs on this machine). */}
-      {!hive && runsMark && runsMark.live > 0 && (
+      {runsMark && runsMark.live > 0 && (
         <button
           type="button"
           data-testid="tab-runs-mark"

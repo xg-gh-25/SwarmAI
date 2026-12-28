@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { _resetSharedPolls } from './runsPoll';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutFleet, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
+import { resetRunPage } from './run/runPage';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { HiveGuide } from './HiveGuide';
 import { errorLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';
@@ -129,6 +130,7 @@ const FLEET: SwarmOutFleet = {
 };
 
 beforeEach(() => {
+  resetRunPage();
   _resetSharedPolls();   // the shared poll keeps its last answer between readers
   vi.mocked(swarmOutService.runs).mockResolvedValue(RUNS);
   vi.mocked(swarmOutService.fleet).mockResolvedValue(FLEET);
@@ -142,34 +144,34 @@ beforeEach(() => {
 const panel = () => screen.getByTestId('swarm-out-dashboard');
 
 describe('in English, nothing on the panel is Chinese', () => {
-  it('the run view, and a run’s pop-up on every record, page and box', async () => {
+  it('the run view, and a run’s page on every record, page and box', async () => {
     render(<SwarmOutDashboard now={NOW} />);
     await screen.findAllByTestId('so-run-card');
     await screen.findAllByTestId('so-fleet-pill');
     expect(cjkIn(panel().outerHTML)).toEqual([]);
     const rich = screen.getAllByTestId('so-run-card').find((c) => c.textContent?.includes('task rich'))!;
     fireEvent.click(rich);
-    const overlay = await screen.findByTestId('swarm-out-review-overlay');
-    await within(overlay).findByTestId('swarm-out-review-report');
-    expect(cjkIn(overlay.outerHTML)).toEqual([]);
+    const page = await screen.findByTestId('run-page');
+    await within(page).findByTestId('swarm-out-review-report');
+    expect(cjkIn(page.outerHTML)).toEqual([]);
     for (const tab of ['autonomy', 'process', 'cost', 'lessons']) {
-      fireEvent.click(within(overlay).getByTestId(`swarm-out-review-tab-${tab}`));
-      expect(cjkIn(overlay.outerHTML)).toEqual([]);
+      fireEvent.click(within(page).getByTestId(`swarm-out-review-tab-${tab}`));
+      expect(cjkIn(page.outerHTML)).toEqual([]);
     }
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-record-back'));
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-open-changes'));
-    expect(within(overlay).getByTestId('swarm-out-review-page')).toBeTruthy();
-    expect(cjkIn(overlay.outerHTML)).toEqual([]);
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-back'));
-    fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-rerun'));
-    expect(cjkIn(overlay.outerHTML)).toEqual([]);
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-cancel'));
-    fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-discard'));
-    expect(cjkIn(overlay.outerHTML)).toEqual([]);
-    fireEvent.click(within(overlay).getByTestId('swarm-out-review-cancel'));
-    fireEvent.keyDown(window, { key: 'j' });                             // the stopped run
-    expect(within(overlay).getByTestId('swarm-out-review-stage').textContent).toContain('ended with an error');
-    expect(cjkIn(overlay.outerHTML)).toEqual([]);
+    fireEvent.click(within(page).getByTestId('swarm-out-review-record-back'));
+    fireEvent.click(within(page).getByTestId('swarm-out-review-open-changes'));
+    expect(within(page).getByTestId('swarm-out-review-page')).toBeTruthy();
+    expect(cjkIn(page.outerHTML)).toEqual([]);
+    fireEvent.click(within(page).getByTestId('swarm-out-review-back'));
+    fireEvent.click(within(page).getByTestId('swarm-out-cmd-rerun'));
+    expect(cjkIn(page.outerHTML)).toEqual([]);
+    fireEvent.click(within(page).getByTestId('swarm-out-review-cancel'));
+    fireEvent.click(within(page).getByTestId('swarm-out-cmd-discard'));
+    expect(cjkIn(page.outerHTML)).toEqual([]);
+    fireEvent.click(within(page).getByTestId('swarm-out-review-cancel'));
+    fireEvent.keyDown(page, { key: 'j' });                             // the stopped run
+    expect(within(page).getByTestId('swarm-out-review-stage').textContent).toContain('ended with an error');
+    expect(cjkIn(page.outerHTML)).toEqual([]);
   });
 
   it('the history view', async () => {
