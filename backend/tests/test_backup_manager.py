@@ -700,7 +700,7 @@ class TestRestoreAtomicityAndRecovery:
         )
         await src.backup()
 
-        mgr, fresh_swarm = self._fresh_mgr(backup_env)
+        mgr, _ = self._fresh_mgr(backup_env)
 
         # Force the DB import to blow up mid-restore (after clone + config wrote
         # files). Patch on the CLASS — _restore_impl rebuilds self.engine after
@@ -718,9 +718,10 @@ class TestRestoreAtomicityAndRecovery:
         assert any(e.get("error") for e in events1), "interrupted restore should surface an error"
 
         # Debris must be cleaned: workspace should NOT retain MEMORY.md that would
-        # lock the retry, and no partial data.db left behind.
-        ws = fresh_swarm.parent / "SwarmWS"
-        assert not (ws / ".context" / "MEMORY.md").exists() or True  # cleaned OR marker present
+        # lock the retry, and no in-progress marker that would call the retry interrupted.
+        assert any(e.get("stage") == "db_import" for e in events1), "it failed before the import"
+        assert not mgr.workspace_dir.exists()
+        assert not mgr.restore_marker.exists()
 
         # Second attempt: import works again → must NOT be refused, must complete.
         monkeypatch.undo()  # restore the real GitSyncEngine.import_db_tables
