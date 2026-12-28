@@ -113,6 +113,8 @@ MIN_SLEEP_S = 5.0
 TREND_SUMMARY_HOUR = 7
 #: how long "less like this" on a feed item weighs on the daily pick
 LESS_LIKE_WINDOW = timedelta(days=60)
+LESS_LIKE_ITEMS = 60       # how many of those the pick is told; one press can mark up to 5
+TREND_ROWS = 5_000         # a day's feed items: all of them, trends.summarize chooses
 SUMMARY_TIMEOUT_S = 300.0
 #: the ``last_error`` of a pull that ended at its time budget before every read
 BUDGET_CUT_NOTE = "the pull's time budget ran out before every read; the rest is read at the next pull"
@@ -743,11 +745,11 @@ async def maybe_summarize_trends() -> bool:
     if latest and latest["day"] == day:
         return False
     rows = await db.inbox_items_since(Lane.TREND.value,
-                                      store.ts(store.now() - timedelta(hours=24)), owner=SIGNALS)
+                                      store.ts(store.now() - timedelta(hours=24)), TREND_ROWS, owner=SIGNALS)
     if not rows:
         return False
     try:
-        less = await db.inbox_less_like(store.ts(store.now() - LESS_LIKE_WINDOW))
+        less = await db.inbox_less_like(store.ts(store.now() - LESS_LIKE_WINDOW), LESS_LIKE_ITEMS)
         points = await trends.summarize(
             [store.item_message(r) for r in rows], await store.run_blocking(_user_profile),
             less=[f"{r['source_kind'].partition(':')[2]}: {r['title'] or r['excerpt'][:120]}" for r in less])
@@ -756,17 +758,23 @@ async def maybe_summarize_trends() -> bool:
     except Exception as exc:  # noqa: BLE001 — tried again at the next pull
         logger.info("inbox: trend summary failed (%s)", type(exc).__name__)
         return False
-    # external ids are unique per source only: a point links to an item only when exactly
-    # one trend item has its id
+    # external ids are unique per source only: a source links to an item only when
+    # exactly one trend item has its id
     by_ext: dict[str, list[dict]] = {}
     for r in rows:
         by_ext.setdefault(r["external_id"], []).append(r)
     out = []
     for p in points:
-        matches = by_ext.get(p.external_id or "") or []
-        item = matches[0] if len(matches) == 1 else None
-        out.append({"title": p.title, "why": p.why, "source_label": p.source_label,
-                    "item_id": item["id"] if item else None, "url": item["url"] if item else ""})
+        sources = []
+        for s in p.sources:
+            matches = by_ext.get(s.external_id) or []
+            item = matches[0] if len(matches) == 1 else None
+            sources.append({"title": s.title, "source_label": s.source_label,
+                            "item_id": item["id"] if item else None, "url": item["url"] if item else ""})
+        # the first source is also the point's own item: how a point was stored before it
+        # could have several
+        out.append({"title": p.title, "why": p.why, **{k: sources[0][k] for k in ("source_label", "item_id", "url")},
+                    "sources": sources})
     await db.inbox_put_trend_summary({"id": store.new_id("ts"), "day": day,
                                       "generated_at": store.ts(store.now()),
                                       "points": json.dumps(out, ensure_ascii=False)})

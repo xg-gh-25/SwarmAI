@@ -290,6 +290,13 @@
 .bt-second p { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
 .bt-headline { text-align: left; }
 .bt-headline:hover { color: var(--bt-link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+/* the entries a pick cites */
+.bt-srcs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; width: 100%; max-width: 62em; margin: 8px 0 0 -8px; }
+.bt-src { display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 26px; padding: 2px 8px; border-radius: 8px; text-align: left; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-secondary); }
+.bt-src > :is(small, .material-symbols-outlined) { flex: none; font-size: var(--text-meta); color: var(--color-text-muted); }
+button.bt-src:hover { color: var(--color-text); background: var(--bt-tint); }
+button.bt-src:focus-visible { outline: 2px solid var(--color-text); outline-offset: 1px; }
+.bt-heat { flex: none; font-size: var(--text-small); line-height: var(--text-small--line-height); font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
 .bt-day-name { padding: 12px 18px 0; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 600; color: var(--color-text-muted); }
 
 /* ── jobs ── */

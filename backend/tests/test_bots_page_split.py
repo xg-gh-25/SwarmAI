@@ -364,6 +364,65 @@ async def test_less_like_this_reaches_the_next_pick_and_not_the_inbox_bots_measu
     assert fenced and "asked for less" in prompt
 
 
+async def test_a_pick_is_served_with_each_source_and_less_like_it_is_less_like_all_of_them(inbox):
+    from database import db
+    await fx.add_source("feed", "feed", category="feed")
+    ids = [await _put("feed", "feed:rss", f"x{i}", "trend", title=f"t{i}", thread=i) for i in range(4)]
+    many = {"title": "m", "why": "w", "source_label": "rss", "item_id": ids[0], "url": "https://e.example/0", "sources": [
+        {"title": f"t{i}", "source_label": "rss", "item_id": ids[i], "url": f"https://e.example/{i}"} for i in range(3)]}
+    old = {"title": "o", "why": "w", "source_label": "rss", "item_id": ids[3], "url": "https://e.example/3"}
+    bare = {"title": "b", "why": "w", "source_label": "rss", "item_id": None, "url": ""}
+    await db.inbox_put_trend_summary({"id": "ts1", "day": "2026-12-26", "generated_at": store.ts(store.now()),
+                                      "points": json.dumps([many, old, bare])})
+    async with fx.client() as http:
+        async def read():
+            return (await http.get("/api/inbox/trends/summary")).json()["points"]
+        got = await read()
+        assert [[s["url"] for s in p["sources"]] for p in got] == [
+            [f"https://e.example/{i}" for i in range(3)], ["https://e.example/3"], []]
+        assert got[1]["sources"][0]["title"] == "o" and got[1]["item_id"] == ids[3]
+        for n, item in enumerate(ids[:3]):
+            assert (await read())[0]["less"] is False, "not before each of its items is marked"
+            await http.post(f"/api/inbox/items/{item}/action", json={"action": "dismiss"})
+            assert [s["less"] for s in (await read())[0]["sources"]] == [i <= n for i in range(3)]
+        assert [p["less"] for p in await read()] == [True, False, False]
+
+
+async def test_rising_repositories_and_new_models_are_listed_without_a_model_call(inbox, monkeypatch):
+    from dataclasses import replace
+
+    from database import db
+    await fx.add_source("feed", "feed", category="feed")
+    values = {"a": (90, "stars_today"), "b": (340, "stars_per_day"), "m": (56, "trending")}
+    whole = store.item_message
+    monkeypatch.setattr(store, "item_message", lambda row: replace(whole(row), extra={
+        "heat": dict(zip(("value", "unit"), values[row["title"]]))} if row["title"] in values else {}))
+
+    async def put(title, kind, url, days=0):
+        item = await _put("feed", kind, url, "trend", title=title, thread=len(url))
+        import aiosqlite
+        async with aiosqlite.connect(str(db.db_path)) as conn:
+            await conn.execute("UPDATE inbox_items SET url = ?, thread_ref = ?, excerpt = ?, received_at = ? WHERE id = ?",
+                               (url, json.dumps({"source_kind": kind, "data": {"url": url}}), f"what {title}\n\nis", store.ts(store.now() - timedelta(days=days)), item))
+            await conn.commit()
+    async with fx.client() as http:
+        async def read():
+            got = (await http.get("/api/inbox/trends/summary")).json()
+            return got["repositories"], got["models"]
+        assert await read() == ([], [])
+        await put("a", "feed:github-trending", "https://github.com/o/a")
+        await put("b", "feed:github-rising", "https://github.com/o/b", days=6)
+        await put("cold", "feed:github-trending", "https://github.com/o/cold")
+        await put("gone", "feed:github-rising", "https://github.com/o/gone", days=8)
+        await put("m", "feed:hugging-face", "https://huggingface.co/o/m")
+        await put("news", "feed:rss", "https://blog.example/news")
+        repositories, models = await read()
+    assert [r["title"] for r in repositories] == ["b", "a", "cold"]
+    assert repositories[0] == {"title": "b", "description": "what b is", "url": "https://github.com/o/b",
+                               "heat": {"value": 340.0, "unit": "stars_per_day"}}
+    assert repositories[2]["heat"] is None and [m["title"] for m in models] == ["m"]
+
+
 async def test_build_notices_kept_from_before_leave_the_lists_and_a_github_item_names_its_repo(inbox):
     from database import db
     await fx.add_source("github-1", "github")

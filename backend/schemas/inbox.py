@@ -208,13 +208,39 @@ class ItemsActionOut(BaseModel):
     handled: int                 # items set to done (open threads of the given rows included)
 
 
+class TrendSource(BaseModel):
+    """One feed item a pick cites."""
+    title: str = ""
+    source_label: str = ""
+    item_id: Optional[str] = None
+    url: str = ""
+    less: bool = False            # the person asked for less like it
+
+
 class TrendPoint(BaseModel):
+    """One pick: what is moving and why it matters to the person. ``source_label``,
+    ``item_id`` and ``url`` are its first source's."""
     title: str
     why: str
     source_label: str
     item_id: Optional[str] = None
     url: str = ""
-    less: bool = False            # the person asked for less like it
+    sources: list[TrendSource] = Field(default_factory=list)
+    less: bool = False            # the person asked for less like it: like each of its sources
+
+
+class ItemHeat(BaseModel):
+    """How hot an item is where it was found; comparable inside one unit only."""
+    value: float
+    unit: Literal["points", "stars_per_day", "stars_today", "trending", "upvotes"]
+
+
+class RisingItem(BaseModel):
+    """One row of the page's lists: a repository or a model."""
+    title: str
+    description: str = ""         # one line
+    url: str = ""
+    heat: Optional[ItemHeat] = None
 
 
 class TrendSummaryOut(BaseModel):
@@ -225,6 +251,8 @@ class TrendSummaryOut(BaseModel):
     day: str = ""                 # the day `points` were picked, YYYY-MM-DD local
     read_from: int = 0            # how many feed items arrived in the last 24 h
     earlier: list[TrendDay] = Field(default_factory=list)   # the days before, newest first
+    repositories: list[RisingItem] = Field(default_factory=list)   # last 7 days, hottest first
+    models: list[RisingItem] = Field(default_factory=list)         # last 7 days, hottest first
 
 
 class TrendDay(BaseModel):

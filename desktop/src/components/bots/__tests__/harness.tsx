@@ -77,7 +77,7 @@ export function serve(over: Partial<World> = {}) {
   inbox.markShown.mockResolvedValue({});
   inbox.send.mockImplementation(async (id: string) => { away(id); return { ok: true, send: { id: 's', item_id: id, status: 'sent' } }; });
   inbox.sends.mockResolvedValue({ need_you: [], sent: [], total_7d: 0, auto_7d: 0 });
-  inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, watched_repos: 0, day: '', read_from: 0, earlier: [] });
+  inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [], feeds: 0, watched_repos: 0, day: '', read_from: 0, earlier: [], repositories: [], models: [] });
   inbox.listFeeds.mockResolvedValue([]);
   inbox.availableSources.mockResolvedValue([]);
   bots.roster.mockImplementation(async () => ({ bots: world.roster, channels_readable: true }));

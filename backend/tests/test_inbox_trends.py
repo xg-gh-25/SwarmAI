@@ -1,5 +1,6 @@
-"""Inbox daily trend summary (design 2026-11-20-inbox §6.5): 3-5 points, each referencing
-an item that was passed in, over the last 24 hours only."""
+"""Inbox daily trend summary (design 2026-11-20-inbox §6.5, 2026-12-27-bots-redesign): 3-5
+points, each citing 1-5 items that were passed in, over the last 24 hours only; what the
+model reads is every feed's hottest items in fair shares."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -20,7 +21,17 @@ def item(eid: str, hours: float = 1, kind: str = "feed:rss", **kw) -> Message:
 
 
 def points(*ids) -> dict:
-    return tool_reply({"points": [{"external_id": i, "title": f"T {i}", "why": f"why {i}"} for i in ids]})
+    """One point per entry: an id, or a tuple of the ids it cites."""
+    cited = [[i] if isinstance(i, str) else list(i) for i in ids]
+    return tool_reply({"points": [{"external_ids": c, "title": f"T {c[0]}", "why": f"why {c[0]}"} for c in cited]})
+
+
+def hot(value, unit: str = "points") -> dict:
+    return {"extra": {"heat": {"value": value, "unit": unit}}}
+
+
+def cites(out) -> list[list[str]]:
+    return [[s.external_id for s in p.sources] for p in out]
 
 
 async def test_summarize_returns_3_to_5_points_referencing_real_items(monkeypatch):
@@ -28,10 +39,10 @@ async def test_summarize_returns_3_to_5_points_referencing_real_items(monkeypatc
     items[0] = item("e0", extra={"source_label": "GitHub Trending"})
     fake = FakeBedrock(monkeypatch, points("e2", "e0", "e2", "e5", "e1"))
     out = await summarize(items, "I build agent runtimes.")
-    assert [p.external_id for p in out] == ["e2", "e0", "e5", "e1"]      # the repeat is dropped
-    assert {p.source_label for p in out} == {"GitHub Trending", "rss"}
+    assert cites(out) == [["e2"], ["e0"], ["e5"], ["e1"]]      # the repeat is dropped
+    assert {s.source_label for p in out for s in p.sources} == {"GitHub Trending", "rss"}
     assert all(p.why and p.title for p in out)
-    enum = fake.tool_config["tools"][0]["toolSpec"]["inputSchema"]["json"]["properties"]["points"]["items"]["properties"]["external_id"]["enum"]
+    enum = fake.tool_config["tools"][0]["toolSpec"]["inputSchema"]["json"]["properties"]["points"]["items"]["properties"]["external_ids"]["items"]["enum"]
     assert "old" not in enum and set(enum) == {f"e{i}" for i in range(6)}
     assert fake.calls[0]["feature"] == "inbox.trends"
     assert "body of e3" not in fake.system and "I build agent runtimes." in fake.system
@@ -43,7 +54,8 @@ async def test_summarize_keeps_at_most_five_points(monkeypatch):
     assert len(out) == 5
 
 
-@pytest.mark.parametrize("ids", [("e0", "e1", "nope"), ("e0", "e0", "e1")], ids=["unknown", "too-few"])
+@pytest.mark.parametrize("ids", [("e0", "e1", "nope"), ("e0", "e1", ("e2", "nope")), ("e0", "e0", "e1")],
+                         ids=["unknown", "unknown-beside-a-known-one", "too-few"])
 async def test_summarize_rejects_unknown_item(monkeypatch, ids):
     FakeBedrock(monkeypatch, points(*ids))
     with pytest.raises(SummaryRejected):
@@ -59,7 +71,58 @@ async def test_summarize_without_recent_items_makes_no_call(monkeypatch):
 
 async def test_summarize_drops_points_without_a_why(monkeypatch):
     FakeBedrock(monkeypatch, tool_reply({"points": [
-        {"external_id": "e0", "title": "T", "why": "  "},
-        *[{"external_id": f"e{i}", "title": "T", "why": "matters"} for i in (1, 2, 3)]]}))
+        {"external_ids": ["e0"], "title": "T", "why": "  "},
+        *[{"external_ids": [f"e{i}"], "title": "T", "why": "matters"} for i in (1, 2, 3)]]}))
     out = await summarize([item(f"e{i}") for i in range(4)], "")
-    assert [p.external_id for p in out] == ["e1", "e2", "e3"]
+    assert cites(out) == [["e1"], ["e2"], ["e3"]]
+
+
+async def test_one_point_names_a_movement_and_cites_each_item_that_shows_it(monkeypatch):
+    fake = FakeBedrock(monkeypatch, points(("e3", "e0", "e3", "e1"), ("e1", "e4"), "e5", ("e3", "e0")))
+    out = await summarize([item(f"e{i}") for i in range(7)], "")
+    # an item counts for the first point that cites it; a point left with none is no point
+    assert cites(out) == [["e3", "e0", "e1"], ["e4"], ["e5"]]
+    assert [s.title for s in out[0].sources] == ["Title e3", "Title e0", "Title e1"]
+    assert "same movement in several places" in " ".join(fake.system.split())
+
+
+async def test_a_point_cites_at_most_five_items(monkeypatch):
+    FakeBedrock(monkeypatch, points(tuple(f"e{i}" for i in range(7)), "e5", "e6"))
+    assert cites(await summarize([item(f"e{i}") for i in range(8)], "")) == [[f"e{i}" for i in range(5)], ["e5"], ["e6"]]
+
+
+async def test_a_quiet_day_that_is_all_one_movement_is_one_point(monkeypatch):
+    FakeBedrock(monkeypatch, points(("e0", "e1", "e2")))
+    assert cites(await summarize([item(f"e{i}") for i in range(3)], "")) == [["e0", "e1", "e2"]]
+
+
+async def test_a_loud_feed_leaves_every_other_feed_its_hottest_items(monkeypatch):
+    loud = [item(f"loud{i}", hours=0.5, kind="feed:trending") for i in range(300)]
+    hn = [item(f"hn{i}", hours=20, kind="feed:hacker-news", **hot(i + 1)) for i in range(60)]
+    blog = [item(f"blog{i}", hours=22) for i in range(3)]
+    repos = [item(f"repo{i}", hours=23, kind="feed:github-rising", **hot(i + 1, "stars_per_day")) for i in range(37)]
+    fake = FakeBedrock(monkeypatch, points("hn59", "blog0", "repo36"))
+    await summarize([*loud, *hn, *blog, *repos], "")
+    schema = fake.tool_config["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    shown = schema["properties"]["points"]["items"]["properties"]["external_ids"]["items"]["enum"]
+    of = lambda name: [i for i in shown if i.startswith(name)]  # noqa: E731
+    assert len(shown) == 200 and len(of("blog")) == 3 and len(of("repo")) == 37
+    assert len(of("hn")) == 60 and len(of("loud")) == 100, "what the small feeds leave is shared by the others"
+    assert of("hn")[0] == "hn59" and of("repo")[0] == "repo36", "hottest first"
+    assert "(200 more items of the same day are not shown" in fake.user_turn
+    assert "heat: 60 points" in fake.user_turn and "heat: 37 stars a day" in fake.user_turn
+
+
+async def test_a_feed_with_more_than_its_share_is_cut_at_its_coldest(monkeypatch):
+    many = [item(f"{k}{i}", kind=f"feed:{k}", **hot(i + 1)) for k in ("a", "b") for i in range(150)]
+    fake = FakeBedrock(monkeypatch, points("a149", "b149", "a148"))
+    await summarize(many, "")
+    for k in ("a", "b"):
+        assert f"external_id: {k}50\n" in fake.user_turn and f"external_id: {k}49\n" not in fake.user_turn
+
+
+async def test_the_model_is_told_which_rss_feed_an_item_is_from(monkeypatch):
+    from dataclasses import replace
+    fake = FakeBedrock(monkeypatch, points("e0", "e1", "e2"))
+    await summarize([replace(item(f"e{i}"), author_name=f"Blog {i}") for i in range(3)], "")
+    assert "from: Blog 0\n" in fake.user_turn and "heat:" not in fake.user_turn

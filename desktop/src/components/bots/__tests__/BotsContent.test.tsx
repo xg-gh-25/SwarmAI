@@ -34,8 +34,8 @@ describe('the roster and the overview', () => {
   it('opens on the overview: what waits, by Bot, and what is new, without it', async () => {
     const { inbox } = serve({ roster: [row('ops', { attention_count: 1, waits: { escalation: 1 } }), INBOX, GITHUB, SIGNALS], items,
       details: [detail('inbox'), detail('ops')], jobs: [job('a'), job('b', { lastStatus: 'failed', name: 'Nightly (the long one)' })] });
-    inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [{ title: 'A new agent runtime', why: 'w', source_label: 'rss', item_id: null, url: '' }],
-      feeds: 1, watched_repos: 0, day: '', read_from: 9, earlier: [] });
+    inbox.trendSummary.mockResolvedValue({ generated_at: null, points: [{ title: 'A new agent runtime', why: 'w', source_label: 'rss', item_id: null, url: '', sources: [] }],
+      feeds: 1, watched_repos: 0, day: '', read_from: 9, earlier: [], repositories: [], models: [] });
     openBots();
     await waitFor(() => expect(text('bot-title')).toBe('4 things wait for you'));
     expect(text('bots-total')).toBe('4');

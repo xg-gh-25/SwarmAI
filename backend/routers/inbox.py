@@ -51,8 +51,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from core import caller_identity, caller_policy, executors
-from core.inbox import connect, drafting, feedback, runner, send, store
-from core.inbox.models import ItemState, Lane, SendStatus
+from core.inbox import connect, drafting, feedback, heat, runner, send, store
+from core.inbox.models import ItemState, Lane, Message, SendStatus
 from schemas.inbox import (
     AvailableSourceOut,
     DraftOut,
@@ -62,9 +62,11 @@ from schemas.inbox import (
     FeedsOut,
     InboxCounts,
     ItemActionRequest,
+    ItemHeat,
     ItemOut,
     ItemsActionOut,
     ItemsActionRequest,
+    RisingItem,
     SecretRequest,
     SendOut,
     SendRefusalBody,
@@ -80,6 +82,7 @@ from schemas.inbox import (
     TargetOut,
     TrendDay,
     TrendPoint,
+    TrendSource,
     TrendSummaryOut,
 )
 
@@ -429,6 +432,35 @@ def _enabled_feed_count() -> int:
 
 #: how many earlier days' picks the External Signals page shows under today's
 EARLIER_DAYS = 2
+#: how far back its lists of repositories and models go
+RISING_DAYS = 7
+
+
+def _trend_point(stored: dict, less: set[str]) -> TrendPoint:
+    """A stored pick. One written before a pick could cite several items names its one item
+    itself, and has that as its only source."""
+    p = TrendPoint(**stored)
+    if not p.sources and (p.item_id or p.url):
+        p.sources = [TrendSource(title=p.title, source_label=p.source_label, item_id=p.item_id, url=p.url)]
+    for s in p.sources:
+        s.less = s.item_id in less
+    marked = [s.less for s in p.sources if s.item_id]
+    p.less = bool(marked) and all(marked)
+    return p
+
+
+async def _rising() -> tuple[list[RisingItem], list[RisingItem]]:
+    """The repositories and the models of the last ``RISING_DAYS`` days, without a model."""
+    from database import db
+    rows = await db.inbox_items_since(Lane.TREND.value, store.ts(store.now() - timedelta(days=RISING_DAYS)),
+                                      5_000, kinds=(*heat.REPOSITORY_KINDS, *heat.MODEL_KINDS))
+    items = [store.item_message(r) for r in rows]
+
+    def out(m: Message) -> RisingItem:
+        hot = heat.heat_of(m)
+        return RisingItem(title=" ".join(m.title.split()) or m.url, description=" ".join(m.text.split())[:300],
+                          url=m.url, heat=ItemHeat(value=hot.value, unit=hot.unit) if hot else None)
+    return [out(m) for m in heat.repositories(items)], [out(m) for m in heat.models(items)]
 
 
 @router.get("/trends/summary", response_model=TrendSummaryOut)
@@ -441,17 +473,17 @@ async def trend_summary() -> TrendSummaryOut:
         repos = json.loads(s["config"] or "{}").get("watched_repos")
         if s["enabled"] and isinstance(repos, list):
             watched += len(repos)
-    days = [(d["day"], [TrendPoint(**p) for p in json.loads(d["points"])])
+    less = {r["id"] for r in await db.inbox_less_like(
+        store.ts(store.now() - timedelta(days=EARLIER_DAYS + 7)), 1_000)}
+    days = [(d["day"], [_trend_point(p, less) for p in json.loads(d["points"])])
             for d in await db.inbox_trend_summaries(1 + EARLIER_DAYS)]
-    less = {r["id"] for r in await db.inbox_less_like(store.ts(store.now() - timedelta(days=EARLIER_DAYS + 7)))}
-    for _, points in days:
-        for p in points:
-            p.less = p.item_id in less
+    repositories, models = await _rising()
     read_from = await db.inbox_count_since("trend", store.ts(store.now() - timedelta(hours=24)), "signals")
     return TrendSummaryOut(generated_at=latest["generated_at"] if latest else None,
                            points=days[0][1] if days else [], day=days[0][0] if days else "",
                            feeds=feeds, watched_repos=watched, read_from=read_from,
-                           earlier=[TrendDay(day=day, points=points) for day, points in days[1:]])
+                           earlier=[TrendDay(day=day, points=points) for day, points in days[1:]],
+                           repositories=repositories, models=models)
 
 
 async def _sources_out() -> list[SourceOut]:

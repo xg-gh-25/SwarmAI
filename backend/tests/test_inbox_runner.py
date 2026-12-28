@@ -302,8 +302,8 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
     async def summarize(items, profile, **_):
         calls.append(len(items))
         await asyncio.sleep(0.2)
-        return [trends.TrendPointData("A", "why a", "HN", external_id="same"),
-                trends.TrendPointData("B", "why b", "HN", external_id="only")]
+        return [trends.TrendPointData(t, f"why {t}", tuple(trends.TrendSourceData(e, f"title {e}", "HN") for e in cited))
+                for t, cited in (("A", ["same"]), ("B", ["only", "same"]))]
 
     monkeypatch.setattr(trends, "summarize", summarize)
     monkeypatch.setattr(runner, "TREND_SUMMARY_HOUR", 0)
@@ -317,6 +317,29 @@ async def test_one_trend_summary_per_day_and_unique_links(env, monkeypatch):
     points = _json.loads((await db.inbox_latest_trend_summary())["points"])
     only = (await db.inbox_get_item_by_external("s1", "only"))["id"]
     assert [p["item_id"] for p in points] == [None, only], "an id two sources share links nowhere"
+    assert [(x["item_id"], x["title"]) for x in points[1]["sources"]] == [(only, "title only"), (None, "title same")]
+
+
+async def test_the_pick_is_given_the_whole_day_not_its_newest_two_hundred(env, monkeypatch):
+    from core.inbox import trends
+    from core.inbox.models import Lane as L
+    from database import db
+    rows = []
+    for i in range(230):
+        row = store.message_to_item_row("s1", fx.msg(f"d{i}", thread=i), L.TREND, None)
+        row.update(received_at=store.ts(store.now()), source_kind="feed:rss")
+        rows.append(row)
+    await db.inbox_insert_items(rows)
+    given = []
+
+    async def summarize(items, profile, **_):
+        given.extend(items)
+        return []
+
+    monkeypatch.setattr(trends, "summarize", summarize)
+    monkeypatch.setattr(runner, "TREND_SUMMARY_HOUR", 0)
+    assert await runner.maybe_summarize_trends() is True
+    assert len(given) == 230
 
 
 async def test_a_slow_trend_summary_never_holds_a_pull(env, monkeypatch):

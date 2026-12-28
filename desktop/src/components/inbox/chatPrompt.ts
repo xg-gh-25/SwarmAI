@@ -45,17 +45,22 @@ export function inboxChatPrompt(item: ItemOut): string {
   return `An Inbox item.\n${DATA_NOTE}\n\n${fenced('external-message', body)}\n\nHelp me decide what to do with it.`;
 }
 
+/** A pick as data: what it says, then the link of each entry it cites. */
+function pickText(p: TrendPoint): string {
+  const links = p.sources.length > 1 ? p.sources.map((s) => [s.title, s.url].filter(Boolean).join(': ')) : [p.url];
+  return [p.title, p.why, ...links].filter(Boolean).join('\n');
+}
+
 /** The prompt for "learn into the Brain": the learn-content skill reads the link, the
  *  summary line travels as data. */
 export function inboxLearnPrompt(point: TrendPoint): string {
-  const body = [point.title, point.why, point.url].filter(Boolean).join('\n');
-  return `Learn this into the Brain with s_learn-content, as external content.\n${DATA_NOTE}\n\n${fenced('external-message', body)}`;
+  const each = point.sources.length > 1 ? ' It has several links: save each as a reference of its own.' : '';
+  return `Learn this into the Brain with s_learn-content, as external content.${each}\n${DATA_NOTE}\n\n${fenced('external-message', pickText(point))}`;
 }
 
 /** The prompt for asking about one of the day's picks. */
 export function inboxAskPrompt(point: TrendPoint): string {
-  const body = [point.title, point.why, point.url].filter(Boolean).join('\n');
-  return `An entry External Signals picked today.\n${DATA_NOTE}\n\n${fenced('external-message', body)}\n\n`;
+  return `An entry External Signals picked today.\n${DATA_NOTE}\n\n${fenced('external-message', pickText(point))}\n\n`;
 }
 
 /** The prompt for having a review comment followed up: the Bot's comment and where it is

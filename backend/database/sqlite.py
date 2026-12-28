@@ -5124,8 +5124,13 @@ class SQLiteDatabase(BaseDatabase):
             (since,), ("source_id", "stored_s", "draft_s"))
 
     async def inbox_items_since(self, lane: str, since: str, limit: int = 200,
-                                owner: Optional[str] = None) -> list[dict]:
+                                owner: Optional[str] = None, kinds: Sequence[str] = ()) -> list[dict]:
+        """The newest *limit* items of a lane received since *since*, whatever their state.
+        ``owner``: only that Bot's; ``kinds``: only those of these source kinds."""
         owned, params = self._inbox_owned(owner)
+        if kinds:
+            owned += f" AND source_kind IN ({', '.join('?' for _ in kinds)})"
+            params = [*params, *kinds]
         return await self._inbox_fetch(
             f"SELECT {', '.join(self.INBOX_ITEM_COLS)} FROM inbox_items WHERE lane = ? "
             f"AND received_at >= ?{owned} ORDER BY received_at DESC, id ASC LIMIT ?",
