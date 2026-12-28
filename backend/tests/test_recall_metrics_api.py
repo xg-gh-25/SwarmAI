@@ -1,85 +1,14 @@
-"""Tests for the recall-metrics VISIBILITY layer (unified-recall Run 3, run_35f42b75).
-
-Run 3 adds the READ side on top of Run 2's collecting substrate:
-  - db.get_recall_metrics_summary(window_hours, context) — count/p50/p95 latency by
-    (context, domain), percentiles computed READ-SIDE in Python from raw rows
-    (SQLite has no percentile fn; design §3.3 forbids pre-aggregation);
+"""Tests for the retention of the recall metrics (unified-recall Run 3, run_35f42b75):
   - db.prune_recall_metrics(days) — age-based retention DELETE (bounds unbounded growth);
   - recall_metrics.flush_once() now prunes AFTER inserting (retention folded into the
     existing 5-min loop, no new scheduler);
-  - GET /api/recall/metrics — read-only endpoint over the TABLE (never the in-memory rings).
 
-These pin the load-bearing behaviors Gate-1 flagged:
-  - percentiles match the manual percentile of the inserted rows (correctness);
-  - the endpoint reads the TABLE and does NOT drain the in-memory rings (no double-drain);
+These pin the load-bearing behavior Gate-1 flagged:
   - the prune cutoff is formatted LOCAL-NAIVE '%Y-%m-%dT%H:%M:%S' to MATCH the writer
     (bulk_insert_recall_metrics, sqlite.py) — NOT a UTC-suffixed form, or the lexicographic
     string compare would delete the wrong rows (Gate-1 SSA(b) latent bug).
 """
 import pytest
-
-
-class TestPercentileSummary:
-    """get_recall_metrics_summary computes count/p50/p95 read-side from raw rows."""
-
-    @pytest.mark.asyncio
-    async def test_percentiles_match_manual(self, tmp_path):
-        from database.sqlite import SQLiteDatabase
-        db = SQLiteDatabase(str(tmp_path / "d.db"))
-        await db.initialize()
-        # 5 known latencies for one (context, domain): [10,20,30,40,50]
-        samples = [
-            {"context": "library_overlay", "domains": "library,codeintel",
-             "latency_ms": v, "hit_count": 1}
-            for v in (10.0, 20.0, 30.0, 40.0, 50.0)
-        ]
-        await db.bulk_insert_recall_metrics(samples)
-        rows = await db.get_recall_metrics_summary()
-        # exactly one group (library_overlay, "library,codeintel")
-        grp = [r for r in rows if r["context"] == "library_overlay"]
-        assert len(grp) == 1, "one group per (context, domain)"
-        g = grp[0]
-        assert g["count"] == 5
-        # nearest-rank percentile: p50 of [10..50] = 30, p95 = 50
-        assert g["p50_ms"] == 30.0, f"p50 wrong: {g['p50_ms']}"
-        assert g["p95_ms"] == 50.0, f"p95 wrong: {g['p95_ms']}"
-
-    @pytest.mark.asyncio
-    async def test_groups_by_context_and_domain(self, tmp_path):
-        from database.sqlite import SQLiteDatabase
-        db = SQLiteDatabase(str(tmp_path / "d.db"))
-        await db.initialize()
-        await db.bulk_insert_recall_metrics([
-            {"context": "session_prompt", "domains": "ddd", "latency_ms": 100.0, "hit_count": 1},
-            {"context": "session_prompt", "domains": "ddd", "latency_ms": 200.0, "hit_count": 1},
-            {"context": "library_overlay", "domains": "library,codeintel", "latency_ms": 50.0, "hit_count": 1},
-        ])
-        rows = await db.get_recall_metrics_summary()
-        keys = {(r["context"], r["domain"]) for r in rows}
-        assert ("session_prompt", "ddd") in keys
-        assert ("library_overlay", "library,codeintel") in keys
-        sp = next(r for r in rows if r["context"] == "session_prompt")
-        assert sp["count"] == 2
-
-    @pytest.mark.asyncio
-    async def test_context_filter(self, tmp_path):
-        from database.sqlite import SQLiteDatabase
-        db = SQLiteDatabase(str(tmp_path / "d.db"))
-        await db.initialize()
-        await db.bulk_insert_recall_metrics([
-            {"context": "session_prompt", "domains": "ddd", "latency_ms": 100.0, "hit_count": 1},
-            {"context": "library_overlay", "domains": "library", "latency_ms": 50.0, "hit_count": 1},
-        ])
-        rows = await db.get_recall_metrics_summary(context="library_overlay")
-        assert all(r["context"] == "library_overlay" for r in rows)
-        assert len(rows) == 1
-
-    @pytest.mark.asyncio
-    async def test_empty_table_returns_empty(self, tmp_path):
-        from database.sqlite import SQLiteDatabase
-        db = SQLiteDatabase(str(tmp_path / "d.db"))
-        await db.initialize()
-        assert await db.get_recall_metrics_summary() == []
 
 
 class TestRetentionPrune:

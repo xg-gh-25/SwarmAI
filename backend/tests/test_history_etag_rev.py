@@ -98,7 +98,8 @@ async def test_each_message_lists_the_rows_it_holds_and_their_revs():
     for i, (rid, role, content) in enumerate(rows):
         await db.messages.put({"id": f"{sid}-{rid}", "session_id": sid, "role": role,
                                "content": content, "created_at": f"{t}{i}"})
-    revs = await db.row_revs([f"{sid}-{r[0]}" for r in rows])
+    changes = await db.transcript_since(sid, 0)
+    revs = {m["id"]: rev for rev, m in changes["messages"]}
     body = json.loads((await _history(sid)).body)
     assert [m["id"] for m in body] == [f"{sid}-u1", f"{sid}-a1"]          # a1 + a2 merged
     assert body[0]["row_revs"] == {f"{sid}-u1": revs[f"{sid}-u1"]}

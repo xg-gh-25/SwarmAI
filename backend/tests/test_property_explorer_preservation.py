@@ -564,7 +564,6 @@ class TestSkillTierPrecedence:
 _PORCELAIN_CASES: list[tuple[str, str, str]] = [
     # (xy_code, description, expected_status)
     ("??", "untracked file", "untracked"),
-    ("!!", "ignored file", "ignored"),
     ("M ", "modified in index", "modified"),
     (" M", "modified in worktree", "modified"),
     ("MM", "modified in both", "modified"),
@@ -727,5 +726,5 @@ class TestGitStatusCodeParsing:
         )
         assert result[filepath] in (
             "untracked", "modified", "added", "deleted",
-            "renamed", "conflicting", "ignored",
+            "renamed", "conflicting",
         ), f"Status should be a known value, got {result[filepath]!r}"

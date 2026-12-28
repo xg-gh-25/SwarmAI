@@ -216,9 +216,9 @@ async def test_db_compaction_roundtrip(tmp_path):
     assert [r["summary"] for r in rows] == ["first", "second"]
     assert rows[0]["pre_tokens"] == 750_361 and rows[1]["trigger"] == "manual"
     assert (await db.get_latest_compaction("s1"))["id"] == r2["id"]
-    assert await db.count_compactions("s1") == 2
+    assert len(await db.list_compactions("s1")) == 2
     assert await db.delete_compactions_by_session("s1") == 2
-    assert await db.get_latest_compaction("s1") is None and await db.count_compactions("s2") == 1
+    assert await db.get_latest_compaction("s1") is None and len(await db.list_compactions("s2")) == 1
 
 
 @pytest.mark.asyncio
@@ -419,18 +419,6 @@ async def test_history_endpoint_splices_and_etag_counts_compactions():
 
 
 @pytest.mark.asyncio
-async def test_db_signature_changes_when_a_late_summary_lands(tmp_path):
-    from database.sqlite import SQLiteDatabase
-    db = SQLiteDatabase(str(tmp_path / "sig.db"))
-    await db.initialize()
-    rec = cs.build_record(None, "")
-    await db.insert_compaction("s", rec)
-    before = await db.compaction_signature("s")
-    await db.update_compaction_summary(rec["id"], "late summary")
-    assert await db.compaction_signature("s") != before
-
-
-@pytest.mark.asyncio
 async def test_hook_drops_a_leftover_summary_and_retries_a_late_update():
     ctx: dict = {cs._PENDING_KEY: "left by an interrupted compaction"}
     await cs.on_post_compact(ctx, "")  # this compaction produced no text
@@ -487,5 +475,5 @@ async def test_deleting_a_sessions_messages_deletes_its_compactions(tmp_path):
     await db.insert_compaction("s1", cs.build_record(None, "summary"))
     await db.insert_compaction("s2", cs.build_record(None, "other"))
     await db.messages.delete_by_session("s1")
-    assert await db.count_compactions("s1") == 0
-    assert await db.count_compactions("s2") == 1
+    assert await db.list_compactions("s1") == []
+    assert len(await db.list_compactions("s2")) == 1

@@ -123,7 +123,7 @@ async def test_legacy_rows_default_sent_1(db_path: Path):
 async def pending(db_path: Path, monkeypatch):
     """Migrated DB + a session_pending store bound to it.
 
-    session_pending reaches the messages table via its own _WALConnection on
+    session_pending reaches the messages table via its own connection on
     db.messages.db_path, so we point the global db singleton at our tmp DB.
     """
     db = await _make_migrated_db(db_path)

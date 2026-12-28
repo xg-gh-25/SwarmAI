@@ -1,35 +1,13 @@
-"""Workspace schemas: the workspace filesystem tree node and the singleton SwarmWS
-workspace configuration.
+"""Workspace schemas: the singleton SwarmWS workspace configuration.
 
 Key public symbols:
 
-- ``TreeNodeResponse``              — Recursive model for workspace filesystem tree nodes
 - ``WorkspaceConfigResponse``       — Singleton SwarmWS workspace configuration response
 
-Requirements: 10.1, 15.1, 19.2, 19.4, 19.5
+Requirements: 19.2, 19.4, 19.5
 """
-from typing import Literal, Optional
+from typing import Optional
 from pydantic import BaseModel, Field
-
-
-# ============================================================================
-# Workspace Filesystem Tree
-# ============================================================================
-
-class TreeNodeResponse(BaseModel):
-    """A single node in the workspace filesystem tree.
-
-    Used by ``GET /api/workspace/tree`` to return the SwarmWS directory
-    structure as nested JSON.  All files are user-manageable — no lock
-    badges or system-managed restrictions.
-
-    Requirements: 10.1, 15.1
-    """
-
-    name: str
-    path: str                          # relative to workspace root
-    type: Literal["file", "directory"]
-    children: Optional[list["TreeNodeResponse"]] = None
 
 
 # ============================================================================

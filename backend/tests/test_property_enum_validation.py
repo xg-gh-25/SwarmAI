@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from schemas.todo import ToDoStatus, ToDoSourceType, Priority, ToDoCreate, ToDoUpdate
 
 # --- ChatThread enums ---
-from schemas.chat_thread import ChatMode, MessageRole, SummaryType, ChatThreadCreate, ChatMessageCreate
+from schemas.chat_thread import ChatMode, MessageRole, ChatThreadCreate, ChatMessageCreate
 from tests.helpers import PROPERTY_SETTINGS
 
 
@@ -157,7 +157,6 @@ class TestChatThreadEnumValidation:
 
     EXPECTED_MODES = {"explore", "execute"}
     EXPECTED_ROLES = {"user", "assistant", "tool", "system"}
-    EXPECTED_SUMMARY_TYPES = {"rolling", "final"}
 
     @given(mode=st.sampled_from(list(ChatMode)))
     @PROPERTY_SETTINGS
@@ -170,12 +169,6 @@ class TestChatThreadEnumValidation:
     def test_all_message_role_values_are_valid(self, role: MessageRole):
         """Every MessageRole enum member has a value in the expected set."""
         assert role.value in self.EXPECTED_ROLES
-
-    @given(summary_type=st.sampled_from(list(SummaryType)))
-    @PROPERTY_SETTINGS
-    def test_all_summary_type_values_are_valid(self, summary_type: SummaryType):
-        """Every SummaryType enum member has a value in the expected set."""
-        assert summary_type.value in self.EXPECTED_SUMMARY_TYPES
 
     @given(invalid_mode=invalid_enum_strategy)
     @PROPERTY_SETTINGS
@@ -209,11 +202,6 @@ class TestChatThreadEnumValidation:
         """MessageRole enum has exactly the expected members."""
         actual = {r.value for r in MessageRole}
         assert actual == self.EXPECTED_ROLES
-
-    def test_summary_type_enum_completeness(self):
-        """SummaryType enum has exactly the expected members."""
-        actual = {s.value for s in SummaryType}
-        assert actual == self.EXPECTED_SUMMARY_TYPES
 
 
 class TestCrossEntityPriorityConsistency:

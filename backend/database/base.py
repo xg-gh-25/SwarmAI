@@ -35,10 +35,6 @@ class BaseTable(ABC, Generic[T]):
         """Update an item."""
         pass
 
-    async def list_by_session(self, session_id: str) -> list[T]:
-        """List items by session ID. Override in subclasses that support this."""
-        raise NotImplementedError("list_by_session not implemented for this table")
-
 class BaseDatabase(ABC):
     """Abstract base class for database clients."""
 
@@ -88,12 +84,6 @@ class BaseDatabase(ABC):
     @abstractmethod
     def channel_messages(self) -> BaseTable:
         """Get the channel messages table."""
-        pass
-
-    @property
-    @abstractmethod
-    def channel_user_identities(self) -> BaseTable:
-        """Get the channel user identities table (cross-channel session sharing)."""
         pass
 
     @abstractmethod

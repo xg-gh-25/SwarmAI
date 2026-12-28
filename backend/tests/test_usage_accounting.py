@@ -110,8 +110,7 @@ async def test_a_row_is_written_once():
     t = ua.CliResults()
     rows = t.rows(R1, session_id="s1", pid=11, surface="chat")
     db = database_module.db
-    assert await db.insert_usage_rows(rows) == 1
-    assert await db.insert_usage_rows(rows) == 0             # a replay writes nothing
+    assert ua.insert_now(rows) and ua.insert_now(rows)       # a replay writes nothing
     import aiosqlite
     async with aiosqlite.connect(db.db_path) as conn:
         got = await (await conn.execute("SELECT surface, model, cache_write, cost_usd, kind FROM usage_ledger")).fetchall()

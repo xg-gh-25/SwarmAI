@@ -43,54 +43,6 @@ def dumps_json(value) -> str:
     """
     return json.dumps(value, ensure_ascii=False)
 
-# Constants
-DEFAULT_AUDIT_LOG_LIMIT: int = 100
-
-
-class _WALConnection:
-    """Wrapper around aiosqlite.connect that enables WAL mode and busy timeout.
-
-    WAL (Write-Ahead Logging) mode allows readers and writers to operate
-    concurrently without blocking each other — critical when multiple
-    chat sessions save messages in parallel.
-
-    WAL mode is set once per db_path per process (it persists in the DB file).
-    Busy timeout (100ms) is short — just enough to handle brief lock
-    contention.  Application-level retry (SQLiteTable.put: 50+200+500ms)
-    controls the actual backoff strategy.  Previously this was 5000ms which
-    meant SQLite's internal wait dominated and app retries never fired.
-    Total worst-case: 100ms (SQLite) × 3 attempts + 750ms (app sleep) ≈ 1050ms.
-    """
-
-    # Class-level set: tracks which db_paths have had WAL mode enabled
-    # this process.  WAL persists in the DB file, so this is idempotent
-    # across restarts.
-    _wal_initialized: ClassVar[set] = set()
-
-    def __init__(self, db_path: str):
-        self._db_path = db_path
-        self._conn = None
-
-    async def __aenter__(self):
-        self._conn = await aiosqlite.connect(self._db_path)
-        # Enable WAL mode if not already done for this db_path in this process.
-        if self._db_path not in _WALConnection._wal_initialized:
-            await self._conn.execute("PRAGMA journal_mode=WAL")
-            await self._conn.execute("PRAGMA busy_timeout=5000")
-            # Checkpoint every 1000 pages (~4MB) to prevent WAL bloat.
-            # Without this, WAL grows unbounded until a reader closes.
-            await self._conn.execute("PRAGMA wal_autocheckpoint=1000")
-            _WALConnection._wal_initialized.add(self._db_path)
-            logger.info("SQLite WAL mode enabled for %s", self._db_path)
-        else:
-            # Still set busy_timeout per connection (not persisted in DB file)
-            await self._conn.execute("PRAGMA busy_timeout=5000")
-        return self._conn
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        if self._conn:
-            await self._conn.__aexit__(exc_type, exc_val, exc_tb)
-
 
 class PoolBorrowTimeout(Exception):
     """Raised when a read-pool borrow can't be satisfied within borrow_timeout.
@@ -285,8 +237,7 @@ class _ConnectionPool:
 class _PoolBorrow:
     """Async-context-manager returned by ``_ConnectionPool.borrow()``.
 
-    Same ``async with ... as conn`` shape as the legacy ``_WALConnection`` so the
-    56 call sites are unchanged (strangler-fig). Guarantees return-to-pool on the
+    Used as ``async with ... as conn``. Guarantees return-to-pool on the
     exception path (AC5) and typed timeout on read-pool exhaustion (AC8).
     """
 
@@ -347,8 +298,8 @@ class _PoolBorrow:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pool = self._pool
         if self._is_write:
-            # BEHAVIOR-PRESERVING SAFETY NET: the legacy _WALConnection closed the
-            # connection on exit, and sqlite (isolation_level='') implicitly opens a
+            # BEHAVIOR-PRESERVING SAFETY NET: a connection used to be closed
+            # on exit, and sqlite (isolation_level='') implicitly opens a
             # transaction on DML — so any write NOT explicitly committed by the call
             # site was DISCARDED on close. A persistent pooled write conn is NOT
             # closed between borrows, so a dangling uncommitted transaction would
@@ -390,24 +341,6 @@ class _PoolBorrow:
 # hand out connections bound to a dead loop. In production there is exactly one
 # long-lived loop, so this degenerates to one pool per db_path.
 _POOL_REGISTRY: dict[tuple[str, int], _ConnectionPool] = {}
-
-
-def _percentile(sorted_values: list[float], pct: float) -> float:
-    """Nearest-rank percentile of an ALREADY-SORTED, non-empty list.
-
-    Used by get_recall_metrics_summary — SQLite has no percentile function, so p50/p95
-    are computed read-side from the raw latency rows. Nearest-rank (not interpolated):
-    for [10,20,30,40,50], p50→30, p95→50. Returns 0.0 for an empty list (defensive; the
-    caller only passes non-empty groups). rounded to 0.1ms for a clean UI read-out.
-    """
-    n = len(sorted_values)
-    if n == 0:
-        return 0.0
-    # nearest-rank: rank = ceil(pct/100 * n), 1-based → index rank-1, clamped.
-    import math
-    rank = max(1, math.ceil((pct / 100.0) * n))
-    idx = min(rank - 1, n - 1)
-    return round(float(sorted_values[idx]), 1)
 
 
 def _get_pool(db_path: str) -> _ConnectionPool:
@@ -1173,35 +1106,6 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
                 (session_id, limit))
             return [self._row_to_dict(row) for row in await cursor.fetchall()]
 
-    async def get_last_by_session(
-        self, session_id: str, role: str | None = None,
-        *, include_pending: bool = False,
-    ) -> dict | None:
-        """Return the most recent message for a session, optionally filtered by role.
-
-        By default excludes unsent pending rows (sent=0). Pass
-        ``include_pending=True`` to consider them (Root-1 SSOT Phase 2).
-        """
-        sent_clause = "" if include_pending else f" AND {self._PENDING_EXCLUDE_SQL}"
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            if role:
-                query = (
-                    f"SELECT * FROM {self.table_name} "
-                    f"WHERE session_id = ? AND role = ?{sent_clause} "
-                    "ORDER BY created_at DESC LIMIT 1"
-                )
-                params = (session_id, role)
-            else:
-                query = (
-                    f"SELECT * FROM {self.table_name} "
-                    f"WHERE session_id = ?{sent_clause} ORDER BY created_at DESC LIMIT 1"
-                )
-                params = (session_id,)
-            async with conn.execute(query, params) as cursor:
-                row = await cursor.fetchone()
-                return self._row_to_dict(row) if row else None
-
 
 class SQLiteMCPServersTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for MCP servers with system resource querying support."""
@@ -1284,10 +1188,6 @@ class SQLiteChannelSessionsTable(SQLiteTable[T], Generic[T]):
                 return [self._row_to_dict(row) for row in rows]
 
 
-class SQLiteChannelUserIdentitiesTable(SQLiteTable[T], Generic[T]):
-    """Maps platform-specific sender IDs to unified user keys."""
-
-
 class SQLiteChannelMessagesTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for channel messages."""
 
@@ -1351,17 +1251,6 @@ class WorkspaceScopedTable(SQLiteTable[T], Generic[T]):
             async with conn.execute(query, params) as cursor:
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
-
-
-    async def delete_by_workspace(self, workspace_id: str) -> int:
-        """Delete all items for a workspace. Returns count of deleted items."""
-        async with self._get_connection() as conn:
-            cursor = await conn.execute(
-                f"DELETE FROM {self.table_name} WHERE workspace_id = ?",
-                (workspace_id,)
-            )
-            await conn.commit()
-            return cursor.rowcount
 
 
 class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
@@ -1629,60 +1518,6 @@ class SQLiteChatThreadsTable(SQLiteTable[T], Generic[T]):
                 return row[0] if row else -1
 
 
-class SQLiteThreadSummariesTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for Thread Summaries.
-    
-    Thread summaries only have updated_at (no created_at) since they are
-    rolling summaries that get updated over time.
-    """
-
-    async def put(self, item: T) -> T:
-        """Insert or update a thread summary."""
-        if "id" not in item:
-            item["id"] = str(uuid4())
-        item["updated_at"] = datetime.now().isoformat()
-
-        # Get existing item to decide insert vs update
-        existing = await self.get(item["id"])
-
-        async with self._get_connection() as conn:
-            if existing:
-                # Update
-                columns = [k for k in item.keys() if k != "id"]
-                set_clause = ", ".join(f"{col} = ?" for col in columns)
-                values = [self._serialize_value(item[col]) for col in columns]
-                values.append(item["id"])
-
-                await conn.execute(
-                    f"UPDATE {self.table_name} SET {set_clause} WHERE id = ?",
-                    values
-                )
-            else:
-                # Insert
-                columns = list(item.keys())
-                placeholders = ", ".join("?" for _ in columns)
-                values = [self._serialize_value(item[col]) for col in columns]
-
-                await conn.execute(
-                    f"INSERT INTO {self.table_name} ({', '.join(columns)}) VALUES ({placeholders})",
-                    values
-                )
-
-            await conn.commit()
-        return item
-
-
-    async def delete_by_thread(self, thread_id: str) -> int:
-        """Delete all summaries for a thread."""
-        async with self._get_connection() as conn:
-            cursor = await conn.execute(
-                f"DELETE FROM {self.table_name} WHERE thread_id = ?",
-                (thread_id,)
-            )
-            await conn.commit()
-            return cursor.rowcount
-
-
 class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for Chat Messages.
     
@@ -1707,17 +1542,6 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
             )
             await conn.commit()
         return item
-
-
-    async def delete_by_thread(self, thread_id: str) -> int:
-        """Delete all messages for a thread."""
-        async with self._get_connection() as conn:
-            cursor = await conn.execute(
-                f"DELETE FROM {self.table_name} WHERE thread_id = ?",
-                (thread_id,)
-            )
-            await conn.commit()
-            return cursor.rowcount
 
 
 # Schema version history (append-only, never reorder):
@@ -2593,7 +2417,6 @@ class SQLiteDatabase(BaseDatabase):
         self._channels = SQLiteTable[dict]("channels", self.db_path)
         self._channel_sessions = SQLiteChannelSessionsTable[dict]("channel_sessions", self.db_path)
         self._channel_messages = SQLiteChannelMessagesTable[dict]("channel_messages", self.db_path)
-        self._channel_user_identities = SQLiteChannelUserIdentitiesTable[dict]("channel_user_identities", self.db_path)
         self._workspace_config = SQLiteWorkspaceConfigTable[dict]("workspace_config", self.db_path)
         # Daily Work Operating Loop tables
         self._todos = SQLiteToDosTable[dict]("todos", self.db_path)
@@ -2601,7 +2424,6 @@ class SQLiteDatabase(BaseDatabase):
         # Workspace configuration tables
         # Chat thread tables
         self._chat_threads = SQLiteChatThreadsTable[dict]("chat_threads", self.db_path)
-        self._thread_summaries = SQLiteThreadSummariesTable[dict]("thread_summaries", self.db_path)
         self._chat_messages = SQLiteChatMessagesTable[dict]("chat_messages", self.db_path)
 
     async def initialize(self, skip_init: bool = False) -> None:
@@ -2624,7 +2446,6 @@ class SQLiteDatabase(BaseDatabase):
                 async with aiosqlite.connect(str(self.db_path)) as conn:
                     await conn.execute("PRAGMA journal_mode=WAL")
                     await conn.execute("PRAGMA busy_timeout=5000")
-                    _WALConnection._wal_initialized.add(str(self.db_path))
                     await self._run_migrations(conn)
             self._initialized = True
             return
@@ -2644,7 +2465,6 @@ class SQLiteDatabase(BaseDatabase):
                 # contention from parallel sessions without app-level retry.
                 await conn.execute("PRAGMA journal_mode=WAL")
                 await conn.execute("PRAGMA busy_timeout=5000")
-                _WALConnection._wal_initialized.add(str(self.db_path))
                 logger.info("DB init: WAL mode enabled")
 
                 await conn.executescript(self.SCHEMA)
@@ -3007,7 +2827,7 @@ class SQLiteDatabase(BaseDatabase):
                 CREATE TABLE IF NOT EXISTS recall_metrics (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     -- LOCAL-NAIVE default (no 'Z') to MATCH bulk_insert_recall_metrics'
-                    -- writer format — get_recall_metrics_summary/prune_recall_metrics
+                    -- writer format — get_recall_hit_windows/prune_recall_metrics
                     -- do lexicographic string compares on this column, so a UTC-'Z'
                     -- default would sort AFTER every written row and silently escape both
                     -- the window filter and the retention DELETE (Run-3 review LOW). The
@@ -4604,11 +4424,6 @@ class SQLiteDatabase(BaseDatabase):
         return self._channel_messages
 
     @property
-    def channel_user_identities(self) -> SQLiteChannelUserIdentitiesTable:
-        """Get the channel user identities table (cross-channel session sharing)."""
-        return self._channel_user_identities
-
-    @property
     def workspace_config(self) -> SQLiteWorkspaceConfigTable:
         """Get the workspace_config table (singleton SwarmWS config)."""
         return self._workspace_config
@@ -4627,11 +4442,6 @@ class SQLiteDatabase(BaseDatabase):
     def chat_threads(self) -> SQLiteChatThreadsTable:
         """Get the chat threads table."""
         return self._chat_threads
-
-    @property
-    def thread_summaries(self) -> SQLiteThreadSummariesTable:
-        """Get the thread summaries table."""
-        return self._thread_summaries
 
     @property
     def chat_messages(self) -> SQLiteChatMessagesTable:
@@ -4653,19 +4463,6 @@ class SQLiteDatabase(BaseDatabase):
             return True
         except Exception:
             return False
-
-    # ── Token Usage Tracking ─────────────────────────────────────────────
-    async def insert_usage_rows(self, rows: list[dict]) -> int:
-        """Insert usage ledger rows (core/usage_accounting); a row whose ``dedup_key``
-        is already there is skipped. Returns how many were written."""
-        if not rows:
-            return 0
-        sql, values = usage_ledger_insert_sql(), usage_ledger_values(rows)
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            before = conn.total_changes
-            await conn.executemany(sql, values)
-            await conn.commit()
-            return conn.total_changes - before
 
     # ── Send requests (schema v14, core/send_requests.py) ─────────────
     SEND_REQUEST_COLS = ("client_id", "session_id", "status", "owner",
@@ -4785,16 +4582,6 @@ class SQLiteDatabase(BaseDatabase):
         return {"rev": current, "reset": deleted > rev,
                 "messages": [(m.pop("_rev"), self._messages._row_to_dict(m)) for m in msgs],
                 "compactions": [(c.pop("_rev"), c) for c in comps]}
-
-    async def row_revs(self, row_ids: list[str]) -> dict[str, int]:
-        """The rev of each row (messages / compactions) that has one."""
-        if not row_ids:
-            return {}
-        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
-            cursor = await conn.execute(
-                f"SELECT row_id, rev FROM transcript_revs WHERE row_id IN ({', '.join('?' for _ in row_ids)})",
-                tuple(row_ids))
-            return {r[0]: int(r[1]) for r in await cursor.fetchall()}
 
     # ── Post-session hooks: how far they covered a session ────────────
     # ``sessions.metadata.hooks_rev``: the rev of the session's last message when a hook
@@ -5856,10 +5643,10 @@ class SQLiteDatabase(BaseDatabase):
         draft's maker, whether the sent text is the draft's text unchanged, and the send's
         origin (``click`` or ``auto:<producer>``)."""
         return await self._inbox_fetch(
-            "SELECT s.id, s.item_id, s.source_id, d.model, (s.text = d.text), s.origin "
+            "SELECT s.source_id, d.model, (s.text = d.text), s.origin "
             "FROM inbox_sends s JOIN inbox_drafts d ON d.id = s.draft_id WHERE s.status = 'sent' "
             "AND COALESCE(s.sent_at, s.created_at) >= ?", (since,),
-            ("id", "item_id", "source_id", "model", "unedited", "origin"))
+            ("source_id", "model", "unedited", "origin"))
 
     async def inbox_put_trend_summary(self, row: dict) -> None:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
@@ -5960,23 +5747,6 @@ class SQLiteDatabase(BaseDatabase):
             row = await cursor.fetchone()
         return dict(zip(self._COMPACTION_COLS, row)) if row else None
 
-    async def count_compactions(self, session_id: str) -> int:
-        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
-            cursor = await conn.execute(
-                "SELECT COUNT(*) FROM compactions WHERE session_id = ?", (session_id,))
-            row = await cursor.fetchone()
-        return int(row[0]) if row else 0
-
-    async def compaction_signature(self, session_id: str) -> str:
-        """"<count>.<total summary chars>" — changes when a row is added AND when
-        a late summary lands on an existing row (history ETag)."""
-        async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
-            cursor = await conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(LENGTH(summary)), 0) FROM compactions "
-                "WHERE session_id = ?", (session_id,))
-            row = await cursor.fetchone()
-        return f"{int(row[0])}.{int(row[1])}" if row else "0.0"
-
     async def delete_compactions_by_session(self, session_id: str) -> int:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             cursor = await conn.execute(
@@ -6028,69 +5798,6 @@ class SQLiteDatabase(BaseDatabase):
             logger.warning("Failed to bulk-insert recall metrics", exc_info=True)
             return 0
 
-    async def get_recall_metrics_summary(
-        self, window_hours: "int | None" = None, context: "str | None" = None
-    ) -> list[dict]:
-        """Aggregate recall_metrics into count/p50/p95 latency by (context, domain).
-
-        The READ side of the recall-metrics visibility layer (Run 3). Percentiles are
-        computed READ-SIDE in Python from the raw rows — SQLite has no percentile
-        function, and the design (§3.3) forbids pre-aggregation (it would permanently
-        destroy the latency distribution). Row volume is tiny (session once/session +
-        overlay per-search, bounded by retention), so fetch-and-sort is cheap.
-
-        Read-only: a single SELECT via a readonly pooled borrow. It reads the TABLE only
-        and NEVER touches core.recall_metrics' in-memory rings (no double-drain).
-
-        Args:
-            window_hours: if set, only rows with timestamp >= now-window (local-naive,
-                matching the writer's format); None = all-time.
-            context: if set, restrict to that one recall context.
-
-        Returns: list of {context, domain, count, p50_ms, p95_ms}, one per
-        (context, domains) group. Never raises (observability read) — [] on error.
-        """
-        try:
-            clauses: list[str] = []
-            params: list = []
-            if window_hours is not None:
-                from datetime import datetime, timedelta
-                # Cutoff MUST match the writer's LOCAL-NAIVE '%Y-%m-%dT%H:%M:%S' format
-                # (bulk_insert_recall_metrics) — a UTC-suffixed form would string-compare
-                # wrong against the suffix-less rows (Gate-1 SSA(b)).
-                cutoff = (datetime.now() - timedelta(hours=window_hours)).strftime(
-                    "%Y-%m-%dT%H:%M:%S")
-                clauses.append("timestamp >= ?")
-                params.append(cutoff)
-            if context:
-                clauses.append("context = ?")
-                params.append(context)
-            where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-            groups: dict[tuple, list[float]] = {}
-            async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
-                cursor = await conn.execute(
-                    f"SELECT context, domains, latency_ms FROM recall_metrics{where}",
-                    params,
-                )
-                for ctx, dom, lat in await cursor.fetchall():
-                    groups.setdefault((ctx, dom), []).append(float(lat))
-            out: list[dict] = []
-            for (ctx, dom), lats in groups.items():
-                lats.sort()
-                out.append({
-                    "context": ctx,
-                    "domain": dom,
-                    "count": len(lats),
-                    "p50_ms": _percentile(lats, 50),
-                    "p95_ms": _percentile(lats, 95),
-                })
-            # Stable order: by context then domain, so the dashboard render is deterministic.
-            out.sort(key=lambda r: (r["context"], r["domain"]))
-            return out
-        except Exception:
-            logger.warning("Failed to summarize recall metrics", exc_info=True)
-            return []
-
     async def get_recall_hit_windows(self, days: int = 7, now: "Optional[datetime]" = None) -> dict:
         """Per recall context, how many recalls ran and how many brought something back,
         in the last ``days`` days and in the ``days`` days before that.
@@ -6100,7 +5807,7 @@ class SQLiteDatabase(BaseDatabase):
         number of DDD sections found). Windows: this one is ``[now - days, now]``, the one
         before ``[now - 2*days, now - days)``. The cutoffs are formatted LOCAL-NAIVE
         ``%Y-%m-%dT%H:%M:%S`` to MATCH the writer (bulk_insert_recall_metrics): the column
-        is compared as a string, as in get_recall_metrics_summary. Rows not yet flushed
+        is compared as a string. Rows not yet flushed
         from the in-memory rings (at most the ~5-min flush interval) are not counted.
         Read-only, one SELECT; never raises ({} on error)."""
         try:

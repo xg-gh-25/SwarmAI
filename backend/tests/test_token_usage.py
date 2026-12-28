@@ -14,6 +14,7 @@ Acceptance criteria:
 import pytest
 
 import database as database_module
+from tests.usage_rows import put_usage_rows
 
 
 _N = iter(range(10**9))
@@ -28,7 +29,7 @@ async def _spend(db, *, session_id=None, source="cli", input_tokens=0, output_to
                   tokens={"input": input_tokens, "output": output_tokens, "cache_read": cache_read_tokens,
                           "cache_write": cache_create_tokens},
                   cost=cost_usd, cost_source="cli", dedup_key=f"t:{next(_N)}", session_id=session_id)
-    await db.insert_usage_rows([row])
+    put_usage_rows(db, [row])
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +129,7 @@ class TestTokenUsageDB:
         early = (local_midnight + timedelta(minutes=1)).astimezone(timezone.utc).isoformat(timespec="seconds")
         rows = [ua._row(surface="chat", model="m", tokens={"output": n}, cost=c, cost_source="cli",
                         dedup_key=f"day:{n}", at_utc=at) for n, c, at in ((100, 1.0, late), (7, 0.25, early))]
-        await db.insert_usage_rows(rows)
+        put_usage_rows(db, rows)
         summary = await db.get_token_usage_summary()
         assert (summary["total_tokens"], summary["today_tokens"]) == (107, 7)
         assert (summary["total_cost_usd"], summary["today_cost_usd"]) == (1.25, 0.25)

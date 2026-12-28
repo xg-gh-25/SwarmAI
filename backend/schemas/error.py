@@ -53,14 +53,3 @@ class ValidationErrorResponse(ErrorResponse):
         default_factory=list,
         description="List of field-specific validation errors"
     )
-
-
-class RateLimitErrorResponse(ErrorResponse):
-    """Extended error response for rate limit errors."""
-
-    code: str = "RATE_LIMIT_EXCEEDED"
-    retry_after: int = Field(
-        ...,
-        description="Seconds until rate limit resets",
-        examples=[60]
-    )

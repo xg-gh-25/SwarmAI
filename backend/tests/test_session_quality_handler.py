@@ -481,13 +481,14 @@ def _ledger_db(tmp_path, rows):
     """A database whose usage ledger holds ``rows`` (dicts over usage_accounting._row)."""
     from core import usage_accounting as ua
     from database.sqlite import SQLiteDatabase
+    from tests.usage_rows import put_usage_rows
     db = SQLiteDatabase(str(tmp_path / "t.db"))
     asyncio.run(db.initialize())
-    asyncio.run(db.insert_usage_rows([ua._row(
+    put_usage_rows(db, [ua._row(
         surface=r.get("surface", "chat"), model=r.get("model", "us.anthropic.claude-opus-5-5"),
         tokens={"input": 1, "output": 1, "cache_read": 0, "cache_write": 0}, cost=r["cost"],
         cost_source="cli", dedup_key=r["key"], at_utc=r["at"], machine=r.get("machine", "host"),
-        session_id=r.get("sid", "a")) for r in rows]))
+        session_id=r.get("sid", "a")) for r in rows])
     return db
 
 

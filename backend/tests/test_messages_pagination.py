@@ -226,18 +226,3 @@ async def test_paginated_excludes_pending_all_modes(db_path, messages_table):
     # include_pending=True restores p2
     allrows = await messages_table.list_by_session_paginated(sid, limit=10, include_pending=True)
     assert {m["id"] for m in allrows} == {"p1", "p2", "p3"}
-
-
-@pytest.mark.asyncio
-async def test_get_last_by_session_skips_pending(db_path, messages_table):
-    """get_last_by_session default returns last SENT row, not a newer pending one."""
-    await _init_schema(db_path)
-    sid = "sess-last"
-    await _insert_message(db_path, "L1", sid, "2024-01-01T00:00:01", sent=1)
-    await _insert_message(db_path, "L2", sid, "2024-01-01T00:00:02", sent=0)  # newer, pending
-
-    last = await messages_table.get_last_by_session(sid)
-    assert last is not None and last["id"] == "L1"
-
-    last_incl = await messages_table.get_last_by_session(sid, include_pending=True)
-    assert last_incl["id"] == "L2"

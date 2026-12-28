@@ -11,7 +11,6 @@ from pydantic import ValidationError
 from core.exceptions import (
     AppException,
     ValidationException,
-    RateLimitException,
 )
 from schemas.error import ErrorResponse, ValidationErrorResponse, ValidationErrorDetail
 
@@ -64,20 +63,6 @@ async def app_exception_handler(request: Request, exc: AppException) -> JSONResp
         return JSONResponse(
             status_code=exc.status_code,
             content=response.model_dump(exclude_none=True),
-        )
-
-    # Handle rate limit exceptions with retry_after header
-    if isinstance(exc, RateLimitException):
-        return JSONResponse(
-            status_code=exc.status_code,
-            content=create_error_response(
-                code=exc.code,
-                message=exc.message,
-                detail=exc.detail,
-                suggested_action=exc.suggested_action,
-                request_id=request_id,
-            ),
-            headers={"Retry-After": str(exc.retry_after)},
         )
 
     return JSONResponse(
