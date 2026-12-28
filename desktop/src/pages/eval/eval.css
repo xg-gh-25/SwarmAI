@@ -56,7 +56,7 @@ p.ev-inline > span:first-child:not(:only-child) { flex: 0 1 auto; }
 .ev-steps { font-family: var(--font-family-mono); font-size: var(--text-small); line-height: var(--text-small--line-height); overflow-wrap: anywhere; color: var(--color-text-muted); }
 .ev-steps b { font-weight: 600; color: var(--color-text); }
 .ev-steps li + li { margin-top: 3px; }
-.ev-steps li[data-error], .ev-steps li[data-error] b { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.ev-steps li[data-error], .ev-steps li[data-error] b { color: var(--ink-error); }
 .sf-drawer .lk-open { margin: 6px -8px 0; }
 .sf-drawer .lk-body > h4:first-child { margin-top: 4px; }
 .ev-how { margin-top: 22px; }
@@ -72,7 +72,7 @@ p.ev-inline > span:first-child:not(:only-child) { flex: 0 1 auto; }
 .ev-checks li { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
 .ev-checks li > .material-symbols-outlined { flex: none; color: var(--h); }
 .ev-checks li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.ev-checks em { font-style: normal; color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.ev-checks em { font-style: normal; color: var(--ink-error); }
 
 /* ── live sessions ── */
 .ev-meter { display: flex; align-items: baseline; gap: 12px; }

@@ -6,8 +6,8 @@
  *  - is a child waiting for its lead run not "waiting for you", and does its row offer no
  *    accept or rerun (the backend's actions are rendered as they are);
  *  - is it the shared list of the run's plan: the children not dispatched yet in their step
- *    with what each waits for, one that went out keeping what it waited for; and the run list
- *    when the plan was not read;
+ *    with what each waits for, one that went out keeping what it waited for; and when the plan
+ *    was not read, the same list of the children the runs tell of;
  *  - does "Stop all" call the run's stop, and show only while a child runs;
  *  - does a chat swarm_run block render this card (a dispatch block still renders the
  *    dispatch card).
@@ -93,7 +93,6 @@ describe('SwarmRunCard', () => {
     expect(screen.queryByText('another run')).toBeNull();
     expect(screen.queryByText('an ordinary run')).toBeNull();
     expect(screen.queryByTestId('swarm-out-cmd-accept')).toBeNull();
-    expect(screen.queryByTestId('swarm-out-run-list')).toBeNull();       // each child once
     expect(plan.textContent).not.toMatch(/\bW\d/);
   });
 
@@ -112,7 +111,6 @@ describe('SwarmRunCard', () => {
     svc.plans.mockReturnValue(new Promise(() => {}));
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
     await screen.findByTestId('swarm-run-stop-all');                       // the runs are read
-    expect(screen.queryByTestId('swarm-out-run-list')).toBeNull();
     expect(screen.queryByTestId('rl-list')).toBeNull();
   });
 
@@ -126,10 +124,14 @@ describe('SwarmRunCard', () => {
   ])('lists the children from the runs alone when %s', async (_why, given) => {
     given();
     render(<SwarmRunCard block={{ type: 'swarm_run', runId: RUN, project: 'SwarmAI' }} />);
-    await waitFor(() => expect(screen.getByText('W1 · part 1')).toBeTruthy());
-    expect(within(screen.getByTestId('swarm-out-section-you')).getByText('0')).toBeTruthy();
+    const list = await screen.findByTestId('swarm-run-plan');
+    expect(within(list).getAllByTestId('rl-run').map((e) => [e.dataset.n, e.dataset.state])).toEqual([['1', 'run'], ['2', 'review']]);
+    expect(rowOf(list, 1).textContent).toContain('part 1');
+    expect(within(list).queryByTestId('rl-step-head')).toBeNull();
+    expect(within(list).getByTestId('rl-tally').textContent).not.toContain('for you');
     expect(screen.queryByText('another run')).toBeNull();
-    expect(screen.queryByTestId('swarm-run-plan')).toBeNull();
+    fireEvent.click(within(rowOf(list, 2)).getByTestId('rl-row'));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
   it('stops the whole run from its head while a child runs', async () => {

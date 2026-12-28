@@ -33,7 +33,7 @@
 .wc-note { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .wc > .wc-note { margin-bottom: 6px; }
 .wc > * + .wc-note { margin: 6px 0 0; }
-.wc-note[data-tone="error"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.wc-note[data-tone="error"] { color: var(--ink-error); }
 .wc-note[data-tone="soon"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
 .wc-code { max-height: 260px; overflow-y: auto; padding: 10px 14px; border-radius: 12px; font-family: var(--font-family-mono); font-size: var(--text-small); line-height: var(--text-small--line-height); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 .wc-code code { white-space: pre-wrap; word-break: break-all; }

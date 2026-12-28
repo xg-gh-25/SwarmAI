@@ -181,7 +181,15 @@ export function tasksOf(running: Piece[], asks: SwarmOutAsk[]): TaskView[] {
 
 /** A plan read on its own (a chat's plan card) with the runs answer. */
 export function taskOfPlan(plan: DispatchPlanView, runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): TaskView {
-  const key = `${plan.kind === 'run' ? 'run' : 'plan'}:${plan.plan}`;
+  return taskOfKey(`${plan.kind === 'run' ? 'run' : 'plan'}:${plan.plan}`, plan, runs, asks, now);
+}
+
+/** A Swarm Run whose plan could not be read: its children, in no order. */
+export function taskOfSwarmRun(runId: string, runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): TaskView {
+  return taskOfKey(`run:${runId}`, null, runs.map((r) => (r.parent_run === runId ? { ...r, plan: null } : r)), asks, now);
+}
+
+function taskOfKey(key: string, plan: DispatchPlanView | null, runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): TaskView {
   const rows = runs.filter((r) => groupKey(r) === key);
   const { live, you } = boardParts(rows, asks, now);
   return taskOfGroup(groupOf(key, rows, plan, new Set(live.map((r) => r.dispatch_id)), you, runs, asks), asks);

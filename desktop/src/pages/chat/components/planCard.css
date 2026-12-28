@@ -36,7 +36,7 @@
 .pc h3, .pc-run h3 { flex: 1; min-width: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }
 .pc-in header small { flex: none; font-size: var(--text-small); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 .pc-note { margin: 0 0 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
-.pc-note[data-kind="failed"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.pc-note[data-kind="failed"] { color: var(--ink-error); }
 .pc-notes { margin: 2px 0 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .pc-notes li { display: flex; gap: 7px; }
 .pc-notes li > :last-child { min-width: 0; }

@@ -5,8 +5,7 @@
  *
  * RETURN, LAND and JUDGE are the funnel the backend records (core/swarm_out_record.funnel:
  * review on this host → land on this host → judge); SENT and ON HIVE come before it, from
- * the run's state. Read by the Swarm Out run list (each row's track) and the shared list's
- * way (list/taskModel). Pure: nothing here is fetched or decided.
+ * the run's state. Read by the shared list's way (list/taskModel). Pure: nothing here is fetched or decided.
  *
  * The chip's kind, one meaning each (./tone):
  *  - ``run``: an agent is working on it (on its Hive, or the dispatching agent on this host);
@@ -17,21 +16,13 @@
  */
 import type { SwarmOutGateKey, SwarmOutRun } from '../../services/swarmOut';
 import { DONE_STAGES, stageOf, waitsOnPerson } from './runReview';
-import { TONE_VAR } from './tone';
 
-export const DISPATCH_STATIONS = ['sent', 'on_hive', 'return', 'land', 'judge'] as const;
-export type DispatchStation = typeof DISPATCH_STATIONS[number];
+export type DispatchStation = 'sent' | 'on_hive' | 'return' | 'land' | 'judge';
 export type ChipKind = 'run' | 'judge' | 'you' | 'stop' | 'done';
 
 const GATE_STATION: Record<SwarmOutGateKey, DispatchStation> = { review: 'return', land: 'land', judge: 'judge' };
 
 export interface DispatchTrack { at: DispatchStation; kind: ChipKind }
-
-/** A track's colour per chip kind: one meaning each (./tone; light purple: the agent's).
- *  Read by the run list's tracks and the run card's track. */
-export const CHIP_COLOR: Record<ChipKind, string> = {
-  run: TONE_VAR.busy, judge: 'var(--line-judge)', you: TONE_VAR.attention, stop: TONE_VAR.error, done: 'var(--color-text-muted)',
-};
 
 /** The station the run is at and its chip's kind. The chip says ``you`` exactly when
  *  the run waits on the person (runReview.waitsOnPerson), the one answer the board's

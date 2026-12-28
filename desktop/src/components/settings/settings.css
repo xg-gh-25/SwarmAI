@@ -21,7 +21,7 @@
 .st .pl-in { max-width: 900px; margin: 0; padding: 22px 30px 60px 34px; }
 .st .pl-head { margin-bottom: 20px; }
 /* what a page says about itself stays at every width: it is short, and there is no save button */
-.st .pl-head p, .st-surface-head .pl-head p { display: block; }
+.st .pl-head p { display: block; }
 .st [tabindex="-1"]:focus { outline: none; }
 .st-part { scroll-margin-top: 4px; }
 .st-part, .st-lead { position: relative; }
@@ -29,10 +29,6 @@
 .st-lead + .lk-card { margin-top: 12px; }
 
 /* ── Capabilities, Quality, Usage in the same frame ── */
-.st-surface { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; container: place / inline-size; }
-.st-surface-head { flex: none; padding: 22px 24px 0; }
-.st-surface-head .pl-head { margin-bottom: 8px; }
-.st-surface-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 
 /* ── a setting ── */
 .st-row { position: relative; min-width: 0; }
@@ -46,7 +42,7 @@
 /* always there, so that what it comes to say is announced; empty it takes no room */
 :is(.st-saved, .st-live):empty { position: absolute; }
 .st-saved[data-state="saved"] { color: color-mix(in srgb, var(--color-status-success) 66%, var(--color-text)); }
-.st-saved[data-state="failed"], .st-failed { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.st-saved[data-state="failed"], .st-failed { color: var(--ink-error); }
 .st-more { min-width: 0; margin: 0 6px 8px; padding: 12px 14px; border-radius: 14px; background: var(--lk-raised, color-mix(in srgb, var(--color-text) 5%, var(--color-card))); }
 .st-code { font-family: var(--font-family-mono); font-size: var(--text-small); line-height: var(--text-small--line-height); overflow-wrap: anywhere; }
 .st-quiet { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
@@ -182,7 +178,6 @@ select.st-field option { color: var(--color-text); background: var(--color-card)
 
 @container place (max-width: 640px) {
   .st .pl-in { padding: 16px 14px 40px; }
-  .st-surface-head { padding: 16px 14px 0; }
 }
 @container place (max-width: 420px) {
   .st-day { grid-template-columns: minmax(0, 1fr); }

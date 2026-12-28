@@ -1,17 +1,14 @@
 /**
- * The run list and the run's big card (design docs/design/2026-10-31-swarm-out-run-review.md,
+ * What waits for the person, and the run's big card (design docs/design/2026-10-31-swarm-out-run-review.md,
  * verification plan §5, invariant 9).
  *
  * Questions:
- *  - sections: does "waiting for you" hold needs-your-answer > awaiting > stopped, the
- *    longest waiting first; does a settled run leave it; do the Brain chips come from
- *    the rows (no fixed Brain);
+ *  - does a run whose records go soon wait for the person, whatever its stage;
  *  - the commands: does the pop-up offer exactly the backend's actions, and does each call
  *    its route (accept on the result shown, landed by hand, stop, a correction with its
  *    text, discard with the note); a single key never fires while typing;
- *  - the list: Open session on every row that may open (none on a discarded one), Stop
- *    on a running one, a click opens the card, J walks the runs waiting for you, and a
- *    settled run moves the card on;
+ *  - opened from a list: J walks the runs waiting for you, a settled run moves the card on,
+ *    and what is half written or half answered is never lost;
  *  - does an accepted run open its session read-only;
  *  - does the tab's count follow the stage, and does it read the panel's own judgment
  *    (waitsOnPerson, from needs_person): a run the dispatching agent answers for is
@@ -21,12 +18,11 @@
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { renderHook } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import { swarmOutService, type SwarmOutAction, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
+import { createElement, useState, type ReactNode } from 'react';
+import { swarmOutService, type SwarmOutAction, type SwarmOutAsk, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 import { RunOverlay } from './RunOverlay';
-import { RunList } from './RunList';
 import { OpenSessionContext, PanelHiddenContext, useOpenRun } from './openSession';
-import { brainChips, clock, sections, stageLabel, unsealedCommits, waitsOnPerson } from './runReview';
+import { boardParts, clock, stageLabel, unsealedCommits, waitsOnPerson } from './runReview';
 import { homeOf } from './home/homeModel';
 import i18n from '../../i18n';
 
@@ -97,31 +93,21 @@ describe('clock', () => {
   });
 });
 
-describe('sections', () => {
-  it('waiting for you: answer, then accept, then stopped, the longest waiting first; settled runs leave', () => {
-    const runs = [
-      run('s1', 'stopped', { result: { ...run('x', 'stopped').result!, ended_at: '2026-10-31T09:00:00Z' } }),
-      run('a1', 'awaiting', { result: { ...run('x', 'awaiting').result!, ended_at: '2026-10-31T11:00:00Z' } }),
-      run('a2', 'awaiting', { result: { ...run('x', 'awaiting').result!, ended_at: '2026-10-31T07:00:00Z' } }),
+describe('what waits for the person', () => {
+  it('answer, then accept, then stopped, the longest waiting first; then what runs; settled runs leave', () => {
+    const ended = (id: string, stage: Parameters<typeof run>[1], at: string) => run(id, stage, { result: { ...run('x', stage).result!, ended_at: at } });
+    const runs = [ended('s1', 'stopped', '2026-10-31T09:00:00Z'), ended('a1', 'awaiting', '2026-10-31T11:00:00Z'), ended('a2', 'awaiting', '2026-10-31T07:00:00Z'),
       run('q1', 'needs_answer'), run('r1', 'running'),
-      run('p1', 'accepted', { settle: { code: 'none', why_not: [], settled: { at: '2026-10-31T11:30:00Z', outcome: 'passed', released: true } } }),
-      run('d1', 'closed', { settle: { code: 'none', why_not: [], settled: { at: '2026-10-29T11:30:00Z', outcome: 'abandoned', released: true } } }),
-    ];
-    const s = sections(runs, [], NOW);
-    expect(s.you.map((r) => r.dispatch_id)).toEqual(['q1', 'a2', 'a1', 's1']);
-    expect(s.running.map((r) => r.dispatch_id)).toEqual(['r1']);
-    expect(s.done.map((r) => r.dispatch_id)).toEqual(['p1']);            // d1 settled 2 days ago: history's
-  });
-
-  it('the Brain chips come from the rows, with counts, biggest first', () => {
-    const runs = [run('a1', 'awaiting'), run('a2', 'awaiting', { project_agent: { ...run('x', 'awaiting').project_agent!, brain: 'Brand-New Brain' } }),
-      run('a3', 'running', { project_agent: { ...run('x', 'awaiting').project_agent!, brain: 'Brand-New Brain' } })];
-    expect(brainChips(runs)).toEqual([{ brain: 'Brand-New Brain', count: 2 }, { brain: 'SwarmAI', count: 1 }]);
+      run('p1', 'accepted', { settle: { code: 'none', why_not: [], settled: { at: '2026-10-31T11:30:00Z', outcome: 'passed', released: true } } })];
+    const b = boardParts(runs, [], NOW);
+    expect(b.live.map((r) => r.dispatch_id)).toEqual(['q1', 'a2', 'a1', 's1', 'r1']);
+    expect([...b.you]).toEqual(['q1', 'a2', 'a1', 's1']);
+    expect(b.recent.map((r) => r.dispatch_id)).toEqual(['p1']);
   });
 
   it('a run whose records go soon waits for you, whatever its stage', () => {
     const r = run('p1', 'accepted', { cleanup_soon: true });
-    expect(sections([r], [], NOW).you.map((x) => x.dispatch_id)).toEqual(['p1']);
+    expect([...boardParts([r], [], NOW).you]).toEqual(['p1']);
   });
 });
 
@@ -132,7 +118,8 @@ describe('waits on the person: the tab and the panel read one judgment', () => {
     const r = run('a1', 'awaiting', { needs_person: false });
     expect(waitsOnPerson(r)).toBe(false);
     expect(activityOf(d(r)).waiting).toBe(0);
-    expect(sections([r], [], NOW).running.map((x) => x.dispatch_id)).toEqual(['a1']);
+    const b = boardParts([r], [], NOW);
+    expect([b.live.map((x) => x.dispatch_id), [...b.you]]).toEqual([['a1'], []]);
   });
 
   it('an awaiting run the backend hands to the person (needs_person true) is counted', () => {
@@ -162,7 +149,7 @@ describe('waits on the person: the tab and the panel read one judgment', () => {
       run('r1', 'running', { needs_person: null }),
     ];
     const asks = [{ hive_id: 'h1', session_id: runs[7].session_id!, request_id: 'q', asked_at: ENDED }] as unknown as SwarmOutRuns['asks'];
-    const you = sections(runs, asks, NOW).you.map((r) => r.dispatch_id).sort();
+    const you = [...boardParts(runs, asks, NOW).you].sort();
     expect(you).toEqual(['a2', 'a3', 'c1', 'q1']);
     const a = activityOf({ runs, asks, errors: [] });
     expect(a.waiting).toBe(you.length);
@@ -319,34 +306,32 @@ describe('the commands', () => {
   });
 });
 
-// ── the list and the card ───────────────────────────────────────────────────
+// ── the card, opened from a list ────────────────────────────────────────────
+
+/** A list of runs whose row opens the card, and what the lists of the app do with it: a run that
+ *  is settled leaves the order. */
+function Rows({ runs, asks, onReload }: { runs: SwarmOutRun[]; asks: SwarmOutAsk[]; onReload: () => void }) {
+  const [open, setOpen] = useState<{ id: string; order: string[] } | null>(null);
+  const you = boardParts(runs, asks, NOW).you;
+  return (
+    <>
+      {runs.map((r) => <button key={r.dispatch_id} data-testid="row" onClick={() => setOpen({ id: r.dispatch_id, order: runs.map((x) => x.dispatch_id).filter((x) => you.has(x)) })}>{r.title}</button>)}
+      {open && <RunOverlay runs={runs} asks={asks} order={open.order} id={open.id} now={NOW} onSelect={(id) => setOpen((o) => o && { ...o, id })}
+        onSettled={(id) => setOpen((o) => o && { ...o, order: o.order.filter((x) => x !== id) })} onClose={() => setOpen(null)} onReload={onReload} />}
+    </>
+  );
+}
 
 const list = (runs: SwarmOutRun[], open: ((s: string, t: string, ro?: boolean) => void) | null = vi.fn(), onReload = vi.fn()) => {
-  render(<OpenSessionContext.Provider value={open}><RunList runs={runs} asks={[]} now={NOW} onReload={onReload} /></OpenSessionContext.Provider>);
+  render(<OpenSessionContext.Provider value={open}><Rows runs={runs} asks={[]} onReload={onReload} /></OpenSessionContext.Provider>);
   return { open, onReload };
 };
 
-describe('the run list', () => {
-  it('every row that may open has Open session; a running row has Stop; no accept on a row', () => {
-    list([run('a1', 'awaiting'), run('r1', 'running')]);
-    const rows = screen.getAllByTestId('swarm-out-row');
-    expect(rows.map((r) => !!within(r).queryByTestId('swarm-out-row-open'))).toEqual([true, true]);
-    expect(rows.map((r) => !!within(r).queryByTestId('swarm-out-row-stop'))).toEqual([false, true]);
-    expect(screen.queryByText('Accept')).toBeNull();
-  });
-
-  it('Stop on a row stops the run without opening its card', async () => {
-    const { onReload } = list([run('r1', 'running')]);
-    fireEvent.click(screen.getByTestId('swarm-out-row-stop'));
-    await waitFor(() => expect(svc.stop).toHaveBeenCalledWith('r1'));
-    expect(onReload).toHaveBeenCalled();
-    expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull();
-  });
-
+describe('the card, opened from a list', () => {
   it('a click opens the card; J walks the runs waiting for you; a settled run moves the card on', async () => {
     readable();
     list([run('a1', 'awaiting'), run('a2', 'awaiting'), run('r1', 'running')]);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
     expect(within(overlay).getByTestId('swarm-out-review-position').textContent).toBe('Waiting for you 1 / 2');
     fireEvent.keyDown(window, { key: 'j' });
@@ -364,7 +349,7 @@ describe('the run list', () => {
 
   it('Esc in a box steps back to the commands; J and a click outside cannot throw the text away', async () => {
     list([run('a1', 'awaiting'), run('a2', 'awaiting')]);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
     fireEvent.click(within(overlay).getByTestId('swarm-out-cmd-rerun'));
     const box = within(overlay).getByTestId('swarm-out-review-box') as HTMLTextAreaElement;
@@ -384,8 +369,8 @@ describe('the run list', () => {
     const ask = { kind: 'question' as const, hive: 'explorer', hive_id: 'h1', session_id: sid(1), request_id: 'q1', asked_at: '2026-10-31T09:00:00Z',
       dispatch_title: 'task q1', questions: [{ question: 'Which port?', header: 'p', multiSelect: false, options: [] }] };
     render(<OpenSessionContext.Provider value={vi.fn()}>
-      <RunList runs={[run('q1', 'needs_answer'), run('a2', 'awaiting')]} asks={[ask]} now={NOW} onReload={vi.fn()} /></OpenSessionContext.Provider>);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+      <Rows runs={[run('q1', 'needs_answer'), run('a2', 'awaiting')]} asks={[ask]} onReload={vi.fn()} /></OpenSessionContext.Provider>);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
     fireEvent.click(within(overlay).getByText('Other (custom answer)'));
     fireEvent.change(within(overlay).getByPlaceholderText(/Enter your custom answer/), { target: { value: '80' } });
@@ -403,8 +388,8 @@ describe('the run list', () => {
         { id: 'a', choice: 'x', consequence: '', reversible: true, risk: 'low' as const },
         { id: 'b', choice: 'y', consequence: '', reversible: true, risk: 'low' as const }] };
     const { unmount } = render(<OpenSessionContext.Provider value={vi.fn()}>
-      <RunList runs={[run('q1', 'needs_answer')]} asks={[ask]} now={NOW} onReload={vi.fn()} /></OpenSessionContext.Provider>);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+      <Rows runs={[run('q1', 'needs_answer')]} asks={[ask]} onReload={vi.fn()} /></OpenSessionContext.Provider>);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     const overlay = await screen.findByTestId('swarm-out-review-overlay');
     const dialog = within(overlay).getByRole('dialog');
     dialog.focus();
@@ -414,26 +399,26 @@ describe('the run list', () => {
     expect(document.activeElement?.textContent).toContain('a — x');          // the card's first option
     unmount();
     render(<OpenSessionContext.Provider value={vi.fn()}>
-      <RunList runs={[run('q2', 'needs_answer')]} asks={[]} now={NOW} onReload={vi.fn()} /></OpenSessionContext.Provider>);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+      <Rows runs={[run('q2', 'needs_answer')]} asks={[]} onReload={vi.fn()} /></OpenSessionContext.Provider>);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     const lone = await screen.findByTestId('swarm-out-review-overlay');
     expect(within(lone).getByTestId('swarm-out-review-answer-elsewhere').textContent).toContain('Swarm Out');
   });
 
   it('closing the card puts focus back on the row that opened it', async () => {
     list([run('a1', 'awaiting')]);
-    const row = screen.getAllByTestId('swarm-out-row')[0];
+    const row = screen.getAllByTestId('row')[0];
     row.focus();
     fireEvent.click(row);
     fireEvent.click(await screen.findByTestId('swarm-out-review-close'));
     expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull();
-    expect(document.activeElement).toBe(screen.getAllByTestId('swarm-out-row')[0]);
+    expect(document.activeElement).toBe(screen.getAllByTestId('row')[0]);
   });
 
   it('a command key pressed in a layer above the card is not the card\'s', () => {
     render(<><div data-testid="above"><button data-testid="above-btn">x</button></div>
-      <OpenSessionContext.Provider value={vi.fn()}><RunList runs={[run('a1', 'awaiting')]} asks={[]} now={NOW} onReload={vi.fn()} /></OpenSessionContext.Provider></>);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+      <OpenSessionContext.Provider value={vi.fn()}><Rows runs={[run('a1', 'awaiting')]} asks={[]} onReload={vi.fn()} /></OpenSessionContext.Provider></>);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     fireEvent.keyDown(screen.getByTestId('above-btn'), { key: 'a' });
     expect(svc.accept).not.toHaveBeenCalled();
   });
@@ -441,52 +426,20 @@ describe('the run list', () => {
   it('the card closes when its session opens, or when the panel goes off screen', async () => {
     const open = vi.fn();
     const { rerender } = render(<OpenSessionContext.Provider value={open}><PanelHiddenContext.Provider value={false}>
-      <RunList runs={[run('a1', 'awaiting')]} asks={[]} now={NOW} onReload={vi.fn()} /></PanelHiddenContext.Provider></OpenSessionContext.Provider>);
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+      <Rows runs={[run('a1', 'awaiting')]} asks={[]} onReload={vi.fn()} /></PanelHiddenContext.Provider></OpenSessionContext.Provider>);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     // Open session has one home on the card: the command panel
     expect(screen.queryByTestId('swarm-out-review-open')).toBeNull();
     fireEvent.click(await screen.findByTestId('swarm-out-cmd-open_session'));
     expect(open).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull();
-    fireEvent.click(screen.getAllByTestId('swarm-out-row')[0]);
+    fireEvent.click(screen.getAllByTestId('row')[0]);
     await screen.findByTestId('swarm-out-review-overlay');
     rerender(<OpenSessionContext.Provider value={open}><PanelHiddenContext.Provider value={true}>
-      <RunList runs={[run('a1', 'awaiting')]} asks={[]} now={NOW} onReload={vi.fn()} /></PanelHiddenContext.Provider></OpenSessionContext.Provider>);
+      <Rows runs={[run('a1', 'awaiting')]} asks={[]} onReload={vi.fn()} /></PanelHiddenContext.Provider></OpenSessionContext.Provider>);
     await waitFor(() => expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull());
   });
 
-  it('Enter on a row\'s Open session button opens the session, not the card', () => {
-    const open = vi.fn();
-    list([run('a1', 'awaiting')], open);
-    const btn = screen.getByTestId('swarm-out-row-open');
-    fireEvent.keyDown(btn, { key: 'Enter' });
-    expect(screen.queryByTestId('swarm-out-review-overlay')).toBeNull();
-    fireEvent.keyDown(screen.getAllByTestId('swarm-out-row')[0], { key: ' ' });
-    expect(screen.getByTestId('swarm-out-review-overlay')).toBeTruthy();
-  });
-
-  it('a section header counts its rows; recently done is open, the latest to end first, and folds', () => {
-    const settled = (at: string) => ({ settle: { code: 'none' as const, why_not: [], settled: { at, outcome: 'passed' as const, released: true } } });
-    const endedAt = (r: SwarmOutRun, at: string): SwarmOutRun => ({ ...r, result: { ...r.result!, ended_at: at } });
-    // p1 ended first but was accepted last: the order follows the end, not the acceptance
-    list([run('a1', 'awaiting'),
-      endedAt(run('p1', 'accepted', settled('2026-10-31T11:50:00Z')), '2026-10-31T09:00:00Z'),
-      endedAt(run('p2', 'accepted', settled('2026-10-31T11:10:00Z')), '2026-10-31T11:00:00Z')]);
-    const ids = () => screen.getAllByTestId('swarm-out-row').map((r) => r.getAttribute('data-id'));
-    expect(ids()).toEqual(['a1', 'p2', 'p1']);
-    expect(screen.getByTestId('swarm-out-section-done').getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(screen.getByTestId('swarm-out-section-done'));
-    expect(ids()).toEqual(['a1']);
-  });
-
-  it('every row says when it started; one that ended says when, one still running or waiting does not', () => {
-    list([run('r1', 'running'), run('n1', 'needs_answer'), run('a1', 'awaiting')]);
-    const times = Object.fromEntries(screen.getAllByTestId('swarm-out-row').map((r) =>
-      [r.getAttribute('data-id'), within(r).getByTestId('swarm-out-row-times').textContent]));
-    expect(times.r1).toBe(`Started ${clock('2026-10-31T08:00:00Z', NOW)}`);
-    expect(times.n1).toBe(`Started ${clock('2026-10-31T08:00:00Z', NOW)}`);
-    expect(times.a1).toBe(`Started ${clock('2026-10-31T08:00:00Z', NOW)} · ended ${clock(ENDED, NOW)}`);
-  });
 });
 
 describe('opening a run\'s session', () => {

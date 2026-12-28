@@ -1,5 +1,5 @@
 /**
- * runReview — what the Swarm Out run list and the run's big card show, as pure
+ * runReview — what the lists of runs and a run's page and pop-up show, as pure
  * functions over /api/swarm-out/runs (design docs/design/2026-10-31-swarm-out-run-review.md).
  *
  * The backend decides each run's stage and the commands it offers (core/swarm_out_settle
@@ -14,13 +14,9 @@
  *    docs/design/2026-11-02-hive-run-decision-record.md: only a landed result the agent
  *    handed over, or a wait that is yours); with no live session (null) the older rules
  *    apply;
- *  - ``sections``: Waiting for you (needs your answer > awaiting acceptance > stopped,
- *    the longest waiting first), Running, Recently done (settled in the last 24 h, the
- *    latest to end first). A run the agent works through the funnel is under Running;
- *  - ``boardParts``: the run board's live cards and recent rows (RunBoard, a chat tab's
- *    runs mark);
- *  - ``brainChips``: the Brains the rows went under, with counts, never a fixed list;
- *  - ``autonomyWord``: the one word a row and the card's header carry (Judge verdict for
+ *  - ``boardParts``: every run not settled, what waits for you first (needs your answer >
+ *    awaiting acceptance > stopped, the longest waiting first), and the recent rows;
+ *  - ``autonomyWord``: the one word a run's record carries (Judge verdict for
  *    a pipeline run, else how often a person stepped in);
  *  - ``COMMANDS``: each command's name, consequence and shortcut keys (i18n).
  *
@@ -30,7 +26,7 @@
 import i18n from '../../i18n';
 import type { SwarmOutAction, SwarmOutAsk, SwarmOutCommand, SwarmOutRepoFact, SwarmOutResult, SwarmOutRun, SwarmOutStage } from '../../services/swarmOut';
 import { judgeState, type JudgeState } from './judge';
-import { brainLabel, interventionsOf, runJudge } from './live';
+import { interventionsOf, runJudge } from './live';
 import { CLOSED_WHYS, stageOf, stageWord } from './stage';
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -113,18 +109,7 @@ export function clock(iso: string | null | undefined, now: number): string {
   return d.getFullYear() === n.getFullYear() ? `${md} ${hm}` : `${d.getFullYear()}-${md} ${hm}`;
 }
 
-/** "4m", "2h", "1d": how long ago, at most one unit. */
-export function ago(iso: string | null | undefined, now: number): string {
-  const t = ms(iso);
-  if (Number.isNaN(t)) return '';
-  const s = Math.max(0, (now - t) / 1000);
-  if (s < 60) return i18n.t('swarmOut.review.ago.now');
-  if (s < 3600) return i18n.t('swarmOut.review.ago.m', { n: Math.floor(s / 60) });
-  if (s < 86400) return i18n.t('swarmOut.review.ago.h', { n: Math.floor(s / 3600) });
-  return i18n.t('swarmOut.review.ago.d', { n: Math.floor(s / 86400) });
-}
-
-export interface RunSections {
+interface RunSections {
   /** what waits on the person, most urgent first */
   you: SwarmOutRun[];
   running: SwarmOutRun[];
@@ -148,13 +133,13 @@ export function waitsOnPerson(r: SwarmOutRun): boolean {
     || (!!r.cleanup_soon && !r.settle?.settled);
 }
 
-/** The list's three sections. Waiting for you (``waitsOnPerson``): needs your answer,
+/** The runs in three. Waiting for you (``waitsOnPerson``): needs your answer,
  *  then awaiting acceptance, then stopped; within a stage the longest waiting first. A
  *  live run the agent answers for and that does not wait on you is under Running. A
  *  stopped run that offers nothing but "open session" (an older dispatch) is not waiting
  *  on anyone: it shows under done while it is recent (one whose session was never named,
  *  always). */
-export function sections(runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): RunSections {
+function sections(runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number): RunSections {
   const you: SwarmOutRun[] = [];
   const running: SwarmOutRun[] = [];
   const done: SwarmOutRun[] = [];
@@ -209,15 +194,6 @@ export function boardParts(runs: SwarmOutRun[], asks: SwarmOutAsk[], now: number
     // newest first by the time each row shows (its start)
     .sort((a, b) => Date.parse(b.sent_at) - Date.parse(a.sent_at));
   return { live, recent, you: new Set(s.you.map((r) => r.dispatch_id)) };
-}
-
-/** The Brain filter chips: every Brain the rows went under, with its count, the
- *  biggest first. Nothing is fixed: a Brain added or deleted shows up or goes. */
-export function brainChips(runs: SwarmOutRun[]): { brain: string; count: number }[] {
-  const by = new Map<string, number>();
-  for (const r of runs) by.set(brainLabel(r), (by.get(brainLabel(r)) ?? 0) + 1);
-  return [...by.entries()].map(([brain, count]) => ({ brain, count }))
-    .sort((a, b) => (b.count - a.count) || a.brain.localeCompare(b.brain));
 }
 
 /** How often a person stepped into the run (live.interventionsOf: answers and what they

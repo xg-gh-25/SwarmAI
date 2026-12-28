@@ -23,7 +23,7 @@
 .sf-note { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .lk-sec + .sf-note { margin-bottom: 10px; }
 .sf-note[data-tone="soon"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
-.sf-note[data-tone="error"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.sf-note[data-tone="error"] { color: var(--ink-error); }
 .sf-body { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 .sf-pad { padding: 16px 18px; }
 

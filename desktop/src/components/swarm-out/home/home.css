@@ -165,7 +165,7 @@
 
 /* ── Settings ── */
 .sh-settings section { margin-top: 28px; }
-.sh-settings [data-tone="error"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.sh-settings [data-tone="error"] { color: var(--ink-error); }
 .sh-settings [data-tone="soon"], .sh-facts [data-warn] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
 .sh-settings [data-tone="good"] { color: color-mix(in srgb, var(--color-status-success) 66%, var(--color-text)); }
 .sh-settings .lk-sec > .lk-act { margin-left: auto; }
@@ -247,7 +247,7 @@
 .sh-dialog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 440px; max-width: 100%; max-height: 100%; overflow-y: auto; padding: 20px 22px; border-radius: 22px; outline: none; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); background: var(--color-card); box-shadow: var(--shadow-overlay); }
 .sh-dialog h3 { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
 .sh-dialog > .lk-seg { justify-self: start; }
-.sh-dialog [data-tone="error"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.sh-dialog [data-tone="error"] { color: var(--ink-error); }
 .sh-dialog [data-tone="soon"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
 .sh-grant { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; padding: 12px 14px; border-radius: 14px; font-size: var(--text-small); line-height: var(--text-small--line-height); background: color-mix(in srgb, var(--color-text) 5%, transparent); }
 .sh-grant dd { font-family: var(--font-family-mono); color: var(--color-text); user-select: all; overflow-wrap: anywhere; }

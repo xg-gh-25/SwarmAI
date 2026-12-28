@@ -1,33 +1,16 @@
 /**
- * The dispatch track on each Swarm Out run row (./track, RunList's FunnelTrack) (design: the factory-line overlays,
- * Knowledge/Designs/2026-11-18-swarmai-factory-line-overlays-mockup.html).
+ * The dispatch track (./track): where a run stands on its way back.
  *
  * Questions:
- *  - does a row's track stand at the station its funnel and state say: ON HIVE while it
- *    runs there, RETURN / LAND / JUDGE once the funnel has a current gate, SENT before
- *    the Hive named its session, JUDGE once it ended;
- *  - is it amber only when the person has something to do, light purple while the
- *    dispatching agent holds it, and listed first when it is the person's;
- *  - do one Swarm Run's work packages sit together under one line;
- *  - does a click on a row still open its big card.
+ *  - does it stand at the station its funnel and state say: ON HIVE while it runs there,
+ *    RETURN / LAND / JUDGE once the funnel has a current gate, SENT before the Hive named its
+ *    session, JUDGE once it ended;
+ *  - is it the person's only when they have something to do, the agent's while it holds it.
  */
-import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
 import type { SwarmOutAction, SwarmOutRun } from '../../services/swarmOut';
-import i18n from '../../i18n';
-import { RunList } from './RunList';
 import { dispatchTrack } from './track';
 
-beforeAll(async () => { await i18n.changeLanguage('en'); });
-
-vi.mock('../../services/swarmOut', () => ({
-  swarmOutService: { stop: vi.fn(async () => undefined), result: vi.fn(() => new Promise(() => {})),
-    runs: vi.fn(() => new Promise(() => {})), fleet: vi.fn(() => new Promise(() => {})) },
-}));
-vi.mock('./RunOverlay', () => ({ RunOverlay: ({ id }: { id: string }) => <div data-testid="run-card">{id}</div> }));
-vi.mock('../../services/awsAccount', () => ({ awsAccountService: { get: () => Promise.resolve({ hive: null }) } }));
-
-const NOW = Date.parse('2026-11-18T12:00:00Z');
 const A = (key: SwarmOutAction['key'], primary = false): SwarmOutAction => ({ key, primary });
 const gate = (key: 'review' | 'land' | 'judge', state: 'done' | 'now' | 'person') => ({ key, state, by: state === 'person' ? null : 'agent' as const, at: null, ref: null });
 
@@ -61,53 +44,5 @@ describe('the dispatch track', () => {
     expect(dispatchTrack(run({ state: 'stopped', stage: 'stopped', needs_person: null, actions: [A('open_session')] }))).toEqual({ at: 'on_hive', kind: 'stop' });
     // come back with nothing to give here: on its way, never the error colour
     expect(dispatchTrack(run({ state: 'stopped', stage: 'awaiting', needs_person: null, actions: [A('open_session')] }))).toEqual({ at: 'return', kind: 'run' });
-  });
-
-  it('each row shows its track; the person\'s one is amber and first', () => {
-    const agent = run({ dispatch_id: 'so_agent', title: 'Agent lands it', state: 'stopped', stage: 'awaiting', actions: [A('open_session')],
-      funnel: { gates: [gate('review', 'done'), gate('land', 'now')], current: 'land', ask: null, reruns: 0 } });
-    const mine = run({ dispatch_id: 'so_mine', title: 'Mine to judge', state: 'stopped', stage: 'awaiting', needs_person: true,
-      actions: [A('keep', true), A('revert')],
-      funnel: { gates: [gate('review', 'done'), gate('land', 'done'), gate('judge', 'person')], current: 'judge',
-        ask: { state: 'open', decide: 'Keep it?', judgment: 'ok', why: 'a tradeoff', landed: { commits: ['abc1234'], files: [] } }, reruns: 0 } });
-    render(<RunList runs={[agent, mine]} asks={[]} now={NOW} onReload={vi.fn()} />);
-    const rows = screen.getAllByTestId('swarm-out-row');
-    expect(rows[0].getAttribute('data-id')).toBe('so_mine');                 // yours, on top
-    const t0 = within(rows[0]).getByTestId('swarm-out-row-track');
-    expect([t0.getAttribute('data-at'), t0.getAttribute('data-kind')]).toEqual(['judge', 'you']);
-    expect(within(rows[0]).getByTestId('swarm-out-row-station').getAttribute('style')).toContain('--color-status-warning');
-    const t1 = within(rows[1]).getByTestId('swarm-out-row-track');
-    expect([t1.getAttribute('data-at'), t1.getAttribute('data-kind')]).toEqual(['land', 'judge']);
-    // the agent's run: its label is the funnel word, in the agent's colour, said once
-    expect(within(rows[1]).getByTestId('swarm-out-row-funnel').getAttribute('style')).toContain('--line-judge');
-    expect(within(rows[1]).getByTestId('swarm-out-row-funnel').textContent).not.toBe('');
-    fireEvent.click(rows[1]);
-    expect(screen.getByTestId('run-card').textContent).toBe('so_agent');      // a click still opens its card
-  });
-
-  it('one label per fact: the funnel word once, the live stage named on its Hive', () => {
-    const judging = run({ dispatch_id: 'so_j', state: 'stopped', stage: 'awaiting', why: 'judge', actions: [A('open_session')],
-      funnel: { gates: [gate('review', 'done'), gate('land', 'done'), gate('judge', 'now')], current: 'judge', ask: null, reruns: 0 } });
-    const live = run({ dispatch_id: 'so_l', live_stage: { run_id: 'run_x', stage: 'review', stages: [], at: null } });
-    render(<RunList runs={[judging, live]} asks={[]} now={NOW} onReload={vi.fn()} />);
-    const rows = screen.getAllByTestId('swarm-out-row');
-    const j = rows.find((x) => x.getAttribute('data-id') === 'so_j')!;
-    expect(within(j).getAllByTestId('swarm-out-row-funnel')).toHaveLength(1);
-    expect(within(j).queryByTestId('swarm-out-row-station')).toBeNull();
-    const l = rows.find((x) => x.getAttribute('data-id') === 'so_l')!;
-    expect(within(l).getByTestId('swarm-out-row-station').textContent).toBe('REVIEW');
-    expect(within(l).getByTestId('swarm-out-row-track').getAttribute('title')).toContain('ON HIVE · REVIEW');
-  });
-
-  it('one Swarm Run\'s work packages sit together under one line', () => {
-    const a = run({ dispatch_id: 'so_a', title: 'W1', parent_run: 'run_lead', wp: 'W1', sent_at: '2026-11-18T11:03:00Z' });
-    const other = run({ dispatch_id: 'so_x', title: 'Other', sent_at: '2026-11-18T11:02:00Z' });
-    const b = run({ dispatch_id: 'so_b', title: 'W2', parent_run: 'run_lead', wp: 'W2', sent_at: '2026-11-18T11:01:00Z' });
-    render(<RunList runs={[a, other, b]} asks={[]} now={NOW} onReload={vi.fn()} />);
-    const list = screen.getByTestId('swarm-out-run-list');
-    const order = Array.from(list.querySelectorAll('[data-testid="swarm-out-row"], [data-testid="swarm-out-swarm-run"]'))
-      .map((e) => e.getAttribute('data-id') ?? 'lead');
-    expect(order).toEqual(['lead', 'so_a', 'so_b', 'so_x']);
-    expect(screen.getByTestId('swarm-out-swarm-run').textContent).toContain('2 work packages');
   });
 });

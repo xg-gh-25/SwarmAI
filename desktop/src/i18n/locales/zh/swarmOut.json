@@ -41,7 +41,6 @@
     "decisionTruncated": "这个决定的内容太长，这里没有完整显示，不能在这里回答：去这台 Hive 自己的页面看全文再决定。"
   },
   "waiting": {
-    "none": "没有在等你的事",
     "unasked": "Hive 说这些在等人，但问题还没传到这里：到那台 Hive 自己的网页上处理（登录信息在 Swarm Out 设置）",
     "refused": "要到那台 Hive 自己的网页上处理（回答没有送达，这里不能再回答；登录信息在 Swarm Out 设置）"
   },
@@ -85,10 +84,6 @@
     "agentDefault": "Project Agent",
     "revision": "版本 {{rev}}",
     "delivery": "交付方式：{{delivery}}"
-  },
-  "groups": {
-    "running": "在跑",
-    "runningEmpty": "没有在跑的任务"
   },
   "guide": {
     "title": "把任务派到你自己的 AWS 上跑",
@@ -283,7 +278,6 @@
     "cacheHitTitle": "缓存读 ÷（输入 + 缓存读 + 缓存写）：输入这一侧有多少是从缓存读的"
   },
   "hiveTab": {
-    "open": "打开「{{title}}」的会话",
     "notDispatched": "这个会话不是这台电脑派出去的，已关闭。",
     "collides": "打不开这个 run：它的会话和本机的一个会话编号相同。",
     "draft": "「{{run}}」的会话里还有没发出的内容。先打开那件任务，发送或清空。",
@@ -332,8 +326,6 @@
     "placeholder": "要让 Swarm 派什么活？"
   },
   "review": {
-    "startedAt": "开始 {{at}}",
-    "endedAt": "结束 {{at}}",
     "ago": {
       "now": "刚刚",
       "m": "{{n}}m",
@@ -497,11 +489,6 @@
       "cost": "花费",
       "lessons": "教训"
     },
-    "section": {
-      "you": "等你",
-      "running": "在跑",
-      "done": "最近完成"
-    },
     "now": "现在：",
     "also": "也可以",
     "cancel": "取消",
@@ -514,12 +501,6 @@
     "next": "下一条等你的",
     "close": "关闭",
     "acceptance": "验收标准",
-    "stopFailed": "Hive 没停下来，再试一次",
-    "all": "全部",
-    "moreRunning_one": "另 {{count}} 个在跑",
-    "moreRunning_other": "另 {{count}} 个在跑",
-    "fold": "· 收起",
-    "unfold": "· 展开",
     "cleanupSoon": "3 天内清理",
     "openSwarmOut": "打开 Swarm Out",
     "retry": "再试一次",
@@ -657,15 +638,6 @@
       "judge": "判定"
     },
     "none": "还没有记录到决定。"
-  },
-  "track": {
-    "sent": "已派出",
-    "on_hive": "在 Hive 上",
-    "return": "回传",
-    "land": "落地",
-    "judge": "判定",
-    "swarmRun_one": "Swarm Run · {{count}} 个 work package",
-    "swarmRun_other": "Swarm Run · {{count}} 个 work package"
   },
   "settings": {
     "elasticUnreadable": "读不到它的状态",

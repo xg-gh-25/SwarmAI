@@ -7,8 +7,8 @@
  * Hives, the run's state, and "Stop all") it lists the run's children: how many are in each
  * state and the shared numbered list (components/swarm-out/list, as the Swarm Out page and a
  * plan card draw a task), from the run's plan (GET /swarm-out/plans?run=), so a child not
- * sent yet is there too, in its step. A run whose plan was not read has its children in the
- * run list (RunList) instead. A child opens in the pop-up, where its commands are.
+ * sent yet is there too, in its step. A run whose plan was not read lists its children from the
+ * runs, in no order. A child opens in the pop-up, where its commands are.
  * Taking or correcting a child is its lead run's, so nothing here offers accept or rerun; a
  * child waiting for the lead run is not "waiting for you". The block is the backend's
  * (core/swarm_run_card); the rows come from the shared runs poll, the head from
@@ -21,11 +21,10 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmRunContent } from '../../../types';
 import { swarmOutService, type SwarmRunView } from '../../../services/swarmOut';
-import { RunList } from '../../../components/swarm-out/RunList';
 import { RunOverlay } from '../../../components/swarm-out/RunOverlay';
 import { Act } from '../../../components/look';
 import { TaskFrame, TaskList, TaskTally } from '../../../components/swarm-out/list/TaskCard';
-import { taskOfPlan } from '../../../components/swarm-out/list/taskModel';
+import { taskOfPlan, taskOfSwarmRun } from '../../../components/swarm-out/list/taskModel';
 import { placesOf, usePlans } from '../../../components/swarm-out/PlanView';
 import { useNow } from '../../../hooks/useNow';
 import { DISPATCH_POLL_MS, reloadRunsPoll, useRunsPoll } from './DispatchCard';
@@ -63,11 +62,9 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
   // the run's plan, read again while the run goes (once it ended it no longer changes)
   const plans = usePlans({ run: block.runId }, view == null || LIVE.has(view.status));
   const plan = plans?.[0];
-  const task = plan && plan.packages.length > 0 ? taskOfPlan(plan, all?.runs ?? [], all?.asks ?? [], now) : null;
+  const task = !plans ? null : plan && plan.packages.length > 0 ? taskOfPlan(plan, all?.runs ?? [], all?.asks ?? [], now)
+    : taskOfSwarmRun(block.runId, all?.runs ?? [], all?.asks ?? [], now);
   const [popUp, setPopUp] = useState<{ id: string; order: string[] } | null>(null);
-  const sessions = new Set(runs.map((r) => r.session_id).filter(Boolean));
-  const asks = (all?.asks ?? []).filter((a) => sessions.has(a.session_id));
-  const answered = (all?.answered ?? []).filter((a) => sessions.has(a.session_id));
   const onReload = () => { reloadRunsPoll(); reload(); };
   // the person's stop needs the run: none shown while it cannot be read or has ended
   const live = view != null && LIVE.has(view.status);
@@ -96,15 +93,14 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
             }}>{t('swarmOut.review.swarmRun.stopAll')}</Act>
         )}
       </header>
-      {task ? (
+      {!task || (!all && !plan) ? <p className="pc-note" role="status">{t('swarmOut.loading')}</p> : task.rows.length > 0 && (
         <TaskFrame testid="swarm-run-plan">
           {plan?.error && <p className="rl-note">{t('swarmOut.plan.unreadable', { why: plan.error })}</p>}
           <TaskTally task={task} />
           <TaskList task={task} now={now} settling={!all} onReload={onReload}
             onOpen={(r) => setPopUp({ id: r.dispatch_id, order: task.rows.flatMap((x) => (x.run ? [x.run.dispatch_id] : [])) })} />
         </TaskFrame>
-      ) : !plans ? <p className="pc-note" role="status">{t('swarmOut.loading')}</p>
-        : <RunList runs={runs} asks={asks} answered={answered} now={now} onReload={onReload} compact />}
+      )}
       {popUp && (
         <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={popUp.order} walk="runs"
           id={popUp.id} now={now} {...(plan ? placesOf(plan) : {})} onSelect={(id) => setPopUp((o) => (o ? { ...o, id } : o))} onSettled={() => undefined}

@@ -41,7 +41,6 @@
     "decisionTruncated": "This decision is too long to show in full here. It can't be answered here: read it on this Hive's own page and decide there."
   },
   "waiting": {
-    "none": "Nothing waiting for you",
     "unasked": "The Hive says these wait on someone, but the question has not reached here: handle them on that Hive's own page (its login is in Swarm Out settings)",
     "refused": "To handle on that Hive's own page (the answer was not delivered and can't be given here again; its login is in Swarm Out settings)"
   },
@@ -85,10 +84,6 @@
     "agentDefault": "Project Agent",
     "revision": "revision {{rev}}",
     "delivery": "delivery: {{delivery}}"
-  },
-  "groups": {
-    "running": "Running",
-    "runningEmpty": "No tasks running"
   },
   "guide": {
     "title": "Send tasks to your own AWS",
@@ -283,7 +278,6 @@
     "cacheHitTitle": "Cache reads ÷ (input + cache reads + cache writes): the share of the input side served from the prompt cache"
   },
   "hiveTab": {
-    "open": "Open the session of {{title}}",
     "notDispatched": "This session is not one this machine sent to a Hive, so it was closed.",
     "collides": "This run cannot be opened: its session has the same id as a session on this machine.",
     "draft": "The session of “{{run}}” holds words you have not sent. Open that run and send or clear them first.",
@@ -332,8 +326,6 @@
     "placeholder": "What should Swarm send out?"
   },
   "review": {
-    "startedAt": "Started {{at}}",
-    "endedAt": "ended {{at}}",
     "ago": {
       "now": "now",
       "m": "{{n}}m",
@@ -497,11 +489,6 @@
       "cost": "Cost",
       "lessons": "Lessons"
     },
-    "section": {
-      "you": "Waiting for you",
-      "running": "Running",
-      "done": "Recently done"
-    },
     "now": "Now:",
     "also": "Also",
     "cancel": "Cancel",
@@ -514,12 +501,6 @@
     "next": "Next run waiting for you",
     "close": "Close",
     "acceptance": "Acceptance",
-    "stopFailed": "The Hive did not stop it; try again",
-    "all": "All",
-    "moreRunning_one": "{{count}} more running",
-    "moreRunning_other": "{{count}} more running",
-    "fold": "· Hide",
-    "unfold": "· Show",
     "cleanupSoon": "Cleared within 3 days",
     "openSwarmOut": "Open Swarm Out",
     "retry": "Try again",
@@ -657,15 +638,6 @@
       "judge": "Judgment"
     },
     "none": "No decisions recorded yet."
-  },
-  "track": {
-    "sent": "SENT",
-    "on_hive": "ON HIVE",
-    "return": "RETURN",
-    "land": "LAND",
-    "judge": "JUDGE",
-    "swarmRun_one": "Swarm Run · {{count}} work package",
-    "swarmRun_other": "Swarm Run · {{count}} work packages"
   },
   "settings": {
     "elasticUnreadable": "Could not read its status",

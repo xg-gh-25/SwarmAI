@@ -1,5 +1,5 @@
 /**
- * The decision funnel on a run's card and in the run list (design
+ * The decision funnel on a run's card and in what waits for the person (design
  * docs/design/2026-11-02-hive-run-decision-record.md §3.1, §5 R8).
  *
  * Questions:
@@ -8,16 +8,15 @@
  *  - does an open ask-person show its card first (question, where it was merged, the
  *    session's judgment, why) with only keep and revert, a multi-line note, and the
  *    person's answer reaching its route;
- *  - in the list: does a run the agent is working through the funnel stay out of
- *    "waiting for you" and say where it is, does an open ask wait for you, and does the
+ *  - does a run the agent is working through the funnel stay out of what waits for the
+ *    person, does an open ask wait for them, and does the
  *    autonomy label count only the person's decisions.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutAction, type SwarmOutDecision, type SwarmOutRun } from '../../services/swarmOut';
 import { RunOverlay } from './RunOverlay';
-import { RunList } from './RunList';
-import { sections } from './runReview';
+import { autonomyWord, boardParts } from './runReview';
 import i18n from '../../i18n';
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -153,28 +152,20 @@ describe('a landed result handed to the person', () => {
 
 });
 
-describe('the list', () => {
+describe('what waits for the person', () => {
   it('a run the agent works through the funnel is not waiting for you; an open ask is', () => {
     const working = run({ dispatch_id: 'so_bbbbbbbbbbbb', stage: 'awaiting', why: 'judge',
       actions: [A('accept', true, 'verdict'), A('rerun'), A('open_session'), A('discard')],
       settle: { code: 'landed', why_not: ['verdict'], settled: null }, needs_person: false });
     const ask = { ...asking(), dispatch_id: 'so_cccccccccccc' };
-    const s = sections([working, ask], [], NOW);
-    expect(s.you.map((r) => r.dispatch_id)).toEqual(['so_cccccccccccc']);
-    expect(s.running.map((r) => r.dispatch_id)).toEqual(['so_bbbbbbbbbbbb']);
-    render(<RunList runs={[working, ask]} asks={[]} now={NOW} onReload={vi.fn()} />);
-    const rows = screen.getAllByTestId('swarm-out-row');
-    const w = rows.find((r) => r.dataset.id === 'so_bbbbbbbbbbbb')!;
-    expect(within(w).getByTestId('swarm-out-row-funnel').textContent).toBe('Agent judging');
-    expect(within(w).queryByTestId('swarm-out-row-tag')).toBeNull();
-    const a = rows.find((r) => r.dataset.id === 'so_cccccccccccc')!;
-    expect(within(a).getByTestId('swarm-out-row-tag').textContent).toBe('Keep or revert');
+    const b = boardParts([working, ask], [], NOW);
+    expect([...b.you]).toEqual(['so_cccccccccccc']);
+    expect(b.live.map((r) => r.dispatch_id).sort()).toEqual(['so_bbbbbbbbbbbb', 'so_cccccccccccc']);
   });
 
   it('the autonomy label counts only the person\'s decisions', () => {
     // the Hive saw two messages after the task (the agent's corrections): not the person
-    render(<RunList runs={[run({ person_decisions: 0, stage: 'awaiting', why: 'judge',
-      actions: [A('accept', true, 'verdict'), A('open_session'), A('discard')] })]} asks={[]} now={NOW} onReload={vi.fn()} />);
-    expect(screen.getByTestId('swarm-out-row-autonomy').textContent).toBe(i18n.t('swarmOut.review.autonomy.full'));
+    const r = run({ person_decisions: 0, stage: 'awaiting', why: 'judge' });
+    expect(autonomyWord(r.result, r.person_decisions)?.text).toBe(i18n.t('swarmOut.review.autonomy.full'));
   });
 });

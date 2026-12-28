@@ -19,7 +19,7 @@
 .dark [data-hue="4"] { --h: #f08bb4; }
 [data-hue="5"] { --h: #4e5f76; }
 .dark [data-hue="5"] { --h: #9fb0c6; }
-[data-hue="error"] { --h: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+[data-hue="error"] { --h: var(--ink-error); }
 [data-hue="soon"] { --h: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
 [data-hue="good"] { --h: color-mix(in srgb, var(--color-status-success) 66%, var(--color-text)); }
 /* a run on its way: it runs, Swarm reviews it, it stands aside */
@@ -28,6 +28,8 @@
 [data-hue="off"] { --h: var(--color-text-secondary); }
 
 :is([class^="lk-"], [class*=" lk-"]) {
+  /* small text on its own tint: the hue, pulled to the text so it reads at 4.5:1 */
+  --lk-ink: color-mix(in srgb, var(--h, var(--color-text-secondary)) 60%, var(--color-text));
   --lk-raised: color-mix(in srgb, var(--color-text) 5%, var(--color-card));
   --lk-key: color-mix(in srgb, var(--color-text) 10%, var(--color-card));
   --lk-lift: 0 1px 2px rgb(20 22 40 / 5%), 0 6px 20px -10px rgb(20 22 40 / 12%);
@@ -42,13 +44,14 @@
 .lk-act:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 18%, transparent); }
 .lk-act[data-main] { color: var(--color-on-accent); background: var(--color-primary); }
 .lk-act[data-main]:hover:not(:disabled) { background: var(--color-primary); filter: brightness(1.12); }
-.lk-act[data-danger] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.lk-act[data-danger] { color: var(--ink-error); }
+.lk-act[data-danger]:hover:not(:disabled) { background: color-mix(in srgb, var(--ink-error) 14%, transparent); }
 .lk-act:disabled { opacity: .5; }
 .lk-act[data-small] { height: 28px; padding: 0 11px; border-radius: 14px; font-size: var(--text-small); }
 .lk-act[data-bare] { width: 32px; padding: 0; }
 .lk-act[data-small][data-bare] { width: 28px; }
 .lk-act[aria-expanded="true"] { background: color-mix(in srgb, var(--color-text) 20%, var(--color-card)); }
-.lk-act[aria-pressed="true"] { color: var(--h, var(--color-text)); background: color-mix(in srgb, var(--h, var(--color-text)) 20%, transparent); }
+.lk-act[aria-pressed="true"] { color: var(--lk-ink); background: color-mix(in srgb, var(--h, var(--color-text)) 20%, transparent); }
 .lk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lk-go { display: inline-flex; align-items: center; gap: 2px; min-height: 26px; padding: 0 6px 0 10px; border-radius: 8px; font-size: var(--text-small); font-weight: 600; text-align: left; color: color-mix(in srgb, var(--color-primary) 72%, var(--color-text)); }
 .lk-go:hover { background: color-mix(in srgb, var(--color-primary) 14%, transparent); }
@@ -60,8 +63,8 @@
 .lk-sec > .lk-go { margin-left: auto; }
 /* its one line of explanation stays with it */
 .lk-sec + p { margin-top: -6px; }
-.lk-count { flex: none; padding: 1px 7px; border-radius: 9px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--h, var(--color-text-secondary)); background: color-mix(in srgb, var(--h, var(--color-text)) 15%, transparent); }
-.lk-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 8px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-weight: 600; white-space: nowrap; color: var(--h, var(--color-text-secondary)); background: color-mix(in srgb, var(--h, var(--color-text)) 13%, transparent); }
+.lk-count { flex: none; padding: 1px 7px; border-radius: 9px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--lk-ink); background: color-mix(in srgb, var(--h, var(--color-text)) 15%, transparent); }
+.lk-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 8px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-weight: 600; white-space: nowrap; color: var(--lk-ink); background: color-mix(in srgb, var(--h, var(--color-text)) 13%, transparent); }
 
 /* the mark of a section or a tile */
 .lk-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; color: var(--h, var(--color-text)); background: color-mix(in srgb, var(--h, var(--color-text)) 17%, transparent); }
