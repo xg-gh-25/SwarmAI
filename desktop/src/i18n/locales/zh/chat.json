@@ -524,7 +524,7 @@
   "background": {
     "title": "在后台运行的",
     "command": "命令",
-    "run": "Hive run",
+    "run": "一个 Hive run",
     "show": "定位",
     "open": "打开",
     "stop": "停止",
