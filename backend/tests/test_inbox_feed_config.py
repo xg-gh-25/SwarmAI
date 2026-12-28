@@ -416,8 +416,9 @@ def test_member_key_edits_the_same_list_the_adapter_reads() -> None:
         FeedType.GITHUB_RELEASES: "repos",
         FeedType.GITHUB_COMMUNITY: "repos",   # #1: repos is a flat str list, same as github-releases
         FeedType.WEIBO_TRENDING: "keywords",
+        FeedType.GITHUB_RISING: "queries",
     }
-    NON_EDITABLE = {FeedType.GITHUB_TRENDING, FeedType.TRENDING}
+    NON_EDITABLE = {FeedType.GITHUB_TRENDING, FeedType.TRENDING, FeedType.HUGGING_FACE}
 
     sample = ["alpha", "beta/gamma"]
     for ftype, key in EDITABLE.items():

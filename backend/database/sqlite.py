@@ -4986,7 +4986,10 @@ class SQLiteDatabase(BaseDatabase):
     # items
     async def inbox_insert_items(self, rows: list[dict]) -> dict[str, tuple[str, bool]]:
         """Insert items unless their (source_id, external_id) exists, in one transaction.
-        Returns ``{external_id: (item id, inserted)}``: an existing row keeps its id."""
+        Returns ``{external_id: (item id, inserted)}``: an existing row keeps its id and
+        everything else, its state included, except that a higher heat in the new row's
+        meta (``{"value", "unit"}``) replaces the stored one. Heats of two units do not
+        compare: the stored one stays."""
         cols = self.INBOX_ITEM_COLS
         out: dict[str, tuple[str, bool]] = {}
         if not rows:
@@ -5003,6 +5006,14 @@ class SQLiteDatabase(BaseDatabase):
                     "SELECT id FROM inbox_items WHERE source_id = ? AND external_id = ?",
                     (row["source_id"], row["external_id"]))).fetchone()
                 out[row["external_id"]] = (found[0], False)
+                heat = json.loads(row.get("meta") or "{}").get("heat")
+                if heat:
+                    stored = f"json_extract({self._INBOX_META}, '$.heat.%s')"
+                    await conn.execute(
+                        f"UPDATE inbox_items SET meta = json_set({self._INBOX_META}, '$.heat', json(?)) "
+                        f"WHERE id = ? AND ({stored % 'value'} IS NULL "
+                        f"OR ({stored % 'unit'} = ? AND {stored % 'value'} < ?))",
+                        (json.dumps(heat), found[0], heat["unit"], heat["value"]))
             await conn.commit()
         return out
 

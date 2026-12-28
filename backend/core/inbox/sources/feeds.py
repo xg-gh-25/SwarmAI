@@ -2,7 +2,7 @@
 
 Design: ``docs/design/2026-11-20-inbox.md`` §2 and §4. Each fetcher of
 ``core.inbox.feeds.ADAPTER_MAP`` (RSS, Hacker News, GitHub releases and
-trending, ...) becomes one source kind, ``feed:<FeedType value>``. The fetchers are called
+trending, Hugging Face, ...) becomes one source kind, ``feed:<FeedType value>``. The fetchers are called
 off the event loop.
 
 The feed's configuration stays in ``config.yaml`` (``feeds:``); a source names it with
@@ -10,6 +10,15 @@ The feed's configuration stays in ``config.yaml`` (``feeds:``); a source names i
 ``options["feed"]``. Every item is a ``Message`` whose ``external_id`` is its URL (items
 without a URL have no identity and are skipped); the cursor is the newest publication
 time, and items not newer than it are dropped.
+
+A type in ``feeds.GROWING_SCORE`` is different: a story posted before the last pull may only
+now have the points to qualify. Its whole window (``window_hours`` of the feed's config, 48 by
+default) is read at every pull and no item is dropped for its age; the store keeps one row per
+item, so a repeat changes nothing but a higher heat. Such an item is received when it is
+taken, not when it was posted: the day's trend pick reads the last 24 hours, and an item's
+week in the list counts from there.
+
+``extra["heat"]`` is ``{"value": number, "unit": str}`` for an item whose fetcher gives a heat.
 
 Feeds are read-only: ``can_send`` is false, ``reply`` raises ``SendFailed``, ``find_sent``
 finds nothing, and ``thread`` has no reply target.
@@ -27,13 +36,29 @@ from typing import Any, ClassVar, Optional
 from core.inbox.models import Identity, Message, PullResult, SendReceipt, SourceCategory, Thread, ThreadRef
 from core.inbox.sources.base import SendFailed, SourceConfig, register_source
 from core.inbox.sources.common import SourceUnavailable, ToolGate, parse_time
-from core.inbox.feeds import ADAPTER_MAP
+from core.inbox.feeds import ADAPTER_MAP, GROWING_SCORE
 from jobs.models import Feed, FeedType
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_AGE_H = 48
 _MAX_AGE_H = 24 * 7
+
+
+def _window_hours(feed: Feed) -> int:
+    """The window a growing-score feed reads at every pull: its ``window_hours``, 1 hour to
+    a week."""
+    try:
+        hours = int(feed.config.get("window_hours", _DEFAULT_AGE_H))
+    except (TypeError, ValueError):
+        hours = _DEFAULT_AGE_H
+    return min(max(hours, 1), _MAX_AGE_H)
+
+
+def _heat(sig: Any) -> dict[str, Any]:
+    """``{"heat": {"value", "unit"}}`` of a fetched item, or nothing when it has none."""
+    value, unit = getattr(sig, "heat", None), getattr(sig, "heat_unit", "")
+    return {"heat": {"value": value, "unit": unit}} if value is not None and unit else {}
 
 
 class FeedSource:
@@ -81,8 +106,9 @@ class FeedSource:
     async def pull(self, cursor: Optional[str]) -> PullResult:
         feed = await asyncio.to_thread(self._feed)
         since = parse_time(cursor) if cursor else None
-        age_h = _DEFAULT_AGE_H
-        if since is not None:
+        growing = self.feed_type in GROWING_SCORE
+        age_h = _window_hours(feed) if growing else _DEFAULT_AGE_H
+        if since is not None and not growing:
             hours = (datetime.now(timezone.utc) - since).total_seconds() / 3600 + 1
             age_h = int(min(max(hours, 1), _MAX_AGE_H))
         self._gate.check(self.tool_name())
@@ -98,7 +124,7 @@ class FeedSource:
                 skipped += 1
                 continue
             published = parse_time(getattr(sig, "published", None))
-            if since is not None and published is not None and published <= since:
+            if not growing and since is not None and published is not None and published <= since:
                 continue
             if published is not None and (newest is None or published > newest):
                 newest = published
@@ -107,12 +133,13 @@ class FeedSource:
                 thread=ThreadRef(self.kind, {"url": url}),
                 author_id=str(getattr(sig, "source", "") or feed.name),
                 author_name=str(getattr(sig, "source", "") or feed.name),
-                received_at=published or now,
+                received_at=now if growing else published or now,
                 text=str(getattr(sig, "summary", "") or ""),
                 url=url,
                 title=str(getattr(sig, "title", "") or ""),
                 extra={"feed_id": feed.id, "source_label": feed.name,
-                       "tags": list(getattr(sig, "tags", []) or []), "tier": str(feed.tier.value if hasattr(feed.tier, "value") else feed.tier)},
+                       "tags": list(getattr(sig, "tags", []) or []), "tier": str(feed.tier.value if hasattr(feed.tier, "value") else feed.tier),
+                       **_heat(sig)},
             ))
         if skipped:
             logger.info("feed source %s: %d item(s) without a URL skipped", self.config.id, skipped)

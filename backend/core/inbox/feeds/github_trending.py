@@ -13,7 +13,6 @@ from __future__ import annotations
 import html
 import logging
 import re
-import time
 from datetime import datetime, timezone
 
 from core.http_client import safe_client
@@ -75,12 +74,8 @@ def fetch_github_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal
     try:
         with safe_client(timeout=15, headers=GITHUB_HEADERS) as client:
             resp = client.get(url, params=params)
-            if resp.status_code == 429:
-                retry_after = int(resp.headers.get("Retry-After", "60"))
-                logger.warning("GitHub rate limited, retry after %ds", retry_after)
-                time.sleep(min(retry_after, 120))
-                # Retry once
-                resp = client.get(url, params=params, headers=GITHUB_HEADERS)
+            # a rate limit fails like any error and is asked again at the next pull: waiting
+            # here would hold the Inbox's one pull lock, and mail and Slack with it
             resp.raise_for_status()
             html_text = resp.text
     except Exception as e:
@@ -128,6 +123,8 @@ def fetch_github_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal
             # Extract stars today
             stars_match = _RE_STARS_TODAY.search(article_html)
             stars_today = _parse_int(stars_match.group(1)) if stars_match else 0
+            # a weekly or monthly page counts its own period, not today: no heat then
+            heat = float(stars_today) if stars_match else None
 
             # Extract total stars
             total_match = _RE_TOTAL_STARS.search(article_html)
@@ -146,6 +143,8 @@ def fetch_github_trending(feed: Feed, max_age_hours: int = 48) -> list[RawSignal
                 # the digest top-50 and crowd out all other feeds including
                 # Chinese trending signals.
                 score=min(float(stars_today) / 500.0, 1.0),
+                heat=heat,
+                heat_unit="stars_today" if heat is not None else "",
             ))
 
         except Exception as e:

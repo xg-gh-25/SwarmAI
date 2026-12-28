@@ -679,7 +679,8 @@ def _validate_member(key: str, value: str) -> None:
 @router.post("/feeds")
 async def add_feed(feed: NewFeed, request: Request) -> dict:
     """Add a feed (managed_by:user). 422 on an empty id, an unknown type or tier, or an
-    invalid url in config.urls; 409 on a duplicate id."""
+    invalid url in config.urls; 409 on a duplicate id. A feed sent without its members starts
+    with its type's own (``jobs.models.DEFAULT_MEMBERS``)."""
     _no_job(request)
     if not feed.id.strip():
         raise HTTPException(status_code=422, detail="Feed id cannot be empty")
@@ -698,6 +699,11 @@ async def add_feed(feed: NewFeed, request: Request) -> dict:
                 raise HTTPException(status_code=422, detail=f"Invalid url '{u}': {e}")
 
     from jobs.config_io import mutate_config
+    from jobs.models import DEFAULT_MEMBERS, FeedType
+
+    feed_config, members = feed.config, DEFAULT_MEMBERS.get(FeedType(feed.type))
+    if members and (key := _member_key_for_type(feed.type)) not in feed_config:
+        feed_config = {**feed_config, key: list(members)}
 
     class _Dup(Exception):
         pass
@@ -708,7 +714,7 @@ async def add_feed(feed: NewFeed, request: Request) -> dict:
             raise _Dup()
         feeds.append({
             "id": feed.id, "name": feed.name, "type": feed.type, "tier": feed.tier,
-            "config": feed.config, "tags": feed.tags, "enabled": True, "managed_by": "user",
+            "config": feed_config, "tags": feed.tags, "enabled": True, "managed_by": "user",
         })
 
     try:

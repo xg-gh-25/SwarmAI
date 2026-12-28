@@ -44,6 +44,8 @@ class FeedType(str, Enum):
     HACKER_NEWS = "hacker-news"
     TRENDING = "trending"
     GITHUB_TRENDING = "github-trending"
+    GITHUB_RISING = "github-rising"
+    HUGGING_FACE = "hugging-face"
     GITHUB_COMMUNITY = "github-community"
     GITHUB_PEOPLE = "github-people"
     WEIBO_TRENDING = "weibo-trending"
@@ -75,6 +77,16 @@ MEMBER_KEY: dict["FeedType", str | None] = {
     # — appending a bare string would corrupt the list and crash the trending adapter.
     FeedType.TRENDING: None,
     FeedType.GITHUB_TRENDING: None,           # no member list (spoken_language/since/top_n scalars only)
+    FeedType.GITHUB_RISING: "queries",        # words searched among the new repositories
+    FeedType.HUGGING_FACE: None,              # no member list (top_n/papers/min_upvotes only)
+}
+
+
+# The members a feed of these types starts with. They are written into its config when it is
+# created without any, so the person sees them, and adding a word does not replace them.
+DEFAULT_MEMBERS: dict["FeedType", tuple[str, ...]] = {
+    FeedType.HACKER_NEWS: ("AI", "LLM"),
+    FeedType.GITHUB_RISING: ("agent", "llm", "mcp", "ai", "model", "inference"),
 }
 
 
@@ -101,6 +113,11 @@ class RawSignal(BaseModel):
     tags: list[str] = []
     score: float = 0.0       # the fetcher's own 0-1 ranking hint (stars, heat), when it has one
     tier: str = "engineering"  # inherited from feed's tier during fetch
+    # How hot the item is, in the feed's own unit: "points" (Hacker News), "stars_per_day"
+    # (GitHub Rising), "stars_today" (GitHub Trending), "trending" and "upvotes" (Hugging
+    # Face). Two heats compare only when their units are the same. None: the feed has none.
+    heat: float | None = None
+    heat_unit: str = ""
 
 
 class Feed(BaseModel):

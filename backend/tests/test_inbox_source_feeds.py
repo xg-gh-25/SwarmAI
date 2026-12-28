@@ -29,8 +29,8 @@ def _signals(feed, max_age_hours):
 _signals.calls = []
 
 
-def _source(**options):
-    cfg = SourceConfig(id="feed-hn", kind="feed:hacker-news", backend="feed", options={"feed": FEED, **options})
+def _source(feed=FEED):
+    cfg = SourceConfig(id="feed-x", kind=f"feed:{feed['type']}", backend="feed", options={"feed": feed})
     src = create(cfg)
     src._fetcher = _signals
     return src
@@ -45,11 +45,11 @@ def test_every_adapter_map_fetcher_is_a_feed_kind():
 
 async def test_pull_wraps_the_fetcher_and_filters_by_cursor():
     _signals.calls.clear()
-    result = await _source().pull((NOW - timedelta(hours=1)).isoformat())
+    result = await _source({**FEED, "id": "blog", "type": "rss"}).pull((NOW - timedelta(hours=1)).isoformat())
     assert [m.external_id for m in result.messages] == ["https://news.example/1"]  # deduped, old and link-less dropped
     m = result.messages[0]
-    assert m.title == "New agent OS" and m.author_name == "HN" and m.thread == ThreadRef("feed:hacker-news", {"url": m.url})
-    assert _signals.calls == [("hn-ai", 2)]  # the window follows the cursor
+    assert m.title == "New agent OS" and m.author_name == "HN" and m.thread == ThreadRef("feed:rss", {"url": m.url})
+    assert _signals.calls == [("blog", 2)]  # the window follows the cursor
     assert result.cursor == m.received_at.isoformat()
 
 
@@ -109,7 +109,8 @@ async def test_all_feeds_pull_each_feed_with_its_own_cursor_and_label():
     cursors = json.loads(result.cursor)
     assert set(cursors) == {"hn-ai", "blog"}          # the community feed has no fetcher: skipped
     again = await src.pull(result.cursor)             # each feed resumes from its own cursor
-    assert again.messages == ()
+    # the blog has nothing new; Hacker News is read whole again (tests of the growing scores)
+    assert {m.extra["feed_id"] for m in again.messages} == {"hn-ai"}
 
 
 @pytest.mark.asyncio

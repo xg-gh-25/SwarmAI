@@ -3,7 +3,7 @@
  * and can still be deleted; a feed of a current type carries no such note.
  */
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { FeedSource } from '../../services/inbox';
 
@@ -28,4 +28,12 @@ it('marks only the saved feeds of a removed type', async () => {
   const rows = await screen.findAllByTestId('inbox-feed-row');
   expect(rows.map((r) => /no longer supported/.test(r.textContent ?? ''))).toEqual([true, false, false]);
   expect(within(rows[0]).getByTestId('source-delete')).toBeTruthy();
+});
+
+it('asks for one word of a GitHub Rising feed by its singular name', async () => {
+  svc.listFeeds.mockResolvedValue([{ ...feed('rising', 'github-rising'), memberKind: 'queries' }]);
+  render(<QueryClientProvider client={new QueryClient()}><FeedEditor /></QueryClientProvider>);
+  fireEvent.click(await screen.findByTestId('source-expand'));
+  const hint = screen.getByTestId('member-add-input').getAttribute('placeholder') ?? '';
+  expect(hint).toMatch(/query/);
 });

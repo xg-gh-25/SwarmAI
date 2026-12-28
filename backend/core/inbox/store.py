@@ -80,6 +80,7 @@ import asyncio
 import importlib
 import json
 import logging
+import math
 import pkgutil
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -337,6 +338,16 @@ def _recipients(extra: dict) -> Optional[list[str]]:
     return out
 
 
+def _heat(value: Any) -> Optional[dict]:
+    """An item's heat ``{"value": number, "unit": str}`` when it is one, else None."""
+    if not isinstance(value, dict):
+        return None
+    number, unit = value.get("value"), value.get("unit")
+    if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
+        return None
+    return {"value": number, "unit": unit} if isinstance(unit, str) and unit else None
+
+
 def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optional[Lane],
                         *, origin: str = "pull", state: ItemState = ItemState.OPEN,
                         reason: str = "", producer: Optional[str] = None,
@@ -354,6 +365,9 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
         meta["external"] = True     # the source says the author is outside the organisation
     if msg.extra.get("automatic"):
         meta["automatic"] = True    # written by a machine (a Bot never answers it on its own)
+    heat = _heat(msg.extra.get("heat"))
+    if heat is not None:
+        meta["heat"] = heat         # a repeat pull raises it (db.inbox_insert_items)
     recipients = _recipients(msg.extra)
     if recipients is not None:
         meta["recipients"] = recipients
@@ -411,16 +425,19 @@ def _repaired(row: dict) -> dict:
 
 
 def item_message(row: dict) -> Message:
-    """The stored part of an item as a ``Message`` (the excerpt, not the full text)."""
+    """The stored part of an item as a ``Message`` (the excerpt, not the full text; of
+    ``extra`` only the ``heat``, when the item has one)."""
     row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
+    heat = _heat(meta.get("heat"))
     return Message(
         external_id=row["external_id"], thread=ref_from_json(row["thread_ref"]),
         author_id=row["author_id"], author_name=row["author"],
         received_at=parse_ts(row["received_at"]) or now(), text=row["excerpt"],
         url=row["url"], title=row["title"], is_direct=bool(meta.get("is_direct")),
         mentions_me=bool(meta.get("mentions_me")), is_bot=bool(meta.get("is_bot")),
-        is_bulk=bool(meta.get("is_bulk")), watched=bool(meta.get("watched")))
+        is_bulk=bool(meta.get("is_bulk")), watched=bool(meta.get("watched")),
+        extra={"heat": heat} if heat is not None else {})
 
 
 def _repo(row: dict) -> str:

@@ -9,6 +9,8 @@ describe('feedLabel', () => {
   it.each([
     ['feed:hacker-news', 'Hacker News'],
     ['feed:weibo-trending', 'Weibo'],
+    ['feed:github-rising', 'GitHub Rising'],
+    ['feed:hugging-face', 'Hugging Face'],
     ['feed:eastmoney-market', 'Eastmoney Market'],
     ['feed:web-search', 'Web Search'],
   ])('%s is shown as %s', (kind, label) => {

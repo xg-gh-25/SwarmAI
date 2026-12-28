@@ -328,7 +328,8 @@ export function CategoryRail<K extends string>({ groups, value, onChange, narrow
 
 const FEED_NAMES: Record<string, string> = {
   rss: 'RSS', 'hacker-news': 'Hacker News', 'github-releases': 'GitHub Releases',
-  'github-trending': 'GitHub Trending', 'github-community': 'GitHub Community',
+  'github-trending': 'GitHub Trending', 'github-rising': 'GitHub Rising', 'hugging-face': 'Hugging Face',
+  'github-community': 'GitHub Community',
   'github-people': 'GitHub People', 'weibo-trending': 'Weibo', trending: 'Trending',
 };
 

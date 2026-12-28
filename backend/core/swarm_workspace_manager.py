@@ -371,8 +371,32 @@ feeds:
     config:
       keywords: [Claude, LLM agent, AI coding, Anthropic]
       min_score: 50
-      max_stories: 15
+      max_stories: 30        # the best of the last 48 hours, read again at every pull
     tags: [ai, community]
+    enabled: true
+
+  - id: github-rising
+    name: GitHub Rising
+    type: github-rising
+    tier: aggregate
+    # New repositories gaining stars fastest (public search API, no token).
+    config:
+      queries: [agent, llm, mcp, ai, model, inference]
+      created_within_days: 30
+      min_stars: 300
+      top_n: 25
+    tags: [github, open-source]
+    enabled: true
+
+  - id: hugging-face
+    name: Hugging Face
+    type: hugging-face
+    tier: aggregate
+    config:
+      top_n: 15
+      papers: true
+      min_upvotes: 20
+    tags: [ai, models]
     enabled: true
 """
 

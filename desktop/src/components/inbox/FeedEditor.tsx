@@ -41,7 +41,7 @@ function SectionLabel({ children, className = '' }: { children: ReactNode; class
 
 // Must stay in sync with backend FeedType (jobs/models.py). A saved feed of any other type
 // was made before that type was removed: it is never fetched, and its row says so.
-const FEED_TYPES = ['rss', 'github-releases', 'hacker-news', 'trending', 'github-trending', 'github-community', 'github-people', 'weibo-trending'];
+const FEED_TYPES = ['rss', 'github-releases', 'hacker-news', 'trending', 'github-trending', 'github-rising', 'hugging-face', 'github-community', 'github-people', 'weibo-trending'];
 
 export function FeedEditor() {
   const { t } = useTranslation();
@@ -276,7 +276,7 @@ function MemberEditor({ source, onChanged }: { source: FeedSource; onChanged: ()
           onChange={(e) => setAdding(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') submitAdd(); }}
           placeholder={t('ui.InboxOverlay.feeds.addMemberPlaceholder', {
-            kind: source.memberKind?.replace(/s$/, '') ?? t('ui.InboxOverlay.feeds.memberFallback'),
+            kind: source.memberKind?.replace(/ies$/, 'y').replace(/s$/, '') ?? t('ui.InboxOverlay.feeds.memberFallback'),
           })}
           className="flex-1 text-meta bg-transparent border border-[var(--color-border)] rounded px-2 py-1"
         />
