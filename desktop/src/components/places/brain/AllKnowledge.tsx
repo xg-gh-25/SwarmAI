@@ -2,17 +2,16 @@
  * AllKnowledge — everything a Brain learned while Swarm worked (GET /ddd/brains/{name}/knowledge,
  * design docs/design/2026-10-30-brain-change-feed.md): this week, this month or all, by type,
  * newest first. What is listed is in effect already; the one thing to do is take out what is
- * wrong. At the end what the person took out, and the Brain's files.
+ * wrong. At the end what the person took out.
  *
  * @exports AllKnowledge
  */
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useBrainKnowledge, type BrainHit, type KnowledgeItem, type KnowledgeRange } from '../../../services/ddd';
-import { LibraryTree } from '../../layout/LibraryTree';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { Kinds } from '../kit';
-import { useBrainPage, useOpenDoc } from './brainPageApi';
+import { useBrainPage } from './brainPageApi';
 import { Fold } from './Fold';
 import { KnowledgeEntries, typeName } from './KnowledgeEntry';
 import { whenText } from './when';
@@ -30,10 +29,9 @@ const hitOf = (i: KnowledgeItem, brain: string): BrainHit => ({
 
 /** `name`: as the API names the Brain (`General` the built-in one). `inAll`: how many entries
  *  its documents hold, those written by hand included; absent when that is not known. */
-export function AllKnowledge({ name, root, inAll }: { name: string; root: string; inAll?: number }) {
+export function AllKnowledge({ name, inAll }: { name: string; inAll?: number }) {
   const { t, i18n } = useTranslation();
   const { gone } = useBrainPage();
-  const doc = useOpenDoc();
   const [range, setRange] = useState<KnowledgeRange>('week');
   const [type, setType] = useState('');
   const { data, error, refetch } = useBrainKnowledge(name, range);
@@ -80,10 +78,6 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
             ))}
           </>
         )}
-      <Fold icon="folder_open" hue={5} title={t('ui.BrainPage.files')} side={root} testid="brain-files">
-        {/* the frame gives the tree the height it may use; a shorter one is as high as its rows */}
-        {() => <div className="br-tree"><LibraryTree rootPath={root} openPath={doc.path ?? undefined} onFileOpen={(p) => doc.open(p)} hugContent /></div>}
-      </Fold>
     </div>
   );
 }

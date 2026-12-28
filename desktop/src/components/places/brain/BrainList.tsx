@@ -1,5 +1,5 @@
 /**
- * BrainList — the views of the Brain page as a list: the overview, the three that go with the
+ * BrainList — the views of the Brain page as a list: the overview, those that go with the
  * person, every Brain (those with news in two lines, quiet ones in one). It stands left of any
  * view but the overview. With a file open, or on a narrow page, it is folded and the page's
  * title becomes the way to switch (`Switch`: the same rows in a menu). The look is the Bots
@@ -17,9 +17,9 @@ import { clearOnEscape, Ic, Mark } from '../../bots/kit';
 import { Chevron } from '../../look';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { useEscape } from '../../../hooks/useLayer';
-import { BETTER, HOME, LIBRARY, MEMORY, type BrainRow, type ViewKey } from './brainRows';
+import { BETTER, FILES, HOME, LIBRARY, MEMORY, type BrainRow, type ViewKey } from './brainRows';
 import { MORE, NEW, type OwnCell } from './Honeycomb';
-import { SOURCES, type EntryGraph } from './memoryData';
+import { SOURCES, type ContextLite, type EntryGraph } from './memoryData';
 
 /** From this many Brains the list has a search. */
 const SEARCH_FROM = 10;
@@ -29,13 +29,14 @@ interface LibraryWeek { this_week?: number; count?: number }
 
 const total = (all: UseQueryResult<EntryGraph>[]) => all.reduce((n, q) => n + (q.data?.total ?? 0), 0);
 
-/** The three that go with the person. They are there at once; what each says comes when its
+/** What goes with the person. They are there at once; what each says comes when its
  *  own page's first read did (already read once the app runs: warmPlaces). */
 export function useOwnCells(): OwnCell[] {
   const { t } = useTranslation();
   // counted as its own view counts them
   const kept = useQueries({ queries: SOURCES.map((s) => overlayQuery.brainEntries<EntryGraph>(s)), combine: total });
   const library = useQuery(overlayQuery.libraryRecent<LibraryWeek>()).data;
+  const carried = useQuery(overlayQuery.contextLite<ContextLite>()).data?.token_block?.per_file.length ?? 0;
   return useMemo(() => {
     const files = library?.this_week ?? library?.count ?? 0;
     return [
@@ -43,9 +44,11 @@ export function useOwnCells(): OwnCell[] {
         says: files > 0 ? t('ui.BrainPage.librarySays', { count: files, n: files.toLocaleString() }) : t('ui.BrainPage.libraryIs') },
       { key: MEMORY, name: t('ui.BrainPage.memory'), icon: 'psychology', hue: 2,
         says: kept > 0 ? t('ui.BrainPage.entries', { count: kept, n: kept.toLocaleString() }) : t('ui.BrainPage.memoryIs') },
+      { key: FILES, name: t('ui.BrainPage.contextFiles'), icon: 'description', hue: 5,
+        says: carried > 0 ? t('ui.BrainPage.contextFilesSays', { count: carried }) : t('ui.BrainPage.contextFilesIs') },
       { key: BETTER, name: t('ui.BrainPage.better'), icon: 'trending_up', hue: 3, says: t('ui.BrainPage.betterIs') },
     ];
-  }, [kept, library, t]);
+  }, [kept, library, carried, t]);
 }
 
 function Row({ row, icon, hue, current, onOpen, overview, onPage }: {
@@ -72,8 +75,8 @@ function Rows({ rows, own, current, onOpen, note, autoFocus }: ListProps & { aut
   const q = words.trim().toLowerCase();
   const fits = (r: { name: string }) => !q || r.name.toLowerCase().includes(q);
   const brains = rows.filter(fits), mine = own.filter(fits);
-  const [memory, library, better] = [MEMORY, LIBRARY, BETTER].map((k) => mine.find((o) => o.key === k));
-  const first = [memory, library, better, ...brains].find(Boolean);
+  const goesWith = [MEMORY, FILES, LIBRARY, BETTER].flatMap((k) => mine.filter((o) => o.key === k));
+  const first = [...goesWith, ...brains][0];
   const open = (key: ViewKey) => { setWords(''); onOpen(key); };
   useEffect(() => { list.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' }); }, [current]);
   return (
@@ -90,7 +93,7 @@ function Rows({ rows, own, current, onOpen, note, autoFocus }: ListProps & { aut
         {mine.length > 0 && (
           <div role="group" aria-label={t('ui.BrainPage.withYou')}>
             <h5 aria-hidden>{t('ui.BrainPage.withYou')}</h5>
-            {[memory, library, better].map((o) => o && <Row key={o.key} row={o} icon={o.icon} hue={o.hue} current={current} onOpen={open} />)}
+            {goesWith.map((o) => <Row key={o.key} row={o} icon={o.icon} hue={o.hue} current={current} onOpen={open} />)}
           </div>
         )}
         {brains.length > 0 && (

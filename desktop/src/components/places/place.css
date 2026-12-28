@@ -21,7 +21,7 @@
 .pl-head > div:first-child { flex: 1 1 320px; min-width: 0; }
 .pl-head h2 { font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; letter-spacing: -.01em; color: var(--color-text); text-wrap: balance; }
 .pl-head h2:focus { outline: none; }
-.pl-head p { margin-top: 4px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
+.pl-head > div > p { margin-top: 4px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
 
 .pl-search { display: flex; align-items: center; gap: 8px; width: 270px; height: 36px; padding: 0 14px; border-radius: 18px; color: var(--color-text-muted); background: var(--color-card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 14%, transparent); }
 .pl-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: var(--text-body); color: var(--color-text); }
@@ -59,7 +59,7 @@
 @container place (max-width: 640px) {
   .pl-in { padding: 16px 14px 40px; }
   .pl-head { gap: 12px; margin-bottom: 12px; }
-  .pl-head p { display: none; }
+  .pl-head > div > p { display: none; }
   .pl-search { width: 100%; }
   .pl-search[data-size="big"] { height: 42px; margin-bottom: 14px; padding: 0 14px; }
   .pl-kinds { margin-bottom: 12px; }

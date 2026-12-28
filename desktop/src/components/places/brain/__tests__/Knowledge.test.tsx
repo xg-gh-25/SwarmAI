@@ -279,13 +279,4 @@ describe('all it learned', () => {
     await openAll();
     expect(await screen.findByTestId('learned-error')).toHaveTextContent('the records are locked');
   });
-
-  it("the Brain's files are under it, read once unfolded, and open beside the page", async () => {
-    backend['/ddd/brains/SwarmAI/knowledge'] = learned([]);
-    await openAll();
-    expect(screen.queryByTestId('tree')).toBeNull();
-    fireEvent.click(screen.getByTestId('brain-files-toggle'));
-    act(() => fireEvent.click(screen.getByTestId('tree')));
-    expect(await screen.findByTestId('viewer')).toHaveTextContent('Projects/SwarmAI/notes.md');
-  });
 });

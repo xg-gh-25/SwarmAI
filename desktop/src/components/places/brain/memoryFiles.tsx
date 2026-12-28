@@ -1,19 +1,23 @@
 /**
- * memoryFiles — the files every reply carries and what they take, and the archives beside
- * them; behind the tiles of MemoryView. Each opens beside the page.
+ * memoryFiles — the files every reply carries and what they take (ContextFilesView), and the
+ * archives beside them (MemoryView). Each opens beside the page.
  *
  * - `MemoryFiles`     the size of it all against its budget, split by whose it is; then every
  *                     file, by whose it is and largest first, with what changed since the
  *                     oldest day on record (only when there is one)
  * - `MemoryArchives`  what was moved out of the two files Swarm writes, newest first
  *
- * @exports MemoryFiles, MemoryArchives
+ * - `OverBudget`     what is over the budget, and its two largest files, on both views
+ *
+ * @exports MemoryFiles, MemoryArchives, OverBudget
  */
 import { useMemo } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { classifyLoadError } from '../../../services/api';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
+import { StopLine } from '../../bots/kit';
+import { Act } from '../../look';
 import { FileRow } from '../kit';
 import { usePageCanvas } from '../PageCanvas';
 import { Legend, Split, useMore, type More } from './betterParts';
@@ -25,7 +29,8 @@ import {
 export function MemoryFiles({ lite, more }: { lite: UseQueryResult<ContextLite>; more: More }) {
   const { t } = useTranslation();
   const block = lite.data?.token_block;
-  const files = useMemo(() => groupsOf(block?.per_file ?? [], OWNERS_LIST).flatMap((g) => g.files).map((f) => contextFile(f.name)), [block]);
+  const groups = useMemo(() => groupsOf(block?.per_file ?? [], OWNERS_LIST), [block]);
+  const files = useMemo(() => [...groups].sort((a, b) => Number(a.owner === 'system') - Number(b.owner === 'system')).flatMap((g) => g.files).map((f) => contextFile(f.name)), [groups]);
   useMore(more, files);
   if (lite.isPending) return <OverlayLoading testid="memory-files-loading" />;
   if (!lite.data) {
@@ -36,7 +41,9 @@ export function MemoryFiles({ lite, more }: { lite: UseQueryResult<ContextLite>;
   return (
     <div data-testid="memory-files">
       <Load block={block} />
-      <div className="lk-half">{groupsOf(block.per_file, OWNERS_LIST).map((g) => <Files key={g.owner} {...g} ns={lite.data.north_star} />)}</div>
+      {/* what changes on the left, what comes with the product on the right: about as long */}
+      <div className="lk-half">{[false, true].map((builtIn) => (
+        <div key={String(builtIn)} className="bv-owners">{groups.filter((g) => (g.owner === 'system') === builtIn).map((g) => <Files key={g.owner} {...g} ns={lite.data.north_star} />)}</div>))}</div>
     </div>
   );
 }
@@ -101,5 +108,22 @@ export function MemoryArchives({ files, unread, more }: { files: ArchiveList['fi
           onOpen={() => open(contextFile(f.name))} side={t('ui.MemoryView.entries', { count: f.entry_count })} />
       ))}</div>
     </div>
+  );
+}
+
+/** Nothing is cut, so only shortening a file helps: the two largest are one click away. */
+export function OverBudget({ block }: { block: TokenBlock | null | undefined }) {
+  const { t } = useTranslation();
+  const { open } = usePageCanvas();
+  if (!block?.over_budget) return null;
+  const over = block.per_file.filter((f) => f.tokens > 0).sort((a, b) => b.tokens - a.tokens).slice(0, 2);
+  if (!over.length) return null;
+  return (
+    <StopLine testid="memory-over">
+      <b className="font-semibold">{t('ui.MemoryView.over', { amount: k1(block.total_tokens - block.budget) })}</b>{' '}
+      {t('ui.MemoryView.overWhy', { files: over.map((f) => `${f.name} ${k1(f.tokens)}`).join(', ') })}
+      <span className="lk-acts mt-2">{over.map((f, i) => (
+        <Act key={f.name} small icon="description" onClick={() => open(contextFile(f.name))} data-testid={i ? 'memory-over-next' : 'memory-over-action'}>{t('ui.MemoryView.openFile', { name: f.name })}</Act>))}</span>
+    </StopLine>
   );
 }

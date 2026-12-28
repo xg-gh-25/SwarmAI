@@ -42,6 +42,7 @@
 .br-page [data-tone="depth-4"] { --p: 46%; }
 .br-page [data-tone="own-0"] { --c: var(--color-primary); --p: 26%; }
 .br-page [data-tone="own-2"] { --c: var(--line-judge); --p: 26%; }
+.br-page [data-tone="own-5"] { --c: var(--color-text); --p: 13%; }
 .br-page [data-tone="own-3"] { --c: var(--color-waits); --p: 30%; }
 .br-cell path { fill: color-mix(in srgb, var(--c) var(--p), var(--color-raised-card)); stroke: color-mix(in srgb, var(--c) var(--p), var(--color-raised-card)); stroke-width: 5; stroke-linejoin: round; transition: filter .15s; }
 .br-cell:hover path { filter: brightness(1.06) saturate(1.2); }
@@ -157,11 +158,21 @@
 .br-select { max-width: 100%; padding: 2px 6px; border-radius: 8px; font-size: var(--text-small); color: var(--color-text); background: var(--color-card); }
 .br-doc { margin-top: 10px; padding: 14px 16px; border-radius: 16px; background: var(--color-bg); }
 .br-doc pre { max-height: 50vh; margin-top: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-small); line-height: var(--text-small--line-height); }
-.br-tree { display: flex; flex-direction: column; max-width: 620px; max-height: 60vh; margin-top: 6px; padding: 6px 0; border-radius: 16px; overflow: hidden; background: var(--color-bg); }
+/* the files stand beside the rest and stay in sight while it scrolls; a narrow page (a file
+   is open) has them first: they are what the next file is opened from */
+.br-one { grid-template-rows: auto 1fr; }
+.br-one > [data-testid="brain-files"] { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 20px; }
+.br-one > :not([data-testid="brain-files"]) { grid-column: 1; }
+.br-tree { display: flex; flex-direction: column; min-height: 96px; max-height: 72vh; padding: 6px; overflow: hidden; }
 
 @container brain (max-width: 760px) {
   .br-page > .bt-roster, .br-name { display: none; }
   .br-switch, .br-bar { display: inline-flex; }
+}
+@container place (max-width: 860px) {
+  .br-one { grid-template-rows: none; }
+  .br-one > [data-testid="brain-files"] { grid-column: 1; grid-row: auto; position: static; }
+  .br-one .br-tree { max-height: 56vh; }
 }
 @container place (max-width: 460px) { .br-week-n { display: none; } }
 @container place (max-width: 640px) {

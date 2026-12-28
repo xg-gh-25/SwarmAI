@@ -1,6 +1,6 @@
 /**
  * LibraryTree — an expandable, virtualized file tree scoped to `Knowledge/`,
- * the library "by topic" (places/brain/libraryTopics) and the files of a Brain (places/brain/AllKnowledge).
+ * the library "by topic" (places/brain/libraryTopics) and the files of a Brain (places/brain/BrainFiles).
  *
  * WHY a focused component (not the WorkspaceExplorer's VirtualizedTree): that
  * tree is coupled to ExplorerContext (useTreeData/useSelection), EXPLORER_SECTIONS
@@ -294,12 +294,19 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, o
     const hugWithParent = hugContent && !!el.parentElement;
     setHugActive(hugWithParent);
     const measureEl = hugWithParent ? el.parentElement! : el;
-    const measure = () => setHeight(Math.max(120, measureEl.clientHeight || 400));
+    // hugging: a parent with a max-height is as high as its content, so its own height says
+    // nothing about the room there is; the max-height does
+    const room = () => {
+      const cs = hugWithParent ? getComputedStyle(measureEl) : null;
+      const max = parseFloat(cs?.maxHeight ?? '');
+      return cs && Number.isFinite(max) ? max - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) : measureEl.clientHeight;
+    };
+    const measure = () => setHeight(Math.max(120, room() || 400));
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(measureEl);
-    return () => ro.disconnect();
+    window.addEventListener('resize', measure);   // a max-height in vh changes with no box that does
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(measureEl);
+    return () => { window.removeEventListener('resize', measure); ro?.disconnect(); };
   }, [hugContent]);
 
   const onToggle = useCallback((node: TreeNode) => {
@@ -377,7 +384,7 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, openPath, o
   const containerStyle: React.CSSProperties = {
     ...(maxWidth ? { maxWidth } : {}),
     ...(minWidth ? { minWidth } : {}),
-    ...(hugActive ? { height: listHeight, flexShrink: 0 } : {}),
+    ...(hugActive && rows.length > 0 ? { height: listHeight, flexShrink: 0 } : {}),   // a message is as high as it is
   };
   // Default / no-parent fallback: flex-1 min-h-0 (fill the available space). hugActive
   // (hugContent WITH a parent to measure): content-sized box via inline height, so a

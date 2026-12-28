@@ -1,5 +1,5 @@
 /**
- * Honeycomb — what the Brain page opens on: a cell per Brain, three for what goes with the
+ * Honeycomb — what the Brain page opens on: a cell per Brain, four for what goes with the
  * person, one to make a new Brain (./comb places them). The deeper a Brain's colour, the more
  * of what it knows is from this week. Each cell is a button over its own SVG hexagon: one tab
  * stop, the arrows move between cells. Below 640 px the same rows are shown as a list instead

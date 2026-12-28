@@ -221,8 +221,8 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     person's own messages from Slack, mail and GitHub plus the watched feeds, triaged; a reply
     I draft is sent only on their click. **On a schedule**, in the same list: the scheduled
     background jobs, the person's and the built-in ones (NOT pipeline runs).
-  - **Brain** — what I know, one page: every Brain (above; New Brain opens from it), "What every
-    reply carries" (Memory), the Library, and "Is it getting better" (what was learned, health).
+  - **Brain** — what I know, one page: every Brain (above; New Brain opens from it; a
+    Brain's page has its file tree), Memory, Context Files, the Library, and "Is it getting better" (what was learned, health).
   - **Settings** (at the foot of the nav) — also holds **Capabilities** ("what my AI can do":
     skills, MCPs), **Quality** (OS Eval, the golden-set self-eval) and **Usage** (tokens and
     cost). Most of these I can open via `ui_action`; Settings, Quality, Usage, Library and a

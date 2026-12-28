@@ -1,14 +1,15 @@
 /**
- * What every reply carries (../MemoryView; docs/design/2026-12-27-places.md): the entries are
+ * Memory (../MemoryView; docs/design/2026-12-27-places.md): the entries are
  * read there, corrections first; the search reaches the archives; an entry that is not right is
- * withdrawn, or written about in a chat when it cannot be; the files and their size are under a
- * quiet line. A read that failed says so and never looks like "nothing".
+ * withdrawn, or written about in a chat when it cannot be. The files and their size are a view of
+ * their own (../ContextFilesView). A read that failed says so and never looks like "nothing".
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 vi.mock('../../../../services/api', async (orig) => ({ ...(await orig<object>()), default: { get: vi.fn(), post: vi.fn() } }));
 import api, { ApiError } from '../../../../services/api';
+import { ContextFilesView } from '../ContextFilesView';
 import { MemoryView } from '../MemoryView';
 import { PER_FILE, isoDay, served, type Served } from './viewFixtures';
 import { asked, beside, click, mount, said, serve, serveInstead } from './viewHarness';
@@ -17,7 +18,7 @@ const get = api.get as unknown as Mock;
 const post = api.post as unknown as Mock;
 let data: Served;
 let done: () => void = () => {};
-const open = () => { serve(get, data); const m = mount(<MemoryView />); done = m.done; return m; };
+const open = () => { serve(get, data); const m = mount(<MemoryView title="Memory" />); done = m.done; return m; };
 const rows = (source: string) => screen.queryAllByTestId(`memory-entry-${source}`);
 const head = (row: HTMLElement) => within(row).getAllByRole('button')[0];
 const type = (v: string) => act(async () => { fireEvent.change(screen.getByTestId('memory-search'), { target: { value: v } }); });
@@ -28,7 +29,8 @@ afterEach(() => { done(); });
 describe('the entries', () => {
   it('the first line is how many; corrections, then judgments, then the person’s rules, each newest first', async () => {
     open();
-    await waitFor(() => expect(screen.getByTestId('place-title').textContent).toBe('Every reply carries these 18 entries'));
+    await waitFor(() => expect(screen.getByText(/^Every reply carries these 18 entries · /)).toBeInTheDocument());
+    expect(screen.getByTestId('place-title')).toHaveTextContent(/^Memory$/);
     expect(screen.getByText(/8 you corrected · 8 judgments across chats · 2 rules of yours · 5 from this week/)).toBeInTheDocument();
     const zones = screen.getAllByTestId(/^memory-zone-/);
     expect(zones.map((z) => z.dataset.testid)).toEqual(['memory-zone-corrections', 'memory-zone-judgments', 'memory-zone-rules']);
@@ -109,7 +111,7 @@ describe('the entries', () => {
 describe('loading and failing', () => {
   it('says it is loading, and never a number before it knows', async () => {
     get.mockReset().mockReturnValue(new Promise(() => {}));
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     expect(screen.getByTestId('memory-loading')).toBeInTheDocument();
     expect(screen.getByTestId('place-title').textContent).not.toMatch(/\d/);
     expect(screen.queryByTestId('memory-none')).toBeNull();
@@ -118,7 +120,7 @@ describe('loading and failing', () => {
   it('one file that cannot be read says so with a way to try again; the others are there', async () => {
     serve(get, data);
     serveInstead(get, /source=evolution/, () => Promise.reject(new ApiError({ code: 'SERVICE_UNAVAILABLE', message: 'down' }, 503)));
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     expect((await screen.findByTestId('memory-error')).textContent).toContain('does not mean there is nothing');
     await waitFor(() => expect(rows('memory').length).toBeGreaterThan(0));
     // half a count is no count
@@ -132,7 +134,7 @@ describe('loading and failing', () => {
     serve(get, data);
     serveInstead(get, /brain-graph/, () => Promise.reject(new ApiError({ code: 'VALIDATION_FAILED', message: 'bad' }, 400)));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     const err = await screen.findByTestId('memory-error');
     expect(err.textContent).toContain('HTTP 400');
     expect(err.textContent).not.toContain('may not be running');
@@ -186,7 +188,7 @@ describe('the search', () => {
   it('an archive that cannot be searched says so, never "nothing"', async () => {
     serve(get, data);
     serveInstead(get, /archive-search/, () => Promise.reject(new Error('down')));
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     await screen.findByTestId('memory-zone-rules');
     await type('zzqx');
     expect(await screen.findByTestId('memory-search-error')).toBeInTheDocument();
@@ -206,7 +208,7 @@ describe('what was not read is not "nothing"', () => {
     let fail: () => void = () => {};
     serve(get, data);
     serveInstead(get, /source=memory$/, (u) => (u.includes('brain-graph') ? new Promise((_r, no) => { fail = () => no(new Error('x')); }) : Promise.resolve({ data: data.archivesMemory })));
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     await type('zzqx');
     await waitFor(() => expect(asked(get, 'archive-search')).toBe(2));
     await act(async () => { await Promise.resolve(); });
@@ -226,7 +228,7 @@ describe('what was not read is not "nothing"', () => {
   it('archives that could not be read keep their line, say so there, and the other file’s are listed', async () => {
     serve(get, data);
     serveInstead(get, /archive-list\?source=memory/, () => Promise.reject(new Error('down')));
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     await waitFor(() => expect(asked(get, 'archive-list')).toBe(2));
     await waitFor(() => expect(said(screen.getByTestId('memory-quiet-archives'))).toBe('Archives'));
     click('memory-quiet-archives');
@@ -288,7 +290,7 @@ describe('this is not right', () => {
   it('one that cannot be withdrawn is written into a chat, not sent', async () => {
     const toChat = vi.fn(() => true);
     serve(get, data);
-    ({ done } = mount(<MemoryView />, toChat));
+    ({ done } = mount(<MemoryView title="Memory" />, toChat));
     const row = (await screen.findByText('Never deploy on a Friday.')).closest('.pl-entry') as HTMLElement;
     act(() => head(row).click());
     act(() => within(row).getByTestId('memory-not-right').click());
@@ -298,7 +300,7 @@ describe('this is not right', () => {
 });
 
 describe('the files and their size', () => {
-  const files = async () => { open(); await waitFor(() => expect(screen.getByTestId('memory-quiet-files').textContent).toContain('11')); click('memory-quiet-files'); };
+  const files = async () => { serve(get, data); ({ done } = mount(<ContextFilesView title="Context Files" />)); await screen.findByTestId('memory-files'); };
 
   it('the size against the budget, split by whose it is', async () => {
     await files();
@@ -331,9 +333,8 @@ describe('the files and their size', () => {
     expect(screen.getByTestId('memory-file-MEMORY.md').getAttribute('aria-pressed')).toBe('true');
     fireEvent.keyDown(screen.getByTestId('memory-file-MEMORY.md'), { key: 'ArrowDown' });
     expect(beside()).toBe('.context/EVOLUTION.md');
-    click('memory-quiet-files');
-    fireEvent.keyDown(screen.getByTestId('memory-quiet-files'), { key: 'ArrowUp' });
-    expect(beside()).toBe('.context/EVOLUTION.md');
+    fireEvent.keyDown(screen.getByTestId('memory-file-EVOLUTION.md'), { key: 'ArrowUp' });
+    expect(beside()).toBe('.context/MEMORY.md');
   });
 
   it.each([
@@ -352,9 +353,7 @@ describe('the files and their size', () => {
   it('entries said twice are named only when there are some; a file no one described has no role', async () => {
     data.lite.token_block!.per_file = [...PER_FILE.map((f) => (f.name === 'MEMORY.md' ? { ...f, health_counts: { entries: 61, duplicate: 2 } } : f)),
       { ...PER_FILE[0], name: 'EXTRA.md', owner: 'auto', priority: 11, tokens: 900 }];
-    open();
-    await waitFor(() => expect(screen.getByTestId('memory-quiet-files').textContent).toContain('12'));
-    click('memory-quiet-files');
+    await files();
     expect(screen.getByTestId('memory-file-MEMORY.md').textContent).toContain('2 repeated');
     expect(screen.getByTestId('memory-file-EVOLUTION.md').textContent).not.toContain('repeated');
     expect(within(screen.getByTestId('memory-files-auto')).getAllByTestId(/^memory-file-[A-Z]/)).toHaveLength(1);
@@ -371,6 +370,16 @@ describe('the files and their size', () => {
     expect(beside()).toBe('.context/AGENT.md');
     click('memory-over-next');
     expect(beside()).toBe('.context/MEMORY.md');
+  });
+
+  it('it is said on the files\' own view too, and Memory leads there', async () => {
+    Object.assign(data.lite.token_block!, { budget: 60000, over_budget: true });
+    await files();
+    expect(screen.getByTestId('memory-over')).toHaveTextContent('AGENT.md 15.5K');
+    done!();
+    open();
+    await waitFor(() => expect(said(screen.getByTestId('memory-quiet-files'))).toBe('Context Files11'));
+    expect(screen.getByTestId('memory-quiet-files')).not.toHaveAttribute('aria-expanded');
   });
 
   it('rules waiting for approval are not decided here: their list is not even asked for', async () => {
@@ -406,7 +415,7 @@ describe('how a reply is put together', () => {
   it('without this week’s numbers it says what happens, with none', async () => {
     serve(get, data);
     serveInstead(get, /landed/, () => Promise.reject(new Error('x')));
-    ({ done } = mount(<MemoryView />));
+    ({ done } = mount(<MemoryView title="Memory" />));
     await screen.findByTestId('memory-zone-rules');
     click('memory-quiet-how');
     await waitFor(() => expect(asked(get, 'landed')).toBe(1));

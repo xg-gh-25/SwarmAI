@@ -153,6 +153,20 @@ describe('LibraryTree — rootPath + noise filter', () => {
     expect(box.className).not.toContain('flex-1');
   });
 
+  it('hugContent: under a parent with a max-height the room is that height less its padding, at once', async () => {
+    expandDirectory.mockResolvedValue(Array.from({ length: 40 }, (_, i) => { const name = `f${String(i).padStart(2, '0')}.md`; return { name, path: `Projects/X/${name}`, type: 'file' }; }));
+    render(<div style={{ maxHeight: '600px', padding: '6px' }}><LibraryTree onFileOpen={noop} rootPath="Projects/X" hugContent /></div>);
+    await screen.findByText('f00.md');
+    expect(screen.getByTestId('library-tree').style.height).toBe('588px');
+  });
+
+  it('hugContent: a message (here a failed read) is not held to a height of no rows', async () => {
+    expandDirectory.mockRejectedValue(new Error('down'));
+    render(<LibraryTree onFileOpen={noop} rootPath="Projects/X" hugContent />);
+    await screen.findByTestId('library-tree-error');
+    expect(screen.getByTestId('library-tree').style.height).toBe('');
+  });
+
   it('DEFAULT (no hugContent) fills available height — List height = measured (regression)', async () => {
     render(<LibraryTree onFileOpen={noop} rootPath="Projects/SwarmAI" showAllFiles />);
     await waitFor(() => expect(screen.getByText('AGENTS.md')).toBeInTheDocument());

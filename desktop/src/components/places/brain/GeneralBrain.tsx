@@ -17,6 +17,7 @@ import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { Chevron, Icon, Section } from '../../look';
 import { PlacePage, PlaceSearch, Quiet, Rows } from '../kit';
 import { AllKnowledge } from './AllKnowledge';
+import { BrainFiles } from './BrainFiles';
 import { FileOrder } from './FileOrder';
 import { useBrainPage } from './brainPageApi';
 import { GENERAL, LIBRARY } from './brainRows';
@@ -45,7 +46,8 @@ export function GeneralBrain({ general, title }: { general: General | null; titl
       {searching(words) ? <SearchBrains words={words} brain={NAME} within={GENERAL} /> : (
         <>
           <FileOrder files={files} />
-          <div className="pl-columns">
+          <div className="pl-columns br-one">
+            <BrainFiles root="Knowledge/Library" />
             <LastDecided data={recent.data} error={recent.isError} onRetry={() => { void recent.refetch(); }} within={GENERAL} brain={NAME} />
             <section>
               <Section icon="category" hue={1} title={t('ui.BrainPage.madeOf')} />
@@ -61,7 +63,7 @@ export function GeneralBrain({ general, title }: { general: General | null; titl
             </section>
           </div>
           <Quiet testid="brain-more" title={t('ui.BrainPage.seeMore')} groups={[
-            { key: 'knowledge', icon: 'library_books', hue: 0, label: t('ui.BrainPage.allKnowledge'), count: general?.entries || undefined, body: () => <AllKnowledge name={NAME} root="Knowledge/Library" /> },
+            { key: 'knowledge', icon: 'library_books', hue: 0, label: t('ui.BrainPage.allKnowledge'), count: general?.entries || undefined, body: () => <AllKnowledge name={NAME} /> },
             { key: 'agent', icon: 'smart_toy', hue: bad ? 'soon' : 1, label: t('ui.BrainPage.runnerAgent'), count: bad ? t(general.projectAgentStatus ? 'ui.BrainPage.hasProblem' : 'ui.BrainPage.notThere') : undefined, body: () => <div className="br-pad"><Runner /></div> },
           ]} />
         </>

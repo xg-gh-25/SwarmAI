@@ -14,6 +14,10 @@ vi.mock('../../../../services/api', async (orig) => {
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div> }));
 vi.mock('../../../swarm-out/live', async (orig) => ({ ...(await orig<object>()), useRuns: () => ({ data: { runs: [], asks: [] }, failed: false, reload: () => {} }) }));
 vi.mock('../../../code-intel/CodeGraph', () => ({ CodeGraph: (p: { project: string; repo?: string }) => <div data-testid="code-graph">{p.project}/{p.repo ?? ''}</div> }));
+vi.mock('../../../layout/LibraryTree', () => ({
+  LibraryTree: (p: { rootPath: string; openPath?: string; showAllFiles?: boolean; onFileOpen: (path: string) => void }) => (
+    <button data-testid="tree" data-root={p.rootPath} data-all={p.showAllFiles} data-open={p.openPath} onClick={() => p.onFileOpen(`${p.rootPath}/notes.md`)}>tree</button>),
+}));
 vi.mock('../../../ship/RepoShip', () => ({ RepoShip: () => null }));
 const clip = vi.hoisted(() => ({ copyToClipboard: vi.fn(async (_t: string) => true) }));
 vi.mock('../../../../utils/clipboard', () => clip);
@@ -112,6 +116,24 @@ describe('its head', () => {
     backend['/ddd/brains/SwarmAI'] = detail();
     fireEvent.click(within(err).getByRole('button'));
     expect(await screen.findByTestId('brain-parts')).toBeInTheDocument();
+  });
+});
+
+describe('its files', () => {
+  it('are on the page from the start, none left out, and one opens beside it', async () => {
+    await open();
+    const tree = screen.getByTestId('tree');
+    expect(tree).toHaveAttribute('data-root', 'Projects/SwarmAI');
+    expect(tree).toHaveAttribute('data-all', 'true');
+    fireEvent.click(tree);
+    expect(await screen.findByTestId('viewer')).toHaveTextContent('Projects/SwarmAI/notes.md');
+    expect(screen.getByTestId('tree')).toHaveAttribute('data-open', 'Projects/SwarmAI/notes.md');
+  });
+
+  it('the General Brain has them too: its documents', async () => {
+    openOverlayAt('brain-hub', 'General');
+    show();
+    expect(await screen.findByTestId('tree')).toHaveAttribute('data-root', 'Knowledge/Library');
   });
 });
 

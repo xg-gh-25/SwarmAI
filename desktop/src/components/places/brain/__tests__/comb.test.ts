@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { layComb, ROW, stepFrom } from '../comb';
 
-const OWN = ['library', 'memory', 'better'];
+const OWN = ['library', 'memory', 'files', 'better'];
 const comb = (n: number, last = ['new']) => layComb(Array.from({ length: n }, (_, i) => `b${i}`), OWN, last);
 
 describe('layComb', () => {
@@ -13,19 +13,19 @@ describe('layComb', () => {
     const rows = new Map<number, number[]>();
     for (const c of cells) rows.set(c.row, [...(rows.get(c.row) ?? []), c.x]);
     for (const [row, xs] of rows) {
-      expect(xs.length).toBeLessThanOrEqual(5);
+      expect(xs.length).toBeLessThanOrEqual(6);
       const next = rows.get(row + 1);
       if (next) expect(Math.abs(next[0] - xs[0]) % 1).toBe(0.5);
       expect(cells.find((c) => c.row === row)!.y).toBeCloseTo(row * ROW);
     }
     expect(Math.min(...cells.map((c) => c.x))).toBe(0);
-    expect(cols).toBeLessThanOrEqual(5.5);
+    expect(cols).toBeLessThanOrEqual(6);
   });
 
   it('the fixed cells stand in the middle, the two with most news on either side, the new one last', () => {
     const { cells } = comb(11);
     const mid = cells.filter((c) => c.row === 1).map((c) => c.item);
-    expect(mid).toEqual(['b1', 'library', 'memory', 'better', 'b0']);
+    expect(mid).toEqual(['b1', 'library', 'memory', 'files', 'better', 'b0']);
     expect(cells[cells.length - 1].item).toBe('new');
     expect(cells.filter((c) => c.row === 0)).toHaveLength(5);
   });

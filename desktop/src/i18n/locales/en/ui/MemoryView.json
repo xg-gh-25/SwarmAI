@@ -1,5 +1,4 @@
 {
-  "name": "What every reply carries",
   "title_one": "Every reply carries this {{count}} entry",
   "title_other": "Every reply carries these {{count}} entries",
   "titleNone": "Every reply starts with nothing learned yet",
@@ -48,7 +47,6 @@
   "over": "What every reply carries is {{amount}} tokens over its budget.",
   "overWhy": "Nothing is cut. The largest files take the most: {{files}}.",
   "openFile": "Open {{name}}",
-  "files": "The files and their size",
   "archives": "Archives",
   "how": "How a reply is put together",
   "loadWhat": "tokens go into every reply",

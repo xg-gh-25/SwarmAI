@@ -6,29 +6,29 @@
  * not right" (Withdraw).
  *
  * The search goes through the entries' whole text and the archives (memorySearch). Behind the
- * tiles at the end: the files and their size (memoryFiles), the archives, how a reply is put
- * together (memoryHow). A prompt over its budget is said above the entries, because nothing
- * is cut and only shortening a file helps. Rules waiting for approval are Needs You's.
+ * tiles at the end: the archives, how a reply is put together (memoryHow), and the way to the
+ * files themselves (ContextFilesView). A prompt over its budget is said above the entries,
+ * because nothing is cut and only shortening a file helps. Rules waiting for approval are Needs You's.
  *
  * @exports MemoryView
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { classifyLoadError } from '../../../services/api';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
-import { Act, Section, type Hue } from '../../look';
-import { StopLine } from '../../bots/kit';
+import { Section, type Hue } from '../../look';
 import { PlaceHead, PlacePage, PlaceSearch, Quiet, type QuietGroup } from '../kit';
-import { usePageCanvas } from '../PageCanvas';
+import { useBrainPage } from './brainPageApi';
+import { FILES } from './brainRows';
 import { Choice, useListed, useWords } from './betterParts';
 import { EntriesMore, EntryList, useLeft } from './memoryEntries';
-import { MemoryArchives, MemoryFiles } from './memoryFiles';
+import { MemoryArchives, OverBudget } from './memoryFiles';
 import { MemoryHow } from './memoryHow';
 import { MemorySearch } from './memorySearch';
 import {
-  GROUPS, SOURCES, contextFile, groupOf, k1, typeKey, withSource,
+  GROUPS, SOURCES, groupOf, typeKey, withSource,
   type ArchiveList, type BrainEntry, type ContextLite, type EntryGraph, type Group, type Source,
 } from './memoryData';
 
@@ -50,9 +50,10 @@ function useEntries() {
   return { q, entries };
 }
 
-export function MemoryView() {
+/** `title`: its name and, while the list is folded, the way to another view (BrainList `Switch`). */
+export function MemoryView({ title }: { title: ReactNode }) {
   const { t } = useTranslation();
-  const { open } = usePageCanvas();
+  const { go } = useBrainPage();
   const { q, entries } = useEntries();
   const lite = useQuery(overlayQuery.contextLite<ContextLite>());
   const memArchives = useQuery(overlayQuery.brainArchives<ArchiveList>('memory'));
@@ -78,13 +79,12 @@ export function MemoryView() {
   // one that could not be read is no "0": the line stays, and says so once opened
   const archivesUnread = shards.some((a) => a.isError && !a.data);
   const block = lite.data?.token_block;
-  const over = block?.over_budget ? [...block.per_file].filter((f) => f.tokens > 0).sort((a, b) => b.tokens - a.tokens).slice(0, 2) : [];
 
   const typeName = (k: string) => t(`ui.MemoryView.type_${typeKey(k)}`, { defaultValue: k });
   const kinds = [{ key: 'all', label: t('ui.MemoryView.all') },
     ...[...counts].sort(([a], [b]) => rank(a) - rank(b)).map(([k, n]) => ({ key: k, label: typeName(k), n }))];
   const quiet: QuietGroup[] = [
-    { key: 'files', icon: 'description', label: t('ui.MemoryView.files'), count: block?.per_file.length, body: () => <MemoryFiles lite={lite} more={more} /> },
+    { key: 'files', icon: 'description', label: t('ui.BrainPage.contextFiles'), count: block?.per_file.length, onOpen: () => go(FILES) },
     { key: 'archives', icon: 'inventory_2', label: t('ui.MemoryView.archives'), count: archivesUnread ? undefined : archives.length, body: () => <MemoryArchives files={archives} unread={shards.filter((a) => a.isError && !a.data)} more={more} /> },
     { key: 'how', icon: 'layers', label: t('ui.MemoryView.how'), body: () => <MemoryHow /> },
   ];
@@ -93,22 +93,16 @@ export function MemoryView() {
     <PlacePage testid="memory-view">
       <div className="bv-page">
       <PlaceHead
-        title={pending || failed.length ? t('ui.MemoryView.name') : entries.length ? t('ui.MemoryView.title', { count: entries.length }) : t('ui.MemoryView.titleNone')}
-        sub={!pending && !failed.length && entries.length > 0 && [
+        title={title}
+        sub={!pending && !failed.length && [
+          t(entries.length ? 'ui.MemoryView.title' : 'ui.MemoryView.titleNone', { count: entries.length }),
           ...GROUPS.map((g) => [g, of(g).length] as const).filter(([, n]) => n > 0).map(([g, n]) => t(`ui.MemoryView.sub_${g}`, { count: n })),
           ...(week ? [t('ui.MemoryView.week', { count: week })] : [])].join(' · ')}>
         <PlaceSearch value={typed} onChange={setTyped} testid="memory-search"
           label={archives.length ? t('ui.MemoryView.searchArchives', { count: archives.length }) : t('ui.MemoryView.search')} />
       </PlaceHead>
 
-      {over.length > 0 && block && (
-        <StopLine testid="memory-over">
-          <b className="font-semibold">{t('ui.MemoryView.over', { amount: k1(block.total_tokens - block.budget) })}</b>{' '}
-          {t('ui.MemoryView.overWhy', { files: over.map((f) => `${f.name} ${k1(f.tokens)}`).join(', ') })}
-          <span className="lk-acts mt-2">{over.map((f, i) => (
-            <Act key={f.name} small icon="description" onClick={() => open(contextFile(f.name))} data-testid={i ? 'memory-over-next' : 'memory-over-action'}>{t('ui.MemoryView.openFile', { name: f.name })}</Act>))}</span>
-        </StopLine>
-      )}
+      <OverBudget block={block} />
       {failed.length > 0 && (
         <OverlayError testid="memory-error" retryTestid="memory-retry" className="mb-6"
           message={classifyLoadError(q[failed[0]].error, t('ui.MemoryView.theEntries'), t('ui.MemoryView.loadError'))}

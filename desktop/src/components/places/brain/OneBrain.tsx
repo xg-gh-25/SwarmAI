@@ -1,6 +1,7 @@
 /**
  * OneBrain — one Brain's page: its name, what it is, the search in it and adding to it in one
- * card; what was decided last, and beside it what it is made of (./Parts). An unfinished setup
+ * card; what was decided last and what it is made of (./Parts), and beside them its files
+ * (./BrainFiles). An unfinished setup
  * has a banner that goes on with it, and what of the Brain waits for the person is one line that
  * leads to Needs You, where it is decided. What is asked for less often is a row of tiles at the
  * end, each opened in place: all it learned, how it runs, its Project Agent, the evaluation,
@@ -22,6 +23,7 @@ import { Act, Icon, Section, Tag } from '../../look';
 import { PlacePage, PlaceSearch, Quiet } from '../kit';
 import { AddKnowledge } from './AddKnowledge';
 import { AllKnowledge } from './AllKnowledge';
+import { BrainFiles } from './BrainFiles';
 import { FileOrder } from './FileOrder';
 import { useBrainPage } from './brainPageApi';
 import { entriesOf, HOME, type ViewKey } from './brainRows';
@@ -162,7 +164,8 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
       {found ? <SearchBrains words={words} brain={name} within={name} /> : (
         <>
           <FileOrder files={files} />
-          <div className="pl-columns">
+          <div className="pl-columns br-one">
+            <BrainFiles root={`Projects/${name}`} />
             {!clash && <LastDecided data={recent.data} error={recent.isError} onRetry={() => { void recent.refetch(); }} within={name} brain={name} />}
             <section>
               <Section icon="category" hue={1} title={t('ui.BrainPage.madeOf')} />
@@ -172,7 +175,7 @@ export function OneBrain({ name, summary, listed, self, clash, title }: {
             </section>
           </div>
           <Quiet testid="brain-more" title={t('ui.BrainPage.seeMore')} openKey={fold} onOpenKey={(k) => (k ? show(k as Fold) : setFold(null))} groups={[
-            ...(clash ? [] : [{ key: 'knowledge', icon: 'library_books', hue: 0 as const, label: t('ui.BrainPage.allKnowledge'), count: all || undefined, body: () => <AllKnowledge name={name} root={`Projects/${name}`} inAll={all} /> }]),
+            ...(clash ? [] : [{ key: 'knowledge', icon: 'library_books', hue: 0 as const, label: t('ui.BrainPage.allKnowledge'), count: all || undefined, body: () => <AllKnowledge name={name} inAll={all} /> }]),
             { key: 'map', icon: 'hub', hue: 2, label: t('ui.BrainPage.howItRuns'), body: () => (
               <HowItRuns name={name} detail={detail} week={week} waits={waits.total} ev={ev} onPart={(part, section) => (part === 'need' ? window.dispatchEvent(new CustomEvent('swarm:show-needs-you'))
                 : section ? showPart(section) : show(part === 'agent' ? 'agent' : part === 'eval' ? 'eval' : 'knowledge'))} />) },

@@ -7,7 +7,7 @@
  *
  * `swarm:show-brain-hub` with a Brain's name opens that Brain, also when it is what mounted this
  * page (overlayTarget); with none, and on the page's own name in the bar, it goes home.
- * `MemoryView`, `LibraryView` and `BetterView` are views of their own beside this file.
+ * `MemoryView`, `ContextFilesView`, `LibraryView` and `BetterView` are views of their own beside this file.
  *
  * It owns what outlives a view: the words searched for on the overview, the entries withdrawn
  * since it opened, and where the person came from.
@@ -32,8 +32,9 @@ import { PlaceHead, PlacePage, pressedIn, usePressed } from '../kit';
 import { usePageCanvas, usePageEscape } from '../PageCanvas';
 import { BetterView } from './BetterView';
 import { BrainList, CellList, Switch, useOwnCells } from './BrainList';
+import { ContextFilesView } from './ContextFilesView';
 import { BrainPageContext, makeDrafts, say, type BrainPageApi } from './brainPageApi';
-import { ALL, BETTER, brainRows, isClash, entriesOf, GENERAL, HOME, idOf, LIBRARY, MEMORY, targetView, viewOf, type ViewKey } from './brainRows';
+import { ALL, BETTER, brainRows, isClash, entriesOf, FILES, GENERAL, HOME, idOf, LIBRARY, MEMORY, targetView, viewOf, type ViewKey } from './brainRows';
 import { GeneralBrain } from './GeneralBrain';
 import { HomeView } from './HomeView';
 import { MORE, NEW } from './Honeycomb';
@@ -84,9 +85,13 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     };
     window.addEventListener('swarm:show-brain-hub', onShow);
     window.addEventListener(PAGE_HOME_EVENT, home);
+    // Memory and Context Files are under one id: asked for by its event, it is Memory
+    const onMemory = () => go(MEMORY);
+    window.addEventListener('swarm:show-context', onMemory);
     return () => {
       window.removeEventListener('swarm:show-brain-hub', onShow);
       window.removeEventListener(PAGE_HOME_EVENT, home);
+      window.removeEventListener('swarm:show-context', onMemory);
     };
   }, [go]);
 
@@ -105,7 +110,10 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     if (!file || !el) return undefined;
     // several can show the same file: the one that was pressed, else the first that is lit
     const from = pressedIn(el, pressed);
-    const keep = () => (from?.isConnected ? from : el.querySelector('.pl-file[data-open], .lk-act[aria-pressed="true"]'))?.scrollIntoView?.({ block: 'nearest' });
+    // walked to with the arrows, a row of the file tree has the focus: that row, though a list
+    // of the page may show the same file
+    const walked = () => (el.contains(document.activeElement) ? document.activeElement?.closest('[role="treeitem"]') : null);
+    const keep = () => ((from?.isConnected ? from : null) ?? walked() ?? el.querySelector('.pl-file[data-open], .lk-act[aria-pressed="true"]'))?.scrollIntoView?.({ block: 'nearest' });
     keep();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const eases = new ResizeObserver(keep);
@@ -153,7 +161,7 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     : !list ? <p data-testid="brain-list-loading">{t('ui.BrainPage.brainsLoading')}</p> : null;
   const listProps = { rows, own, current: view, onOpen: go, note };
   const named = (key: ViewKey) => own.find((o) => o.key === key)?.name ?? rows.find((r) => r.key === key)?.name ?? key;
-  /** A Brain's name; while the list is folded, the way to another view. */
+  /** The view's name; while the list is folded, the way to another view. */
   const title = <><span className="br-name">{named(view)}</span><Switch {...listProps} name={named(view)} /></>;
 
   const shown = (): ReactNode => {
@@ -167,7 +175,10 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
       );
     }
     if (view === GENERAL) return <GeneralBrain general={list?.general ?? null} title={title} />;
-    const of = view === MEMORY ? <MemoryView /> : view === LIBRARY ? <LibraryView /> : view === BETTER ? <BetterView onDispatch={onDispatch ?? (() => false)} close={close} onOpen={openOverlay} /> : null;
+    // called by their own names, so their title is the way to switch, as a Brain's is
+    if (view === MEMORY) return <MemoryView title={title} />;
+    if (view === FILES) return <ContextFilesView title={title} />;
+    const of = view === LIBRARY ? <LibraryView /> : view === BETTER ? <BetterView onDispatch={onDispatch ?? (() => false)} close={close} onOpen={openOverlay} /> : null;
     if (of) return <><div className="br-bar"><Switch {...listProps} name={named(view)} /></div>{of}</>;
     return <OneBrain name={view} summary={list?.brains.find((b) => b.name === view)} listed={!!list} self={list?.pinned[0] === view} clash={isClash(list, view)} title={title} />;
   };

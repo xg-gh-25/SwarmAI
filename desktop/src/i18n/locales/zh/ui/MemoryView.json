@@ -1,5 +1,4 @@
 {
-  "name": "每次回复都带着的",
   "title_one": "每次回复都带着这 {{count}} 条",
   "title_other": "每次回复都带着这 {{count}} 条",
   "titleNone": "每次回复还没有带着学到的东西",
@@ -48,7 +47,6 @@
   "over": "每次回复带着的内容超出预算 {{amount}} tokens。",
   "overWhy": "不会截断任何内容。最大的文件占得最多：{{files}}。",
   "openFile": "打开 {{name}}",
-  "files": "文件和大小",
   "archives": "归档",
   "how": "一次回复是怎么拼起来的",
   "loadWhat": "tokens，每次回复都带着",

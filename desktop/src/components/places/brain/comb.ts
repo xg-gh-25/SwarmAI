@@ -1,7 +1,7 @@
 /**
  * comb — where each cell of the honeycomb stands. The middle row holds what goes with the
  * person, the two Brains that learned most on either side of it; the other Brains fill the
- * rows above and below, and the last cell makes a new one. Rows of up to five, each shifted by
+ * rows above and below, and the last cell makes a new one. Rows of up to five (the middle one six), each shifted by
  * half a cell against the next, so one to three Brains stand as well as eighteen.
  *
  * Units: one cell is 1 wide; a row is ROW lower than the one before.

@@ -14,6 +14,8 @@ import type { OverlayId } from '../../layout/overlayIds';
 export type ViewKey = string;
 export const HOME = ':home';
 export const MEMORY = ':memory';
+/** The files every reply carries, one by one. */
+export const FILES = ':files';
 export const LIBRARY = ':library';
 export const BETTER = ':better';
 /** The built-in General Brain: never by its name, which a project of the person's may carry. */
@@ -29,7 +31,7 @@ export const viewOf = (id: OverlayId): ViewKey => VIEW_OF[id] ?? HOME;
 /** The id a view is shown under; `id` itself when it already opens it. */
 export function idOf(view: ViewKey, id: OverlayId): OverlayId {
   if (viewOf(id) === view) return id;
-  return view === MEMORY ? 'context' : view === LIBRARY ? 'library' : view === BETTER ? 'health' : 'brain-hub';
+  return view === MEMORY || view === FILES ? 'context' : view === LIBRARY ? 'library' : view === BETTER ? 'health' : 'brain-hub';
 }
 /** The view a link with a Brain's name asks for ("General" is the built-in one). */
 export const targetView = (name: string): ViewKey => (name === 'General' ? GENERAL : name);

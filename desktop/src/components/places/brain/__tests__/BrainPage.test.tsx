@@ -5,6 +5,7 @@
  * - does the id the app holds follow the view, and does the page's own name lead home;
  * - are loading, failed and nothing told apart.
  */
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 vi.mock('../../../../services/api', async (orig) => {
@@ -13,7 +14,8 @@ vi.mock('../../../../services/api', async (orig) => {
 });
 vi.mock('../../../file-viewer/FileViewer', () => ({ default: (p: { initialFile: { filePath: string } }) => <div data-testid="viewer">{p.initialFile.filePath}</div> }));
 vi.mock('../../../swarm-out/live', async (orig) => ({ ...(await orig<object>()), useRuns: () => ({ data: { runs: [], asks: [] }, failed: false, reload: () => {} }) }));
-vi.mock('../MemoryView', () => ({ MemoryView: () => <div data-testid="memory-view" /> }));
+vi.mock('../MemoryView', () => ({ MemoryView: (p: { title: ReactNode }) => <div data-testid="memory-view">{p.title}</div> }));
+vi.mock('../ContextFilesView', () => ({ ContextFilesView: (p: { title: ReactNode }) => <div data-testid="context-files-view">{p.title}</div> }));
 vi.mock('../LibraryView', () => ({ LibraryView: () => <div data-testid="library-view" /> }));
 vi.mock('../BetterView', () => ({ BetterView: () => <div data-testid="better-view" /> }));
 
@@ -30,12 +32,12 @@ beforeEach(() => { resetBackend(); });
 afterEach(() => { cleanup(); pageFiles.reset(); takeOverlayTarget('brain-hub'); vi.clearAllMocks(); });
 
 describe('the overview', () => {
-  it.each([[1, 6], [11, 16], [40, 22]])('%i Brains: %i cells, the fixed ones and a new one always there', async (n, count) => {
+  it.each([[1, 7], [11, 17], [40, 23]])('%i Brains: %i cells, the fixed ones and a new one always there', async (n, count) => {
     resetBackend(Array.from({ length: n }, (_, i) => brain(`b${i}`, 100 - i, i === 0 ? 5 : 0)));
     show();
     await cell('b0');
     expect(cells()).toHaveLength(count);
-    expect(cells()).toEqual(expect.arrayContaining([':general', ':memory', ':library', ':better', ':new']));
+    expect(cells()).toEqual(expect.arrayContaining([':general', ':memory', ':files', ':library', ':better', ':new']));
     expect(cells().at(-1)).toBe(':new');
     expect(screen.queryByTestId('brain-list')).toBeNull();   // the honeycomb is the list
   });
@@ -153,6 +155,24 @@ describe('views and ids', () => {
     expect(shownId()).toBe('brain-hub');
     expect(view()).toBe('AIDLC');
     expect(screen.getByTestId('brains-item-AIDLC')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('Memory and Context Files are cells and rows of their own; the files are under the id of Memory', async () => {
+    show();
+    expect(await cell(':memory')).toHaveTextContent('Memory');
+    expect(await cell(':files')).toHaveTextContent('Context Files');
+    fireEvent.click(await cell(':files'));
+    const files = await screen.findByTestId('context-files-view');
+    expect(within(files).getByTestId('brain-switch')).toHaveTextContent('Context Files');   // its title is the switch
+    expect(screen.getAllByTestId('brain-switch')).toHaveLength(1);
+    expect(shownId()).toBe('context');
+    expect(screen.getByTestId('brains-item-:files')).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByTestId('brains-item-:memory'));
+    expect(await screen.findByTestId('memory-view')).toBeInTheDocument();
+    // the agent's "show Memory" while the files, under the same id, are open
+    fireEvent.click(screen.getByTestId('brains-item-:files'));
+    act(() => { window.dispatchEvent(new CustomEvent('swarm:show-context')); });
+    expect(view()).toBe(':memory');
   });
 
   it('an id opened from outside while the page is open changes the view, and the same id leaves it', async () => {
@@ -317,6 +337,14 @@ describe('the list and the switch', () => {
     fireEvent.click(screen.getByTestId('part-file-TECH.md'));
     await waitFor(() => expect(screen.getByTestId('entry-doc')).toHaveAttribute('aria-pressed', 'true'));
     expect(into.mock.contexts.at(-1)).toBe(screen.getByTestId('part-file-TECH.md'));
+    // walked to in the file tree: the row with the focus, not the part that shows the same file
+    const row = document.createElement('div');
+    row.setAttribute('role', 'treeitem'); row.tabIndex = 0;
+    screen.getByTestId('brain-files').append(row);
+    fireEvent.keyDown(row, { key: 'ArrowDown' });
+    row.focus();
+    act(() => pageFiles.open('brain', { path: 'Projects/SwarmAI/2-understanding/PRODUCT.md' }));
+    expect(into.mock.contexts.at(-1)).toBe(row);
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
   });
 

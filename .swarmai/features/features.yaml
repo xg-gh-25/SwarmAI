@@ -102,12 +102,13 @@ features:
       - desktop/src/components/places/brain/
     spec: specs/brain-hub-bvcc.spec.ts
   - id: memory-view-h7mq
-    title: Memory shows what every reply carries, and an entry's file opens beside it
-    reach: Click Brain in the left nav, then the cell of what every reply carries
+    title: Memory shows its entries and Context Files the files, and a file opens beside them
+    reach: Click Brain in the left nav, then the cell Memory or the cell Context Files
     expect: The entries can be read there; one opens in place, its file beside the page, and Escape closes the file first; the files are listed with their size
     target: app
     owns:
       - backend/core/brain_graph.py
+      - desktop/src/components/places/brain/ContextFilesView.tsx
       - desktop/src/components/places/brain/MemoryView.tsx
       - desktop/src/components/places/brain/betterParts.tsx
       - desktop/src/components/places/brain/memoryData.ts
