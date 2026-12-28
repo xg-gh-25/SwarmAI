@@ -43,8 +43,8 @@ R18_MINE = (
 R18_LEFT_CHANNEL = "In a channel session the list is a plain list."
 R1_CONDUCTOR = (
     "*Independent parts run at once.* Work with two or more parts that wait for nothing is run "
-    "as a conductor: this session splits it into packets (what, where it runs by the three "
-    "questions, what it waits for), starts the independent ones at the same time, follows each, "
+    "as a conductor: this session splits it into packets (what, where it runs, "
+    "what it waits for), starts the independent ones at the same time, follows each, "
     "answers its waits, lands and judges its result, and reports row by row. Only a real "
     "dependency or a shared file runs one after another."
 )
