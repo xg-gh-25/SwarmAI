@@ -20,7 +20,7 @@ import reviewPage from '../../layout/__fixtures__/bot-page-review.json';
 import * as opener from '../../../utils/openExternal';
 import * as clip from '../../../utils/clipboard';
 import { groupsOf, isBlocking, isSummary, placeOf } from '../reviewGroups';
-import { openBots, row, serve, writeNow } from './harness';
+import { openBots, row, serve, writeNow, said } from './harness';
 import { ApiError } from '../../../services/api';
 
 const TABLE = tableFixture as unknown as ReviewTable;
@@ -75,9 +75,9 @@ describe('the page', () => {
     expect(byId('bot-title').textContent).toBe('2 ready to approve, 1 problem merged unfixed');
     expect(within(byId('bot-reviews-approve')).getAllByRole('heading').length).toBe(2);
     expect(screen.queryByText(/CR-1002/)).toBeNull();        // stale: not offered
-    expect(byId('bot-rest-for-you').textContent).toBe('For your eyes only1');
-    expect(byId('bot-rest-others').textContent).toBe('Still under review2');
-    expect(byId('bot-rest-silent').textContent).toBe('Nothing wrong4');
+    expect(said(byId('bot-rest-for-you'))).toBe('For your eyes only1');
+    expect(said(byId('bot-rest-others'))).toBe('Still under review2');
+    expect(said(byId('bot-rest-silent'))).toBe('Nothing wrong4');
   });
 
   it('approving only opens the change', async () => {

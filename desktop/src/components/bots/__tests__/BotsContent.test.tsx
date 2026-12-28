@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { OPEN_SETTINGS_EVENT } from '../../common/settingsEvents';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
-import { detail, due, item, job, openBots, row, serve } from './harness';
+import { detail, due, item, job, openBots, row, serve, writeNow } from './harness';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const byId = (id: string) => screen.getByTestId(id);
@@ -47,20 +47,55 @@ describe('the roster and the overview', () => {
     // the Inbox first, whatever order the backend lists
     const rows = [...byId('bots-roster').querySelectorAll('[data-testid^="bots-item-"]')].map((x) => x.getAttribute('data-testid'));
     expect(rows).toEqual(['bots-item-home', 'bots-item-inbox', 'bots-item-ops', 'bots-item-github', 'bots-item-signals', 'bots-item-:jobs', 'bots-item-add']);
-    const card = byId('bots-card-inbox');
-    expect(card.textContent).toContain('2 people are waiting for you, 1 due within a week');
-    await waitFor(() => expect(within(card).getAllByTestId('bots-card-thing').map((x) => x.querySelector('small')?.textContent)).toEqual(['Person r1', 'Person r2', 'Tomorrow']));
-    expect(screen.queryByTestId('bots-card-github')).toBeNull();
+    // by what there is to do: the numbers on top add up to the title, each over its own section
+    expect([...byId('look-tally').children].map((x) => x.querySelector('b')?.textContent)).toEqual(['2', '1', '1']);
+    await waitFor(() => expect(byId('bots-first').textContent).toContain('Ask of r1'));
+    expect(within(byId('bots-part-reply-inbox')).getAllByTestId('bots-card-thing').map((x) => x.querySelector('small')?.textContent)).toEqual(['Person r2']);
+    expect(byId('bots-part-due-inbox').querySelector('.lk-date i')?.textContent).toBe('Tomorrow');
+    expect(byId('bots-part-asks-ops')).toBeTruthy();
+    expect(byId('bots-cards').textContent).not.toContain('GitHub');
     await waitFor(() => expect(text('bots-news-signals')).toContain('A new agent runtime'));
-    expect(text('bots-news-:jobs')).toContain('1 job is failing: Nightly');
+    expect(text('bots-news-:jobs')).toMatch(/1 failing.*Nightly/);
   });
 
   it('a thing on a card opens that thing', async () => {
     serve({ roster: [INBOX], items, details: [detail('inbox')] });
     openBots();
-    await waitFor(() => expect(screen.getAllByTestId('bots-card-thing')).toHaveLength(3));
-    fireEvent.click(screen.getAllByTestId('bots-card-thing')[1]);
+    await waitFor(() => expect(screen.getAllByTestId('bots-card-thing')).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('bots-card-thing')[0]);
     expect((await screen.findByTestId('inbox-ask')).textContent).toBe('Ask of r2');
+  });
+
+  it('who waits on top has the draft to read; it is sent from the Inbox only', async () => {
+    const { inbox } = serve({ roster: [INBOX], items, details: [detail('inbox')] });
+    openBots();
+    await waitFor(() => expect(byId('bots-first').textContent).toContain('Draft for r1'));
+    expect(screen.queryByTestId('inbox-send')).toBeNull();
+    expect(inbox.markShown).not.toHaveBeenCalled();             // two lines of it are not "shown"
+    fireEvent.click(byId('bots-first-open'));
+    expect((await screen.findByTestId('inbox-ask')).textContent).toBe('Ask of r1');
+  });
+
+  it('done on the overview puts it away as in the Inbox: the next one comes, and it can be taken back', async () => {
+    const { inbox } = serve({ roster: [INBOX], items: { ...items }, details: [detail('inbox')] });
+    openBots();
+    fireEvent.click(await screen.findByTestId('bots-first-done'));
+    expect(byId('bots-first').getAttribute('data-item-id')).toBe('r2');
+    expect(text('bot-title')).toBe('2 things wait for you');
+    fireEvent.click(byId('bots-undo'));
+    expect(byId('bots-first').getAttribute('data-item-id')).toBe('r1');
+    fireEvent.click(byId('bots-first-done'));
+    await writeNow();
+    expect(inbox.action).toHaveBeenCalledWith('r1', 'dismiss', undefined, expect.any(String));
+  });
+
+  it('a section whose rows cannot be read says so, and still leads to its Bot', async () => {
+    const { inbox } = serve({ roster: [INBOX], details: [detail('inbox')] });
+    inbox.items.mockRejectedValue(new Error('down'));
+    openBots();
+    await waitFor(() => expect(screen.getAllByTestId('bots-part-unread')[0].textContent).toContain('cannot be read'));
+    fireEvent.click(byId('bots-part-go-reply-inbox'));
+    expect(showing()).toBe('inbox');
   });
 
   it('a quiet Bot takes one line, and an unknown count shows no number', async () => {

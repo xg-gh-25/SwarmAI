@@ -35,6 +35,7 @@ import { SectionLabel, StatusBadge, Hint } from '../overlay';
 import { parseApiError } from '../../services/api';
 import { botsService, type BotCard } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
+import { Act, Icon, Section, Tag } from '../look';
 import { botsLoadError } from './botsText';
 import { ReviewScope, isReviewDraft } from './BotsReview';
 
@@ -57,11 +58,13 @@ function BuildInChat({ onDispatch, close, primary }: { onDispatch?: DispatchProm
     else setBusy(true);
   };
   return (
-    <section className="flex flex-col gap-2 rounded-[18px] bg-[var(--color-card)] px-5 py-4" data-testid="bot-build-in-chat">
-      <span className="text-heading font-semibold">{t('ui.BotDrafts.buildInChatTitle')}</span>
-      <p className="text-body">{t('ui.BotDrafts.buildInChatHint')}</p>
-      <button type="button" className={`btn-sm ${primary ? 'btn-primary' : 'btn-ghost'} self-start`} disabled={!onDispatch}
-        data-testid="bot-build-in-chat-start" onClick={start}>{t('ui.BotDrafts.buildInChat')}</button>
+    <section className="lk-focus flex flex-wrap items-center gap-4" data-hue={2} data-testid="bot-build-in-chat">
+      <span className="lk-mark"><Icon n="auto_awesome" /></span>
+      <div className="min-w-[240px] flex-1">
+        <h3 className="text-title font-semibold">{t('ui.BotDrafts.buildInChatTitle')}</h3>
+        <p className="text-body text-[var(--color-text-secondary)]">{t('ui.BotDrafts.buildInChatHint')}</p>
+      </div>
+      <Act icon="forum" main={primary} disabled={!onDispatch} data-testid="bot-build-in-chat-start" onClick={start}>{t('ui.BotDrafts.buildInChat')}</Act>
       {!onDispatch && <span className={`text-small ${muted}`} data-testid="bot-build-in-chat-no-chat">{t('ui.BotDrafts.buildInChatNoChat')}</span>}
       {busy && onDispatch && <span className="text-small text-[var(--color-status-warning)]" role="alert"
         data-testid="bot-build-in-chat-busy">{t('ui.BotDrafts.buildInChatBusy')}</span>}
@@ -103,18 +106,18 @@ export function BotTemplatesPane({ onAdded, onDispatch, close }: {
   const allAdded = q.data.every((tpl) => tpl.added);
   return (
     <div data-testid="bots-templates">
-      <div className="flex flex-col gap-4 max-w-3xl">
+      <div className="flex flex-col gap-2.5">
         <BuildInChat onDispatch={onDispatch} close={close} primary={allAdded} />
-        <SectionLabel>{t('ui.BotDrafts.templatesTitle')}</SectionLabel>
-        <Hint>{t('ui.BotDrafts.templatesHint')}</Hint>
+        <Section title={t('ui.BotDrafts.templatesTitle')} />
+        <p className="mb-1 text-small text-[var(--color-text-dim)]">{t('ui.BotDrafts.templatesHint')}</p>
         {error && <div className="text-small text-[var(--color-status-error)]" role="alert">{error}</div>}
         {q.data.map((tpl) => (
           <section key={tpl.id} className="flex flex-col gap-2 rounded-[18px] bg-[var(--color-card)] px-5 py-4" data-testid={`bot-template-${tpl.id}`}>
             <div className="flex items-center gap-3">
               <span className="text-heading font-semibold flex-1 min-w-0 truncate">{tpl.name}</span>
-              {tpl.added ? <StatusBadge tone="neutral">{t('ui.BotDrafts.added')}</StatusBadge> : (
-                <button type="button" className="btn-sm btn-primary" disabled={busy !== null} data-testid={`bot-template-add-${tpl.id}`}
-                  onClick={() => { void add(tpl.id); }}>{t('ui.BotDrafts.add')}</button>
+              {tpl.added ? <Tag icon="check" hue="good">{t('ui.BotDrafts.added')}</Tag> : (
+                <Act small main icon="add" disabled={busy !== null} data-testid={`bot-template-add-${tpl.id}`}
+                  onClick={() => { void add(tpl.id); }}>{t('ui.BotDrafts.add')}</Act>
               )}
             </div>
             <p className="text-body">{tpl.keeps}</p>

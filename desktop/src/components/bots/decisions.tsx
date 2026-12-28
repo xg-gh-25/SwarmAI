@@ -19,6 +19,7 @@ import { fmtTs } from '../layout/overlayShell';
 import { parseApiError } from '../../services/api';
 import { botsService, type BotDetail } from '../../services/bots';
 import { BotOpenLoops } from '../layout/BotOpenLoops';
+import { Act, Section } from '../look';
 import { ArriveTitle, useBots } from './kit';
 
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-xl p-3 max-h-64 overflow-y-auto bg-[var(--color-bg)]';
@@ -65,32 +66,32 @@ export function Decisions({ bot }: { bot: BotDetail }) {
   const proposals = proposalsOf(bot, gone);
   if (!asks.length && !proposals.length) return null;
   return (
-    <section className="mb-8 flex flex-col gap-3" data-testid="bot-waiting">
-      <h4 className="bt-zone">{t('ui.BotsOverlay.waiting')}</h4>
+    <section className="mb-7 flex flex-col gap-2.5" data-testid="bot-waiting">
+      <Section title={t('ui.BotsOverlay.waiting')} icon="help" hue={2} count={asks.length + proposals.length} />
       {error && <p className="bt-note" data-tone="error" role="alert">{error}</p>}
       {asks.map((e) => (
         <article key={e.escalation} className="bt-ok" data-testid={`bot-escalation-${e.escalation}`}>
           <span className="bt-by">{fmtTs(e.at)}</span>
           <ArriveTitle id={e.escalation}>{e.summary}</ArriveTitle>
           <div className="bt-acts">
-            <button type="button" className="btn-md btn-secondary" data-testid={`bot-escalation-done-${e.escalation}`}
-              onClick={() => putAway({ ids: [e.escalation], bot: bot.id, counted: { bot: bot.id, kind: 'escalation' }, said: t('ui.Bots.done'), write: () => botsService.closeEscalation(bot.id, e.escalation) })}>{t('ui.BotsOverlay.escalationDone')}</button>
+            <Act icon="check" data-testid={`bot-escalation-done-${e.escalation}`}
+              onClick={() => putAway({ ids: [e.escalation], bot: bot.id, counted: { bot: bot.id, kind: 'escalation' }, said: t('ui.Bots.done'), write: () => botsService.closeEscalation(bot.id, e.escalation) })}>{t('ui.BotsOverlay.escalationDone')}</Act>
           </div>
         </article>
       ))}
       {proposals.map((p) => {
         const asked = bot.summary.open_escalations.find((e) => e.proposal === p.id);
         return (
-          <article key={p.id} className="bt-hero" data-testid={`bot-proposal-${p.id}`}>
+          <article key={p.id} className="lk-focus" data-hue={2} data-testid={`bot-proposal-${p.id}`}>
             <span className="bt-by">{t('ui.BotsOverlay.sopProposal', { time: fmtTs(p.at) })}</span>
             <ArriveTitle id={p.id}>{asked?.summary || t('ui.Bots.wantsNewWay')}</ArriveTitle>
             <pre className={pre}>{p.text}</pre>
             <div className="bt-acts">
-              <button type="button" className="btn-md btn-primary" disabled={busy} data-testid={`bot-accept-proposal-${p.id}`}
+              <Act main icon="check" disabled={busy} data-testid={`bot-accept-proposal-${p.id}`}
                 onClick={() => { void run(() => botsService.accept(bot.id, { proposal: { id: p.id, sha: p.sha } })); }}>
-                {t('ui.BotsOverlay.acceptProposal')}</button>
-              <button type="button" className="btn-md btn-ghost" disabled={busy} data-testid={`bot-decline-proposal-${p.id}`}
-                onClick={() => putAway({ ids: [p.id], bot: bot.id, counted: { bot: bot.id, kind: 'proposal' }, said: t('ui.Bots.declined'), write: () => botsService.declineProposal(bot.id, p.id) })}>{t('ui.BotsOverlay.declineProposal')}</button>
+                {t('ui.BotsOverlay.acceptProposal')}</Act>
+              <Act icon="close" disabled={busy} data-testid={`bot-decline-proposal-${p.id}`}
+                onClick={() => putAway({ ids: [p.id], bot: bot.id, counted: { bot: bot.id, kind: 'proposal' }, said: t('ui.Bots.declined'), write: () => botsService.declineProposal(bot.id, p.id) })}>{t('ui.BotsOverlay.declineProposal')}</Act>
             </div>
           </article>
         );
@@ -119,8 +120,8 @@ export function Tracked({ bot }: { bot: BotDetail }) {
         <li key={i.item} className="flex items-center gap-4 text-body" data-testid={`bot-tracked-${i.item}`}>
           <span className="min-w-0 flex-1 truncate" title={i.what}>{i.what}</span>
           {i.due && <span className="text-small tabular-nums text-[var(--color-text-muted)]">{t('ui.BotsOverlay.trackedDue', { date: i.due })}</span>}
-          <button type="button" className="btn-md btn-ghost" data-testid={`bot-tracked-close-${i.item}`}
-            onClick={() => putAway({ ids: [i.item], bot: bot.id, said: t('ui.Bots.done'), write: () => botsService.closeTracked(bot.id, i.item) })}>{t('ui.BotsOverlay.trackedClose')}</button>
+          <Act small icon="check" data-testid={`bot-tracked-close-${i.item}`}
+            onClick={() => putAway({ ids: [i.item], bot: bot.id, said: t('ui.Bots.done'), write: () => botsService.closeTracked(bot.id, i.item) })}>{t('ui.BotsOverlay.trackedClose')}</Act>
         </li>
       ))}
     </ul>

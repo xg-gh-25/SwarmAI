@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ItemOut } from '../../../services/inbox';
 import { dayKey } from '../../inbox/parts';
-import { item, openBots, row, serve, writeNow } from './harness';
+import { item, openBots, row, serve, writeNow, said } from './harness';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const byId = (id: string) => screen.getByTestId(id);
@@ -36,7 +36,7 @@ describe('GitHub Community', () => {
     expect(pair.textContent).toContain('Confidence 9/10');
     expect(screen.getAllByTestId('github-next').map((x) => x.getAttribute('data-item-id'))).toEqual(['p7', 'none']);
     expect(byId('bot-title').textContent).toBe('3 comments ready to post');
-    expect(byId('bot-rest-unsure').textContent).toBe('Less sure of1');
+    expect(said(byId('bot-rest-unsure'))).toBe('Less sure of1');
   });
 
   it('"don\'t post" opens the next and can be taken back; sending posts once', async () => {
@@ -48,7 +48,7 @@ describe('GitHub Community', () => {
     fireEvent.click(byId('bots-undo'));
     expect(byId('github-pair').getAttribute('data-item-id')).toBe('p9');
     await waitFor(() => expect((byId('inbox-send') as HTMLButtonElement).disabled).toBe(false));
-    expect(byId('inbox-send').textContent).toBe('Send to GitHub');
+    expect(said(byId('inbox-send'))).toBe('Send to GitHub');
     fireEvent.click(byId('inbox-send'));
     await waitFor(() => expect(byId('github-pair').getAttribute('data-item-id')).toBe('p7'));
     expect(inbox.send).toHaveBeenCalledTimes(1);

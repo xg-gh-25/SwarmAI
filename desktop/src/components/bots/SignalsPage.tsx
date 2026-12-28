@@ -15,7 +15,8 @@ import { inboxService, type TrendPoint } from '../../services/inbox';
 import { inboxAskPrompt, inboxLearnPrompt } from '../inbox/chatPrompt';
 import { dayKey, dayLabel, feedLabel, relTime, webUrl } from '../inbox/parts';
 import { openExternal } from '../../utils/openExternal';
-import { Calm, clearOnEscape, useBots } from './kit';
+import { Act, Find, Icon, Section, Tag } from '../look';
+import { Calm, clearOnEscape, PageHead, useBots } from './kit';
 
 const open = (url: string) => { const to = webUrl(url); if (to) void openExternal(to).catch(() => undefined); };
 
@@ -56,68 +57,86 @@ export function SignalsPage() {
     await invalidateOverlay(qc, 'inbox');
     setWriting(null);
   };
-  const acts = (p: TrendPoint) => (
-    <div className="bt-pick-acts">
-      {webUrl(p.url) && <button type="button" onClick={() => open(p.url)} data-testid="signals-open">{t('ui.InboxOverlay.reply.openOriginal')}</button>}
-      <button type="button" onClick={() => toChat(inboxLearnPrompt(p), true)} data-testid="signals-keep">{t('ui.Bots.toLibrary')}</button>
-      <button type="button" onClick={() => toChat(inboxAskPrompt(p))} data-testid="signals-ask">{t('ui.Bots.ask')}</button>
-      {p.item_id && <button type="button" aria-pressed={!!p.less} disabled={writing === p.item_id} onClick={() => { void less(p); }} data-testid="signals-less">{p.less ? t('ui.Bots.lessOn') : t('ui.Bots.less')}</button>}
+  const lessOf = (p: TrendPoint, small: boolean) => {
+    const said = p.less ? t('ui.Bots.lessOn') : t('ui.Bots.less');
+    return p.item_id && <Act icon="thumb_down" small={small} aria-pressed={!!p.less} disabled={writing === p.item_id} onClick={() => { void less(p); }} data-testid="signals-less"
+      aria-label={said} title={said}>{small ? undefined : said}</Act>;
+  };
+  const acts = (p: TrendPoint, small: boolean) => (
+    <div className="lk-acts mt-auto pt-2.5">
+      {webUrl(p.url) && <Act out small={small} main={!small} onClick={() => open(p.url)} data-testid="signals-open">{t('ui.InboxOverlay.reply.openOriginal')}</Act>}
+      <Act icon="bookmark_add" small={small} onClick={() => toChat(inboxLearnPrompt(p), true)} data-testid="signals-keep">{t('ui.Bots.toLibrary')}</Act>
+      <Act icon="forum" small={small} onClick={() => toChat(inboxAskPrompt(p))} data-testid="signals-ask">{t('ui.Bots.ask')}</Act>
+      {!small && lessOf(p, false)}
     </div>
+  );
+  /** A pick's title is its link when it has one. */
+  const title = (p: TrendPoint) => (
+    <h3>{webUrl(p.url) ? <button type="button" className="bt-headline text-left" onClick={() => open(p.url)}>{p.title}</button> : p.title}</h3>
   );
 
   return (
     <>
-      <div className="bt-mast">
-        <h2 data-testid="bot-title">{day ? (today ? '' : `${t('ui.Bots.lastPicked')} `) + longDay(day, i18n.language) : t('ui.Bots.name_signals')}</h2>
-        <p>{points.length > 0 && today && read_from > 0 ? t('ui.Bots.pickedFrom', { count: points.length, total: read_from }) : ''}</p>
-        <input className="bt-search" value={words} onChange={(e) => setWords(e.target.value)} placeholder={t('ui.Bots.searchAll')}
+      <PageHead title={day ? (today ? '' : `${t('ui.Bots.lastPicked')} `) + longDay(day, i18n.language) : t('ui.Bots.name_signals')}
+        sub={points.length > 0 && today && read_from > 0 ? t('ui.Bots.pickedFrom', { count: points.length, total: read_from }) : undefined}>
+        <Find value={words} onChange={(e) => setWords(e.target.value)} placeholder={t('ui.Bots.searchAll')}
           onKeyDown={clearOnEscape(words, setWords)} aria-label={t('ui.Bots.searchAll')} data-testid="signals-search" />
-      </div>
+      </PageHead>
       {asked.length > 1 ? (
         found.isPending ? <OverlayLoading /> : found.isError ? <OverlayError message={t('ui.InboxOverlay.loadError')} onRetry={() => { void found.refetch(); }} /> : (
           <div data-testid="signals-found">
             {found.data.length === 0 && <p className="bt-note">{t('ui.Bots.searchNone')}</p>}
-            {found.data.map((x) => (
-              <button key={x.id} type="button" className="bt-link-row py-2 text-left" onClick={() => open(x.url)}>
-                <span className="bt-by">{feedLabel(x.source_kind, x.channel_label)} · {relTime(x.received_at, t)}</span>
-                <span className="bt-link-text block text-heading">{x.ask || x.excerpt}</span>
-              </button>
-            ))}
+            {found.data.length > 0 && (
+              <div className="lk-card"><div className="lk-rows">
+                {found.data.map((x) => (
+                  <button key={x.id} type="button" className="lk-row text-left" onClick={() => open(x.url)}>
+                    <span className="lk-say"><span className="lk-cut2">{x.ask || x.excerpt}</span><small>{feedLabel(x.source_kind, x.channel_label)} · {relTime(x.received_at, t)}</small></span>
+                    <Icon n="arrow_outward" />
+                  </button>
+                ))}
+              </div></div>
+            )}
           </div>
         )
       ) : (
         <>
           {!lead ? <Calm icon="newspaper" title={t('ui.Bots.noPicks')} sub={t('ui.Bots.noPicksSub')} /> : (
-            <div className="bt-front" data-testid="signals-front">
-              <article className="bt-lead">
-                <span className="bt-by">{from(lead)}</span>
-                <h3>{lead.title}</h3>
+            <div data-testid="signals-front">
+              <article className="lk-focus bt-lead" data-hue={3}>
+                <Tag icon="star" hue={3}>{t('ui.Bots.topPick')} · {from(lead)}</Tag>
+                {title(lead)}
                 <p>{lead.why}</p>
-                {acts(lead)}
+                {acts(lead, false)}
               </article>
               <div className="bt-seconds">
                 {others.map((p, i) => (
-                  <article key={`${i}-${p.title}`} className="bt-second">
-                    <div className="bt-second-top"><span className="bt-by">{from(p)}</span>{acts(p)}</div>
-                    <h3>{p.title}</h3>
+                  <article key={`${i}-${p.title}`} className="lk-card bt-second">
+                    <div className="bt-second-top"><Tag>{from(p)}</Tag>{lessOf(p, true)}</div>
+                    {title(p)}
                     <p>{p.why}</p>
+                    {acts(p, true)}
                   </article>
                 ))}
               </div>
             </div>
           )}
           {earlier.length > 0 && (
-            <div className="bt-past" data-testid="signals-earlier">
-              {earlier.map((d) => (
-                <section key={d.day}>
-                  <h4>{dayLabel(d.day, t, i18n.language)}</h4>
-                  {d.points.map((p, i) => (
-                    <button key={`${i}-${p.title}`} type="button" className="bt-link-row text-left" title={p.why} onClick={() => open(p.url)}>
-                      <span className="bt-link-text">{p.title}</span></button>
-                  ))}
-                </section>
-              ))}
-            </div>
+            <section className="mt-7">
+              <Section title={t('ui.Bots.earlierDays')} icon="history" hue={3} />
+              <div className="bt-seconds" data-testid="signals-earlier">
+                {earlier.map((d) => (
+                  <section key={d.day} className="lk-card">
+                    <h5 className="bt-day-name">{dayLabel(d.day, t, i18n.language)}</h5>
+                    <div className="lk-rows">
+                      {d.points.map((p, i) => (webUrl(p.url) ? (
+                        <button key={`${i}-${p.title}`} type="button" className="lk-row text-left" title={p.why} onClick={() => open(p.url)}>
+                          <span className="lk-say"><span className="lk-cut">{p.title}</span></span><span className="lk-chev"><Icon n="arrow_outward" size="xs" /></span></button>
+                      ) : <p key={`${i}-${p.title}`} className="lk-row" title={p.why}>{p.title}</p>))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            </section>
           )}
         </>
       )}

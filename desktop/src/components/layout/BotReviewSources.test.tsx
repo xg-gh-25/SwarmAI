@@ -78,7 +78,7 @@ describe('the Code review group', () => {
     expect(within(crux).getByTestId('bots-review-source-state').textContent).toBe('Needs you');
     expect(within(crux).getByTestId('bots-review-source-fix').textContent).toBe('run mwinit -f');
     expect(within(crux).getByTestId('bots-review-source-why').textContent).toBe('login expired');
-    expect(within(crux).getByTestId('bots-crux-toggle').textContent).toBe('Change');
+    expect(within(crux).getByTestId('bots-crux-toggle').textContent).toContain('Change');
   });
 
   it('says "not read yet", never "ready", for a source set up but not read', async () => {
@@ -107,7 +107,7 @@ describe('the Code review group', () => {
     expect(within(gh).getByTestId('bots-review-source-state').textContent).toBe('gh is not installed');
     const crux = screen.getByTestId('bots-review-source-crux');
     expect(within(crux).getByTestId('bots-review-source-state').textContent).toBe('Not set up');
-    expect(within(crux).getByTestId('bots-crux-toggle').textContent).toBe('Set up');
+    expect(within(crux).getByTestId('bots-crux-toggle').textContent).toContain('Set up');
   });
 });
 

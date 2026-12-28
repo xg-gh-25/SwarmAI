@@ -17,6 +17,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateOverlay } from '../layout/overlayQueries';
 import { botOfKind, inboxService, type InboxBot, type AvailableSourceOut, type SourceCreateRequest, type SourceRefusal } from '../../services/inbox';
 import { Avatar, channelIcon, channelVar } from './parts';
+import { Act, Section, Tag } from '../look';
 
 /** Under the overlay's ['overlay', 'inbox'] prefix, so a write's invalidation refreshes it. */
 export const AVAILABLE_KEY = ['overlay', 'inbox', 'sources-available'] as const;
@@ -89,13 +90,11 @@ export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot
 
   return (
     <section className="mt-9" data-testid="inbox-add-channel">
-      <div className="flex items-baseline gap-3">
-        <h2 className="text-heading font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.addTitle')}</h2>
-        <button type="button" className="text-small text-[var(--color-primary)] hover:underline disabled:opacity-50"
-          disabled={rescanning || q.isFetching} onClick={() => void rescan()} data-testid="inbox-available-rescan">
-          {t('ui.InboxOverlay.channels.rescan')}
-        </button>
-      </div>
+      <Section title={t('ui.InboxOverlay.channels.addTitle')}>
+        <span className="lk-gap" />
+        <Act small icon="refresh" disabled={rescanning || q.isFetching} onClick={() => void rescan()} data-testid="inbox-available-rescan">
+          {t('ui.InboxOverlay.channels.rescan')}</Act>
+      </Section>
       <p className="mt-1 text-small text-[var(--color-text-dim)]">{t('ui.InboxOverlay.channels.addSub')}</p>
 
       {q.isPending || rescanning ? (
@@ -107,9 +106,9 @@ export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot
           {t('ui.InboxOverlay.channels.availableEmpty')}
         </p>
       ) : (
-        <ul className="mt-3 flex flex-col gap-1">
+        <ul className="lk-card lk-rows mt-3">
           {rows.map((a) => (
-            <li key={keyOf(a)} data-testid="inbox-available-row" className="rounded-xl p-3 hover:bg-[var(--color-hover)]">
+            <li key={keyOf(a)} data-testid="inbox-available-row" className="p-3">
               <div className="flex items-center gap-3.5">
                 <Avatar name={a.channel_label} size="sm" icon={channelIcon(a.kind)} colorVar={channelVar(a.kind)} />
                 <span className="min-w-0 flex-1">
@@ -119,13 +118,13 @@ export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot
                   </span>
                 </span>
                 {a.added ? (
-                  <span className="text-small text-[var(--color-text-muted)]">{t('ui.InboxOverlay.channels.already')}</span>
+                  <Tag icon="check" hue="good">{t('ui.InboxOverlay.channels.already')}</Tag>
                 ) : (
-                  <button type="button" className="btn-md btn-primary" disabled={busy !== null}
+                  <Act small main icon="add_link" disabled={busy !== null}
                     data-testid="inbox-available-connect"
                     onClick={() => void add(keyOf(a), { kind: a.kind, backend: a.backend, options: a.options })}>
                     {busy === keyOf(a) ? t('ui.InboxOverlay.channels.connecting') : t('ui.InboxOverlay.channels.connect')}
-                  </button>
+                  </Act>
                 )}
               </div>
               {refusal?.key === keyOf(a) && <RefusalLine r={refusal.r} />}
@@ -137,14 +136,14 @@ export function AddChannel({ notify, bot }: { notify: (msg: string) => void; bot
       {byHand && <>
       <h3 className="mt-6 text-body font-semibold text-[var(--color-text)]">{t('ui.InboxOverlay.channels.manualTitle')}</h3>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className={`btn-md ${manual === 'slack' ? 'btn-secondary' : 'btn-ghost'}`} aria-expanded={manual === 'slack'}
+        <Act icon="tag" aria-expanded={manual === 'slack'}
           onClick={() => setManual((m) => (m === 'slack' ? null : 'slack'))} data-testid="inbox-add-slack-open">
           {t('ui.InboxOverlay.channels.manualSlack')}
-        </button>
-        <button type="button" className={`btn-md ${manual === 'imap' ? 'btn-secondary' : 'btn-ghost'}`} aria-expanded={manual === 'imap'}
+        </Act>
+        <Act icon="mail" aria-expanded={manual === 'imap'}
           onClick={() => setManual((m) => (m === 'imap' ? null : 'imap'))} data-testid="inbox-add-imap-open">
           {t('ui.InboxOverlay.channels.manualImap')}
-        </button>
+        </Act>
       </div>
       </>}
       {manual === 'slack' && (

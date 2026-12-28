@@ -31,6 +31,7 @@ import type { T } from '../layout/botsText';
 import { inboxService, type DraftOut, type ItemOut, type SendRefusal } from '../../services/inbox';
 import { isApiError } from '../../services/api';
 import { modKeyLabel } from '../../utils/platform';
+import { Act, Icon, Tag } from '../look';
 import { isTextField, useBots } from './kit';
 
 /** The text for a refusal the server sent without a message of its own. */
@@ -190,36 +191,44 @@ export function DraftBox({ reply, title, aside }: { reply: Reply; title: string;
   const { to } = reply;
   return (
     <>
-      <div className="bt-label">
-        {title}
-        <span data-testid="inbox-target">
-          {to.state === 'checking' ? t('ui.InboxOverlay.reply.targetLoading')
-            : to.state === 'unknown' ? <em className="not-italic text-[var(--color-status-error)]">{t('ui.InboxOverlay.reply.targetError')}</em>
-              : to.label && `${t('ui.InboxOverlay.reply.replyTo')} ${to.label}`}
-        </span>
-        {aside && <span>{aside}</span>}
-      </div>
-      {reply.flags.map((f, i) => <p key={i} role="alert" className="bt-note mb-2" data-tone="error" data-testid="inbox-target-flag">{f}</p>)}
-      {reply.drafting
-        ? <div className="bt-draft text-[var(--color-text-muted)]" role="status">{reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.drafting')}</div>
-        : (
-          <textarea className="bt-draft" data-testid="inbox-draft" aria-label={t('ui.InboxOverlay.reply.draftLabel')}
-            value={reply.text} rows={Math.min(12, Math.max(2, reply.text.split('\n').length))} onChange={(e) => reply.setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return;
-              e.preventDefault();     // this box's reply, never the page's other one
-              if (!e.repeat) reply.send();
-            }} />
+      <div className="bt-paper">
+        <div className="bt-paper-head">
+          <Icon n="edit_note" />{title}
+          <span data-testid="inbox-target">
+            {to.state === 'checking' ? t('ui.InboxOverlay.reply.targetLoading')
+              : to.state === 'unknown' ? <em className="not-italic text-[var(--color-status-error)]">{t('ui.InboxOverlay.reply.targetError')}</em>
+                : to.label && `${t('ui.InboxOverlay.reply.replyTo')} ${to.label}`}
+          </span>
+          <Act small icon="refresh" disabled={reply.drafting} onClick={reply.redraft} data-testid="inbox-redraft">
+            {reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.redraft')}</Act>
+        </div>
+        {(reply.flags.length > 0 || aside) && (
+          <div className="bt-flags">
+            {aside}
+            {reply.flags.map((f, i) => <Tag key={i} hue="error" icon={f === 'public' ? 'public' : 'warning'} role="alert" data-testid="inbox-target-flag">{f === 'public' ? t('ui.Bots.public') : f}</Tag>)}
+          </div>
         )}
+        {reply.drafting
+          ? <div className="bt-draft text-[var(--color-text-muted)]" role="status">{reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.drafting')}</div>
+          : (
+            <textarea className="bt-draft" data-testid="inbox-draft" aria-label={t('ui.InboxOverlay.reply.draftLabel')}
+              value={reply.text} rows={Math.min(12, Math.max(2, reply.text.split('\n').length))} onChange={(e) => reply.setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return;
+                e.preventDefault();     // this box's reply, never the page's other one
+                if (!e.repeat) reply.send();
+              }} />
+          )}
+      </div>
       {reply.noDraft && (
         <p className="bt-note" role="alert" data-testid="inbox-no-draft">{t('ui.Bots.noDraft')}{' '}
           <button type="button" className="bt-link" onClick={reply.retryDraft}>{t('ui.Bots.tryAgain')}</button></p>
       )}
       {reply.note && <p className="bt-note">{reply.note}</p>}
       {reply.evidence.length > 0 && (
-        <details className="bt-note" data-testid="inbox-draft-evidence">
-          <summary className="cursor-pointer">{t('ui.Bots.evidence', { count: reply.evidence.length })}</summary>
-          <ul className="mt-1 flex flex-col gap-1">
+        <details className="bt-why" data-testid="inbox-draft-evidence">
+          <summary><Icon n="fact_check" size="xs" />{t('ui.Bots.evidence', { count: reply.evidence.length })}</summary>
+          <ul className="bt-note flex flex-col gap-1">
             {reply.evidence.map((e, i) => (
               <li key={i}>{e.text}<span className="ml-1.5 text-[var(--color-text-dim)]">
                 {e.brain && e.unit ? `${e.brain} · ${e.unit}` : t('ui.InboxOverlay.reply.evidenceUnsourced')}</span></li>
@@ -237,8 +246,8 @@ export function DraftBox({ reply, title, aside }: { reply: Reply; title: string;
 export function SendButton({ reply, label }: { reply: Reply; label: string }) {
   const { t } = useTranslation();
   return (
-    <button type="button" className="btn-md btn-primary disabled:opacity-60" disabled={!reply.canSend} onClick={reply.send}
-      title={`${modKeyLabel()}↵`} data-testid="inbox-send">{reply.busy ? t('ui.InboxOverlay.reply.sending') : label}</button>
+    <Act main icon="send" disabled={!reply.canSend} onClick={reply.send}
+      title={`${modKeyLabel()}↵`} data-testid="inbox-send">{reply.busy ? t('ui.InboxOverlay.reply.sending') : label}</Act>
   );
 }
 

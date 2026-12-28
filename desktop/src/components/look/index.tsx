@@ -1,0 +1,126 @@
+/**
+ * look — the parts the app's full pages are drawn from (docs/design/2026-12-28-page-look.md).
+ * What a person can do is told by the part's shape while nothing is hovered:
+ *
+ *   `Act`       does something: a filled button with an icon; one `main` in a group at most
+ *   `Go`        leads to another place in the app: ends in a chevron
+ *   `Section`   a group's heading: its mark, name, count, and at most one `Go`
+ *   `Tally`     what a total is made of, each part leading to its section
+ *   `Open`      a row opened in place: a chevron that turns
+ *   `DateTile`  a day as a calendar leaf; `Face`: a person, with the channel they wrote on
+ *   `Tile`      what can wait: a name and a number, its list opened below
+ *   `Tag`       a state in a word; never clickable
+ *   `Find`      a search box
+ *
+ * The other shapes (lk-card, lk-focus, lk-rows, lk-row, lk-door, lk-seg) are classes of
+ * ./look.css. A hue is a Bot's own number or what it says: error, soon, good.
+ *
+ * @exports Icon, Chevron, Act, Go, Section, Tally, Open, DateTile, Face, Tile, Tag, Find, Hue
+ */
+import './look.css';
+import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from 'react';
+import { initials } from '../inbox/parts';
+
+export type Hue = number | 'error' | 'soon' | 'good';
+
+const SIZED = { xs: 'material-symbols-outlined icon-xs', sm: 'material-symbols-outlined icon-sm', md: 'material-symbols-outlined icon-md' };
+export function Icon({ n, size = 'sm' }: { n: string; size?: keyof typeof SIZED }) {
+  return <span className={SIZED[size]} aria-hidden>{n}</span>;
+}
+
+/** `down`: it opens in place; else it leads somewhere. */
+export function Chevron({ down }: { down?: boolean }) {
+  return <span className="material-symbols-outlined icon-sm lk-chev" aria-hidden>{down ? 'expand_more' : 'chevron_right'}</span>;
+}
+
+type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'>;
+
+/** `out`: it opens outside the app. With no children it is its icon, named by `aria-label`. */
+export const Act = forwardRef<HTMLButtonElement, ButtonProps & { icon?: string; main?: boolean; small?: boolean; out?: boolean }>(
+  function Act({ icon, main, small, out, children, ...rest }, ref) {
+  return (
+    <button {...rest} ref={ref} type="button" className="lk-act" data-main={main || undefined} data-small={small || undefined} data-bare={!children || undefined}>
+      {icon && <Icon n={icon} size={small ? 'xs' : 'sm'} />}{children}{out && <Icon n="arrow_outward" size={small ? 'xs' : 'sm'} />}
+    </button>
+  );
+});
+
+export function Go({ children, down, ...rest }: ButtonProps & { down?: boolean }) {
+  return <button {...rest} type="button" className="lk-go">{children}<Icon n={down ? 'expand_more' : 'chevron_right'} /></button>;
+}
+
+export function Section({ title, icon, hue, count, children }: {
+  title: ReactNode; icon?: string; hue?: Hue; count?: number; children?: ReactNode;
+}) {
+  return (
+    <div className="lk-sec" data-hue={hue}>
+      {icon && <span className="lk-mark"><Icon n={icon} size="xs" /></span>}
+      <h4>{title}</h4>
+      {count !== undefined && <span className="lk-count">{count}</span>}
+      {children}
+    </div>
+  );
+}
+
+export interface TallyPart { key: string; n: number; what: string; hue: Hue; onGo: () => void }
+export function Tally({ parts }: { parts: TallyPart[] }) {
+  return (
+    <div className="lk-tally" data-testid="look-tally">
+      {parts.map((p) => (
+        <button key={p.key} type="button" className="text-left" data-hue={p.hue} onClick={p.onGo} data-testid={`look-tally-${p.key}`}>
+          <b>{p.n}</b><span className="lk-tally-what">{p.what}</span><Icon n="south" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A row opened in place. `row`: what it shows, `buttonRef` / `label`: its button's. */
+export function Open({ open, onToggle, row, children, buttonRef, buttonTestid, title, className = '', ...rest }: {
+  open: boolean; onToggle: () => void; row: ReactNode; children?: ReactNode; buttonRef?: Ref<HTMLButtonElement>;
+  buttonTestid?: string; title?: string; className?: string;
+} & { [data: `data-${string}`]: string | undefined }) {
+  return (
+    <div {...rest} className={`lk-open ${className}`} data-open={open || undefined}>
+      <button ref={buttonRef} type="button" className="lk-row text-left" aria-expanded={open} onClick={onToggle} title={title} data-testid={buttonTestid}>
+        {row}<Chevron down />
+      </button>
+      {open && <div className="lk-body">{children}</div>}
+    </div>
+  );
+}
+
+export function DateTile({ top, day, tone }: { top: string; day: string; tone?: 'soon' | 'late' }) {
+  return <span className="lk-date" data-tone={tone}><i>{top}</i><b>{day}</b></span>;
+}
+
+const TINTS = 4;
+/** The same person always has the same tint. */
+export function Face({ name, small, badge }: { name: string; small?: boolean; badge?: string }) {
+  let n = 0;
+  for (const ch of name) n = (n * 31 + (ch.codePointAt(0) ?? 0)) % 9973;
+  return (
+    <span className="lk-face" data-tint={n % TINTS} data-small={small || undefined} aria-hidden>
+      {initials(name, 1)}{badge && <em><Icon n={badge} size="xs" /></em>}
+    </span>
+  );
+}
+
+export function Tile({ icon, hue, label, count, open, ...rest }: ButtonProps & {
+  icon: string; hue?: Hue; label: string; count: number; open: boolean;
+}) {
+  return (
+    <button {...rest} type="button" className="lk-tile text-left" aria-expanded={open}>
+      <span className="lk-mark" data-hue={hue}><Icon n={icon} size="xs" /></span>
+      <span className="lk-tile-what">{label}</span><b>{count}</b><Chevron down />
+    </button>
+  );
+}
+
+export function Tag({ icon, hue, children, ...rest }: { icon?: string; hue?: Hue; children: ReactNode; 'data-testid'?: string; role?: string }) {
+  return <span {...rest} className="lk-tag" data-hue={hue}>{icon && <Icon n={icon} size="xs" />}{children}</span>;
+}
+
+export function Find(props: InputHTMLAttributes<HTMLInputElement>) {
+  return <label className="lk-find"><Icon n="search" /><input {...props} /></label>;
+}

@@ -522,6 +522,9 @@ overlay (design `docs/design/left-nav-backend-and-visual-system.md` V1–V6):
   `index.css` (`--color-on-accent`, `--color-scrim[-medium|-strong]`, `--shadow-overlay`, …);
   a tinted surface is `color-mix(<status colour> N%, transparent)`, never a dark-only hex.
 - **Icons**: Material Symbols, never colour emoji (comments included).
+- **Full pages** (`components/look`, design `docs/design/2026-12-28-page-look.md`): drawn from
+  its parts. What opens has a chevron, what acts is a filled `Act` with an icon, what leaves
+  the app has an arrow, plain text is never clickable; one tinted `lk-focus` card a page.
 - **Buttons**: labelled → `btn-sm/md/lg` + one look class; icon-only → `icon-btn` (icon-sm)
   or `icon-btn-lg` (icon-md). Tabs, segments and switches carry `role="tab"` / `"radio"` /
   `"switch"`.

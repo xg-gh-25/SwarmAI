@@ -21,8 +21,9 @@ import { inboxService, type ItemOut, type SnoozeUntil } from '../../services/inb
 import type { BotDetail } from '../../services/bots';
 import { MenuButton, channelIcon, clockTime, relTime } from '../inbox/parts';
 import { inboxChatPrompt } from '../inbox/chatPrompt';
-import { dueLabel, dueWithin, type Due } from './agenda';
-import { ArriveButton, Calm, Initial, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
+import { Act, Chevron, type Hue, DateTile, Face, Open, Section } from '../look';
+import { dueTile, dueWithin, type Due } from './agenda';
+import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots, type RestGroup } from './kit';
 import { DraftBox, SendButton, sameSender, useItemKeys, useReply } from './reply';
 import { Decisions, Loops, Tracked, loopsOf, trackedOf } from './decisions';
 
@@ -43,7 +44,7 @@ export function useInboxItems() {
 }
 
 export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () => void }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { picked, pick, hold, passOn, putAway, toChat, gone } = useBots();
   const { reply, aware, replies, others, week } = useInboxItems();
   const trend = useQuery(overlayQuery.inboxItems('trend', 'inbox'));
@@ -80,7 +81,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
     return (
       <Calm icon="add_link" title={t('ui.InboxOverlay.reply.noChannelsTitle')} sub={t('ui.Bots.noChannelsBody')}>
         <div className="bt-acts justify-center">
-          <button type="button" className="btn-md btn-primary" onClick={onConnect} data-testid="inbox-add-channels">{t('ui.InboxOverlay.reply.noChannelsAction')}</button>
+          <Act main icon="add_link" onClick={onConnect} data-testid="inbox-add-channels">{t('ui.InboxOverlay.reply.noChannelsAction')}</Act>
         </div>
       </Calm>
     );
@@ -90,30 +91,30 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
     <LineRow key={x.id} zone={zone} id={x.id} who={x.author} what={x.ask || x.excerpt} when={when} late={isLate}>
       <Quote text={x.excerpt} small />
       <div className="bt-acts">
-        <button type="button" className="btn-md btn-secondary" onClick={() => seen(ids, t('ui.Bots.done'))} data-testid="inbox-row-done">
-          {x.needs_action ? t('ui.Bots.done') : t('ui.Bots.seen')}</button>
-        <OpenLink url={x.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
-        <button type="button" className="btn-md btn-ghost" onClick={() => toChat(inboxChatPrompt(x))}>{t('ui.InboxOverlay.toChat')}</button>
+        <Act small icon="check" onClick={() => seen(ids, t('ui.Bots.done'))} data-testid="inbox-row-done">
+          {x.needs_action ? t('ui.Bots.done') : t('ui.Bots.seen')}</Act>
+        <OpenLink small url={x.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
+        <Act small icon="forum" onClick={() => toChat(inboxChatPrompt(x))}>{t('ui.InboxOverlay.toChat')}</Act>
       </div>
     </LineRow>
   );
-  const dueGroup = (key: 'later' | 'late', label: string): RestGroup => {
+  const dueGroup = (key: 'later' | 'late', label: string, icon: string, hue: Hue): RestGroup => {
     const list: Due[] = dueWithin(others, key);
-    return { key, label, count: list.length, body: () => list.map((d) => row('inbox-later', d.item, d.ids,
+    return { key, label, icon, hue, count: list.length, body: () => list.map((d) => row('inbox-later', d.item, d.ids,
       d.item.due ? t('ui.InboxOverlay.aware.due', { date: dueLabelShort(d.item.due) }) : relTime(d.item.received_at, t), key === 'late')) };
   };
   const know = [...others.filter((x) => !x.when), ...(trend.data ?? []).filter((x) => !gone.has(x.id))];
   const kept = bot ? loopsOf(bot, gone).length + trackedOf(bot, gone).length : 0;
   const groups: RestGroup[] = [
-    dueGroup('later', t('ui.Bots.restLater')),
-    dueGroup('late', t('ui.Bots.restLate')),
-    { key: 'loops', label: t('ui.Bots.restLoops'), count: kept, body: () => bot && (
+    dueGroup('later', t('ui.Bots.restLater'), 'pending_actions', 0),
+    dueGroup('late', t('ui.Bots.restLate'), 'event_busy', 'error'),
+    { key: 'loops', icon: 'handshake', label: t('ui.Bots.restLoops'), count: kept, body: () => bot && (
       <div className="flex flex-col gap-4">
         <Loops bot={bot} />
         <Tracked bot={bot} />
       </div>
     ) },
-    { key: 'know', label: t('ui.Bots.restKnow'), count: know.length, body: () => know.map((x) => row('inbox-later', x, [x.id], relTime(x.received_at, t))),
+    { key: 'know', icon: 'visibility', label: t('ui.Bots.restKnow'), count: know.length, body: () => know.map((x) => row('inbox-later', x, [x.id], relTime(x.received_at, t))),
       bulk: { label: t('ui.Bots.allSeen'), run: () => seen(know.map((x) => x.id), t('ui.Bots.seenMany', { count: know.length })) } },
   ];
   const channels = [...new Set(mine.map((s) => s.channel_label))].join(t('ui.Bots.listSep'));
@@ -126,7 +127,7 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
         sub={[channels, at && t('ui.InboxOverlay.updatedAt', { time: at })].filter(Boolean).join(' · ')} />
       <UnsentLine count={counts.data?.sends_need_you} />
       {bot && <Decisions bot={bot} />}
-      <div className="bt-two">
+      <div className="bt-two" data-even>
         {(current || !week.length) && <div className="min-w-0" data-testid="inbox-replies">
           {current ? (
             <Hero key={current.id} item={current} sendRef={sendRef} onDone={() => done(current)}
@@ -136,52 +137,62 @@ export function InboxPage({ bot, onConnect }: { bot?: BotDetail; onConnect: () =
                 t('ui.InboxOverlay.reply.muted', { who: current.author }), sameSender(replies, current))}
               onSent={() => passOn('reply', current.id, after(current))} />
           ) : <Calm title={t('ui.InboxOverlay.reply.emptyTitle')} />}
-          {replies.filter((x) => x !== current).map((x) => (
-            <button key={x.id} type="button" className="bt-peek text-left" onClick={() => pick('reply', x.id)} data-testid="inbox-item" data-item-id={x.id}>
-              <Initial name={x.author} />
-              <span className="bt-peek-text">
-                <span><b>{x.author}</b><span>{x.channel_label} · {relTime(x.received_at, t)}</span></span>
-                <span className="bt-peek-ask">{x.ask || x.excerpt}</span>
-              </span>
-              <span className="material-symbols-outlined icon-md" aria-hidden>expand_more</span>
-            </button>
-          ))}
+          {replies.length > 1 && (
+            <div className="lk-card mt-3">
+              <div className="lk-rows">
+                {replies.filter((x) => x !== current).map((x) => (
+                  <button key={x.id} type="button" className="lk-row text-left" onClick={() => pick('reply', x.id)} data-testid="inbox-item" data-item-id={x.id}>
+                    <Face name={x.author} badge={channelIcon(x.source_kind)} />
+                    <span className="lk-say">
+                      <span className="lk-cut"><b className="font-semibold">{x.author}</b><small className="ml-2">{x.channel_label} · {relTime(x.received_at, t)}</small></span>
+                      <span className="lk-cut2 text-[var(--color-text-secondary)]">{x.ask || x.excerpt}</span>
+                    </span>
+                    <Chevron />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>}
         {week.length > 0 && (
-          <aside className="bt-side" aria-label={t('ui.Bots.thisWeek')} data-testid="inbox-week">
-            {replies.length > 0 && <h4 className="bt-zone">{t('ui.Bots.thisWeek')}</h4>}
-            {week.map((d, i) => {
-              const day = dueLabel(d.item, i18n.language, t);
-              const same = i > 0 && week[i - 1].item.due === d.item.due && !week[i - 1].item.due_passed === !d.item.due_passed;
-              const isOpen = picked.week === d.item.id;
-              return (
-                <div key={d.item.id} className="bt-day" data-soon={day.soon || undefined} data-testid="inbox-due" data-item-id={d.item.id}>
-                  <div className="bt-day-date">{!same && <><b>{day.big}</b><span>{day.small}</span></>}</div>
-                  <div className="min-w-0">
-                    <ArriveButton id={d.item.id} className="bt-link-row text-left" aria-expanded={isOpen} onClick={() => pick('week', isOpen ? null : d.item.id)}>
-                      <span className="bt-link-text">{d.item.ask || d.item.excerpt}</span>
-                      <small>{[d.item.author, d.ids.length > 1 && t('ui.Bots.merged', { count: d.ids.length })].filter(Boolean).join(' · ')}</small>
-                    </ArriveButton>
-                    {isOpen && (
-                      <>
-                        <Quote text={d.item.excerpt} cut={84} small />
-                        <div className="bt-acts">
-                          <button type="button" className="btn-md btn-secondary" onClick={() => seen(d.ids, t('ui.Bots.done'), true)} data-testid="inbox-due-done">{t('ui.Bots.done')}</button>
-                          <OpenLink url={d.item.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
-                          <button type="button" className="btn-md btn-ghost" onClick={() => toChat(inboxChatPrompt(d.item))}>{t('ui.InboxOverlay.toChat')}</button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          <aside className="min-w-0" aria-label={t('ui.Bots.thisWeek')} data-testid="inbox-week">
+            <Section title={t('ui.Bots.thisWeek')} icon="event" hue="soon" count={week.length} />
+            <div className="lk-card">
+              <div className="lk-rows">
+                {week.map((d) => <DueRow key={d.item.id} due={d} onDone={() => seen(d.ids, t('ui.Bots.done'), true)} />)}
+              </div>
+            </div>
           </aside>
         )}
       </div>
       {aware.isError && !aware.data && <OverlayError compact message={t('ui.InboxOverlay.loadError')} onRetry={() => { void aware.refetch(); }} />}
       <Rest zone="inbox-rest" groups={groups} />
     </>
+  );
+}
+
+/** One thing due within the week: its day, and in place what the message says. */
+function DueRow({ due: { item, ids }, onDone }: { due: Due; onDone: () => void }) {
+  const { t, i18n } = useTranslation();
+  const { picked, pick, toChat } = useBots();
+  const at = useArrive<HTMLButtonElement>(item.id);
+  const open = picked.week === item.id;
+  return (
+    <Open open={open} onToggle={() => pick('week', open ? null : item.id)} buttonRef={at} data-testid="inbox-due" data-item-id={item.id}
+      row={<>
+        <DateTile {...dueTile(item, i18n.language, t)} />
+        <span className="lk-say">
+          <span className={open ? undefined : 'lk-cut2'}>{item.ask || item.excerpt}</span>
+          <small className="lk-cut">{[item.author, ids.length > 1 && t('ui.Bots.merged', { count: ids.length })].filter(Boolean).join(' · ')}</small>
+        </span>
+      </>}>
+      <Quote text={item.excerpt} cut={84} small />
+      <div className="bt-acts">
+        <Act small icon="check" onClick={onDone} data-testid="inbox-due-done">{t('ui.Bots.done')}</Act>
+        <OpenLink small url={item.url} label={t('ui.InboxOverlay.reply.openOriginal')} />
+        <Act small icon="forum" onClick={() => toChat(inboxChatPrompt(item))}>{t('ui.InboxOverlay.toChat')}</Act>
+      </div>
+    </Open>
   );
 }
 
@@ -199,31 +210,27 @@ function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
   const title = useArrive<HTMLHeadingElement>(item.id);
   const via = item.source_kind === 'mail' ? t('ui.Bots.sendMail') : t('ui.Bots.sendTo', { channel: item.channel_label });
   return (
-    <article className="bt-hero" data-testid="inbox-detail" data-item-id={item.id} data-large aria-label={item.author}>
+    <article className="lk-focus" data-hue={0} data-testid="inbox-detail" data-item-id={item.id} data-large aria-label={item.author}>
       <div className="bt-from">
-        <Initial name={item.author} />
-        <div className="min-w-0">
+        <Face name={item.author} badge={channelIcon(item.source_kind)} />
+        <div className="min-w-0 flex-1">
           <b className="truncate" title={item.author}>{item.author}</b>
           <span className="bt-from-meta">{[item.author_role, item.where || item.channel_label, relTime(item.received_at, t),
             item.thread_count > 1 && t('ui.InboxOverlay.threadMore', { count: item.thread_count - 1 })].filter(Boolean).join(' · ')}</span>
         </div>
-        <span className="bt-gap" />
-        <span className="material-symbols-outlined icon-md text-[var(--color-text-dim)]" aria-hidden>{channelIcon(item.source_kind)}</span>
+        <OpenLink small url={item.url} label={t('ui.InboxOverlay.reply.openOriginal')} testid="inbox-open-original" />
       </div>
-      <h3 ref={title} tabIndex={-1} data-testid="inbox-ask">{item.ask || item.excerpt}</h3>
-      <Quote text={item.excerpt} cut={96} testid="inbox-original" />
+      <h3 className="bt-ask" ref={title} tabIndex={-1} data-testid="inbox-ask">{item.ask || item.excerpt}</h3>
+      <div className="bt-said"><Quote text={item.excerpt} cut={96} testid="inbox-original" /></div>
       <DraftBox reply={reply} title={t('ui.Bots.draft')} />
-      <div className="bt-acts">
+      <div className="lk-acts lk-foot">
         <SendButton reply={reply} label={via} />
-        <button type="button" className="btn-md btn-secondary" onClick={onDone} title={t('ui.Bots.doneHint')} data-testid="inbox-done">{t('ui.Bots.done')}</button>
-        <span className="bt-gap" />
-        <OpenLink url={item.url} label={t('ui.InboxOverlay.reply.openOriginal')} testid="inbox-open-original" />
-        <button type="button" className="btn-md btn-ghost" onClick={() => toChat(inboxChatPrompt(item))} data-testid="inbox-to-chat">{t('ui.Bots.askFirst')}</button>
+        <Act icon="check" onClick={onDone} title={t('ui.Bots.doneHint')} data-testid="inbox-done">{t('ui.Bots.done')}</Act>
+        <span className="lk-gap" />
+        <Act icon="forum" onClick={() => toChat(inboxChatPrompt(item))} data-testid="inbox-to-chat">{t('ui.Bots.askFirst')}</Act>
         <MenuButton label={t('ui.Bots.more')} testid="inbox-more" items={[
           ...SNOOZE.map((s) => ({ key: s.until, testid: `inbox-later-${s.until}`, onSelect: () => onLater(s),
             label: t(s.option) })),
-          { key: 'redraft', testid: 'inbox-redraft', onSelect: reply.redraft,
-            label: reply.redrafting ? t('ui.InboxOverlay.reply.redrafting') : t('ui.InboxOverlay.reply.redraft') },
           { key: 'know', testid: 'inbox-to-aware', onSelect: onKnow, label: t('ui.Bots.onlyKnow') },
           ...(item.author_id ? [{ key: 'mute', testid: 'inbox-mute', onSelect: onMute, label: t('ui.InboxOverlay.reply.dismissMute') }] : []),
         ]} />
@@ -231,4 +238,3 @@ function Hero({ item, sendRef, onDone, onLater, onKnow, onMute, onSent }: {
     </article>
   );
 }
-

@@ -102,3 +102,10 @@ export function openBots(props: Props = {}) {
   const view = render(ui(props));
   return { qc, close, onDispatch, rerender: (p: Props) => view.rerender(ui(p)), unmount: view.unmount };
 }
+
+/** What an element says, without its icons (a glyph's name is its text). */
+export const said = (el: Element | null | undefined) => {
+  const copy = el?.cloneNode(true) as Element | undefined;
+  copy?.querySelectorAll('.material-symbols-outlined').forEach((x) => x.remove());
+  return copy?.textContent ?? '';
+};

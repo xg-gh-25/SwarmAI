@@ -15,8 +15,9 @@ import { OverlayError, OverlayLoading } from '../layout/OverlayState';
 import { inboxService, type ItemOut } from '../../services/inbox';
 import { inboxChatPrompt } from '../inbox/chatPrompt';
 import { relTime } from '../inbox/parts';
+import { Act, Face, Open, Section, Tag } from '../look';
 import { SURE } from './agenda';
-import { ArriveButton, Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots } from './kit';
+import { Calm, LineRow, OpenLink, PageHead, Quote, Rest, UnsentLine, useArrive, useBots } from './kit';
 import { DraftBox, SendButton, useItemKeys, useReply } from './reply';
 
 /** A producer's question ("Post this comment?") says nothing the page does not: the post's own
@@ -68,38 +69,29 @@ export function GithubPage() {
         sub={sent === undefined ? undefined : sent ? t('ui.Bots.githubSent', { count: sent }) : t('ui.Bots.githubSentNone')} />
       <UnsentLine count={sends.data?.need_you.length} />
       {!current && !answers.length && <Calm title={t('ui.Bots.githubCalm')} />}
-      {current && <Pair key={current.id} item={current} sendRef={sendRef} onDrop={() => drop(current)}
-        onSent={() => passOn('post', current.id, after(current))} />}
       {sure.length > 1 && (
-        <div className="bt-nextup">
-          {sure.filter((x) => x !== current).map((x) => (
-            <button key={x.id} type="button" className="text-left" onClick={() => pick('post', x.id)} data-testid="github-next" data-item-id={x.id}>
-              <span className="bt-by">{x.where}</span><span className="line-clamp-2">{titleOf(x)}</span>
+        <div className="bt-queue" data-hue={2}>
+          {sure.map((x, i) => (
+            <button key={x.id} type="button" className="text-left" aria-current={x === current || undefined} onClick={() => pick('post', x.id)}
+              data-testid={x === current ? 'github-now' : 'github-next'} data-item-id={x.id} title={titleOf(x)}>
+              <i>{i + 1}</i><span className="lk-say"><small className="lk-cut">{x.where}</small><span className="lk-cut">{titleOf(x)}</span></span>
             </button>
           ))}
         </div>
       )}
+      {current && <Pair key={current.id} item={current} sendRef={sendRef} onDrop={() => drop(current)}
+        onSent={() => passOn('post', current.id, after(current))} />}
       {answers.length > 0 && (
-        <>
-          <h4 className="bt-zone">{t('ui.Bots.wroteBack')}</h4>
-          <div className="bt-outs" data-testid="github-answers">
-            {answers.map((x) => {
-              const open = x === openAnswer;
-              return (
-                <article key={x.id} className="bt-out min-w-0" data-open={open || undefined} data-item-id={x.id}>
-                  <ArriveButton id={x.id} className="bt-link-row text-left" aria-expanded={open} onClick={() => pick('answer', open ? null : x.id)}>
-                    <span className="bt-by">{[x.where, relTime(x.received_at, t)].filter(Boolean).join(' · ')}</span>
-                    <b className="bt-link-text">{x.ask_sub || firstLine(x.excerpt) || x.ask}</b>
-                    <span className="bt-out-say">{x.author}: {x.ask}</span>
-                  </ArriveButton>
-                  {open && <Answer item={x} onSeen={() => seen(x)} />}
-                </article>
-              );
-            })}
+        <section className="mt-7">
+          <Section title={t('ui.Bots.wroteBack')} icon="reply" hue={2} count={answers.length} />
+          <div className="lk-card">
+            <div className="lk-rows" data-testid="github-answers">
+              {answers.map((x) => <AnswerRow key={x.id} item={x} open={x === openAnswer} onToggle={() => pick('answer', x === openAnswer ? null : x.id)} onSeen={() => seen(x)} />)}
+            </div>
           </div>
-        </>
+        </section>
       )}
-      <Rest zone="github-rest" groups={[{ key: 'unsure', label: t('ui.Bots.restUnsure'), count: unsure.length,
+      <Rest zone="github-rest" groups={[{ key: 'unsure', icon: 'help', label: t('ui.Bots.restUnsure'), count: unsure.length,
         body: () => unsure.map((x) => (
           <LineRow key={x.id} zone="github-low" id={x.id} who={x.where} what={titleOf(x)} when={t('ui.Bots.sureOf', { n: x.confidence })}>
             <Unsure item={x} onDrop={() => drop(x)} onAsk={() => toChat(inboxChatPrompt(x))} />
@@ -118,23 +110,49 @@ function Pair({ item, sendRef, onDrop, onSent }: { item: ItemOut; sendRef: React
   sendRef.current = reply.send;     // asked for only while an item is open (useItemKeys)
   const title = useArrive<HTMLHeadingElement>(item.id);
   return (
-    <article className="bt-pair" data-testid="github-pair" data-item-id={item.id} data-large>
+    <article className="lk-focus bt-pair" data-hue={2} data-testid="github-pair" data-item-id={item.id} data-large>
       <div className="bt-post">
-        <div className="bt-by">{[item.where, item.author, relTime(item.received_at, t)].filter(Boolean).join(' · ')}</div>
-        <h3 ref={title} tabIndex={-1}>{titleOf(item)}</h3>
+        <div className="bt-from">
+          <Face name={item.author || item.where} small />
+          <span className="lk-cut min-w-0 flex-1 text-small text-[var(--color-text-muted)]">{[item.where, item.author, relTime(item.received_at, t)].filter(Boolean).join(' · ')}</span>
+          <OpenLink small url={item.url} label={t('ui.Bots.openPost')} />
+        </div>
+        <h3 className="bt-ask" ref={title} tabIndex={-1}>{titleOf(item)}</h3>
         <Quote text={plain(item.excerpt)} cut={276} />
       </div>
       <div className="bt-ours">
-        <DraftBox reply={reply} title={t('ui.Bots.yourComment')} aside={item.confidence != null ? t('ui.Bots.sureOf', { n: item.confidence }) : undefined} />
-        <div className="bt-acts">
+        <DraftBox reply={reply} title={t('ui.Bots.yourComment')} aside={item.confidence != null ? <Sure n={item.confidence} /> : undefined} />
+        <div className="lk-acts mt-3.5">
           <SendButton reply={reply} label={t('ui.Bots.sendTo', { channel: 'GitHub' })} />
-          <button type="button" className="btn-md btn-secondary" onClick={onDrop} data-testid="github-drop">{t('ui.Bots.drop')}</button>
-          <span className="bt-gap" />
-          <OpenLink url={item.url} label={t('ui.Bots.openPost')} />
-          <button type="button" className="btn-md btn-ghost" onClick={() => toChat(inboxChatPrompt(item))}>{t('ui.Bots.askFirst')}</button>
+          <Act icon="close" onClick={onDrop} data-testid="github-drop">{t('ui.Bots.drop')}</Act>
+          <span className="lk-gap" />
+          <Act icon="forum" onClick={() => toChat(inboxChatPrompt(item))}>{t('ui.Bots.askFirst')}</Act>
         </div>
       </div>
     </article>
+  );
+}
+
+function Sure({ n }: { n: number }) {
+  const { t } = useTranslation();
+  return <Tag>{t('ui.Bots.sureOf', { n })}</Tag>;
+}
+
+function AnswerRow({ item: x, open, onToggle, onSeen }: { item: ItemOut; open: boolean; onToggle: () => void; onSeen: () => void }) {
+  const { t } = useTranslation();
+  const at = useArrive<HTMLButtonElement>(x.id);
+  return (
+    <Open open={open} onToggle={onToggle} buttonRef={at} data-item-id={x.id}
+      row={<>
+        <Face name={x.author} />
+        <span className="lk-say">
+          <b className="lk-cut font-semibold">{x.ask_sub || firstLine(x.excerpt) || x.ask}</b>
+          <span className="lk-cut2 text-[var(--color-text-secondary)]">{x.author}: {x.ask}</span>
+          <small className="lk-cut">{[x.where, relTime(x.received_at, t)].filter(Boolean).join(' · ')}</small>
+        </span>
+      </>}>
+      <Answer item={x} onSeen={onSeen} />
+    </Open>
   );
 }
 
@@ -145,12 +163,12 @@ function Answer({ item, onSeen }: { item: ItemOut; onSeen: () => void }) {
   const writing = picked['answer-draft'] === item.id;
   return (
     <>
-      <div className="mt-3"><Quote text={plain(item.excerpt)} cut={190} /></div>
+      <Quote text={plain(item.excerpt)} cut={190} />
       {writing ? <AnswerReply item={item} onSeen={onSeen} /> : (
         <div className="bt-acts">
-          <button type="button" className="btn-md btn-primary" onClick={() => pick('answer-draft', item.id)} data-testid="github-answer-draft">{t('ui.Bots.draftReply')}</button>
-          <button type="button" className="btn-md btn-secondary" onClick={onSeen} data-testid="github-answer-seen">{t('ui.Bots.seen')}</button>
-          <OpenLink url={item.url} label={t('ui.Bots.openPost')} />
+          <Act small main icon="edit_note" onClick={() => pick('answer-draft', item.id)} data-testid="github-answer-draft">{t('ui.Bots.draftReply')}</Act>
+          <Act small icon="check" onClick={onSeen} data-testid="github-answer-seen">{t('ui.Bots.seen')}</Act>
+          <OpenLink small url={item.url} label={t('ui.Bots.openPost')} />
         </div>
       )}
     </>
@@ -165,7 +183,7 @@ function AnswerReply({ item, onSeen }: { item: ItemOut; onSeen: () => void }) {
       <DraftBox reply={reply} title={t('ui.Bots.draft')} />
       <div className="bt-acts">
         <SendButton reply={reply} label={t('ui.Bots.sendTo', { channel: 'GitHub' })} />
-        <button type="button" className="btn-md btn-secondary" onClick={onSeen}>{t('ui.Bots.seen')}</button>
+        <Act icon="check" onClick={onSeen}>{t('ui.Bots.seen')}</Act>
         <OpenLink url={item.url} label={t('ui.Bots.openPost')} />
       </div>
     </>
@@ -181,9 +199,9 @@ function Unsure({ item, onDrop, onAsk }: { item: ItemOut; onDrop: () => void; on
       <DraftBox reply={reply} title={t('ui.Bots.yourComment')} />
       <div className="bt-acts">
         <SendButton reply={reply} label={t('ui.Bots.sendTo', { channel: 'GitHub' })} />
-        <button type="button" className="btn-md btn-secondary" onClick={onDrop}>{t('ui.Bots.drop')}</button>
+        <Act icon="close" onClick={onDrop}>{t('ui.Bots.drop')}</Act>
         <OpenLink url={item.url} label={t('ui.Bots.openPost')} />
-        <button type="button" className="btn-md btn-ghost" onClick={onAsk}>{t('ui.Bots.askFirst')}</button>
+        <Act icon="forum" onClick={onAsk}>{t('ui.Bots.askFirst')}</Act>
       </div>
     </>
   );

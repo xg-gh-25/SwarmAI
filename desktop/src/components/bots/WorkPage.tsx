@@ -21,7 +21,7 @@ export function WorkPage({ bot }: { bot: BotDetail }) {
       <Decisions bot={bot} />
       <Loops bot={bot} />
       {!waiting && !loopsOf(bot, gone).length && <Calm title={t('ui.Bots.allQuiet')} sub={t('ui.Bots.nothingSub')} />}
-      <Rest zone="work-rest" groups={[{ key: 'tracked', label: t('ui.Bots.restTracked'), count: tracked.length, body: () => <Tracked bot={bot} /> }]} />
+      <Rest zone="work-rest" groups={[{ key: 'tracked', icon: 'bookmark', label: t('ui.Bots.restTracked'), count: tracked.length, body: () => <Tracked bot={bot} /> }]} />
     </>
   );
 }

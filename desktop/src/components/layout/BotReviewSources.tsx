@@ -29,6 +29,7 @@ import { overlayQuery } from './overlayQueries';
 import { useEscape } from '../../hooks/useLayer';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { Avatar, channelIcon, channelVar } from '../inbox/parts';
+import { Act, Section, Tag, type Hue } from '../look';
 import { isApiError } from '../../services/api';
 import { botsService, type ReviewSource } from '../../services/bots';
 
@@ -40,16 +41,14 @@ const reasonOf = (e: unknown, fallback: string) =>
   (isApiError(e) && e.statusCode < 500 && e.message.trim() ? e.message : fallback);
 
 type Tone = 'ok' | 'muted' | 'warn' | 'error';
-const TONE_VAR: Record<Tone, string> = {
-  ok: '--color-status-success', muted: '--color-text-muted', warn: '--color-status-warning', error: '--color-status-error',
-};
+const TONE_HUE: Record<Tone, Hue | undefined> = { ok: 'good', error: 'error', warn: 'soon', muted: undefined };
 
 export function ReviewSourcesGroup() {
   const { t } = useTranslation();
   const q = useQuery(overlayQuery.botReviewSources());
   return (
     <div className="mt-9" data-testid="bots-review-sources">
-      <h2 className="mb-1 text-heading font-semibold text-[var(--color-text)]">{t('ui.BotReviewSources.title')}</h2>
+      <Section title={t('ui.BotReviewSources.title')} />
       <p className="mb-3 text-small text-[var(--color-text-dim)]">{t('ui.BotReviewSources.sub')}</p>
       {q.isPending ? <OverlayLoading /> : !q.data ? (
         <OverlayError testid="bots-review-sources-error" message={t('ui.BotReviewSources.loadError')}
@@ -65,7 +64,7 @@ export function ReviewSourcesGroup() {
           {q.data.length === 0 ? (
             <p className="text-small text-[var(--color-text-muted)]">{t('ui.BotReviewSources.none')}</p>
           ) : (
-            <ul className="flex flex-col gap-1">
+            <ul className="lk-card lk-rows">
               {q.data.map((s) => <SourceRow key={s.source} source={s} />)}
             </ul>
           )}
@@ -98,7 +97,7 @@ function SourceRow({ source: s }: { source: ReviewSource }) {
   return (
     <li data-testid={`bots-review-source-${s.source}`}
       data-state={failing ? 'failing' : ready ? 'ready' : s.configured ? 'not_read' : 'not_set_up'}>
-      <div className="flex items-center gap-3.5 rounded-xl p-3 hover:bg-[var(--color-hover)]">
+      <div className="flex items-center gap-3.5 p-3">
         <Avatar name={name} size="sm" icon={s.source === GITHUB ? channelIcon(GITHUB) : 'rate_review'}
           colorVar={s.source === GITHUB ? channelVar(GITHUB) : undefined} />
         <span className="min-w-0 flex-1">
@@ -118,13 +117,12 @@ function SourceRow({ source: s }: { source: ReviewSource }) {
             </span>
           )}
         </span>
-        <span className="whitespace-nowrap text-small" style={{ color: `var(${TONE_VAR[tone]})` }}
-          data-testid="bots-review-source-state">{state}</span>
+        <Tag hue={TONE_HUE[tone]} data-testid="bots-review-source-state">{state}</Tag>
         {s.source === CRUX && (
-          <button ref={toggle} type="button" className="btn-md btn-ghost" aria-expanded={open} aria-controls={formId} disabled={busy}
+          <Act ref={toggle} small icon="edit" aria-expanded={open} aria-controls={formId} disabled={busy}
             onClick={() => setOpen((o) => !o)} data-testid="bots-crux-toggle">
             {s.configured ? t('ui.BotReviewSources.change') : t('ui.BotReviewSources.setUp')}
-          </button>
+          </Act>
         )}
       </div>
       {s.source === CRUX && open && (

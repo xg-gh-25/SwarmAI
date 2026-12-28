@@ -21,24 +21,15 @@ export function dueWithin(items: ItemOut[], when: ItemOut['when']): Due[] {
 
 type Dated = Pick<ItemOut, 'due' | 'due_passed'>;
 
-/** A due date: large ("30", "Tomorrow", "Overdue") with the small line that places it. */
-export function dueLabel({ due, due_passed: passed }: Dated, lang: string, t: T): { big: string; small: string; soon: boolean } {
+/** A due date as a calendar leaf: its day of the month under what places it ("Today",
+ *  "Tomorrow", "Overdue", else the weekday). */
+export function dueTile({ due, due_passed: passed }: Dated, lang: string, t: T): { top: string; day: string; tone?: 'soon' | 'late' } {
   const d = daysUntil(due);
-  if (!d || !due) return { big: '', small: '', soon: false };
+  if (!d || !due) return { top: '', day: '·' };
   const [y, m, day] = due.split('-').map(Number);
-  const at = new Date(y, m - 1, day);
-  const loc = lang.startsWith('zh') ? 'zh-CN' : 'en-US';
-  const week = new Intl.DateTimeFormat(loc, { weekday: 'short' }).format(at);
-  if (d.days <= 1) return { big: passed || d.days < 0 ? t('ui.Bots.overdue') : d.days === 0 ? t('ui.InboxOverlay.time.today') : t('ui.Bots.tomorrow'), small: week, soon: true };
-  return { big: String(day), small: `${new Intl.DateTimeFormat(loc, { month: 'short' }).format(at)} ${week}`, soon: false };
-}
-
-/** The same date in one short phrase, for a row ("Tomorrow", "12/30"). */
-export function dueShort({ due, due_passed: passed }: Dated, t: T): string {
-  const d = daysUntil(due);
-  if (!d) return '';
-  if (passed) return t('ui.Bots.overdue');
-  return d.days === 0 ? t('ui.InboxOverlay.time.today') : d.days === 1 ? t('ui.Bots.tomorrow') : d.short;
+  if (passed || d.days < 0) return { top: t('ui.Bots.overdue'), day: String(day), tone: 'late' };
+  if (d.days <= 1) return { top: d.days === 0 ? t('ui.InboxOverlay.time.today') : t('ui.Bots.tomorrow'), day: String(day), tone: 'soon' };
+  return { top: new Intl.DateTimeFormat(lang.startsWith('zh') ? 'zh-CN' : 'en-US', { weekday: 'short' }).format(new Date(y, m - 1, day)), day: String(day) };
 }
 
 /** A drafted comment its producer is less sure of than this is folded away (backend

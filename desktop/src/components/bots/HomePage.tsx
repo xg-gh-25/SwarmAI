@@ -1,29 +1,44 @@
 /**
- * HomePage — the overview Bots opens on: every Bot that waits for the person, each a card with
- * its first things to do (the Inbox first and wide), then what is new and can wait. A Bot with
- * neither is not here; the roster lists it. A click on a thing opens it, not only its Bot.
+ * HomePage — the overview Bots opens on, by what the person has to do and not by Bot: who
+ * waits for an answer (the first one large, with its draft), what is due within the week, what
+ * can be approved, what was merged unfixed, what a Bot asks; then what is new and can wait.
+ * The numbers on top say what the total is made of and lead to their section. A thing opens on
+ * its Bot's page; only "done" and "approve" act from here.
+ *
+ * The numbers are the roster's (`waits`), the rows each page's own: a section whose rows are
+ * still being read, or cannot be, says so and still leads to its Bot.
  */
+import { useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { overlayQuery } from '../layout/overlayQueries';
-import type { TrendSummaryOut } from '../../services/inbox';
+import { inboxService, type ItemOut, type TrendSummaryOut } from '../../services/inbox';
 import { statusReason } from '../layout/botsText';
-import { clockTime } from '../inbox/parts';
-import { dueShort } from './agenda';
+import { channelIcon, clockTime, relTime, webUrl } from '../inbox/parts';
+import { openExternal } from '../../utils/openExternal';
+import { Act, Chevron, DateTile, Face, Go, Icon, Section, Tally, type Hue, type TallyPart } from '../look';
+import { dueTile } from './agenda';
 import { asksOf, proposalsOf } from './decisions';
 import { useInboxItems } from './InboxPage';
 import { useReviewGroups } from './ReviewPage';
-import { changeId, unfixedId } from './reviewGroups';
+import { changeId, titleOf, unfixedId } from './reviewGroups';
 import { settingsOf } from './stopped';
 import { INBOX_BOT, JOBS, waitsLong, type BotRow } from './roster';
 import { jobHealth } from './jobHealth';
 import { Calm, Mark, PageHead, StopLine, useBots } from './kit';
 
-/** How many things a card lists: the wide first one, and the others. */
-const FIRST = 4;
-const OTHERS = 3;
+/** Rows a section lists before "more". */
+const ROWS = 3;
 
-interface Thing { id: string; zone: string; text: string; side: string; due?: boolean }
+type Kind = 'reply' | 'due' | 'approve' | 'unfixed' | 'asks' | 'draft';
+const KINDS: Array<[Kind, Hue, string]> = [['reply', 0, 'chat'], ['due', 'soon', 'event'], ['asks', 2, 'help'], ['draft', 2, 'smart_toy'],
+  ['approve', 1, 'verified'], ['unfixed', 'error', 'report']];
+const LOOK = Object.fromEntries(KINDS.map(([k, hue, icon]) => [k, { hue, icon }])) as Record<Kind, { hue: Hue; icon: string }>;
+
+function waitsOf(r: BotRow, k: Kind): number {
+  const w = r.row?.waits ?? {};
+  return k === 'asks' ? (w.escalation ?? 0) + (w.proposal ?? 0) + (w.records ?? 0) : w[k] ?? 0;
+}
 
 /** Shown once the roster was read: a list that is loading or cannot be read never says that
  *  nothing waits, and neither does a Bot whose count is unknown. */
@@ -32,14 +47,16 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   const { go, openGear } = useBots();
   const trends = useQuery({ ...overlayQuery.inboxTrends(), enabled: rows.some((r) => r.key === 'signals') });
   const jobs = useQuery(overlayQuery.jobsRoster());
+  const body = useRef<HTMLDivElement | null>(null);
   const waiting = rows.filter((r) => r.count > 0);
   const unknown = rows.filter((r) => r.unknown);
   const total = waiting.reduce((n, r) => n + r.count, 0);
-  const news = rows.map((r) => ({ r, text: newsOf(r, trends.data) })).filter((x) => x.text);
+  const news: Array<{ r: BotRow; text: string; sub: string; hue: Hue }> = rows.map((r) => ({ r, hue: r.hue, ...newsOf(r, trends.data) })).filter((x) => x.text);
   const failing = (jobs.data ?? []).filter((j) => jobHealth(j) === 'failing');
   const jobsRow = rows.find((r) => r.key === JOBS);
   if (failing.length && jobsRow) {
-    news.push({ r: jobsRow, text: t('ui.Bots.jobsFailingNames', { count: failing.length, names: failing.slice(0, 3).map((j) => j.name.split(/ \(| — /)[0]).join(t('ui.Bots.listSep')) }) });
+    news.push({ r: jobsRow, hue: 'error', text: t('ui.Bots.jobsFailingShort', { count: failing.length }),
+      sub: failing.slice(0, 3).map((j) => j.name.split(/ \(| — /)[0]).join(t('ui.Bots.listSep')) });
   }
   // the Bots that cannot work now, one line per reason (an expired sign-in stops several)
   const stopped = new Map<string, BotRow[]>();
@@ -50,8 +67,13 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
   }
   const at = readAt ? clockTime(new Date(readAt).toISOString()) : '';
   const bots = rows.length - 1;
+  const parts: TallyPart[] = KINDS.map(([key, hue]) => ({ key, hue, n: waiting.reduce((n, r) => n + waitsOf(r, key), 0) }))
+    .filter((p) => p.n > 0).map((p) => ({ ...p, what: t(`ui.Bots.tally_${p.key}`, { count: p.n }),
+      onGo: () => body.current?.querySelector(`[data-kind="${p.key}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }) }));
+  const has = (k: Kind) => waiting.filter((r) => waitsOf(r, k) > 0);
+  const inbox = waiting.find((r) => r.key === INBOX_BOT);
   return (
-    <>
+    <div ref={body}>
       <PageHead title={total ? t('ui.Bots.homeWaiting', { count: total }) : unknown.length ? t('ui.Bots.homeUnknown') : t('ui.Bots.homeCalm')}
         sub={[t('ui.Bots.botsCount', { count: bots }), at && t('ui.InboxOverlay.updatedAt', { time: at })].filter(Boolean).join(' · ')} />
       {[...stopped].map(([why, list]) => (
@@ -59,81 +81,205 @@ export function HomePage({ rows, readAt }: { rows: BotRow[]; readAt: number }) {
           <b className="font-semibold">{list.map((r) => r.name).join(t('ui.Bots.listSep'))}</b>{t('ui.Bots.colon')}{why}</StopLine>
       ))}
       {unknown.length > 0 && <StopLine testid="bots-unknown">{t('ui.Bots.unknownCount', { names: unknown.map((r) => r.name).join(t('ui.Bots.listSep')) })}</StopLine>}
+      {parts.length > 1 && <Tally parts={parts} />}
       {waiting.length > 0 ? (
-        <div className="bt-cards" data-testid="bots-cards">
-          {waiting.map((r, i) => (r.key === INBOX_BOT ? <InboxCard key={r.key} r={r} first={i === 0} />
-            : 'approve' in (r.row?.waits ?? {}) || 'unfixed' in (r.row?.waits ?? {}) ? <ReviewCard key={r.key} r={r} first={i === 0} />
-              : <BotCardOf key={r.key} r={r} first={i === 0} />))}
+        <div data-testid="bots-cards">
+          {inbox && <InboxFirst r={inbox} />}
+          {has('asks').map((r) => <Asks key={r.key} r={r} kind="asks" />)}
+          {has('draft').map((r) => <Asks key={r.key} r={r} kind="draft" />)}
+          {has('approve').map((r) => <Approve key={r.key} r={r} />)}
+          {has('unfixed').map((r) => <Unfixed key={r.key} r={r} />)}
         </div>
       ) : news.length === 0 && !unknown.length && <Calm title={t('ui.Bots.nothingForYou')} sub={t('ui.Bots.nothingSub')} />}
       {news.length > 0 && (
-        <>
-          <h4 className="bt-zone">{t('ui.Bots.newNoHurry')}</h4>
-          <div className="bt-news" data-testid="bots-news">
-            {news.map(({ r, text }) => (
-              <button key={r.key} type="button" className="bt-link-row text-left" onClick={() => go(r.key)} data-testid={`bots-news-${r.key}`}>
-                <span className="bt-news-name"><Mark icon={r.icon} hue={r.hue} small tone={r.tone} label={r.toneLabel} />{r.name}</span>
-                <span className="bt-news-text bt-link-text">{text}</span>
+        <section>
+          <div className="lk-sec mt-7"><h4>{t('ui.Bots.newNoHurry')}</h4></div>
+          <div className="lk-doors" data-testid="bots-news">
+            {news.map(({ r, text, sub, hue }) => (
+              <button key={r.key} type="button" className="lk-door text-left" data-hue={hue} onClick={() => go(r.key)} data-testid={`bots-news-${r.key}`}>
+                <span className="lk-door-top"><Mark icon={r.icon} hue={r.hue} small tone={r.tone} label={r.toneLabel} />{r.name}<Chevron /></span>
+                <b className="lk-cut2">{text}</b>{sub && <small className="lk-cut2">{sub}</small>}
               </button>
             ))}
           </div>
-        </>
+        </section>
       )}
-    </>
+    </div>
   );
 
   /** What an external Bot has that can wait. */
-  function newsOf(r: BotRow, picks: TrendSummaryOut | undefined): string {
-    if (r.group !== 'external' || !r.row) return '';
-    if (r.key === 'signals') return r.row.fresh > 0 ? picks?.points[0]?.title ?? '' : '';
-    return waitsLong({ ...r.row, waits: { post: r.row.waits.post ?? 0, answer: r.row.waits.answer ?? 0 } }, t);
+  function newsOf(r: BotRow, picks: TrendSummaryOut | undefined): { text: string; sub: string } {
+    if (r.group !== 'external' || !r.row) return { text: '', sub: '' };
+    if (r.key === 'signals') return { text: r.row.fresh > 0 ? picks?.points[0]?.title ?? '' : '', sub: r.line };
+    const { post = 0, answer = 0 } = r.row.waits;
+    return post ? { text: waitsLong({ ...r.row, waits: { post } }, t), sub: answer ? waitsLong({ ...r.row, waits: { answer } }, t) : '' }
+      : { text: waitsLong({ ...r.row, waits: { answer } }, t), sub: '' };
   }
 }
 
-function Card({ r, first, things }: { r: BotRow; first: boolean; things: Thing[] }) {
+/** One section of a kind: its heading leads to the Bot; `more` is what is not listed. */
+function Part({ r, kind, more = 0, plain, beside, children }: { r: BotRow; kind: Kind; more?: number; plain?: boolean; /** next to a part of the same Bot, which leads there */ beside?: boolean; children: ReactNode }) {
   const { t } = useTranslation();
   const { go } = useBots();
-  const shown = things.slice(0, first ? FIRST : OTHERS);
+  const { hue, icon } = LOOK[kind];
   return (
-    <article className="bt-card" data-first={first || undefined} data-testid={`bots-card-${r.key}`}>
-      <button type="button" className="bt-card-head text-left" onClick={() => go(r.key)}>
-        <span className="bt-card-name"><Mark icon={r.icon} hue={r.hue} small tone={r.tone} label={r.toneLabel} />{r.name}</span>
-        <b>{(r.row && waitsLong(r.row, t)) || t('ui.Bots.long_asks', { count: r.count })}</b>
-      </button>
-      <div className="bt-card-list">
-        {shown.map((x) => (
-          <button key={x.id} type="button" className="text-left" onClick={() => go(r.key, { zone: x.zone, id: x.id })} data-testid="bots-card-thing">
-            <span>{x.text}</span><small data-due={x.due || undefined}>{x.side}</small></button>
-        ))}
+    <section className="bt-part" data-kind={kind} data-testid={`bots-part-${kind}-${r.key}`}>
+      <Section title={t(`ui.Bots.sec_${kind}`)} icon={icon} hue={hue}>
+        {!beside && <Go onClick={() => go(r.key)} data-testid={`bots-part-go-${kind}-${r.key}`}>{t('ui.Bots.goTo', { name: r.name })}</Go>}
+      </Section>
+      {plain ? children : (
+        <div className="lk-card">
+          <div className="lk-rows">{children}</div>
+          {more > 0 && <div className="bt-more"><Go onClick={() => go(r.key)}>{t('ui.Bots.moreN', { count: more })}</Go></div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The rows are being read, or could not be: the number above stands, and the Bot has them. */
+function NoRows({ failed }: { failed: boolean }) {
+  const { t } = useTranslation();
+  return <p className="bt-note px-3 py-2" role="status" data-testid="bots-part-unread">{t(failed ? 'ui.Bots.partUnread' : 'ui.BotsOverlay.listLoading')}</p>;
+}
+
+function InboxFirst({ r }: { r: BotRow }) {
+  const { t, i18n } = useTranslation();
+  const { go } = useBots();
+  const { reply, aware, replies, week } = useInboxItems();
+  const [first, ...others] = replies;
+  const waits = waitsOf(r, 'reply') > 0;
+  const dues = waitsOf(r, 'due') > 0;
+  return (
+    <div className="bt-two" data-even>
+      {waits && (
+        <Part r={r} kind="reply" plain>
+          {!first ? <div className="lk-card"><NoRows failed={reply.isError} /></div> : (
+            <>
+              <First item={first} />
+              {others.length > 0 && (
+                <div className="lk-card mt-2.5">
+                  <div className="lk-rows">
+                    {others.slice(0, ROWS - 1).map((x) => (
+                      <button key={x.id} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'reply', id: x.id })} data-testid="bots-card-thing">
+                        <Face name={x.author} small />
+                        <span className="lk-say"><span className="lk-cut2">{x.ask || x.excerpt}</span><small className="lk-cut">{x.author}</small></span><Chevron />
+                      </button>
+                    ))}
+                  </div>
+                  {others.length > ROWS - 1 && <div className="bt-more"><Go onClick={() => go(r.key)}>{t('ui.Bots.moreN', { count: others.length - ROWS + 1 })}</Go></div>}
+                </div>
+              )}
+            </>
+          )}
+        </Part>
+      )}
+      {dues && (
+        <Part r={r} kind="due" beside={waits} more={week.length - ROWS}>
+          {!week.length && <NoRows failed={aware.isError} />}
+          {week.slice(0, ROWS).map(({ item }) => (
+            <button key={item.id} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'week', id: item.id })} data-testid="bots-card-thing">
+              <DateTile {...dueTile(item, i18n.language, t)} />
+              <span className="lk-say"><span className="lk-cut2">{item.ask || item.excerpt}</span><small className="lk-cut">{item.author}</small></span><Chevron />
+            </button>
+          ))}
+        </Part>
+      )}
+    </div>
+  );
+}
+
+/** Who has waited for an answer, with the draft to read. It is sent from the Inbox, where the
+ *  whole of it is seen. */
+function First({ item }: { item: ItemOut }) {
+  const { t } = useTranslation();
+  const { go, edits, putAway } = useBots();
+  const draft = useQuery(overlayQuery.inboxDraft(item.id));
+  const text = edits[item.id]?.text ?? draft.data?.text ?? '';
+  const open = () => go(INBOX_BOT, { zone: 'reply', id: item.id });
+  return (
+    <article className="lk-focus" data-hue={0} data-testid="bots-first" data-item-id={item.id}>
+      <div className="bt-from">
+        <Face name={item.author} badge={channelIcon(item.source_kind)} />
+        <div className="min-w-0">
+          <b className="truncate">{item.author}</b>
+          <span className="bt-from-meta">{[item.author_role, item.where || item.channel_label, relTime(item.received_at, t)].filter(Boolean).join(' · ')}</span>
+        </div>
       </div>
-      {r.count > shown.length && <button type="button" className="bt-link" onClick={() => go(r.key)}>{t('ui.Bots.seeAll', { count: r.count })}</button>}
+      <h3 className="bt-ask bt-ask-cut">{item.ask || item.excerpt}</h3>
+      {text.trim() && (
+        <div className="bt-paper">
+          <div className="bt-paper-head"><Icon n="edit_note" />{t('ui.Bots.hasDraft')}</div>
+          <p className="lk-cut2">{text}</p>
+        </div>
+      )}
+      <div className="lk-acts mt-3.5">
+        <Act main icon="rate_review" onClick={open} data-testid="bots-first-open">{t(text.trim() ? 'ui.Bots.readDraft' : 'ui.Bots.openIt')}</Act>
+        <Act icon="check" title={t('ui.Bots.doneElsewhere')} data-testid="bots-first-done"
+          onClick={() => putAway({ ids: [item.id], write: (asOf) => inboxService.action(item.id, 'dismiss', undefined, asOf), said: t('ui.Bots.done'), counted: { bot: INBOX_BOT, kind: 'reply' } })}>
+          {t('ui.Bots.done')}</Act>
+      </div>
     </article>
   );
 }
 
-function InboxCard({ r, first }: { r: BotRow; first: boolean }) {
+function Approve({ r }: { r: BotRow }) {
   const { t } = useTranslation();
-  const { replies, week } = useInboxItems();
-  return <Card r={r} first={first} things={[
-    ...replies.map((x) => ({ id: x.id, zone: 'reply', text: x.ask || x.excerpt, side: x.author })),
-    ...week.map((d) => ({ id: d.item.id, zone: 'week', text: d.item.ask || d.item.excerpt, side: dueShort(d.item, t), due: true })),
-  ]} />;
+  const { notify } = useBots();
+  const { q, groups } = useReviewGroups(r.key, r.row?.last_wake_at);
+  const open = (url: string) => {
+    const to = webUrl(url);
+    const failed = () => notify(t('ui.BotsReview.openFailed', { url }));
+    if (to) openExternal(to).catch(failed); else failed();
+  };
+  return (
+    <Part r={r} kind="approve" more={groups.approve.length - ROWS}>
+      {!groups.approve.length && <NoRows failed={q.isError} />}
+      {groups.approve.slice(0, ROWS).map((x) => (
+        <div key={changeId(x)} className="lk-row" data-testid="bots-approve">
+          <Face name={x.author || x.change} small />
+          <span className="lk-say"><b className="lk-cut font-semibold">{titleOf(x)}</b><small className="lk-cut">{[x.author, x.change, x.what !== titleOf(x) && x.what].filter(Boolean).join(' · ')}</small></span>
+          <Act small out onClick={() => open(x.url)}>{t('ui.BotReviewTable.goApprove')}</Act>
+        </div>
+      ))}
+    </Part>
+  );
 }
 
-function ReviewCard({ r, first }: { r: BotRow; first: boolean }) {
-  const { groups } = useReviewGroups(r.key, r.row?.last_wake_at);
-  return <Card r={r} first={first} things={[
-    ...groups.approve.map((x) => ({ id: changeId(x), zone: 'approve', text: x.title || x.what || x.change, side: x.author })),
-    ...groups.merged.map((u) => ({ id: unfixedId(u), zone: 'merged', text: u.f.title || u.f.ref || '', side: u.row.author })),
-  ]} />;
+function Unfixed({ r }: { r: BotRow }) {
+  const { go } = useBots();
+  const { q, groups } = useReviewGroups(r.key, r.row?.last_wake_at);
+  return (
+    <Part r={r} kind="unfixed" more={groups.merged.length - ROWS}>
+      {!groups.merged.length && <NoRows failed={q.isError} />}
+      {groups.merged.slice(0, ROWS).map((u) => (
+        <button key={unfixedId(u)} type="button" className="lk-row text-left" onClick={() => go(r.key, { zone: 'merged', id: unfixedId(u) })} data-testid="bots-card-thing">
+          <span className="lk-bar" data-hue="error" />
+          <span className="lk-say"><span className="lk-cut2">{u.f.title || u.f.ref}</span><small className="lk-cut">{[u.row.author, u.row.change].filter(Boolean).join(' · ')}</small></span><Chevron />
+        </button>
+      ))}
+    </Part>
+  );
 }
 
-function BotCardOf({ r, first }: { r: BotRow; first: boolean }) {
+/** What a Bot asks about itself, or a Bot built and not enabled yet. */
+function Asks({ r, kind }: { r: BotRow; kind: 'asks' | 'draft' }) {
   const { t } = useTranslation();
-  const { gone } = useBots();
-  const q = useQuery({ ...overlayQuery.botDetail(r.key), enabled: !r.row?.draft });
-  const things = r.row?.draft ? [{ id: r.key, zone: '', text: r.row.keeps ?? '', side: '' }]
-    : [...(q.data ? asksOf(q.data, gone) : []).map((e) => ({ id: e.escalation, zone: 'ask', text: e.summary, side: '' })),
-      ...(q.data ? proposalsOf(q.data, gone) : []).map((p) => ({ id: p.id, zone: 'ask', text: t('ui.Bots.wantsNewWay'), side: '' }))];
-  return <Card r={r} first={first} things={things} />;
+  const { go, gone } = useBots();
+  const q = useQuery({ ...overlayQuery.botDetail(r.key), enabled: kind === 'asks' });
+  const things = kind === 'draft' ? [{ id: r.key, zone: '', text: r.row?.keeps || t('ui.Bots.long_draft') }]
+    : [...(q.data ? asksOf(q.data, gone) : []).map((e) => ({ id: e.escalation, zone: 'ask', text: e.summary })),
+      ...(q.data ? proposalsOf(q.data, gone) : []).map((p) => ({ id: p.id, zone: 'ask', text: t('ui.Bots.wantsNewWay') }))];
+  if (kind === 'asks' && q.data && !things.length) things.push({ id: r.key, zone: '', text: (r.row && waitsLong(r.row, t)) || '' });
+  return (
+    <Part r={r} kind={kind} more={things.length - ROWS}>
+      {!things.length && <NoRows failed={q.isError} />}
+      {things.slice(0, ROWS).map((x) => (
+        <button key={x.id} type="button" className="lk-row text-left" onClick={() => go(r.key, x.zone ? { zone: x.zone, id: x.id } : undefined)} data-testid="bots-card-thing">
+          <Mark icon={r.icon} hue={r.hue} small tone={r.tone} label={r.toneLabel} />
+          <span className="lk-say"><span className="lk-cut2">{x.text}</span><small className="lk-cut">{r.name}</small></span><Chevron />
+        </button>
+      ))}
+    </Part>
+  );
 }

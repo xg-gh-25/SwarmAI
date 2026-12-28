@@ -20,7 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../../../services/api';
 import { isSendKey } from '../reply';
-import { detail, due, item, openBots, row, serve, writeNow } from './harness';
+import { detail, due, item, openBots, row, serve, writeNow, said } from './harness';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 /** When it was put away: goes with the write, which comes later. */
@@ -43,7 +43,7 @@ describe('sending', () => {
   it('posts once what is on screen, names where it goes, and opens the next', async () => {
     const { inbox } = await inboxPage();
     await ready();
-    expect(byId('inbox-send').textContent).toBe('Send to Slack');
+    expect(said(byId('inbox-send'))).toBe('Send to Slack');
     expect(byId('inbox-target').textContent).toContain('DM · r1');
     fireEvent.change(byId('inbox-draft'), { target: { value: 'My words' } });
     fireEvent.click(byId('inbox-send'));
@@ -52,7 +52,7 @@ describe('sending', () => {
     expect(inbox.send).toHaveBeenCalledTimes(1);
     expect(inbox.send).toHaveBeenCalledWith('r1', { draft_id: 'd-r1', text: 'My words', target_sha: 'sha-r1' });
     expect(byId('bots-toast').textContent).toBe('Sent to Person r1');
-    expect(byId('inbox-send').textContent).toBe('Send email');
+    expect(said(byId('inbox-send'))).toBe('Send email');
     await waitFor(() => expect(byId('bot-title').textContent).toBe('2 people are waiting for you'));
   });
 
@@ -113,7 +113,7 @@ describe('sending', () => {
     expect((byId('inbox-send') as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect((byId('inbox-draft') as HTMLTextAreaElement).value).toBe('Draft for r1'));
     await act(async () => { answer({ label: 'x', recipients: [], public: true, flags: ['Goes to 200 people'], target_sha: 's', can_send: false }); });
-    expect((await screen.findByTestId('inbox-target-flag')).textContent).toBe('Goes to 200 people');
+    expect(said(await screen.findByTestId('inbox-target-flag'))).toBe('Goes to 200 people');
     expect((byId('inbox-send') as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -366,7 +366,7 @@ describe('putting away', () => {
     fireEvent.click(byId('inbox-more'));
     fireEvent.click(byId('inbox-to-aware'));
     await writeNow();
-    expect((await screen.findByTestId('bot-rest-know')).textContent).toBe('Only to know1');
+    expect(said(await screen.findByTestId('bot-rest-know'))).toBe('Only to know1');
   });
 
   it('keys: J K move, E is done, H is later; not in a menu, not while typing', async () => {
@@ -418,9 +418,9 @@ describe('what is due, and what is quiet', () => {
   it('the rest is counts until asked for; all of "only to know" goes in one click', async () => {
     const { inbox } = await inboxPage({ items: { ...replies(), 'inbox/aware': aware, 'inbox/trend': [item('t1', { lane: 'trend' })] } });
     await screen.findByTestId('inbox-week');
-    await waitFor(() => expect(byId('bot-rest-know').textContent).toBe('Only to know3'));
-    expect(byId('bot-rest-later').textContent).toBe('To do, no hurry1');
-    expect(byId('bot-rest-late').textContent).toBe('Past due1');
+    await waitFor(() => expect(said(byId('bot-rest-know'))).toBe('Only to know3'));
+    expect(said(byId('bot-rest-later'))).toBe('To do, no hurry1');
+    expect(said(byId('bot-rest-late'))).toBe('Past due1');
     expect(screen.queryByTestId('bot-line-k1')).toBeNull();
     fireEvent.click(byId('bot-rest-know'));
     fireEvent.click(within(byId('bot-line-k1')).getAllByRole('button')[0]);
@@ -445,7 +445,7 @@ describe('what is due, and what is quiet', () => {
     const days = await screen.findAllByTestId('inbox-due');
     expect(byId('bot-title').textContent).toBe('3 due within a week');
     expect(screen.queryByText("You're all caught up")).toBeNull();
-    expect(days.map((x) => x.querySelector('.bt-day-date b')?.textContent)).toEqual(['Overdue', 'Today', 'Tomorrow']);
+    expect(days.map((x) => x.querySelector('.lk-date i')?.textContent)).toEqual(['Overdue', 'Today', 'Tomorrow']);
   });
 
   it('nobody waiting says so; no work channel offers to connect one', async () => {

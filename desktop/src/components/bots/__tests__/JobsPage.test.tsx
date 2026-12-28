@@ -23,8 +23,8 @@ const cards = async () => (await screen.findAllByTestId('job-card')).map((x) => 
 const openJob = async (id: string) => {
   await screen.findAllByTestId('job-card');
   const card = screen.getAllByTestId('job-card').find((x) => x.getAttribute('data-job-id') === id)!;
-  fireEvent.click(within(card).getAllByRole('button')[0]);
-  return card;
+  fireEvent.click(within(card).queryByTestId('job-more') ?? within(card).getAllByRole('button')[0]);
+  return within(card);
 };
 
 describe('the list', () => {
@@ -40,10 +40,8 @@ describe('the list', () => {
 
   it('filters and searches', async () => {
     openBots({ startOn: 'jobs' });
-    fireEvent.click(await screen.findByTestId('jobs-filter-failing'));
-    expect(await cards()).toEqual(['b']);
-    fireEvent.click(screen.getByTestId('jobs-filter-system'));
-    expect(await cards()).toEqual(['sys']);
+    fireEvent.click(await screen.findByTestId('jobs-filter-system'));
+    expect(await cards()).toEqual(['b', 'sys']);          // what failed stays in sight
     fireEvent.click(screen.getByTestId('jobs-filter-all'));
     fireEvent.change(screen.getByTestId('jobs-find'), { target: { value: 'nightly' } });
     expect(await cards()).toEqual(['b']);
@@ -78,26 +76,27 @@ describe('the list', () => {
 });
 
 describe('one job', () => {
+  let card: Awaited<ReturnType<typeof openJob>>;
   it('opens in place with its last output and runs; one that never printed says so', async () => {
     s.jobs.fetchJobRuns.mockResolvedValue({ jobId: 'a', lastOutput: 'FULL REPORT\nline2', lastOutputDate: '', recent: [
       { date: '2026-07-31', status: 'success', tokens: 1, duration: 1, hasOutput: true }] });
     openBots({ startOn: 'jobs' });
-    await openJob('a');
+    card = await openJob('a');
     expect((await screen.findByTestId('job-output')).textContent).toContain('FULL REPORT');
     expect(screen.getByTestId('job-runs').textContent).toContain('2026-07-31');
     s.jobs.fetchJobRuns.mockResolvedValue({ jobId: 'off', lastOutput: null, lastOutputDate: null, recent: [] });
-    await openJob('off');
+    card = await openJob('off');
     await waitFor(() => expect(screen.getByTestId('job-detail').textContent).toContain('No output'));
-    expect((screen.getByTestId('job-action-run-now') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('job-action-resume')).toBeTruthy();
-    expect(screen.queryByTestId('job-action-fix')).toBeNull();
+    expect((card.getByTestId('job-action-run-now') as HTMLButtonElement).disabled).toBe(true);
+    expect(card.getByTestId('job-action-resume')).toBeTruthy();
+    expect(card.queryByTestId('job-action-fix')).toBeNull();
   });
 
   it('runs now, and shows what came of it', async () => {
     openBots({ startOn: 'jobs' });
-    await openJob('a');
+    card = await openJob('a');
     s.world.jobs = s.world.jobs.map((j) => (j.id === 'a' ? { ...j, totalRuns: 43 } : j));
-    fireEvent.click(screen.getByTestId('job-action-run-now'));
+    fireEvent.click(card.getByTestId('job-action-run-now'));
     expect(s.jobs.runJob).toHaveBeenCalledWith('a');
     await waitFor(() => expect(screen.getByTestId('job-detail').textContent).toContain('43 times'));
   });
@@ -106,27 +105,42 @@ describe('one job', () => {
     'a run refused with %i is said as what it is', async (status, shown, absent) => {
       s.jobs.runJob.mockRejectedValue(new ApiError({ code: 'x', message: 'x' } as never, status));
       openBots({ startOn: 'jobs' });
-      await openJob('a');
-      fireEvent.click(screen.getByTestId('job-action-run-now'));
+      card = await openJob('a');
+      fireEvent.click(card.getByTestId('job-action-run-now'));
       expect(await screen.findByTestId(shown)).toBeTruthy();
       expect(screen.queryByTestId(absent)).toBeNull();
     });
 
   it('a failing job is handed to Swarm at once, its error as data; an edit waits for the person', async () => {
     const { onDispatch, close } = openBots({ startOn: 'jobs' });
-    await openJob('b');
-    fireEvent.click(screen.getByTestId('job-action-edit'));
+    card = await openJob('b');
+    fireEvent.click(card.getByTestId('job-action-edit'));
     expect(onDispatch).toHaveBeenLastCalledWith(expect.stringContaining('(id: b)'), { autoSend: false });
-    fireEvent.click(screen.getByTestId('job-action-fix'));
+    fireEvent.click(card.getByTestId('job-action-fix'));
     expect(onDispatch).toHaveBeenLastCalledWith(expect.stringMatching(/```job-error\nthe login expired\n```/), { autoSend: true });
     expect(close).toHaveBeenCalled();
   });
 
   it('SwarmAI\'s own jobs offer no pause, edit or delete', async () => {
     openBots({ startOn: 'jobs' });
-    await openJob('sys');
-    expect(screen.getByTestId('job-action-run-now')).toBeTruthy();
-    for (const a of ['pause', 'edit', 'delete']) expect(screen.queryByTestId(`job-action-${a}`)).toBeNull();
+    card = await openJob('sys');
+    expect(card.getByTestId('job-action-run-now')).toBeTruthy();
+    for (const a of ['pause', 'edit', 'delete']) expect(card.queryByTestId(`job-action-${a}`)).toBeNull();
+  });
+
+  it('jobs that failed for one reason are one entry: fixed together, run one after the other', async () => {
+    const why = { lastStatus: 'failed' as const, consecutiveFailures: 2, lastError: 'the CLI is too old' };
+    s.world.jobs = [job('m', { ...why, name: 'Morning scan' }), job('e', { ...why, name: 'Evening scan' }), job('x', { ...why, lastError: 'another' }), job('ok')];
+    const { onDispatch } = openBots({ startOn: 'jobs' });
+    expect(await cards()).toEqual(['m', 'x', 'ok']);
+    const entry = within(screen.getAllByTestId('job-card')[0]);
+    expect(entry.getByText('Morning scan, Evening scan')).toBeTruthy();
+    s.jobs.runJob.mockRejectedValueOnce(new ApiError({ code: 'x', message: 'x' } as never, 500));
+    fireEvent.click(entry.getByTestId('job-action-run-now'));
+    expect(await entry.findByTestId('job-run-error')).toBeTruthy();
+    expect(s.jobs.runJob.mock.calls.map(([id]) => id)).toEqual(['m', 'e']);      // one refused does not stop the other
+    fireEvent.click(entry.getByTestId('job-action-fix'));
+    expect(onDispatch).toHaveBeenLastCalledWith(expect.stringMatching(/m, e[\s\S]*the CLI is too old/), { autoSend: true });
   });
 });
 

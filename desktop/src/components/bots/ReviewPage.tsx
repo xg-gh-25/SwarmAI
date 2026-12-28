@@ -22,14 +22,17 @@ import { webUrl } from '../inbox/parts';
 import { reviewFollowPrompt } from '../inbox/chatPrompt';
 import { openExternal } from '../../utils/openExternal';
 import { copyToClipboard } from '../../utils/clipboard';
-import { ArriveButton, ArriveTitle, Calm, LineRow, OpenLink, PageHead, Quote, Rest, useBots } from './kit';
+import { Act, Face, Go, Open, Section, Tag } from '../look';
+import { ArriveTitle, Calm, LineRow, OpenLink, PageHead, Quote, Rest, useArrive, useBots } from './kit';
 import { Decisions, Tracked, asksOf, proposalsOf, trackedOf, useRun } from './decisions';
-import { changeId, groupsOf, isSummary, placeOf, shortTime, unfixedId, type Kept, type Other, type Unfixed } from './reviewGroups';
+import { changeId, groupsOf, isSummary, placeOf, shortTime, titleOf, unfixedId, type Kept, type Other, type Unfixed } from './reviewGroups';
 
 /** How often the page reads again while the Bot runtime reads the changes' state. */
 const REFRESH_POLL_MS = 1500;
 
-const titleOf = (r: ReviewedChange) => r.title || r.what || r.change;
+/** Problems merged unfixed that are listed before "more". */
+const FIRST_UNFIXED = 6;
+
 /** What the Bot said of the change as a whole. */
 const saidOf = (r: ReviewedChange) => {
   const top = r.findings.find(isSummary);
@@ -49,6 +52,7 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
   const { run, error } = useRun();
   const { q, groups: g } = useReviewGroups(bot.id, bot.last_wake_at);
   const keptQ = useQuery(overlayQuery.botKeptComments(bot.id));
+  const [all, setAll] = useState(false);
   const tracked = trackedOf(bot, gone);
   const asks = asksOf(bot, gone).length + proposalsOf(bot, gone).length + (bot.waits?.records ?? 0);
 
@@ -75,11 +79,14 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
   const change = (r: ReviewedChange, id: string, when: string, what = titleOf(r)) => (
     <LineRow key={id} zone="review-row" id={id} who={r.author || r.change} what={what} when={when}>
       <Quote text={saidOf(r) || t('ui.BotReviewTable.noSummary')} small />
-      <div className="bt-acts"><OpenLink url={r.url} label={t('ui.Bots.openChange', { change: r.change })} /></div>
+      <div className="bt-acts"><OpenLink small url={r.url} label={t('ui.Bots.openChange', { change: r.change })} /></div>
     </LineRow>
   );
   const status = (r: ReviewedChange) => t(`ui.BotReviewTable.status_${r.status}`);
 
+  // one opened from the overview may be further down than what is listed at first
+  const opened = g.merged.findIndex((u) => unfixedId(u) === picked.merged);
+  const merged = all || opened >= FIRST_UNFIXED ? g.merged : g.merged.slice(0, FIRST_UNFIXED);
   const title = [g.approve.length > 0 && t('ui.Bots.long_approve', { count: g.approve.length }),
     g.merged.length > 0 && t('ui.Bots.long_unfixed', { count: g.merged.length }),
     asks > 0 && t('ui.Bots.long_asks', { count: asks })].filter(Boolean).join(t('ui.Bots.comma'));
@@ -92,60 +99,48 @@ export function ReviewPage({ bot }: { bot: BotDetail }) {
       {error && <p className="bt-note" data-tone="error" role="alert" data-testid="bot-reviews-action-error">{error}</p>}
       {!title && <Calm title={t('ui.Bots.reviewCalm')} />}
       {g.approve.length > 0 && (
-        <div className="bt-trio" data-testid="bot-reviews-approve">
-          {g.approve.map((r) => <ApproveCard key={changeId(r)} row={r} />)}
-        </div>
+        <section>
+          <Section title={t('ui.Bots.sec_approve')} icon="verified" hue={1} count={g.approve.length} />
+          <div className="bt-trio" data-testid="bot-reviews-approve">
+            {g.approve.map((r) => <ApproveCard key={changeId(r)} row={r} />)}
+          </div>
+        </section>
       )}
       {g.merged.length > 0 && (
-        <>
-          <h4 className="bt-zone">{t('ui.Bots.mergedTitle')}</h4>
-          <div data-testid="bot-reviews-merged">
-            {g.merged.map((u) => {
-              const id = unfixedId(u);
-              const open = picked.merged === id;
-              return (
-                <div key={id} className="bt-bad" data-open={open || undefined}>
-                  <ArriveButton id={id} className="bt-link-row text-left" aria-expanded={open} onClick={() => pick('merged', open ? null : id)}>
-                    <span className="bt-link-text">{u.f.title || u.f.ref}</span>
-                    <span className="bt-by">{[u.row.author, u.row.change].filter(Boolean).join(' · ')}</span>
-                  </ArriveButton>
-                  {open && (
-                    <>
-                      <p className="bt-by mb-2">{[titleOf(u.row), placeOf(u.f)].filter(Boolean).join(' · ')}</p>
-                      <Quote text={u.f.body} cut={200} />
-                      <div className="bt-acts">
-                        <button type="button" className="btn-md btn-primary" onClick={() => follow(u)} data-testid="bot-reviews-follow">{t('ui.Bots.follow')}</button>
-                        {u.f.item && <button type="button" className="btn-md btn-secondary" data-testid="bot-reviews-leave"
-                          onClick={() => choose(u.f.item!, 'no_follow', t('ui.Bots.left'))}>{t('ui.Bots.leave')}</button>}
-                        <OpenLink url={u.row.url} label={t('ui.Bots.openChange', { change: u.row.change })} />
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
+        <section className={g.approve.length ? 'mt-7' : undefined}>
+          <Section title={t('ui.Bots.sec_unfixed')} icon="report" hue="error" count={g.merged.length} />
+          <div className="lk-card">
+            <div className="lk-rows" data-testid="bot-reviews-merged">
+              {merged.map((u) => (
+                <UnfixedRow key={unfixedId(u)} u={u} open={picked.merged === unfixedId(u)} onToggle={() => pick('merged', picked.merged === unfixedId(u) ? null : unfixedId(u))}
+                  onFollow={() => follow(u)} onLeave={u.f.item ? () => choose(u.f.item!, 'no_follow', t('ui.Bots.left')) : undefined} />
+              ))}
+            </div>
+            {merged.length < g.merged.length && (
+              <div className="bt-more"><Go down onClick={() => setAll(true)} data-testid="bot-reviews-more">{t('ui.Bots.moreN', { count: g.merged.length - merged.length })}</Go></div>
+            )}
           </div>
-        </>
+        </section>
       )}
       <Rest zone="review-rest" groups={[
-        { key: 'for-you', label: t('ui.Bots.restForYou'), count: g.forYou.length, body: () => g.forYou.map((k, i) => (
+        { key: 'for-you', icon: 'visibility', hue: 0, label: t('ui.Bots.restForYou'), count: g.forYou.length, body: () => g.forYou.map((k, i) => (
           <LineRow key={k.item ?? i} zone="review-row" id={k.item ?? `kept-${i}`} who={k.row.author || k.row.change} what={k.title || titleOf(k.row)}
             when={k.confidence != null ? t('ui.Bots.sureOf', { n: k.confidence }) : status(k.row)}>
             <p className="bt-by mb-2">{[titleOf(k.row), placeOf(k)].filter(Boolean).join(' · ')}</p>
             <Quote text={k.body} small />
             <div className="bt-acts">
-              {k.item && <button type="button" className="btn-md btn-secondary" title={t('ui.BotReviewTable.sendHint')}
-                onClick={() => { void send(k); }} data-testid="bot-reviews-send">{t('ui.Bots.copyAndOpen')}</button>}
-              {k.item && <button type="button" className="btn-md btn-ghost" data-testid="bot-reviews-ignore"
-                onClick={() => choose(k.item!, 'ignore', t('ui.Bots.ignored'))}>{t('ui.BotReviewTable.ignore')}</button>}
+              {k.item && <Act small out icon="content_copy" title={t('ui.BotReviewTable.sendHint')}
+                onClick={() => { void send(k); }} data-testid="bot-reviews-send">{t('ui.Bots.copyAndOpen')}</Act>}
+              {k.item && <Act small icon="close" data-testid="bot-reviews-ignore"
+                onClick={() => choose(k.item!, 'ignore', t('ui.Bots.ignored'))}>{t('ui.BotReviewTable.ignore')}</Act>}
             </div>
           </LineRow>
         )) },
-        { key: 'others', label: t('ui.Bots.restReviewing'), count: g.others.length, body: () => g.others.map((o) => change(o.row, `o:${o.row.source}:${o.row.change}`, why(o))) },
-        { key: 'fixed', label: t('ui.Bots.restFixed'), count: g.fixed.length, body: () => g.fixed.map((u) => change(u.row, `f:${u.f.item ?? u.row.change + u.f.ref}`, status(u.row), u.f.title || u.f.ref || '')) },
-        { key: 'silent', label: t('ui.Bots.restClean'), count: g.silent.length, body: () => g.silent.map((r) => change(r, `s:${r.source}:${r.change}`, status(r))) },
-        { key: 'kept', label: t('ui.Bots.restKept'), count: keptQ.data?.length ?? 0, body: () => <BotKeptComments botId={bot.id} /> },
-        { key: 'tracked', label: t('ui.Bots.restTracked'), count: tracked.length, body: () => <Tracked bot={bot} /> },
+        { key: 'others', icon: 'hourglass_top', label: t('ui.Bots.restReviewing'), count: g.others.length, body: () => g.others.map((o) => change(o.row, `o:${o.row.source}:${o.row.change}`, why(o))) },
+        { key: 'fixed', icon: 'build_circle', hue: 'good', label: t('ui.Bots.restFixed'), count: g.fixed.length, body: () => g.fixed.map((u) => change(u.row, `f:${u.f.item ?? u.row.change + u.f.ref}`, status(u.row), u.f.title || u.f.ref || '')) },
+        { key: 'silent', icon: 'check_circle', hue: 'good', label: t('ui.Bots.restClean'), count: g.silent.length, body: () => g.silent.map((r) => change(r, `s:${r.source}:${r.change}`, status(r))) },
+        { key: 'kept', icon: 'chat_bubble', label: t('ui.Bots.restKept'), count: keptQ.data?.length ?? 0, body: () => <BotKeptComments botId={bot.id} /> },
+        { key: 'tracked', icon: 'bookmark', label: t('ui.Bots.restTracked'), count: tracked.length, body: () => <Tracked bot={bot} /> },
       ]} />
     </>
   );
@@ -156,14 +151,42 @@ function ApproveCard({ row }: { row: ReviewedChange }) {
   const [failed, setFailed] = useState(false);
   return (
     <article className="bt-ok" data-testid={`bot-reviews-approve-${row.change}`}>
-      <span className="bt-by">{[row.author, row.change, shortTime(row.created_at ?? row.reviewed_at)].filter(Boolean).join(' · ')}</span>
+      <div className="bt-from">
+        <Face name={row.author || row.change} small />
+        <span className="lk-cut min-w-0 flex-1 text-small text-[var(--color-text-muted)]">{[row.author, shortTime(row.created_at ?? row.reviewed_at)].filter(Boolean).join(' · ')}</span>
+        <Tag icon="check" hue="good">{t('ui.Bots.nothingBlocks')}</Tag>
+      </div>
       <ArriveTitle id={changeId(row)}>{titleOf(row)}</ArriveTitle>
       <Quote text={saidOf(row)} cut={84} small />
-      <div className="bt-acts">
-        <button type="button" className="btn-md btn-primary" data-testid={`bot-reviews-go-approve-${row.change}`}
-          onClick={() => { const to = webUrl(row.url); setFailed(!to); if (to) openExternal(to).catch(() => setFailed(true)); }}>{t('ui.BotReviewTable.goApprove')}</button>
+      <div className="lk-acts mt-3.5">
+        <Act main out data-testid={`bot-reviews-go-approve-${row.change}`}
+          onClick={() => { const to = webUrl(row.url); setFailed(!to); if (to) openExternal(to).catch(() => setFailed(true)); }}>{t('ui.BotReviewTable.goApprove')}</Act>
+        <Tag>{row.change}</Tag>
       </div>
       {failed && <span className="bt-note select-all" data-tone="error" role="alert">{t('ui.BotsReview.openFailed', { url: row.url })}</span>}
     </article>
+  );
+}
+
+function UnfixedRow({ u, open, onToggle, onFollow, onLeave }: { u: Unfixed; open: boolean; onToggle: () => void; onFollow: () => void; onLeave?: () => void }) {
+  const { t } = useTranslation();
+  const at = useArrive<HTMLButtonElement>(unfixedId(u));
+  return (
+    <Open open={open} onToggle={onToggle} buttonRef={at}
+      row={<>
+        <span className="lk-bar" data-hue="error" />
+        <span className="lk-say">
+          <span className={open ? 'font-semibold' : 'lk-cut2'}>{u.f.title || u.f.ref}</span>
+          <small className="lk-cut">{[u.row.author, u.row.change].filter(Boolean).join(' · ')}</small>
+        </span>
+      </>}>
+      <p className="bt-by mb-2">{[titleOf(u.row), placeOf(u.f)].filter(Boolean).join(' · ')}</p>
+      <Quote text={u.f.body} cut={200} />
+      <div className="lk-acts mt-3.5">
+        <Act icon="bolt" onClick={onFollow} data-testid="bot-reviews-follow">{t('ui.Bots.follow')}</Act>
+        {onLeave && <Act icon="close" data-testid="bot-reviews-leave" onClick={onLeave}>{t('ui.Bots.leave')}</Act>}
+        <OpenLink url={u.row.url} label={t('ui.Bots.openChange', { change: u.row.change })} />
+      </div>
+    </Open>
   );
 }

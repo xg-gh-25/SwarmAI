@@ -1,7 +1,7 @@
 ---
 title: The Bots page, and which Bot a message source belongs to
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 status: active
 ---
 # The Bots page, and which Bot a message source belongs to
@@ -49,7 +49,10 @@ wake failed.
   full with the week's dates beside it; a review Bot shows what can be approved, then what was
   merged unfixed; GitHub shows the post and the comment side by side; External Signals is a
   front page of five; the jobs are one table.
-- **What is quiet is one line of counts at the end**, opened on demand.
+- **What can wait is a row of tiles at the end**, each a name and a count, opened on demand.
+- **The overview is by what there is to do, not by Bot**: who waits (the first one large, with
+  its draft), what is due, what can be approved, what was merged unfixed. How the pages are
+  drawn, and how what can be pressed is seen: `2026-12-28-page-look.md`.
 - **Settings are behind the gear** in the bar: settings, wake log, weekly report.
 - **A notice sent once per account is one thing to do** (`agenda.batch`).
 - **A proposed comment is withdrawn when its thread is closed**; a repository's own build

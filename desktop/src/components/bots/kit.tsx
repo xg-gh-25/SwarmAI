@@ -13,8 +13,8 @@
  *                once it landed, else the person is told no chat could take it
  *
  * Pieces: `PageHead`, `Quote` (a message as paragraphs, cut with "show all"), `StopLine`,
- * `Calm`, `Rest` (counts at the end of a page, a list only once asked for), `LineRow` (one
- * row of such a list), `Initial`, `OpenLink`, `Mark`, `BarControls` (into the page's bar).
+ * `Calm`, `Rest` (tiles at the end of a page, a list only once asked for), `LineRow` (one
+ * row of such a list), `OpenLink`, `Mark`, `BarControls` (into the page's bar).
  *
  * @exports BotsApi, BotsApiContext, useBots, useBotsApi, and the pieces above
  */
@@ -29,7 +29,8 @@ import { ToastContext } from '../../contexts/ToastContext';
 import { isApiError } from '../../services/api';
 import { openExternal } from '../../utils/openExternal';
 import { modKeyLabel } from '../../utils/platform';
-import { initials, webUrl } from '../inbox/parts';
+import { webUrl } from '../inbox/parts';
+import { Act, Chevron, Section, Tile, type Hue } from '../look';
 import type { ItemOut } from '../../services/inbox';
 import type { BotCard } from '../../services/bots';
 
@@ -364,7 +365,7 @@ export function StopLine({ children, action, onAction, tone = 'warning', testid 
   return (
     <div className="bt-stop" data-tone={tone} role="status" data-testid={testid}>
       <span>{children}</span>
-      {action && onAction && <button type="button" className="btn-md btn-secondary" onClick={onAction} data-testid={`${testid}-action`}>{action}</button>}
+      {action && onAction && <Act small onClick={onAction} data-testid={`${testid}-action`}>{action}</Act>}
     </div>
   );
 }
@@ -378,11 +379,6 @@ export function Calm({ title, sub, icon = 'done_all', children }: { title: strin
       {children}
     </div>
   );
-}
-
-/** The first letter of a sender, on a plain round. */
-export function Initial({ name }: { name: string }) {
-  return <span className="bt-av" aria-hidden>{initials(name, 1)}</span>;
 }
 
 /** A message as paragraphs: mail rendered as text puts a blank line between every line, so
@@ -412,44 +408,51 @@ export function Quote({ text, cut = 120, small, testid }: { text: string; cut?: 
         {paragraphs.map((p, i) => <p key={i}>{p.trim()}</p>)}
       </div>
       {(long || open) && (
-        <button type="button" className="bt-link" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="bot-quote-toggle">
-          {open ? t('ui.InboxOverlay.reply.showLess') : t('ui.InboxOverlay.reply.showMore')}
-        </button>
+        <div className="mt-2">
+          <Act small icon={open ? 'expand_less' : 'expand_more'} aria-expanded={open} onClick={() => setOpen(!open)} data-testid="bot-quote-toggle">
+            {open ? t('ui.InboxOverlay.reply.showLess') : t('ui.InboxOverlay.reply.showMore')}</Act>
+        </div>
       )}
     </div>
   );
 }
 
 /** A link out, only for an http(s) address. */
-export function OpenLink({ url, label, testid }: { url: string | null | undefined; label: string; testid?: string }) {
+export function OpenLink({ url, label, testid, small }: { url: string | null | undefined; label: string; testid?: string; small?: boolean }) {
   const { notify } = useBots();
   const { t } = useTranslation();
   const to = webUrl(url);
   if (!to) return null;
   return (
-    <button type="button" className="btn-md btn-ghost" data-testid={testid}
-      onClick={() => { void openExternal(to).catch(() => notify(t('ui.BotsReview.openFailed', { url: to }))); }}>{label}</button>
+    <Act out small={small} data-testid={testid}
+      onClick={() => { void openExternal(to).catch(() => notify(t('ui.BotsReview.openFailed', { url: to }))); }}>{label}</Act>
   );
 }
 
-export interface RestGroup { key: string; label: string; count: number; body: () => ReactNode; bulk?: { label: string; run: () => void } }
+export interface RestGroup { key: string; label: string; count: number; icon: string; hue?: Hue; body: () => ReactNode; bulk?: { label: string; run: () => void } }
 
-/** What is quiet on a page: its counts in one line at the end, one list at a time. */
+/** What can wait on a page: a tile with its count at the end, one list at a time. */
 export function Rest({ zone, groups }: { zone: string; groups: RestGroup[] }) {
+  const { t } = useTranslation();
   const { picked, hold } = useBots();
   const shown = groups.filter((g) => g.count > 0);
   const open = shown.find((g) => g.key === picked[zone]);
   if (!shown.length) return null;
   return (
     <section className="bt-rest" data-testid="bot-rest">
-      <div className="bt-chips">
+      <Section title={t('ui.Bots.notNow')} />
+      <div className="lk-tiles">
         {shown.map((g) => (
-          <button key={g.key} type="button" className="bt-chip" aria-expanded={g === open} data-testid={`bot-rest-${g.key}`}
-            onClick={() => hold(zone, g === open ? null : g.key)}>{g.label}<b>{g.count}</b></button>
+          <Tile key={g.key} icon={g.icon} hue={g.hue ?? 5} label={g.label} count={g.count} open={g === open} data-testid={`bot-rest-${g.key}`}
+            onClick={() => hold(zone, g === open ? null : g.key)} />
         ))}
-        {open?.bulk && <button type="button" className="btn-md btn-secondary" onClick={open.bulk.run} data-testid={`bot-rest-bulk-${open.key}`}>{open.bulk.label}</button>}
       </div>
-      {open && <div className="bt-rest-list" data-testid={`bot-rest-list-${open.key}`}>{open.body()}</div>}
+      {open && (
+        <div className="lk-card mt-2">
+          {open.bulk && <div className="bt-bulk"><Act small icon="done_all" onClick={open.bulk.run} data-testid={`bot-rest-bulk-${open.key}`}>{open.bulk.label}</Act></div>}
+          <div className="bt-rest-list" data-testid={`bot-rest-list-${open.key}`}>{open.body()}</div>
+        </div>
+      )}
     </section>
   );
 }
@@ -485,6 +488,7 @@ export function LineRow({ zone, id, who, what, when, late, children }: {
         <span className="bt-line-who">{who}</span>
         <span className="bt-line-what">{what}</span>
         <span className="bt-line-when" data-late={late || undefined}>{when}</span>
+        <Chevron down />
       </ArriveButton>
       {open && <div className="bt-line-body">{children}</div>}
     </div>

@@ -1,7 +1,8 @@
 /**
- * JobsPage — every scheduled job in one list, the person's and SwarmAI's own, what failed
- * first and why under its name. A row opens in place: its full name, its last output and runs,
- * and what can be done with it.
+ * JobsPage — every scheduled job, the person's and SwarmAI's own: what failed first, with why
+ * and a way to fix it (jobs that failed for one reason are one entry), then the others as a
+ * table. A row opens in place: its full name, its last output and runs, and what can be done
+ * with it.
  *
  * WRITES GO THROUGH CHAT: create, pause, resume, edit and delete hand a prompt to a chat tab,
  * because s_job-manager owns user-jobs.yaml; "let Swarm fix it" starts one with the error.
@@ -25,6 +26,7 @@ import { parseSchedule, rawSchedule, scheduleText } from '../../utils/cronWords'
 import { clockTime, dayKey } from '../inbox/parts';
 import { jobFixPrompt } from '../inbox/chatPrompt';
 import { jobHealth, type JobHealth } from './jobHealth';
+import { Act, Find, Icon, Open, Section, Tag } from '../look';
 import { clearOnEscape, PageHead, useBots } from './kit';
 import { useEscape } from '../../hooks/useLayer';
 
@@ -82,7 +84,17 @@ function lastRunText(iso: string | null, t: T): string {
   return `${m}/${d} ${clockTime(iso)}`;
 }
 
-type Filter = 'all' | 'failing' | 'user' | 'system';
+type Filter = 'all' | 'user' | 'system';
+
+/** Jobs that failed for the same reason, together; one that gave none stands alone. */
+function byReason(jobs: JobRosterRow[]): JobRosterRow[][] {
+  const groups = new Map<string, JobRosterRow[]>();
+  for (const j of jobs) {
+    const why = j.lastError?.trim() || `:${j.id}`;
+    groups.set(why, [...(groups.get(why) ?? []), j]);
+  }
+  return [...groups.values()];
+}
 
 export function JobsPage() {
   const { t } = useTranslation();
@@ -96,73 +108,144 @@ export function JobsPage() {
   }
   if (!q.data) return <OverlayLoading />;
   const roster = q.data;
-  const fits = (j: JobRosterRow, f: Filter) => f === 'all' || (f === 'failing' ? jobHealth(j) === 'failing' : j.source === f);
+  const fits = (j: JobRosterRow, f: Filter) => f === 'all' || j.source === f;
   const find = words.trim().toLowerCase();
-  const jobs = roster.filter((j) => fits(j, filter) && (!find || j.name.toLowerCase().includes(find)))
+  const found = roster.filter((j) => !find || j.name.toLowerCase().includes(find));
+  const failed = byReason(found.filter((j) => jobHealth(j) === 'failing'));
+  const others = roster.filter((j) => jobHealth(j) !== 'failing');
+  const jobs = found.filter((j) => jobHealth(j) !== 'failing' && fits(j, filter))
     .sort((a, b) => ORDER[jobHealth(a)] - ORDER[jobHealth(b)] || Number(a.source === 'system') - Number(b.source === 'system'));
   const failing = roster.filter((j) => jobHealth(j) === 'failing').length;
   return (
     <>
       <PageHead title={failing ? t('ui.Bots.jobsTitleFailing', { count: roster.length, failing }) : t(roster.length ? 'ui.Bots.jobsTitle' : 'ui.Bots.jobsNone', { count: roster.length })}
         sub={t('ui.Bots.jobsSub')}>
-        <button type="button" className="btn-md btn-secondary" onClick={() => setCreating(true)} data-testid="jobs-new-btn">
-          <span className="material-symbols-outlined icon-sm" aria-hidden>add</span>{t('ui.JobsRunsOverlay.newJob')}</button>
+        <Act icon="add" onClick={() => setCreating(true)} data-testid="jobs-new-btn">{t('ui.JobsRunsOverlay.newJob')}</Act>
       </PageHead>
-      <div className="bt-tools">
-        {(['all', 'failing', 'user', 'system'] as Filter[]).map((f) => (
-          <button key={f} type="button" className="bt-chip" aria-pressed={f === filter} onClick={() => setFilter(f)} data-testid={`jobs-filter-${f}`}>
-            {t(`ui.Bots.jobsFilter_${f}`)}<b>{roster.filter((j) => fits(j, f)).length}</b></button>
-        ))}
-        <input className="bt-search" value={words} onChange={(e) => setWords(e.target.value)} placeholder={t('ui.Bots.jobsFind')} aria-label={t('ui.Bots.jobsFind')} data-testid="jobs-find" onKeyDown={clearOnEscape(words, setWords)} />
-      </div>
       <div data-testid="jobs-roster">
-        {jobs.length === 0 && <p className="bt-note" data-testid="jobs-empty">{roster.length ? t('ui.Bots.jobsFindNone') : t('ui.JobsPane.empty')}</p>}
-        {jobs.map((j) => {
-          const health = jobHealth(j);
-          const open = picked.job === j.id;
-          const last = lastRunText(j.lastRun, t);
-          const state = j.enabled ? statusLabel(t, j.lastStatus) : t('ui.Bots.jobOff');
-          return (
-            <div key={j.id} className="bt-job" data-health={health} data-open={open || undefined} data-testid="job-card" data-job-id={j.id}>
-              <button type="button" className="text-left" aria-expanded={open} title={j.name} onClick={() => pick('job', open ? null : j.id)}>
-                <span className="bt-job-name min-w-0"><b>{shortName(j.name)}</b>{health === 'failing' && j.lastError && <small>{j.lastError}</small>}</span>
-                <span className="bt-job-when" title={rawSchedule(t, j.schedule)} data-testid="job-when">{jobSchedule(t, j, roster)}</span>
-                <span className="bt-job-last"><i aria-hidden />{[state, last].filter(Boolean).join(t('ui.Bots.comma'))}</span>
-                <span className="bt-job-owner">{t(j.source === 'system' ? 'ui.Bots.jobsFilter_system' : 'ui.Bots.jobsFilter_user')}</span>
-              </button>
-              {open && <JobBody job={j} />}
+        {failed.length > 0 && (
+          <section className="mb-7">
+            <Section title={t('ui.Bots.jobsFilter_failing')} icon="error" hue="error" count={failing} />
+            <div className="lk-focus bt-fails" data-hue="error">
+              {failed.map((g) => <Failed key={g[0].id} jobs={g} roster={roster} open={g.some((j) => j.id === picked.job)} onToggle={(is) => pick('job', is ? null : g[0].id)} />)}
             </div>
-          );
-        })}
+          </section>
+        )}
+        {roster.length > 0 && (
+          <div className="bt-tools">
+            <div className="lk-seg" role="group" aria-label={t('ui.Bots.jobs')}>
+              {(['all', 'user', 'system'] as Filter[]).map((f) => (
+                <button key={f} type="button" aria-pressed={f === filter} onClick={() => setFilter(f)} data-testid={`jobs-filter-${f}`}>
+                  {t(f === 'all' && failing > 0 ? 'ui.Bots.jobsFilter_rest' : `ui.Bots.jobsFilter_${f}`)}<span className="lk-count">{others.filter((j) => fits(j, f)).length}</span></button>
+              ))}
+            </div>
+            <span className="lk-gap" />
+            <Find value={words} onChange={(e) => setWords(e.target.value)} placeholder={t('ui.Bots.jobsFind')} aria-label={t('ui.Bots.jobsFind')} data-testid="jobs-find" onKeyDown={clearOnEscape(words, setWords)} />
+          </div>
+        )}
+        {jobs.length === 0 && failed.length === 0 && <p className="bt-note" data-testid="jobs-empty">{roster.length ? t('ui.Bots.jobsFindNone') : t('ui.JobsPane.empty')}</p>}
+        {jobs.length > 0 && (
+          <div className="lk-card">
+            <div className="bt-job-cols" aria-hidden>
+              {(['name', 'when', 'last', 'whose'] as const).map((k) => <span key={k}>{t(`ui.Bots.jobsCol_${k}`)}</span>)}
+            </div>
+            <div className="lk-rows">
+              {jobs.map((j) => {
+                const health = jobHealth(j);
+                const open = picked.job === j.id;
+                const last = lastRunText(j.lastRun, t);
+                const state = j.enabled ? statusLabel(t, j.lastStatus) : t('ui.Bots.jobOff');
+                return (
+                  <Open key={j.id} open={open} onToggle={() => pick('job', open ? null : j.id)} title={j.name} className="bt-job" data-health={health} data-testid="job-card" data-job-id={j.id}
+                    row={<>
+                      <b className="lk-cut">{shortName(j.name)}</b>
+                      <span className="lk-cut" title={rawSchedule(t, j.schedule)} data-testid="job-when">{jobSchedule(t, j, roster)}</span>
+                      <span className="bt-job-last"><Tag hue={health === 'healthy' ? 'good' : undefined} icon={health === 'healthy' ? 'check' : undefined}>{[state, last].filter(Boolean).join(' ')}</Tag></span>
+                      <span className="lk-cut">{t(j.source === 'system' ? 'ui.Bots.jobsFilter_system' : 'ui.Bots.jobsFilter_user')}</span>
+                    </>}>
+                    <JobBody job={j} />
+                  </Open>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
       {creating && <NewJobForm onDispatch={toChat} onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />}
     </>
   );
 }
 
-/** An open job: what it printed last, how it ran, and what can be done with it. */
-function JobBody({ job }: { job: JobRosterRow }) {
+/** One reason some jobs failed for: which they are, what it says, and the two ways on. */
+function Failed({ jobs, roster, open, onToggle }: { jobs: JobRosterRow[]; roster: JobRosterRow[]; open: boolean; onToggle: (open: boolean) => void }) {
   const { t } = useTranslation();
+  const { toChat } = useBots();
+  const sep = t('ui.Bots.listSep');
+  const [first] = jobs;
+  const { state, runNow } = useRunNow(jobs);
+  const last = jobs.map((j) => j.lastRun ?? '').sort().pop() ?? null;
+  return (
+    <article className="bt-fail" data-testid="job-card" data-job-id={first.id} data-health="failing">
+      <span className="lk-mark bt-fail-mark"><Icon n="error" size="md" /></span>
+      <div className="min-w-0">
+        <b title={jobs.map((j) => j.name).join(sep)}>{jobs.map((j) => shortName(j.name)).join(sep)}</b>
+        {first.lastError && <p className={open ? undefined : 'lk-cut2'}>{first.lastError}</p>}
+        <small><span title={rawSchedule(t, first.schedule)} data-testid="job-when">{jobs.map((j) => jobSchedule(t, j, roster)).join(sep)}</span>
+          {' · '}{t('ui.Bots.jobLastFailed', { time: lastRunText(last, t) })}</small>
+        <RunNote state={state} />
+      </div>
+      <div className="lk-acts">
+        <Act small main icon="build" data-testid="job-action-fix"
+          onClick={() => toChat(jobFixPrompt({ id: jobs.map((j) => j.id).join(', '), name: jobs.map((j) => j.name).join(', '), error: first.lastError ?? '' }), true)}>{t('ui.Bots.jobFix')}</Act>
+        <Act small icon="play_arrow" disabled={state === 'running'} onClick={() => { void runNow(); }} data-testid="job-action-run-now">
+          {state === 'running' ? t('ui.Bots.jobRunning') : t('ui.JobsRunsOverlay.runNow')}</Act>
+        <Act small icon={open ? 'expand_less' : 'expand_more'} aria-expanded={open} onClick={() => onToggle(open)} data-testid="job-more">{t('ui.Bots.jobDetails')}</Act>
+      </div>
+      {open && <div className="bt-fail-more">{jobs.map((j) => <div key={j.id} className="mt-3"><JobBody job={j} acted /></div>)}</div>}
+    </article>
+  );
+}
+
+type RunState = 'idle' | 'running' | 'alreadyRunning' | 'error';
+/** Runs the jobs once, one after the other, and says when one could not be started. */
+function useRunNow(jobs: JobRosterRow[]): { state: RunState; runNow: () => Promise<void> } {
   const qc = useQueryClient();
+  const [state, setState] = useState<RunState>('idle');
+  const runNow = async () => {
+    setState('running');
+    let end: RunState = 'idle';
+    for (const j of jobs) {
+      try {
+        await jobsService.runJob(j.id);
+      } catch (e) {
+        // 409: it runs already, and no second run was started
+        end = isApiError(e) && e.statusCode === 409 ? (end === 'error' ? end : 'alreadyRunning') : 'error';
+      }
+    }
+    await invalidateOverlay(qc, 'jobs');
+    setState(end);
+  };
+  return { state, runNow };
+}
+
+function RunNote({ state }: { state: RunState }) {
+  const { t } = useTranslation();
+  if (state === 'alreadyRunning') return <p className="bt-note" data-testid="job-run-already-running">{t('ui.JobsRunsOverlay.runNowAlreadyRunning')}</p>;
+  if (state === 'error') return <p className="bt-note" data-tone="error" role="alert" data-testid="job-run-error">{t('ui.JobsRunsOverlay.runNowFailed')}</p>;
+  return null;
+}
+
+/** An open job: what it printed last, how it ran, and what can be done with it. */
+function JobBody({ job, acted }: { job: JobRosterRow; /** fixing and running it are offered above */ acted?: boolean }) {
+  const { t } = useTranslation();
   const { toChat } = useBots();
   const [runs, setRuns] = useState<JobRunsResult | null | undefined>(undefined);
-  const [state, setState] = useState<'idle' | 'running' | 'alreadyRunning' | 'error'>('idle');
+  const { state, runNow } = useRunNow([job]);
   useEffect(() => {
     let alive = true;
     void jobsService.fetchJobRuns(job.id).then((r) => { if (alive) setRuns(r); }, () => { if (alive) setRuns(null); });
     return () => { alive = false; };
   }, [job.id, job.lastRun]);
-  const runNow = async () => {
-    setState('running');
-    try {
-      await jobsService.runJob(job.id);
-      await invalidateOverlay(qc, 'jobs');
-      setState('idle');
-    } catch (e) {
-      // 409: it runs already, and no second run was started
-      setState(isApiError(e) && e.statusCode === 409 ? 'alreadyRunning' : 'error');
-    }
-  };
   const said = `the "${job.name}" job (id: ${job.id})`;
   return (
     <div className="bt-job-body" data-testid="job-detail">
@@ -172,21 +255,18 @@ function JobBody({ job }: { job: JobRosterRow }) {
       {!!runs?.recent.length && (
         <p className="bt-note" data-testid="job-runs">{t('ui.JobsRunsOverlay.recentRuns')}: {runs.recent.slice(0, 8).map((r) => `${r.date} ${statusLabel(t, r.status)}`).join(' · ')}</p>
       )}
-      {state === 'alreadyRunning' && <p className="bt-note" data-testid="job-run-already-running">{t('ui.JobsRunsOverlay.runNowAlreadyRunning')}</p>}
-      {state === 'error' && <p className="bt-note" data-tone="error" role="alert" data-testid="job-run-error">{t('ui.JobsRunsOverlay.runNowFailed')}</p>}
-      <div className="bt-acts">
-        {jobHealth(job) === 'failing' && (
-          <button type="button" className="btn-md btn-primary" onClick={() => toChat(jobFixPrompt({ id: job.id, name: job.name, error: job.lastError ?? '' }), true)}
-            data-testid="job-action-fix">{t('ui.Bots.jobFix')}</button>
+      <RunNote state={state} />
+      <div className="lk-acts">
+        {!acted && (
+          <Act small icon="play_arrow" disabled={!job.enabled || state === 'running'} onClick={() => { void runNow(); }} data-testid="job-action-run-now">
+            {state === 'running' ? t('ui.Bots.jobRunning') : t('ui.JobsRunsOverlay.runNow')}</Act>
         )}
-        <button type="button" className="btn-md btn-secondary" disabled={!job.enabled || state === 'running'} onClick={() => { void runNow(); }} data-testid="job-action-run-now">
-          {state === 'running' ? t('ui.Bots.jobRunning') : t('ui.JobsRunsOverlay.runNow')}</button>
         {job.source !== 'system' && (
           <>
-            <button type="button" className="btn-md btn-ghost" onClick={() => toChat(`${job.enabled ? 'pause' : 'resume'} ${said}`)}
-              data-testid={`job-action-${job.enabled ? 'pause' : 'resume'}`}>{job.enabled ? t('ui.JobsRunsOverlay.pause') : t('ui.JobsRunsOverlay.resume')}</button>
-            <button type="button" className="btn-md btn-ghost" onClick={() => toChat(`edit ${said}: `)} data-testid="job-action-edit">{t('common.button.edit')}</button>
-            <button type="button" className="btn-md btn-ghost" onClick={() => toChat(`delete ${said}, confirm with me first`)} data-testid="job-action-delete">{t('common.button.delete')}</button>
+            <Act small icon={job.enabled ? 'pause' : 'play_circle'} onClick={() => toChat(`${job.enabled ? 'pause' : 'resume'} ${said}`)}
+              data-testid={`job-action-${job.enabled ? 'pause' : 'resume'}`}>{job.enabled ? t('ui.JobsRunsOverlay.pause') : t('ui.JobsRunsOverlay.resume')}</Act>
+            <Act small icon="edit" onClick={() => toChat(`edit ${said}: `)} data-testid="job-action-edit">{t('common.button.edit')}</Act>
+            <Act small icon="delete" onClick={() => toChat(`delete ${said}, confirm with me first`)} data-testid="job-action-delete">{t('common.button.delete')}</Act>
           </>
         )}
       </div>

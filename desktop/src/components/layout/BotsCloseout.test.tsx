@@ -154,7 +154,7 @@ describe('the Add page offers building a Bot in chat', () => {
     const { close } = renderBots({ onDispatch });
     fireEvent.click(await screen.findByTestId('bots-item-add'));
     const start = await screen.findByTestId('bot-build-in-chat-start');
-    expect(start.className).toContain('btn-primary');      // every template is added
+    expect(start.hasAttribute('data-main')).toBe(true);      // every template is added
     fireEvent.click(start);
     expect(onDispatch).toHaveBeenCalledWith(
       'Help me create a Bot. First ask me what outcome it answers for, then define it with me step by step from the existing inputs and actions.',

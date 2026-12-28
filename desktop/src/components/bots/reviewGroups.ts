@@ -7,7 +7,7 @@
  * the author did not fix), the same rows the backend counts (`review_table.waiting`). `forYou`
  * (kept for the person: below the bar, or a draft) is theirs to look at, and waits for no one.
  *
- * @exports groupsOf, changeId, unfixedId, isBlocking, isSummary, shortTime, placeOf, and their types
+ * @exports groupsOf, changeId, unfixedId, titleOf, isBlocking, isSummary, shortTime, placeOf, and their types
  */
 import type { ReviewedChange, ReviewFinding } from '../../services/bots';
 
@@ -38,6 +38,8 @@ export type Other = { row: ReviewedChange; why: 'wait' | 'dont_approve' | 'stale
 
 /** What names a row on the page and from the overview. */
 export const changeId = (r: ReviewedChange) => `${r.source}:${r.change}`;
+/** A change's own words for itself. */
+export const titleOf = (r: ReviewedChange) => r.title || r.what || r.change;
 export const unfixedId = (u: Unfixed) => u.f.item ?? `${u.row.change}:${u.f.ref}`;
 
 const written = (f: ReviewFinding) => !!(f.ref || f.title || f.body);
