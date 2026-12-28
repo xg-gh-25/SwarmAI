@@ -97,13 +97,12 @@ class TestSerializationContract:
     def test_converter_projects_is_valid_from_missing_fields(self):
         from routers.experts import _expert_info_to_response
         from core.expert_manager import ExpertInfo
-        from pathlib import Path
 
         # A malformed expert (missing fields) must project is_valid=False.
         broken = ExpertInfo(
             expert_id="x", display_name_zh="", display_name_en="",
             domain="code", scope="", visibility="",
-            path=Path("/tmp/x.md"), missing_fields=("display_name_en", "scope"),
+            missing_fields=("display_name_en", "scope"),
         )
         resp = _expert_info_to_response(broken)
         assert resp.is_valid is False, (
@@ -114,13 +113,12 @@ class TestSerializationContract:
     def test_converter_projects_valid_expert(self):
         from routers.experts import _expert_info_to_response
         from core.expert_manager import ExpertInfo
-        from pathlib import Path
 
         good = ExpertInfo(
             expert_id="correctness", display_name_zh="正确性评审官",
             display_name_en="Correctness Auditor", domain="code",
             scope="逻辑、边界条件、错误处理",
-            visibility="public", path=Path("/tmp/c.md"), missing_fields=(),
+            visibility="public", missing_fields=(),
         )
         resp = _expert_info_to_response(good)
         assert resp.is_valid is True
@@ -167,15 +165,13 @@ class TestCrossBoundaryContract:
             "frontend would render these fields blank (silent contract break)"
         )
 
-    def test_response_never_leaks_the_internal_path_field(self, client):
-        """Gate-2 security: ExpertInfo carries an internal `path: Path`; the response
-        MUST NOT include it (nor any key beyond the 8 declared). A regression that
-        spread the raw dataclass would leak absolute filesystem paths to any client.
-        This asserts the exclusion as a testable contract, not a doc assumption."""
+    def test_response_never_leaks_a_file_path(self, client):
+        """The response carries exactly the 8 declared keys, and never the absolute path
+        of an expert's file: any client can read it."""
         data = client.get("/api/experts").json()
         for expert in data["code"]:
             assert "path" not in expert, (
-                f"{expert.get('expert_id')} leaked the internal 'path' field — "
+                f"{expert.get('expert_id')} leaked a 'path' field — "
                 "info disclosure (absolute FS path to any GET /api/experts caller)"
             )
             # Exactly the 8 declared keys, nothing more (no accidental dataclass spread).
