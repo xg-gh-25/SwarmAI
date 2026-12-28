@@ -4,6 +4,7 @@
  * Backend: /api/swarm-out (backend/routers/swarm_out.py). These routes never return
  * a Hive's address or password; every call goes through the local daemon.
  */
+import type { LookFacts } from '../components/common/PageLooks';
 import api from './api';
 import { rowsOf, type RunsTable } from './runsTable';
 
@@ -551,6 +552,8 @@ export interface SwarmOutResult {
   };
   pipeline: { run_id: string | null; profile: string | null; status: string | null; landing: string | null;
     landed_sha: string | null; audit: SwarmOutAuditRow[] } | null;
+  /** what was seen of the pages the run made or changed; a run's own row has only its counts, no `pages` */
+  look?: (Partial<LookFacts> & { line?: string }) | null;
   dropped: number;
   /** from this machine's dispatch record (null for a dispatch without a Project Agent) */
   project_agent?: { brain: string | null; mode: string | null; profile: string | null; delivery: string | null } | null;

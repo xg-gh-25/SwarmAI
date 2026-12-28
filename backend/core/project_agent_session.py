@@ -163,12 +163,14 @@ def stored_policies(pin: Any) -> list[str]:
 
 def make_pin(workspace: Path, brain: str, mode: Optional[str] = None,
              seen_revision: Optional[str] = None, execution: Any = None,
-             repos: Optional[dict[str, str]] = None, policies: Any = None) -> dict[str, Any]:
+             repos: Optional[dict[str, str]] = None, policies: Any = None,
+             page_for: Any = None) -> dict[str, Any]:
     """The values a session under *brain*'s Project Agent enforces. Raises PinError
     when there is no valid definition, the mode does not exist, or the definition
     changed since *seen_revision*. ``execution``: how the task runs, decided by the
     Host (``pin_execution``); ``repos`` its writable worktrees. ``policies``: the policy
-    text of the host's request (``request_policies``), kept only on a Hive."""
+    text of the host's request (``request_policies``), kept only on a Hive. ``page_for``:
+    who the page the task changes is for (core/first_look), kept as given."""
     ex = pin_execution(execution, repos)
     d = brain_dir(workspace, brain)
     target = d / PROJECT_AGENT_FILE
@@ -200,6 +202,8 @@ def make_pin(workspace: Path, brain: str, mode: Optional[str] = None,
            "reserved": sorted(RESERVED_ACTIONS), "gates": view["gates"], "gates_digest": digest}
     if ex is not None:
         pin["execution"] = ex
+    if isinstance(page_for, str) and page_for.strip():
+        pin["page_for"] = page_for.strip()
     from core.app_role import is_worker
     if is_worker():
         # rendered on the host from its DDD; a Hive never reads its own copy for them

@@ -110,6 +110,8 @@ backend/
 │   ├── output_versions.py     # Versions of those files; canvas_turn makes them at a turn's end
 │   ├── canvas_comments.py     # A session's review comments, and whether each place changed
 │   ├── artifact_thumbs.py     # An output's picture (GET /api/artifacts/thumb); an HTML output runs with no network
+│   ├── first_look.py          # A page's pictures looked at by a model that knows nothing else; kept by content.
+│   │                          #   turn_look (a chat turn's end), feature_map/look (after a replay), look_facts (what is shown)
 │   ├── canvas_page.py         # The script the Canvas adds to an HTML page (templates/canvas/page.js)
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations

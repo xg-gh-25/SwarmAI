@@ -13,6 +13,7 @@
  *   (docs/design/pipeline-v1-human-loop.md)
  */
 
+import type { PageLook } from '../components/common/PageLooks';
 import api from './api';
 
 /**
@@ -414,6 +415,7 @@ export const pipelinesService = {
           changedExpectations: list(f.changedExpectations).map((c) => ({ file: String(c.file ?? ''),
             change: String(c.change ?? ''), line: String(c.line ?? '') })),
           error: String(f.error ?? ''),
+          look: list(f.look).filter((p) => typeof p.page === 'string') as unknown as PageLook[],
         })),
         actions: list(data.actions).filter((a) => typeof a.key === 'string')
           .map((a) => ({ key: a.key as PipelineCommand, primary: a.primary === true })),
@@ -464,6 +466,8 @@ export interface FeatureCheckRepo {
   missing: string[];
   changedExpectations: { file: string; change: string; line: string }[];
   error: string;
+  /** what the run's replays saw of the pages it changed (backend core/feature_map/look) */
+  look?: PageLook[];
 }
 
 function detailToCamel(raw: unknown): PipelineRunDetail | null {

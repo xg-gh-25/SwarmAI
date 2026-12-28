@@ -245,7 +245,7 @@ def check_dispatch(plan_id: str, wp: str, session: Optional[str], fields: dict[s
                    again: bool = False, log: "Callable[[], list[dict]]" = _log) -> None:
     """Let one dispatch of package *wp* of plan *plan_id* through, or raise PlanRefused.
     The caller must own the plan now, the package must be in it, and *fields* (the
-    dispatch's ``brain task acceptance execution returns mode base repos needs_private source_ref``) must be the
+    dispatch's ``brain task acceptance execution returns mode base repos page_for needs_private source_ref``) must be the
     package's (with *again*, the task may carry the correction after it). Counted by
     ``dispatch_plan.reserve`` (each one let through is ``dispatch_ended`` later), and
     marked as going out before anything is sent, so a rewrite meanwhile cannot change it."""
@@ -593,7 +593,8 @@ def _derived(packages: list[dict], rows: list[dict], facts: dict, now: Any) -> d
     for i in out["packages"]:
         c = by[i["wp"]]
         i.update({k: c.get(k) for k in ("brief", "task", "acceptance", "returns", "execution", "brain", "mode",
-                                        "base", "repos", "why", "hive", "needs_private", "source_ref", "files")
+                                        "base", "repos", "why", "hive", "needs_private", "source_ref", "files",
+                                        "page_for")
                   if c.get(k) is not None})
         f = facts.get(str(i.get("dispatch_id") or "")) or {}
         if f.get("done_at"):

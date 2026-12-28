@@ -469,6 +469,10 @@ class _Router:
     _note_deliverable = classmethod(_SR._note_deliverable.__func__)
     _persist_stream_event = _SR._persist_stream_event
     _record_canvas_output = staticmethod(_SR._record_canvas_output)
+    _look_block = _SR._look_block
+
+    def get_unit(self, _session_id):
+        return None
 
 
 class _FakeChanges:
@@ -502,9 +506,30 @@ async def test_router_notes_and_persists_changes_before_deliverables():
     assert [b["type"] for b in persisted] == ["turn_changes", "turn_deliverables"]
 
 
+@pytest.mark.asyncio
+async def test_what_was_seen_of_the_turns_pages_comes_last(monkeypatch):
+    from core import turn_look
+    asked = []
+
+    async def block(session_id, ctx, files, changes):
+        asked.append((session_id, files, changes["type"]))
+        return {"type": "turn_look", "pages": [{"page": "m.html", "looked": True}]}
+    monkeypatch.setattr(turn_look, "block", block)
+    put, router, pending, files = AsyncMock(), _Router(), [], {}
+    with patch("database.db.messages.put", put):
+        await router._persist_stream_event("sid", {"type": "file_changed", "path": "m.html", "absolutePath": "/ws/m.html",
+                                                   "kind": "content"}, pending, files=files, changes=_FakeChanges())
+        before = await router._persist_stream_event("sid", {"type": "result"}, pending, files=files, changes=_FakeChanges())
+    order = ["turn_changes", "turn_deliverables", "turn_look"]
+    assert [b["content"][0]["type"] for b in before] == order
+    assert [b["type"] for b in put.await_args.args[0]["content"]] == order
+    assert asked == [("sid", ["/ws/m.html"], "turn_changes")]
+
+
 def test_a_changes_row_never_reaches_a_resumed_prompt():
     from core.context_injector import _filter_tool_only_messages
     row = {"role": "assistant", "content": [
+        {"type": "turn_look", "pages": []},
         {"type": "turn_changes", "files": [{"path": "x.py"}]},
         {"type": "turn_deliverables", "files": []}]}
     assert _filter_tool_only_messages([row]) == []

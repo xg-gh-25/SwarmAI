@@ -25,6 +25,11 @@ exit code. ``where`` prints the feature folder, choosing
 and recording its place on the binding the first time (``repo`` for a working checkout,
 ``brain`` for a managed mirror or when asked).
 
+After a ``replay`` for a change that touched UI files, the pages of the walks that show them are
+looked at (core/feature_map/look) and ``look`` in the output says what was seen: advice, never
+part of the exit code. The change is what ``--affected`` counts, from ``--base`` or the default
+base.
+
 The daemon never runs this; a replay is a child process (the Brain's Features actions,
 when they exist, start this CLI detached and read the ledger).
 """
@@ -107,7 +112,7 @@ def _run_facts(run_id: str, root: Path) -> dict[str, Any]:
     return {"repo": name, "project": str(engine.contract.get("project") or ""),
             "project_dir": str(project_dir) if project_dir else "",
             "code_tree": trees[name], "base": bases[name], "changed": changed.get(name) or [],
-            "since": since}
+            "since": since, "requirement": str(engine.contract.get("requirement") or "")}
 
 
 def _load(folder: Path | None) -> tuple[files.FeatureMap | None, str, bool]:
@@ -332,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     base = args.base or (run_facts or {}).get("base")
+    changed: list[str] | None = None
     if args.command == "affected" or args.affected:
         folder_changes: list[str] = []
         if run_facts:
@@ -340,8 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                 from core.feature_map.pipeline import brain_folder_changes
                 folder_changes = brain_folder_changes(folder, run_facts.get("since"))
         else:
-            if not base:
-                base = _git(root, "merge-base", "HEAD", "origin/HEAD") if _has_ref(root, "origin/HEAD") else "HEAD"
+            base = base or _default_base(root)
             changed = reach.changed_paths(root, base)
         aff = reach.affected(fmap, changed, root=root, folder_rel=folder_rel,
                              folder_changes=folder_changes, base=base)
@@ -366,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         took = {str(r.get("key")): float(r.get("duration_s") or 0) for r in rows
                 if r.get("result") == "pass"}
+        look = _LookAfter(args, fmap, root, rows, run_facts, base, changed)
         results, sbdir = replay(fmap, root, Selection(chosen), keep=args.keep, took=took)
         written = _record(brain, repo, fmap, results, root=root, trigger=trigger,
                           run=args.run, code_tree=code_tree, commit=commit, clean=clean,
@@ -391,6 +397,9 @@ def main(argv: list[str] | None = None) -> int:
                          ensure_ascii=False))
         return 2
     code = _exit_code(results, quarantined)
+    seen = look.run(written)
+    if seen:
+        out["look"] = seen
     out.update(results=[{k: v for k, v in w.items() if k not in ("checkout",)} for w in written],
                base_results=[{"feature": b["feature"], "walk": b["walk"], "project": b["project"],
                               "result": b["result"]} for b in base_lines],
@@ -400,6 +409,65 @@ def main(argv: list[str] | None = None) -> int:
                exit=code, sandbox=str(kept) if args.keep and kept else None)
     print(json.dumps(out, ensure_ascii=False))
     return code
+
+
+def _default_base(root: Path) -> str:
+    return _git(root, "merge-base", "HEAD", "origin/HEAD") if _has_ref(root, "origin/HEAD") else "HEAD"
+
+
+class _LookAfter:
+    """The look at the changed pages after a ``replay``. Made before it, since recording the
+    results sweeps the earlier pictures; whatever goes wrong is said in the output and leaves the
+    replay's own result as it is."""
+
+    def __init__(self, args, fmap, root: Path, rows, run_facts, base, changed):
+        self.ready, self.error = False, ""
+        if args.command != "replay":
+            return
+        try:
+            from core import look_facts
+            from core.feature_map import look
+            from core.session_landings import attribution
+            if changed is None:
+                base = base or _default_base(root)
+                changed = run_facts["changed"] if run_facts else reach.changed_paths(root, base)
+            self.ui = look.ui_files(fmap, changed)
+            if not self.ui:
+                return
+            key = attribution()[0]
+            session = None if key == "none" else key
+            self.owners = [*([f"s-{session}"] if session else []), *([args.run] if args.run else [])]
+            about = look_facts.meta(f"s-{session}") if session else {}
+            self.fmap, self.root, self.main = fmap, root, str(_main_checkout(root))
+            self.request = str((run_facts or {}).get("requirement") or about.get("request") or "")
+            self.page_for = str(about.get("page_for") or "")
+            self.dispatched = bool(about.get("dispatched"))
+            self.tree = (run_facts or {}).get("code_tree")
+            self.before = look.Before(
+                rows, look.plan(fmap, self.ui, root)[0], run=args.run, session=session, checkout=str(root),
+                commits=look.commits_since(root, base), since=(run_facts or {}).get("since"))
+            self.ready = True
+        except Exception as exc:  # noqa: BLE001 — advice never costs a replay
+            self.error = f"{type(exc).__name__}: {exc}"[:300]
+
+    def run(self, written: list[dict]) -> dict[str, Any] | None:
+        if not self.ready:
+            return {"error": self.error} if self.error else None
+        try:
+            from core import first_look, look_facts
+            from core.feature_map import look
+            pages = look_facts.merged(look.after_replay(
+                fmap=self.fmap, root=self.root, main=self.main, ui=self.ui, results=written,
+                before=self.before, owners=self.owners, request=self.request, page_for=self.page_for,
+                tree=self.tree))
+            found = [(p["page"], f) for p in pages for f in p.get("findings") or []]
+            return {"line": look_facts.line(pages, bool(self.page_for) if self.dispatched else None),
+                    **({"findings": first_look.quoted(found)} if found else {}),
+                    **({"note": "What someone who was shown only the walks' pictures saw. Advice: it "
+                                "blocks nothing. Fix what is right about a HIGH, then replay again."}
+                       if any(p.get("looked") for p in pages) else {})}
+        except (KeyboardInterrupt, Exception) as exc:  # noqa: BLE001 — the replay's result stands
+            return {"error": f"{type(exc).__name__}: {exc}"[:300]}
 
 
 def _has_ref(root: Path, ref: str) -> bool:

@@ -330,6 +330,20 @@ def create_commit_notice_hooks(session_context: "dict[str, Any]"):
     def _sid() -> str:
         return (session_context.get("sdk_session_id", "") or "") if session_context else ""
 
+    async def _keep_request(sid: str) -> None:
+        """What the person asked for, where the replay's own process finds it for its look at
+        the changed pages (core/feature_map/look). Never holds the command."""
+        request = str(session_context.get("_turn_request") or "")
+        if not request:
+            return
+        try:
+            from core import look_facts
+            await asyncio.wait_for(executors.run_in(
+                _POOL, lambda: look_facts.set_meta(look_facts.session_owner(sid), request=request)),
+                timeout=_HOOK_TIMEOUT)
+        except Exception:  # noqa: BLE001 — the look then judges without it
+            logger.debug("feature map notice: request not kept", exc_info=True)
+
     def _err(exc: BaseException) -> str:
         return f"{type(exc).__name__}: {exc}" if str(exc) else f"{type(exc).__name__}: timed out"
 
@@ -338,6 +352,8 @@ def create_commit_notice_hooks(session_context: "dict[str, Any]"):
             return {}
         command = (input_data.get("tool_input") or {}).get("command")
         sid = _sid()
+        if sid and isinstance(command, str) and "scripts.feature_map" in command:
+            await _keep_request(sid)
         if not sid or not isinstance(command, str) or "commit" not in command:
             return {}
         cwd = input_data.get("cwd") or ""

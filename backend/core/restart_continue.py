@@ -99,7 +99,7 @@ QUEUED_NOTE = " The person's messages above were queued before the restart: they
 
 #: blocks a Stop or a turn's end writes after the work; anything else is work
 _ENDING_BLOCKS = frozenset({"turn_outcome", "turn_stop", "turn_changes", "turn_deliverables",
-                            "turn_product", "turn_notice"})
+                            "turn_look", "turn_product", "turn_notice"})
 
 
 class Skip(str):

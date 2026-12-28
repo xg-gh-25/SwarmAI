@@ -31,7 +31,7 @@ import hashlib
 import logging
 import math
 import re
-from typing import Any
+from typing import Any, Sequence
 
 from model_registry import regional_id, resolve_bedrock_id
 
@@ -682,10 +682,19 @@ def _current_feature() -> str | None:
         return None
 
 
+def _image_blocks(images: Sequence[tuple[str, bytes]]) -> list[dict]:
+    """``(label, PNG or WebP bytes)`` pairs as Converse content: each label, then its picture."""
+    out: list[dict] = []
+    for label, data in images:
+        out += [{"text": label}, {"image": {"format": "webp" if data[:4] == b"RIFF" else "png", "source": {"bytes": data}}}]
+    return out
+
+
 def _call(prompt: str, *, model_id: str, max_tokens: int, system: str, temperature: float,
           region: str | None, read_timeout: int | None, max_attempts: int | None,
           tool_config: dict | None,
-          usage: dict | None = None, feature: str | None = None) -> tuple[str, list]:
+          usage: dict | None = None, feature: str | None = None,
+          images: Sequence[tuple[str, bytes]] = ()) -> tuple[str, list]:
     from model_registry import supports_custom_temperature
 
     inference: dict = {"maxTokens": max_tokens}
@@ -694,7 +703,7 @@ def _call(prompt: str, *, model_id: str, max_tokens: int, system: str, temperatu
     from core import background_credentials
     try:
         resp = converse_with_retry(
-            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            messages=[{"role": "user", "content": [*_image_blocks(images), {"text": prompt}]}],
             system=[{"text": system}] if system else [],
             inference_config=inference,
             model_id=model_id, region=region, read_timeout=read_timeout,
@@ -728,6 +737,7 @@ def structured(
     max_attempts: int | None = None,
     usage: dict | None = None,
     feature: str | None = None,
+    images: Sequence[tuple[str, bytes]] = (),
 ) -> dict:
     """A model's answer to *prompt* as a dict matching *schema* (an object schema).
 
@@ -741,6 +751,8 @@ def structured(
     invalid); a Bedrock error propagates as from converse_with_retry. *feature* names
     what the call is spent for in the usage ledger (every call is recorded there); a
     dict passed as *usage* is filled with this call's input_tokens and output_tokens.
+    *images*: ``(label, PNG or WebP bytes)`` pairs the model sees before the prompt (Converse takes
+    at most 20, each up to 3.75 MB and 8000 pixels a side).
     """
     from model_registry import supports_forced_tool_choice
 
@@ -759,7 +771,8 @@ def structured(
     stop, blocks = _call(prompt, model_id=model_id, max_tokens=max_tokens, system=system,
                          temperature=temperature, region=region, read_timeout=read_timeout,
                          max_attempts=max_attempts, usage=usage,
-                         tool_config={"tools": [tool], "toolChoice": choice}, feature=feature)
+                         tool_config={"tools": [tool], "toolChoice": choice}, feature=feature,
+                         images=images)
     import json as _json
     raw = _json.dumps(blocks, ensure_ascii=False, default=str)
     if stop == "max_tokens":

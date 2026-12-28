@@ -5,6 +5,7 @@ Public endpoints:
 - ``GET  /artifacts/products``        — the product registry's deliverables
 - ``PUT  /artifacts/products/star``   — star / unstar a product
 - ``GET  /artifacts/thumb``           — a product's picture (``core/artifact_thumbs``)
+- ``GET  /artifacts/look``            — a picture a page was looked at with (``core/first_look``)
 """
 
 import asyncio
@@ -13,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from core import artifact_thumbs, executors
+from core import artifact_thumbs, executors, first_look
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -280,3 +281,25 @@ async def get_product_picture(
         return Response(status_code=304, headers=headers)
     return Response(look.data, media_type="image/webp",
                     headers={**headers, "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/artifacts/look", response_class=Response, responses={
+    200: {"content": {"image/webp": {}}, "description": "The page as it was drawn for the look"},
+    404: {"description": "No such picture, or it is no longer kept"},
+})
+async def get_look_picture(
+    key: str = Query(..., max_length=64, description="The look, as a `turn_look` page names it"),
+    name: str = Query(..., max_length=32, description="One of its pictures"),
+) -> Response:
+    """One kept picture of a page that was looked at, to read a finding beside it."""
+    def read() -> "tuple[bytes, str] | None":
+        found = first_look.picture_file(key, name)
+        try:
+            return (found.read_bytes(), found.suffix[1:]) if found else None
+        except OSError:                 # swept since
+            return None
+    got = await executors.run_nav(read)
+    if got is None:
+        return JSONResponse({"detail": "no_picture"}, status_code=404, headers={"Cache-Control": "no-store"})
+    return Response(got[0], media_type=f"image/{got[1]}",
+                    headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})

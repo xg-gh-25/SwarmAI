@@ -1,7 +1,7 @@
 /**
  * What came of a run, its main column, a part each: why it counts as done (or was discarded),
- * the result, what is still open, the files that came back (./run/RunFiles), what changed, and
- * what done looks like. A part with nothing to say is not drawn. While it runs, how far its
+ * the result, what is still open, the files that came back (./run/RunFiles), what was seen of its
+ * pages, what changed, and what done looks like. A part with nothing to say is not drawn. While it runs, how far its
  * pipeline is comes first. ``RunTask`` is what it was asked: before its steps while it runs, at
  * the side once it ended (./run/RunBody).
  *
@@ -18,6 +18,7 @@ import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { splitLeft } from '../../pages/chat/turnView';
 import { isWholeResult } from './run/useWholeRun';
 import type { SwarmOutDecision, SwarmOutOpenRun, SwarmOutRepoFact, SwarmOutResult, SwarmOutStanding } from '../../services/swarmOut';
+import { PageLooks } from '../common/PageLooks';
 import { FileButton } from './RunChanges';
 import { firstFile, sumOf, type ChangedFile, type RepoChanges } from './changedFiles';
 import { resultErrorLabel } from './live';
@@ -87,6 +88,7 @@ export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, hel
         </PopSection>
       )}
       {files.length > 0 && <div inert={held} className={held ? 'opacity-60' : undefined} data-testid="swarm-out-review-files-held" data-held={held || undefined}><RunFiles files={files} /></div>}
+      {!!full?.look?.pages?.length && <PageLooks look={{ pages: full.look.pages, page_for: full.look.page_for }} />}
       {repos.length > 0 && <Changes repos={repos} standing={r.standing} unreached={isWholeResult(r.result) ? r.result.work.repos : null} onReview={onReview} />}
       {clauses.length > 0 && (
         <PopSection icon="checklist" hue={5} title={t('swarmOut.pop.doneWhen')} testId="swarm-out-card-done-when">

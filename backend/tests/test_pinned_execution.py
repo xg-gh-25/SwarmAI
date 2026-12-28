@@ -49,6 +49,14 @@ def test_the_hosts_choice_reaches_the_pin_unchanged(tmp_path):
     assert pas._valid_pin({**PIN, "execution": {"how": "native"}}) == {**PIN, "execution": {"how": "native"}}
 
 
+def test_who_the_page_is_for_reaches_the_pin(tmp_path):
+    who = "a buyer who asks what is due"
+    req = swarm_out._pin_request(_agent(page_for=who))
+    ws = _ws(tmp_path)
+    assert pas.make_pin(ws, "Lib", "release", page_for=req["page_for"])["page_for"] == who
+    assert "page_for" not in pas.make_pin(ws, "Lib", "release", page_for=["no text"])
+
+
 def test_a_pipeline_pin_creates_its_run_owned_by_the_session(tmp_path, monkeypatch):
     import core.project_registry as preg
     from core.run_protocol import cli_commands

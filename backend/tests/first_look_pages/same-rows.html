@@ -1,0 +1,4 @@
+<!doctype html><meta charset=utf-8><style>body{font:13px system-ui;margin:0;background:#fff;color:#333}.w{display:flex;gap:16px;padding:16px}.c{flex:1}h2{font-size:13px;margin:0 0 6px;font-weight:600}.r{padding:6px 0;border-bottom:1px solid #eee}</style>
+<div class=w id=w></div><script>
+const names=['Sources','Records','Entries'];const items=['Weekly sync notes','Q3 forecast draft','Vendor onboarding','Access request 4411','Migration checklist','Rollout plan','Incident 2291','Budget line items','Contractor list','Design tokens','Release 2.8 notes','Survey results','Latency report','Data retention','Hiring loop','Team offsite'];
+document.getElementById('w').innerHTML=names.map((n,k)=>`<div class=c><h2>${n}</h2>${items.map((x,i)=>`<div class=r onclick="1">${items[(i*5+k*3)%16]} updated ${(i*7+k)%28+1} Dec by ${['Ana','Lee','Sam'][(i+k)%3]}</div>`).join('')}</div>`).join('')</script>

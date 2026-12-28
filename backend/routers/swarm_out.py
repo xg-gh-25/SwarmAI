@@ -53,6 +53,8 @@ class DispatchBody(BaseModel):
     needs_private: Optional[str] = Field(default=None, max_length=600)
     # what the task needs of its machine (core/task_spec.parse_needs)
     needs: Optional[list[str]] = Field(default=None, max_length=8)
+    # who comes to the page the task draws or changes, and what they come to answer
+    page_for: Optional[str] = Field(default=None, max_length=1000)
     # what comes back: answer / document / commits (core/task_spec.RETURNS)
     returns: Optional[str] = Field(default=None, max_length=20)
     acceptance: Optional[str] = Field(default=None, max_length=4000)
@@ -132,6 +134,7 @@ class SpecBody(BaseModel):
     returns: Optional[str] = Field(default=None, max_length=20)
     needs_private: Optional[str] = Field(default=None, max_length=600)
     needs: Optional[list[str]] = Field(default=None, max_length=8)
+    page_for: Optional[str] = Field(default=None, max_length=1000)
     base: Optional[list[str]] = Field(default=None, max_length=8)
     repos: Optional[list[str]] = Field(default=None, max_length=task_repos.MAX_REPOS)
     # a Swarm Run child's spec: its base may be off this machine's branch (its commits
@@ -265,6 +268,7 @@ def _dispatch_args(body: DispatchBody, request: Request) -> dict[str, Any]:
             "dispatched_from": _session_of(request, body.session), "base": body.base, "repos": body.repos,
             "parent_run": body.parent_run, "wp": body.wp, "again": bool(body.again), "plan": body.plan,
             "dispatched_by": _dispatched_by(request), "needs": body.needs,
+            **({"page_for": body.page_for} if body.page_for else {}),
             **({"source_ref": body.source_ref} if body.source_ref else {})}
 
 
@@ -518,7 +522,7 @@ async def spec(body: SpecBody) -> dict[str, Any]:
                                     body.acceptance, body.mode, body.execution, body.why or "", "hive",
                                     returns=body.returns, needs_private=body.needs_private or "",
                                     base=body.base, parent_run=body.parent_run, repos=body.repos,
-                                    needs=body.needs)
+                                    needs=body.needs, page_for=body.page_for or "")
     except task_spec.SpecError as e:
         raise HTTPException(status_code=400, detail=str(e))
     try:

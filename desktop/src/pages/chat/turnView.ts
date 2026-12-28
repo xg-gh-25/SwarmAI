@@ -41,8 +41,8 @@
  * backend summary (the path a file tool touched).
  *
  * Not units: the backend's display blocks (`pipeline_run`, `pipeline_attention`,
- * `pipeline_summary`, `turn_deliverables`, `turn_changes`) are lifted into
- * `TurnView.run / attention / summary / deliverables / changes`.
+ * `pipeline_summary`, `turn_deliverables`, `turn_changes`, `turn_look`) are lifted into
+ * `TurnView.run / attention / summary / deliverables / changes / look`.
  * They have a fixed place in the turn (the ending), not a place in the flow, so they never split a segment or count as "later".
  *
  * The done rule (single source): a tool_use is DONE iff it has a tool_result, OR
@@ -91,6 +91,7 @@ import type {
   TextContent,
   SubAgentProgress,
 } from '../../types';
+import type { LookFacts } from '../../components/common/PageLooks';
 import { isModelBlocked } from '../../stores/modelWaitStore';
 
 /** Whether a `turn_changes` block has anything to show: in-place rows, a landing,
@@ -218,6 +219,8 @@ export interface TurnView {
   products: TurnProductContent[];
   /** The turn's code changes (the latest `turn_changes`), if the backend sent them. */
   changes?: TurnChangesContent;
+  /** What was seen of the turn's pages (`turn_look`): each page's latest entry. */
+  look?: LookFacts;
   /** Action lines lifted from a trailing ```next-steps block of the final outcome. */
   nextSteps: string[];
   /** What the person asked for that is not done: ``left`` of the last answer, when it is
@@ -333,7 +336,7 @@ const standInAgent = (id: string): ToolUseContent => ({
 /** Backend-written display blocks that are not part of the turn's flow (the run's
  *  alignment, what needs the user, the turn's products): lifted into TurnView
  *  fields, invisible to segments, the done rule and the outcome. */
-const DISPLAY_TYPES = new Set(['pipeline_run', 'pipeline_attention', 'pipeline_summary', 'turn_deliverables', 'turn_changes', 'turn_notice', 'background_finished', 'turn_stop', 'turn_product', 'turn_outcome']);
+const DISPLAY_TYPES = new Set(['pipeline_run', 'pipeline_attention', 'pipeline_summary', 'turn_deliverables', 'turn_changes', 'turn_look', 'turn_notice', 'background_finished', 'turn_stop', 'turn_product', 'turn_outcome']);
 
 /** Derive the display units for one assistant message. Pure.
  *  `progress` is the streaming message's live sub-agent status, by Agent id. */
@@ -463,6 +466,7 @@ export function deriveTurnView(
   /** Files that already have an in-turn product row (one row per file per turn). */
   const shownFiles = new Set<string>();
   let changes: TurnChangesContent | undefined;
+  let look: LookFacts | undefined;
   /** Where the turn being read began: after the last `turn_outcome` (the end of a turn). */
   let turnFrom = 0;
   /** The text unit a persisted error outcome was shown as, and that outcome. */
@@ -642,6 +646,12 @@ export function deriveTurnView(
       if (hasTurnChanges(block as unknown as TurnChangesContent)) changes = block;
       return;
     }
+    if (block.type === 'turn_look') {
+      const now = Array.isArray(block.pages) ? block.pages : [];
+      const kept = (look?.pages ?? []).filter((p) => !now.some((n) => n.page === p.page));
+      look = { pages: [...kept, ...now], page_for: block.page_for ?? look?.page_for };
+      return;
+    }
     if (block.type === 'turn_deliverables') {
       if (typeof block.omitted === 'number' && block.omitted > 0) deliverablesOmitted += block.omitted;
       for (const f of block.files ?? []) {
@@ -812,7 +822,7 @@ export function deriveTurnView(
   const final = units[units.length - 1];
   const left = (final?.kind === 'outcome' && final.left) || [];
   const copyText = copyTextOf(units, () => '');
-  return { units, nextSteps, left, copyText, run, attention, summary, deliverables, deliverablesOmitted, products, changes, liveStage, midWork, pipelineStart,
+  return { units, nextSteps, left, copyText, run, attention, summary, deliverables, deliverablesOmitted, products, changes, look, liveStage, midWork, pipelineStart,
     ...(failure ? { failure } : {}),
     // a receipt for background agents only (no turn ran) does not stop this turn
     stoppedMarker: stoppedMarker || (!!stopReceipt && stopReceipt.turn !== false),

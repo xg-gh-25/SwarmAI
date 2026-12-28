@@ -48,7 +48,7 @@ from typing import Any, Callable, Iterable, Optional
 
 #: a lead run's package (``children.json``)
 PLAN_KEYS = ("wp", "title", "brief", "task", "acceptance", "execution", "why", "returns", "mode",
-             "base", "repos", "after")
+             "base", "repos", "after", "page_for")
 #: a session plan's package: the Brain it goes under too, the Hive it asks for (none: the
 #: dispatch layer places it), why it needs a private network (core/task_spec) and the
 #: outside object it works on (``source_ref``, core/source_ref: one open dispatch each), and the
@@ -61,7 +61,7 @@ SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private", "source_ref", "fil
 #: run); its ``hive`` is not: ``--again`` may send it to another one. Nor is its
 #: ``source_ref``: the outside object is what the work is about, and ``--again`` sends it
 #: with the same one
-SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base", "repos")
+SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base", "repos", "page_for")
 SESSION_SENT_KEYS = SENT_KEYS + ("brain", "needs_private", "source_ref")
 MAX_TASK_CHARS = 20000
 MAX_TITLE_CHARS = 120
@@ -72,7 +72,7 @@ WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 #: rest the route's own limits (routers/swarm_out DispatchBody). Pinned equal by
 #: tests/test_dispatch_plan.py
 FIELD_CAPS = {"acceptance": 2000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20,
-              "needs_private": 600, "hive": 128}
+              "needs_private": 600, "hive": 128, "page_for": 1000}
 MAX_BASE_REFS = 8
 #: a package's ``repos``: what a task carries at most (core/task_repos.MAX_REPOS, the
 #: route's own limit; pinned equal by tests/test_task_spec_named_repos.py)
@@ -138,6 +138,8 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
         for key in ("hive", "needs_private") if session else ():
             if c.get(key) is not None and not isinstance(c[key], str):
                 raise PlanError(f"{wp}: {key} is a text", i)
+        if c.get("page_for") is not None and not isinstance(c["page_for"], str):
+            raise PlanError(f"{wp}: page_for is a text: who comes to the page and what they come to answer", i)
         after = c.get("after") or []
         if not isinstance(after, list) or not all(isinstance(a, str) for a in after):
             raise PlanError(f"{wp}: after is a list of work package ids", i)
@@ -743,6 +745,7 @@ def _body(item: dict[str, Any], brain: str, note: str) -> dict[str, Any]:
             "mode": item.get("mode"), "execution": item["execution"], "why": item.get("why") or "",
             "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {}),
             **({"repos": item["repos"]} if item.get("repos") else {}),
+            **({"page_for": item["page_for"]} if item.get("page_for") else {}),
             **({"needs_private": item["needs_private"]} if item.get("needs_private") else {}),
             **({"source_ref": item["source_ref"]} if item.get("source_ref") else {})}
 

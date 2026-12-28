@@ -236,6 +236,8 @@ def test_orchestrator_announces_on_a_missing_baseline_and_skips_finished_runs(mo
 
 class _Router:
     _compact_tool_results = staticmethod(SessionRouter._compact_tool_results)
+    _look_block = SessionRouter._look_block
+    get_unit = staticmethod(lambda _sid: None)
     _persist_assistant_blocks = staticmethod(SessionRouter._persist_assistant_blocks)
     _RESULT_FLUSH_EVENTS = SessionRouter._RESULT_FLUSH_EVENTS
     _DELIVERABLE_KINDS = SessionRouter._DELIVERABLE_KINDS

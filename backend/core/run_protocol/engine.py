@@ -2858,7 +2858,8 @@ class RunEngine:
             out_rows[name] = {"rows": fm_pipeline.evidence_rows(facts),
                               "changed_expectations": facts.get("changed_expectations") or [],
                               "missing": facts.get("missing") or [],
-                              "blocking": facts["blocking"], "error": facts.get("error") or ""}
+                              "blocking": facts["blocking"], "error": facts.get("error") or "",
+                              "look": facts.get("look") or []}
             self.store.append_new(
                 writer=self.authority.writer("cli"), kind="feature_checks", at=_now(),
                 ordinal=NEXT, payload={

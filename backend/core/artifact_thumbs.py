@@ -50,13 +50,21 @@ temporary folder and so a browser profile of its own, removed afterwards. Chromi
 the driver's process group, which ``core.process_group.run`` ends as a whole when the driver
 ends and at ``PAGE_LIMIT_S``.
 
+``draw_page`` is the same driver for a caller that looks at a page instead of listing it
+(``core.first_look``): several windows and both colour schemes in one start of the browser,
+as PNG. Given *folder*, the page also gets the files beside it (its stylesheet, script or
+image), read here and answered by the request filter: still no network. What it asked of the
+network and did not get is named (``Drawn.needs``), since such a page is not drawn as the
+person sees it.
+
 On a Hive it runs as the Hive user, not as Feature Map's replay user
 (``core.feature_map.replay_user``). That user exists to run a repository's own programs, which
 nothing else confines; here the page is confined by Chromium's sandbox and has no network. It is
 also one replay's at a time: taking it stops every process it has, so a card being drawn would
 end a replay that runs.
 
-Exports: READY, MAKING, NONE, UNKNOWN, Look, picture, video_frame.
+Exports: READY, MAKING, NONE, UNKNOWN, Look, picture, video_frame, draw_page, View, Drawn,
+Unavailable, NoPicture.
 """
 from __future__ import annotations
 
@@ -409,11 +417,15 @@ def video_frame(tools: media_tools.Tools, source: Path) -> bytes:
 
 # ── pages ──────────────────────────────────────────────────────────────────
 
-# Reads the document on stdin and writes the screenshot to stdout. Exit 0: written; 1: the page
-# gave none; 3: the browser did not start (the reason is on stderr).
+# Reads the document on stdin and writes the screenshot to stdout, or, asked for ``views``, each
+# one to ``<view>-<screen>.png`` in its own folder and what it saw to stdout as JSON. Exit 0:
+# written; 1: the page gave none; 3: the browser did not start (the reason is on stderr).
 _PAGE_JS = r"""
 import cp from 'node:child_process';
-const { playwright, launchMs, loadMs, settleMs, shotMs } = JSON.parse(process.argv[1]);
+import fs from 'node:fs/promises';
+import path from 'node:path';
+const { playwright, launchMs, loadMs, settleMs, shotMs, views, folder, other, types, maxBytes }
+  = JSON.parse(process.argv[1]);
 
 // Playwright starts Chromium as the leader of a process group of its own; it stays in this
 // one, which the caller ends as a whole.
@@ -422,7 +434,8 @@ cp.spawn = (file, args, options) => spawn(file, args, { ...options, detached: fa
 
 // http, so not a secure context: no service worker, WebTransport, camera or device API.
 const DOCUMENT = 'http://picture.invalid/';
-const POLICY = "default-src 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'none'; "
+const POLICY = "default-src 'unsafe-inline' 'unsafe-eval' data: blob:"
+  + (folder ? ` ${new URL(DOCUMENT).origin}` : '') + "; form-action 'none'; "
   + 'sandbox allow-scripts';
 
 const chunks = [];
@@ -447,16 +460,62 @@ try {
   process.exit(3);
 }
 
-let code = 1;
-try {
+// A file beside the page, for a page that was given its folder; null for anything else.
+const beside = async (request) => {
+  if (!folder || request.isNavigationRequest()) return null;
+  try {
+    const url = new URL(request.url());
+    if (url.origin !== new URL(DOCUMENT).origin) return null;
+    const rel = decodeURIComponent(url.pathname).slice(1);
+    const contentType = types[path.extname(rel).toLowerCase()];
+    if (!contentType || rel.split('/').some((part) => !part || part.startsWith('.'))) return null;
+    if (other && rel in other) {        // the file as it was then, or not there yet
+      return other[rel] === null ? null : { status: 200, contentType, body: await fs.readFile(other[rel]),
+                                            headers: { 'Access-Control-Allow-Origin': '*' } };
+    }
+    const real = await fs.realpath(path.join(folder, rel));
+    const st = await fs.stat(real);
+    if (!real.startsWith(folder + path.sep) || !st.isFile() || st.size > maxBytes) return null;
+    return { status: 200, contentType, body: await fs.readFile(real),
+             headers: { 'Access-Control-Allow-Origin': '*' } };
+  } catch { return null; }
+};
+
+// What the document's policy refused it, as the page itself is told: such a request never
+// reaches the filter. A font's stylesheet changes the letters, not the page.
+const needs = new Set();
+const NEEDED = /^(style-src|script-src|connect-src)/;
+const missed = (refused) => {
+  for (const [directive, blocked] of Array.isArray(refused) ? refused : []) {
+    try {
+      const url = new URL(blocked);
+      if (NEEDED.test(directive) && /^https?:$/.test(url.protocol)
+          && !(directive.startsWith('style') && /^fonts?\./.test(url.hostname))) {
+        needs.add(url.hostname);
+      }
+    } catch { /* not an address: an inline or eval rule */ }
+  }
+};
+const within = (promise, or) => Promise.race([
+  promise.catch(() => or), new Promise((resolve) => setTimeout(() => resolve(or), shotMs))]);
+
+const open = async ({ width, height, dark }) => {
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', acceptDownloads: false,
-    permissions: [],
+    viewport: { width, height }, serviceWorkers: 'block', acceptDownloads: false,
+    permissions: [], colorScheme: dark ? 'dark' : 'light',
   });
   await context.addInitScript(() => {
     delete window.RTCPeerConnection;
     delete window.webkitRTCPeerConnection;
   });
+  if (views) {
+    await context.addInitScript(() => {
+      const refused = [];
+      Object.defineProperty(window, '__refused', { value: refused });
+      document.addEventListener('securitypolicyviolation',
+        (e) => { if (refused.length < 200) refused.push([e.effectiveDirective, e.blockedURI]); });
+    });
+  }
   const page = await context.newPage();
   let served = false;
   const isDocument = (request) => {
@@ -465,21 +524,59 @@ try {
         && request.frame() === page.mainFrame();
     } catch { return false; }          // a request of no frame
   };
-  await context.route(() => true, (route) => {
+  await context.route(() => true, async (route) => {
     const request = route.request();
     if (/^(data|blob):/i.test(request.url())) return route.continue();
-    if (!isDocument(request)) return route.abort('aborted');      // the page stays as it is
+    if (!isDocument(request)) {
+      const file = await beside(request);
+      if (file) return route.fulfill(file);
+      return route.abort('aborted');      // the page stays as it is
+    }
     served = true;
     return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body,
                            headers: { 'Content-Security-Policy': POLICY } });
   });
   // a page still loading when its time is up is shown as far as it got
-  await page.goto(DOCUMENT, { waitUntil: 'load', timeout: loadMs }).catch(() => {});
+  const loaded = await page.goto(DOCUMENT, { waitUntil: 'load', timeout: loadMs })
+    .then(() => true, () => false);
   await new Promise((resolve) => setTimeout(resolve, settleMs));
-  if (served) {
-    const shot = await page.screenshot({ animations: 'disabled', timeout: shotMs });
-    await new Promise((resolve) => process.stdout.write(shot, resolve));
+  return { page, served, loaded };
+};
+const SHOT = { animations: 'disabled', timeout: shotMs };
+
+// One view: its window, then up to ``more`` further screens of a page longer than that.
+const draw = async (view, i) => {
+  const { page, served, loaded } = await open(view);
+  if (!served || !loaded) return { loaded: false, files: [] };
+  missed(await within(page.evaluate(() => window.__refused), []));
+  const files = [`${i}-0.png`];
+  await fs.writeFile(files[0], await page.screenshot(SHOT));
+  if (view.more) {
+    const tall = await within(page.evaluate(() => document.documentElement.scrollHeight), 0);
+    for (let n = 1; n <= view.more && n * view.height < tall; n += 1) {
+      const clip = { x: 0, y: n * view.height, width: view.width,
+                     height: Math.min(view.height, tall - n * view.height) };
+      files.push(`${i}-${n}.png`);
+      await fs.writeFile(files[n], await page.screenshot({ ...SHOT, fullPage: true, clip }));
+    }
+  }
+  return { loaded: true, files };
+};
+
+let code = 1;
+try {
+  if (views) {
+    const drawn = await Promise.all(views.map(draw));
+    await new Promise((resolve) => process.stdout.write(
+      JSON.stringify({ views: drawn, needs: [...needs].sort() }), resolve));
     code = 0;
+  } else {
+    const { page, served } = await open({ width: 1280, height: 800 });
+    if (served) {
+      const shot = await page.screenshot(SHOT);
+      await new Promise((resolve) => process.stdout.write(shot, resolve));
+      code = 0;
+    }
   }
 } catch (err) {
   console.error(String((err && err.message) || err));
@@ -508,6 +605,14 @@ def _env(home: Optional[Path] = None) -> "dict[str, str]":
 
 def _page(source: Path) -> bytes:
     document = _read_bounded(source, MAX_PAGE_BYTES)
+    return _drive(document, {}, PAGE_LIMIT_S, lambda out, _work: _webp(out, "PNG"))
+
+
+def _drive(document: bytes, ask: dict, limit_s: float, read: Callable[[bytes, Path], object],
+           beside: "tuple[bytes, ...]" = ()):
+    """Run the driver on *document* and give *read* its output and its folder, before that
+    folder is removed. *beside*: written there first, as ``other-<n>``. ``Unavailable`` or
+    ``NoPicture`` otherwise."""
     if time.monotonic() < _browser_rest["until"]:
         raise Unavailable("no picture of a page: the browser did not start")
     from core.feature_map import runtime
@@ -520,10 +625,12 @@ def _page(source: Path) -> bytes:
     work = Path(tempfile.mkdtemp(prefix="page-", dir=root))
     try:
         ask = {"playwright": (rt.playwright_pkg / "index.mjs").resolve().as_uri(),
-               **_PAGE_MS}
+               **_PAGE_MS, **ask}
+        for n, data in enumerate(beside):
+            (work / f"other-{n}").write_bytes(data)
         done = process_group.run(
             [str(rt.node), "--input-type=module", "-e", _PAGE_JS, json.dumps(ask)],
-            input=document, capture_output=True, timeout=PAGE_LIMIT_S, cwd=str(work),
+            input=document, capture_output=True, timeout=limit_s, cwd=str(work),
             env={**_env(work), **rt.env()})
         why = _one_line(done.stderr.decode("utf-8", "replace"))
         if done.returncode == 3:
@@ -533,11 +640,57 @@ def _page(source: Path) -> bytes:
             raise Unavailable("no picture of a page: its driver was killed")
         if done.returncode != 0:
             raise NoPicture(why or f"the page's driver ended with {done.returncode}")
-        return _webp(done.stdout, "PNG")
+        return read(done.stdout, work)
     except subprocess.TimeoutExpired:
-        raise NoPicture(f"the page did not end within {PAGE_LIMIT_S} s") from None
+        raise NoPicture(f"the page did not end within {limit_s:g} s") from None
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+@dataclass(frozen=True)
+class View:
+    """A window a page is drawn in; *more*: how many further screens down, when it is longer."""
+
+    width: int
+    height: int
+    dark: bool = False
+    more: int = 0
+
+
+@dataclass(frozen=True)
+class Drawn:
+    shots: "tuple[tuple[bytes, ...], ...]"      # of each view, its screens from the top, PNG
+    loaded: bool                                # False: it was still loading when its time was up
+    needs: "tuple[str, ...]"                    # hosts it wanted a script, style or data from
+
+
+#: the files beside a page it is given, by extension: what a browser loads into a page
+_BESIDE = {".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript",
+           ".json": "application/json", ".csv": "text/csv", ".svg": "image/svg+xml",
+           ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+           ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon",
+           ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf"}
+
+
+def draw_page(document: bytes, views: "list[View]", *, folder: Optional[Path] = None,
+              other: "Optional[dict[str, Optional[bytes]]]" = None, limit_s: float = PAGE_LIMIT_S) -> Drawn:
+    """*document*, an HTML page, drawn in each of *views* (blocking; no network). *folder*:
+    where the files beside it are; *other*: files of it, by their path in it, that the page gets
+    with other content, or (None) does not get. Raises ``Unavailable`` when this machine cannot draw a page
+    now and ``NoPicture`` when this page gives no picture."""
+    if len(document) > MAX_PAGE_BYTES:
+        raise NoPicture(f"the page is over {MAX_PAGE_BYTES // (1024 * 1024)} MB")
+
+    def read(out: bytes, work: Path) -> Drawn:
+        saw = json.loads(out)
+        return Drawn(tuple(tuple((work / name).read_bytes() for name in v["files"]) for v in saw["views"]),
+                     all(v["loaded"] for v in saw["views"]), tuple(saw["needs"]))
+
+    kept = {rel: data for rel, data in (other or {}).items() if data is not None}
+    named = {**dict.fromkeys(other or {}), **{rel: f"other-{n}" for n, rel in enumerate(kept)}}
+    return _drive(document, {"other": named, "views": [vars(v) for v in views], "types": _BESIDE,
+                             "folder": str(folder.resolve()) if folder else None,
+                             "maxBytes": MAX_PAGE_BYTES}, limit_s, read, tuple(kept.values()))
 
 
 def _sweep(root: Path) -> None:

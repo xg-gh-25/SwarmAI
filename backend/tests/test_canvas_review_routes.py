@@ -468,12 +468,29 @@ def test_a_batch_whose_message_was_read_with_the_file_untouched(client, ws):
 def test_deleting_the_session_takes_its_comments_and_leaves_the_versions(client, ws, monkeypatch):
     f = _listed(ws / "Out" / "a.md", "one\n")
     _post(client, f)
+    from core import look_facts
+    look_facts.set_meta(look_facts.session_owner(SID), request="the person's words")
     from core.session_manager import session_manager
     monkeypatch.setattr(session_manager, "delete_session", AsyncMock(return_value=True))
     monkeypatch.setattr(session_manager, "get_session", AsyncMock(return_value=None))
     assert client.delete(f"/api/chat/sessions/{SID}").status_code == 204
     assert cc.read(SID) == [] and session_outputs.read(SID)["rows"] == []
+    assert look_facts.meta(look_facts.session_owner(SID)) == {}
     assert len(ov.history(str(f))) == 1
+
+
+def test_one_failed_cleanup_of_a_deleted_session_leaves_the_others_done(client, ws, monkeypatch):
+    from core import look_facts
+    from core.session_manager import session_manager
+    look_facts.set_meta(look_facts.session_owner(SID), request="the person's words")
+
+    def broken(session_id):
+        raise OSError("disk")
+    monkeypatch.setattr(session_outputs, "forget", broken)
+    monkeypatch.setattr(session_manager, "delete_session", AsyncMock(return_value=True))
+    monkeypatch.setattr(session_manager, "get_session", AsyncMock(return_value=None))
+    assert client.delete(f"/api/chat/sessions/{SID}").status_code == 204
+    assert look_facts.meta(look_facts.session_owner(SID)) == {}
 
 
 def test_where_a_message_is(client, ws):

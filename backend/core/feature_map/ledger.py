@@ -35,7 +35,7 @@ session's lines in its Canvas Changes tab, lists only files that still exist). `
 and ``sweep`` hold one exclusive lock
 (``<ledger dir>/ledger.lock``), so a rewrite never loses a line another process appends.
 Exports: UNBOUND, brain_key, ledger_dir, append, read, results_for, quarantined, status,
-sweep, walk_key.
+sweep, walk_key, of_change.
 """
 from __future__ import annotations
 
@@ -181,19 +181,36 @@ def status(rows: Sequence[Mapping[str, Any]], key: str, content_hash: str) -> di
     }
 
 
+def of_change(row: Mapping[str, Any], *, run: str | None, session: str | None, checkout: str,
+              commits: frozenset[str] = frozenset(), since: float | None = None) -> bool:
+    """Whether *row* was recorded for the change a replay is run for: by the same pipeline
+    *run* (or since it began, epoch seconds), on a commit of the change, or on uncommitted
+    work by the same session or in the same checkout."""
+    if row.get("commit") in commits:
+        return True
+    if run:
+        return row.get("run") == run or (since is not None and _epoch(row) >= since)
+    return not row.get("clean") and (row.get("checkout") == checkout
+                                     or bool(session) and row.get("session") == session)
+
+
+def _epoch(row: Mapping[str, Any]) -> float:
+    """When a line was written, in epoch seconds; 0 when its time cannot be read."""
+    try:
+        at = datetime.fromisoformat(str(row.get("at")))
+    except (TypeError, ValueError):
+        return 0.0
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
+
+
 def evidence_dir(brain: str, repo: str, line_id: str) -> Path:
     return ledger_dir(brain, repo) / "evidence" / _safe(line_id)
 
 
 def _age_days(row: Mapping[str, Any], now: float) -> float:
     """How old a line is; 0 (young, kept) when its time cannot be read."""
-    try:
-        at = datetime.fromisoformat(str(row.get("at")))
-    except (TypeError, ValueError):
-        return 0.0
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return max(0.0, (now - at.timestamp()) / 86400)
+    at = _epoch(row)
+    return max(0.0, (now - at) / 86400) if at else 0.0
 
 
 def _evidence_name(row: Mapping[str, Any], root: Path) -> str | None:

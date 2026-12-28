@@ -703,6 +703,7 @@ def _feature_checks(run_dir: Path) -> list[dict]:
                         {"file": str(c.get("file") or ""), "change": str(c.get("change") or ""),
                          "line": str(c.get("line") or "")}
                         for c in value.get("changed_expectations") or [] if isinstance(c, dict)][:20],
+                    "look": [p for p in value.get("look") or [] if isinstance(p, dict)],
                     "error": str(value.get("error") or "")})
     return out
 

@@ -65,6 +65,14 @@ def client(monkeypatch):
     return _set
 
 
+def test_pictures_go_before_the_prompt_each_after_its_label(client):
+    c = client(_tool_reply(GOOD))
+    b.structured("which is better?", schema=VERDICT, model_id="m", max_tokens=9, images=[("NOW:", b"png1"), ("THEN:", b"png2")])
+    assert c.calls[0]["messages"][0]["content"] == [
+        {"text": "NOW:"}, {"image": {"format": "png", "source": {"bytes": b"png1"}}},
+        {"text": "THEN:"}, {"image": {"format": "png", "source": {"bytes": b"png2"}}}, {"text": "which is better?"}]
+
+
 GOOD = {"reasoning": "checked each", "verdict": "failed", "confidence": "0.95", "notes": "4/4"}
 
 

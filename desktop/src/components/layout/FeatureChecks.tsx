@@ -11,6 +11,7 @@
 import { useTranslation } from 'react-i18next';
 import type { FeatureCheckRepo } from '../../services/pipelines';
 import { FileItemRow, ItemBox, ItemRow } from '../../pages/chat/components/ItemRows';
+import { PageLooks } from '../common/PageLooks';
 import { TONE_VAR } from '../swarm-out/tone';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -35,6 +36,7 @@ export function FeatureChecks({ fc, native = false }: { fc: FeatureCheckRepo; na
     <ItemBox title={title} testId="pipeline-card-feature-checks">
       {!fc.blocking && !native && <div className={`text-small ${muted}`}>{t('ui.PipelineOverlay.featureChecksListedOnly')}</div>}
       {fc.error && <div className="text-small" style={{ color: TONE_VAR.error }}>{fc.error}</div>}
+      {!!fc.look?.length && <PageLooks look={{ pages: fc.look }} />}
       {fc.rows.map((r, i) => (
         <div key={`${r.feature}${r.walk}${r.project}${i}`} data-testid="pipeline-card-feature-row">
           <ItemRow testId="pipeline-card-feature-result" badge={<span style={{ color: FC_TONE[r.result] }}>{FC_MARK[r.result] ?? '?'}</span>}

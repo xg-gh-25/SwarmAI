@@ -534,10 +534,10 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
       </div>,
     );
   }
-  if (ending && (changes || deliverables.length || summaryDocs.length || remote.length)) {
+  if (ending && (changes || deliverables.length || summaryDocs.length || remote.length || view.look?.pages.length)) {
     contentBlocks.push(
       <div key="output" className={hasResult ? 'mt-5' : ZONE_GAP}>
-        <OutputCard changes={changes} deliverables={deliverables} summary={summary}
+        <OutputCard changes={changes} look={view.look} deliverables={deliverables} summary={summary}
           remote={remote} omitted={view.deliverablesOmitted} sessionId={sessionId} />
       </div>,
     );

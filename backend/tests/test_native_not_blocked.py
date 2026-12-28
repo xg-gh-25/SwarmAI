@@ -61,6 +61,8 @@ GATE_CLASS = {
     "feature_map_notice_failure": ADVISORY,
     # holds a turn's stop once for an answer in the user's language; refuses no call
     "reply_language_check": ADVISORY, "doc_rewrite_check": ADVISORY,
+    # holds a turn's stop once with what was seen wrong on a page it wrote; refuses no call
+    "page_look": ADVISORY,
     "doc_rewrite_snapshot": OBSERVE,
     # masks credentials in a tool's output before the model, transcript or stream hold
     # it (updatedToolOutput); never refuses a call

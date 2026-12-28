@@ -1324,6 +1324,8 @@ def _pin_request(agent: Optional[dict], task: str = "") -> Optional[dict]:
         # items within its old limits); a newer Hive takes ``policies``.
         req["policies"] = list(agent["policies"])
         req["rules"] = list(agent["policies"])
+    if agent.get("page_for"):
+        req["page_for"] = agent["page_for"]
     if agent.get("execution") == "native":
         req["execution"] = {"how": "native"}
     elif agent.get("execution") == "pipeline":
@@ -1533,7 +1535,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                         wp: Optional[str] = None, again: bool = False,
                         deadline_s: Optional[float] = None, plan: Optional[str] = None,
                         dispatched_by: str, source_ref: Optional[str] = None,
-                        needs: Optional[list[str]] = None) -> dict[str, Any]:
+                        needs: Optional[list[str]] = None, page_for: str = "") -> dict[str, Any]:
     """Dispatch under *brain*'s Project Agent (design 2026-10-28-project-agent-flow §7):
     the host builds the Task Spec from the definition (``core.task_spec``), refuses it
     when the definition is not the revision ``/spec`` returned (``seen_revision``) or admission fails (naming the rule), syncs the Brain when the
@@ -1563,7 +1565,9 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
     (``_claim_source_ref``); none: no such check. ``needs``: what the task needs of
     its machine (core/task_spec.parse_needs): placement chooses only a machine that offers
     every capability, and admission refuses this machine's own data or a repository the
-    task does not carry."""
+    task does not carry. ``page_for``: who comes to the page the task draws or changes and
+    what they come to answer; the Hive's look at the page judges it against that
+    (core/first_look)."""
     from core import source_ref as source_ref_mod
     if dispatched_by not in ("person", "agent", "product"):
         raise SwarmOutError("who dispatched the task is unknown")
@@ -1581,7 +1585,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                                             seen_revision=seen_revision, brief=brief, why=why, returns=returns,
                                             needs_private=needs_private, dispatched_from=dispatched_from,
                                             base=base, parent_run=parent_run, repos=repos, wp=wp, again=again,
-                                            deadline_s=deadline_s, plan=plan, dispatched_by=dispatched_by, needs=needs)
+                                            deadline_s=deadline_s, plan=plan, dispatched_by=dispatched_by, needs=needs, page_for=page_for)
     # one open dispatch per outside object: held from here until its row is written (or
     # nothing was), under the dispatch log's own lock, so two sessions cannot both pass
     dispatch_id = new_dispatch_id()
@@ -1594,7 +1598,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                                             seen_revision=seen_revision, brief=brief, why=why, returns=returns,
                                             needs_private=needs_private, dispatched_from=dispatched_from,
                                             base=base, parent_run=parent_run, repos=repos, wp=wp, again=again,
-                                            deadline_s=deadline_s, plan=plan, dispatched_by=dispatched_by, needs=needs,
+                                            deadline_s=deadline_s, plan=plan, dispatched_by=dispatched_by, needs=needs, page_for=page_for,
                                             ids={"dispatch_id": dispatch_id, "source_ref": ref})
     finally:
         _release_source_ref(ref, dispatch_id)
@@ -1607,7 +1611,7 @@ async def _dispatch_spec_checked(hive_ref: Optional[str], title: str, brain: str
                                  parent_run: Optional[str], repos: Optional[list[str]], wp: Optional[str],
                                  again: bool, deadline_s: Optional[float], plan: Optional[str],
                                  dispatched_by: str, ids: Optional[dict[str, str]] = None,
-                                 needs: Optional[list[str]] = None) -> dict[str, Any]:
+                                 needs: Optional[list[str]] = None, page_for: str = "") -> dict[str, Any]:
     """``dispatch_spec`` once its arguments and its ``source_ref`` passed. *ids*: the
     dispatch's id and its ``source_ref`` when it has one (none: as before, an id chosen
     later)."""
@@ -1622,7 +1626,7 @@ async def _dispatch_spec_checked(hive_ref: Optional[str], title: str, brain: str
                                        seen_revision=seen_revision, brief=brief, why=why, returns=returns,
                                        needs_private=needs_private, dispatched_from=dispatched_from, base=base,
                                        repos=repos, wp=wp or "", again=again, deadline_s=deadline_s,
-                                       dispatched_by=dispatched_by, needs=needs, **ids)
+                                       dispatched_by=dispatched_by, needs=needs, page_for=page_for, **ids)
     deadline = _Deadline(DISPATCH_DEADLINE_S if deadline_s is None else deadline_s)
     ws = get_swarmws()
     lead = None
@@ -1640,7 +1644,7 @@ async def _dispatch_spec_checked(hive_ref: Optional[str], title: str, brain: str
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
                                     dispatched_from=dispatched_from, base=base, repos=repos, wp=wp,
-                                    dispatched_by=dispatched_by, needs=needs, **ids)
+                                    dispatched_by=dispatched_by, needs=needs, page_for=page_for, **ids)
     finally:
         if lead is not None:
             swarm_run.release(lead.run_id, wp or "")
@@ -1676,7 +1680,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
                             dispatched_by: str, repos: Optional[list[str]] = None,
                             dispatch_id: Optional[str] = None,
                             source_ref: Optional[str] = None,
-                            needs: Optional[list[str]] = None) -> dict[str, Any]:
+                            needs: Optional[list[str]] = None, page_for: str = "") -> dict[str, Any]:
     """``dispatch_spec`` for package *wp* of session plan *plan*: checked, counted and
     marked going out by core/swarm_out_plans before anything is asked of a Hive, the row
     naming the plan and the package. A dispatch that may have reached a Hive writes a row
@@ -1688,7 +1692,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
     from core.project_registry import get_swarmws
     fields = {"brain": brain, "task": task, "acceptance": acceptance, "execution": execution,
               "returns": returns, "mode": mode, "base": base, "needs_private": needs_private,
-              "repos": repos, "source_ref": source_ref}
+              "repos": repos, "source_ref": source_ref, "page_for": page_for or None}
     ids = {k: v for k, v in (("dispatch_id", dispatch_id), ("source_ref", source_ref)) if v}
     try:
         await asyncio.to_thread(swarm_out_plans.check_dispatch, plan, wp, _session_or_none(dispatched_from),
@@ -1702,7 +1706,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
                                     dispatched_from=dispatched_from, base=base, repos=repos, wp=wp, plan=plan,
-                                    dispatched_by=dispatched_by, needs=needs, **ids)
+                                    dispatched_by=dispatched_by, needs=needs, page_for=page_for, **ids)
     except SwarmOutMaybeSent:
         raise                                    # it may run: its row holds the mark
     except BaseException:
@@ -1721,14 +1725,15 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
                          wp: Optional[str], plan: Optional[str] = None,
                          dispatched_by: str, repos: Optional[list[str]] = None,
                          dispatch_id: Optional[str] = None, source_ref: Optional[str] = None,
-                         needs: Optional[list[str]] = None) -> dict[str, Any]:
+                         needs: Optional[list[str]] = None, page_for: str = "") -> dict[str, Any]:
     """*dispatch_id*: the id ``dispatch_spec`` chose for a dispatch with a *source_ref*
     (its claim is under it); none: one chosen here."""
     from core import brain_sync_host, task_spec
     try:
         spec = await asyncio.to_thread(task_spec.build, ws, brain, task, acceptance, mode, execution, why,
                                        "hive", returns=returns, needs_private=needs_private, base=base,
-                                       parent_run=lead.run_id if lead else None, repos=repos, needs=needs)
+                                       parent_run=lead.run_id if lead else None, repos=repos, needs=needs,
+                                       page_for=page_for)
     except task_spec.SpecError as e:
         raise SwarmOutError(str(e)) from None
     if not seen_revision or spec["revision"] != seen_revision:
@@ -2140,6 +2145,8 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # how the task runs, decided here for this request (design 2026-10-30-run-spec §3)
     agent["execution"] = spec["execution"]["how"]
     agent["execution_why"] = spec["execution_why"]
+    if spec.get("page_for"):
+        agent["page_for"] = spec["page_for"]
     agent["returns"] = spec["returns"]
     # the checks the run is expected to run: their statuses come from the Hive's check
     # record when it runs them by id (checks_by_id below), else from its Bash calls

@@ -33,7 +33,7 @@ renders text: without fonts it starts but lays out every glyph at zero width.
 ``SWARM_FEATURE_MAP_RUNTIME`` may point at an existing runtime folder of the same layout
 (used by tests and by a machine that pre-provisions it).
 
-Exports: NODE_VERSION, PLAYWRIGHT_VERSION, Runtime, RuntimeUnavailable, ensure, launch_check,
+Exports: NODE_VERSION, PLAYWRIGHT_VERSION, Runtime, RuntimeUnavailable, ensure, installed, launch_check,
 missing_libraries, runtime_dir.
 """
 from __future__ import annotations
@@ -287,6 +287,11 @@ def _install(folder: Path, download: Callable[[str, Path], None]) -> Runtime:
         return _layout(folder)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def installed() -> bool:
+    """Whether the pinned runtime is here, usable or not (a missing system library)."""
+    return _ready(_layout(runtime_dir()))
 
 
 def ensure(*, install: bool = True,

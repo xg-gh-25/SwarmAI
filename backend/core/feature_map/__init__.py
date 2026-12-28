@@ -21,6 +21,7 @@ Modules:
   repo's code: a private namespace per replay, what runs in it, and prepare's way out
 - ``replay_user`` — the boundary where there are no namespaces: a user the firewall keeps off
   the metadata service
+- ``look``     — the changed pages looked at after a replay, from its own pictures
 - ``pipeline`` — the facts a pipeline run's TEST is decided from, and its REPORT lines
 
 The CLI is ``scripts/feature_map.py``. The daemon never runs a replay.

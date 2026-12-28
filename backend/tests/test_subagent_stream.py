@@ -131,6 +131,8 @@ class _Router:
     """Just the router surface _persist_stream_event uses; the real
     _persist_assistant_blocks runs against a mocked db.messages.put."""
     _compact_tool_results = staticmethod(SessionRouter._compact_tool_results)
+    _look_block = SessionRouter._look_block
+    get_unit = staticmethod(lambda _sid: None)
     _persist_assistant_blocks = staticmethod(SessionRouter._persist_assistant_blocks)
     _RESULT_FLUSH_EVENTS = SessionRouter._RESULT_FLUSH_EVENTS
     _persist_stream_event = SessionRouter._persist_stream_event

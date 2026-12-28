@@ -13,6 +13,7 @@
  * Also exports interfaces for agents, chat sessions, messages, content blocks,
  * workspaces, plugins, channels, tasks, projects, and various API types.
  */
+import type { LookFacts } from '../components/common/PageLooks';
 
 // Sandbox types REMOVED — sandbox is app-level (config.json), not per-agent.
 // All sandbox config lives in AppConfigManager.DEFAULT_CONFIG.
@@ -509,6 +510,12 @@ export interface TurnChangesContent {
   unknown?: { repo: string; reason: string }[];
 }
 
+/** What was seen of the pages the turn made or changed — written by the BACKEND just before
+ *  `result` (core/turn_look), for the line under what the turn delivered. */
+export interface TurnLookContent extends LookFacts {
+  type: 'turn_look';
+}
+
 /** How a turn ended — written by the BACKEND at every started turn's end
  *  (core/turn_outcome). The chat renders only an error and a restart's cut, as the error
  *  card (turnView `failure`); Swarm Out reads it from a Hive to tell a finished run from a
@@ -622,7 +629,7 @@ export interface SwarmOutPlanContent {
 }
 
 export type ContentBlock = TextContent | ToolUseContent | ToolResultContent | AskUserQuestionContent | CmdPermissionContent | ThinkingContent | EscalationContent | PipelineStageContent
-  | PipelineRunContent | PipelineAttentionContent | PipelineSummaryContent | TurnDeliverablesContent | TurnChangesContent
+  | PipelineRunContent | PipelineAttentionContent | PipelineSummaryContent | TurnDeliverablesContent | TurnChangesContent | TurnLookContent
   | TurnNoticeContent | BackgroundFinishedContent | TurnStopContent | TurnProductContent
   | TurnOutcomeContent | SwarmOutDispatchContent | SwarmRunContent | SwarmOutPlanContent;
 

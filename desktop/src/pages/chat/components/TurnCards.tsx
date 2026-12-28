@@ -24,6 +24,7 @@ import { OPEN_FILE_EVENT } from '../../../components/common/MarkdownRenderer';
 import { openExternal } from '../../../utils/openExternal';
 import { tf } from '../tf';
 import { ReadOnlyContext } from '../readOnlyContext';
+import { PageLooks, type LookFacts } from '../../../components/common/PageLooks';
 import { ChangesCard } from './ChangesCard';
 import { FileItemRow, ItemBox, ItemRow, ITEM_ACTION, shortFolder } from './ItemRows';
 
@@ -249,12 +250,14 @@ export const MAX_SHOWN_DELIVERABLES = 12;
 /**
  * The turn's ONE output card (chat turn spec v6 §8): a code-changes section (the
  * backend's turn_changes rows, ChangesCard) and a deliverables section (what the turn
- * produced, and a pipeline run's documents — listed only here). Either section alone;
- * neither → no card. A file is in one section only (the caller drops deliverables
+ * produced, and a pipeline run's documents — listed only here), then the line about the look
+ * at its pages (PageLooks). Any of them alone; none → no card. A file is in one section only (the caller drops deliverables
  * from the changes rows).
  */
-export function OutputCard({ changes, deliverables, summary, remote = [], omitted = 0, sessionId }: {
-  changes?: TurnChangesContent; deliverables: TurnDeliverable[]; summary?: PipelineSummaryContent;
+export function OutputCard({ changes, look, deliverables, summary, remote = [], omitted = 0, sessionId }: {
+  changes?: TurnChangesContent;
+  /** what was seen of the turn's pages: the line under what it delivered */
+  look?: LookFacts; deliverables: TurnDeliverable[]; summary?: PipelineSummaryContent;
   /** The turn's remote products (turn_product blocks), in order. */
   remote?: RemoteProduct[];
   /** Deliverable files the backend did not list (past its safety limit). */
@@ -269,7 +272,7 @@ export function OutputCard({ changes, deliverables, summary, remote = [], omitte
   const nDeliv = deliverables.length + remote.length + runDocs.length + omitted;
   const shown = deliverables.slice(0, MAX_SHOWN_DELIVERABLES);
   const notListed = deliverables.length - shown.length + omitted;
-  if (!changes && !nDeliv) return null;
+  if (!changes && !nDeliv && !look?.pages.length) return null;
   const title = nDeliv === 1 ? tf(t, 'chat.turn.output.deliverableOne', '1 deliverable') : tf(t, 'chat.turn.output.deliverables', '{{count}} deliverables', { count: nDeliv });
   return (
     <section data-testid="output-card" className="space-y-3">
@@ -289,6 +292,7 @@ export function OutputCard({ changes, deliverables, summary, remote = [], omitte
           </ItemBox>
         </div>
       )}
+      <PageLooks look={look} sessionId={sessionId} />
     </section>
   );
 }

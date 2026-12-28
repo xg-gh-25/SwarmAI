@@ -26,6 +26,9 @@ What the gate guards against is a missed or mistaken replay. The ledger is a loc
 an agent with a shell could write lines into it as it could edit any local record, so
 the gate does not stand against a hostile agent.
 
+``look`` is what the run's replays saw of the changed pages (core/feature_map/look): a fact
+for the agent, the REPORT and the card. No check reads it.
+
 A feature folder in the Brain home is not in the run's diff: its files modified since
 the run was created (``brain_folder_changes``) count as changed folder files, for reach
 and for the changed expectations (listed by file, as no diff is kept for them).
@@ -34,6 +37,7 @@ Exports: facts, failures, unreplayed, brain_folder_changes, report_lines, eviden
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -41,6 +45,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from core.feature_map import files, ledger, reach
+
+logger = logging.getLogger(__name__)
 
 # a spec's assertion, or a feature entry's reach / expect field (block or inline style)
 _EXPECT_LINE = re.compile(r"\bexpect\s*\(|\b(expect|reach)\s*:")
@@ -121,6 +127,7 @@ def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base
     payload["unplaced"] = list(aff["unplaced"])[:50]
     payload["ignored"] = list(aff["ignored"])[:50]
     payload["stale"] = list(aff["stale"])[:50]
+    payload["look"] = _look(fmap, run_id=run_id, root=Path(root), changed=changed, code_tree=code_tree)
     rows = ledger.read(project, repo)
     mine = [r for r in rows if r.get("run") == run_id]
     for fid in aff["features"]:
@@ -154,6 +161,19 @@ def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base
              "line": "changed during this run (a Brain-home feature folder keeps no diff)"}
             for rel in brain_changes[:MAX_EXPECTATION_LINES]]
     return payload
+
+
+def _look(fmap: files.FeatureMap, *, run_id: str, root: Path, changed: Sequence[str],
+          code_tree: str) -> list[dict]:
+    """The run's looked-at pages; [] without any, and when they cannot be read."""
+    try:
+        from core.feature_map import look
+        from core.turn_changes import _main_checkout
+        return look.run_pages(fmap, run_id=run_id, root=root, main=_main_checkout(str(root)),
+                              changed=changed, tree=code_tree)
+    except Exception:  # noqa: BLE001 — advice: TEST is decided without it
+        logger.warning("run %s: the looks at its pages were not read", run_id, exc_info=True)
+        return []
 
 
 def failures(payload: Mapping[str, Any]) -> list[dict]:
@@ -228,6 +248,8 @@ def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
                          f"{_text(_without_home(p['error']), 600)}")
         elif p.get("error"):
             lines.append(f"- not checked here, listed only: {_text(_without_home(p['error']), 600)}")
+        from core import look_facts
+        lines += look_facts.report_lines(p.get("look") or [], None, _text)
         rows = p.get("rows") or []
         for r in rows:
             mark = {"pass": "✓", "fail": "✗", "flaky": "~", "not_run": "–"}.get(r.get("result"), "?")

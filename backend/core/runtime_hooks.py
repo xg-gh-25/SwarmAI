@@ -6,9 +6,9 @@ match on the prompt.
 
 These hooks fire DURING agent execution (not post-session) via the Claude
 Agent SDK hook system. They log and inject additionalContext; none blocks or modifies a
-tool call. The one exception to "never block" is the Stop check: it may hold a turn's
-stop once to ask for the final answer in the user's language (R19), and lets the next
-stop through.
+tool call. The exception to "never block" are the two Stop checks: each may hold a turn's
+stop once, one to ask for the final answer in the user's language (R19), one with what a
+stranger's look at a page the turn made found (core/turn_look), and lets the next stop through.
 
 Key public symbols:
 
@@ -597,7 +597,9 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
     native coding is the default and the agent decides which reviews a change needs,
     design 2026-10-24-swarmai-usable-by-anyone §3.4 / P6.)
 
-    It also records the classification in ``session_context["_turn_user_language"]``
+    It also keeps the person's words in ``session_context["_turn_request"]`` (a turn SwarmAI
+    starts itself keeps the ones before it), and
+    records the classification in ``session_context["_turn_user_language"]``
     (None when nothing shows one), which the Stop check of the same turn
     reads (``create_reply_language_check``).
 
@@ -618,6 +620,9 @@ def create_enforcement_injector(session_context: Optional[dict] = None):
             parts: list[str] = []
 
             # Signal A — symmetric language reminder, in the person's language.
+            if session_context is not None and session_context.get("_turn_typed", True):
+                # what the person asked for, for the look at a page this turn makes (core/turn_look)
+                session_context["_turn_request"] = _strip_injected_prefix(prompt).strip()
             sid = "" if (session_context or {}).get("_unbound") else str(
                 (session_context or {}).get("sdk_session_id") or "")
             lang = await asyncio.to_thread(
@@ -967,6 +972,12 @@ def register_runtime_hooks(
     # Stop: the final answer in the user's language (R19), one rewrite at most
     registry.register("Stop", create_reply_language_check(session_context), "reply_language_check")
 
+    # Stop: a page the turn made is looked at before the person sees it, one hold at most
+    # (core/turn_look). After the language check, which passes a stop already held once. It
+    # waits for a browser and a model: its own bound (first_look.WAIT_S), not the chain's.
+    from core.turn_look import create_page_look
+    registry.register("Stop", create_page_look(session_context), "page_look", no_timeout=True)
+
     # Write of an existing markdown file: a note naming what the rewrite dropped
     registry.register("PreToolUse", create_doc_rewrite_snapshot(session_context),
                       "doc_rewrite_snapshot", matcher="Write")
@@ -976,5 +987,5 @@ def register_runtime_hooks(
     logger.info(
         "Runtime hooks registered: file_tracker, v1_review_handout_tracker, "
         "session_checkpoint, agent_tool_audit, post_compact_injection, "
-        "enforcement_injector, reply_reader_reminder, reply_language_check, doc_rewrite_snapshot/check"
+        "enforcement_injector, reply_reader_reminder, reply_language_check, page_look, doc_rewrite_snapshot/check"
     )

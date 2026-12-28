@@ -87,10 +87,11 @@ class HookRegistry:
             matcher: Optional tool matcher (e.g., "Bash", "Skill")
             no_timeout: When True, this hook is EXEMPT from the chain's
                 ``HOOK_TIMEOUT_SECONDS`` guard. Reserved for hooks that
-                LEGITIMATELY block for a long time awaiting a human — e.g.
+                LEGITIMATELY block for a long time, most of them awaiting a human — e.g.
                 ``dangerous_command_gate`` (blocks up to 4h in
                 ``wait_for_permission_decision``) and ``ask_question_gate``
-                (blocks up to 4h in ``wait_for_answer``). Those hooks carry
+                (blocks up to 4h in ``wait_for_answer``), and for ``page_look`` (Stop,
+                core/turn_look: a browser and a model call). Those hooks carry
                 their OWN internal bound, so the 5s chain timeout would only
                 ever *wrongly* cancel a live HITL prompt before the user can
                 decide (run_6e780e00 — the approve-into-void root cause: the

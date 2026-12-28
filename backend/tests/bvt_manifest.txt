@@ -36,6 +36,8 @@
 #   file must match. At the switch to parallel every file matched (no serial lines).
 
 test_adaptive_timeout.py
+test_feature_map_look.py  # the changed pages looked at after a replay: which ones, beside what, and that it can change no result (fake browser and model)
+test_first_look.py  # a page is looked at before the person sees it: findings reach the agent once, what was not looked at says why (fake model; the browser's own tests skip without one)
 test_artifact_thumbs_pin.py  # HTML outputs were tried on the pinned browser (its version only; no browser runs)
 test_app_registry.py  # generated App files match their sources (the backend build refuses stale ones)
 test_bvt_admission.py

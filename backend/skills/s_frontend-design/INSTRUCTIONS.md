@@ -138,6 +138,7 @@ Extract from the user's request:
 | Dimension | Question | Default |
 |-----------|----------|---------|
 | **Purpose** | What is this page for? | Landing page |
+| **Page for** | Who comes to it, and which two to four questions do they come to answer? (In a task sent to a Hive: `--page-for`) | Ask, or say what you assumed |
 | **Audience** | Who will see this? | General |
 | **Tone** | Professional, playful, bold, minimal? | Match audience |
 | **Content** | What sections/content are needed? | Infer from purpose |

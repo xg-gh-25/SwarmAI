@@ -61,7 +61,7 @@ MAX_SPANS = 50
 #: bumped whenever ``summarize`` changes what it derives: a kept result of another
 #: version is fetched again in full (no ETag), so it is re-summarised instead of
 #: staying as the older rules made it
-SUMMARY_VERSION = 20
+SUMMARY_VERSION = 21
 
 DISPATCH_ID_RE = re.compile(r"so_[0-9a-f]{12}")
 _SHA_RE = re.compile(r"[0-9a-f]{7,64}")
@@ -194,6 +194,61 @@ def _bundle_fact(b: Any) -> Optional[dict]:
 
 
 # ── summarize ─────────────────────────────────────────────────────────────────
+
+_THUMB_RE = re.compile(r"[A-Za-z0-9+/]{1,80000}={0,2}")
+
+
+def _look_fact(blocks: list[dict], d: _Drops) -> Optional[dict]:
+    """What was seen of the pages the run made (its ``turn_look`` blocks, core/turn_look): each
+    page's latest entry, field by field; None when it says nothing of any page. A page seen in
+    one round and not looked at again after a later change keeps what was seen, as changed since."""
+    from core.first_look import CHECKS, REASONS
+    from core.look_facts import MAX_PAGES
+    pages: dict[str, dict] = {}
+    page_for: Optional[bool] = None
+    for b in blocks:
+        if b.get("type") != "turn_look":
+            continue
+        page_for = b["page_for"] if isinstance(b.get("page_for"), bool) else page_for
+        for p in b.get("pages") or [] if isinstance(b.get("pages"), list) else []:
+            name = d.s(p.get("page"), 300) if isinstance(p, dict) else None
+            if not name:
+                continue
+            reason = p.get("reason") if p.get("reason") in REASONS else "error"
+            if p.get("looked") is not True:
+                if pages.get(name, {}).get("looked"):
+                    pages[name] = {**pages[name], "changed_since": True}
+                else:
+                    pages[name] = {"page": name, "looked": False, "reason": reason, "more": d.i(p.get("more")) or 0}
+                continue
+            found = [{"check": f["check"], "severity": "HIGH" if f.get("severity") == "HIGH" else "MEDIUM",
+                      "fixed": f.get("fixed") is True,
+                      **{k: d.s(f.get(k), 2000) or "" for k in ("place", "what", "fix")}}
+                     for f in p.get("findings") or [] if isinstance(f, dict) and f.get("check") in CHECKS]
+            thumb = p.get("thumb")
+            pages[name] = {"page": name, "looked": True, "findings": found[:2 * len(CHECKS)],
+                           "serious": sum(f["severity"] == "HIGH" for f in found),
+                           "fixed": sum(f["fixed"] for f in found),
+                           **({"changed_since": True} if p.get("changed_since") is True else {}),
+                           **({"thumb": thumb} if isinstance(thumb, str) and _THUMB_RE.fullmatch(thumb) else {})}
+    return {"pages": list(pages.values())[:MAX_PAGES], "page_for": page_for} if pages else None
+
+
+def _public_look(look: Any) -> Optional[dict]:
+    """``look`` for the CLI and the run's own page: counts, this host's own words for them, never a
+    page's name or a finding (``read`` has those)."""
+    if not isinstance(look, dict) or not look.get("pages"):
+        return None
+    from core.first_look import REASONS
+    from core.look_facts import line
+    pages = [{"looked": p.get("looked") is True, "serious": _int(p.get("serious")), "fixed": _int(p.get("fixed")),
+              "changed_since": p.get("changed_since") is True, "more": _int(p.get("more")),
+              "reason": _one_of(p.get("reason"), REASONS)} for p in look["pages"] if isinstance(p, dict)]
+    page_for = look.get("page_for") if isinstance(look.get("page_for"), bool) else None
+    return {"line": line(pages, page_for), "pages": len(pages), "looked": sum(p["looked"] for p in pages),
+            "serious": sum(p["serious"] for p in pages), "fixed": sum(p["fixed"] for p in pages),
+            "page_for": page_for}
+
 
 def _is_turn_start(row: dict) -> bool:
     """A user row that starts a turn: not a steer, which the running turn reads
@@ -576,6 +631,7 @@ def summarize(messages: Any, has_more: bool = False, agent: Optional[dict] = Non
                                  # the file's identity, for its copy here (attach_local)
                                  **({"abs": ap} if isinstance(ap, str) and len(ap) <= 1000 else {})})
 
+    look = _look_fact(all_blocks, d)
     bound: dict[str, dict] = {}            # turn_changes, by git root
     for b in all_blocks:
         if b.get("type") != "turn_changes":
@@ -736,6 +792,7 @@ def summarize(messages: Any, has_more: bool = False, agent: Optional[dict] = Non
             # corrections the Host's agent sent (not the person's, swarm-run §5.10)
             "host_said": host_said,
         },
+        "look": look,
         "pipeline": pipeline,
         "pipeline_runs": runs_seen[:10],
         "dropped": d.n,
@@ -1689,6 +1746,7 @@ def public(record: Optional[dict], declared: Any = None, agent: Any = None,
             "host_handled": _int(work.get("host_handled")),
             "host_said": _int(work.get("host_said")),
         },
+        "look": _public_look(res.get("look")),
         "pipeline": pipeline,
         "dropped": _int(res.get("dropped")),
         **_public_agent(res, agent, (record or {}).get("dispatch_id")),

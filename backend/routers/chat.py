@@ -535,7 +535,7 @@ async def chat_stream(request: Request):
                 make_pin, get_swarmws(), str(pa.get("brain") or ""),
                 pa.get("mode") if isinstance(pa.get("mode"), str) else None,
                 pa.get("revision") if isinstance(pa.get("revision"), str) else None,
-                pa.get("execution"), run_repos, request_policies(pa))
+                pa.get("execution"), run_repos, request_policies(pa), pa.get("page_for"))
         except PinError as e:
             # ``code``: the kind, a fixed value the Host words itself (core/swarm_out)
             raise ValidationException(message="Invalid Project Agent", detail=str(e), code=e.code)
@@ -1814,14 +1814,15 @@ async def delete_session(session_id: str):
     # 4. Clean up per-session state to prevent unbounded memory growth
     from core.lifecycle_manager import LifecycleManager
     LifecycleManager._release_session_state(session_id)
-    # 5. The session's Canvas record (core/session_outputs) and its comments go with it.
+    # 5. The session's Canvas record (core/session_outputs), its comments and what was seen of
+    #    its pages (core/look_facts) go with it.
     #    The versions of its files stay: another session may list the same file.
-    try:
-        from core import canvas_comments, executors, session_outputs
-        await executors.run_in("canvas_session", session_outputs.forget, session_id)
-        await executors.run_in("canvas_session", canvas_comments.forget, session_id)
-    except Exception:  # noqa: BLE001 — a leftover record is invisible without the session
-        logger.warning("canvas record cleanup failed session=%s", session_id, exc_info=True)
+    from core import canvas_comments, executors, look_facts, session_outputs
+    for store in (session_outputs, canvas_comments, look_facts):
+        try:
+            await executors.run_in("canvas_session", store.forget, session_id)
+        except Exception:  # noqa: BLE001 — a leftover record is invisible without the session
+            logger.warning("%s cleanup failed session=%s", store.__name__, session_id, exc_info=True)
 
 
 # NOTE: the non-streaming /cmd-permission-response endpoint was removed in

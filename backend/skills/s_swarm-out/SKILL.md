@@ -276,6 +276,8 @@ numbered text options ("reply with a number"). Only this question.
    `pipeline-v1 child` (its BUILD card), not with this command.
    **Acceptance** is required: one checkable sentence of what done looks like.
    **Brief**: one or two sentences of what the task is, for the card.
+   **Page for** (`--page-for`, `"page_for"` in a `dispatch-many` item or a plan package), when the
+   task draws or changes a page: who comes to it and the two to four questions they come to answer.
 3. **Choose the mode and how it runs.** Read the `modes` of the Brain's
    `project-agent.yaml` (its directory: `Projects/<B>/`, or `Knowledge/Library/` for
    General). Pick the mode whose `when` fits; none fits → leave `--mode` out (the default

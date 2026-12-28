@@ -113,7 +113,7 @@ _SHA_RE = re.compile(r"[0-9a-f]{64}")
 #: pipeline_summary, and the host's execution check knows the run only from them; keeping
 #: the summary alone read every such run as "no pipeline run".
 _READ_BLOCKS = frozenset({"turn_outcome", "turn_stop", "turn_notice", "text", "turn_deliverables",
-                          "turn_changes", "tool_use", "tool_result", "cmd_permission_request",
+                          "turn_changes", "turn_look", "tool_use", "tool_result", "cmd_permission_request",
                           "ask_user_question", "pipeline_run", "pipeline_stage", "pipeline_summary"})
 
 
@@ -435,6 +435,9 @@ def turn_projection(rows: list[dict], *, first_turn: bool = False,
                 blocks.append({"type": "text", "text": _cap(b.get("text"), TEXT_MAX)})
             elif b["type"] == "tool_use":
                 blocks.append(_tool_use(b))
+            elif b["type"] == "turn_look":
+                from core.turn_look import with_thumbs
+                blocks.append(with_thumbs(_cap(b, FIELD_MAX)))   # their pictures stay on this Hive
             else:
                 blocks.append(_cap(b, FIELD_MAX))
         if isinstance(r.get("content"), str) and r.get("role") == "user":
@@ -451,14 +454,23 @@ def turn_projection(rows: list[dict], *, first_turn: bool = False,
     if not_sealed:
         head["not_sealed"] = not_sealed
     body = json.dumps({**head, "rows": out}, ensure_ascii=False).encode("utf-8")
+    cut = False
     while len(body) > MAX_BYTES["turn"] and (out or head.get("answers")):
-        # too large: earlier turns' answers go first (they are repeated by the next
-        # entry), then the earliest rows of the turn (the end says how it ended)
-        if head.get("answers"):
+        # too large: the small pictures of its pages go first (nothing is read from them), then
+        # earlier turns' answers (they are repeated by the next entry), then the earliest rows of the turn (the end says how it ended)
+        pictured = [p for r in out for b in r["content"] if b.get("type") == "turn_look"
+                    for p in b.get("pages") or [] if isinstance(p, dict) and "thumb" in p]
+        if pictured:
+            for p in pictured:
+                p.pop("thumb")
+        elif head.get("answers"):
             head.pop("answers")
+            cut = True
         else:
             out.pop(0)
-        body = json.dumps({**head, "rows": out, "truncated": True}, ensure_ascii=False).encode("utf-8")
+            cut = True
+        body = json.dumps({**head, "rows": out, **({"truncated": True} if cut else {})},
+                          ensure_ascii=False).encode("utf-8")
     return body
 
 

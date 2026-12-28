@@ -2578,7 +2578,8 @@ class SessionRouter:
         - ``result``: the turn's products become one persisted
           ``turn_deliverables`` block, delivered just before the result (so the
           chat shows "what this turn produced" live and after a reload); the
-          turn's code diff becomes one ``turn_changes`` block just before it.
+          turn's code diff becomes one ``turn_changes`` block just before it, and
+          what was seen of its pages one ``turn_look`` block (core/turn_look).
         - ``cmd_permission_request``: the prompt is stored as a block of the turn
           (core/permission_prompt), on the row the flush below writes.
         - a terminal event: any ``pending`` results get their own row.
@@ -2666,11 +2667,16 @@ class SessionRouter:
             if cblock:
                 pending.append(cblock)
                 before.append({"type": "assistant", "content": [cblock], "model": None})
+        if etype == "result":
+            lblock = await self._look_block(session_id, files, cblock if changes is not None else None)
         if etype == "result" and files:
             block = _deliverables_block(list(files.values()))
             pending.append(block)
             before.append({"type": "assistant", "content": [block], "model": None})
             files.clear()
+        if etype == "result" and lblock:
+            pending.append(lblock)
+            before.append({"type": "assistant", "content": [lblock], "model": None})
         if pending and etype in self._RESULT_FLUSH_EVENTS:
             await self._persist_assistant_blocks(
                 session_id, list(pending), None,
@@ -2678,6 +2684,12 @@ class SessionRouter:
             )
             pending.clear()
         return before
+
+    async def _look_block(self, session_id: str, files: dict | None, changes: dict | None) -> Optional[dict]:
+        """The turn's ``turn_look`` block (core/turn_look.block), or None."""
+        from core import turn_look
+        ctx = getattr(self.get_unit(session_id), "_hook_session_context", None)
+        return await turn_look.block(session_id, ctx if isinstance(ctx, dict) else None, list(files or {}), changes)
 
     def get_unit(self, session_id: str) -> Optional[SessionUnit]:
         """Look up a SessionUnit by session_id."""
@@ -4903,6 +4915,9 @@ class SessionRouter:
                     from .project_agent_session import create_pinned_run, record_pin
                     if not await record_pin(session_id, project_agent):
                         raise RuntimeError("the Project Agent pin could not be recorded")
+                    # for the looks at its pages, one of which is another process's
+                    from .turn_look import dispatched
+                    await asyncio.to_thread(dispatched, session_id, project_agent)
                     # a pipeline task's run exists before its first message reaches the
                     # model: the agent starts in it and never creates one (run-spec §4.2)
                     try:
@@ -6053,6 +6068,7 @@ class SessionRouter:
         receipt's ``writes``) join the changes: a stopped call never reports its
         writes itself. [] on any failure."""
         blocks: list[dict] = []
+        cblock = None
         changes = getattr(unit, "_turn_changes", None)
         if changes is not None:
             for row in stop_rows or []:
@@ -6069,9 +6085,12 @@ class SessionRouter:
             except Exception as exc:  # noqa: BLE001 — a display aid
                 logger.debug("turn_changes finish at stop failed: %s", exc)
         files = self._turn_files_of(unit)
+        lblock = await self._look_block(unit.session_id, files, cblock)
         if files:
             blocks.append(_deliverables_block(list(files.values())))
             files.clear()
+        if lblock:
+            blocks.append(lblock)
         return blocks
 
     async def stop_task(self, session_id: str, task_id: str) -> dict:

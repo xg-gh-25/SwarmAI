@@ -166,6 +166,8 @@ _POOL_SPECS: dict[str, int] = {
                       # (a decode of up to MAX_PIXELS, an ffmpeg run). Apart from 'nav', whose
                       # overlay reads would queue behind them, and from every pool a chat uses;
                       # 2 also bounds the decoded images in memory.
+    "first_look": 4,  # core/first_look: a page drawn and looked at (a browser for a few seconds, then
+                      # one model call of about half a minute); 4 pages of a turn at once.
     "thumb_page": 1,  # core/artifact_thumbs: the picture of an HTML output, one headless browser
                       # for about two seconds (a hang guard of 90). ONE thread is what makes
                       # them one at a time; apart from 'thumbs' so no image waits for a page.

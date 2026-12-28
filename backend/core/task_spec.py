@@ -206,7 +206,8 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
           execution: Optional[str] = None, why: str = "", placement: str = "hive", *,
           returns: Optional[str] = None, needs_private: str = "",
           base: Optional[list[str]] = None, parent_run: Optional[str] = None,
-          repos: Optional[list[str]] = None, needs: Optional[list[str]] = None) -> dict[str, Any]:
+          repos: Optional[list[str]] = None, needs: Optional[list[str]] = None,
+          page_for: str = "") -> dict[str, Any]:
     """The Task Spec; raises SpecError when a choice does not fit (the mode against the
     definition, the execution against the product's profiles). ``base``: where the task
     starts instead of each checkout's HEAD, ``["<ref>"]`` for a Brain with one repository
@@ -216,7 +217,9 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
     names of the repositories the task needs, each one the Brain binds (None: every one
     it binds); a base names one of them. ``needs``: what the task needs of the machine it
     runs on (``parse_needs``: a capability of ``carriers.base.CAPABILITIES``, or
-    ``repo:<name>``, a repository it must change, which must be one it carries)."""
+    ``repo:<name>``, a repository it must change, which must be one it carries).
+    ``page_for``: who comes to the page the task draws or changes, and the questions they
+    come to answer."""
     wanted, wanted_repos = parse_needs(needs)
     try:
         d = brain_dir(workspace, brain)
@@ -284,6 +287,7 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         # core/carriers/placement), and the repositories it must change
         "needs": wanted, "needs_repos": wanted_repos,
         "execution_why": " ".join((why or "").split())[:MAX_WHY_CHARS],
+        "page_for": " ".join((page_for or "").split()),
         "task": (task or "").strip(), "acceptance": " ".join((acceptance or "").split()),
         # what comes back is decided by ``returns``; a bundle is the one delivery there is
         "placement": placement, "repos": repos,
@@ -665,6 +669,9 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
         lines.append(f"How: run the task through the pipeline (s_autonomous-pipeline) with profile "
                      f"`{spec['profile']}`. It was decided when the task was dispatched; use no "
                      "other profile.")
+    if spec.get("page_for"):
+        lines.append(f"The page is for: {spec['page_for']} The look at the page before it is handed "
+                     "over judges it against this.")
     if spec.get("repos_chosen") == "named" and not general:
         # a task that names its repositories is not given the Brain's others: say so, so
         # the agent does not look for them (and the checks of theirs it will not run)
