@@ -41,6 +41,12 @@ async function stubSwarmOut(page: Page, sid: () => string | null) {
     return json(route, { runs: s ? [row(s, 'so_00000000a001', 'W1', 'Caller credentials, log only'),
       row(s, 'so_00000000a002', 'W2', 'Gates read the system record')] : [], asks: [], answered: [], errors: [] });
   });
+  // a run opened is read by itself
+  await page.route((url) => /\/api\/swarm-out\/runs\/so_00000000a00[12]$/.test(url.pathname), (route) => {
+    const second = route.request().url().includes('a002');
+    return json(route, second ? row(sid() ?? '', 'so_00000000a002', 'W2', 'Gates read the system record')
+      : row(sid() ?? '', 'so_00000000a001', 'W1', 'Caller credentials, log only'));
+  });
   await page.route((url) => url.pathname.endsWith('/api/swarm-out/plans'), (route) => {
     const s = sid();
     return json(route, { plans: s ? [planView(s)] : [] });
