@@ -159,12 +159,6 @@ class TestSingleEncoderAuthority:
 class TestMixedCorpusReadCompatibility:
     """AC3 — the writer fix is deploy-order independent."""
 
-    def test_escaped_and_raw_forms_parse_to_the_same_object(self):
-        escaped = json.dumps(_blocks())              # legacy form (ensure_ascii=True)
-        raw = json.dumps(_blocks(), ensure_ascii=False)  # new form
-        assert escaped != raw, "the two encodings must differ at the byte level"
-        assert json.loads(escaped) == json.loads(raw) == _blocks()
-
     def test_row_reader_returns_equal_content_for_both_forms(self, tmp_path):
         """Drive the REAL reader (_row_to_dict), not a hand-rolled parse."""
         from database.sqlite import SQLiteTable
@@ -191,71 +185,6 @@ class TestMixedCorpusReadCompatibility:
 
 
 # ── AC1: FTS searchability — the user-visible outcome ─────────────────────────
-
-
-def _fts_fixture(conn: sqlite3.Connection) -> None:
-    """Reproduce the production messages + external-content FTS + 3 triggers."""
-    conn.executescript(
-        """
-        CREATE TABLE messages(id TEXT PRIMARY KEY, content TEXT);
-        CREATE VIRTUAL TABLE messages_fts USING fts5(
-            content, content=messages, content_rowid=rowid);
-        CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
-            INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
-        END;
-        CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
-            INSERT INTO messages_fts(messages_fts, rowid, content)
-            VALUES('delete', old.rowid, old.content);
-        END;
-        CREATE TRIGGER messages_fts_update AFTER UPDATE ON messages BEGIN
-            INSERT INTO messages_fts(messages_fts, rowid, content)
-            VALUES('delete', old.rowid, old.content);
-            INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
-        END;
-        """
-    )
-
-
-def _match(conn: sqlite3.Connection, word: str) -> int:
-    return conn.execute(
-        "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?", (f'"{word}"',)
-    ).fetchone()[0]
-
-
-class TestFtsSearchability:
-    """AC1 — escaped content is unfindable; raw content is findable."""
-
-    def test_escaped_row_is_unfindable_and_raw_row_is_findable(self, tmp_path):
-        conn = sqlite3.connect(str(tmp_path / "fts.db"))
-        _fts_fixture(conn)
-        conn.execute("INSERT INTO messages VALUES('esc', ?)", (json.dumps(_blocks()),))
-        conn.execute(
-            "INSERT INTO messages VALUES('raw', ?)",
-            (json.dumps(_blocks(), ensure_ascii=False),),
-        )
-        conn.commit()
-
-        # 部署 appears in BOTH rows' logical content, but only the raw row indexes it.
-        assert _match(conn, "部署") == 1, "only the raw row should be findable"
-        # The escaped row's CJK is indexed as its escape token instead.
-        assert _match(conn, "u90e8") >= 1, "escaped row indexes the escape token"
-        conn.close()
-
-    def test_update_to_raw_form_reindexes_via_trigger(self, tmp_path):
-        """Rewriting a row needs no explicit rebuild — the update trigger handles it."""
-        conn = sqlite3.connect(str(tmp_path / "reindex.db"))
-        _fts_fixture(conn)
-        conn.execute("INSERT INTO messages VALUES('a', ?)", (json.dumps(_blocks()),))
-        conn.commit()
-        assert _match(conn, "部署") == 0
-
-        conn.execute(
-            "UPDATE messages SET content=? WHERE id='a'",
-            (json.dumps(_blocks(), ensure_ascii=False),),
-        )
-        conn.commit()
-        assert _match(conn, "部署") == 1, "the update trigger must reindex the row"
-        conn.close()
 
 
 class TestMetaReviewHardening:

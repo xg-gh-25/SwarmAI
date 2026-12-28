@@ -357,8 +357,7 @@ class TestUnifiedStatusEnabledGap:
             "live": JobState(last_status="success"),
         })
 
-        with patch.object(jobs_router, "load_state", return_value=state, create=True), \
-             patch("jobs.scheduler.load_state", return_value=state), \
+        with patch("jobs.scheduler.load_state", return_value=state), \
              patch("jobs.scheduler.load_jobs", return_value=[disabled_broken, enabled_ok]):
             res = asyncio.run(jobs_router.unified_status())
 

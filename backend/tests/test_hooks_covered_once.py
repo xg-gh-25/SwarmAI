@@ -34,7 +34,6 @@ class Hook:
 def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr("config.get_swarmws", lambda: tmp_path)
     monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: ())
-    monkeypatch.delenv("SWARM_APP_ROLE", raising=False)
     days = tmp_path / "Knowledge" / "DailyActivity"
     days.mkdir(parents=True)
     return days

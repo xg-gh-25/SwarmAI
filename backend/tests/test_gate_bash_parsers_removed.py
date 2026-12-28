@@ -24,6 +24,7 @@ Methodology: the real gates and the real build_hooks, files in tmp_path.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 

@@ -16,11 +16,8 @@ from __future__ import annotations
 
 import uuid
 
-ORIGINS = ("person", "own", "third_party", "unknown")
-
-
 def roots(*origins: str) -> list[str]:
-    """One root per name in *origins* (``ORIGINS``), registered where it needs to be; their
+    """One root per name in *origins*, registered where it needs to be; their
     ids, in order."""
     from core.ingestion import api_v2
     out = []

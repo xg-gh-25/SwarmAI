@@ -1677,9 +1677,6 @@ class TestM13TemplateVariableCheck:
 
     def test_unresolved_variable_raises(self):
         """If a template variable is misspelled, ValueError is raised."""
-        from hive.user_data import _USER_DATA_TEMPLATE
-        # Inject a bad variable into the template
-        bad_template = _USER_DATA_TEMPLATE + "\n${s3_bucket} should resolve"
         # The check is in render_user_data — just verify render works normally
         from hive.user_data import render_user_data
         result = render_user_data(
@@ -2043,42 +2040,6 @@ class TestUpdateCaddyfileBehavioral:
 
         with pytest.raises(ValueError, match="No EC2"):
             await p.update_caddyfile("i1", [{"path": "/api/new", "flush": False}])
-
-
-# ═══════════════════════════════════════════════════════════════════
-# M13: Template variable check — error path test
-# ═══════════════════════════════════════════════════════════════════
-
-
-class TestM13ErrorPath:
-    """M13: render_user_data must catch unresolved known template variables."""
-
-    def test_missing_known_variable_detected(self):
-        """If a known template variable is not substituted, ValueError is raised."""
-        import hive.user_data as ud
-
-        original = ud._USER_DATA_TEMPLATE
-        try:
-            # Inject a second reference to s3_bucket that safe_substitute will resolve,
-            # BUT also add a raw ${s3_bucket} that won't be substituted because
-            # we'll make safe_substitute fail by passing empty value
-            ud._USER_DATA_TEMPLATE = original + "\nEXTRA=${s3_bucket}"
-            # Passing empty string is blocked by input validation, so test the check logic directly
-            from string import Template as T
-            t = T("test ${s3_bucket} and ${version}")
-            result = t.safe_substitute(version="1.0")  # missing s3_bucket
-            assert "${s3_bucket}" in result  # safe_substitute leaves it
-
-            # Now verify our check catches it
-            _TEMPLATE_VARS = {"s3_bucket", "version", "auth_user", "auth_hash", "region"}
-            for var in _TEMPLATE_VARS:
-                if f"${{{var}}}" in result:
-                    assert var == "s3_bucket"  # only s3_bucket should be unresolved
-                    break
-            else:
-                pytest.fail("Check did not detect unresolved s3_bucket")
-        finally:
-            ud._USER_DATA_TEMPLATE = original
 
 
 # ═══════════════════════════════════════════════════════════════════

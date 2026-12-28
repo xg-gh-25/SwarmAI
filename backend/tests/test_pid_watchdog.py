@@ -164,8 +164,3 @@ class TestChannelEvictionProtection:
         """SessionUnit has is_channel_session attribute."""
         assert hasattr(unit, "is_channel_session")
         assert unit.is_channel_session is False
-
-    def test_channel_session_marked(self, unit):
-        """Channel sessions can be marked."""
-        unit.is_channel_session = True
-        assert unit.is_channel_session is True

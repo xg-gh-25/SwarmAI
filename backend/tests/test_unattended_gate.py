@@ -196,7 +196,6 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
 
     async def build(agent_config):
         return await PromptBuilder(cfg).build_options(

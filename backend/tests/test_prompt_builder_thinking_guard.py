@@ -135,7 +135,6 @@ class TestEffectiveThinkingMode:
         cfg = MagicMock()
         values = {"thinking_mode": "disabled", "thinking_effort": "max"}
         cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-        cfg.get_model = MagicMock(return_value=model)
         pb = PromptBuilder(cfg)
         options = await pb.build_options(
             agent_config={"model": model},
@@ -181,7 +180,6 @@ async def test_a_channel_session_gets_the_same_turn_limit_and_effort():
     values = {"thinking_mode": "adaptive", "thinking_effort": "max"}
     cfg = MagicMock()
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
     pb = PromptBuilder(cfg)
     options = await pb.build_options(
         agent_config={"model": "claude-opus-5-5"},

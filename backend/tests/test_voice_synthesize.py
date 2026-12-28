@@ -547,39 +547,6 @@ class TestVoiceRateLimit:
 
 
 # ---------------------------------------------------------------------------
-# Security: HTML escape and JSON injection fixes
-# ---------------------------------------------------------------------------
-
-class TestNotifySecurityFixes:
-    """Test security fixes in the notify skill."""
-
-    def test_email_html_escape(self):
-        """Email HTML body must escape < > & to prevent XSS."""
-        import html
-        malicious = '<script>alert("xss")</script>'
-        escaped = html.escape(malicious)
-        assert "<script>" not in escaped
-        assert "&lt;script&gt;" in escaped
-
-    def test_webhook_json_escape(self):
-        """Webhook payload template must handle quotes in values."""
-        import json
-        title = 'Test "quote" here'
-        message = 'Content with } brace'
-        template = '{"title": "{title}", "body": "{content}"}'
-
-        # Apply the fix: json.dumps()[1:-1] for safe embedding
-        safe_title = json.dumps(title)[1:-1]
-        safe_message = json.dumps(message)[1:-1]
-        body = template.replace("{title}", safe_title).replace("{content}", safe_message)
-
-        # Must parse without error
-        parsed = json.loads(body)
-        assert parsed["title"] == title
-        assert parsed["body"] == message
-
-
-# ---------------------------------------------------------------------------
 # AC1-8: Engine-Aware SSML Optimization (Polly TTS)
 # ---------------------------------------------------------------------------
 

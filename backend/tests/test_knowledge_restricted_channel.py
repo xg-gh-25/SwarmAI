@@ -69,7 +69,6 @@ async def _options(channel_context, tmp_path, monkeypatch, *, enable_mcp=False, 
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
     agent_config = agent_config if agent_config is not None else {}
     agent_config.setdefault("model", "claude-opus-5-5")
     return await PromptBuilder(cfg).build_options(

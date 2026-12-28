@@ -57,13 +57,3 @@ class TestPerSessionOOMCounter:
         from core.session_unit import SessionUnit
         unit = SessionUnit("test-session", "default")
         assert unit._consecutive_oom_kills == 0
-
-    def test_oom_counter_not_reset_by_retry_count_reset(self):
-        """_retry_count resets in send(), but _consecutive_oom_kills must NOT."""
-        from core.session_unit import SessionUnit
-        unit = SessionUnit("test-session", "default")
-        unit._consecutive_oom_kills = 2
-        # Simulate what send() does
-        unit._retry_count = 0
-        # OOM counter should survive
-        assert unit._consecutive_oom_kills == 2

@@ -981,7 +981,6 @@ async def test_swarm_computer_is_registered_only_on_the_persons_mac_desktop(case
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
     agent = {"id": "default", "model": "claude-opus-5-5"}
     if case == "unattended":
         from core.unattended import unattended_config

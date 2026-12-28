@@ -35,16 +35,6 @@ from core.session_router import SessionRouter
 from core.session_unit import SessionState, SessionUnit
 from core.turn_phase import turn_phase_event
 
-P1 = "chat-turn-liveness P1 (S1: activity + try_open_turn)"
-P3 = "chat-turn-liveness P3 (S2: one failure policy)"
-
-
-def red(phase: str):
-    """Expected to fail on its ASSERTION until `phase` lands. raises=AssertionError:
-    a test that breaks for any other reason (harness, import) is reported as an
-    error, never mistaken for the expected red."""
-    return pytest.mark.xfail(strict=True, reason=phase, raises=AssertionError)
-
 
 @pytest.fixture
 def hub(monkeypatch):

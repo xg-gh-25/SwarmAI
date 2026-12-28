@@ -186,15 +186,6 @@ def test_sandbox_keeps_reads_and_network_open():
 class TestUserOverridesPreserved:
     """Acceptance criterion 5: user config additions don't clobber defaults."""
 
-    def test_user_additional_paths_work(self):
-        """User can add custom paths via config override."""
-        builder = _make_builder({
-            "sandbox_additional_write_paths": "~/.swarm-ai/,~/my-custom-dir",
-        })
-        raw = "~/.swarm-ai/,~/my-custom-dir"
-        paths = [p.strip() for p in raw.split(",") if p.strip()]
-        assert len(paths) == 2
-
     def test_user_additional_commands_work(self):
         """User can override excluded commands."""
         custom = "docker,ps,pgrep,pkill,top,open,screencapture,osascript,launchctl,my-custom-cmd"

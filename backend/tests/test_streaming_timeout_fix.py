@@ -197,27 +197,6 @@ class TestForceUnstickCircuitBreaker:
         # Circuit breaker tripped — should clear identity (no resume)
         unit._crash_to_cold_async.assert_called_once_with(clear_identity=True)
 
-    def test_counter_resets_on_successful_stream(self):
-        """Counter resets after a successful streaming response.
-
-        The _consecutive_unstick_timeouts counter resets alongside
-        _consecutive_oom_kills on successful stream completion (line 1182).
-        Verify via direct attribute check (integration tested by
-        session_healing_integration tests).
-        """
-        from core.session_unit import SessionUnit
-
-        unit = MagicMock(spec=SessionUnit)
-        unit._consecutive_unstick_timeouts = 3
-        unit._consecutive_oom_kills = 2
-
-        # Simulate the reset that happens at line 1181-1182 after successful stream
-        unit._consecutive_oom_kills = 0
-        unit._consecutive_unstick_timeouts = 0
-
-        assert unit._consecutive_unstick_timeouts == 0
-        assert unit._consecutive_oom_kills == 0
-
     @pytest.mark.asyncio
     async def test_counter_resets_after_circuit_breaker_trips(self):
         """After CB clears identity, counter resets for fresh start."""

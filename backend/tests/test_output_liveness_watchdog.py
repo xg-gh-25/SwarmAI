@@ -59,7 +59,6 @@ def _make_unit(session_id: str = "test-session", pid: int | None = None) -> Sess
     unit.last_used = time.time()
     unit.is_channel_session = False
     unit._retry_count = 0
-    unit._max_retries = 3
     unit._on_state_change = None
     unit._stop_event = asyncio.Event()
     # Mock _force_kill to avoid real process operations

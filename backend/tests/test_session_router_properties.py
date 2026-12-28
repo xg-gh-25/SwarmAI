@@ -8,7 +8,6 @@ FIFO queue dispatch, and routing correctness.
 """
 from __future__ import annotations
 
-import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,81 +23,6 @@ def _make_router() -> SessionRouter:
     mock_builder = MagicMock()
     mock_config = MagicMock()
     return SessionRouter(prompt_builder=mock_builder, config=mock_config)
-
-
-# ---------------------------------------------------------------------------
-# Property 2: Eviction targets only IDLE units
-# ---------------------------------------------------------------------------
-
-class TestEvictionTargetsOnlyIdle:
-    """Property 2: Eviction targets only IDLE units.
-
-    # Feature: multi-session-rearchitecture, Property 2: Eviction targets only IDLE
-
-    *For any* set of SessionUnits with mixed states, the eviction algorithm
-    must only select units in IDLE state.
-
-    **Validates: Requirements 1.6, 2.6**
-    """
-
-    @given(
-        states=st.lists(
-            st.sampled_from([
-                SessionState.COLD, SessionState.IDLE,
-                SessionState.STREAMING, SessionState.WAITING_INPUT,
-                SessionState.DEAD,
-            ]),
-            min_size=2, max_size=6,
-        ),
-    )
-    @PROPERTY_SETTINGS
-    def test_eviction_never_selects_protected_units(self, states: list[SessionState]):
-        """Eviction only selects IDLE units, never STREAMING or WAITING_INPUT."""
-        router = _make_router()
-
-        # Valid transition paths from COLD to each target state.
-        # _transition validates the state machine, so we must walk
-        # through legal hops rather than jumping directly.
-        _PATHS_FROM_COLD: dict[SessionState, list[SessionState]] = {
-            SessionState.COLD: [],  # already there
-            SessionState.IDLE: [SessionState.IDLE],  # COLD→IDLE (spawn)
-            SessionState.STREAMING: [SessionState.IDLE, SessionState.STREAMING],
-            SessionState.WAITING_INPUT: [
-                SessionState.IDLE, SessionState.STREAMING,
-                SessionState.WAITING_INPUT,
-            ],
-            SessionState.DEAD: [SessionState.DEAD],  # COLD→DEAD
-        }
-
-        # Create units with the given states
-        for i, state in enumerate(states):
-            unit = SessionUnit(session_id=f"unit-{i}", agent_id="default")
-            for hop in _PATHS_FROM_COLD[state]:
-                unit._transition(hop)
-            if state in (SessionState.IDLE, SessionState.STREAMING, SessionState.WAITING_INPUT):
-                unit._wrapper = MagicMock()
-                unit._wrapper.pid = 10000 + i
-                unit._client = MagicMock()
-            router._units[f"unit-{i}"] = unit
-
-        # Find what _evict_idle would select
-        exclude = SessionUnit(session_id="requester", agent_id="default")
-        idle_candidates = [
-            u for u in router._units.values()
-            if u.state == SessionState.IDLE and u is not exclude
-        ]
-
-        # Verify: only IDLE units are candidates
-        for candidate in idle_candidates:
-            assert candidate.state == SessionState.IDLE
-
-        # Verify: no STREAMING or WAITING_INPUT units are candidates
-        protected = [
-            u for u in router._units.values()
-            if u.state in (SessionState.STREAMING, SessionState.WAITING_INPUT)
-        ]
-        for p in protected:
-            assert p not in idle_candidates
 
 
 # ---------------------------------------------------------------------------
@@ -227,45 +151,3 @@ class TestRoutingBySessionID:
         """get_unit returns None for unknown session_id."""
         router = _make_router()
         assert router.get_unit("nonexistent") is None
-
-
-# ---------------------------------------------------------------------------
-# Property 12: TTL-based cleanup
-# ---------------------------------------------------------------------------
-
-class TestTTLBasedCleanup:
-    """Property 12: TTL-based cleanup.
-
-    # Feature: multi-session-rearchitecture, Property 12: TTL cleanup
-
-    *For any* SessionUnit in IDLE state, if idle time > TTL_SECONDS (43200),
-    the LifecycleManager must mark it for cleanup. Units within TTL must not
-    be marked.
-
-    **Validates: Requirements 4.2**
-    """
-
-    @given(
-        idle_seconds=st.floats(min_value=0, max_value=100000),
-    )
-    @PROPERTY_SETTINGS
-    def test_ttl_threshold(self, idle_seconds: float):
-        """Units idle > TTL are marked, units within TTL are not."""
-        from core.lifecycle_manager import LifecycleManager
-
-        TTL = LifecycleManager.TTL_SECONDS  # 43200
-
-        # A unit idle for idle_seconds
-        unit = SessionUnit(session_id="ttl-test", agent_id="default")
-        unit._transition(SessionState.IDLE)
-        unit.last_used = time.time() - idle_seconds
-
-        should_kill = idle_seconds > TTL
-
-        # Verify the logic matches
-        actual_idle = time.time() - unit.last_used
-        would_be_killed = actual_idle > TTL
-
-        # Allow small floating point tolerance
-        if abs(idle_seconds - TTL) > 1.0:
-            assert would_be_killed == should_kill

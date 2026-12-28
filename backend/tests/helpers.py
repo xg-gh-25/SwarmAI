@@ -10,14 +10,12 @@ instead of hardcoding per-file values.
 
 Import them directly::
 
-    from helpers import PROPERTY_SETTINGS, PROPERTY_SETTINGS_MINIMAL
+    from helpers import PROPERTY_SETTINGS
     from helpers import (
         now_iso,
         ensure_default_workspace,
-        create_default_workspace,
         create_custom_workspace,
         create_workspace,
-        create_workspace_with_path,
         seed_todo,
     )
 
@@ -26,9 +24,7 @@ Naming conventions:
 - ``create_*`` — always creates a new record
 - ``seed_*`` — inserts raw DB rows (bypasses manager classes)
 """
-import os
 from datetime import datetime, timezone
-from pathlib import Path
 from uuid import uuid4
 
 from hypothesis import settings, HealthCheck
@@ -55,18 +51,6 @@ PROPERTY_SETTINGS = settings(
 
 Inherits max_examples from active profile. Use for all PBT tests unless
 you have a specific reason to override.
-"""
-
-PROPERTY_SETTINGS_MINIMAL = settings(
-    max_examples=2,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-    deadline=None,
-)
-"""Minimal PBT settings for structural-verification-only tests.
-
-Use when the property verifies a type/enum invariant where 2 examples
-are sufficient (e.g., round-trip serialization, enum exhaustiveness).
-Always runs 2 examples regardless of profile.
 """
 
 
@@ -101,25 +85,6 @@ async def ensure_default_workspace() -> str:
         "file_path": "/tmp/test-swarm-workspaces/SwarmWS",
         "icon": "🏠",
         "context": "Default SwarmAI workspace for general tasks and projects.",
-        "created_at": now,
-        "updated_at": now,
-    })
-    return "swarmws"
-
-
-async def create_default_workspace() -> str:
-    """Create or replace the default SwarmWS workspace config and return its ID.
-
-    Unlike ``ensure_default_workspace``, this always upserts the row.
-    Use in tests where each example needs a fresh default workspace.
-    """
-    now = now_iso()
-    await db.workspace_config.put({
-        "id": "swarmws",
-        "name": "SwarmWS",
-        "file_path": f"/tmp/test-swarm-workspaces/SwarmWS-{uuid4().hex[:8]}",
-        "icon": "🏠",
-        "context": "Default workspace",
         "created_at": now,
         "updated_at": now,
     })
@@ -169,34 +134,6 @@ async def create_workspace(
         "file_path": f"/tmp/test/{name}-{uuid4().hex[:6]}",
         "icon": "",
         "context": f"Context for {name}",
-        "created_at": now,
-        "updated_at": now,
-    }
-    await db.workspace_config.put(ws)
-    return ws
-
-
-async def create_workspace_with_path(
-    tmp_path: Path,
-    name: str = "TestWS",
-    is_default: bool = False,
-) -> dict:
-    """Create a workspace config backed by a real filesystem directory.
-
-    Used by artifact, reflection, and context tests that need to read/write
-    actual files.
-    """
-    ws_id = "swarmws"
-    ws_path = str(tmp_path / ws_id)
-    os.makedirs(ws_path, exist_ok=True)
-
-    now = now_iso()
-    ws = {
-        "id": ws_id,
-        "name": name,
-        "file_path": ws_path,
-        "icon": "📁",
-        "context": f"Test workspace for {name}",
         "created_at": now,
         "updated_at": now,
     }

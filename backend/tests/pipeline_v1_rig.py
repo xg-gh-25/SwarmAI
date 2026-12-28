@@ -203,8 +203,6 @@ class Rig:
             SWARM_DATA_DIR=str(self.data), SWARM_WORKSPACE=str(self.ws),
             SWARM_WORKTREE_ROOT=str(tmp_path / "wts"),
             SWARM_WORKTREE_LEDGER=str(tmp_path / "ledger"),
-            SWARM_TEST_CACHE_DIR=str(tmp_path / "cache"),
-            SWARM_TEST_PYTHON=sys.executable, SWARM_TEST_MAX_WORKERS="1",
             SWARM_APP_SESSION_ID=SESSION)
         self.program = backend_program(tmp_path)
         env["SWARM_BACKEND_BIN"] = str(self.program)
@@ -214,7 +212,6 @@ class Rig:
             monkeypatch.setenv(key, env[key])
         # this process plays the daemon (hooks, a person's answers); pipeline commands
         # run in their own CLI process (S6-3)
-        monkeypatch.setenv("SWARM_TEST_CACHE_DIR", env["SWARM_TEST_CACHE_DIR"])
         from core import pipeline_human
         monkeypatch.setattr(pipeline_human, "_workspace", lambda: self.ws)
         from core.ingestion.sources import common as ingestion_source_common

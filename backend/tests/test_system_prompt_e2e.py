@@ -244,11 +244,6 @@ def _simulate_build(
         if selected.text:
             context_text += f"\n\n## Daily Activity (recent days)\n{selected.text}"
 
-        # Distillation flag
-        flag_path = daily_dir / ".needs_distillation"
-        if flag_path.is_file():
-            context_text += "\n\n## Memory Maintenance Required\nRun s_memory-distill."
-
     # ── Merge into agent system_prompt ──
     agent_config = {
         "name": agent_name,
@@ -270,23 +265,9 @@ def _simulate_build(
             continue
         tokens = ContextDirectoryLoader.estimate_tokens(file_content)
 
-        truncated = False
-        if context_text and spec.section_name:
-            section_header = f"## {spec.section_name}\n"
-            header_pos = context_text.find(section_header)
-            if header_pos != -1:
-                next_header = context_text.find("\n## ", header_pos + len(section_header))
-                section_block = (
-                    context_text[header_pos:next_header]
-                    if next_header != -1
-                    else context_text[header_pos:]
-                )
-                truncated = "[Truncated:" in section_block and "tokens]" in section_block
-
         prompt_metadata["files"].append({
             "filename": spec.filename,
             "tokens": tokens,
-            "truncated": truncated,
             "user_customized": spec.user_customized,
         })
 
@@ -362,14 +343,6 @@ def workspace_with_bootstrap(workspace: Path) -> Path:
         "# Welcome to SwarmAI\n\nLet's set up your workspace. What's your name?",
         encoding="utf-8",
     )
-    return workspace
-
-
-@pytest.fixture
-def workspace_with_distillation_flag(workspace: Path) -> Path:
-    """Workspace with the .needs_distillation flag file."""
-    flag = workspace / "Knowledge" / "DailyActivity" / ".needs_distillation"
-    flag.write_text("", encoding="utf-8")
     return workspace
 
 
@@ -690,23 +663,6 @@ class TestE2EBootstrap:
         assert "What's your name?" in prompt
 
 
-class TestE2EDistillation:
-    """Distillation flag detection."""
-
-    def test_distillation_flag_triggers_maintenance_section(
-        self, workspace_with_distillation_flag
-    ):
-        """When .needs_distillation exists, a maintenance section is injected."""
-        prompt, _ = _simulate_build(workspace_with_distillation_flag)
-        assert "## Memory Maintenance Required" in prompt
-        assert "s_memory-distill" in prompt
-
-    def test_no_flag_no_maintenance_section(self, workspace):
-        """Without the flag, no maintenance section appears."""
-        prompt, _ = _simulate_build(workspace)
-        assert "Memory Maintenance Required" not in prompt
-
-
 class TestE2ECJKContent:
     """CJK (Chinese/Japanese/Korean) content handling."""
 
@@ -733,12 +689,6 @@ class TestE2ECJKContent:
 
 class TestE2ETruncationDetection:
     """Metadata correctly detects truncated sections."""
-
-    def test_no_truncation_under_budget(self, workspace):
-        """Under budget, no files report as truncated."""
-        _, meta = _simulate_build(workspace)
-        truncated = [f for f in meta["files"] if f["truncated"]]
-        assert len(truncated) == 0, f"Unexpected truncation: {truncated}"
 
     def test_over_budget_injects_full_content_not_truncated(self, tmp_path):
         """Over-budget assembly injects FULL content untruncated (XG directive
@@ -788,45 +738,6 @@ class TestE2EDailyActivityWholeUnitBudget:
         assert "more sessions not shown" in prompt
         for i in range(100):
             assert (f"complete-session-{i} " in prompt) == (f"Title {i}: " in prompt)
-
-
-class TestE2EBudgetHeadroom:
-    """Token budget accounts for ephemeral content headroom."""
-
-    def test_effective_budget_reduced_by_headroom(self):
-        """The loader receives a reduced budget to leave room for DailyActivity."""
-        base = DEFAULT_TOKEN_BUDGET  # 30000
-        effective = max(base - EPHEMERAL_HEADROOM, base // 2)
-        assert effective == base - EPHEMERAL_HEADROOM  # 30000 - 6000 = 24000
-        assert effective == 24_000
-
-    def test_headroom_never_below_half(self):
-        """With a very small base budget, headroom doesn't go below 50%."""
-        small_budget = 5000
-        effective = max(small_budget - EPHEMERAL_HEADROOM, small_budget // 2)
-        # 5000 - 6000 = -1000, but 5000 // 2 = 2500, so we get 2500
-        assert effective == 2500
-
-
-class TestE2EGatewayIsGroup:
-    """Gateway-level is_group derivation from adapter chat_type."""
-
-    @pytest.mark.parametrize(
-        "chat_type,expected",
-        [
-            ("p2p", False),       # Slack DM
-            ("group", True),      # Slack group
-            ("im", False),        # Slack DM
-            ("channel", True),    # Slack public channel
-            ("mpim", True),       # Slack multi-party DM
-            ("", False),          # Unknown / direct
-        ],
-    )
-    def test_is_group_classification(self, chat_type, expected):
-        """Verify chat_type → is_group mapping matches spec."""
-        # Mirrors the logic in gateway.py
-        is_group = chat_type in ("group", "channel", "mpim")
-        assert is_group == expected, f"chat_type={chat_type!r}: got {is_group}, expected {expected}"
 
 
 class TestE2EL1CacheInteraction:

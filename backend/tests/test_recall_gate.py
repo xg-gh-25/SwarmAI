@@ -27,7 +27,6 @@ from scripts.eval_runner import (  # noqa: E402
 )
 from scripts.golden_case_validator import compute_case_stamp  # noqa: E402
 
-_REPO = Path(__file__).resolve().parents[1].parent
 
 
 def _stamped_recall_case(gold, *, domain="ddd", doc="TECH.md", cid="GS_RCLTEST"):

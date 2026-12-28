@@ -16,7 +16,6 @@ tested in test_runtime_paths.py and lib.rs's own tests):
 from __future__ import annotations
 
 import plistlib
-import socket
 import stat
 from pathlib import Path
 
@@ -149,55 +148,6 @@ class TestCaffeinateIntegration:
             "caffeinate should use -i only, not -is — "
             "-s prevents lid-close sleep and drains laptop battery"
         )
-
-
-# ---------------------------------------------------------------------------
-# Port conflict detection (unit test)
-# ---------------------------------------------------------------------------
-
-
-class TestPortConflict:
-    """Verify port conflict detection logic."""
-
-    def test_port_free_detection(self):
-        """When port is free, should not report conflict."""
-        # Bind a socket then release it to confirm the port is free
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.bind(("127.0.0.1", 0))
-        free_port = sock.getsockname()[1]
-        sock.close()
-
-        # The port should now be free
-        result = _check_port_free("127.0.0.1", free_port)
-        assert result is True
-
-    def test_port_occupied_detection(self):
-        """When port is occupied, should report conflict."""
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", 0))
-        sock.listen(1)
-        occupied_port = sock.getsockname()[1]
-
-        try:
-            result = _check_port_free("127.0.0.1", occupied_port)
-            assert result is False
-        finally:
-            sock.close()
-
-
-def _check_port_free(host: str, port: int) -> bool:
-    """Check if a port is free (helper for tests)."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.settimeout(1)
-        sock.connect((host, port))
-        sock.close()
-        return False  # Port is occupied
-    except (ConnectionRefusedError, OSError):
-        return True  # Port is free
-    finally:
-        sock.close()
 
 
 # ---------------------------------------------------------------------------

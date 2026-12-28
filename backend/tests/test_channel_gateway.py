@@ -911,104 +911,6 @@ class TestFileAccessSandbox:
         )
         assert result["behavior"] == "deny"
 
-    def test_staging_uses_sender_dir(self):
-        """Non-owner attachments staged to sender-scoped directory."""
-        from channels.base import SenderIdentity, PermissionTier
-
-        identity = SenderIdentity(
-            external_id="W_ANDY",
-            display_name="Andy",
-            permission_tier=PermissionTier.TRUSTED,
-            is_owner=False,
-        )
-        # The staging path should contain the sender ID, not agent ID
-        # (tested via the _stage_file_to_workspace logic)
-        assert not identity.is_owner
-        assert identity.external_id == "W_ANDY"
-
-
-class TestCwdAndMcpRestriction:
-    """Non-owner sessions get cwd switched and MCP stripped."""
-
-    def test_relative_path_resolves_to_sender_dir(self):
-        """With cwd set to sender dir, relative paths stay in sandbox."""
-        import os
-        sender_dir = "/workspace/channel_files/W_ANDY"
-        # Simulate what happens when cwd is sender_dir
-        resolved = os.path.normpath(os.path.join(sender_dir, "report.txt"))
-        assert resolved == "/workspace/channel_files/W_ANDY/report.txt"
-
-        # Relative traversal attempts resolve to parent — blocked by file_access_handler
-        traversal = os.path.normpath(os.path.join(sender_dir, "../../.context/MEMORY.md"))
-        assert not traversal.startswith(sender_dir)
-
-    def test_mcp_stripped_for_public_user(self):
-        """Public users keep only channel-tools MCP."""
-        mcp_servers = {
-            "slack-mcp": {"command": "slack-mcp"},
-            "outlook-mcp": {"command": "outlook-mcp"},
-            "github-mcp": {"command": "github-mcp"},
-            "channel-tools": {"command": "channel-tools"},
-        }
-        tier = "public"
-        if tier == "public":
-            safe_mcps = {
-                name: config for name, config in mcp_servers.items()
-                if name == "channel-tools"
-            }
-        else:
-            safe_mcps = mcp_servers
-        assert len(safe_mcps) == 1
-        assert "channel-tools" in safe_mcps
-        assert "slack-mcp" not in safe_mcps
-        assert "outlook-mcp" not in safe_mcps
-
-    def test_mcp_kept_for_trusted_user(self):
-        """Trusted users keep ALL enabled MCP servers."""
-        mcp_servers = {
-            "slack-mcp": {"command": "slack-mcp"},
-            "outlook-mcp": {"command": "outlook-mcp"},
-            "github-mcp": {"command": "github-mcp"},
-            "channel-tools": {"command": "channel-tools"},
-        }
-        tier = "trusted"
-        if tier == "public":
-            safe_mcps = {
-                name: config for name, config in mcp_servers.items()
-                if name == "channel-tools"
-            }
-        else:
-            safe_mcps = mcp_servers
-        assert len(safe_mcps) == 4
-        assert "slack-mcp" in safe_mcps
-        assert "outlook-mcp" in safe_mcps
-        assert "github-mcp" in safe_mcps
-
-    def test_owner_keeps_all_mcp(self):
-        """Owner sessions keep all MCP servers."""
-        mcp_servers = {
-            "slack-mcp": {"command": "slack-mcp"},
-            "channel-tools": {"command": "channel-tools"},
-        }
-        # _channel_sender_dir is None for owner → no stripping
-        _channel_sender_dir = None
-        if _channel_sender_dir and mcp_servers:
-            mcp_servers = {n: c for n, c in mcp_servers.items() if n == "channel-tools"}
-        assert len(mcp_servers) == 2
-
-    def test_empty_mcp_for_public_without_channel_tools(self):
-        """If no channel-tools configured, public user gets empty MCP."""
-        mcp_servers = {
-            "slack-mcp": {"command": "slack-mcp"},
-            "github-mcp": {"command": "github-mcp"},
-        }
-        tier = "public"
-        if tier == "public":
-            safe = {n: c for n, c in mcp_servers.items() if n == "channel-tools"}
-        else:
-            safe = mcp_servers
-        assert len(safe) == 0
-
 
 class TestSystemPromptChannelSecurity:
     """Verify the system prompt includes channel security section."""
@@ -1250,27 +1152,6 @@ class TestSessionPrewarming:
             "prewarm-xyz", "real-session-1",
         )
 
-    def test_resume_sid_routing_after_adoption(self):
-        """Gate-2 meta-review HIGH — the E2E completion of prewarm revival.
-
-        The resume_sid decision routes the triggering turn to the RIGHT unit:
-          - new session + prewarm ADOPTED → pass session_id (resolve adopted unit),
-            NOT None (which would mint a fresh uuid and strand the adopted warm unit).
-          - new session + NOT adopted → None (run_conversation mints the id as before).
-          - existing session → session_id (unchanged).
-        This guards the exact `resume_sid = session_id if (prewarm_adopted or not
-        is_new_session) else None` seam that was `None if is_new_session else session_id`."""
-        def _resume_sid(session_id, is_new_session, prewarm_adopted):
-            return session_id if (prewarm_adopted or not is_new_session) else None
-
-        # new + adopted → MUST route to the adopted unit's id (the fix)
-        assert _resume_sid("real-1", True, True) == "real-1"
-        # new + not adopted → mint (unchanged behavior)
-        assert _resume_sid("real-2", True, False) is None
-        # existing session → resolve by id (unchanged behavior)
-        assert _resume_sid("real-3", False, False) == "real-3"
-        assert _resume_sid("real-4", False, True) == "real-4"
-
     async def test_try_adopt_prewarmed_no_prewarm(self, gateway):
         """Adoption returns False when no pre-warm exists."""
         assert gateway._prewarmed_session_id is None
@@ -1386,50 +1267,6 @@ class TestSessionRouterPrewarm:
 
 class TestChannelModelOverride:
     """Test per-channel model override via config.model."""
-
-    def test_channel_model_passes_to_context(self):
-        """When config.model is set, it should appear in channel_context."""
-        # Simulate the gateway logic for building channel_context
-        channel_config = {"bot_token": "xoxb-xxx", "model": "claude-sonnet-4-6"}
-        channel_context = {"channel_type": "slack", "channel_id": "test"}
-
-        _channel_model = channel_config.get("model")
-        if _channel_model:
-            channel_context["model"] = _channel_model
-
-        assert channel_context["model"] == "claude-sonnet-4-6"
-
-    def test_channel_model_none_when_unset(self):
-        """When config.model is not set, channel_context should not have model."""
-        channel_config = {"bot_token": "xoxb-xxx"}
-        channel_context = {"channel_type": "slack", "channel_id": "test"}
-
-        _channel_model = channel_config.get("model")
-        if _channel_model:
-            channel_context["model"] = _channel_model
-
-        assert "model" not in channel_context
-
-    def test_session_router_applies_channel_model(self):
-        """session_router should override agent_config model from channel_context."""
-        agent_config = {"model": "claude-opus-4-6"}
-        channel_context = {"model": "claude-sonnet-4-6"}
-
-        # This mirrors the logic added to session_router.run_conversation()
-        if channel_context and channel_context.get("model"):
-            agent_config["model"] = channel_context["model"]
-
-        assert agent_config["model"] == "claude-sonnet-4-6"
-
-    def test_session_router_preserves_default_when_no_channel_model(self):
-        """Without channel model, agent_config model should stay default."""
-        agent_config = {"model": "claude-opus-4-6"}
-        channel_context = {"channel_type": "slack"}
-
-        if channel_context and channel_context.get("model"):
-            agent_config["model"] = channel_context["model"]
-
-        assert agent_config["model"] == "claude-opus-4-6"
 
     def test_resolve_model_respects_agent_config_override(self):
         """resolve_model() must use agent_config['model'] over global config.

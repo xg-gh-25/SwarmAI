@@ -385,19 +385,6 @@ async def test_send_admission_resets_the_turn_products():
 
 # ── plain reasons + when the card is due ─────────────────────────────────────
 
-# run_e451e4a0's real push_ready_reason (2026-10-19), as the card showed it raw
-REAL = ("unverified: plan: plan completed DEGRADED: 1 gate error(s) recorded as push_ready reasons "
-        "(REPORT §10), not a stop; landing is decided by the test evidence; unverified: plan: completed "
-        "with 1 open gate error(s): Design spec: design.states is empty — give no_state_reason (>= 20 "
-        "chars: why the change adds and touches no state); unverified: build: build completed DEGRADED: "
-        "2 gate error(s) recorded as push_ready reasons (REPORT §10), not a stop; landing is decided by "
-        "the test evidence; unverified: build: completed with 2 open gate error(s): smoke_tests=0 but 2 "
-        "files changed — run smoke tests with real objects; SMOKE step skipped: build touched 2 code "
-        "files but smoke_tests=0 — runtime crashes (Attribut; unverified: plan: completed degraded after "
-        "None refused attempts; unverified: build: completed degraded after None refused attempts; "
-        "unverified: test: 15 continued test(s) passed without the earlier tests of their file; gate(s) "
-        "passed on a recorded reason, not verified: deliver:gate2_recheck, deliver:gate2_findings")
-
 
 def test_attention_due_waits_for_the_run_to_land():
     iso, landed = {"landed": False}, {"landed": True}

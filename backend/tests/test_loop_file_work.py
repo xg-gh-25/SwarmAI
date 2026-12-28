@@ -415,7 +415,6 @@ async def test_the_boot_refresh_is_one_refresh_too(skills, monkeypatch):
     from core import initialization_manager as im, internal_toolkit_refresh as itr
     monkeypatch.setattr(itr, "_lock", None)
     monkeypatch.setattr(itr, "toolkit_digest", lambda: None)
-    monkeypatch.setattr(im, "get_swarmws", lambda: skills.ws, raising=False)
     monkeypatch.setenv("SWARM_WORKSPACE", str(skills.ws))
     monkeypatch.setattr(im, "refresh_context_files", lambda ws: [])
     real, reached = skills.sm._scan_tiers, threading.Event()

@@ -328,16 +328,9 @@ class TestPerUnitRetryIsolation:
     **Validates: Requirements 10.3, 10.4**
     """
 
-    def test_retry_count_never_exceeds_max(self):
-        """Retry counter is capped at MAX_RETRY_ATTEMPTS."""
+    def test_the_retry_cap_is_three(self):
         unit = SessionUnit(session_id="test-retry-cap", agent_id="default")
         assert unit.MAX_RETRY_ATTEMPTS == 3
-
-        # Simulate retry increments
-        for i in range(10):
-            unit._retry_count = min(unit._retry_count + 1, unit.MAX_RETRY_ATTEMPTS)
-
-        assert unit._retry_count <= unit.MAX_RETRY_ATTEMPTS
 
     def test_retry_state_isolated_between_units(self):
         """Retry count in unit A does not affect unit B."""
@@ -679,57 +672,6 @@ class TestBufferOverflowRecovery:
         unit = SessionUnit(session_id="test-bo-init", agent_id="default")
         assert unit._buffer_overflow_recovery is False
 
-    def test_buffer_overflow_sets_recovery_flag(self):
-        """Simulating buffer overflow sets the recovery flag."""
-        unit = SessionUnit(session_id="test-bo-flag", agent_id="default")
-        unit._buffer_overflow_recovery = True
-        assert unit._buffer_overflow_recovery is True
-
-    def test_buffer_overflow_does_not_increment_retry(self):
-        """Buffer overflow recovery must NOT count as a retry attempt.
-
-        The recovery is a strategy correction (progressive processing),
-        not a transient-failure retry.  Incrementing _retry_count would
-        exhaust retries for a subsequent genuine transient error.
-        """
-        unit = SessionUnit(session_id="test-bo-retry", agent_id="default")
-        initial_retry = unit._retry_count
-
-        # Simulate: overflow detected → flag set, retry count untouched
-        unit._buffer_overflow_recovery = True
-        assert unit._retry_count == initial_retry
-
-    def test_buffer_overflow_guard_prevents_infinite_loop(self):
-        """When _buffer_overflow_recovery is already True, a second overflow
-        must NOT re-trigger recovery (prevents infinite retry loop).
-
-        The send() error handler checks:
-            if "maximum buffer size" in error_str and not self._buffer_overflow_recovery:
-        When the flag is already True, the condition short-circuits.
-        """
-        unit = SessionUnit(session_id="test-bo-guard", agent_id="default")
-        unit._buffer_overflow_recovery = True
-
-        # The guard condition: must be False to enter recovery
-        error_str = "Failed to decode JSON: JSON message exceeded maximum buffer size of 10485760 bytes"
-        should_recover = (
-            "maximum buffer size" in error_str
-            and not unit._buffer_overflow_recovery
-        )
-        assert should_recover is False
-
-    def test_recovery_flag_allows_first_attempt(self):
-        """When flag is False, the guard allows recovery."""
-        unit = SessionUnit(session_id="test-bo-allow", agent_id="default")
-        assert unit._buffer_overflow_recovery is False
-
-        error_str = "JSON message exceeded maximum buffer size of 10485760 bytes"
-        should_recover = (
-            "maximum buffer size" in error_str
-            and not unit._buffer_overflow_recovery
-        )
-        assert should_recover is True
-
     @pytest.mark.asyncio
     async def test_crash_to_cold_resets_state_for_recovery(self):
         """_crash_to_cold_async() transitions to COLD, enabling a fresh spawn."""
@@ -758,36 +700,3 @@ class TestBufferOverflowRecovery:
 
         unit_a._buffer_overflow_recovery = True
         assert unit_b._buffer_overflow_recovery is False
-
-    def test_buffer_overflow_resets_per_message(self):
-        """Recovery flag resets at the start of each send() call.
-
-        Bug: _buffer_overflow_recovery was set True on first overflow
-        but never reset between messages.  After a successful recovery,
-        subsequent overflows (different tool call, different turn) would
-        skip recovery and surface a raw error instead.
-
-        Fix: send() resets _buffer_overflow_recovery = False alongside
-        _retry_count = 0 at the top of each invocation.
-        """
-        unit = SessionUnit(session_id="bo-reset", agent_id="default")
-
-        # Simulate: first message triggered overflow, recovery succeeded,
-        # flag is now True from the previous send().
-        unit._buffer_overflow_recovery = True
-
-        # Verify the flag is True before the "next send()" reset
-        assert unit._buffer_overflow_recovery is True
-
-        # Simulate what send() does at the top: reset per-send state
-        unit._retry_count = 0
-        unit._interrupted = False
-        unit._buffer_overflow_recovery = False
-
-        # Now a new overflow should be recoverable
-        error_str = "JSON message exceeded maximum buffer size of 10485760 bytes"
-        should_recover = (
-            "maximum buffer size" in error_str
-            and not unit._buffer_overflow_recovery
-        )
-        assert should_recover is True

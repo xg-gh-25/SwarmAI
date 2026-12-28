@@ -475,12 +475,6 @@ class TestBuildRichCheckpoint:
         assert "a.py" in prompt
 
 
-# ─── Graceful Pre-Kill Tests ────────────────────────────────────────────────
-
-
-class TestWrapUpPrompt:
-    """Test the graceful pre-kill wrap-up prompt."""
-
 # ─── Whitelist Hang Detection Tests ─────────────────────────────────────────
 
 

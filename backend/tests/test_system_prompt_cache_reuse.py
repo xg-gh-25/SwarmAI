@@ -34,7 +34,6 @@ def _make_builder():
 
     cfg = MagicMock()
     cfg.get = MagicMock(side_effect=lambda k, d=None: d)
-    cfg.get_model = MagicMock(return_value="claude-opus-4-8")
     return PromptBuilder(cfg)
 
 

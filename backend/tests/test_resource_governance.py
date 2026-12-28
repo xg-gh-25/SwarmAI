@@ -10,8 +10,6 @@ Tests 7 acceptance criteria:
 - G7: _reap_orphans timeout guard
 """
 
-import asyncio
-import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -158,40 +156,3 @@ class TestReadOwnerPidDeduplicated:
         from core.session_utils import read_owner
         result = read_owner(999999)
         assert result is None
-
-
-# ── G7: _reap_orphans timeout guard ──────────────────────────────────
-
-class TestReapOrphansTimeout:
-    """_reap_orphans should be guarded by a total timeout."""
-
-    @pytest.mark.asyncio
-    async def test_reap_orphans_has_timeout(self):
-        """G7: _reap_orphans completes within timeout even if patterns hang.
-
-        Mocks the timeout to 5s (instead of production 30s) so the test
-        completes well within the conftest's per-test timeout.
-        """
-        mock_router = MagicMock()
-        mock_router.list_units.return_value = []
-
-        from core.lifecycle_manager import LifecycleManager
-        manager = LifecycleManager(router=mock_router)
-
-        async def hanging_reap(pattern, label, known, require_orphaned=False):
-            await asyncio.sleep(100)  # Would hang forever without timeout
-            return 0
-
-        # Patch _reap_orphans to use a 5s timeout instead of production 30s
-        async def fast_timeout_reap_orphans():
-            try:
-                await asyncio.wait_for(manager._reap_orphans_impl(), timeout=5.0)
-            except asyncio.TimeoutError:
-                pass  # Expected — the hanging mock triggers this
-
-        with patch.object(manager, "_reap_by_pattern", side_effect=hanging_reap):
-            with patch.object(manager, "_reap_orphans", side_effect=fast_timeout_reap_orphans):
-                start = time.monotonic()
-                await manager._reap_orphans()
-                elapsed = time.monotonic() - start
-                assert elapsed < 10, f"_reap_orphans took {elapsed:.1f}s — timeout guard missing"

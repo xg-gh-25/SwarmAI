@@ -12,6 +12,7 @@ pipeline under no Brain or a ``direct`` task too long for its requirement.
 """
 from __future__ import annotations
 
+import asyncio
 
 import pytest
 

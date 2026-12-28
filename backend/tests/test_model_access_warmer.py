@@ -517,7 +517,6 @@ async def test_built_template_matches_desktop_build_options(monkeypatch):
     values = {"thinking_mode": "adaptive", "thinking_effort": "high", "use_bedrock": True,
               "default_model": "claude-opus-5-5"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
     opts = await PromptBuilder(cfg).build_options(
         agent_config={}, enable_skills=False, enable_mcp=False, resume_session_id=None,
         session_context={"sdk_session_id": "sid"}, channel_context=None,

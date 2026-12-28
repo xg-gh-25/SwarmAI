@@ -87,13 +87,3 @@ class TestStructuralNoise:
         from core.extraction_patterns import structural_noise
         assert structural_noise("✅ I'll diagnose the root cause of this issue and fix it") is True
         assert structural_noise("🟡 Let me check the logs and then update the cache layer") is True
-
-    def test_emoji_bold_check_requires_balanced_span(self):
-        # Gate-2: the bold-title allowlist requires a BALANCED **…** span, not a stray '**'
-        # substring. A single dangling '**' does NOT count as a title (so it can't be the
-        # thing that rescues an entry from the noise floor).
-        import re
-        # a real balanced span → recognized as a title
-        assert bool(re.search(r"\*\*[^*]+\*\*", "**Real Title** — desc")) is True
-        # a stray/dangling '**' → NOT a title
-        assert bool(re.search(r"\*\*[^*]+\*\*", "** dangling no close")) is False

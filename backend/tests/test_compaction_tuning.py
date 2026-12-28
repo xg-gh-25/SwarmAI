@@ -73,7 +73,6 @@ async def _options(model="claude-opus-5-5", channel_context=None):
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value=model)
     pb = PromptBuilder(cfg)
     return await pb.build_options(
         agent_config={"model": model},

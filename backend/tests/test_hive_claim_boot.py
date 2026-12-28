@@ -479,8 +479,7 @@ def test_every_lifecycle_claim_records_this_boot(db):
     assert _row(db, "s2")[::2] == ("starting", BOOT_ID)
     store.add(db, "p1", "hive-p1", status="pending", claim_boot=OTHER)
     with patch.object(prov, "_get_instance", new_callable=AsyncMock, side_effect=ValueError("x")), \
-            patch.object(prov, "_update_instance", new_callable=AsyncMock), \
-            patch.object(prov, "_cleanup", new_callable=AsyncMock, create=True):
+            patch.object(prov, "_update_instance", new_callable=AsyncMock):
         try:
             asyncio.run(prov.deploy("p1"))
         except Exception:  # noqa: BLE001 — only the claim it wrote matters here

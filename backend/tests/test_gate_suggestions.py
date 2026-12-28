@@ -68,6 +68,9 @@ class StrictPermissions(PermissionManager):
         return "deny"
 
 
+_PM_DIR = None
+
+
 def _chain(command: str, cwd: str = REPO) -> list:
     """(hook matcher, reason) for every hook of the real chain that denies or asks,
     plus ("permission", request) for every approval the chain asked for."""

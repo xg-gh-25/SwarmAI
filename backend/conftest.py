@@ -20,8 +20,7 @@ from hypothesis import HealthCheck, settings as hypothesis_settings
 # ---------------------------------------------------------------------------
 # Hypothesis profiles — single source of truth for example counts
 # ---------------------------------------------------------------------------
-# All PBT test files MUST use PROPERTY_SETTINGS or PROPERTY_SETTINGS_MINIMAL
-# from tests/helpers.py — never hardcode max_examples.
+# All PBT test files MUST use PROPERTY_SETTINGS from tests/helpers.py — never hardcode max_examples.
 
 hypothesis_settings.register_profile(
     "default",

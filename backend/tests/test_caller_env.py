@@ -32,7 +32,6 @@ async def _options(sid, tmp_path, monkeypatch):
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
-    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
     return await PromptBuilder(cfg).build_options(
         agent_config={"model": "claude-opus-5-5"}, enable_skills=False, enable_mcp=False,
         resume_session_id=None, session_context={"sdk_session_id": sid},

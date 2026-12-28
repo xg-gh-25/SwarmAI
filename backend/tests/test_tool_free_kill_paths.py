@@ -47,7 +47,6 @@ def _make_unit(session_id: str = "tf-kill", pid: int | None = 777) -> SessionUni
     unit.last_used = time.time()
     unit.is_channel_session = False
     unit._retry_count = 0
-    unit._max_retries = 3
     unit._on_state_change = None
     unit._stop_event = asyncio.Event()
     unit._peak_tree_rss_bytes = 0

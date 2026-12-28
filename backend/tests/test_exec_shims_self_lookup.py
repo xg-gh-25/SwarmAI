@@ -6,6 +6,7 @@ left running after its caller timed out."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 

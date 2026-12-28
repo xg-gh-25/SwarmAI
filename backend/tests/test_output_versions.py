@@ -49,13 +49,6 @@ def _list(sid, *paths, kind="content"):
                                   "operation": "written"} for p in paths])
 
 
-def _age(*paths, seconds=60):
-    """Written a while ago (ctime cannot be set: the racy window is what moves)."""
-    t = time.time() - seconds
-    for p in paths:
-        os.utime(p, (t, t))
-
-
 def _turn(sid, comments=None):
     """What core/canvas_turn does at a turn's end."""
     changed, code = ov.changed_outputs(sid)

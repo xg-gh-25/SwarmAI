@@ -566,7 +566,6 @@ class TestConsecutiveRepeatDetection:
         window first.
         """
         guard = CompactionGuard()
-        guard._context_window = 1_000_000
 
         # The exact sequence from the bug report (normalized to same hash)
         commands = [

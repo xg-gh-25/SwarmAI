@@ -465,29 +465,6 @@ class TestRealRecallPathBudget:
 # code HANG, and ANY degradation (timeout OR internal failure) is LOUD, never
 # silent — silent empty recall is the exact dead-path class that hid for months.
 
-class TestRecallLoudOnDegradation:
-    @pytest.fixture(autouse=True)
-    def _no_real_recall(self):
-        """Deterministic recall (see TestMaybeInjectRecall._no_real_recall): a prior
-        real-DB test leaves module/DB state that would make the real unified leg
-        return content here; each test patches the leg it drives."""
-        with patch("core.session_router._unified_recall_body", return_value=("", None)):
-            yield
-
-    @pytest.fixture
-    def mock_unit(self):
-        unit = MagicMock()
-        unit._recall_injected = False
-        unit.is_channel_session = False
-        # Real int (not an auto-Mock) so the recall#5 cap arithmetic works.
-        return unit
-
-    @pytest.fixture
-    def mock_options(self):
-        o = MagicMock()
-        o.system_prompt = "## Base"
-        return o
-
 
 class TestKeywordOnlyOneTurn:
     """Pure-filesystem (design §5.4): recall lands in ONE synchronous turn via the

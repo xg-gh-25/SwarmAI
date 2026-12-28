@@ -65,7 +65,6 @@ def _make_orchestrator(verdict: str, timeout_s: float = 0.05):
     parent._last_known_context_tokens = 0
     parent._open_tool_uses = {}
     parent._active_agent_tools = set()
-    parent._auto_surfaced_run_ids_set = set()
     parent._pending_question = None
     parent._pending_tool_use_id = None
     parent._tool_hang_episodes = 0

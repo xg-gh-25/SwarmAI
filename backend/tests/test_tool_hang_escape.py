@@ -54,7 +54,6 @@ def _make_unit(session_id: str = "test-session", pid: int | None = 12345) -> Ses
     unit.last_used = time.time()
     unit.is_channel_session = False
     unit._retry_count = 0
-    unit._max_retries = 3
     unit._on_state_change = None
     unit._stop_event = asyncio.Event()
     # v2 fields
@@ -421,25 +420,6 @@ class TestHelpers:
 
 
 # ── v2 adversarial fixes: episode reset, stale-tool ───────
-
-
-class TestEpisodeReset:
-    @pytest.mark.asyncio
-    async def test_episode_counter_resets_on_tool_result(self):
-        """A completed tool (ToolResultBlock) resets _tool_hang_episodes so the
-        limit counts CONSECUTIVE unrecovered wedges, not lifetime-separate ones.
-
-        Mirrors the orchestrator's ToolResultBlock handler behavior; verified
-        here at the unit level since that's where the reset must land.
-        """
-        unit = _make_unit()
-        unit._tool_hang_episodes = 2
-        # Simulate the orchestrator ToolResultBlock clear sequence.
-        unit._open_tool_uses.pop("none", None)
-        unit._tool_hang_interrupted = False
-        unit._tool_hang_interrupt_at = None
-        unit._tool_hang_episodes = 0
-        assert unit._tool_hang_episodes == 0
 
 
 class TestStaleToolDuringProbe:

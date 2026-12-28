@@ -11,7 +11,6 @@ Key properties:
 """
 
 import os
-import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -39,19 +38,6 @@ class TestOwnershipTagSetup:
         finally:
             if old_val:
                 os.environ["SWARMAI_OWNER_PID"] = old_val
-
-    def test_child_inherits_owner_pid(self):
-        """Child processes inherit SWARMAI_OWNER_PID from parent."""
-        os.environ["SWARMAI_OWNER_PID"] = str(os.getpid())
-        try:
-            result = subprocess.run(
-                ["python3", "-c", "import os; print(os.environ.get('SWARMAI_OWNER_PID', ''))"],
-                capture_output=True, text=True, timeout=5,
-            )
-            assert result.stdout.strip() == str(os.getpid())
-        finally:
-            pass  # Leave it set — other tests may need it
-
 
 class TestIsOwnedOrphan:
     """Test _is_owned_orphan logic."""

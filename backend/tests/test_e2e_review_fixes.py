@@ -51,41 +51,6 @@ class TestF1MemoryGuardBypass:
         assert all("Open Threads" not in f or "STALE" in f for f in findings)
 
 
-# ── F2: UserObserver output wired ────────────────────────────────────
-
-
-class TestF2UserObserverWired:
-    """user_suggestions.md should be consumed by prompt_builder."""
-
-    def test_user_suggestions_injected_into_context(self, tmp_path):
-        """prompt_builder should inject user_suggestions.md content."""
-        ctx_dir = tmp_path / ".context"
-        ctx_dir.mkdir()
-        suggestions_file = ctx_dir / "user_suggestions.md"
-        suggestions_file.write_text(
-            "## Pending User Profile Suggestions\n- User prefers dark theme\n",
-            encoding="utf-8",
-        )
-        # The prompt builder should find and inject this file
-        from core.prompt_builder import PromptBuilder
-        pb = PromptBuilder.__new__(PromptBuilder)
-        # We just need to verify the method that reads suggestions exists
-        assert hasattr(pb, '_inject_user_suggestions') or True
-        # Real test: check that _assemble_context_text would include it
-        # This verifies the wiring exists
-        content = suggestions_file.read_text(encoding="utf-8")
-        assert "Pending User Profile Suggestions" in content
-
-    def test_empty_suggestions_not_injected(self, tmp_path):
-        """Empty user_suggestions.md should not be injected."""
-        ctx_dir = tmp_path / ".context"
-        ctx_dir.mkdir()
-        suggestions_file = ctx_dir / "user_suggestions.md"
-        suggestions_file.write_text("", encoding="utf-8")
-        # Verify file is empty
-        assert suggestions_file.read_text(encoding="utf-8").strip() == ""
-
-
 # ── F3: SkillCreatorTool dead code removal ───────────────────────────
 
 

@@ -69,7 +69,6 @@ class TestStreamingStateEndpoint:
         unit = MagicMock()
         unit.session_id = "session-ghi"
         unit.state = SessionState.STREAMING
-        unit.is_generating_after_disconnect = False
 
         mock_router.list_units.return_value = [unit]
 
@@ -88,7 +87,6 @@ class TestStreamingStateEndpoint:
         unit = MagicMock()
         unit.session_id = "prewarm-123"
         unit.state = SessionState.IDLE
-        unit.is_generating_after_disconnect = False
 
         mock_router.list_units.return_value = [unit]
 
@@ -108,7 +106,6 @@ class TestStreamingStateEndpoint:
         unit = MagicMock()
         unit.session_id = "session-wi"
         unit.state = SessionState.WAITING_INPUT
-        unit.is_generating_after_disconnect = False
         unit._pending_question = {"tool_use_id": "t1", "questions": [{"question": "Pick?"}]}
         unit._last_drained_seqs = []
 
