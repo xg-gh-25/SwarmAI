@@ -61,10 +61,6 @@ import sys
 
 REQUIRED_TRAILER = "Co-Authored-By: Swarm <swarm@swarmai.dev>"
 
-# Identities that must NEVER appear (the project rule names these explicitly:
-# "Never use Claude/Anthropic identity in commit trailers").
-FORBIDDEN_MARKERS = ("claude", "anthropic")
-
 # Enforcement cutoff: the last commit of the un-enforced era. Everything AFTER this
 # must carry the trailer. Bump it ONLY to record a deliberate, explained amnesty —
 # never to paper over a fresh violation (fix the commit message instead).
@@ -144,8 +140,6 @@ def classify(body: str) -> str:
     for line in body.splitlines():
         low = line.strip().lower()
         if low.startswith("co-auth"):
-            if any(m in low for m in FORBIDDEN_MARKERS):
-                return "wrong-identity"
             return "wrong-identity"  # a trailer that is not the project identity
     return "missing"
 

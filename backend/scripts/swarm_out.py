@@ -859,10 +859,6 @@ def _timed_out(path: str, todo: "dict | None" = None) -> int:
         print(json.dumps({"ok": False, "maybe_sent": True, "detail": (
             "no answer in time; the task may be running on the Hive. Check the Hive's own "
             "page (or `runs`) before sending it again"), **({"todo": todo} if todo else {})}))
-    elif path == "/dispatch/batch":
-        print(json.dumps({"ok": False, "maybe_sent": True, "detail": (
-            "no answer in time; some of the tasks may be running on Hives. Check `runs` "
-            "before sending any of them again")}))
     else:
         print(json.dumps({"ok": False, "detail": "no answer from the SwarmAI daemon in time"}))
     return 1

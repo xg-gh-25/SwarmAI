@@ -184,7 +184,7 @@ def _release_marker_authorizes_head(
     return True, f"CI green on HEAD {head[:8]} (run {data.get('run_id')})"
 
 
-def cmd_release_gate(args, reg) -> None:
+def cmd_release_gate(args) -> None:
     """CI-green gate for the release skill's Stage 7b (design A, run_9fec1fb1).
 
     --poll: do ONE `gh run list` check for the CI run on the CURRENT git HEAD.
@@ -226,9 +226,6 @@ def cmd_release_gate(args, reg) -> None:
             return head, root
         except (subprocess.TimeoutExpired, OSError):
             return None, None
-
-    def _head() -> str | None:
-        return _head_and_root()[0]
 
     if getattr(args, "clear", False):
         existed = marker.exists()
@@ -347,7 +344,7 @@ def cmd_release_gate(args, reg) -> None:
     sys.exit(1)
 
 
-def cmd_bind(args, reg) -> None:
+def cmd_bind(args) -> None:
     """CREATE→BIND→PULL: clone + index every binding of a project's bindings.yaml.
 
     The invokable entrypoint for the DDD binding layer — replaces the old python -c
@@ -584,7 +581,7 @@ def _summarize_learned(sync: dict) -> dict:
     return out
 
 
-def cmd_survey(args, reg) -> None:
+def cmd_survey(args) -> None:
     """Survey every repo a project owns and index its documents in place.
 
     Design 2026-10-27-new-brain-initial-ddd §5.2–§5.3. Writes
@@ -610,7 +607,7 @@ def cmd_survey(args, reg) -> None:
         sys.exit(1)
 
 
-def cmd_bootstrap_plan(args, reg) -> None:
+def cmd_bootstrap_plan(args) -> None:
     """Write a new brain's reading plan: which shard reads what, which shard owns which section.
 
     Design 2026-12-07-brain-setup-systematic §3.3 (``core.brain_bootstrap.plan``): from
@@ -645,7 +642,7 @@ def cmd_bootstrap_plan(args, reg) -> None:
     }, indent=2, ensure_ascii=False))
 
 
-def cmd_bootstrap_apply(args, reg) -> None:
+def cmd_bootstrap_apply(args) -> None:
     """Write a newborn brain's first entries from its bootstrap-entries.json, or with
     ``--entries-dir`` from every shard file of its reading plan in one run.
 
@@ -677,7 +674,7 @@ def cmd_bootstrap_apply(args, reg) -> None:
         sys.exit(1)
 
 
-def cmd_entry_contract(args, reg) -> None:
+def cmd_entry_contract(args) -> None:
     """Print a brain's entry contract and write it to .artifacts/bootstrap/entry-contract.json.
 
     Design 2026-10-27-new-brain-initial-ddd r12: the format of bootstrap-entries.json,
@@ -703,7 +700,7 @@ def cmd_entry_contract(args, reg) -> None:
                       "contract": entry_contract(project_dir)}, indent=2, ensure_ascii=False))
 
 
-def cmd_ddd_format(args, reg) -> None:
+def cmd_ddd_format(args) -> None:
     """Put a brain's four docs in the shape CDF writes (``core.ddd_format``): typed
     entries with their metadata line, in the skeleton sections their type belongs to;
     everything else moves, verbatim, to ``2-understanding/knowledge/``. Without
@@ -719,7 +716,7 @@ def cmd_ddd_format(args, reg) -> None:
         sys.exit(1)
 
 
-def cmd_project_agent_draft(args, reg) -> None:
+def cmd_project_agent_draft(args) -> None:
     """Draft a Brain's Project Agent definition (design 2026-10-28-project-agent-flow §5).
 
     Without ``--apply``: print the facts (repos, skills, gates, declared commands with
@@ -759,7 +756,7 @@ def cmd_project_agent_draft(args, reg) -> None:
         sys.exit(1)
 
 
-def cmd_classify_starter(args, reg) -> None:
+def cmd_classify_starter(args) -> None:
     """Which role a New Brain starter path takes: GOVERN (a git work tree, or a folder
     of them: bind each with ``bind --local``), DISTILL (a single file: read it into
     entries) or SHELF (a folder of documents: mount it for recall). The same answer
@@ -774,7 +771,7 @@ def cmd_classify_starter(args, reg) -> None:
     print(json.dumps(out))
 
 
-def cmd_ddd_skeleton_align(args, reg) -> None:
+def cmd_ddd_skeleton_align(args) -> None:
     """List (default) or add (--apply) the skeleton sections an existing brain lacks.
 
     Design 2026-10-27-new-brain-initial-ddd §5.10. A heading that only resembles a
@@ -915,7 +912,7 @@ def main() -> None:
         "release-gate": cmd_release_gate,
     }
     try:
-        handlers[args.command](args, None)  # 2nd arg: unused, kept for the handlers' signature
+        handlers[args.command](args)
     except json.JSONDecodeError:
         raise                                # a data error keeps its traceback
     except ValueError as e:

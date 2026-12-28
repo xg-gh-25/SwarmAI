@@ -365,9 +365,6 @@ cmd_release() {
     #     binary; a changed launchd job definition is reloaded instead)
     if [ "$daemon_was_running" = true ]; then
         _daemon_restart_after_deploy 30 || _warn "Daemon restart slow — try: ./prod.sh daemon restart"
-    elif launchctl print "$GUI_TARGET" &>/dev/null; then
-        _log "Service registered but not running — starting..."
-        cmd_daemon start || _warn "Daemon start failed — try: ./prod.sh daemon start"
     else
         _log "Starting daemon..."
         cmd_daemon start || _warn "Daemon start failed — try: ./prod.sh daemon start"

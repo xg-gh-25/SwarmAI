@@ -57,7 +57,6 @@ def can_write() -> bool:
 
 TIMEOUT = 60.0  # Wall-clock deadline for chat stream (cold model call can be slow)
 HEALTH_TIMEOUT = 5.0
-SMOKE_SESSION_PREFIX = "__smoke_test__"
 
 
 class SmokeResult:
@@ -156,7 +155,7 @@ async def _check_no_stuck_streaming(base_url: str, result: "SmokeResult") -> Non
 
 
 async def _check_disconnect_recovery(
-    base_url: str, agent_id: str, result: "SmokeResult", verbose: bool = False
+    base_url: str, agent_id: str, result: "SmokeResult"
 ) -> None:
     """E2E: inject a REAL mid-stream SSE drop and assert the backend recovers.
 
@@ -652,7 +651,7 @@ async def run_smoke(
     # pre-flight (busy daemon already early-returned). Skip-aware. NOTE: this is
     # a SECOND model call — it adds ~one cold-stream's wall-clock to full smoke;
     # accepted because no other layer exercises a real transport drop.
-    await _check_disconnect_recovery(base_url, agent_id, result, verbose)
+    await _check_disconnect_recovery(base_url, agent_id, result)
 
     return result
 

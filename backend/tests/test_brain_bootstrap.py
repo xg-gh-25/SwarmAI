@@ -344,7 +344,7 @@ def test_survey_cli_runs_the_sync(monkeypatch, tmp_path: Path, capsys) -> None:
     class A:
         project = "Acme"
 
-    cli.cmd_survey(A(), None)
+    cli.cmd_survey(A())
     assert seen == ["Acme"]
     assert json.loads(capsys.readouterr().out)["project"] == "Acme"
 

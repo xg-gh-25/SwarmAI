@@ -28,7 +28,6 @@ Integration:
 
 import argparse
 import re
-import shlex
 import sqlite3
 import subprocess
 import sys
@@ -131,14 +130,6 @@ def _run(cmd: str, cwd: Path | None = None) -> str:
         return result.stdout.strip() if result.returncode == 0 else ""
     except subprocess.TimeoutExpired:
         return ""
-
-
-def _count_pattern_in_dir(directory: Path, pattern: str) -> int:
-    """Count files matching a grep pattern in a directory."""
-    if not directory.exists():
-        return 0
-    result = _run(f"grep -rl {shlex.quote(pattern)} {shlex.quote(str(directory))} 2>/dev/null | wc -l")
-    return int(result.strip()) if result.strip().isdigit() else 0
 
 
 def _load_engines() -> list[dict]:
@@ -383,22 +374,7 @@ def check_staleness() -> list[dict]:
             continue
 
         # Check code pattern exists (implementation present)
-        if code_path.is_dir():
-            # For directories, check if pattern exists in any file
-            if "count_check" in check:
-                count = _count_pattern_in_dir(code_path, check["code_pattern"])
-                if count < check["count_check"]:
-                    warnings.append({
-                        "check": check["name"],
-                        "severity": "STALE",
-                        "message": (
-                            f"Expected {check['count_check']} matches for "
-                            f"'{check['code_pattern']}' in {check['code_file']}, "
-                            f"found {count}"
-                        ),
-                        "description": check["description"],
-                    })
-        elif code_path.exists():
+        if code_path.exists():
             code_content = code_path.read_text(encoding="utf-8")
             if not re.search(check["code_pattern"], code_content):
                 warnings.append({

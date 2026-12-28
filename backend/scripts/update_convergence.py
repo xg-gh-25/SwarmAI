@@ -111,16 +111,6 @@ def get_latest_version() -> str:
         return "unknown"
 
 
-def get_p0_current_release() -> str:
-    """Estimate P0 count for current release (from IMPROVEMENT.md What Failed)."""
-    imp = _ddd_doc(DDD_DIR, "IMPROVEMENT.md") if DDD_DIR.exists() else None
-    if not imp or not imp.exists():
-        return "?"
-    # Count entries mentioning P0/Sev-1/critical in the "What Failed" section
-    # This is a rough heuristic — manual review is more accurate
-    return "check"
-
-
 def generate_snapshot() -> dict:
     """Generate current metrics snapshot."""
     return {
@@ -198,7 +188,6 @@ def append_to_convergence(row: str) -> bool:
     else:
         # Append after the last | line in that section
         lines = text.split("\n")
-        insert_idx = len(lines)  # default: end
         in_section = False
         last_table_line = -1
         for i, line in enumerate(lines):

@@ -241,13 +241,13 @@ def test_the_command_writes_the_plan_and_names_stale_outputs(three: Path, monkey
     stale.parent.mkdir(parents=True)
     stale.write_text("[]")
     (stale.parent / ".product.json").write_text("[]")   # hidden: the apply never reads it
-    cli.cmd_bootstrap_plan(argparse.Namespace(project="Fleet", material=None), None)
+    cli.cmd_bootstrap_plan(argparse.Namespace(project="Fleet", material=None))
     out = json.loads(capsys.readouterr().out)
     assert out["stale_outputs"] == [(pl.ENTRIES_DIR / "old-shard.json").as_posix()]
     assert [s["id"] for s in out["shards"]] == [s["id"] for s in pl.make_plan(three)["shards"]]
     assert (three / pl.PLAN_FILE).is_file() and (three / ap.CONTRACT_FILE).is_file()
     with pytest.raises(SystemExit) as exc:
-        cli.cmd_bootstrap_plan(argparse.Namespace(project="Fleet", material=["rel.md"]), None)
+        cli.cmd_bootstrap_plan(argparse.Namespace(project="Fleet", material=["rel.md"]))
     assert exc.value.code == 2
 
 

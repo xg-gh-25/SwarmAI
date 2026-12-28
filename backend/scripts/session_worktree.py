@@ -531,10 +531,6 @@ def _reverse_applies(main: Path, tip: str, base: str) -> bool:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-#: the proofs ``landed`` tries, in order
-PROOFS = ("ancestor", "merge", "cherry", "reverse")
-
-
 def landed(main: Path, tip: str, base: str) -> "str | None":
     """Which proof shows the change of the commit *tip* is in the commit *base* (design
     docs/design/2026-12-14-session-worktree-sweep.md §3.2): ``ancestor`` (tip is in the

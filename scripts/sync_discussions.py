@@ -49,9 +49,6 @@ DOCS_DIR = Path("docs/discussions")
 README = "README.md"
 BASE_URL = f"https://github.com/{OWNER}/{REPO}/discussions"
 
-# Categories seen in the live repo (for the index Category column).
-CATEGORY_ORDER = ("Announcements", "General", "Ideas", "Q&A", "Show and tell")
-
 
 @dataclass
 class Discussion:

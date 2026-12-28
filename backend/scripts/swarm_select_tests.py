@@ -363,18 +363,16 @@ def touches_app_index(repo: Path, changed: list[str]) -> bool:
 
 
 def select_backend(repo: Path, changed: list[str], graph: dict[str, list[str]],
-                   cap: "int | None" = None, recent: list[str] | tuple = (),
                    sgraph: dict[str, list[str]] | None = None,
-                   depth: int = REVERSE_DEPTH) -> tuple[list[str], list[str], list[str]]:
-    """Return ``(selected, skipped_for_budget, changed_module_names)``.
+                   depth: int = REVERSE_DEPTH) -> tuple[list[str], list[str]]:
+    """Return ``(selected, changed_module_names)``.
 
-    Order: changed test files, then files that failed recently, then importers of
-    changed modules sorted by import distance (direct importers first; with
-    ``sgraph`` also transitive importers up to ``depth`` hops), ties broken by how
-    many changed modules a test imports directly. A test that names a changed
-    ``backend/scripts/*.py`` file by file name (a subprocess-driven CLI test) ranks as a
-    direct importer. Nothing is capped (``cap`` is accepted and ignored) and the skipped
-    list is always empty. A deleted module's importers are selected too.
+    Order: changed test files, then importers of changed modules sorted by import
+    distance (direct importers first; with ``sgraph`` also transitive importers up to
+    ``depth`` hops), ties broken by how many changed modules a test imports directly. A
+    test that names a changed ``backend/scripts/*.py`` file by file name (a
+    subprocess-driven CLI test) ranks as a
+    direct importer. Nothing is capped. A deleted module's importers are selected too.
     """
     changed_tests = [f for f in changed if _is_backend_test(f) and (repo / f).is_file()]
     # A skill card or expert file has no importers, yet the linters and the rule
@@ -410,16 +408,14 @@ def select_backend(repo: Path, changed: list[str], graph: dict[str, list[str]],
         for t in graph:
             if rank.get(t, (2, 0)) > (1, 0) and named.search(_read_text(repo / t)):
                 rank[t] = (1, 0)
-    rec = [f for f in dict.fromkeys(recent) if f not in changed_tests and (repo / f).is_file()]
-    skip = set(changed_tests) | set(rec)
+    skip = set(changed_tests)
     # Every direct importer (and every test naming a changed script) runs: no narrowing
     # by symbol name. Expert review 2026-10-19 showed name matching misses renames,
     # import rebinding, multi-line imports, getattr dispatch, multi-hop callers and
     # constructed subcommands: each a silent false green. The scope is fixed by the
     # change and never capped; a scope that does not fit one call continues in the next.
-    del cap
     importers = [t for t in sorted(rank, key=lambda t: (rank[t], t)) if t not in skip]
-    return changed_tests + rec + importers, [], [m for m, _ in mods]
+    return changed_tests + importers, [m for m, _ in mods]
 
 
 def transitive_unselected(repo: Path, sgraph: dict | None, graph: dict, changed: list[str],
@@ -496,7 +492,7 @@ def main(argv: "list[str] | None" = None) -> int:
     cache = _cache_dir(repo)
     sgraph = build_source_graph(repo, cache)
     graph = build_import_graph(repo, cache, sgraph)
-    selected, _, mods = select_backend(repo, changed, graph, sgraph=sgraph, depth=args.depth)
+    selected, mods = select_backend(repo, changed, graph, sgraph=sgraph, depth=args.depth)
     beyond = transitive_unselected(repo, sgraph, graph, changed, selected)
     checks = [{"id": e.get("id"), "cwd": e.get("cwd", "."), "argv": e.get("argv")}
               for e in validations_for(repo, changed)]

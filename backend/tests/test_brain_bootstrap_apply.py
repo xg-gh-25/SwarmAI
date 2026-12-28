@@ -254,7 +254,7 @@ def test_classify_starter(tmp_path: Path, capsys) -> None:
     roles = {}
     for name in ("r", "notes", "one.md", "nogit"):
         A.path = str(tmp_path / name)
-        cli.cmd_classify_starter(A(), None)
+        cli.cmd_classify_starter(A())
         roles[name] = json.loads(capsys.readouterr().out)["role"]
     assert roles == {"r": "GOVERN", "notes": "SHELF", "one.md": "DISTILL", "nogit": "SHELF"}
 
@@ -458,7 +458,7 @@ def test_the_contract_is_written_for_every_brain(brain: Path, tmp_path: Path, mo
     monkeypatch.setattr(cli, "_get_workspace", lambda: tmp_path)
     import argparse
     monkeypatch.setattr(survey, "owned_repos", lambda d: [])
-    cli.cmd_entry_contract(argparse.Namespace(project="Notes"), None)
+    cli.cmd_entry_contract(argparse.Namespace(project="Notes"))
     written = json.loads((lone / ap.CONTRACT_FILE).read_text())
     assert written == ap.entry_contract(lone)
     assert written["repos"]["owned"] == [] and "file:, url: or user" in written["repos"]["note"]
@@ -720,7 +720,7 @@ def test_a_single_entries_file_still_applies_as_before(brain: Path, tmp_path: Pa
     own.write_text(json.dumps([GOOD[0], BAD_SOURCE]), encoding="utf-8")
     with pytest.raises(SystemExit) as exc:           # a rejected entry: exit 1, as before
         cli.cmd_bootstrap_apply(argparse.Namespace(project="Acme", entries=str(own),
-                                                   entries_dir=None, dry_run=False), None)
+                                                   entries_dir=None, dry_run=False))
     assert exc.value.code == 1
     report = json.loads(capsys.readouterr().out)
     assert report["written"] == {"PRODUCT.md": 1}
@@ -743,7 +743,7 @@ def test_entries_dir_alone_reads_the_plans_directory(brain: Path, monkeypatch, c
     folder = _shards(brain, {"product.json": [GOOD[0]], "repo-acme.json": [GOOD[1]]})
     assert folder == brain / ENTRIES_DIR
     cli.cmd_bootstrap_apply(argparse.Namespace(project="Acme", entries=None, entries_dir="",
-                                               dry_run=False), None)
+                                               dry_run=False))
     report = json.loads(capsys.readouterr().out)
     assert report["written"] == {"PRODUCT.md": 1, "TECH.md": 1} and report["rejected"] == []
 

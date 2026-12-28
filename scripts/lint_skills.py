@@ -336,7 +336,6 @@ def corpus_files() -> list[Path]:
         # possible — an earlier version had one, and it was a tautology that could
         # never fire, sitting behind a comment claiming it caught dropped paths.
         listed_count = 0
-        skipped_binary = 0
         unreadable: list[str] = []
         for rel in listed.split("\0"):
             if not rel:
@@ -344,8 +343,7 @@ def corpus_files() -> list[Path]:
             p = _REPO_ROOT / rel
             listed_count += 1
             if p.suffix.lower() in _BINARY_SUFFIXES and _is_really_binary(p):
-                skipped_binary += 1  # examined and correctly skipped: no prose
-                continue
+                continue  # examined and correctly skipped: no prose
             if not p.is_file():
                 # Absent from disk, or a directory / symlink-to-directory. git
                 # tracks blobs, so either way the working tree disagrees with the

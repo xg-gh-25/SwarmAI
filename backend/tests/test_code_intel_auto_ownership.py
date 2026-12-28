@@ -329,7 +329,7 @@ def test_the_starter_kind_endpoint_and_the_cli_say_the_same(env, monkeypatch, ca
     r = client.get("/api/ddd/starter-kind", params={"path": str(env["repo"])})
     assert r.status_code == 200 and r.json()["role"] == "GOVERN"
     assert client.get("/api/ddd/starter-kind", params={"path": "/no/such"}).status_code == 400
-    cli.cmd_classify_starter(argparse.Namespace(path=str(env["repo"])), None)
+    cli.cmd_classify_starter(argparse.Namespace(path=str(env["repo"])))
     assert json.loads(capsys.readouterr().out) == r.json()
 
 

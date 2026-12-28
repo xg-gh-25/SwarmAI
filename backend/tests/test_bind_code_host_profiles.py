@@ -582,6 +582,6 @@ def test_an_unusable_profile_refuses_the_bind_before_anything_is_claimed(tmp_pat
     for flags in ({"local": str(tmp_path), "url": None}, {"local": None, "url": "https://github.com/acme/app"}):
         args = argparse.Namespace(project="Widget", relocate=None, source="agent", **flags)
         with pytest.raises(SystemExit) as exc:
-            cli.cmd_bind(args, None)
+            cli.cmd_bind(args)
         assert exc.value.code == 1
     assert claimed == []
