@@ -5,8 +5,8 @@ A ``swarm_out_plan`` block, like the dispatch card (core/swarm_out_card) and the
 Run card (core/swarm_run_card): written by the backend after a Bash result, from this
 machine's plan record (core/swarm_out_plans) and dispatch log, never from model text,
 and persisted as its own row. It holds ids and what this one call did; the desktop card
-(PlanCard) reads the plan's live state (``GET /swarm-out/plans?plan=``) and draws its
-graph. The packages a call sent get no dispatch card of their own.
+(PlanCard) reads the plan's live state (``GET /swarm-out/plans?plan=``) and lists its
+runs. The packages a call sent get no dispatch card of their own.
 
 Two paths, as for the dispatch card:
 

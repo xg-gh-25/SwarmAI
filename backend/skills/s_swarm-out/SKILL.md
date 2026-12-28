@@ -352,7 +352,7 @@ numbered text options ("reply with a number"). Only this question.
    `dispatch` after another (each waits for its Hive to come up). The plan keeps the
    packages and what each waits for on the Host, so nothing is lost when this
    conversation is compacted, and the person sees them as one plan card in this
-   conversation (its graph, each package's live state) and as one group in the chat's
+   conversation (its runs as one numbered list, each one's live state) and as one group in the chat's
    Runs tab and in Swarm Out. There are two ways in, and both send the packages the same way:
    each one's `spec` runs for you, then all of them go out in one batch (one dispatch's
    time for the whole batch, a few at a time), each dispatch naming the plan and its

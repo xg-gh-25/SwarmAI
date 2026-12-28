@@ -533,16 +533,19 @@ features:
       - desktop/src/services/canvasVersions.ts
     spec: specs/canvas-after-round-q5nx.spec.ts
   - id: plan-card-dag-p4c8
-    title: A dispatch-many of two packages is one plan card in the chat, and its nodes open their big cards
+    title: Two tasks sent with one dispatch-many are one plan card in the chat, its runs one numbered list
     reach: In a chat tab, the agent dispatches two tasks with one dispatch-many
-    expect: One plan card (no dispatch card) with both packages as nodes, still there after a reload; a node opens its big card saying the plan, the package and 1 / 2; J goes to the other package
+    expect: One plan card (no dispatch card) says what was sent by name and lists both runs, still there after a reload; a run opens its pop-up saying the work and 1 / 2, J goes to the other; while the Canvas shows Hive Runs the card is its title and counts
     target: app
     owns:
       - backend/core/swarm_out_plan_card.py
       - backend/core/swarm_out_dispatch_index.py
-      - desktop/src/components/swarm-out/PlanGraph.tsx
-      - desktop/src/components/swarm-out/planLayout.ts
+      - desktop/src/components/swarm-out/list/
       - desktop/src/pages/chat/components/PlanCard.tsx
+      - desktop/src/pages/chat/components/PlanCallSaid.tsx
+      - desktop/src/pages/chat/components/PlanCallNotes.tsx
+      - desktop/src/pages/chat/planCards.ts
+      - desktop/src/utils/canvasRuns.ts
     spec: specs/plan-card-dag-p4c8.spec.ts
   - id: chat-ref-names-j6vd
     title: An internal id in a reply reads as the name of the work it stands for

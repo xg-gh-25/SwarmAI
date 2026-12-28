@@ -1,7 +1,7 @@
 ---
 title: 计划 DAG 在对话里 — 一份派单计划在对话里是一张会动的图
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-28
 project: SwarmAI
 status: r2 design（r1 经一轮零上下文审查：代码引用 + 前提 + design-judgment，发现已在 r2 按原因改完，§10；mock r2 做过几何校验，§6.3）
 tags: [swarm-out, plan, chat, card, ui]
@@ -14,6 +14,10 @@ related:
 ---
 
 # 计划 DAG 在对话里
+
+> **2026-12-28 起，画法由 `docs/design/2026-12-28-swarm-out-and-settings.md`（"The plan card in a chat"）取代**：
+> 卡里是共享的编号清单（`components/swarm-out/list`），不再画图，`PlanGraph` 和 `planLayout` 已删除。
+> 本文仍然有效的是后端的卡块、`?plan=` 接口和共享的计划轮询（§4.1、§4.2）。
 
 ## 0. 一句话
 

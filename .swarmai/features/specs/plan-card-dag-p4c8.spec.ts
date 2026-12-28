@@ -2,11 +2,12 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import { freshTab, tabList, view } from './chat-helpers';
 
 // A dispatch-many of two packages draws ONE plan card in the chat, from the records the
-// call left (design docs/design/2026-11-30-plan-dag-in-chat.md §6.4): the scripted model's
+// call left (docs/design/2026-12-28-swarm-out-and-settings.md, "The plan card in a chat"): the scripted model's
 // Bash call (fixtures/model/scripts/plan-card.yaml) stands in for the CLI, the sandbox
 // having no Hive, and keeps the plan and its two dispatch log rows; the backend draws the
 // card and answers GET /swarm-out/plans?plan= itself. Only the runs answer is stubbed
-// (no Hive to ask): a node opens its big card, and J walks to the other package.
+// (no Hive to ask): a run opens in the pop-up, and J walks to the other one. While the chat's
+// Canvas shows Hive Runs the card is its title and counts.
 const PLAN = 'pl_0a1b2c3d';
 const TITLE = 'Trust boundary r6';
 const TITLES: Record<string, string> = { W1: 'Caller credentials, log only', W2: 'Gates read the system record' };
@@ -48,7 +49,7 @@ test.afterEach(async ({ request }) => {
   }
 });
 
-test('a dispatch-many of two packages is one plan card in the chat, its nodes open their big cards', { tag: '@start:chat' }, async ({ page, request }) => {
+test('a dispatch-many of two packages is one plan card in the chat, its runs one numbered list', { tag: '@start:chat' }, async ({ page, request }) => {
   test.setTimeout(150_000);
   let sid: string | null = null;
   await stubRuns(page, () => sid);
@@ -66,19 +67,19 @@ test('a dispatch-many of two packages is one plan card in the chat, its nodes op
   await expect(cards).toHaveCount(1);
   await expect(view(page)('dispatch-card')).toHaveCount(0);
   const card = cards.first();
-  await expect(card.getByTestId('plan-card-bar')).toContainText('Dispatched W1, W2 to Hives');
+  await expect(card.getByTestId('plan-card-bar')).toContainText(`Sent 2: ${TITLES.W1}; ${TITLES.W2}`);
   await expect(card.getByTestId('plan-card-title')).toHaveText(TITLE);
-  const graph = card.getByTestId('so-plan-graph');
-  await expect(graph.getByTestId('so-plan-pkg')).toHaveCount(2);
-  // the same card after a reload: the block is persisted, the graph read live
+  await expect(card.getByTestId('rl-run')).toHaveCount(2);
+  await expect(card).not.toContainText(/\bW[12]\b|pl_|so_/);
+  // the same card after a reload: the block is persisted, the list read live
   await page.reload();
   const mine = tabList(page).filter({ hasText: 'plan card walk' }).last();
   await mine.click();
   await expect(mine).toHaveAttribute('aria-selected', 'true');
   const again = view(page)('plan-card').first();
-  await expect(again.getByTestId('so-plan-pkg')).toHaveCount(2);
-  // a node opens its package's big card; J walks to the other package of the plan
-  await again.getByTestId('so-plan-pkg').filter({ hasText: 'W1' }).click();
+  await expect(again.getByTestId('rl-run')).toHaveCount(2);
+  // a run opens in the pop-up; J walks to the other run of the plan
+  await again.getByTestId('rl-row').first().click();
   const big = page.getByRole('dialog');
   await expect(big).toBeVisible();
   await expect(big.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W1 · 1 / 2`);
@@ -86,4 +87,12 @@ test('a dispatch-many of two packages is one plan card in the chat, its nodes op
   await expect(big.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W2 · 2 / 2`);
   await page.keyboard.press('Escape');
   await expect(big).toHaveCount(0);
+  // the Canvas shows the list: the card is its title and counts until the Canvas shows something else
+  await again.getByTestId('plan-card-canvas').click();
+  await expect(page.getByTestId('canvas-runs').getByTestId('rl-run')).toHaveCount(2);
+  await expect(again.getByTestId('plan-card-in-canvas')).toBeAttached();
+  await expect(again.getByTestId('rl-run')).toHaveCount(0);
+  await expect(again.getByTestId('rl-tally')).toBeAttached();
+  await page.getByTestId('canvas-tab-changes').click();
+  await expect(again.getByTestId('rl-run')).toHaveCount(2);
 });
