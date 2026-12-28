@@ -1372,8 +1372,8 @@ def test_the_daily_job_leaves_what_was_read_before_it_came_to_the_cleanup(rig):
 def test_the_newest_opus_is_asked_and_the_flagship_when_the_account_may_not_call_it(rig, monkeypatch):
     from botocore.exceptions import ClientError
     from core.ingestion import corrections
-    from model_registry import FLAGSHIP_MODEL, MODEL_NAMES, model_version, opus_models
-    newest = max((n for n in MODEL_NAMES if n.startswith("claude-opus-")), key=model_version)
+    from model_registry import FLAGSHIP_MODEL, MODEL_NAMES, _model_version, opus_models
+    newest = max((n for n in MODEL_NAMES if n.startswith("claude-opus-")), key=lambda n: _model_version(n, "claude-opus-"))
     assert opus_models() == list(dict.fromkeys([newest, FLAGSHIP_MODEL]))
     asked = []
 

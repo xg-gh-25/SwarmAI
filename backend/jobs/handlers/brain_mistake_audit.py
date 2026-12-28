@@ -67,7 +67,7 @@ import os
 import re
 import sqlite3
 import subprocess
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -503,10 +503,6 @@ def _before(conn: sqlite3.Connection, cand: dict, day: str) -> Optional[bool]:
             return bool(first) and first in committed
     prior = _written_on(conn, text)
     return None if prior is None else prior < day   # written that day is not "before" it
-
-
-def _outcome(prior: Optional[str], mistake_day: str, delivered: Optional[bool], stale: bool) -> str:
-    return _chain(None if prior is None else prior < mistake_day, delivered, stale)
 
 
 def _chain(before: Optional[bool], delivered: Optional[bool], stale: bool) -> str:

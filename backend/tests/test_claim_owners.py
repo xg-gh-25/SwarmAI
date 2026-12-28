@@ -475,6 +475,5 @@ def test_backend_json_of_a_dead_backend_whose_pid_was_taken_is_stale(tmp_path, l
     assert main._other_live_backend(str(path)) == pid
     path.write_text(json.dumps({"pid": pid, "owner": f"{pid}:1.0", "port": 1}))   # pid reused
     assert main._other_live_backend(str(path)) is None
-    assert main.read_backend_json(str(path)) is None
     path.write_text(json.dumps({"pid": pid, "port": 1}))                          # from before
     assert main._other_live_backend(str(path)) == pid

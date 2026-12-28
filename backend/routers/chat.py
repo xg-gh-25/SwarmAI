@@ -26,9 +26,6 @@ from core.task_repos import MAX_REPOS as _MAX_TASK_REPOS
 
 # ── Multi-session architecture ────────────────────────────────────
 import logging as _logging
-from typing import Optional
-
-_chat_logger = _logging.getLogger(__name__)
 
 # Lazy-initialized singletons — resolved on first chat request
 _session_router = None
@@ -138,7 +135,7 @@ def validate_content(content: list[dict]) -> list[dict]:
     return content
 
 
-def create_sse_error(code: str, message: str, detail: str = None, suggested_action: str = None) -> str:
+def create_sse_error(code: str, message: str) -> str:
     """Create an SSE-formatted error event."""
     error_data = {
         "type": "error",
@@ -146,10 +143,6 @@ def create_sse_error(code: str, message: str, detail: str = None, suggested_acti
         "message": message,
         "error": message,
     }
-    if detail:
-        error_data["detail"] = detail
-    if suggested_action:
-        error_data["suggested_action"] = suggested_action
     return f"data: {json.dumps(error_data)}\n\n"
 
 
@@ -1139,7 +1132,7 @@ async def _ssh_machine_state() -> dict:
     return await asyncio.to_thread(hive_ssh_mode.cert_state)
 
 
-from core.session_state import session_state_entry, bg_snapshot as _bg_snapshot  # noqa: E402,F401
+from core.session_state import session_state_entry  # noqa: E402
 
 
 @router.get("/sessions/streaming-state")

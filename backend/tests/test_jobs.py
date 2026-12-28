@@ -143,28 +143,28 @@ class TestCronUtils:
 
     def test_matches_wildcard(self):
         from jobs.cron_utils import _matches
-        assert _matches("*", 5, 0, 59) is True
+        assert _matches("*", 5) is True
 
     def test_matches_exact(self):
         from jobs.cron_utils import _matches
-        assert _matches("5", 5, 0, 59) is True
-        assert _matches("5", 6, 0, 59) is False
+        assert _matches("5", 5) is True
+        assert _matches("5", 6) is False
 
     def test_matches_range(self):
         from jobs.cron_utils import _matches
-        assert _matches("1-5", 3, 0, 6) is True
-        assert _matches("1-5", 6, 0, 6) is False
+        assert _matches("1-5", 3) is True
+        assert _matches("1-5", 6) is False
 
     def test_matches_step(self):
         from jobs.cron_utils import _matches
-        assert _matches("*/15", 0, 0, 59) is True
-        assert _matches("*/15", 15, 0, 59) is True
-        assert _matches("*/15", 7, 0, 59) is False
+        assert _matches("*/15", 0) is True
+        assert _matches("*/15", 15) is True
+        assert _matches("*/15", 7) is False
 
     def test_matches_comma(self):
         from jobs.cron_utils import _matches
-        assert _matches("8,14,20", 14, 0, 23) is True
-        assert _matches("8,14,20", 10, 0, 23) is False
+        assert _matches("8,14,20", 14) is True
+        assert _matches("8,14,20", 10) is False
 
 
 # ── System Jobs ────────────────────────────────────────────────────────

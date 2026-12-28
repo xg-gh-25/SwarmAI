@@ -19,7 +19,6 @@ All responses use snake_case field names per backend convention.
 Requirements: 6.1, 6.2, 6.7
 """
 
-import logging
 import re
 
 from fastapi import APIRouter
@@ -53,8 +52,6 @@ def _mask_email(email: str) -> str:
     """Mask an email as ``ab***@domain`` — keeps the domain, masks the local part."""
     local, _, domain = email.partition("@")
     return f"{_mask_value(local)}@{domain}" if domain else _mask_value(email)
-
-logger = logging.getLogger(__name__)
 
 tscc_router = APIRouter()
 

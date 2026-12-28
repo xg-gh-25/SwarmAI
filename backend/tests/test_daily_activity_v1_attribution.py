@@ -75,7 +75,7 @@ def test_v1_landed_commit_is_attributed_to_its_session_only(tmp_path, monkeypatc
     o_shas, o_ids = _session_run_evidence("session_other", workspace)
     assert not o_shas and not o_ids
     assert _get_session_git_commits(
-        repo, since, session_files=[str(repo / "a.py")], session_shas=o_shas,
+        repo, since, session_shas=o_shas,
         session_run_ids=o_ids, call_windows=[]) == []
 
 
@@ -92,11 +92,11 @@ def test_a_commit_is_attributed_by_its_subject_even_outside_the_call_window(tmp_
         subprocess.run(git + ["add", "-A"], check=True)
         subprocess.run(git + ["commit", "-qm", subject], check=True)
     since = datetime.now() - timedelta(hours=1)
-    out = _get_session_git_commits(repo, since, session_files=[], session_shas=set(),
+    out = _get_session_git_commits(repo, since, session_shas=set(),
                                    call_windows=[], session_run_ids=set(),
                                    subjects=[("Mine: the parser skips", True)])
     assert len(out) == 1 and "Mine: the parser skips blank lines" in out[0]
-    exact = _get_session_git_commits(repo, since, session_files=[], session_shas=set(),
+    exact = _get_session_git_commits(repo, since, session_shas=set(),
                                      call_windows=[], session_run_ids=set(),
                                      subjects=[("Mine: the parser skips", False)])
     assert exact == []          # an uncut subject must match the whole subject

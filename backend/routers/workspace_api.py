@@ -342,8 +342,6 @@ def _get_git_status(workspace_root: Path, pathspec: str | None = None) -> dict[s
             status_map[filepath] = "renamed"
         elif xy == "??":
             status_map[filepath] = "untracked"
-        elif xy == "!!":
-            status_map[filepath] = "ignored"
         elif "D" in xy:
             status_map[filepath] = "deleted"
         elif "A" in xy:
@@ -379,8 +377,7 @@ def _build_tree(
     descend a symlinked directory (it may point out of the repo).
     Directories carry ``changed_count``: how many changed entries sit under them.
 
-    Each node is a plain dict matching ``TreeNodeResponse`` fields so it
-    can be serialised directly by FastAPI.
+    Each node is a plain dict, so it can be serialised directly by FastAPI.
     """
     if depth <= 0:
         return []
@@ -490,36 +487,17 @@ def _build_tree(
     return result
 
 
-def _collect_subrepo_status(
-    entry: Path, rel_prefix: str, items: list[tuple[str, str]]
-) -> None:
-    """If *entry* is a symlink pointing to a separate git repo, run git status
-    on that repo and append results (re-keyed under *rel_prefix*) to *items*.
-
-    Handles both standard repos (.git is a directory) and worktrees (.git is
-    a file containing ``gitdir: ...``).
-    """
-    if entry.is_symlink() and entry.is_dir():
-        try:
-            resolved = entry.resolve()
-            git_path = resolved / ".git"
-            if git_path.is_dir() or git_path.is_file():
-                sub_status = _get_git_status(resolved)
-                for sp, ss in sub_status.items():
-                    items.append((f"{rel_prefix}/{sp}", ss))
-        except OSError:
-            pass
-
-
 def _collect_subrepo_status_cached(
     entry: Path,
     rel_prefix: str,
     items: list[tuple[str, str]],
     get_status: Callable[[Path], dict[str, str]],
 ) -> None:
-    """Like _collect_subrepo_status but uses a cached git-status getter.
+    """If *entry* is a symlink pointing to a separate git repo, run git status
+    on that repo and append results (re-keyed under *rel_prefix*) to *items*.
 
-    The *get_status* callable should be a per-invocation cached function
+    Handles both standard repos (.git is a directory) and worktrees (.git is
+    a file containing ``gitdir: ...``). The *get_status* callable should be a per-invocation cached function
     that deduplicates git status calls across ETag computation and tree building.
     """
     if entry.is_symlink() and entry.is_dir():
@@ -2376,7 +2354,6 @@ async def rename_item(request: FolderRenameRequest, http: Request):
     # SYSTEM_MANAGED_FOLDERS protects the folders themselves from being
     # renamed/deleted (checked above for old_path).  Users should be able
     # to move files into Knowledge/, Knowledge/Designs/, Projects/, etc.
-    normalized_new = request.new_path.replace("\\", "/").strip("/")
 
     old_target = _validate_relative_path(request.old_path, expanded_path)
     new_target = _validate_relative_path(request.new_path, expanded_path)

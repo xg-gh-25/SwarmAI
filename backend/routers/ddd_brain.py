@@ -48,15 +48,11 @@ from __future__ import annotations
 
 import asyncio
 from core import executors
-import hashlib
-import json
 import logging
 import os
 import subprocess
-import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -197,32 +193,10 @@ def _run_facts(ws: Path) -> dict[str, dict]:
 
 # ─── Git: per-file marks of the brain detail view (read-only, no index lock) ──
 
-def _file_git_status(project_dir: Path, file_rel: str) -> str:
-    """Git status of a single project-relative file: clean|modified|untracked|…"""
-    ws = _workspace_root()
-    if not (ws / ".git").exists():  # .exists(): a worktree/submodule has .git as a FILE
-        return "clean"
-    try:
-        rel = (project_dir.relative_to(ws) / file_rel).as_posix()
-    except ValueError:
-        rel = file_rel
-    try:
-        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
-            ["git", "status", "--porcelain", "-z", "-unormal", "--", rel],
-            cwd=str(ws), capture_output=True, text=True, timeout=5,
-            env=_GIT_READ_ENV(),
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return "clean"
-    if result.returncode != 0 or not result.stdout.strip("\0").strip():
-        return "clean"
-    xy = result.stdout.split("\0")[0][:2]
-    return _map_git_xy(xy)
-
 
 def _map_git_xy(xy: str) -> str:
-    """Map a porcelain XY code to our status vocabulary (SSOT for _file_git_status
-    + _batch_git_status — one mapping, no drift)."""
+    """Map a porcelain XY code to our status vocabulary (read by
+    ``_batch_git_status``)."""
     if "U" in xy:
         return "conflicting"
     if "R" in xy:
@@ -240,8 +214,8 @@ def _batch_git_status(project_dir: Path) -> dict[str, str]:
     """ONE `git status --porcelain -z` over the project subtree → {ws-rel path →
     status} (run_43dc94f6 perf). Replaces N per-file forks in the detail view.
 
-    Keyed by WORKSPACE-relative posix path (same string _file_git_status builds at
-    line ~205: project_dir.relative_to(ws)/file_rel), so a member lookup is
+    Keyed by WORKSPACE-relative posix path (``project_dir.relative_to(ws)/file_rel``,
+    as the detail view builds it), so a member lookup is
     `.get(ws_rel, "clean")` — a file NOT in porcelain (unchanged, or gitignored per
     STEERING #5) is absent → caller defaults "clean", identical to the per-file
     "empty stdout → clean". Scoped `-- <project_rel>` so git scans only this subtree
@@ -791,7 +765,7 @@ def _brain_detail(project_dir: Path) -> dict:
 
     def _git_of(rel: str) -> str:
         # Look up the member's WS-relative path in the batch dict (parity with the old
-        # per-file _file_git_status key); absent (unchanged/gitignored) → "clean".
+        # per-file key); absent (unchanged/gitignored) → "clean".
         try:
             ws_rel = (project_dir.relative_to(ws) / rel).as_posix()
         except ValueError:

@@ -533,7 +533,6 @@ The learning system tracks which briefing suggestions the user acts on:
 |--------|------|-----------|-----------|
 | Signal digest | `signal_digest.json` | 48 hours | 3 items |
 | Job results | `.job-results.jsonl` | 24 hours | 5 items |
-| Health alerts | `health_findings.json` | Current | All critical/warning |
 | Skill health | `skill_health.json` | Current | MED-confidence recs |
 
 **Sanitization:** `_sanitize_prompt_field()` strips control characters, collapses excessive markdown, prevents prompt injection in external content.

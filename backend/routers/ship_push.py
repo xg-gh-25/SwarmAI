@@ -50,15 +50,12 @@ grant's question and the hold's Needs You card on top of these routes.
 """
 from __future__ import annotations
 
-import logging
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from core import caller_identity, executors, ship_engine, ship_ledger, ship_policy
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ship", tags=["ship"])
 
@@ -187,7 +184,6 @@ async def ship_hold(body: HoldBody, request: Request):
 async def ship_release(body: LandingBody, request: Request):
     return await _run(ship_engine.owner_release, caller_identity.of_request(request), body.repo,
                       body.landing)
-
 
 
 @router.post("/delivered")

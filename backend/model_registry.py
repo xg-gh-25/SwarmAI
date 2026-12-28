@@ -332,22 +332,6 @@ def _model_version(base: str, family: str) -> tuple[int, int] | None:
     return (major, minor)
 
 
-def model_version(model: str | None) -> tuple[str, int, int] | None:
-    """Return ``(family, major, minor)`` for any known Claude family member.
-
-    Used to rank models across families — an opus-only ranking spuriously fails
-    the moment a sonnet becomes the flagship.
-    """
-    base = normalize_short_name(model)
-    if not base:
-        return None
-    for family in _LARGE_CONTEXT_FAMILIES + ("claude-haiku-",):
-        version = _model_version(base, family)
-        if version is not None:
-            return (family, version[0], version[1])
-    return None
-
-
 def _opus_version(base: str) -> tuple[int, int] | None:
     """Parse an OPUS short name into a comparable ``(major, minor)`` tuple.
 

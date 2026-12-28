@@ -24,7 +24,6 @@ Key public symbols:
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import subprocess
@@ -50,36 +49,6 @@ def _clean_subject(subject: str) -> str:
     """A commit subject safe to put inside a markdown code span on one line."""
     subject = " ".join(subject.replace("`", "'").split())
     return subject if len(subject) <= _SUBJECT_MAX else subject[:_SUBJECT_MAX - 1] + "…"
-
-
-def _touches_session_file(commit_files: list[str], session_files: list[str],
-                          repo_path: Path | None = None) -> bool:
-    """True when a commit changed a file this session wrote.
-
-    Commit paths are repo-relative (``backend/core/x.py``). Session paths count
-    only when absolute: a relative Bash target (``> out.txt``) has no known
-    directory, so it cannot be tied to a repo. An absolute path matches when it
-    ends with the commit path on a component boundary -- which also covers a
-    worktree of the repo (``.../wt-topic/backend/core/x.py``). A commit path with
-    no directory (``README.md``, ``VERSION``) is too common to match by suffix,
-    so for it the session path must lie in ``repo_path`` itself.
-    """
-    root = str(repo_path).rstrip("/") + "/" if repo_path else None
-    abs_files = [sf.strip() for sf in session_files if sf and sf.strip().startswith("/")]
-    for cf in commit_files:
-        cf = cf.strip()
-        if cf.startswith("./"):
-            cf = cf[2:]
-        if not cf:
-            continue
-        top_level = "/" not in cf
-        for sf in abs_files:
-            if top_level:
-                if root and sf == root + cf:
-                    return True
-            elif sf.endswith("/" + cf):
-                return True
-    return False
 
 
 # A command that writes commits: a git write subcommand (options like -C/-c
@@ -211,7 +180,6 @@ def _get_session_git_commits(
     repo_path: Path,
     since: datetime,
     max_commits: int = 15,
-    session_files: list[str] | None = None,
     session_shas: "set[str] | None" = None,
     call_windows: "list[tuple[float, float, bool]] | None" = None,
     session_run_ids: "set[str] | None" = None,
@@ -228,23 +196,21 @@ def _get_session_git_commits(
         repo_path: Path to a git repository (or any directory — non-repos
             return empty).
         since: Only include commits after this timestamp.
-        until: In attribution mode, drop commits made after this time (a row
+        until: Drop commits made after this time (a row
             covers one day; a run landed later belongs to that later day).
         subjects: ``(subject, cut)`` this session's git commit commands wrote
             (``commit_subjects``); a commit with that subject (starting with it when
             cut) is its own.
         max_commits: Maximum number of commits to return.
-        session_files / session_shas / session_run_ids / call_windows: when
-            any is given, attribution mode. A commit is this session's when
+        session_shas / session_run_ids / call_windows: the evidence. A commit is this session's when
             (a) a pipeline run of the session landed it (its SHA is in
             ``session_shas``, or its message names a run in
             ``session_run_ids``), or (b) its committer time falls inside one
             of the session's own git-writing Bash calls. Changed files are
-            NOT evidence when the transcript is known: concurrent sessions edit
+            NOT evidence: concurrent sessions edit
             the same hot files in the same minutes (measured: that rule
-            attributed another session's run commit). Without call windows (no
-            transcript) it falls back to (a) plus touched files. Without any of
-            them every commit in the window is returned -- the old leak.
+            attributed another session's run commit). Without any evidence
+            nothing is returned.
     """
     if not repo_path.is_dir():
         return []
@@ -256,25 +222,17 @@ def _get_session_git_commits(
         return []
 
     since_str = since.strftime("%Y-%m-%dT%H:%M:%S")
-    attributing = (session_files is not None or session_shas is not None
-                   or call_windows is not None or session_run_ids is not None)
-    files = list(session_files or [])
     shas = set(session_shas or ())
     run_ids = set(session_run_ids or ())
     windows = [w for w in (call_windows or []) if w[2]]
     subjects = [(x, cut) for x, cut in (subjects or []) if len(x) >= _MIN_SUBJECT]
-    if attributing and not shas and not run_ids and not windows and not subjects \
-            and not (files and call_windows is None):
+    if not shas and not run_ids and not windows and not subjects:
         return []  # no evidence that this session made any commit
     try:
-        if not attributing:
-            cmd = ["git", "log", f"--since={since_str}", f"--max-count={max_commits}",
-                   "--oneline", "--no-decorate"]
-        else:
-            # Bounded scan (300 commits, ~0.1-0.3 s here), then attribute.
-            cmd = ["git", "log", f"--since={since_str}", "--max-count=300",
-                   "--no-decorate", "--no-merges", "--name-only",
-                   "--format=\x1e%H %h %ct %s\x1f%b\x1f"]
+        # Bounded scan (300 commits, ~0.1-0.3 s here), then attribute.
+        cmd = ["git", "log", f"--since={since_str}", "--max-count=300",
+               "--no-decorate", "--no-merges",
+               "--format=\x1e%H %h %ct %s\x1f%b\x1f"]
         result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             cmd,
             cwd=str(repo_path),
@@ -284,8 +242,6 @@ def _get_session_git_commits(
         )
         if result.returncode != 0:
             return []
-        if not attributing:
-            return [line.strip() for line in result.stdout.strip().splitlines() if line.strip()]
         out: list[str] = []
         for rec in result.stdout.split("\x1e"):
             parts = rec.split("\x1f")
@@ -305,9 +261,6 @@ def _get_session_git_commits(
             if not mine and subjects:
                 mine = any(subject.startswith(x) if cut else subject.strip() == x
                            for x, cut in subjects)
-            if not mine and call_windows is None:
-                changed = [ln for ln in parts[2].splitlines() if ln.strip()]
-                mine = _touches_session_file(changed, files, repo_path)
             if mine:
                 out.append(f"{short} {_clean_subject(subject)}")
                 if len(out) >= max_commits:
@@ -365,7 +318,7 @@ def _open_problem_titles(workspace: "Path | None" = None) -> list[str]:
         return []
 
 
-def recover_crash_checkpoint(workspace_dir: Path | None = None) -> bool:
+def recover_crash_checkpoint() -> bool:
     """Remove the checkpoint JSON a crashed session left behind.
 
     Called at startup. The day's activity row needs nothing from it: the session's
@@ -508,12 +461,12 @@ def _before_summary(workspace: Path, session_id: str, day: date,
     return open_problems, earlier_row(workspace, session_id, day)
 
 
-def _day_commits(since: str, files: list[str], session_id: str, covered: list[dict],
+def _day_commits(since: str, session_id: str, covered: list[dict],
                  until: "datetime | None", workspace: Path) -> list[str]:
     """``_capture_git_activity`` with the evidence the *covered* messages hold (each one's
     JSON is parsed for it). Blocking."""
     return DailyActivityExtractionHook._capture_git_activity(
-        since, files, session_id, _bash_call_windows(covered), until, workspace,
+        since, session_id, _bash_call_windows(covered), until, workspace,
         commit_subjects(covered))
 
 
@@ -571,7 +524,7 @@ async def summarize_session_day(
         except ValueError:
             until = None
     summary.git_commits = await executors.run_in(
-        "subprocess", _day_commits, window_start, list(summary.files_modified or []),
+        "subprocess", _day_commits, window_start,
         context.session_id, covered, until, workspace,
     )
     if not summary.enriched and not summary.summary_sentence and summary.git_commits:
@@ -754,7 +707,6 @@ class DailyActivityExtractionHook:
 
     @staticmethod
     def _capture_git_activity(session_start_iso: str,
-                              session_files: list[str] | None = None,
                               session_id: str = "",
                               call_windows: "list[tuple[float, float, bool]] | None" = None,
                               until: "datetime | None" = None,
@@ -769,7 +721,6 @@ class DailyActivityExtractionHook:
         most 15. Empty list on any failure.
         """
         run_shas, run_ids = _session_run_evidence(session_id, workspace)
-        session_files = list(session_files or [])
         try:
             since = datetime.fromisoformat(session_start_iso.replace("Z", "+00:00"))
         except (ValueError, TypeError):
@@ -822,7 +773,7 @@ class DailyActivityExtractionHook:
             seen.add(key)
             if repo_path.is_dir() and (repo_path / ".git").exists():
                 commits += _get_session_git_commits(
-                    repo_path, since, session_files=session_files,
+                    repo_path, since,
                     session_shas=run_shas, call_windows=call_windows,
                     session_run_ids=run_ids, until=until, subjects=subjects)
                 if len(commits) >= 15:

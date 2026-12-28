@@ -76,24 +76,6 @@ def hook_context():
 
 
 # --------------------------------------------------------------------------
-# Light refresh
-# --------------------------------------------------------------------------
-
-class TestLightRefresh:
-    def test_extract_title_from_frontmatter(self, hook, tmp_path):
-        """Extract title from YAML frontmatter."""
-        f = tmp_path / "test.md"
-        f.write_text('---\ntitle: "My Title"\n---\n\n# Heading\n')
-        assert hook._extract_title(f) == "My Title"
-
-    def test_extract_title_from_heading(self, hook, tmp_path):
-        """Extract title from first # heading when no frontmatter."""
-        f = tmp_path / "test.md"
-        f.write_text("# My Heading\n\nContent.\n")
-        assert hook._extract_title(f) == "My Heading"
-
-
-# --------------------------------------------------------------------------
 # Hot/Cold Knowledge Index
 # --------------------------------------------------------------------------
 

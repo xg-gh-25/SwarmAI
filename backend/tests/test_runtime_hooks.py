@@ -83,7 +83,7 @@ class TestCrashCheckpointRecovery:
         ws = tmp_path / ".swarm-ai" / "SwarmWS"
         ws.mkdir(parents=True)
         with mock.patch("hooks.daily_activity_hook.STATE_DIR", state_dir):
-            assert recover_crash_checkpoint(workspace_dir=ws) is True
+            assert recover_crash_checkpoint() is True
         assert not checkpoint.exists()
         assert not (ws / "Knowledge" / "DailyActivity").exists()
 

@@ -13,7 +13,6 @@ import json
 from core import executors
 import logging
 import re
-import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,7 +111,6 @@ async def list_todo_history(
 ):
     """History view — DB recent rows (bypassing the list() soft-filter) merged with
     cold archive rows. Most-recent-first, absolute timestamps (Gate-1 E)."""
-    import asyncio
     db_rows = await db.todos.list_history(limit=limit, window_days=window_days)
     archive_rows = (
         await executors.run_nav(_load_archive_rows) if include_archive else []
@@ -660,7 +658,6 @@ async def upload_todo_attachment(todo_id: str, request: Request):
             dest.write_bytes(data)
             return dest.stat().st_size, dest.name  # type: ignore[return-value]
 
-        import asyncio
         size, final_name = await executors.run_nav(_write)
 
         from jobs.paths import SWARMWS
@@ -702,7 +699,6 @@ async def delete_todo_attachment(todo_id: str, attachment_id: str):
         if str(dest).startswith(str(target_dir)) and dest.is_file():
             def _rm():
                 dest.unlink(missing_ok=True)
-            import asyncio
             await executors.run_nav(_rm)
     await db.todo_attachments.delete(attachment_id)
     logger.info("ToDo %s attachment %s deleted", todo_id[:8], attachment_id[:8])

@@ -12,7 +12,6 @@ Endpoints:
 """
 
 import json
-import logging
 import os
 from pathlib import Path
 
@@ -38,7 +37,6 @@ from utils.mcp_validation import (
     validate_config_entry,
 )
 
-logger = logging.getLogger(__name__)
 # a job may not install or change what this router writes (core/caller_policy.py)
 router = APIRouter(dependencies=[Depends(refuse_job_writes)])
 

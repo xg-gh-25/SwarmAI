@@ -81,56 +81,6 @@ class TestBackendJsonLifecycle:
         # Should not raise
         remove_backend_json(path=str(json_path))
 
-    def test_read_backend_json_valid(self, tmp_path):
-        """read_backend_json returns parsed data for a valid file."""
-        from main import read_backend_json
-
-        json_path = tmp_path / "backend.json"
-        json_path.write_text(json.dumps({
-            "pid": os.getpid(),  # current process — alive
-            "port": 18321,
-            "mode": "daemon",
-            "started_at": "2026-03-27T14:00:00+08:00",
-        }))
-
-        data = read_backend_json(path=str(json_path))
-        assert data is not None
-        assert data["port"] == 18321
-
-    def test_read_backend_json_stale_pid(self, tmp_path):
-        """read_backend_json returns None for a stale (dead) PID."""
-        from main import read_backend_json
-
-        json_path = tmp_path / "backend.json"
-        # PID 999999999 is almost certainly not running
-        json_path.write_text(json.dumps({
-            "pid": 999999999,
-            "port": 18321,
-            "mode": "daemon",
-            "started_at": "2026-03-27T14:00:00+08:00",
-        }))
-
-        data = read_backend_json(path=str(json_path))
-        assert data is None, "Should return None for dead PID"
-
-    def test_read_backend_json_missing_file(self, tmp_path):
-        """read_backend_json returns None if file doesn't exist."""
-        from main import read_backend_json
-
-        json_path = tmp_path / "nonexistent.json"
-        data = read_backend_json(path=str(json_path))
-        assert data is None
-
-    def test_read_backend_json_corrupt_file(self, tmp_path):
-        """read_backend_json returns None for corrupt JSON."""
-        from main import read_backend_json
-
-        json_path = tmp_path / "backend.json"
-        json_path.write_text("not valid json {{{")
-
-        data = read_backend_json(path=str(json_path))
-        assert data is None
-
 
 # ---------------------------------------------------------------------------
 # AC6: _detect_run_mode

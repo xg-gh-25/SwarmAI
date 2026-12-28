@@ -12,7 +12,6 @@ what it can, logs what it can't.  Heavy work runs in a thread pool to
 avoid blocking the asyncio event loop.  Budget: <3s light, <10s deep.
 """
 
-import asyncio
 import json
 import logging
 import os
@@ -45,15 +44,6 @@ logger = logging.getLogger(__name__)
 # second detector here — it WILL drift.
 
 
-# Pipeline-internal decision prefixes to filter before DDD cultivation.
-# These are pipeline validator output, not user decisions.
-# Keep: "user override:", "standing rule:", architecture decisions.
-_DECISION_NOISE_PREFIXES = (
-    "→ Recommend:", "├─", "publish --validate",
-    "advance →", "run-", "0/", "1/", "2/", "3/", "4/", "5/",
-)
-
-
 # OS-Eval canary runtime state under .context/ (written by _run_eval_canary).
 # Session tier → _CANARY_STATE_FILE (contract unchanged); daily tier →
 # _CANARY_DAILY_STATE_FILE (+ its md_lock sidecar ``<name>.lock``), kept separate
@@ -61,7 +51,6 @@ _DECISION_NOISE_PREFIXES = (
 _CANARY_STATE_FILE = ".eval-canary.json"
 _CANARY_DAILY_STATE_FILE = ".eval-canary-daily.json"
 _CANARY_DAYS_KEPT = 30  # per-day quick-check record in the daily state (``days``)
-_CANARY_STATE_PREFIX = ".eval-canary"
 # Daily tier: per-case cap = the manual-run cap in eval_runner.eval_canary_pass.
 _CANARY_DAILY_CASE_TIMEOUT = 20
 # runtime_health: eval_runner.eval_runtime_health caps at 30s with a 15s floor.
@@ -777,9 +766,6 @@ class ContextHealthHook:
         #     longer invisible for the daemon's whole lifetime. (run_e9861490)
         findings += self._check_recall_degradation()
 
-        # Persist findings (read by the Engine metrics view)
-        self._persist_findings(root, findings)
-
         # Report
         if findings:
             logger.warning(
@@ -1088,7 +1074,6 @@ class ContextHealthHook:
         stale_patterns = [
             (r"NOT yet (?:created|built|implemented|shipped)", "NOT yet"),
             (r"TODO:\s+\w", "TODO:"),
-            (r"not yet built", "not yet built"),
             (r"\bdeferred\b|\bon hold\b", "deferred/on hold"),  # only flag if > 30d
         ]
         today = date.today()
@@ -1406,53 +1391,6 @@ class ContextHealthHook:
 
         return findings
 
-    def _persist_findings(self, root: Path, findings: list[str]) -> None:
-        """Write findings to health_findings.json (read by the Engine metrics view).
-
-        The proactive intelligence system reads this file at session start
-        to surface health alerts. Structured as:
-        {
-            "timestamp": "ISO8601",
-            "findings": [{"level": "warning|info|critical", "message": "..."}]
-        }
-        A ``memory_health`` result an older file carries (written by the retired
-        weekly memory-health job) is kept as it is.
-        """
-        import json
-
-        findings_dir = root / "Services" / "swarm-jobs"
-        findings_dir.mkdir(parents=True, exist_ok=True)
-        findings_file = findings_dir / "health_findings.json"
-
-        structured = []
-        for f in findings:
-            level = "critical" if f.startswith("EMPTY") else \
-                    "warning" if any(f.startswith(p) for p in ("UNCOMMITTED", "STALE", "MISSING")) else \
-                    "info"
-            structured.append({"level": level, "message": f})
-
-        data = {
-            "timestamp": datetime.now().isoformat(),
-            "findings": structured,
-        }
-
-        try:
-            # Keep the stored memory_health result of the retired weekly job (stored data)
-            if findings_file.exists():
-                try:
-                    prev = json.loads(findings_file.read_text(encoding="utf-8"))
-                    if prev.get("memory_health"):
-                        data["memory_health"] = prev["memory_health"]
-                except (json.JSONDecodeError, OSError):
-                    pass
-
-            findings_file.write_text(
-                json.dumps(data, indent=2, default=str),
-                encoding="utf-8",
-            )
-        except OSError as e:
-            logger.warning("Failed to persist health findings: %s", e)
-
     # ------------------------------------------------------------------
     # Retention Policies
     # ------------------------------------------------------------------
@@ -1558,34 +1496,3 @@ class ContextHealthHook:
             if entry_date is not None and entry_date < cutoff:
                 out.append(stripped)
         return out
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
-
-    @staticmethod
-    def _extract_title(filepath: Path) -> Optional[str]:
-        """Read first markdown heading or YAML title from a file."""
-        try:
-            with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-                in_frontmatter = False
-                for i, line in enumerate(f):
-                    if i == 0 and line.strip() == "---":
-                        in_frontmatter = True
-                        continue
-                    if in_frontmatter:
-                        if line.strip() == "---":
-                            in_frontmatter = False
-                            continue
-                        if line.startswith("title:"):
-                            title = line.split(":", 1)[1].strip().strip("\"'")
-                            return title
-                        continue
-                    if line.startswith("# "):
-                        return line[2:].strip()
-                    if i > 15:
-                        break
-        except Exception:
-            pass
-        return None

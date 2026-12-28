@@ -3,13 +3,12 @@
 On macOS and Windows ``services/Swarm-Jobs`` opens ``Services/swarm-jobs``, and
 ``Path.resolve()`` keeps the letters it was given. A rule that compares paths as text then
 says "not mine" about the very file it guards. ``on_disk`` gives such a rule the name the
-disk has for every part that exists; for a last part that does not exist yet it says, with
-``same_name``, whether two names would be one file there.
+disk has for every part that exists.
 
 A disk that tells the letters apart (most Linux ones) is left as it is: there the other
 spelling is another file.
 
-Exports: on_disk, same_name, folds_case, fold.
+Exports: on_disk, folds_case, fold.
 """
 from __future__ import annotations
 
@@ -40,11 +39,6 @@ def folds_case(folder: Path) -> bool:
         except OSError:
             return False
     return False
-
-
-def same_name(a: str, b: str, folder: Path) -> bool:
-    """Whether *a* and *b* name one file in *folder*."""
-    return a == b or (fold(a) == fold(b) and folds_case(folder))
 
 
 def on_disk(path: Path | str) -> Path:

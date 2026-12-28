@@ -84,7 +84,7 @@ import time
 from collections import OrderedDict
 from typing import Callable
 
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from config import settings
 from core import executors

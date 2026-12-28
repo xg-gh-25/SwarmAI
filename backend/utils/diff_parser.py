@@ -28,7 +28,6 @@ class DiffHunk:
     new_count: int
     added_lines: List[str] = field(default_factory=list)
     removed_lines: List[str] = field(default_factory=list)
-    context_before: str = ""
 
 
 # Regex for unified diff hunk headers: @@ -old_start,old_count +new_start,new_count @@

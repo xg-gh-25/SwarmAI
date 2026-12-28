@@ -792,7 +792,7 @@ class TestUnifiedBrainStateBuilder:
 
     def test_batch_git_status_absent_git_returns_empty(self, tmp_path, monkeypatch):
         """No .git → {} so every member lookup falls back to 'clean' (parity with the
-        per-file _file_git_status .git-absent path)."""
+        per-file .git-absent path)."""
         from routers import ddd_brain as m
         pd = tmp_path / "Projects" / "P"
         pd.mkdir(parents=True)
@@ -800,8 +800,7 @@ class TestUnifiedBrainStateBuilder:
         assert m._batch_git_status(pd) == {}
 
     def test_map_git_xy_all_codes(self):
-        """The shared XY→status mapping covers every code _file_git_status used to map
-        inline (SSOT — batch + per-file agree)."""
+        """The shared XY→status mapping covers every code."""
         from routers.ddd_brain import _map_git_xy
         assert _map_git_xy("UU") == "conflicting"
         assert _map_git_xy("R ") == "renamed"

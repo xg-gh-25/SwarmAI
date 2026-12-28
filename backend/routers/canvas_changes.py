@@ -11,11 +11,7 @@ itself fails.
 """
 from __future__ import annotations
 
-import logging
-
 from fastapi import APIRouter, HTTPException, Path, Query
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/canvas", tags=["canvas"])
 

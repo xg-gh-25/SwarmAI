@@ -60,24 +60,15 @@ def git_repo(tmp_path: Path) -> Path:
 class TestGitSnapshotCapture:
     """DailyActivity entries should include git commits from session timeframe."""
 
-    def test_get_session_git_commits_returns_commits(self, git_repo: Path):
-        """_get_session_git_commits should return recent commits from a repo."""
-        from hooks.daily_activity_hook import _get_session_git_commits
-
-        # Get commits from the last hour (both test commits are within that window)
-        since = datetime.now() - timedelta(hours=1)
-        commits = _get_session_git_commits(git_repo, since)
-
-        assert len(commits) >= 1
-        # Should contain commit messages
-        assert any("proactive intelligence" in c.lower() for c in commits)
-
     def test_get_session_git_commits_empty_for_old_window(self, git_repo: Path):
         """No commits returned when time window is in the future."""
         from hooks.daily_activity_hook import _get_session_git_commits
 
         future = datetime.now() + timedelta(hours=1)
-        commits = _get_session_git_commits(git_repo, future)
+        everything = [(0.0, 9e9, True)]
+        assert _get_session_git_commits(
+            git_repo, datetime.now() - timedelta(hours=1), call_windows=everything)
+        commits = _get_session_git_commits(git_repo, future, call_windows=everything)
         assert commits == []
 
     def test_get_session_git_commits_no_repo_returns_empty(self, tmp_path: Path):
@@ -85,7 +76,7 @@ class TestGitSnapshotCapture:
         from hooks.daily_activity_hook import _get_session_git_commits
 
         since = datetime.now() - timedelta(hours=1)
-        commits = _get_session_git_commits(tmp_path, since)
+        commits = _get_session_git_commits(tmp_path, since, call_windows=[(0.0, 9e9, True)])
         assert commits == []
 
     def test_attribution_by_run_sha_run_id_and_own_git_calls(self, git_repo: Path):
@@ -111,10 +102,8 @@ class TestGitSnapshotCapture:
         # a read-only call at the same second is not evidence
         assert _get_session_git_commits(
             git_repo, since, call_windows=[(ct2 - 1, ct2 + 1, False)]) == []
-        # touched files are not evidence once the transcript is known
-        assert _get_session_git_commits(
-            git_repo, since, session_files=[str(git_repo / "signal_fetcher.py")],
-            call_windows=[]) == []
+        # no evidence, no commit
+        assert _get_session_git_commits(git_repo, since, call_windows=[]) == []
         # a run id named in the message
         subprocess.run(["git", "commit", "--allow-empty", "-m", "land it",
                         "-m", "(auto local-commit, run run_abcdef12)"],
@@ -124,17 +113,6 @@ class TestGitSnapshotCapture:
         assert len(got) == 1 and "land it" in got[0]
         assert _get_session_git_commits(git_repo, since, session_run_ids={"run_00000000"},
                                         call_windows=[]) == []
-
-    def test_file_fallback_without_transcript(self, git_repo: Path):
-        """No transcript: touched files decide, absolute paths only, and a
-        top-level file must be in the repo itself (README.md is everywhere)."""
-        from hooks.daily_activity_hook import _get_session_git_commits
-
-        since = datetime.now() - timedelta(hours=1)
-        assert _get_session_git_commits(
-            git_repo, since, session_files=[str(git_repo / "signal_fetcher.py")])
-        for other in (["/elsewhere/signal_fetcher.py"], ["signal_fetcher.py"], []):
-            assert _get_session_git_commits(git_repo, since, session_files=other) == [], other
 
     def test_bash_call_windows_from_transcript(self):
         from hooks.daily_activity_hook import _bash_call_windows

@@ -14,14 +14,10 @@ Key endpoint:
 - ``GET /experts`` — all experts grouped by domain (``{domain: [ExpertResponse]}``)
 """
 
-import logging
-
 from fastapi import APIRouter
 
 from core.expert_manager import ExpertInfo, ExpertManager
 from schemas.expert import ExpertResponse
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

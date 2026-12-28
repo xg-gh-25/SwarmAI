@@ -1,6 +1,6 @@
 """Cross-platform file locking utilities.
 
-Provides ``flock_exclusive``, ``flock_shared``, ``flock_exclusive_nb``, and
+Provides ``flock_exclusive``, ``flock_exclusive_nb``, and
 ``flock_unlock`` as drop-in replacements for ``fcntl.flock`` that work on
 both Unix (fcntl.flock) and Windows (msvcrt.locking).
 
@@ -17,11 +17,6 @@ Usage (replacing ``fcntl.flock`` calls)::
     finally:
         flock_unlock(fd)
         fd.close()
-
-For shared (reader) locks that allow concurrent readers on Unix::
-
-    from utils.file_lock import flock_shared, flock_unlock
-    # Falls back to exclusive on Windows (msvcrt has no shared mode).
 
 For non-blocking (try-lock) semantics::
 
@@ -64,22 +59,6 @@ def flock_exclusive(fd) -> None:
         msvcrt.locking(fd.fileno(), msvcrt.LK_LOCK, 1)
     else:
         fcntl.flock(fd, fcntl.LOCK_EX)
-
-
-def flock_shared(fd) -> None:
-    """Acquire a shared (blocking) file lock.
-
-    On Unix, multiple processes may hold a shared lock simultaneously
-    (e.g., concurrent readers of a discovery file).  On Windows,
-    ``msvcrt.locking`` has no shared-lock concept, so this falls back
-    to an exclusive lock.  Callers should assume "at most one reader
-    at a time" on Windows, which is safe but slower under read contention.
-    """
-    if _IS_WINDOWS:
-        fd.seek(0)
-        msvcrt.locking(fd.fileno(), msvcrt.LK_LOCK, 1)
-    else:
-        fcntl.flock(fd, fcntl.LOCK_SH)
 
 
 def flock_exclusive_nb(fd) -> None:

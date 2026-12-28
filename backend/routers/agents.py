@@ -5,7 +5,6 @@ API endpoints use ``build_agent_config`` to return fresh runtime config, never t
 stale DB marker row. Custom agents (rows an older install created) are read from the
 database; nothing here creates, changes or deletes an agent.
 """
-import logging
 from fastapi import APIRouter
 
 from pydantic import BaseModel
@@ -22,8 +21,6 @@ class WorkingDirectoryResponse(BaseModel):
     """Response model for agent working directory."""
     path: str
     is_global_mode: bool
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

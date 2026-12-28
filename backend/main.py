@@ -11,7 +11,6 @@ import os
 import shutil
 import signal
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
@@ -488,53 +487,6 @@ def remove_backend_json(
             p.unlink(missing_ok=True)
         except Exception:
             pass
-
-
-def read_backend_json(path: str = _BACKEND_JSON_DEFAULT) -> dict | None:
-    """Read and validate ``backend.json``.
-
-    Uses a shared file lock to prevent reading a half-written file.
-
-    Returns the parsed dict if the file exists, is valid JSON, and the
-    PID recorded in it is still alive.  Returns ``None`` otherwise
-    (missing file, corrupt JSON, dead PID).
-    """
-    import json as _json
-
-    from utils.file_lock import flock_shared, flock_unlock
-
-    p = Path(path)
-    if not p.exists():
-        return None
-
-    lock_path = Path(_backend_json_lock(path))
-    try:
-        with open(lock_path, "w") as lock_fd:
-            flock_shared(lock_fd)  # shared lock — multiple readers OK on Unix
-            try:
-                if not p.exists():
-                    return None
-                try:
-                    data = _json.loads(p.read_text())
-                except (ValueError, OSError):
-                    return None
-
-                # Stale check: is the recorded owner still alive (not just its pid)?
-                if data.get("pid") is None or not _recorded_owner_alive(data):
-                    return None  # its owner is gone → stale file
-
-                return data
-            finally:
-                flock_unlock(lock_fd)
-    except (OSError, IOError):
-        # Lock file inaccessible — fall back to lockless read
-        try:
-            data = _json.loads(p.read_text())
-            if data.get("pid") is None or not _recorded_owner_alive(data):
-                return None
-            return data
-        except Exception:
-            return None
 
 
 def _detect_backend_port() -> int:
@@ -1344,7 +1296,6 @@ async def lifespan(app: FastAPI):
     # --- Initialize file-based config and permission components ---
     # Requirements: 1.2, 4.7, 4.8, 9.3
     from core.app_config_manager import AppConfigManager
-    from core.credential_validator import CredentialValidator
     from routers.settings import set_config_manager
 
     app_config = AppConfigManager.instance()
@@ -1386,8 +1337,6 @@ async def lifespan(app: FastAPI):
     dangerous_patterns = load_dangerous_patterns()
     logger.info("Dangerous command patterns loaded (%d patterns)", len(dangerous_patterns))
 
-    cred_validator = CredentialValidator()
-    logger.info("CredentialValidator initialized")
 
     t_config = time.monotonic()
     phase_timings["config_ms"] = round((t_config - t_workspace) * 1000)

@@ -40,16 +40,16 @@ def is_cron_due(cron_expr: str, last_run: datetime, now: datetime | None = None)
     return due is not None and due <= now
 
 
-def _matches(spec: str, value: int, min_val: int, max_val: int, is_dow: bool = False) -> bool:
+def _matches(spec: str, value: int, is_dow: bool = False) -> bool:
     """Check if a value matches a cron field specification."""
     # Handle comma-separated values
     for part in spec.split(","):
-        if _matches_single(part.strip(), value, min_val, max_val, is_dow):
+        if _matches_single(part.strip(), value, is_dow):
             return True
     return False
 
 
-def _matches_single(spec: str, value: int, min_val: int, max_val: int, is_dow: bool = False) -> bool:
+def _matches_single(spec: str, value: int, is_dow: bool = False) -> bool:
     """Check a single cron field part."""
     if spec == "*":
         return True
@@ -97,13 +97,13 @@ def next_fire(cron_expr: str, after: datetime, horizon_days: int = 62) -> dateti
     check = after.replace(second=0, microsecond=0) + timedelta(minutes=1)
     end = after + timedelta(days=horizon_days)
     while check <= end:
-        day_ok = (_matches(dom_spec, check.day, 1, 31) and _matches(month_spec, check.month, 1, 12)
-                  and _matches(dow_spec, check.weekday(), 0, 6, is_dow=True))
+        day_ok = (_matches(dom_spec, check.day) and _matches(month_spec, check.month)
+                  and _matches(dow_spec, check.weekday(), is_dow=True))
         if not day_ok:
             check = (check + timedelta(days=1)).replace(hour=0, minute=0)
-        elif not _matches(hour_spec, check.hour, 0, 23):
+        elif not _matches(hour_spec, check.hour):
             check = (check + timedelta(hours=1)).replace(minute=0)
-        elif _matches(minute_spec, check.minute, 0, 59):
+        elif _matches(minute_spec, check.minute):
             return check
         else:
             check += timedelta(minutes=1)
