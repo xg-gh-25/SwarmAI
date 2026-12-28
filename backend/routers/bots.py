@@ -76,7 +76,6 @@ router = APIRouter(prefix="/api/bots", tags=["bots"])
 
 class GoalIn(BaseModel):
     said: str = Field(..., min_length=1, max_length=4000)
-    session_id: Optional[str] = Field(None, max_length=200)
 
 
 class AcceptIn(BaseModel):
@@ -744,7 +743,7 @@ async def put_goal(bot_id: str, body: GoalIn, request: Request) -> dict:
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     try:
-        goal = await _nav(lambda: store.set_goal(bot_id, body.said, session_id=body.session_id))
+        goal = await _nav(lambda: store.set_goal(bot_id, body.said))
     except store.GoalError as exc:
         # logged: a goal is what every wake waits for, and a save refused must be findable
         logger.info("bots: the goal of %s was not set (%s)", bot_id, exc)

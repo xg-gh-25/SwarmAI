@@ -8,8 +8,7 @@ Key models:
 
 - ``PipelineRunStatus``   -- Enum: running, paused, completed, failed, abandoned
 - ``PipelineRunResponse`` -- Single pipeline run for the dashboard
-- ``PipelineStatusSummary`` -- Aggregate counts across all projects
-- ``PipelineDashboard``   -- Top-level response with list + summary
+- ``PipelineDashboard``   -- Top-level response with the list
 
 The frontend service layer converts to camelCase in
 ``desktop/src/services/pipelines.ts``.
@@ -40,40 +39,23 @@ class PipelineRunResponse(BaseModel):
     project: str = Field(..., description="Project name")
     requirement: str = Field(..., description="Requirement text (truncated to 80 chars)")
     status: PipelineRunStatus
-    profile: str = Field("full", description="Pipeline profile: full/trivial/research/docs/bugfix")
     progress: str = Field(..., description="Stages completed/total (e.g., '3/8')")
-    stages_completed: int = Field(0, description="Number of completed stages")
-    stages_total: int = Field(8, description="Total stages in profile")
-    tokens_consumed: Optional[int] = Field(None, description="Billed tokens (input incl. cache writes + output + cache reads); None when not fully measured")
     pause_kind: Optional[str] = Field(
         None, description="What the run needs from a person: 'decision' / 'stopped' / "
                           "'worktree' / 'idle' (core.pipeline_metrics.pause_kind), else None")
-    created_at: str = Field(..., description="ISO timestamp")
     updated_at: str = Field(..., description="ISO timestamp")
     audit_card: Optional[str] = Field(
         None, description="Renderer-owned five-dimension completed run card")
 
 
-class PipelineStatusSummary(BaseModel):
-    """Aggregate counts across all projects."""
-    running: int = 0
-    paused: int = 0
-    completed: int = 0
-    abandoned: int = 0
-    total_tokens: Optional[int] = None  # None when any listed run is unmeasured
-
-
 class PipelineDashboard(BaseModel):
     """Top-level response for the pipeline dashboard."""
     pipelines: list[PipelineRunResponse] = Field(default_factory=list)
-    count: int = 0
-    summary: PipelineStatusSummary = Field(default_factory=PipelineStatusSummary)
 
 
 # ── Retro-Analytics dashboard (run_f8494370) ─────────────────────────────────
 # The WORK-zone Pipeline NavCard is a RETROSPECTIVE surface (chat is the live
-# surface). These models back GET /api/pipelines/analytics (overall + trend +
-# by-project) and the ``detail`` of GET /api/pipelines/{run_id}/view (per-run retro detail).
+# surface). These models back GET /api/pipelines/analytics (by project) and the ``detail`` of GET /api/pipelines/{run_id}/view (per-run retro detail).
 
 class PipelineRunSummary(BaseModel):
     """One run's row in the by-project roster (subset for the list view)."""
@@ -132,40 +114,13 @@ class PipelineRunSummary(BaseModel):
 
 
 class PipelineProjectGroup(BaseModel):
-    """A project/DDD group: its health rollup + its runs."""
+    """A project/DDD group: its runs."""
     project: str
-    run_count: int = 0
-    completion_rate: float = Field(0.0, description="completed / total, 0-1")
-    avg_cycle_min: Optional[float] = None
-    aborted_count: int = Field(0, description="runs that need you (core.pipeline_metrics.needs_you)")
     runs: list[PipelineRunSummary] = Field(default_factory=list)
-
-
-class PipelineTrendPoint(BaseModel):
-    """One time bucket (ISO week) in the trend series."""
-    week: str = Field(..., description="ISO week start date YYYY-MM-DD")
-    runs: int = 0
-    completed: int = 0
-    avg_cycle_min: Optional[float] = None
-    tokens: Optional[int] = None  # None when any run of the week is unmeasured
-
-
-class PipelineOverall(BaseModel):
-    """Global rollup across all projects in the window."""
-    total_runs: int = 0
-    completed: int = 0
-    completion_rate: float = 0.0
-    avg_cycle_min: Optional[float] = None
-    tokens_actual: Optional[int] = None  # None when unmeasured (or any run in it is)
-    profile_mix: dict[str, int] = Field(default_factory=dict)
-    aborted_count: int = 0
 
 
 class PipelineAnalytics(BaseModel):
     """GET /api/pipelines/analytics — the retro dashboard payload."""
-    window: str = Field("30d", description="always 30d (the run window)")
-    overall: PipelineOverall = Field(default_factory=PipelineOverall)
-    trend: list[PipelineTrendPoint] = Field(default_factory=list)
     by_project: list[PipelineProjectGroup] = Field(default_factory=list)
 
 

@@ -9,7 +9,7 @@ What is tested:
   that need the person all read that window: a 31-day-old paused run is not listed
   or counted by any of them (Needs You carries no pipeline run: one home per object);
 - ``run_index.runs()`` (the safety reads: sweeper, gates) still sees every run;
-- analytics has one window (30 days): ``window=ytd`` answers as 30d.
+- analytics has one window (30 days), whatever ``window`` an old client sends.
 """
 from __future__ import annotations
 
@@ -99,9 +99,10 @@ def test_analytics_has_one_thirty_day_window(ws, monkeypatch):
 
     monkeypatch.setattr(pipelines, "_get_swarmws", lambda: ws)
     client = TestClient(app)
+    monkeypatch.setattr(pipelines.pm, "is_v1", lambda run_id: True)
     for w in ("30d", "ytd"):
         d = client.get(f"/api/pipelines/analytics?window={w}").json()
-        assert d["window"] == "30d"
+        assert {r["id"] for g in d["by_project"] for r in g["runs"]} == {"run_new", "run_new_paused"}
 
 
 def test_live_statuses_are_the_v1_lifecycle_s_non_terminal_ones():

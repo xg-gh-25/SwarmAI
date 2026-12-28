@@ -167,10 +167,9 @@ async def test_endpoint_fallback_reports_replay_value(sandbox, monkeypatch):
     _apply(monkeypatch, _replay_env(sandbox))
     with patch("core.resource_monitor.resource_monitor") as mock_rm:
         mock_rm.invalidate_cache = MagicMock()
-        mock_rm.system_memory.side_effect = RuntimeError("simulated failure")
+        mock_rm.compute_max_tabs.side_effect = RuntimeError("simulated failure")
         response = await get_max_tabs()
     assert (response.max_tabs, response.chat_max) == (REPLAY_MAX_TABS, REPLAY_MAX_TABS - 1)
-    assert response.memory_pressure == "critical"
 
 
 def test_unimportable_config_falls_back_to_ram(sandbox, monkeypatch):

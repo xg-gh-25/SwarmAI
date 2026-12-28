@@ -18,9 +18,7 @@ from config import get_bedrock_model_id, get_app_data_dir
 from database import db
 from core.agent_defaults import build_agent_config, DEFAULT_AGENT_ID
 from core.app_config_manager import AppConfigManager, DEFAULT_CONFIG
-from core.initialization_manager import initialization_manager
 from core.prerequisites import check_prerequisites
-from core.swarm_workspace_manager import swarm_workspace_manager
 from channels.gateway import channel_gateway
 
 logger = logging.getLogger(__name__)
@@ -32,15 +30,11 @@ class DatabaseStatus(BaseModel):
     """Database health status."""
     healthy: bool
     error: Optional[str] = None
-    size_mb: Optional[float] = None  # DB file size on disk
 
 
 class AgentStatus(BaseModel):
     """SwarmAgent status."""
     ready: bool
-    name: Optional[str] = None
-    skills_count: int = 0
-    mcp_servers_count: int = 0
 
 
 class ChannelGatewayStatus(BaseModel):
@@ -58,8 +52,6 @@ class ChannelGatewayStatus(BaseModel):
 class SwarmWorkspaceStatus(BaseModel):
     """Swarm Workspace initialization status."""
     ready: bool
-    name: Optional[str] = None
-    path: Optional[str] = None
 
 
 class PrerequisiteItem(BaseModel):
@@ -80,15 +72,6 @@ class SystemStatusResponse(BaseModel):
         agent: SwarmAgent readiness status.
         channel_gateway: Channel gateway running and startup state.
         swarm_workspace: Workspace initialization status.
-        initialized: Overall readiness flag (all critical components ready).
-        initialization_mode: How the backend was initialized
-            (``'first_run'``, ``'quick_validation'``, or ``'reset'``).
-        initialization_complete: Persistent flag from the database.
-        startup_time_ms: Total backend startup duration in milliseconds,
-            or ``None`` if not yet available.
-        phase_timings: Per-phase durations (e.g. ``database_ms``,
-            ``workspace_ms``), or ``None`` if not yet available.
-        timestamp: ISO 8601 UTC timestamp of the response.
         prerequisites: Machine prerequisite checks (git; Git Bash on Windows).
         data_dir: The backend's app data directory.
     """
@@ -96,13 +79,7 @@ class SystemStatusResponse(BaseModel):
     agent: AgentStatus
     channel_gateway: ChannelGatewayStatus
     swarm_workspace: SwarmWorkspaceStatus
-    initialized: bool
-    initialization_mode: str  # 'first_run', 'quick_validation', or 'reset'
-    initialization_complete: bool  # The persistent flag value
     onboarding_complete: bool = False  # True after first-run onboarding wizard
-    startup_time_ms: Optional[float] = None
-    phase_timings: Optional[dict[str, float]] = None
-    timestamp: str
     prerequisites: list[PrerequisiteItem] = []
     data_dir: str = ""
 
@@ -139,10 +116,9 @@ class SpawnBudgetResponse(BaseModel):
 
 
 class MaxTabsResponse(BaseModel):
-    """Dynamic tab limit and memory pressure level."""
+    """Dynamic tab limit."""
     max_tabs: int
     chat_max: int  # max_tabs - 1 (1 slot reserved for channel); includes the Swarm Out tab
-    memory_pressure: str  # ok | warning | critical
 
 
 class SystemResourcesResponse(BaseModel):
@@ -160,54 +136,31 @@ async def get_system_status() -> SystemStatusResponse:
     
     Returns the status of all system components:
     - Database health
-    - SwarmAgent readiness with bound skills/MCP servers count
+    - SwarmAgent readiness
     - Channel gateway running status
-    - Swarm Workspace initialization status with name and path
-    - Overall initialization status (true only if all components ready)
+    - Swarm Workspace initialization status
     - Machine prerequisites (git; Git Bash on Windows) and the app data directory
     """
     # Check database health
     db_healthy = False
     db_error: Optional[str] = None
-    db_size_mb: Optional[float] = None
     try:
         db_healthy = await db.health_check()
-        # Report DB file size for storage monitoring
-        db_path = Path(db.db_path) if hasattr(db, "db_path") else None
-        if db_path and db_path.exists():
-            db_size_mb = round(db_path.stat().st_size / (1024 * 1024), 2)
     except Exception as e:
         logger.error(f"Database health check failed: {e}")
         db_error = str(e)
 
-    database_status = DatabaseStatus(healthy=db_healthy, error=db_error, size_mb=db_size_mb)
+    database_status = DatabaseStatus(healthy=db_healthy, error=db_error)
     
     # Check SwarmAgent status
     agent_ready = False
-    agent_name: Optional[str] = None
-    skills_count = 0
-    mcp_servers_count = 0
-    
     try:
-        agent = await build_agent_config(DEFAULT_AGENT_ID)
-        if agent:
-            agent_ready = True
-            agent_name = agent.get("name")
-            # Count bound skills and MCP servers
-            skill_names = agent.get("allowed_skills", [])
-            mcp_ids = agent.get("mcp_ids", [])
-            skills_count = len(skill_names) if skill_names else 0
-            mcp_servers_count = len(mcp_ids) if mcp_ids else 0
+        agent_ready = bool(await build_agent_config(DEFAULT_AGENT_ID))
     except Exception as e:
         logger.error(f"Failed to get default agent: {e}")
-    
-    agent_status = AgentStatus(
-        ready=agent_ready,
-        name=agent_name,
-        skills_count=skills_count,
-        mcp_servers_count=mcp_servers_count
-    )
-    
+
+    agent_status = AgentStatus(ready=agent_ready)
+
     # Check channel gateway status
     # Gateway is considered running if it has been started (not shutting down)
     gateway_running = not channel_gateway._shutting_down
@@ -219,50 +172,13 @@ async def get_system_status() -> SystemStatusResponse:
     
     # Check Swarm Workspace status
     workspace_ready = False
-    workspace_name: Optional[str] = None
-    workspace_path: Optional[str] = None
-    
     try:
-        workspace_config = await db.workspace_config.get_config()
-        if workspace_config:
-            workspace_ready = True
-            workspace_name = workspace_config.get("name")
-            # Expand {app_data_dir} placeholder to actual path
-            raw_path = workspace_config.get("file_path")
-            workspace_path = swarm_workspace_manager.expand_path(raw_path) if raw_path else None
+        workspace_ready = bool(await db.workspace_config.get_config())
     except Exception as e:
         logger.error(f"Failed to get workspace config: {e}")
-    
-    swarm_workspace_status = SwarmWorkspaceStatus(
-        ready=workspace_ready,
-        name=workspace_name,
-        path=workspace_path
-    )
-    
-    # Overall initialization: all critical components must be ready.
-    # When no channels are configured (startup_state == "not_started"),
-    # the gateway's running flag is irrelevant — the user simply has no
-    # channels, so we don't gate readiness on the gateway.
-    gateway_ok = (
-        channel_gateway_status.startup_state == "not_started"
-        or channel_gateway_status.running
-    )
-    initialized = (
-        database_status.healthy and
-        agent_status.ready and
-        gateway_ok and
-        swarm_workspace_status.ready
-    )
-    
-    # Get initialization status from InitializationManager
-    # Validates: Requirements 5.1, 5.2, 5.3
-    init_status = await initialization_manager.get_initialization_status()
-    initialization_mode = init_status.get("mode", "unknown")
-    initialization_complete = init_status.get("initialization_complete", False)
-    
-    # ISO 8601 timestamp
-    timestamp = datetime.now(timezone.utc).isoformat()
-    
+
+    swarm_workspace_status = SwarmWorkspaceStatus(ready=workspace_ready)
+
     # Read onboarding_complete flag from app_settings
     onboarding_complete = False
     try:
@@ -280,21 +196,12 @@ async def get_system_status() -> SystemStatusResponse:
         logger.exception("Prerequisite checks failed")
         prerequisites = []
 
-    # Lazy import to avoid circular dependency (main -> routers -> system -> main).
-    import main as _main_module
-
     return SystemStatusResponse(
         database=database_status,
         agent=agent_status,
         channel_gateway=channel_gateway_status,
         swarm_workspace=swarm_workspace_status,
-        initialized=initialized,
-        initialization_mode=initialization_mode,
-        initialization_complete=initialization_complete,
         onboarding_complete=onboarding_complete,
-        startup_time_ms=_main_module._startup_time_ms,
-        phase_timings=_main_module._phase_timings,
-        timestamp=timestamp,
         prerequisites=prerequisites,
         data_dir=str(get_app_data_dir()),
     )
@@ -636,8 +543,6 @@ async def get_auth_hint():
         detection_confidence = "high"
 
     return {
-        "has_ada_dir": has_ada if run_mode != "hive" else False,
-        "has_sso_cache": has_sso_cache if run_mode != "hive" else False,
         "deployment_context": deployment_context,
         "detection_confidence": detection_confidence,
         "suggested_method": suggested,
@@ -874,12 +779,12 @@ async def get_system_resources() -> SystemResourcesResponse:
 
 @router.get("/max-tabs", response_model=MaxTabsResponse)
 async def get_max_tabs() -> MaxTabsResponse:
-    """Get dynamic tab limit and current memory pressure level.
+    """Get the dynamic tab limit.
 
     Invalidates the memory cache first so the response reflects
     up-to-date system conditions.  On failure, returns a safe
-    fallback of the floor (1 chat + 1 Swarm Out + 1 channel) with critical
-    pressure; in a Feature Map replay's own backend, its fixed limit instead
+    fallback of the floor (1 chat + 1 Swarm Out + 1 channel); in a
+    Feature Map replay's own backend, its fixed limit instead
     (``replay_max_tabs``), so the tab limit a replay sees never depends on the host
     (whether a session may start still follows real memory: spawn_budget).
     """
@@ -887,18 +792,16 @@ async def get_max_tabs() -> MaxTabsResponse:
     from core.resource_monitor import ResourceMonitor, replay_max_tabs, resource_monitor
     try:
         resource_monitor.invalidate_cache()
-        mem = resource_monitor.system_memory()
         sessions = session_registry.session_router
         max_tabs = resource_monitor.compute_max_tabs(sessions.alive_count if sessions else 0)
         return MaxTabsResponse(
             max_tabs=max_tabs,
             chat_max=max(1, max_tabs - 1),
-            memory_pressure=mem.pressure_level,
         )
     except Exception:
         logger.exception("Failed to compute max tabs")
         floor = replay_max_tabs() or ResourceMonitor._MIN_TABS_FLOOR
-        return MaxTabsResponse(max_tabs=floor, chat_max=floor - 1, memory_pressure="critical")
+        return MaxTabsResponse(max_tabs=floor, chat_max=floor - 1)
 
 
 def _ledger_probe(resp, model_id: str) -> None:

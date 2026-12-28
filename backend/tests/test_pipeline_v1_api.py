@@ -30,7 +30,7 @@ def test_active_v1_projection_maps_to_running_and_counts_stage_dict():
         "created_at": "now", "updated_at": "now", "audit_card": None,
     })
     assert response.status.value == "running"
-    assert response.stages_completed == 2 and response.progress == "2/5"
+    assert response.progress == "2/5"
 
 
 def test_awaiting_human_maps_to_paused_and_completed_card_survives():
@@ -134,8 +134,8 @@ def test_a_run_without_a_v1_contract_is_not_found(tmp_path, monkeypatch):
             response = client.patch(f"/api/pipelines/run_legacy1/{action}")
             assert response.status_code == 404
         assert client.get("/api/pipelines/run_legacy1/view").status_code == 404
-        assert client.get("/api/pipelines").json()["count"] == 0
-        assert client.get("/api/pipelines/analytics").json()["overall"]["total_runs"] == 0
+        assert client.get("/api/pipelines").json()["pipelines"] == []
+        assert client.get("/api/pipelines/analytics").json()["by_project"] == []
     assert run_file.read_text() == original
     assert not (run_file.parent / ".cancel_requested").exists()
 
@@ -152,8 +152,8 @@ def test_list_analytics_and_detail_read_the_v1_projection(tmp_path, monkeypatch)
     try:
         listed = client.get("/api/pipelines").json()
         assert [r["id"] for r in listed["pipelines"]] == ["run_readmodel1"]
-        assert listed["pipelines"][0]["tokens_consumed"] is None
         row = client.get("/api/pipelines/analytics").json()["by_project"][0]["runs"][0]
+        assert row["tokens_actual"] is None
         assert row["cycle_time_min"] is None and row["owner_session_id"] == "session-real"
         # what run_protocol.usage.measure writes: the comparable parts and the bill
         for name, value in (("input_tokens", 1200), ("output_tokens", 300),
@@ -167,9 +167,9 @@ def test_list_analytics_and_detail_read_the_v1_projection(tmp_path, monkeypatch)
         from core import run_index
         run_index._clear_for_tests()
         data = client.get("/api/pipelines/analytics").json()
-        # every billed token, cache reads included: input + output alone was ~3% of it
-        assert data["overall"]["tokens_actual"] == 50000
         row = data["by_project"][0]["runs"][0]
+        # every billed token, cache reads included: input + output alone was ~3% of it
+        assert row["tokens_actual"] == 50000
         # the user cancelled it themselves: nothing for them to act on (R5 review)
         assert row["status"] == "abandoned" and row["needs_you"] is False
         assert isinstance(row["cycle_time_min"], float)
@@ -194,9 +194,8 @@ def test_the_listed_identity_is_the_run_directory_not_run_json(tmp_path, monkeyp
         rows = client.get("/api/pipelines").json()["pipelines"]
         assert [(r["id"], r["project"], r["status"]) for r in rows] == [
             ("run_identity_a", "P", "failed")]
-        assert rows[0]["tokens_consumed"] is None
-        overall = client.get("/api/pipelines/analytics").json()["overall"]
-        assert overall["tokens_actual"] is None and "tokens_est" not in overall
+        row = client.get("/api/pipelines/analytics").json()["by_project"][0]["runs"][0]
+        assert row["tokens_actual"] is None and "tokens_est" not in row
     finally:
         client._v1_patcher.stop()  # type: ignore[attr-defined]
 

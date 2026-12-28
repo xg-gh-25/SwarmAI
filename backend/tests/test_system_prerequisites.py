@@ -180,7 +180,7 @@ def test_status_carries_prerequisites_and_data_dir(client: TestClient, monkeypat
     assert data["prerequisites"] == fake
     assert data["data_dir"] == str(get_app_data_dir())
     # existing fields unchanged
-    for key in ("database", "agent", "channel_gateway", "swarm_workspace", "initialized", "timestamp"):
+    for key in ("database", "agent", "channel_gateway", "swarm_workspace"):
         assert key in data
 
 

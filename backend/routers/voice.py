@@ -41,14 +41,13 @@ class SynthesizeRequest(BaseModel):
 
     text: str = Field(..., min_length=1, max_length=MAX_TEXT_LENGTH, description="Text to synthesize (max 3000 chars)")
     language: str = Field(default="en-US", pattern=r"^[a-z]{2}(-[A-Z]{2})?$", description="BCP-47 language code (e.g., en-US, zh-CN)")
-    voice_id: str | None = Field(default=None, pattern=r"^[A-Za-z]{2,20}$", description="Polly voice ID (letters only, e.g., Matthew, Zhiyu)")
 
 
 @router.post("/synthesize")
 async def synthesize(request: SynthesizeRequest):
     """Convert text to speech. Returns MP3 audio.
 
-    Accepts JSON body with text, optional language and voice_id.
+    Accepts JSON body with text and an optional language.
     Returns raw MP3 bytes with audio/mpeg content type.
 
     Rate limited to 120 requests/minute to cap Polly costs.
@@ -64,7 +63,6 @@ async def synthesize(request: SynthesizeRequest):
     try:
         audio = await synthesize_speech(
             text=request.text,
-            voice_id=request.voice_id,
             language=request.language,
         )
     except ValueError as e:

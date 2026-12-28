@@ -1230,7 +1230,6 @@ def _handle_maintenance(
     # Purge terminal todos (handled/cancelled/deleted) older than 14 days
     purge_result = _purge_terminal_todos(
         retention_days=TODO_LIFECYCLE["purge_retention_days"],
-        archive_before_purge=TODO_LIFECYCLE["archive_before_purge"],
     )
     if purge_result["purged_count"] > 0:
         actions.append(f"Purged {purge_result['purged_count']} old terminal todos")
@@ -1905,7 +1904,6 @@ def _parse_cli_output(stdout: str) -> dict:
 
 def _purge_terminal_todos(
     retention_days: int = 14,
-    archive_before_purge: bool = True,
     db_path: Path | None = None,
     archive_dir: Path | None = None,
 ) -> dict:
@@ -1914,16 +1912,15 @@ def _purge_terminal_todos(
     Terminal states: handled, cancelled, deleted.
     Active states (pending, overdue, in_discussion) are NEVER purged.
 
-    Optionally archives purged todos to a JSONL file before deletion.
+    Archives purged todos to a JSONL file before deletion.
 
     Args:
         retention_days: Days to keep terminal todos before purging.
-        archive_before_purge: If True, append to todo-archive.jsonl before delete.
         db_path: Override DB path for testing.
         archive_dir: Override archive directory for testing.
 
     Returns:
-        Dict with purged_count and archive_path (if archived).
+        Dict with purged_count and archive_path (when any were purged).
     """
     import sqlite3
     from datetime import timedelta
@@ -1960,17 +1957,15 @@ def _purge_terminal_todos(
             if not rows:
                 return {"purged_count": 0}
 
-            # Archive to JSONL if enabled
-            archive_path = None
-            if archive_before_purge:
-                _archive_dir = archive_dir or (SWARMWS / "Knowledge" / "Archives")
-                _archive_dir.mkdir(parents=True, exist_ok=True)
-                archive_path = _archive_dir / "todo-archive.jsonl"
-                with open(archive_path, "a", encoding="utf-8") as f:
-                    for row in rows:
-                        entry = dict(row)
-                        entry["_purged_at"] = datetime.now(timezone.utc).isoformat()
-                        f.write(json.dumps(entry) + "\n")
+            # Archive to JSONL
+            _archive_dir = archive_dir or (SWARMWS / "Knowledge" / "Archives")
+            _archive_dir.mkdir(parents=True, exist_ok=True)
+            archive_path = _archive_dir / "todo-archive.jsonl"
+            with open(archive_path, "a", encoding="utf-8") as f:
+                for row in rows:
+                    entry = dict(row)
+                    entry["_purged_at"] = datetime.now(timezone.utc).isoformat()
+                    f.write(json.dumps(entry) + "\n")
 
             # Hard delete
             row_ids = [dict(row)["id"] for row in rows]
@@ -1999,11 +1994,10 @@ def _purge_terminal_todos(
 
             count = len(rows)
             logger.info(
-                "Purged %d terminal todos (>%dd)%s",
-                count, retention_days,
-                f", archived to {archive_path}" if archive_path else "",
+                "Purged %d terminal todos (>%dd), archived to %s",
+                count, retention_days, archive_path,
             )
-            return {"purged_count": count, "archive_path": str(archive_path) if archive_path else None}
+            return {"purged_count": count, "archive_path": str(archive_path)}
 
     except Exception as exc:
         logger.warning("Todo purge failed: %s", exc)

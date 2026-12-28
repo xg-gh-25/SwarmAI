@@ -147,9 +147,9 @@ def test_analytics_lists_every_run_of_the_window(monkeypatch):
     raws = [dict(_raw(id=f"run_{i:02d}", updated_at=f"2026-11-18T10:{i:02d}:00+00:00"), _project="SwarmAI")
             for i in range(25)]
     monkeypatch.setattr(pipelines, "_load_pipeline_runs", lambda: raws)
-    out = asyncio.run(pipelines.pipeline_analytics(window="30d"))
+    out = asyncio.run(pipelines.pipeline_analytics())
     group = next(g for g in out.by_project if g.project == "SwarmAI")
-    assert group.run_count == 25 and len(group.runs) == 25
+    assert len(group.runs) == 25
 
 
 def _raw(**extra):

@@ -69,15 +69,6 @@ def _generate_permissions_json(workspace_path: Path, dangerous_patterns: list[st
     )
 
 
-# Startup timing instrumentation (populated by lifespan, read by system status endpoint).
-# ``_startup_time_ms`` holds the total wall-clock time from lifespan entry to
-# ``_startup_complete = True``.  ``_phase_timings`` holds per-phase durations
-# keyed by phase name (e.g. ``"database_ms"``, ``"workspace_ms"``).
-# Both are ``None`` until the lifespan completes its critical path.
-_startup_time_ms: float | None = None
-_phase_timings: dict[str, float] | None = None
-
-
 # get_log_file_path() moved to config.py (leaf module, single source of truth) so
 # job handlers can read the live log path without importing main.py's full app graph.
 
@@ -820,8 +811,8 @@ async def _deferred_refresh_defaults(label: str) -> None:
     """Background task that refreshes built-in skills and context files.
 
     Shared by both the fast-path and full-init quick-validation paths to
-    avoid duplicating the same closure.  Logs success/failure and records
-    elapsed time into the module-level ``_phase_timings`` dict.
+    avoid duplicating the same closure.  Logs success/failure and the
+    elapsed time.
 
     Also runs MCP migration (idempotent) to ensure legacy user-mcp-servers.json
     entries are converted to the new .claude/mcps/mcp-dev.json format.
@@ -865,9 +856,6 @@ async def _deferred_refresh_defaults(label: str) -> None:
         logger.exception("Deferred refresh_builtin_defaults failed (non-fatal, %s)", label)
     finally:
         elapsed = round((time.monotonic() - _t_start) * 1000)
-        _phase_timings_ref = _phase_timings
-        if _phase_timings_ref is not None:
-            _phase_timings_ref["refresh_defaults_ms"] = elapsed
         logger.info("Phase: refresh_builtin_defaults (deferred) — %dms", elapsed)
 
 
@@ -1081,7 +1069,7 @@ async def _end_child_groups(grace: float = process_group.GRACE_S) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler."""
-    global _startup_complete, _startup_time_ms, _phase_timings
+    global _startup_complete
     from core.initialization_manager import initialization_manager
 
     t0 = time.monotonic()
@@ -1168,7 +1156,6 @@ async def lifespan(app: FastAPI):
         # Refresh built-in skills and context files — deferred to background
         # so it doesn't block _startup_complete.  The DB already has
         # skill/context data from the previous session (or the seed).
-        phase_timings["refresh_defaults_ms"] = 0  # Updated by background task on completion
         asyncio.create_task(_deferred_refresh_defaults("fast path"))
         logger.info("refresh_builtin_defaults deferred to background")
     else:
@@ -1196,7 +1183,6 @@ async def lifespan(app: FastAPI):
                 
                 # Refresh built-in skills and context files — deferred to
                 # background since quick validation passed (data exists in DB).
-                phase_timings["refresh_defaults_ms"] = 0  # Updated by background task
                 asyncio.create_task(_deferred_refresh_defaults("quick-val path"))
                 logger.info("refresh_builtin_defaults deferred to background (quick-val path)")
         else:
@@ -1210,10 +1196,6 @@ async def lifespan(app: FastAPI):
         phase_timings["workspace_ms"] = round((t_workspace - t_db) * 1000)
         logger.info("Phase: workspace/init pipeline — %dms", phase_timings["workspace_ms"])
 
-        # refresh_defaults_ms: set to 0 if not already set (full init runs it synchronously)
-        if "refresh_defaults_ms" not in phase_timings:
-            phase_timings["refresh_defaults_ms"] = 0
-
     # Both startup paths (the fast one is how every installed Hive starts): a Hive
     # that becomes a worker sets aside what it wrote as a full SwarmAI, once, before
     # any session can read it.
@@ -1226,7 +1208,6 @@ async def lifespan(app: FastAPI):
     # Subprocess/dev must NOT start it — Socket Mode allows only ONE
     # connection per app token.  Two processes competing causes
     # rapid reconnect churn (770+ "connection closed" events observed).
-    phase_timings["gateway_ms"] = 0  # Updated by background task on completion
     _run_mode = _detect_run_mode()
     # Only the backend that owns the data directory: a second daemon-mode backend (a probe,
     # an accidental launch of the program with no argument) once opened a second Socket
@@ -1276,9 +1257,6 @@ async def lifespan(app: FastAPI):
                     logger.exception("Deferred channel gateway startup failed")
                 finally:
                     elapsed = round((time.monotonic() - _t_start) * 1000)
-                    _phase_timings_ref = _phase_timings
-                    if _phase_timings_ref is not None:
-                        _phase_timings_ref["gateway_ms"] = elapsed
                     logger.info("Phase: channel gateway (deferred) — %dms", elapsed)
 
             asyncio.create_task(_deferred_gateway_startup())
@@ -1680,8 +1658,6 @@ async def lifespan(app: FastAPI):
     # Mark startup as complete - health check will now return healthy
     _startup_complete = True
     total_ms = round((time.monotonic() - t0) * 1000)
-    _startup_time_ms = total_ms
-    _phase_timings = phase_timings
     logger.info(
         "Startup complete — total %dms (db=%dms, workspace=%dms, config=%dms, session=%dms)",
         total_ms,

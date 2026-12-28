@@ -378,8 +378,7 @@ class TestAPIMethodConsistency:
     *For any* system memory state, the ``max_tabs`` field returned by
     ``GET /api/system/max-tabs`` should equal the value returned by
     ``ResourceMonitor.compute_max_tabs()`` when called with the same
-    memory snapshot.  Similarly, ``memory_pressure`` should match
-    ``SystemMemory.pressure_level``.
+    memory snapshot.
 
     **Validates: Requirements 3.1**
     """
@@ -395,15 +394,12 @@ class TestAPIMethodConsistency:
         """get_max_tabs() endpoint returns same max_tabs as compute_max_tabs()."""
         from routers.system import get_max_tabs
 
-        mock_mem = _make_system_memory(available_mb)
         expected_max_tabs = _reference_formula(available_mb)
-        expected_pressure = mock_mem.pressure_level
 
         with patch(
             "core.resource_monitor.resource_monitor"
         ) as mock_rm:
             mock_rm.invalidate_cache = MagicMock()
-            mock_rm.system_memory.return_value = mock_mem
             mock_rm.compute_max_tabs.return_value = expected_max_tabs
 
             with patch("core.session_registry.session_router", MagicMock(alive_count=4)):
@@ -418,10 +414,6 @@ class TestAPIMethodConsistency:
         assert response.chat_max == expected_chat_max, (
             f"available_mb={available_mb}: endpoint chat_max={response.chat_max}, "
             f"expected={expected_chat_max}"
-        )
-        assert response.memory_pressure == expected_pressure, (
-            f"available_mb={available_mb}: endpoint memory_pressure="
-            f"{response.memory_pressure}, expected={expected_pressure}"
         )
 
 
@@ -448,34 +440,30 @@ class TestRunningSessionsKeepTheirPlace:
 # ---------------------------------------------------------------------------
 
 class TestMaxTabsEndpointFallback:
-    """Unit test for endpoint fallback when system_memory() raises.
+    """Unit test for endpoint fallback when the memory reading fails.
 
-    When ``resource_monitor.system_memory()`` raises an exception inside
+    When ``resource_monitor.compute_max_tabs()`` raises an exception inside
     the ``get_max_tabs()`` endpoint handler, the endpoint should return the floor
-    (1 chat + 1 Swarm Out + 1 channel) with ``memory_pressure="critical"``.
+    (1 chat + 1 Swarm Out + 1 channel).
 
     **Validates: Requirements 3.4**
     """
 
     @pytest.mark.asyncio
     async def test_endpoint_returns_fallback_on_failure(self):
-        """get_max_tabs() returns the floor with memory_pressure='critical' on error."""
+        """get_max_tabs() returns the floor on error."""
         from routers.system import get_max_tabs
 
         with patch(
             "core.resource_monitor.resource_monitor"
         ) as mock_rm:
             mock_rm.invalidate_cache = MagicMock()
-            mock_rm.system_memory.side_effect = RuntimeError("simulated failure")
+            mock_rm.compute_max_tabs.side_effect = RuntimeError("simulated failure")
 
             response = await get_max_tabs()
 
         assert response.max_tabs == ResourceMonitor._MIN_TABS_FLOOR == 3
         assert response.chat_max == 2  # 1 chat + the Swarm Out tab
-        assert response.memory_pressure == "critical", (
-            f"Expected memory_pressure='critical' on failure, "
-            f"got {response.memory_pressure}"
-        )
 
 
 # ---------------------------------------------------------------------------

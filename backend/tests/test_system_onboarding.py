@@ -656,7 +656,6 @@ class TestAuthHint:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["has_ada_dir"] is True
         assert data["suggested_method"] == "ada"
 
     def test_auth_hint_sso_detected(self, client):
@@ -681,7 +680,7 @@ class TestAuthHint:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["has_sso_cache"] is True
+        assert data["detection_confidence"] == "high"  # the cache was seen; without one it is "low"
         assert data["suggested_method"] == "sso"
 
     def test_auth_hint_ignores_an_anthropic_key(self, client):

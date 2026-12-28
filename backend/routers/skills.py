@@ -27,10 +27,7 @@ router = APIRouter()
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _skill_info_to_response(
-    info: SkillInfo,
-    include_content: bool = False,
-) -> SkillResponse:
+def _skill_info_to_response(info: SkillInfo) -> SkillResponse:
     """Convert a ``SkillInfo`` to the API ``SkillResponse`` model.
 
     Visibility comes only from the SKILL.md frontmatter carried on ``SkillInfo``
@@ -43,8 +40,6 @@ def _skill_info_to_response(
         description=info.description,
         version=info.version,
         source_tier=info.source_tier,
-        read_only=info.source_tier != "user",
-        content=info.content if include_content else None,
         category=derive_category(info.folder_name, info.category, info.visibility),
         visibility=derive_visibility(info.folder_name, info.visibility),
         tier=info.tier,
@@ -135,7 +130,7 @@ async def list_skills():
     """
     cache = await skill_manager.get_cache()
     responses = [
-        _skill_info_to_response(info, include_content=False)
+        _skill_info_to_response(info)
         for info in cache.values()
     ]
     # Backend-primary internal filter (Gate-1 adopted, fail-closed): a non-owner
@@ -182,7 +177,7 @@ async def skills_health() -> dict[str, dict]:
         visible_names = [
             info.folder_name
             for info in cache.values()
-            if _visible_to_caller(_skill_info_to_response(info, include_content=False))
+            if _visible_to_caller(_skill_info_to_response(info))
         ]
         runs, fixes = await asyncio.to_thread(_load_skill_success_inputs)
         return build_health_map(all_stats, visible_names, recent_invocations=runs, corrections=fixes)

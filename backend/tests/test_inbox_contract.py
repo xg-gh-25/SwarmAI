@@ -47,7 +47,7 @@ def test_refusal_and_source_shapes():
     from schemas import inbox as contract
     refusal = contract.SendRefusalOut(code="redacted", spans=[{"start": 1, "end": 4, "replacement": "[x]"}])
     assert refusal.spans[0].end == 4 and refusal.target is None and refusal.message == ""
-    assert set(contract.SendRefusalOut.model_fields) == {"code", "message", "spans", "target", "reason"}
+    assert set(contract.SendRefusalOut.model_fields) == {"code", "message", "spans", "target"}
     assert {"status_detail", "enabled", "options"} <= set(contract.SourceOut.model_fields)
     secret = contract.SourceCreateRequest(kind="slack", backend="slack-web", secrets={"user_token": "s3cr3t"})
     assert "s3cr3t" not in repr(secret) and "s3cr3t" not in secret.model_dump_json()

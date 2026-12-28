@@ -6,7 +6,7 @@ the projection does not carry is left empty, never estimated.
 
 Key endpoints:
 - ``GET /``                — runs in the 30-day window (``?active=true``: live ones)
-- ``GET /analytics``       — rollup, weekly trend and by-project groups
+- ``GET /analytics``       — the runs of the window by project
 - ``GET /{run_id}/view``   — everything the run's big card shows, with the commands its
   state offers (``actions``; design 2026-11-01-brain-eval-and-runs §4.2)
 - ``PATCH /{run_id}/cancel`` / ``/resume`` — signed abandon / resume events (the person only)
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -32,14 +31,11 @@ from schemas.pipeline_run import (
     PipelineDashboard,
     PipelineDecision,
     PipelineDecisionAnswer,
-    PipelineOverall,
     PipelineProjectGroup,
     PipelineRunDetail,
     PipelineRunResponse,
     PipelineRunStatus,
     PipelineRunSummary,
-    PipelineStatusSummary,
-    PipelineTrendPoint,
 )
 
 logger = logging.getLogger(__name__)
@@ -120,12 +116,6 @@ def _status(raw: dict) -> PipelineRunStatus:
         return PipelineRunStatus.FAILED
 
 
-def _sum(values) -> Optional[int]:
-    """A token total, or None when any part is unmeasured (never a partial sum)."""
-    values = list(values)
-    return None if any(v is None for v in values) else sum(values)
-
-
 def _to_response(raw: dict) -> PipelineRunResponse:
     done, total = pm.progress(raw)
     return PipelineRunResponse(
@@ -133,13 +123,8 @@ def _to_response(raw: dict) -> PipelineRunResponse:
         project=raw.get("_project", raw.get("project", "unknown")),
         requirement=_text(raw.get("requirement"))[:80],
         status=_status(raw),
-        profile=raw.get("profile") or "",
         progress=f"{done}/{total}",
-        stages_completed=done,
-        stages_total=total,
-        tokens_consumed=pm.tokens(raw),
         pause_kind=pm.pause_kind(raw),
-        created_at=raw.get("created_at", ""),
         updated_at=raw.get("updated_at", ""),
         audit_card=raw.get("audit_card"),
     )
@@ -299,23 +284,7 @@ async def list_pipelines(
                 finished.append(r)
                 seen[r.project] = seen.get(r.project, 0) + 1
         responses = live + finished
-    summary = PipelineStatusSummary(
-        running=sum(1 for r in responses if r.status == PipelineRunStatus.RUNNING),
-        paused=sum(1 for r in responses if r.status == PipelineRunStatus.PAUSED),
-        completed=sum(1 for r in responses if r.status == PipelineRunStatus.COMPLETED),
-        abandoned=sum(1 for r in responses if r.status == PipelineRunStatus.ABANDONED),
-        total_tokens=_sum(r.tokens_consumed for r in responses),
-    )
-    return PipelineDashboard(pipelines=responses, count=len(responses), summary=summary)
-
-
-def _iso_week_start(iso_ts: str) -> Optional[str]:
-    """Monday (YYYY-MM-DD) of the ISO week containing iso_ts. None if unparseable."""
-    try:
-        d = datetime.fromisoformat(iso_ts)
-        return (d - timedelta(days=d.weekday())).date().isoformat()
-    except (ValueError, TypeError):
-        return None
+    return PipelineDashboard(pipelines=responses)
 
 
 def continue_prompt(run_id: str, project: str) -> str:
@@ -471,68 +440,25 @@ def _card_facts(raw: dict, status: str) -> dict[str, Any]:
 
 
 @router.get("/analytics", response_model=PipelineAnalytics)
-async def pipeline_analytics(
-    window: str = Query("30d", description="Trend window: always 30d (kept for old clients)"),
-) -> PipelineAnalytics:
-    """Overall rollup + weekly trend + by-project groups over the v1 runs of the
-    30-day window. Each project lists every run of the window, newest first: the
-    Pipelines Eval compares the window's halves and counts the runs started, so a run
-    left out would skew both. Always 200."""
+async def pipeline_analytics() -> PipelineAnalytics:
+    """The v1 runs of the 30-day window by project. Each project lists every run of the
+    window, newest first: the Pipelines Eval compares the window's halves and counts the
+    runs started, so a run left out would skew both. Always 200."""
     all_runs = await executors.run_nav(_load_pipeline_runs)
 
-    def _build() -> list[tuple[dict, PipelineRunSummary, str]]:
-        return [(raw, _summary(raw, raw.get("_project", "unknown")),
-                 raw.get("_project", "unknown")) for raw in all_runs]
-
-    rows = await executors.run_nav(_build)
-    by_project: dict[str, list[PipelineRunSummary]] = {}
-    trend: dict[str, dict] = {}
-    profile_mix: dict[str, int] = {}
-    cycles: list[float] = []
-    completed = aborted = 0
-    for raw, s, project in rows:
-        by_project.setdefault(project, []).append(s)
-        profile_mix[s.profile] = profile_mix.get(s.profile, 0) + 1
-        completed += s.status == "completed"
-        aborted += s.needs_you
-        if s.cycle_time_min is not None:
-            cycles.append(s.cycle_time_min)
-        week = _iso_week_start(_text(raw.get("created_at")))
-        if week:
-            b = trend.setdefault(week, {"runs": 0, "completed": 0, "cycles": [], "tokens": []})
-            b["runs"] += 1
-            b["tokens"].append(s.tokens_actual)
-            b["completed"] += s.status == "completed"
-            if s.cycle_time_min is not None:
-                b["cycles"].append(s.cycle_time_min)
-
-    def _avg(xs: list[float]) -> Optional[float]:
-        return round(sum(xs) / len(xs), 1) if xs else None
+    def _build() -> dict[str, list[PipelineRunSummary]]:
+        by_project: dict[str, list[PipelineRunSummary]] = {}
+        for raw in all_runs:
+            project = raw.get("_project", "unknown")
+            by_project.setdefault(project, []).append(_summary(raw, project))
+        return by_project
 
     groups = []
-    for project, summaries in sorted(by_project.items()):
+    for project, summaries in sorted((await executors.run_nav(_build)).items()):
         summaries.sort(key=lambda s: s.updated_at or s.created_at, reverse=True)
-        done = sum(1 for s in summaries if s.status == "completed")
-        groups.append(PipelineProjectGroup(
-            project=project, run_count=len(summaries),
-            completion_rate=round(done / len(summaries), 3),
-            avg_cycle_min=_avg([s.cycle_time_min for s in summaries
-                                if s.cycle_time_min is not None]),
-            aborted_count=sum(1 for s in summaries if s.needs_you), runs=summaries))
-    groups.sort(key=lambda g: g.run_count, reverse=True)
-    total = len(rows)
-    return PipelineAnalytics(
-        window="30d",
-        overall=PipelineOverall(
-            total_runs=total, completed=completed,
-            completion_rate=round(completed / total, 3) if total else 0.0,
-            avg_cycle_min=_avg(cycles),
-            tokens_actual=_sum(s.tokens_actual for _raw, s, _p in rows) if rows else None,
-            profile_mix=profile_mix, aborted_count=aborted),
-        trend=[PipelineTrendPoint(week=wk, runs=b["runs"], completed=b["completed"],
-                                  avg_cycle_min=_avg(b["cycles"]), tokens=_sum(b["tokens"]))
-               for wk, b in sorted(trend.items())],
-        by_project=groups)
+        groups.append(PipelineProjectGroup(project=project, runs=summaries))
+    groups.sort(key=lambda g: len(g.runs), reverse=True)
+    return PipelineAnalytics(by_project=groups)
 
 
 def _read_detail(run_id: str):

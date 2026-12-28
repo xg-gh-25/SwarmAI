@@ -46,7 +46,7 @@ def test_each_read_route_serves_the_mapped_file(setup):
     r = client.get("/api/workspace/file/raw", params={"path": gone})
     assert r.status_code == 200 and r.content == b"b\n"
     r = client.get("/api/workspace/file/committed", params={"path": gone})
-    assert r.status_code == 200 and r.json()["in_head"] is True
+    assert r.status_code == 200 and r.json()["content"] == "b\n"
 
 
 def test_another_sessions_id_is_not_mapped(setup):

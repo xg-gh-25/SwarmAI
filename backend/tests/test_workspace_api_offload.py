@@ -73,8 +73,7 @@ def test_committed_offloads_git_subprocess(tmp_path: Path, monkeypatch) -> None:
         lambda: wa.get_workspace_file_committed(path=str(target)),
         tmp_path, monkeypatch,
     )
-    # Behavior preserved: tracked file → in_head True + its content.
-    assert result["in_head"] is True
+    # Behavior preserved: tracked file → its content.
     assert result["content"] == "v1\n"
     # Offload proven: the blocking git subprocess.run went through to_thread.
     assert len(calls) >= 1, f"committed endpoint did not offload its git call (to_thread calls: {calls})"

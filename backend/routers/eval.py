@@ -295,17 +295,16 @@ async def run_specific_cases(req: TriggerRunRequest):
 
 @router.get("/context-health/lite")
 async def get_context_health_lite():
-    """What the Brain page reads when it opens: the calibrated token_block, the count of
-    pending governance proposals and the north star readings
-    (``core.north_star.measures_for_ui``: read from its snapshot file, no database).
+    """What the Brain page reads when it opens: the calibrated token_block and the
+    north star readings (``core.north_star.measures_for_ui``: read from its snapshot file, no database).
 
     Fail-soft: any read error / missing workspace → 200 with safe defaults (token_block
-    null, 0, north_star null), never a 500.
+    and north_star null), never a 500.
     """
     from pathlib import Path
     from config import get_swarmws
 
-    result = {"token_block": None, "governance_pending_count": 0, "north_star": None}
+    result = {"token_block": None, "north_star": None}
 
     # The north star readings: one small file, independent of the workspace path.
     try:
@@ -317,21 +316,13 @@ async def get_context_health_lite():
     ws_path = str(get_swarmws())
     root = Path(ws_path)
 
-    # 1. Calibrated per-file token block (the one unavoidable cost — bounded file reads
-    #    plus the loader's per-file selection, e.g. TIMELINE's unit parse). Off the
-    #    event loop, on the nav pool like the other overlay reads.
+    # Calibrated per-file token block (the one unavoidable cost — bounded file reads
+    # plus the loader's per-file selection, e.g. TIMELINE's unit parse). Off the
+    # event loop, on the nav pool like the other overlay reads.
     try:
         result["token_block"] = await executors.run_nav(build_context_token_block, root / ".context")
     except Exception as exc:
         logger.debug("context-health/lite: token block failed: %s", exc)
-
-    # 2. Governance-pending count (Approve) — same source as the overlay badge. Off the
-    #    event loop: an anchored GC row's count is read from the CDF store.
-    try:
-        pending = await executors.run_nav(get_eval_service().get_pending_governance)
-        result["governance_pending_count"] = pending["total"]
-    except Exception as exc:
-        logger.debug("context-health/lite: governance count failed: %s", exc)
 
     return result
 
@@ -449,7 +440,6 @@ class GovernanceDecisionRequest(BaseModel):
 
     proposal_id: str = Field(..., min_length=1)
     decision: str = Field(..., pattern="^(accept|reject|defer)$")
-    notes: Optional[str] = None
 
 
 @router.get("/governance/pending")

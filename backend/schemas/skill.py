@@ -22,8 +22,6 @@ class SkillResponse(BaseModel):
     description: str
     version: str = "1.0.0"
     source_tier: Literal["built-in", "ddd", "user", "plugin"]
-    read_only: bool
-    content: str | None = None
     # Capabilities-domain (run_b5d98151): user-facing group + visibility.
     # Computed per-skill; internal skills are omitted for non-owner (hive/
     # unknown) run modes at the list endpoint (backend-primary, fail-closed).

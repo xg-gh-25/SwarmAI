@@ -1778,24 +1778,12 @@ async def get_workspace_file_committed(
     source-final row's ``<sha>^``), it is passed here so the diff baseline is the
     state BEFORE this run's change — otherwise a just-committed file diffs
     HEAD-vs-working-tree (identical) and shows an empty diff. An unsafe or missing
-    ref falls back to HEAD (the historical behavior — the git-status badge caller
-    never sends a ref, so it is unaffected).
+    ref falls back to HEAD (the historical behavior).
 
-    Returns ``{"content": "<committed text>", "in_head": True}`` for tracked
-    text files (the diff baseline).
-
-    Fail-open (no 400) for every case where a text baseline cannot be produced,
-    with an ``in_head`` discriminator so callers can tell WHY the content is
-    empty (a bare ``{"content": ""}`` conflated three distinct states and caused
-    a wrong git-status badge — run_46e7b94c):
-
-    - ``in_head: True``  — file IS in HEAD but has no usable text baseline
-      (binary/non-UTF-8). It is TRACKED, so a "modified" badge is correct.
-    - ``in_head: False`` — file is definitively NOT in HEAD (git reports it
-      untracked). A "new" badge is correct.
-    - ``in_head: None``  — cannot be determined (path rejected by the resolver's
-      security guard, no containing git repo, or a git error/timeout). Callers
-      should render NO badge rather than guess.
+    Returns ``{"content": "<committed text>"}`` for tracked text files (the diff
+    baseline), and ``{"content": ""}`` (no 400) for every case where a text baseline
+    cannot be produced: an untracked file, a binary/non-UTF-8 one, a path the
+    resolver's security guard rejects, no containing git repo, a git error/timeout.
 
     This is a best-effort DIFF BASELINE endpoint, so "no baseline available" is a
     normal answer — NOT an HTTP error the frontend only catches and logs. The
@@ -1815,9 +1803,8 @@ async def get_workspace_file_committed(
     except HTTPException:
         # Path rejected by the shared guard (outside home / traversal). This
         # endpoint has no baseline to offer for such a path — fail open, don't
-        # surface a 400 the caller only wants to swallow anyway. Can't determine
-        # tracked-ness (never reached git) → in_head=None (caller shows no badge).
-        return {"content": "", "in_head": None}
+        # surface a 400 the caller only wants to swallow anyway.
+        return {"content": ""}
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {path}")
@@ -1825,13 +1812,13 @@ async def get_workspace_file_committed(
     # Find the git repo containing this file
     git_root = _find_git_root(target)
     if git_root is None:
-        return {"content": "", "in_head": None}  # no repo → can't determine
+        return {"content": ""}  # no repo
 
     # Compute path relative to the git root
     try:
         git_relative = str(target.resolve().relative_to(git_root))
     except ValueError:
-        return {"content": "", "in_head": None}  # can't relativize → undetermined
+        return {"content": ""}  # can't relativize
 
     # Resolve the baseline ref: a strict-allowlisted caller ref, else HEAD. An unsafe
     # ref is silently downgraded to HEAD (not a 400 — this is a best-effort baseline
@@ -1840,7 +1827,7 @@ async def get_workspace_file_committed(
 
     try:
         # Offload the blocking git subprocess off the event loop — a burst of N
-        # committed-fetches (the rail badges every written file) would otherwise
+        # committed-fetches would otherwise
         # serialize N × ~79ms on the loop, stalling all concurrent HTTP (cf :632/:682).
         # `<rev>:<path>` is a SINGLE gitrevision arg (no `--` separator applies); the
         # regex already bars a dash-leading rev, so it can never be read as an option.
@@ -1852,23 +1839,21 @@ async def get_workspace_file_committed(
             timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return {"content": "", "in_head": None}  # git failed → can't determine
+        return {"content": ""}  # git failed
 
     if result.returncode != 0:
         # git could not show HEAD:<path> → file is untracked / not in HEAD.
-        # This is a DEFINITIVE answer: not in head → a "new" badge is correct.
-        return {"content": "", "in_head": False}
+        return {"content": ""}
 
     # Decode manually — a binary/non-UTF-8 file IS in HEAD (tracked) but has no
     # text baseline to diff against, so fail open like the branches above rather
-    # than raise a 400 the frontend only catches-and-ignores. in_head=True keeps
-    # its badge "modified" (it is tracked), not "new".
+    # than raise a 400 the frontend only catches-and-ignores.
     try:
         content = result.stdout.decode("utf-8")
     except UnicodeDecodeError:
-        return {"content": "", "in_head": True}
+        return {"content": ""}
 
-    return {"content": content, "in_head": True}
+    return {"content": content}
 
 
 #: PUT's answer when the file is not the one the edit was made on

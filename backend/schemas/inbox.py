@@ -388,7 +388,6 @@ class SendRefusalOut(BaseModel):
     message: str = ""
     spans: list[RedactionSpan] = Field(default_factory=list)
     target: Optional[TargetOut] = None
-    reason: str = ""             # unused since the caller check is the person's (kept for clients)
 
 
 class SendRefusalBody(BaseModel):

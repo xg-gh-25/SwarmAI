@@ -266,5 +266,4 @@ TODO_LIFECYCLE = {
     "stale_pending_days": 30,
     "stale_overdue_days": 14,
     "purge_retention_days": 14,   # terminal → hard delete
-    "archive_before_purge": True, # dump to JSONL before delete
 }

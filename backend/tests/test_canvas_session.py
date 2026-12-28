@@ -143,7 +143,7 @@ async def test_a_file_has_one_title_on_the_outputs_page_and_in_the_canvas(tmp_pa
         return str(ws)
     monkeypatch.setattr(artifacts, "_get_workspace_path", where)
     monkeypatch.setattr(artifacts, "_schedule_backfill", lambda _ws: None)
-    page = {p.path: (p.role, p.title, p.displayLabel) for p in await artifacts.get_products("default")}
+    page = {p.path: (p.role, p.title, p.displayLabel) for p in await artifacts.get_products()}
     canvas = {r["path"]: (r["role"], r["title"], r["displayLabel"]) for r in cs.artifact_rows(
         [{"path": rel, "absolutePath": str(ws / rel), "kind": "content", "firstAt": "t", "lastAt": "t"}
          for rel in files], str(ws))}

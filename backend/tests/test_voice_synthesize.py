@@ -396,24 +396,6 @@ class TestVoiceEndpoints:
         assert resp.status_code == 502
         assert "Polly" in resp.json()["detail"]
 
-    def test_synthesize_endpoint_with_voice_override(self, client):
-        """POST with explicit voice_id."""
-        fake_audio = b"\xff\xfb\x90\x00" * 10
-        mock_stream = MagicMock()
-        mock_stream.read.return_value = fake_audio
-        mock_client = MagicMock()
-        mock_client.synthesize_speech.return_value = {"AudioStream": mock_stream}
-
-        with patch("core.voice_synthesize._get_polly_client", return_value=mock_client):
-            resp = client.post(
-                "/api/voice/synthesize",
-                json={"text": "Hello", "voice_id": "Joanna", "language": "en-US"},
-            )
-
-        assert resp.status_code == 200
-        call_kwargs = mock_client.synthesize_speech.call_args[1]
-        assert call_kwargs["VoiceId"] == "Joanna"
-
     def test_synthesize_endpoint_rejects_oversized_text(self, client):
         """POST with text > MAX_TEXT_LENGTH returns 422 (Pydantic validation)."""
         long_text = "a" * 3001

@@ -252,7 +252,6 @@ class JobRunEntry(BaseModel):
     status: str
     tokens: int = 0
     duration: float = 0.0
-    has_output: bool = False
 
 
 class JobRunsResponse(BaseModel):
@@ -324,19 +323,11 @@ async def job_runs(job_id: str):
         for rec in matches[:_RECENT_LIMIT]:
             run_at = rec.get("run_at") or ""
             date = run_at[:10]
-            md_name = f"{date}-{_slug(job_id)}.md" if date else ""
-            has_output = False
-            if md_name:
-                candidate = (JOB_RESULTS_DIR / md_name).resolve()
-                # Containment guard: candidate MUST live inside JOB_RESULTS_DIR.
-                if candidate.is_relative_to(JOB_RESULTS_DIR.resolve()) and candidate.is_file():
-                    has_output = True
             recent.append(JobRunEntry(
                 date=date,
                 status=str(rec.get("status", "unknown")),
                 tokens=int(rec.get("tokens_used", 0) or 0),
                 duration=float(rec.get("duration_seconds", 0.0) or 0.0),
-                has_output=has_output,
             ))
 
         # Full last-output body: the newest run that actually has a readable .md.

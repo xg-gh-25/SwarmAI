@@ -20,7 +20,6 @@ from core.agent_defaults import (
 class WorkingDirectoryResponse(BaseModel):
     """Response model for agent working directory."""
     path: str
-    is_global_mode: bool
 
 router = APIRouter()
 
@@ -61,9 +60,7 @@ async def get_default_agent():
 async def get_agent_working_directory(agent_id: str):
     """Get the effective working directory for an agent.
 
-    Returns the agent's working directory based on its configuration:
-    - Global User Mode: Returns home directory (~/)
-    - Isolated Mode: Returns the per-agent workspace directory
+    Every agent works in the single SwarmWS workspace.
 
     Note: If a session-level workDir is set (from "work in a folder"),
     that should override this on the frontend.
@@ -75,13 +72,8 @@ async def get_agent_working_directory(agent_id: str):
             suggested_action="Please check the agent ID and try again"
         )
 
-    global_user_mode = agent.get("global_user_mode", True)
-
     # All agents use the single SwarmWorkspace path
     from config import get_swarmws
     working_dir = str(get_swarmws())
 
-    return WorkingDirectoryResponse(
-        path=working_dir,
-        is_global_mode=global_user_mode
-    )
+    return WorkingDirectoryResponse(path=working_dir)

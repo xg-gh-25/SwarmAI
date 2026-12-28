@@ -664,7 +664,6 @@ class TestJobRunsEndpoint:
         assert d["recent"][0]["status"] == "success"
         assert d["recent"][0]["tokens"] == 200
         assert d["recent"][0]["duration"] == 6.0
-        assert d["recent"][0]["has_output"] is True
         # last_output = the FULL .md body, not the 300-char jsonl summary
         assert "FULL ALPHA OUTPUT BODY" in d["last_output"]
 
@@ -675,7 +674,6 @@ class TestJobRunsEndpoint:
         d = r.json()
         assert len(d["recent"]) == 1
         assert d["recent"][0]["status"] == "failed"
-        assert d["recent"][0]["has_output"] is False
         assert d["last_output"] is None
 
     def test_never_run_job_is_empty_not_500(self, client):

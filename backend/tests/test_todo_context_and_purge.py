@@ -229,7 +229,6 @@ class TestLifecyclePurge:
         archive_dir = tmp_path / "archives"
         result = _purge_terminal_todos(
             retention_days=14,
-            archive_before_purge=True,
             db_path=db_path,
             archive_dir=archive_dir,
         )
@@ -251,7 +250,6 @@ class TestLifecyclePurge:
 
         _purge_terminal_todos(
             retention_days=14,
-            archive_before_purge=True,
             db_path=db_path,
             archive_dir=archive_dir,
         )
@@ -264,24 +262,6 @@ class TestLifecyclePurge:
         archived = json.loads(lines[0])
         assert archived["title"] == "Archived task"
         assert archived["status"] == "handled"
-
-    def test_purge_skips_archive_when_disabled(self, db_path, tmp_path):
-        """When archive_before_purge=False, deletes without archiving."""
-        from jobs.executor import _purge_terminal_todos
-
-        self._insert_todo(db_path, "cancelled", 20)
-        archive_dir = tmp_path / "archives"
-
-        _purge_terminal_todos(
-            retention_days=14,
-            archive_before_purge=False,
-            db_path=db_path,
-            archive_dir=archive_dir,
-        )
-
-        archive_file = archive_dir / "todo-archive.jsonl"
-        assert not archive_file.exists()
-        assert self._count_todos(db_path) == 0
 
     def test_purge_never_touches_active_todos(self, db_path, tmp_path):
         """pending, overdue, in_discussion are NEVER purged regardless of age."""

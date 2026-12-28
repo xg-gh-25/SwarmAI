@@ -125,9 +125,7 @@ def _display_label(product, workspace_path: str, cache: dict) -> str:
 
 
 @router.get("/artifacts/products", response_model=list[ProductResponse])
-async def get_products(
-    workspace_id: str = Query(..., description="Workspace identifier (resolved via DB)"),
-) -> list[ProductResponse]:
+async def get_products() -> list[ProductResponse]:
     """Return the workspace product registry, role-typed (Artifacts B′ Run 2, AC1).
 
     Projects ``ProductRegistry.list_products()`` — the role-classified user products
@@ -211,7 +209,6 @@ async def get_output_session(
 @router.put("/artifacts/products/star")
 async def set_product_starred(
     body: StarRequest,
-    workspace_id: str = Query(..., description="Workspace identifier (resolved via DB)"),
 ) -> dict:
     """run_2b7230be: toggle the `starred` favorite flag on an EXISTING product.
 

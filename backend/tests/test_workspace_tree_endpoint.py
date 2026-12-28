@@ -616,9 +616,8 @@ def test_committed_binary_file_fails_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(wa, "_resolve_file_path", lambda p, r, **_kw: (blob, True))
 
     result = _call_committed(str(blob), tmp_path)
-    # fail-open on binary decode, NOT a 400 — but the file IS in HEAD (tracked),
-    # so in_head=True keeps its badge "modified", not "new".
-    assert result == {"content": "", "in_head": True}
+    # fail-open on binary decode, NOT a 400
+    assert result == {"content": ""}
 
 
 def test_committed_outside_home_fails_open(tmp_path: Path, monkeypatch) -> None:
@@ -636,9 +635,8 @@ def test_committed_outside_home_fails_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(wa, "_resolve_file_path", _reject)
 
     result = _call_committed(str(real_file), tmp_path)
-    # fail-open, NOT a 400 — resolver rejected before git, so tracked-ness is
-    # undetermined → in_head=None (caller renders no badge).
-    assert result == {"content": "", "in_head": None}
+    # fail-open, NOT a 400
+    assert result == {"content": ""}
 
 
 def test_committed_tracked_utf8_returns_head_content(tmp_path: Path, monkeypatch) -> None:
@@ -666,18 +664,12 @@ def test_committed_tracked_utf8_returns_head_content(tmp_path: Path, monkeypatch
     monkeypatch.setattr(wa, "_resolve_file_path", lambda p, r, **_kw: (hello, True))
 
     result = _call_committed(str(hello), tmp_path)
-    # HEAD version, not working copy; tracked text file → in_head=True.
-    assert result == {"content": "committed-v1\n", "in_head": True}
+    # HEAD version, not working copy
+    assert result == {"content": "committed-v1\n"}
 
 
-def test_committed_untracked_file_is_in_head_false(tmp_path: Path, monkeypatch) -> None:
-    """An untracked file (not in HEAD) returns in_head=False → a 'new' badge.
-
-    This is the discriminator's whole point: distinguish untracked (in_head
-    False → 'new') from a tracked binary (in_head True → 'upd'). Both return
-    empty content; only in_head tells them apart (run_46e7b94c). Guards the
-    Gate-2 MED: keying the badge off content-length mis-labeled both as 'new'.
-    """
+def test_committed_untracked_file_has_no_baseline(tmp_path: Path, monkeypatch) -> None:
+    """An untracked file (not in HEAD) fails open to {content:''}, never an error."""
     import subprocess
     import routers.workspace_api as wa
 
@@ -697,8 +689,8 @@ def test_committed_untracked_file_is_in_head_false(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr(wa, "_resolve_file_path", lambda p, r, **_kw: (newf, True))
 
     result = _call_committed(str(newf), tmp_path)
-    # git show HEAD:brand_new.txt fails (rc!=0) → definitively not in HEAD.
-    assert result == {"content": "", "in_head": False}
+    # git show HEAD:brand_new.txt fails (rc!=0) → no baseline.
+    assert result == {"content": ""}
 
 
 def test_get_workspace_file_still_rejects_outside_home(tmp_path: Path) -> None:

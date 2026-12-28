@@ -61,7 +61,7 @@ class TestPurgeReviewWindowProtection:
         self._insert(db_path, "handled", 20, review_state="completed")
         # 20-day handled + confirmed → normal purge target
         self._insert(db_path, "handled", 20, review_state="confirmed")
-        _purge_terminal_todos(retention_days=14, archive_before_purge=True,
+        _purge_terminal_todos(retention_days=14,
                               db_path=db_path, archive_dir=tmp_path / "arch")
         # only the confirmed one purged; the completed-awaiting-review survives
         assert self._count(db_path) == 1
@@ -70,7 +70,7 @@ class TestPurgeReviewWindowProtection:
         """COALESCE guard: NULL review_state (pre-migration rows) purge normally."""
         from jobs.executor import _purge_terminal_todos
         self._insert(db_path, "handled", 20, review_state=None)
-        _purge_terminal_todos(retention_days=14, archive_before_purge=False,
+        _purge_terminal_todos(retention_days=14,
                               db_path=db_path, archive_dir=tmp_path / "arch")
         assert self._count(db_path) == 0
 
