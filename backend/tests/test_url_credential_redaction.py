@@ -4,8 +4,7 @@ docs/design/2026-11-04-kirocrew-borrow.md §3 A2).
 Questions: are the values of presigned-URL parameters (X-Amz-Signature,
 X-Amz-Security-Token, ...) replaced while the host and path stay readable, and the
 password of a ``user:password@`` userinfo for any scheme; does a long credential-free
-URL take linear time, and does the stream redactor's chunked output still equal the
-one-shot result; do the ingestion contracts read the same parameter set object, with
+URL take linear time; do the ingestion contracts read the same parameter set object, with
 ``sanitize_source_url`` giving the results it gave before.
 """
 from __future__ import annotations
@@ -16,6 +15,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from channels.egress_redactor import redact_text
 from core import credential_patterns as cp
 from core.credential_patterns import redact_credentials
 
@@ -103,15 +103,7 @@ def test_presigned_values_redacted():
         assert redact_credentials(plain) == plain
 
 
-def _stream(text: str, size: int) -> str:
-    from channels.egress_redactor import StreamRedactor
-    r = StreamRedactor()
-    out = "".join(r.feed(text[i:i + size]) for i in range(0, len(text), size))
-    return out + r.flush()
-
-
-def test_long_url_linear_and_stream_equal():
-    from channels.egress_redactor import redact_text
+def test_long_url_linear():
     url = "http://" + "a" * (32_000 - len("http://"))
     assert len(url) == 32_000
     for fn in (redact_credentials, redact_text):
@@ -127,8 +119,6 @@ def test_long_url_linear_and_stream_equal():
     ) * 3
     whole = redact_text(text)
     assert whole == redact_credentials(text) and SIG not in whole
-    for size in (1, 3, 7, 64, len(text)):
-        assert _stream(text, size) == whole, size
 
 
 def test_single_param_set_shared():
@@ -171,10 +161,10 @@ _PW = st.text(alphabet="abcXYZ09:?#&=;.'\"<>()!$%^*+,", max_size=8)
 def test_userinfo_never_less_than_before(prefix, user, pw, suffix):
     """Every ``user:password@`` the rule this replaced redacted (a user without
     ``/ @ :``, a password without ``/ @`` or whitespace, anywhere in the URL) still has
-    its password replaced, whatever comes before or after it, one-shot and streamed."""
+    its password replaced, whatever comes before or after it."""
     marked = "S3CRET" + pw
     text = f"see https://{prefix}{user}:{marked}@{suffix} now"
-    for out in (redact_credentials(text), _stream(text, 5)):
+    for out in (redact_credentials(text), redact_text(text)):
         assert "S3CRET" not in out, (text, out)
 
 
@@ -183,7 +173,7 @@ def test_secrets_next_to_a_credential_do_not_get_out():
     it (a session id, an OAuth code), whatever separates them."""
     for text in ("https://h.example/?key=1&sid=SESSIONSECRET&code=OAUTHCODE",
                  "https://h.example/?token=abc#sid=SESSIONSECRET;code=OAUTHCODE"):
-        for out in (redact_credentials(text), _stream(text, 5)):
+        for out in (redact_credentials(text), redact_text(text)):
             assert "SESSIONSECRET" not in out and "OAUTHCODE" not in out, (text, out)
             assert out.startswith("https://h.example/?"), out
 

@@ -78,37 +78,37 @@ class TestAuthorizedTier:
 
 
 # ===================================================================
-# AC1: thread_follow requires message_count > 0 (engaged = replied)
+# AC1: following a thread requires message_count > 0 (engaged = replied)
 # ===================================================================
 class TestThreadFollowEngagedDiscriminator:
     @pytest.mark.asyncio
     async def test_observe_only_thread_does_not_follow(self, gateway, mock_db):
         # a row exists (observe created it) but message_count==0 → bot NEVER
-        # replied → thread_follow must NOT engage (the skeptic's flip bug).
+        # replied → the thread must NOT count as engaged (the skeptic's flip bug).
         mock_db.channel_sessions.find_by_external.return_value = {
             "id": "cs1", "message_count": 0,
         }
-        channel = {"id": "ch1", "activation": "mention", "thread_follow": True}
+        channel = {"id": "ch1"}
         should = await gateway._should_reply(channel, _msg(mention=False),
-                                             "channel", is_owner=False)
+                                             "channel")
         assert should is False
 
     @pytest.mark.asyncio
     async def test_engaged_thread_follows(self, gateway, mock_db):
-        # bot actually replied here (count>0) → thread_follow engages
+        # bot actually replied here (count>0) → the thread is followed
         mock_db.channel_sessions.find_by_external.return_value = {
             "id": "cs1", "message_count": 2,
         }
-        channel = {"id": "ch1", "activation": "mention", "thread_follow": True}
+        channel = {"id": "ch1"}
         should = await gateway._should_reply(channel, _msg(mention=False),
-                                             "channel", is_owner=False)
+                                             "channel")
         assert should is True
 
     @pytest.mark.asyncio
     async def test_mention_always_replies(self, gateway, mock_db):
-        channel = {"id": "ch1", "activation": "mention", "thread_follow": True}
+        channel = {"id": "ch1"}
         should = await gateway._should_reply(channel, _msg(mention=True),
-                                             "channel", is_owner=False)
+                                             "channel")
         assert should is True
 
 
@@ -140,7 +140,7 @@ class TestObserveRecord:
     @pytest.mark.asyncio
     async def test_observe_does_not_bump_message_count(self, gateway, mock_db):
         # observe must NOT call channel_sessions.update to bump count
-        # (thread_follow stays not-engaged). _resolve_session creates at 0.
+        # (the thread stays not-engaged). _resolve_session creates at 0.
         await self._resolve_stub(gateway)
         await gateway._observe_record(
             _msg(), {"id": "ch1"}, "ch1", "agent1",

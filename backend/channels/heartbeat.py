@@ -209,7 +209,6 @@ class HeartbeatManager:
     update_fn: UpdateFn
     delete_fn: DeleteFn
     channel: str
-    thread_ts: Optional[str] = None
     language: str = DEFAULT_LANGUAGE  # reply language for heartbeat text
     ack_ts: Optional[str] = None
     _start_time: float = field(default_factory=time.monotonic)

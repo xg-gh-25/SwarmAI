@@ -373,15 +373,15 @@ class TestSlackMessageOverflow:
     """Verify long messages are split to stay within Slack API limits."""
 
     @pytest.mark.asyncio
-    async def test_update_message_streaming_truncates_text_fallback(self, adapter):
-        """Streaming update truncates the text fallback field to prevent msg_too_long."""
+    async def test_update_message_truncates_text_fallback(self, adapter):
+        """An update truncates the text fallback field to prevent msg_too_long."""
         mock_client = MagicMock()
         mock_client.chat_update.return_value = {"ok": True}
         adapter._slack_client = mock_client
 
         # 50K chars — exceeds Slack's ~40K text limit
         long_text = "x" * 50_000
-        await adapter.update_message("C123", "ts123", long_text, is_final=False)
+        await adapter.update_message("C123", "ts123", long_text)
 
         call_kwargs = mock_client.chat_update.call_args[1]
         # text fallback must be truncated
@@ -389,40 +389,6 @@ class TestSlackMessageOverflow:
         # blocks section text must be within 3000 chars
         block_text = call_kwargs["blocks"][0]["text"]["text"]
         assert len(block_text) <= 3_001
-
-    @pytest.mark.asyncio
-    async def test_update_message_final_splits_overflow_blocks(self, adapter):
-        """Final update splits >50 blocks across update + follow-up messages."""
-        mock_client = MagicMock()
-        mock_client.chat_update.return_value = {"ok": True}
-        mock_client.chat_postMessage.return_value = {"ok": True, "ts": "overflow.1"}
-        adapter._slack_client = mock_client
-
-        # Each paragraph must be >3000 chars to guarantee 1 block each.
-        # 55 such paragraphs → 55 blocks → exceeds the 50-block limit.
-        paragraphs = [f"Paragraph {i}: " + "a" * 3000 for i in range(55)]
-        long_text = "\n\n".join(paragraphs)
-        await adapter.update_message("C123", "ts123", long_text, is_final=True)
-
-        # Original message should be updated with first chunk
-        mock_client.chat_update.assert_called_once()
-        update_blocks = mock_client.chat_update.call_args[1]["blocks"]
-        assert len(update_blocks) <= 50
-
-        # Overflow should be posted as new message(s)
-        assert mock_client.chat_postMessage.call_count >= 1
-
-    @pytest.mark.asyncio
-    async def test_update_message_final_short_no_overflow(self, adapter):
-        """Final update with short text uses single chat_update, no overflow."""
-        mock_client = MagicMock()
-        mock_client.chat_update.return_value = {"ok": True}
-        adapter._slack_client = mock_client
-
-        await adapter.update_message("C123", "ts123", "Short reply", is_final=True)
-
-        mock_client.chat_update.assert_called_once()
-        mock_client.chat_postMessage.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_send_message_splits_long_text(self, adapter):
@@ -501,196 +467,6 @@ class TestSlackLifecycle:
 # ===================================================================
 # Registry integration
 # ===================================================================
-
-# ===================================================================
-# Native streaming — chat.startStream/appendStream/stopStream
-# Zero rate limit path for real-time token-by-token streaming.
-# ===================================================================
-
-
-class TestSlackNativeStreaming:
-    """Verify native streaming SDK parameter names match slack_sdk signatures.
-
-    Critical: chat_startStream uses ``markdown_text`` (not ``text``),
-    chat_appendStream uses ``ts`` + ``markdown_text`` (not ``stream_id`` + ``text``),
-    chat_stopStream uses ``ts`` + ``markdown_text`` (not ``stream_id`` + ``text``).
-    """
-
-    def test_supports_native_streaming_true(self, adapter):
-        """Slack adapter supports native streaming."""
-        assert adapter.supports_native_streaming is True
-
-    @pytest.mark.asyncio
-    async def test_start_stream_returns_none_without_client(self, adapter):
-        """start_stream returns None when no Slack client."""
-        adapter._slack_client = None
-        result = await adapter.start_stream("C001")
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_start_stream_uses_markdown_text(self, adapter):
-        """start_stream passes text as ``markdown_text`` to SDK."""
-        mock_client = MagicMock()
-        mock_client.chat_startStream.return_value = {"ts": "1234.5678"}
-        adapter._slack_client = mock_client
-
-        ts = await adapter.start_stream(
-            "C001", external_thread_id="1111.0000", text="Hello",
-        )
-        assert ts == "1234.5678"
-        call_kwargs = mock_client.chat_startStream.call_args[1]
-        assert call_kwargs["channel"] == "C001"
-        assert call_kwargs["thread_ts"] == "1111.0000"
-        assert call_kwargs["markdown_text"] == "Hello"
-        # Must NOT contain 'text' — Slack SDK rejects it
-        assert "text" not in call_kwargs
-
-    @pytest.mark.asyncio
-    async def test_append_stream_uses_ts_and_markdown_text(self, adapter):
-        """append_stream uses ``ts`` (not ``stream_id``) and ``markdown_text``."""
-        mock_client = MagicMock()
-        mock_client.chat_appendStream.return_value = {}
-        adapter._slack_client = mock_client
-
-        await adapter.append_stream("C001", "1234.5678", "some text")
-        mock_client.chat_appendStream.assert_called_once_with(
-            channel="C001", ts="1234.5678", markdown_text="some text",
-        )
-
-    @pytest.mark.asyncio
-    async def test_append_stream_ignores_empty(self, adapter):
-        """append_stream is a no-op for empty text."""
-        mock_client = MagicMock()
-        adapter._slack_client = mock_client
-
-        await adapter.append_stream("C001", "1234.5678", "")
-        mock_client.chat_appendStream.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_stop_stream_bare_then_chat_update(self, adapter):
-        """stop_stream sends bare stopStream (no content) then chat.update."""
-        mock_client = MagicMock()
-        mock_client.chat_stopStream.return_value = {}
-        mock_client.chat_update.return_value = {}
-        adapter._slack_client = mock_client
-
-        await adapter.stop_stream("C001", "1234.5678", text="Final.")
-
-        # Step 1: bare stopStream — only channel + ts, no content
-        stop_kwargs = mock_client.chat_stopStream.call_args[1]
-        assert stop_kwargs == {"channel": "C001", "ts": "1234.5678"}
-        assert "markdown_text" not in stop_kwargs
-        assert "blocks" not in stop_kwargs
-
-        # Step 2: chat.update replaces with Block Kit
-        mock_client.chat_update.assert_called_once()
-        update_kwargs = mock_client.chat_update.call_args[1]
-        assert update_kwargs["channel"] == "C001"
-        assert update_kwargs["ts"] == "1234.5678"
-        assert "blocks" in update_kwargs
-        assert isinstance(update_kwargs["blocks"], list)
-
-    @pytest.mark.asyncio
-    async def test_stop_stream_auto_generates_blocks_in_update(self, adapter):
-        """stop_stream converts text to Block Kit blocks via chat.update."""
-        mock_client = MagicMock()
-        mock_client.chat_stopStream.return_value = {}
-        mock_client.chat_update.return_value = {}
-        adapter._slack_client = mock_client
-
-        await adapter.stop_stream("C001", "1234.5678", text="Hello world")
-
-        # chat.update should have generated blocks from text
-        update_kwargs = mock_client.chat_update.call_args[1]
-        assert "blocks" in update_kwargs
-        assert isinstance(update_kwargs["blocks"], list)
-        # Verify block content contains our text
-        block_text = update_kwargs["blocks"][0]["text"]["text"]
-        assert "Hello world" in block_text
-
-    @pytest.mark.asyncio
-    async def test_stop_stream_raises_on_stop_failure(self, adapter):
-        """stop_stream re-raises if stopStream fails — gateway can fall back."""
-        mock_client = MagicMock()
-        mock_client.chat_stopStream.side_effect = Exception("network error")
-        adapter._slack_client = mock_client
-
-        with pytest.raises(Exception, match="network error"):
-            await adapter.stop_stream("C001", "1234.5678", text="Final.")
-
-        # chat.update should NOT have been called
-        mock_client.chat_update.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_stop_stream_raises_on_update_failure(self, adapter):
-        """stop_stream re-raises if chat.update fails — gateway can fall back."""
-        mock_client = MagicMock()
-        mock_client.chat_stopStream.return_value = {}
-        mock_client.chat_update.side_effect = Exception("rate limited")
-        adapter._slack_client = mock_client
-
-        with pytest.raises(Exception, match="rate limited"):
-            await adapter.stop_stream("C001", "1234.5678", text="Final.")
-
-        # stopStream should have been called first
-        mock_client.chat_stopStream.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_start_stream_exception_returns_none(self, adapter):
-        """start_stream returns None on SDK error — gateway falls back to legacy."""
-        mock_client = MagicMock()
-        mock_client.chat_startStream.side_effect = Exception("API error")
-        adapter._slack_client = mock_client
-
-        result = await adapter.start_stream("C001", external_thread_id="1111.0000")
-        assert result is None
-
-
-# ===================================================================
-# Status reactions
-# ===================================================================
-
-
-class TestSlackReactions:
-    """Emoji status reactions on inbound messages."""
-
-    @pytest.mark.asyncio
-    async def test_add_reaction(self, adapter):
-        mock_client = MagicMock()
-        mock_client.reactions_add.return_value = {"ok": True}
-        adapter._slack_client = mock_client
-
-        await adapter.add_reaction("C001", "1234.5678", "eyes")
-        mock_client.reactions_add.assert_called_once_with(
-            channel="C001", timestamp="1234.5678", name="eyes",
-        )
-
-    @pytest.mark.asyncio
-    async def test_remove_reaction(self, adapter):
-        mock_client = MagicMock()
-        mock_client.reactions_remove.return_value = {"ok": True}
-        adapter._slack_client = mock_client
-
-        await adapter.remove_reaction("C001", "1234.5678", "eyes")
-        mock_client.reactions_remove.assert_called_once_with(
-            channel="C001", timestamp="1234.5678", name="eyes",
-        )
-
-    @pytest.mark.asyncio
-    async def test_add_reaction_no_client(self, adapter):
-        """Reaction is a no-op without a client."""
-        adapter._slack_client = None
-        await adapter.add_reaction("C001", "1234.5678", "eyes")  # no error
-
-    @pytest.mark.asyncio
-    async def test_add_reaction_exception_swallowed(self, adapter):
-        """Reaction failures don't propagate."""
-        mock_client = MagicMock()
-        mock_client.reactions_add.side_effect = Exception("rate limited")
-        adapter._slack_client = mock_client
-
-        await adapter.add_reaction("C001", "1234.5678", "eyes")  # no error
-
 
 class TestSlackRegistration:
     """Slack adapter registers itself in the registry when slack-bolt is available."""

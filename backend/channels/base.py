@@ -86,17 +86,13 @@ class OutboundMessage:
 
     Egress redaction (Phase-0 gap G1): ``text`` is redacted for known credential
     shapes / exfiltration URLs in ``__post_init__``. This is the single structural
-    chokepoint for **all** non-streaming send sites — every ``adapter.send_message``
-    goes through an ``OutboundMessage``, so no send path can bypass redaction
-    (STEERING #1). The native *streaming* path (append_stream) is covered separately
-    by ``egress_redactor.StreamRedactor`` since it does not build OutboundMessages.
+    chokepoint for every send site — every ``adapter.send_message`` goes through an
+    ``OutboundMessage``, so no send path can bypass redaction (STEERING #1).
     """
     channel_id: str
     external_chat_id: str
     external_thread_id: Optional[str] = None
-    reply_to_message_id: Optional[str] = None
     text: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # Import locally to avoid a module-import cycle (egress_redactor is a
@@ -187,121 +183,11 @@ class ChannelAdapter(ABC):
         """The type identifier of this channel adapter."""
         ...
 
-    # ------------------------------------------------------------------
-    # Optional streaming support (override in subclasses)
-    # ------------------------------------------------------------------
-
-    @property
-    def supports_streaming(self) -> bool:
-        """Whether this adapter supports live message updates.
-
-        When True, the gateway will call ``send_typing_indicator`` before
-        the agent runs, then ``update_message`` with incremental text as
-        it streams, and finally ``update_message`` with the complete
-        response.  Adapters that return False get a single
-        ``send_message`` after the agent finishes.
-        """
-        return False
-
-    async def send_typing_indicator(
-        self,
-        external_chat_id: str,
-        external_thread_id: Optional[str] = None,
-    ) -> Optional[str]:
-        """Post a "thinking" placeholder and return its message ID.
-
-        The returned ID is passed to ``update_message`` for live edits.
-        Default implementation is a no-op for adapters that don't support it.
-        """
-        return None
-
     async def update_message(
         self,
         external_chat_id: str,
         message_id: str,
         text: str,
-        *,
-        is_final: bool = False,
     ) -> None:
-        """Replace the content of a previously-sent message.
-
-        Called repeatedly as the agent streams text.  ``is_final=True``
-        on the last call so the adapter can apply final formatting
-        (e.g. Block Kit conversion).
-        """
-
-    # ------------------------------------------------------------------
-    # Optional native streaming support (Slack Agents & AI Apps API)
-    # ------------------------------------------------------------------
-
-    @property
-    def supports_native_streaming(self) -> bool:
-        """Whether this adapter supports Slack-style native streaming.
-
-        Native streaming uses ``start_stream/append_stream/stop_stream``
-        instead of ``send_typing_indicator + update_message``.  It's
-        significantly faster because ``chat.appendStream`` has no rate
-        limit (unlike ``chat.update`` which is ~50/min).
-        """
-        return False
-
-    async def start_stream(
-        self,
-        external_chat_id: str,
-        external_thread_id: Optional[str] = None,
-        text: Optional[str] = None,
-        recipient_user_id: Optional[str] = None,
-        *,
-        inbound_ts: Optional[str] = None,
-    ) -> Optional[str]:
-        """Start a native streaming session. Returns stream ts.
-
-        Args:
-            external_chat_id: Channel ID.
-            external_thread_id: Thread ts to stream into (existing thread).
-            text: Optional initial markdown text.
-            recipient_user_id: Required for DM streaming on Slack — the user
-                ID of the message recipient.
-            inbound_ts: The user's inbound message timestamp.  Used as
-                fallback ``thread_ts`` when *external_thread_id* is ``None``
-                (non-threaded DMs).  The streaming reply becomes a threaded
-                response to the user's original message.
-        """
-        return None
-
-    async def append_stream(
-        self,
-        external_chat_id: str,
-        stream_ts: str,
-        text: str,
-    ) -> None:
-        """Append text to an active native stream."""
-
-    async def stop_stream(
-        self,
-        external_chat_id: str,
-        stream_ts: str,
-        text: Optional[str] = None,
-        final_blocks: Optional[list[dict]] = None,
-    ) -> None:
-        """Finalize a native stream into a regular message."""
-
-    # ------------------------------------------------------------------
-    # Optional status reactions
-    # ------------------------------------------------------------------
-
-    async def add_reaction(
-        self,
-        external_chat_id: str,
-        message_ts: str,
-        emoji: str,
-    ) -> None:
-        """Add an emoji reaction to a message."""
-
-    async def remove_reaction(
-        self,
-        external_chat_id: str,
-        message_ts: str,
-        emoji: str,
-    ) -> None:
-        """Remove an emoji reaction from a message."""
+        """Replace the content of a previously-sent message (the ack, as the heartbeat
+        moves on)."""

@@ -369,25 +369,3 @@ def test_build_hooks_wires_it_for_every_tool():
     out = asyncio.run(every_tool[0].hooks[0](_bash(JSON_SET), "toolu_1", {"signal": None}))
     masked = out["hookSpecificOutput"]["updatedToolOutput"]
     assert _leaked(json.dumps(masked)) == []
-
-
-@pytest.mark.parametrize("text", [JSON_SET, EXPORT_SET], ids=["json", "export"])
-def test_the_stream_redactor_never_emits_a_part_of_the_set(text):
-    from channels.egress_redactor import StreamRedactor
-    r = StreamRedactor()
-    out = "".join(r.feed(ch) for ch in text) + r.flush()
-    assert _leaked(out) == []
-
-
-@pytest.mark.parametrize("text", [
-    "aws_secret_access_key = " + SECRET + "\n",
-    "password: " + "hunter2" + "hunter2xy\nnext line",
-], ids=["aws-assign", "password"])
-def test_the_stream_redactor_keeps_a_named_value_with_its_name(text):
-    """The value of ``key = value`` that ends in a newline was emitted apart from its
-    key, so neither segment matched and the value went out whole."""
-    from channels.egress_redactor import StreamRedactor
-    value = text.split(" ", 1)[1].split("\n")[0]
-    r = StreamRedactor()
-    out = "".join(r.feed(ch) for ch in text) + r.flush()
-    assert value not in out and "[REDACTED]" in out

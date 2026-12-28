@@ -30,7 +30,6 @@ class HumanResponseFormatter:
     """
     max_single_msg: int = 2000
     max_segment: int = 3000  # max chars per follow-up segment
-    inter_message_delay: float = 1.0  # seconds between segments
 
     def format(self, raw_response: str) -> list[str]:
         """Split raw response into message segments.

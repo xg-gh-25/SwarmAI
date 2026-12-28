@@ -9,8 +9,8 @@ This is a singleton that runs within the FastAPI process.  It is responsible for
 * Maintaining a mapping between external conversations and internal sessions.
 * Simple per-sender rate limiting and access-control checks.
 
-Streaming logic (reaction controller, debounce, stall timers, legacy flusher)
-lives in :mod:`channels.streaming` — extracted for independent testability.
+A reply is collected whole and posted when the turn ends, behind an ack message that a
+heartbeat keeps current: no token, tool or reaction is streamed into the channel.
 """
 from __future__ import annotations
 
@@ -32,21 +32,6 @@ from channels.base import (
     SenderIdentity,
 )
 from channels.registry import get_adapter_class, load_adapters
-from channels.streaming import (
-    EMOJI_ACK,
-    EMOJI_DONE,
-    EMOJI_ERROR,
-    EMOJI_THINKING,
-    StreamContext,
-    cleanup_stream,
-    end_thinking_phase,
-    handle_tool_use,
-    legacy_periodic,
-    reset_stall_timers,
-    schedule_native_flush,
-    set_reaction,
-    set_reaction_final,
-)
 from channels.heartbeat import (
     HeartbeatManager,
     estimate_complexity,
@@ -97,11 +82,8 @@ class _TokenBucketRateLimiter:
         window.append(now)
         return True
 
-    def clear(self, sender_id: Optional[str] = None) -> None:
-        if sender_id:
-            self._windows.pop(sender_id, None)
-        else:
-            self._windows.clear()
+    def clear(self) -> None:
+        self._windows.clear()
 
     def evict_stale(self, max_idle_seconds: float = 300.0) -> int:
         """Remove entries for senders idle longer than *max_idle_seconds*.
@@ -169,14 +151,13 @@ def _resolve_reply_thread_ts(
     * An explicit inbound ``external_thread_id`` always wins — reply in that thread.
     * Otherwise, in a GROUP channel (channel/group/mpim), root a new thread under
       the user's own message (``external_message_id``) so the reply lands in a
-      thread instead of the channel main stream, and so ``thread_follow`` can
+      thread instead of the channel main stream, and so ``_should_reply`` can
       re-engage the user's next in-thread message (whose thread_ts will equal this
-      value). Matches the existing intent of adapters/slack.py start_stream (which
-      already does ``external_thread_id or inbound_ts``).
+      value).
     * In a DM (im, ``is_group`` False) there is no thread to root — return the raw
       value (None → top-level), leaving 1:1 DM behavior unchanged.
 
-    Used for BOTH the outbound reply target AND session identity / thread_follow
+    Used for BOTH the outbound reply target AND session identity / engaged-thread
     lookup, so the reply target and the session key can never drift (Gate-1).
     """
     if external_thread_id:
@@ -376,16 +357,6 @@ class ChannelGateway:
     # ------------------------------------------------------------------
     # Owner detection
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _is_owner(channel_config: dict, sender_id: str) -> bool:
-        """Check if sender is the channel owner (first allowed_sender).
-
-        The owner gets priority: no rate limit, no queue wait, bypasses
-        the channel slot (uses chat pool instead).
-        """
-        allowed = _parse_json_list(channel_config.get("allowed_senders"))
-        return bool(allowed) and sender_id == allowed[0]
 
     # ------------------------------------------------------------------
     # Sender identity resolution
@@ -1213,85 +1184,45 @@ class ChannelGateway:
     # L1 activation gate (should-I-reply)
     # ------------------------------------------------------------------
 
-    async def _should_reply(
-        self,
-        channel: dict,
-        msg: InboundMessage,
-        chat_type: str,
-        is_owner: bool,
-    ) -> bool:
+    async def _should_reply(self, channel: dict, msg: InboundMessage, chat_type: str) -> bool:
         """Decide whether the bot should reply to *msg* (L1 activation).
 
-        Orthogonal to ``_check_access`` (authorization). This governs the
-        SHOULD-I-REPLY decision per the channel's ``activation`` mode:
-
-        * ``off``     — never reply (except the owner, who can always drive it,
-                        e.g. to re-enable the channel).
-        * ``mention`` — reply only when @-mentioned, OR (when ``thread_follow``
-                        is on, the default) when this thread already has an
-                        active session (the bot was engaged earlier in it).
-        * ``review``  — reply (visible-text suppression is a downstream concern;
-                        for Run 1 review behaves like ``always`` at this gate —
-                        the no-visible-text rendering is a follow-up).
-        * ``always``  — reply to every (authorized) message.
-
-        Defaults: group channels (channel/group/mpim) → ``mention``; DMs (im)
-        → ``always`` (a 1:1 DM is inherently addressed to the bot; requiring a
-        mention there would silence it — F-regression the plan guards against).
-
-        Fail-closed: an unknown/unrecognised mode falls back to ``mention``
-        (the safest gating), never to ``always``.
+        Orthogonal to ``_check_access`` (authorization). A DM (im) is addressed to the
+        bot: always. In a group (channel/group/mpim) only when @-mentioned, or when this
+        thread already has an active session (the bot was engaged earlier in it).
         """
-        is_group = chat_type in ("group", "channel", "mpim")
-        default_mode = "mention" if is_group else "always"
-        mode = (channel.get("activation") or default_mode)
-        if not isinstance(mode, str):
-            mode = default_mode
-        mode = mode.strip().lower()
-
-        # DMs are always addressed to the bot — never mention-gate them.
-        if not is_group:
-            return mode != "off" or is_owner
-
-        if mode == "off":
-            # Owner can still drive an off channel (e.g. a re-enable command).
-            return is_owner
-        if mode == "always" or mode == "review":
+        if chat_type not in ("group", "channel", "mpim"):
             return True
-        if mode == "mention":
-            if msg.metadata.get("is_mention"):
-                return True
-            # thread_follow (default on): once engaged in a thread, keep
-            # following without a re-@. "Engaged" = the bot has ACTUALLY REPLIED
-            # in this thread, i.e. a channel_session row exists AND its
-            # message_count > 0.  message_count is bumped +2 only on a
-            # successful reply (see _handle_conversation ~1806), so count==0
-            # means "row exists but bot never replied" — a failed first attempt
-            # OR an OBSERVE-only record (run_84cb2ea3).  Requiring count>0 is the
-            # root-fix that (a) stops a stale count==0 row from wrongly following
-            # and (b) lets observe-mode attach history to the SAME thread row
-            # without silently flipping the thread into auto-reply.
-            thread_follow = channel.get("thread_follow", True)
-            if thread_follow and msg.external_thread_id:
-                try:
-                    existing = await db.channel_sessions.find_by_external(
-                        channel.get("id") or channel.get("channel_id"),
-                        msg.external_chat_id,
-                        msg.external_thread_id,
-                    )
-                    if existing and (existing.get("message_count", 0) or 0) > 0:
-                        return True
-                except Exception as e:
-                    # Fail-closed: if we can't confirm an engaged thread, do
-                    # NOT reply to a non-mention (privacy/noise safe default).
-                    logger.warning(
-                        "channel_gateway._should_reply thread_follow lookup "
-                        "failed (%s: %s) — treating as not-engaged",
-                        type(e).__name__, e,
-                    )
-            return False
-        # Unknown mode → fail-closed to mention gating (not always).
-        return bool(msg.metadata.get("is_mention"))
+        if msg.metadata.get("is_mention"):
+            return True
+        # Once engaged in a thread, keep
+        # following without a re-@. "Engaged" = the bot has ACTUALLY REPLIED
+        # in this thread, i.e. a channel_session row exists AND its
+        # message_count > 0.  message_count is bumped +2 only on a
+        # successful reply (see _handle_conversation), so count==0
+        # means "row exists but bot never replied" — a failed first attempt
+        # OR an OBSERVE-only record (run_84cb2ea3).  Requiring count>0 is the
+        # root-fix that (a) stops a stale count==0 row from wrongly following
+        # and (b) lets observe-mode attach history to the SAME thread row
+        # without silently flipping the thread into auto-reply.
+        if msg.external_thread_id:
+            try:
+                existing = await db.channel_sessions.find_by_external(
+                    channel.get("id") or channel.get("channel_id"),
+                    msg.external_chat_id,
+                    msg.external_thread_id,
+                )
+                if existing and (existing.get("message_count", 0) or 0) > 0:
+                    return True
+            except Exception as e:
+                # Fail-closed: if we can't confirm an engaged thread, do
+                # NOT reply to a non-mention (privacy/noise safe default).
+                logger.warning(
+                    "channel_gateway._should_reply thread lookup "
+                    "failed (%s: %s) — treating as not-engaged",
+                    type(e).__name__, e,
+                )
+        return False
 
     # ------------------------------------------------------------------
     # Inbound message handling (core routing logic)
@@ -1354,7 +1285,7 @@ class ChannelGateway:
         # explicit inbound thread, else (group only) root a thread under the user's
         # message so replies/notices land in a thread, not the channel main stream.
         # DM → None (top-level, unchanged). Reused for session identity below so the
-        # reply target and thread_follow key never drift.
+        # reply target and engaged-thread key never drift.
         reply_thread_ts = _resolve_reply_thread_ts(
             msg.external_thread_id, msg.external_message_id, not is_dm and chat_type in ("group", "channel", "mpim")
         )
@@ -1424,15 +1355,13 @@ class ChannelGateway:
 
         # 3.5. L1 activation gate (SHOULD-I-REPLY) --------------------------------
         # Orthogonal to access_mode (MAY-YOU-TALK, handled above). Decides whether
-        # the bot replies at all, per the channel's activation mode. Group channels
-        # default to `mention` (quiet unless @-mentioned or already engaged in the
-        # thread); DMs (im) default to `always`. See _should_reply. run_4c5ad9c5.
-        if not await self._should_reply(channel, msg, chat_type, is_owner):
+        # the bot replies at all: quiet in a group unless @-mentioned or already
+        # engaged in the thread, always in a DM. See _should_reply. run_4c5ad9c5.
+        if not await self._should_reply(channel, msg, chat_type):
             logger.info(
                 "channel_gateway.activation_skip channel=%s chat_type=%s "
-                "mode=%s is_mention=%s — no reply",
+                "is_mention=%s — no reply",
                 channel_id, chat_type,
-                (channel.get("activation") or ("always" if chat_type == "im" else "mention")),
                 bool(msg.metadata.get("is_mention")),
             )
             # OBSERVE MODE (A) — run_84cb2ea3: the bot is NOT replying, but if the
@@ -1442,7 +1371,7 @@ class ChannelGateway:
             # FAIL-CLOSED: a PUBLIC / unauthorized sender's message is NEVER
             # written (anti-poisoning — same philosophy as L3 assembly-exclusion:
             # never-stored > stored-but-guarded).  This path does NOT bump
-            # message_count (so thread_follow stays not-engaged) and NEVER spawns
+            # message_count (so the thread stays not-engaged) and NEVER spawns
             # an agent (returns here, before run_conversation).
             if _is_authorized_tier(sender_identity):
                 await self._observe_record(msg, channel, channel_id, agent_id,
@@ -1463,7 +1392,6 @@ class ChannelGateway:
                         channel_id=channel_id,
                         external_chat_id=msg.external_chat_id,
                         external_thread_id=reply_thread_ts,
-                        reply_to_message_id=msg.external_message_id,
                         text="You are sending messages too quickly. Please wait a moment and try again.",
                     ))
                 except Exception:
@@ -1480,7 +1408,6 @@ class ChannelGateway:
                     channel_id=channel_id,
                     external_chat_id=msg.external_chat_id,
                     external_thread_id=reply_thread_ts,
-                    reply_to_message_id=msg.external_message_id,
                     text="Hi! I'm currently helping someone else. "
                          "I'll get to your question as soon as I'm done "
                          "— usually within a minute or two. :hourglass_flowing_sand:",
@@ -1495,7 +1422,7 @@ class ChannelGateway:
         if conv_key not in self._conv_locks:
             self._conv_locks[conv_key] = asyncio.Lock()
 
-        # ── Human Mode queue: merge/redirect if agent is busy ──
+        # ── Queue: merge/redirect if agent is busy ──
         is_slack = channel.get("channel_type") == "slack"
         if is_slack:
             if conv_key not in self._message_queues:
@@ -1552,7 +1479,7 @@ class ChannelGateway:
         Invariants (all enforced by construction):
           * NEVER bumps ``message_count`` — reuses ``_resolve_session`` which
             creates the row at count=0; only a real reply bumps it (~1806).
-            So thread_follow (which now requires count>0) stays not-engaged:
+            So the thread (engaged only with count>0) stays not-engaged:
             observation NEVER flips a thread into auto-reply.
           * NEVER spawns an agent — no ``run_conversation`` call; returns after
             the DB write.
@@ -1660,7 +1587,6 @@ class ChannelGateway:
             out.append({
                 "sender": meta.get("sender_display_name") or "unknown",
                 "text": r.get("content") or "",
-                "ts": r.get("created_at"),
             })
         # Keep the newest _OBSERVE_INJECT_MAX (list is ASC → tail), preserve order.
         return out[-self._OBSERVE_INJECT_MAX:]
@@ -1815,7 +1741,6 @@ class ChannelGateway:
             "channel_type": channel.get("channel_type", ""),
             "channel_id": channel_id,
             "chat_id": msg.external_chat_id,
-            "reply_to_message_id": msg.external_message_id,
             "is_group": is_group,
             "is_owner": is_owner,
             # read by the router's channel recall rule (only the owner's "im" recalls)
@@ -1831,7 +1756,6 @@ class ChannelGateway:
         channel_type_str = channel.get("channel_type", "")
         if channel_type_str == "slack":
             channel_context["bot_token"] = channel_config.get("bot_token", "")
-            channel_context["app_token"] = channel_config.get("app_token", "")
 
         final_text = await self._prepare_message_text(
             msg, agent_id, sender_identity,
@@ -1858,36 +1782,12 @@ class ChannelGateway:
                 )
 
 
-        # Build streaming context — all mutable state in a dataclass
         adapter = self._adapters.get(channel_id)
-        use_native = (
-            adapter is not None
-            and adapter.supports_native_streaming
-        )
 
-        # ── Human Mode: Slack channels suppress all streaming/emoji ──
-        # Instead of streaming tokens + tool emojis, we collect the
-        # complete response and post it as a single message (like a
-        # colleague replying on WeChat, not a terminal).
-        human_mode = channel.get("channel_type") == "slack"
-
-        ctx = StreamContext(
-            adapter=adapter,
-            external_chat_id=msg.external_chat_id,
-            inbound_ts=msg.external_message_id,
-            sender_user_id=msg.external_sender_id,
-            # In human mode, disable ALL streaming — no reactions, no
-            # progressive updates, no tool emojis.  The event loop still
-            # runs but streaming guards (if ctx.streaming) skip everything.
-            streaming=False if human_mode else (adapter is not None and adapter.supports_streaming),
-            stream_thread_ts=reply_thread_ts or msg.external_message_id,
-            native_streaming=False if human_mode else use_native,
-        )
-
-        # ── Human Mode: post ack message via heartbeat ──
+        # Post an ack message, kept current by the heartbeat until the reply is posted.
         heartbeat_task: Optional[asyncio.Task] = None
         heartbeat_mgr: Optional[HeartbeatManager] = None
-        if human_mode and adapter:
+        if adapter:
             complexity = estimate_complexity(final_text)
             # Ack/heartbeat language follows the user's own message (not the
             # history preamble or staged-file lines added to final_text).
@@ -1900,8 +1800,6 @@ class ChannelGateway:
 
             async def _post_ack(channel: str, text: str) -> Optional[str]:
                 """Post a plain text ack message to Slack, return ts."""
-                # Use OutboundMessage for custom ack text (not the generic
-                # "Thinking..." typing indicator).
                 out = OutboundMessage(
                     channel_id=channel_id,
                     external_chat_id=channel,
@@ -1916,7 +1814,6 @@ class ChannelGateway:
                     external_chat_id=channel,
                     message_id=ts,
                     text=text,
-                    is_final=False,
                 )
 
             async def _delete_ack(channel: str, ts: str) -> None:
@@ -1935,67 +1832,14 @@ class ChannelGateway:
                 update_fn=_update_ack,
                 delete_fn=_delete_ack,
                 channel=_chat_id,
-                thread_ts=_thread_ts,
                 language=ack_language,
             )
             await heartbeat_mgr.post_ack(ack_text)
             heartbeat_task = asyncio.create_task(heartbeat_mgr.run())
 
-        # Ack immediately — user sees 👀 before any processing (legacy mode only)
-        if ctx.streaming:
-            set_reaction(ctx, EMOJI_ACK, immediate=True)
-
-        # Start streaming — prefer native (chat.startStream, zero rate limit)
-        # over legacy (chat.postMessage + chat.update, ~50/min rate limit).
-        if ctx.streaming and ctx.native_streaming:
-            try:
-                ctx.streaming_msg_id = await adapter.start_stream(
-                    external_chat_id=ctx.external_chat_id,
-                    external_thread_id=reply_thread_ts,
-                    text=":bee: _Thinking..._",
-                    recipient_user_id=msg.external_sender_id,
-                    inbound_ts=msg.external_message_id,
-                )
-                if not ctx.streaming_msg_id:
-                    # start_stream failed — fall back to legacy
-                    ctx.native_streaming = False
-                    logger.info(
-                        "Native streaming start failed for channel %s — "
-                        "falling back to legacy",
-                        channel_id,
-                    )
-                else:
-                    logger.info(
-                        "Native streaming started for channel %s "
-                        "(stream_ts=%s, thread_ts=%s)",
-                        channel_id,
-                        ctx.streaming_msg_id,
-                        reply_thread_ts or msg.external_message_id,
-                    )
-            except Exception:
-                ctx.native_streaming = False
-                logger.warning(
-                    "Native streaming start failed for channel %s, "
-                    "using legacy",
-                    channel_id, exc_info=True,
-                )
-
-        # Legacy path: postMessage → progressive chat.update
-        if ctx.streaming and not ctx.native_streaming:
-            try:
-                ctx.streaming_msg_id = await adapter.send_typing_indicator(
-                    external_chat_id=ctx.external_chat_id,
-                    external_thread_id=reply_thread_ts,
-                )
-            except Exception:
-                logger.exception("Failed to send typing indicator")
-                ctx.streaming = False
-
-        # Start legacy periodic flusher (only for legacy path — native
-        # streaming flushes per-token via append_stream, no batching needed)
-        if ctx.streaming and ctx.streaming_msg_id and not ctx.native_streaming:
-            ctx.flush_task = asyncio.create_task(legacy_periodic(ctx))
-
+        # The turn's text deltas, joined into stream_flushed when the turn ends.
+        stream_buf: list[str] = []
+        stream_flushed = ""
         reply_text = ""
         # A Swarm Out dispatch card (core/swarm_out_card), a Swarm Run card or a plan card
         # (core/swarm_out_plan_card) cannot be drawn in a channel: its text goes after
@@ -2022,10 +1866,10 @@ class ChannelGateway:
             return True
         error_occurred = False
         duplicate_delivery = False
-        # ── Human Mode: mark queue as processing + drain any early supplements ──
+        # Mark the queue as processing + drain any early supplements
         conv_key = (channel_id, msg.external_chat_id)
         queue: Optional[ChannelMessageQueue] = self._message_queues.get(conv_key)
-        if human_mode and queue:
+        if queue:
             queue.processing = True
             # Drain supplements that arrived between enqueue and here (rapid-fire)
             supplements = queue.drain_supplements()
@@ -2070,29 +1914,6 @@ class ChannelGateway:
                     duplicate_delivery = True
                     continue
 
-                # ── Thinking streaming (native path only) ─────
-                # Stream thinking tokens in italic so the user sees
-                # activity immediately instead of a blank wait.
-                # Thinking content is ephemeral — stop_stream replaces
-                # the entire message with the final Block Kit reply.
-                # NOTE: Legacy streaming (chat.update) skips thinking
-                # — only native (append_stream) supports it. Future
-                # adapters should check ctx.native_streaming.
-                if event_type == "thinking_start":
-                    if ctx.streaming and ctx.streaming_msg_id and ctx.native_streaming:
-                        ctx.in_thinking = True
-                        if not ctx.thinking_set:
-                            ctx.thinking_set = True
-                            set_reaction(ctx, EMOJI_THINKING)
-                        reset_stall_timers(ctx)
-                        # NOTE: the "💭 _" opener is lazily written on the FIRST
-                        # non-empty thinking_delta (see thinking_delta handler),
-                        # NOT here. Opus 4.8 over Bedrock emits thinking_start +
-                        # an empty (signature-only) block with zero deltas — writing
-                        # the opener here would leave a ghost "💭" widget with no
-                        # content. end_thinking_phase() guards on thinking_content_sent.
-                    continue
-
                 if event_type == "thinking_delta":
                     if not _ttft_logged:
                         _ttft_ms = (time.monotonic() - _ttft_start) * 1000
@@ -2101,31 +1922,8 @@ class ChannelGateway:
                             session_id, _channel_model or "default", _ttft_ms,
                         )
                         _ttft_logged = True
-                    thinking_text = event.get("thinking", "")
-                    if thinking_text and ctx.in_thinking and ctx.native_streaming and ctx.streaming_msg_id:
-                        # Lazy-open the thinking widget on first real content, so an
-                        # empty Opus 4.8 thinking block never renders a ghost "💭".
-                        if not ctx.thinking_content_sent:
-                            try:
-                                await adapter.append_stream(
-                                    ctx.external_chat_id,
-                                    ctx.streaming_msg_id,
-                                    "💭 _",
-                                )
-                                ctx.thinking_content_sent = True
-                            except Exception:
-                                pass
-                        ctx.native_pending_buf.append(thinking_text)
-                        schedule_native_flush(ctx)
-                        reset_stall_timers(ctx)
                     continue
 
-                if event_type == "text_start":
-                    if ctx.in_thinking:
-                        await end_thinking_phase(ctx)
-                    continue
-
-                # ── Text streaming ────────────────────────────
                 if event_type == "text_delta":
                     if not _ttft_logged:
                         _ttft_ms = (time.monotonic() - _ttft_start) * 1000
@@ -2136,24 +1934,7 @@ class ChannelGateway:
                         _ttft_logged = True
                     delta_text = event.get("text", "")
                     if delta_text:
-                        ctx.stream_buf.append(delta_text)
-                        if ctx.streaming and not ctx.thinking_set:
-                            ctx.thinking_set = True
-                            set_reaction(ctx, EMOJI_THINKING)
-                        # Native streaming: buffer tokens and flush every
-                        # 150ms via schedule_native_flush.  Zero rate limit
-                        # but per-token is too chatty — batch a few tokens.
-                        if ctx.native_streaming and ctx.streaming_msg_id:
-                            ctx.native_pending_buf.append(delta_text)
-                            schedule_native_flush(ctx)
-                    continue
-
-                if event_type == "tool_use" and ctx.streaming:
-                    await handle_tool_use(ctx, event.get("name", ""))
-                    continue
-
-                if event_type == "tool_result" and ctx.streaming:
-                    set_reaction(ctx, EMOJI_THINKING)
+                        stream_buf.append(delta_text)
                     continue
 
                 if event_type == "ask_user_question":
@@ -2194,46 +1975,7 @@ class ChannelGateway:
                             )
                         ):
                             fe_type = follow_event.get("type", "")
-                            # Thinking streaming in follow-up (mirrors main loop)
-                            if fe_type == "thinking_start":
-                                if ctx.streaming and ctx.streaming_msg_id and ctx.native_streaming:
-                                    ctx.in_thinking = True
-                                    if not ctx.thinking_set:
-                                        ctx.thinking_set = True
-                                        set_reaction(ctx, EMOJI_THINKING)
-                                    reset_stall_timers(ctx)
-                                    # Opener lazily written on first non-empty delta
-                                    # (see below) — empty Opus 4.8 thinking → no ghost.
-                                continue
-                            if fe_type == "thinking_delta":
-                                thinking_text = follow_event.get("thinking", "")
-                                if thinking_text and ctx.in_thinking and ctx.native_streaming and ctx.streaming_msg_id:
-                                    if not ctx.thinking_content_sent:
-                                        try:
-                                            await adapter.append_stream(
-                                                ctx.external_chat_id,
-                                                ctx.streaming_msg_id,
-                                                "💭 _",
-                                            )
-                                            ctx.thinking_content_sent = True
-                                        except Exception:
-                                            pass
-                                    ctx.native_pending_buf.append(thinking_text)
-                                    schedule_native_flush(ctx)
-                                    reset_stall_timers(ctx)
-                                continue
-                            if fe_type == "text_start":
-                                if ctx.in_thinking:
-                                    await end_thinking_phase(ctx)
-                                continue
-                            if fe_type == "text_delta" and ctx.streaming:
-                                delta = follow_event.get("text", "")
-                                if delta:
-                                    ctx.stream_buf.append(delta)
-                                    if ctx.native_streaming and ctx.streaming_msg_id:
-                                        ctx.native_pending_buf.append(delta)
-                                        schedule_native_flush(ctx)
-                            elif fe_type == "assistant":
+                            if fe_type == "assistant":
                                 for blk in follow_event.get("content", []):
                                     if take_card(blk):
                                         continue
@@ -2241,10 +1983,6 @@ class ChannelGateway:
                                         t = blk.get("text", "")
                                         if t:
                                             reply_text = t
-                            elif fe_type == "tool_use" and ctx.streaming:
-                                await handle_tool_use(
-                                    ctx, follow_event.get("name", ""),
-                                )
                             elif fe_type == "result":
                                 sub = follow_event.get("subtype", "")
                                 if sub and "error" in sub:
@@ -2301,20 +2039,20 @@ class ChannelGateway:
                             channel_id, session_id,
                         )
                         # Append visible indicator so user knows
-                        ctx.stream_buf.append(
+                        stream_buf.append(
                             "\n\n---\n:warning: *Response truncated "
                             "(output limit reached). "
                             "Send \"continue\" to get the rest.*"
                         )
                     elif stop_reason == "output_degenerated":
                         # The orchestrator cut off a repetition loop. Up to ~2000
-                        # chars of the loop were already streamed into the
-                        # buffers; the reply is finalized from stream_flushed, so
+                        # chars of the loop are already in the
+                        # buffer; the reply is finalized from stream_flushed, so
                         # REPLACE it with the notice event's text (legit prefix +
-                        # notice) — the final update then overwrites the loop.
+                        # notice), so the loop is never posted.
                         from core.output_degeneration import DEGENERATION_NOTICE
-                        ctx.stream_buf.clear()
-                        ctx.stream_flushed = reply_text or DEGENERATION_NOTICE
+                        stream_buf.clear()
+                        stream_flushed = reply_text or DEGENERATION_NOTICE
                     if subtype and "error" in subtype:
                         error_detail = event.get("error") or event.get("message") or subtype
                         logger.error(
@@ -2340,7 +2078,7 @@ class ChannelGateway:
         finally:
             if _turn_stream is not None:
                 await _turn_stream.aclose()
-            await cleanup_stream(ctx)
+            stream_flushed += "".join(stream_buf)
             # Cancel heartbeat if running
             if heartbeat_task and not heartbeat_task.done():
                 heartbeat_task.cancel()
@@ -2353,7 +2091,7 @@ class ChannelGateway:
             # couldn't be injected mid-stream. Re-queue them as the next
             # message so they get processed. Without this, they're silently
             # dropped when processing=False clears _pending_supplements.
-            if human_mode and queue:
+            if queue:
                 late_supplements = queue._pending_supplements.copy()
                 queue.processing = False  # clears _pending_supplements
                 if late_supplements and not queue.cancelled:
@@ -2376,31 +2114,22 @@ class ChannelGateway:
                 await heartbeat_mgr.delete_ack()
             return
 
-        if ctx.stream_flushed:
-            reply_text = ctx.stream_flushed
+        if stream_flushed:
+            reply_text = stream_flushed
         if card_texts:
             reply_text = "\n\n".join([reply_text, *card_texts]) if reply_text else "\n\n".join(card_texts)
         if not reply_text:
             reply_text = "(No response generated)"
 
-        # Egress redaction (G1): redact the settled reply ONCE here so every
-        # finalize path is covered — native stop_stream, legacy update_message
-        # (both take reply_text directly, bypassing OutboundMessage), and the
-        # OutboundMessage send paths (which re-redact idempotently). This is the
-        # streaming-finalize counterpart to OutboundMessage.__post_init__.
+        # Egress redaction (G1): redact the settled reply ONCE here; the OutboundMessage
+        # send path re-redacts idempotently, and the outbound log row below keeps this text.
         reply_text = redact_text(reply_text)
-
-        # ── Final status reaction ───────────────────────────────────
-        if ctx.streaming:
-            await set_reaction_final(
-                ctx, EMOJI_DONE if not error_occurred else EMOJI_ERROR,
-            )
 
         # 6. Send outbound reply --------------------------------------------------
         external_message_id: Optional[str] = None
 
-        # ── Human Mode: delete ack, post complete response as segments ──
-        if human_mode and adapter and heartbeat_mgr:
+        # Delete the ack, post the complete response as segments
+        if adapter and heartbeat_mgr:
             # Check if cancelled (user sent "stop" during processing)
             if queue and queue.cancelled:
                 await heartbeat_mgr.update_final(stop_reply(heartbeat_mgr.language))
@@ -2421,7 +2150,6 @@ class ChannelGateway:
                         channel_id=channel_id,
                         external_chat_id=msg.external_chat_id,
                         external_thread_id=reply_thread_ts,
-                        reply_to_message_id=msg.external_message_id if i == 0 else None,
                         text=segment,
                     )
                     try:
@@ -2430,59 +2158,12 @@ class ChannelGateway:
                             external_message_id = seg_id
                     except Exception:
                         logger.exception(
-                            "Failed to send human-mode segment %d on channel %s",
+                            "Failed to send reply segment %d on channel %s",
                             i, channel_id,
                         )
                     # Human-like pacing between segments
                     if i < len(segments) - 1:
                         await asyncio.sleep(1.0)
-
-        elif ctx.streaming and ctx.streaming_msg_id and ctx.native_streaming:
-            # Native streaming: finalize via stop_stream.  The adapter
-            # is responsible for converting text → Block Kit internally.
-            try:
-                await adapter.stop_stream(
-                    external_chat_id=ctx.external_chat_id,
-                    stream_ts=ctx.streaming_msg_id,
-                    text=reply_text,
-                )
-                external_message_id = ctx.streaming_msg_id
-                logger.info(
-                    "Native stream finalized for channel %s "
-                    "(stream_ts=%s, reply_len=%d)",
-                    channel_id, ctx.streaming_msg_id, len(reply_text),
-                )
-            except Exception:
-                logger.exception("Failed to stop native stream; falling back")
-                ctx.streaming = False
-                ctx.native_streaming = False
-        elif ctx.streaming and ctx.streaming_msg_id:
-            # Legacy streaming: finalize via chat.update with Block Kit
-            try:
-                await adapter.update_message(
-                    external_chat_id=ctx.external_chat_id,
-                    message_id=ctx.streaming_msg_id,
-                    text=reply_text,
-                    is_final=True,
-                )
-                external_message_id = ctx.streaming_msg_id
-            except Exception:
-                logger.exception("Failed to send final streaming update; falling back")
-                ctx.streaming = False
-
-        if not human_mode and (not ctx.streaming or not ctx.streaming_msg_id):
-            outbound = OutboundMessage(
-                channel_id=channel_id,
-                external_chat_id=msg.external_chat_id,
-                external_thread_id=reply_thread_ts,
-                reply_to_message_id=msg.external_message_id,
-                text=reply_text,
-            )
-            if adapter:
-                try:
-                    external_message_id = await adapter.send_message(outbound)
-                except Exception:
-                    logger.exception(f"Failed to send outbound message on channel {channel_id}")
 
         # 7. Log outbound message -------------------------------------------------
         try:

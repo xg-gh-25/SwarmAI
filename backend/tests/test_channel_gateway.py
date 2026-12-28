@@ -451,7 +451,6 @@ class TestGenericChannelContext:
                              external_sender_id="REDACTED_ID1", external_message_id="1729600000.0002",
                              text="send it to a Hive", metadata={"chat_type": "im", "message_type": "text"})
         adapter = AsyncMock()
-        adapter.supports_streaming = False
         gateway._adapters["slack-1"] = adapter
 
         async def run(**kwargs):
@@ -486,7 +485,6 @@ class TestGenericChannelContext:
                              external_sender_id="REDACTED_ID1", external_message_id="1729600000.0003",
                              text="send it", metadata={"chat_type": chat_type, "message_type": "text"})
         adapter = AsyncMock()
-        adapter.supports_streaming = False
         gateway._adapters["slack-1"] = adapter
         card = {"type": "assistant", "model": None, "content": [{"type": "swarm_out_dispatch", "ok": True,
                 "text": "✓ Dispatched to a Hive: weekly report\nSECRET brief\n• Done when: SECRET\nProgress and results: (dispatch so_1)"}]}
@@ -530,7 +528,6 @@ class TestGenericChannelContext:
                              external_sender_id="REDACTED_ID1", external_message_id="1729600000.0004",
                              text="send them", metadata={"chat_type": chat_type, "message_type": "text"})
         adapter = AsyncMock()
-        adapter.supports_streaming = False
         gateway._adapters["slack-1"] = adapter
 
         async def run(**kwargs):
@@ -559,7 +556,6 @@ class TestGenericChannelContext:
             "channel_type": "slack",
             "bot_token": "xoxb-test-token",
             "chat_id": "C123",
-            "reply_to_message_id": "1234.5678",
         }
         result = inject_channel_mcp(servers, context, "/workspace")
         assert "channel-tools" in result
@@ -1339,17 +1335,17 @@ class TestL1ActivationGate:
     """The activation gate decides SHOULD-I-REPLY, orthogonal to access."""
 
     @pytest.mark.asyncio
-    async def test_group_mention_mode_non_mention_is_silent(self, gateway, mock_db):
-        """AC1: group + mention mode + non-@ message → no reply."""
-        ch = {"id": "ch_1", "activation": "mention", "thread_follow": True}
-        ok = await gateway._should_reply(ch, _inbound(is_mention=False), "channel", False)
+    async def test_group_non_mention_is_silent(self, gateway, mock_db):
+        """AC1: group + non-@ message → no reply."""
+        ch = {"id": "ch_1"}
+        ok = await gateway._should_reply(ch, _inbound(is_mention=False), "channel")
         assert ok is False
 
     @pytest.mark.asyncio
-    async def test_group_mention_mode_mention_replies(self, gateway, mock_db):
-        """AC2a: group + mention mode + @mention → reply."""
-        ch = {"id": "ch_1", "activation": "mention", "thread_follow": True}
-        ok = await gateway._should_reply(ch, _inbound(is_mention=True), "channel", False)
+    async def test_group_mention_replies(self, gateway, mock_db):
+        """AC2a: group + @mention → reply."""
+        ch = {"id": "ch_1"}
+        ok = await gateway._should_reply(ch, _inbound(is_mention=True), "channel")
         assert ok is True
 
     @pytest.mark.asyncio
@@ -1358,83 +1354,41 @@ class TestL1ActivationGate:
         thread → follow. Engaged = row exists AND message_count>0, NOT merely
         row-exists (run_84cb2ea3: a count==0 row is observe-only / failed-first
         and must NOT auto-follow)."""
-        ch = {"id": "ch_1", "activation": "mention", "thread_follow": True}
+        ch = {"id": "ch_1"}
         mock_db.channel_sessions.find_by_external = AsyncMock(
             return_value={"id": "cs_1", "message_count": 2}
         )
         ok = await gateway._should_reply(
-            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel", False
+            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel"
         )
         assert ok is True
 
     @pytest.mark.asyncio
     async def test_thread_follow_silent_when_observe_only(self, gateway, mock_db):
         """A row exists but message_count==0 (observe-only / never replied) →
-        thread_follow must NOT engage (the skeptic's flip-bug guard)."""
-        ch = {"id": "ch_1", "activation": "mention", "thread_follow": True}
+        the thread must NOT count as engaged (the skeptic's flip-bug guard)."""
+        ch = {"id": "ch_1"}
         mock_db.channel_sessions.find_by_external = AsyncMock(
             return_value={"id": "cs_1", "message_count": 0}
         )
         ok = await gateway._should_reply(
-            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel", False
+            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel"
         )
         assert ok is False
 
     @pytest.mark.asyncio
     async def test_thread_follow_silent_when_no_session(self, gateway, mock_db):
-        """Non-@ + thread_follow on + NO existing session → still silent."""
-        ch = {"id": "ch_1", "activation": "mention", "thread_follow": True}
+        """Non-@ + NO existing session → still silent."""
+        ch = {"id": "ch_1"}
         mock_db.channel_sessions.find_by_external = AsyncMock(return_value=None)
         ok = await gateway._should_reply(
-            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel", False
-        )
-        assert ok is False
-
-    @pytest.mark.asyncio
-    async def test_thread_follow_off_ignores_existing_session(self, gateway, mock_db):
-        """thread_follow=False → a non-@ never follows even with a session."""
-        ch = {"id": "ch_1", "activation": "mention", "thread_follow": False}
-        mock_db.channel_sessions.find_by_external = AsyncMock(return_value={"id": "cs_1"})
-        ok = await gateway._should_reply(
-            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel", False
+            ch, _inbound(is_mention=False, thread_ts="1700000000.0001"), "channel"
         )
         assert ok is False
 
     @pytest.mark.asyncio
     async def test_dm_always_replies_without_mention(self, gateway, mock_db):
         """AC4: an im DM replies to every message (no mention gating)."""
-        ch = {"id": "ch_1"}  # no activation → im default 'always'
-        ok = await gateway._should_reply(ch, _inbound(chat_type="im", is_mention=False), "im", False)
+        ch = {"id": "ch_1"}
+        ok = await gateway._should_reply(ch, _inbound(chat_type="im", is_mention=False), "im")
         assert ok is True
-
-    @pytest.mark.asyncio
-    async def test_off_mode_silent_for_non_owner(self, gateway, mock_db):
-        """AC5: activation=off → non-owner gets no reply."""
-        ch = {"id": "ch_1", "activation": "off"}
-        ok = await gateway._should_reply(ch, _inbound(is_mention=True), "channel", False)
-        assert ok is False
-
-    @pytest.mark.asyncio
-    async def test_off_mode_owner_can_drive(self, gateway, mock_db):
-        """activation=off → owner can still drive the channel (re-enable)."""
-        ch = {"id": "ch_1", "activation": "off"}
-        ok = await gateway._should_reply(ch, _inbound(is_mention=False), "channel", True)
-        assert ok is True
-
-    @pytest.mark.asyncio
-    async def test_unknown_mode_fails_closed_to_mention(self, gateway, mock_db):
-        """AC6: unknown activation mode → fail-closed to mention gating,
-        NOT always. A non-@ group message under a bogus mode stays silent."""
-        ch = {"id": "ch_1", "activation": "bogus_mode"}
-        silent = await gateway._should_reply(ch, _inbound(is_mention=False), "channel", False)
-        assert silent is False, "unknown mode must fail-closed (no reply to non-@)"
-        replied = await gateway._should_reply(ch, _inbound(is_mention=True), "channel", False)
-        assert replied is True, "unknown mode still replies to an explicit @mention"
-
-    @pytest.mark.asyncio
-    async def test_group_default_is_mention_when_unset(self, gateway, mock_db):
-        """No activation config on a group channel → default 'mention'
-        (quiet), NOT always-reply (the pre-fix spammy behavior)."""
-        ch = {"id": "ch_1"}  # unset
-        ok = await gateway._should_reply(ch, _inbound(is_mention=False), "channel", False)
-        assert ok is False

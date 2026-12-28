@@ -53,8 +53,7 @@ async def test_web_api_is_the_primary_path():
     adapter = _adapter()
     adapter._slack_client.chat_postMessage.return_value = {"ts": "primary.ts"}
     assert await adapter.send_message(_message()) == "primary.ts"
-    assert await adapter.send_typing_indicator("C123") == "primary.ts"
-    await adapter.update_message("C123", "ts", "text", is_final=True)
+    await adapter.update_message("C123", "ts", "text")
     adapter._slack_client.chat_update.assert_called()
 
 
@@ -65,8 +64,7 @@ async def test_an_unreachable_web_api_sends_nothing(error):
     adapter._slack_client.chat_postMessage.side_effect = error
     adapter._slack_client.chat_update.side_effect = error
     assert await adapter.send_message(_message()) is None
-    assert await adapter.send_typing_indicator("C123") is None
-    await adapter.update_message("C123", "ts", "text", is_final=True)
+    await adapter.update_message("C123", "ts", "text")
     adapter._report_auth_failure.assert_not_called()
 
 
@@ -79,6 +77,5 @@ async def test_a_refused_token_is_reported_and_sends_nothing(monkeypatch):
     adapter._slack_client.chat_postMessage.side_effect = _AuthError("invalid_auth")
     adapter._slack_client.chat_update.side_effect = _AuthError("invalid_auth")
     assert await adapter.send_message(_message()) is None
-    assert await adapter.send_typing_indicator("C123") is None
-    await adapter.update_message("C123", "ts", "text", is_final=True)
-    assert adapter._report_auth_failure.await_count == 3
+    await adapter.update_message("C123", "ts", "text")
+    assert adapter._report_auth_failure.await_count == 2

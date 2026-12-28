@@ -316,49 +316,6 @@ def test_channel_egress_shares_the_user_pass_shape():
     assert redact_text("docker run -u 1000:1000 img") == "docker run -u 1000:1000 img"
 
 
-@pytest.mark.parametrize(
-    "chunks",
-    [
-        ["Run: curl -u ", "admin:hunter2secret https://x.com done ", "more"],
-        ["Ran: curl -u ", "admin:", "hunter2", "secret", " https://x\n"],
-        ["curl -u admin", ":hunter2", "secret https://x\nnext line"],
-        ["curl -s \\", "\n  -u admin:hunter2secret https://x\n"],
-        ['curl "https://a?b=1&c=2" -u ', "admin:hunter2secret x\n"],
-        # the password as the LAST token of its line / of the stream
-        ['curl "https://a.com/x" -u ', "admin:hunter2", "secret\n"],
-        ["curl https://x -u admin:hunter", "2secret"],
-        # a quoted password with a space, split inside the quotes
-        ['curl --user "admin:hun', 'ter2 secret" https://x\n'],
-        # the quote opens AFTER user: and the password has a space
-        ["Run: curl -u admin:'hun", "ter2 secret' https://x\n"],
-        ["curl -u admin:'hunter2 ", "secret' https://x\n"],
-        # a backslash-newline between the flag and the value (split on and after it)
-        ["a curl -u \\", "\nadmin:hunter2secret y"],
-        ["curl --user \\\n", " admin:hunter2secret y\n"],
-    ],
-)
-def test_stream_redactor_masks_user_pass_split_across_chunks(chunks):
-    from channels.egress_redactor import StreamRedactor
-
-    r = StreamRedactor()
-    out = "".join(r.feed(c) for c in chunks) + r.flush()
-    assert "hunter2" not in out and "secret\"" not in out
-    assert "admin:[REDACTED]" in out
-
-
-@pytest.mark.parametrize("gap", [280, 295, 298, 300, 305, 320])
-def test_stream_equals_one_shot_around_long_curl_lines(gap):
-    from channels.egress_redactor import StreamRedactor, redact_text
-
-    full = "curl " + "x" * gap + " -u admin:hunter2secret https://x\nnext"
-    want = redact_text(full)
-    assert "hunter2secret" not in want
-    for size in (1, 3, 7):
-        r = StreamRedactor()
-        got = "".join(r.feed(full[i:i + size]) for i in range(0, len(full), size)) + r.flush()
-        assert got == want, (gap, size)
-
-
 def test_curl_dense_text_is_linear():
     # A curl-word-anchored gap regex was quadratic here (40 KB of "curl " took
     # 0.7 s on the synchronous egress path); the flag shape is linear.
@@ -369,21 +326,6 @@ def test_curl_dense_text_is_linear():
         start = time.perf_counter()
         redact_text(text)
         assert time.perf_counter() - start < 1.0
-
-
-def test_stream_long_flag_token_stays_fast():
-    # A withheld no-whitespace token full of flag starts: the user:pass opener and
-    # its pull-back scan only a bounded window. (The older per-feed scans of
-    # StreamRedactor stay O(buffer); this pins that the -u shape adds no quadratic.)
-    from channels.egress_redactor import StreamRedactor
-
-    text = "--user=" * 2000
-    r = StreamRedactor()
-    start = time.perf_counter()
-    for i in range(0, len(text), 40):
-        r.feed(text[i:i + 40])
-    r.flush()
-    assert time.perf_counter() - start < 3.0
 
 
 def test_agent_prompt_secret_across_cut_never_half_shown():

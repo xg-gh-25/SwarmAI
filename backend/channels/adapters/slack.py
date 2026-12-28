@@ -217,8 +217,6 @@ class SlackChannelAdapter(ChannelAdapter):
         # LRU eviction: cap at 500 entries (G9).
         self._user_cache: dict[str, str] = dict(_KNOWN_USERS)
         self._user_cache_maxsize: int = 500
-        # Auth health tracking
-        self._last_auth_check: float = 0.0
         # G1: Auth failure counting unified in gateway._auth_failure_counts.
         # Adapter no longer maintains its own counter — all auth failures
         # are reported to gateway via _on_error callback.
@@ -266,7 +264,6 @@ class SlackChannelAdapter(ChannelAdapter):
                 if error in _AUTH_ERROR_CODES:
                     return False, f"AUTH_ERROR: {error}"
                 return False, f"Bot token auth failed: {error}"
-            self._last_auth_check = time.time()
             return True, None
         except Exception as exc:
             if _is_auth_error(exc):
@@ -789,181 +786,6 @@ class SlackChannelAdapter(ChannelAdapter):
             )
             return None
 
-    # ------------------------------------------------------------------
-    # Streaming support — Native Slack Agents & AI Apps streaming API
-    # ------------------------------------------------------------------
-    #
-    # Uses chat.startStream / chat.appendStream / chat.stopStream — the
-    # purpose-built streaming API with NO rate limit (unlike chat.update
-    # which is capped at ~50/min).  This is what makes streaming feel
-    # instant instead of 1.2s-batched.
-    #
-    # Fallback: update_message (chat.update) remains for non-streaming
-    # adapters or when native streaming fails.
-
-    @property
-    def supports_streaming(self) -> bool:
-        return True
-
-    @property
-    def supports_native_streaming(self) -> bool:
-        return True
-
-    async def start_stream(
-        self,
-        external_chat_id: str,
-        external_thread_id: Optional[str] = None,
-        text: Optional[str] = None,
-        recipient_user_id: Optional[str] = None,
-        *,
-        inbound_ts: Optional[str] = None,
-    ) -> Optional[str]:
-        """Start a native streaming session via chat.startStream.
-
-        Returns the stream_id (ts) on success, None on failure.
-        Falls back to legacy send_typing_indicator on API error.
-
-        ``thread_ts`` is **required** by the Slack API — it tells Slack
-        which thread to stream into.  For non-threaded DMs the user's
-        message timestamp (``inbound_ts``) serves the same purpose:
-        the bot's streaming reply becomes a threaded response.
-        """
-        if not self._slack_client:
-            return None
-        # Resolve thread_ts: explicit thread > user message ts > skip
-        thread_ts = external_thread_id or inbound_ts
-        if not thread_ts:
-            logger.debug(
-                "start_stream: no thread_ts or inbound_ts for %s — "
-                "cannot start native stream",
-                self.channel_id,
-            )
-            return None
-        loop = asyncio.get_running_loop()
-        try:
-            kwargs: dict = {
-                "channel": external_chat_id,
-                "thread_ts": thread_ts,
-            }
-            if text:
-                kwargs["markdown_text"] = text
-            if recipient_user_id:
-                kwargs["recipient_user_id"] = recipient_user_id
-            result = await loop.run_in_executor(
-                None, lambda: self._slack_client.chat_startStream(**kwargs),
-            )
-            return result.get("ts") or result.get("stream_id")
-        except Exception as exc:
-            logger.debug(
-                "chat.startStream failed for channel %s: %s — "
-                "gateway will fall back to legacy streaming",
-                self.channel_id, exc,
-            )
-            return None
-
-    async def append_stream(
-        self,
-        external_chat_id: str,
-        stream_ts: str,
-        text: str,
-    ) -> None:
-        """Append text to an active native stream via chat.appendStream.
-
-        No rate limit — can be called per-token if desired.
-        """
-        if not self._slack_client or not text:
-            return
-        loop = asyncio.get_running_loop()
-        try:
-            await loop.run_in_executor(
-                None,
-                lambda: self._slack_client.chat_appendStream(
-                    channel=external_chat_id,
-                    ts=stream_ts,
-                    markdown_text=text,
-                ),
-            )
-        except Exception:
-            # Non-fatal — next append will retry
-            logger.debug("chat.appendStream failed for %s", stream_ts)
-
-    async def stop_stream(
-        self,
-        external_chat_id: str,
-        stream_ts: str,
-        text: Optional[str] = None,
-        final_blocks: Optional[list[dict]] = None,
-    ) -> None:
-        """Finalize a native stream into a regular message.
-
-        Two-step approach to avoid content duplication:
-        1. ``chat_stopStream`` (bare — no content) ends the stream state
-        2. ``chat.update`` replaces the message with clean Block Kit
-
-        Previously we passed blocks + markdown_text to stopStream, but
-        the Slack API was appending them alongside the streamed content
-        instead of replacing, causing triplication + thinking leakage.
-        """
-        if not self._slack_client:
-            return
-        loop = asyncio.get_running_loop()
-        client = self._slack_client
-
-        # Step 1: End the stream state (bare — no content args)
-        try:
-            await loop.run_in_executor(
-                None,
-                lambda: client.chat_stopStream(
-                    channel=external_chat_id,
-                    ts=stream_ts,
-                ),
-            )
-        except Exception:
-            # Stream state not ended — chat.update would fail too.
-            # Re-raise so gateway falls back to posting a new message.
-            logger.debug("chat.stopStream failed for %s — re-raising", stream_ts)
-            raise
-
-        # Step 2: Replace message content via chat.update (reliable)
-        if not text:
-            return
-        try:
-            blocks = final_blocks
-            if blocks is None:
-                blocks = self._text_to_blocks(text)
-            fallback = text[:_TEXT_FALLBACK_LIMIT]
-
-            # Split blocks for payload size limits (same as update_message)
-            chunks = _split_blocks_for_payload(blocks)
-            first_chunk = chunks[0] if chunks else blocks[:1]
-
-            await loop.run_in_executor(None, lambda: client.chat_update(
-                channel=external_chat_id,
-                ts=stream_ts,
-                text=fallback,
-                blocks=first_chunk,
-            ))
-
-            # Overflow chunks as threaded replies
-            for chunk in chunks[1:]:
-                try:
-                    await loop.run_in_executor(None, lambda c=chunk: client.chat_postMessage(
-                        channel=external_chat_id,
-                        thread_ts=stream_ts,
-                        text="(continued)",
-                        blocks=c,
-                    ))
-                except Exception:
-                    logger.warning("Failed to post overflow chunk in stop_stream")
-                    break
-        except Exception:
-            logger.exception(
-                "stop_stream: chat.update failed for %s — "
-                "re-raising so gateway can fall back to new message",
-                stream_ts,
-            )
-            raise
-
     async def _ensure_identity(self) -> None:
         """Resolve and cache bot_user_id (one-time, lazy).
 
@@ -987,54 +809,15 @@ class SlackChannelAdapter(ChannelAdapter):
         with it, are never Inbox items (``core.inbox.store.delivery_bot_ids``)."""
         return tuple(i for i in (self._bot_user_id, self._bot_id) if i)
 
-    async def send_typing_indicator(
-        self,
-        external_chat_id: str,
-        external_thread_id: Optional[str] = None,
-    ) -> Optional[str]:
-        """Post a placeholder message (fallback when native streaming unavailable)."""
-        if not self._slack_client:
-            return None
-        try:
-            kwargs = {
-                "channel": external_chat_id,
-                "text": "Thinking...",
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {"type": "mrkdwn", "text": ":bee: _Thinking..._"},
-                    }
-                ],
-            }
-            if external_thread_id:
-                kwargs["thread_ts"] = external_thread_id
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None, lambda: self._slack_client.chat_postMessage(**kwargs)
-            )
-            return result.get("ts")
-        except _PROXY_ERRORS:
-            logger.warning("Slack WebClient unreachable (proxy?) — typing indicator not sent")
-            return None
-        except Exception as exc:
-            if _is_auth_error(exc):
-                logger.error("Slack AUTH_ERROR in typing indicator: %s", exc)
-                await self._report_auth_failure(f"AUTH_ERROR: typing_indicator: {exc}")
-                return None
-            logger.exception("Error sending Slack typing indicator")
-            return None
-
     async def update_message(
         self,
         external_chat_id: str,
         message_id: str,
         text: str,
-        *,
-        is_final: bool = False,
     ) -> None:
-        """Update message via chat.update (fallback path).
+        """Update the ack message via chat.update.
 
-        All sync Slack SDK calls dispatched via ``run_in_executor``.
+        The sync Slack SDK call is dispatched via ``run_in_executor``.
         """
         if not self._slack_client:
             return
@@ -1043,52 +826,21 @@ class SlackChannelAdapter(ChannelAdapter):
         client = self._slack_client
 
         try:
-            if is_final:
-                blocks = self._text_to_blocks(text)
-                fallback = text[:_TEXT_FALLBACK_LIMIT]
-
-                # Split blocks into chunks that fit within Slack's payload
-                # limit (~40K total text).  Both block count (50) and total
-                # text bytes (38K) are enforced — whichever limit is hit first.
-                chunks = _split_blocks_for_payload(blocks)
-
-                # First chunk updates the original message
-                first_chunk = chunks[0] if chunks else blocks[:1]
-                await loop.run_in_executor(None, lambda: client.chat_update(
-                    channel=external_chat_id,
-                    ts=message_id,
-                    text=fallback,
-                    blocks=first_chunk,
-                ))
-
-                # Overflow chunks go as threaded replies
-                for chunk in chunks[1:]:
-                    try:
-                        await loop.run_in_executor(None, lambda c=chunk: client.chat_postMessage(
-                            channel=external_chat_id,
-                            thread_ts=message_id,
-                            text="(continued)",
-                            blocks=c,
-                        ))
-                    except Exception:
-                        logger.warning("Failed to post overflow chunk")
-                        break
-            else:
-                display = self._md_to_mrkdwn(text) + " :writing_hand:"
-                if len(display) > _BLOCK_SECTION_LIMIT:
-                    display = "..." + display[-(_BLOCK_SECTION_LIMIT - 20):] + " :writing_hand:"
-                fallback = text[-_TEXT_FALLBACK_LIMIT:] if len(text) > _TEXT_FALLBACK_LIMIT else text
-                await loop.run_in_executor(None, lambda: client.chat_update(
-                    channel=external_chat_id,
-                    ts=message_id,
-                    text=fallback,
-                    blocks=[
-                        {
-                            "type": "section",
-                            "text": {"type": "mrkdwn", "text": display},
-                        }
-                    ],
-                ))
+            display = self._md_to_mrkdwn(text) + " :writing_hand:"
+            if len(display) > _BLOCK_SECTION_LIMIT:
+                display = "..." + display[-(_BLOCK_SECTION_LIMIT - 20):] + " :writing_hand:"
+            fallback = text[-_TEXT_FALLBACK_LIMIT:] if len(text) > _TEXT_FALLBACK_LIMIT else text
+            await loop.run_in_executor(None, lambda: client.chat_update(
+                channel=external_chat_id,
+                ts=message_id,
+                text=fallback,
+                blocks=[
+                    {
+                        "type": "section",
+                        "text": {"type": "mrkdwn", "text": display},
+                    }
+                ],
+            ))
         except _PROXY_ERRORS:
             logger.warning("Slack WebClient unreachable (proxy?) — message update not sent")
         except Exception as exc:
@@ -1097,51 +849,6 @@ class SlackChannelAdapter(ChannelAdapter):
                 await self._report_auth_failure(f"AUTH_ERROR: update_message: {exc}")
                 return
             logger.exception("Error updating Slack message")
-
-    # ------------------------------------------------------------------
-    # Status reactions (emoji feedback on inbound messages)
-    # ------------------------------------------------------------------
-
-    async def add_reaction(
-        self,
-        external_chat_id: str,
-        message_ts: str,
-        emoji: str,
-    ) -> None:
-        """Add an emoji reaction to a message."""
-        if not self._slack_client:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: self._slack_client.reactions_add(
-                    channel=external_chat_id, timestamp=message_ts, name=emoji,
-                ),
-            )
-        except Exception:
-            # Silently ignore — reaction failures shouldn't block anything
-            logger.debug("Failed to add reaction %s to %s", emoji, message_ts)
-
-    async def remove_reaction(
-        self,
-        external_chat_id: str,
-        message_ts: str,
-        emoji: str,
-    ) -> None:
-        """Remove an emoji reaction from a message."""
-        if not self._slack_client:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: self._slack_client.reactions_remove(
-                    channel=external_chat_id, timestamp=message_ts, name=emoji,
-                ),
-            )
-        except Exception:
-            logger.debug("Failed to remove reaction %s from %s", emoji, message_ts)
 
     # ------------------------------------------------------------------
     # HTTP polling fallback — activates when Socket Mode is blocked
@@ -1641,8 +1348,8 @@ class SlackChannelAdapter(ChannelAdapter):
     def _md_to_mrkdwn(text: str) -> str:
         """Convert markdown to Slack mrkdwn (inline conversion, no blocks).
 
-        Used for streaming updates where Block Kit overhead is unnecessary.
-        Lightweight — skips table conversion (too expensive mid-stream).
+        Used for updates of the ack message, where Block Kit overhead is unnecessary.
+        Lightweight — skips table conversion.
         """
         import re
 

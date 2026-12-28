@@ -66,8 +66,7 @@ _BEARER: Final[re.Pattern] = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]{12,
 _JWT: Final[re.Pattern] = re.compile(r"\beyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\b")
 
 # The names a ``key = value`` assignment masks the value of (regex fragments, ``[_-]``
-# for either separator): the one list, read by ``_SECRET_ASSIGN`` here and by the
-# streaming opener in ``channels.egress_redactor``. The AWS names cover every form a
+# for either separator): the one list, read by ``_SECRET_ASSIGN`` here. The AWS names cover every form a
 # temporary credential set is printed in: the env / ini names (``AWS_SECRET_ACCESS_KEY``,
 # ``AWS_SESSION_TOKEN``, legacy ``AWS_SECURITY_TOKEN``), the CLI flags
 # (``--secret-access-key``, ``--session-token``) and the JSON keys of STS,
