@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutResult, type SwarmOutRun } from '../../services/swarmOut';
 import { HistoryView } from './HistoryView';
-import { readRunPage, resetRunPage } from './run/runPage';
+import { readRunPage, resetRunPage } from './run/openRunPage';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { bars, groups, inRange, matches, outcomeOf, previousRange, shownTitle, summarize, unattended } from './historyStats';
 import { TONE_VAR } from './tone';

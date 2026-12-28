@@ -52,7 +52,7 @@ let TARGET: string | null = null;
 vi.mock('../../utils/overlayTarget', () => ({ BRAIN_TARGET: 'brain:', takeOverlayTarget: () => { const t = TARGET; TARGET = null; return t; } }));
 
 import { PipelineContent } from './PipelineOverlay';
-import { closeRunPage, readRunPage, resetRunPage } from '../swarm-out/run/runPage';
+import { closeRunPage, readRunPage, resetRunPage } from '../swarm-out/run/openRunPage';
 import { QueryClient as __QC, QueryClientProvider as __QCP } from '@tanstack/react-query';
 import { render as __render } from '@testing-library/react';
 const renderQ = (ui: React.ReactElement) =>

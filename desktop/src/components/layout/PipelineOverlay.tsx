@@ -35,7 +35,7 @@ import { Tabs } from '../overlay';
 import { OverlayError } from './OverlayState';
 import { BRAIN_TARGET, takeOverlayTarget } from '../../utils/overlayTarget';
 import { useRuns } from '../swarm-out/live';
-import { openRunPage } from '../swarm-out/run/runPage';
+import { openRunPage } from '../swarm-out/run/openRunPage';
 import { PipelineRunCard } from './PipelineRunCard';
 import { PipelineEval } from './PipelineEval';
 import { PipelineLine } from './PipelineLine';

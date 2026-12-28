@@ -13,11 +13,11 @@
  *    other state is one line.
  *
  * Exports: TaskView, TaskRow, TaskStep, RowState, WayStep, MOVES, taskOfGroup, taskOfRun,
- * taskOfPlan, taskOfDone, tallyOf, numberRanges, minutesOf
+ * taskOfPlan, taskOfDone, wayOfRun, tallyOf, numberRanges, minutesOf
  */
 import type { DispatchPlanPackage, DispatchPlanView, SwarmOutAsk, SwarmOutRun } from '../../../services/swarmOut';
 import { compareWp, groupKey, groupOf, isDroppedItem, shownTitle, type DonePiece, type GroupItem, type RunGroup } from '../runGroups';
-import { asksOf, boardParts, stageOf } from '../runReview';
+import { asksOf, boardParts, stageOf, waitsOnPerson } from '../runReview';
 import { displayTitle } from '../title';
 import { dispatchTrack } from '../track';
 import { runTime } from '../where';
@@ -80,6 +80,15 @@ function wayOf(r: SwarmOutRun): { steps: WayStep[]; at: number } {
   const step: WayStep = at === 'sent' ? 'sent' : at === 'on_hive' ? 'hive'
     : at === 'return' ? (r.funnel?.current === 'review' ? 'review' : 'back') : 'merge';
   return { steps, at: Math.min(WAY.indexOf(step), steps.length - 1) };
+}
+
+/** Where one run stands on its way, its last step passed once it is accepted; null for one
+ *  that was closed: it goes nowhere. */
+export function wayOfRun(r: SwarmOutRun): { steps: WayStep[]; at: number; state: RowState } | null {
+  const stage = stageOf(r);
+  if (stage === 'closed') return null;
+  const way = wayOf(r);
+  return stage === 'accepted' ? { steps: way.steps, at: way.steps.length, state: endedState(r) } : { ...way, state: liveState(r, waitsOnPerson(r)) };
 }
 
 function liveState(r: SwarmOutRun, you: boolean): RowState {

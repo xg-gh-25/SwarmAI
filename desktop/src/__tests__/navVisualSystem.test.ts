@@ -162,7 +162,6 @@ export const FILES = [
   'components/swarm-out/run/RunPage.tsx',
   'components/swarm-out/run/RunBody.tsx',
   'components/swarm-out/run/RunFacts.tsx',
-  'components/swarm-out/run/RunWay.tsx',
   'components/swarm-out/run/RunTries.tsx',
   'components/swarm-out/run/SessionHead.tsx',
   'components/swarm-out/run/SessionEmpty.tsx',

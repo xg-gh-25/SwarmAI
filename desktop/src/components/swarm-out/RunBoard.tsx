@@ -72,7 +72,7 @@ import { agentFacts, errorLabel, useRuns, when } from './live';
 import { sessionScope } from './runsPoll';
 import { useOpenRun } from './openSession';
 import { RunOverlay } from './RunOverlay';
-import { openRunPage } from './run/runPage';
+import { openRunPage } from './run/openRunPage';
 import { actionOf, asksOf, boardParts, clock, stageLabel, stageOf, taskTag } from './runReview';
 import { SwarmOutWaitCard } from './SwarmOutWaitCard';
 import { EndLine } from './EndLine';

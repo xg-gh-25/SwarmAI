@@ -97,7 +97,7 @@ import { SwarmOutDashboard } from '../components/swarm-out/SwarmOutDashboard';
 import { OPEN_SWARM_OUT_SETTINGS } from '../components/common/settingsEvents';
 import { SWARM_OUT_CHAT, useSwarmOutChatWidth, chatColumnStyle } from '../components/swarm-out/SwarmOutChatResize';
 import { ChatStrip, CHAT_STRIP_WIDTH, type StripState } from '../components/swarm-out/run/ChatStrip';
-import { readRunPage, useRunPage } from '../components/swarm-out/run/runPage';
+import { readRunPage, useRunPage } from '../components/swarm-out/run/openRunPage';
 import { leaveForSession, type RunSession } from '../components/swarm-out/run/runSession';
 import { SessionEmpty, type SessionGap } from '../components/swarm-out/run/SessionEmpty';
 import { SessionHead } from '../components/swarm-out/run/SessionHead';

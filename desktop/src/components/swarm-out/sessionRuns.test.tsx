@@ -23,7 +23,7 @@ import type { SwarmOutAction, SwarmOutAsk, SwarmOutRun, SwarmOutRuns } from '../
 import { swarmOutService } from '../../services/swarmOut';
 import i18n from '../../i18n';
 import { RunBoard } from './RunBoard';
-import { resetRunPage } from './run/runPage';
+import { resetRunPage } from './run/openRunPage';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { CanvasRuns, CanvasRunsTab } from '../file-viewer/CanvasRuns';
 import { setOverlayCtxBridge } from '../layout/overlayRegistry';

@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { _resetSharedPolls } from './runsPoll';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutFleet, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
-import { resetRunPage } from './run/runPage';
+import { resetRunPage } from './run/openRunPage';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { HiveGuide } from './HiveGuide';
 import { errorLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';

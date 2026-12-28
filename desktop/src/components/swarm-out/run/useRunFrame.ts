@@ -15,7 +15,7 @@ import { swarmOutService } from '../../../services/swarmOut';
 import { resultErrorLabel } from '../live';
 import { inScope } from '../RunActions';
 import { typingIn } from '../runReview';
-import type { RunWalk } from './runPage';
+import type { RunWalk } from './openRunPage';
 
 export interface RunFrame {
   /** a box is open or an answer half given */

@@ -2156,6 +2156,7 @@
         "merge": "合入"
       },
       "wayAt": "第 {{n}} 步，共 {{total}} 步：{{step}}",
+      "wayEnd": "每一步都走完了",
       "state": {
         "you": "等你处理",
         "run": "在跑",
@@ -2250,14 +2251,6 @@
       "closeSession": "关上会话",
       "answerInSession": "它的问题在它的会话里回答",
       "draft": "右边的会话里还有没发出的内容，先发送或清空。",
-      "way": {
-        "label": "这件任务走到哪一步",
-        "sent": "派出",
-        "hive": "在 Hive 上",
-        "return": "交回",
-        "review": "审查",
-        "land": "合入"
-      },
       "tries": {
         "title_one": "做了 {{count}} 次",
         "title_other": "做了 {{count}} 次",

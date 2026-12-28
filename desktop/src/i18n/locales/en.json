@@ -2146,7 +2146,7 @@
         "notNow": "It did not open; try again"
       }
     },
-    "chatTitle": "Send work out",
+    "chatTitle": "Dispatch",
     "list": {
       "way": {
         "sent": "Sent",
@@ -2156,6 +2156,7 @@
         "merge": "Merge"
       },
       "wayAt": "Step {{n}} of {{total}}: {{step}}",
+      "wayEnd": "Every step is behind it",
       "state": {
         "you": "Waits for you",
         "run": "Running",
@@ -2250,14 +2251,6 @@
       "closeSession": "Close its session",
       "answerInSession": "Its question is answered in its session",
       "draft": "The session at the right holds words you have not sent. Send or clear them first.",
-      "way": {
-        "label": "The way of this run",
-        "sent": "Sent",
-        "hive": "On the Hive",
-        "return": "Handed back",
-        "review": "Review",
-        "land": "Merge"
-      },
       "tries": {
         "title_one": "{{count}} try",
         "title_other": "{{count}} tries",

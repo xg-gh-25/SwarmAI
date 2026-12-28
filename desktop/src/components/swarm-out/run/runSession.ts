@@ -11,7 +11,7 @@
  */
 import { createContext, useEffect, useRef } from 'react';
 import { readRuns, useSharedRuns } from '../runsPoll';
-import { closeRunPage, leaveRunPage, openRunPage, readRunPage } from './runPage';
+import { closeRunPage, leaveRunPage, openRunPage, readRunPage } from './openRunPage';
 
 export interface RunSession {
   /** the Hive session at the right, null while the dispatch chat is there */

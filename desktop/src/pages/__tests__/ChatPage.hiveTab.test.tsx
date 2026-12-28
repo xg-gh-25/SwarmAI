@@ -113,7 +113,7 @@ import ChatPage from '../ChatPage';
 import { SWARM_OUT_TAB_ID, hiveTabId } from '../chat/swarmOut';
 import { isRemote, setRemote } from '../../services/remoteSession';
 import { clearDrafts } from '../../components/swarm-out/runDrafts';
-import { holdRunPage, openRunPage, resetRunPage } from '../../components/swarm-out/run/runPage';
+import { holdRunPage, openRunPage, resetRunPage } from '../../components/swarm-out/run/openRunPage';
 import { getOverlayCtxBridge } from '../../components/layout/overlayRegistry';
 import { sessionWorkStore } from '../../stores/sessionWorkStore';
 

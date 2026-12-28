@@ -5,7 +5,7 @@
  *
  * Top to bottom: back to all tasks, the task it belongs to, which run of it, previous and next;
  * its name, Brain, machine, state and time, and its session; its way; then everything the pop-up
- * has (./RunBody: one body, two frames). What is open is ./runPage; the right side is ChatPage's
+ * has (./RunBody: one body, two frames). What is open is ./openRunPage; the right side is ChatPage's
  * (./runSession).
  *
  * Previous and next walk the runs of its task (one sent on its own: the list it was opened from)
@@ -31,13 +31,15 @@ import { usePlans } from '../PlanView';
 import { shownTitle } from '../runGroups';
 import { DONE_STAGES, stageLabel, stageOf, typingIn } from '../runReview';
 import { displayTitle } from '../title';
+import { RunWay } from '../list/RunWay';
+import { wayOfRun } from '../list/taskModel';
+import '../list/list.css';
 import { TONE_VAR } from '../tone';
 import { runTask, type RunTask } from './planOf';
 import { RunBody } from './RunBody';
 import { RunFacts } from './RunFacts';
-import { answerRunPage, closeRunPage, dropFromRunPage, holdRunPage, leaveRunPage, openRunPage, type OpenRun } from './runPage';
+import { answerRunPage, closeRunPage, dropFromRunPage, holdRunPage, leaveRunPage, openRunPage, type OpenRun } from './openRunPage';
 import { RunSessionContext } from './runSession';
-import { RunWay } from './RunWay';
 import { useOwnClick } from './useOwnClick';
 import { useRunFrame } from './useRunFrame';
 
@@ -188,6 +190,7 @@ function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onRel
     if (!document.activeElement || document.activeElement === document.body) rootRef.current?.focus({ preventScroll: true });
   }, [id, rootRef]);
 
+  const way = wayOfRun(r);
   const pos = order.indexOf(id);
   const where = task && task.total > 1 ? t('swarmOut.runPage.nth', { n: task.n, total: task.total })
     : pos >= 0 && order.length > 1 ? t(walk === 'records' ? 'swarmOut.review.positionRecords' : 'swarmOut.review.positionRuns', { n: pos + 1, total: order.length }) : null;
@@ -224,7 +227,7 @@ function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onRel
         )}
       </header>
       {frame.refreshError && <p className="rp-error" style={{ color: TONE_VAR.error }} role="alert" data-testid="run-page-refresh-error">{frame.refreshError}</p>}
-      {!review && <RunWay r={r} now={now} />}
+      {!review && way && <div className="rl rp-way" data-testid="run-page-way"><RunWay {...way} /></div>}
       {/* its own per run: nothing typed, opened or on its way for one run is another's */}
       <RunBody key={id} page frame={frame} rootRef={rootRef} r={r} runs={data.runs} asks={data.asks ?? []} answered={data.answered ?? []} attempts={task?.attempts ?? []}
         now={now} watch={!hidden} onReload={onReload} onClose={stay} onLeave={stay} onUnsent={holdRunPage} onReview={onReview} />

@@ -29,7 +29,7 @@ import { stripWp } from './runGroups';
 import { TONE_VAR } from './tone';
 import { RunBody } from './run/RunBody';
 import { RunFacts } from './run/RunFacts';
-import type { RunWalk } from './run/runPage';
+import type { RunWalk } from './run/openRunPage';
 import { useOwnClick } from './run/useOwnClick';
 import { useRunFrame } from './run/useRunFrame';
 

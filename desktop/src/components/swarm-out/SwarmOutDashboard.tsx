@@ -41,7 +41,7 @@ import { OPEN_SWARM_OUT_SETTINGS } from '../common/settingsEvents';
 import { OpenSessionContext, PanelHiddenContext } from './openSession';
 import { useFleet } from './live';
 import { FleetPills } from './FleetPills';
-import { closeRunPage, leaveRunPage, useRunPage } from './run/runPage';
+import { closeRunPage, leaveRunPage, useRunPage } from './run/openRunPage';
 import { RunPage } from './run/RunPage';
 import { NO_SESSION, RunSessionContext, useRunOfSession, type RunSession } from './run/runSession';
 import { RunBoard } from './RunBoard';

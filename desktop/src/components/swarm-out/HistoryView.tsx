@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { SwarmOutFleet, SwarmOutRun } from '../../services/swarmOut';
-import { openRunPage } from './run/runPage';
+import { openRunPage } from './run/openRunPage';
 import { DoneRow } from './RunBoard';
 import { useRuns } from './live';
 import { CostSection, money } from './CostSection';

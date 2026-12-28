@@ -25,7 +25,7 @@ import { SwarmOutDashboard } from '../SwarmOutDashboard';
 import { setOverlayTarget, takeOverlayTarget } from '../../../utils/overlayTarget';
 import { goSwarmOut } from '../../../stores/mainPlaceStore';
 import type { RunSession } from './runSession';
-import { closeRunPage, holdRunPage, leaveRunPage, openRunPage, readRunPage, resetRunPage } from './runPage';
+import { closeRunPage, holdRunPage, leaveRunPage, openRunPage, readRunPage, resetRunPage } from './openRunPage';
 
 vi.mock('../../../services/swarmOut', () => ({
   swarmOutService: {
@@ -203,15 +203,15 @@ describe('the page', () => {
   });
 
   it('its way: five steps, four for a document, all passed once done, none for a discarded run', async () => {
-    const steps = () => screen.queryAllByTestId('run-page-way').flatMap((w) => [...w.querySelectorAll('li')].map((x) => `${x.dataset.step}:${x.dataset.state}`));
+    const steps = () => screen.queryAllByTestId('run-page-way').flatMap((w) => [w.querySelector<HTMLElement>('[data-testid=rl-way]')!].flatMap((x) => [x.dataset.state, x.dataset.at, ...[...x.querySelectorAll<HTMLElement>('.rl-step')].map((i) => i.dataset.step)]));
     runs = [run('d1'), run('d2', { ...ENDED, project_agent: { ...run('d2').project_agent!, returns: 'document' }, funnel: { gates: [], current: 'review', ask: null, reruns: 0 } }),
       run('d3', { ...ENDED, stage: 'accepted', settle: { code: 'landed', why_not: [], settled: { at: at(1), outcome: 'passed', released: true } } }), run('d4', { ...ENDED, stage: 'closed', why: 'discarded' })];
     await open('d1', ['d1', 'd2', 'd3', 'd4']);
-    expect(steps()).toEqual(['sent:done', 'hive:works', 'return:ahead', 'review:ahead', 'land:ahead']);
+    expect(steps()).toEqual(['run', 'hive', 'past', 'here', 'ahead', 'ahead', 'ahead']);
     act(() => { openRunPage('d2'); });
-    expect(steps()).toEqual(['sent:done', 'hive:done', 'return:done', 'review:works']);
+    expect(steps()).toEqual(['review', 'review', 'past', 'past', 'past', 'here']);
     act(() => { openRunPage('d3'); });
-    expect(steps()).toEqual(['sent:done', 'hive:done', 'return:done', 'review:done', 'land:done']);
+    expect(steps()).toEqual(['merged', 'end', 'past', 'past', 'past', 'past', 'past']);
     act(() => { openRunPage('d4'); });
     expect(steps()).toEqual([]);
   });
