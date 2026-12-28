@@ -13,7 +13,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = join(__dirname, '..', 'components');
-const STEP = /var\(--text-(?:meta|small|body|heading|title|display|figure)\)/g;
+const STEPS = ['meta', 'small', 'body', 'heading', 'title', 'display', 'figure'];
+const STEP = new RegExp(`var\\(--text-(?:${STEPS.join('|')})\\)`, 'g');
 
 export function typeFaults(css: string): string[] {
   const out: string[] = [];
@@ -49,6 +50,12 @@ describe('type in the component stylesheets', () => {
   it('finds the page stylesheets', () => {
     const names = files.map((f) => relative(ROOT, f));
     expect(names).toEqual(expect.arrayContaining(['bots/bots.css', 'places/place.css', 'places/needs/needs.css']));
+  });
+
+  it('every step has a size and a line height in index.css: an undefined one falls back silently', () => {
+    const app = readFileSync(join(ROOT, '..', 'index.css'), 'utf8');
+    const missing = STEPS.flatMap((s) => [`--text-${s}:`, `--text-${s}--line-height:`]).filter((v) => !app.includes(v));
+    expect(missing).toEqual([]);
   });
 
   it.each(files.map((f) => [relative(ROOT, f), f]))('%s uses only the type steps, 400 and 600', (_name, file) => {

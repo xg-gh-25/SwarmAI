@@ -78,7 +78,7 @@ describe('SavedText', () => {
 describe('a link to a part', () => {
   const went = vi.fn();
   beforeEach(() => { went.mockReset(); Element.prototype.scrollIntoView = function (this: Element) { went((this as HTMLElement).dataset.part); }; });
-  const page = (asked: number, ready: boolean) => <SetPage title="T" at={{ part: 'b', asked }} ready={ready}><Part id="a" title="A">1</Part><Part id="b" title="B">2</Part></SetPage>;
+  const page = (asked: number, ready: boolean) => <SetPage title="T" at={{ part: 'b', asked }} ready={ready}><Part id="a" icon="x" hue={0} title="A">1</Part><Part id="b" icon="x" hue={1} title="B">2</Part></SetPage>;
 
   it('waits for the page, goes there once per request, and its title has the focus', () => {
     const { rerender } = show(page(1, false));

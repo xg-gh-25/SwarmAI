@@ -41,9 +41,18 @@ describe('what is said about them', () => {
   });
   it('this SwarmAI makes none', async () => { expect(await says({ ...none, enabled: false })).toContain('This SwarmAI makes none now.'); });
   it('the last run failed', async () => { expect(await says({ last_ok: false, last_error: 'low_disk' })).toContain('this disk is nearly full'); });
+  it.each([['one that failed', { last_error: 'failed' }, 'error'], ['none made', { ...none, enabled: false }, 'soon'], ['none yet', none, 'soon'], ['all well', {}, 'good']] as const)(
+    'the card is tinted by how it is: %s', async (_what, over, hue) => {
+      await says(over as Partial<StoreBackup>);
+      expect(screen.getByTestId('hourly-backup').dataset.hue).toBe(hue);
+      // only a backup that is made is said to be made every hour
+      expect(!!screen.queryByText(/Backed up every hour/)).toBe(hue === 'good');
+    });
   it('cannot be read: said, and tried again', async () => {
     m.overview.mockRejectedValueOnce(new Error('down'));
     show(<HourlyBackup />);
+    await screen.findByTestId('hourly-backup-failed');
+    expect(screen.getByTestId('hourly-backup').dataset.hue).toBe('error');
     await click('hourly-backup-failed-retry');
     expect(await screen.findByTestId('hourly-backup-kept')).toBeTruthy();
   });
@@ -75,7 +84,7 @@ describe('getting one back', () => {
   it('one that is gone: nothing stays beside it, and that is said', async () => {
     show(<HourlyBackup />);
     await click('hourly-backup-open'); await click('backup-s2'); await click('backup-enter-.context'); await click('backup-choose-.context/OLD.md');
-    expect(screen.getByTestId('backup-confirm').textContent).toContain('Nothing is there now.');
+    expect(screen.getByTestId('backup-confirm').textContent).toContain('There nowNothing');
   });
 
   it('refused: says what to do in the page\'s own words, and can be left', async () => {

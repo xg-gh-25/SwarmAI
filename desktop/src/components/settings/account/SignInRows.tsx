@@ -17,7 +17,8 @@ import { isDesktop } from '../../../services/tauri';
 import { BedrockKeyForm } from '../../awsAccount/ConnectAccount';
 import { regionOptions } from '../../awsAccount/regions';
 import AuthConfigPanel from '../AuthConfigPanel';
-import { Pick, Row, Seg } from '../kit';
+import { Act } from '../../look';
+import { Part, Pick, Row, Seg } from '../kit';
 import { sourceText, stateOf } from './accountState';
 import type { Account } from './useAccount';
 
@@ -45,39 +46,38 @@ export default function SignInRows({ account, view, onConnect, askKey }: {
   const next = stateOf(view, t).next?.kind;
   const regions = regionOptions(view.region).map((r) => ({ id: r.id, name: t(`ui.Settings.region_${r.id}`, { defaultValue: r.name }) }));
   return (
-    <div data-part="signin" ref={row}>
-      {isDesktop() ? (
-        <Row title={<span tabIndex={-1}>{t('ui.Settings.way')}</span>} note={note} testid="model-provider" save={account.way} onEscape={keyOpen ? closeKey : undefined}
-          more={keyOpen && (
-            <div className="st-form">
+    <div ref={row}>
+      <Part id="signin" icon="key" hue={3} title={t('ui.Settings.signIn')}>
+        {isDesktop() ? (
+          <Row title={t('ui.Settings.way')} note={note} testid="model-provider" save={account.way} onEscape={keyOpen ? closeKey : undefined}
+            more={keyOpen && (
               <BedrockKeyForm compact region={view.region ?? 'us-east-1'} context={acct?.context === 'internal' ? 'internal' : 'external'}
-                onBusy={setKeyBusy} onDone={() => { setKeyOpen(false); toWay('key'); account.reload(); }} />
-              <button type="button" className="bt-link" disabled={keyBusy} onClick={closeKey} data-testid="model-provider-key-cancel">{t('common.button.cancel')}</button>
-            </div>
-          )}>
-          <Seg testid="model-provider-way" label={t('ui.Settings.way')} value={shown} disabled={busy || keyBusy} onChange={pick}
-            items={[{ key: 'aws', label: t(acct ? 'ui.Settings.wayAccount' : 'ui.Settings.wayLocal') }, { key: 'key', label: t('ui.Settings.wayKey') }]} />
-          {via === 'key' && !keyOpen && (
-            <button type="button" className="bt-link" onClick={() => setKeyOpen(true)} data-testid="model-provider-new-key">{t('ui.Settings.wayNewKey')}</button>
-          )}
-        </Row>
-      ) : (
-        <div className="st-row"><div className="st-below"><AuthConfigPanel mode="settings" region={view.region} onVerifySuccess={account.reload} /></div></div>
-      )}
-      {acct && (
-        <Row title={t('ui.Settings.accountId')} note={acct.ada?.role ? t('ui.Settings.accountRole', { role: acct.ada.role }) : undefined} testid="aws-account-row">
-          <span>{acct.account_id ?? '—'}</span>
-          {next !== 'change' && (
-            <button type="button" className="bt-link" disabled={busy} onClick={onConnect} data-testid="aws-account-change">{t('ui.Settings.accountChange')}</button>
-          )}
-        </Row>
-      )}
-      {(isDesktop() || acct) && (
-        <Row title={t('ui.Settings.region')} note={t('ui.Settings.regionNote')} testid="aws-account-region" save={account.region}>
-          <Pick testid="aws-account-region-pick" label={t('ui.Settings.region')} value={view.region ?? 'us-east-1'} items={regions} disabled={busy}
-            onChange={(id) => { void account.setRegion(id); }} />
-        </Row>
-      )}
+                onBusy={setKeyBusy} onDone={() => { setKeyOpen(false); toWay('key'); account.reload(); }}>
+                <Act disabled={keyBusy} onClick={closeKey} data-testid="model-provider-key-cancel">{t('common.button.cancel')}</Act>
+              </BedrockKeyForm>
+            )}>
+            <Seg testid="model-provider-way" label={t('ui.Settings.way')} value={shown} disabled={busy || keyBusy} onChange={pick}
+              items={[{ key: 'aws', label: t(acct ? 'ui.Settings.wayAccount' : 'ui.Settings.wayLocal') }, { key: 'key', label: t('ui.Settings.wayKey') }]} />
+            {via === 'key' && !keyOpen && (
+              <Act small icon="key" onClick={() => setKeyOpen(true)} data-testid="model-provider-new-key">{t('ui.Settings.wayNewKey')}</Act>
+            )}
+          </Row>
+        ) : <AuthConfigPanel mode="settings" region={view.region} onVerifySuccess={account.reload} />}
+        {acct && (
+          <Row title={t('ui.Settings.accountId')} note={acct.ada?.role ? t('ui.Settings.accountRole', { role: acct.ada.role }) : undefined} testid="aws-account-row">
+            <span className="st-code">{acct.account_id ?? '—'}</span>
+            {next !== 'change' && (
+              <Act small icon="swap_horiz" disabled={busy} onClick={onConnect} data-testid="aws-account-change">{t('ui.Settings.accountChange')}</Act>
+            )}
+          </Row>
+        )}
+        {(isDesktop() || acct) && (
+          <Row title={t('ui.Settings.region')} note={t('ui.Settings.regionNote')} testid="aws-account-region" save={account.region}>
+            <Pick testid="aws-account-region-pick" label={t('ui.Settings.region')} value={view.region ?? 'us-east-1'} items={regions} disabled={busy}
+              onChange={(id) => { void account.setRegion(id); }} />
+          </Row>
+        )}
+      </Part>
     </div>
   );
 }

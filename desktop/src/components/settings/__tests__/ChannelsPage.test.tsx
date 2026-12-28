@@ -31,6 +31,7 @@ it('connected: the tokens are cut; disconnecting stops it and forgets them', asy
   m.list.mockResolvedValueOnce([slack('active')]).mockResolvedValue([]);
   show(<ChannelsPage />);
   expect(await row()).toHaveTextContent('••••abcd');
+  expect((await row()).dataset.hue).toBe('good');
   expect((await row()).textContent).not.toContain('secret');
   expect(screen.queryByTestId('channel-reconnect')).toBeNull();
   fireEvent.click(screen.getByTestId('channel-disconnect'));

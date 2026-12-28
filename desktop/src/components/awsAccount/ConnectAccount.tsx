@@ -15,6 +15,8 @@
  * ④ The backend verifies the candidate with STS before anything changes (a failure
  *    keeps the current account), then the capabilities are shown, one line each.
  *
+ * Drawn from ../look; its fields and steps are ../settings/settings.css (.st-steps).
+ *
  * Every screen keeps the same exits: back, another way, chat only, configure later. A
  * change to another account while Hives run in the current one asks first (keep them,
  * stop and delete only; or delete them before changing).
@@ -30,6 +32,8 @@ import { openExternal } from '../../utils/openExternal';
 import { copyToClipboard } from '../../utils/clipboard';
 import { isDesktop } from '../../services/tauri';
 import { markTerminalRun, runInTerminal } from '../common/settingsEvents';
+import { Act, Chevron, Fact, Icon, Tag, type Hue } from '../look';
+import '../settings/settings.css';
 
 const ACCOUNT_RE = /^\d{12}$/;
 const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/;
@@ -102,9 +106,27 @@ function groupRows(rows: DetectRow[]): Group[] {
 /** the Midway sign-in, a fixed string (the same as core/auth_remediation's `ada` action) */
 const MWINIT = 'mwinit -f';
 
-const inputCls = 'w-full px-3 py-2 text-sm rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)]';
-const linkCls = 'text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors';
-const smallBtn = 'btn-md btn-secondary disabled:opacity-50';
+/** One screen of the way: its title, what it is about, what is on it. The button that led here
+ *  went with the screen before, so the keyboard goes on from the title. */
+function Step({ title, lead, children, testid }: { title: ReactNode; lead?: ReactNode; children: ReactNode; testid: string }) {
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) head.current?.focus({ preventScroll: true });
+  }, [testid]);
+  return (
+    <div key={testid} className="st-steps" data-testid={testid}>
+      <h2 ref={head} tabIndex={-1}>{title}</h2>
+      {lead && <p>{lead}</p>}
+      {children}
+    </div>
+  );
+}
+
+/** Something is waited for: what, and what the person can do meanwhile. */
+function Waiting({ children }: { children: ReactNode }) {
+  return <div className="st-said"><span className="material-symbols-outlined icon-sm animate-spin" aria-hidden>progress_activity</span><div>{children}</div></div>;
+}
 
 export default function ConnectAccount({
   mode, onConnected, onChatOnly, onLater, onCancel, start = 'pick', prefill,
@@ -347,32 +369,34 @@ export default function ConnectAccount({
 
   // ── shared bits ───────────────────────────────────────────────────────────
   const go = (s: Screen) => { setError(null); setScreen(s); };
-  const exits = (opts: { back?: boolean; another?: boolean } = {}) => (
-    <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2" data-testid="connect-exits">
-      {opts.back && <button type="button" className={linkCls} onClick={() => go({ kind: 'pick' })}>{t('awsConnect.back')}</button>}
-      {opts.another && <button type="button" className={linkCls} onClick={() => { setShowMethods(true); go({ kind: 'pick' }); }}>{t('awsConnect.another')}</button>}
+  const leave = (
+    <>
       {mode === 'onboarding' && onChatOnly && (
-        <button type="button" className={linkCls} onClick={() => go({ kind: 'chat' })}>{t('awsConnect.chatOnly')}</button>)}
+        <Act small icon="chat" onClick={() => go({ kind: 'chat' })} data-testid="connect-chat-only">{t('awsConnect.chatOnly')}</Act>)}
       {mode === 'onboarding' && onLater && (
-        <button type="button" className={linkCls} onClick={onLater}>{t('awsConnect.later')}</button>)}
-      {mode === 'settings' && onCancel && (
-        <button type="button" className={linkCls} onClick={onCancel}>{t('awsConnect.cancel')}</button>)}
+        <Act small icon="schedule" onClick={onLater} data-testid="connect-later">{t('awsConnect.later')}</Act>)}
+      {mode === 'settings' && onCancel && <Act small icon="close" onClick={onCancel}>{t('awsConnect.cancel')}</Act>}
+    </>
+  );
+  const exits = (opts: { back?: boolean; another?: boolean } = {}) => (
+    <div className="lk-acts" data-testid="connect-exits">
+      {opts.back && <Act small icon="arrow_back" onClick={() => go({ kind: 'pick' })}>{t('awsConnect.back')}</Act>}
+      {opts.another && <Act small icon="alt_route" onClick={() => { setShowMethods(true); go({ kind: 'pick' }); }}>{t('awsConnect.another')}</Act>}
+      {leave}
     </div>
   );
   const errorBox = error && (
-    <div data-testid="connect-error" className="mt-4 p-3 rounded-md border border-[var(--color-error)]/40 text-sm">
-      <p className="text-[var(--color-error)] font-medium">
-        {t(`awsConnect.error.${error.kind}`, { defaultValue: t('awsConnect.error.generic'), expected: error.expected, actual: error.actual })}
-      </p>
-      {error.message && <p className="mt-1 text-[var(--color-text-secondary)] break-words">{error.message}</p>}
+    <div data-testid="connect-error" className="st-said" data-hue="error" role="alert"><Icon n="error" />
+      <div>
+        <b>{t(`awsConnect.error.${error.kind}`, { defaultValue: t('awsConnect.error.generic'), expected: error.expected, actual: error.actual })}</b>
+        {error.message && <p>{error.message}</p>}
+      </div>
     </div>
   );
   const regionField = (
-    <label className="block">
-      <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.region')}</span>
-      <input value={region} onChange={(e) => setRegion(e.target.value)} className={inputCls} data-testid="connect-region"
-        aria-invalid={!regionOk} />
-      {!regionOk && <span className="block mt-1 text-xs text-[var(--color-warning)]" data-testid="connect-region-hint">{t('awsConnect.regionShape')}</span>}
+    <label>{t('awsConnect.region')}
+      <input value={region} onChange={(e) => setRegion(e.target.value)} className="st-field" data-testid="connect-region" aria-invalid={!regionOk} />
+      {!regionOk && <span className="st-warn" data-testid="connect-region-hint">{t('awsConnect.regionShape')}</span>}
     </label>
   );
   const title = mode === 'settings' ? t('awsConnect.titleChange') : t('awsConnect.title');
@@ -385,74 +409,56 @@ export default function ConnectAccount({
   if (screen.kind === 'old_hives') {
     const p = screen.problem;
     return (
-      <div data-testid="connect-old-hives">
-        <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.oldHives.title', { account: p.account_id })}</h2>
-        <p className="text-[var(--color-text-muted)] mb-4">{t('awsConnect.oldHives.lead')}</p>
-        <ul className="mb-4 space-y-1 text-sm">
-          {(p.hives ?? []).map((h) => (
-            <li key={h.id} className="text-[var(--color-text)]">{h.name} <span className="text-[var(--color-text-muted)]">· {h.status}</span></li>
-          ))}
+      <Step testid="connect-old-hives" title={t('awsConnect.oldHives.title', { account: p.account_id })} lead={t('awsConnect.oldHives.lead')}>
+        <ul className="st-list">
+          {(p.hives ?? []).map((h) => <li key={h.id}><span>{h.name}</span><Tag>{h.status}</Tag></li>)}
         </ul>
-        {p.can_keep ? (
-          <>
-            <p className="text-sm text-[var(--color-text-secondary)] mb-4">{t('awsConnect.oldHives.keepMeans')}</p>
-            <div className="flex gap-3">
-              <button type="button" className="btn-lg btn-primary disabled:opacity-50" disabled={busy}
-                onClick={() => void connect(screen.cand, 'keep')} data-testid="connect-keep-hives">
-                {busy ? t('awsConnect.verifying') : t('awsConnect.oldHives.keep')}
-              </button>
-            </div>
-          </>
-        ) : (
-          <p className="text-sm text-[var(--color-text-secondary)]">{t('awsConnect.oldHives.cannotKeep')}</p>
+        <p>{t(p.can_keep ? 'awsConnect.oldHives.keepMeans' : 'awsConnect.oldHives.cannotKeep')}</p>
+        {p.can_keep && (
+          <div className="lk-acts">
+            <Act main icon="check" disabled={busy} onClick={() => void connect(screen.cand, 'keep')} data-testid="connect-keep-hives">
+              {busy ? t('awsConnect.verifying') : t('awsConnect.oldHives.keep')}
+            </Act>
+          </div>
         )}
-        <p className="mt-3 text-sm text-[var(--color-text-muted)]">
-          {t('awsConnect.oldHives.deleteFirst')}
-        </p>
+        <p>{t('awsConnect.oldHives.deleteFirst')}</p>
         {errorBox}
         {exits({ back: true })}
-      </div>
+      </Step>
     );
   }
 
   if (screen.kind === 'ada') {
-    const ok = ACCOUNT_RE.test(accountId.trim()) && adaRole.trim() && regionOk;
+    const known = ACCOUNT_RE.test(accountId.trim());
+    const ok = known && adaRole.trim() && regionOk;
     return (
-      <div data-testid="connect-ada">
-        <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.ada.title')}</h2>
-        <p className="text-[var(--color-text-muted)] mb-6">{t('awsConnect.ada.lead')}</p>
-        <div className="grid grid-cols-2 gap-4 max-w-lg">
-          <label className="block col-span-2">
-            <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.accountId')}</span>
-            <input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="123456789012"
-              className={inputCls} data-testid="connect-ada-account" aria-invalid={!ACCOUNT_RE.test(accountId.trim())} />
-            {!ACCOUNT_RE.test(accountId.trim()) && (
-              <span className="block mt-1 text-xs text-[var(--color-text-muted)]">{t('awsConnect.accountIdShape')}</span>)}
+      <Step testid="connect-ada" title={t('awsConnect.ada.title')} lead={t('awsConnect.ada.lead')}>
+        <div className="st-form st-steps-fields">
+          <label data-whole>{t('awsConnect.accountId')}
+            <input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="123456789012" className="st-field" data-testid="connect-ada-account" aria-invalid={!known} />
+            {!known && <span>{t('awsConnect.accountIdShape')}</span>}
           </label>
-          <label className="block">
-            <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.ada.role')}</span>
-            <input value={adaRole} onChange={(e) => setAdaRole(e.target.value)} className={inputCls} />
+          <label>{t('awsConnect.ada.role')}
+            <input value={adaRole} onChange={(e) => setAdaRole(e.target.value)} className="st-field" />
           </label>
-          <label className="block">
-            <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.ada.provider')}</span>
-            <select value={adaProvider} onChange={(e) => setAdaProvider(e.target.value)} className={inputCls}>
+          <label>{t('awsConnect.ada.provider')}
+            <select value={adaProvider} onChange={(e) => setAdaProvider(e.target.value)} className="st-field">
               <option value="isengard">{t('ui.ConnectAccount.providerIsengard')}</option>
               <option value="conduit">{t('ui.ConnectAccount.providerConduit')}</option>
             </select>
           </label>
-          <div className="col-span-2">{regionField}</div>
+          {regionField}
         </div>
         {errorBox}
-        <div className="mt-6">
-          <button type="button" className="btn-lg btn-primary disabled:opacity-50" disabled={!ok || busy}
-            data-testid="connect-ada-go"
+        <div className="lk-acts">
+          <Act main icon="login" disabled={!ok || busy} data-testid="connect-ada-go"
             onClick={() => void connect({ ...base('ada'), account_id: accountId.trim(),
               ada: { role: adaRole.trim(), provider: adaProvider } })}>
             {busy ? t('awsConnect.verifying') : t(error ? 'awsConnect.retry' : 'awsConnect.ada.go')}
-          </button>
+          </Act>
         </div>
         {exits({ back: true, another: true })}
-      </div>
+      </Step>
     );
   }
 
@@ -462,85 +468,64 @@ export default function ConnectAccount({
     // The wizard runs before it, so there the person opens any terminal on this computer.
     const inApp = mode === 'settings' && isDesktop();
     return (
-      <div data-testid="connect-ada-wait">
-        <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.signInTo', { account: c.account_id })}</h2>
-        <p className="text-[var(--color-text-muted)] mb-6">{t('ui.ConnectAccount.adaSummary', { role: c.ada?.role, provider: c.ada?.provider })}</p>
-        <div className="p-4 rounded-lg bg-[var(--color-card)] flex items-start gap-3">
-          <span className="material-symbols-outlined icon-sm animate-spin text-[var(--color-text-muted)]">progress_activity</span>
-          <div>
-            <p className="font-medium text-[var(--color-text)]">{t('awsConnect.ada.midwayTitle')}</p>
-            <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-              {inApp ? t('awsConnect.ada.midwayRunInApp') : t('awsConnect.ada.midwayRun')} <code className="font-mono">{MWINIT}</code>{t('awsConnect.ada.midwayThen')}
-            </p>
-            <p className="text-xs text-[var(--color-text-muted)] mt-2">{t('awsConnect.ada.retrying')}</p>
-            {inApp && (
-              <button type="button" className="mt-3 btn-md btn-primary" data-testid="connect-ada-terminal"
-                onClick={() => { runInTerminal(MWINIT, 'Midway sign-in'); markTerminalRun(); }}>
+      <Step testid="connect-ada-wait" title={t('awsConnect.signInTo', { account: c.account_id })} lead={t('ui.ConnectAccount.adaSummary', { role: c.ada?.role, provider: c.ada?.provider })}>
+        <Waiting>
+          <p><b>{t('awsConnect.ada.midwayTitle')}</b></p>
+          <p>{inApp ? t('awsConnect.ada.midwayRunInApp') : t('awsConnect.ada.midwayRun')} <code className="st-code">{MWINIT}</code>{t('awsConnect.ada.midwayThen')}</p>
+          <p className="st-quiet">{t('awsConnect.ada.retrying')}</p>
+          {inApp && (
+            <div className="lk-acts">
+              <Act main icon="terminal" data-testid="connect-ada-terminal" onClick={() => { runInTerminal(MWINIT, 'Midway sign-in'); markTerminalRun(); }}>
                 {t('credentialBanner.inTerminal')}
-              </button>
-            )}
-          </div>
-        </div>
+              </Act>
+            </div>
+          )}
+        </Waiting>
         {errorBox}
         {exits({ back: true, another: true })}
-      </div>
+      </Step>
     );
   }
 
   if (screen.kind === 'sso') {
     const ok = /^https:\/\//.test(ssoUrlValue.trim()) && REGION_RE.test(ssoRegionValue.trim()) && regionOk;
     return (
-      <div data-testid="connect-sso">
-        <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.sso.title')}</h2>
-        <p className="text-[var(--color-text-muted)] mb-6">{t('awsConnect.sso.lead')}</p>
-        <div className="grid grid-cols-2 gap-4 max-w-lg">
-          <label className="block col-span-2">
-            <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.sso.startUrl')}</span>
-            <input value={ssoUrlValue} onChange={(e) => setSsoUrl(e.target.value)}
-              placeholder="https://my-company.awsapps.com/start" className={inputCls} data-testid="connect-sso-url" />
-            {ssoUrlValue.trim() !== '' && !/^https:\/\//.test(ssoUrlValue.trim()) && (
-              <span className="block mt-1 text-xs text-[var(--color-warning)]">{t('awsConnect.sso.urlShape')}</span>)}
+      <Step testid="connect-sso" title={t('awsConnect.sso.title')} lead={t('awsConnect.sso.lead')}>
+        <div className="st-form st-steps-fields">
+          <label data-whole>{t('awsConnect.sso.startUrl')}
+            <input value={ssoUrlValue} onChange={(e) => setSsoUrl(e.target.value)} placeholder="https://my-company.awsapps.com/start" className="st-field" data-testid="connect-sso-url" />
+            {ssoUrlValue.trim() !== '' && !/^https:\/\//.test(ssoUrlValue.trim()) && <span className="st-warn">{t('awsConnect.sso.urlShape')}</span>}
           </label>
-          <label className="block">
-            <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.sso.region')}</span>
-            <input value={ssoRegionValue} onChange={(e) => setSsoRegion(e.target.value)} className={inputCls} />
+          <label>{t('awsConnect.sso.region')}
+            <input value={ssoRegionValue} onChange={(e) => setSsoRegion(e.target.value)} className="st-field" />
           </label>
           {regionField}
         </div>
         {errorBox}
-        <div className="mt-6">
-          <button type="button" className="btn-lg btn-primary disabled:opacity-50" disabled={!ok || busy}
-            data-testid="connect-sso-go"
-            onClick={() => void ssoBegin(ssoUrlValue, ssoRegionValue, screen.target)}>
+        <div className="lk-acts">
+          <Act main out disabled={!ok || busy} data-testid="connect-sso-go" onClick={() => void ssoBegin(ssoUrlValue, ssoRegionValue, screen.target)}>
             {busy ? t('awsConnect.verifying') : t('awsConnect.sso.go')}
-          </button>
+          </Act>
         </div>
         {exits({ back: true, another: true })}
-      </div>
+      </Step>
     );
   }
 
   if (screen.kind === 'sso_wait') {
     const f = screen.flow;
     return (
-      <div data-testid="connect-sso-wait">
-        <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.sso.confirmTitle')}</h2>
-        <p className="text-[var(--color-text-muted)] mb-6">{t('awsConnect.sso.confirmLead', { url: screen.startUrl })}</p>
-        <div className="p-4 rounded-lg bg-[var(--color-card)] flex items-start gap-3">
-          <span className="material-symbols-outlined icon-sm animate-spin text-[var(--color-text-muted)]">progress_activity</span>
-          <div>
-            <p className="font-mono text-2xl tracking-widest text-[var(--color-text)]" data-testid="connect-sso-code">{f.user_code}</p>
-            <p className="text-xs text-[var(--color-text-muted)] mt-2">
-              {t('awsConnect.sso.noBrowser')}{' '}
-              <button type="button" className="underline" onClick={() => void openExternal(f.verification_url)}>{t('awsConnect.sso.openAgain')}</button>
-              {' · '}
-              <button type="button" className="underline" onClick={() => void copyToClipboard(f.verification_url)}>{t('awsConnect.sso.copyLink')}</button>
-              {' · '}{t('awsConnect.sso.validFor', { minutes: Math.round(f.expires_in / 60) })}
-            </p>
+      <Step testid="connect-sso-wait" title={t('awsConnect.sso.confirmTitle')} lead={t('awsConnect.sso.confirmLead', { url: screen.startUrl })}>
+        <Waiting>
+          <p className="st-user-code" data-testid="connect-sso-code">{f.user_code}</p>
+          <p className="st-quiet">{t('awsConnect.sso.noBrowser')} {t('awsConnect.sso.validFor', { minutes: Math.round(f.expires_in / 60) })}</p>
+          <div className="lk-acts">
+            <Act small out onClick={() => void openExternal(f.verification_url)}>{t('awsConnect.sso.openAgain')}</Act>
+            <Act small icon="content_copy" onClick={() => void copyToClipboard(f.verification_url)}>{t('awsConnect.sso.copyLink')}</Act>
           </div>
-        </div>
+        </Waiting>
         {exits({ back: true, another: true })}
-      </div>
+      </Step>
     );
   }
 
@@ -555,34 +540,26 @@ export default function ConnectAccount({
     const support = detect?.login;
     const unavailable = support && !support.available;
     return (
-      <div data-testid="connect-login">
-        <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.login.title')}</h2>
-        <p className="text-[var(--color-text-muted)] mb-6">{t('awsConnect.login.lead')}</p>
+      <Step testid="connect-login" title={t('awsConnect.login.title')} lead={t('awsConnect.login.lead')}>
         {unavailable && (
-          <p className="mb-4 text-sm text-[var(--color-warning)]" data-testid="connect-login-cli">
-            {t(support?.reason === 'old_cli' ? 'awsConnect.login.oldCli' : 'awsConnect.login.noCli', { version: support?.version ?? '' })}{' '}
-            <button type="button" className="underline" onClick={() => void openExternal(CLI_INSTALL_URL)}>{t('awsConnect.login.howUpdate')}</button>
-          </p>
-        )}
-        {screen.kind === 'login_wait' ? (
-          <div className="p-4 rounded-lg bg-[var(--color-card)] flex items-center gap-3">
-            <span className="material-symbols-outlined icon-sm animate-spin text-[var(--color-text-muted)]">progress_activity</span>
-            <span className="text-[var(--color-text-secondary)]">{t('awsConnect.login.waiting')}</span>
+          <div className="lk-acts" data-testid="connect-login-cli">
+            <span className="st-warn">{t(support?.reason === 'old_cli' ? 'awsConnect.login.oldCli' : 'awsConnect.login.noCli', { version: support?.version ?? '' })}</span>
+            <Act small out onClick={() => void openExternal(CLI_INSTALL_URL)}>{t('awsConnect.login.howUpdate')}</Act>
           </div>
-        ) : (
+        )}
+        {screen.kind === 'login_wait' ? <Waiting><p>{t('awsConnect.login.waiting')}</p></Waiting> : (
           <>
-            <div className="max-w-xs">{regionField}</div>
+            <div className="st-form st-steps-fields">{regionField}</div>
             {errorBox}
-            <div className="mt-6">
-              <button type="button" className="btn-lg btn-primary disabled:opacity-50"
-                disabled={!!unavailable || !regionOk || busy} onClick={() => void loginBegin()} data-testid="connect-login-go">
+            <div className="lk-acts">
+              <Act main out disabled={!!unavailable || !regionOk || busy} onClick={() => void loginBegin()} data-testid="connect-login-go">
                 {busy ? t('awsConnect.verifying') : t('awsConnect.login.go')}
-              </button>
+              </Act>
             </div>
           </>
         )}
         {exits({ back: true, another: true })}
-      </div>
+      </Step>
     );
   }
 
@@ -614,33 +591,25 @@ export default function ConnectAccount({
   const usable = groups.some((g) => selectable(g));
   const methods = ctx === 'internal' ? (['ada', 'sso'] as const) : (['login', 'sso'] as const);
   return (
-    <div data-testid="connect-pick">
-      <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{title}</h2>
-      <p className="text-[var(--color-text-muted)] mb-1">{t('awsConnect.lead')}</p>
-      <p className="text-xs text-[var(--color-text-muted)] mb-6">
-        {ctx === 'internal' ? t('awsConnect.ctxInternal') : t('awsConnect.ctxExternal')}{' '}
-        <button type="button" className="underline" data-testid="connect-ctx-switch"
-          onClick={() => setContext(ctx === 'internal' ? 'external' : 'internal')}>{t('awsConnect.ctxSwitch')}</button>
-      </p>
+    <Step testid="connect-pick" title={title} lead={t('awsConnect.lead')}>
+      <div className="lk-acts">
+        <span className="st-quiet">{ctx === 'internal' ? t('awsConnect.ctxInternal') : t('awsConnect.ctxExternal')}</span>
+        <Act small icon="swap_horiz" data-testid="connect-ctx-switch" onClick={() => setContext(ctx === 'internal' ? 'external' : 'internal')}>{t('awsConnect.ctxSwitch')}</Act>
+      </div>
 
-      {!detect && !detectFailed && (
-        <p className="text-sm text-[var(--color-text-muted)]" data-testid="connect-detecting">{t('awsConnect.detecting')}</p>
-      )}
+      {!detect && !detectFailed && <p role="status" data-testid="connect-detecting">{t('awsConnect.detecting')}</p>}
       {detectFailed && (
-        <p className="text-sm text-[var(--color-warning)]" data-testid="connect-detect-failed">
-          {t('awsConnect.detectFailed')}{' '}
-          <button type="button" className="underline" onClick={() => setDetectRun((n) => n + 1)}>{t('awsConnect.retry')}</button>
-        </p>
+        <div className="lk-acts" role="alert" data-testid="connect-detect-failed">
+          <span className="st-warn">{t('awsConnect.detectFailed')}</span>
+          <Act small icon="refresh" onClick={() => setDetectRun((n) => n + 1)}>{t('awsConnect.retry')}</Act>
+        </div>
       )}
-      {detect && groups.length === 0 && (
-        <p className="text-sm text-[var(--color-text-secondary)]" data-testid="connect-nothing-found">{t('awsConnect.nothingFound')}</p>
-      )}
+      {detect && groups.length === 0 && <p data-testid="connect-nothing-found">{t('awsConnect.nothingFound')}</p>}
 
       {groups.length > 0 && (
-        <>
-          <h3 className="text-xs uppercase tracking-wide text-[var(--color-text-muted)] mb-2">{t('awsConnect.found')}</h3>
-          <ul className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]" data-testid="connect-rows"
-            role="radiogroup" aria-label={t('awsConnect.found')}>
+        <div>
+          <h3>{t('awsConnect.found')}</h3>
+          <ul className="st-choices" data-testid="connect-rows" role="radiogroup" aria-label={t('awsConnect.found')}>
             {groups.map((g) => (
               <DetectedRow key={g.key} group={g} account={groupAccount(g)} status={groupStatus(g)}
                 selected={g.key === selectedKey} selectable={selectable(g)}
@@ -661,51 +630,43 @@ export default function ConnectAccount({
                 }} />
             ))}
           </ul>
-        </>
+        </div>
       )}
 
-      <div className="mt-5 grid grid-cols-[1fr_10rem] gap-4 max-w-lg">
-        <label className="block">
-          <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.accountIdOptional')}</span>
-          <input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="123456789012"
-            className={inputCls} data-testid="connect-anchor" />
-          <span className="block mt-1 text-xs text-[var(--color-text-muted)]">
-            {groups.length > 0 ? t('awsConnect.anchorHint') : t('awsConnect.accountIdWhere')}
-          </span>
+      <div className="st-form st-steps-fields">
+        <label>{t('awsConnect.accountIdOptional')}
+          <input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="123456789012" className="st-field" data-testid="connect-anchor" />
+          <span>{groups.length > 0 ? t('awsConnect.anchorHint') : t('awsConnect.accountIdWhere')}</span>
+          {anchor === null && accountId.trim() !== '' && <span className="st-warn">{t('awsConnect.accountIdShape')}</span>}
         </label>
         {regionField}
       </div>
-      {anchor === null && accountId.trim() !== '' && (
-        <p className="mt-1 text-xs text-[var(--color-warning)]">{t('awsConnect.accountIdShape')}</p>
-      )}
 
       {errorBox}
 
       {usable && selected && (
-        <div className="mt-6 flex items-center gap-4">
-          <button type="button" className="btn-lg btn-primary disabled:opacity-50" disabled={busy || !regionOk}
-            data-testid="connect-use" onClick={() => chooseGroup(selected)}>
+        <div className="lk-acts">
+          <Act main icon="check" disabled={busy || !regionOk} data-testid="connect-use" onClick={() => chooseGroup(selected)}>
             {busy ? t('awsConnect.verifying')
               : t('awsConnect.useAccount', { account: groupAccount(selected) ?? selected.rows[0].profile })}
-          </button>
-          <span className="text-xs text-[var(--color-text-muted)]">{t('awsConnect.useHint')}</span>
+          </Act>
+          <span className="st-quiet">{t('awsConnect.useHint')}</span>
         </div>
       )}
 
       {(!usable || showMethods) && (detect || detectFailed) && (
-        <div className="mt-6" data-testid="connect-methods">
-          <h3 className="text-xs uppercase tracking-wide text-[var(--color-text-muted)] mb-2">{t('awsConnect.how')}</h3>
-          <div className="grid grid-cols-2 gap-3">
+        <div data-testid="connect-methods">
+          <h3>{t('awsConnect.how')}</h3>
+          <div className="lk-doors">
             {methods.map((m) => (
-              <button key={m} type="button" data-testid={`connect-method-${m}`}
-                onClick={() => go(m === 'sso' ? { kind: 'sso' } : { kind: m })}
-                className="text-left p-4 rounded-lg border border-[var(--color-border)] hover:border-[var(--color-primary)] transition-colors">
-                <span className="block font-medium text-[var(--color-text)]">{t(`awsConnect.method.${m}.title`)}</span>
-                <span className="block mt-1 text-sm text-[var(--color-text-secondary)]">{t(`awsConnect.method.${m}.desc`)}</span>
+              <button key={m} type="button" className="lk-door text-left" data-testid={`connect-method-${m}`} onClick={() => go(m === 'sso' ? { kind: 'sso' } : { kind: m })}>
+                <span className="lk-door-top"><Icon n="login" /><Chevron /></span>
+                <b>{t(`awsConnect.method.${m}.title`)}</b>
+                <small>{t(`awsConnect.method.${m}.desc`)}</small>
                 {m === 'login' && detect?.login && !detect.login.available && (
-                  <span className="block mt-2 text-xs text-[var(--color-warning)]">
+                  <small className="st-warn">
                     {t(detect.login.reason === 'old_cli' ? 'awsConnect.login.oldCli' : 'awsConnect.login.noCli', { version: detect.login.version ?? '' })}
-                  </span>
+                  </small>
                 )}
               </button>
             ))}
@@ -713,18 +674,12 @@ export default function ConnectAccount({
         </div>
       )}
 
-      <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2" data-testid="connect-exits">
-        {usable && !showMethods && (
-          <button type="button" className={linkCls} onClick={() => setShowMethods(true)}>{t('awsConnect.otherWays')}</button>)}
-        <button type="button" className={linkCls} onClick={() => go({ kind: 'more' })} data-testid="connect-more">{t('awsConnect.more')}</button>
-        {mode === 'onboarding' && onChatOnly && (
-          <button type="button" className={linkCls} onClick={() => go({ kind: 'chat' })} data-testid="connect-chat-only">{t('awsConnect.chatOnly')}</button>)}
-        {mode === 'onboarding' && onLater && (
-          <button type="button" className={linkCls} onClick={onLater} data-testid="connect-later">{t('awsConnect.later')}</button>)}
-        {mode === 'settings' && onCancel && (
-          <button type="button" className={linkCls} onClick={onCancel}>{t('awsConnect.cancel')}</button>)}
+      <div className="lk-acts" data-testid="connect-exits">
+        {usable && !showMethods && <Act small icon="alt_route" onClick={() => setShowMethods(true)}>{t('awsConnect.otherWays')}</Act>}
+        <Act small icon="more_horiz" onClick={() => go({ kind: 'more' })} data-testid="connect-more">{t('awsConnect.more')}</Act>
+        {leave}
       </div>
-    </div>
+    </Step>
   );
 }
 
@@ -743,37 +698,35 @@ function DetectedRow({ group, account, status, selected, selectable, notAnchor, 
   const where = group.rows.length > 1
     ? t('awsConnect.nProfiles', { n: group.rows.length, names: names.join(', ') })
     : r.kind === 'ada_default' ? t('awsConnect.adaOwn') : t('awsConnect.profileNamed', { name: r.profile });
+  const again = status === 'failed' || status === 'timeout';
   return (
-    <li className={`flex items-center gap-3 py-2.5 ${selectable ? 'cursor-pointer' : 'opacity-60'}`}
-      data-testid="connect-row" data-account={account ?? ''} onClick={() => selectable && onSelect()}
-      role="radio" aria-checked={selected} aria-disabled={!selectable} tabIndex={selectable ? 0 : -1}
-      onKeyDown={(e) => { if (selectable && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); onSelect(); } }}>
-      <span className={`w-3.5 h-3.5 shrink-0 rounded-full border ${selected ? 'border-[var(--color-primary)] bg-[var(--color-primary)]' : 'border-[var(--color-border)]'}`} />
-      <span className="w-32 shrink-0 font-mono text-sm text-[var(--color-text)]">{account ?? '—'}</span>
-      <span className="flex-1 min-w-0 text-sm">
-        <span className="text-[var(--color-text)]">{r.role ?? via}</span>
-        <span className="block text-xs text-[var(--color-text-muted)] truncate">
-          {r.role ? `${via} · ${where}` : where}{notAnchor ? ` · ${t('awsConnect.notAnchor')}` : ''}
+    <li role="presentation">
+      <Choice selected={selected} selectable={selectable} onSelect={onSelect} account={account ?? ''} testid="connect-row">
+        <span className="lk-say">
+          <span><span className="st-code">{account ?? '—'}</span> · {r.role ?? via}</span>
+          <small>{r.role ? `${via} · ${where}` : where}{notAnchor ? ` · ${t('awsConnect.notAnchor')}` : ''}</small>
         </span>
-      </span>
-      <span className="shrink-0 text-xs" data-testid="connect-row-status">
-        {status === 'check' ? (
-          <button type="button" className={smallBtn} onClick={(e) => { e.stopPropagation(); onCheck(r); }}>{t('awsConnect.check')}</button>
-        ) : status === 'needs_login' ? (
-          <button type="button" className={smallBtn} onClick={(e) => { e.stopPropagation(); onLogin(r); }}>{t('awsConnect.signIn')}</button>
-        ) : status === 'failed' || status === 'timeout' ? (
-          <span className="inline-flex items-center gap-2">
-            <span className="text-[var(--color-error)]">{t(`awsConnect.status.${status}`)}</span>
-            <button type="button" className={smallBtn} onClick={(e) => { e.stopPropagation(); onRetry(r); }}>{t('awsConnect.checkAgain')}</button>
-          </span>
-        ) : (
-          <span className={status === 'verified' ? 'text-green-500'
-            : status === 'pending' ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-error)]'}>
-            {t(`awsConnect.status.${status}`)}
-          </span>
-        )}
+      </Choice>
+      <span className="st-choices-side" data-testid="connect-row-status">
+        {status === 'check' ? <Act small icon="play_arrow" onClick={() => onCheck(r)}>{t('awsConnect.check')}</Act>
+          : status === 'needs_login' ? <Act small icon="login" onClick={() => onLogin(r)}>{t('awsConnect.signIn')}</Act>
+            : <Tag hue={status === 'verified' ? 'good' : status === 'pending' ? 'off' : 'error'}>{t(`awsConnect.status.${status}`)}</Tag>}
+        {again && <Act small icon="refresh" onClick={() => onRetry(r)}>{t('awsConnect.checkAgain')}</Act>}
       </span>
     </li>
+  );
+}
+
+/** One of several accounts, chosen by a click, Space or Enter. */
+function Choice({ selected, selectable, onSelect, account, children, testid }: {
+  selected: boolean; selectable: boolean; onSelect: () => void; account?: string; children: ReactNode; testid?: string;
+}) {
+  return (
+    <div className="lk-row" role="radio" aria-checked={selected} aria-disabled={!selectable} tabIndex={selectable ? 0 : -1} data-testid={testid} data-account={account}
+      onClick={() => { if (selectable) onSelect(); }}
+      onKeyDown={(e) => { if (selectable && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); onSelect(); } }}>
+      <Icon n={selected ? 'radio_button_checked' : 'radio_button_unchecked'} />{children}
+    </div>
   );
 }
 
@@ -793,44 +746,34 @@ function SsoPick({ screen, anchor, busy, errorBox, onPick, exits }: {
   const [role, setRole] = useState<string | null>(null);
   const chosenRole = role && roles.includes(role) ? role : preferred;
   return (
-    <div data-testid="connect-sso-pick">
-      <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.sso.pickTitle')}</h2>
-      {want && visible.length === 0 ? (
-        <p className="text-[var(--color-warning)] mb-4" data-testid="connect-sso-not-visible">
-          {t('awsConnect.sso.notVisible', { account: want })}
-        </p>
-      ) : null}
-      <ul className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]" role="radiogroup"
-        aria-label={t('awsConnect.sso.pickTitle')}>
+    <Step testid="connect-sso-pick" title={t('awsConnect.sso.pickTitle')}>
+      {want && visible.length === 0 && <p className="st-warn" data-testid="connect-sso-not-visible">{t('awsConnect.sso.notVisible', { account: want })}</p>}
+      <ul className="st-choices" role="radiogroup" aria-label={t('awsConnect.sso.pickTitle')}>
         {(visible.length ? visible : screen.accounts).map((a) => (
-          <li key={a.account_id} className={`py-2.5 flex items-center gap-3 ${visible.includes(a) ? 'cursor-pointer' : 'opacity-60'}`}
-            role="radio" aria-checked={acct === a.account_id} aria-disabled={!visible.includes(a)}
-            tabIndex={visible.includes(a) ? 0 : -1}
-            onKeyDown={(e) => { if (visible.includes(a) && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); setAcct(a.account_id); } }}
-            onClick={() => visible.includes(a) && setAcct(a.account_id)}>
-            <span className={`w-3.5 h-3.5 rounded-full border ${acct === a.account_id ? 'border-[var(--color-primary)] bg-[var(--color-primary)]' : 'border-[var(--color-border)]'}`} />
-            <span className="font-mono text-sm text-[var(--color-text)]">{a.account_id}</span>
-            <span className="text-sm text-[var(--color-text-secondary)]">{a.name}</span>
+          <li key={a.account_id} role="presentation">
+            <Choice selected={acct === a.account_id} selectable={visible.includes(a)} onSelect={() => setAcct(a.account_id)}>
+              <span className="lk-say"><span><span className="st-code">{a.account_id}</span> {a.name}</span></span>
+            </Choice>
           </li>
         ))}
       </ul>
       {acct && roles.length > 1 && (
-        <label className="block mt-4 max-w-xs">
-          <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.sso.role')}</span>
-          <select value={chosenRole ?? ''} onChange={(e) => setRole(e.target.value)} className={inputCls}>
-            {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-        </label>
+        <div className="st-form st-steps-fields">
+          <label>{t('awsConnect.sso.role')}
+            <select value={chosenRole ?? ''} onChange={(e) => setRole(e.target.value)} className="st-field">
+              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+        </div>
       )}
       {errorBox}
-      <div className="mt-6">
-        <button type="button" className="btn-lg btn-primary disabled:opacity-50" disabled={!acct || !chosenRole || busy}
-          data-testid="connect-sso-use" onClick={() => acct && chosenRole && onPick(acct, chosenRole)}>
+      <div className="lk-acts">
+        <Act main icon="check" disabled={!acct || !chosenRole || busy} data-testid="connect-sso-use" onClick={() => acct && chosenRole && onPick(acct, chosenRole)}>
           {busy ? t('awsConnect.verifying') : t('awsConnect.useAccount', { account: acct ?? '' })}
-        </button>
+        </Act>
       </div>
       {exits}
-    </div>
+    </Step>
   );
 }
 
@@ -848,45 +791,37 @@ function MoreWays({ rows, busy, errorBox, regionField, onProfile, onKeys, onInst
   const [keyId, setKeyId] = useState('');
   const [secret, setSecret] = useState('');
   return (
-    <div data-testid="connect-more-ways">
-      <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.moreTitle')}</h2>
-      <div className="flex gap-2 mb-6">
-        {(['profile', 'keys', 'instance_role'] as const).map((w) => (
-          <button key={w} type="button" onClick={() => setWay(w)} data-testid={`connect-way-${w}`}
-            className={`btn-md border ${way === w ? 'border-[var(--color-primary)] text-[var(--color-text)]' : 'border-[var(--color-border)] text-[var(--color-text-muted)]'}`}>
-            {t(`awsConnect.way.${w}.title`)}
-          </button>
-        ))}
+    <Step testid="connect-more-ways" title={t('awsConnect.moreTitle')}>
+      <div>
+        <span className="lk-seg" role="group" aria-label={t('awsConnect.moreTitle')}>
+          {(['profile', 'keys', 'instance_role'] as const).map((w) => (
+            <button key={w} type="button" aria-pressed={way === w} onClick={() => setWay(w)} data-testid={`connect-way-${w}`}>{t(`awsConnect.way.${w}.title`)}</button>
+          ))}
+        </span>
       </div>
-      <p className="text-sm text-[var(--color-text-secondary)] mb-4">{t(`awsConnect.way.${way}.desc`)}</p>
-      <div className="max-w-lg space-y-4">
+      <p>{t(`awsConnect.way.${way}.desc`)}</p>
+      <div className="st-form st-steps-fields">
         {way === 'profile' && (
-          <label className="block">
-            <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.way.profile.name')}</span>
-            <input value={profile} onChange={(e) => setProfile(e.target.value)} list="connect-profiles"
-              className={inputCls} data-testid="connect-profile-name" />
+          <label data-whole>{t('awsConnect.way.profile.name')}
+            <input value={profile} onChange={(e) => setProfile(e.target.value)} list="connect-profiles" className="st-field" data-testid="connect-profile-name" />
             <datalist id="connect-profiles">{profiles.map((p) => <option key={p.profile} value={p.profile} />)}</datalist>
           </label>
         )}
         {way === 'keys' && (
           <>
-            <label className="block">
-              <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.way.keys.id')}</span>
-              <input value={keyId} onChange={(e) => setKeyId(e.target.value)} placeholder={t('ui.ConnectAccount.keyIdPlaceholder')} autoComplete="off"
-                className={inputCls} data-testid="connect-key-id" />
+            <label data-whole>{t('awsConnect.way.keys.id')}
+              <input value={keyId} onChange={(e) => setKeyId(e.target.value)} placeholder={t('ui.ConnectAccount.keyIdPlaceholder')} autoComplete="off" className="st-field" data-testid="connect-key-id" />
             </label>
-            <label className="block">
-              <span className="block text-xs text-[var(--color-text-muted)] mb-1">{t('awsConnect.way.keys.secret')}</span>
-              <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off"
-                className={inputCls} data-testid="connect-key-secret" />
+            <label data-whole>{t('awsConnect.way.keys.secret')}
+              <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" className="st-field" data-testid="connect-key-secret" />
             </label>
           </>
         )}
-        <div className="max-w-xs">{regionField}</div>
+        {regionField}
       </div>
       {errorBox}
-      <div className="mt-6">
-        <button type="button" className="btn-lg btn-primary disabled:opacity-50" data-testid="connect-more-go"
+      <div className="lk-acts">
+        <Act main icon="check" data-testid="connect-more-go"
           disabled={busy || (way === 'profile' && !profile.trim()) || (way === 'keys' && (!keyId.trim() || !secret))}
           onClick={async () => {
             if (way === 'profile') onProfile(profile.trim());
@@ -897,10 +832,10 @@ function MoreWays({ rows, busy, errorBox, regionField, onProfile, onKeys, onInst
             }
           }}>
           {busy ? t('awsConnect.verifying') : t('awsConnect.verifyAndUse')}
-        </button>
+        </Act>
       </div>
       {exits}
-    </div>
+    </Step>
   );
 }
 
@@ -913,22 +848,22 @@ function ChatOnly({ region, context, onDone, exits }: {
 }) {
   const { t } = useTranslation();
   return (
-    <div data-testid="connect-chat">
-      <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.chat.title')}</h2>
-      <p className="text-[var(--color-text-muted)] mb-6">{t('awsConnect.chat.lead')}</p>
+    <Step testid="connect-chat" title={t('awsConnect.chat.title')} lead={t('awsConnect.chat.lead')}>
       <BedrockKeyForm region={region} context={context} onDone={onDone} />
       {exits}
-    </div>
+    </Step>
   );
 }
 
 /** Paste a Bedrock API key: verified with the not-yet-stored key first, stored (secret
  *  store) and made the chat path only after it worked. Used by the wizard's "chat only"
  *  and Settings, Account and model. */
-export function BedrockKeyForm({ region, context, onDone, onBusy, compact = false }: {
+export function BedrockKeyForm({ region, context, onDone, onBusy, compact = false, children }: {
   region: string; context: 'internal' | 'external'; onDone: () => void; compact?: boolean;
   /** the key is being checked and stored: how it ends is said in the form */
   onBusy?: (yes: boolean) => void;
+  /** beside its button */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const [key, setKey] = useState('');
@@ -955,16 +890,16 @@ export function BedrockKeyForm({ region, context, onDone, onBusy, compact = fals
     }
   };
   return (
-    <div data-testid="bedrock-key-form">
+    <div className="st-form" data-testid="bedrock-key-form">
       <textarea value={key} onChange={(e) => setKey(e.target.value)} rows={compact ? 2 : 3} autoComplete="off"
-        placeholder={t('awsConnect.chat.paste')} className={inputCls} data-testid="connect-chat-key" />
-      {failed && <p className="mt-3 text-sm text-[var(--color-error)]" data-testid="connect-chat-failed">{failed}</p>}
-      <div className={`${compact ? 'mt-3' : 'mt-6'} flex items-center gap-4`}>
-        <button type="button" className={`${compact ? 'btn-md' : 'btn-lg'} btn-primary disabled:opacity-50`}
-          disabled={!key.trim() || busy} onClick={() => void run()} data-testid="connect-chat-go">
+        placeholder={t('awsConnect.chat.paste')} aria-label={t('awsConnect.chat.paste')} className="st-field" data-testid="connect-chat-key" />
+      {failed && <p role="alert" className="st-failed" data-testid="connect-chat-failed">{failed}</p>}
+      <div className="lk-acts">
+        <Act main icon="check" disabled={!key.trim() || busy} onClick={() => void run()} data-testid="connect-chat-go">
           {busy ? t('awsConnect.verifying') : t('awsConnect.chat.go')}
-        </button>
-        <span className="text-xs text-[var(--color-text-muted)]">{t('awsConnect.chat.stored')}</span>
+        </Act>
+        {children}
+        <span className="st-quiet">{t('awsConnect.chat.stored')}</span>
       </div>
     </div>
   );
@@ -973,6 +908,7 @@ export function BedrockKeyForm({ region, context, onDone, onBusy, compact = fals
 // ── ④ verified: the account and its capabilities ─────────────────────────────
 
 const CAPS = ['bedrock', 'hive', 'storage', 'voice'] as const;
+const CAP_HUE: Record<string, Hue> = { ok: 'good', not_applicable: 'off' };
 
 function Verified({ view, mode, onDone, onChat }: {
   view: AwsAccountView; mode: 'onboarding' | 'settings'; onDone: (v: AwsAccountView) => void; onChat?: () => void;
@@ -991,44 +927,30 @@ function Verified({ view, mode, onDone, onChat }: {
     } finally { setBusy(false); }
   };
   return (
-    <div data-testid="connect-verified">
-      <h2 className="text-2xl font-bold text-[var(--color-text)] mb-2">{t('awsConnect.verified.title')}</h2>
-      <p className="text-[var(--color-text)] mb-6">
-        <span className="font-mono">{v.account?.account_id}</span>
-        <span className="text-[var(--color-text-secondary)]"> · {v.account?.caller_arn}</span>
-      </p>
-      <ul className="space-y-2 mb-6" data-testid="connect-caps">
+    <Step testid="connect-verified" title={t('awsConnect.verified.title')} lead={<><span className="st-code">{v.account?.account_id}</span> · {v.account?.caller_arn}</>}>
+      <dl data-testid="connect-caps">
         {CAPS.map((c) => {
           const cap = caps?.[c];
           const st = cap?.status ?? 'unknown';
           return (
-            <li key={c} className="text-sm">
-              <span className="inline-block w-28 text-[var(--color-text)]">{t(`settings.awsAccount.cap.${c}`)}</span>
-              <span className={st === 'ok' ? 'text-green-500' : st === 'not_applicable' ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-warning)]'}>
-                {t(`settings.awsAccount.capStatus.${st}`)}
-              </span>
-              {st !== 'ok' && cap?.detail && <span className="block text-xs text-[var(--color-text-muted)] break-words">{cap.detail}</span>}
-            </li>
+            <Fact key={c} label={t(`settings.awsAccount.cap.${c}`)}>
+              <Tag hue={CAP_HUE[st] ?? 'soon'}>{t(`settings.awsAccount.capStatus.${st}`)}</Tag>
+              {st !== 'ok' && cap?.detail && <span className="st-quiet">{cap.detail}</span>}
+            </Fact>
           );
         })}
-      </ul>
-      {!bedrockOk && (
-        <p className="text-sm text-[var(--color-text-secondary)] mb-4" data-testid="connect-bedrock-gap">{t('awsConnect.verified.bedrockGap')}</p>
-      )}
-      {recheckFailed && <p className="text-sm text-[var(--color-error)] mb-4" data-testid="connect-recheck-failed">{recheckFailed}</p>}
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="btn-lg btn-primary" onClick={() => onDone(v)} data-testid="connect-continue">
+      </dl>
+      {!bedrockOk && <p data-testid="connect-bedrock-gap">{t('awsConnect.verified.bedrockGap')}</p>}
+      {recheckFailed && <p role="alert" className="st-failed" data-testid="connect-recheck-failed">{recheckFailed}</p>}
+      <div className="lk-acts">
+        <Act main icon="check" onClick={() => onDone(v)} data-testid="connect-continue">
           {mode === 'settings' ? t('awsConnect.verified.done') : bedrockOk ? t('awsConnect.verified.continue') : t('awsConnect.verified.continueAnyway')}
-        </button>
+        </Act>
         {!bedrockOk && (
-          <button type="button" className={smallBtn} disabled={busy} onClick={() => void recheck()}>
-            {busy ? t('awsConnect.verifying') : t('awsConnect.verified.recheck')}
-          </button>
+          <Act icon="refresh" disabled={busy} onClick={() => void recheck()}>{busy ? t('awsConnect.verifying') : t('awsConnect.verified.recheck')}</Act>
         )}
-        {!bedrockOk && onChat && mode === 'onboarding' && (
-          <button type="button" className={smallBtn} onClick={onChat}>{t('awsConnect.chatOnly')}</button>
-        )}
+        {!bedrockOk && onChat && mode === 'onboarding' && <Act icon="chat" onClick={onChat}>{t('awsConnect.chatOnly')}</Act>}
       </div>
-    </div>
+    </Step>
   );
 }

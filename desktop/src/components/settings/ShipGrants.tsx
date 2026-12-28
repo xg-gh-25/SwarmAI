@@ -1,7 +1,7 @@
 /**
  * ShipGrants (Settings, Who may do what) — whether SwarmAI sends each repository's landed work
- * on its own. The grant most repositories follow is one line (the reply's `rules.ship_grant`),
- * its repositories behind a disclosure; the ones whose grant differs are always listed. Each
+ * on its own. The grant most repositories follow is one row (the reply's `rules.ship_grant`)
+ * that opens to its repositories; the ones whose grant differs are always listed. Each
  * repository keeps its switch, the setting's one editor (PUT /ship/grant); a refusal shows the
  * route's own text and the switch stays.
  *
@@ -13,6 +13,7 @@ import { extractErrorResponse } from '../../services/api';
 import type { HumanRule, HumanSetting } from '../../services/humanSettings';
 import { shipService } from '../../services/ship';
 import { markAnswered } from '../ship/shipState';
+import { Open, Setting, Switch } from '../look';
 import { Row } from './kit';
 
 const BY = { toolkit: 'settings.human.grant.byToolkit', person: 'settings.human.grant.byPerson' } as Record<string, string>;
@@ -24,26 +25,20 @@ export function ShipGrants({ rows, rule, reload }: { rows: HumanSetting[]; rule?
   const list = (some: HumanSetting[]) => some.map((s) => <Grant key={s.id} s={s} reload={reload} />);
   if (!grants.length) return <p className="st-quiet">{t('settings.human.noRepositories')}</p>;
   // an older daemon sends no rule: every repository is listed
-  if (!rule) return <div>{list(grants)}</div>;
+  if (!rule) return <>{list(grants)}</>;
   const follows = grants.filter((r) => r.follows_rule === true);
   const differ = grants.filter((r) => r.follows_rule !== true);
-  const grant = t('settings.human.grant.ruleBy', { what: t(rule.value === 'auto' ? 'settings.human.grant.ruleAuto' : 'settings.human.grant.ruleOff'),
-    by: t(BY[rule.source] ?? 'settings.human.grant.byDefault') });
+  const what = <span data-testid="human-grant-rule-text">{t('settings.human.grant.rule', { count: rule.count, grant: t(rule.value === 'auto' ? 'settings.human.grant.ruleAuto' : 'settings.human.grant.ruleOff') })}</span>;
+  const by = t(BY[rule.source] ?? 'settings.human.grant.byDefault');
   return (
     <>
-      <Row testid="human-grant-rule"
-        title={<span data-testid="human-grant-rule-text">{t('settings.human.grant.rule', { count: rule.count, grant })}</span>}
-        more={open && <div data-testid="human-grant-rule-list">{list(follows)}</div>}>
-        <button type="button" className="bt-link" aria-expanded={open} data-testid="human-grant-rule-toggle" onClick={() => setOpen(!open)}>
-          {open ? t('settings.human.grant.hideRule') : t('settings.human.grant.showRule', { count: follows.length })}
-        </button>
-      </Row>
-      {differ.length > 0 && (
-        <div className="st-differ" data-testid="human-grant-differ">
-          <p className="st-quiet">{t('settings.human.grant.differ', { count: differ.length })}</p>
-          {list(differ)}
-        </div>
-      )}
+      {follows.length > 0 ? (
+        <Open open={open} onToggle={() => setOpen(!open)} data-testid="human-grant-rule" buttonTestid="human-grant-rule-toggle"
+          row={<span className="lk-say"><b>{what}</b><small>{by}</small></span>}>
+          <div data-testid="human-grant-rule-list">{list(follows)}</div>
+        </Open>
+      ) : <Setting data-testid="human-grant-rule" name={what} note={by} />}
+      {differ.length > 0 && <div data-testid="human-grant-differ">{list(differ)}</div>}
     </>
   );
 }
@@ -79,15 +74,13 @@ function Grant({ s, reload }: { s: HumanSetting; reload: () => void }) {
   return (
     <Row testid={`human-grant-${name}`} title={name} note={(
       <>
-        <p className="st-code">{path}</p>
         {sends && <p data-testid={`human-grant-url-${name}`}>{sends}</p>}
+        {!sends && auto && !from && <p>{t('settings.human.grant.auto')}</p>}
         {from && <p>{from}</p>}
-        {error && <p role="alert" className="st-warn" data-testid={`human-repo-error-${name}`}>{error}</p>}
+        <p className="st-code">{path}</p>
       </>
-    )}>
-      <span data-testid={`human-grant-${name}-value`}>{auto ? t('settings.human.grant.auto') : t('settings.human.grant.off')}</span>
-      <button type="button" role="switch" aria-checked={auto} aria-label={t('settings.human.grant.switch', { name })}
-        className="so-switch" disabled={busy || noUrl} data-testid={`human-grant-switch-${name}`}
+    )} below={error && <p role="alert" className="st-failed" data-testid={`human-repo-error-${name}`}>{error}</p>}>
+      <Switch on={auto} aria-label={t('settings.human.grant.switch', { name })} disabled={busy || noUrl} data-testid={`human-grant-switch-${name}`}
         onClick={() => { void write(auto ? 'off' : 'auto'); }} />
     </Row>
   );

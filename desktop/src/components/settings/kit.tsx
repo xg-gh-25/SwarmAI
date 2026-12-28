@@ -1,10 +1,14 @@
 /**
  * kit — what the settings pages are built from (docs/design/2026-12-28-swarm-out-and-settings.md,
  * Settings). A change is saved when it is made, and the row it was made in says that it was
- * saved, or that it was not and why, with the old value back. Styles: ./settings.css.
+ * saved, or that it was not and why, with the old value back. Drawn from ../look
+ * (docs/design/2026-12-28-page-look.md); what only settings have is in ./settings.css.
  *
  * - `SetPage`      a page: its first line says what is true now; opened at a part by a link
- * - `Part`         a titled part of it (`id`: what a link opens it at)
+ * - `Part`         a titled part of it (`id`: what a link opens it at): its mark, and its rows
+ *                  in one card; `bare` when it brings its own
+ * - `Card`         the card rows stand in
+ * - `Lead`         the page's one tinted card: what it says, and what can be done about it
  * - `Row`          one setting: name, what it means, its value or control, what opens under it
  * - `Seg`          one of a few, saved at the click
  * - `Pick`         one of many (a native select)
@@ -15,8 +19,9 @@
  *
  * @exports the above, `Landing`, `SaveState`, `reasonOf`
  */
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Act, Icon, Section, Setting, type Hue } from '../look';
 import { PlaceHead, PlacePage } from '../places/kit';
 import { extractErrorResponse } from '../../services/api';
 import { isDesktop } from '../../services/tauri';
@@ -56,15 +61,68 @@ export function SetPage({ title, sub, at, ready = true, children }: {
   );
 }
 
-export function Part({ id, title, note, children, testid }: {
-  id?: string; title: ReactNode; note?: ReactNode; children: ReactNode; testid?: string;
+export function Card({ children, testid }: { children: ReactNode; testid?: string }) {
+  return <div className="lk-card lk-settings" data-testid={testid}>{children}</div>;
+}
+
+export function Part({ id, title, icon, hue, count, side, bare, children, testid }: {
+  id?: string; title: ReactNode; icon: string; hue: Hue; count?: number;
+  /** the one way on beside its title (a `Go`) */
+  side?: ReactNode;
+  bare?: boolean; children: ReactNode; testid?: string;
 }) {
   const label = useId();
   return (
     <section className="st-part" data-part={id} data-testid={testid} aria-labelledby={label}>
-      <h3 className="pl-zone" id={label} tabIndex={-1}>{title}</h3>
-      {note && <p className="st-part-note">{note}</p>}
-      {children}
+      <Section icon={icon} hue={hue} count={count} title={<span id={label} tabIndex={-1}>{title}</span>}>{side}</Section>
+      {bare ? children : <Card>{children}</Card>}
+    </section>
+  );
+}
+
+/** Something is open under a row or in a card. Escape pressed anywhere in it closes that, after
+ *  a field that takes the key for itself and before the page. For that the keyboard has to be
+ *  in it: a control that is disabled while it works loses it, and so does a button clicked in
+ *  WebKit, so then what is open takes it. */
+function useOpened(onEscape?: () => void) {
+  const opened = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!onEscape) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.matches(':disabled')) opened.current?.focus({ preventScroll: true });
+  });
+  const onKeyDown = onEscape && ((e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.defaultPrevented) return;
+    e.preventDefault();
+    onEscape();
+  });
+  return { opened, onKeyDown };
+}
+
+/** `level`: of its title, 3 on a page that starts with it, 5 inside a part. */
+export function Lead({ hue, mark, title, level = 3, side, facts, children, more, foot, onEscape, part, testid }: {
+  hue?: Hue; mark?: { icon: string; hue?: Hue }; title: ReactNode; level?: 3 | 5;
+  /** at the right of its title: its state, or the one thing to do */
+  side?: ReactNode;
+  /** the whole width, under its text */
+  facts?: ReactNode;
+  children?: ReactNode;
+  /** opens in it */
+  more?: ReactNode;
+  foot?: ReactNode; onEscape?: () => void; part?: string; testid?: string;
+}) {
+  const { opened, onKeyDown } = useOpened(onEscape);
+  const Title = `h${level}` as 'h3' | 'h5';
+  return (
+    <section className="lk-focus st-lead" data-hue={hue} data-part={part} data-testid={testid} onKeyDown={onKeyDown}>
+      <div className="st-lead-top">
+        {mark && <span className="lk-mark" data-hue={mark.hue}><Icon n={mark.icon} size="md" /></span>}
+        <div className="st-lead-what"><Title tabIndex={-1}>{title}</Title>{children}</div>
+        {side && <div className="lk-acts">{side}</div>}
+      </div>
+      {facts}
+      {more && <div ref={opened} className="st-lead-more" tabIndex={onEscape && -1}>{more}</div>}
+      {foot && <div className="lk-foot"><div className="lk-acts">{foot}</div></div>}
     </section>
   );
 }
@@ -112,68 +170,60 @@ export function SaveNote({ save, saved, testid }: { save: SaveState; saved?: str
   );
 }
 
-/** `onEscape`: something is open under the row. Escape pressed anywhere in the row closes it,
- *  after a field that takes the key for itself and before the page. For that the keyboard has
- *  to be in the row: a control that is disabled while it works loses it, and so does a button
- *  clicked in WebKit, so then what is open takes it. */
+/** `onEscape`: something is open under the row (`useOpened`). */
 export function Row({ title, note, children, below, more, save, saved, onEscape, testid }: {
   title: ReactNode; note?: ReactNode; children?: ReactNode;
-  /** a control too wide for the right side */
+  /** said under the note */
   below?: ReactNode;
   /** opens under the row */
   more?: ReactNode;
   save?: SaveState; saved?: string; onEscape?: () => void; testid?: string;
 }) {
-  const opened = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!onEscape) return;
-    const at = document.activeElement;
-    if (!at || at === document.body || at.matches(':disabled')) opened.current?.focus({ preventScroll: true });
-  });
+  const { opened, onKeyDown } = useOpened(onEscape);
   return (
-    <div className="st-row" data-testid={testid} onKeyDown={onEscape && ((e) => {
-      if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.defaultPrevented) return;
-      e.preventDefault();
-      onEscape();
-    })}>
-      <div className="st-name"><b>{title}</b>{note && <div className="st-note">{note}</div>}</div>
-      {children && <div className="st-value">{children}</div>}
-      {below && <div className="st-below">{below}</div>}
-      {save && <SaveNote save={save} saved={saved} testid={testid && `${testid}-saved`} />}
+    <div className="st-row" data-testid={testid} onKeyDown={onKeyDown}>
+      <Setting name={title} note={note} below={<>{below}{save && <SaveNote save={save} saved={saved} testid={testid && `${testid}-saved`} />}</>}>
+        {children}
+      </Setting>
       {more && <div ref={opened} className="st-more" tabIndex={onEscape && -1}>{more}</div>}
     </div>
   );
 }
 
 export function Seg<K extends string>({ value, items, onChange, label, disabled, testid }: {
-  value: K | null; items: Array<{ key: K; label: string; hint?: string }>; onChange: (k: K) => void;
+  value: K | null; items: Array<{ key: K; label: string; hint?: string; testid?: string }>; onChange: (k: K) => void;
   label: string; disabled?: boolean; testid: string;
 }) {
   return (
-    <span className="st-seg" role="group" aria-label={label} data-testid={testid}>
+    <span className="lk-seg" role="group" aria-label={label} data-testid={testid}>
       {items.map((x) => (
         <button key={x.key} type="button" aria-pressed={x.key === value} title={x.hint} disabled={disabled}
-          data-testid={`${testid}-${x.key}`} onClick={() => { if (x.key !== value) onChange(x.key); }}>{x.label}</button>
+          data-testid={x.testid ?? `${testid}-${x.key}`} onClick={() => { if (x.key !== value) onChange(x.key); }}><span className="lk-cut">{x.label}</span></button>
       ))}
     </span>
   );
 }
 
-export function Pick({ value, items, onChange, label, disabled, testid }: {
-  value: string; items: Array<{ id: string; name: string }>; onChange: (id: string) => void; label: string; disabled?: boolean; testid: string;
+/** `rest`: said first and chosen by nobody, when `value` is none of them ("4 others"). */
+export function Pick({ value, items, onChange, label, disabled, rest, testid }: {
+  value: string; items: Array<{ id: string; name: string; testid?: string }>; onChange: (id: string) => void; label: string;
+  disabled?: boolean; rest?: string; testid: string;
 }) {
   return (
     <select className="st-field" value={value} aria-label={label} disabled={disabled} data-testid={testid}
       onChange={(e) => onChange(e.target.value)}>
-      {items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      {rest !== undefined && <option value="" disabled>{rest}</option>}
+      {items.map((x) => <option key={x.id} value={x.id} data-testid={x.testid ?? `${testid}-${x.id}`}>{x.name}</option>)}
     </select>
   );
 }
 
 /** `value`: what is stored (undefined while it is not read: the field waits). `onSave` gets
  *  the trimmed text; afterwards what is stored is shown, the old value when it was refused. */
-export function SavedText({ value, onSave, label, placeholder, testid }: {
-  value: string | undefined; onSave: (text: string) => Promise<unknown>; label: string; placeholder?: string; testid: string;
+export function SavedText({ value, onSave, label, placeholder, path, testid }: {
+  value: string | undefined; onSave: (text: string) => Promise<unknown>; label: string; placeholder?: string;
+  /** it is a folder: as wide as it is long */
+  path?: boolean; testid: string;
 }) {
   const [text, setText] = useState<string | null>(null);   // null: not being changed
   const [busy, setBusy] = useState(false);
@@ -187,7 +237,7 @@ export function SavedText({ value, onSave, label, placeholder, testid }: {
     try { await onSave(text.trim()); } finally { sending.current = false; setBusy(false); setText(null); }
   };
   return (
-    <input className="st-field" value={text ?? stored} aria-label={label} placeholder={placeholder} disabled={value === undefined} readOnly={busy}
+    <input className="st-field" data-path={path || undefined} title={path && stored ? stored : undefined} value={text ?? stored} aria-label={label} placeholder={placeholder} disabled={value === undefined} readOnly={busy}
       spellCheck={false} autoComplete="off" data-testid={testid}
       onChange={(e) => setText(e.target.value)} onBlur={() => { void commit(); }}
       onKeyDown={(e) => {
@@ -205,10 +255,10 @@ export function SavedText({ value, onSave, label, placeholder, testid }: {
 export function ReadFailed({ children, onRetry, testid }: { children: ReactNode; onRetry: () => void; testid: string }) {
   const { t } = useTranslation();
   return (
-    <p className="st-failed" role="alert" data-testid={testid}>
+    <div className="st-failed" role="alert" data-testid={testid}>
       <span>{children}</span>
-      <button type="button" className="bt-link" onClick={onRetry} data-testid={`${testid}-retry`}>{t('common.button.retry')}</button>
-    </p>
+      <Act small icon="refresh" onClick={onRetry} data-testid={`${testid}-retry`}>{t('common.button.retry')}</Act>
+    </div>
   );
 }
 
@@ -217,9 +267,9 @@ export function OpenFolder({ path, testid }: { path: string; testid: string }) {
   const [failed, setFailed] = useState(false);
   if (!isDesktop() || !path) return null;
   return (
-    <button type="button" className="bt-link" data-testid={testid}
+    <Act small out title={t('ui.Settings.openIn', { app: fileManagerName() })} data-testid={testid}
       onClick={() => { setFailed(false); revealInFolder(path).catch(() => setFailed(true)); }}>
-      {failed ? t('ui.Settings.openFailed') : t('ui.Settings.openIn', { app: fileManagerName() })}
-    </button>
+      {failed ? t('ui.Settings.openFailed') : t('ui.Settings.open')}
+    </Act>
   );
 }

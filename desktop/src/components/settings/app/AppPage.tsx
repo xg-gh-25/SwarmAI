@@ -1,10 +1,10 @@
 /**
  * AppPage (Settings, This app; also what `backup`, `system` and `about` open) — whether all is
  * well with the app: the first line says what is not, or cannot be told (the service, the
- * hourly backup, an update that waits), the line under it the version and whether it is the newest. Then the
- * update, the person's data (the hourly backup on this machine, the copy on GitHub, where it
- * is), what to look at when something is wrong (the service, the tools it needs, the logs,
- * the setup wizard again), and about.
+ * hourly backup, an update that waits), the line under it the version and whether it is the
+ * newest. Then the person's data (the hourly backup on this machine is the page's tinted card,
+ * the copy on GitHub, where it is), what to look at when something is wrong (the service, the
+ * tools it needs, the logs, the setup wizard again), and which version this is, with its update.
  *
  * On a Hive's web UI there is no update, no folder to open and no tools to check.
  */
@@ -13,8 +13,8 @@ import { useTranslation } from 'react-i18next';
 import { systemService } from '../../../services/system';
 import { isDesktop } from '../../../services/tauri';
 import { defaultDataDir, detectOs, isMac, joinDir } from '../../../utils/platform';
-import { State } from '../../places/kit';
-import { OpenFolder, Part, reasonOf, Row, SetPage, type Landing } from '../kit';
+import { Act, Tag } from '../../look';
+import { Card, OpenFolder, Part, reasonOf, Row, SetPage, type Landing } from '../kit';
 import { useAppVersion } from '../settingsData';
 import GithubBackup from './GithubBackup';
 import HourlyBackup, { useHourlyBackup } from './HourlyBackup';
@@ -55,26 +55,27 @@ export default function AppPage({ at }: { at?: Landing }) {
     return flow.version ? t('ui.Settings.appUpdate', { version: flow.version }) : t('ui.Settings.appWell');
   }
   const sub = version && (flow.newest ? t('ui.Settings.appNewest', { version }) : t('ui.Settings.appVersion', { version }));
+  const name = <span data-testid="app-version-name">{version ? t('ui.Settings.appVersion', { version }) : t('ui.Settings.reading')}</span>;
   const tool = (v: string | null | undefined) => (v === undefined ? t('ui.Settings.reading') : v ?? t('ui.Settings.toolMissing'));
   return (
     <SetPage at={at} ready={!!service && !backup.isPending} title={title} sub={sub}>
-      {hasTools() && <UpdateRow flow={flow} />}
-      <Part id="backup" title={t('ui.Settings.data')}>
+      <Part id="backup" icon="backup" hue="good" title={t('ui.Settings.data')} bare>
         <HourlyBackup />
-        <GithubBackup />
-        <Row title={t('ui.Settings.where')} note={t('ui.Settings.whereNote')} testid="app-data">
-          <span className="st-code" data-testid="about-data-dir">{data}</span>
-          <OpenFolder path={dataDir} testid="app-data-open" />
-        </Row>
+        <Card>
+          <GithubBackup />
+          <Row title={t('ui.Settings.where')} note={t('ui.Settings.whereNote')} testid="app-data">
+            <span className="st-code" data-testid="about-data-dir">{data}</span>
+            <OpenFolder path={dataDir} testid="app-data-open" />
+          </Row>
+        </Card>
       </Part>
-      <Part id="service" title={t('ui.Settings.trouble')}>
+      <Part id="service" icon="build" hue="soon" title={t('ui.Settings.trouble')}>
         <Row title={t('ui.Settings.service')} testid="app-service"
-          note={service && t(service.is_daemon_mode ? 'ui.Settings.serviceAlways' : 'ui.Settings.serviceWithApp')}>
+          note={service && [t(service.is_daemon_mode ? 'ui.Settings.serviceAlways' : 'ui.Settings.serviceWithApp'), t('ui.Settings.servicePort', { port: service.port })].join(' · ')}>
           {service ? (
             <>
-              <State state={service.running ? 'done' : 'waiting'}>{t(service.running ? 'ui.Settings.serviceRuns' : 'ui.Settings.serviceStopped')}</State>
-              <span className="st-quiet">{t('ui.Settings.servicePort', { port: service.port })}</span>
-              {!service.running && <button type="button" className="bt-link" onClick={again}>{t('ui.Settings.checkAgain')}</button>}
+              <Tag hue={service.running ? 'good' : 'error'}>{t(service.running ? 'ui.Settings.serviceRuns' : 'ui.Settings.serviceStopped')}</Tag>
+              {!service.running && <Act small icon="refresh" onClick={again}>{t('ui.Settings.checkAgain')}</Act>}
             </>
           ) : <span className="st-quiet">{t('ui.Settings.reading')}</span>}
         </Row>
@@ -82,7 +83,7 @@ export default function AppPage({ at }: { at?: Landing }) {
           <Row title={t('ui.Settings.tools')} note={t('ui.Settings.toolsNote')} testid="app-tools">
             <span className={tools.node === null ? 'st-warn' : undefined}>Node.js {tool(tools.node)}</span>
             <span className={tools.python === null ? 'st-warn' : undefined}>Python {tool(tools.python?.replace(/^Python /, '') ?? tools.python)}</span>
-            <button type="button" className="bt-link" disabled={checking} onClick={checkTools}>{t('ui.Settings.checkAgain')}</button>
+            <Act small icon="refresh" disabled={checking} onClick={checkTools}>{t('ui.Settings.checkAgain')}</Act>
           </Row>
         )}
         <Row title={t('ui.Settings.logs')} note={t('ui.Settings.logsNote')} testid="app-logs">
@@ -91,11 +92,11 @@ export default function AppPage({ at }: { at?: Landing }) {
         </Row>
         <Row title={t('ui.Settings.setup')} note={t('ui.Settings.setupNote')} testid="app-setup"
           below={setupFailed && <p role="alert" className="st-failed" data-testid="app-setup-failed">{t('ui.Settings.setupFailed', { why: setupFailed })}</p>}>
-          <button type="button" className="btn-md btn-secondary" onClick={() => { void restartSetup(); }} data-testid="app-setup-again">{t('ui.Settings.setupStart')}</button>
+          <Act small icon="play_arrow" onClick={() => { void restartSetup(); }} data-testid="app-setup-again">{t('ui.Settings.setupStart')}</Act>
         </Row>
       </Part>
-      <Part id="about" title={t('ui.Settings.about')}>
-        <Row title={t('ui.Settings.version')} testid="app-version"><span>{version || t('ui.Settings.reading')}</span></Row>
+      <Part id="about" icon="deployed_code" hue={5} title={t(hasTools() ? 'ui.Settings.update' : 'ui.Settings.about')}>
+        {hasTools() ? <UpdateRow flow={flow} name={name} /> : <Row title={name} testid="app-version" />}
         <Row title={t('ui.Settings.platform')}><span>{OS_NAME[detectOs()]}</span></Row>
         {/* the bundle's place is a macOS one; elsewhere the installer chose it */}
         {isDesktop() && isMac() && <Row title={t('ui.Settings.bundle')} note={t('ui.Settings.bundleNote')}><span className="st-code">{APP_BUNDLE}</span></Row>}

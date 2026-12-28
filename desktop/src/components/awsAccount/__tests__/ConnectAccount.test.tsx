@@ -354,6 +354,19 @@ describe('ConnectAccount: the review fixes', () => {
     expect(screen.getByTestId('connect-use')).toHaveTextContent(B);
   });
 
+  it('on another screen the keyboard goes on from its title', async () => {
+    svc.detect.mockResolvedValue(detected([], { context: 'internal' }));
+    renderIt();
+    const ada = await screen.findByTestId('connect-method-ada');
+    ada.focus();
+    fireEvent.click(ada);
+    expect(document.activeElement).toHaveTextContent('awsConnect.ada.title');
+    const back = screen.getByText('awsConnect.back');
+    back.focus();
+    fireEvent.click(back);
+    expect(document.activeElement).toHaveTextContent('awsConnect.title');
+  });
+
   it('a wrong region says why the button is grey', async () => {
     svc.detect.mockResolvedValue(detected([ADA_OWN]));
     renderIt();

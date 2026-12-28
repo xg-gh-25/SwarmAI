@@ -54,7 +54,7 @@ export const FILES = [
   'components/settings/ShipGrants.tsx',
   'components/settings/ChannelsPage.tsx',
   'components/settings/everyday/EverydayPage.tsx',
-  'components/settings/everyday/NotificationsRow.tsx',
+  'components/settings/everyday/NotificationsPart.tsx',
   'components/settings/everyday/VoicePart.tsx',
   'components/settings/everyday/FoldersPart.tsx',
   'components/settings/account/AccountPage.tsx',

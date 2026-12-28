@@ -32,3 +32,21 @@ test('a change is saved when it is made, and an older link opens the part it nam
   await expect(page.getByTestId('settings-page-app')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('app-version')).toBeInViewport({ ratio: 1 });
 });
+
+test('what is changed on another page is a tile that leads there, and a typed folder that cannot be used is put back', { tag: '@start:home' }, async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('nav-settings').click();
+  await expect(page.getByTestId('repos-dir-field')).toBeEnabled();
+  await expect(page.getByTestId('repos-dir-choose')).toHaveCount(0);
+  const folder = page.getByTestId('repos-dir-field');
+  const before = await folder.inputValue();
+  // refused on every machine: which full paths are allowed depends on where this one keeps HOME
+  await folder.fill('not/a/full/path');
+  await folder.press('Enter');
+  await expect(page.getByTestId('repos-dir-saved')).toHaveText(/^Not saved: /);
+  await expect(folder).toHaveValue(before);
+  await page.getByTestId('settings-page-human-settings').click();
+  await page.getByTestId('human-open-account').click();
+  await expect(page.getByTestId('settings-page-account')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('aws-account-state')).toBeVisible();
+});

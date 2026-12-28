@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { backupToastFor, systemService, type BackupStatus, type RestoreEvent } from '../../../services/system';
+import { Act } from '../../look';
 import { ReadFailed, reasonOf, Row } from '../kit';
 
 /** The steps of a restore, in the backend's order. */
@@ -80,13 +81,12 @@ export default function GithubBackup() {
 
   const setUp = !!status?.repoUrl;
   const last = status?.lastBackup ? new Date(status.lastBackup).toLocaleString() : t('settings.backup.never');
+  const toggle = (what: 'setup' | 'restore') => (e: { currentTarget: HTMLButtonElement }) => { opener.current = e.currentTarget; setOpen(open === what ? null : what); };
   return (
     <Row testid="github-backup" title={t('ui.Settings.github')} onEscape={open ? close : undefined} note={(
       <>
-        <p>{t('ui.Settings.githubNote')}</p>
-        {status && (setUp
-          ? <p>{t('ui.Settings.githubLast', { time: last })} <span className="st-code">{status.repoUrl}</span></p>
-          : <p>{t('ui.Settings.githubNone')}</p>)}
+        <p>{t('ui.Settings.githubNote')}{status && !setUp && ` · ${t('ui.Settings.githubNone')}`}</p>
+        {status && setUp && <p>{t('ui.Settings.githubLast', { time: last })} <span className="st-code">{status.repoUrl}</span></p>}
         {status && !status.enabled && <p className="st-warn">{t('settings.backup.disabled')}</p>}
         <p role="status" className={said && !said.ok ? 'st-warn' : undefined} data-testid="github-backup-said">{said?.text}</p>
       </>
@@ -100,33 +100,31 @@ export default function GithubBackup() {
             <input className="st-field" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} data-testid="github-backup-token" />
             {t('settings.backup.tokenHint')}
           </label>
-          <div className="st-state-acts">
-            <button type="submit" className="btn-md btn-primary" disabled={busy} data-testid="github-backup-save">{t('common.button.save')}</button>
-            <button type="button" className="btn-md btn-secondary" onClick={close}>{t('common.button.cancel')}</button>
+          <div className="lk-acts">
+            <Act submit main icon="check" disabled={busy} data-testid="github-backup-save">{t('common.button.save')}</Act>
+            <Act onClick={close}>{t('common.button.cancel')}</Act>
           </div>
         </form>
       ) : open === 'restore' ? (
         <div className="st-form" data-testid="github-restore">
-          <p className="st-quiet">{t('settings.backup.restoreDesc')}</p>
-          <div role="status" className="st-quiet">
+          <p className="st-quiet">{t('settings.backup.restoreDesc')} {t('ui.Settings.githubHas')}</p>
+          <div role="status" className="st-quiet st-live">
             {[...new Set(events.filter((e) => !e.error && STEPS.has(e.stage)).map((e) => e.stage))].map((step) => <p key={step}>{t(`ui.Settings.githubStep_${step}`)}</p>)}
           </div>
           {restoring && <div className="st-bar" aria-hidden><i style={{ width: `${events[events.length - 1]?.progress ?? 0}%` }} /></div>}
-          <div className="st-state-acts">
-            <button type="button" className="btn-md btn-primary" disabled={restoring} onClick={() => { void restore(); }} data-testid="github-restore-go">
+          <div className="lk-acts">
+            <Act main icon="download" disabled={restoring} onClick={() => { void restore(); }} data-testid="github-restore-go">
               {t(said && !said.ok && events.length > 0 ? 'settings.backup.retryRestore' : 'settings.backup.restore')}
-            </button>
-            <button type="button" className="btn-md btn-secondary" disabled={restoring} onClick={close}>{t('common.button.cancel')}</button>
+            </Act>
+            <Act disabled={restoring} onClick={close}>{t('common.button.cancel')}</Act>
           </div>
         </div>
       ) : null}>
       {status && (
         <>
-          {setUp && <button type="button" className="btn-md btn-secondary" disabled={busy || restoring} onClick={() => { void backUp(); }} data-testid="github-backup-now">{busy ? t('settings.backup.backingUp') : t('settings.backup.backupNow')}</button>}
-          <button type="button" className={setUp ? 'bt-link' : 'btn-md btn-secondary'} aria-expanded={open === 'setup'} onClick={(e) => { opener.current = e.currentTarget; setOpen(open === 'setup' ? null : 'setup'); }} data-testid="github-backup-setup">
-            {t(setUp ? 'ui.Settings.githubChange' : 'ui.Settings.githubSetUp')}
-          </button>
-          <button type="button" className="bt-link" aria-expanded={open === 'restore'} disabled={restoring} onClick={(e) => { opener.current = e.currentTarget; setOpen(open === 'restore' ? null : 'restore'); }} data-testid="github-restore-open">{t('ui.Settings.githubRestore')}</button>
+          {setUp && <Act small icon="cloud_upload" disabled={busy || restoring} onClick={() => { void backUp(); }} data-testid="github-backup-now">{busy ? t('settings.backup.backingUp') : t('settings.backup.backupNow')}</Act>}
+          <Act small icon="settings" aria-expanded={open === 'setup'} onClick={toggle('setup')} data-testid="github-backup-setup">{t(setUp ? 'ui.Settings.githubChange' : 'ui.Settings.githubSetUp')}</Act>
+          <Act small icon="download" aria-expanded={open === 'restore'} disabled={restoring} onClick={toggle('restore')} data-testid="github-restore-open">{t('ui.Settings.githubRestore')}</Act>
         </>
       )}
     </Row>

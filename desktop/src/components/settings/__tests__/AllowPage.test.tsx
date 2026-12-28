@@ -7,16 +7,17 @@
  *  - each group shows its rows with their values and a muted note for a default or a
  *    toolkit value; a group with no rows (its feature not in use) is not shown; a part the
  *    backend could not read is said in its group;
- *  - the ship grant is one rule line plus only the repositories that differ from it; the
- *    repositories that follow it are behind a disclosure, each still with its switch;
+ *  - the ship grant is one row that opens to the repositories that follow it, each still with
+ *    its switch, plus the repositories that differ;
  *  - the grant switch calls the existing ship route, and the tab reads the settings again
  *    afterwards; a refusal shows the route's own text;
- *  - a row with a richer editor opens it (the Bot's settings) instead of editing here;
- *  - the AWS account and the machines are not listed: one line leads to where they are;
+ *  - a Bot and a channel are rows named as the Bots page names them, which lead to the Bot's
+ *    settings instead of editing here;
+ *  - the AWS account and the machines are not listed: two tiles lead to where they are;
  *  - a read that failed can be tried again.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { ApiError } from '../../../services/api';
 import type { HumanSetting, HumanSettings } from '../../../services/humanSettings';
 import { OPEN_BOT_EVENT, OPEN_SETTINGS_EVENT, OPEN_SWARM_OUT_SETTINGS } from '../../common/settingsEvents';
@@ -28,7 +29,11 @@ vi.mock('../../../services/ship', () => ({
   shipService: { setGrant: (...a: unknown[]) => setGrant(...a) },
 }));
 
+const roster = vi.fn();
+vi.mock('../../../services/bots', () => ({ botsService: { roster: () => roster() } }));
+
 import AllowPage from '../AllowPage';
+import { show } from './harness';
 
 const REPO = '/u/code/widget';
 const repoScope = (name: string) => ({ kind: 'repository' as const, path: name === 'widget' ? REPO : `/u/code/${name}`,
@@ -68,7 +73,8 @@ const events: { type: string; detail: unknown }[] = [];
 const listen = (e: Event) => events.push({ type: e.type, detail: (e as CustomEvent).detail });
 
 beforeEach(() => {
-  for (const m of [get, setGrant]) m.mockReset();
+  for (const m of [get, setGrant, roster]) m.mockReset();
+  roster.mockResolvedValue({ bots: [], channels_readable: true });
   get.mockResolvedValue(reply());
   events.length = 0;
   for (const t of [OPEN_SETTINGS_EVENT, OPEN_SWARM_OUT_SETTINGS, OPEN_BOT_EVENT]) window.addEventListener(t, listen);
@@ -82,34 +88,64 @@ const value = (testId: string) => screen.getByTestId(`${testId}-value`).textCont
 
 describe('AllowPage — what it shows', () => {
   it('each group with its rows, values and notes; a group with no rows is not shown', async () => {
-    render(<AllowPage />);
+    show(<AllowPage />);
     await screen.findByTestId('human-settings');
     expect(screen.getByText('Only you can change this page', { exact: false })).toBeTruthy();
-    // no inbox rows: no group; the account and the machines are the last line's
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Delivery and push', 'Bots']);
+    // no inbox rows: no group; the account and the machines are the tiles at the end
+    expect(screen.getAllByTestId(/^human-group-/).map((g) => g.getAttribute('data-testid'))).toEqual(['human-group-delivery', 'human-group-bots']);
+    expect(within(screen.getByTestId('human-group-bots')).getByRole('heading').textContent).toBe('Bots');
     expect(screen.queryByTestId('human-row-aws_account')).toBeNull();
     expect(screen.queryByTestId('human-row-hive_elastic_standby')).toBeNull();
-    expect(screen.getByTestId('human-row-bot_paused:inbox-bot').textContent).toContain('inbox-bot · State');
+    expect(screen.getByTestId('human-row-bot_paused:inbox-bot').textContent).toContain('inbox-bot');
     expect(value('human-row-bot_paused:inbox-bot')).toBe('Running');
     expect(get).toHaveBeenCalledTimes(1);
     expect(setGrant).not.toHaveBeenCalled();
   });
 
+  it('a Bot has the name the Bots page gives it; a channel says whether it is read, and where that comes from', async () => {
+    roster.mockResolvedValue({ bots: [{ id: 'af-cr', kind: 'bot', group: 'work', name: 'Factory CR', status: 'running', waits: {}, fresh: 0 }], channels_readable: true });
+    const source = (id: string, name: string, value: boolean) => row({ id: `inbox_source:${id}`, key: 'inbox_source', group: 'inbox', value,
+      is_default: value, source: value ? 'default' : 'person', scope: { kind: 'inbox_source', id, name }, change: editor('bot-settings', '/api/inbox/sources/x', 'inbox') });
+    const r = reply();
+    r.settings.push(row({ id: 'bot_paused:af-cr', key: 'bot_paused', group: 'bots', scope: { kind: 'bot', id: 'af-cr', name: 'af-cr' }, value: true,
+      change: editor('bot-settings', '/api/bots/af-cr/pause', 'af-cr') }), source('slack', 'Slack', true), source('mail', 'Mail', false));
+    get.mockResolvedValue(r);
+    show(<AllowPage />);
+    await waitFor(() => expect(screen.getByTestId('human-row-bot_paused:af-cr').textContent).toContain('Factory CR'));
+    expect(value('human-row-bot_paused:af-cr')).toBe('Paused');
+    expect(screen.getByTestId('human-row-inbox_source:slack').textContent).toContain('Default');
+    expect([value('human-row-inbox_source:slack'), value('human-row-inbox_source:mail')]).toEqual(['Read', 'Not read']);
+    expect(screen.getByTestId('human-row-inbox_source:mail').textContent).not.toContain('Default');
+    fireEvent.click(screen.getByTestId('human-open-inbox_source:mail'));
+    expect(events.find((e) => e.type === OPEN_BOT_EVENT)?.detail).toMatchObject({ bot: 'inbox', tab: 'settings' });
+  });
+
+  it('a kind of setting this page does not know still says what it is', async () => {
+    const r = reply();
+    r.settings.push(row({ id: 'new:b', key: 'new_key', group: 'bots', what: 'How many it may send a day.', value: 5, scope: { kind: 'bot', id: 'b', name: 'my-bot' }, change: endpoint('PUT', '/x') }));
+    get.mockResolvedValue(r);
+    show(<AllowPage />);
+    const it = await screen.findByTestId('human-row-new:b');
+    expect(it.textContent).toMatch(/my-bot.*How many it may send a day\..*5/);
+    expect(within(it).queryByRole('button')).toBeNull();   // it leads nowhere
+  });
+
   it('none of the configuration rows is shown, and no file is named', async () => {
-    render(<AllowPage />);
+    show(<AllowPage />);
     await screen.findByTestId('human-settings');
     expect(screen.queryByText('Running work')).toBeNull();
     expect(screen.queryByText(/CI reader|Delivered by|Internal toolkit|Edited in place|Elastic Workers image/)).toBeNull();
     expect(screen.queryByText(/yourself; no button changes it/)).toBeNull();
   });
 
-  it('the ship grant: one rule line, then only the repositories that differ', async () => {
-    render(<AllowPage />);
+  it('the ship grant: one row for the rule, then only the repositories that differ', async () => {
+    show(<AllowPage />);
     expect((await screen.findByTestId('human-grant-rule-text')).textContent)
-      .toBe('2 repositories: SwarmAI delivers on its own, set by your internal toolkit');
+      .toBe('2 repositories: SwarmAI delivers on its own');
+    expect(screen.getByTestId('human-grant-rule').textContent).toContain('Set by your internal toolkit');
     const differ = screen.getByTestId('human-grant-differ');
-    expect(differ.textContent).toContain('1 repository differs from this:');
-    expect(within(differ).getByTestId('human-grant-widget-value').textContent).toBe('No');
+    expect(within(differ).getAllByRole('switch')).toHaveLength(1);
+    expect(within(differ).getByTestId('human-grant-switch-widget').getAttribute('aria-checked')).toBe('false');
     // the repositories that follow the rule are not listed one by one until asked
     expect(screen.queryByTestId('human-grant-alpha')).toBeNull();
     expect(screen.queryByTestId('human-grant-beta')).toBeNull();
@@ -127,9 +163,10 @@ describe('AllowPage — what it shows', () => {
     r.rules = { ship_grant: { key: 'ship_grant', value: 'off', source: 'default', count: 2, total: 2 } };
     r.settings = r.settings.map((x) => (x.key === 'ship_grant' ? { ...x, value: 'off', source: 'default', is_default: true } : x));
     get.mockResolvedValue(r);
-    render(<AllowPage />);
+    show(<AllowPage />);
     expect((await screen.findByTestId('human-grant-rule-text')).textContent)
-      .toBe('2 repositories: SwarmAI does not deliver on its own, the default');
+      .toBe('2 repositories: SwarmAI does not deliver on its own');
+    expect(screen.getByTestId('human-grant-rule').textContent).toContain('Default');
     expect(screen.queryByTestId('human-grant-differ')).toBeNull();
   });
 
@@ -139,23 +176,28 @@ describe('AllowPage — what it shows', () => {
       ? { ...x, value: 'auto', source: 'person', ship_url: 'git@github.com:acme/widget.git' } : x));
     r.settings.push({ ...grant('gamma', 'auto', 'person', false), ship_url: null });
     get.mockResolvedValue(r);
-    render(<AllowPage />);
+    show(<AllowPage />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
-      .toBe('Sends to git@github.com:acme/widget.git');
+      .toBe('After its checks, sent on its own to git@github.com:acme/widget.git');
     expect(screen.getByTestId('human-grant-url-gamma').textContent)
       .toBe('Grant again to confirm where it sends');
   });
 
-  it('a part that could not be read is said in its group', async () => {
+  it('a part that could not be read is said in its group, and can be read again', async () => {
     get.mockResolvedValue(reply({ problems: [{ group: 'bots', why: 'RuntimeError: no database' }] }));
-    render(<AllowPage />);
-    expect((await screen.findByTestId('human-group-bots')).querySelector('[role="alert"]')?.textContent)
-      .toBe('Part of this group could not be read: RuntimeError: no database');
+    show(<AllowPage />);
+    const said = await screen.findByTestId('human-problem-bots');
+    expect(screen.getByTestId('human-group-bots').contains(said)).toBe(true);
+    expect(said.getAttribute('role')).toBe('alert');
+    expect(said.textContent).toContain('Part of this group could not be read: RuntimeError: no database');
+    get.mockResolvedValue(reply());
+    fireEvent.click(screen.getByTestId('human-problem-bots-retry'));
+    await waitFor(() => expect(screen.queryByTestId('human-problem-bots')).toBeNull());
   });
 
   it('a read that fails says so', async () => {
     get.mockRejectedValue(new Error('down'));
-    render(<AllowPage />);
+    show(<AllowPage />);
     expect((await screen.findByTestId('human-load-error')).textContent).toContain('Could not read your settings.');
     get.mockResolvedValue(reply());
     fireEvent.click(screen.getByTestId('human-load-error-retry'));
@@ -167,7 +209,7 @@ describe('AllowPage — what it shows', () => {
 describe('AllowPage — changing a setting', () => {
   it('the grant switch calls PUT /ship/grant and reads the settings again', async () => {
     setGrant.mockResolvedValue('auto');
-    render(<AllowPage />);
+    show(<AllowPage />);
     const sw = await screen.findByTestId('human-grant-switch-widget');
     expect(sw.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
@@ -182,7 +224,7 @@ describe('AllowPage — changing a setting', () => {
       ? { ...x, ship_url: 'git@github.com:acme/widget.git' } : x));
     get.mockResolvedValue(r);
     setGrant.mockResolvedValue('auto');
-    render(<AllowPage />);
+    show(<AllowPage />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
       .toBe('Would send to git@github.com:acme/widget.git');
     fireEvent.click(screen.getByTestId('human-grant-switch-widget'));
@@ -193,7 +235,7 @@ describe('AllowPage — changing a setting', () => {
     const r = reply();
     r.settings = r.settings.map((x) => (x.id === `ship_grant:${REPO}` ? { ...x, ship_url: null } : x));
     get.mockResolvedValue(r);
-    render(<AllowPage />);
+    show(<AllowPage />);
     expect((await screen.findByTestId('human-grant-url-widget')).textContent)
       .toBe('SwarmAI cannot send to this repository\'s remote address');
     const sw = screen.getByTestId('human-grant-switch-widget') as HTMLButtonElement;
@@ -205,7 +247,7 @@ describe('AllowPage — changing a setting', () => {
   it('a refusal shows the route\'s text and keeps the value', async () => {
     setGrant.mockRejectedValue(new ApiError({ code: 'not_the_person',
       message: "granting automatic pushes is the person's decision (asked by: agent)" }, 403));
-    render(<AllowPage />);
+    show(<AllowPage />);
     fireEvent.click(await screen.findByTestId('human-grant-switch-widget'));
     expect((await screen.findByTestId('human-repo-error-widget')).textContent)
       .toBe("granting automatic pushes is the person's decision (asked by: agent)");
@@ -215,7 +257,7 @@ describe('AllowPage — changing a setting', () => {
   });
 
   it('a row with a richer editor opens it instead of editing here', async () => {
-    render(<AllowPage />);
+    show(<AllowPage />);
     await screen.findByTestId('human-settings');
     fireEvent.click(screen.getByTestId('human-open-machines'));
     fireEvent.click(screen.getByTestId('human-open-account'));

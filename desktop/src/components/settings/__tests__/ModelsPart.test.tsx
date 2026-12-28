@@ -40,7 +40,7 @@ describe('thinking', () => {
     show(<Page />);
     await screen.findByTestId('thinking-mode');
     expect(modes()).toEqual(['adaptive', 'enabled', 'disabled']);
-    expect(on('thinking-mode-pick')).toEqual(['thinking-mode-pick-enabled']);
+    expect((screen.getByTestId('thinking-mode-pick') as HTMLSelectElement).value).toBe('enabled');
   });
 
   it('an unknown stored way is not called one', async () => {
@@ -69,6 +69,34 @@ describe('thinking', () => {
     await waitFor(() => expect(screen.getByTestId('thinking-effort-saved').textContent).toBe('Not saved: no'));
     expect(m.put).toHaveBeenCalledWith({ thinkingEffort: 'max' });
     expect(on('thinking-effort-pick')).toEqual(['thinking-effort-pick-high']);
+  });
+});
+
+describe('the usual model', () => {
+  const list = ['claude-opus-5-5', 'claude-opus-4-8', 'a', 'b', 'c'];
+  const others = () => screen.getByTestId('default-model-others') as HTMLSelectElement;
+
+  it('the first three stand side by side, the others in a list that says how many and is used like them', async () => {
+    m.get.mockResolvedValue(settingsConfig({ availableModels: list }));
+    m.put.mockImplementation(async (u: Record<string, unknown>) => settingsConfig({ availableModels: list, ...u }));
+    show(<Page />);
+    await screen.findByTestId('default-model-others');
+    expect(screen.getByTestId('default-model-pick').querySelectorAll('button')).toHaveLength(3);
+    expect([others().value, others().options[0].textContent]).toEqual(['', '2 others']);
+    fireEvent.change(others(), { target: { value: 'c' } });
+    await waitFor(() => expect(m.put).toHaveBeenCalledWith({ defaultModel: 'c' }));
+    await waitFor(() => expect(others().value).toBe('c'));   // it is said which one is used, though it is not side by side
+    expect(on('model')).toEqual([]);
+  });
+
+  it('one that is refused leaves the old one on and says why; four need no list', async () => {
+    m.get.mockResolvedValue(settingsConfig({ availableModels: list.slice(0, 4) }));
+    m.put.mockRejectedValue(new ApiError({ code: 'x', message: 'no' }, 400));
+    show(<Page />);
+    fireEvent.click(await screen.findByTestId('model-b'));
+    await waitFor(() => expect(screen.getByTestId('default-model-saved').textContent).toBe('Not saved: no'));
+    expect(on('model')).toEqual(['model-claude-opus-5-5']);
+    expect(screen.queryByTestId('default-model-others')).toBeNull();
   });
 });
 

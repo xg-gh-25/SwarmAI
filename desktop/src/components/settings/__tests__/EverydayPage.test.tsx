@@ -11,10 +11,11 @@ import { ApiError } from '../../../services/api';
 import { SHORTCUTS_CHANGED_EVENT, type ShortcutsChangedDetail } from '../../../voice/VoiceEntry';
 import { settingsConfig, show } from './harness';
 
-const m = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), status: vi.fn(), base: vi.fn(), theme: vi.fn(), accent: vi.fn(), desktop: { on: true } }));
+const m = vi.hoisted(() => ({ folder: vi.fn(), get: vi.fn(), put: vi.fn(), status: vi.fn(), base: vi.fn(), theme: vi.fn(), accent: vi.fn(), desktop: { on: true } }));
 vi.mock('../../../services/settings', () => ({ settingsService: { getAPIConfiguration: () => m.get(), updateAPIConfiguration: (u: unknown) => m.put(u) } }));
 vi.mock('../../../services/worktreeBase', () => ({ worktreeBaseService: { status: () => m.status(), save: (v: string) => m.base(v) } }));
 vi.mock('../../../services/tauri', async (real) => ({ ...(await real<object>()), isDesktop: () => m.desktop.on }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: (o: unknown) => m.folder(o) }));
 vi.mock('../../../contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'dark', setTheme: m.theme, accentColor: 'blue', setAccentColor: m.accent }),
   ACCENT_PRESETS: [{ id: 'blue', labelKey: 'ui.ThemeContext.blue', color: 'blue' }, { id: 'rose', labelKey: 'ui.ThemeContext.rose', color: 'pink' }],
@@ -33,7 +34,7 @@ let answer: string | null = null;
 const voice = (e: Event) => { const d = (e as CustomEvent<ShortcutsChangedDetail>).detail; asked.push(d); d.done?.(answer); };
 
 beforeEach(() => {
-  for (const f of [m.get, m.put, m.status, m.base, m.theme, m.accent]) f.mockReset();
+  for (const f of [m.folder, m.get, m.put, m.status, m.base, m.theme, m.accent]) f.mockReset();
   m.get.mockResolvedValue(settingsConfig());
   m.put.mockImplementation(async (u: object) => settingsConfig(u as Record<string, unknown>));
   m.status.mockResolvedValue({ ...base });
@@ -53,6 +54,9 @@ describe('EverydayPage', () => {
     expect(m.theme).toHaveBeenCalledWith('light');
     fireEvent.click(screen.getByRole('button', { name: 'Rose' }));
     expect(m.accent).toHaveBeenCalledWith('rose');
+    // which accent is on is seen by its check, not only by its colour
+    expect(screen.getByRole('button', { name: 'Blue' }).textContent).toBe('check');
+    expect(screen.getByRole('button', { name: 'Rose' }).textContent).toBe('');
     fireEvent.click(screen.getByTestId('language-zh'));
     await waitFor(() => expect(screen.getByTestId('place-title').textContent).toBe('常用'));
     expect(localStorage.getItem('language')).toBe('zh');
@@ -60,10 +64,10 @@ describe('EverydayPage', () => {
 
   it('notifications are the desktop app\'s, not the web UI\'s', () => {
     show(<EverydayPage />);
-    expect(screen.getByRole('switch', { name: 'Notifications' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Call you with system notifications' })).toBeTruthy();
     m.desktop.on = false;
     show(<EverydayPage />);
-    expect(screen.getAllByRole('switch', { name: 'Notifications' })).toHaveLength(1);
+    expect(screen.getAllByRole('switch', { name: 'Call you with system notifications' })).toHaveLength(1);
   });
 
   it('the folder of repositories: the trimmed one is sent, an empty one shows the default that comes back', async () => {
@@ -83,6 +87,72 @@ describe('EverydayPage', () => {
     fireEvent.click(await screen.findByTestId('config-failed-retry'));
     await waitFor(() => expect(input('repos-dir-field').value).toBe('~/SwarmAI-Repos'));
     expect(screen.queryByTestId('config-failed')).toBeNull();
+  });
+});
+
+describe('choosing a folder', () => {
+  const choose = async (id: string) => {
+    await waitFor(() => expect((screen.getByTestId(`${id}-choose`) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId(`${id}-choose`));
+  };
+
+  it('the one chosen is saved like a typed one; none chosen writes nothing', async () => {
+    m.get.mockResolvedValue(settingsConfig({ reposDir: '/u/repos' }));
+    show(<EverydayPage />);
+    m.folder.mockResolvedValueOnce(null).mockResolvedValueOnce('/u/work');
+    await choose('repos-dir');
+    await waitFor(() => expect(m.folder).toHaveBeenCalledTimes(1));
+    expect(m.put).not.toHaveBeenCalled();
+    await choose('repos-dir');
+    await waitFor(() => expect(m.put).toHaveBeenCalledWith({ reposDir: '/u/work' }));
+    expect(m.folder).toHaveBeenLastCalledWith(expect.objectContaining({ directory: true, multiple: false, defaultPath: '/u/repos' }));
+    await waitFor(() => expect(said('repos-dir')).toBe('Saved'));
+  });
+
+  it('the old one, chosen while a typed one is still being saved, is the one that stays', async () => {
+    let stored = '/u/repos';
+    let first = () => {};
+    m.get.mockResolvedValue(settingsConfig({ reposDir: stored }));
+    m.put.mockImplementationOnce((u: { reposDir: string }) => new Promise((r) => { first = () => { stored = u.reposDir; r(settingsConfig({ reposDir: stored })); }; }))
+      .mockImplementation(async (u: { reposDir: string }) => { stored = u.reposDir; return settingsConfig({ reposDir: stored }); });
+    m.folder.mockResolvedValue('/u/repos');
+    show(<EverydayPage />);
+    await waitFor(() => expect(input('repos-dir-field').disabled).toBe(false));
+    fireEvent.change(input('repos-dir-field'), { target: { value: '/u/work' } });
+    fireEvent.blur(input('repos-dir-field'));   // the click on the button takes the field's focus
+    await choose('repos-dir');
+    await waitFor(() => expect(m.folder).toHaveBeenCalled());
+    first();
+    await waitFor(() => expect(m.put).toHaveBeenLastCalledWith({ reposDir: '/u/repos' }));
+    await waitFor(() => expect(input('repos-dir-field').value).toBe('/u/repos'));
+    expect(stored).toBe('/u/repos');
+  });
+
+  it('one that is refused says why, with the old one back', async () => {
+    m.base.mockRejectedValue(new ApiError({ code: 'x', message: 'worktree_base: hidden folder' }, 422));
+    m.folder.mockResolvedValue('/u/.hidden');
+    show(<EverydayPage />);
+    await choose('worktree-base');
+    await waitFor(() => expect(said('worktree-base')).toBe('Not saved: hidden folder'));
+    expect(m.base).toHaveBeenCalledWith('/u/.hidden');
+    expect(input('worktree-base-field').value).toBe('~/SwarmAI');
+  });
+
+  it('a chooser that does not open says why, and a path can still be typed', async () => {
+    m.folder.mockRejectedValue('no dialog');   // as the shell rejects: a plain text
+    show(<EverydayPage />);
+    await choose('repos-dir');
+    await waitFor(() => expect(said('repos-dir')).toBe('Not saved: no dialog'));
+    await enter('repos-dir-field', '~/Typed');
+    await waitFor(() => expect(m.put).toHaveBeenCalledWith({ reposDir: '~/Typed' }));
+  });
+
+  it('the web UI has no folder chooser: the path is typed', async () => {
+    m.desktop.on = false;
+    show(<EverydayPage />);
+    await waitFor(() => expect(input('repos-dir-field').disabled).toBe(false));
+    expect(screen.queryByTestId('repos-dir-choose')).toBeNull();
+    expect(screen.queryByTestId('worktree-base-choose')).toBeNull();
   });
 });
 

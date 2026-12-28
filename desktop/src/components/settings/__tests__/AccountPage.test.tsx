@@ -5,6 +5,7 @@
  * what fixes the problem; and is the in-app sign-in gone straight into when the chat asks?
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ReactNode } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import AccountPage from '../account/AccountPage';
 import type { AwsAccountView } from '../../../services/awsAccount';
@@ -21,7 +22,7 @@ vi.mock('../AuthConfigPanel', () => ({ default: (p: { region?: string; onVerifyS
 // the steps and the key's form have their own tests: here only what they are given
 vi.mock('../../awsAccount/ConnectAccount', () => ({
   default: (p: Record<string, unknown>) => { m.connect.current = p; return <div data-testid="connect-stub" data-start={String(p.start)} />; },
-  BedrockKeyForm: (p: { region: string; context: string; onDone: () => void; onBusy: (yes: boolean) => void }) => <button type="button" data-testid="key-form" data-region={p.region} data-context={p.context} onClick={p.onDone} onFocus={() => p.onBusy(true)} onBlur={() => p.onBusy(false)} />,
+  BedrockKeyForm: (p: { region: string; context: string; onDone: () => void; onBusy: (yes: boolean) => void; children?: ReactNode }) => <>{p.children}<button type="button" data-testid="key-form" data-region={p.region} data-context={p.context} onClick={p.onDone} onFocus={() => p.onBusy(true)} onBlur={() => p.onBusy(false)} /></>,
 }));
 
 const terminal = { kind: 'terminal' as const, command: 'mwinit -f', title: 'Midway sign-in' };
@@ -31,7 +32,8 @@ const from = (source: 'sso' | 'login' | 'profile') => ({ ...view().account!, sou
 const none = (over = {}) => view({ state: 'unconnected', account: null, capabilities: null, ...over });
 
 const card = () => screen.findByTestId('aws-account-state');
-const primary = async () => within(await card()).getAllByRole('button').filter((b) => b.className.includes('btn-primary')).map((b) => b.dataset.testid);
+const primary = async () => within(await card()).getAllByRole('button').filter((b) => b.hasAttribute('data-main')).map((b) => b.dataset.testid);
+const hue = async () => (await card()).dataset.hue;
 const went = vi.fn();
 
 beforeEach(async () => {
@@ -52,6 +54,7 @@ describe('whether it works', () => {
     expect(await card()).toHaveTextContent('Connected, and everything works');
     expect(await card()).toHaveTextContent('444455556666 · ADA (Admin)');
     expect(await primary()).toEqual([]);
+    expect(await hue()).toBe('good');
     expect(screen.queryByTestId('aws-account-gaps')).toBeNull();
   });
 
@@ -124,6 +127,7 @@ describe('the one thing to do', () => {
     window.addEventListener('swarm:terminal-run', on);
     show(<AccountPage />);
     expect(await card()).toHaveTextContent('Your Midway sign-in has expired');
+    expect(await hue()).toBe('soon');
     // what to type is the button's, not said beside it
     expect(await card()).not.toHaveTextContent('Run mwinit');
     expect(await primary()).toEqual(['aws-account-terminal']);
@@ -149,7 +153,7 @@ describe('the one thing to do', () => {
     Object.assign(navigator, { clipboard: { writeText: copy } });
     show(<AccountPage />);
     fireEvent.click(await screen.findByTestId('aws-account-terminal'));
-    await waitFor(() => expect(screen.getByTestId('aws-account-terminal').textContent).toBe('Copied'));
+    await waitFor(() => expect(screen.getByTestId('aws-account-terminal')).toHaveAccessibleName('Copied'));
     expect(copy).toHaveBeenCalledWith('mwinit -f');
   });
 
@@ -180,6 +184,7 @@ describe('the one thing to do', () => {
     m.get.mockResolvedValue(none());
     show(<AccountPage />);
     expect(await card()).toHaveTextContent('No AWS account is connected');
+    expect(await hue()).toBe('error');
     expect(await primary()).toEqual(['aws-account-change']);
     expect(screen.queryByTestId('aws-account-verify')).toBeNull();
     expect(screen.getByTestId('aws-account-region')).toBeTruthy();
@@ -244,7 +249,7 @@ describe('the account', () => {
     expect((screen.getByTestId('aws-account-region-pick') as HTMLSelectElement).value).toBe('us-east-1');
   });
 
-  it('what an administrator asks for is behind one line', async () => {
+  it('what an administrator asks for is behind one tile', async () => {
     m.get.mockResolvedValue(expired());
     show(<AccountPage />);
     fireEvent.click(await screen.findByTestId('account-admin-toggle'));
@@ -320,6 +325,7 @@ describe('the way to the model', () => {
     m.get.mockResolvedValue(none({ chat_via: 'bedrock_key' }));
     show(<AccountPage />);
     expect(await card()).toHaveTextContent('Chat uses a Bedrock key');
+    expect(await hue()).toBe('soon');   // chat works: nothing is broken
     expect(screen.getByTestId('model-provider-way-aws').textContent).toBe("This computer's AWS sign-in");
     fireEvent.click(screen.getByTestId('model-provider-way-aws'));
     expect(screen.getByTestId('connect-stub').dataset.start).toBe('pick');

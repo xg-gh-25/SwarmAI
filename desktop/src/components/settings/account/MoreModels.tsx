@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingsService, type BedrockModel } from '../../../services/settings';
 import { modelLabel } from '../../swarm-out/live';
+import { Act, Tag } from '../../look';
 import { reasonOf, SaveNote, useSave } from '../kit';
 import type { Config } from '../settingsData';
 
@@ -55,7 +56,7 @@ export default function MoreModels({ settings, models, defaultModel }: { setting
   const others = found && 'models' in found ? found.models.filter((m) => !models.includes(m.shortName)) : [];
   return (
     <div ref={top} tabIndex={-1} data-testid="more-models">
-      <h4 className="st-quiet">{t('ui.Settings.modelsOnBedrock')}</h4>
+      <h5>{t('ui.Settings.modelsOnBedrock')}</h5>
       {!found && <p role="status" className="st-quiet">{t('ui.Settings.modelsLooking')}</p>}
       {found && 'why' in found && <p role="status" className="st-warn st-quiet" data-testid="models-look-failed">{t('ui.Settings.modelsLookFailed', { why: found.why })}</p>}
       {found && 'models' in found && !others.length && <p role="status" className="st-quiet" data-testid="models-none-new">{t('ui.Settings.modelsNoneNew')}</p>}
@@ -63,28 +64,28 @@ export default function MoreModels({ settings, models, defaultModel }: { setting
         {others.map((m) => (
           <li key={m.bedrockId} data-testid={`found-${m.shortName}`}>
             <Name id={m.shortName} />
-            <button type="button" className="bt-link" disabled={saving} onClick={() => { void addFound(m); }}
-              aria-label={t('ui.Settings.modelAddNamed', { name: modelLabel(m.shortName) })}>{t('ui.Settings.modelAdd')}</button>
+            <Act small icon="add" disabled={saving} onClick={() => { void addFound(m); }}
+              aria-label={t('ui.Settings.modelAddNamed', { name: modelLabel(m.shortName) })}>{t('ui.Settings.modelAdd')}</Act>
           </li>
         ))}
       </ul>
-      {found && <button type="button" className="bt-link" onClick={() => { void look(); }} data-testid="models-look">{t('ui.Settings.modelsLookAgain')}</button>}
-      <form className="st-form" onSubmit={(e) => { e.preventDefault(); if (typed) void add(typed).then((ok) => { if (ok) setId(''); }); }}>
+      {found && <Act small icon="refresh" onClick={() => { void look(); }} data-testid="models-look">{t('ui.Settings.modelsLookAgain')}</Act>}
+      <form className="st-form st-acts" onSubmit={(e) => { e.preventDefault(); if (typed) void add(typed).then((ok) => { if (ok) setId(''); }); }}>
         <label>{t('ui.Settings.modelById')}
-          <span className="flex items-center gap-3">
+          <span className="st-adds">
             <input className="st-field" value={id} onChange={(e) => setId(e.target.value)} spellCheck={false} data-testid="model-id" />
-            <button type="submit" className="btn-md btn-secondary" disabled={!typed || saving || models.includes(typed)} data-testid="model-id-add">{t('ui.Settings.modelAdd')}</button>
+            <Act submit small icon="add" disabled={!typed || saving || models.includes(typed)} data-testid="model-id-add">{t('ui.Settings.modelAdd')}</Act>
           </span>
         </label>
       </form>
-      <h4 className="st-quiet">{t('ui.Settings.modelsListed')}</h4>
+      <h5>{t('ui.Settings.modelsListed')}</h5>
       <ul className="st-list">
         {models.map((m) => (
           <li key={m}>
             <Name id={m} />
-            {m === defaultModel ? <span className="st-quiet">{t('ui.Settings.modelDefault')}</span> : (
-              <button type="button" className="bt-link" disabled={saving} onClick={() => { void remove(m); }} data-testid={`model-remove-${m}`}
-                aria-label={t('ui.Settings.modelRemoveNamed', { name: modelLabel(m) })}>{t('ui.Settings.modelRemove')}</button>
+            {m === defaultModel ? <Tag>{t('ui.Settings.modelDefault')}</Tag> : (
+              <Act small icon="remove" disabled={saving} onClick={() => { void remove(m); }} data-testid={`model-remove-${m}`}
+                aria-label={t('ui.Settings.modelRemoveNamed', { name: modelLabel(m) })}>{t('ui.Settings.modelRemove')}</Act>
             )}
           </li>
         ))}

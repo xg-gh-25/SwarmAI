@@ -77,8 +77,8 @@ features:
     spec: specs/jobs-view-k98s.spec.ts
   - id: settings-view-ze9a
     title: Settings shows its eight pages and saves a change when it is made
-    reach: Click Settings in the left nav; choose who turns speech into text; follow an older link to About
-    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the link opens This app at About; Escape closes it
+    reach: Click Settings in the left nav; choose who turns speech into text; type a folder that cannot be used; follow an older link to About; in Who may do what, press the AWS account tile
+    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the folder says why it was not saved and shows the old one; the link opens This app at the version; the tile leads to Account and model; Escape closes it
     target: app
     owns:
       - backend/hive/

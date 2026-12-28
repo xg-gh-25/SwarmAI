@@ -69,7 +69,12 @@ export default function VoicePart({ settings: { config, put } }: { settings: Con
   };
 
   return (
-    <Part title={t('ui.Settings.voice')} testid="voice-entry-settings">
+    <Part icon="mic" hue={2} title={t('ui.Settings.voice')} testid="voice-entry-settings">
+      <Row title={t('ui.Settings.engine')} note={config && t(`ui.Settings.engineNote_${engine}${engine === 'sensevoice' ? here : ''}`)} save={engineSave.save} testid="voice-engine">
+        <Seg testid="voice-engine-pick" label={t('ui.Settings.engine')} value={config ? engine : null} disabled={!config}
+          items={ENGINES.map((key) => ({ key, label: t(`ui.Settings.engine_${key}${key === 'sensevoice' ? here : ''}`) }))}
+          onChange={(voiceSttEngine) => { void engineSave.run(() => put({ voiceSttEngine })); }} />
+      </Row>
       {isDesktop() && (
         <>
           <Row title={t('ui.Settings.ptt')} note={t('ui.Settings.pttNote')} save={pttSave.save} testid="voice-ptt">
@@ -82,11 +87,6 @@ export default function VoicePart({ settings: { config, put } }: { settings: Con
           </Row>
         </>
       )}
-      <Row title={t('ui.Settings.engine')} note={config && t(`ui.Settings.engineNote_${engine}${engine === 'sensevoice' ? here : ''}`)} save={engineSave.save} testid="voice-engine">
-        <Seg testid="voice-engine-pick" label={t('ui.Settings.engine')} value={config ? engine : null} disabled={!config}
-          items={ENGINES.map((key) => ({ key, label: t(`ui.Settings.engine_${key}${key === 'sensevoice' ? here : ''}`) }))}
-          onChange={(voiceSttEngine) => { void engineSave.run(() => put({ voiceSttEngine })); }} />
-      </Row>
     </Part>
   );
 }

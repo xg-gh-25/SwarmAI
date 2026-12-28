@@ -104,56 +104,38 @@
     "noRepositories": "No repositories yet. One shows up here once SwarmAI works with it.",
     "group": {
       "delivery": {
-        "title": "Delivery and push",
-        "description": "Whether SwarmAI sends a repository's landed work on its own: the rule most repositories follow, and the ones that differ."
+        "title": "Delivery and push"
       },
       "bots": {
-        "title": "Bots",
-        "description": "Whether each Bot runs."
+        "title": "Bots"
       },
       "inbox": {
-        "title": "Inbox",
-        "description": "The channels the Inbox reads for you."
+        "title": "Channels the Inbox reads for you"
       }
     },
-    "row": {
-      "ship_grant": "Sends on its own",
-      "bot_paused": "State",
-      "inbox_source": "Read"
-    },
     "grant": {
-      "auto": "Yes, after its checks",
-      "off": "No",
+      "auto": "Sent on its own, after its checks",
       "fromToolkit": "Default from your internal toolkit: sent as a code review its reviewers approve.",
       "switch": "Send {{name}} on its own",
       "rule_one": "{{count}} repository: {{grant}}",
       "rule_other": "{{count}} repositories: {{grant}}",
       "ruleAuto": "SwarmAI delivers on its own",
       "ruleOff": "SwarmAI does not deliver on its own",
-      "ruleBy": "{{what}}, {{by}}",
-      "byToolkit": "set by your internal toolkit",
-      "byPerson": "set by you",
-      "byDefault": "the default",
-      "sendsTo": "Sends to {{url}}",
+      "byToolkit": "Set by your internal toolkit",
+      "byPerson": "Set by you",
+      "byDefault": "Default",
+      "sendsTo": "After its checks, sent on its own to {{url}}",
       "wouldSend": "Would send to {{url}}",
       "noUrl": "SwarmAI cannot send to this repository's remote address",
-      "confirmUrl": "Grant again to confirm where it sends",
-      "showRule_one": "Show it",
-      "showRule_other": "Show the {{count}}",
-      "hideRule": "Hide them",
-      "differ_one": "{{count}} repository differs from this:",
-      "differ_other": "{{count}} repositories differ from this:"
+      "confirmUrl": "Grant again to confirm where it sends"
     },
     "on": {
       "bot_paused": "Paused",
-      "inbox_source": "Yes"
+      "inbox_source": "Read"
     },
     "off": {
       "bot_paused": "Running",
-      "inbox_source": "No"
-    },
-    "open": {
-      "bot-settings": "Open the Bot's settings"
+      "inbox_source": "Not read"
     }
   }
 }

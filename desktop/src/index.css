@@ -299,7 +299,7 @@
   --font-mono: var(--font-family-mono); /* alias: older rules reference this name */
 
   /* The Left Nav + overlay type scale (design left-nav-backend-and-visual-system.md
-     V1): six steps, each with its line height. New names on purpose — Tailwind's own
+     V1): seven steps, each with its line height (figure: one big number on a page). New names on purpose — Tailwind's own
      text-xs / text-sm stay as they are for chat and Canvas. Weights: 400 and 600. */
   --text-meta: 11px;
   --text-meta--line-height: 16px;
@@ -313,6 +313,8 @@
   --text-title--line-height: 22px;
   --text-display: 20px;
   --text-display--line-height: 26px;
+  --text-figure: 28px;
+  --text-figure--line-height: 34px;
 
   /* Primary colors (unchanged for both themes) */
   --color-primary: #2b6cee;

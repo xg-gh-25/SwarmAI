@@ -28,6 +28,7 @@ vi.mock('../../../services/updater', () => ({
 const kept = (over: Partial<StoreBackup> = {}): StoreBackup => ({ enabled: true, last_at: '2026-12-28T10:00:00+00:00', last_ok: true, last_error: null, count: 1,
   oldest_at: '2026-12-28T10:00:00+00:00', path: '/data/backups/stores', snapshots: [{ name: '20261228T100000Z', at: '2026-12-28T10:00:00+00:00' }], ...over });
 const title = () => screen.getByTestId('place-title').textContent;
+const sub = () => screen.getByTestId('place-title').nextElementSibling?.textContent;
 /** how far the install is, as services/updater tells it (its own test: services/__tests__/updater) */
 const install = (now: object) => { m.found.install = now; act(() => m.found.tell()); };
 const find = (update: { version: string } | null) => { m.found.now = { update }; act(() => m.found.tell()); };
@@ -47,9 +48,10 @@ describe('the first line', () => {
     show(<AppPage />);
     expect(title()).toBe('Looking…');
     await waitFor(() => expect(title()).toBe('All is well'));
-    await waitFor(() => expect(screen.getByText('SwarmAI 2.10.1')).toBeTruthy());
+    await waitFor(() => expect(sub()).toBe('SwarmAI 2.10.1'));
     find(null);
-    expect(screen.getByText('SwarmAI 2.10.1, the newest')).toBeTruthy();
+    expect(sub()).toBe('SwarmAI 2.10.1, the newest');
+    expect(screen.getByTestId('app-version-name').textContent).toBe('SwarmAI 2.10.1');
   });
 
   it.each([
@@ -182,7 +184,7 @@ describe('the copy on GitHub', () => {
     expect(m.restore).toHaveBeenCalledWith('https://github.com/a/b.git', undefined);
     expect(screen.getByTestId('github-restore').textContent).toContain('Getting the copy from GitHub');
     expect(screen.getByTestId('github-restore').textContent).not.toMatch(/clone|never/);
-    expect(screen.getByTestId('github-restore-go').textContent).toBe('Retry Restore');
+    expect(screen.getByTestId('github-restore-go')).toHaveAccessibleName('Retry Restore');
   });
 
   it('a restore that worked says so, and is not offered again as a retry', async () => {
@@ -191,7 +193,7 @@ describe('the copy on GitHub', () => {
     fireEvent.click(await screen.findByTestId('github-restore-open'));
     fireEvent.click(screen.getByTestId('github-restore-go'));
     await waitFor(() => expect(said()).toBe('It is all back.'));
-    expect(screen.getByTestId('github-restore-go').textContent).toBe('Restore from Backup');
+    expect(screen.getByTestId('github-restore-go')).toHaveAccessibleName('Restore from Backup');
   });
 
   it('Escape in its form closes the form, not the page, and the button that opened it has the focus', async () => {

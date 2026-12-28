@@ -327,8 +327,8 @@ export const WelcomeScreen: React.FC = () => {
     <Honeycomb />
     {/* The app-wide `chat-column`: the same width as the transcript and composer,
         so nothing changes width when the first message replaces this screen. */}
-    <div className="relative chat-column flex flex-col pt-9 pb-4">
-      <div className="welcome-rise flex flex-col items-center text-center mb-[26px] select-none">
+    <div className="relative chat-column flex flex-col pt-9 pb-4 [@media(max-height:700px)]:pt-5">
+      <div className="welcome-rise flex flex-col items-center text-center mb-[26px] [@media(max-height:700px)]:mb-4 select-none">
         <div ref={logoRef} data-testid="welcome-logo" onMouseEnter={onLogoEnter} className="relative w-[60px] h-[60px] mb-3.5">
           <span className="welcome-glow" aria-hidden="true" />
           <img

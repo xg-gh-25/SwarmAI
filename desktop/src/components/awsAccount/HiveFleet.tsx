@@ -17,6 +17,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../utils/clipboard';
+import { Act } from '../look';
 import {
   awsAccountService, problemOf, type AwsAccountView, type Capability, type FleetStatus,
 } from '../../services/awsAccount';
@@ -46,7 +47,7 @@ export function CopyTemplate() {
   const { t } = useTranslation();
   const [done, setDone] = useState<'copied' | 'failed' | null>(null);
   return (
-    <button type="button" className="underline text-sm" data-testid="copy-permission-template"
+    <Act small icon="content_copy" data-testid="copy-permission-template"
       onClick={async () => {
         try {
           const tpl = await awsAccountService.permissionTemplate();
@@ -56,7 +57,7 @@ export function CopyTemplate() {
         }
       }}>
       {done === 'copied' ? t('hiveFleet.templateCopied') : done === 'failed' ? t('hiveFleet.templateFailed') : t('hiveFleet.copyTemplate')}
-    </button>
+    </Act>
   );
 }
 

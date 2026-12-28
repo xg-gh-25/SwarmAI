@@ -3,7 +3,7 @@
  * open) — the one AWS account Swarm thinks, runs machines, stores files and hears with, and
  * the model. First whether it works now (./StateCard), then how Swarm signs in, the account
  * and its main region (./SignInRows), the models and how much they think (./ModelsPart), and
- * behind one line what an administrator asks for (./AdminPart).
+ * behind one tile what an administrator asks for (./AdminPart).
  *
  * Connecting, changing and signing in again happen in place (awsAccount/ConnectAccount). The
  * chat's sign-in line can ask for the in-app sign-in: the page goes straight into it.
@@ -19,7 +19,7 @@ import { isDesktop } from '../../../services/tauri';
 import ConnectAccount, { type ConnectStart } from '../../awsAccount/ConnectAccount';
 import { takeSignInRequest } from '../../common/settingsEvents';
 import { OverlayLoading } from '../../layout/OverlayState';
-import { ReadFailed, SetPage, type Landing } from '../kit';
+import { Lead, ReadFailed, SetPage, type Landing } from '../kit';
 import { useConfig } from '../settingsData';
 import AdminPart from './AdminPart';
 import ModelsPart from './ModelsPart';
@@ -79,7 +79,11 @@ export default function AccountPage({ at }: { at?: Landing }) {
   return (
     <SetPage at={land} ready={ready} title={t('ui.Settings.account')} sub={t('ui.Settings.accountSub')}>
       <div ref={page} data-testid="aws-account-tab">
-        {unread && <ReadFailed onRetry={reload} testid="aws-account-failed">{t('settings.awsAccount.loadFailed')}</ReadFailed>}
+        {unread && (
+          <Lead hue="error" mark={{ icon: 'cloud_off', hue: 'error' }} title={t('ui.Settings.accountUnread')}>
+            <ReadFailed onRetry={reload} testid="aws-account-failed">{t('settings.awsAccount.loadFailed')}</ReadFailed>
+          </Lead>
+        )}
         {!view && !unread && <OverlayLoading testid="aws-account-loading" />}
         {view && (
           <>
