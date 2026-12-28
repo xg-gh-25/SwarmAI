@@ -5,7 +5,7 @@
  * stands still; does the Canvas list only this chat's runs; are ids never shown?
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { SwarmOutRuns } from '../../../../services/swarmOut';
 import { swarmOutService } from '../../../../services/swarmOut';
 import i18n from '../../../../i18n';
@@ -63,6 +63,16 @@ describe('the shared list', () => {
     expect(ns()).toEqual(['2', '3', '4']);
     fireEvent.click(screen.getByTestId('rl-fold'));
     expect(ns()).toEqual(['1', '2', '3', '4', '5']);
+  });
+});
+
+describe('what a row opens is told by its chevron', () => {
+  it('a run leads on, one not sent opens its task and turns, one with nothing to open is no button', () => {
+    const pkgs = [pkg('W1'), ghost('W2', ['W1']), ghost('W3', ['W1'], { task: undefined })];
+    render(<TaskFrame><TaskCard task={taskOfPlan(plan(pkgs), [run('W1', 'running')], [], NOW)} now={NOW} onOpen={() => {}} onReload={() => {}} /></TaskFrame>);
+    const rows = screen.getAllByTestId('rl-row');
+    expect(rows.map((r) => [r.tagName, r.querySelector('.lk-chev')?.textContent ?? null, r.getAttribute('aria-expanded')]))
+      .toEqual([['BUTTON', 'chevron_right', null], ['BUTTON', 'expand_more', 'false'], ['DIV', null, null]]);
   });
 });
 
@@ -134,6 +144,36 @@ describe('Hive Runs in the Canvas', () => {
   it('what ended without a result says how, not only that it ended', () => {
     show(answer({ runs: [run('W2', 'closed', { plan: null, why: 'expired', result: { ended_at: new Date(NOW - 600_000).toISOString() } as never })] }));
     expect(screen.getByTestId('rl-done')).toHaveTextContent('Expired');
+  });
+
+  it('says that nothing of a plan runs only once the runs were read', async () => {
+    vi.mocked(swarmOutService.plans).mockResolvedValue([plan([ghost('W1', []), ghost('W2', ['W1'])])]);
+    show(null, 'S1', true);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId('rl-unsent')).toBeNull();
+    cleanup();
+    show(answer({ runs: [] }));
+    const line = within(await screen.findByTestId('rl-unsent')).getByRole('button');
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(line);
+    expect(screen.getAllByTestId('rl-run')).toHaveLength(2);
+    vi.mocked(swarmOutService.plans).mockResolvedValue([]);
+  });
+
+  it('what was done: a task of several runs opens in place, one of one run opens that run', async () => {
+    const ended = (wp: string, over: object = {}) => run(wp, 'accepted', { result: { ended_at: new Date(NOW - 600_000).toISOString() } as never, ...over });
+    vi.mocked(swarmOutService.plans).mockResolvedValue([plan([pkg('W1', { state: 'done' }), pkg('W2', { state: 'done' })], { done: true })]);
+    show(answer({ runs: [ended('W1'), ended('W2'), ended('W8', { plan: null, title: 'on its own' })] }));
+    await waitFor(() => expect(screen.getAllByTestId('rl-done')).toHaveLength(2));
+    const [many, one] = ['The work', 'on its own'].map((name) => screen.getAllByTestId('rl-done').find((e) => e.textContent!.includes(name))!);
+    expect(many).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(many);
+    expect(screen.getAllByTestId('rl-run')).toHaveLength(2);
+    expect(screen.queryByTestId('pop')).toBeNull();
+    expect(one).not.toHaveAttribute('aria-expanded');
+    fireEvent.click(one);
+    expect(screen.getByTestId('pop')).toHaveTextContent('so_W8');
+    vi.mocked(swarmOutService.plans).mockResolvedValue([]);
   });
 
   it('says when nothing runs, when it is loading and when it cannot be read', () => {

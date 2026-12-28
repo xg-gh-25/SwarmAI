@@ -94,6 +94,7 @@ test('a dispatch-many of two packages is one plan card in the chat, its runs one
   await expect(big.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W1 · 1 / 2`);
   await page.keyboard.press('j');
   await expect(big.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W2 · 2 / 2`);
+  await expect(big.getByTestId('swarm-out-review-stage').getByTestId('swarm-out-cmd-stop')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(big).toHaveCount(0);
   // the Canvas shows the list: the card is its title and counts until the Canvas shows something else

@@ -1,16 +1,18 @@
 /**
- * DoneList — what was done, by the local day it ended, the newest first: a task per row (its
- * name, how many runs, how many of them were discarded, when it ended) that opens in place to
- * its runs in order; a task of one run opens that run. A task done twice the same day under
+ * DoneList — what was done, by the local day it ended, the newest first: one card, a heading per
+ * day, a task per row (its name, how many runs, how many of them were discarded, when it ended)
+ * whose chevron turns: it opens in place to its runs in order. A task of one run opens that run,
+ * and its chevron leads on. A task done twice the same day under
  * the same name is one row that says so. A pipeline run of this machine is a row like a task of
  * one run (``onOpenLocal`` opens it). ``headOf`` names a stretch that is no day (a week).
  *
  * Exports: DoneList, UnsentLine (plans that are not finished and have nothing running: one
- * muted line that opens to their lists)
+ * tile that opens to their lists)
  */
 import { useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutAsk, SwarmOutRun } from '../../../services/swarmOut';
+import { Chevron, Icon, Tile } from '../../look';
 import type { DoneDay, DoneRowItem, UnsentPlan } from '../runGroups';
 import { OpensPageContext } from '../run/openRunPage';
 import { clock } from '../runReview';
@@ -51,25 +53,26 @@ function DoneTaskRow({ x, order, open, onToggle, onOpenLocal, dated, ...rest }: 
   const what = many ? [t('swarmOut.list.total', { count: task.rows.length }), ...off.map((s) => t(`swarmOut.list.tally.${s.state}`, { count: s.n }))]
     : [none ? wordOf(t, only!) : durationText(t, minutesOf(only!, rest.now))];
   const side = [...what, x.count > 1 ? t('swarmOut.list.times', { count: x.count }) : '', end].filter(Boolean).join(' · ');
+  const row = <><Icon n={none ? 'remove' : 'check'} /><span className="rl-name">{name}</span><small>{side}</small></>;
+  const about = { 'data-off': none || undefined, 'data-testid': 'rl-done', 'data-id': local?.key ?? only?.run?.dispatch_id, title: local ? `${name} · ${local.hint}` : name };
+  if (!many) {
+    return openOne ? <button type="button" className="lk-row rl-done text-left" {...about} aria-haspopup={local || !page ? 'dialog' : undefined} onClick={openOne}>{row}<Chevron /></button>
+      : <div className="lk-row rl-done" {...about}>{row}</div>;
+  }
   return (
-    <>
-      <button type="button" className="rl-done" data-off={none || undefined} data-testid="rl-done" aria-expanded={many ? open : undefined}
-        aria-haspopup={openOne && (local || !page) ? 'dialog' : undefined} disabled={!many && !openOne} title={local ? `${name} · ${local.hint}` : name}
-        data-id={local?.key ?? only?.run?.dispatch_id} onClick={many ? onToggle : openOne}>
-        <span className="material-symbols-outlined icon-sm" aria-hidden>{none ? 'remove' : 'check'}</span>
-        <span className="rl-name">{name}</span>
-        <small>{side}{many && <span className="material-symbols-outlined icon-sm" aria-hidden>{open ? 'expand_less' : 'expand_more'}</span>}</small>
-      </button>
-      {many && open && <div className="rl-under"><TaskList task={task} {...rest} onOpen={(r) => rest.onOpen(r, idsOf(task.rows))} /></div>}
-    </>
+    <div className="lk-open" data-open={open || undefined}>
+      <button type="button" className="lk-row rl-done text-left" {...about} aria-expanded={open} onClick={onToggle}>{row}<Chevron down /></button>
+      {open && <div className="lk-body"><TaskList task={task} {...rest} onOpen={(r) => rest.onOpen(r, idsOf(task.rows))} /></div>}
+    </div>
   );
 }
 
 export function DoneList({ days, now, onOpen, onOpenLocal, onReload, headOf }: Common & { days: DoneDay[]; headOf?: (from: number) => string }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
+  if (!days.length) return null;
   return (
-    <div data-testid="rl-days">
+    <div className="lk-card lk-rows rl-days" data-testid="rl-days">
       {days.map((d) => (
         <section key={d.day} data-testid="rl-day">
           <h4 className="rl-day">{headOf ? headOf(d.day) : dayName(t, d.day, now, i18n.language)}{' '}<span>{t('swarmOut.list.tasks', { count: d.n })}</span></h4>
@@ -87,13 +90,13 @@ export function UnsentLine({ plans, runs, asks, ...rest }: Common & { plans: Uns
   const [open, setOpen] = useState(false);
   if (!plans.length) return null;
   return (
-    <div data-testid="rl-unsent">
-      <button type="button" className="rl-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{t('swarmOut.list.unsent', { count: plans.length })}<span className="material-symbols-outlined icon-sm" aria-hidden>{open ? 'expand_less' : 'expand_more'}</span></button>
+    <div className="rl-unsent" data-testid="rl-unsent">
+      <Tile icon="hourglass_empty" hue="off" label={t('swarmOut.list.unsent', { count: plans.length })} open={open} onClick={() => setOpen(!open)} />
       {/* what of it ended is in the days below: here only what is still to come */}
       {open && plans.map((p) => {
         const task = taskOfPlan(p.plan, runs, asks, rest.now);
         return (
-          <article key={p.key} className="rl-card">
+          <article key={p.key} className="rl-card lk-card">
             <header><h3>{task.title}</h3><small>{t('swarmOut.list.total', { count: task.rows.length })}</small></header>
             <TaskList task={task} {...rest} only={(x) => x.state === 'waits' || x.state === 'ready' || x.state === 'sent'} />
           </article>

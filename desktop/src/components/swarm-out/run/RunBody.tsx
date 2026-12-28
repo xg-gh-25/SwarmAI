@@ -1,17 +1,17 @@
 /**
  * RunBody — one Hive run, whatever frame it is shown in: the pop-up (../RunOverlay) or its page
  * (./RunPage). It reads the run's result and holds what the person has open: a command taking
- * words, an answer half given, a record, the changes. In this order: who has the run and is
- * anything mine (../RunStateBar), what came of it (../RunResult), what changed (../RunChanges, in
- * place of the rest), how it went (../RunSide, ../RunRecord), and what can be done (../RunActions).
+ * words, an answer half given, a record, the changes. First one card: who has the run, what it
+ * asks of the person and every command that applies (../RunStateBar, ../RunActions). Then what
+ * came of it (../RunResult) and every try (./RunTries); at the side how it went (../RunSide). A
+ * record (../RunRecord) takes the place of the result, the changes (../RunChanges) that of all
+ * but the card. A running run says what it was asked before its steps, an ended one at the side.
  *
  * What was typed and not sent is there the next time the run is shown (../runDrafts).
  *
  * The frames differ in this only: a pop-up covers what opens beneath it, so while words or an
  * answer are half given nothing in it opens a file or a session; the page is beside them, so
- * there everything opens at any time. The page is read in one column: the question first, a
- * running run's task before its steps, an ended one's result before its task, every try, the
- * commands at the end.
+ * there everything opens at any time.
  *
  * @exports RunBody
  */
@@ -25,11 +25,11 @@ import { RunActions, type PanelMode } from '../RunActions';
 import { RunChanges, type At } from '../RunChanges';
 import { useDrafts } from '../runDrafts';
 import { RunRecord, recordsOf, type RecordKey } from '../RunRecord';
-import { RunResult } from '../RunResult';
+import { RunResult, RunTask } from '../RunResult';
 import { actionOf, DONE_STAGES, stageOf, waitsOf, waitsOnPerson } from '../runReview';
 import { RunSide } from '../RunSide';
-import { POP_TONE, runPopState } from '../runState';
-import { OwnerButton, RunStateBar } from '../RunStateBar';
+import { runPopState } from '../runState';
+import { canOpenOwner, OwnerButton, RunStateBar, turnHue } from '../RunStateBar';
 import { SwarmOutWaitCard } from '../SwarmOutWaitCard';
 import { useCorrection } from '../useCorrection';
 import { useRunOwner } from '../useRunOwner';
@@ -45,7 +45,8 @@ function openedBy(root: HTMLElement | null): Opened | undefined {
 }
 function again(root: HTMLElement, x: Opened): HTMLElement | null {
   const el = x.el.isConnected ? x.el : x.id ? root.querySelector<HTMLElement>(`[data-testid="${x.id}"]`) : null;
-  return el && !el.closest('.hidden') ? el : null;
+  // one that is off for now (the command it gave is on its way) cannot take the focus
+  return el && !el.closest('.hidden') && !(el as HTMLButtonElement).disabled ? el : null;
 }
 
 export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered, attempts, now, watch = true, onReload, onClose, onLeave, onUnsent, onReview }: {
@@ -146,7 +147,15 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
   // it (or its like: the commands are drawn anew); a box takes it itself
   const from = useRef<{ box?: Opened; page?: Opened }>({});
   const mark = (level: 'box' | 'page') => { from.current[level] = openedBy(rootRef.current); };
-  const pick = (m: PanelMode) => { if (m !== 'list') mark('box'); setMode(m); };
+  // a box opens in the card, wherever the run was read: cancelled, that place comes back; its
+  // words sent, the card stays in view: it says what became of them
+  const mainRef = useRef<HTMLDivElement>(null);
+  const place = useRef<{ el: Element; top: number } | null>(null);
+  const pick = (m: PanelMode, sent = false) => {
+    const el = mainRef.current?.closest('.rp-scroll');
+    if (m !== 'list') { mark('box'); place.current = el ? { el, top: el.scrollTop } : null; } else if (sent) place.current = null;
+    setMode(m);
+  };
   const view = review ? 'review' : record ?? '';
   const was = useRef({ mode, view: '' });
   useEffect(() => {
@@ -158,17 +167,13 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
     const to = back ? again(root, back)
       : review ? root.querySelector<HTMLElement>('[data-testid=swarm-out-review-page] [aria-current]')
         : view ? root.querySelector<HTMLElement>('[data-testid=swarm-out-review-record] [role=tab][aria-selected=true]') : null;
-    if (to) to.focus();
-    else if (!root.contains(document.activeElement) || document.activeElement?.closest('.hidden')) root.focus();
+    if (to) to.focus({ preventScroll: before.mode !== 'list' });
+    else if (!root.contains(document.activeElement) || document.activeElement?.closest('.hidden')) root.focus({ preventScroll: true });
+    if (before.mode !== 'list' && place.current) place.current.el.scrollTop = place.current.top;
   }, [mode, view, review, rootRef]);
 
   // a record opens at the top of the main column, wherever its link was
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const mainRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!page) for (const el of [bodyRef.current, mainRef.current]) if (el) el.scrollTop = 0;
-    if (page && record) mainRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [record, page]);
+  useEffect(() => { if (record) mainRef.current?.scrollIntoView?.({ block: 'start' }); }, [record]);
 
   const yours = waitsOnPerson(r);
   const waits = waitsOf(r, asks, answered);
@@ -189,12 +194,9 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
 
   const waitsRef = useRef<HTMLDivElement>(null);
   const focusCard = () => {
-    const go = () => {
-      const target = waitsRef.current?.querySelector<HTMLElement>('button:not([disabled])');
-      target?.scrollIntoView?.({ block: 'nearest' });
-      target?.focus();
-    };
-    if (shownRecord) { setRecord(null); requestAnimationFrame(go); } else go();
+    const target = waitsRef.current?.querySelector<HTMLElement>('[data-first-focus]:not([disabled])') ?? waitsRef.current?.querySelector<HTMLElement>('button:not([disabled])');
+    target?.scrollIntoView?.({ block: 'nearest' });
+    target?.focus();
   };
   // the file shown: the one picked while the result still has it, else the first to read
   const shownAt = at && repos.some((x) => x.url === at.url && [...x.care, ...x.code, ...x.tests].some((f) => f.path === at.path)) ? at : firstFile(repos);
@@ -208,20 +210,21 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
   const byHand = (dir: string) => (back.left.every((x) => (x.dir ?? x.url) === dir) ? () => { setReview(false); setMode('manual'); } : undefined);
   const openRecord = (k: RecordKey) => { if (!record) mark('page'); setRecord(k); };
   const ownerId = owner === null ? null : owner?.session_id ?? r.owner_session ?? null;
+  const asked = waits.length > 0 || r.funnel?.ask?.state === 'open';
+  const going = stage === 'running' || stage === 'needs_answer';
   return (
     <>
-      <RunStateBar state={state} stage={stage} correction={correction} kept={!!drafts.rerun?.trim()}>
-        {state.opensOwner && <OwnerButton key={`${ownerId}:${owner?.hub ?? false}`} owner={owner} sessionId={ownerId} onLeave={onLeave} held={locked} />}
-      </RunStateBar>
-      {review && <RunChanges repos={repos} back={back} at={shownAt} onPick={setAt} canLand={canLand} onByHand={byHand} read={read} onRetry={onRefetch} />}
-      <div ref={bodyRef} className={review ? 'hidden' : 'rp-body'} data-testid="swarm-out-review-body">
-        <div ref={mainRef} className="rp-main" data-testid="swarm-out-review-main">
-          {shownRecord && <RunRecord r={r} res={res} keys={records.map((x) => x.key)} value={shownRecord} onChange={setRecord} onBack={() => setRecord(null)}
-            answers={hostAnswers} decisions={decisions} now={now} />}
-          {/* kept while a record is open: an answer half given stays */}
-          <div className={shownRecord ? 'hidden' : 'rp-zone'} data-testid="swarm-out-review-deliverable">
+      <RunStateBar state={state} stage={stage} correction={correction} kept={!!drafts.rerun?.trim()} foot={(
+        <RunActions r={r} page={page} yours={yours} cardAsks={yours && open.length > 0} hasCard={waits.length > 0} held={!page && askDirty} owner={owner} correction={correction} back={back} canLand={canLand} endedAt={full?.ended_at ?? null}
+          review={review} mode={mode} setMode={pick} drafts={drafts} onReview={() => openReview()} onBack={() => setReview(false)}
+          lead={state.opensOwner && canOpenOwner(owner, ownerId) && <OwnerButton key={`${ownerId}:${owner?.hub ?? false}`} owner={owner} sessionId={ownerId} onLeave={onLeave} held={locked} />}
+          onFocusCard={focusCard} onDone={onDone} onMerged={() => onMerged(true)} onLeave={onClose} scope={rootRef} />
+      )}>
+        {/* kept while the changes are shown: an answer half given stays */}
+        {asked && (
+          <div className={review ? 'hidden' : 'rp-asked'}>
             {waits.length > 0 && (
-              <div ref={waitsRef} className="-my-2 flex flex-col gap-2" data-testid="swarm-out-review-waits">
+              <div ref={waitsRef} data-testid="swarm-out-review-waits">
                 {waits.map((w) => (
                   <SwarmOutWaitCard key={`${w.hive_id}/${w.request_id}`} wait={w} onAnswered={onReload} quiet={!yours || w !== open[0]} mine={yours} held={locked}
                     onDirty={dirtyFor(`${w.hive_id}/${w.request_id}`)} onOpenSession={openRun ? () => { onClose(); openRun(); } : undefined} />
@@ -229,20 +232,26 @@ export function RunBody({ page = false, frame, rootRef, r, runs, asks, answered,
               </div>
             )}
             {r.funnel?.ask?.state === 'open' && <AskPersonCard ask={r.funnel.ask} />}
-            <RunResult r={r} page={page} full={full} fullRead={read === 'yes'} fullFailed={read === 'failed'} decisions={decisions} repos={repos} held={locked}
+          </div>
+        )}
+      </RunStateBar>
+      {review && <RunChanges repos={repos} back={back} at={shownAt} onPick={setAt} canLand={canLand} onByHand={byHand} read={read} onRetry={onRefetch} />}
+      <div className={review ? 'hidden' : 'rp-body'} data-testid="swarm-out-review-body">
+        <div ref={mainRef} className="rp-main" data-testid="swarm-out-review-main">
+          {shownRecord && <RunRecord r={r} res={res} keys={records.map((x) => x.key)} value={shownRecord} onChange={setRecord} onBack={() => setRecord(null)}
+            answers={hostAnswers} decisions={decisions} now={now} />}
+          <div className={shownRecord ? 'hidden' : 'rp-zone'} data-testid="swarm-out-review-deliverable">
+            {going && <RunTask r={r} card />}
+            <RunResult r={r} full={full} fullRead={read === 'yes'} fullFailed={read === 'failed'} decisions={decisions} repos={repos} held={locked}
               onRetry={onRefetch} onReview={openReview} />
-            {page && <RunTries r={r} attempts={attempts} decisions={decisions} runs={runs} now={now} />}
+            <RunTries r={r} attempts={attempts} decisions={decisions} runs={runs} now={now} />
           </div>
         </div>
         <div className="rp-zone rp-side" data-testid="swarm-out-review-side">
-          {/* on the page every try has its own part, with why it was sent back */}
-          <RunSide r={r} res={res} runs={runs} color={POP_TONE[state.tone]} owner={owner} decisions={decisions} attempts={page ? [] : attempts}
+          <RunSide r={r} res={res} hue={turnHue(state, stage)} owner={owner} decisions={decisions} task={!going && <RunTask r={r} />}
             records={records} open={shownRecord} onOpen={openRecord} asks={asks} now={now} />
         </div>
       </div>
-      <RunActions r={r} page={page} yours={yours} cardAsks={yours && open.length > 0} hasCard={waits.length > 0} held={!page && askDirty} owner={owner} correction={correction} back={back} canLand={canLand} endedAt={full?.ended_at ?? null}
-        review={review} mode={mode} setMode={pick} drafts={drafts} onReview={() => openReview()} onBack={() => setReview(false)}
-        onFocusCard={focusCard} onDone={onDone} onMerged={() => onMerged(true)} onLeave={onClose} scope={rootRef} />
     </>
   );
 }

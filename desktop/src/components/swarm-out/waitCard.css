@@ -1,0 +1,39 @@
+/* A question of a Hive (SwarmOutWaitCard.tsx) in the look of the pages (../look): the chat's own
+   parts (../common/ActCard, AskUserQuestion) without their frame, since it stands in a card
+   already. A small line says what it is, its options are rows with a round, its submit is an
+   action at the left. */
+.wc { min-width: 0; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); overflow-wrap: anywhere; }
+.wc + .wc { margin-top: 14px; }
+.wc [data-act-frame] { margin: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
+.wc [data-testid="act-title"] { padding: 0; border: 0; font-size: var(--text-small); line-height: var(--text-small--line-height); }
+.wc [data-testid="act-title"] > span:nth-child(2) { font-weight: 400; color: var(--color-text-muted); }
+.wc [data-testid="act-meta"] { margin-left: 0; padding-left: 0; font-size: var(--text-small); color: var(--color-text-muted); }
+.wc [data-testid="act-meta"]::before { content: '·'; margin-right: 8px; }
+.wc [data-act-frame] > div { padding: 6px 0 0; }
+.wc [data-testid="ask-question-text"] { font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; }
+.wc [data-testid="ask-question-text"] > span { font-size: var(--text-small); font-weight: 400; }
+.wc [data-testid="act-footer"] { flex-wrap: wrap; justify-content: flex-start; gap: 8px; padding: 12px 0 0; border: 0; }
+
+.wc button[data-selected] { align-items: center; gap: 12px; margin-left: -12px; width: calc(100% + 24px); padding: 8px 12px; border: 0; border-radius: 14px; }
+.wc button[data-selected]:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.wc button[data-selected="true"], .wc button[data-selected="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.wc button[data-selected]:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.wc button[data-selected] > span:first-child { margin: 0; width: 16px; height: 16px; border-width: 1.5px; }
+.wc button[data-selected="true"] > span:first-child { background: var(--color-primary); box-shadow: inset 0 0 0 2.5px var(--color-card); }
+.wc button[data-selected] > span:nth-child(2) > span { font-size: var(--text-body); line-height: var(--text-body--line-height); }
+.wc button[data-selected] > span:nth-child(2) > span + span { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.wc input[type="text"] { height: 34px; border: 0; border-radius: 12px; font-size: var(--text-body); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.wc input[type="text"]:focus { outline: 1.5px solid color-mix(in srgb, var(--color-text) 42%, transparent); }
+/* the question's own submit, as the other actions beside it */
+.wc [data-testid="act-footer"] > .btn-sm { height: 32px; padding: 0 14px; border-radius: 16px; font-size: var(--text-body); font-weight: 600; }
+.wc [data-testid="act-footer"] > .btn-soft { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+.wc [data-testid="act-footer"] > .btn-sm > span { font-size: var(--text-meta); }
+
+.wc [data-act-done] { margin: 0; font-size: var(--text-small); line-height: var(--text-small--line-height); }
+.wc-note { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.wc > .wc-note { margin-bottom: 6px; }
+.wc > * + .wc-note { margin: 6px 0 0; }
+.wc-note[data-tone="error"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.wc-note[data-tone="soon"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
+.wc-code { max-height: 260px; overflow-y: auto; padding: 10px 14px; border-radius: 12px; font-family: var(--font-family-mono); font-size: var(--text-small); line-height: var(--text-small--line-height); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.wc-code code { white-space: pre-wrap; word-break: break-all; }

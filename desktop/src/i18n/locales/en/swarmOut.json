@@ -445,12 +445,12 @@
           "does": "Read the changes, then merge them into main on this machine"
         },
         "manual": {
-          "name": "I merged it by hand…",
+          "name": "I merged it by hand",
           "does": "The commits could not be merged as they are; you merged them yourself"
         }
       },
       "rerun": {
-        "name": "Send back to the Hive…",
+        "name": "Send back to the Hive",
         "does": "Say what to change; it goes back into the same session"
       },
       "stop": {
@@ -466,7 +466,7 @@
         "does": "Read the whole conversation; nothing can be sent to it"
       },
       "discard": {
-        "name": "Discard…",
+        "name": "Discard",
         "does": "You do not want this run: it cannot run again and its session closes"
       },
       "answer": {
@@ -478,7 +478,7 @@
         "does": "The merged change stays; the run is done"
       },
       "revert": {
-        "name": "Revert…",
+        "name": "Revert",
         "does": "The session reverts the merged change, then the run ends"
       }
     },
@@ -519,8 +519,7 @@
     "cleanupSoon": "Cleared within 3 days",
     "openSwarmOut": "Open Swarm Out",
     "retry": "Try again",
-    "deliverables_one": "{{count}} deliverable",
-    "deliverables_other": "{{count}} deliverables",
+    "deliverables": "Deliverables",
     "onHive": "on the Hive, not brought back",
     "withKey": "{{label}} ({{key}})",
     "notPlaced": "came back, but could not be put in the Brain here",
@@ -577,8 +576,6 @@
     },
     "handled": "Handled by the Swarm Run",
     "attempts": {
-      "title": "Attempts at this package",
-      "n": "attempt {{n}}",
       "sent": "sent {{at}}",
       "span": "{{from}} – {{to}}"
     },
@@ -1000,6 +997,12 @@
     "attempt": "attempt {{n}}"
   },
   "pop": {
+    "turn": {
+      "you": "Waits for you",
+      "none": "Nothing for you to do",
+      "run": "Running",
+      "closed": "Closed"
+    },
     "state": {
       "cleanupCommits": "This run's records are cleared within 3 days; commits not merged by then are lost",
       "cleanupResult": "This run's records are cleared within 3 days; what it handed back is lost",
@@ -1018,9 +1021,9 @@
       "running": "The Hive is running",
       "ownerAsks": "{{who}} waits for your answer",
       "nobody": "No session follows this run",
-      "busy": "Nothing for you to do: {{who}} is working; next, it {{what}}",
-      "idle": "Nothing for you to do: next, {{who}} {{what}}; SwarmAI wakes it",
-      "handedOver": "Nothing for you to do: the session before had gone quiet, and the Swarm Out session took over"
+      "busy": "{{who}} is working; next, it {{what}}",
+      "idle": "Next, {{who}} {{what}}; SwarmAI wakes it",
+      "handedOver": "The session before had gone quiet, and the Swarm Out session took over"
     },
     "who": {
       "dispatcher": "the session that sent it",
@@ -1064,11 +1067,11 @@
     "quote": "“{{text}}”",
     "missing": "Still missing: {{list}}",
     "doneBy": {
-      "agent": "The session judged at {{at}} that it meets the bar; nothing for you to do",
+      "agent": "The session judged at {{at}} that it meets the bar",
       "person": "You accepted it at {{at}}",
       "other": "Done at {{at}}"
     },
-    "openOwner": "Open this session",
+    "openOwner": "Open the session that sent it",
     "openHub": "Open the Swarm Out session",
     "sending": {
       "title": "Sending the correction",
@@ -1141,10 +1144,8 @@
       "care": "read with care",
       "careFirst_one": "Read this one first",
       "careFirst_other": "Read these {{count}} first",
-      "code_one": "Code, {{count}} file",
-      "code_other": "Code, {{count}} files",
-      "tests_one": "Tests, {{count}} file",
-      "tests_other": "Tests, {{count}} files",
+      "code": "Code",
+      "tests": "Tests",
       "none": "Pick a file to see its change",
       "binary": "A binary file: no difference to show",
       "tooLarge": "Too large to show here",
@@ -1233,7 +1234,7 @@
     "answerElsewhere": "Its question is answered in Swarm Out",
     "stopNote": "Stopping keeps the session and its workspace; it can go on later.",
     "addNote": "Add a note",
-    "reviewAndMerge": "Review and merge…",
+    "reviewAndMerge": "Review and merge",
     "box": {
       "rerun": {
         "title": "Send back to the Hive",

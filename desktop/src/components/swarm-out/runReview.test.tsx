@@ -194,9 +194,10 @@ describe('the commands', () => {
 
   it('a button holds only its name and key; what it does is on its hover', () => {
     panel(run('x1', 'awaiting'));
-    expect(screen.getByTestId('swarm-out-cmd-accept').textContent).toBe('AcceptA');
+    const said = (id: string) => [...screen.getByTestId(id).childNodes].filter((n) => !(n as HTMLElement).matches?.('[aria-hidden]')).map((n) => n.textContent).join('');
+    expect(said('swarm-out-cmd-accept')).toBe('AcceptA');
     expect(screen.getByTestId('swarm-out-cmd-accept').title).toContain('the run is done');
-    expect(screen.getByTestId('swarm-out-cmd-discard').textContent).toBe('Discard…⇧D');
+    expect(said('swarm-out-cmd-discard')).toBe('Discard⇧D');
   });
 
   it('accept passes on the result shown and moves on', async () => {

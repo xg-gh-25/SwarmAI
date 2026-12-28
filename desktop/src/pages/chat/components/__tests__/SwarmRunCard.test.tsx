@@ -183,7 +183,9 @@ describe('SwarmRunCard', () => {
     await screen.findByTestId('swarm-run-plan');
     await waitFor(() => expect(rowOf(document.body, 2).dataset.state).toBe('review'));
     fireEvent.click(within(rowOf(document.body, 2)).getByTestId('rl-row'));
-    expect(within(await screen.findByRole('dialog')).getAllByTestId('swarm-out-review-attempts').length).toBeGreaterThan(0);
+    const listed = within(await screen.findByRole('dialog')).getAllByTestId('run-page-try');
+    expect(listed).toHaveLength(2);
+    expect(listed[0].textContent).toContain('explorer');
   });
 
   it('shows no Stop all once nothing runs', async () => {

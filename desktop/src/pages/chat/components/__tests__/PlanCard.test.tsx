@@ -556,7 +556,7 @@ describe('when everything is done', () => {
     expect(screen.getByTestId('rl-tally').textContent).toBe('1 merged1 discarded');
     expect(screen.queryByTestId('rl-list')).toBeNull();
     const more = screen.getByTestId('plan-card-runs');
-    expect(more.textContent).toBe('Show the 2 runs');
+    expect(more).toBe(screen.getByRole('button', { name: 'Show the 2 runs' }));
     fireEvent.click(more);
     expect(screen.getAllByTestId('rl-run')).toHaveLength(2);
     // what the person opened stays open when the plan is read again

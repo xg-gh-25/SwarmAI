@@ -1,17 +1,20 @@
-/* The plan card in a chat (PlanCard.tsx, contract docs/design/
-   2026-12-28-swarm-out-and-settings.md). The list in it has its own styles
+/* What a chat shows of work it sent out (PlanCard.tsx, SwarmRunCard.tsx, DispatchCard.tsx; contract
+   docs/design/2026-12-28-swarm-out-and-settings.md): plain cards of components/look, never tinted,
+   since they stand among other things. The list in them has its own styles
    (components/swarm-out/list/list.css). */
-/* the card is told from the chat by its shade: in the light theme both are white */
-.pc { --pc-card: color-mix(in srgb, var(--color-text) 3%, var(--color-card)); container: plan / inline-size; width: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--color-text); }
+.pc { container: plan / inline-size; width: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--color-text); }
+.pc.lk-card { overflow: hidden; }
+/* told from the chat by its shade: in the dark theme a card and the chat are nearly one */
+.dark .chat-panel :is(.pc, .pc-run) { background: color-mix(in srgb, var(--color-text) 5%, var(--color-card)); }
 
 /* what the call did */
-.pc-bar { display: flex; align-items: flex-start; gap: 10px; padding: 8px 18px; border-radius: 18px 18px 0 0; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 7%, var(--color-card)); }
+.pc-bar { display: flex; align-items: flex-start; gap: 10px; padding: 9px 18px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 5%, transparent); }
 .pc-said { display: grid; flex: 1; min-width: 0; }
 .pc-said[data-brief] { display: flex; gap: 12px; }
-.pc-out { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pc-out { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pc-out b { flex: none; font-weight: 600; color: var(--say, var(--color-text)); }
 .pc-out .material-symbols-outlined { flex: none; color: var(--tone, var(--color-zone-work)); }
-.pc-out:is([data-kind="again"], [data-kind="wrote"], [data-kind="rewrote"]) { --tone: var(--color-status-success); }
+.pc-out:is([data-kind="again"], [data-kind="wrote"], [data-kind="rewrote"], [data-kind="ok"]) { --tone: var(--color-status-success); }
 .pc-out[data-kind="failed"] { --tone: var(--color-status-error); }
 .pc-out[data-kind="unsure"] { --tone: var(--color-status-warning); }
 /* the words in their tone, mixed with the text colour: legible on the bar in both themes */
@@ -20,21 +23,20 @@
 .pc-names, .pc-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-when { flex: none; font-size: var(--text-small); font-variant-numeric: tabular-nums; }
 
-/* an earlier call: one line */
-.pc-line { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 14px; border-radius: 12px; text-align: left; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 4%, transparent); }
-button.pc-line:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 7%, transparent); }
-.pc-line .pc-out b { font-weight: 400; color: var(--say, inherit); }
-.pc-line .pc-out + .pc-out { flex: none; }
-.pc-more { flex: none; }
-.pc-under { padding: 8px 14px 4px 24px; }
+/* an earlier call: one row */
+.pc.lk-open { background: var(--color-card); }
+.pc.lk-open > .lk-row { padding: 7px 8px 7px 14px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.pc.lk-open .pc-out b { font-weight: 400; color: var(--say, inherit); }
+.pc.lk-open .pc-out + .pc-out { flex: none; }
+.pc.lk-open > .lk-body { padding: 2px 14px 8px 20px; }
 
 /* the task */
-.pc-in { padding: 14px 20px 6px; background: var(--pc-card); }
-.pc-in:last-child, .pc > footer { border-radius: 0 0 18px 18px; }
-.pc-in header { display: flex; align-items: baseline; gap: 12px; }
-.pc-in h3 { flex: 1; min-width: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }
+.pc-in { padding: 14px 20px 8px; }
+.pc-in header, .pc-run > header { display: flex; align-items: baseline; gap: 12px; }
+.pc h3, .pc-run h3 { flex: 1; min-width: 0; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }
 .pc-in header small { flex: none; font-size: var(--text-small); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 .pc-note { margin: 0 0 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.pc-note[data-kind="failed"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
 .pc-notes { margin: 2px 0 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .pc-notes li { display: flex; gap: 7px; }
 .pc-notes li > :last-child { min-width: 0; }
@@ -42,18 +44,41 @@ button.pc-line:hover { color: var(--color-text); background: color-mix(in srgb, 
 .pc-notes b { font-weight: 600; color: var(--color-text-secondary); }
 .pc-notes [data-kind="failed"] { --tone: var(--color-status-error); }
 .pc-notes [data-kind="unsure"] { --tone: var(--color-status-warning); }
-.pc > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 18px 14px; background: var(--pc-card); }
+.pc > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 18px 16px; }
 .pc > footer > [aria-expanded] { margin-right: auto; }
+
+/* a Swarm Run in its lead run's chat */
+.pc-run { min-width: 0; margin: 8px 0; padding: 16px 20px 12px; overflow-wrap: anywhere; color: var(--color-text); }
+.pc-run > header { align-items: flex-start; }
+.pc-run > header > div { flex: 1; min-width: 0; }
+
+/* one task sent on its own (DispatchCard) */
+.pc-bar:has(> .pc-out) { flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pc-bar > .pc-out { flex: 1 1 auto; }
+.pc-bar > .pc-out b { flex: 0 1 auto; }
+.pc-facts { padding: 0 20px 6px; }
+.pc-facts > .lk-fact > dd { display: block; }
+.pc-facts small { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.pc-facts :is(small, div)[data-tone="soon"] { font-size: var(--text-small); line-height: var(--text-small--line-height); color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
+.pc-facts code { font-family: var(--font-family-mono); font-size: var(--text-small); }
+.pc-told { margin-top: 3px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.pc-error { display: flex; gap: 12px; margin: 14px 20px 0; font-size: var(--text-body); line-height: var(--text-body--line-height); }
+.pc-error > div { min-width: 0; }
+.pc-error small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.pc > footer > .pc-id { flex: 1 1 160px; min-width: 0; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 
 @container plan (max-width: 520px) {
   .pc-bar { padding: 8px 14px; }
   /* the list is in sight above; said to a screen reader */
   .pc-hint { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
-  .pc-in { padding: 12px 14px 4px; }
+  .pc-in { padding: 12px 14px 6px; }
   .pc-in header { flex-wrap: wrap; gap: 0 12px; }
   .pc-in h3 { flex-basis: 180px; }
   .pc > footer { padding: 6px 14px 12px; }
-  .pc-under { padding: 8px 10px 4px 14px; }
+  .pc.lk-open > .lk-body { padding: 2px 10px 6px 14px; }
+  .pc-facts { padding: 0 14px 4px; }
+  .pc-facts > .lk-fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .pc-error { margin-inline: 14px; }
 }
 /* two outcomes and a time do not fit one line here */
 @container plan (max-width: 380px) {

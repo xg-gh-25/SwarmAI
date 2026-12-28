@@ -1,6 +1,7 @@
 /**
  * A run's facts in one line, the same in the pop-up and on the page: its Brain, where it ran,
- * for how long and for how much; the plan and the Swarm Run it belongs to.
+ * for how long and for how much; the plan and the Swarm Run it belongs to. Its state is said by
+ * its card (../RunStateBar).
  *
  * @exports RunFacts
  */
@@ -13,12 +14,7 @@ import { stageOf, waitsOnPerson } from '../runReview';
 import { durText, WARN_TEXT } from '../runText';
 import { runTime, runWhere } from '../where';
 
-export function RunFacts({ r, plan = null, state = null, now }: {
-  r: SwarmOutRun; plan?: string | null;
-  /** its state in a word (the page's head) */
-  state?: string | null;
-  now: number;
-}) {
+export function RunFacts({ r, plan = null, now }: { r: SwarmOutRun; plan?: string | null; now: number }) {
   const { t } = useTranslation();
   const where = runWhere(r, null);
   const time = runTime(r, now);
@@ -28,9 +24,9 @@ export function RunFacts({ r, plan = null, state = null, now }: {
   const took = going != null ? t('swarmOut.pop.runningFor', { dur: durText(t, going * 60) })
     : r.result?.active_s ? t(r.result.active_partial ? 'swarmOut.pop.tookAtLeast' : 'swarmOut.pop.took', { dur: durText(t, r.result.active_s) }) : null;
   const cost = r.result?.cost_usd;
-  const parts = [brainLabel(r), where.name, state, took, cost != null ? `${r.result?.cost_partial ? '≥ ' : ''}$${cost.toFixed(1)}` : null].filter(Boolean).join(' · ');
+  const parts = [brainLabel(r), where.name, took, cost != null ? `${r.result?.cost_partial ? '≥ ' : ''}$${cost.toFixed(1)}` : null].filter(Boolean).join(' · ');
   return (
-    <div className={`mt-0.5 break-words text-small ${muted}`} data-testid="swarm-out-review-meta">
+    <div className={`mt-0.5 break-words text-body ${muted}`} data-testid="swarm-out-review-meta">
       {plan && <><span data-testid="swarm-out-review-plan">{plan}</span> · </>}
       <span title={where.raw}>{parts}</span>
       {/* waiting on the person, the state itself says it */}

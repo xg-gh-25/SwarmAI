@@ -3,7 +3,7 @@
  * docs/design/2026-10-31-swarm-run.md §5.9; mock Knowledge/Mockups/2026-10-31-swarm-run-card.html).
  *
  * It answers one question: is the run going, and is anything asked of me? Under one head
- * line (the run's title, "Brain · lead run <profile> · N children", what the children cost on
+ * line, in a plain card (components/look), (the run's title, "Brain · lead run <profile> · N children", what the children cost on
  * Hives, the run's state, and "Stop all") it lists the run's children: how many are in each
  * state and the shared numbered list (components/swarm-out/list, as the Swarm Out page and a
  * plan card draw a task), from the run's plan (GET /swarm-out/plans?run=), so a child not
@@ -16,20 +16,20 @@
  *
  * @exports SwarmRunCard
  */
+import './planCard.css';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmRunContent } from '../../../types';
 import { swarmOutService, type SwarmRunView } from '../../../services/swarmOut';
 import { RunList } from '../../../components/swarm-out/RunList';
 import { RunOverlay } from '../../../components/swarm-out/RunOverlay';
+import { Act } from '../../../components/look';
 import { TaskFrame, TaskList, TaskTally } from '../../../components/swarm-out/list/TaskCard';
 import { taskOfPlan } from '../../../components/swarm-out/list/taskModel';
 import { placesOf, usePlans } from '../../../components/swarm-out/PlanView';
-import { TONE_VAR } from '../../../components/swarm-out/tone';
 import { useNow } from '../../../hooks/useNow';
 import { DISPATCH_POLL_MS, reloadRunsPoll, useRunsPoll } from './DispatchCard';
 
-const muted = 'text-[var(--color-text-muted)]';
 const LIVE = new Set(['active', 'paused']);
 
 /** The card's head, polled while the lead run is going; once it has ended (delivered,
@@ -74,45 +74,36 @@ export function SwarmRunCard({ block }: { block: SwarmRunContent }) {
   const project = view?.project ?? block.project ?? '';
   const count = view?.children ?? runs.length;
   return (
-    <div className="my-2 px-3 py-2.5 rounded-[var(--radius-md,8px)] border border-[var(--color-border)]" data-testid="swarm-run-card">
-      <div className="flex items-start gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="text-[13.5px] font-semibold truncate">
-            {t('swarmOut.review.swarmRun.title', { title: view?.title ?? block.runId })}
-          </div>
-          <div className={`text-[12px] ${muted}`} data-testid="swarm-run-meta">
+    <div className="lk-card pc-run" data-testid="swarm-run-card">
+      <header>
+        <div>
+          <h3>{t('swarmOut.review.swarmRun.title', { title: view?.title ?? block.runId })}</h3>
+          <p className="pc-note" data-testid="swarm-run-meta">
             {t('swarmOut.review.swarmRun.meta', { project, profile: view?.profile ?? '—', count })}
             {view?.children_cost_usd != null && <> · {t('swarmOut.review.swarmRun.cost', { cost: view.children_cost_usd.toFixed(2) })}</>}
             {view && <> · {t(`swarmOut.review.swarmRun.status.${view.status}`, { defaultValue: view.status })}</>}
-          </div>
-          {failed && !view && <div className={`text-[12px] ${muted}`}>{t('swarmOut.review.swarmRun.unreadable')}</div>}
-          {stopFailed && (
-            <div className="text-[12px]" style={{ color: TONE_VAR.error }} data-testid="swarm-run-stop-failed">
-              {t('swarmOut.review.swarmRun.stopAllFailed')}
-            </div>
-          )}
+          </p>
+          {failed && !view && <p className="pc-note">{t('swarmOut.review.swarmRun.unreadable')}</p>}
+          {stopFailed && <p className="pc-note" data-kind="failed" role="alert" data-testid="swarm-run-stop-failed">{t('swarmOut.review.swarmRun.stopAllFailed')}</p>}
         </div>
         {live && runs.some((r) => r.state === 'running' || r.state === 'waiting') && (
-          <button type="button" disabled={stopping} data-testid="swarm-run-stop-all"
-            className="btn-sm border disabled:opacity-50 shrink-0"
-            style={{ color: TONE_VAR.error, borderColor: `color-mix(in srgb, ${TONE_VAR.error} 45%, var(--color-border))` }}
-            title={t('swarmOut.review.swarmRun.stopAllDoes')}
+          <Act small icon="stop_circle" danger disabled={stopping} data-testid="swarm-run-stop-all" title={t('swarmOut.review.swarmRun.stopAllDoes')}
             onClick={() => {
               setStopping(true); setStopFailed(false);
               swarmOutService.stopSwarmRun(block.runId)
                 .then((r) => { if (r.not_stopped.length) setStopFailed(true); onReload(); })
                 .catch(() => setStopFailed(true)).finally(() => setStopping(false));
-            }}>■ {t('swarmOut.review.swarmRun.stopAll')}</button>
+            }}>{t('swarmOut.review.swarmRun.stopAll')}</Act>
         )}
-      </div>
+      </header>
       {task ? (
-        <TaskFrame className="mt-2" testid="swarm-run-plan">
+        <TaskFrame testid="swarm-run-plan">
           {plan?.error && <p className="rl-note">{t('swarmOut.plan.unreadable', { why: plan.error })}</p>}
           <TaskTally task={task} />
           <TaskList task={task} now={now} settling={!all} onReload={onReload}
             onOpen={(r) => setPopUp({ id: r.dispatch_id, order: task.rows.flatMap((x) => (x.run ? [x.run.dispatch_id] : [])) })} />
         </TaskFrame>
-      ) : !plans ? <p className={`mt-2 text-[12px] ${muted}`} role="status">{t('swarmOut.loading')}</p>
+      ) : !plans ? <p className="pc-note" role="status">{t('swarmOut.loading')}</p>
         : <RunList runs={runs} asks={asks} answered={answered} now={now} onReload={onReload} compact />}
       {popUp && (
         <RunOverlay runs={all?.runs ?? []} asks={all?.asks ?? []} answered={all?.answered ?? []} order={popUp.order} walk="runs"

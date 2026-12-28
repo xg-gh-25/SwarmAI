@@ -1,35 +1,33 @@
 /**
- * A run's main column (design docs/design/2026-12-27-hive-run-popup.md §4.2): the task, why it counts as done (or was discarded), the result, what is still
- * open, the files that came back, what changed, and what done looks like. A part with nothing
- * to say is not drawn. On the run's page (``page``) a running run says what it was asked, then
- * how far it is; one that ended says its result first and what it was asked last.
+ * What came of a run, its main column, a part each: why it counts as done (or was discarded),
+ * the result, what is still open, the files that came back (./run/RunFiles), what changed, and
+ * what done looks like. A part with nothing to say is not drawn. While it runs, how far its
+ * pipeline is comes first. ``RunTask`` is what it was asked: before its steps while it runs, at
+ * the side once it ended (./run/RunBody).
  *
  * What a Hive wrote is its data: the reply is drawn as Hive content (its paths are the
  * Hive's, never links here), everything else as plain text.
  *
- * @exports RunResult
+ * @exports RunResult, RunTask
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import MarkdownRenderer from '../common/MarkdownRenderer';
-import { FileTypeIcon } from '../common/FileTypeIcon';
-import { FileItemRow, ItemBox, ItemRow, shortFolder } from '../../pages/chat/components/ItemRows';
+import { Act, Go, Icon, Open } from '../look';
 import { RemoteContentContext } from '../../pages/chat/remoteContentContext';
 import { splitLeft } from '../../pages/chat/turnView';
 import type { SwarmOutDecision, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
 import { FileButton } from './RunChanges';
-import { baseName, dirOf, firstFile, sumOf, type ChangedFile, type RepoChanges } from './changedFiles';
+import { firstFile, sumOf, type ChangedFile, type RepoChanges } from './changedFiles';
 import { resultErrorLabel } from './live';
-import { PopSection, LINK, muted } from './popParts';
+import { Lines, PopSection } from './popParts';
+import { RunFiles } from './run/RunFiles';
 import { acceptanceClauses, splitReport } from './runReport';
 import { DONE_STAGES, stageOf } from './runReview';
 import { isDiscarded } from './stage';
-import { TONE_VAR } from './tone';
 
-export function RunResult({ r, page = false, full, fullRead, fullFailed, decisions, repos, held, onRetry, onReview }: {
+export function RunResult({ r, full, fullRead, fullFailed, decisions, repos, held, onRetry, onReview }: {
   r: SwarmOutRun;
-  /** drawn on the run's page */
-  page?: boolean;
   full: SwarmOutResult | null;
   /** the record was read (``full`` null then: it holds no result yet, or none any more) */
   fullRead: boolean; fullFailed: boolean;
@@ -43,6 +41,7 @@ export function RunResult({ r, page = false, full, fullRead, fullFailed, decisio
 }) {
   const { t } = useTranslation();
   const stage = stageOf(r);
+  const ended = DONE_STAGES.includes(stage);
   // why it ended as it did, in the words of whoever decided it
   const deciding = stage === 'accepted' ? ['accept', 'keep'] : isDiscarded(r) ? ['discard'] : [];
   const verdict = [...(decisions ?? [])].reverse().find((d) => deciding.includes(d.decision));
@@ -52,64 +51,46 @@ export function RunResult({ r, page = false, full, fullRead, fullFailed, decisio
   const live = r.state === 'running' ? r.live_stage : null;
   const clauses = acceptanceClauses(r.project_agent?.acceptance);
   const nothing = !!full && !report.full && !report.left.length && !files.length && !repos.length && !full.error?.message;
-  const steps = live?.stage && live.stages.length > 0 && <Stages stages={live.stages} now={live.stage} />;
-  const taskLast = page && stage !== 'running' && stage !== 'needs_answer';
+  const waits = stage !== 'needs_answer' && stage !== 'running';
   return (
     <>
-      {!page && steps}
-      {!taskLast && <Task r={r} />}
-      {page && steps}
+      {live?.stage && live.stages.length > 0 && <Stages stages={live.stages} now={live.stage} />}
       {why && (
-        <PopSection title={t(stage === 'accepted' ? 'swarmOut.pop.why' : 'swarmOut.pop.whyDiscarded')} note={t(`swarmOut.pop.whyBy.${verdict!.by}`)} testId="swarm-out-review-verdict">
-          <div className="max-w-[46em] whitespace-pre-wrap break-words text-heading leading-[1.7] text-[var(--color-text)]">{why}</div>
+        <PopSection icon="gavel" hue={stage === 'accepted' ? 'good' : 'off'} title={t(stage === 'accepted' ? 'swarmOut.pop.why' : 'swarmOut.pop.whyDiscarded')} note={t(`swarmOut.pop.whyBy.${verdict!.by}`)} testId="swarm-out-review-verdict">
+          <p className="lk-card rp-pad whitespace-pre-wrap">{why}</p>
         </PopSection>
       )}
-      {!full && !fullRead && !fullFailed && stage !== 'needs_answer' && stage !== 'running' && <div className={`text-body ${muted}`}>{t('swarmOut.loading')}</div>}
-      {!full && fullRead && stage !== 'running' && stage !== 'needs_answer' && (
-        <div className={`text-body ${muted}`} data-testid="swarm-out-review-no-result">
+      {!full && !fullRead && !fullFailed && waits && <p className="rp-note">{t('swarmOut.loading')}</p>}
+      {!full && fullRead && waits && (
+        <p className="rp-note" data-testid="swarm-out-review-no-result">
           {r.result_status === 'failed' ? t('swarmOut.result.failed', { reason: resultErrorLabel(r.result_error) }) : t('swarmOut.result.pending')}
-        </div>
+        </p>
       )}
       {!full && fullFailed && (
-        <div className="flex flex-wrap items-center gap-2 text-body" data-testid="swarm-out-review-full-failed">
-          <span className={muted}>{t('swarmOut.detail.failed')}</span>
-          <button type="button" className="btn-sm btn-secondary" onClick={onRetry}>{t('swarmOut.review.retry')}</button>
-        </div>
+        <p className="rp-note" data-testid="swarm-out-review-full-failed">{t('swarmOut.detail.failed')} <Act small icon="refresh" onClick={onRetry}>{t('swarmOut.review.retry')}</Act></p>
       )}
       {full?.error?.message && (
-        <div role="alert" className="whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-body" data-testid="swarm-out-review-error-message"
-          style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 9%, transparent)` }}>{full.error.message}</div>
+        <div role="alert" className="lk-card rp-alert" data-hue="error" data-testid="swarm-out-review-error-message"><span className="lk-bar" aria-hidden /><p>{full.error.message}</p></div>
       )}
-      {report.full && <Report key={report.full} parts={report} quiet={!!why} />}
-      {nothing && <div className={`text-body ${muted}`}>{t('swarmOut.detail.noReply')}</div>}
+      {report.full && <Report key={report.full} parts={report} />}
+      {nothing && <p className="rp-note">{t('swarmOut.detail.noReply')}</p>}
       {report.left.length > 0 && (
         // the Hive's list from when it handed over: once the run has ended it is a record, not work waiting
-        <PopSection title={t(DONE_STAGES.includes(stage) ? 'swarmOut.pop.leftThen' : 'swarmOut.pop.left')} testId="swarm-out-review-left">
-          <ul className="m-0 list-none p-0 text-body">
+        <PopSection icon="error" hue={ended ? 'off' : 'soon'} title={t(ended ? 'swarmOut.pop.leftThen' : 'swarmOut.pop.left')} count={report.left.length} testId="swarm-out-review-left">
+          <ul className="lk-card lk-rows">
             {report.left.map((line, i) => {
-              const { what, waits } = splitLeft(line);
-              return (
-                <li key={i} className="flex flex-wrap gap-x-4 py-1">
-                  <span className="min-w-0 flex-1 basis-[16em] break-words text-[var(--color-text-secondary)]">{what}</span>
-                  {waits && <span className={`max-w-full break-words text-small leading-[20px] ${muted}`}>{waits}</span>}
-                </li>
-              );
+              const { what, waits: on } = splitLeft(line);
+              return <li key={i} className="lk-row"><span className="lk-bar" data-hue={ended ? 'off' : 'soon'} aria-hidden /><span className="lk-say"><span>{what}</span>{on && <small>{on}</small>}</span></li>;
             })}
           </ul>
         </PopSection>
       )}
-      {files.length > 0 && <div inert={held} className={held ? 'opacity-60' : undefined} data-testid="swarm-out-review-files-held" data-held={held || undefined}><Deliverables files={files} /></div>}
+      {files.length > 0 && <div inert={held} className={held ? 'opacity-60' : undefined} data-testid="swarm-out-review-files-held" data-held={held || undefined}><RunFiles files={files} /></div>}
       {repos.length > 0 && <Changes repos={repos} onReview={onReview} />}
-      {taskLast && <Task r={r} />}
       {clauses.length > 0 && (
-        <PopSection title={t('swarmOut.pop.doneWhen')} testId="swarm-out-card-done-when">
-          <ol className="m-0 max-w-[56em] list-none p-0">
-            {clauses.map((c, i) => (
-              <li key={i} className="grid grid-cols-[18px_minmax(0,1fr)] gap-2 py-1 text-body text-[var(--color-text-secondary)]" data-testid="swarm-out-card-criterion">
-                <span className={`tabular-nums ${muted}`}>{i + 1}</span>
-                <span className="break-words">{c}</span>
-              </li>
-            ))}
+        <PopSection icon="checklist" hue={5} title={t('swarmOut.pop.doneWhen')} testId="swarm-out-card-done-when">
+          <ol className="lk-card rp-pad rp-clauses">
+            {clauses.map((c, i) => <li key={i} data-testid="swarm-out-card-criterion"><span>{i + 1}</span><span>{c}</span></li>)}
           </ol>
         </PopSection>
       )}
@@ -122,14 +103,11 @@ function Stages({ stages, now }: { stages: string[]; now: string }) {
   const { t } = useTranslation();
   const at = stages.indexOf(now);
   return (
-    <PopSection title={t('swarmOut.pop.stages')}>
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-body" data-testid="swarm-out-card-stages">
+    <PopSection icon="linear_scale" hue="run" title={t('swarmOut.pop.stages')}>
+      <div className="lk-card rp-pad rp-stages" data-testid="swarm-out-card-stages">
         {stages.map((s, i) => (
-          <span key={s} data-state={i < at ? 'done' : i === at ? 'now' : 'ahead'}
-            className={`inline-flex items-center gap-1 ${i === at ? 'font-semibold' : ''}`}
-            style={{ color: i === at ? TONE_VAR.busy : i < at ? 'var(--color-text-secondary)' : 'var(--color-text-muted)' }}>
-            {i < at && <span aria-hidden className="material-symbols-outlined icon-xs">check</span>}
-            {i === at && <span aria-hidden className="h-[7px] w-[7px] rounded-full" style={{ background: 'currentColor' }} />}
+          <span key={s} data-state={i < at ? 'done' : i === at ? 'now' : 'ahead'}>
+            <Icon n={i < at ? 'check_circle' : i === at ? 'pending' : 'radio_button_unchecked'} size="xs" />
             {t(`swarmOut.pop.stage.${s.toLowerCase()}`, { defaultValue: s.toUpperCase() })}
           </span>
         ))}
@@ -139,71 +117,38 @@ function Stages({ stages, now }: { stages: string[]; now: string }) {
 }
 
 /** What it was sent to do, in the dispatching session's words, and the outside object it
- *  works on (as given, never a link). */
-function Task({ r }: { r: SwarmOutRun }) {
+ *  works on (as given, never a link). ``card``: a part of the main column, else of the side. */
+export function RunTask({ r, card = false }: { r: SwarmOutRun; card?: boolean }) {
   const { t } = useTranslation();
   const brief = typeof r.brief === 'string' ? r.brief.trim() : '';
   const ref = typeof r.source_ref === 'string' ? r.source_ref.trim() : '';
   if (!brief && !ref) return null;
   return (
-    <PopSection title={t('swarmOut.pop.task')} testId="swarm-out-card-ask">
-      {brief && <div className="max-w-[50em] break-words text-body leading-[1.6] text-[var(--color-text-secondary)]">{brief}</div>}
-      {ref && <div className={`mt-1 break-all text-small ${muted}`} data-testid="swarm-out-card-source-ref">{t('swarmOut.pop.sourceRef', { ref })}</div>}
+    <PopSection {...(card ? { icon: 'assignment', hue: 0 } : {})} title={t('swarmOut.pop.task')} testId="swarm-out-card-ask">
+      <div className={card ? 'lk-card rp-pad' : 'rp-plain'}>
+        {brief && <p>{brief}</p>}
+        {ref && <p className="rp-aside" data-testid="swarm-out-card-source-ref">{t('swarmOut.pop.sourceRef', { ref })}</p>}
+      </div>
     </PopSection>
   );
 }
 
 /** The reply: its opening paragraph, the rest one click away in the same place. A reply that
  *  opens with a list or a heading has no opening of its own: it is shown whole. */
-function Report({ parts, quiet }: { parts: ReturnType<typeof splitReport>; quiet: boolean }) {
+function Report({ parts }: { parts: ReturnType<typeof splitReport> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const whole = open || !parts.lead;
   return (
-    <PopSection title={t('swarmOut.pop.result')} note={t('swarmOut.pop.resultBy')} testId="swarm-out-review-report">
-      <RemoteContentContext.Provider value>
-        <div className={`max-w-[56em] break-words ${whole ? 'rounded-[10px] bg-[var(--color-card)] px-4 py-3' : ''} ${
-          quiet && !whole ? 'text-body text-[var(--color-text-secondary)]' : 'text-heading text-[var(--color-text)]'} leading-[1.7]`} data-testid="swarm-out-review-report-text">
-          <MarkdownRenderer content={whole ? parts.full : parts.lead} />
-        </div>
-      </RemoteContentContext.Provider>
-      {parts.lead && parts.more && (
-        <button type="button" className={`mt-1.5 ${LINK}`} aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="swarm-out-review-report-more">
-          {t(open ? 'swarmOut.pop.less' : 'swarmOut.pop.more')}
-        </button>
-      )}
+    <PopSection icon="description" hue={0} title={t('swarmOut.pop.result')} note={t('swarmOut.pop.resultBy')} testId="swarm-out-review-report">
+      <div className="lk-card rp-pad">
+        <RemoteContentContext.Provider value>
+          <div className="rp-reply" data-testid="swarm-out-review-report-text"><MarkdownRenderer content={open || !parts.lead ? parts.full : parts.lead} /></div>
+        </RemoteContentContext.Provider>
+        {parts.lead && parts.more && (
+          <p className="rp-more"><Go down aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="swarm-out-review-report-more">{t(open ? 'swarmOut.pop.less' : 'swarmOut.pop.more')}</Go></p>
+        )}
+      </div>
     </PopSection>
-  );
-}
-
-/** How many returned files are listed before the rest is asked for: a run can bring back
- *  hundreds of pictures, and what changed comes after them. */
-const FIRST_FILES = 5;
-
-/** The files that came back (each opens in the Canvas), and the ones left on the Hive. */
-function Deliverables({ files }: { files: SwarmOutResult['work']['files'] }) {
-  const { t } = useTranslation();
-  const [all, setAll] = useState(false);
-  const shown = all || files.length <= FIRST_FILES + 1 ? files : files.slice(0, FIRST_FILES);
-  return (
-    <ItemBox testId="swarm-out-review-files" title={t('swarmOut.review.deliverables', { count: files.length })}
-      footer={shown.length < files.length && (
-        <button type="button" className={`w-full px-3 py-1.5 text-left ${LINK}`} onClick={() => setAll(true)} data-testid="swarm-out-review-files-more">
-          {t('swarmOut.detail.moreFiles', { count: files.length - shown.length })}</button>
-      )}>
-      {shown.map((f, i) => (f.local ? (
-        <FileItemRow key={`${i}:${f.local}`} testId="swarm-out-review-file" file={{ path: baseName(f.local), absolutePath: f.local }} />
-      ) : (
-        <ItemRow key={`${i}:${f.path ?? ''}`} testId="swarm-out-review-file-hive" data={{ path: f.path ?? '' }}
-          badge={<FileTypeIcon name={baseName(f.path ?? '')} size="sm" />} name={baseName(f.path ?? '')}
-          folder={shortFolder(dirOf(f.path ?? '') || '/')} folderTitle={f.path}
-          tail={<span className={`ml-auto whitespace-nowrap pl-3 text-small ${muted}`}
-            data-testid={f.not_placed ? 'swarm-out-review-file-not-placed' : f.not_sealed ? 'swarm-out-review-file-not-sealed' : undefined}>
-            {f.not_placed ? t('swarmOut.review.notPlaced')
-              : f.not_sealed ? t(`swarmOut.review.notSealed.${f.not_sealed}`, { defaultValue: t('swarmOut.review.notSealed.other') })
-                : t('swarmOut.review.onHive')}</span>} />
-      )))}
-    </ItemBox>
   );
 }
 
@@ -213,22 +158,22 @@ function Changes({ repos, onReview }: { repos: RepoChanges[]; onReview: (at?: { 
   const total = repos.reduce((n, x) => ({ c: n.c + x.commitsTotal, f: n.f + x.filesTotal, a: n.a + x.added, d: n.d + x.deleted }), { c: 0, f: 0, a: 0, d: 0 });
   const readable = firstFile(repos) !== null;
   return (
-    <PopSection title={t('swarmOut.pop.changes.title')} testId="swarm-out-review-changes"
-      note={[t('swarmOut.pop.changes.commits', { count: total.c }), t('swarmOut.pop.changes.files', { count: total.f }), `+${total.a} −${total.d}`].join(' · ')}
-      action={readable && <button type="button" className={LINK} onClick={() => onReview()} data-testid="swarm-out-review-open-changes">{t('swarmOut.pop.changes.open')}</button>}>
-      <div className="flex flex-col gap-3">
+    <PopSection icon="difference" hue={1} title={t('swarmOut.pop.changes.title')} testId="swarm-out-review-changes"
+      note={<><span className="lk-count">{t('swarmOut.pop.changes.files', { count: total.f })}</span> {t('swarmOut.pop.changes.commits', { count: total.c })} · <Lines added={total.a} deleted={total.d} /></>}
+      action={readable && <Act small icon="rate_review" onClick={() => onReview()} data-testid="swarm-out-review-open-changes">{t('swarmOut.pop.changes.open')}</Act>}>
+      <div className="rp-repos">
         {repos.map((x) => {
           const pick = (f: ChangedFile) => (x.url ? () => onReview({ url: x.url!, path: f.path }) : undefined);
           return (
-            <div key={x.dir} data-testid="swarm-out-review-repo" className="min-w-0">
-              {repos.length > 1 && <div className={`mb-1 truncate text-small ${muted}`} title={x.dir}>{x.name}{x.ref ? ` @ ${x.ref}` : ''}</div>}
+            <div key={x.dir} data-testid="swarm-out-review-repo">
+              {repos.length > 1 && <p className="rp-repo lk-cut" title={x.dir}>{x.name}{x.ref ? ` @ ${x.ref}` : ''}</p>}
               {(x.filesTotal > 0 || x.bundleError) && (
-                <div className="divide-y divide-[var(--color-border)] overflow-hidden rounded-[10px] border border-[var(--color-border)]">
+                <div className="lk-card lk-rows">
                   {x.care.map((f) => <FileButton key={f.path} file={f} care onClick={pick(f)} />)}
-                  <Fold label={t('swarmOut.pop.changes.code', { count: x.code.length })} files={x.code} pick={pick} />
-                  <Fold label={t('swarmOut.pop.changes.tests', { count: x.tests.length })} files={x.tests} pick={pick} />
-                  {x.unlisted > 0 && <div className={`px-3.5 py-1.5 text-small ${muted}`}>{t('swarmOut.detail.moreFiles', { count: x.unlisted })}</div>}
-                  {x.bundleError && <div className="break-words px-3.5 py-1.5 text-small" style={{ color: TONE_VAR.error }} data-testid="swarm-out-review-bundle-error">{t('swarmOut.detail.bundleError', { error: x.bundleError })}</div>}
+                  <Fold label={t('swarmOut.pop.changes.code')} files={x.code} pick={pick} />
+                  <Fold label={t('swarmOut.pop.changes.tests')} files={x.tests} pick={pick} />
+                  {x.unlisted > 0 && <p className="rp-in-rows">{t('swarmOut.detail.moreFiles', { count: x.unlisted })}</p>}
+                  {x.bundleError && <p className="rp-in-rows rp-failed" data-testid="swarm-out-review-bundle-error">{t('swarmOut.detail.bundleError', { error: x.bundleError })}</p>}
                 </div>
               )}
             </div>
@@ -240,18 +185,14 @@ function Changes({ repos, onReview }: { repos: RepoChanges[]; onReview: (at?: { 
 }
 
 function Fold({ label, files, pick }: { label: string; files: ChangedFile[]; pick: (f: ChangedFile) => (() => void) | undefined }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (files.length === 0) return null;
   const n = sumOf(files);
   return (
-    <div>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="swarm-out-review-fold"
-        className="flex w-full items-center gap-1.5 px-3.5 py-[7px] text-left text-body text-[var(--color-text)] hover:bg-[var(--color-hover)]">
-        <span aria-hidden className={`material-symbols-outlined icon-sm ${muted}`}>{open ? 'expand_more' : 'chevron_right'}</span>
-        <span>{label}</span>
-        <span className={`ml-auto whitespace-nowrap text-small tabular-nums ${muted}`}>+{n.added} −{n.deleted}</span>
-      </button>
-      {open && <div className="border-t border-[var(--color-border)]">{files.map((f) => <FileButton key={f.path} file={f} onClick={pick(f)} />)}</div>}
-    </div>
+    <Open className="rp-fold" open={open} onToggle={() => setOpen((v) => !v)} buttonTestid="swarm-out-review-fold"
+      row={<><span className="lk-say">{label}</span><span className="rp-side-say">{t('swarmOut.pop.changes.files', { count: files.length })} · <Lines added={n.added} deleted={n.deleted} /></span></>}>
+      {files.map((f) => <FileButton key={f.path} file={f} onClick={pick(f)} />)}
+    </Open>
   );
 }

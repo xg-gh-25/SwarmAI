@@ -1,5 +1,5 @@
 /**
- * The records behind a run, one at a time in the pop-up's main column: its decisions (who
+ * The records behind a run, one at a time in its main column: its decisions (who
  * stepped in, or a pipeline run's five verdicts, then every decision), what it did, what it
  * cost, its lessons, how it was sent. Only the ones that hold something can be opened.
  *
@@ -8,11 +8,12 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutDecision, SwarmOutHostAnswer, SwarmOutResult, SwarmOutRun } from '../../services/swarmOut';
+import { Act } from '../look';
 import { Tabs } from '../overlay';
 import { DecisionsList } from './funnel';
 import { Stats } from './LiveDispatches';
 import { checksLine, executionLine, gateLine, lessonsLine, runJudge, runStats, tokenStats, workLines } from './live';
-import { LINK, muted, PopSection } from './popParts';
+import { muted, PopSection } from './popParts';
 import { autonomyWord } from './runReview';
 import { agoText, durText, stepText } from './runText';
 import { DIMENSIONS, DIMENSION_ROLE } from './shapes';
@@ -49,13 +50,13 @@ export function RunRecord({ r, res, keys, value, onChange, onBack, answers, deci
   const { t } = useTranslation();
   const line = 'text-body text-[var(--color-text-secondary)] break-words';
   return (
-    <PopSection title={t('swarmOut.pop.record.title')} testId="swarm-out-review-record"
-      action={<button type="button" className={LINK} onClick={onBack} data-testid="swarm-out-review-record-back">{t('swarmOut.pop.back')}</button>}>
+    <PopSection icon="inventory_2" hue={5} title={t('swarmOut.pop.record.title')} testId="swarm-out-review-record"
+      action={<Act small icon="arrow_back" onClick={onBack} data-testid="swarm-out-review-record-back">{t('swarmOut.pop.back')}</Act>}>
       <div className="mb-4">
         <Tabs label={t('swarmOut.pop.record.title')} value={value} onChange={onChange} controls="swarm-out-record-panel"
           items={keys.map((k) => ({ key: k, label: t(`swarmOut.pop.record.${k}`), testid: `swarm-out-record-tab-${k}`, id: `swarm-out-record-tab-${k}` }))} />
       </div>
-      <div role="tabpanel" id="swarm-out-record-panel" aria-labelledby={`swarm-out-record-tab-${value}`} className="min-w-0">
+      <div role="tabpanel" id="swarm-out-record-panel" aria-labelledby={`swarm-out-record-tab-${value}`} className="lk-card rp-pad">
         {value === 'autonomy' && (
           <>
             <Autonomy res={res} hostListed={answers.length > 0 || !!decisions} personDecisions={r.person_decisions} />

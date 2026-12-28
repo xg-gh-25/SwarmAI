@@ -20,6 +20,6 @@ export function pkg(wp: string, over: Partial<DispatchPlanPackage> = {}): Dispat
 }
 export const ghost = (wp: string, after: string[], over: Partial<DispatchPlanPackage> = {}) =>
   pkg(wp, { sent: false, state: 'waiting', dispatches: 0, dispatch_id: null, after, waits_for: after, layer: 1, seconds: null, task: `do ${wp}`, acceptance: `ok ${wp}`, ...over });
-export function plan(packages: DispatchPlanPackage[]): DispatchPlanView {
-  return { kind: 'plan', plan: 'pl_1', title: 'The work', owner: 'S1', packages, layers: [], ready: [], done: false, longest: { chain: [], seconds: 0 }, notes: [], text: '' };
+export function plan(packages: DispatchPlanPackage[], over: Partial<DispatchPlanView> = {}): DispatchPlanView {
+  return { kind: 'plan', plan: 'pl_1', title: 'The work', owner: 'S1', packages, layers: [], ready: [], done: false, longest: { chain: [], seconds: 0 }, notes: [], text: '', ...over };
 }

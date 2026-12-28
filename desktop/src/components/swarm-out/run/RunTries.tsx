@@ -8,7 +8,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DispatchPlanAttempt, SwarmOutDecision, SwarmOutRun, SwarmOutStage } from '../../../services/swarmOut';
-import { LINK, PopSection } from '../popParts';
+import { Go } from '../../look';
+import { PopSection } from '../popParts';
 import { clock, stageLabel, stageOf } from '../runReview';
 import { runWhere } from '../where';
 
@@ -38,8 +39,8 @@ export function RunTries({ r, attempts, decisions, runs, now }: {
   const tries = all.length ? all : own;
   if (tries.length < 2) return null;
   return (
-    <PopSection title={t('swarmOut.runPage.tries.title', { count: tries.length })} testId="run-page-tries">
-      <ol className="m-0 list-none p-0">
+    <PopSection icon="history" hue={5} title={t('swarmOut.runPage.tries.title', { count: tries.length })} testId="run-page-tries">
+      <ol className="lk-card rp-pad">
         {tries.map((x, i) => (
           <li key={x.key} className="rp-try" data-now={x.now || undefined} data-testid="run-page-try">
             <b>{t('swarmOut.runPage.tries.nth', { n: i + 1 })}</b>
@@ -59,7 +60,7 @@ function Reason({ text }: { text: string }) {
   return (
     <span className="min-w-0">
       <span className={`whitespace-pre-wrap break-words ${long && !open ? 'line-clamp-3' : ''}`}>{text}</span>
-      {long && <button type="button" className={`block ${LINK}`} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{t(open ? 'swarmOut.pop.less' : 'swarmOut.runPage.tries.all')}</button>}
+      {long && <span className="rp-more"><Go down aria-expanded={open} onClick={() => setOpen((v) => !v)}>{t(open ? 'swarmOut.pop.less' : 'swarmOut.runPage.tries.all')}</Go></span>}
     </span>
   );
 }

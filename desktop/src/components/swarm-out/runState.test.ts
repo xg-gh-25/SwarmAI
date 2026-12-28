@@ -45,7 +45,7 @@ describe('one row of the table each', () => {
     const judged = { gates: [{ key: 'judge' as const, state: 'done' as const, by: 'agent' as const, at: before(10), ref: null }], current: null, ask: null, reruns: 0 };
     const done = at(run({ stage: 'accepted', settle: settled('passed'), funnel: judged }), owner({ busy: true, waiting_input: true }));
     expect(done).toMatchObject({ row: 'done', tone: 'ok', live: false, title: '已完成，已合入本机 main', opens: false });
-    expect(done.sub).toMatch(/^会话在 .+ 判定达到完成标准，没有需要你做的$/);
+    expect(done.sub).toMatch(/^会话在 .+ 判定达到完成标准$/);
     expect(at(run({ stage: 'accepted', settle: { ...settled('passed'), code: 'none' } })).title).toBe('已完成');
     expect(at(run({ stage: 'accepted', settle: { code: 'landed', why_not: ['files', 'lessons'], settled: null } })).sub).toContain('还差：');
     for (const [why, title] of [['discarded', '已丢弃'], ['reverted', '已撤回'], ['expired', '已过期'], ['hive_gone', 'Hive 已不在']]) {
@@ -64,7 +64,7 @@ describe('one row of the table each', () => {
     expect(at({ ...r, state_reason: 'answer_refused' }, undefined, [ask({ phase: 'refused', refused: true })])).toMatchObject({ row: 'question', sub: expect.stringContaining('回答没用上') });
     // no card here: the same sentence, from its command
     expect(at(r)).toMatchObject({ row: 'yours', title: '等你回答一个问题，答完它会接着做' });
-    expect(at({ ...r, needs_person: false }, owner(), [ask()])).toMatchObject({ row: 'owner', title: '不用你处理：接下来由派出它的会话回答，SwarmAI 会叫它' });
+    expect(at({ ...r, needs_person: false }, owner(), [ask()])).toMatchObject({ row: 'owner', title: '接下来由派出它的会话回答，SwarmAI 会叫它' });
   });
 
   it('5. waiting on the person otherwise: by their main command', () => {
@@ -119,16 +119,16 @@ describe('one row of the table each', () => {
   });
   it('11. a session has it: working or not, what it does next, what it last said', () => {
     expect(at(run(), owner({ busy: true, said: '最后几个相关测试过了。', said_at: before(2) }))).toMatchObject({ row: 'owner', tone: 'agent', live: true, opens: true,
-      title: '不用你处理：派出它的会话正在工作，接下来由它审查', sub: '会话刚说：“最后几个相关测试过了。” · 2 分钟前' });
-    expect(at(run(), owner({ hub: true }))).toMatchObject({ live: false, title: '不用你处理：接下来由 Swarm Out 会话审查，SwarmAI 会叫它', sub: '已等 1 小时' });
+      title: '派出它的会话正在工作，接下来由它审查', sub: '会话刚说：“最后几个相关测试过了。” · 2 分钟前' });
+    expect(at(run(), owner({ hub: true }))).toMatchObject({ live: false, title: '接下来由 Swarm Out 会话审查，SwarmAI 会叫它', sub: '已等 1 小时' });
     // an older backend: what the run alone tells
-    expect(at(run())).toMatchObject({ row: 'owner', live: false, title: '不用你处理：接下来由派出它的会话审查，SwarmAI 会叫它' });
+    expect(at(run())).toMatchObject({ row: 'owner', live: false, title: '接下来由派出它的会话审查，SwarmAI 会叫它' });
     const next = (over: Partial<SwarmOutRun>) => /会话(.+?)，SwarmAI/.exec(at(run(over), owner()).title)?.[1];
     const gate = (current: 'land' | 'judge') => ({ gates: [], current, ask: null, reruns: 0 });
     expect([next({ funnel: gate('land') }), next({ why: 'judge', funnel: gate('judge') }), next({ why: 'revert', funnel: gate('judge') }), next({ stage: 'stopped', why: 'crashed' })])
       .toEqual(['合入', '判断', '撤回', '决定怎么继续']);
     expect(at(run(), owner({ hub: true, busy: true, handed_over: { at: before(5), from_session: 'old' } }))).toMatchObject({ live: true,
-      title: '不用你处理：原来的会话没有动静，已转给 Swarm Out 会话接手', sub: '提醒过原会话 3 次都没有进展，接手后从审查继续' });
+      title: '原来的会话没有动静，已转给 Swarm Out 会话接手', sub: '提醒过原会话 3 次都没有进展，接手后从审查继续' });
     expect(at(run({ stage: 'stopped', why: 'crashed' }), owner({ hub: true, handed_over: { at: before(5), from_session: 'old' } })).sub).toContain('接手后先决定怎么继续 · ');
   });
 });

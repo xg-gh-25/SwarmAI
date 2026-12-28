@@ -4,8 +4,9 @@
  * Its session or a file is at the right, and neither takes the page away.
  *
  * Top to bottom: back to all tasks, the task it belongs to, which run of it, previous and next;
- * its name, Brain, machine, state and time, and its session; its way; then everything the pop-up
- * has (./RunBody: one body, two frames). What is open is ./openRunPage; the right side is ChatPage's
+ * its name, Brain, machine and time, and the way to its session (the page's main button, unless
+ * the run waits for the person: then their command on the card below is); its way; then
+ * everything the pop-up has (./RunBody: one body, two frames). What is open is ./openRunPage; the right side is ChatPage's
  * (./runSession).
  *
  * Previous and next walk the runs of its task (one sent on its own: the list it was opened from)
@@ -20,21 +21,21 @@
  * @exports RunPage
  */
 import './run.css';
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
 import ConfirmDialog from '../../common/ConfirmDialog';
+import { Act } from '../../look';
 import { useEscape } from '../../../hooks/useLayer';
 import { useRuns } from '../live';
 import { useOpenRun } from '../openSession';
 import { usePlans } from '../PlanView';
 import { shownTitle } from '../runGroups';
-import { DONE_STAGES, stageLabel, stageOf, typingIn } from '../runReview';
+import { DONE_STAGES, stageOf, typingIn, waitsOnPerson } from '../runReview';
 import { displayTitle } from '../title';
 import { RunWay } from '../list/RunWay';
 import { wayOfRun } from '../list/taskModel';
 import '../list/list.css';
-import { TONE_VAR } from '../tone';
 import { runTask, type RunTask } from './planOf';
 import { RunBody } from './RunBody';
 import { RunFacts } from './RunFacts';
@@ -42,6 +43,7 @@ import { answerRunPage, closeRunPage, dropFromRunPage, holdRunPage, leaveRunPage
 import { RunSessionContext } from './runSession';
 import { useOwnClick } from './useOwnClick';
 import { useRunFrame } from './useRunFrame';
+import { useRunScroll } from './useRunScroll';
 
 const NONE: SwarmOutRuns = { runs: [], asks: [], errors: [] };
 const TICK_MS = 30_000;
@@ -95,7 +97,7 @@ export const RunPage = memo(function RunPage({ open, asking, hidden = false, now
           {!data && !failed ? <p className="rp-says" role="status">{t('swarmOut.loading')}</p> : (
             <div className="rp-says" role="alert" data-testid="run-page-none" data-why={data ? 'gone' : 'failed'}>
               <p>{t(data ? 'swarmOut.runPage.gone' : 'swarmOut.runPage.failed')}</p>
-              {!data && <button type="button" className="btn-md btn-secondary" onClick={reload}>{t('swarmOut.review.retry')}</button>}
+              {!data && <Act icon="refresh" onClick={reload}>{t('swarmOut.review.retry')}</Act>}
             </div>
           )}
         </div>
@@ -108,11 +110,7 @@ export const RunPage = memo(function RunPage({ open, asking, hidden = false, now
 
 function Back({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation();
-  return (
-    <button type="button" className="rp-back" onClick={onBack} data-testid="run-page-back">
-      <span className="material-symbols-outlined icon-sm" aria-hidden>arrow_back</span>{t('swarmOut.runPage.all')}
-    </button>
-  );
+  return <Act small icon="arrow_back" onClick={onBack} data-testid="run-page-back">{t('swarmOut.runPage.all')}</Act>;
 }
 
 function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onReload }: {
@@ -171,20 +169,7 @@ function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onRel
     if (session.sid) session.leave(); else onBack();
   }, rootRef, { lasting: true });
 
-  // the changes take the page's height; the rest comes back where it was read
-  const scroller = useRef<HTMLDivElement>(null);
-  const [review, setReview] = useState(false);
-  const reviewing = useRef(false);
-  const at = useRef(0);
-  const onReview = useCallback((on: boolean) => { reviewing.current = on; setReview(on); }, []);
-  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = review ? 0 : at.current; }, [review]);
-  // another run is read from its top
-  const shown = useRef(id);
-  useLayoutEffect(() => {
-    if (shown.current === id) return;
-    shown.current = id; at.current = 0;
-    if (scroller.current) scroller.current.scrollTop = 0;
-  }, [id]);
+  const { review, onReview, scroll } = useRunScroll(id);
   // what had the focus went with the run before: its keys go on working
   useEffect(() => {
     if (!document.activeElement || document.activeElement === document.body) rootRef.current?.focus({ preventScroll: true });
@@ -197,17 +182,15 @@ function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onRel
   const keyed = (label: string, key: string) => t('swarmOut.review.withKey', { label, key });
   const icon = (name: string, label: string, onClick: () => void, testId: string, off = false, key?: string) => (
     // not `disabled`: at the end of the task the button pressed keeps the focus
-    <button type="button" className="icon-btn-lg" onClick={off ? undefined : onClick} aria-disabled={off || undefined} aria-label={label} title={key ? keyed(label, key) : label} data-testid={testId}>
-      <span aria-hidden className="material-symbols-outlined icon-md">{name}</span></button>
+    <Act small icon={name} onClick={off ? undefined : onClick} aria-disabled={off || undefined} aria-label={label} title={key ? keyed(label, key) : label} data-testid={testId} />
   );
   return (
-    <div ref={scroller} className="rp-scroll" data-review={review || undefined} onClickCapture={mark} onKeyDownCapture={mark} data-testid="run-page-scroll"
-      onScroll={(e) => { if (e.target === e.currentTarget && !reviewing.current) at.current = e.currentTarget.scrollTop; }}>
+    <div {...scroll} className="rp-scroll" onClickCapture={mark} onKeyDownCapture={mark} data-testid="run-page-scroll">
       <div className="rp-in">
       <div className="rp-crumb">
         <Back onBack={onBack} />
         {task && task.title.trim() !== title.trim() && <span className="rp-task" title={task.title} data-testid="run-page-task">{displayTitle(task.title)}</span>}
-        <span className="rp-steps">
+        <span className="rp-steps-by">
           {where && <span className="whitespace-nowrap tabular-nums" data-testid="run-page-position">{where}</span>}
           {(frame.can(-1) || frame.can(1)) && <>
             {icon('chevron_left', t('swarmOut.review.previousRun'), () => frame.step(-1), 'run-page-previous', !frame.can(-1), 'K')}
@@ -219,14 +202,14 @@ function Shown({ r, task, title, data, open, hidden, now, rootRef, onBack, onRel
       <header className="rp-head">
         <div>
           <h2 title={r.title} aria-live="polite" data-testid="run-page-title">{title}</h2>
-          <RunFacts r={r} state={stageLabel(stageOf(r), r.why)} now={now} />
+          <RunFacts r={r} now={now} />
         </div>
         {openRun && (
-          <button type="button" className="btn-lg btn-secondary" title={beside ? undefined : keyed(t('swarmOut.runPage.openSession'), 'O')} onClick={() => (beside ? session.leave() : openRun())} data-testid="run-page-session">
-            {t(beside ? 'swarmOut.runPage.closeSession' : 'swarmOut.runPage.openSession')}</button>
+          <Act icon={beside ? 'close' : 'forum'} main={!beside && !waitsOnPerson(r)} title={beside ? undefined : keyed(t('swarmOut.runPage.openSession'), 'O')} onClick={() => (beside ? session.leave() : openRun())} data-testid="run-page-session">
+            {t(beside ? 'swarmOut.runPage.closeSession' : 'swarmOut.runPage.openSession')}</Act>
         )}
       </header>
-      {frame.refreshError && <p className="rp-error" style={{ color: TONE_VAR.error }} role="alert" data-testid="run-page-refresh-error">{frame.refreshError}</p>}
+      {frame.refreshError && <p className="rp-failed" role="alert" data-testid="run-page-refresh-error">{frame.refreshError}</p>}
       {!review && way && <div className="rl rp-way" data-testid="run-page-way"><RunWay {...way} /></div>}
       {/* its own per run: nothing typed, opened or on its way for one run is another's */}
       <RunBody key={id} page frame={frame} rootRef={rootRef} r={r} runs={data.runs} asks={data.asks ?? []} answered={data.answered ?? []} attempts={task?.attempts ?? []}

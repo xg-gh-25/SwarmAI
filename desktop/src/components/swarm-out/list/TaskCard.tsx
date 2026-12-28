@@ -5,7 +5,7 @@
  *
  *  - ``TaskCard``   the whole card: title, how many, the tally, the list. ``brief``: only what
  *                   moves, the rest behind one line (the page's second task and later ones).
- *                   ``focus``: the page's one tinted card (../../look)
+ *                   ``focus``: the page's one tinted card (../../look), else a plain one
  *  - ``TaskTally``  how many runs are in each state, in words
  *  - ``TaskList``   the runs, in steps when some wait for others; it plays the motion
  *                   (./useListMotion)
@@ -15,6 +15,7 @@ import './list.css';
 import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutRun } from '../../../services/swarmOut';
+import { Go } from '../../look';
 import { RunRow } from './RunRow';
 import { MOVES, numberRanges, tallyOf, type TaskRow, type TaskStep, type TaskView } from './taskModel';
 import { useListMotion } from './useListMotion';
@@ -82,14 +83,13 @@ export function TaskCard({ task, brief, side, from, focus, ...rest }: ListProps 
   const one = task.rows.length === 1;
   const name = useTaskTitle(task);
   return (
-    <article className={focus ? 'rl-card lk-focus' : 'rl-card'} data-hue={focus ? 'run' : undefined} data-testid="rl-card" data-task={task.key}>
+    <article className={`rl-card ${focus ? 'lk-focus' : 'lk-card'}`} data-hue={focus ? 'run' : undefined} data-testid="rl-card" data-task={task.key}>
       {!one && <header><h3 title={from ? t('swarmOut.group.from', { title: from }) : undefined}>{name}
         {from && <span className="sr-only"> · {t('swarmOut.group.from', { title: from })}</span>}</h3><small>{side ?? t('swarmOut.list.total', { count: task.rows.length })}</small></header>}
       {!one && <TaskTally task={task} />}
       <TaskList task={task} {...rest} only={short ? (x) => MOVES.includes(x.state) : undefined} />
       {brief && still > 0 && !one && (
-        <button type="button" className="rl-fold" aria-expanded={all} data-testid="rl-fold" onClick={() => setAll(!all)}>
-          {all ? t('swarmOut.list.less') : t('swarmOut.list.still', { count: still })}<span className="material-symbols-outlined icon-sm" aria-hidden>{all ? 'expand_less' : 'expand_more'}</span></button>
+        <p className="rl-rest"><Go down aria-expanded={all} data-testid="rl-fold" onClick={() => setAll(!all)}>{all ? t('swarmOut.list.less') : t('swarmOut.list.still', { count: still })}</Go></p>
       )}
     </article>
   );

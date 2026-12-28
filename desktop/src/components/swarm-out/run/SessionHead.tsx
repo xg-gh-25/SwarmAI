@@ -6,6 +6,7 @@
  */
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Act } from '../../look';
 import { useSharedRuns } from '../runsPoll';
 import { usePlans } from '../PlanView';
 import { shownTitle } from '../runGroups';
@@ -30,8 +31,7 @@ export function SessionHead({ sid, title, state, onBack, named }: {
   useEffect(() => { named.current = name; }, [name, named]);
   return (
     <div className="rp-session-head" data-testid="run-session-head">
-      <button type="button" className="rp-back" onClick={onBack} title={t('swarmOut.runPage.backToDispatch')} data-testid="run-session-back">
-        <span className="material-symbols-outlined icon-sm" aria-hidden>arrow_back</span>{t('swarmOut.runPage.dispatch')}</button>
+      <Act small icon="arrow_back" onClick={onBack} title={t('swarmOut.runPage.backToDispatch')} data-testid="run-session-back">{t('swarmOut.runPage.dispatch')}</Act>
       <span className="material-symbols-outlined icon-sm" aria-hidden data-testid="hive-tab-icon">cloud</span>
       <b title={name}>{name}</b>
       {run && <small title={runWhere(run, null).raw}>{runWhere(run, null).name}</small>}

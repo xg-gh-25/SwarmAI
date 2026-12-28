@@ -6,11 +6,12 @@
  * never from model text: ids and what that call did. Everything else is read live, by every
  * card of a plan from the same two answers (runsPoll: the plan by its id, the runs).
  *
- * One shape at a time:
+ * It stands among other things, so it is never tinted. One shape at a time (../../../components/look):
  *  - the newest card of its plan in this chat (../planCards) is whole: what the call did by
  *    name and when, the title, how many in each state, the list, what the call left to know
- *    (PlanCallNotes), the ways to the Canvas and Swarm Out;
- *  - an earlier one is one line, a button that opens what that call sent;
+ *    (PlanCallNotes), at its foot the action that shows the list in the Canvas and the way on
+ *    to Swarm Out;
+ *  - an earlier one is one row whose chevron opens what that call sent;
  *  - while this chat's Canvas shows its Hive Runs (utils/canvasRuns) the newest one is its
  *    title and counts, and says where the list is;
  *  - once everything is done it is title, counts and when that was; the list on demand, and
@@ -35,6 +36,7 @@ import { placesOf } from '../../../components/swarm-out/PlanView';
 import { boardParts, clock } from '../../../components/swarm-out/runReview';
 import { reloadPlan, reloadRuns, usePlanView, useSharedRuns } from '../../../components/swarm-out/runsPoll';
 import { displayTitle } from '../../../components/swarm-out/title';
+import { Act, Chevron, Go } from '../../../components/look';
 import { TaskFrame, TaskList, TaskTally } from '../../../components/swarm-out/list/TaskCard';
 import { taskOfPlan, type TaskRow, type TaskView } from '../../../components/swarm-out/list/taskModel';
 import { useNow } from '../../../hooks/useNow';
@@ -141,11 +143,11 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
     went={(wp) => wentSince(byWp.get(wp), block.at)} dropped={(wp) => !!byWp.get(wp)?.dropped} has={(id) => !!plan && hasDispatch(plan, id)} />;
   const unread = failed && !plan ? (
     <p className="pc-note" role="status" data-testid="plan-card-unread">{t('chat.swarmOut.plan.unreadable')}{' '}
-      <button type="button" className="rl-link" onClick={() => reloadPlan(block.planId)}>{t('swarmOut.hiveTab.tryAgain')}</button></p>
+      <Act small icon="refresh" onClick={() => reloadPlan(block.planId)}>{t('swarmOut.hiveTab.tryAgain')}</Act></p>
   ) : !task ? <p className="pc-note" role="status" data-testid="plan-card-loading">{t('swarmOut.loading')}</p> : null;
   const stale = answer.failed && (
     <p className="pc-note" role="status" data-testid="plan-card-stale">{t('swarmOut.runsUnreadable')}{' '}
-      <button type="button" className="rl-link" onClick={reloadRuns}>{t('swarmOut.hiveTab.tryAgain')}</button></p>
+      <Act small icon="refresh" onClick={reloadRuns}>{t('swarmOut.hiveTab.tryAgain')}</Act></p>
   );
   const list = (only?: (x: TaskRow) => boolean) => task && (
     <TaskList task={task} now={now} settling={!answer.data} only={only} asksElsewhere={readOnly || line} onReload={reloadRuns}
@@ -156,11 +158,10 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
   if (line) {
     const ofCall = new Set([...block.sent, ...block.notSent].map((x) => x.wp));
     const said = <PlanCallSaid block={block} nameOf={nameOf} now={now} brief hint={place === 'after' ? t('chat.swarmOut.plan.above') : undefined} />;
-    body = ofCall.size + block.dirty.length === 0 && block.did !== 'unsure' ? <div className="pc-line" data-testid="plan-card-bar">{said}</div> : (
+    body = ofCall.size + block.dirty.length === 0 && block.did !== 'unsure' ? <div className="lk-row" data-testid="plan-card-bar">{said}</div> : (
       <>
-        <button type="button" className="pc-line" data-testid="plan-card-bar" aria-expanded={callOpen} onClick={() => setCallOpen(!callOpen)}>
-          {said}<span className="material-symbols-outlined icon-sm pc-more" aria-hidden>{callOpen ? 'expand_less' : 'expand_more'}</span></button>
-        {callOpen && <TaskFrame className="pc-under" testid="plan-card-call">{unread}{stale}{notes}{list((x) => ofCall.has(wpOf(x)))}</TaskFrame>}
+        <button type="button" className="lk-row text-left" data-testid="plan-card-bar" aria-expanded={callOpen} onClick={() => setCallOpen(!callOpen)}>{said}<Chevron down /></button>
+        {callOpen && <TaskFrame className="lk-body" testid="plan-card-call">{unread}{stale}{notes}{list((x) => ofCall.has(wpOf(x)))}</TaskFrame>}
       </>
     );
   } else {
@@ -190,13 +191,11 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
         {((mine && !inCanvas) || (finished && !!task && !inCanvas) || (!readOnly && !!bridge.showSwarmOut)) && (
           <footer>
             {finished && task && !inCanvas && (
-              <button type="button" className="btn-sm btn-secondary" data-testid="plan-card-runs" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>
-                {runsOpen ? t('chat.swarmOut.plan.hide') : t('chat.swarmOut.plan.show', { count: task.rows.length })}</button>
+              <Act small icon="format_list_numbered" data-testid="plan-card-runs" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>
+                {runsOpen ? t('chat.swarmOut.plan.hide') : t('chat.swarmOut.plan.show', { count: task.rows.length })}</Act>
             )}
-            {mine && !inCanvas && <button type="button" className="btn-sm btn-secondary" data-testid="plan-card-canvas"
-              onClick={() => openCanvasRuns({ sessionId })}>{t('sessionRuns.viewInCanvas')}</button>}
-            {!readOnly && bridge.showSwarmOut && <button type="button" className="btn-sm btn-secondary" data-testid="plan-card-swarm-out"
-              onClick={() => bridge.showSwarmOut?.()}>{t('chat.swarmOut.dispatch.view')}</button>}
+            {mine && !inCanvas && <Act small icon="dock_to_left" data-testid="plan-card-canvas" onClick={() => openCanvasRuns({ sessionId })}>{t('sessionRuns.viewInCanvas')}</Act>}
+            {!readOnly && bridge.showSwarmOut && <Go data-testid="plan-card-swarm-out" onClick={() => bridge.showSwarmOut?.()}>{t('chat.swarmOut.dispatch.view')}</Go>}
           </footer>
         )}
       </>
@@ -204,7 +203,7 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
   }
   return (
     <>
-      <div ref={root} tabIndex={-1} className="pc" data-testid="plan-card" data-plan={block.planId} data-shape={line ? 'line' : 'card'}
+      <div ref={root} tabIndex={-1} className={`pc ${line ? 'lk-open' : 'lk-card'}`} data-testid="plan-card" data-plan={block.planId} data-shape={line ? 'line' : 'card'} data-open={(line && callOpen) || undefined}
         onFocus={() => { focusIn.current = true; }} onBlur={() => { focusIn.current = false; }} onInputCapture={answers} onClickCapture={answers}>
         {body}
       </div>

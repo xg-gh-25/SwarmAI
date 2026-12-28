@@ -405,7 +405,7 @@ features:
   - id: runs-grouped-plan-g7k2
     title: The runs of one piece of work are one numbered list in the Canvas's Hive Runs, and J walks them
     reach: Dispatch two tasks with one dispatch-many from a chat tab, open the tab's Canvas Runs
-    expect: One card named after the work lists both runs, each with its way in five steps; a run opens its pop-up saying the work and 1 / 2; J goes to the second run
+    expect: One card named after the work lists both runs, each with its way in five steps; a run opens its pop-up saying the work and 1 / 2, with its state and commands in one card; J goes to the second run
     target: app
     owns:
       - desktop/src/components/swarm-out/runGroups.ts
@@ -414,7 +414,7 @@ features:
   - id: run-popup-changes-n5xw
     title: A finished Hive run is read on its page, changes included, with its session beside it
     reach: In the Swarm Out tab open the last 7 days, show every task, click a finished one; read its changes one by one, go back; open its session, go back to the dispatch chat; then all tasks
-    expect: The run is a page in the list's place that says once that it is done and merged, shows its way in five steps and the opening of the Hive's reply with the rest one click away, shows each changed file's difference in place and returns to the result; its session opens at the right, read only, while the page stays; all tasks brings the list back; nothing is taken back or merged by looking
+    expect: The run is a page in the list's place that says once, in its one tinted card, that it is done and merged and nothing is to do, shows its way in five steps and the opening of the Hive's reply with the rest one click away, shows each changed file's difference in place and returns to the result; its session opens at the right, read only, while the page stays; all tasks brings the list back; nothing is taken back or merged by looking
     target: app
     owns:
       - desktop/src/components/swarm-out/run/

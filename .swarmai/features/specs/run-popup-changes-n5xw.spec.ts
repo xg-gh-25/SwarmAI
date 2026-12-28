@@ -66,6 +66,7 @@ test('a finished run: its result, its changes, its session beside it and back, a
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(dashboard.getByTestId('history-show-all')).toBeHidden();
   await expect(run.getByTestId('swarm-out-review-state')).toHaveText('Done, merged into main on this machine');
+  await expect(run.getByTestId('swarm-out-review-turn')).toContainText('Nothing for you to do');
   await expect(run.getByTestId('run-page-way').locator('.rl-step')).toHaveCount(5);
   await expect(run.getByTestId('swarm-out-review-report')).toContainText('One upgrade runs at a time now');
   await expect(run.getByTestId('swarm-out-review-report')).not.toContainText('What changed');

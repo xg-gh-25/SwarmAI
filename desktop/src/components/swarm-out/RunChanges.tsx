@@ -15,8 +15,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { computeLineDiff, type DiffLine } from '../../utils/lineDiff';
 import { DiffRow, diffGutterWidth } from '../common/DiffRow';
+import { Act, Chevron, Tag } from '../look';
 import { baseName, dirOf, type ChangedFile, type RepoChanges } from './changedFiles';
-import { muted } from './popParts';
+import { Lines, muted } from './popParts';
 import { OK_TEXT, refusalText, UNSEEN, WARN_TEXT } from './runText';
 import { TONE_VAR } from './tone';
 import type { FileView, RepoReview, TakeBack } from './useTakeBack';
@@ -28,27 +29,27 @@ const FIRST_ROWS = 1200;
 
 export interface At { url: string; path: string }
 
-/** One changed file as a row: its name, its folder, its lines. */
+/** One changed file as a row: its name, its folder, its lines. One whose change cannot be shown is no button. */
 export function FileButton({ file, care = false, on = false, wrap = false, twin = false, onClick }: {
   file: ChangedFile; care?: boolean; on?: boolean;
-  /** a narrow list: the whole name over as many lines as it needs, no folder */
+  /** beside the change it shows: the whole name over as many lines as it needs, no folder; the
+   *  one shown is filled */
   wrap?: boolean;
   /** another file listed has the same name: its folder tells them apart */
   twin?: boolean; onClick?: () => void;
 }) {
   const { t } = useTranslation();
-  return (
-    <button type="button" disabled={!onClick} onClick={onClick} title={file.path} aria-current={on || undefined}
-      data-testid="swarm-out-review-repo-file" data-path={file.path} data-care={care || undefined}
-      className={`flex w-full items-baseline gap-2.5 px-3.5 text-left text-body hover:bg-[var(--color-hover)] disabled:hover:bg-transparent ${
-        wrap ? `py-[5px] ${twin ? 'flex-wrap' : ''}` : 'py-[7px]'} ${on ? 'bg-[var(--color-hover)]' : ''}`}>
-      <span className={`text-[var(--color-text)] ${wrap ? 'min-w-0 [overflow-wrap:anywhere]' : 'max-w-[70%] shrink-0 truncate'}`}>{baseName(file.path)}</span>
-      {!wrap && <span className={`min-w-0 truncate text-small ${muted}`}>{dirOf(file.path)}</span>}
-      {care && <span className="shrink-0 whitespace-nowrap text-small" style={{ color: WARN_TEXT }}>{t('swarmOut.pop.changes.care')}</span>}
-      <span className={`ml-auto shrink-0 whitespace-nowrap text-small tabular-nums ${muted}`}>+{file.added ?? '?'} −{file.deleted ?? '?'}</span>
-      {wrap && twin && <span className={`basis-full break-words text-small ${muted}`}>{dirOf(file.path)}</span>}
-    </button>
+  const folder = wrap ? twin : true;
+  const about = { title: file.path, 'data-testid': 'swarm-out-review-repo-file', 'data-path': file.path, 'data-care': care || undefined, 'data-wrap': wrap || undefined };
+  const row = (
+    <>
+      <span className="lk-say"><span className={wrap ? undefined : 'lk-cut'}>{baseName(file.path)}</span>{folder && dirOf(file.path) && <small className={wrap ? undefined : 'lk-cut'}>{dirOf(file.path)}</small>}</span>
+      {care && !wrap && <Tag hue="soon">{t('swarmOut.pop.changes.care')}</Tag>}
+      <span className="rp-side-say"><Lines added={file.added} deleted={file.deleted} /></span>
+    </>
   );
+  return onClick ? <button type="button" className="lk-row rp-changed text-left" {...about} aria-current={on || undefined} onClick={onClick}>{row}<Chevron /></button>
+    : <div className="lk-row rp-changed" {...about}>{row}</div>;
 }
 
 export function RunChanges({ repos, back, at, onPick, canLand, onByHand, read, onRetry }: {
@@ -91,20 +92,19 @@ export function RunChanges({ repos, back, at, onPick, canLand, onByHand, read, o
   const shown = at ? repos.find((x) => x.url === at.url) : undefined;
   const picked = shown && at ? [...shown.care, ...shown.code, ...shown.tests].find((f) => f.path === at.path) : undefined;
   return (
-    <div className="mt-3.5 grid min-h-0 flex-1 grid-rows-[minmax(0,38%)_minmax(0,1fr)] border-t border-[var(--color-border)] @min-[820px]:grid-cols-[340px_minmax(0,1fr)] @min-[820px]:grid-rows-[minmax(0,1fr)]"
-      data-testid="swarm-out-review-page">
-      <div ref={list} className="min-h-0 overflow-auto border-b border-[var(--color-border)] py-2 @min-[820px]:border-b-0 @min-[820px]:border-r">
+    <div className="lk-card rp-changes" data-testid="swarm-out-review-page">
+      <div ref={list} className="rp-changes-list">
         {repos.length === 0 && (
-          <div className={`flex flex-wrap items-center gap-2 px-3.5 pt-2 text-body ${muted}`} role="status" data-testid="swarm-out-review-page-empty" data-read={read}>
+          <div className="rp-in-rows" role="status" data-testid="swarm-out-review-page-empty" data-read={read}>
             {t(read === 'no' ? 'swarmOut.loading' : read === 'failed' ? 'swarmOut.detail.failed' : 'swarmOut.pop.land.nothing')}
-            {read === 'failed' && <button type="button" className="btn-sm btn-secondary" onClick={onRetry}>{t('swarmOut.review.retry')}</button>}
+            {read === 'failed' && <> <Act small icon="refresh" onClick={onRetry}>{t('swarmOut.review.retry')}</Act></>}
           </div>
         )}
         {repos.map((x) => {
           const s = x.url ? back.repos[x.url] : undefined;
           const group = (label: string, files: ChangedFile[], care = false) => files.length > 0 && (
-            <div>
-              <div className={`px-3.5 pb-1 pt-3 text-small font-semibold ${muted}`}>{label}</div>
+            <div className="rp-group">
+              <p>{label}{!care && <span className="lk-count">{files.length}</span>}</p>
               {files.map((f) => (
                 <FileButton key={f.path} file={f} care={care} wrap twin={(names.get(baseName(f.path)) ?? 0) > 1} on={!!at && at.url === x.url && at.path === f.path}
                   onClick={x.url ? () => { onPick({ url: x.url!, path: f.path }); open(x.url!, f.path); } : undefined} />
@@ -113,12 +113,12 @@ export function RunChanges({ repos, back, at, onPick, canLand, onByHand, read, o
           );
           return (
             <div key={x.dir} data-testid="swarm-out-return" data-repo={x.name} className={repos.length > 1 ? 'pb-3' : ''}>
-              {repos.length > 1 && <div className="truncate px-3.5 pt-2 text-body font-semibold text-[var(--color-text)]" title={x.dir}>{x.name}</div>}
+              {repos.length > 1 && <div className="rp-in-rows rp-repo-name lk-cut" title={x.dir}>{x.name}</div>}
               <RepoNotes x={x} s={s} canLand={canLand} onRetake={() => x.url && back.retake(x.url)} onByHand={onByHand?.(x.dir)} />
               {group(t('swarmOut.pop.changes.careFirst', { count: x.care.length }), x.care, true)}
-              {group(t('swarmOut.pop.changes.code', { count: x.code.length }), x.code)}
-              {group(t('swarmOut.pop.changes.tests', { count: x.tests.length }), x.tests)}
-              {x.unlisted > 0 && <div className={`px-3.5 py-1.5 text-small ${muted}`}>{t('swarmOut.detail.moreFiles', { count: x.unlisted })}</div>}
+              {group(t('swarmOut.pop.changes.code'), x.code)}
+              {group(t('swarmOut.pop.changes.tests'), x.tests)}
+              {x.unlisted > 0 && <p className="rp-in-rows">{t('swarmOut.detail.moreFiles', { count: x.unlisted })}</p>}
               <Commits x={x} s={s} />
             </div>
           );
@@ -129,7 +129,7 @@ export function RunChanges({ repos, back, at, onPick, canLand, onByHand, read, o
           <>
             <div className="px-4 pb-2.5 text-body text-[var(--color-text)]">
               <span className="break-all font-mono text-small">{picked.path}</span>
-              <span className={`ml-2 whitespace-nowrap text-small tabular-nums ${muted}`}>+{picked.added ?? '?'} −{picked.deleted ?? '?'}</span>
+              <span className="ml-2"><Lines added={picked.added} deleted={picked.deleted} /></span>
             </div>
             <Difference key={atKey} view={view} onRetry={() => open(at!.url, at!.path)} />
           </>
@@ -151,7 +151,7 @@ function RepoNotes({ x, s, canLand, onRetake, onByHand }: {
   // merged already, or kept as one that cannot be: known from before the pop-up opened
   const merged = !!s?.landed;
   const handOnly = canLand && !merged && s?.handOnly;
-  const note = 'break-words px-3.5 pt-2 text-small';
+  const note = 'break-words px-3 pt-2 text-small';
   const amber = { color: WARN_TEXT };
   return (
     <>
@@ -180,9 +180,9 @@ function RepoNotes({ x, s, canLand, onRetake, onByHand }: {
       {!merged && canLand && rev?.checkout_dirty && <div className={note} style={amber} data-testid="swarm-out-return-dirty">{t('swarmOut.pop.land.dirty')}</div>}
       {s?.error && <div className={note} style={{ color: TONE_VAR.error }} role="alert" data-testid="swarm-out-return-error">{refusalText(t, s.error)}</div>}
       {canLand && !merged && (s?.error || handOnly || !x.url) && (
-        <div className="flex flex-wrap gap-2 px-3.5 pt-2">
-          {s?.error && <button type="button" className="btn-sm btn-secondary" disabled={s.busy} onClick={onRetake} data-testid="swarm-out-return-retake">{t('swarmOut.pop.land.retake')}</button>}
-          {onByHand && <button type="button" className="btn-sm btn-secondary" disabled={s?.busy} onClick={onByHand} data-testid="swarm-out-return-by-hand">{t('swarmOut.pop.land.byHand')}</button>}
+        <div className="lk-acts px-3 pt-2">
+          {s?.error && <Act small icon="refresh" disabled={s.busy} onClick={onRetake} data-testid="swarm-out-return-retake">{t('swarmOut.pop.land.retake')}</Act>}
+          {onByHand && <Act small icon="done_all" disabled={s?.busy} onClick={onByHand} data-testid="swarm-out-return-by-hand">{t('swarmOut.pop.land.byHand')}</Act>}
         </div>
       )}
     </>
@@ -197,7 +197,7 @@ function Commits({ x, s }: { x: RepoChanges; s: RepoReview | undefined }) {
   const list = rev ? rev.commits : x.commits.map((sha) => ({ sha, subject: '' }));
   if (list.length === 0) return null;
   return (
-    <div className={`px-3.5 pt-3 text-small ${muted}`} data-testid="swarm-out-review-commits">
+    <div className={`px-3 pt-3 text-small ${muted}`} data-testid="swarm-out-review-commits">
       <div className="pb-1 font-semibold">{t('swarmOut.pop.changes.commits', { count: x.commitsTotal || list.length })}</div>
       {list.map((c) => <div key={c.sha} className="truncate" title={c.subject || c.sha}><span className="font-mono">{c.sha.slice(0, 9)}</span> {c.subject}</div>)}
       {rev && <div className="mt-1.5 break-all">{t('swarmOut.pop.changes.fullDiff')}<span className="select-all font-mono">git diff {rev.base.slice(0, 12)} {rev.ref}</span></div>}
@@ -219,7 +219,7 @@ function Difference({ view, onRetry }: { view: FileView | undefined; onRetry: ()
     return (
       <>
         {said(t('swarmOut.pop.changes.failed', { error: view.error }), true)}
-        <button type="button" className="btn-sm btn-secondary mx-4 mt-2" onClick={onRetry} data-testid="swarm-out-review-diff-retry">{t('swarmOut.review.retry')}</button>
+        <p className="mx-4 mt-2"><Act small icon="refresh" onClick={onRetry} data-testid="swarm-out-review-diff-retry">{t('swarmOut.review.retry')}</Act></p>
       </>
     );
   }
@@ -270,7 +270,7 @@ function Hunks({ base, tip }: { base: string; tip: string }) {
   const unfold = (at: number) => setOpen((s) => new Set(s).add(at));
   const more = (at: number, count: number) => (
     <button key={`gap-${at}`} type="button" onClick={() => unfold(at)} data-testid="swarm-out-review-gap"
-      className={`block w-full px-4 py-1 text-left font-sans text-small hover:bg-[var(--color-hover)] ${muted}`}>{t('swarmOut.pop.changes.gap', { count })}</button>
+      className="rp-gap-row"><span className="material-symbols-outlined icon-sm" aria-hidden>unfold_more</span>{t('swarmOut.pop.changes.gap', { count })}</button>
   );
   const rows = (from: number, to: number) => lines.slice(from, to).map((l, i) => <DiffRow key={from + i} line={l} gutterWidth={width} />);
   return (

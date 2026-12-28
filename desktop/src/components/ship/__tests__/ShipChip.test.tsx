@@ -78,7 +78,7 @@ describe('ShipChip', () => {
 });
 
 describe('the Hive run pop-up', () => {
-  const way = (r: SwarmOutRun) => render(<RunSide r={r} res={null} runs={[r]} color="red" owner={null} decisions={null} attempts={[]} records={[]} open={null} onOpen={() => {}} asks={[]}
+  const way = (r: SwarmOutRun) => render(<RunSide r={r} res={null} owner={null} decisions={null} records={[]} open={null} onOpen={() => {}} asks={[]}
     now={Date.parse('2026-12-01T10:00:00Z')} />);
   const run = (o: Partial<SwarmOutRun>): SwarmOutRun => ({
     dispatch_id: 'd_1', hive_id: 'h', hive: 'hive-1', session_id: 's', title: 't', origin: 'o',

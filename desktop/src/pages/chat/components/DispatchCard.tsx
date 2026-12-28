@@ -4,9 +4,9 @@
  * nothing did. The block is the backend's (core/swarm_out_card), built from this
  * machine's dispatch log row, never from model text; it renders in any chat tab.
  *
- * The ItemBox look of the turn cards (ItemRows): the status in the title line, the
- * title and brief, one row per field (name · value · a grey "why"), the actions in the
- * last line. Three variants:
+ * A plain card in the look of the plan card (PlanCard, planCard.css; components/look): what the
+ * call did and the run's state as a tag in the head line, the title and brief, a fact per field
+ * (name, value, a quieter "why"), the actions at the foot. Three variants:
  * - gone out: the run's status as the Swarm Out panel shows it (its stage, from Swarm
  *   Out's one shared runs poll, components/swarm-out/runsPoll), "View in Canvas" (the
  *   dispatching tab's Canvas Runs tab), "View in Swarm Out" and "Open Hive session";
@@ -18,6 +18,7 @@
  *
  * @exports DispatchCard, useDispatchedRun, useRunsPoll, reloadRunsPoll, hiveReasonLabel, syncLabel, liveWord
  */
+import './planCard.css';
 import { useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -25,9 +26,10 @@ import type { SwarmOutDispatchContent } from '../../../types';
 import type { SwarmOutRun, SwarmOutRuns } from '../../../services/swarmOut';
 import { POLL_MS, _resetSharedPolls, answersFor, reloadRuns, useSharedRuns } from '../../../components/swarm-out/runsPoll';
 import { isRemoteId } from '../../../services/remoteSession';
+import { Act, Go, Icon, Tag, type Hue } from '../../../components/look';
 import { getOverlayCtxBridge } from '../../../components/layout/overlayRegistry';
 import { openOverlayAt } from '../../../utils/overlayTarget';
-import { dotStyle, runTone, type Tone } from '../../../components/swarm-out/tone';
+import { runTone, type Tone } from '../../../components/swarm-out/tone';
 import { STAGE_TONE_KIND, stageOf, stageWord } from '../../../components/swarm-out/stage';
 import { tf } from '../tf';
 import { openCanvasRuns } from '../../../utils/canvasRuns';
@@ -124,32 +126,14 @@ function clock(iso: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-// ── layout ─────────────────────────────────────────────────────────────────────
+// ── the card ───────────────────────────────────────────────────────────────────
 
-/** The card's frame and its head bar. */
-const BOX = 'w-full rounded-[10px] border border-[var(--color-border)] bg-[var(--color-card)]';
-const BAR = 'flex items-baseline gap-2 px-3 py-1.5 border-b border-[var(--color-border)] text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--color-text-dim)]';
-const TONE_TEXT: Record<Tone, string> = {
-  ok: 'text-[var(--color-status-success)]', busy: 'text-[var(--color-primary)]',
-  attention: 'text-[var(--color-status-warning)]', error: 'text-[var(--color-status-error)]',
-  unknown: 'text-[var(--color-text-dim)]',
-};
+const HUE: Record<Tone, Hue> = { ok: 'good', busy: 'run', attention: 'soon', error: 'error', unknown: 'off' };
 
+/** One fact of what was sent; ``why``: a quieter word after it. */
 function Row({ k, children, why, testId }: { k: string; children: ReactNode; why?: string | null; testId: string }) {
-  return (
-    <li data-testid={testId}
-      className="grid grid-cols-[128px_minmax(0,1fr)_auto] items-baseline gap-4 px-3.5 py-[7px]">
-      <span className="text-[12.5px] text-[var(--color-text-muted)]">{k}</span>
-      <span className="min-w-0 text-[13px] text-[var(--color-text)] break-words">{children}</span>
-      <span className="whitespace-nowrap text-[12px] text-[var(--color-text-dim)]">{why ?? ''}</span>
-    </li>
-  );
+  return <div className="lk-fact" data-testid={testId}><dt>{k}</dt><dd>{children}{why && <small> · {why}</small>}</dd></div>;
 }
-
-const Chip = ({ children }: { children: ReactNode }) => (
-  <span className="mr-1.5 inline-block rounded-[5px] bg-[var(--color-hover)] px-2 text-[12px] text-[var(--color-text-secondary)]">{children}</span>
-);
-const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono text-[12.5px]">{children}</span>;
 
 export function DispatchCard({ block, sessionId }: {
   block: SwarmOutDispatchContent;
@@ -170,24 +154,11 @@ export function DispatchCard({ block, sessionId }: {
     'Do this on this machine (Swarm Out refused it: {{why}}). {{title}}\n\n{{task}}',
     { why: block.error ?? '', title: block.title, task: block.task ?? '' }));
 
-  const status = block.ok
-    ? <span className={TONE_TEXT.ok}>✓ {k('ok', 'Dispatched to a Hive')}</span>
-    : unsure
-      ? <span className={TONE_TEXT.attention}>? {k('unsure', 'Not sure it was dispatched')}</span>
-      : refused
-        ? <span className={TONE_TEXT.error}>✕ {k('refused', 'Refused')}</span>
-        : <span className={TONE_TEXT.error}>✕ {k('failed', 'Not dispatched')}</span>;
-  let live: ReactNode = null;
-  if (run) {
-    const stage = run.stage ? stageOf(run) : null;
-    const tone = stage ? STAGE_TONE_KIND[stage] : runTone(run);
-    const label = liveWord(t, run);
-    live = (
-      <span data-testid="dispatch-live" data-tone={tone} data-stage={stage ?? undefined} className={`inline-flex items-center gap-1.5 ${TONE_TEXT[tone]}`}>
-        <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full" style={dotStyle(tone)} />{label}
-      </span>
-    );
-  }
+  const [kind, icon, said] = block.ok ? ['sent', 'send', k('ok', 'Dispatched to a Hive')]
+    : unsure ? ['unsure', 'help', k('unsure', 'Not sure it was dispatched')]
+      : refused ? ['failed', 'block', k('refused', 'Refused')] : ['failed', 'error', k('failed', 'Not dispatched')];
+  const stage = run?.stage ? stageOf(run) : null;
+  const tone = run ? (stage ? STAGE_TONE_KIND[stage] : runTone(run)) : null;
 
   // the listed run's session, which a correction may have moved to a new round, and only
   // while its commands include opening it (a discarded run's do not); before the run is
@@ -196,88 +167,66 @@ export function DispatchCard({ block, sessionId }: {
   const opens = run?.actions?.find((a) => a.key === 'open_session');
   const canOpen = block.ok && isRemoteId(sid) && !!bridge.openHiveSession && (!run?.actions || !!opens);
   const open = () => bridge.openHiveSession?.(sid as string, `${block.title} · ${block.hive ?? ''}`, opens?.variant === 'read_only');
-  // the mode of the Project Agent; how this task runs (and its profile) is its own row
-  const agent = [block.mode].filter((x): x is string => !!x);
   const hiveLoad = hiveLoadLabel(t, block.hiveOpen, block.hiveCapacity);
   const overCapacity = hiveLoad != null && (block.hiveOpen ?? 0) > (block.hiveCapacity ?? 0);
+  const hint = block.dispatchId ? <>{k('id', 'Dispatch')} <code>{block.dispatchId}</code></>
+    : refused && block.needsPrivate ? (block.task ? k('doHereHint', 'It can be done on this machine') : k('doHereAsk', 'It can be done on this machine: say "do it here"'))
+      : !block.ok && !unsure ? k('retryHint', 'Once it is fixed, say "send it again"') : null;
+  // the run did not run the way it was dispatched to (backend execution_check); worded with this
+  // card's own t: components/swarm-out/live loads the locale module itself, which every test that
+  // mocks react-i18next refuses
+  const differs = run?.result?.execution_check?.state === 'differs' ? run.result.execution_check.why : null;
 
   return (
-    <div data-testid="dispatch-card" data-ok={String(block.ok)} data-unsure={String(unsure)} className={BOX}>
-      <div data-testid="dispatch-status" className={BAR}>
-        <span className="whitespace-nowrap">{status}</span>
-        <span className="ml-auto flex items-center gap-3.5 pl-3 whitespace-nowrap normal-case tracking-normal font-normal">
-          {live}<span>{clock(block.at)}</span>
-        </span>
+    <div data-testid="dispatch-card" data-ok={String(block.ok)} data-unsure={String(unsure)} className="pc lk-card">
+      <div className="pc-bar">
+        <span className="pc-out" data-kind={kind} data-testid="dispatch-status"><Icon n={icon} /><b>{said}</b></span>
+        {run && tone && (
+          <span data-testid="dispatch-live" data-tone={tone} data-stage={stage ?? undefined}><Tag hue={HUE[tone]}>{liveWord(t, run)}</Tag></span>
+        )}
+        <small className="pc-when">{clock(block.at)}</small>
       </div>
       {!block.ok && (
-        <div data-testid="dispatch-error"
-          className="border-b border-[var(--color-border)] px-3.5 py-2.5 bg-[color-mix(in_srgb,var(--color-status-error)_7%,transparent)]">
-          <div className="text-[13px] text-[var(--color-text)] break-words">{block.error}</div>
-          <div className="mt-0.5 text-[12.5px] text-[var(--color-text-secondary)]">
+        <div className="pc-error" data-testid="dispatch-error">
+          <span className="lk-bar" data-hue={unsure ? 'soon' : 'error'} aria-hidden />
+          <div>{block.error}<small>
             {unsure ? k('maybeRunning', 'It may already be running on the Hive: look in Swarm Out before sending it again.')
               : refused ? k('refusedNothing', 'Nothing was sent: no Hive was contacted and the Brain was not synced.')
-                : k('nothingSent', 'Nothing was sent to a Hive.')}
-          </div>
+                : k('nothingSent', 'Nothing was sent to a Hive.')}</small></div>
         </div>
       )}
       {(block.title || block.brief) && (
-        <div className={`px-3.5 pt-3 ${block.ok ? 'pb-3 border-b border-[var(--color-border)]' : 'pb-1.5'}`}>
-          <div data-testid="dispatch-title" className="text-[15px] font-semibold text-[var(--color-text)] break-words">{block.title}</div>
-          {block.brief && <div data-testid="dispatch-brief" className="mt-[3px] text-[13.5px] text-[var(--color-text-secondary)] break-words">{block.brief}</div>}
+        <div className="pc-in">
+          <h3 data-testid="dispatch-title">{block.title}</h3>
+          {block.brief && <p className="pc-told" data-testid="dispatch-brief">{block.brief}</p>}
         </div>
       )}
-      <ul className="flex flex-col divide-y divide-[var(--color-border)]">
+      <dl className="pc-facts">
         {block.hive && (
           <Row testId="dispatch-row-hive" k={k('row.hive', 'Hive')} why={hiveReasonLabel(t, block.hiveReason)}>
-            {block.hive}
-            {hiveLoad && (
-              <span data-testid="dispatch-hive-load"
-                className={`ml-2 text-[12px] ${overCapacity ? 'text-[var(--color-status-warning)]' : 'text-[var(--color-text-muted)]'}`}>
-                {hiveLoad}
-              </span>
-            )}
+            {block.hive}{hiveLoad && <small data-tone={overCapacity ? 'soon' : undefined}> · <span data-testid="dispatch-hive-load">{hiveLoad}</span></small>}
           </Row>
         )}
         {block.brain && <Row testId="dispatch-row-brain" k={k('row.brain', 'Brain')}>{brainName(t, block.brain)}</Row>}
-        {block.ok && (agent.length > 0 || block.revision) && (
+        {block.ok && (block.mode || block.revision) && (
           <Row testId="dispatch-row-agent" k={tf(t, 'swarmOut.card.agentDefault', 'Project Agent')} why={syncLabel(t, block.brainSync)}>
-            {agent.map((a) => <Chip key={a}>{a}</Chip>)}
-            {block.revision && <span className="text-[var(--color-text-muted)]">{k('revision', 'definition')} <Mono>{block.revision.slice(0, 8)}</Mono></span>}
+            {block.mode}{block.revision && <small>{block.mode && ' · '}{k('revision', 'definition')} <code>{block.revision.slice(0, 8)}</code></small>}
           </Row>
         )}
         {block.ok && block.execution && (
           <Row testId="dispatch-row-execution" k={k('row.execution', 'Runs')}>
             {block.execution === 'native' ? k('native', 'done directly in the session, no pipeline')
               : k('pipeline', 'pipeline · {{profile}}', { profile: block.profile ?? '?' })}
-            {/* the reason is a sentence: it wraps under the value, not in the one-line column */}
-            {block.executionWhy && (
-              <span data-testid="dispatch-execution-why" className="block text-[12px] text-[var(--color-text-dim)]">
-                {block.executionWhy}
-              </span>
-            )}
-            {/* the run did not run the way it was dispatched to (backend execution_check) */}
-            {/* (worded here with this card's own t: components/swarm-out/live loads the
-                locale module itself, which every test that mocks react-i18next refuses) */}
-            {run?.result?.execution_check?.state === 'differs' && run.result.execution_check.why && (
-              <span data-testid="dispatch-execution-differs" className={`block text-[12.5px] ${TONE_TEXT.attention}`}>
-                ⚠ {t('swarmOut.execution.differs', { why: t(`swarmOut.execution.${run.result.execution_check.why}`) })}
-              </span>
-            )}
+            {block.executionWhy && <small className="block" data-testid="dispatch-execution-why">{block.executionWhy}</small>}
+            {differs && <small className="block" data-tone="soon" data-testid="dispatch-execution-differs">{t('swarmOut.execution.differs', { why: t(`swarmOut.execution.${differs}`) })}</small>}
           </Row>
         )}
         {block.ok && block.repos.map((r) => (
-          <Row key={`${r.name}@${r.ref}`} testId="dispatch-row-repo" k={k('row.repo', 'Repository')} why={k('commit', "this machine's commit")}>
-            {r.name} @ {r.ref ?? '?'} {r.sha && <Mono>{r.sha.slice(0, 8)}</Mono>}
-            {r.access === 'read' && (
-              <span data-testid="dispatch-repo-readonly" className="ml-1.5 text-[12.5px] text-[var(--color-text-muted)]">
-                · {k('readOnly', 'read-only')}
-              </span>
-            )}
-            {r.dirty > 0 && (
-              <div data-testid="dispatch-dirty" className="mt-0.5 text-[12.5px] text-[var(--color-status-warning)]">
-                ⚠ {k('dirty', '{{count}} uncommitted files here were not sent', { count: r.dirty })}
-              </div>
-            )}
+          <Row key={`${r.name}@${r.ref}`} testId="dispatch-row-repo" k={k('row.repo', 'Repository')}>
+            {r.name} @ {r.ref ?? '?'} {r.sha && <code>{r.sha.slice(0, 8)}</code>}
+            <small> · {k('commit', "this machine's commit")}</small>
+            {r.access === 'read' && <small data-testid="dispatch-repo-readonly"> · {k('readOnly', 'read-only')}</small>}
+            {r.dirty > 0 && <div data-tone="soon" data-testid="dispatch-dirty">{k('dirty', '{{count}} uncommitted files here were not sent', { count: r.dirty })}</div>}
           </Row>
         ))}
         {block.ok && block.acceptance && <Row testId="dispatch-row-acceptance" k={k('row.acceptance', 'Done when')}>{block.acceptance}</Row>}
@@ -286,47 +235,24 @@ export function DispatchCard({ block, sessionId }: {
             {block.delivery === 'bundle' || block.delivery === 'branch-pr' ? k(`delivery.${block.delivery}`, block.delivery) : block.delivery}
           </Row>
         )}
-      </ul>
-      {/* wraps: in a narrow chat column (Swarm Out's, beside an open Canvas) the buttons go
-          to a second line instead of running past the card's edge */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--color-border)] px-3.5 py-[9px]">
-        <span className="min-w-0 text-[12.5px] text-[var(--color-text-muted)]">
-          {block.dispatchId ? <>{k('id', 'Dispatch')} <Mono>{block.dispatchId}</Mono></>
-            : refused && block.needsPrivate ? (block.task ? k('doHereHint', 'It can be done on this machine')
-              : k('doHereAsk', 'It can be done on this machine: say "do it here"'))
-              : !block.ok && !unsure ? k('retryHint', 'Once it is fixed, say "send it again"') : null}
-        </span>
-        <span className="flex-1" />
+      </dl>
+      <footer>
+        {hint && <span className="pc-id">{hint}</span>}
         {/* the run is listed and this chat's session answers for it (a run handed to
             another session shows there instead): this tab's Canvas Runs tab shows it
             with the session's others (not in a read-only preview) */}
         {block.ok && !readOnly && !!sessionId && !!run && answersFor(run, sessionId) && (
-          <button type="button" data-testid="dispatch-view-canvas" className="btn-sm btn-secondary" onClick={() => openCanvasRuns({ sessionId })}>
-            ⬡ {tf(t, 'sessionRuns.viewInCanvas', 'View in Canvas')}
-          </button>
+          <Act small icon="dock_to_left" data-testid="dispatch-view-canvas" onClick={() => openCanvasRuns({ sessionId })}>{tf(t, 'sessionRuns.viewInCanvas', 'View in Canvas')}</Act>
         )}
-        {(block.ok || unsure) && bridge.showSwarmOut && (
-          <button type="button" data-testid="dispatch-view" className="btn-sm btn-secondary" onClick={() => bridge.showSwarmOut?.()}>
-            {k('view', 'View in Swarm Out')}
-          </button>
-        )}
-        {canOpen && (
-          <button type="button" data-testid="dispatch-open" className="btn-sm btn-primary" onClick={open}>
-            ↗ {k('open', 'Open Hive session')}
-          </button>
-        )}
+        {canOpen && <Act small icon="forum" data-testid="dispatch-open" onClick={open}>{k('open', 'Open Hive session')}</Act>}
         {refused && block.needsPrivate && block.task && bridge.dispatchPrompt && (
-          <button type="button" data-testid="dispatch-do-here" className="btn-sm btn-primary" onClick={doHere}>
-            {k('doHere', 'Do it here, in a chat tab')}
-          </button>
+          <Act small main icon="chat" data-testid="dispatch-do-here" onClick={doHere}>{k('doHere', 'Do it here, in a chat tab')}</Act>
         )}
+        {(block.ok || unsure) && bridge.showSwarmOut && <Go data-testid="dispatch-view" onClick={() => bridge.showSwarmOut?.()}>{k('view', 'View in Swarm Out')}</Go>}
         {!block.ok && !unsure && !(refused && block.needsPrivate) && block.brain && (
-          <button type="button" data-testid="dispatch-open-brain" className="btn-sm btn-primary"
-            onClick={() => openOverlayAt('brain-hub', block.brain as string)}>
-            {k('openBrain', 'Open {{brain}}', { brain: brainName(t, block.brain) })}
-          </button>
+          <Go data-testid="dispatch-open-brain" onClick={() => openOverlayAt('brain-hub', block.brain as string)}>{k('openBrain', 'Open {{brain}}', { brain: brainName(t, block.brain) })}</Go>
         )}
-      </div>
+      </footer>
     </div>
   );
 }

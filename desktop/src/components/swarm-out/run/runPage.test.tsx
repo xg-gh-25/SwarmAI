@@ -172,30 +172,35 @@ describe('the page', () => {
     expect(readRunPage().open).toBeNull();
   });
 
-  it('a running run: what it does, what it was asked, how far it is, the commands last', async () => {
+  it('a running run: its state and commands on one card, what it was asked, how far it is', async () => {
     const page = await open('d1');
-    ascending(order(page, ['run-page-way', 'swarm-out-review-stage', 'swarm-out-card-ask', 'swarm-out-card-stages', 'swarm-out-card-track', 'swarm-out-command-panel']));
+    ascending(order(page, ['run-page-way', 'swarm-out-review-stage', 'swarm-out-command-panel', 'swarm-out-card-ask', 'swarm-out-card-stages', 'swarm-out-card-track']));
+    expect(within(page).getByTestId('swarm-out-review-stage').contains(within(page).getByTestId('swarm-out-command-panel'))).toBe(true);
+    expect(within(page).getByTestId('swarm-out-review-stage').dataset.hue).toBe('run');
     expect(within(page).queryByTestId('swarm-out-cmd-open_session')).toBeNull();            // in the head
     expect(within(page).getByTestId('run-page-session')).toBeTruthy();
   });
 
-  it('one that waits: the question before anything else is read', async () => {
-    runs = [run('d1'), run('d2', { state: 'waiting', stage: 'needs_answer', needs_person: true, live_stage: null, actions: [A('answer', false, 'hint'), A('stop')] })];
+  it('one that waits: the question on that card, before its commands and anything else', async () => {
+    runs = [run('d1'), run('d2', { state: 'waiting', stage: 'needs_answer', needs_person: true, live_stage: null, actions: [A('answer', false, 'hint'), A('stop'), A('open_session')] })];
     const page = await open('d2');
-    ascending(order(page, ['swarm-out-review-stage', 'swarm-out-review-waits', 'swarm-out-card-ask', 'swarm-out-card-track']));
+    ascending(order(page, ['swarm-out-review-stage', 'swarm-out-review-waits', 'swarm-out-command-panel', 'swarm-out-card-ask', 'swarm-out-card-track']));
+    expect(within(page).getByTestId('swarm-out-review-stage').contains(within(page).getByTestId('swarm-out-review-waits'))).toBe(true);
+    // its answer is the page's main button then, not the way to its session
+    expect(within(page).getByTestId('run-page-session').dataset.main).toBeUndefined();
   });
 
-  it('one that ended: its result, then what it was asked, then every try and why it was sent back', async () => {
+  it('one that ended: its result, then every try and why it was sent back; what it was asked at the side', async () => {
     runs = [run('d1'), run('d2', ENDED)];
     svc.result.mockResolvedValue({ dispatch_id: 'd2', record: { result: RESULT }, host_answers: [], decisions: [
       { at: at(40), by: 'agent', decision: 'rerun', why: 'the search says nothing when it fails' }, { at: at(35), by: 'agent', decision: 'rerun', why: 'x', failed: true },
       { at: at(30), by: 'person', decision: 'rerun', why: '' }] } as never);
     const page = await open('d2');
     await within(page).findByTestId('run-page-tries');
-    ascending(order(page, ['swarm-out-review-report', 'swarm-out-card-ask', 'run-page-tries', 'swarm-out-card-track', 'swarm-out-command-panel']));
+    ascending(order(page, ['swarm-out-review-stage', 'swarm-out-command-panel', 'swarm-out-review-report', 'run-page-tries', 'swarm-out-card-track', 'swarm-out-card-ask']));
+    expect(within(page).getByTestId('run-page-session').dataset.main).toBe('true');
     expect(within(page).getAllByTestId('run-page-try').map((x) => x.textContent)).toEqual([
       expect.stringContaining('Swarm sent it back: the search says nothing when it fails'), expect.stringContaining('You sent it back'), expect.stringContaining('Awaiting acceptance')]);
-    expect(within(page).queryByTestId('swarm-out-review-attempts')).toBeNull();             // once, in its own part
   });
 
   it('a piece of work sent again: the earlier run is a try of it', async () => {

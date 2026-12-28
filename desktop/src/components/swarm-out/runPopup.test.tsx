@@ -78,7 +78,8 @@ function show(r: SwarmOutRun, over: Partial<Parameters<typeof RunOverlay>[0]> = 
   return { ...props, again: (p: Partial<typeof props>) => view.rerender(tree({ ...props, ...p })) };
 }
 const state = () => screen.getByTestId('swarm-out-review-stage');
-const solids = () => [...document.querySelectorAll<HTMLElement>('[role=dialog] .btn-primary')].filter((b) => !b.closest('.hidden'));
+// a question asked with the chat's own card has the chat's submit (.btn-primary)
+const solids = () => [...document.querySelectorAll<HTMLElement>('[role=dialog] :is([data-main], .btn-primary)')].filter((b) => !b.closest('.hidden'));
 const key = (k: string, over: object = {}) => fireEvent.keyDown(screen.getByRole('dialog'), { key: k, ...over });
 const openChanges = async () => { fireEvent.click(await screen.findByTestId('swarm-out-review-open-changes')); return screen.findByTestId('diff-view'); };
 
@@ -123,6 +124,8 @@ describe.each(Object.entries(STATES))('%s', (_name, s) => {
     expect(title).not.toMatch(/swarmOut\./);
     expect(screen.getByRole('dialog').textContent!.split(title)).toHaveLength(2);
     expect(screen.getAllByRole('status').filter((e) => e.textContent)).toHaveLength(1);
+    // "nothing for you" only where that is known
+    if (/tried several|cannot be read|No session/.test(title)) expect(screen.queryByTestId('swarm-out-review-turn')).toBeNull();
     // I6
     const main = solids();
     expect(main.map((b) => b.dataset.testid ?? 'submit')).toEqual(s.solid ? [s.solid] : []);
@@ -223,6 +226,24 @@ describe('reading the changes', () => {
 
   it('no agent or backend command opens a file\'s versions any more', () => {
     expect(JSON.stringify(UI_COMMAND_TABLE)).not.toContain('versions');
+  });
+});
+
+describe('the place it was read at', () => {
+  it('comes back after the changes; the question half answered is still there', async () => {
+    show(run({ needs_person: false }), { asks: [ask()] });
+    await screen.findByTestId('swarm-out-review-open-changes');
+    const scroller = screen.getByTestId('swarm-out-review-body').closest('.rp-scroll') as HTMLElement;
+    fireEvent.click(within(screen.getByRole('dialog')).getByText('81'));
+    scroller.scrollTop = 420;
+    fireEvent.scroll(scroller);
+    fireEvent.click(screen.getByTestId('swarm-out-review-open-changes'));
+    expect(scroller.dataset.review).toBe('true');
+    expect(scroller.scrollTop).toBe(0);
+    expect(screen.getByTestId('swarm-out-review-waits').closest('.hidden')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('swarm-out-review-back'));
+    expect(scroller.scrollTop).toBe(420);
+    expect(screen.getByText('81').closest('[data-selected]')!.getAttribute('data-selected')).toBe('true');
   });
 });
 
@@ -433,7 +454,7 @@ describe('merging', () => {
     show(run({ needs_person: false }));
     await openChanges();
     await waitFor(() => expect(screen.getByTestId('swarm-out-review-land-says').textContent).toContain('the version the Hive handed back'));
-    expect(screen.getByTestId('swarm-out-return-land').className).not.toContain('btn-primary');
+    expect(screen.getByTestId('swarm-out-return-land').dataset.main).toBeUndefined();
   });
 });
 
@@ -465,7 +486,8 @@ describe('the session that has it', () => {
       show(run({ needs_person: false }));
       await act(async () => { await vi.advanceTimersByTimeAsync(OWNER_POLL_MS * 3); });
       expect(svc.owner).toHaveBeenCalledTimes(1);
-      expect(screen.getByTestId('swarm-out-review-state').textContent).toContain('Nothing for you to do: next, the session that sent it');
+      expect(screen.getByTestId('swarm-out-review-turn').textContent).toContain('Nothing for you to do');
+      expect(screen.getByTestId('swarm-out-review-state').textContent).toContain('Next, the session that sent it');
       expect(screen.queryByTestId('swarm-out-review-owner')).toBeNull();
     } finally { vi.useRealTimers(); }
   });
@@ -485,7 +507,7 @@ describe('the session that has it', () => {
     svc.owner.mockResolvedValue(owner());
     vi.mocked(chatService.getSession).mockRejectedValue(err(404, 'gone'));
     const p = show(run({ needs_person: false }));
-    fireEvent.click(await screen.findByText('Open this session'));
+    fireEvent.click(await screen.findByText('Open the session that sent it'));
     expect((await screen.findByTestId('swarm-out-review-owner-failed')).textContent).toBe('This session is gone');
     expect(screen.queryByTestId('swarm-out-review-owner')).toBeNull();
     expect(p.onClose).not.toHaveBeenCalled();
@@ -493,7 +515,7 @@ describe('the session that has it', () => {
     // one read that failed does not take the way to it away
     vi.mocked(chatService.getSession).mockRejectedValueOnce(err(500, 'x')).mockResolvedValue({ id: 'app-1' } as never);
     const q = show(run({ needs_person: false }));
-    fireEvent.click(await screen.findByText('Open this session'));
+    fireEvent.click(await screen.findByText('Open the session that sent it'));
     expect((await screen.findByTestId('swarm-out-review-owner-failed')).textContent).toContain('try again');
     fireEvent.click(screen.getByTestId('swarm-out-review-owner'));
     await waitFor(() => expect(q.onClose).toHaveBeenCalled());
@@ -505,22 +527,24 @@ describe('the session that has it', () => {
       svc.owner.mockResolvedValueOnce(owner()).mockResolvedValue(owner({ hub: true, session_id: 'hub' }));
       show(run({ needs_person: false }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      fireEvent.click(screen.getByText('Open this session'));
+      fireEvent.click(screen.getByText('Open the session that sent it'));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.queryByTestId('swarm-out-review-owner')).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(OWNER_POLL_MS); });
-      expect(screen.getByTestId('swarm-out-review-owner').textContent).toBe('Open the Swarm Out session');
+      expect(screen.getByTestId('swarm-out-review-owner')).toBe(screen.getByRole('button', { name: 'Open the Swarm Out session' }));
     } finally { vi.useRealTimers(); }
   });
 });
 
-describe('the footer', () => {
+describe('the commands on the card', () => {
   it('its commands stand in their fixed places, whatever order they come in', () => {
     const order = (r: SwarmOutRun) => { show(r); const x = screen.getAllByTestId(/^swarm-out-cmd-/).map((b) => b.dataset.testid!.replace('swarm-out-cmd-', '')); cleanup(); return x; };
-    expect(order(run())).toEqual(['discard', 'open_session', 'rerun', 'accept']);
-    expect(order(run(RUNNING))).toEqual(['discard', 'open_session', 'stop']);
-    expect(order(run(KEEP))).toEqual(['open_session', 'revert', 'keep-note', 'keep']);
-    expect(order(run({ needs_person: false }))).toEqual(['discard', 'open_session', 'rerun']);   // merging is on the changes page
+    // the person's main command first, what cannot be undone last
+    expect(order(run())).toEqual(['accept', 'open_session', 'rerun', 'discard']);
+    expect(order(run(RUNNING))).toEqual(['open_session', 'stop', 'discard']);
+    expect(order(run(KEEP))).toEqual(['keep', 'keep-note', 'open_session', 'revert']);
+    expect(order(run({ stage: 'stopped', why: 'crashed', actions: [A('discard'), A('rerun', true), A('open_session')] }))).toEqual(['rerun', 'open_session', 'discard']);
+    expect(order(run({ needs_person: false }))).toEqual(['open_session', 'rerun', 'discard']);   // merging is over the changes
   });
 
   it('keep is one click; a note is optional and goes with it; revert takes words first', async () => {
@@ -576,6 +600,39 @@ describe('the footer', () => {
     expect(p.onClose).toHaveBeenCalled();
     key('w');
     expect(showSwarmOut).toHaveBeenCalledTimes(2);
+  });
+
+  it('W on an approval stands on Deny: Enter by itself never approves', () => {
+    show(run({ ...RUNNING, stage: 'needs_answer', state: 'waiting', needs_person: true, actions: [A('answer', false, 'hint'), A('stop')] }),
+      { asks: [ask({ kind: 'approval', command: 'chmod 777 /opt/app', tool_name: 'Bash', questions: undefined } as never)] });
+    key('w');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Deny' }));
+  });
+
+  it('a correction sent leaves the focus in the run, so its keys go on', async () => {
+    svc.rerun.mockImplementation(() => new Promise(() => {}));
+    show(run());
+    screen.getByTestId('swarm-out-cmd-rerun').focus();
+    const scroller = screen.getByTestId('swarm-out-review-body').closest('.rp-scroll') as HTMLElement;
+    scroller.scrollTop = 420;
+    key('r');
+    scroller.scrollTop = 0;
+    fireEvent.change(screen.getByTestId('swarm-out-review-box'), { target: { value: 'fix it' } });
+    screen.getByTestId('swarm-out-review-submit').focus();
+    await act(async () => { fireEvent.click(screen.getByTestId('swarm-out-review-submit')); });
+    expect((screen.getByTestId('swarm-out-cmd-rerun') as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+    expect(scroller.scrollTop).toBe(0);                                   // its progress is on the card, in view
+  });
+
+  it('a box opened by its key far down gives the place back when it is cancelled', () => {
+    show(run());
+    const scroller = screen.getByTestId('swarm-out-review-body').closest('.rp-scroll') as HTMLElement;
+    scroller.scrollTop = 420;
+    key('r');
+    scroller.scrollTop = 0;                                               // the box took the focus at the top
+    fireEvent.click(screen.getByTestId('swarm-out-review-cancel'));
+    expect(scroller.scrollTop).toBe(420);
   });
 
   it('with an answer half given, no session opens over it', async () => {
@@ -692,9 +749,34 @@ describe('what came of it', () => {
     const files = Array.from({ length: 40 }, (_, i) => ({ path: `out/p${i}.png`, local: `/w/p${i}.png` }));
     show(run({ result: result({}, { repos: [repo()], files }) }));
     fireEvent.click(await screen.findByTestId('swarm-out-review-files-more'));
+    expect(document.activeElement).toBe(within(screen.getAllByTestId('swarm-out-review-file')[5]).getAllByRole('button')[0]);
     expect(screen.getAllByTestId('swarm-out-review-file')).toHaveLength(40);
     expect(screen.queryByTestId('swarm-out-review-files-more')).toBeNull();
   });
+
+  it('a file that came back: its row opens it, the copy beside it only copies its path', async () => {
+    const written = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } });
+    const p = show(run({ result: result({}, { files: [{ path: 'out/a.md', local: '/w/out/a.md' }, { path: '/hive/big.zip', not_sealed: 'too_large' }] }) }));
+    const row = await screen.findByTestId('swarm-out-review-file');
+    const [open, copy] = within(row).getAllByRole('button');
+    expect(open.contains(copy)).toBe(false);
+    expect(open).toHaveAccessibleName(/^a\.md/);
+    fireEvent.click(copy);
+    await waitFor(() => expect(written).toHaveBeenCalledWith('/w/out/a.md'));
+    expect(p.onClose).not.toHaveBeenCalled();
+    const opened = vi.fn();
+    document.addEventListener('swarm:open-file', opened);
+    fireEvent.click(open);
+    document.removeEventListener('swarm:open-file', opened);
+    expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ path: '/w/out/a.md' });
+    expect(p.onClose).toHaveBeenCalledTimes(1);
+    // one left on the Hive says why, and opens nothing
+    const left = screen.getByTestId('swarm-out-review-file-hive');
+    expect(within(left).queryByRole('button')).toBeNull();
+    expect(left.textContent).toContain('larger than a run record holds');
+  });
+
   it('a discarded run says why, in the words of whoever discarded it', async () => {
     show(run({ stage: 'closed', why: 'discarded', needs_person: false, actions: [] }), {},
       { decisions: [{ at: ENDED, by: 'agent', decision: 'accept', why: 'an earlier turn' }, { at: ENDED, by: 'agent', decision: 'discard', why: 'taken over here; nothing is lost' }] });
@@ -726,10 +808,10 @@ describe('what came of it', () => {
   it('what the Hive left reads as waiting only while the run is open', async () => {
     const left = { result: result({ report: REPORT }) };
     show(run(left));
-    expect((await screen.findByTestId('swarm-out-review-left')).textContent).toMatch(/^Still open/);
+    expect(within(await screen.findByTestId('swarm-out-review-left')).getByRole('heading').textContent).toBe('Still open');
     cleanup();
     show(run({ ...MERGED, ...left }));
-    expect((await screen.findByTestId('swarm-out-review-left')).textContent).toMatch(/^Not done when the Hive handed over/);
+    expect(within(await screen.findByTestId('swarm-out-review-left')).getByRole('heading').textContent).toBe('Not done when the Hive handed over');
   });
 
   it('a long reply is whole, and its Hive paths are no links', async () => {
@@ -779,6 +861,16 @@ describe('what came of it', () => {
     show(run({ result: result({}, { repos: [repo('widget', { url: null, bundle: { error: 'too big' } })] }) }));
     expect((await screen.findByTestId('swarm-out-review-bundle-error')).textContent).toContain('too big');
     expect(screen.queryByTestId('swarm-out-review-open-changes')).toBeNull();
+  });
+
+  it('checks that all ran are a tile with their number, opened on a click', async () => {
+    show(run({ result: result({ checks: [{ id: 'tests', status: 'ran' }, { id: 'lint', status: 'ran' }] }) }));
+    const tile = screen.getByTestId('swarm-out-review-checks');
+    expect(tile).toHaveAccessibleName(/^Automatic checks ?2 \/ 2$/);
+    expect(screen.queryByTestId('swarm-out-review-check')).toBeNull();
+    fireEvent.click(tile);
+    expect(tile).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('swarm-out-review-check').dataset.status).toBe('ran');
   });
 
   it('checks: how they were known, in both languages', async () => {

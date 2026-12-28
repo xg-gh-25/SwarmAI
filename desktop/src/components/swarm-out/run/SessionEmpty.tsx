@@ -9,6 +9,7 @@
  * @exports SessionEmpty, SessionGap
  */
 import { useTranslation } from 'react-i18next';
+import { Act } from '../../look';
 import { stageOf } from '../runReview';
 import { useSharedRuns } from '../runsPoll';
 import { isDiscarded } from '../stage';
@@ -29,7 +30,7 @@ export function SessionEmpty({ sid, gap, onRetry }: { sid: string | null; gap: S
       <span className="material-symbols-outlined icon-lg" aria-hidden>{why === 'none' ? 'forum' : again ? 'cloud_off' : 'inventory_2'}</span>
       <b>{t(`swarmOut.runPage.empty.${why}.title`)}</b>
       <p>{t(`swarmOut.runPage.empty.${why}.says`)}</p>
-      {again && <button type="button" className="btn-md btn-secondary" onClick={onRetry} data-testid="hive-tab-retry">{t('swarmOut.hiveTab.tryAgain')}</button>}
+      {again && <Act icon="refresh" onClick={onRetry} data-testid="hive-tab-retry">{t('swarmOut.hiveTab.tryAgain')}</Act>}
     </div>
   );
 }

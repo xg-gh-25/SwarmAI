@@ -445,12 +445,12 @@
           "does": "看过改动后，合入本机 main"
         },
         "manual": {
-          "name": "我已手工合入…",
+          "name": "我已手工合入",
           "does": "提交没法直接合入，你自己合好了"
         }
       },
       "rerun": {
-        "name": "发回 Hive 修改…",
+        "name": "发回 Hive 修改",
         "does": "写清哪里要改，发回同一个会话接着做"
       },
       "stop": {
@@ -466,7 +466,7 @@
         "does": "看完整对话，不能再发消息"
       },
       "discard": {
-        "name": "丢弃…",
+        "name": "丢弃",
         "does": "不要这条任务了：不能再运行，会话也打不开"
       },
       "answer": {
@@ -478,7 +478,7 @@
         "does": "已经合入的改动留着，这条任务完成"
       },
       "revert": {
-        "name": "撤回…",
+        "name": "撤回",
         "does": "会话撤回已经合入的改动，然后这条任务结束"
       }
     },
@@ -519,8 +519,7 @@
     "cleanupSoon": "3 天内清理",
     "openSwarmOut": "打开 Swarm Out",
     "retry": "再试一次",
-    "deliverables_one": "{{count}} 个交付物",
-    "deliverables_other": "{{count}} 个交付物",
+    "deliverables": "交付物",
     "onHive": "在 Hive 上，没有带回",
     "withKey": "{{label}}（{{key}}）",
     "notPlaced": "带回了，但没能放进本机的 Brain 目录",
@@ -577,8 +576,6 @@
     },
     "handled": "由 Swarm Run 处理",
     "attempts": {
-      "title": "这个包的尝试",
-      "n": "第 {{n}} 次",
       "sent": "{{at}} 派出",
       "span": "{{from}} – {{to}}"
     },
@@ -1000,6 +997,12 @@
     "attempt": "第 {{n}} 次"
   },
   "pop": {
+    "turn": {
+      "you": "等你处理",
+      "none": "不用你处理",
+      "run": "在跑",
+      "closed": "已结束"
+    },
     "state": {
       "cleanupCommits": "3 天内会清掉这条任务的记录，没合入的提交会丢",
       "cleanupResult": "3 天内会清掉这条任务的记录，交回的内容会丢",
@@ -1018,9 +1021,9 @@
       "running": "Hive 正在运行",
       "ownerAsks": "{{who}}在等你回答",
       "nobody": "没有会话在跟进这条任务",
-      "busy": "不用你处理：{{who}}正在工作，接下来由它{{what}}",
-      "idle": "不用你处理：接下来由{{who}}{{what}}，SwarmAI 会叫它",
-      "handedOver": "不用你处理：原来的会话没有动静，已转给 Swarm Out 会话接手"
+      "busy": "{{who}}正在工作，接下来由它{{what}}",
+      "idle": "接下来由{{who}}{{what}}，SwarmAI 会叫它",
+      "handedOver": "原来的会话没有动静，已转给 Swarm Out 会话接手"
     },
     "who": {
       "dispatcher": "派出它的会话",
@@ -1064,11 +1067,11 @@
     "quote": "“{{text}}”",
     "missing": "还差：{{list}}",
     "doneBy": {
-      "agent": "会话在 {{at}} 判定达到完成标准，没有需要你做的",
+      "agent": "会话在 {{at}} 判定达到完成标准",
       "person": "你在 {{at}} 确认完成",
       "other": "{{at}} 完成"
     },
-    "openOwner": "打开这个会话",
+    "openOwner": "打开派出它的会话",
     "openHub": "打开 Swarm Out 会话",
     "sending": {
       "title": "正在发回修改",
@@ -1141,10 +1144,8 @@
       "care": "需要细看",
       "careFirst_one": "先看这 {{count}} 个",
       "careFirst_other": "先看这 {{count}} 个",
-      "code_one": "代码 {{count}} 个文件",
-      "code_other": "代码 {{count}} 个文件",
-      "tests_one": "测试 {{count}} 个文件",
-      "tests_other": "测试 {{count}} 个文件",
+      "code": "代码",
+      "tests": "测试",
       "none": "选一个文件看它的改动",
       "binary": "二进制文件，没有可显示的差异",
       "tooLarge": "文件太大，这里不显示",
@@ -1233,7 +1234,7 @@
     "answerElsewhere": "它的问题在 Swarm Out 里回答",
     "stopNote": "停止后会话和工作区都保留，可以接着做。",
     "addNote": "补一句",
-    "reviewAndMerge": "查看并合入…",
+    "reviewAndMerge": "查看并合入",
     "box": {
       "rerun": {
         "title": "发回 Hive 修改",

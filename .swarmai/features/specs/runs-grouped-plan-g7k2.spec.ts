@@ -82,6 +82,10 @@ test('the runs of one dispatch-many are one group in Canvas Runs, J walks them',
   await expect(card).toBeVisible();
   await expect(card).toBeInViewport({ ratio: 1 });
   await expect(card.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W1 · 1 / 2`);
+  // who has it and what can be done about it are one card
+  const now = card.getByTestId('swarm-out-review-stage');
+  await expect(now.getByTestId('swarm-out-review-state')).toHaveText(/^The Hive is writing code/);
+  await expect(now.getByTestId('swarm-out-cmd-stop')).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('j');
   await expect(card.getByTestId('swarm-out-review-position')).toHaveText(`${TITLE} · W2 · 2 / 2`);
   await expect(card.getByTestId('swarm-out-review-title')).toContainText('Gates read the system record');

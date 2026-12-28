@@ -1,99 +1,204 @@
-/* A run, in its two frames (docs/design/2026-12-28-swarm-out-and-settings.md): the parts both
-   lay out (.rp-body, .rp-main, .rp-side), its page (.rp-page), its session at the right and the
-   folded dispatch chat. Everything goes by the width of its own frame, never the window's:
-   @container run. */
+/* A run, in its two frames (docs/design/2026-12-28-swarm-out-and-settings.md), drawn with the parts
+   of ../../look: its page (.rp-page) and its pop-up (.run-card) scroll one body (.rp-scroll), so
+   what is laid out here holds in both; then its session at the right and the folded dispatch
+   chat. Everything goes by the width of its own frame, never the window's: @container run. */
 .rp-page, .run-card { container: run / inline-size; }
-
-/* ── the body, in the pop-up: two columns that scroll on their own ── */
-.rp-zone { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
-.rp-zone.rp-side { border-top: 1px solid var(--color-border); padding: 20px 24px 24px; }
-.run-card .rp-body { flex: 1; min-height: 0; margin-top: 4px; overflow: auto; }
-.run-card .rp-main { min-width: 0; min-height: 0; padding: 20px 24px 28px; }
-@container run (min-width: 820px) {
-  .run-card .rp-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 256px; overflow: hidden; }
-  .run-card :is(.rp-main, .rp-side) { overflow: auto; }
-  .run-card .rp-side { border-top: 0; border-left: 1px solid var(--color-border); padding-left: 20px; }
-}
-
-/* ── the page ── */
-.rp-page {
-  --rp-line: color-mix(in srgb, var(--color-text) 9%, transparent);
-  --rp-tint: color-mix(in srgb, var(--color-text) 6%, transparent);
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  outline: none;
-}
-.rp-scroll { position: relative; flex: 1; min-width: 0; overflow-y: auto; scrollbar-width: thin; padding: 18px 28px 48px; overflow-wrap: anywhere; }
+.rp-scroll { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 18px 26px 48px; overflow-wrap: anywhere; color: var(--color-text); }
 .rp-in { max-width: 1120px; margin-inline: auto; }
-.rp-crumb { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
-.rp-back { display: inline-flex; flex: none; align-items: center; gap: 5px; margin-left: -6px; padding: 3px 9px 3px 6px; border-radius: 12px; font-size: var(--text-small); line-height: var(--text-small--line-height); white-space: nowrap; color: var(--color-text-muted); }
-.rp-back:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
-.rp-back:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+
+/* the ground of a page, so its cards stand out in both themes */
+.run-card.rp-pop { background: var(--color-bg-chrome); }
+
+/* ── the frames' heads ── */
+.rp-page { flex: 1; min-width: 0; min-height: 0; display: flex; outline: none; }
+.rp-crumb { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 14px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .rp-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-steps { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
-.rp-steps > span { margin-right: 4px; }
-.rp-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 20px; margin-bottom: 4px; }
-.rp-head > div { flex: 1 1 260px; min-width: 0; }
-.rp-head h2 { margin: 0; font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; letter-spacing: -.01em; color: var(--color-text); text-wrap: balance; }
-.rp-page .icon-btn-lg[aria-disabled] { opacity: .4; cursor: default; }
-.rp-page :is(.btn-md, .btn-lg) { height: 32px; padding-inline: 14px; border-radius: 16px; }
-.rp-page .btn-secondary { border-color: transparent; background: color-mix(in srgb, var(--color-text) 9%, transparent); }
-.rp-page .btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 15%, transparent); }
-.rp-head .btn-lg { flex: none; margin-top: 2px; }
-.rp-page .so-state-bar { margin: 18px 0 0; }
-.rp-way + .so-state-bar { margin-top: 0; }
-.rp-error { margin-top: 6px; font-size: var(--text-small); }
-.rp-says { margin-top: 28px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); color: var(--color-text-secondary); }
+.rp-steps-by { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.rp-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 20px; margin-bottom: 20px; }
+.rp-head > div { flex: 1 1 280px; min-width: 0; }
+.rp-head h2 { font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+.rp-head > .lk-act { flex: none; }
+.rp-page .lk-act[aria-disabled], .rp-page .lk-act[aria-disabled]:hover { opacity: .45; cursor: default; background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+.rp-says { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 28px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); color: var(--color-text-secondary); }
+.rp-top { display: flex; flex: none; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding: 18px 26px 0; }
+.rp-top > div:first-child { flex: 1 1 280px; min-width: 0; }
+.rp-top-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.rp-top-acts > span { margin-right: 4px; }
 
 /* its way: the list's own (../list/RunWay), larger here */
-.rp-way { margin-block: 12px 24px; }
+.rp-way { margin: 8px 0 22px; }
 .rp-way .rl-step { padding-top: 10px; font-size: var(--text-small); line-height: var(--text-small--line-height); }
 
-/* one column that is read; the side facts beside it when there is room */
-.rp-page .rp-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; margin-top: 26px; }
-.rp-page .rp-zone { gap: 32px; }
-.rp-page .rp-main { min-width: 0; scroll-margin-top: 16px; }
-.rp-page .rp-side { padding: 26px 0 0; border-color: var(--rp-line); }
-.rp-page .rp-main section > h2 { margin-bottom: 10px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
-.rp-page .rp-main section > h2 > span + span { font-size: var(--text-small); color: var(--color-text-muted); }
-.rp-try { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; padding: 7px 0; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+/* ── who has it now, what it asks and what can be done: one card ── */
+.rp-now h3 { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; text-wrap: pretty; }
+.rp-now-head > .lk-tag { margin-bottom: 8px; }
+.rp-now-sub { margin-top: 4px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.rp-now-sub[data-state="failed"], .rp-failed { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.rp-now-sub > small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+/* something works on it right now */
+.rp-now[data-live] > .rp-now-head > .lk-tag > .material-symbols-outlined { animation: swarm-out-breathe 2.4s ease-in-out infinite; }
+/* that a question waits is said by the card: here only what it is about */
+.rp-asked .wc[data-kind="question"][data-phase="waiting"] [data-testid="act-title"] > :not([data-testid="act-meta"]) { display: none; }
+.rp-asked .wc[data-kind="question"][data-phase="waiting"] [data-testid="act-meta"]::before { content: none; }
+.rp-asked { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+.rp-failed { margin-bottom: 8px; font-size: var(--text-body); line-height: var(--text-body--line-height); }
+.rp-key { padding: 0 5px; border-radius: 5px; font-family: var(--font-family-mono); font-size: var(--text-meta); line-height: 16px; font-weight: 400; opacity: .7; background: color-mix(in srgb, currentcolor 14%, transparent); }
+.lk-act:has(> .rp-key) { padding-right: 8px; }
+.rp-says-now { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-bottom: 8px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.rp-says-now[data-tone="ok"] { color: color-mix(in srgb, var(--color-status-success) 66%, var(--color-text)); }
+.rp-says-now[data-tone="warn"] { color: color-mix(in srgb, var(--color-status-warning) 62%, var(--color-text)); }
+.rp-note, .rp-aside { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-aside { min-width: 0; font-weight: 400; font-variant-numeric: tabular-nums; }
+.lk-acts + .rp-note { margin-top: 8px; }
+.rp-sheet > label { display: block; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; }
+.rp-sheet[data-danger] > label { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.rp-sheet > textarea { display: block; width: 100%; margin-top: 8px; padding: 10px 14px; resize: vertical; border: 0; border-radius: 14px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); background: color-mix(in srgb, var(--color-text) 8%, var(--color-card)); }
+.rp-sheet > textarea::placeholder { color: var(--color-text-muted); }
+.rp-sheet > textarea:focus { outline: 1.5px solid color-mix(in srgb, var(--color-text) 42%, transparent); }
+.rp-sheet > .rp-note { margin: 8px 0 12px; }
+.rp-sheet .lk-act[data-danger], .rp-sheet .lk-act[data-danger]:hover:not(:disabled) { color: var(--color-on-accent); background: color-mix(in srgb, var(--color-status-error) 84%, black); }
+
+/* ── what came of it, the side facts beside it when there is room ── */
+.rp-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 32px; margin-top: 28px; }
+.rp-main { min-width: 0; scroll-margin-top: 16px; }
+.rp-zone { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
+.rp-side { gap: 24px; }
+.rp-sec { min-width: 0; }
+.rp-sec > .lk-sec { flex-wrap: wrap; }
+.rp-side > .rp-sec > .lk-sec { margin-bottom: 4px; }
+.rp-do { margin-left: auto; }
+.rp-pad { padding: 16px 18px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.rp-reply :is(.markdown-content, p, li) { font-size: var(--text-body); line-height: var(--text-body--line-height); color: inherit; }
+.rp-reply .markdown-content > :last-child { margin-bottom: 0; }
+.rp-more { margin: 6px 0 -6px -10px; }
+.rp-more[data-in="card"] { margin: -4px 0 0; padding: 0 0 8px 8px; }
+:is(.rp-page, .run-card) .lk-go[aria-expanded="true"] > .material-symbols-outlined { transform: rotate(180deg); }
+.rp-alert { display: flex; gap: 12px; padding: 14px 18px; font-size: var(--text-body); line-height: var(--text-body--line-height); white-space: pre-wrap; color: var(--h); }
+.rp-alert > p { min-width: 0; }
+.rp-lines { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-lines > [data-side="added"] { color: color-mix(in srgb, var(--color-status-success) 78%, var(--color-text)); }
+.rp-lines > [data-side="deleted"] { color: color-mix(in srgb, var(--color-status-error) 78%, var(--color-text)); }
+.rp-side-say { flex: none; font-size: var(--text-small); line-height: var(--text-small--line-height); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+
+/* a file that came back: its row opens it, its copy is a button of its own */
+.rp-file { position: relative; }
+.rp-file[data-opens]:hover { background: var(--lk-raised); }
+.rp-file > button.lk-say { outline: none; }
+.rp-file > button.lk-say::after { content: ''; position: absolute; inset: 0; border-radius: 14px; }
+.rp-file > button.lk-say:focus-visible::after { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.rp-file > .lk-act { margin-block: -4px; position: relative; z-index: 1; color: var(--color-text-muted); background: none; }
+/* its folder is quieter, on the same line, and gives way first */
+.rp-file > .lk-say { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; height: var(--text-body--line-height); overflow: hidden; }
+.rp-file > .lk-say > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-file > .lk-say > small { flex: 1 1 0; min-width: 12ch; }
+
+.rp-repos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.rp-repo { margin-bottom: 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-in-rows { padding: 6px 12px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-in-rows.rp-failed { margin: 0; }
+.rp-repo-name { font-size: var(--text-body); font-weight: 600; color: var(--color-text); }
+.rp-fold > .lk-body { padding: 0 0 6px; }
+.rp-fold > .lk-body > .rp-changed { padding-left: 24px; }
+.rp-clauses > li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; padding: 4px 0; }
+.rp-clauses > li > :first-child { font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.rp-stages { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.rp-stages > span { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-muted); }
+.rp-stages > [data-state="done"] { color: var(--color-text-secondary); }
+.rp-stages > [data-state="now"] { font-weight: 600; color: color-mix(in srgb, var(--color-status-running) 78%, var(--color-text)); }
+.rp-stages > [data-state="done"] > .material-symbols-outlined { color: var(--color-status-success); }
+.rp-try { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; padding: 6px 0; }
 .rp-try b { font-weight: 600; color: var(--color-text); }
 .rp-try small { font-size: var(--text-small); white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
-.rp-page .rp-foot { margin-top: 34px; padding: 18px 0 0; border-top: 1px solid var(--rp-line); }
+
+/* a record's figures */
+.rp-figures { display: grid; gap: 10px 14px; }
+.rp-figures + .rp-figures { margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--color-text) 7%, transparent); }
+.rp-figures > div { min-width: 0; }
+.rp-figures dt, .rp-figures dd + dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-figures dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.rp-figures dd[data-strong] { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; }
+
+/* the side facts */
+.rp-plain { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-secondary); }
+.rp-steps > li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 0 8px; align-items: center; padding: 4px 0; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-steps > li[data-state="done"] { color: var(--color-text-secondary); }
+.rp-steps > li[data-state="on"] { font-weight: 600; color: var(--color-text); }
+.rp-steps > li > .material-symbols-outlined { color: var(--color-text-dim); }
+.rp-steps > li[data-state="done"] > .material-symbols-outlined { color: var(--color-status-success); }
+.rp-steps > li[data-state="on"] > .material-symbols-outlined { color: var(--h, var(--color-text)); }
+.rp-steps > li > small { font-size: var(--text-small); font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.rp-ship { grid-column: 2 / -1; font-weight: 400; }
+.rp-ship:empty { display: none; }
+.rp-tiles { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.rp-tiles .lk-tile { width: 100%; }
+.rp-tiles .lk-tile[aria-pressed="true"] { background: var(--lk-key); }
+.rp-tiles .lk-tile-what > small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-checks { display: grid; gap: 6px; padding: 10px 12px 4px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-checks > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+.rp-checks > div[data-hue] { color: var(--h); }
+.rp-checks > div > :nth-child(2) { font-variant-numeric: tabular-nums; }
+.rp-checks > div > small { grid-column: 1 / -1; font-size: var(--text-small); color: var(--color-text-muted); }
+
 @container run (min-width: 860px) {
-  .rp-page .rp-body { grid-template-columns: minmax(0, 1fr) 256px; gap: 44px; }
-  .rp-page .rp-side { padding: 2px 0 0 24px; border-top: 0; border-left: 1px solid var(--rp-line); align-self: start; }
-  .rp-page .rp-foot { margin-right: 300px; }
+  .rp-body { grid-template-columns: minmax(0, 1fr) 250px; }
 }
-/* the changes have the page's height, and scroll on their own; in a small window the page too */
-.rp-scroll[data-review] { padding-bottom: 12px; }
+
+/* ── the changes: the frame's height is theirs, and they scroll on their own; in a small window
+   the frame does too ── */
+.rp-changes { display: grid; grid-template-rows: minmax(0, 38%) minmax(0, 1fr); min-height: 0; margin-top: 14px; overflow: hidden; }
+.rp-changes-list { min-height: 0; overflow: auto; padding: 8px 6px; background: color-mix(in srgb, var(--color-text) 3%, transparent); }
+.rp-group > p { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px; font-size: var(--text-small); line-height: var(--text-small--line-height); font-weight: 600; color: var(--color-text-secondary); }
+.rp-changed[data-wrap] { padding-block: 6px; border-radius: 10px; }
+.rp-changed[aria-current], button.rp-changed[aria-current]:hover { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+button.rp-changed:focus-visible, .rp-gap-row:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
+.rp-gap-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 16px; text-align: left; font-family: var(--font-family-sans); font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.rp-gap-row:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+@container run (min-width: 820px) {
+  .rp-changes { grid-template: minmax(0, 1fr) / 320px minmax(0, 1fr); }
+}
+.rp-scroll[data-review] { padding-block: 14px 12px; }
 .rp-scroll[data-review] > .rp-in { display: flex; flex-direction: column; height: 100%; }
 .rp-scroll[data-review] > .rp-in > * { flex-shrink: 0; }
-.rp-scroll[data-review] > .rp-in > [data-testid="swarm-out-review-page"] { flex: 1 0 0; min-height: 260px; }
-.rp-scroll[data-review] .rp-foot { margin: 0; padding-top: 12px; }
-.rp-scroll[data-review] .rp-head { flex-wrap: nowrap; }
+.rp-scroll[data-review] > .rp-in > .rp-changes { flex: 1 0 0; min-height: 260px; margin-top: 10px; }
+/* what is above them takes a line each: the name, its facts, the card's state, what can be done */
+.rp-scroll[data-review] .rp-crumb { margin-bottom: 8px; }
+.rp-scroll[data-review] .rp-head { flex-wrap: nowrap; margin-bottom: 10px; }
 .rp-scroll[data-review] .rp-head > div { flex-basis: 0; }
-.rp-scroll[data-review] .so-state-bar { margin-top: 10px; }
-.rp-scroll[data-review] [data-testid="swarm-out-review-sub"] { display: none; }
+.rp-scroll[data-review] .rp-head > div > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-scroll[data-review] .rp-now { padding-block: 10px; }
+.rp-scroll[data-review] .rp-now-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.rp-scroll[data-review] .rp-now-head > .lk-tag { margin: 0; }
+.rp-scroll[data-review] .rp-now-head > h3 { font-size: var(--text-body); line-height: var(--text-body--line-height); }
+.rp-scroll[data-review] .rp-now > .lk-foot { margin: 8px -20px -10px; padding-block: 8px; }
+.rp-scroll[data-review] .rp-now > .lk-foot > .lk-acts > .lk-act { height: 28px; }
+.rp-scroll[data-review] .rp-now > p.rp-now-sub { display: none; }
 
 @container run (max-width: 640px) {
-  .rp-scroll { padding: 12px 16px 32px; }
-  .rp-page .rp-body { gap: 26px; margin-top: 20px; }
-  .rp-page .rp-zone { gap: 26px; }
+  /* no keyboard's hints where there is hardly room for the names */
+  .rp-key { display: none; }
+  .lk-act:has(> .rp-key) { padding-right: 14px; }
+  .rp-scroll { padding-inline: 14px; }
+  .rp-scroll:not([data-review]) { padding-block: 14px 32px; }
+  .rp-top { padding: 14px 14px 0; }
+  .rp-body, .rp-zone { gap: 24px; }
+  .rp-body { margin-top: 24px; }
 }
 @container run (max-width: 460px) {
-  .rp-scroll { padding-inline: 13px; }
-  .rp-crumb { flex-wrap: wrap; gap: 0 4px; }
-  .rp-steps { gap: 0; }
-  .rp-steps > span { margin-right: 0; }
+  .rp-crumb { flex-wrap: wrap; gap: 4px 8px; }
   .rp-task { order: 3; flex-basis: 100%; }
+  .rp-steps-by { gap: 6px; }
   .rp-way .rl-step { font-size: var(--text-meta); line-height: var(--text-meta--line-height); }
   .rp-try { grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; }
   .rp-try > span { grid-column: 1 / -1; grid-row: 2; }
   .rp-try small { grid-column: 2; }
+  .rp-changed:not([data-wrap]) { flex-wrap: wrap; gap: 2px 12px; }
+  .rp-changed:not([data-wrap]) > .lk-say { flex-basis: 60%; }
 }
+@container run (max-width: 360px) {
+  .rp-way .rl-step:not([data-step="here"]) { font-size: 0; line-height: 0; }
+  .rp-way .rl-step[data-step="here"] { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { .rp-now[data-live] > .rp-now-head > .lk-tag > .material-symbols-outlined { animation: none; } }
 
 /* ── its session, where the dispatch chat was ── */
 .rp-session-head { display: flex; flex: none; align-items: center; gap: 7px; height: 44px; min-width: 0; padding: 0 16px; font-size: var(--text-body); color: var(--color-text); }
@@ -105,7 +210,7 @@
 .rp-session-state[data-state="running"] i { background: var(--color-primary); }
 .rp-session-state[data-state="open"] i { background: var(--color-status-success); }
 .rp-session-state[data-state="away"] i { background: var(--color-status-warning); }
-@container (max-width: 480px) { .rp-session-head small { display: none; } }
+@container (max-width: 480px) { .rp-session-head > small { display: none; } }
 .rp-gap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 32px 28px; overflow-y: auto; text-align: center; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
 .rp-gap b { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
 .rp-gap p { max-width: 44ch; margin-bottom: 8px; overflow-wrap: anywhere; }

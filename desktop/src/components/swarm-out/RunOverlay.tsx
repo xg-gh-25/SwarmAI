@@ -23,15 +23,16 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { DispatchPlanAttempt, SwarmOutAsk, SwarmOutRun } from '../../services/swarmOut';
 import { useDialogLayer } from '../../hooks/useLayer';
+import { Act } from '../look';
 import { PanelHiddenContext } from './openSession';
 import { muted } from './popParts';
 import { stripWp } from './runGroups';
-import { TONE_VAR } from './tone';
 import { RunBody } from './run/RunBody';
 import { RunFacts } from './run/RunFacts';
 import type { RunWalk } from './run/openRunPage';
 import { useOwnClick } from './run/useOwnClick';
 import { useRunFrame } from './run/useRunFrame';
+import { useRunScroll } from './run/useRunScroll';
 
 /** The position label and the previous / next labels of each walk: "waiting for you"
  *  only where the order is the runs that wait for the person. */
@@ -73,6 +74,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   useEffect(() => () => { const el = opener.current; if (el && el.isConnected) el.focus(); }, []);
   const frame = useRunFrame({ id, order, walk, onSelect, onSettled, onClose, onReload, scope: dialogRef });
   const { keeps, stepBack, step, pos } = frame;
+  const { onReview, scroll } = useRunScroll(id);
   const keepsRef = useRef(keeps);
   keepsRef.current = keeps;
 
@@ -96,10 +98,7 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
   const place = places?.get(id) ?? null;
   const title = place ? stripWp(r.title, place.wp) : r.title;
   const iconBtn = (name: string, label: string, onClick: () => void, testId: string, off = false, key?: string) => (
-    <button type="button" className="icon-btn-lg" onClick={onClick} disabled={off} aria-label={label} data-testid={testId}
-      title={key ? t('swarmOut.review.withKey', { label, key }) : label}>
-      <span aria-hidden className="material-symbols-outlined icon-md">{name}</span>
-    </button>
+    <Act small icon={name} onClick={onClick} disabled={off} aria-label={label} data-testid={testId} title={key ? t('swarmOut.review.withKey', { label, key }) : label} />
   );
   // pt-11: the macOS title bar overlays the top 28px of the window (TitleBarStyle::Overlay,
   // src-tauri/src/lib.rs); the card starts 16px below it, and its height is a share of the
@@ -108,15 +107,15 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
     <div className="run-card-scrim fixed inset-0 z-[60] flex items-center justify-center px-4 pb-4 pt-11"
       onMouseDown={(e) => { if (e.target === e.currentTarget && !keeps) onClose(); }} data-testid="swarm-out-review-overlay">
       <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={r.title} onClickCapture={mark} onKeyDownCapture={mark}
-        className="run-card flex h-[min(880px,100%)] w-[1120px] max-w-full flex-col overflow-hidden text-body outline-none">
-        <div className="flex flex-wrap items-start gap-x-4 gap-y-1 px-6 pb-3.5 pt-[18px]">
-          <div className="min-w-0 flex-1 basis-[240px]">
-            <h1 className="m-0 line-clamp-2 break-words text-title font-semibold text-[var(--color-text)]" title={r.title} data-testid="swarm-out-review-title">
+        className="run-card rp-pop flex h-[min(880px,100%)] w-[1120px] max-w-full flex-col overflow-hidden text-body outline-none">
+        <div className="rp-top">
+          <div>
+            <h1 className="line-clamp-2 break-words text-display font-semibold text-[var(--color-text)]" title={r.title} data-testid="swarm-out-review-title">
               {place && <span className="so-wp mr-2 text-small">{place.wp}</span>}{title}
             </h1>
             <RunFacts r={r} plan={place && place.plan.trim() !== title.trim() ? place.plan : null} now={now} />
           </div>
-          <div className={`ml-auto flex items-center gap-0.5 text-small ${muted}`}>
+          <div className={`rp-top-acts text-small ${muted}`}>
             {pos >= 0 && (walk === 'waiting' || order.length > 1) && <>
               <span className="mr-1 whitespace-nowrap tabular-nums" data-testid="swarm-out-review-position">{place && walk === 'runs'
                 ? t('swarmOut.review.positionPlan', { plan: place.plan, wp: place.wp, n: pos + 1, total: order.length })
@@ -129,11 +128,15 @@ export function RunOverlay({ runs, asks, answered = [], order, walk = 'waiting',
             {iconBtn('refresh', t('swarmOut.detail.refresh'), () => { void frame.refresh(); }, 'swarm-out-review-refresh', frame.refreshing)}
             {iconBtn('close', t('swarmOut.review.close'), onClose, 'swarm-out-review-close', false, keeps ? undefined : 'Esc')}
           </div>
-          {frame.refreshError && <div className="w-full break-words text-small" style={{ color: TONE_VAR.error }} role="alert" data-testid="swarm-out-review-refresh-error">{frame.refreshError}</div>}
+          {frame.refreshError && <p className="rp-failed w-full" role="alert" data-testid="swarm-out-review-refresh-error">{frame.refreshError}</p>}
         </div>
-        {/* its own per run: nothing typed, opened or on its way for one run is another's */}
-        <RunBody key={id} frame={frame} rootRef={dialogRef} r={r} runs={runs} asks={asks} answered={answered} attempts={attempts?.get(id) ?? []} now={now}
-          onReload={onReload} onClose={onClose} onLeave={leave} />
+        <div {...scroll} className="rp-scroll">
+          <div className="rp-in">
+            {/* its own per run: nothing typed, opened or on its way for one run is another's */}
+            <RunBody key={id} frame={frame} rootRef={dialogRef} r={r} runs={runs} asks={asks} answered={answered} attempts={attempts?.get(id) ?? []} now={now}
+              onReload={onReload} onClose={onClose} onLeave={leave} onReview={onReview} />
+          </div>
+        </div>
       </div>
     </div>,
     document.body,

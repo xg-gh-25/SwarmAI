@@ -1,6 +1,6 @@
 /**
  * PlanCallSaid — what one call did to a plan, by the runs' names, and when (./planCall): the
- * head of a plan card, a line per outcome. ``brief``: the one line of an earlier card, the
+ * head line of a plan card, a line per outcome. ``brief``: the one line of an earlier card, the
  * first outcome with its names, the others by their count, and that files were not sent. Names are cut to the line and
  * whole on hover.
  *
