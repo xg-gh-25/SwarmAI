@@ -8,8 +8,8 @@
 .ou-large-pic { display: block; min-width: 0; height: 100%; max-height: 50vh; aspect-ratio: 16 / 10; justify-self: stretch; }
 .ou-large-pic .ou-pic { height: 100%; aspect-ratio: auto; border-radius: 22px; box-shadow: var(--shadow-sheet); }
 .ou-large-text { min-width: 0; }
-.ou-large h3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 6px 0 8px; font-size: 24px; line-height: 34px; font-weight: 650; color: var(--color-text); text-wrap: pretty; }
-.ou-what { font-size: 14.5px; line-height: 23px; color: var(--color-text-muted); }
+.ou-large h3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 6px 0 8px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); text-wrap: pretty; }
+.ou-what { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
 .ou-chat { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; }
 .ou-large .ou-star { position: static; opacity: 1; background: none; }
 
@@ -19,9 +19,9 @@
 .place-page .ou-grid .ou-card:hover { background: none; }
 .ou-card, .ou-line { scroll-margin: 60px 0; }
 .ou-open { display: block; width: 100%; min-width: 0; text-align: left; border-radius: 16px; }
-.ou-open > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ou-open > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .ou-open > small .pl-state { display: flex; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ou-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 10px; font-size: 14.5px; line-height: 21px; font-weight: 600; color: var(--color-text); }
+.ou-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 10px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
 .ou-open:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
 /* the one shown large is a card only in the list, where the large one is not */
 @container place (min-width: 641px) {
@@ -34,16 +34,16 @@
 .ou-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: var(--color-card); }
 .ou-open:hover .ou-pic { transform: translateY(-2px); box-shadow: var(--shadow-sheet); }
 .ou-card[data-stack] .ou-pic { box-shadow: 5px -5px 0 -1px color-mix(in srgb, var(--color-text) 14%, var(--color-bg-chrome)), 10px -10px 0 -2px color-mix(in srgb, var(--color-text) 8%, var(--color-bg-chrome)); }
-.ou-note { position: absolute; right: 8px; bottom: 8px; padding: 0 9px; border-radius: 10px; font-size: 11.5px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--color-bg); background: color-mix(in srgb, var(--color-text) 72%, transparent); }
+.ou-note { position: absolute; right: 8px; bottom: 8px; padding: 0 9px; border-radius: 10px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-variant-numeric: tabular-nums; color: var(--color-bg); background: color-mix(in srgb, var(--color-text) 72%, transparent); }
 .ou-play { position: absolute; inset: 0; display: grid; place-items: center; }
 .ou-play .material-symbols-outlined { padding: 10px; border-radius: 50%; font-size: 24px; color: var(--color-bg); background: color-mix(in srgb, var(--color-text) 62%, transparent); }
 
 /* ── a card without a picture: what the thing is, drawn plainly, in the colour of its type ── */
 .ou-type { position: absolute; inset: 0; background: color-mix(in srgb, var(--ou-h) 9%, var(--color-card)); }
-.ou-type em { position: absolute; left: 12px; top: 10px; font-size: 11px; line-height: 16px; font-style: normal; font-weight: 600; letter-spacing: .04em; color: color-mix(in srgb, var(--ou-h) 62%, var(--color-text)); }
+.ou-type em { position: absolute; left: 12px; top: 10px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-style: normal; font-weight: 600; letter-spacing: .04em; color: color-mix(in srgb, var(--ou-h) 62%, var(--color-text)); }
 .ou-sheet { position: absolute; left: 15%; right: 15%; top: 34px; bottom: -8px; display: flex; flex-direction: column; gap: 9px; padding: 16px 16px 0; overflow: hidden; border-radius: 8px 8px 0 0; background: var(--color-card); box-shadow: 0 1px 8px color-mix(in srgb, var(--color-scrim) 60%, transparent); }
 .dark .ou-sheet { background: color-mix(in srgb, var(--color-text) 7%, var(--color-card)); }
-.ou-sheet b { flex: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 3px; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--color-text-secondary); }
+.ou-sheet b { flex: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 3px; font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 600; color: var(--color-text-secondary); }
 .ou-sheet i { flex: none; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--color-text) 9%, transparent); }
 .ou-sheet i:last-child { width: 62%; }
 /* a page has a window's bar, a slide is a slide, a picture or a film is its frame */
@@ -58,15 +58,15 @@
 .ou-type:has(~ .ou-play) .ou-sheet { padding-top: 6px; }
 .ou-type:has(~ .ou-play) .ou-sheet b { -webkit-line-clamp: 1; }
 @container ou-pic (min-width: 420px) {
-  .ou-sheet b { font-size: 22px; line-height: 31px; }
+  .ou-sheet b { font-size: var(--text-title); line-height: var(--text-title--line-height); }
   .ou-sheet { padding: 28px 32px 0; gap: 14px; }
   .ou-sheet i { height: 8px; }
-  .ou-type em { left: 20px; top: 14px; font-size: 13px; }
+  .ou-type em { left: 20px; top: 14px; font-size: var(--text-body); }
 }
 @container ou-pic (max-width: 120px) {
   .ou-sheet, .ou-note { display: none; }
   .ou-type { display: grid; place-items: center; }
-  .ou-type em { position: static; font-size: 10.5px; }
+  .ou-type em { position: static; }
   .ou-play .material-symbols-outlined { padding: 5px; font-size: 14px; }
 }
 
@@ -83,11 +83,11 @@
 /* ── a single file found by the search ── */
 .ou-line { display: flex; align-items: center; gap: 4px; margin: 0 -10px; padding: 0 6px 0 0; border-radius: 12px; }
 .ou-line > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 7px 10px; text-align: left; border-radius: 12px; }
-.ou-line em { flex: 0 0 42px; padding: 3px 0; border-radius: 6px; font-size: 11px; line-height: 14px; font-style: normal; font-weight: 600; text-align: center; color: color-mix(in srgb, var(--ou-h) 62%, var(--color-text)); background: color-mix(in srgb, var(--ou-h) 14%, transparent); }
+.ou-line em { flex: 0 0 42px; padding: 3px 0; border-radius: 6px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); font-style: normal; font-weight: 600; text-align: center; color: color-mix(in srgb, var(--ou-h) 62%, var(--color-text)); background: color-mix(in srgb, var(--ou-h) 14%, transparent); }
 .ou-line button > span:not(.material-symbols-outlined) { flex: 1; min-width: 0; }
 .ou-line b, .ou-line span > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ou-line b { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--color-text); }
-.ou-line small { flex: none; font-size: 12.5px; line-height: 18px; text-align: left; color: var(--color-text-muted); }
+.ou-line b { font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
+.ou-line small { flex: none; font-size: var(--text-small); line-height: var(--text-small--line-height); text-align: left; color: var(--color-text-muted); }
 .ou-line .ou-star { position: static; background: none; }
 .ou-older { margin: 26px 0 0 -13px; }
 .ou-capped { margin-top: 18px; }
@@ -99,7 +99,7 @@
 .ou-unfold-foot > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .ou-about { flex: none; padding: 0 12px 8px; }
 .ou-about-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ou-about-more { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; padding: 2px 4px; border-radius: 8px; text-align: left; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ou-about-more { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; padding: 2px 4px; border-radius: 8px; text-align: left; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .ou-about-more:hover { color: var(--color-text); }
 .ou-about-more > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ou-about .ou-panel { max-height: 40vh; overflow-y: auto; padding: 0 4px; }
@@ -110,17 +110,17 @@
 .ou-frames button > span { display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: var(--color-bg-chrome); box-shadow: inset 0 0 0 1px var(--color-border); }
 .ou-frames button[data-changed] > span { outline: 2px solid var(--color-status-running); }
 .ou-frames img { width: 100%; height: 100%; object-fit: cover; }
-.ou-frames small { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 17px; color: var(--color-text-muted); }
-.ou-rows { font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }
+.ou-frames small { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.ou-rows { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 .ou-rows li, .ou-rows li > button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; width: 100%; text-align: left; }
 .ou-rows li { padding: 7px 0; border-top: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent); }
 .ou-rows li:first-child { border-top: 0; }
-.ou-rows b { flex: 0 0 74px; font-size: 12.5px; font-weight: 600; color: var(--color-text); }
+.ou-rows b { flex: 0 0 74px; font-size: var(--text-small); font-weight: 600; color: var(--color-text); }
 .ou-rows span { flex: 1 1 200px; min-width: 0; }
-.ou-rows small { font-size: 12.5px; color: var(--color-text-muted); }
+.ou-rows small { font-size: var(--text-small); color: var(--color-text-muted); }
 .ou-rows li > button:not(:disabled):hover span { text-decoration: underline; text-underline-offset: 3px; }
 .ou-rows [data-carried] { color: var(--color-text-dim); }
-.ou-brief { max-width: 46em; font-size: 13.5px; line-height: 22px; color: var(--color-text-secondary); }
+.ou-brief { max-width: 46em; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 .ou-brief p + p { margin-top: 6px; }
 
 /* ── by folder: the page has the height of the window, the tree what is left of it ── */
@@ -129,33 +129,32 @@
 .ou-places { position: relative; display: flex; align-items: center; min-width: 0; margin: 0 0 12px -13px; }
 .ou-place { flex: none; max-width: 240px; }
 .ou-place[data-measure] { font-weight: 600; }
-.ou-place-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 28px; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ou-place-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 28px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .ou-place-path { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .ou-place-facts { display: flex; flex: 1; flex-wrap: wrap; gap: 0 14px; }
 .ou-place-facts [data-changed] { color: var(--bt-soon); }
 .ou-tools { display: flex; align-items: center; gap: 2px; margin: 6px 0 10px; }
 .ou-filter { display: flex; flex: 0 1 340px; align-items: center; gap: 8px; min-width: 0; height: 32px; margin-right: 8px; padding: 0 12px; border-radius: 16px; color: var(--color-text-dim); background: var(--color-card); }
-.ou-filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; color: var(--color-text); }
+.ou-filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: var(--text-body); color: var(--color-text); }
 .ou-add { flex: 0 1 auto; min-width: 0; max-width: 280px; margin-left: auto; }
 .ou-add > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ou-filter:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 36%, transparent); }
-.ou-tree-row { position: relative; display: flex; align-items: center; gap: 6px; height: 32px; padding-right: 10px; border-radius: 10px; cursor: pointer; font-size: 13.5px; }
+.ou-tree-row { position: relative; display: flex; align-items: center; gap: 6px; height: 32px; padding-right: 10px; border-radius: 10px; cursor: pointer; font-size: var(--text-body); }
 .ou-tree-row:hover { background: var(--bt-tint); }
 .ou-tree-row[aria-selected="true"], .ou-tree-row[data-open] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
 .ou-section[data-drag-over] { border-radius: 10px; background: color-mix(in srgb, var(--color-text) 11%, transparent); }
-.ou-section { display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; padding: 8px 10px 0 6px; text-align: left; font-size: 13px; font-weight: 600; color: var(--color-text); }
+.ou-section { display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; padding: 8px 10px 0 6px; text-align: left; font-size: var(--text-body); font-weight: 600; color: var(--color-text); }
 .ou-section svg { flex: none; }
-.ou-section small { font-size: 12.5px; font-weight: 400; color: var(--color-text-dim); }
+.ou-section small { font-size: var(--text-small); font-weight: 400; color: var(--color-text-dim); }
 .ou-section[data-dimmed] { font-weight: 400; color: var(--color-text-muted); }
 .ou-section:focus-visible, .ou-folders .tree-node-row:focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
 /* the rows of the shared tree, in this page's own tones */
 .ou-folders { --color-sidebar-icon-active: color-mix(in srgb, var(--color-text) 55%, transparent); --color-hover: var(--bt-tint); }
 .ou-folders .tree-node-row { border-radius: 10px; }
-.ou-place-foot { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; font-size: 12px; line-height: 18px; color: var(--color-text-muted); }
+.ou-place-foot { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 
 @container place (max-width: 860px) {
   .ou-large { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 22px; }
-  .ou-large h3 { font-size: 20px; line-height: 29px; }
 }
 @container place (max-width: 640px) {
   .ou-large { display: none; }
@@ -166,7 +165,7 @@
   .ou-open { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 0 12px; align-items: center; padding: 7px 36px 7px 8px; border-radius: 14px; }
   .ou-open:focus-visible { outline-offset: -2px; }
   .ou-open .ou-pic, .ou-card[data-stack] .ou-pic { grid-row: 1 / 3; border-radius: 9px; box-shadow: none; transform: none; }
-  .ou-title { align-self: end; margin: 0; font-size: 13.5px; line-height: 19px; }
+  .ou-title { align-self: end; margin: 0; font-size: var(--text-body); line-height: var(--text-body--line-height); }
   .ou-open > small { align-self: start; }
   .ou-card .ou-star { top: calc(50% - 15px); right: 4px; background: none; }
   .ou-line button > small { display: none; }

@@ -11,26 +11,26 @@
 /* an open menu reaches out of its day */
 .ch-day:has([aria-haspopup][aria-expanded="true"]) { content-visibility: visible; }
 .ch-day > h3 { position: sticky; top: 0; align-self: start; padding-top: 14px; font-weight: 400; }
-.ch-day > h3 b { display: block; font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--color-text); }
-.ch-day > h3 span { font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ch-day > h3 b { display: block; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.ch-day > h3 span { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 
 /* ── one chat ── */
 .ch-row { position: relative; padding: 14px 16px; border-radius: 16px; }
 .ch-row-top { display: flex; align-items: baseline; gap: 12px; }
-.ch-open { flex: 1; min-width: 0; text-align: left; font-size: 16.5px; line-height: 25px; font-weight: 600; color: var(--color-text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ch-open { flex: 1; min-width: 0; text-align: left; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ch-open:focus-visible { outline: none; }
 /* the whole row opens the chat; its files and its menu stand above this */
 /* the row's words stand under it: a click on any of them is a click on the row */
 .ch-open::after { content: ''; position: absolute; inset: 0; border-radius: 16px; }
 .ch-open:focus-visible::after { outline: 2px solid var(--color-text); outline-offset: -2px; }
-.ch-row time { flex: none; min-width: 34px; text-align: right; font-size: 12.5px; line-height: 19px; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.ch-row time { flex: none; min-width: 34px; text-align: right; font-size: var(--text-small); line-height: var(--text-small--line-height); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 .ch-row .ch-menu { position: absolute; right: 10px; top: 11px; opacity: 0; }
 .ch-row:is(:hover, :focus-within) .ch-menu { opacity: 1; }
 .ch-row:is(:hover, :focus-within) time { visibility: hidden; }
-.ch-line { margin-top: 2px; font-size: 14px; line-height: 22px; color: var(--color-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ch-line { margin-top: 2px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ch-line[data-found] { -webkit-line-clamp: 3; color: var(--color-text-secondary); }
 .ch-you { color: var(--color-text-muted); }
-.ch-step { margin-top: 2px; font-size: 12.5px; line-height: 19px; color: var(--color-text-dim); }
+.ch-step { margin-top: 2px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-dim); }
 
 /* the menu button is only its three dots */
 .ch-menu { flex: none; z-index: 1; }
@@ -45,14 +45,14 @@
 
 /* ── what it made ── */
 .ch-made { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 8px 0 0 -6px; }
-.ch-file { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(100%, 236px); padding: 4px 10px 4px 6px; border-radius: 10px; text-align: left; font-size: 12.5px; line-height: 19px; color: var(--color-text-secondary); }
+.ch-file { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(100%, 236px); padding: 4px 10px 4px 6px; border-radius: 10px; text-align: left; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-secondary); }
 .ch-file > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-file:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 8%, transparent); }
 .ch-file[data-open] { color: var(--color-text); background: color-mix(in srgb, var(--color-text) 14%, transparent); }
 .ch-picture { flex: none; display: grid; place-items: center; width: 50px; height: 31px; border-radius: 6px; overflow: hidden; color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text) 6%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text) 10%, transparent); }
 .ch-picture img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .ch-picture .material-symbols-outlined { font-size: 17px; }
-.ch-more-files { padding: 4px 6px; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ch-more-files { padding: 4px 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 button.ch-more-files { position: relative; z-index: 1; border-radius: 8px; }
 button.ch-more-files:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
 .ch-page :is(.ch-file, .ch-more-files, .ch-side button):focus-visible { outline: 2px solid var(--color-text); outline-offset: -2px; }
@@ -60,10 +60,10 @@ button.ch-more-files:hover { color: var(--color-text); text-decoration: underlin
 /* ── a chat to read, the list beside it ── */
 .ch-read { flex: 1; min-width: 0; min-height: 0; display: flex; gap: 6px; container: place / inline-size; }
 .ch-side { flex: 0 0 270px; min-width: 0; overflow-y: auto; scrollbar-width: none; padding: 12px 8px 20px; }
-.ch-side button { display: block; width: 100%; padding: 8px 12px; border-radius: 13px; text-align: left; font-size: 14px; line-height: 20px; color: var(--color-text); }
+.ch-side button { display: block; width: 100%; padding: 8px 12px; border-radius: 13px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
 .ch-side-row { content-visibility: auto; contain-intrinsic-size: auto 54px; }
-.ch-side-row b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ch-side-row small { font-size: 12px; line-height: 18px; color: var(--color-text-muted); }
+.ch-side-row b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ch-side-row small { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .ch-side button:hover { background: var(--bt-tint); }
 .ch-side-row[aria-current] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
 .ch-side-row[aria-current] b { font-weight: 600; }
@@ -75,9 +75,9 @@ button.ch-more-files:hover { color: var(--color-text); text-decoration: underlin
 .ch-chat { --color-bg: var(--color-chat); --color-card: var(--color-composer); flex: 1; min-width: 0; display: flex; flex-direction: column; margin: 2px 0 8px; border-radius: 20px; overflow: hidden; background: var(--color-chat); box-shadow: var(--shadow-sheet); }
 .ch-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 16px 20px 12px 26px; }
 .ch-head-text { flex: 1 1 0; min-width: 0; }
-.ch-head h2 { font-size: 18px; line-height: 26px; font-weight: 650; color: var(--color-text); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ch-head h2 { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ch-head h2:focus { outline: none; }
-.ch-head p { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.ch-head p { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .ch-head > .ch-made { flex: 1 0 100%; min-width: 0; max-height: 116px; overflow-y: auto; }
 .ch-back { display: none; margin-left: -10px; }
 .ch-read[data-file] .ch-back { display: inline-flex; }
@@ -96,11 +96,8 @@ button.ch-more-files:hover { color: var(--color-text); text-decoration: underlin
   /* its rows reach past the text on both sides; what is outside a day is not drawn */
   .ch-day { display: block; margin: 0 -8px 10px; padding: 0 8px; }
   .ch-day > h3 { position: static; display: flex; align-items: baseline; gap: 8px; padding: 10px 0 2px; }
-  .ch-day > h3 b { font-size: 17px; line-height: 26px; }
   .ch-row { margin: 0 -8px; padding: 9px 8px; border-radius: 13px; }
-  .ch-open { font-size: 14.5px; line-height: 21px; }
   .ch-row .ch-menu { right: 4px; top: 5px; }
-  .ch-line { font-size: 13px; line-height: 20px; }
   .ch-made { gap: 2px 4px; margin-top: 5px; }
   .ch-file { max-width: calc(50% - 2px); }
   .ch-picture { width: 34px; height: 22px; border-radius: 4px; }

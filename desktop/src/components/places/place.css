@@ -18,26 +18,26 @@
 
 .pl-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; margin-bottom: 22px; }
 .pl-head > div:first-child { flex: 1 1 320px; min-width: 0; }
-.pl-head h2 { font-size: 30px; line-height: 40px; font-weight: 650; letter-spacing: -.01em; color: var(--color-text); text-wrap: balance; }
+.pl-head h2 { font-size: var(--text-display); line-height: var(--text-display--line-height); font-weight: 600; letter-spacing: -.01em; color: var(--color-text); text-wrap: balance; }
 .pl-head h2:focus { outline: none; }
-.pl-head p { margin-top: 4px; font-size: 13.5px; line-height: 20px; color: var(--color-text-muted); }
+.pl-head p { margin-top: 4px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-muted); }
 
 .pl-search { display: flex; align-items: center; gap: 10px; width: 290px; height: 40px; margin-top: 2px; padding: 0 16px; border-radius: 20px; color: var(--color-text-dim); background: var(--color-card); }
-.pl-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; color: var(--color-text); }
+.pl-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: var(--text-body); color: var(--color-text); }
 .pl-search input::placeholder { color: var(--color-text-dim); }
 .pl-search:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-text) 36%, transparent); }
 .pl-search[data-size="big"] { width: 100%; height: 54px; margin: 0 0 30px; padding: 0 22px; border-radius: 27px; }
-.pl-search[data-size="big"] input { font-size: 16.5px; }
+.pl-search[data-size="big"] input { font-size: var(--text-title); }
 .pl-search[data-size="big"] .material-symbols-outlined { font-size: 22px; }
 
 .pl-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 20px -13px; }
-.pl-zone { margin: 40px 0 14px; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--color-text); }
+.pl-zone { margin: 40px 0 14px; font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
 .pl-zone[data-first] { margin-top: 0; }
-.pl-quiet { font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.pl-quiet { font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .pl-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 48px; }
 
 /* a state in words with a dot: working, waiting on the person, done */
-.pl-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12.5px; line-height: 19px; color: var(--color-text-muted); }
+.pl-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
 .pl-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-status-success); }
 .pl-state[data-state="working"] i { background: var(--color-primary); animation: pl-pulse 1.4s infinite; }
 .pl-state[data-state="waiting"] { color: var(--bt-soon); }
@@ -47,16 +47,16 @@
 /* a sentence that opens in place: what it says, then why and where from */
 .pl-entry { padding: 13px 0; border-top: 1px solid var(--bt-line); }
 .pl-entry:first-child { border-top: 0; }
-.pl-entry > button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; width: 100%; text-align: left; font-size: 15.5px; line-height: 24px; font-weight: 500; color: var(--color-text); }
+.pl-entry > button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; width: 100%; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 400; color: var(--color-text); }
 .pl-entry > button:hover > :first-child { text-decoration: underline; text-decoration-color: var(--color-text-dim); text-decoration-thickness: 1px; text-underline-offset: 4px; }
-.pl-entry > button small { font-size: 12.5px; font-weight: 400; color: var(--color-text-muted); }
-.pl-entry-body { margin-top: 5px; font-size: 14px; line-height: 22.5px; color: var(--color-text-secondary); }
+.pl-entry > button small { font-size: var(--text-small); font-weight: 400; color: var(--color-text-muted); }
+.pl-entry-body { margin-top: 5px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 
 /* one file or folder in a plain list */
-.pl-file { display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); margin: 0 -12px; padding: 9px 12px; border-radius: 12px; text-align: left; font-size: 14.5px; line-height: 21px; color: var(--color-text); }
+.pl-file { display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); margin: 0 -12px; padding: 9px 12px; border-radius: 12px; text-align: left; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
 .pl-file > .material-symbols-outlined { flex: none; color: var(--color-text-muted); }
 .pl-file > span:not(.material-symbols-outlined) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-file small { margin-left: auto; flex: none; font-size: 12.5px; color: var(--color-text-muted); }
+.pl-file small { margin-left: auto; flex: none; font-size: var(--text-small); color: var(--color-text-muted); }
 .pl-file:hover, .place-page [data-row]:hover { background: var(--bt-tint); }
 /* the row whose file is open beside the page */
 .pl-file[data-open], .place-page [data-row][data-open] { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
@@ -69,13 +69,12 @@
 @container place (max-width: 640px) {
   .pl-in { padding: 16px 14px 40px; }
   .pl-head { gap: 12px; margin-bottom: 12px; }
-  .pl-head h2 { font-size: 21px; line-height: 30px; }
   .pl-head p { display: none; }
   .pl-search { width: 100%; }
   .pl-search[data-size="big"] { height: 42px; margin-bottom: 16px; }
-  .pl-search[data-size="big"] input { font-size: 14px; }
+  .pl-search[data-size="big"] input { font-size: var(--text-heading); }
   .pl-kinds { margin: 0 0 10px -8px; }
   .pl-kinds .bt-chip { height: 28px; padding: 0 10px; }
-  .pl-zone { margin: 20px 0 6px; font-size: 13px; color: var(--color-text-muted); }
+  .pl-zone { margin: 20px 0 6px; font-size: var(--text-body); color: var(--color-text-muted); }
 }
 @media (prefers-reduced-motion: reduce) { .pl-state i { animation: none; } }

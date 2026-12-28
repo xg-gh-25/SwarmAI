@@ -513,6 +513,10 @@ overlay (design `docs/design/left-nav-backend-and-visual-system.md` V1–V6):
 - **Type**: six steps only, `text-meta/small/body/heading/title/display` = 11/12/13/14/16/20px
   (each with its line height). No `text-[Npx]`, no inline `fontSize`, no Tailwind
   `text-xs…2xl`. Weights 400 and 600 only (no `font-medium` / `font-bold`).
+  A component's own `.css` file is held to the same: `font-size: var(--text-<step>)` with its
+  `--line-height`, weights 400 and 600 (`src/__tests__/cssTypeScale.test.ts` reads every one).
+  On a page: one `display` title, `title` for a card's head, `heading` for a row's or a
+  section's name, `body` to read, `small` and `meta` beside it; `--text-figure` for one big number.
 - **Colour**: theme variables only — `--color-status-*`, `--color-primary`, `--color-text*`,
   zone accents `--color-zone-cognitive/work/system`. A colour with no role gets ONE token in
   `index.css` (`--color-on-accent`, `--color-scrim[-medium|-strong]`, `--shadow-overlay`, …);
