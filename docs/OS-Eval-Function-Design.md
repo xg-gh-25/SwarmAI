@@ -395,7 +395,7 @@ diverge, reconcile both against code.
 ### Read APIs (`backend/routers/eval.py`)
 `GET /eval/health` · `/eval/history` · `/eval/golden-set[/{id}]` (private cases
 allowlist-projected) · `/eval/runs/{id}` · `/eval/session-quality[/drafts]` ·
-`/eval/context-health` · `/eval/governance/pending` · `/eval/reports[/{file}]`.
+`/eval/context-health/lite` · `/eval/governance/pending` · `/eval/reports/{file}`.
 Mutations: case CRUD, `/eval/run`, `/eval/run-cases`, `/eval/canary`,
 `/eval/governance/decision`.
 

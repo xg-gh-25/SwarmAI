@@ -38,19 +38,8 @@ def mock_pipeline():
 
 
 @pytest.fixture
-def mock_tracker():
-    tracker = MagicMock()
-    tracker.record_success = MagicMock()
-    tracker.record_failure = MagicMock()
-    return tracker
-
-
-@pytest.fixture
-def hook(mock_pipeline, mock_tracker):
-    return DailyActivityExtractionHook(
-        summarization_pipeline=mock_pipeline,
-        compliance_tracker=mock_tracker,
-    )
+def hook(mock_pipeline):
+    return DailyActivityExtractionHook(summarization_pipeline=mock_pipeline)
 
 
 @pytest.fixture

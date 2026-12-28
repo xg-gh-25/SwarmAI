@@ -1,30 +1,20 @@
 """Tests for GET /api/eval/context-health/lite — the thin first-paint endpoint.
 
 Testing methodology: FastAPI TestClient (same pattern as test_hook_health_endpoint.py).
-The lite endpoint exists so the C&M Global Brain overlay's first paint is instant: it
-returns ONLY the calibrated token_block + a governance count, and MUST NOT run the heavy op the full /context-health endpoint does
-(_build_learning_dashboard). NOTE: the
-refresh_log key still exists in the full payload (default []) but its read op was
-removed with the auto_refresh module (run_781ffbd9); it remains in HEAVY_KEYS
-because the lite endpoint must still never surface it.
+It exists so the Brain page's first paint is instant: it returns the calibrated
+token_block, a governance count and the north star readings, nothing else.
 
 Key properties verified:
   - lite returns exactly {token_block, governance_pending_count, north_star} (AC1)
-  - NONE of the heavy full-endpoint keys are present (AC2)
   - token_block matches build_context_token_block (AC3)
   - governance_pending_count == get_pending_governance()["total"] (AC5)
   - fail-soft: no workspace / read error -> 200 with safe defaults, never 500 (AC6)
-  - regression: the full /context-health endpoint is unchanged (AC7)
 """
 
 import pytest
 from fastapi.testclient import TestClient
 
 LITE = "/api/eval/context-health/lite"
-FULL = "/api/eval/context-health"
-
-# The 5 heavy fields the lite endpoint must NEVER include.
-HEAVY_KEYS = {"refresh_log", "staleness", "learning_dashboard", "weeks_available"}
 LITE_KEYS = {"token_block", "governance_pending_count", "north_star"}
 
 
@@ -42,13 +32,6 @@ class TestContextHealthLiteShape:
         assert r.status_code == 200
         body = r.json()
         assert set(body.keys()) == LITE_KEYS, f"unexpected keys: {set(body.keys())}"
-
-    def test_lite_omits_all_heavy_fields(self, client):
-        """AC2: none of the 5 heavy full-endpoint fields appear in lite."""
-        body = client.get(LITE).json()
-        assert HEAVY_KEYS.isdisjoint(body.keys()), (
-            f"lite leaked heavy keys: {HEAVY_KEYS & set(body.keys())}"
-        )
 
     def test_governance_count_is_int(self, client):
         """AC5 (shape): governance_pending_count is an int, not a list/None."""
@@ -121,17 +104,3 @@ class TestContextHealthLiteFailSoft:
         r = client.get(LITE)
         assert r.status_code == 200 and r.json()["governance_pending_count"] == 2
         assert seen and seen[0].startswith("swarm-nav")
-
-
-class TestFullEndpointUnchanged:
-    def test_full_endpoint_still_has_heavy_fields(self, client):
-        """AC7 regression: /context-health still returns the full schema."""
-        body = client.get(FULL).json()
-        # These keys are the full endpoint's contract for EvalDashboard.
-        for k in ("refresh_log", "staleness"):
-            assert k in body, f"full endpoint lost key {k}"
-
-    def test_neither_endpoint_carries_pending_proposals(self, client):
-        """The proposal review queue is gone: no payload advertises it."""
-        assert "pending_proposals" not in client.get(FULL).json()
-        assert "pending_proposals" not in client.get(LITE).json()

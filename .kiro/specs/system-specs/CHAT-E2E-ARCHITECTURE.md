@@ -797,7 +797,6 @@ ChatThreads provide project-scoped conversation binding:
 - `ChatThreadManager`: CRUD, project-filtered listing, mid-session binding
 - Thread summaries: per-thread AI-generated summaries stored in DB
 - Global threads: conversations not bound to any project
-- Binding: `POST /api/chat_threads/{id}/bind` for mid-session project association
 
 ---
 

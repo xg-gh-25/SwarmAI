@@ -107,12 +107,6 @@ class SystemStatusResponse(BaseModel):
     data_dir: str = ""
 
 
-class ResetToDefaultsResponse(BaseModel):
-    """Response for reset-to-defaults endpoint."""
-    success: bool
-    error: Optional[str] = None
-
-
 # ── Resource observability models ──────────────────────────────────
 
 class SystemMemoryResponse(BaseModel):
@@ -947,35 +941,6 @@ async def get_token_usage() -> dict:
         "today": kinds(summary["today_breakdown"]),
         "total": kinds(summary["total_breakdown"]),
     }
-
-
-@router.post("/reset-to-defaults", response_model=ResetToDefaultsResponse, dependencies=[Depends(person_only("resetting SwarmAI to its defaults"))])
-async def reset_to_defaults() -> ResetToDefaultsResponse:
-    """Reset application to default state and re-run initialization.
-    
-    This endpoint clears the initialization_complete flag and triggers
-    full initialization, useful for recovering from configuration issues.
-    
-    Returns:
-        ResetToDefaultsResponse with success status and optional error message.
-    
-    Validates: Requirements 4.1, 4.4, 4.5
-    """
-    logger.info("Reset to defaults endpoint called")
-    
-    result = await initialization_manager.reset_to_defaults()
-    
-    return ResetToDefaultsResponse(
-        success=result["success"],
-        error=result.get("error")
-    )
-
-
-@router.get("/services")
-async def get_managed_services():
-    """Get status of all managed subsidiary services (Slack bot, etc.)."""
-    from core.service_manager import service_manager
-    return {"services": service_manager.get_status()}
 
 
 # ── Workspace Backup & Restore ────────────────────────────────────

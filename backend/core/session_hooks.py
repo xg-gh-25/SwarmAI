@@ -585,7 +585,7 @@ class BackgroundHookExecutor:
 
 
 def register_default_hooks(manager: "SessionLifecycleHookManager", *, git_lock: Any,
-                           summarization_pipeline: Any, compliance_tracker: Any) -> list[str]:
+                           summarization_pipeline: Any) -> list[str]:
     """Register the product's post-session hooks on *manager*, in order; returns their
     names. Order matters: DailyActivity remains the working-memory product; S2 is the
     only semantic session extractor. The CDF kick is registered last by the caller,
@@ -607,8 +607,7 @@ def register_default_hooks(manager: "SessionLifecycleHookManager", *, git_lock: 
     from hooks.todo_lifecycle_hook import TodoLifecycleHook
 
     hooks: list[Any] = [
-        DailyActivityExtractionHook(summarization_pipeline=summarization_pipeline,
-                                    compliance_tracker=compliance_tracker),
+        DailyActivityExtractionHook(summarization_pipeline=summarization_pipeline),
         SessionExtractionHook(),
         # the shared git lock prevents .git/index.lock contention
         WorkspaceAutoCommitHook(git_lock=git_lock),

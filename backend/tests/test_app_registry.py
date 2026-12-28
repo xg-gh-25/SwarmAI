@@ -91,9 +91,7 @@ def test_apps_api_is_read_only_and_reports_all_profiles(tmp_path: Path) -> None:
     assert {p["profile"] for p in catalog["pollinate"]["profile_accounting"]} == {
         "desktop-daemon", "desktop-subprocess", "hive"
     }
-    detail = client.get("/api/apps/pollinate")
-    assert detail.status_code == 200
-    assert detail.json()["lifecycle_controls"] == []
+    assert catalog["pollinate"]["lifecycle_controls"] == []
     assert client.post("/api/apps/pollinate/enable").status_code == 404
 
 

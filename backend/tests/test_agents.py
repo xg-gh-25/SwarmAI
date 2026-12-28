@@ -84,21 +84,7 @@ class TestDefaultAgentMaxTurns:
 
 
 class TestGetAgent:
-    """Tests for GET /api/agents/{agent_id} endpoint."""
-
-    def test_get_agent_success(self, client: TestClient):
-        """Test getting an existing agent (a row an older install created) returns 200."""
-        import asyncio
-        from datetime import datetime
-        from database import db
-        now = datetime.now().isoformat()
-        agent_id = "custom-agent-test"
-        asyncio.run(db.agents.put({
-            "id": agent_id, "name": "Test Agent", "description": "Test description",
-            "model": "claude-sonnet-4-20250514", "permission_mode": "default",
-            "is_default": False, "is_system_agent": False, "allowed_skills": [],
-            "mcp_ids": [], "created_at": now, "updated_at": now,
-        }))
+    """Tests for reading a stored agent."""
 
     async def test_agent_stored_by_an_older_version_is_still_read(self, client: TestClient):
         """An agent an older version created through the removed write API keeps
@@ -107,18 +93,5 @@ class TestGetAgent:
 
         await db.agents.put({"id": "old-custom-agent", "name": "Old Agent",
                              "description": "made before the editor was removed"})
-        response = client.get("/api/agents/old-custom-agent")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["id"] == "old-custom-agent"
-        assert data["name"] == "Old Agent"
-        ids = [a["id"] for a in client.get("/api/agents").json()]
-        assert "old-custom-agent" in ids
-
-    def test_get_agent_not_found(self, client: TestClient, invalid_agent_id: str):
-        """Test getting non-existent agent returns 404."""
-        response = client.get(f"/api/agents/{invalid_agent_id}")
-        assert response.status_code == 404
-        data = response.json()
-        assert data["code"] == "AGENT_NOT_FOUND"
-        assert "suggested_action" in data
+        names = {a["id"]: a["name"] for a in client.get("/api/agents").json()}
+        assert names["old-custom-agent"] == "Old Agent"

@@ -56,12 +56,6 @@ def test_only_the_person_records_it(voice_dir):
     assert r.status_code in (401, 403)
 
 
-def test_engines_lists_both_and_the_selection(client):
-    data = client.get("/api/voice/engines").json()
-    assert data["engines"] == ["transcribe", "sensevoice"] and data["default"] == "transcribe"
-    assert data["selected"] in data["engines"]
-
-
 @pytest.mark.parametrize("body", [
     {"voice_stt_engine": "whisper"},
     {"voice_ptt_shortcut": "Alt+Shift+Space; rm -rf /"},

@@ -7,7 +7,6 @@ the projection does not carry is left empty, never estimated.
 Key endpoints:
 - ``GET /``                — runs in the 30-day window (``?active=true``: live ones)
 - ``GET /analytics``       — rollup, weekly trend and by-project groups
-- ``GET /{run_id}``        — one run: REPORT.md, reflect lessons, commits, decision
 - ``GET /{run_id}/view``   — everything the run's big card shows, with the commands its
   state offers (``actions``; design 2026-11-01-brain-eval-and-runs §4.2)
 - ``PATCH /{run_id}/cancel`` / ``/resume`` — signed abandon / resume events (the person only)
@@ -534,21 +533,6 @@ async def pipeline_analytics(
                                   avg_cycle_min=_avg(b["cycles"]), tokens=_sum(b["tokens"]))
                for wk, b in sorted(trend.items())],
         by_project=groups)
-
-
-@router.get("/{run_id}", response_model=PipelineRunDetail)
-async def pipeline_run_detail(run_id: str):
-    """One v1 run: REPORT.md, reflect lessons, landed commits and the pending
-    decision. The run dir is the contract's (never a path built from the request)."""
-    from fastapi.responses import JSONResponse
-    missing = JSONResponse(status_code=404, content={"status": "not_found", "run_id": run_id})
-    if not _valid_run_id(run_id):
-        return missing
-
-    found = await executors.run_nav(_read_detail, run_id)
-    if found is None:
-        return missing
-    return _detail_model(run_id, *found[:6])
 
 
 def _read_detail(run_id: str):

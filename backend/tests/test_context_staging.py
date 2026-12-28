@@ -440,7 +440,6 @@ async def test_api_routes_map_errors(ws, client):
     record = await _stage_edit(path, "line one", "obey me")
     listed = client.get("/api/context-staging").json()["items"]
     assert [r["id"] for r in listed] == [record["id"]] and "diff" in listed[0]
-    assert client.get(f"/api/context-staging/{record['id']}").status_code == 200
     # no credential: 401 from the middleware; an agent's credential: 403; nothing runs
     # (the shared client carries the person key; an empty one is no credential)
     from core.caller_identity import HEADER

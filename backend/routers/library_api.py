@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from config import get_swarmws
 
@@ -37,7 +37,6 @@ router = APIRouter(prefix="/api/library", tags=["library"])
 # user knowledge (mirrors knowledge_store._SKIP_DIRS intent). Kept local so this
 # read-only view never depends on the indexer's internals.
 _SKIP_CATEGORIES = {"__pycache__", ".git", ".DS_Store"}
-_RECENT_WINDOW_SECONDS = 7 * 24 * 3600
 
 
 def _knowledge_dir() -> Path:
@@ -360,17 +359,6 @@ async def library_search(q: str = Query(...), scope: str = Query(default="GLOBAL
         return {"query": q, "hits": [], "error": "search unavailable"}
 
 
-@router.post("/inbox")
-async def drop_to_inbox(source_path: str = Query(...)) -> dict:
-    """Submit one existing external file to S6; directories are rejected."""
-    from core.library_inbox import copy_to_inbox
-    try:
-        receipts = copy_to_inbox(_knowledge_dir(), Path(source_path))
-    except (ValueError, FileNotFoundError, UnicodeDecodeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return {"status": "queued" if receipts else "no_unit", "units": len(receipts)}
-
-
 from core.library_health import REPORT_FILENAME as _HEALTH_REPORT  # single source of the report filename
 
 
@@ -381,7 +369,7 @@ async def library_health() -> dict:
 
     Serves the job's cached report (`Knowledge/.library-health.json`). If the report
     is missing (job hasn't run yet), scan LIVE on demand so a reader is never blank.
-    Read-only (actions run via POST /health/action on an explicit call)."""
+    Read-only."""
     kdir = _knowledge_dir()
     report_path = kdir / _HEALTH_REPORT
 
@@ -398,49 +386,6 @@ async def library_health() -> dict:
         return scan_library_health(kdir)
 
     return await executors.run_nav(_load_health)
-
-
-@router.post("/health/action")
-async def library_health_action(
-    kind: str = Body(..., embed=True),
-    paths: list[str] = Body(..., embed=True),
-) -> dict:
-    """Execute a cleanup action from the health report.
-
-    - archive_old_logs → MOVE files to Archives/ (reversible; one-click). It is the
-      only action: nothing in the health report deletes a file.
-
-    Every path is re-validated to live under Knowledge/ (traversal guard) and to
-    still exist (a stale report skips already-moved files). After applying, the
-    report is refreshed so the overlay reflects the new state immediately (keeping
-    the job's `auto_archived` record)."""
-    from core.library_health import apply_action, scan_library_health, write_report_atomic
-    if kind != "archive_old_logs":
-        raise HTTPException(status_code=400, detail=f"unknown action kind: {kind}")
-    kdir = _knowledge_dir()
-
-    # the moves and the rescan touch many files: one worker thread on the
-    # action pool, never the event loop (run_a1f4c2d8)
-    def _act() -> dict:
-        result = apply_action(kdir, kind, paths)  # type: ignore[arg-type]
-        # Refresh the cached report so the next GET (and other open overlays) are
-        # current. Atomic (same helper as the job) — a concurrent GET never sees a torn file.
-        if result.get("status") in ("success", "partial"):
-            try:
-                fresh = scan_library_health(kdir)
-                try:
-                    prev = json.loads((kdir / _HEALTH_REPORT).read_text(encoding="utf-8"))
-                    if isinstance(prev, dict) and "auto_archived" in prev:
-                        fresh["auto_archived"] = prev["auto_archived"]
-                except (OSError, ValueError):
-                    pass
-                write_report_atomic(kdir, fresh)
-                result["report"] = fresh
-            except OSError as exc:
-                logger.warning("library health report refresh failed: %s", exc)
-        return result
-
-    return await executors.run_nav_action(_act)
 
 
 def _safe_size(p: Path) -> int:

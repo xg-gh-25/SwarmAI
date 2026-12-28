@@ -242,7 +242,7 @@ def client(run):
 
 def test_dashboard_shows_the_question_and_answers_it(run, client):
     _ask(run)
-    detail = client.get("/api/pipelines/run_human1").json()
+    detail = client.get("/api/pipelines/run_human1/view").json()["detail"]
     assert detail["pause_kind"] == "decision" and detail["owner_session_id"] == OWNER
     assert detail["decision"]["question"] == "Which storage?"
     assert [o["id"] for o in detail["decision"]["options"]] == ["a", "b"]
@@ -265,10 +265,10 @@ def test_dashboard_shows_the_question_and_answers_it(run, client):
 
 def test_dashboard_stopped_and_idle(run, client, monkeypatch):
     monkeypatch.setattr(pipeline_human, "owner_live", lambda _sid: False)
-    assert client.get("/api/pipelines/run_human1").json()["pause_kind"] == "idle"
+    assert client.get("/api/pipelines/run_human1/view").json()["detail"]["pause_kind"] == "idle"
     monkeypatch.setattr(pipeline_human, "owner_live", lambda _sid: True)
-    assert client.get("/api/pipelines/run_human1").json()["pause_kind"] is None
+    assert client.get("/api/pipelines/run_human1/view").json()["detail"]["pause_kind"] is None
     pipeline_human.on_user_stop(OWNER)
-    assert client.get("/api/pipelines/run_human1").json()["pause_kind"] == "stopped"
+    assert client.get("/api/pipelines/run_human1/view").json()["detail"]["pause_kind"] == "stopped"
     resumed = client.patch("/api/pipelines/run_human1/resume").json()
     assert resumed["status"] == "running" and resumed["owner_session_id"] == OWNER

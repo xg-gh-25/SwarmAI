@@ -317,6 +317,6 @@ def test_the_products_workspace_hooks_say_so():
     from hooks.context_health_hook import ContextHealthHook
     from core.session_hooks import register_default_hooks
     manager = SessionLifecycleHookManager()
-    register_default_hooks(manager, git_lock=None, summarization_pipeline=None, compliance_tracker=None)
+    register_default_hooks(manager, git_lock=None, summarization_pipeline=None)
     assert {type(h) for h in manager._hooks if getattr(h, "workspace_wide", False)} == {
         WorkspaceAutoCommitHook, ContextHealthHook}

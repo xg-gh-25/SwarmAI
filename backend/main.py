@@ -24,7 +24,7 @@ from core import hive_boot  # imported first: its STARTED_AT is this process's s
 from utils.bundle_paths import get_resource_file
 from utils.file_lock import store_lock
 from database.sqlite import MIGRATION_LOCK_WAIT_S
-from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, chat_threads_router, workspace_router, settings_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
+from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, workspace_router, settings_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
 from routers.ingestion import router as ingestion_router
 from routers.aws_account import router as aws_account_router
 from routers.ingestion_redact import router as ingestion_redact_router
@@ -1471,11 +1471,8 @@ async def lifespan(app: FastAPI):
     # ── Session lifecycle hooks ──────────────────────────────────────
     from core.session_hooks import SessionLifecycleHookManager, BackgroundHookExecutor
     from core.summarization import SummarizationPipeline
-    from core.compliance import ComplianceTracker
-    from routers.memory import set_compliance_tracker
 
     summarization_pipeline = SummarizationPipeline()
-    compliance_tracker = ComplianceTracker()
     # A hang-guard per post-session hook: a hook that never finishes is
     # stopped here, a slow one is not (the hooks finish well inside it).
     hook_manager = SessionLifecycleHookManager(timeout_seconds=180.0)
@@ -1487,10 +1484,9 @@ async def lifespan(app: FastAPI):
     from core.session_hooks import register_default_hooks
     _hook_names = register_default_hooks(
         hook_manager, git_lock=hook_executor.git_lock,
-        summarization_pipeline=summarization_pipeline, compliance_tracker=compliance_tracker)
+        summarization_pipeline=summarization_pipeline)
 
     # Wire hooks into session_registry (new architecture)
-    set_compliance_tracker(compliance_tracker)
     logger.info("Session lifecycle hooks registered (%s, background executor)", ", ".join(_hook_names))
 
     # ── Initialize new session architecture ──────────────────────────
@@ -2307,7 +2303,6 @@ from core.bedrock_thinking_gateway import GATEWAY_PREFIX as _BEDROCK_GW_PREFIX
 from core.bedrock_thinking_gateway import router as bedrock_gateway_router
 app.include_router(bedrock_gateway_router, prefix=_BEDROCK_GW_PREFIX, include_in_schema=False)
 app.include_router(chat_router, prefix="/api/chat", tags=["chat"])
-app.include_router(chat_threads_router, prefix="/api", tags=["chat-threads"])
 app.include_router(workspace_router, prefix="/api/workspace", tags=["workspace"])
 app.include_router(settings_router, prefix="/api/settings", tags=["settings"])
 
@@ -2362,8 +2357,6 @@ app.include_router(usage_router, tags=["usage"])  # prefix /api/usage set in rou
 app.include_router(apps_router, prefix="/api/apps", tags=["apps"])
 
 # Memory compliance router (no prefix — router defines /api internally)
-from routers.memory import router as memory_router
-app.include_router(memory_router, tags=["memory"])
 
 # Code Intelligence API
 from routers.code_intel import router as code_intel_router

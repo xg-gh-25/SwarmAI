@@ -2,10 +2,8 @@
 
 Endpoints:
     POST /api/voice/synthesize — Text to speech via Amazon Polly (returns MP3)
-    GET  /api/voice/voices     — List available TTS voices per language
     GET  /api/voice/session    — The fixed Voice session's id (core/voice_session), or null
     PUT  /api/voice/session    — Record the Voice session the desktop made on first use (the person only)
-    GET  /api/voice/engines    — The transcription engines and which one the setting selects
 
 Rate limited: synthesize is capped at 120 requests/minute to prevent Polly cost runaway.
 """
@@ -18,12 +16,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from core import stt_engines, voice_session
+from core import voice_session
 from core.caller_policy import person_only
 
 from core.voice_synthesize import (
     MAX_TEXT_LENGTH,
-    VOICE_MAP,
     synthesize_speech,
 )
 
@@ -83,21 +80,6 @@ async def synthesize(request: SynthesizeRequest):
     )
 
 
-@router.get("/voices")
-async def list_voices():
-    """Return available TTS voices per language.
-
-    Returns a mapping of BCP-47 language codes to [voice_id, engine] pairs.
-    (polly_language_code is internal — not exposed to frontend.)
-    """
-    return {
-        "voices": {
-            lang: [vid, engine]
-            for lang, (vid, engine, _plc) in VOICE_MAP.items()
-        }
-    }
-
-
 class VoiceSessionRequest(BaseModel):
     """The session the desktop's voice entry made for its first transcript."""
 
@@ -116,10 +98,3 @@ async def put_voice_session(body: VoiceSessionRequest):
         return {"session_id": await voice_session.set_session_id(body.session_id)}
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-
-
-@router.get("/engines")
-async def list_engines():
-    """The transcription engines and the selected one (the setting ``voice_stt_engine``)."""
-    return {"engines": list(stt_engines.ENGINES), "selected": stt_engines.selected_engine_name(),
-            "default": stt_engines.DEFAULT_ENGINE}

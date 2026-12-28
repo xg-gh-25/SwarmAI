@@ -1,12 +1,12 @@
 """Read-only App Platform catalog API for Phase A.
 
 Key public symbols:
-- ``router`` — ``GET /api/apps`` and ``GET /api/apps/{app_id}`` only.
+- ``router`` — ``GET /api/apps`` only.
 - ``create_router`` — dependency injection for isolated registry tests.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from core.app_profiles import ProfileName
@@ -33,13 +33,6 @@ def create_router(registry: AppRegistry) -> APIRouter:
             current_profile=registry.current_profile,
             apps=registry.list_apps(),
         )
-
-    @result.get("/{app_id}", response_model=AppCatalogEntry)
-    async def get_app(app_id: str) -> AppCatalogEntry:
-        app = registry.get_app(app_id)
-        if app is None:
-            raise HTTPException(status_code=404, detail="App not found")
-        return app
 
     return result
 

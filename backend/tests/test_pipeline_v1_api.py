@@ -108,9 +108,9 @@ def test_real_v1_detail_reads_stage_dict_and_reflect_artifact(tmp_path, monkeypa
     reflect.write_text(json.dumps({"lessons": [
         {"lesson": "Keep event authority in the protocol"}, "Plain lesson"]}))
     try:
-        response = client.get("/api/pipelines/run_detailv1")
+        response = client.get("/api/pipelines/run_detailv1/view")
         assert response.status_code == 200
-        detail = response.json()
+        detail = response.json()["detail"]
         assert detail["status"] == "running"
         assert detail["reflect_lessons"] == [
             "Keep event authority in the protocol", "Plain lesson"]
@@ -133,7 +133,7 @@ def test_a_run_without_a_v1_contract_is_not_found(tmp_path, monkeypatch):
         for action in ("cancel", "resume"):
             response = client.patch(f"/api/pipelines/run_legacy1/{action}")
             assert response.status_code == 404
-        assert client.get("/api/pipelines/run_legacy1").status_code == 404
+        assert client.get("/api/pipelines/run_legacy1/view").status_code == 404
         assert client.get("/api/pipelines").json()["count"] == 0
         assert client.get("/api/pipelines/analytics").json()["overall"]["total_runs"] == 0
     assert run_file.read_text() == original
@@ -173,7 +173,7 @@ def test_list_analytics_and_detail_read_the_v1_projection(tmp_path, monkeypatch)
         # the user cancelled it themselves: nothing for them to act on (R5 review)
         assert row["status"] == "abandoned" and row["needs_you"] is False
         assert isinstance(row["cycle_time_min"], float)
-        assert client.get("/api/pipelines/run_readmodel1").json()["status"] == "abandoned"
+        assert client.get("/api/pipelines/run_readmodel1/view").json()["detail"]["status"] == "abandoned"
     finally:
         client._v1_patcher.stop()  # type: ignore[attr-defined]
 
@@ -213,7 +213,7 @@ def test_a_run_dropped_before_build_needs_no_one(tmp_path, monkeypatch):
         row = client.get("/api/pipelines/analytics").json()["by_project"][0]["runs"][0]
         assert row["status"] == "abandoned" and row["stage"] == "evaluate"
         assert row["needs_you"] is False
-        assert client.get("/api/pipelines/run_prebuild1").json()["needs_you"] is False
+        assert client.get("/api/pipelines/run_prebuild1/view").json()["detail"]["needs_you"] is False
     finally:
         client._v1_patcher.stop()  # type: ignore[attr-defined]
 

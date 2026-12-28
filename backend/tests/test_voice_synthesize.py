@@ -5,7 +5,6 @@ endpoints for synthesis and voice listing.
 
 Acceptance criteria covered:
   AC1: POST /api/voice/synthesize returns MP3 via Polly
-  AC2: GET /api/voice/voices returns available voices
   AC5: Error states: empty text, Polly failure
 """
 
@@ -338,11 +337,11 @@ class TestSSMLWrapping:
 
 
 # ---------------------------------------------------------------------------
-# AC1+AC2: FastAPI endpoints
+# AC1: FastAPI endpoints
 # ---------------------------------------------------------------------------
 
 class TestVoiceEndpoints:
-    """Test POST /api/voice/synthesize and GET /api/voice/voices."""
+    """Test POST /api/voice/synthesize."""
 
     @pytest.fixture
     def client(self):
@@ -353,18 +352,6 @@ class TestVoiceEndpoints:
         app = FastAPI()
         app.include_router(router, prefix="/api/voice")
         return TestClient(app)
-
-    def test_voices_endpoint(self, client):
-        """GET /api/voice/voices returns voice map."""
-        resp = client.get("/api/voice/voices")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "voices" in data
-        assert "en-US" in data["voices"]
-        assert "zh-CN" in data["voices"]
-        # Each voice is [voice_id, engine]
-        for lang, info in data["voices"].items():
-            assert isinstance(info, list) and len(info) == 2
 
     def test_synthesize_endpoint_returns_audio(self, client):
         """POST /api/voice/synthesize returns audio/mpeg."""
@@ -477,27 +464,6 @@ class TestVoiceSynthesizeProbe:
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "audio/mpeg"
         assert resp.content == fake_audio
-
-    @pytest.mark.asyncio
-    async def test_voices_via_httpx(self):
-        """Real ASGI request for voices endpoint."""
-        import httpx
-        from fastapi import FastAPI
-        from routers.voice import router
-
-        app = FastAPI()
-        app.include_router(router, prefix="/api/voice")
-
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://test",
-        ) as client:
-            resp = await client.get("/api/voice/voices")
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "voices" in data
-        assert "en-US" in data["voices"]
 
 
 # ---------------------------------------------------------------------------

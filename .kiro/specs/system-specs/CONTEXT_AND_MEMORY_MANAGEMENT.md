@@ -700,8 +700,6 @@ backend/
 │   ├── auto_commit_hook.py          # WorkspaceAutoCommitHook
 │   ├── distillation_hook.py         # DistillationTriggerHook
 │   └── evolution_maintenance_hook.py# EvolutionMaintenanceHook
-├── routers/
-│   └── memory.py                    # /api/memory-compliance, /api/memory-health
 ├── context/                         # Default templates
 │   ├── SWARMAI.md ... PROJECTS.md   # 11 source file templates + EVOLUTION_CHANGELOG.jsonl
 │   ├── BOOTSTRAP.md                 # First-run onboarding template

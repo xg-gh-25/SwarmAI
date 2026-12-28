@@ -46,7 +46,7 @@ def _run(ws, messages, *, answer=None, commits=(), prompts=None):
         prompts.append(prompt)
         return answer or {}
 
-    hook = H.DailyActivityExtractionHook(SummarizationPipeline(), MagicMock())
+    hook = H.DailyActivityExtractionHook(SummarizationPipeline())
     with patch.object(H, "_read_complete_transcript", return_value=messages), \
          patch.dict("os.environ", {"SWARM_WORKSPACE": str(ws)}), \
          patch.object(H, "_open_problem_titles", return_value=[]), \
@@ -234,7 +234,7 @@ def test_the_hook_declares_its_own_hang_guard_and_others_keep_the_default():
         name = "other"
 
     manager = SessionLifecycleHookManager(timeout_seconds=180.0)
-    hook = H.DailyActivityExtractionHook(SummarizationPipeline(), MagicMock())
+    hook = H.DailyActivityExtractionHook(SummarizationPipeline())
     assert manager.timeout_for(hook) == 900.0
     assert manager.timeout_for(_Other()) == 180.0
     assert manager.timeout_for(MagicMock()) == 180.0      # a mock's attribute is no number
@@ -334,7 +334,7 @@ def test_every_part_is_shown_the_open_todos_and_its_done_is_applied(tmp_path, to
     replies = iter([dict(ANSWER, todos=[{"action": "new", "title": "PART-ONE-TODO"}])]
                    + [dict(ANSWER, todos=[{"action": "done", "todo_id": "t-open"}])] * 10)
     prompts: list[str] = []
-    hook = H.DailyActivityExtractionHook(SummarizationPipeline(), MagicMock())
+    hook = H.DailyActivityExtractionHook(SummarizationPipeline())
     with patch.object(H, "_read_complete_transcript", return_value=msgs), \
          patch.dict("os.environ", {"SWARM_WORKSPACE": str(tmp_path)}), \
          patch.object(H, "_open_problem_titles", return_value=[]), \

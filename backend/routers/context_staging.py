@@ -1,7 +1,6 @@
 """Staged context-file changes (core.context_staging): read them, and adopt or discard one.
 
     GET  /api/context-staging               → {"items": [pending record summary + diff]}
-    GET  /api/context-staging/{id}          → one record + diff
     POST /api/context-staging/{id}/adopt    → 200 record | 403 | 404 | 409 conflict / not adoptable | 422 guard
     POST /api/context-staging/{id}/discard  → 200 record | 403 | 404 | 409 already adopted
 
@@ -36,13 +35,6 @@ def _list() -> list[dict[str, Any]]:
     return [_view(r) for r in context_staging.pending()]
 
 
-def _one(record_id: str) -> dict[str, Any]:
-    record = context_staging.get(record_id)
-    if record is None:
-        raise LookupError(record_id)
-    return _view(record)
-
-
 async def _act(fn, record_id: str, caller) -> dict[str, Any]:
     from core.memory_guard import MemoryGuardError
     caller_identity.require_person(caller, "deciding a staged context change")
@@ -64,14 +56,6 @@ async def _act(fn, record_id: str, caller) -> dict[str, Any]:
 @router.get("")
 async def list_staged():
     return {"items": await executors.run_nav(_list)}
-
-
-@router.get("/{record_id}")
-async def get_staged(record_id: str):
-    try:
-        return await executors.run_nav(_one, record_id)
-    except LookupError:
-        raise HTTPException(status_code=404, detail="No such staged change")
 
 
 @router.post("/{record_id}/adopt")

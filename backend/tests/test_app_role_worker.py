@@ -45,8 +45,7 @@ def test_a_worker_registers_only_the_extraction_hook(as_role, tmp_path, monkeypa
     for mode, want in ((None, full), ("hive", ["cdf_v2_session_extraction"])):
         as_role(mode)
         m = SessionLifecycleHookManager(timeout_seconds=1)
-        names = register_default_hooks(m, git_lock=None, summarization_pipeline=None,
-                                       compliance_tracker=None)
+        names = register_default_hooks(m, git_lock=None, summarization_pipeline=None)
         assert names == want, mode
         assert [h.name for h in m._hooks] == want
 

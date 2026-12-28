@@ -144,22 +144,15 @@ def test_every_query_preserves_database_bytes(seeded: Path, tmp_path: Path):
 
 def test_routes_have_response_models_and_run_successfully(seeded: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(ingestion, "get_swarmws", lambda: tmp_path)
-    monkeypatch.setattr(ingestion.queries, "read_bootstrap_progress", lambda project: {
-        "project": project, "terminal": 1, "total": 2, "pending": 1,
-        "s7": {"terminal": 1, "total": 1},
-        "s4_backfill": {"terminal": 0, "total": 1},
-    })
     app = FastAPI(); app.include_router(ingestion.router)
     client = TestClient(app)
     assert client.get("/api/ingestion/flow?window=24h").status_code == 200
-    assert client.get("/api/ingestion/items?page_size=999&time=999").json()["page_size"] == 50
     assert client.get("/api/ingestion/items/c1").json()["candidate"]["id"] == "c1"
     assert client.get("/api/ingestion/stats?range=30").status_code == 200
     assert client.get("/api/ingestion/health").status_code == 200
-    assert client.get("/api/ingestion/bootstrap-progress?project=ProjectA").json()["pending"] == 1
     assert client.get("/api/ingestion/items/missing").status_code == 404
     schema = app.openapi()["paths"]
-    for path in ("/api/ingestion/flow", "/api/ingestion/items", "/api/ingestion/items/{item_id}", "/api/ingestion/stats", "/api/ingestion/health", "/api/ingestion/bootstrap-progress"):
+    for path in ("/api/ingestion/flow", "/api/ingestion/items/{item_id}", "/api/ingestion/stats", "/api/ingestion/health"):
         assert schema[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
 
 

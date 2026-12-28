@@ -1011,8 +1011,8 @@ class ContextDirectoryLoader:
         ``memory_injection.select_timeline``), comment and title cleaning, and the
         MEMORY index strip. ``_assemble_from_sources`` assembles from it, and
         ``core.context_brain`` measures it for the C&M overlay and for the
-        context-health deep check (its budget warning and the 30-day token trend),
-        so what they count is what the prompt carries.
+        context-health deep check (its budget warning), so what they count is what
+        the prompt carries.
         """
         filepath = self.context_dir / spec.filename
         try:

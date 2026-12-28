@@ -16,12 +16,10 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-# Module-scope (not lazy): both /context-health and /context-health/lite use it, and
-# it lets tests monkeypatch `routers.eval.build_context_token_block`. context_brain has
-# no import-time side effects / no routers import (verified: no circular). Keep it here —
-# don't "optimize" back to a local import.
+# Module-scope (not lazy): it lets tests monkeypatch `routers.eval.build_context_token_block`.
+# context_brain has no import-time side effects / no routers import (verified: no circular).
+# Keep it here — don't "optimize" back to a local import.
 from core.context_brain import build_context_token_block
-from core.ddd_paths import ddd_path
 from core.eval_service import get_eval_service
 
 logger = logging.getLogger(__name__)
@@ -29,9 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Valid archive/brain sources (memory | evolution). Defined at module top so the
-# brain-graph / brain-trend / archive endpoints reference it above their own
-# definitions cleanly (Gate-2 HIGH-2 — was a call-time-safe forward ref; hoisted
-# for legibility). Single source of truth for the source allowlist.
+# archive endpoints read it. Single source of truth for the source allowlist.
 _ARCHIVE_SOURCES = {"memory", "evolution"}
 
 
@@ -294,34 +290,17 @@ async def run_specific_cases(req: TriggerRunRequest):
         raise HTTPException(status_code=409, detail=str(e))
 
 
-@router.post("/reload")
-async def reload_eval_data():
-    """Reload golden set + history from disk."""
-    svc = get_eval_service()
-    svc.reload()
-    return {"status": "reloaded", "cases": svc.case_count, "runs": svc.run_count}
-
-
 # ─── Context Health (DDD & Memory Auto-Refresh) ────────────────────────────
 
 
 @router.get("/context-health/lite")
 async def get_context_health_lite():
-    """Thin first-paint twin of /context-health for the C&M Global Brain overlay.
-
-    Returns ONLY what the overlay needs on open — the calibrated token_block (Context
-    tab + load rail), a governance-pending count (Approve) and the north star readings
+    """What the Brain page reads when it opens: the calibrated token_block, the count of
+    pending governance proposals and the north star readings
     (``core.north_star.measures_for_ui``: read from its snapshot file, no database).
-    It deliberately does NOT run the
-    heavy read op the full endpoint does (_build_learning_dashboard) — it stays on
-    GET /context-health, which has no
-    UI reader since the Eval overlay dropped its Context Health tab. (The old read_refresh_log op was removed with
-    the auto_refresh module, run_781ffbd9.)
 
-    ⚠️ DISTINCT schema from /context-health (3 keys, not 6). Fail-soft: any read
-    error / missing workspace → 200 with safe defaults (token_block null, 0,
-    north_star null), never a 500 (matches the full endpoint's swallow-and-continue
-    pattern).
+    Fail-soft: any read error / missing workspace → 200 with safe defaults (token_block
+    null, 0, north_star null), never a 500.
     """
     from pathlib import Path
     from config import get_swarmws
@@ -355,182 +334,6 @@ async def get_context_health_lite():
         logger.debug("context-health/lite: governance count failed: %s", exc)
 
     return result
-
-
-@router.get("/context-health")
-async def get_context_health():
-    """Read-only context freshness report for the Eval dashboard.
-
-    Returns the learning dashboard and the token block. ``refresh_log``,
-    ``staleness`` and ``weeks_available`` stay in the payload, always empty, for any
-    client that still reads them (the auto-refresh module and the DDD-by-age staleness
-    channel are gone: nothing leaves a Brain on a timer).
-    """
-    from pathlib import Path
-    from config import get_swarmws
-
-    ws_path = str(get_swarmws())
-
-    root = Path(ws_path)
-    result = {
-        "refresh_log": [],
-        "staleness": [],
-        "weeks_available": 0,
-    }
-
-    # 1. auto-refresh log READ REMOVED (run_781ffbd9): the auto_refresh module was
-    # deleted (zero output in production, superseded by R30#4). The refresh_log /
-    # weeks_available keys stay in the payload (default [] / 0 above) for any
-    # client that still reads them.
-
-    # 4. Learning Dashboard — knowledge growth metrics (source:auto|manual)
-    try:
-        # _build_learning_dashboard walks Projects/*/{IMPROVEMENT,TECH}.md + MEMORY.md
-        # (iterdir + per-file read_text) — off the event loop (run_b2d3ece0).
-        result["learning_dashboard"] = await executors.run_nav(_build_learning_dashboard, root)
-    except Exception as exc:
-        logger.debug("context-health: learning dashboard failed: %s", exc)
-        result["learning_dashboard"] = None
-
-    # 5. Token block — read-only telemetry for the C&M Brain overlay UI (Context
-    # tab + overview rail): calibrated per-file token sizes + composition % +
-    # ownership/priority/lock. NOT consumed by Eval logic; OPTIONAL field, so
-    # a client that does not read it is unaffected.
-    try:
-        from core.context_brain import build_context_token_block
-
-        result["token_block"] = await executors.run_nav(build_context_token_block, root / ".context")
-    except Exception as exc:
-        logger.debug("context-health: token block failed: %s", exc)
-        result["token_block"] = None
-
-    return result
-
-
-def _build_learning_dashboard(root) -> dict:
-    """Build learning metrics from DDD entry metadata (source tags).
-
-    Scans IMPROVEMENT.md and TECH.md for entries with metadata comments.
-    Returns counts for GET /context-health's learning block.
-    """
-    from datetime import datetime, timedelta
-    from core.ddd_entry_lifecycle import parse_entries
-
-    seven_days_ago = datetime.now().date() - timedelta(days=7)
-    projects_dir = root / "Projects"
-
-    auto_count = 0
-    manual_count = 0
-    legacy_count = 0  # entries without source tag
-    distribution: dict[str, int] = {}
-
-    # Scan project DDD docs
-    if projects_dir.is_dir():
-        for project_dir in sorted(projects_dir.iterdir()):
-            if not project_dir.is_dir() or project_dir.name.startswith("."):
-                continue
-            for doc_name in ("IMPROVEMENT.md", "TECH.md"):
-                doc_path = ddd_path(project_dir, doc_name)
-                if not doc_path.exists():
-                    continue
-                try:
-                    content = doc_path.read_text(encoding="utf-8")
-                    entries = parse_entries(content)
-                    for entry in entries:
-                        # Count by source
-                        if entry.source == "auto":
-                            auto_count += 1
-                        elif entry.source == "manual":
-                            manual_count += 1
-                        else:
-                            legacy_count += 1
-                        # Count by doc (distribution)
-                        distribution[doc_name] = distribution.get(doc_name, 0) + 1
-                except Exception:
-                    continue
-
-    # Scan cross-project files (MEMORY.md)
-    memory_path = root / ".context" / "MEMORY.md"
-    if memory_path.exists():
-        try:
-            content = memory_path.read_text(encoding="utf-8")
-            entries = parse_entries(content)
-            for entry in entries:
-                if entry.source == "auto":
-                    auto_count += 1
-                elif entry.source == "manual":
-                    manual_count += 1
-                else:
-                    legacy_count += 1
-                distribution["MEMORY.md"] = distribution.get("MEMORY.md", 0) + 1
-        except Exception:
-            pass
-
-    return {
-        "total_entries": auto_count + manual_count + legacy_count,
-        "by_source": {
-            "auto": auto_count,
-            "manual": manual_count,
-            "legacy": legacy_count,
-        },
-        "distribution": distribution,
-    }
-
-
-# ─── C&M Brain size trend (run_d0ba3f69) ─────────────────────────────────
-
-
-@router.get("/brain-trend")
-async def get_brain_trend(source: str = "memory"):
-    """Daily size-snapshot series for the C&M overlay trend charts (Run C: source=).
-
-    Returns {date, prompt_tokens, memory_bytes} points.
-
-    ``prompt_tokens`` (the rail's 30-day token line) is what the context files put in
-    the prompt, or ``None`` on a row recorded before the series measured the prompt:
-    those rows hold a disk sum, so the line starts where prompt measuring began (a
-    marked break: nothing is backfilled or converted).
-
-    ``memory_bytes`` is the size the Memory/Evolution trend chart plots, a file on
-    disk: for ``source=memory`` MEMORY.md's bytes; for ``source=evolution``
-    EVOLUTION.md's size in tokens from the snapshot's per-file disk sizes (Gate-1
-    BLOCK#5: no new tracking, no fabrication). Kept under the same ``memory_bytes``
-    key so the frontend TrendChart component is source-agnostic. NO backfill: <2
-    points → frontend shows "collecting since launch" (R30 — never fabricates).
-    """
-    from pathlib import Path
-    from config import get_swarmws
-    from core.brain_size_series import (
-        SERIES_RELPATH, is_prompt_measured, read_series, row_disk_per_file,
-    )
-
-    ws_path = str(get_swarmws())
-
-    src = source if source in _ARCHIVE_SOURCES else "memory"
-    is_evo = src == "evolution"
-
-    rows = read_series(Path(ws_path) / SERIES_RELPATH)
-    points = []
-    for r in rows:
-        if is_evo:
-            # EVOLUTION.md's disk size from the recorded per-file disk sizes.
-            # SKIP a legacy point that predates per_file (Gate-2 MED-1) — charting a
-            # missing value as 0 would draw a false crash-to-zero dip. Omitting it is
-            # honest: the trend simply starts when per_file tracking began.
-            pf = row_disk_per_file(r)
-            if not pf or "EVOLUTION.md" not in pf:
-                continue
-            size = pf["EVOLUTION.md"]
-        else:
-            size = r.get("memory_bytes", 0)
-        prompt = r.get("prompt_tokens", 0) if is_prompt_measured(r) else None
-        points.append({"date": r.get("date"), "prompt_tokens": prompt,
-                       "memory_bytes": size})
-    return {
-        "points": points,
-        "count": len(points),
-        "launch_date": points[0]["date"] if points else None,
-    }
 
 
 @router.get("/brain-graph")
@@ -571,7 +374,7 @@ async def get_brain_graph(source: str = "memory"):
 # size-valve moved out of the always-injected live file (list) + on-demand FTS5
 # recall of it (search). Archive-only scope (XG): live files are full-injected, so
 # searching them is redundant + a privacy concern. Zero LLM (deterministic + FTS5).
-# (_ARCHIVE_SOURCES is defined at module top — Gate-2 HIGH-2.)
+# (_ARCHIVE_SOURCES is defined at module top.)
 
 
 @router.get("/archive-list")
@@ -606,40 +409,6 @@ async def get_archive_search(q: str = "", source: str = "memory"):
 
 
 # ─── Reports (HTML) ───────────────────────────────────────────────────────
-
-
-ROUTINE_REPORT_TRIGGERS = frozenset({"scheduled", "deploy"})
-
-
-@router.get("/reports")
-async def list_reports():
-    """List available HTML eval reports (newest first)."""
-    from pathlib import Path
-    from config import get_swarmws
-
-    ws_path = str(get_swarmws())
-
-    reports_dir = Path(ws_path) / "Eval" / "EvalHistory"
-    if not reports_dir.is_dir():
-        return []
-
-    def _scan_reports() -> list:
-        out = []
-        for f in sorted(reports_dir.glob("*.html"), reverse=True):
-            stat = f.stat()
-            trigger = f.stem.split("_", 1)[1] if "_" in f.stem else ""
-            out.append({
-                "filename": f.name,
-                "sizeBytes": stat.st_size,
-                "modified": stat.st_mtime,
-                "trigger": trigger,
-                # scheduled / deploy reports are listed; hand-run and debug ones
-                # sit behind "show all" (design eval-as-product §3.4)
-                "routine": trigger in ROUTINE_REPORT_TRIGGERS,
-            })
-        return out
-
-    return await executors.run_nav(_scan_reports)  # glob + per-file stat off the loop
 
 
 @router.get("/reports/{filename}")

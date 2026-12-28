@@ -30,7 +30,6 @@ MODULES = (
     "core/ingestion/summary_lane.py",
     "core/ingestion/main_files.py",
     "desktop_main.py",
-    "routers/memory.py",
     "core/pipeline_stage_events.py",
     "jobs/handlers/brain_mistake_audit.py",
     "core/ingestion/worker.py",

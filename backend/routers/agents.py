@@ -60,22 +60,6 @@ async def get_default_agent():
     return agent
 
 
-@router.get("/{agent_id}", response_model=AgentResponse)
-async def get_agent(agent_id: str):
-    """Get a specific agent by ID.
-
-    Default agent: returns file-based config (fresh).
-    Custom agents: returns DB record.
-    """
-    agent = await build_agent_config(agent_id)
-    if not agent:
-        raise AgentNotFoundException(
-            detail=f"Agent with ID '{agent_id}' does not exist",
-            suggested_action="Please check the agent ID and try again"
-        )
-    return agent
-
-
 @router.get("/{agent_id}/working-directory", response_model=WorkingDirectoryResponse)
 async def get_agent_working_directory(agent_id: str):
     """Get the effective working directory for an agent.

@@ -4,9 +4,6 @@ Unified-recall Run 3 (run_35f42b75; design Knowledge/Designs/2026-08-09-unified-
 architecture.md §3.5). Run 2 landed the collecting substrate (core/recall_metrics.py →
 recall_metrics SQLite table); this exposes it.
 
-    GET /api/recall/metrics?window=<hours>&context=<ctx>
-        → {generated_at, contexts:[{context, domain, count, p50_ms, p95_ms}]}
-
     GET /api/recall/knowledge
         → {generated_at, window_days, contexts:{ctx:{runs, hits, prev_runs, prev_hits}},
            stores:{projects, general, sessions, archives}}
@@ -33,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 
 from core import executors
 
@@ -41,24 +38,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/recall", tags=["recall-metrics"])
 
 KNOWLEDGE_WINDOW_DAYS = 7
-
-
-@router.get("/metrics")
-async def get_recall_metrics(
-    window: Optional[int] = Query(default=None, description="lookback window in hours; omit = all-time"),
-    context: Optional[str] = Query(default=None, description="restrict to one recall context"),
-) -> dict:
-    """Aggregated recall latency: count/p50/p95 by (context, domain).
-
-    Read-only, non-blocking. Degrades to an empty contexts list on any error (an
-    observability read must never 500 a dashboard poll)."""
-    try:
-        from database import db
-        rows = await db.get_recall_metrics_summary(window_hours=window, context=context)
-    except Exception:  # noqa: BLE001 — visibility read must never 500
-        logger.warning("recall metrics summary failed", exc_info=True)
-        rows = []
-    return {"generated_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "contexts": rows}
 
 
 def _project_brains() -> Optional[dict]:

@@ -655,10 +655,6 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | GET | `/api/chat/sessions` | List chat sessions |
 | POST | `/api/chat/sessions/summaries` | Where chats stopped and what they made, up to 40 at once (All Chats) |
 | GET | `/api/chat/sessions/{id}/messages` | Get session messages |
-| GET/POST | `/api/chat_threads/*` | ChatThread CRUD + binding |
-| GET | `/api/projects/{id}/threads` | List threads by project |
-| GET | `/api/threads/global` | List global threads |
-| POST | `/api/chat_threads/{id}/bind` | Mid-session thread binding |
 | GET/PUT | `/api/settings/open-tabs` | Tab state persistence |
 | GET/PUT | `/api/settings/config` | App configuration |
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |

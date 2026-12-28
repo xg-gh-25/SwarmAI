@@ -418,25 +418,6 @@ flowchart LR
 
 ---
 
-## 15. ChatThread Binding Flow
-
-```mermaid
-sequenceDiagram
-    participant FE as Frontend
-    participant API as chat_threads_router
-    participant CTM as ChatThreadManager
-    participant DB as SQLite
-
-    FE->>API: POST /api/chat_threads/{id}/bind
-    API->>CTM: bind_thread(thread_id, project_id, agent_id)
-    CTM->>DB: Update chat_threads SET project_id, agent_id
-    CTM->>CTM: Update TSCC scope (workspace → project)
-    CTM-->>API: ThreadBindResponse
-    API-->>FE: 200 OK with updated thread
-```
-
----
-
 ## 16. Answer User Question Flow
 
 ```mermaid

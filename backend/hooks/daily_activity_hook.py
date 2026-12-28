@@ -1,8 +1,7 @@
 """Post-session DailyActivity extraction hook.
 
 Reads the session's persisted messages, summarizes the ones from the current local
-day (``summarize_session_day``) and upserts that day's row in DailyActivity. Records
-success/failure in ``ComplianceTracker``. Design:
+day (``summarize_session_day``) and upserts that day's row in DailyActivity. Design:
 docs/design/2026-10-31-daily-activity-useful.md.
 
 It creates no ToDo (design docs/design/2026-10-31-continue-lookback-todo.md D2 r4: a
@@ -37,7 +36,6 @@ from core import executors
 from core.session_hooks import HookContext
 from core.summarization import SummarizationPipeline, record_of
 from core.daily_activity_writer import write_daily_activity
-from core.compliance import ComplianceTracker
 from core.ddd_paths import ddd_path
 from database import db
 from jobs.paths import STATE_DIR, SWARMWS
@@ -607,13 +605,8 @@ class DailyActivityExtractionHook:
     # keeps its progress and the next idle continues.
     timeout_seconds = 900.0
 
-    def __init__(
-        self,
-        summarization_pipeline: SummarizationPipeline,
-        compliance_tracker: ComplianceTracker,
-    ) -> None:
+    def __init__(self, summarization_pipeline: SummarizationPipeline) -> None:
         self._pipeline = summarization_pipeline
-        self._tracker = compliance_tracker
         self._lock = asyncio.Lock()
 
     async def execute(self, context: HookContext) -> None:
@@ -659,16 +652,12 @@ class DailyActivityExtractionHook:
 
         from config import get_swarmws
         activity_workspace = get_swarmws()
-        written = False
         for day, day_messages in work:
-            written |= await self._summarize_day(context, day, day_messages, activity_workspace)
-
-        if written:
-            self._tracker.record_success(context.session_id)
+            await self._summarize_day(context, day, day_messages, activity_workspace)
 
     async def _summarize_day(self, context: HookContext, day: date,
-                             day_messages: list[dict], workspace: Path) -> bool:
-        """Bring the session's row of *day* up to date; True when a row was written.
+                             day_messages: list[dict], workspace: Path) -> None:
+        """Bring the session's row of *day* up to date.
 
         A complete row is left alone (no model call). Otherwise the messages it does
         not cover are summarized part by part, the row written after each part, so a
@@ -681,9 +670,8 @@ class DailyActivityExtractionHook:
         start = resume_point(row, day_messages)
         if start == len(day_messages):
             logger.debug("DailyActivity of %s unchanged for session %s", day, context.session_id)
-            return False
+            return
         previous = row if start else None
-        written = False
         for part in self._pipeline.parts(day_messages[start:]):
             end = start + len(part)
             summary, day_context = await summarize_session_day(
@@ -692,9 +680,9 @@ class DailyActivityExtractionHook:
             )
             if previous is None and self._is_noise_summary(summary):
                 self._record_noise(context)
-                return written
+                return
             if previous is not None and not summary.enriched:
-                return written      # keep the model's row; the next idle tries again
+                return      # keep the model's row; the next idle tries again
             if summary.enriched:
                 # before the row: a row says these messages are done, so actions applied
                 # after it would be lost if the write succeeded and this run then stopped;
@@ -702,19 +690,13 @@ class DailyActivityExtractionHook:
                 await apply_todo_actions(
                     summary.todos, session_id=context.session_id, day=day,
                     session_title=summary.session_title or "")
-            try:
-                path = await write_daily_activity(summary, day_context, day=day)
-            except Exception as exc:
-                self._tracker.record_failure(context.session_id, str(exc))
-                raise  # Re-raise so hook manager logs it
+            path = await write_daily_activity(summary, day_context, day=day)
             logger.info("DailyActivity extracted for session %s → %s", context.session_id, path)
-            written = True
             if not summary.enriched:
-                return written      # model unavailable: the next idle starts again
+                return      # model unavailable: the next idle starts again
             previous = await executors.run_in(
                 "daily_activity", current_row, workspace, context.session_id, day)
             start = end
-        return written
 
     @staticmethod
     def _record_noise(context: HookContext) -> None:

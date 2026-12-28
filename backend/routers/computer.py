@@ -12,8 +12,6 @@
   the Screen Recording and Accessibility panes of System Settings are opened so the person
   can grant them. macOS desktop only (409 elsewhere). Installing turns nothing on: the
   person's switch is set where the entry is turned on (``routers/mcp.py``).
-- ``GET /api/computer/status`` — whether this machine can run it, whether it is installed,
-  and (for the person, or the session holding it) who holds the lease.
 """
 from __future__ import annotations
 
@@ -83,23 +81,3 @@ async def install_computer_use(request: Request) -> dict:
         raise HTTPException(status_code=502, detail="Computer use could not be installed; check the network and try again") from exc
     opened = await executors.run_in("subprocess", _open_panes)
     return {"installed": True, "version": VERSION, "opened": opened}
-
-
-@router.get("/status")
-async def computer_use_status(request: Request) -> dict:
-    """Whether computer use runs here and is installed; the lease (which app, which
-    session) only for the person or the session that holds it."""
-    from core import computer_use
-    from core.computer_use.backends.peekaboo import VERSION, installed
-    caller = caller_identity.of_request(request)
-    holder = computer_use.lease_holder()
-    if holder is not None and not caller_identity.speaks_for_person(caller) \
-            and not (caller.kind == "agent" and caller.id == holder.session_id):
-        holder = None
-    is_installed = await executors.run_in("io", installed)
-    return {
-        "available": computer_use.available_here(),
-        "installed": is_installed is not None,
-        "version": VERSION,
-        "lease": ({"app": holder.app, "session_id": holder.session_id} if holder else None),
-    }

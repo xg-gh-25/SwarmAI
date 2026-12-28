@@ -354,17 +354,6 @@ def test_a_dev_layer_entry_does_not_turn_computer_use_on(tmp_path):
     assert computer_use.enabled_in(tmp_path) is False
 
 
-def test_the_status_shows_the_lease_only_to_the_person_or_its_session(monkeypatch):
-    from core import computer_use
-    from core.caller_identity import PERSON, Caller
-    from core.computer_use.guards import Lease
-    monkeypatch.setattr(computer_use, "lease_holder", lambda: Lease("s1", "Notes", "com.apple.Notes",
-                                                                     None, 0.0, 0.0))
-    assert _computer_client(PERSON).get("/api/computer/status").json()["lease"]["app"] == "Notes"
-    assert _computer_client(Caller("agent", "s1")).get("/api/computer/status").json()["lease"]
-    assert _computer_client(Caller("agent", "s2")).get("/api/computer/status").json()["lease"] is None
-
-
 def test_resolve_returns_launchservices_canonical_id_never_the_agents_string(monkeypatch):
     backend = pk.PeekabooBackend(binary=Path("/x/peekaboo"))
     scripts = []

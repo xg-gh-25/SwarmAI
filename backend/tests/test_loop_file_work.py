@@ -91,10 +91,10 @@ async def test_the_day_row_is_read_off_the_loop(tmp_path, monkeypatch):
     from hooks import daily_activity_hook as H
     seen: list = []
     spy(monkeypatch, H, "current_row", seen)
-    hook = H.DailyActivityExtractionHook(MagicMock(parts=lambda m: []), MagicMock())
+    hook = H.DailyActivityExtractionHook(MagicMock(parts=lambda m: []))
     ctx = HookContext(session_id="s-1", agent_id="default", message_count=1,
                       session_start_time="", session_title="t")
-    assert await hook._summarize_day(ctx, date.today(), [{"role": "user"}], tmp_path) is False
+    assert await hook._summarize_day(ctx, date.today(), [{"role": "user"}], tmp_path) is None
     assert off_loop(seen)
 
 

@@ -73,7 +73,7 @@ class PipelineDashboard(BaseModel):
 # ── Retro-Analytics dashboard (run_f8494370) ─────────────────────────────────
 # The WORK-zone Pipeline NavCard is a RETROSPECTIVE surface (chat is the live
 # surface). These models back GET /api/pipelines/analytics (overall + trend +
-# by-project) and GET /api/pipelines/{run_id} (per-run retro detail).
+# by-project) and the ``detail`` of GET /api/pipelines/{run_id}/view (per-run retro detail).
 
 class PipelineRunSummary(BaseModel):
     """One run's row in the by-project roster (subset for the list view)."""
@@ -201,7 +201,7 @@ class PipelineDecisionAnswer(BaseModel):
 
 
 class PipelineRunDetail(BaseModel):
-    """GET /api/pipelines/{run_id} — one run's full retrospective."""
+    """``detail`` of GET /api/pipelines/{run_id}/view — one run's full retrospective."""
     id: str
     project: str = ""
     continue_prompt: str = Field(
