@@ -28,7 +28,7 @@ import type { DispatchPrompt } from '../../layout/overlayRegistry';
 import { OverlayLoading } from '../../layout/OverlayState';
 import { PAGE_HOME_EVENT } from '../../layout/pageBar';
 import { Act } from '../../look';
-import { PlaceHead, PlacePage } from '../kit';
+import { PlaceHead, PlacePage, pressedIn, usePressed } from '../kit';
 import { usePageCanvas, usePageEscape } from '../PageCanvas';
 import { BetterView } from './BetterView';
 import { BrainList, CellList, Switch, useOwnCells } from './BrainList';
@@ -96,20 +96,23 @@ export function BrainPage({ id, close, onDispatch }: { id: OverlayId; close: () 
     (box.current?.querySelector<HTMLElement>('[data-testid="place-title"]') ?? box.current)?.focus({ preventScroll: true });
   }, [view]);
 
+  const pressed = usePressed();
   // the page gets narrow: what the file was opened from stays in sight (PlacePage goes to the
   // first thing that is open, which here is often a list), also while the width still eases and
   // the lines above it wrap
   useLayoutEffect(() => {
     const el = box.current;
     if (!file || !el) return undefined;
-    const keep = () => el.querySelector('.pl-file[data-open], .lk-act[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    // several can show the same file: the one that was pressed, else the first that is lit
+    const from = pressedIn(el, pressed);
+    const keep = () => (from?.isConnected ? from : el.querySelector('.pl-file[data-open], .lk-act[aria-pressed="true"]'))?.scrollIntoView?.({ block: 'nearest' });
     keep();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const eases = new ResizeObserver(keep);
     eases.observe(el);
     const done = setTimeout(() => eases.disconnect(), EASE_MS);
     return () => { clearTimeout(done); eases.disconnect(); };
-  }, [file]);
+  }, [file, pressed]);
 
   const list = listQ.data;
   const rows = useMemo(() => brainRows(list, t), [list, t]);

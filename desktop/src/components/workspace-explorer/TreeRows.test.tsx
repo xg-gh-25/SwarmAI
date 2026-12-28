@@ -25,7 +25,7 @@ beforeEach(() => {
     return { top, bottom: top + VIEW } as DOMRect;
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); document.documentElement.style.zoom = ''; });
 
 describe('TreeRows', () => {
   it('is as long as all its rows and draws those on screen; the scroll brings the others', () => {
@@ -49,6 +49,28 @@ describe('TreeRows', () => {
     expect([at <= 700 * ROW_HEIGHT, at + VIEW >= 701 * ROW_HEIGHT]).toEqual([true, true]);
     act(() => handle.current!.scrollToRow(10));
     expect(scroller().scrollTop).toBeLessThanOrEqual(10 * ROW_HEIGHT);
+  });
+
+  it('under the app’s zoom, where a rect is in another unit than a row’s height, the same rows are drawn', () => {
+    document.documentElement.style.zoom = '0.5';
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+      const top = this.dataset.testid === 'scroller' ? 50 : 50 - scroller().scrollTop / 2;
+      return { top, bottom: top + VIEW / 2, width: 0 } as DOMRect;
+    });
+    render(tree(NAMES));
+    scroller().scrollTop = 500 * ROW_HEIGHT;
+    fireEvent.scroll(scroller());
+    expect(drawn()).toEqual(expect.arrayContaining(['n500', 'n509']));
+    act(() => handle.current!.scrollToRow(700));
+    const at = scroller().scrollTop;
+    expect([at <= 700 * ROW_HEIGHT, at + VIEW >= 701 * ROW_HEIGHT]).toEqual([true, true]);
+  });
+
+  it('a change of the zoom draws again: it fires no resize', () => {
+    render(tree(NAMES));
+    scroller().scrollTop = 500 * ROW_HEIGHT;
+    act(() => { window.dispatchEvent(new Event('swarm:app-zoom')); });
+    expect(drawn()).toContain('n505');
   });
 
   it('a row keeps its element, with what is typed and focused in it, when others come in above it', () => {

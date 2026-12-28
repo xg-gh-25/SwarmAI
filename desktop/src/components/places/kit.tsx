@@ -15,14 +15,33 @@
  * - `Entry`         a sentence that opens in place
  * - `FileRow`       one file, lit while it is open beside the page
  * - `State`         working / waiting / done, in words
+ * - `usePressed`    what was pressed last on it
  * - `Marked`        a text with the searched words marked
  */
 import '../bots/bots.css';
 import './place.css';
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { usePageCanvas } from './PageCanvas';
 import { clearOnEscape } from '../bots/kit';
 import { Chevron, Icon, Open, Section, Tile, type Hue } from '../look';
+
+/** What was pressed last, by hand or by Enter: what a file was opened from. null after any other
+ *  key (↑ and ↓ walk to files that nothing was pressed for). */
+export function usePressed(): RefObject<Element | null> {
+  const at = useRef<Element | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const pressed = e.type === 'click' || ['Enter', ' '].includes((e as KeyboardEvent).key);
+      at.current = pressed && e.target instanceof Element ? e.target.closest('button, a, [role="treeitem"]') : null;
+    };
+    window.addEventListener('click', on, true);
+    window.addEventListener('keydown', on, true);
+    return () => { window.removeEventListener('click', on, true); window.removeEventListener('keydown', on, true); };
+  }, []);
+  return at;
+}
+/** *at*, while it is still on this page. */
+export const pressedIn = (el: Element, at: RefObject<Element | null>) => (at.current && el.contains(at.current) ? at.current : null);
 
 /** The page in its narrow form is another length: opening a file keeps its row in sight, and
  *  closing it brings back the scroll the page had before. */
@@ -35,13 +54,14 @@ export function PlacePage({ children, width, side, testid, scrollRef }: {
   const ref = scrollRef ?? own;
   const was = useRef(0);
   const first = useRef(true);
+  const pressed = usePressed();
   useLayoutEffect(() => {
     const el = ref.current;
     if (first.current) { first.current = false; if (!beside) return; }
     if (!el) return;
-    if (beside) el.querySelector('[data-open]')?.scrollIntoView?.({ block: 'nearest' });
+    if (beside) (pressedIn(el, pressed) ?? el.querySelector('[data-open]'))?.scrollIntoView?.({ block: 'nearest' });
     else el.scrollTop = was.current;
-  }, [beside, ref]);
+  }, [beside, ref, pressed]);
   return (
     <div className="place-page" data-testid={testid}>
       {side}

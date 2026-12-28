@@ -65,7 +65,7 @@ export function Confirm({ what, consequence, onConfirm, onCancel, busy, testid }
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
       <span>{t('needYou.decide.sure')} {consequence}</span>
       <div className="lk-acts">
-        <Act data-danger="" disabled={busy} data-testid={`${testid}-confirm-yes`} onClick={once(onConfirm)}>{what}</Act>
+        <Act danger disabled={busy} data-testid={`${testid}-confirm-yes`} onClick={once(onConfirm)}>{what}</Act>
         <Act ref={no} disabled={busy} data-testid={`${testid}-confirm-no`} onClick={onCancel}>{t('needYou.decide.cancel')}</Act>
       </div>
     </div>

@@ -182,7 +182,7 @@ function RepoList({ repo, named, shown, onShow }: { repo: SpecRepo; named: boole
   const row = (path: string, side?: ReactNode, flags?: string[] | null) => (
     <FileRow key={path} hue={5} side={side} open={shown === path} testid="spec-doc" onOpen={() => onShow(path)}
       hint={flags?.length ? t('ui.BrainPage.flaggedTitle', { flags: flags.join(', ') }) : path}
-      title={<>{path}{!!flags?.length && <span className="material-symbols-outlined icon-xs br-flagged" role="img" aria-label={t('ui.BrainPage.flagged')}>warning</span>}</>} />
+      title={<>{!!flags?.length && <span className="material-symbols-outlined icon-xs br-flagged" role="img" aria-label={t('ui.BrainPage.flagged')}>warning</span>}{path}</>} />
   );
   const first = repo.docs.filter((d) => d.tier === 1);
   return (

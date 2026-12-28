@@ -299,10 +299,23 @@ describe('the list and the switch', () => {
   it('a file beside the page: the row it was opened from stays in sight, not the list that is open above it', async () => {
     const into = vi.fn();
     HTMLElement.prototype.scrollIntoView = into;   // jsdom has none
+    backend['/ddd/brain/recent'] = { decisions: [hit('Pack once', { doc: 'TECH.md', path: 'Projects/SwarmAI/2-understanding/TECH.md' })], corrections: [], week_by_doc: {} };
+    backend['/ddd/brains/SwarmAI/distribution'] = { has_output: false, output_path: null, last_distribute_time: null, source_changed_since: null };
     show();
     fireEvent.click(await cell('SwarmAI'));
     fireEvent.click(await screen.findByTestId('part-file-TECH.md'));
     await screen.findByTestId('viewer');
+    expect(into.mock.contexts.at(-1)).toBe(screen.getByTestId('part-file-TECH.md'));
+    // from a control further down, that is what stays, though the list above is open too
+    fireEvent.click(screen.getByTestId('brain-more-distribute'));
+    await waitFor(() => expect(into.mock.contexts.at(-1)).toBe(screen.getByTestId('brain-more-distribute')));
+    fireEvent.click(await screen.findByTestId('brain-aim'));
+    expect(into.mock.contexts.at(-1)).toBe(screen.getByTestId('brain-aim'));
+    expect(screen.getByTestId('brain-aim')).toHaveAttribute('aria-pressed', 'true');
+    // two show the same file: the one that was pressed, not the first that is lit
+    fireEvent.click(within(screen.getByTestId('brain-last')).getAllByText('Pack once')[0]);
+    fireEvent.click(screen.getByTestId('part-file-TECH.md'));
+    await waitFor(() => expect(screen.getByTestId('entry-doc')).toHaveAttribute('aria-pressed', 'true'));
     expect(into.mock.contexts.at(-1)).toBe(screen.getByTestId('part-file-TECH.md'));
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
   });

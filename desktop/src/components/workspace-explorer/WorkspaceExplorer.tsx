@@ -13,7 +13,7 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { useSelection, useTreeData } from '../../contexts/ExplorerContext';
+import { useSearch, useSelection, useTreeData } from '../../contexts/ExplorerContext';
 import { folderFor, useAddFiles } from './addFiles';
 import ExplorerHeader, { AddFiles } from './ExplorerHeader';
 import VirtualizedTree, { type VirtualizedTreeProps } from './VirtualizedTree';
@@ -71,6 +71,7 @@ export default function WorkspaceExplorer({ bar, addSlot, active = true, ...tree
   const { t } = useTranslation();
   const { treeData, isLoading, error, refreshTree } = useTreeData();
   const { selectedPath } = useSelection();
+  const { searchQuery, setSearchQuery } = useSearch();
   // what came in last: brought into sight once the tree has it
   const [reveal, setReveal] = useState<{ path: string } | null>(null);
   const [showChanged, setShowChanged] = useState<object | null>(null);
@@ -78,6 +79,12 @@ export default function WorkspaceExplorer({ bar, addSlot, active = true, ...tree
     setReveal({ path: paths[0] });
     void refreshTree(paths[0].slice(0, paths[0].lastIndexOf('/')));
   }, [refreshTree]);
+  // a filter unfolds folders of its own and folds them again when it goes: it goes first
+  const onChanged = () => {
+    if (!searchQuery) { setShowChanged({}); return; }
+    setSearchQuery('');
+    setTimeout(() => setShowChanged({}));
+  };
   const onRevealed = useCallback(() => { setReveal(null); setShowChanged(null); }, []);
   const { pick, drop, busy, input } = useAddFiles(onAdded);
   const add = <AddFiles addTo={folderFor(selectedPath, treeData)} onAdd={pick} adding={busy} />;
@@ -86,7 +93,7 @@ export default function WorkspaceExplorer({ bar, addSlot, active = true, ...tree
   return (
     <div data-testid="workspace-explorer">
       {input}
-      {bar ? bar(tools, () => setShowChanged({})) : tools}
+      {bar ? bar(tools, onChanged) : tools}
       {addSlot === undefined ? add : addSlot && active && createPortal(add, addSlot)}
 
       {isLoading && <TreeSkeleton />}

@@ -11,19 +11,21 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import type { TreeNode } from '../../types';
 
 // ---------- Mocks ----------
 
+const search = vi.hoisted(() => ({ searchQuery: '', setSearchQuery: vi.fn() }));
 vi.mock('../../contexts/ExplorerContext', () => ({
   useSelection: () => ({ selectedPath: null }),
+  useSearch: () => search,
   useTreeData: vi.fn(),
 }));
 
 // Mock VirtualizedTree
 vi.mock('./VirtualizedTree', () => ({
-  default: () => <div data-testid="virtualized-tree" />,
+  default: ({ showChanged }: { showChanged: object | null }) => <div data-testid="virtualized-tree" data-changed={!!showChanged} />,
 }));
 
 // Mock ExplorerHeader
@@ -67,6 +69,19 @@ function setupMocks(overrides: {
 }
 
 // ---------- Tests ----------
+
+describe('"N changed"', () => {
+  it('takes a filter away first: the filter folds what was unfolded under it when it goes', async () => {
+    setupMocks();
+    search.searchQuery = 'notes';
+    render(<WorkspaceExplorer onOpenFile={vi.fn()} bar={(_tools, onChanged) => <button data-testid="changed" onClick={onChanged} />} />);
+    fireEvent.click(screen.getByTestId('changed'));
+    expect(search.setSearchQuery).toHaveBeenCalledWith('');
+    expect(screen.getByTestId('virtualized-tree').dataset.changed).toBe('false');
+    await waitFor(() => expect(screen.getByTestId('virtualized-tree').dataset.changed).toBe('true'));
+    search.searchQuery = '';
+  });
+});
 
 afterEach(() => {
   cleanup();

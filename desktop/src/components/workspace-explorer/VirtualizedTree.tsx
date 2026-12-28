@@ -1044,10 +1044,10 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
   // What was just added is shown: its section and its folders unfold, each once (a folder the
   // person folds again stays folded; one that was not loaded reads its files then), and when its
   // row is there it is selected and in sight. It ends then, or with the person's own next step
-  // in the tree.
+  // in the tree. It waits while another location is shown: the scroll is that one's then.
   const opened = useRef<{ of: object | null; paths: Set<string> }>({ of: null, paths: new Set() });
   useEffect(() => {
-    if (!reveal) return;
+    if (!reveal || !active) return;
     const { path } = reveal;
     if (show(path)) {
       setSelectedPath(path);
@@ -1061,7 +1061,7 @@ const VirtualizedTree: React.FC<VirtualizedTreeProps> = ({ onOpenFile, onShowFil
     const folders = rest.reduce<string[]>((all, p) => [...all, `${all[all.length - 1] ?? root}/${p}`], []);
     const folded = [...(EXPLORER_SECTIONS.some((s) => s.paths.includes(root)) ? [] : [root]), ...folders].find((p) => !expandedPaths.has(p) && !done.has(p));
     if (folded) { done.add(folded); toggleExpand(folded); }
-  }, [reveal, onRevealed, show, sectionCollapsed, toggleSectionCollapse, expandedPaths, toggleExpand, setSelectedPath]);
+  }, [reveal, active, onRevealed, show, sectionCollapsed, toggleSectionCollapse, expandedPaths, toggleExpand, setSelectedPath]);
 
   // What git says has changed is unfolded, the changed ones first. A folder that was not loaded
   // is read when it unfolds, so this goes on with each answer.

@@ -11,6 +11,7 @@
  *    five; "see all" opens every run with its filters and paging.
  * A run opens as its page (./run); previous and next walk the list it was opened from.
  */
+import { Act } from '../look';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SwarmOutFleet, SwarmOutRuns } from '../../services/swarmOut';
@@ -144,13 +145,13 @@ export function HistoryView({ w, data, now, compact = false, fleet = null }: {
             <section ref={records} className="so-view-in sh-records" data-testid="history-records">
               <h4>{t('swarmOut.hist.records')} <span data-testid="history-record-count">{rows.length}</span></h4>
               <div className="sh-filters">
-                {RECORD_FILTERS.map((f) => (
-                  <button key={f} type="button" className="bt-chip" aria-pressed={filter === f} onClick={() => { setFilter(f); setShown(PAGE); }}
+                <div className="lk-seg">{RECORD_FILTERS.map((f) => (
+                  <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setShown(PAGE); }}
                     data-testid="history-filter" data-filter={f}>
                     {t(`swarmOut.hist.filter.${f}`)}<b>{inGroup.filter((r) => matches(r, f)).length}</b></button>
-                ))}
-                {group != null && <button type="button" className="bt-chip" aria-pressed onClick={() => { setGroup(null); records.current?.querySelector<HTMLElement>('[data-filter]')?.focus({ preventScroll: true }); }} data-testid="history-group-chip"
-                  aria-label={t('swarmOut.home.week.dropGroup', { name: group })}>{group} ✕</button>}
+                ))}</div>
+                {group != null && <Act small icon="close" aria-pressed onClick={() => { setGroup(null); records.current?.querySelector<HTMLElement>('[data-filter]')?.focus({ preventScroll: true }); }} data-testid="history-group-chip"
+                  aria-label={t('swarmOut.home.week.dropGroup', { name: group })}>{group}</Act>}
               </div>
               {rows.length === 0 ? <p className="sh-note">{t('swarmOut.hist.none')}</p> : (
                 <div key={`${days}|${filter}|${group}`} className="so-view-in flex flex-col divide-y divide-[var(--color-border)]">

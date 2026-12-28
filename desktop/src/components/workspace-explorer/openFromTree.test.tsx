@@ -179,6 +179,16 @@ describe('the parts of the tree', () => {
     expect(toggleExpand).toHaveBeenCalledTimes(3);
   });
 
+  it('what was just added waits while another location is shown: the scroll is that one\'s then', () => {
+    cleanup(); scrollToRow.mockClear();
+    const reveal = { path: NEW }, onRevealed = vi.fn();
+    const { rerender } = render(<VirtualizedTree reveal={reveal} onRevealed={onRevealed} active={false} />);
+    expect([scrollToRow.mock.calls.flat().includes(NEW), onRevealed.mock.calls.length]).toEqual([false, 0]);
+    rerender(<VirtualizedTree reveal={reveal} onRevealed={onRevealed} active />);
+    expect(scrollToRow).toHaveBeenLastCalledWith(NEW);
+    expect(onRevealed).toHaveBeenCalledTimes(1);
+  });
+
   it('a menu opened by the button of a row gives the focus back to the row', async () => {
     fireEvent.click(row('Notes').querySelector('[data-testid="tree-more"]')!);
     expect(toggleExpand).not.toHaveBeenCalled();

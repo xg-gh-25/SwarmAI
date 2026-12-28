@@ -45,7 +45,7 @@ export function Distribution({ name }: { name: string }) {
       {data.has_output && <p className="pl-quiet">{t('ui.BrainPage.lastOutput', { path: data.output_path ?? '', day: data.last_distribute_time?.slice(0, 10) ?? '' })}</p>}
       <div className="lk-acts br-acts">
         <Act main icon="forum" onClick={start} title={t('ui.BrainPage.sendDistributeTitle')} data-testid="distribute-button">{t('ui.BrainPage.distributeThis')}</Act>
-        <Act icon="edit" onClick={() => doc.open(`Projects/${name}/aim.json`)} data-testid="brain-aim">{t('ui.BrainPage.editAimJson')}</Act>
+        <Act icon="edit" aria-pressed={doc.path === `Projects/${name}/aim.json`} onClick={() => doc.open(`Projects/${name}/aim.json`)} data-testid="brain-aim">{t('ui.BrainPage.editAimJson')}</Act>
       </div>
       <Fold icon="help" hue={5} title={t('ui.BrainPage.howItWorks')} testid="distribute-guideline">{() => <div className="br-how">
         <p>{t('ui.BrainPage.flowBody')}</p>

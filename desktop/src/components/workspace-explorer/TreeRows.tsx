@@ -6,6 +6,7 @@
  * @exports TreeRows, TreeRowsHandle, useKeepInSight, ROW_HEIGHT
  */
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type Ref, type RefObject } from 'react';
+import { APP_ZOOM_EVENT, layoutViewportHeight, rectToCssScale } from '../../utils/layoutViewport';
 
 export const ROW_HEIGHT = 32;
 /** Rows drawn before and after what is on screen, so a quick scroll shows no gap. */
@@ -24,7 +25,12 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   }
   return null;
 }
-const viewOf = (scroller: HTMLElement | null) => scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+/** Where the tree and what is seen of it stand, in CSS px like a row's height: under the app's
+ *  zoom a rect is in another unit. */
+function measured(el: HTMLElement, scroller: HTMLElement | null) {
+  const scale = rectToCssScale(), view = scroller?.getBoundingClientRect();
+  return { top: el.getBoundingClientRect().top * scale, from: view ? view.top * scale : 0, to: view ? view.bottom * scale : layoutViewportHeight() };
+}
 
 export function TreeRows<P extends object>({ count, keyOf, Row, rowProps, label, handle }: {
   count: number;
@@ -41,8 +47,8 @@ export function TreeRows<P extends object>({ count, keyOf, Row, rowProps, label,
   look.current = () => {
     const el = box.current;
     if (!el) return;
-    const view = viewOf(scrollerOf(el)), { top } = el.getBoundingClientRect();
-    const first = Math.max(0, Math.floor((view.top - top) / ROW_HEIGHT) - MORE), end = Math.max(0, Math.ceil((view.bottom - top) / ROW_HEIGHT) + MORE);
+    const { top, from: above, to: below } = measured(el, scrollerOf(el));
+    const first = Math.max(0, Math.floor((above - top) / ROW_HEIGHT) - MORE), end = Math.max(0, Math.ceil((below - top) / ROW_HEIGHT) + MORE);
     setRange((was) => (was[0] === first && was[1] === end ? was : [first, end]));
   };
   // a tree above this one may have become longer with the same draw
@@ -52,18 +58,19 @@ export function TreeRows<P extends object>({ count, keyOf, Row, rowProps, label,
     const on = () => look.current();
     (scroller ?? window).addEventListener('scroll', on, { passive: true });
     window.addEventListener('resize', on);
+    window.addEventListener(APP_ZOOM_EVENT, on);
     // what stands above can change its height by itself (a bar that wraps)
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(on);
     if (scroller) { ro?.observe(scroller); if (scroller.firstElementChild) ro?.observe(scroller.firstElementChild); }
-    return () => { (scroller ?? window).removeEventListener('scroll', on); window.removeEventListener('resize', on); ro?.disconnect(); };
+    return () => { (scroller ?? window).removeEventListener('scroll', on); window.removeEventListener('resize', on); window.removeEventListener(APP_ZOOM_EVENT, on); ro?.disconnect(); };
   }, []);
   useImperativeHandle(handle, () => ({
     scrollToRow: (index) => {
       const scroller = box.current && scrollerOf(box.current);
       if (!scroller) return;
-      const view = viewOf(scroller), top = box.current!.getBoundingClientRect().top + index * ROW_HEIGHT;
-      if (top < view.top) scroller.scrollTop += top - view.top - ROOM;
-      else if (top + ROW_HEIGHT > view.bottom) scroller.scrollTop += top + ROW_HEIGHT - view.bottom + ROOM;
+      const at = measured(box.current!, scroller), top = at.top + index * ROW_HEIGHT;
+      if (top < at.from) scroller.scrollTop += top - at.from - ROOM;
+      else if (top + ROW_HEIGHT > at.to) scroller.scrollTop += top + ROW_HEIGHT - at.to + ROOM;
       look.current();
     },
   }), []);

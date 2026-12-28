@@ -35,6 +35,7 @@ import { MenuButton } from '../inbox/parts';
 import { usePageCanvas } from '../places/PageCanvas';
 import { pageFiles } from '../places/pageFiles';
 import { FileWalk } from './FileWalk';
+import { useOpenFileKey } from './OpenFileButton';
 
 const SWARMWS: WorkspaceLocation = { key: 'swarmws', label: 'SwarmWS', kind: 'default', path: '' };
 
@@ -136,6 +137,7 @@ export function fitTabs(widths: number[], room: number, current: number): number
  *  that adds files is drawn, beside the title of the page; null: not there yet. */
 export default function WorkspaceOverlay({ leave, addSlot }: { leave: () => void; addSlot?: HTMLElement | null }) {
   const { t } = useTranslation();
+  useOpenFileKey();
   const locs = useQuery(overlayQuery.workspaceLocations());
   const list: WorkspaceLocation[] = locs.data?.length ? locs.data : [SWARMWS];
   const [wanted, setWanted] = useState(() => getLastWorkspaceLocation());
@@ -173,11 +175,23 @@ export default function WorkspaceOverlay({ leave, addSlot }: { leave: () => void
     : list.map((_, i) => i);
   const hiddenLocs = list.filter((_, i) => !shownIdx.includes(i));
 
+  // all locations stand in the one scroll of the page: each keeps its own place in it
+  const places = useRef(new Map<string, number>());
+  const scroller = useCallback(() => stripRef.current?.closest<HTMLElement>('.pl-work'), []);
+  const stood = useRef(current.key);
+  useLayoutEffect(() => {
+    if (stood.current === current.key) return;
+    stood.current = current.key;
+    const el = scroller();
+    if (el) el.scrollTop = places.current.get(current.key) ?? 0;
+  }, [current.key, scroller]);
+
   const select = useCallback((key: string) => {
+    places.current.set(stood.current, scroller()?.scrollTop ?? 0);
     setWanted(key);
     setLastWorkspaceLocation(key);
     setVisited((v) => (v.has(key) ? v : new Set(v).add(key)));
-  }, []);
+  }, [scroller]);
 
   useEffect(() => {
     if (wantsRepo) return;   // not yet known which location is shown

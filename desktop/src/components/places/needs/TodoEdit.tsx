@@ -145,7 +145,6 @@ export function TodoEdit({ todo, onDone }: { todo: ToDo; onDone: () => void }) {
       <input ref={pick} type="file" multiple hidden onChange={(e) => { void add(e.target.files); }} data-testid="todo-edit-pick" />
       <ErrorLine error={error} testid="todo-edit-error" />
       <div className="lk-acts">
-        {/* an `Act` never submits a form: its shape only */}
         <Act submit main small aria-disabled={busy !== null} data-testid="todo-edit-save">{busy === 'save' ? t('common.button.saving') : t('common.button.save')}</Act>
         <Act ref={cancel} small aria-disabled={busy === 'save'} onClick={cancelIt} data-testid="todo-edit-cancel">{t('common.button.cancel')}</Act>
         <span className="lk-gap" />

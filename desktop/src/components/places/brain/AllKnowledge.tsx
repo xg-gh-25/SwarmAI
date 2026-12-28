@@ -82,7 +82,7 @@ export function AllKnowledge({ name, root, inAll }: { name: string; root: string
         )}
       <Fold icon="folder_open" hue={5} title={t('ui.BrainPage.files')} side={root} testid="brain-files">
         {/* the frame gives the tree the height it may use; a shorter one is as high as its rows */}
-        {() => <div className="br-tree"><LibraryTree rootPath={root} onFileOpen={(p) => doc.open(p)} hugContent /></div>}
+        {() => <div className="br-tree"><LibraryTree rootPath={root} openPath={doc.path ?? undefined} onFileOpen={(p) => doc.open(p)} hugContent /></div>}
       </Fold>
     </div>
   );

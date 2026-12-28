@@ -702,6 +702,8 @@ def dispatch_problems(project_dir: Path, mode: Optional[str] = None) -> list[str
     if not p.is_file() or p.is_symlink():
         return [f"no {PROJECT_AGENT_FILE}"]
     try:
+        if p.stat().st_size > _MAX_BYTES:
+            return [f"{PROJECT_AGENT_FILE} is larger than 64 KB"]
         raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeError, yaml.YAMLError):
         return [f"{PROJECT_AGENT_FILE} could not be parsed"]

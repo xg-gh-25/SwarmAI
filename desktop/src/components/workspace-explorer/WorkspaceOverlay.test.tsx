@@ -105,6 +105,37 @@ function mount() {
 beforeEach(() => { calls.length = 0; failRepoTree = false; linked = '/Users/me/swarmai/'; resolve = null; hang.clear(); setLastWorkspaceLocation('swarmws'); sessionStorage.clear(); });
 afterEach(() => { cleanup(); act(() => pageFiles.reset()); vi.useRealTimers(); });
 
+describe('one page for all locations', () => {
+  it('each location keeps its own place in the scroll of the page', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><PageCanvasFrame place="outputs"><div className="pl-work" data-testid="page"><WorkspaceOverlay leave={() => {}} /></div></PageCanvasFrame></QueryClientProvider>);
+    const page = screen.getByTestId('page');
+    const repo = await screen.findByTestId(`workspace-tab-${REPO.key}`);
+    page.scrollTop = 900;
+    fireEvent.click(repo);
+    expect(page.scrollTop).toBe(0);
+    page.scrollTop = 40;
+    fireEvent.click(screen.getByTestId('workspace-tab-swarmws'));
+    expect(page.scrollTop).toBe(900);
+    fireEvent.click(repo);
+    expect(page.scrollTop).toBe(40);
+  });
+
+  it('Cmd+O asks for a file at a repository too, where its button does not stand, and once', async () => {
+    const asked = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mount();
+    fireEvent.click(await screen.findByTestId(`workspace-tab-${REPO.key}`));
+    expect(screen.queryByTestId('open-file-button')).toBeNull();
+    document.dispatchEvent(new CustomEvent('swarm:open-file-dialog'));
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('workspace-tab-swarmws'));
+    document.dispatchEvent(new CustomEvent('swarm:open-file-dialog'));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    vi.restoreAllMocks();
+  });
+});
+
 describe('T7 — fetch only what is shown, never poll', () => {
   it('the app shell mounts no ExplorerProvider and ExplorerContext has no timer', () => {
     expect(readFileSync(join(SRC, 'components/layout/ThreeColumnLayout.tsx'), 'utf8')).not.toMatch(/<ExplorerProvider/);

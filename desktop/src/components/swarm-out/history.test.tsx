@@ -6,7 +6,7 @@
  * it was accepted and nobody stepped in, a discarded one never; (2) does one time range,
  * 7 days by default, drive every number (the line, the split, bars, groups, records); (3) past
  * a month are the bars weeks; (4) is the share next to the same length of time before;
- * (5) does a group row filter the records, and its ✕ undo it; (6) does a record open the
+ * (5) does a group row filter the records, and the group's button undo it; (6) does a record open the
  * run's big card, J walking the list; (7) does a group by "where it ran" name EC2 or
  * AgentCore; (8) one screen: the line (the unattended share as a percentage) with its change
  * in points, a cost card whose table is behind 明细, the top five groups with their
@@ -253,14 +253,14 @@ describe('the view', () => {
     expect((await screen.findByTestId('history-refusals')).textContent).toBe('拒收 4 次 · 其中需要私有网络的 3 次');
   });
 
-  it('(5) a group row opens the records filtered, the filters on top; its ✕ undoes it', async () => {
+  it('(5) a group row opens the records filtered, the filters on top; its button undoes it', async () => {
     render(<Page />);
     await screen.findByTestId('sh-week-share');
     expect(screen.queryByTestId('history-records')).toBeNull();
     fireEvent.click(screen.getAllByTestId('history-group').find((g) => g.dataset.group === '通用')!);
     expect(screen.getByTestId('history-records')).toBeTruthy();
     expect(screen.getAllByTestId('so-done-row')).toHaveLength(1);
-    expect(screen.getByTestId('history-group-chip').textContent).toBe('通用 ✕');
+    expect(screen.getByTestId('history-group-chip').textContent).toContain('通用');
     fireEvent.click(screen.getByTestId('history-group-chip'));
     fireEvent.click(screen.getAllByTestId('history-filter').find((c) => c.dataset.filter === 'human')!);
     expect(screen.getAllByTestId('so-done-row').map((r) => r.dataset.title)).toEqual(['task vb']);

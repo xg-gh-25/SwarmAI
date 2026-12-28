@@ -152,7 +152,7 @@
 .br-root { display: flex; align-items: flex-start; gap: 12px; padding: 4px 0 14px; }
 .br-root > div { flex: 1; min-width: 0; font-size: var(--text-body); line-height: var(--text-body--line-height); }
 .br-root b { font-weight: 600; color: var(--color-text); }
-.br-flagged { margin-left: 6px; color: var(--bt-soon); vertical-align: -2px; }
+.br-flagged { margin-right: 6px; color: var(--bt-soon); vertical-align: -2px; }
 .br-graph { height: 360px; margin-top: 10px; border-radius: 16px; overflow: hidden; }
 .br-select { max-width: 100%; padding: 2px 6px; border-radius: 8px; font-size: var(--text-small); color: var(--color-text); background: var(--color-card); }
 .br-doc { margin-top: 10px; padding: 14px 16px; border-radius: 16px; background: var(--color-bg); }

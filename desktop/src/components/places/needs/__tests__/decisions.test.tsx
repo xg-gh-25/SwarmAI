@@ -113,6 +113,7 @@ describe('a held push', () => {
     expect(screen.queryByTestId('needs-you-ship-revert-confirm')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('needs-you-ship-revert')));
     click('needs-you-ship-revert');
+    expect(screen.getByTestId('needs-you-ship-revert-confirm-yes').dataset.danger).toBe('true');
     click('needs-you-ship-revert-confirm-yes');
     expect(dispatchPrompt).toHaveBeenLastCalledWith(`prompt of ship:ship_hold:l1\n\n${D.ship.revertChoice}`, { autoSend: true });
     expect(sent('POST', '/ship/release/person')).toHaveLength(0);

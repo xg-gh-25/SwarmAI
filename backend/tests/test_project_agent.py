@@ -142,3 +142,6 @@ def test_a_brains_page_names_what_the_list_warns_of(tmp_path):
     f.write_text(READY.replace("research", "code-change"))              # well formed, but no check command
     assert m._brain_summary(tmp_path)["projectAgentStatus"] == "invalid"
     assert "no check command" in " ".join(m._agent_view(tmp_path)["problems"])
+    f.write_text(READY + "#" * (64 * 1024))                              # too large to be read at all
+    assert project_agent_status(tmp_path) == "invalid"
+    assert "larger than 64 KB" in " ".join(m._agent_view(tmp_path)["problems"])
