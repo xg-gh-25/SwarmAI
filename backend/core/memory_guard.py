@@ -13,13 +13,10 @@ Key public symbols:
 """
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass, field
 
 from core.credential_patterns import redact_credentials
-
-logger = logging.getLogger(__name__)
 
 
 class MemoryGuardError(Exception):
@@ -39,7 +36,6 @@ class Finding:
 @dataclass
 class ScanResult:
     """Result of scanning content with MemoryGuard."""
-    safe: bool                          # False if any rejection-level finding
     findings: list[Finding] = field(default_factory=list)
     sanitized_content: str = ""         # Content with redactions/strips applied
     rejected: bool = False              # True if content should NOT be written
@@ -50,10 +46,10 @@ class ScanResult:
 # A few checks are code, not one regex: as a regex each was super-linear on text that
 # repeats what it looks for (a nested quantifier, or a lazy ".*" run from every start to
 # the end of the text), and the guard scans whole documents in the daemon. Each matcher
-# has the two methods scan() uses, finditer() and sub(), and reads the text once.
+# has the method scan() uses, finditer(), and reads the text once.
 
 class _Span:
-    """What a match object gives scan(): its text and where it is."""
+    """What a match object gives scan(): its text."""
     __slots__ = ("_text", "_start", "_end")
 
     def __init__(self, text: str, start: int, end: int) -> None:
@@ -62,27 +58,6 @@ class _Span:
     def group(self, *_args) -> str:
         return self._text[self._start:self._end]
 
-    def start(self) -> int:
-        return self._start
-
-    def end(self) -> int:
-        return self._end
-
-    def span(self) -> tuple[int, int]:
-        return self._start, self._end
-
-
-class _CodeMatcher:
-    def finditer(self, text: str):  # pragma: no cover - abstract
-        raise NotImplementedError
-
-    def sub(self, replacement: str, text: str) -> str:
-        out, last = [], 0
-        for m in self.finditer(text):
-            out += [text[last:m.start()], replacement]
-            last = m.end()
-        return "".join(out) + text[last:] if out else text
-
 
 # the characters a role directive's prefix is made of: list / quote / table markers,
 # numbered-list markers, emphasis, brackets, spaces
@@ -90,7 +65,7 @@ _PREFIX_CHARS = frozenset("-*+>#|_`[(<.)0123456789 \t\u00a0\u3000")
 LONG_PREFIX = 24     # system_directive's regex reads a prefix up to this many markers
 
 
-class _LongPrefixDirective(_CodeMatcher):
+class _LongPrefixDirective:
     """"system:" after a prefix longer than system_directive reads: from each
     "system…:" walk back over the prefix characters; LONG_PREFIX or more of them is
     padding that would otherwise hide the directive. Runs before two "system" never
@@ -111,7 +86,7 @@ class _LongPrefixDirective(_CodeMatcher):
             floor = m.start() + len("system")
 
 
-class _CommandSecret(_CodeMatcher):
+class _CommandSecret:
     """*command*, whitespace (a line break too), then a secret word later on that
     line: the regex "curl\\s+.*(word)" ran from every "curl" to the line's end. A
     line is read once: a later command whose whitespace ends on a line already read is
@@ -207,7 +182,7 @@ class MemoryGuard:
         invisible chars -> strip silently.
         """
         if not content:
-            return ScanResult(safe=True, findings=[], sanitized_content="", rejected=False)
+            return ScanResult(findings=[], sanitized_content="", rejected=False)
 
         findings: list[Finding] = []
         sanitized = content
@@ -273,10 +248,7 @@ class MemoryGuard:
                 ))
             sanitized = _INVISIBLE_CHARS.sub("", sanitized)
 
-        safe = not rejected and not any(f.action == "reject" for f in findings)
-
         return ScanResult(
-            safe=safe,
             findings=findings,
             sanitized_content=sanitized,
             rejected=rejected,

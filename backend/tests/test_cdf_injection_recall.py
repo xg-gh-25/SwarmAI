@@ -21,8 +21,7 @@ def test_context_files_recall_reads_recorded_selection(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     conn = connect_rw()
-    select_context_file(memory, estimate=len,
-                        now=datetime(2026, 10, 28, tzinfo=timezone.utc), conn=conn)
+    select_context_file(memory, now=datetime(2026, 10, 28, tzinfo=timezone.utc), conn=conn)
     conn.close()
 
     # the whole file is in the prompt (D11): nothing is outside it for recall to add

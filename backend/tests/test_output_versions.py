@@ -29,6 +29,10 @@ from core import output_versions as ov
 from core import preserve, saved_copies, session_outputs
 
 
+def _history(path):
+    return ov.history_now(path)[0]
+
+
 @pytest.fixture(autouse=True)
 def _fresh(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
@@ -60,7 +64,7 @@ def _turn(sid, comments=None):
 
 
 def _ns(path):
-    return [(v["n"], v["by"], v["why"]["kind"]) for v in ov.history(str(path))]
+    return [(v["n"], v["by"], v["why"]["kind"]) for v in _history(str(path))]
 
 
 def _text(v):
@@ -76,7 +80,7 @@ def test_a_program_wrote_the_file_and_the_turn_end_versions_it(ws):
     f.write_text("two\n")                     # no file_changed event for this
     _turn("s1")
     _turn("s1")                               # nothing changed: nothing added
-    h = ov.history(str(f))
+    h = _history(str(f))
     assert _ns(f) == [(2, "swarm", "turn"), (1, "swarm", "created")]
     assert [v["current"] for v in h] == [True, False]
     assert _text(h[1]) == "one\n" and h[0]["revision"] == saved_copies.sha256_file(f)
@@ -115,7 +119,7 @@ def test_the_answer_to_comments_says_so(ws):
     _turn("s1")
     f.write_text("two\n")
     _turn("s1", {str(f): 3})
-    assert ov.history(str(f))[0]["why"] == {"kind": "comments", "count": 3}
+    assert _history(str(f))[0]["why"] == {"kind": "comments", "count": 3}
 
 
 def test_two_sessions_list_one_file_and_their_passes_overlap(ws):
@@ -133,8 +137,8 @@ def test_two_sessions_list_one_file_and_their_passes_overlap(ws):
     ts = [threading.Thread(target=go, args=(s,)) for s in ("s1", "s2")]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert [v["n"] for v in ov.history(str(f))] == [1]
-    assert ov.history(str(link)) == ov.history(str(f))
+    assert [v["n"] for v in _history(str(f))] == [1]
+    assert _history(str(link)) == _history(str(f))
 
 
 def test_one_writer_at_a_time(ws, monkeypatch):
@@ -152,7 +156,7 @@ def test_one_writer_at_a_time(ws, monkeypatch):
     ts = [threading.Thread(target=ov.save_after_turn, args=(str(f),)) for _ in range(2)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert [v["n"] for v in ov.history(str(f))] == [1] and len(copies) == 1
+    assert [v["n"] for v in _history(str(f))] == [1] and len(copies) == 1
 
 
 def test_deleted_then_written_again(ws):
@@ -162,10 +166,10 @@ def test_deleted_then_written_again(ws):
     _turn("s1")
     f.unlink()
     assert _turn("s1") == []
-    assert [v["current"] for v in ov.history(str(f))] == [False]
+    assert [v["current"] for v in _history(str(f))] == [False]
     f.write_text("two\n")
     _turn("s1")
-    assert [v["n"] for v in ov.history(str(f))] == [2, 1]
+    assert [v["n"] for v in _history(str(f))] == [2, 1]
 
 
 def test_20_mb_is_versioned_and_21_is_not(ws):
@@ -174,7 +178,7 @@ def test_20_mb_is_versioned_and_21_is_not(ws):
     big.write_bytes(b"\1" * (21 * 1024 * 1024))
     _list("s1", ok, big)
     _turn("s1")
-    assert len(ov.history(str(ok))) == 1 and ov.history(str(big)) == []
+    assert len(_history(str(ok))) == 1 and _history(str(big)) == []
     assert ov.save_for_comments(str(big)) is None
 
 
@@ -188,7 +192,7 @@ def test_tracked_code_outside_the_workspace_gets_none(ws, tmp_path):
     subprocess.run(["git", "-C", str(repo), "add", "app.py", "README.md"], check=True)
     _list("s1", code, new, doc, inside, kind="external-diff")
     _turn("s1")
-    assert [bool(ov.history(str(f))) for f in (code, new, doc, inside)] == [False, True, True, True]
+    assert [bool(_history(str(f))) for f in (code, new, doc, inside)] == [False, True, True, True]
     assert ov.save_for_comments(str(code)) is None
 
 
@@ -199,7 +203,7 @@ def test_git_cannot_say_means_no_version(ws, tmp_path, monkeypatch):
     f.write_text("x\n")
     _list("s1", f, kind="external-diff")
     _turn("s1")
-    assert ov.history(str(f)) == []
+    assert _history(str(f)) == []
 
 
 def test_a_file_being_written_is_left_for_the_next_turn(ws, monkeypatch):
@@ -213,10 +217,10 @@ def test_a_file_being_written_is_left_for_the_next_turn(ws, monkeypatch):
         return real(src, dst)
     monkeypatch.setattr(saved_copies.shutil, "copyfile", racing)
     _turn("s1")
-    assert ov.history(str(f)) == []
+    assert _history(str(f)) == []
     monkeypatch.setattr(saved_copies.shutil, "copyfile", real)
     _turn("s1")
-    assert _text(ov.history(str(f))[0]) == "other\n"
+    assert _text(_history(str(f))[0]) == "other\n"
 
 
 def test_the_version_of_a_moment_is_the_content_of_that_moment(ws):
@@ -259,7 +263,7 @@ def test_a_moment_whose_content_a_later_save_replaced_has_no_version(ws):
         _person(f, text)
         time.sleep(0.02)
         moments.append(datetime.now())
-    assert [ov.version_at(str(f), m) for m in moments] == [None, None, ov.history(str(f))[0]["id"]]
+    assert [ov.version_at(str(f), m) for m in moments] == [None, None, _history(str(f))[0]["id"]]
 
 
 # ── a person's saves ─────────────────────────────────────────────────────────
@@ -274,17 +278,17 @@ def test_consecutive_saves_are_one_version_until_a_turn(ws):
     f.write_text("v1\n")
     _list("s1", f)
     _person(f, "p1\n")
-    first = ov.history(str(f))[0]
+    first = _history(str(f))[0]
     _person(f, "p2\n")
     _person(f, "p3\n")
-    h = ov.history(str(f))
+    h = _history(str(f))
     assert _ns(f) == [(2, "person", "edit"), (1, "swarm", "created")]
     assert h[0]["why"] == {"kind": "edit", "count": 3} and _text(h[0]) == "p3\n"
     assert h[0]["id"] == first["id"]
     assert len(list((ov.store_dir() / h[0]["id"][:32]).iterdir())) == 3      # index + 2 copies
     _turn("s1")                                # it changed nothing, and still is a turn
     _person(f, "p4\n")
-    assert [v["n"] for v in ov.history(str(f))] == [3, 2, 1]
+    assert [v["n"] for v in _history(str(f))] == [3, 2, 1]
 
 
 def test_a_turn_closes_the_persons_version_without_a_change_on_disk(ws, monkeypatch):
@@ -295,7 +299,7 @@ def test_a_turn_closes_the_persons_version_without_a_change_on_disk(ws, monkeypa
     _person(f, "p1\n")
     _turn("s1")
     _person(f, "p2\n")
-    assert [v["n"] for v in ov.history(str(f))] == [3, 2, 1]
+    assert [v["n"] for v in _history(str(f))] == [3, 2, 1]
 
 
 def test_a_batch_of_comments_closes_the_persons_version(ws):
@@ -307,7 +311,7 @@ def test_a_batch_of_comments_closes_the_persons_version(ws):
     vid = ov.save_for_comments(str(f))
     _person(f, "p2\n")
     assert ov.find(vid).content.read_text() == "p1\n"
-    assert [v["n"] for v in ov.history(str(f))] == [3, 2, 1]
+    assert [v["n"] for v in _history(str(f))] == [3, 2, 1]
 
 
 def test_somebody_elses_write_between_two_saves_is_kept(ws):
@@ -317,7 +321,7 @@ def test_somebody_elses_write_between_two_saves_is_kept(ws):
     _person(f, "p1\n")
     f.write_text("a program\n")
     _person(f, "p2\n")
-    assert [(_text(v), v["by"]) for v in ov.history(str(f))] == [
+    assert [(_text(v), v["by"]) for v in _history(str(f))] == [
         ("p2\n", "person"), ("a program\n", "swarm"), ("p1\n", "person"), ("v1\n", "swarm")]
 
 
@@ -326,16 +330,16 @@ async def test_only_the_persons_saves_of_listed_outputs(ws, monkeypatch):
     f.write_text("v1\n")
     await ov.before_user_save(f, None, "user")          # nobody lists it
     await ov.before_user_save(f, "s1", "user")
-    assert ov.history(str(f)) == []
+    assert _history(str(f)) == []
     _list("s1", f)
     await ov.before_user_save(f, "s1", "agent:x")
     await ov.before_user_save(f, object(), "user")      # a direct call's Query default
-    assert ov.history(str(f)) == []
+    assert _history(str(f)) == []
     await ov.before_user_save(f, "s1", "user")
-    assert len(ov.history(str(f))) == 1
+    assert len(_history(str(f))) == 1
     f.write_text("v2\n")
     await ov.after_user_save(f, None, "user")           # it has versions: no session needed
-    assert len(ov.history(str(f))) == 2
+    assert len(_history(str(f))) == 2
     monkeypatch.setattr(ov, "_user_save", lambda *a: 1 / 0)
     await ov.after_user_save(f, "s1", "user")           # never raises
 
@@ -348,9 +352,9 @@ def test_the_oldest_go_and_n_is_never_used_again(ws, monkeypatch):
     for i in range(5):
         f.write_text(str(i))
         _turn("s1")
-    assert [v["n"] for v in ov.history(str(f))] == [5, 4, 3]
+    assert [v["n"] for v in _history(str(f))] == [5, 4, 3]
     assert len(ov.prune(now=time.time() + 31 * 86400)) == 3
-    assert ov.history(str(f)) == []
+    assert _history(str(f)) == []
     f.write_text("new")
     _turn("s1")
     assert _ns(f) == [(6, "swarm", "turn")]
@@ -368,9 +372,9 @@ def test_the_total_size_limit_takes_the_oldest_of_all_files_and_copies_none_back
         f.write_bytes(f.name[0].encode() * 100)
         _list("s1", f)
         _turn("s1")
-    assert [len(ov.history(str(f))) for f in files] == [0, 0, 1, 1]
+    assert [len(_history(str(f))) for f in files] == [0, 0, 1, 1]
     _turn("s1")                                # unchanged: a pruned version is not remade
-    assert [len(ov.history(str(f))) for f in files] == [0, 0, 1, 1]
+    assert [len(_history(str(f))) for f in files] == [0, 0, 1, 1]
 
 
 def test_no_limit_of_one_store_reaches_the_other(ws, monkeypatch):
@@ -390,11 +394,11 @@ def test_no_limit_of_one_store_reaches_the_other(ws, monkeypatch):
     assert f.read_text() == "irreplaceable\n"
     monkeypatch.setattr(ov, "MAX_STORE_BYTES", 10**9)
     _turn("s1")
-    kept = ov.history(str(f))
+    kept = _history(str(f))
     monkeypatch.setattr(preserve, "MAX_ENTRIES", 0)
     monkeypatch.setattr(preserve, "MAX_STORE_BYTES", 0)
     preserve.prune()
-    assert preserve.list_entries() == [] and ov.history(str(f)) == kept and kept
+    assert preserve.list_entries() == [] and _history(str(f)) == kept and kept
 
 
 def test_a_crash_between_copy_and_index_leaves_no_half_version(ws, monkeypatch):
@@ -411,12 +415,12 @@ def test_a_crash_between_copy_and_index_leaves_no_half_version(ws, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         _turn("s1")
     monkeypatch.setattr(ov, "_write", write)
-    d = ov.store_dir() / ov.history(str(f))[0]["id"][:32]
-    assert [_text(v) for v in ov.history(str(f))] == ["one\n"]
+    d = ov.store_dir() / _history(str(f))[0]["id"][:32]
+    assert [_text(v) for v in _history(str(f))] == ["one\n"]
     assert len(list(d.iterdir())) == 3         # the index, its copy and the leftover
     monkeypatch.setattr(ov, "_SWEPT", set())   # the next process
     _turn("s1")
-    assert [_text(v) for v in ov.history(str(f))] == ["two\n", "one\n"]
+    assert [_text(v) for v in _history(str(f))] == ["two\n", "one\n"]
     assert len(list(d.iterdir())) == 3         # the leftover is gone
 
 
@@ -436,8 +440,8 @@ def test_an_index_that_cannot_be_read_now_is_not_replaced(ws, monkeypatch):
         mp.setattr(ov.os, "stat", eio)
         with pytest.raises(OSError):
             ov._save(str(f), by="swarm")
-        assert ov.history(str(f)) == [] and ov.prune() == []
-    assert [_text(v) for v in ov.history(str(f))] == ["one\n"]
+        assert _history(str(f)) == [] and ov.prune() == []
+    assert [_text(v) for v in _history(str(f))] == ["one\n"]
 
 
 def test_an_index_that_cannot_be_written_leaves_no_copy(ws, monkeypatch):
@@ -462,7 +466,7 @@ def test_a_file_gone_right_after_its_copy_keeps_the_version(ws, monkeypatch):
         return name
     monkeypatch.setattr(ov, "_copy_in", then_gone)
     ov.save_after_turn(str(f))
-    assert [_text(v) for v in ov.history(str(f))] == ["one\n"]
+    assert [_text(v) for v in _history(str(f))] == ["one\n"]
 
 
 def test_an_unreadable_index_never_reuses_a_number(ws):
@@ -470,10 +474,10 @@ def test_an_unreadable_index_never_reuses_a_number(ws):
     f.write_text("one\n")
     _list("s1", f)
     _turn("s1")
-    old = ov.history(str(f))[0]["id"]
+    old = _history(str(f))[0]["id"]
     (ov.store_dir() / old[:32] / "index.json").write_text("{", encoding="utf-8")
     _turn("s1")
-    assert [v["n"] for v in ov.history(str(f))] == [2] and ov.find(old) is None
+    assert [v["n"] for v in _history(str(f))] == [2] and ov.find(old) is None
 
 
 # ── ids and restore ──────────────────────────────────────────────────────────
@@ -492,7 +496,7 @@ def _two(ws):
     _turn("s1")
     f.write_text("two\n")
     _turn("s1")
-    return f, ov.history(str(f))[1]["id"]
+    return f, _history(str(f))[1]["id"]
 
 
 def test_a_restore_is_a_version_and_can_be_undone(ws):
@@ -502,7 +506,7 @@ def test_a_restore_is_a_version_and_can_be_undone(ws):
     assert f.read_text() == "one\n" and os.stat(f).st_mode & 0o777 == 0o640
     assert out["revision"] == saved_copies.sha256_file(f)
     assert out["version"]["why"] == {"kind": "restore", "n": 1} and out["version"]["by"] == "person"
-    h = ov.history(str(f))
+    h = _history(str(f))
     assert [_text(v) for v in h] == ["one\n", "unsaved by anyone\n", "two\n", "one\n"]
     assert h[0]["current"] and not h[3]["current"]
     ov.restore(h[1]["id"], out["revision"])
@@ -518,7 +522,7 @@ def test_a_restore_of_a_changed_file_is_refused(ws):
         ov.restore(first, seen)
     with pytest.raises(ov.Stale):
         ov.restore(first, "")
-    assert f.read_text() == "changed on disk\n" and len(ov.history(str(f))) == 2
+    assert f.read_text() == "changed on disk\n" and len(_history(str(f))) == 2
 
 
 def test_a_change_while_the_restore_runs_is_refused(ws, monkeypatch):
@@ -575,7 +579,7 @@ def test_a_deleted_file_comes_back_and_the_restored_version_survives_the_cap(ws,
     f.write_text("three\n")
     ov.restore(first, saved_copies.sha256_file(f))       # the oldest, at the cap
     assert f.read_text() == "one\n"
-    assert len(ov.history(str(f))) == 3
+    assert len(_history(str(f))) == 3
 
 
 def test_the_index_holds_what_the_docs_say(ws):
@@ -583,7 +587,7 @@ def test_the_index_holds_what_the_docs_say(ws):
     f.write_text("one\n")
     _list("s1", f)
     _turn("s1")
-    d = ov.store_dir() / ov.history(str(f))[0]["id"][:32]
+    d = ov.store_dir() / _history(str(f))[0]["id"][:32]
     rec = json.loads((d / "index.json").read_text())
     assert rec["path"] == str(f) and rec["next"] == 2 and rec["seen"]["stat"] is None
     assert os.stat(d / rec["versions"][0]["file"]).st_mode & 0o077 == 0

@@ -90,7 +90,7 @@ def preview_xlsx(path: Path) -> dict:
                 "totalCols": total_cols,
                 "truncated": total_rows > MAX_ROWS or total_cols > MAX_COLS,
             })
-        return {"kind": "sheets", "sheets": sheets, "totalSheets": len(values.worksheets)}
+        return {"kind": "sheets", "sheets": sheets}
     finally:
         values.close()
         formulas.close()

@@ -1023,7 +1023,6 @@ class ContextDirectoryLoader:
 
             selection = select_context_file(
                 filepath,
-                estimate=self.estimate_tokens,
                 now=self._clock(),
             )
             content = selection.text

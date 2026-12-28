@@ -50,7 +50,7 @@ def test_absolute_toplevel_swarmws_deliverable_is_review_worthy(swarmws: Path):
     under ~/.swarm-ai/SwarmWS must be REVIEW, not dropped on the `.swarm-ai`
     hidden segment. Proves the dot-scan runs on the tree-relative path."""
     p = _write(swarmws, "Knowledge/Designs/foo.md")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is True
     assert v.kind == "content"
 
@@ -72,7 +72,7 @@ def test_artifacts_runjson_is_process_never(swarmws: Path):
     surfaced. (This is the .artifacts=process rule; the REPORT.md carve-out below is
     the deliberate exception.)"""
     p = _write(swarmws, "Projects/SwarmAI/.artifacts/runs/x/run.json")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is False
     assert v.kind == "process"
 
@@ -84,14 +84,14 @@ def test_artifacts_REPORT_md_surfaces_as_knowledge(swarmws: Path):
     predating that allowlist; the shipped contract intentionally surfaces REPORT.md
     for human review (aligned run_4de279ca)."""
     p = _write(swarmws, "Projects/SwarmAI/.artifacts/runs/x/REPORT.md")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is True
     assert v.kind == "knowledge"
 
 
 def test_context_json_is_process_never(swarmws: Path):
     p = _write(swarmws, ".context/.eval-canary.json")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is False and v.kind == "process"
 
 
@@ -99,13 +99,13 @@ def test_context_json_is_process_never(swarmws: Path):
 
 def test_gitignored_db_is_not_review_worthy(swarmws: Path):
     p = _write(swarmws, "data.db")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is False and v.kind == "process"
 
 
 def test_gitignored_node_modules_not_review_worthy(swarmws: Path):
     p = _write(swarmws, "node_modules/pkg/index.js")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is False
 
 
@@ -113,13 +113,13 @@ def test_gitignored_node_modules_not_review_worthy(swarmws: Path):
 
 def test_memory_md_is_knowledge(swarmws: Path):
     p = _write(swarmws, "MEMORY.md")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is True and v.kind == "knowledge"
 
 
 def test_design_doc_is_content(swarmws: Path):
     p = _write(swarmws, "Knowledge/Designs/2026-08-03-foo.md")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is True and v.kind == "content"
 
 
@@ -158,7 +158,7 @@ def test_bound_repo_source_is_source_kind(swarmws: Path, tmp_path: Path):
     from core.needs_human_review import clear_worktree_cache
     clear_worktree_cache()
     src = repo / "backend" / "core" / "foo.py"
-    v = needs_human_review(str(src.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(src.resolve()), swarmws_root=swarmws)
     clear_worktree_cache()
     assert v.review_worthy is True
     assert v.kind == "source"
@@ -172,7 +172,7 @@ def test_outside_all_trees_is_not_review_worthy(swarmws: Path, tmp_path: Path):
     outsider = tmp_path / "somewhere-else" / "x.md"
     outsider.parent.mkdir(parents=True)
     outsider.write_text("x", encoding="utf-8")
-    v = needs_human_review(str(outsider.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(outsider.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is False and v.kind == "process"
 
 
@@ -206,10 +206,10 @@ def test_batch_verdict_equals_single_on_mixed_paths(swarmws: Path):
         str((swarmws / "cfg_state.json").resolve()),
         str((swarmws / "Projects/SwarmAI/2-understanding/TECH.md").resolve()),
     ]
-    batch = needs_human_review_batch(paths, "written", swarmws_root=swarmws)
+    batch = needs_human_review_batch(paths, swarmws_root=swarmws)
     assert len(batch) == len(paths)
     for p in paths:
-        single = needs_human_review(p, "written", swarmws_root=swarmws)
+        single = needs_human_review(p, swarmws_root=swarmws)
         assert batch[p].review_worthy == single.review_worthy, f"mismatch {p}"
         assert batch[p].kind == single.kind, f"kind mismatch {p}"
     # spot-check the semantics directly
@@ -239,7 +239,7 @@ def test_batch_runs_one_check_ignore_subprocess_per_tree(swarmws: Path, monkeypa
         _write(swarmws, f"Knowledge/Designs/{rel}")
     paths = [str((swarmws / f"Knowledge/Designs/{rel}").resolve())
              for rel in ["a.md", "b.txt", "c.md", "d.txt"]]
-    mod.needs_human_review_batch(paths, "written", swarmws_root=swarmws)
+    mod.needs_human_review_batch(paths, swarmws_root=swarmws)
     assert calls["check_ignore"] == 1, f"expected 1 batch check-ignore, got {calls['check_ignore']}"
 
 
@@ -256,7 +256,7 @@ def test_batch_stdin_mapping_not_index_aligned(swarmws: Path):
         str((swarmws / "app.db").resolve()),
         str((swarmws / "Knowledge/Designs/keep2.md").resolve()),
     ]
-    b = needs_human_review_batch(paths, "written", swarmws_root=swarmws)
+    b = needs_human_review_batch(paths, swarmws_root=swarmws)
     assert b[paths[0]].review_worthy is True
     assert b[paths[1]].review_worthy is False   # db ignored
     assert b[paths[2]].review_worthy is True     # would be wrong if index-aligned to db's line
@@ -283,7 +283,7 @@ def test_single_path_git_error_fails_CLOSED(swarmws: Path, monkeypatch, caplog):
     monkeypatch.setattr(mod.subprocess, "run", _make_git_error_run(subprocess.run))
     p = _write(swarmws, "secrets.yaml")  # non-dot-prefixed → Layer 2 does NOT catch it
     with caplog.at_level(logging.WARNING, logger="core.needs_human_review"):
-        v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+        v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.review_worthy is False, "git-error must fail CLOSED (not surface)"
     assert v.kind == "process"
     assert any("check-ignore errored" in r.message for r in caplog.records), \
@@ -303,7 +303,7 @@ def test_batch_git_error_fails_CLOSED(swarmws: Path, monkeypatch, caplog):
         str((swarmws / "Knowledge/Designs/real.md").resolve()),
     ]
     with caplog.at_level(logging.WARNING, logger="core.needs_human_review"):
-        b = needs_human_review_batch(paths, "written", swarmws_root=swarmws)
+        b = needs_human_review_batch(paths, swarmws_root=swarmws)
     # BOTH fail closed on git-error — a secret and a deliverable are indistinguishable
     # when git is broken, so neither surfaces (deliverable re-emits next turn-end sweep).
     assert b[paths[0]].review_worthy is False
@@ -322,21 +322,21 @@ def test_batch_git_error_fails_CLOSED(swarmws: Path, monkeypatch, caplog):
 def test_services_job_output_md_is_process(swarmws: Path):
     """A stock-analysis-style report under Services/ is automated job output → process."""
     p = _write(swarmws, "Services/stock-analysis/reports/2026-09-28-000002-foo.md")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.kind == "process", "Services/ job output must be process, not content"
 
 
 def test_jobresults_md_is_process(swarmws: Path):
     """Knowledge/JobResults/*.md are job run logs → process."""
     p = _write(swarmws, "Knowledge/JobResults/2026-09-28-docs-freshness-audit.md")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.kind == "process", "JobResults job log must be process, not content"
 
 
 def test_jsonl_machine_data_is_process(swarmws: Path):
     """A .jsonl machine-data file (not under a dot-dir) → process, not content."""
     p = _write(swarmws, "Knowledge/JobResults/2026-09-28-run.jsonl")
-    v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+    v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
     assert v.kind == "process", ".jsonl machine data must be process"
 
 
@@ -353,7 +353,7 @@ def test_human_deliverables_unaffected_by_job_rule(swarmws: Path):
     }
     for rel, expected in keep.items():
         p = _write(swarmws, rel)
-        v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+        v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
         assert v.kind == expected, f"{rel}: expected {expected}, got {v.kind} (job rule over-reached)"
         assert v.review_worthy is True, f"{rel} must stay review_worthy"
 
@@ -393,7 +393,7 @@ def test_overflow_archive_single_path(swarmws: Path, _archive_cases):
     """needs_human_review (single) blocks overflow-archive shards, preserves live docs."""
     for rel, kind, worthy in _archive_cases:
         p = _write(swarmws, rel)
-        v = needs_human_review(str(p.resolve()), "written", swarmws_root=swarmws)
+        v = needs_human_review(str(p.resolve()), swarmws_root=swarmws)
         assert v.kind == kind, f"{rel}: expected kind={kind}, got {v.kind}"
         assert v.review_worthy is worthy, f"{rel}: expected review_worthy={worthy}, got {v.review_worthy}"
 
@@ -406,10 +406,10 @@ def test_overflow_archive_batch_parity(swarmws: Path, _archive_cases):
     for rel, _kind, _worthy in _archive_cases:
         _write(swarmws, rel)
         paths.append(str((swarmws / rel).resolve()))
-    batch = needs_human_review_batch(paths, "written", swarmws_root=swarmws)
+    batch = needs_human_review_batch(paths, swarmws_root=swarmws)
     assert len(batch) == len(paths)
     for (rel, kind, worthy), p in zip(_archive_cases, paths):
-        single = needs_human_review(p, "written", swarmws_root=swarmws)
+        single = needs_human_review(p, swarmws_root=swarmws)
         assert batch[p].review_worthy == single.review_worthy, f"batch/single mismatch {rel}"
         assert batch[p].kind == single.kind, f"batch/single kind mismatch {rel}"
         assert batch[p].kind == kind, f"{rel}: batch expected {kind}, got {batch[p].kind}"

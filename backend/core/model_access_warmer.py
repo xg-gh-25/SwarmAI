@@ -201,14 +201,13 @@ class ModelAccessWarmer:
                  client_factory: Callable[[Any], Any] = _default_client_factory,
                  budget: Callable[[], bool] = _budget_allows,
                  run_io: Callable[..., Awaitable[Any]] = _run_io,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  state: Callable[[], Path] = state_path) -> None:
         self._clock = clock
         self._path = path
         self._client_factory = client_factory
         self._budget = budget
         self._run_io = run_io
-        self._sleep = sleep
+        self._sleep = asyncio.sleep
         self._state = state
         self._template: Optional[WarmTemplate] = None
         #: builds a template from the configuration while no chat spawn gave one

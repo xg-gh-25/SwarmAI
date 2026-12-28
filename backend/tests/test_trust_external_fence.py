@@ -113,7 +113,7 @@ def _assert_only_wombat_fenced(text: str, *, stripped: bool = True) -> None:
 
 def _injected_memory(ws) -> str:
     from core.memory_injection import select_context_file
-    return select_context_file(ws / ".context" / "MEMORY.md", estimate=len, now=NOW).text
+    return select_context_file(ws / ".context" / "MEMORY.md", now=NOW).text
 
 
 def test_external_unit_fenced_in_injection_and_recall(ws):

@@ -169,7 +169,7 @@ class WorkspaceSurfaceWatcher:
         verdicts = await executors.run_in(
             "io",
             lambda: needs_human_review_batch(
-                paths, "written", swarmws_root=str(self._root)
+                paths, swarmws_root=str(self._root)
             ),
         )
 

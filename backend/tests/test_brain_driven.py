@@ -360,7 +360,7 @@ def test_no_selection_skips_an_entry_for_a_superseded_mark(tmp_path):
                     "  <!-- ref:0 | last:none | decay:active | superseded_by:Other -->\n\n"
                     "## Processes\n"
                     f"- [process] **too long** {'y' * 1500} (2026-10-01)\n", encoding="utf-8")
-    sel = select_context_file(path, estimate=len, conn=sqlite3.connect(":memory:"))
+    sel = select_context_file(path, conn=sqlite3.connect(":memory:"))
     assert "MARKED_ENTRY_b7" in sel.text
 
 

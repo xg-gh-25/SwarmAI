@@ -11,6 +11,7 @@ import hashlib
 import inspect
 
 from core.context_directory_loader import CONTEXT_FILES
+from core.ingestion import standing
 from core.ingestion.store import connect_rw
 from core.memory_injection import select_context_file
 
@@ -33,14 +34,19 @@ def test_every_unit_in_file_order_recorded_once_per_version(tmp_path, monkeypatc
     path.parent.mkdir(parents=True)
     path.write_text(_memory(30), encoding="utf-8")
     before = path.read_bytes()
-    first = select_context_file(path, estimate=len, conn=conn)
-    again = select_context_file(path, estimate=len, conn=conn)
-    assert first.recomputed and not again.recomputed and first.text == again.text
+    recorded = []
+    record = standing.record_selection
+    monkeypatch.setattr(standing, "record_selection", lambda *a, **k: recorded.append(1) or record(*a, **k))
+    first = select_context_file(path, conn=conn)
+    assert len(recorded) == 1
+    again = select_context_file(path, conn=conn)
+    assert len(recorded) == 1 and first.text == again.text
     positions = [first.text.index(f"**Rule {i}**") for i in range(30)]
     assert positions == sorted(positions) and "ref:0" not in first.text
     assert len(first.anchors) == 30 and first.omitted == 0
     path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    assert select_context_file(path, estimate=len, conn=conn).recomputed
+    select_context_file(path, conn=conn)
+    assert len(recorded) == 2
     assert conn.execute("SELECT COUNT(*) FROM injection_selection").fetchone()[0] == 2
     assert before == path.read_bytes()[:-1]
     row = conn.execute("SELECT file_hash FROM injection_selection ORDER BY id DESC LIMIT 1").fetchone()
@@ -64,6 +70,6 @@ def test_a_supersedes_relation_never_hides_an_entry(tmp_path, monkeypatch):
     conn.execute("INSERT INTO ingestion_relations(subject_anchor,predicate,object_anchor,created,inactive) "
                  "VALUES ('.context/MEMORY.md#Guidelines#cand:n.1','supersedes','.context/MEMORY.md#Guidelines#cand:o.1','now',0)")
     conn.commit()
-    sel = select_context_file(path, estimate=len, conn=conn)
+    sel = select_context_file(path, conn=conn)
     conn.close()
     assert "Old" in sel.text and "New" in sel.text

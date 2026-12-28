@@ -40,7 +40,7 @@ of a request ever does. Everything here blocks; callers run it on the single-wor
 ``canvas_session`` pool (the two save hooks do so themselves).
 
 Public: ``NotVersioned``, ``Stale``, ``changed_outputs``, ``untracked``,
-``save_after_turn``, ``save_for_comments``, ``version_at``, ``before_user_save``, ``after_user_save``, ``history``,
+``save_after_turn``, ``save_for_comments``, ``version_at``, ``before_user_save``, ``after_user_save``,
 ``history_now``, ``find``,
 ``restore``, ``prune``, ``store_dir``, the limits, ``DOCUMENTS``.
 """
@@ -490,11 +490,6 @@ def _revision(real: str) -> str:
 def _public(key: str, v: dict, current: bool) -> dict:
     return {"id": f"{key}-{v['n']}", "n": v["n"], "by": v["by"], "why": v["why"], "at": v["at"],
             "size": v["size"], "revision": v["sha256"], "current": current}
-
-
-def history(path: str) -> list:
-    """``history_now``'s versions."""
-    return history_now(path)[0]
 
 
 def history_now(path: str) -> tuple:

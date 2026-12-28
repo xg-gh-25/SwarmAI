@@ -16,14 +16,12 @@
 from __future__ import annotations
 
 import hashlib
-import logging
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-logger = logging.getLogger(__name__)
 
 from core.context_directory_loader import (
     DAILY_ACTIVITY_INJECTION_BUDGET as DAILY_ACTIVITY_BUDGET,
@@ -52,9 +50,7 @@ _EVO_TITLE = re.compile(r"^- \*\*[^*\n]+\*\*:\s*\*\*(.+?)\*\*", re.MULTILINE)
 class Selection:
     text: str
     omitted: int
-    used_tokens: int
     anchors: tuple[str, ...] = ()
-    recomputed: bool = False
 
 
 def _admit(units: list[str], budget: int, estimate: Callable[[str], int]) -> Selection:
@@ -68,7 +64,7 @@ def _admit(units: list[str], budget: int, estimate: Callable[[str], int]) -> Sel
             used += cost
         else:
             omitted += 1
-    return Selection("\n".join(kept), omitted, used)
+    return Selection("\n".join(kept), omitted)
 
 
 #: the days of rows injected: the most recent days that have rows, within the last 7
@@ -78,8 +74,8 @@ DAILY_ACTIVITY_DAYS = 2
 _LOOKBACK_DAYS = 7
 
 
-def _recent_days(today: date, count: int = _LOOKBACK_DAYS) -> list[date]:
-    return [today - timedelta(days=offset) for offset in range(count)]
+def _recent_days(today: date) -> list[date]:
+    return [today - timedelta(days=offset) for offset in range(_LOOKBACK_DAYS)]
 
 
 def _legacy_records(path: Path) -> list[dict]:
@@ -152,7 +148,6 @@ def select_daily_activity(
         return Selection(
             selected.text + ("\n" if selected.text else "") + suffix,
             selected.omitted,
-            selected.used_tokens,
         )
     return selected
 
@@ -253,7 +248,6 @@ def evolution_prompt(raw: str) -> tuple[str, tuple[str, ...]]:
 def select_context_file(
     path: Path,
     *,
-    estimate: Callable[[str], int],
     now: datetime | date | None = None,
     conn: Any = None,
 ) -> Selection:
@@ -268,7 +262,7 @@ def select_context_file(
     prompt" leg reads it)."""
     path = Path(path)
     if path.name not in {"MEMORY.md", "EVOLUTION.md"} or not path.is_file():
-        return Selection("", 0, 0)
+        return Selection("", 0)
     raw = path.read_bytes()
     carried: tuple[str, ...] | None = None
     if path.name == "EVOLUTION.md":
@@ -286,7 +280,7 @@ def select_context_file(
     try:
         cached = standing.latest_selection(conn, file_path) if conn is not None else None
         if cached is not None and cached.file_hash == file_hash and cached.version == SELECTION_VERSION:
-            return Selection(text, 0, estimate(text), cached.anchors, False)
+            return Selection(text, 0, cached.anchors)
         if carried is None:
             from core.ingestion.units import parse_units
             anchors = tuple(unit.anchor for unit in parse_units(path, root=path.parent.parent))
@@ -296,23 +290,21 @@ def select_context_file(
             standing.record_selection(conn, file_path=file_path, file_hash=file_hash, anchors=anchors,
                                       version=SELECTION_VERSION,
                                       computed_at=_utc_datetime(now).isoformat(), omitted=0)
-        return Selection(text, 0, estimate(text), anchors, True)
+        return Selection(text, 0, anchors)
     finally:
         if owned and conn is not None:
             conn.close()
 
 
-def recorded_selection(path: Path, *, conn: Any = None) -> tuple[str, ...] | None:
+def recorded_selection(path: Path) -> tuple[str, ...] | None:
     """Return the latest anchors for the current file hash, without creating a DB."""
     from core.ingestion import standing
     path = Path(path)
     if not path.is_file():
         return None
-    owned = conn is None
-    if owned:
-        conn = standing.connect()
-        if conn is None:
-            return None
+    conn = standing.connect()
+    if conn is None:
+        return None
     try:
         row = standing.latest_selection(conn, str(path.resolve(strict=False)))
         if row is None or row.file_hash != hashlib.sha256(path.read_bytes()).hexdigest():
@@ -321,8 +313,7 @@ def recorded_selection(path: Path, *, conn: Any = None) -> tuple[str, ...] | Non
     except OSError:
         return None
     finally:
-        if owned and conn is not None:
-            conn.close()
+        conn.close()
 
 
 def _previous_month_key(month: str) -> str:
@@ -349,7 +340,7 @@ def select_timeline(
     current month has no summary until it ends, so until then none of it is shown."""
     timeline = Path(timeline)
     if not timeline.is_file():
-        return Selection("", 0, 0)
+        return Selection("", 0)
     from core.ingestion.units import parse_units
 
     units = [unit for unit in parse_units(timeline, root=timeline.parent.parent)
@@ -376,6 +367,5 @@ def select_timeline(
         return Selection(
             "\n".join(part for part in (selected.text, *notes) if part),
             selected.omitted,
-            selected.used_tokens,
         )
     return selected

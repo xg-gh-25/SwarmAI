@@ -847,7 +847,7 @@ class StreamingOrchestrator:
             # review-worthy) so a resolved deliverable is not silently dropped.
             try:
                 verdict = await executors.run_in(
-                    "io", needs_human_review, resolved["absolute"], "written"
+                    "io", needs_human_review, resolved["absolute"]
                 )
                 if not verdict.review_worthy and await executors.run_in(
                         "io", _ignored_product, resolved["absolute"], ws_root):
@@ -957,7 +957,7 @@ class StreamingOrchestrator:
             # pre-G1 behavior, the safe direction for a DELETE).
             try:
                 _worthy = (await executors.run_in(
-                    "io", needs_human_review, raw, "written"
+                    "io", needs_human_review, raw
                 )).review_worthy
             except Exception:  # noqa: BLE001 — fail-safe: emit the delete (drop the row)
                 logger.debug("_build_file_delete_events: suppressed exception on a fail-safe path", exc_info=True)

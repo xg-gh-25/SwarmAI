@@ -12,7 +12,11 @@ import time
 
 import pytest
 
-from core.message_sentences import first_statement, own_text, sentence_holding, sentences
+from core.message_sentences import _all, first_statement, own_text, sentence_holding
+
+
+def _sentences(text):
+    return [p.text for p in _all(text)]
 
 
 def test_only_what_was_said_is_read():
@@ -29,7 +33,7 @@ def test_only_what_was_said_is_read():
 def test_markdown_is_read_as_it_is_shown():
     text = ("## What changed\n\n> The **parser** reads `__init__` now, see [the doc](https://e.org/a_(b).md).\n\n"
             "1. first\n- [x] second, *done*\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\n---\n```py\nx = 1. + y\n```\nafter")
-    assert sentences(text) == [
+    assert _sentences(text) == [
         "What changed", "The parser reads __init__ now, see the doc.", "first", "second, done",
         "a · b", "1 · 2", "x = 1. + y", "after"]
 
@@ -50,7 +54,7 @@ def test_markdown_is_read_as_it_is_shown():
     ("In the U.S. Government it is so. Yes it is", ["In the U.S. Government it is so.", "Yes it is"]),
 ])
 def test_where_a_sentence_ends(text, said):
-    assert sentences(text) == said
+    assert _sentences(text) == said
 
 
 @pytest.mark.parametrize("text, said", [

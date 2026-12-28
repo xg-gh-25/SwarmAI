@@ -45,6 +45,6 @@ def test_an_entry_with_an_old_mark_is_injected(tmp_path):
         "## Processes\n"
         f"- [process] **long** {'x' * 1200} (2026-10-01)\n"
         "  <!-- ref:2 | last:2026-10-20 | decay:active | source:manual -->\n", encoding="utf-8")
-    result = select_context_file(path, estimate=len, conn=sqlite3.connect(":memory:"))
+    result = select_context_file(path, conn=sqlite3.connect(":memory:"))
     assert result.omitted == 0 and OLD_MARK in result.text and "x" * 1200 in result.text
 

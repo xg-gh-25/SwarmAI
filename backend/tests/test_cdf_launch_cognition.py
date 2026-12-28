@@ -67,7 +67,7 @@ def test_a_supersedes_relation_never_hides_an_entry(tmp_path, monkeypatch):
                  "VALUES ('.context/MEMORY.md#Guidelines#cand:new.1','supersedes',"
                  "'.context/MEMORY.md#Guidelines#cand:old.1','now',0)")
     conn.commit()
-    sel = select_context_file(path, estimate=len, conn=conn)
+    sel = select_context_file(path, conn=conn)
     conn.close()
     assert "New rule" in sel.text and "Old rule" in sel.text
 
@@ -103,7 +103,7 @@ def test_memory_is_injected_whole_whatever_its_size(tmp_path, monkeypatch):
     body = "# Memory\n\n## Guidelines\n" + "".join(
         f"- [guideline] **Rule {i}** {'word ' * 400} <!-- cand:r{i}.1 -->\n" for i in range(40))
     path, conn = _memory_file(tmp_path, monkeypatch, body)
-    sel = select_context_file(path, estimate=len, conn=conn)
+    sel = select_context_file(path, conn=conn)
     conn.close()
     assert all(f"Rule {i}" in sel.text for i in range(40)) and "cand:" not in sel.text
     assert sel.omitted == 0 and len(sel.anchors) == 40

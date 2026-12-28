@@ -32,6 +32,11 @@ from core.session_unit import SessionState
 from tests.test_turn_liveness_p1 import (  # noqa: F401 — the shared harness and its fixtures
     _patched, _router, _shut_down_routers, _stop_drain, _wait, hub)
 
+
+def _history(path):
+    return ov.history_now(path)[0]
+
+
 LINES = "".join(f"line {i}\n" for i in range(1, 21))
 
 
@@ -278,7 +283,7 @@ async def test_a_turn_versions_what_a_program_wrote_and_settles_its_comments(hub
         events = await _say(r, sid, f"m1-{sid}")
         await _tasks_done()
     assert not any(e["type"] == "file_changed" for e in events)
-    h = ov.history(str(f))
+    h = _history(str(f))
     assert [(v["n"], v["by"], v["why"]) for v in h] == [
         (2, "swarm", {"kind": "comments", "count": 2}), (1, "swarm", {"kind": "created"})]
     assert _state(sid, top) == ("unchanged", True) and _state(sid, five) == ("changed", True)
@@ -347,7 +352,7 @@ async def test_a_turn_in_which_the_model_said_nothing_read_nothing(hub, ws):  # 
         await _say(r, sid, f"m1-{sid}")
         await _tasks_done()
     assert _state(sid, cid) == ("sent", False)
-    assert len(ov.history(str(f))) == 2              # its files are versioned all the same
+    assert len(_history(str(f))) == 2              # its files are versioned all the same
     a, b = _patched(_scripted())
     with a, b:
         await _say(r, sid, f"m2-{sid}")
@@ -369,7 +374,7 @@ async def test_a_question_is_not_the_end_of_the_turn(hub, ws):  # noqa: F811
     with a, b:
         await _say(r, sid, f"m1-{sid}")
         assert not canvas_turn._TASKS
-    assert ov.history(str(f)) == []
+    assert _history(str(f)) == []
 
 
 async def test_the_pass_starts_after_turn_end_and_never_fails_the_turn(hub, ws, monkeypatch):  # noqa: F811
@@ -407,7 +412,7 @@ async def test_one_bad_file_does_not_cost_the_others(ws, monkeypatch):
     monkeypatch.setattr(ov, "save_after_turn", save)
     from datetime import datetime
     await canvas_turn._after_turn("s1", datetime.now(), False, ())
-    assert ov.history(str(f)) == [] and len(ov.history(str(g))) == 1
+    assert _history(str(f)) == [] and len(_history(str(g))) == 1
 
 
 async def test_a_steered_message_is_read_by_the_running_turn(ws):
@@ -462,7 +467,7 @@ async def test_each_comparison_and_each_repository_is_a_job_of_its_own(ws, tmp_p
     monkeypatch.setattr("core.run_worktree.git", lambda *a, **k: gits.append(a) or git(*a, **k))
     await canvas_turn._after_turn(sid, datetime.now(), True, ())
     assert [n for n in jobs if n[1]] == [("untracked", 1)] * 2 + [("changed_lines", 1)] * 2
-    assert len(ov.history(str(tmp_path / "r1" / "x.py"))) == 1     # untracked code is versioned
+    assert len(_history(str(tmp_path / "r1" / "x.py"))) == 1     # untracked code is versioned
     assert {c["state"] for c in cc.read(sid)} == {"unchanged"}
 
 

@@ -22,7 +22,7 @@ Stand on the signals the system ALREADY maintains authoritatively:
   machine noise. A miss on a NON-git-error path fails SAFE toward surfacing (an
   extra surface, never a dropped piece of the human's work).
 - **BUT git-error fails CLOSED** (run_a18d69f5 #5, XG-decided): when
-  ``git check-ignore`` itself errors (rc 128 / OSError / timeout / budget-spent)
+  ``git check-ignore`` itself errors (rc 128 / OSError / timeout)
   we CANNOT know whether the path is a gitignored secret (``secrets.yaml`` /
   ``prod.env`` — non-dot-prefixed, so Layer 2 doesn't catch them) or a real
   deliverable. Surfacing on git-error would leak a secret to the Canvas rail
@@ -337,7 +337,7 @@ def _git_ignored(tree_root: Path, rel_path: str) -> bool | None:
 
 
 def _git_ignored_batch(
-    tree_root: Path, rel_paths: list[str], deadline=None
+    tree_root: Path, rel_paths: list[str]
 ) -> dict[str, bool | None]:
     """Batch ``git check-ignore --stdin`` for MANY rel_paths inside ONE tree_root.
 
@@ -352,16 +352,10 @@ def _git_ignored_batch(
         might be a gitignored secret, so it is NOT surfaced — WARN-logged, and a
         real deliverable re-emits on the next turn-end sweep)
 
-    ``deadline``: a duck-typed object with ``.git_timeout()`` that caps this call at a
-    caller's remaining shared budget. None = the default 15s per-call ceiling.
-
     Returns {rel_path: True(ignored) | False(not) | None(git-errored)}.
     """
     if not rel_paths:
         return {}
-    _git_to = deadline.git_timeout() if deadline is not None else 15.0
-    if _git_to <= 0:
-        return {rel: None for rel in rel_paths}  # budget spent → None (caller fails CLOSED, #5)
     from utils.stdin_file import run_with_stdin_file   # never input= (its module doc)
     try:
         r = run_with_stdin_file(
@@ -369,7 +363,7 @@ def _git_ignored_batch(
             "\x00".join(rel_paths) + "\x00",
             cwd=str(tree_root),
             capture_output=True,
-            timeout=_git_to,
+            timeout=15.0,
         )
     except (OSError, subprocess.SubprocessError):
         return {rel: None for rel in rel_paths}
@@ -407,8 +401,6 @@ def _classify_kind(rel_path: str, repo: Optional[str]) -> Kind:
 
 def needs_human_review(
     path: str,
-    operation: str = "written",
-    context: Optional[dict] = None,
     *,
     swarmws_root: Optional[str | Path] = None,
 ) -> ReviewVerdict:
@@ -494,10 +486,8 @@ def needs_human_review(
 
 def needs_human_review_batch(
     paths: list[str],
-    operation: str = "written",
     *,
     swarmws_root: Optional[str | Path] = None,
-    deadline=None,
 ) -> dict[str, ReviewVerdict]:
     """Batch authority: verdict for MANY paths with ONE check-ignore subprocess PER
     TREE (the run_4de279ca hot-path fix — replaces N per-file subprocesses).
@@ -565,7 +555,7 @@ def needs_human_review_batch(
     # Phase 2: ONE batch check-ignore per tree, then classify_kind on survivors.
     for tree_root, entries in pending.items():
         rel_list = [rel for (_p, rel, _repo) in entries]
-        ignored_map = _git_ignored_batch(tree_root, rel_list, deadline)
+        ignored_map = _git_ignored_batch(tree_root, rel_list)
         for (p, rel_path, repo) in entries:
             ignored = ignored_map.get(rel_path)
             if ignored is True:

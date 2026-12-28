@@ -24,6 +24,11 @@ from core import session_outputs
 from core.saved_copies import sha256_file
 from tests.test_cdf_v2_e2e import cdf_env  # noqa: F401
 
+
+def _history(path):
+    return ov.history_now(path)[0]
+
+
 SID = "11111111-2222-4333-8444-00000000c0de"
 
 
@@ -192,7 +197,7 @@ def _then(f, text):
     """A second version, so that the first can be restored; its id and the revision now."""
     f.write_text(text)
     ov.save_after_turn(os.path.realpath(f))
-    return ov.history(str(f))[-1]["id"], sha256_file(f)
+    return _history(str(f))[-1]["id"], sha256_file(f)
 
 
 @pytest.mark.parametrize("rel", ["../outside.md", ".context/SOUL.md", ".claude/skills/x/SKILL.md"])
@@ -254,7 +259,7 @@ def test_who_may_restore(client, ws):
 
 def test_too_large_to_keep_is_not_overwritten(client, ws, monkeypatch):
     f = _listed(ws / "Out" / "a.md", "one\n")
-    vid = ov.history(str(f))[0]["id"]
+    vid = _history(str(f))[0]["id"]
     monkeypatch.setattr(ov, "MAX_FILE_BYTES", 5)
     f.write_text("a longer text\n")
     assert _restore(client, vid, sha256_file(f)).status_code == 413
@@ -476,7 +481,7 @@ def test_deleting_the_session_takes_its_comments_and_leaves_the_versions(client,
     assert client.delete(f"/api/chat/sessions/{SID}").status_code == 204
     assert cc.read(SID) == [] and session_outputs.read(SID)["rows"] == []
     assert look_facts.meta(look_facts.session_owner(SID)) == {}
-    assert len(ov.history(str(f))) == 1
+    assert len(_history(str(f))) == 1
 
 
 def test_one_failed_cleanup_of_a_deleted_session_leaves_the_others_done(client, ws, monkeypatch):

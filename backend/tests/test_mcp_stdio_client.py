@@ -140,7 +140,7 @@ async def test_call_returns_structured_content_and_lists_tools(make_client):
 async def test_call_timeout_raises_and_kills_process(make_client):
     async with make_client() as client:
         first = parse_tool_result(await client.call_tool("pid", {}))["pid"]
-        proc = client._process
+        proc = client._conn.proc
         with pytest.raises(McpTimeout):
             await client.call_tool("hang", {}, timeout=0.5)
         assert not client.running
@@ -152,7 +152,7 @@ async def test_call_timeout_raises_and_kills_process(make_client):
 async def test_close_terminates_and_client_restarts(make_client):
     async with make_client() as client:
         await client.call_tool("echo", {})
-        proc = client._process
+        proc = client._conn.proc
         await client.close()
         assert proc.returncode is not None
         assert not client.running
@@ -337,7 +337,7 @@ async def test_a_timed_out_server_is_stopped_even_when_its_caller_is_cancelled(m
     the caller's outer budget ends during it."""
     async with make_client() as client:
         await client.call_tool("pid", {})
-        proc = client._process
+        proc = client._conn.proc
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(client.call_tool("hang_ignoring_term", {}, timeout=0.3), 0.8)
         await asyncio.sleep(7)            # SIGTERM grace (3 s), then SIGKILL
@@ -347,7 +347,7 @@ async def test_a_timed_out_server_is_stopped_even_when_its_caller_is_cancelled(m
 async def test_close_waits_for_a_stop_in_the_background(make_client):
     async with make_client() as client:
         await client.call_tool("pid", {})
-        proc = client._process
+        proc = client._conn.proc
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(client.call_tool("hang_ignoring_term", {}), 0.3)
         await client.close()

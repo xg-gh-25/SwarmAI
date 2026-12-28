@@ -95,10 +95,6 @@ class McpProtocolError(McpError):
 class McpToolError(McpError):
     """The server answered a tool call with an error (``isError`` or a JSON-RPC error)."""
 
-    def __init__(self, message: str, result: Optional[dict] = None) -> None:
-        super().__init__(message)
-        self.result = result
-
 
 class McpToolRefused(McpError):
     """The tool is in the server entry's ``rejected_tools``: the person turned it off."""
@@ -326,7 +322,6 @@ class McpStdioClient:
         env: Optional[dict[str, str]] = None,
         *,
         name: str = "mcp",
-        client_name: str = "swarmai",
         call_timeout: float = MCP_HANG_S,
         init_timeout: float = MCP_HANG_S,
         rejected_tools: frozenset[str] = frozenset(),
@@ -335,7 +330,6 @@ class McpStdioClient:
         self._args: list = list(args or [])
         self._env: dict = dict(env or {})
         self._name = name
-        self._client_name = client_name
         self._call_timeout = call_timeout
         self._init_timeout = init_timeout
         self._rejected_tools = frozenset(rejected_tools)
@@ -348,9 +342,9 @@ class McpStdioClient:
         self._stopping: set[asyncio.Task] = set()   # stops run in the background (_stop_later)
 
     @classmethod
-    def from_server_id(cls, server_id: str, workspace: Optional[Path] = None, **kwargs: Any) -> "McpStdioClient":
+    def from_server_id(cls, server_id: str, **kwargs: Any) -> "McpStdioClient":
         """A client for the server configured under exactly ``server_id`` (``resolve_server``)."""
-        return cls.from_spec(resolve_server(server_id, workspace), **kwargs)
+        return cls.from_spec(resolve_server(server_id), **kwargs)
 
     @classmethod
     def from_spec(cls, spec: McpServerSpec, **kwargs: Any) -> "McpStdioClient":
@@ -360,25 +354,9 @@ class McpStdioClient:
     # -- introspection -----------------------------------------------------
 
     @property
-    def available(self) -> bool:
-        """True when a command is configured (it may still fail to start)."""
-        return bool(self._command)
-
-    @property
     def env(self) -> dict[str, str]:
         """The server's configured environment (laid over the daemon's at spawn)."""
         return dict(self._env)
-
-    @property
-    def _process(self) -> Optional[asyncio.subprocess.Process]:
-        conn = getattr(self, "_conn", None)
-        return conn.proc if conn is not None else None
-
-    @_process.setter
-    def _process(self, value: None) -> None:
-        if value is not None:
-            raise AttributeError("the process is set by start()")
-        self._conn = None
 
     @property
     def running(self) -> bool:
@@ -417,7 +395,7 @@ class McpStdioClient:
         request = self._build_request(tool_name, dict(arguments or {}))
         response = await self._roundtrip(conn, request, self._time_for(end, "tools/call"))
         if "error" in response:
-            raise McpToolError(_error_text(response["error"]), None)
+            raise McpToolError(_error_text(response["error"]))
         result = response.get("result")
         if not isinstance(result, dict):
             raise McpProtocolError(f"{self._name}: tools/call answered without a result object")
@@ -427,7 +405,7 @@ class McpStdioClient:
         """Call a tool; raise ``McpToolError`` when the server reports an error."""
         result = await self.call_tool_raw(tool_name, arguments, timeout=timeout)
         if result.get("isError"):
-            raise McpToolError(result_text(result) or f"{tool_name} failed", result)
+            raise McpToolError(result_text(result) or f"{tool_name} failed")
         return result
 
     async def list_tools(self, *, timeout: Optional[float] = None) -> list[dict]:
@@ -476,16 +454,14 @@ class McpStdioClient:
 
     # -- lifecycle ---------------------------------------------------------
 
-    async def start(self, *, timeout: Optional[float] = None) -> "_Connection":
+    async def start(self, *, timeout: float) -> "_Connection":
         """Start the server and perform the handshake, unless it is already running.
-        Returns the connection the caller's requests go to. With *timeout* (the calling
-        request's own bound), the wait for the start lock (another caller's start) and the
+        Returns the connection the caller's requests go to. Within *timeout* (the calling
+        request's own bound): the wait for the start lock (another caller's start) and the
         handshake together take at most that long, and the handshake at most the client's
         ``init_timeout``; ``McpNotSent`` when the lock is not free in time."""
-        end = None if timeout is None else asyncio.get_running_loop().time() + timeout
-        if end is None:
-            await self._lock.acquire()
-        elif not await self._acquire_within(max(self._left(end), 0.001)):
+        end = asyncio.get_running_loop().time() + timeout
+        if not await self._acquire_within(max(self._left(end), 0.001)):
             raise McpNotSent(f"{self._name}: another call's start of the server did not end "
                              f"within {timeout:.1f}s")
         try:
@@ -495,7 +471,7 @@ class McpStdioClient:
             if conn is not None:
                 self._detach(conn)
                 await self._stop(conn)
-            init_timeout = self._init_timeout if end is None else min(self._init_timeout, self._left(end))
+            init_timeout = min(self._init_timeout, self._left(end))
             if init_timeout <= 0:
                 raise McpNotSent(f"{self._name}: no time left to start the server")
             conn = await self._spawn()
@@ -507,7 +483,7 @@ class McpStdioClient:
                         {
                             "protocolVersion": PROTOCOL_VERSION,
                             "capabilities": {},
-                            "clientInfo": {"name": self._client_name, "version": "1.0"},
+                            "clientInfo": {"name": "swarmai", "version": "1.0"},
                         },
                     ),
                     init_timeout,

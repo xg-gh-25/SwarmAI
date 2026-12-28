@@ -4,11 +4,11 @@ A list of chats shows one sentence of a chat (where it stopped, or what a search
 It is always a WHOLE sentence of the message's own text blocks, never a slice of its JSON
 or of the search index (which holds Chinese as overlapping pairs) and never a tool's text.
 
-``sentences`` reads Markdown the way it is shown: headings, list items, table rows, quotes
+It reads Markdown the way it is shown: headings, list items, table rows, quotes
 and the lines of a code block each stand alone; the lines of a paragraph are one text, so a
 sentence that runs over a line break is one sentence; the marks themselves are gone.
 
-Public: ``own_text``, ``sentences``, ``first_statement``, ``sentence_holding``.
+Public: ``own_text``, ``first_statement``, ``sentence_holding``.
 """
 from __future__ import annotations
 
@@ -190,11 +190,6 @@ def _all(text: str) -> Iterator[_Part]:
         for s in (_split(plain) if part.kind == "text" else (plain,)):
             if s:
                 yield _Part(_with_code(s, held), part.kind)
-
-
-def sentences(text: str) -> list[str]:
-    """Every sentence of *text*, in order (see the module docstring)."""
-    return [p.text for p in _all(text)]
 
 
 def _words(s: str) -> tuple[int, int]:

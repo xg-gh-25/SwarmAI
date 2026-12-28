@@ -753,7 +753,7 @@ def _lock(folder: Path, *, error: type[Exception] = MediaToolsUnavailable,
             time.sleep(1)
 
 
-def _take_over(lock: Path, held: str, seen: "os.stat_result | None" = None) -> bool:
+def _take_over(lock: Path, held: str, seen: os.stat_result) -> bool:
     """Remove an abandoned lock, only while it is still the lock judged abandoned: the same
     token, and the same directory with no beat since (*seen*). Another waiter may have taken
     it over and locked it again meanwhile, its owner file not written yet (a token "" again).
@@ -767,10 +767,9 @@ def _take_over(lock: Path, held: str, seen: "os.stat_result | None" = None) -> b
     if now != held:
         return False
     try:
-        if seen is not None:
-            st = lock.stat()
-            if (st.st_ino, st.st_mtime_ns) != (seen.st_ino, seen.st_mtime_ns):
-                return False
+        st = lock.stat()
+        if (st.st_ino, st.st_mtime_ns) != (seen.st_ino, seen.st_mtime_ns):
+            return False
         aside = lock.with_name(f"{lock.name}.abandoned-{uuid.uuid4().hex}")
         os.rename(lock, aside)
     except OSError:
