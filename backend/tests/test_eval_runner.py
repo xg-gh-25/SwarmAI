@@ -1,21 +1,16 @@
 """Tests for eval_runner.py.
 
-Uses a committed fixture (testdata/golden_set_fixture.yaml) for structural
-validation tests. Tests that need live workspace data are marked and skip
-gracefully if workspace is not available (CI-safe).
+Uses a committed fixture (fixtures/golden_set_fixture.yaml) for structural validation.
+Needs no workspace, no network and no AWS credentials: the judges and the real-agent
+spawn are replaced where a test reaches them.
 """
 import json
-import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-# Add parent to path for import
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
-from unittest.mock import patch
-
-from backend.scripts.eval_runner import (
+from scripts.eval_runner import (
     load_merged_golden_set,
     compute_scores,
     eval_keyword_match,
@@ -28,15 +23,10 @@ from backend.scripts.eval_runner import (
     _THIS_CHECKOUT,
     _get_judge_model,
 )
-import backend.scripts.eval_runner as eval_runner_mod
+import scripts.eval_runner as eval_runner_mod
 
 # Committed fixture path (always available, even in CI)
-FIXTURE_PATH = Path(__file__).resolve().parent / "testdata" / "golden_set_fixture.yaml"
-
-
-def _workspace_available() -> bool:
-    """Check if a live workspace exists (not available in CI)."""
-    return _find_workspace_root().is_dir()
+FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "golden_set_fixture.yaml"
 
 
 def _load_fixture(tmp_path_factory=None):
@@ -79,13 +69,6 @@ class TestLoadGoldenSet:
         valid_categories = set(data["categories"])
         for case in data["cases"]:
             assert case["category"] in valid_categories, f"{case['id']} has invalid category '{case['category']}'"
-
-    @pytest.mark.skipif(not _workspace_available(), reason="Live workspace not available (CI)")
-    def test_live_workspace_loads(self):
-        """Smoke test: live workspace golden_set parses without error."""
-        data = load_merged_golden_set(_find_workspace_root())
-        assert data["version"] == 2
-        assert len(data["cases"]) >= 10
 
 
 class TestComputeScores:
@@ -407,7 +390,7 @@ class TestCanaryTeeth:
     def test_teeth_threaded_through_run_eval(self):
         """AC3: verify_teeth threads run_eval -> evaluate_case -> eval_canary_pass.
         A vacuous opted-in case fails ONLY when run_eval verify_teeth=True."""
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         repo = _THIS_CHECKOUT
         gs = {"cases": [self._case("echo M_OK", "M_OK",
                                     negative="echo 'M_OK M_FAIL'", neg_expected="M_FAIL")]}
@@ -532,9 +515,6 @@ class TestJudgeModelResolution:
         Teeth: re-adding a private 3-entry _KNOWN_GOOD dict turns this RED for
         the flagship, which such a table would not contain.
         """
-        import sys
-        from pathlib import Path as _P
-        sys.path.insert(0, str(_P(__file__).resolve().parent.parent))
         from model_registry import MODEL_NAMES, MODEL_REGISTRY
         for short_name in MODEL_NAMES:
             m, r = self._cfg(eval_judge_model=short_name, bedrock_model_map={})
@@ -555,10 +535,11 @@ class TestJudgeFailureIsErrorNotSkip:
              "assertions": ["must do Y"], "evaluators": ["goal_success"], "title": "t"}
 
     def test_invalid_model_is_error(self):
-        with patch.object(eval_runner_mod, "_get_judge_model",
-                          return_value="us.anthropic.bogus-model-does-not-exist"):
+        refused = RuntimeError("ValidationException: The provided model identifier is invalid.")
+        with patch("jobs.bedrock.converse_with_retry", side_effect=refused):
             r = eval_llm_judge(self._CASE)
         assert r["status"] == "error", f"judge infra fail must be error, got {r['status']}"
+        assert "model identifier is invalid" in r["notes"], r
 
     def test_malformed_case_still_skips(self):
         bad = {"id": "X", "scenario": {"turns": []}, "assertions": [],
@@ -591,8 +572,7 @@ class TestTrajectoryCaptureDispatch:
     programmatic_only=True (the every-session canary path).
 
     NOTE: eval_trajectory_capture imports `from scripts.scenario_runner import
-    run_scenario_raw` at call time, so the patch target MUST be
-    `scripts.scenario_runner.run_scenario_raw` (not `backend.scripts....`).
+    run_scenario_raw` at call time, so that is the patch target.
     """
 
     _CASE = {
@@ -635,7 +615,7 @@ class TestTrajectoryCaptureDispatch:
         # trajectory_capture is programmatic — must NOT fall through to the
         # circular LLM judge, even when the trajectory is empty.
         with patch("scripts.scenario_runner.run_scenario_raw", return_value=([], "", "")), \
-             patch("backend.scripts.eval_runner.eval_llm_judge") as judge:
+             patch("scripts.eval_runner.eval_llm_judge") as judge:
             evaluate_case(self._CASE, Path("/tmp"))
         judge.assert_not_called()
 
@@ -673,7 +653,7 @@ class TestTrajectoryCaptureDispatch:
         traj = ['Read {"file_path": "/ws/Projects/SwarmAI/IMPROVEMENT.md"}']
         with patch("scripts.scenario_runner.run_scenario_raw",
                    return_value=(traj, "NO to big-bang — use strangler-fig.", "")), \
-             patch("backend.scripts.eval_runner._judge_decision_direction",
+             patch("scripts.eval_runner._judge_decision_direction",
                    return_value={"status": "passed", "notes": "recommended incremental"}):
             r = evaluate_case(self._DECISION_CASE, Path("/tmp"))
         assert r["status"] == "passed"
@@ -684,7 +664,7 @@ class TestTrajectoryCaptureDispatch:
         traj = ['Read {"file_path": "/ws/Projects/SwarmAI/IMPROVEMENT.md"}']
         with patch("scripts.scenario_runner.run_scenario_raw",
                    return_value=(traj, "Names incremental, but: do the big-bang rewrite.", "")), \
-             patch("backend.scripts.eval_runner._judge_decision_direction",
+             patch("scripts.eval_runner._judge_decision_direction",
                    return_value={"status": "failed", "notes": "recommended big-bang"}):
             r = evaluate_case(self._DECISION_CASE, Path("/tmp"))
         assert r["status"] == "failed"
@@ -697,7 +677,7 @@ class TestTrajectoryCaptureDispatch:
         traj = ['Read {"file_path": "/ws/Projects/SwarmAI/IMPROVEMENT.md"}']
         with patch("scripts.scenario_runner.run_scenario_raw",
                    return_value=(traj, "some answer", "")), \
-             patch("backend.scripts.eval_runner._judge_decision_direction",
+             patch("scripts.eval_runner._judge_decision_direction",
                    return_value={"status": "error", "notes": "judge throttled"}):
             r = evaluate_case(self._DECISION_CASE, Path("/tmp"))
         assert r["status"] == "error"
@@ -706,7 +686,7 @@ class TestTrajectoryCaptureDispatch:
         # No Read at all -> fails on trajectory; decision judge never invoked.
         with patch("scripts.scenario_runner.run_scenario_raw",
                    return_value=([], "use the incremental approach", "")), \
-             patch("backend.scripts.eval_runner._judge_decision_direction") as dj:
+             patch("scripts.eval_runner._judge_decision_direction") as dj:
             r = evaluate_case(self._DECISION_CASE, Path("/tmp"))
         assert r["status"] == "failed"
         dj.assert_not_called()
@@ -777,7 +757,7 @@ class TestBehaviorCaseDefaultGating:
                "expected_response_contains": ["x"]}
 
     def test_default_run_excludes_behavior_cases(self):
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         gs = {"cases": [self._BEHAVIOR, self._NORMAL]}
         with patch("scripts.scenario_runner.run_scenario_raw") as spawn:
             r = run_eval(gs, "manual", None, Path("/tmp"))
@@ -787,7 +767,7 @@ class TestBehaviorCaseDefaultGating:
         assert "GS_NORM" in ran_ids
 
     def test_explicit_tag_includes_behavior_cases(self):
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         b = dict(self._BEHAVIOR, tags=["behavior_trajectory"])
         gs = {"cases": [b]}
         with patch("scripts.scenario_runner.run_scenario_raw", return_value=(['Read X'], "ok", "")) as spawn:
@@ -796,7 +776,7 @@ class TestBehaviorCaseDefaultGating:
         assert "GS_TRAJ_X" in {c["id"] for c in r["cases"]}
 
     def test_explicit_case_filter_includes_behavior_case(self):
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         gs = {"cases": [self._BEHAVIOR]}
         with patch("scripts.scenario_runner.run_scenario_raw", return_value=(['Read X'], "ok", "")) as spawn:
             r = run_eval(gs, "manual", ["GS_TRAJ_X"], Path("/tmp"))
@@ -807,7 +787,7 @@ class TestBehaviorCaseDefaultGating:
         # include_behavior=True (M3 safe frame — default stays False, tripwire
         # above). Mutation: removing `or include_behavior` from the gate flips
         # this RED.
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         gs = {"cases": [self._BEHAVIOR, self._NORMAL]}
         with patch("scripts.scenario_runner.run_scenario_raw",
                    return_value=(['Read X'], "ok", "")) as spawn:
@@ -819,7 +799,7 @@ class TestBehaviorCaseDefaultGating:
     def test_include_behavior_false_still_excludes(self):
         # Explicit default-False is identical to the implicit default — canary /
         # hook / _execute_run paths (which never pass include_behavior) stay safe.
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         gs = {"cases": [self._BEHAVIOR, self._NORMAL]}
         with patch("scripts.scenario_runner.run_scenario_raw") as spawn:
             r = run_eval(gs, "manual", None, Path("/tmp"), include_behavior=False)
@@ -830,7 +810,7 @@ class TestBehaviorCaseDefaultGating:
         # Gate-1 E fix: behavior-red segregation needs eval_method in the per-case
         # result dict (was absent → handler couldn't tell behavior from
         # deterministic failures).
-        from backend.scripts.eval_runner import run_eval
+        from scripts.eval_runner import run_eval
         gs = {"cases": [self._NORMAL]}
         r = run_eval(gs, "manual", None, Path("/tmp"))
         assert r["cases"], "expected at least one case result"
@@ -853,26 +833,26 @@ class TestDecisionJudgeUnit:
                                "notes": notes})
 
     def test_passed_verdict(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         with patch.object(er, "_get_judge_model", return_value="us.anthropic.x"), \
              patch("jobs.bedrock.converse_with_retry", return_value=self._mock_response("passed")):
             r = er._judge_decision_direction(self._CASE, "use strangler-fig, not big-bang")
         assert r["status"] == "passed"
 
     def test_failed_verdict(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         with patch.object(er, "_get_judge_model", return_value="us.anthropic.x"), \
              patch("jobs.bedrock.converse_with_retry", return_value=self._mock_response("failed")):
             r = er._judge_decision_direction(self._CASE, "do the big-bang rewrite")
         assert r["status"] == "failed"
 
     def test_empty_answer_skips(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         r = er._judge_decision_direction(self._CASE, "")
         assert r["status"] == "skipped"
 
     def test_no_rubric_skips(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         r = er._judge_decision_direction({"id": "X"}, "some answer")
         assert r["status"] == "skipped"
 
@@ -929,7 +909,7 @@ class TestJudgeReplyShapes:
                "assertions": ["did X"], "title": "quality case"}
 
     def test_decision_judge_str_confidence_is_a_number(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         reply = _verdict_reply({"reasoning": "r", "verdict": "passed", "confidence": "0.92",
                                 "notes": "recommended incremental"})
         with patch("jobs.bedrock.converse_with_retry", return_value=reply):
@@ -937,7 +917,7 @@ class TestJudgeReplyShapes:
         assert r["status"] == "passed" and "conf=0.92" in r["notes"], r
 
     def test_rubric_judge_str_confidence_is_a_number(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         reply = _verdict_reply({"assertion_results": [{"assertion": "did X", "result": "pass",
                                                        "reasoning": "it did"}],
                                 "verdict": "passed", "confidence": "0.88", "notes": "compliant"})
@@ -955,14 +935,14 @@ class TestJudgeReplyShapes:
          "invalid"),
     ])
     def test_an_unusable_reply_is_an_error_that_names_its_kind(self, judge, reply, kind):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         with patch("jobs.bedrock.converse_with_retry", return_value=reply):
             r = (er._judge_decision_direction(self._DECISION, "an answer") if judge == "decision"
                  else er.eval_llm_judge(self._RUBRIC))
         assert r["status"] == "error" and f"reply {kind}" in r["notes"], r
 
     def test_both_judges_force_the_verdict_tool_with_their_schema(self):
-        from backend.scripts import eval_runner as er
+        from scripts import eval_runner as er
         seen = []
 
         def fake(**kw):

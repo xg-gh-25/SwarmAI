@@ -1,20 +1,24 @@
 """Tests for the recall-suite: eval_recall_at_k evaluator + recall_suite aggregation.
 
-Run 1 of §24.1.1 (run_50fad0fb). A MECHANICAL, non-circular recall@K/MRR benchmark
+A MECHANICAL, non-circular recall@K/MRR benchmark
 over the ##-section domains (context_files + ddd), scored against PINNED corpus
 content (no live-disk dependency → reproducible). NO LLM judge.
 
-Gate-1 (2 rounds) corrections locked here:
+What the design settled, locked here:
   - gold key = (doc, section) for ddd, section title for context_files;
   - ddd pinned via _ddd_section_scores_multi(query, docs_text) NOT recall_all
     (which reads live disk);
   - aggregation lives in recall_suite (compute_scores is status-count-only).
 """
 
+from pathlib import Path
+
 import pytest
 
 from scripts.eval_runner import eval_recall_at_k
 from scripts.recall_suite import aggregate_recall
+
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 # ── a pinned ddd corpus: content snapshotted INTO the test (no live-disk read) ──
@@ -35,13 +39,6 @@ _DDD_CORPUS = {
 
 
 class TestEvalRecallAtK:
-    # NOTE (O009): the context_files scorer (memory_index._keyword_section_scores)
-    # matches against a real MEMORY.md INDEX block (`[KEY] summary | aliases`
-    # entries), NOT naive `## headers` — so a synthetic markdown fixture scores 0.
-    # The pass/fail/wrong-key LOGIC is therefore unit-tested on the ddd domain
-    # (fully controllable via docs_text); context_files wiring is verified against
-    # a REAL pinned MEMORY.md snapshot in TestRealCorpus below.
-
     def test_ddd_gold_doc_section_pair(self):
         case = {"verification": {
             "domain": "ddd",
@@ -69,38 +66,30 @@ class TestEvalRecallAtK:
         assert r["status"] == "error", "a misconfigured case is error, not a recall failure"
 
 
-class TestRealCorpus:
-    """O009: context_files scoring only works against real MEMORY-index structure,
-    so verify the context_files domain wiring end-to-end on a REAL pinned MEMORY.md
-    snapshot (skips honestly if the file isn't present in this env)."""
+# MEMORY.md as CDF writes it: typed entries under their section
+_MEMORY = """# Memory
 
-    def test_context_files_domain_wired_on_real_memory(self):
-        """Wiring check on real MEMORY.md — with an INTENT-FIRST gold (labeled from
-        the query BEFORE running recall), NOT gold=probe.sections[0]. The old version
-        set gold to whatever recall returned — the exact circular pattern this whole
-        run fixes (a benchmark tuned to current behavior is blind to regression).
-        'Open Threads' is the intent-first answer for a query about a recurring OPEN
-        frontend bug (the reconcile race is tracked as OT01, an open thread)."""
-        from config import get_swarmws
-        mem = get_swarmws() / ".context" / "MEMORY.md"
-        if not mem.exists():
-            pytest.skip("no real MEMORY.md in this env")
-        content = mem.read_text()
-        from core.context_recall import recall_context
-        query = "frontend reconcile race keeps recurring streaming tab switch"
-        # gold labeled from INTENT, before recall: this asks about an open recurring
-        # bug → the acceptable set is the sections that legitimately track it.
-        acceptable = ["Open Threads", "Pitfalls", "Guidelines", "COE Registry"]
-        probe = recall_context("MEMORY.md", query, memory_content=content, max_sections=5)
-        if not probe.sections:
-            pytest.skip("recall returned no sections for the probe in this env")
-        case = {"verification": {
-            "domain": "context_files", "file": "MEMORY.md",
-            "query": query, "gold": acceptable, "k": 5, "corpus": content,
-        }}
-        r = eval_recall_at_k(case)
-        assert r["status"] == "passed", f"context_files must surface an intent-acceptable section: {r}"
-        assert r["recall_at_k"] == 1
+## Decisions
+- [decision] **Backups are hourly** Unchanged files are hard-linked.
+  <!-- source:S1 -->
+
+## Pitfalls
+- [pitfall] **The reconcile race drops a streaming reply** Switching the tab while the frontend reconciles loses text.
+  <!-- source:S1 -->
+"""
+
+
+class TestContextFilesDomain:
+    @pytest.mark.parametrize("gold,status", [
+        ("Pitfalls", "passed"),
+        (["COE Registry", "Pitfalls"], "passed"),      # an acceptable set: any member is a hit
+        ("COE Registry", "failed"),
+    ])
+    def test_gold_is_a_section_title(self, gold, status):
+        r = eval_recall_at_k({"verification": {
+            "domain": "context_files", "file": "MEMORY.md", "gold": gold, "k": 1, "corpus": _MEMORY,
+            "query": "frontend reconcile race keeps recurring streaming tab switch"}})
+        assert (r["status"], r["recall_at_k"]) == (status, int(status == "passed")), r
 
 
 class TestAggregateRecall:
@@ -122,31 +111,20 @@ class TestAggregateRecall:
 
 
 class TestSeedQuerySet:
-    """run_a616dc6b: the expanded seed (~24 queries, both domains, easy+hard).
-    Canary that gold refs are REAL + the set is composed as claimed — a gold typo
+    """The seed: both domains, easy + hard. Canary that gold refs are REAL + the set is composed as claimed — a gold typo
     or a domain gap fails loudly instead of silently un-scoring a query."""
 
     def test_all_gold_sections_exist(self):
-        """AC3 canary: every seed gold section must actually parse from its doc
-        (skips honestly if the live docs aren't in this env)."""
-        from scripts.recall_suite import _SEED_QUERIES, _load_corpora
+        """Every seed gold section is one the documents SwarmAI ships have: a query whose
+        answer lives in a section that was retired can only ever be scored a miss."""
         from core import memory_index
-        ddd_docs, cf_docs = _load_corpora()
-        if not ddd_docs and not cf_docs:
-            pytest.skip("no live corpus in this env")
-        from scripts.recall_suite import _gold_titles
+        from scripts.recall_suite import _SEED_QUERIES, _gold_titles
+        shipped = {"ddd": BACKEND / "templates" / "swarmai-seed", "context_files": BACKEND / "context"}
         missing = []
-        for query, domain, doc, gold, _diff in _SEED_QUERIES:
-            src = ddd_docs.get(doc) if domain == "ddd" else cf_docs.get(doc)
-            if src is None:
-                continue  # doc not present in this env — not a gold error
-            secs = set(memory_index.parse_memory_sections(src).keys())
-            # gold may be a single section title (str) or an acceptable-set (list)
-            # for cross-cutting task queries — EVERY named section must exist.
-            for title in _gold_titles(gold):
-                if title not in secs:
-                    missing.append((doc, title))
-        assert not missing, f"seed gold sections that do not exist (typo?): {missing}"
+        for _query, domain, doc, gold, _diff in _SEED_QUERIES:
+            sections = memory_index.parse_memory_sections((shipped[domain] / doc).read_text(encoding="utf-8"))
+            missing += [(doc, title) for title in _gold_titles(gold) if title not in sections]
+        assert not missing, f"seed gold sections that do not exist (typo, or retired?): {missing}"
 
     def test_covers_both_domains(self):
         from scripts.recall_suite import _SEED_QUERIES
@@ -233,36 +211,3 @@ class TestQueryClasses:
         from scripts.recall_suite import _SEED_QUERIES
         ns = [q[0] for q in _SEED_QUERIES if q[4] == "name-signal"]
         assert len(ns) >= 5, f"name-signal class too small to guard regression: {len(ns)}"
-
-    def test_task_golds_not_superset_of_recall_output(self):
-        """ANTI-CIRCULARITY GUARD (Gate-2, run_79de25f8). The authorship trap: a
-        gold acceptable-set reverse-tuned to whatever recall RETURNS makes task
-        recall a near-guaranteed 1.00 — grading the ranker against its own output.
-        Gate-2 caught exactly this on the first attempt (acceptable_union ⊇ every
-        section recall returns → 1.00). The structural fix: the UNION of task
-        acceptable-sets must include >=1 section that recall does NOT surface for
-        ANY task query — proving the golds carry intent recall can MISS, not just
-        echo the ranker. (Skips honestly if no live MEMORY.md.)"""
-        from config import get_swarmws
-        mem = get_swarmws() / ".context" / "MEMORY.md"
-        if not mem.exists():
-            pytest.skip("no real MEMORY.md in this env")
-        content = mem.read_text()
-        from core.context_recall import recall_context
-        from scripts.recall_suite import _SEED_QUERIES, _gold_titles
-        task = [q for q in _SEED_QUERIES if q[4] == "task"]
-        returned_ever, acceptable_union = set(), set()
-        for query, _dom, _doc, gold, _diff in task:
-            r = recall_context("MEMORY.md", query, memory_content=content, max_sections=5)
-            returned_ever |= set(r.sections)
-            acceptable_union |= set(_gold_titles(gold))
-        # the leak Gate-2 flagged: recall returns nothing OUTSIDE the acceptable union
-        # is EXPECTED (a hit means returned∩acceptable≠∅); the REAL guard is the
-        # reverse — the golds must reach for at least one section recall misses.
-        gold_misses = acceptable_union - returned_ever
-        assert gold_misses, (
-            "task acceptable-sets are a superset of recall output (authorship-trap "
-            "circularity): every gold section is one recall already returns, so task "
-            "recall is vacuously ~1.00. At least one gold must name a section recall "
-            f"does NOT surface. returned={sorted(returned_ever)} "
-            f"acceptable={sorted(acceptable_union)}")

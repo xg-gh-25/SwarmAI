@@ -155,3 +155,8 @@ test_message_rate.py  # corrections and repeats per 100 of the person's messages
 test_dev_sh_channel.py  # ./dev.sh channel sends the caller key a write needs (the script against a loopback server)
 test_eval_report_changes.py  # eval report: a change is green only when the case passes; clean runs (run records in tmp_path)
 test_golden_case_refs_gate.py  # a golden case's refs resolve in the format CDF writes today (synthetic workspace in tmp_path)
+test_eval_runner.py  # eval runner: loading, evaluators, dispatch, judge model and reply shapes (judges and spawns replaced, no AWS call)
+test_eval_runner_split.py  # eval runner: the product set merged with a workspace's own cases (tmp_path)
+test_eval_gate.py  # eval gate: the code digest and the BVT block (throwaway git repos in tmp_path)
+test_recall_suite.py  # recall benchmark: scoring on a pinned corpus; every seed section exists in the documents SwarmAI ships
+test_scenario_runner.py  # real-agent eval cases: stream parsing, infra failure is never a behaviour failure (the spawn replaced)

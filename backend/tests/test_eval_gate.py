@@ -9,14 +9,12 @@ Gate keystone (run_69b1c644 Cycle 4):
 """
 
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.eval_runner import compute_code_digest, compute_bvt  # noqa: E402
-from scripts.golden_case_validator import compute_case_stamp  # noqa: E402
+from scripts.eval_runner import compute_code_digest, compute_bvt
+from scripts.golden_case_validator import compute_case_stamp
 
 
 def _git(cmd, cwd):
