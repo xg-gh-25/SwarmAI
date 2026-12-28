@@ -126,6 +126,7 @@ describe('the page', () => {
   });
 
   it('one still there says when it was looked at; "it is fixed" takes it off the list and the number', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T09:00:00Z'));   // the day after the fixture's merge
     const { bots } = page();
     const merged = await screen.findByTestId('bot-reviews-merged');
     expect(merged.textContent).toMatch(/Still there, checked \d\d\/\d\d \d\d:\d\d · Merged yesterday/);
